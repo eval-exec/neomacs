@@ -41,8 +41,11 @@ fn synchronous_l1_recording_checks_out_and_searches_the_parse_cache_once() {
     let table = SyntaxTable::new_standard();
     let previous = canon::CANON_MODE_OVERRIDE.replace(Some(CanonMode::Off));
     let operations = [4097, 6145, 6145].map(|to| {
-        PARSE_CACHE_CHECKOUTS.set(0);
-        L1_RUN_KEY_SEARCHES.set(0);
+        buf.with_syntax_parse_body(|slot, _| {
+            let cache = cache_from_slot(slot);
+            cache.checkouts.set(0);
+            cache.run_key_searches.set(0);
+        });
         let (_, stop) = parse_partial_sexp_cached(
             &buf,
             &table,
@@ -57,7 +60,10 @@ fn synchronous_l1_recording_checks_out_and_searches_the_parse_cache_once() {
             ParseCacheMode::On,
         );
         assert_eq!(stop, to);
-        [PARSE_CACHE_CHECKOUTS.get(), L1_RUN_KEY_SEARCHES.get()]
+        buf.with_syntax_parse_body(|slot, _| {
+            let cache = cache_from_slot(slot);
+            [cache.checkouts.get(), cache.run_key_searches.get()]
+        })
     });
     canon::CANON_MODE_OVERRIDE.set(previous);
     assert_eq!(operations, [[1, 1], [1, 1], [1, 1]]);
@@ -108,13 +114,22 @@ fn extending_l1_recording_does_not_search_previous_checkpoints() {
         assert_eq!(at.char_pos, previous);
     });
 
-    L1_RESUME_SEARCHES.set(0);
-    L1_SNAPSHOT_INSERT_SEARCHES.set(0);
+    buf.with_syntax_parse_body(|slot, _| {
+        let cache = cache_from_slot(slot);
+        cache.resume_searches.set(0);
+        cache.snapshot_insert_searches.set(0);
+    });
     scan(97);
     GEOMETRY_OVERRIDE.set(geometry);
     canon::CANON_MODE_OVERRIDE.set(canon_mode);
     assert_eq!(
-        [L1_RESUME_SEARCHES.get(), L1_SNAPSHOT_INSERT_SEARCHES.get()],
+        buf.with_syntax_parse_body(|slot, _| {
+            let cache = cache_from_slot(slot);
+            [
+                cache.resume_searches.get(),
+                cache.snapshot_insert_searches.get(),
+            ]
+        }),
         [0, 0]
     );
 }

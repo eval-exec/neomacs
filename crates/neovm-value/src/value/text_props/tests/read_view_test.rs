@@ -16,7 +16,7 @@ fn has_exposed_name_synopsis(table: &TextPropertyTable) -> bool {
         .tracked_plists
         .borrow()
         .as_deref()
-        .is_some_and(|tracked| tracked.names.0.borrow().is_some())
+        .is_some_and(|tracked| tracked.names.cached.borrow().is_some())
 }
 
 fn assert_same_queries(table: &TextPropertyTable, view: &TextPropertyReadView, keys: &[Value]) {
@@ -664,7 +664,9 @@ fn ordinary_interval_edits_balance_without_exposure_updates() {
     table.put_property_for_object_char_len(CharRange::from_usize(0, 32), len, face, Value::T);
 
     reset_interval_balance_calls_for_test();
-    SUBTREE_EXPOSURE_UPDATES.with(|updates| updates.set(0));
+    if let Some(tracked) = table.intervals.tracked_plists.borrow().as_ref() {
+        tracked.exposure_updates.set(0);
+    }
     for start in 1..16 {
         assert!(table.put_property_for_object_char_len(
             CharRange::from_usize(start, start + 1),
@@ -679,7 +681,16 @@ fn ordinary_interval_edits_balance_without_exposure_updates() {
         table.get_property_at_char_pos(CharPos0::new(7), foreground),
         Some(Value::fixnum(7))
     );
-    assert_eq!(SUBTREE_EXPOSURE_UPDATES.with(Cell::get), 0);
+    assert_eq!(
+        table
+            .intervals
+            .tracked_plists
+            .borrow()
+            .as_ref()
+            .map(|tracked| tracked.exposure_updates.get())
+            .unwrap_or(0),
+        0
+    );
 }
 
 #[test]
@@ -690,9 +701,20 @@ fn private_property_replacement_leaves_subtree_exposure_alone() {
     let range = CharRange::from_usize(0, 1);
     let mut table = make_table(&[(0, 1, Value::list(vec![private_name, Value::T]))]);
 
-    SUBTREE_EXPOSURE_UPDATES.with(|updates| updates.set(0));
+    if let Some(tracked) = table.intervals.tracked_plists.borrow().as_ref() {
+        tracked.exposure_updates.set(0);
+    }
     table.set_properties_for_object_char_len(range, CharLen::new(1), vec![(replacement, Value::T)]);
-    assert_eq!(SUBTREE_EXPOSURE_UPDATES.with(Cell::get), 0);
+    assert_eq!(
+        table
+            .intervals
+            .tracked_plists
+            .borrow()
+            .as_ref()
+            .map(|tracked| tracked.exposure_updates.get())
+            .unwrap_or(0),
+        0
+    );
     assert_eq!(
         table.get_property_at_char_pos(range.start(), replacement),
         Some(Value::T)
@@ -706,9 +728,20 @@ fn private_property_replacement_leaves_subtree_exposure_alone() {
         Some(Value::T)
     );
 
-    SUBTREE_EXPOSURE_UPDATES.with(|updates| updates.set(0));
+    if let Some(tracked) = table.intervals.tracked_plists.borrow().as_ref() {
+        tracked.exposure_updates.set(0);
+    }
     table.set_properties_for_object_char_len(range, CharLen::new(1), vec![(replacement, Value::T)]);
-    assert_ne!(SUBTREE_EXPOSURE_UPDATES.with(Cell::get), 0);
+    assert_ne!(
+        table
+            .intervals
+            .tracked_plists
+            .borrow()
+            .as_ref()
+            .map(|tracked| tracked.exposure_updates.get())
+            .unwrap_or(0),
+        0
+    );
     assert!(table.plist_facts_are_current_in_range(range));
     assert_eq!(
         table.get_property_at_char_pos(range.start(), live_name),
@@ -812,16 +845,16 @@ fn scoped_point_reads_seat_once_and_observe_later_publication() {
     let table = make_table(&[(0, 1, Value::list(vec![old, Value::T, alias, Value::NIL]))]);
     let point = table.point_property_read(CharPos0::ZERO);
 
-    INTERVAL_POINT_LOOKUPS.set(0);
+    table.intervals.test_counts.point_lookups.set(0);
     assert_eq!(point.get(live_name), None);
-    assert_eq!(INTERVAL_POINT_LOOKUPS.get(), 0);
+    assert_eq!(table.intervals.test_counts.point_lookups.get(), 0);
     let plist = table.expose_properties_plist_at_char_pos(CharPos0::ZERO);
     plist.set_car(live_name);
-    INTERVAL_POINT_LOOKUPS.set(0);
+    table.intervals.test_counts.point_lookups.set(0);
     assert_eq!(point.get(live_name), Some(Value::T));
     assert_eq!(point.get(alias), Some(Value::NIL));
     assert_eq!(point.get(old), None);
-    assert_eq!(INTERVAL_POINT_LOOKUPS.get(), 1);
+    assert_eq!(table.intervals.test_counts.point_lookups.get(), 1);
 }
 
 #[test]
@@ -860,12 +893,12 @@ fn current_source_slice_and_graft_skip_run_provenance_reads() {
     let range = CharRange::from_usize(1, 3);
 
     let copy = |name| {
-        PLIST_PROVENANCE_READS.set(0);
+        source.intervals.test_counts.provenance_reads.set(0);
         let slice = source.slice_char_range(range);
-        let slice_reads = PLIST_PROVENANCE_READS.replace(0);
+        let slice_reads = source.intervals.test_counts.provenance_reads.replace(0);
         let mut graft = TextPropertyTable::new();
         graft.append_source_slice_at_char_offset(&source, range, CharLen::new(3));
-        let graft_reads = PLIST_PROVENANCE_READS.get();
+        let graft_reads = source.intervals.test_counts.provenance_reads.get();
         assert_eq!(
             slice.get_property_at_char_pos(CharPos0::ZERO, name),
             Some(Value::fixnum(7))
@@ -895,9 +928,8 @@ fn slice_reuses_current_syntax_flags_and_refreshes_live_copies_once() {
     ]);
     let range = CharRange::from_usize(1, 3);
     let copy_and_check = |right_has_syntax| {
-        INTERVAL_RUN_SYNTAX_REFRESHES.set(0);
         let copy = source.slice_char_range(range);
-        let refreshes = INTERVAL_RUN_SYNTAX_REFRESHES.get();
+        let refreshes = copy.intervals.test_counts.syntax_refreshes.get();
         assert!(
             copy.find_interval(CharPos0::ZERO)
                 .unwrap()
@@ -1006,7 +1038,7 @@ fn property_name_presence_keeps_indexed_answers_on_the_native_index() {
     let indexed = Value::symbol("indexed-name");
     let renamed = Value::symbol("renamed-outside-native-index");
     let table = make_table(&[(0, 1, Value::list(vec![indexed, Value::T]))]);
-    PLIST_OBSERVATION_REFRESHES.with(|refreshes| refreshes.set(0));
+    table.intervals.test_counts.observation_refreshes.set(0);
 
     assert_eq!(
         table.property_name_presence(indexed),
@@ -1016,23 +1048,23 @@ fn property_name_presence_keeps_indexed_answers_on_the_native_index() {
         table.property_name_presence(renamed),
         PropertyNamePresence::DefinitelyAbsent
     );
-    assert_eq!(PLIST_OBSERVATION_REFRESHES.with(Cell::get), 0);
+    assert_eq!(table.intervals.test_counts.observation_refreshes.get(), 0);
 
     let sibling = table.clone();
     sibling
         .expose_properties_plist_at_char_pos(CharPos0::ZERO)
         .set_car(renamed);
-    PLIST_OBSERVATION_REFRESHES.with(|refreshes| refreshes.set(0));
+    table.intervals.test_counts.observation_refreshes.set(0);
     assert_eq!(
         table.property_name_presence(indexed),
         PropertyNamePresence::PossiblyPresent
     );
-    assert_eq!(PLIST_OBSERVATION_REFRESHES.with(Cell::get), 0);
+    assert_eq!(table.intervals.test_counts.observation_refreshes.get(), 0);
     assert_eq!(
         table.property_name_presence(renamed),
         PropertyNamePresence::PossiblyPresent
     );
-    assert_ne!(PLIST_OBSERVATION_REFRESHES.with(Cell::get), 0);
+    assert_ne!(table.intervals.test_counts.observation_refreshes.get(), 0);
 }
 
 #[test]

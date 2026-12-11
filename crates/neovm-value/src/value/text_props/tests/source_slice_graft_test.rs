@@ -60,7 +60,7 @@ fn contiguous_slice_skips_normalization_and_keeps_stored_shape() {
         IntervalRun::default_in_char_range(char_range(4, 6)),
         IntervalRun::new_in_char_range(char_range(6, 8), Value::list(vec![face])),
     ]);
-    INTERVAL_RUN_NORMALIZATIONS.set(0);
+    source.intervals.test_counts.normalizations.set(0);
 
     let slice = source.slice_char_range(char_range(1, 10));
     assert_eq!(
@@ -81,7 +81,13 @@ fn contiguous_slice_skips_normalization_and_keeps_stored_shape() {
     assert!(beyond_storage.is_empty());
     assert!(!beyond_storage.interval_tree_present());
 
-    assert_eq!(INTERVAL_RUN_NORMALIZATIONS.get(), 0);
+    assert_eq!(
+        source.intervals.test_counts.normalizations.get()
+            + slice.intervals.test_counts.normalizations.get()
+            + stored_nil.intervals.test_counts.normalizations.get()
+            + beyond_storage.intervals.test_counts.normalizations.get(),
+        0
+    );
 }
 
 #[test]

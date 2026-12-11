@@ -714,18 +714,18 @@ fn disjoint_property_name_bucket_skips_the_exact_probe() {
     let mut names = ConservativePropertyNames::default();
     names.observe(present);
 
-    PROPERTY_NAME_HASH_PROBES.with(|probes| probes.set(0));
+    names.reset_hash_probes();
     assert_eq!(
         names.presence(disjoint),
         PropertyNamePresence::DefinitelyAbsent
     );
-    assert_eq!(PROPERTY_NAME_HASH_PROBES.with(Cell::get), 0);
+    assert_eq!(names.hash_probes(), 0);
 
     assert_eq!(
         names.presence(colliding),
         PropertyNamePresence::DefinitelyAbsent
     );
-    assert_eq!(PROPERTY_NAME_HASH_PROBES.with(Cell::get), 1);
+    assert_eq!(names.hash_probes(), 1);
 
     let mut incoming = ConservativePropertyNames::default();
     incoming.observe(disjoint);
@@ -3298,7 +3298,9 @@ fn syntax_neutral_scan_coalesces_past_a_live_spine_only_while_it_is_neutral() {
     let cap = CharPos0::new(12);
     let range = CharRange::new(pos, cap);
     let live = table.borrow().expose_properties_plist_at_char_pos(pos);
-    EXPOSED_NAME_INSPECTIONS.with(|inspections| inspections.set(0));
+    if let Some(tracked) = table.borrow().intervals.tracked_plists.borrow().as_ref() {
+        tracked.names.inspections.set(0);
+    }
     {
         let Some(SyntaxScanPlists::NeutralExposures(plists)) =
             TextPropertyTable::syntax_scan_plists(table.borrow(), range)
@@ -3309,16 +3311,16 @@ fn syntax_neutral_scan_coalesces_past_a_live_spine_only_while_it_is_neutral() {
             plists.run(pos, cap),
             SyntaxNeutralRun::PropertyFree(span) if span == CharRange::from_usize(0, 8)
         ));
-        INTERVAL_POINT_LOOKUPS.with(|lookups| lookups.set(0));
+        table.borrow().intervals.test_counts.point_lookups.set(0);
         let SyntaxNeutralRun::ReadPlist { plist, start, end } = plists.run(CharPos0::new(9), cap)
         else {
             panic!("the typed syntax property must be read");
         };
         assert_eq!((start.get(), end.get()), (8, 12));
         assert_eq!(plist.unwrap().get_eq(syntax), Some(Value::T));
-        INTERVAL_POINT_LOOKUPS.with(|lookups| assert_eq!(lookups.get(), 1));
+        assert_eq!(table.borrow().intervals.test_counts.point_lookups.get(), 1);
     }
-    EXPOSED_NAME_INSPECTIONS.with(|inspections| assert_eq!(inspections.get(), 1));
+    assert_eq!(table.borrow().exposed_name_inspections_for_test(), 1);
 
     live.set_car(syntax);
     assert!(TextPropertyTable::syntax_scan_plists(table.borrow(), range).is_none());
@@ -3380,7 +3382,12 @@ fn neutral_syntax_index_reuses_the_current_and_adjacent_ranges() {
         plists.run(CharPos0::new(6), scope_range.end()),
         SyntaxNeutralRun::PropertyFree(span) if span == CharRange::from_usize(5, 12)
     ));
-    SYNTAX_RANGE_BINARY_SEARCHES.with(|searches| searches.set(0));
+    table
+        .borrow()
+        .intervals
+        .test_counts
+        .syntax_range_searches
+        .set(0);
     for (pos, start, end) in [(8, 5, 12), (22, 21, 28), (14, 13, 20), (22, 21, 28)] {
         assert!(matches!(
             plists.run(CharPos0::new(pos), scope_range.end()),
@@ -3388,7 +3395,12 @@ fn neutral_syntax_index_reuses_the_current_and_adjacent_ranges() {
         ));
     }
     assert_eq!(
-        SYNTAX_RANGE_BINARY_SEARCHES.with(Cell::get),
+        table
+            .borrow()
+            .intervals
+            .test_counts
+            .syntax_range_searches
+            .get(),
         1,
         "only the jump past an adjacent range should binary-search the index"
     );
@@ -3427,11 +3439,23 @@ fn syntax_ignore_rejects_current_indexed_presence_without_refreshing_plists() {
         .store(current_positive, Ordering::Relaxed);
     assert!(with_stale_presence.can_ignore_syntax_properties_with_exposed_plists());
 
-    PLIST_OBSERVATION_REFRESHES.with(|refreshes| refreshes.set(0));
-    SYNTAX_IGNORE_CAPTURE_CHECKS.set(0);
+    with_syntax
+        .intervals
+        .test_counts
+        .observation_refreshes
+        .set(0);
+    with_syntax
+        .intervals
+        .test_counts
+        .syntax_ignore_checks
+        .set(0);
     assert!(!with_syntax.can_ignore_syntax_properties_with_exposed_plists());
     assert_eq!(
-        PLIST_OBSERVATION_REFRESHES.with(Cell::get),
+        with_syntax
+            .intervals
+            .test_counts
+            .observation_refreshes
+            .get(),
         0,
         "current indexed presence already rules out the syntax Ignore shortcut"
     );
@@ -3442,17 +3466,32 @@ fn syntax_ignore_rejects_current_indexed_presence_without_refreshing_plists() {
         TextPropertyTable::syntax_scan_plists(table.borrow(), range),
         Some(SyntaxScanPlists::NeutralExposures(_))
     ));
-    EXPOSED_ID_LOANS.set(0);
-    PLIST_OBSERVATION_REFRESHES.with(|refreshes| refreshes.set(0));
+    table.borrow().intervals.test_counts.exposed_id_loans.set(0);
+    table
+        .borrow()
+        .intervals
+        .test_counts
+        .observation_refreshes
+        .set(0);
     assert!(matches!(
         TextPropertyTable::syntax_scan_plists(table.borrow(), range),
         Some(SyntaxScanPlists::NeutralExposures(_))
     ));
     assert_eq!(
         [
-            SYNTAX_IGNORE_CAPTURE_CHECKS.get(),
-            EXPOSED_ID_LOANS.get(),
-            PLIST_OBSERVATION_REFRESHES.with(Cell::get),
+            table
+                .borrow()
+                .intervals
+                .test_counts
+                .syntax_ignore_checks
+                .get(),
+            table.borrow().intervals.test_counts.exposed_id_loans.get(),
+            table
+                .borrow()
+                .intervals
+                .test_counts
+                .observation_refreshes
+                .get(),
         ],
         [0, 0, 0],
         "a warm rejection and a current synopsis need no cold-path checks"

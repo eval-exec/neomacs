@@ -4729,6 +4729,12 @@ impl Buffer {
         self.text.text_props_snapshot()
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    #[cfg_attr(feature = "test-support", visibility::make(pub))]
+    pub(crate) fn text_props_exposed_name_inspections_for_test(&self) -> usize {
+        self.text.text_props_exposed_name_inspections_for_test()
+    }
+
     #[doc(hidden)]
     pub fn expose_text_props_object_interval_plist_runs(&self) -> Vec<(CharPos0, CharPos0, Value)> {
         self.text

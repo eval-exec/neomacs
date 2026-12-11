@@ -2139,6 +2139,15 @@ impl BufferText {
         Rc::make_mut(&mut self.storage.borrow_mut().text_props).clear_interval_tree_presence();
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    #[cfg_attr(feature = "test-support", visibility::make(pub))]
+    pub(crate) fn text_props_exposed_name_inspections_for_test(&self) -> usize {
+        self.storage
+            .borrow()
+            .text_props
+            .exposed_name_inspections_for_test()
+    }
+
     pub fn text_props_snapshot(&self) -> TextPropertyTable {
         // Callers here (transpose-regions, pdump, buffer-copy) want an owned,
         // independent table, so deep-clone the shared inner table -- not the Rc.

@@ -32,20 +32,6 @@ use crate::error::{Flow, LispCondition, signal};
 use crate::gc_trace::GcTrace;
 use crate::tagged::collection_reads::{self, LivePlistJournal};
 
-#[cfg(test)]
-thread_local! {
-    static INTERVAL_POINT_LOOKUPS: Cell<usize> = const { Cell::new(0) };
-    static SYNTAX_RANGE_BINARY_SEARCHES: Cell<usize> = const { Cell::new(0) };
-    static PLIST_OBSERVATION_REFRESHES: Cell<usize> = const { Cell::new(0) };
-    static SYNTAX_IGNORE_CAPTURE_CHECKS: Cell<usize> = const { Cell::new(0) };
-    static EXPOSED_ID_LOANS: Cell<usize> = const { Cell::new(0) };
-    static SUBTREE_EXPOSURE_UPDATES: Cell<usize> = const { Cell::new(0) };
-    static INTERVAL_RUN_NORMALIZATIONS: Cell<usize> = const { Cell::new(0) };
-    static PROPERTY_NAME_HASH_PROBES: Cell<usize> = const { Cell::new(0) };
-    static PLIST_PROVENANCE_READS: Cell<usize> = const { Cell::new(0) };
-    static INTERVAL_RUN_SYNTAX_REFRESHES: Cell<usize> = const { Cell::new(0) };
-}
-
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
     static INTERVAL_BALANCE_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -1018,6 +1004,14 @@ struct IntervalRun {
     has_syntax_prop: bool,
     plist: IntervalPlist,
     provenance: PlistProvenance,
+    /// How many times this run refreshed its syntax flag. Slice copies the
+    /// total onto the table it returns; a dropped run would hide the call.
+    #[cfg(test)]
+    syntax_refreshes: Cell<usize>,
+    /// Set when normalization emitted this run. The tree that keeps the run
+    /// records the call.
+    #[cfg(test)]
+    normalizations: Cell<usize>,
 }
 
 impl IntervalRun {
@@ -1032,6 +1026,10 @@ impl IntervalRun {
             has_syntax_prop,
             plist,
             provenance: PlistProvenance::Native,
+            #[cfg(test)]
+            syntax_refreshes: Cell::new(0),
+            #[cfg(test)]
+            normalizations: Cell::new(0),
         }
     }
 
@@ -1046,6 +1044,10 @@ impl IntervalRun {
             has_syntax_prop: node.has_syntax_prop,
             plist: node.plist,
             provenance,
+            #[cfg(test)]
+            syntax_refreshes: Cell::new(0),
+            #[cfg(test)]
+            normalizations: Cell::new(0),
         }
     }
 
@@ -1079,7 +1081,7 @@ impl IntervalRun {
 
     fn refresh_cache(&mut self) {
         #[cfg(test)]
-        INTERVAL_RUN_SYNTAX_REFRESHES.with(|refreshes| refreshes.set(refreshes.get() + 1));
+        self.syntax_refreshes.set(self.syntax_refreshes.get() + 1);
         self.has_syntax_prop = IntervalNode::plist_has_syntax_property(self.plist);
     }
 
@@ -1141,6 +1143,8 @@ struct TrackedPlists {
     exposed: FxHashSet<IntervalId>,
     pending_copies: FxHashSet<IntervalId>,
     names: ExposedNameCache,
+    #[cfg(test)]
+    exposure_updates: Cell<usize>,
 }
 
 impl TrackedPlists {
@@ -1170,7 +1174,7 @@ impl TrackedPlists {
 
     fn update_subtree_exposure(&mut self, nodes: &[IntervalNode], id: IntervalId) -> bool {
         #[cfg(test)]
-        SUBTREE_EXPOSURE_UPDATES.with(|updates| updates.set(updates.get() + 1));
+        self.exposure_updates.set(self.exposure_updates.get() + 1);
         let node = &nodes[id.0];
         id.assert_current(node);
         let exposed = self.slots[id.0].provenance.is_exposed()
@@ -1231,6 +1235,22 @@ impl TrackedPlists {
     }
 }
 
+/// Counters for tests that used to read process-wide thread locals. Each
+/// count stays on the tree the test holds, including totals copied off runs
+/// that the operation then drops.
+#[cfg(test)]
+#[derive(Debug, Default)]
+struct IntervalTestCounts {
+    point_lookups: Cell<usize>,
+    provenance_reads: Cell<usize>,
+    exposed_id_loans: Cell<usize>,
+    normalizations: Cell<usize>,
+    syntax_refreshes: Cell<usize>,
+    observation_refreshes: Cell<usize>,
+    syntax_range_searches: Cell<usize>,
+    syntax_ignore_checks: Cell<usize>,
+}
+
 #[derive(Debug, Default)]
 struct IntervalTree {
     root: Option<IntervalId>,
@@ -1242,6 +1262,8 @@ struct IntervalTree {
     tracked_plists: RefCell<Option<Box<TrackedPlists>>>,
     #[cfg(test)]
     exposed_search_visits: Cell<usize>,
+    #[cfg(test)]
+    test_counts: IntervalTestCounts,
     /// Positional last-descent memo for `find_id`: `(start, end, id)` of the most
     /// recently located interval, tagged with the tree version it was valid for.
     /// A lookup that lands inside `[start, end)` returns in O(1) instead of
@@ -1350,6 +1372,8 @@ impl Clone for IntervalTree {
             tracked_plists: RefCell::new(tracking),
             #[cfg(test)]
             exposed_search_visits: Cell::new(0),
+            #[cfg(test)]
+            test_counts: IntervalTestCounts::default(),
             version: AtomicU64::new(0),
             cache_gen: MemoGeneration::default(),
             cache_start: AtomicUsize::new(0),
@@ -1492,7 +1516,9 @@ impl IntervalTree {
 
     fn plist_provenance(&self, id: IntervalId) -> PlistProvenance {
         #[cfg(test)]
-        PLIST_PROVENANCE_READS.with(|reads| reads.set(reads.get() + 1));
+        self.test_counts
+            .provenance_reads
+            .set(self.test_counts.provenance_reads.get() + 1);
         self.tracked_plists
             .borrow()
             .as_deref()
@@ -1602,7 +1628,9 @@ impl IntervalTree {
         match self.tracked_plists.borrow().as_deref() {
             Some(tracked) => {
                 #[cfg(test)]
-                EXPOSED_ID_LOANS.with(|loans| loans.set(loans.get() + 1));
+                self.test_counts
+                    .exposed_id_loans
+                    .set(self.test_counts.exposed_id_loans.get() + 1);
                 f(&tracked.exposed)
             }
             None => f(&FxHashSet::default()),
@@ -1636,7 +1664,9 @@ impl IntervalTree {
         tracked: &TrackedPlists,
     ) -> (ConservativePropertyNames, bool) {
         #[cfg(test)]
-        EXPOSED_ID_LOANS.with(|loans| loans.set(loans.get() + 1));
+        self.test_counts
+            .exposed_id_loans
+            .set(self.test_counts.exposed_id_loans.get() + 1);
         ExposedNameCache::summarize(tracked.exposed.iter().map(|&id| {
             let node = &self.nodes[id];
             (node.plist, node.has_syntax_prop)
@@ -1834,6 +1864,10 @@ impl IntervalTree {
         // Assign after `default()`: a struct-update expression cannot move
         // fields out of a type that implements `Drop`.
         let mut tree = Self::default();
+        #[cfg(test)]
+        tree.test_counts
+            .normalizations
+            .set(runs.iter().map(|run| run.normalizations.get()).sum());
         tree.build_normalized_runs(&runs);
         tree
     }
@@ -1854,8 +1888,6 @@ impl IntervalTree {
     }
 
     fn normalize_runs_impl(runs: &mut Vec<IntervalRun>, preserve_empty: bool) -> Vec<IntervalRun> {
-        #[cfg(test)]
-        INTERVAL_RUN_NORMALIZATIONS.with(|calls| calls.set(calls.get() + 1));
         runs.retain(|run| run.start() < run.end());
         runs.sort_by_key(|run| run.start());
 
@@ -1885,6 +1917,12 @@ impl IntervalTree {
             while normalized.last().is_some_and(IntervalRun::is_empty_plist) {
                 normalized.pop();
             }
+        }
+        // One call, recorded on a run the caller still holds. An empty result
+        // has no run to carry it; callers that build a tree copy the stamp.
+        #[cfg(test)]
+        if let Some(run) = normalized.first_mut() {
+            run.normalizations.set(run.normalizations.get() + 1);
         }
         normalized
     }
@@ -3373,7 +3411,9 @@ impl IntervalTree {
 
     pub(crate) fn find_id(&self, pos: CharPos0) -> Option<(CharPos0, IntervalId)> {
         #[cfg(test)]
-        INTERVAL_POINT_LOOKUPS.with(|lookups| lookups.set(lookups.get() + 1));
+        self.test_counts
+            .point_lookups
+            .set(self.test_counts.point_lookups.get() + 1);
         // Positional last-descent memo (see the `version`/`cache_*` fields): a lookup
         // that lands inside the previously located interval, at the same tree
         // version, returns without re-descending.
@@ -3815,6 +3855,8 @@ enum ConservativePropertyNames {
 struct AssignedPropertyNames {
     identities: FxHashSet<PropertyNameIdentity>,
     membership_mask: u64,
+    #[cfg(test)]
+    probes: Cell<usize>,
 }
 
 impl AssignedPropertyNames {
@@ -3830,7 +3872,7 @@ impl AssignedPropertyNames {
             return false;
         }
         #[cfg(test)]
-        PROPERTY_NAME_HASH_PROBES.with(|probes| probes.set(probes.get() + 1));
+        self.probes.set(self.probes.get() + 1);
         self.identities.contains(&identity)
     }
 }
@@ -3891,6 +3933,21 @@ impl ConservativePropertyNames {
         }
     }
 
+    #[cfg(test)]
+    fn hash_probes(&self) -> usize {
+        match self {
+            Self::Empty => 0,
+            Self::Assigned(assigned) => assigned.probes.get(),
+        }
+    }
+
+    #[cfg(test)]
+    fn reset_hash_probes(&self) {
+        if let Self::Assigned(assigned) = self {
+            assigned.probes.set(0);
+        }
+    }
+
     fn presence(&self, name: Value) -> PropertyNamePresence {
         let is_known = match self {
             Self::Empty => false,
@@ -3921,16 +3978,10 @@ enum ExposedNameSummary {
 }
 
 #[derive(Debug, Default)]
-struct ExposedNameCache(RefCell<Option<Box<ExposedNameSummary>>>);
-
-#[cfg(any(test, feature = "test-support"))]
-thread_local! {
-    static EXPOSED_NAME_INSPECTIONS: Cell<usize> = const { Cell::new(0) };
-}
-
-#[cfg(feature = "test-support")]
-pub fn exposed_name_inspections_for_test() -> usize {
-    EXPOSED_NAME_INSPECTIONS.with(Cell::get)
+struct ExposedNameCache {
+    cached: RefCell<Option<Box<ExposedNameSummary>>>,
+    #[cfg(any(test, feature = "test-support"))]
+    inspections: Cell<usize>,
 }
 
 impl Clone for ExposedNameCache {
@@ -3941,7 +3992,7 @@ impl Clone for ExposedNameCache {
 
 impl ExposedNameCache {
     fn clear(&self) {
-        self.0.borrow_mut().take();
+        self.cached.borrow_mut().take();
     }
 
     fn may_contain_any(
@@ -3996,8 +4047,8 @@ impl ExposedNameCache {
             return None;
         }
         #[cfg(any(test, feature = "test-support"))]
-        EXPOSED_NAME_INSPECTIONS.with(|inspections| inspections.set(inspections.get() + 1));
-        let mut cached = self.0.borrow_mut();
+        self.inspections.set(self.inspections.get() + 1);
+        let mut cached = self.cached.borrow_mut();
         match cached.as_deref_mut() {
             Some(ExposedNameSummary::Observed {
                 names,
@@ -4740,7 +4791,10 @@ impl TextPropertyTable {
     #[inline(never)]
     fn reconcile_plist_observations(&self) {
         #[cfg(test)]
-        PLIST_OBSERVATION_REFRESHES.with(|refreshes| refreshes.set(refreshes.get() + 1));
+        self.intervals
+            .test_counts
+            .observation_refreshes
+            .set(self.intervals.test_counts.observation_refreshes.get() + 1);
         if !self.plist_revisions.exposures_are_current() {
             self.intervals.refresh_exposed_nodes();
             self.plist_revisions.remember_current_exposures();
@@ -5836,7 +5890,10 @@ impl TextPropertyTable {
             .and_then(|hint| Self::nearby_syntax_range_index(ranges, pos, hint.get()))
             .unwrap_or_else(|| {
                 #[cfg(test)]
-                SYNTAX_RANGE_BINARY_SEARCHES.with(|searches| searches.set(searches.get() + 1));
+                self.intervals
+                    .test_counts
+                    .syntax_range_searches
+                    .set(self.intervals.test_counts.syntax_range_searches.get() + 1);
                 ranges.partition_point(|&(_, end)| end <= pos)
             });
         if let Some(hint) = hint {
@@ -6193,7 +6250,10 @@ impl TextPropertyTable {
     #[inline(never)]
     fn prove_ignorable_syntax_properties(&self) -> bool {
         #[cfg(test)]
-        SYNTAX_IGNORE_CAPTURE_CHECKS.with(|checks| checks.set(checks.get() + 1));
+        self.intervals
+            .test_counts
+            .syntax_ignore_checks
+            .set(self.intervals.test_counts.syntax_ignore_checks.get() + 1);
         if collection_reads::is_active() {
             return false;
         }
@@ -7371,6 +7431,19 @@ impl TextPropertyTable {
         if runs.is_empty() {
             return slice;
         }
+        #[cfg(test)]
+        {
+            slice
+                .intervals
+                .test_counts
+                .normalizations
+                .set(runs.iter().map(|run| run.normalizations.get()).sum());
+            slice
+                .intervals
+                .test_counts
+                .syntax_refreshes
+                .set(runs.iter().map(|run| run.syntax_refreshes.get()).sum());
+        }
         slice.interval_tree_present = true;
         *slice.property_names.get_mut() = if source_is_current {
             // A conservative source summary also covers the slice.
@@ -7709,6 +7782,21 @@ impl TextPropertyTable {
     #[doc(hidden)]
     pub fn for_each_root(&self, mut f: impl FnMut(Value)) {
         self.intervals.live_plists(self.intervals.root, &mut f);
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl TextPropertyTable {
+    /// Inspections of the live exposed-name cache. A snapshot clone starts
+    /// again at zero; readers must borrow the table that ran the scan.
+    #[cfg_attr(feature = "test-support", visibility::make(pub))]
+    pub(crate) fn exposed_name_inspections_for_test(&self) -> usize {
+        self.intervals
+            .tracked_plists
+            .borrow()
+            .as_ref()
+            .map(|tracked| tracked.names.inspections.get())
+            .unwrap_or(0)
     }
 }
 

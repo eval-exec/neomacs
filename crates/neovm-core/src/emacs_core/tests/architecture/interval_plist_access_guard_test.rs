@@ -21,6 +21,9 @@ const OPERATIONS: &[&str] = &[
     "text_props_replace",
     "set_node_plist",
     "publish_interval_plists",
+    // Raw interval-plist spines. The name is shared with other GC walks, so
+    // every production ident is frozen. A new caller rejects this inventory.
+    "for_each_root",
 ];
 
 const EXPECTED: &[(&str, &str, usize)] = &[
@@ -45,6 +48,57 @@ const EXPECTED: &[(&str, &str, usize)] = &[
     ("neovm-edit/src/buffer/buffer.rs", "text_props_replace", 1),
     (OWNER, "set_node_plist", 3),
     (OWNER, "publish_interval_plists", 3),
+    (
+        "neovm-display/src/emacs_core/display/xdisp/mod.rs",
+        "for_each_root",
+        1,
+    ),
+    (
+        "neovm-display/src/emacs_core/display/xdisp/mode_line_gc.rs",
+        "for_each_root",
+        1,
+    ),
+    ("neovm-edit/src/buffer/buffer.rs", "for_each_root", 1),
+    ("neovm-edit/src/buffer/buffer_text.rs", "for_each_root", 2),
+    (
+        "neovm-eval/src/emacs_core/lisp/load/mod.rs",
+        "for_each_root",
+        1,
+    ),
+    (
+        "neovm-eval/src/emacs_core/runtime/eval/keyboard/input_method.rs",
+        "for_each_root",
+        1,
+    ),
+    ("neovm-value/src/heap_types.rs", "for_each_root", 2),
+    (
+        "neovm-value/src/heap_types/threading.rs",
+        "for_each_root",
+        1,
+    ),
+    ("neovm-value/src/tagged/gc/census.rs", "for_each_root", 1),
+    (
+        "neovm-value/src/tagged/gc/concurrent.rs",
+        "for_each_root",
+        1,
+    ),
+    ("neovm-value/src/tagged/gc/gc_thread.rs", "for_each_root", 1),
+    (
+        "neovm-value/src/tagged/gc/incremental.rs",
+        "for_each_root",
+        2,
+    ),
+    (
+        "neovm-value/src/tagged/gc/mark_sweep.rs",
+        "for_each_root",
+        5,
+    ),
+    (
+        "neovm-value/src/tagged/gc/publication_roots.rs",
+        "for_each_root",
+        1,
+    ),
+    (OWNER, "for_each_root", 2),
 ];
 
 const PRIVATE_MEMBERS: &[&str] = &[

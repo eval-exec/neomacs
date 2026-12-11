@@ -97,6 +97,7 @@ use super::parse_loop::{
 };
 use super::*;
 use neovm_edit::buffer::{CharPos0, CharRange};
+use std::cell::Cell;
 use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 
 #[cfg(not(any(test, feature = "test-support")))]
@@ -207,6 +208,14 @@ pub struct SyntaxParseCache {
     from_filter: u64,
     /// LRU clock.
     clock: u64,
+    #[cfg(test)]
+    checkouts: Cell<usize>,
+    #[cfg(test)]
+    run_key_searches: Cell<usize>,
+    #[cfg(test)]
+    resume_searches: Cell<usize>,
+    #[cfg(test)]
+    snapshot_insert_searches: Cell<usize>,
 }
 
 impl SyntaxParseCache {
@@ -312,10 +321,10 @@ impl BufferSyntaxParseCache for Buffer {
         &self,
         f: impl FnOnce(&mut SyntaxParseCache, Invalidation) -> R,
     ) -> R {
-        #[cfg(test)]
-        PARSE_CACHE_CHECKOUTS.with(|count| count.set(count.get() + 1));
         self.with_syntax_parse_body(|slot, invalidation| {
             let cache = cache_from_slot(slot);
+            #[cfg(test)]
+            cache.checkouts.set(cache.checkouts.get() + 1);
             cache.apply_invalidation(invalidation);
             f(cache, invalidation)
         })
@@ -327,11 +336,6 @@ impl BufferSyntaxParseCache for Buffer {
                 .is_some_and(|cache| cache.has_run_from(from_char))
         })
     }
-}
-
-#[cfg(test)]
-thread_local! {
-    static PARSE_CACHE_CHECKOUTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
@@ -349,13 +353,6 @@ fn from_filter_bit(from_char: usize) -> u64 {
 /// A knob's value + 1 (0 = not read yet).
 static CHUNK: AtomicUsize = AtomicUsize::new(0);
 static MIN_SPAN: AtomicUsize = AtomicUsize::new(0);
-
-#[cfg(test)]
-thread_local! {
-    static L1_RESUME_SEARCHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    static L1_RUN_KEY_SEARCHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    static L1_SNAPSHOT_INSERT_SEARCHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
 
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
@@ -993,7 +990,7 @@ enum Found {
 impl SyntaxParseCache {
     fn find_run(&self, key: &RunKey) -> Option<usize> {
         #[cfg(test)]
-        L1_RUN_KEY_SEARCHES.set(L1_RUN_KEY_SEARCHES.get() + 1);
+        self.run_key_searches.set(self.run_key_searches.get() + 1);
         self.runs.iter().position(|run| run.key == *key)
     }
 
@@ -1031,7 +1028,7 @@ impl SyntaxParseCache {
                 run.snaps.len()
             } else {
                 #[cfg(test)]
-                L1_RESUME_SEARCHES.with(|searches| searches.set(searches.get() + 1));
+                self.resume_searches.set(self.resume_searches.get() + 1);
                 run.snaps.partition_point(|snap| snap.char_pos < to_char)
             };
             if below > 0 {
@@ -1161,7 +1158,8 @@ impl SyntaxParseCache {
                 last
             } else {
                 #[cfg(test)]
-                L1_SNAPSHOT_INSERT_SEARCHES.with(|searches| searches.set(searches.get() + 1));
+                self.snapshot_insert_searches
+                    .set(self.snapshot_insert_searches.get() + 1);
                 run.snaps
                     .partition_point(|known| known.char_pos < snap.char_pos)
             };

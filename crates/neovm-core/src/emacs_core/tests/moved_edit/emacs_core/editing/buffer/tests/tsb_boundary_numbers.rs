@@ -21,8 +21,6 @@ fn tsb_constrain_to_field_validates_lazy_property_probe_positions() {
 
 #[test]
 fn tsb_constrain_to_field_checks_exposed_property_names_together() {
-    use neovm_value::value::text_props::exposed_name_inspections_for_test;
-
     let mut eval = crate::test_utils::new_context();
     eval.eval_str(
         r#"(progn
@@ -42,9 +40,20 @@ fn tsb_constrain_to_field_checks_exposed_property_names_together() {
             .expect("constrain-to-field succeeds")
     };
     assert_eq!(constrain(&mut eval), Value::fixnum(6));
-    let before = exposed_name_inspections_for_test();
+    let before = eval
+        .edit
+        .buffers
+        .current_buffer()
+        .expect("live field buffer")
+        .text_props_exposed_name_inspections_for_test();
     assert_eq!(constrain(&mut eval), Value::fixnum(6));
-    let inspections = exposed_name_inspections_for_test() - before;
+    let inspections = eval
+        .edit
+        .buffers
+        .current_buffer()
+        .expect("live field buffer")
+        .text_props_exposed_name_inspections_for_test()
+        - before;
 
     for name in ["field", "category"] {
         eval.eval_str(&format!("(setcar live-field-plist '{name})"))
