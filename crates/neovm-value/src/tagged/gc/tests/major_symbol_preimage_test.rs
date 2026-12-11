@@ -537,9 +537,9 @@ fn major_symbol_generic_cons_write_retraces_current_children_before_sweep() {
             // Some(value), so this is defensive coverage of that public API.
             unsafe {
                 if is_cdr {
-                    (*(owner.xcons_ptr() as *mut ConsCell)).set_cdr(key);
+                    (*(owner.xcons_ptr() as *mut ConsCell)).store_cdr_for_gc_test(key);
                 } else {
-                    (*(owner.xcons_ptr() as *mut ConsCell)).set_car(key);
+                    (*(owner.xcons_ptr() as *mut ConsCell)).store_car_for_gc_test(key);
                 }
             }
             restore_scratch_gc_roots(roots.0);

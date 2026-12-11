@@ -331,6 +331,12 @@ const TLS_CLASSIFICATION: &[(&str, &str, TlsClass)] = &[
         "BYTECODE_DATA_ACCESS_COUNT",
         TlsClass::SourceOnly,
     ),
+    // The late-allocation fixture holds only a report sender in test builds.
+    (
+        "neovm-value/src/value/mod.rs",
+        "LATE_ALLOCATION_DROP",
+        TlsClass::SourceOnly,
+    ),
     (
         "neovm-value/src/string_pos_cache.rs",
         "CACHE",
@@ -451,12 +457,6 @@ const TLS_CLASSIFICATION: &[(&str, &str, TlsClass)] = &[
     ),
     (BINARY_CENSUS, "CURRENT_PARKER", TlsClass::CarrierIntrinsic),
     (BINARY_CENSUS, "CURRENT_PASS", TlsClass::CarrierIntrinsic),
-    // sqlite/mod.rs:71/80 world_state_placeholder + swap_world_state (both maps).
-    (
-        "neovm-system/src/emacs_core/system/sqlite/mod.rs",
-        "DB_HANDLES",
-        TlsClass::CarrierIntrinsic,
-    ),
     (
         "neovm-eval/src/emacs_core/runtime/jit/bg.rs",
         "DEFERRED",
@@ -1077,12 +1077,6 @@ const TLS_CLASSIFICATION: &[(&str, &str, TlsClass)] = &[
         "RELEASE_REVALIDATION_EMITTED",
         TlsClass::SourceOnly,
     ),
-    // sqlite/mod.rs:80/85 swap_world_state swaps the result-set map.
-    (
-        "neovm-system/src/emacs_core/system/sqlite/mod.rs",
-        "RESULT_SETS",
-        TlsClass::CarrierIntrinsic,
-    ),
     (
         "neovm-eval/src/emacs_core/runtime/jit/compile/lowering.rs",
         "RETAG_COUNT",
@@ -1580,7 +1574,7 @@ const ENCLOSING_TEST_GATES: &[EnclosingTestGate] = &[
     EnclosingTestGate {
         root_file: "neovm-eval/src/lib.rs",
         file: "neovm-eval/src/emacs_core/runtime/jit/aot.rs",
-        line: 5920,
+        line: 5928,
         cfg: "#[cfg(any(test, feature = \"test-support\"))]",
         module: "emacs_core::jit::aot::test_support",
         resolved_files: &[

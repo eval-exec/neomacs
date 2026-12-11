@@ -2661,7 +2661,7 @@ fn nmjit_ssa_r7_stack_charge_prefix_evict_parity_rejections_and_owner_exec() {
     ctx.obarray
         .set_symbol_function("s32-owner-driver", thread_fn_val);
     // One cold call on Main populates `iterative_admission` (heat == 1, NOT
-    // compiled yet!) so `VmExec` admits `s32-owner-ssa` owner-locally and the
+    // compiled yet!) so the serial owner admits `s32-owner-ssa` owner-locally and the
     // two parallel owner threads cross `hot_threshold` and compile via SSA
     // outside `RunAccess` (`Mode::NativeStopped`).
     let _ = eval_printed(&mut ctx, "(s32-owner-ssa 4 3 10)");
@@ -2933,58 +2933,119 @@ fn nmjit_ssa_s1_keeper_stop_during_owner_compile_completes_promptly() {
     ctx.green_teardown();
 }
 
-/// S1(c): Forced `RendezvousError::Busy` from `nmjit_run_outside_run_access`
-/// fails closed: never swallowed as `Ok(None)`, default `VmPoll` fails closed,
-/// and `VmExec` aborts with `EngineFault::Poll(Busy)` without interpreting.
+/// S1(c): Forced `RendezvousError::Busy` from the outside-`RunAccess` compile
+/// fails closed: the owner's `OwnerNmjitPoll` (`OwnerPoll`) over a section
+/// that cannot leave `RunAccess` refuses without running the compile inline,
+/// and the registry never swallows the refusal as `Ok(None)`.
 #[test]
 fn nmjit_ssa_s1_forced_busy_from_outside_run_access_fails_closed() {
-    use crate::emacs_core::eval::parallel_exec::frames::FrameArena;
-    use crate::emacs_core::eval::parallel_exec::vm::VmPoll;
+    use crate::emacs_core::eval::Context;
+    use crate::emacs_core::eval::parallel_entry::owner_book::RegionClosed;
+    use crate::emacs_core::eval::parallel_exec::frames::NmjitRootSource;
+    use crate::emacs_core::eval::parallel_exec::owner_ports::{
+        OwnerNmjitPoll, OwnerPoll, OwnerSerial,
+    };
     use crate::emacs_core::jit::RuntimeStateTieringExt as _;
     use crate::emacs_core::jit::parallel::NmjitRegistryError;
-    use neovm_value::tagged::gc::{NumericClass, PollOutcome};
+    use neovm_value::error::Flow;
+    use neovm_value::tagged::gc::{HeapIdentity, Mutator, PollOutcome};
+    use neovm_value::tagged::transport::SharedRoot;
 
-    struct DefaultVmPoll;
-    impl VmPoll for DefaultVmPoll {
-        fn vm_back_edge(&mut self, _: &FrameArena) -> Result<PollOutcome, RendezvousError> {
-            Ok(PollOutcome::Continue)
+    /// An owner section that is not between tickets: its book cannot close
+    /// for a publication, so nothing that publishes the owner's roots may
+    /// proceed.
+    struct AttachedSection {
+        heap: HeapIdentity,
+    }
+    impl OwnerSerial for AttachedSection {
+        fn heap(&self) -> HeapIdentity {
+            self.heap
         }
-        fn vm_call(&mut self, _: &FrameArena) -> Result<PollOutcome, RendezvousError> {
-            Ok(PollOutcome::Continue)
+        fn close_book(&mut self) -> Result<RegionClosed, RendezvousError> {
+            Err(RendezvousError::Busy)
         }
-        fn serial_request(&mut self, _: &FrameArena) -> Result<PollOutcome, RendezvousError> {
-            Ok(PollOutcome::Continue)
-        }
-        fn vm_refill(
+        fn poll_running(
             &mut self,
-            _: &FrameArena,
-            _: NumericClass,
+            _closed: &RegionClosed,
+            _poll: impl FnOnce(
+                &mut Mutator<'_>,
+                &mut dyn FnMut() -> Result<Vec<SharedRoot>, RendezvousError>,
+            ) -> Result<PollOutcome, RendezvousError>,
+            _roots: impl FnMut() -> Result<Vec<SharedRoot>, RendezvousError>,
         ) -> Result<PollOutcome, RendezvousError> {
-            Ok(PollOutcome::Continue)
+            unreachable!("no poll without a closed book")
+        }
+        fn native_extent_running(
+            &mut self,
+            _closed: &RegionClosed,
+            _roots: &[SharedRoot],
+            _body: &mut dyn FnMut(),
+        ) -> Result<(), RendezvousError> {
+            unreachable!("no native extent without a closed book")
+        }
+        fn poll_word_load(&mut self) -> Result<u64, RendezvousError> {
+            Err(RendezvousError::Busy)
+        }
+        fn interrupt_pending(&mut self, _ctx: &Context) -> bool {
+            false
+        }
+        fn has_pending_quit_for_nmjit(&mut self) -> bool {
+            false
+        }
+        fn deliver_interrupt(
+            &mut self,
+            _ctx: &mut Context,
+            _roots: &[SharedRoot],
+            _closed: &RegionClosed,
+        ) -> Result<(), Flow> {
+            unreachable!("no interrupt delivery without a closed book")
         }
     }
 
-    // 1. Default `VmPoll::nmjit_run_outside_run_access` fails closed with `Busy`
-    //    without invoking `body`.
-    let mut default_poll = DefaultVmPoll;
-    let arena = FrameArena::new(64);
+    /// A root source with nothing to publish.
+    struct NoRoots;
+    impl NmjitRootSource for NoRoots {
+        fn engine_roots(&self, _heap: HeapIdentity) -> Result<Vec<SharedRoot>, RendezvousError> {
+            Ok(Vec::new())
+        }
+        unsafe fn publish_with_native(
+            &self,
+            _heap: HeapIdentity,
+            _last_anchor: *const crate::emacs_core::jit::parallel::NativeFrameAnchor,
+            _registry: &crate::emacs_core::jit::parallel::NmjitCodeRegistry,
+            _out: &mut Vec<SharedRoot>,
+        ) -> Result<(), RendezvousError> {
+            Ok(())
+        }
+    }
+
+    let mut ctx = green_context();
+    ctx.ensure_live_parallel_era().unwrap();
+    let registry = ctx.live_era_nmjit_registry().unwrap();
+
+    // 1. The owner's `OwnerNmjitPoll` fails closed with `Busy` without
+    //    invoking `body`, and so does its safepoint.
+    let mut poll = OwnerPoll::new(std::rc::Rc::new(std::cell::RefCell::new(AttachedSection {
+        heap: registry.heap_identity(),
+    })));
     let mut ran = false;
     let mut body = || {
         ran = true;
     };
-    let err = default_poll.nmjit_run_outside_run_access(&arena, &mut body);
+    let err = poll.run_outside_run_access(&NoRoots, &mut body);
     assert_eq!(err, Err(RendezvousError::Busy));
-    assert!(
-        !ran,
-        "default fail-closed VmPoll must NOT run compile inline"
-    );
+    assert!(!ran, "a refused owner poll must NOT run the compile inline");
+    let mut built = false;
+    let safepoint = poll.safepoint(&mut |_heap| {
+        built = true;
+        Ok(Vec::new())
+    });
+    assert_eq!(safepoint, Err(RendezvousError::Busy));
+    assert!(!built, "a refused safepoint builds no roots");
 
     // 2. `lookup_or_compile_loop_fast_outside_run_access` propagates
     //    `RendezvousError::Busy` as `Err(NmjitRegistryError::Rendezvous(Busy))`
     //    (NEVER swallowed as `Ok(None)`!).
-    let mut ctx = green_context();
-    ctx.ensure_live_parallel_era().unwrap();
-    let registry = ctx.live_era_nmjit_registry().unwrap();
     let (fn_val, _fn_bc) = make_bc_fn(
         2,
         0,
@@ -4213,6 +4274,9 @@ fn nmjit_ssa_sqrt_per_callee_guard_unrelated_fset_owner_first_and_yield_deopt() 
     // native `on_poll` calls `green_yield()`, lets the peer run `(fset 'sqrt ...)`,
     // and then immediately returns `NmjitPollStatus::Deopt` so the VERY SAME
     // loop invocation resumes in the VM and returns `100.0`!
+    // Suppress stress GC during the 2M-iteration post-deopt VM tail (otherwise
+    // 2M synchronous collections turn this 0.1s test into a 340s stall).
+    ctx.gc_stress = false;
     let polls_before = ctx
         .parallel_turn_stats_snapshot()
         .expect("open era")

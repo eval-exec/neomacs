@@ -68,20 +68,40 @@ const _: () = {
     assert!(MIN_FAIRNESS_SLICE_FLOOR.as_nanos() > 0);
 };
 
+/// Consecutive quiescent `BetweenCommands` boundaries where an observation
+/// certificate remains held before surfacing a loud leak diagnostic and
+/// activating exponential backoff (B16).
+pub(crate) const OBS_CERT_LEAK_WARNING_THRESHOLD: u32 = 8;
+
+/// Upper bound on quiescent `BetweenCommands` boundaries skipped between
+/// probes once a leaked observation certificate triggers exponential backoff.
+pub(crate) const OBS_CERT_BACKOFF_MAX_SKIPS: u32 = 64;
+
+/// Process-wide diagnostic counter incremented whenever
+/// `OBS_CERT_LEAK_WARNING_THRESHOLD` consecutive `ObservationCertificatesHeld`
+/// deferrals fire at `BetweenCommands`.
+static OBS_CERT_LEAK_WARNINGS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+#[cfg(test)]
+pub(crate) fn obs_cert_leak_warnings_for_test() -> usize {
+    OBS_CERT_LEAK_WARNINGS.load(Ordering::Relaxed)
+}
+
 /// Permanent conservative refusal recorded on [`ParallelActivationState::Refused`].
 ///
 /// Only structural invariants that cannot heal during a session belong here
-/// (E7-P.2 R2). Transient or resource-bounded failures (`NotSeatedMain`,
-/// `KeeperStartFailed`, `GcBusy`, `LegacyJitBusy`, `NativeActivation`,
+/// (E7-P.2 R2, B16). Every heap object kind (B14a/b/c) is admitted directly
+/// and transient holds (`ObservationCertificatesHeld`, `GcBusy`,
+/// `NotSeatedMain`, `KeeperStartFailed`, `LegacyJitBusy`, `NativeActivation`,
 /// `OpenEraFailed`, etc.) keep [`ParallelActivationState::PendingUpgrade`] and
 /// retry at the next quiescent `BetweenCommands` boundary.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ActivationRefusal {
-    /// The session is hosted (GUI or TUI): parallel owners have no host route.
-    HostedSession,
     NotGreenWorld,
-    HeapUnsupported,
     LegacyJitWithdrawalImpossible,
+    HeapInvariantViolated,
+    ObservationCertificateReleaseSurvivor,
 }
 
 /// Classification of a [`LiveEraOpenError`] at `BetweenCommands`.
@@ -97,17 +117,19 @@ pub(crate) enum EraOpenErrorClass {
 pub(crate) const fn classify_era_open_error(err: LiveEraOpenError) -> EraOpenErrorClass {
     match err {
         // Structural session invariants that cannot heal within a session:
-        LiveEraOpenError::HostedSession => {
-            EraOpenErrorClass::Permanent(ActivationRefusal::HostedSession)
-        }
-        LiveEraOpenError::HeapUnsupported => {
-            EraOpenErrorClass::Permanent(ActivationRefusal::HeapUnsupported)
-        }
         LiveEraOpenError::LegacyJitWithdrawalFailed => {
             EraOpenErrorClass::Permanent(ActivationRefusal::LegacyJitWithdrawalImpossible)
         }
+        LiveEraOpenError::HeapInvariantViolated => {
+            EraOpenErrorClass::Permanent(ActivationRefusal::HeapInvariantViolated)
+        }
+        LiveEraOpenError::ObservationCertificateReleaseSurvivor(_) => {
+            EraOpenErrorClass::Permanent(ActivationRefusal::ObservationCertificateReleaseSurvivor)
+        }
         // Transient / resource-bounded conditions that can heal on a later
-        // quiescent `BetweenCommands` boundary:
+        // quiescent `BetweenCommands` boundary (B16: live observation
+        // certificates are temporary borrows; a leak surfaces loudly via
+        // `OBS_CERT_LEAK_WARNING_THRESHOLD` instead of wedging the session):
         LiveEraOpenError::NotSeatedMain
         | LiveEraOpenError::NotSolo
         | LiveEraOpenError::GcBusy
@@ -115,6 +137,8 @@ pub(crate) const fn classify_era_open_error(err: LiveEraOpenError) -> EraOpenErr
         | LiveEraOpenError::Closing
         | LiveEraOpenError::SeatPark
         | LiveEraOpenError::DrainFailed
+        | LiveEraOpenError::DisplayAuthorityBusy
+        | LiveEraOpenError::ObservationCertificatesHeld
         | LiveEraOpenError::TransferFailed
         | LiveEraOpenError::KeeperStartFailed
         | LiveEraOpenError::OpenEraFailed
@@ -148,7 +172,10 @@ pub(crate) struct BetweenCommandsActivation {
 /// activation (E7-P §1.3). No boolean flags.
 pub(crate) enum ParallelActivationState {
     Inactive,
-    PendingUpgrade,
+    PendingUpgrade {
+        obs_cert_deferrals: u32,
+        obs_cert_skip_remaining: u32,
+    },
     Active(BetweenCommandsActivation),
     Refused(ActivationRefusal),
 }
@@ -181,7 +208,7 @@ impl ParallelActivationState {
     pub(crate) fn tag(&self) -> ParallelActivationTag {
         match self {
             Self::Inactive => ParallelActivationTag::Inactive,
-            Self::PendingUpgrade => ParallelActivationTag::PendingUpgrade,
+            Self::PendingUpgrade { .. } => ParallelActivationTag::PendingUpgrade,
             Self::Active(_) => ParallelActivationTag::Active,
             Self::Refused(_) => ParallelActivationTag::Refused,
         }
@@ -304,7 +331,10 @@ impl Context {
     pub(crate) fn arm_pending_parallel_upgrade(&self) {
         let mut state = self.world_lease().lock_parallel_activation();
         if matches!(*state, ParallelActivationState::Inactive) {
-            *state = ParallelActivationState::PendingUpgrade;
+            *state = ParallelActivationState::PendingUpgrade {
+                obs_cert_deferrals: 0,
+                obs_cert_skip_remaining: 0,
+            };
             self.world_lease()
                 .set_parallel_activation_tag_raw(ParallelActivationTag::PendingUpgrade as u8);
             self.world_lease().set_parallel_activation_fast(true);
@@ -426,6 +456,27 @@ impl Context {
             return;
         }
 
+        // B16 / MEDIUM-2: honor exponential backoff skips while a leaked
+        // pinned observation certificate remains live. Releasable memo
+        // certificates (re-leased by redisplay) do not count, so clearing the
+        // pinned certificate resumes activation on the very next quiescent
+        // boundary without waiting for the backoff countdown to expire.
+        {
+            let mut state = self.world_lease().lock_parallel_activation();
+            if let ParallelActivationState::PendingUpgrade {
+                obs_cert_skip_remaining,
+                ..
+            } = &mut *state
+                && *obs_cert_skip_remaining > 0
+            {
+                if self.tagged_heap.has_live_pinned_observation_certificates() {
+                    *obs_cert_skip_remaining -= 1;
+                    return;
+                }
+                *obs_cert_skip_remaining = 0;
+            }
+        }
+
         // Start Green runtime if Main has not started it yet. Transient startup
         // or resource failures keep `PendingUpgrade` and retry on the next
         // quiescent `BetweenCommands` boundary (E7-P.2 R2).
@@ -474,16 +525,66 @@ impl Context {
                     self.record_activation_refusal(refusal);
                 }
                 EraOpenErrorClass::Transient => {
-                    tracing::debug!(
-                        ?err,
-                        "E7-P.2 BetweenCommands era open transiently deferred; keeping PendingUpgrade"
-                    );
+                    if matches!(err, LiveEraOpenError::ObservationCertificatesHeld) {
+                        let (count, backoff_skips) = {
+                            let mut state = self.world_lease().lock_parallel_activation();
+                            if let ParallelActivationState::PendingUpgrade {
+                                obs_cert_deferrals,
+                                obs_cert_skip_remaining,
+                            } = &mut *state
+                            {
+                                *obs_cert_deferrals = obs_cert_deferrals.saturating_add(1);
+                                let skips =
+                                    if *obs_cert_deferrals >= OBS_CERT_LEAK_WARNING_THRESHOLD {
+                                        let shift = (*obs_cert_deferrals
+                                            - OBS_CERT_LEAK_WARNING_THRESHOLD)
+                                            .min(6);
+                                        (1u32 << shift).min(OBS_CERT_BACKOFF_MAX_SKIPS)
+                                    } else {
+                                        0
+                                    };
+                                *obs_cert_skip_remaining = skips;
+                                (*obs_cert_deferrals, skips)
+                            } else {
+                                (0, 0)
+                            }
+                        };
+                        if count >= OBS_CERT_LEAK_WARNING_THRESHOLD {
+                            OBS_CERT_LEAK_WARNINGS.fetch_add(1, Ordering::Relaxed);
+                            tracing::error!(
+                                consecutive_deferrals = count,
+                                backoff_skips,
+                                "B16: CollectionReads observation certificate held across consecutive BetweenCommands boundaries (probable leaked certificate); backing off probes while keeping PendingUpgrade for retry once released"
+                            );
+                        } else {
+                            tracing::debug!(
+                                consecutive_deferrals = count,
+                                "B16: BetweenCommands era open transiently deferred by live observation certificate; keeping PendingUpgrade"
+                            );
+                        }
+                    } else {
+                        {
+                            let mut state = self.world_lease().lock_parallel_activation();
+                            if let ParallelActivationState::PendingUpgrade {
+                                obs_cert_deferrals,
+                                obs_cert_skip_remaining,
+                            } = &mut *state
+                            {
+                                *obs_cert_deferrals = 0;
+                                *obs_cert_skip_remaining = 0;
+                            }
+                        }
+                        tracing::debug!(
+                            ?err,
+                            "E7-P.2 BetweenCommands era open transiently deferred; keeping PendingUpgrade"
+                        );
+                    }
                 }
             },
         }
     }
 
-    fn record_activation_refusal(&self, refusal: ActivationRefusal) {
+    pub(super) fn record_activation_refusal(&self, refusal: ActivationRefusal) {
         tracing::warn!(
             ?refusal,
             "E7-P.2 BetweenCommands activation permanently refused; falling back to Baton"
@@ -514,11 +615,14 @@ impl Context {
         }
         let control = seat.control();
 
-        // MEDIUM #7 / Q-A: lock-free fast path — 1 Acquire load on RingWaiter
-        // + 1 Acquire load on `parallel_count`, zero mutex locks and zero
-        // clock reads when no parallel owner is queued or live.
+        // MEDIUM #7 / Q-A + Step 11 P3 Condition 4: lock-free fast path —
+        // Acquire loads on `RingWaiter`, `pending_host_service_fast`, and
+        // `parallel_count`, zero mutex locks and zero clock reads when no
+        // parallel owner is queued, pending host service, or live.
         let waiter_raised = control.era_ring_waiter_raised_fast();
-        if !waiter_raised && control.live_parallel_participant_count_fast() == 0 {
+        let service_pending = control.has_pending_host_service();
+        if !waiter_raised && !service_pending && control.live_parallel_participant_count_fast() == 0
+        {
             return Ok(());
         }
 
@@ -527,7 +631,7 @@ impl Context {
             BurstYield,
             FairnessSlice(Duration),
         }
-        let action = if waiter_raised {
+        let action = if waiter_raised || service_pending {
             FairnessAction::BurstYield
         } else {
             let mut state = self.world_lease().lock_parallel_activation();
@@ -616,17 +720,6 @@ impl Context {
     #[doc(hidden)]
     pub fn legacy_jit_withdrawn_for_test(&self) -> bool {
         self.legacy_jit_withdrawn()
-    }
-
-    /// Whether parallel activation is permanently refused because the
-    /// session is hosted (C4c scope line).
-    #[cfg(any(test, feature = "test-support"))]
-    #[doc(hidden)]
-    pub fn parallel_activation_refused_for_hosted_session_for_test(&self) -> bool {
-        matches!(
-            &*self.world_lease().lock_parallel_activation(),
-            ParallelActivationState::Refused(ActivationRefusal::HostedSession)
-        )
     }
 
     #[cfg(test)]

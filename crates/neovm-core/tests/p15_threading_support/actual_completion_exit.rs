@@ -91,6 +91,19 @@ enum GroupTurn {
     Collecting,
 }
 
+/// Compile-only mirror of `era_turn::TurnCell`. `GroupTurn` is stored here so
+/// `completion_exit` can read it with `turn.get()` and cannot assign the enum
+/// directly.
+struct TurnCell {
+    turn: GroupTurn,
+}
+
+impl TurnCell {
+    fn get(&self) -> GroupTurn {
+        self.turn
+    }
+}
+
 #[derive(Clone)]
 struct GroupRequestSender(PhantomData<Rc<()>>);
 
@@ -105,12 +118,31 @@ struct GroupPort(PhantomData<Rc<()>>);
 struct EraLink {
     requester: Option<GroupRequestSender>,
     port: Option<GroupPort>,
-    turn: GroupTurn,
+    turn: TurnCell,
 }
 
 enum EraState {
     SoloActive,
     EraOpen(EraLink),
+}
+
+/// Compile-only mirror of `era_turn::EraSlot`. `completion_exit` reads the
+/// era through `link_mut` and `get` instead of matching the field.
+struct EraSlot {
+    state: EraState,
+}
+
+impl EraSlot {
+    fn link_mut(&mut self) -> Option<&mut EraLink> {
+        match &mut self.state {
+            EraState::EraOpen(link) => Some(link),
+            EraState::SoloActive => None,
+        }
+    }
+
+    fn get(&self) -> &EraState {
+        &self.state
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -138,7 +170,7 @@ struct Wake;
 struct SchedulerState {
     closing: bool,
     waits: WaitMap,
-    era: EraState,
+    era: EraSlot,
     senders: BTreeMap<ThreadKey, ()>,
     physical: BTreeMap<ThreadKey, OwnerLocation>,
 }
@@ -149,11 +181,18 @@ impl SchedulerState {
     }
 
     fn set_era_turn(&mut self, turn: GroupTurn) {
-        let EraState::EraOpen(era) = &mut self.era else {
+        let Some(era) = self.era.link_mut() else {
             std::process::abort();
         };
-        era.turn = turn;
+        era.turn = TurnCell { turn };
     }
+}
+
+/// Compile-only mirror of the production drop guard. `completion_exit`
+/// builds one around `remove_key` and drops it after the state guard.
+struct EraReceiverDrop<'a> {
+    control: &'a Control,
+    key: ThreadKey,
 }
 
 pub(crate) struct Control {
@@ -180,6 +219,21 @@ impl Control {
 
     fn wake_locked(_: &mut SchedulerState, _: ThreadKey) {
         unreachable!("compile-only wake under scheduler lock")
+    }
+
+    fn verify_invariants(_: &SchedulerState) -> Result<(), SchedulerIndexInconsistency> {
+        unreachable!("compile-only invariant check")
+    }
+
+    fn should_deliver_main_deadlock_on_exit_locked(_: &SchedulerState) -> bool {
+        unreachable!("compile-only main deadlock exit classification")
+    }
+
+    fn record_main_deadlock_locked(
+        _: &mut SchedulerState,
+        _: Result<(), SchedulerIndexInconsistency>,
+    ) {
+        unreachable!("compile-only main deadlock record")
     }
 
     fn pick(_: &mut SchedulerState) -> Option<(ThreadKey, Option<Instant>)> {

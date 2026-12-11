@@ -150,11 +150,8 @@ pub fn parse_kbd_string(desc: &str) -> Result<Value, String> {
 pub fn key_events_from_designator(designator: &Value) -> Result<Vec<KeyEvent>, KeyDesignatorError> {
     match designator.kind() {
         ValueKind::String => {
-            // For strings used as key sequences (define-key, lookup-key, etc.),
-            // each character IS a key event — no kbd-style text parsing.
-            // Decode the original Lisp-string bytes directly so raw unibyte
-            // meta bytes like "\M-v" survive intact instead of turning into
-            // U+FFFD via lossy UTF-8 conversion.
+            // Keep the legacy keyboard macro decoding. The keymap APIs use
+            // keymap_string_events for their distinct multibyte contract.
             decode_string_key_events(designator).map_err(KeyDesignatorError::Parse)
         }
         ValueKind::Veclike(VecLikeType::Vector) => {
@@ -162,6 +159,47 @@ pub fn key_events_from_designator(designator: &Value) -> Result<Vec<KeyEvent>, K
         }
         _other => Err(KeyDesignatorError::WrongType(*designator)),
     }
+}
+
+/// Decode a string key sequence for GNU define-key and lookup-key. Only
+/// unibyte strings use the high bit as Meta. Multibyte characters, including
+/// Emacs byte8 characters, retain their full event code.
+pub(crate) fn keymap_string_events(string: &neovm_value::heap_types::LispString) -> Vec<Value> {
+    let mut bytes = string.as_bytes();
+    if !string.is_multibyte() {
+        return bytes
+            .iter()
+            .map(|&byte| {
+                let code = if byte & 0x80 != 0 {
+                    CHAR_META | i64::from(byte & 0x7f)
+                } else {
+                    i64::from(byte)
+                };
+                Value::fixnum(code)
+            })
+            .collect();
+    }
+
+    let mut events = Vec::with_capacity(string.schars());
+    while !bytes.is_empty() {
+        let (character, len) = neovm_value::emacs_char::string_char(bytes);
+        events.push(Value::fixnum(i64::from(character.code())));
+        bytes = &bytes[len..];
+    }
+    events
+}
+
+/// Decode a key-binding designator with the keymap string rules.
+#[doc(hidden)]
+pub fn keymap_events_from_designator(designator: &Value) -> Result<Vec<Value>, KeyDesignatorError> {
+    if let Some(string) = designator.as_lisp_string() {
+        return Ok(keymap_string_events(string));
+    }
+    let events = key_events_from_designator(designator)?;
+    Ok(events
+        .iter()
+        .map(super::keymap_lookup::key_event_to_emacs_event)
+        .collect())
 }
 
 fn decode_encoded_key_events(encoded: &Value) -> Result<Vec<KeyEvent>, String> {

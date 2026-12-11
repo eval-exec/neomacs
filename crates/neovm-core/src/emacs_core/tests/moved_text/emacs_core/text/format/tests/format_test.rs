@@ -1,17 +1,10 @@
 use super::*;
-use std::fmt;
-
-use neovm_value::error::LispCondition;
-use neovm_value::error::{Flow, signal};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::emacs_core::autoload::is_autoload_value;
 use crate::emacs_core::format_time_entries::builtin_format_time_string;
 use neovm_value::value::Value;
 
 use crate::test_utils::{eval_with_ldefs_boot_autoloads, runtime_startup_eval_all};
-
-use neovm_text::emacs_core::format::*;
 
 #[test]
 fn format_spec_bootstrap_matches_gnu_elisp() {

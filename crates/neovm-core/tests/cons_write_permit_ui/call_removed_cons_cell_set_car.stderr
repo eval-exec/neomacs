@@ -1,0 +1,11 @@
+error[E0599]: no method named `set_car` found for reference `&ConsCell` in the current scope
+ --> tests/cons_write_permit_ui/call_removed_cons_cell_set_car.rs:6:14
+  |
+6 |         cell.set_car(val);
+  |              ^^^^^^^ method not found in `&ConsCell`
+
+error[E0599]: no method named `set_cdr` found for reference `&ConsCell` in the current scope
+ --> tests/cons_write_permit_ui/call_removed_cons_cell_set_car.rs:7:14
+  |
+7 |         cell.set_cdr(val);
+  |              ^^^^^^^ method not found in `&ConsCell`

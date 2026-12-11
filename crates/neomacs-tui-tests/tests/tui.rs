@@ -26,6 +26,7 @@ mod extended_keysyms;
 mod fontset_family_only;
 mod frame_bar_parameters;
 mod frame_focus;
+mod hosted_parallel_opt_in;
 mod idle_timer_output;
 mod kill_emacs_shutdown;
 #[path = "minibuffer_quit_cleanup.rs"]
@@ -276,3 +277,6 @@ mod continuation_window_start_oracle;
 
 #[path = "redisplay_swallow_events_oracle.rs"]
 mod redisplay_swallow_events_oracle;
+
+#[path = "issue_963_overlay_string_posn_tui_oracle.rs"]
+mod issue_963_overlay_string_posn_tui_oracle;

@@ -596,6 +596,7 @@ fn named_font_info_opens_thin_only_family_without_weakening_find_font() {
             last_request: Rc::new(RefCell::new(None)),
             matched: Some(ResolvedFontSpecMatch {
                 coverage_handle: None,
+                driver: None,
                 foundry: None,
                 family: LispString::from_utf8("Thin Only Mono"),
                 registry: Some(LispString::from_utf8("iso10646-1")),
@@ -758,6 +759,7 @@ fn font_info_opens_a_native_entity_without_a_file() {
     }));
     let entity = build_font_entity_for_spec_match(&ResolvedFontSpecMatch {
         coverage_handle: None,
+        driver: None,
         foundry: None,
         family: LispString::from_utf8("Menlo"),
         registry: Some(LispString::from_utf8("iso10646-1")),
@@ -802,6 +804,7 @@ fn find_font_eval_requests_exact_registry_match_from_display_host() {
         last_request: Rc::clone(&last_request),
         matched: Some(ResolvedFontSpecMatch {
             coverage_handle: None,
+            driver: None,
             foundry: None,
             family: LispString::from_utf8("Noto Sans Mono CJK SC"),
             registry: Some(LispString::from_utf8("iso10646-1")),
@@ -880,6 +883,7 @@ fn find_font_eval_returns_gnu_canonical_ultra_light_weight_symbol() {
         last_request: Rc::clone(&last_request),
         matched: Some(ResolvedFontSpecMatch {
             coverage_handle: None,
+            driver: None,
             foundry: None,
             family: LispString::from_utf8("JetBrains Mono"),
             registry: Some(LispString::from_utf8("iso10646-1")),
@@ -1243,6 +1247,7 @@ fn font_info_separates_frame_sizes_handles_nonexistent_isolates_mutation_and_cle
         probe_sizes: Rc::clone(&probe_sizes),
         matched: Some(ResolvedFontSpecMatch {
             coverage_handle: None,
+            driver: None,
             foundry: Some(LispString::from_utf8("fixture")),
             family: LispString::from_utf8("AuditMono"),
             registry: Some(LispString::from_utf8("iso10646-1")),
@@ -3700,14 +3705,14 @@ impl DisplayHost for ListingFontDisplayHost {
         Vec<neovm_eval::emacs_core::eval::ListedFontEntity>,
         neovm_eval::emacs_core::eval::FontListError,
     > {
-        let driver = query.driver;
+        let driver = query.specification.driver;
         self.queries.borrow_mut().push(query);
         let mut accepted = Vec::new();
         for listed in &self.fonts {
             if maximum.is_some_and(|maximum| accepted.len() >= maximum) {
                 break;
             }
-            if driver.is_some_and(|driver| listed.driver != Some(driver)) {
+            if driver.is_some_and(|driver| listed.font.driver != Some(driver)) {
                 continue;
             }
             if let Some(filter) = filter.as_mut() {
@@ -3728,9 +3733,9 @@ fn x_list_fonts_returns_sized_catalog_names_and_filters_ignored_fonts_before_lim
     ensure_selected_gui_frame(&mut eval);
     let queries = Rc::new(RefCell::new(Vec::new()));
     let listed = |family, weight| neovm_eval::emacs_core::eval::ListedFontEntity {
-        driver: Some(intern("ftcrhb")),
         font: ResolvedFontSpecMatch {
             coverage_handle: None,
+            driver: Some(intern("ftcrhb")),
             family: LispString::from_utf8(family),
             foundry: Some(LispString::from_utf8("SRC")),
             registry: Some(LispString::from_utf8("iso10646-1")),
@@ -3791,13 +3796,13 @@ fn x_list_fonts_returns_sized_catalog_names_and_filters_ignored_fonts_before_lim
         list_fonts_for_pattern(&mut eval, vec![driver_spec, Value::NIL, Value::fixnum(1)]).unwrap();
     assert!(list_to_vec(&entities).unwrap().is_empty());
     assert_eq!(
-        queries.borrow().last().unwrap().driver,
+        queries.borrow().last().unwrap().specification.driver,
         uninterned.as_bare_symbol_id()
     );
     let unrestricted = font_spec(vec![Value::keyword("type"), Value::NIL]).unwrap();
     list_fonts_for_pattern(&mut eval, vec![unrestricted, Value::NIL, Value::fixnum(1)]).unwrap();
     assert_eq!(
-        queries.borrow().last().unwrap().driver,
+        queries.borrow().last().unwrap().specification.driver,
         None,
         "nil means no driver restriction"
     );
@@ -3838,9 +3843,9 @@ fn list_fonts_forwards_the_otf_requirement_and_returns_entities() {
     ensure_selected_gui_frame(&mut eval);
     let queries = Rc::new(RefCell::new(Vec::new()));
     let listed = neovm_eval::emacs_core::eval::ListedFontEntity {
-        driver: Some(intern("ftcrhb")),
         font: ResolvedFontSpecMatch {
             coverage_handle: None,
+            driver: Some(intern("ftcrhb")),
             family: LispString::from_utf8("Hack"),
             foundry: Some(LispString::from_utf8("SRC")),
             registry: Some(LispString::from_utf8("iso10646-1")),
@@ -4562,6 +4567,7 @@ fn font_match_p_applies_otf_only_to_opened_font_objects() {
     crate::test_utils::init_test_tracing();
     let entity = build_font_entity_for_spec_match(&ResolvedFontSpecMatch {
         coverage_handle: None,
+        driver: None,
         family: LispString::from_utf8("Hack"),
         foundry: None,
         registry: Some(LispString::from_utf8("iso10646-1")),
@@ -4692,6 +4698,7 @@ fn find_font_named_langsys_request_neither_errors_nor_crashes() {
 fn named_entity(family: &str, weight: FontWeight, size: i64) -> Value {
     let entity = build_font_entity_for_spec_match(&ResolvedFontSpecMatch {
         coverage_handle: None,
+        driver: None,
         family: LispString::from_utf8(family),
         foundry: None,
         registry: Some(LispString::from_utf8("iso10646-1")),
@@ -4904,6 +4911,7 @@ impl DisplayHost for RecordingFaceQueryHost {
         *self.last_spec_request.borrow_mut() = Some(request.clone());
         Ok(Some(ResolvedFontSpecMatch {
             coverage_handle: None,
+            driver: Some(intern("ftcrhb")),
             family: LispString::from_utf8("Hack"),
             foundry: Some(LispString::from_utf8("SRC")),
             registry: Some(LispString::from_utf8("iso10646-1")),
@@ -5584,5 +5592,174 @@ fn font_size_query_propagates_quit_and_keeps_the_host_refusal_fallback() {
     assert_eq!(
         super::opening_pixels_or_host_fallback(Ok(Some(FontHostReply::PixelSize(Some(13))))).ok(),
         Some(13)
+    );
+}
+
+#[test]
+fn opened_font_objects_expose_backend_driver_type_without_altering_xlfd() {
+    crate::test_utils::init_test_tracing();
+    let _eval = Context::new(crate::test_utils::unit_runtime());
+    let metrics = FontPxProbeResult {
+        pixel_size: 13,
+        height: 15,
+        ascent: 12,
+        descent: 3,
+        max_width: 8,
+        space_width: 8,
+        average_width: 8,
+    };
+
+    for (backend, expected_type) in [
+        (
+            neomacs_display_protocol::font::FontBackendKind::Fontconfig,
+            "ftcrhb",
+        ),
+        (
+            neomacs_display_protocol::font::FontBackendKind::CoreText,
+            "mac-ct",
+        ),
+        (
+            neomacs_display_protocol::font::FontBackendKind::DirectWrite,
+            "harfbuzz",
+        ),
+    ] {
+        let mut opened = neovm_eval::emacs_core::eval::test_resolved_opened_font(
+            "Courier New",
+            None,
+            None,
+            FontWeight::NORMAL,
+            FontSlant::Normal,
+            FontWidth::Normal,
+            Some("CourierNewPSMT"),
+            metrics,
+            None,
+        );
+        opened.resolved.identity =
+            neomacs_display_protocol::font::ResolvedFontIdentity::from_memory(
+                backend,
+                format!("test:{expected_type}:CourierNew"),
+                0,
+                Some("CourierNewPSMT".to_owned()),
+            );
+
+        let face = RuntimeFace::new("default");
+        let matched = ResolvedFontMatch {
+            font: opened.clone(),
+            glyph_code: Some(65),
+        };
+        let from_match = opened_font_from_resolved_match(&face, &matched);
+        let from_open = font_object_from_opened(&opened, 13, Some(100));
+        let from_frame = build_frame_font_object_from_resolution(
+            &face,
+            &neovm_eval::emacs_core::eval::ResolvedFrameFont {
+                font: opened,
+                height_tenths: 100,
+            },
+        );
+
+        for (font, expected_xlfd) in [
+            (
+                from_match,
+                "-*-Courier New-regular-normal-normal-*-13-*-*-*-*-0-iso10646-1",
+            ),
+            (
+                from_open,
+                "-*-Courier New-regular-normal-normal-*-13-*-*-*-m-0-iso10646-1",
+            ),
+            (
+                from_frame,
+                "-*-Courier New-regular-normal-normal-*-13-*-*-*-*-0-iso10646-1",
+            ),
+        ] {
+            assert_eq!(
+                font_get(vec![font, Value::keyword("type")]).unwrap(),
+                Value::from_sym_id(intern(expected_type)),
+                "opened font from {backend:?} must report :type {expected_type}"
+            );
+            let xlfd = font_xlfd_name(vec![font]).unwrap();
+            assert_eq!(
+                xlfd.as_utf8_str(),
+                Some(expected_xlfd),
+                "XLFD must not prepend driver type for {backend:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn find_font_forwards_driver_type_and_exposes_entity_type() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = Context::new(crate::test_utils::unit_runtime());
+    let _frame_id = ensure_selected_gui_frame(&mut eval);
+
+    let last_request = Rc::new(RefCell::new(None));
+    let matched = ResolvedFontSpecMatch {
+        coverage_handle: None,
+        driver: Some(intern("mac-ct")),
+        family: LispString::from_utf8("Menlo"),
+        foundry: None,
+        registry: Some(LispString::from_utf8("iso10646-1")),
+        file: None,
+        weight: Some(FontWeight::NORMAL),
+        slant: Some(FontSlant::Normal),
+        width: Some(FontWidth::Normal),
+        spacing: Some(100),
+        postscript_name: Some(LispString::from_utf8("Menlo-Regular")),
+    };
+    eval.set_display_host(Box::new(CapturingFindFontDisplayHost {
+        last_request: last_request.clone(),
+        matched: Some(matched),
+    }));
+
+    let spec = font_spec(vec![
+        Value::keyword("family"),
+        Value::string("Menlo"),
+        Value::keyword("type"),
+        Value::symbol("mac-ct"),
+    ])
+    .unwrap();
+    let entity = find_font(&mut eval, vec![spec]).unwrap();
+    assert_eq!(
+        last_request.borrow().as_ref().and_then(|req| req.driver),
+        Some(intern("mac-ct"))
+    );
+    assert_eq!(
+        font_get(vec![entity, Value::keyword("type")]).unwrap(),
+        Value::from_sym_id(intern("mac-ct"))
+    );
+
+    let uninterned = neovm_value::intern::make_uninterned_symbol("mac-ct");
+    let uninterned_spec = font_spec(vec![
+        Value::keyword("family"),
+        Value::string("Menlo"),
+        Value::keyword("type"),
+        Value::from_sym_id(uninterned),
+    ])
+    .unwrap();
+    let _ = find_font(&mut eval, vec![uninterned_spec]).unwrap();
+    assert_eq!(
+        last_request.borrow().as_ref().and_then(|req| req.driver),
+        Some(uninterned),
+        "find-font must preserve uninterned :type symbol identity on the request"
+    );
+
+    // GNU `font_intern_prop` (src/font.c:586-595) interns string values for `:type`.
+    let string_type_spec = font_spec(vec![
+        Value::keyword("family"),
+        Value::string("Menlo"),
+        Value::keyword("type"),
+        Value::string("ftcrhb"),
+    ])
+    .unwrap();
+    assert_eq!(
+        font_get(vec![string_type_spec, Value::keyword("type")]).unwrap(),
+        Value::from_sym_id(intern("ftcrhb")),
+        "string :type must be interned to a symbol"
+    );
+    let _ = find_font(&mut eval, vec![string_type_spec]).unwrap();
+    assert_eq!(
+        last_request.borrow().as_ref().and_then(|req| req.driver),
+        Some(intern("ftcrhb")),
+        "find-font must forward interned string :type symbol"
     );
 }

@@ -6,7 +6,7 @@
 //! with zero allocation bits and publishes each slot via
 //! `RunCore::commit_initialized_slot` only after payload initialization.
 //!
-//! This value is owned by the owner's `FrameArena` (`!Send` + `!Sync`). Its
+//! This value is owned by the owner's allocation book (`!Send` + `!Sync`). Its
 //! bump writes only these cons cursor cells. A second owner has a second value,
 //! so two owners' cursors cannot alias.
 //!
@@ -376,10 +376,9 @@ impl OwnerAllocRegion {
         car: crate::tagged::value::TaggedValue,
         cdr: crate::tagged::value::TaggedValue,
     ) -> Option<crate::tagged::value::TaggedValue> {
-        use crate::tagged::header::{ConsCdrWord, ConsWord};
         let cell = self.take_cons_cell()? as *mut ConsCell;
-        // SAFETY: `take_cons_cell` handed out this cell exclusively. An open
-        // cons run is installed only by `OwnerEraReserve::carve_cons` /
+        // SAFETY: `take_cons_cell` handed out this unpublished cell exclusively.
+        // An open cons run is installed only by `OwnerEraReserve::carve_cons` /
         // `carve_cons_detached` from a live, cell-aligned `ConsBlock` that
         // belongs to this owner until `close_for_stop*` returns the tail, and
         // this region is `!Send`, so no other thread reaches the cell. A plain
@@ -388,13 +387,8 @@ impl OwnerAllocRegion {
         // returns every owner lease before any mark starts: no mark ever runs
         // while an owner bumps into its run (gcfix #19953 Q-C). Both words are
         // written before the value exists.
-        unsafe {
-            cell.write(ConsCell {
-                car: ConsWord::new(car),
-                cdr_or_next: ConsCdrWord::new(cdr),
-            });
-            Some(crate::tagged::value::TaggedValue::from_cons_ptr(cell))
-        }
+        let slot = unsafe { crate::tagged::cons_cell::FreshConsSlot::from_raw(cell) };
+        Some(ConsCell::init_fresh_plain(slot, car, cdr))
     }
 
     /// Refund the unused cons tail and leave the book closed.
@@ -520,10 +514,7 @@ mod alloc_cons_tests {
     fn alloc_cons_fills_the_open_run_then_misses() {
         const CELLS: usize = 4;
         let mut storage: Vec<ConsCell> = (0..CELLS)
-            .map(|_| ConsCell {
-                car: ConsWord::new(TaggedValue::NIL),
-                cdr_or_next: ConsCdrWord::new(TaggedValue::NIL),
-            })
+            .map(|_| ConsCell::new_unattached_for_test(TaggedValue::NIL, TaggedValue::NIL))
             .collect();
         let first = storage.as_mut_ptr() as usize;
         let mut region = OwnerAllocRegion::new();

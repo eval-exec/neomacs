@@ -3,11 +3,11 @@
 
 use crate::emacs_core::eval::{ResumeTarget, ShutdownRequest};
 use crate::emacs_core::print::map_flow;
-use neovm_value::error::registry_support::{RegistryState, registry_state};
+use neovm_value::error::registry_support::registry_state;
 use neovm_value::error::{
-    EvalError, EvalResult, Flow, FlowKind, FlowRef, InFlightRegistryHandle, InFlightRootPin,
-    LispCondition, SignalData, ThreadBlockedData, ThrowData, current_in_flight_registry_handle,
-    flow_from_eval_error, is_signal_result, signal, with_signal_result,
+    EvalError, EvalResult, Flow, FlowKind, FlowRef, InFlightRootPin, LispCondition, SignalData,
+    ThreadBlockedData, ThrowData, current_in_flight_registry_handle, flow_from_eval_error,
+    is_signal_result, signal, with_signal_result,
 };
 use neovm_value::intern::intern;
 use neovm_value::value::Value;

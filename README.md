@@ -60,9 +60,41 @@ the test oracle, so every rewritten subsystem is verified to behave identically.
 
 
 
-Generational garbage collection (GEN1) is enabled by default. Set
-`NEOVM_GC_GENERATIONAL=0` to opt out and use full-heap collection (GEN0).
-An unset or empty value keeps GEN1 enabled.
+
+-----
+
+## ❤️ [Sponsoring](https://github.com/sponsors/eval-exec) ❤️
+
+NEO Emacs is a long-term project that takes significant ongoing work to build, test, and
+maintain. If NEO Emacs is useful or exciting to you, please consider supporting its
+development on:
+
+<ul>
+  <li>❤️ <a href="https://github.com/sponsors/eval-exec">GitHub Sponsors</a> ❤️ — <strong>recommended</strong></li>
+  <li>
+    <details>
+      <summary>🪙 Crypto donations are also welcome — scan a QR code or copy an address [Click to Expand]</summary>
+      <br>
+      <table>
+        <tr>
+          <th align="center" width="240">BTC (Bitcoin)</th>
+          <th align="center" width="240">Ethereum — ETH · USDC · any ERC-20</th>
+        </tr>
+        <tr>
+          <td align="center" width="240"><img src="assets/receive_btc_bc1p0y3fzffqrqw08k8nc2ge3dfj02hr22ku8nugnc04ek522gty9kjsyy8lgc.png" width="240" alt="Bitcoin (BTC) donation QR code"/></td>
+          <td align="center" width="240"><img src="assets/receive_usdc_erc20_0xF5e8493b611F8D4c07850C2cC77b38dD632620F2.png" width="240" alt="Ethereum donation QR code (ETH, USDC and other ERC-20 tokens)"/></td>
+        </tr>
+        <tr>
+          <td align="center" width="240"><sub>bc1p0y3fzf<wbr>fqrqw08k8n<wbr>c2ge3dfj02<wbr>hr22ku8nug<wbr>nc04ek522g<wbr>ty9kjsyy8l<wbr>gc</sub></td>
+          <td align="center" width="240"><sub>0xF5e8493b<wbr>611F8D4c07<wbr>850C2cC77b<wbr>38dD632620<wbr>F2</sub></td>
+        </tr>
+      </table>
+    </details>
+  </li>
+</ul>
+
+
+-----
 
 ## Showcase
 
@@ -286,30 +318,6 @@ and editor state, the render thread owns the GPU.
 
 Design principles, the full module map, and why Rust/wgpu:
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
-
------
-
-## ❤️ [Sponsoring](https://github.com/sponsors/eval-exec) ❤️
-
-NEO Emacs is a long-term project that takes significant ongoing work to build, test, and
-maintain. If NEO Emacs is useful or exciting to you, please consider supporting its
-development on:
-- ❤️ [GitHub Sponsors](https://github.com/sponsors/eval-exec) ❤️ -- **recommand**
-- 🪙 Crypto donations are also welcome — scan a QR code or copy an address:
-<table>
-  <tr>
-    <th align="center" width="240">BTC (Bitcoin)</th>
-    <th align="center" width="240">Ethereum — ETH · USDC · any ERC-20</th>
-  </tr>
-  <tr>
-    <td align="center" width="240"><img src="assets/receive_btc_bc1p0y3fzffqrqw08k8nc2ge3dfj02hr22ku8nugnc04ek522gty9kjsyy8lgc.png" width="240" alt="Bitcoin (BTC) donation QR code"/></td>
-    <td align="center" width="240"><img src="assets/receive_usdc_erc20_0xF5e8493b611F8D4c07850C2cC77b38dD632620F2.png" width="240" alt="Ethereum donation QR code (ETH, USDC and other ERC-20 tokens)"/></td>
-  </tr>
-  <tr>
-    <td align="center" width="240"><sub>bc1p0y3fzf<wbr>fqrqw08k8n<wbr>c2ge3dfj02<wbr>hr22ku8nug<wbr>nc04ek522g<wbr>ty9kjsyy8l<wbr>gc</sub></td>
-    <td align="center" width="240"><sub>0xF5e8493b<wbr>611F8D4c07<wbr>850C2cC77b<wbr>38dD632620<wbr>F2</sub></td>
-  </tr>
-</table>
 
 -----
 

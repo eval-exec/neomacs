@@ -88,9 +88,10 @@ impl ParsedParams {
 #[derive(Clone, Debug)]
 pub(crate) struct EligibilityPlan {
     pub(crate) params: ParsedParams,
-    /// Every cons cell address visited across `arglist` and `body`, registered
-    /// in `ItuCache`'s Option A live mutation guard (`setcar`/`setcdr`).
-    pub(crate) source_conses: Vec<usize>,
+    /// Every code-structure cons cell visited across `arglist` and `body`
+    /// (excluding quoted payload interiors, which are preserved by identity in
+    /// the constant pool), registered in `WorldItuWriteState`'s exact watch map.
+    pub(crate) source_conses: Vec<Value>,
     /// True if the body contains at least one `unwind-protect` with cleanup forms.
     pub(crate) uses_unwind_protect: bool,
     /// True if any body form is lowered to an inlined primitive opcode (which
@@ -159,12 +160,12 @@ pub(crate) fn is_bindable_symbol(ctx: &Context, sym: SymId) -> bool {
     true
 }
 
-/// Parse and validate `arglist`, recording its cons addresses into `source_conses`.
+/// Parse and validate `arglist`, recording its cons cells into `source_conses`.
 pub(crate) fn parse_params(
     ctx: &Context,
     arglist: Value,
     mode: ItuBindingMode,
-    source_conses: &mut Vec<usize>,
+    source_conses: &mut Vec<Value>,
     visited: &mut FxHashSet<usize>,
 ) -> Result<ParsedParams, ItuRefusalReason> {
     let optional_sym = intern("&optional");
@@ -183,7 +184,7 @@ pub(crate) fn parse_params(
         if !visited.insert(bits) || visited.len() > SHAPE_NODE_CAP {
             return Err(ItuRefusalReason::BodyTooLargeOrCyclic);
         }
-        source_conses.push(bits);
+        source_conses.push(cur);
         let item = cur.cons_car();
         if item.is_symbol_with_pos() {
             return Err(ItuRefusalReason::SymbolWithPos);
@@ -427,7 +428,7 @@ struct Analyzer<'a> {
     ctx: &'a Context,
     mode: ItuBindingMode,
     visited: FxHashSet<usize>,
-    source_conses: Vec<usize>,
+    source_conses: Vec<Value>,
     lex_locals: Vec<SymId>,
     env_sym: SymId,
     lambda_sym: SymId,
@@ -442,21 +443,47 @@ impl<'a> Analyzer<'a> {
         if !self.visited.insert(bits) || self.visited.len() > SHAPE_NODE_CAP {
             return Err(ItuRefusalReason::BodyTooLargeOrCyclic);
         }
-        self.source_conses.push(bits);
+        self.source_conses.push(val);
         Ok(())
     }
 
-    /// Scan arbitrary quoted data for cycles/size/`SymbolWithPos` and record
-    /// cons cells so `setcar`/`setcdr` on quoted literals inside the body also
-    /// invalidates the cached ITU entry cleanly.
-    fn scan_datum(&mut self, val: Value) -> Result<(), ItuRefusalReason> {
+    /// Scan quoted datum payload for `SymbolWithPos` / oversized structures
+    /// WITHOUT registering payload interior cons cells as code watches: the
+    /// hidden bytecode constant pool retains the exact `Value` pointer, so
+    /// mutating quoted payload cells preserves both literal identity and the
+    /// compiled entry (matching GNU Emacs).
+    fn scan_quoted_datum(&self, val: Value) -> Result<(), ItuRefusalReason> {
+        let mut seen = FxHashSet::default();
+        let mut stack = vec![val];
+        while let Some(cur) = stack.pop() {
+            if cur.is_symbol_with_pos() {
+                return Err(ItuRefusalReason::SymbolWithPos);
+            }
+            if cur.is_cons() {
+                if !seen.insert(cur.bits()) {
+                    continue;
+                }
+                if seen.len() > SHAPE_NODE_CAP {
+                    return Err(ItuRefusalReason::BodyTooLargeOrCyclic);
+                }
+                stack.push(cur.cons_cdr());
+                stack.push(cur.cons_car());
+            }
+        }
+        Ok(())
+    }
+
+    /// Scan runtime-evaluated code data (such as `unwind-protect` cleanup forms)
+    /// for cycles/size/`SymbolWithPos` AND record every cons cell as a watched
+    /// code cell so mutating cleanup forms invalidates the compiled entry.
+    fn scan_watched_code_datum(&mut self, val: Value) -> Result<(), ItuRefusalReason> {
         if val.is_symbol_with_pos() {
             return Err(ItuRefusalReason::SymbolWithPos);
         }
         if val.is_cons() {
             self.touch_cons(val)?;
-            self.scan_datum(val.cons_car())?;
-            self.scan_datum(val.cons_cdr())?;
+            self.scan_watched_code_datum(val.cons_car())?;
+            self.scan_watched_code_datum(val.cons_cdr())?;
         }
         Ok(())
     }
@@ -606,7 +633,7 @@ impl<'a> Analyzer<'a> {
                 if args.len() != 1 {
                     return Err(ItuRefusalReason::MalformedSpecialForm);
                 }
-                self.scan_datum(args[0])
+                self.scan_quoted_datum(args[0])
             }
 
             ItuSpecialForm::Function => {
@@ -625,7 +652,7 @@ impl<'a> Analyzer<'a> {
                             // Inner lexical closures require closure conversion (ITU-4).
                             return Err(ItuRefusalReason::InnerLexicalClosure);
                         }
-                        self.scan_datum(target)
+                        self.scan_quoted_datum(target)
                     }
                     _ => Err(ItuRefusalReason::MalformedSpecialForm),
                 }
@@ -687,7 +714,7 @@ impl<'a> Analyzer<'a> {
                         {
                             return Err(ItuRefusalReason::LexicalUnwindProtectCapturesLocal);
                         }
-                        self.scan_datum(cleanup)?;
+                        self.scan_watched_code_datum(cleanup)?;
                     }
                 }
                 Ok(())

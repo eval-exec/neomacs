@@ -6,6 +6,7 @@
 
 use resvg::{tiny_skia, usvg};
 use std::borrow::Cow;
+use std::fmt::Write as _;
 use std::io::Read;
 use std::ops::Range;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -15,8 +16,8 @@ use std::sync::{Arc, OnceLock};
 
 use crate::image_cache::constrain_raster_extent;
 use neomacs_display_protocol::{
-    ImageColorContext, ImageIntrinsicExtent, ImageRealization, ImageRotation, ImageSizeSpec,
-    ResolvedImageGeometry,
+    ImageColorContext, ImageFontContext, ImageIntrinsicExtent, ImageRealization, ImageRotation,
+    ImageSizeSpec, ResolvedImageGeometry,
 };
 
 pub(crate) struct DecodedSvg {
@@ -53,13 +54,33 @@ struct LoadedSvg {
 
 #[derive(Debug)]
 struct RootGeometry {
-    width: Option<f64>,
-    height: Option<f64>,
+    width: RootLength,
+    height: RootLength,
     width_value_range: Option<Range<usize>>,
     height_value_range: Option<Range<usize>>,
     view_box: Option<(f64, f64)>,
     start_tag_insert_pos: usize,
     has_root_color: bool,
+}
+
+/// Keep font-relative dimensions distinct from unresolved viewport lengths.
+/// An explicit `em` size establishes a viewport even for an empty document;
+/// percentages still require the existing viewBox/content fallback policy.
+#[derive(Clone, Copy, Debug)]
+enum RootLength {
+    Unspecified,
+    Pixels(f64),
+    FontRelative,
+    Percentage,
+}
+
+impl RootLength {
+    fn pixels(self) -> Option<f64> {
+        match self {
+            Self::Pixels(value) => Some(value),
+            Self::Unspecified | Self::FontRelative | Self::Percentage => None,
+        }
+    }
 }
 
 const DEFAULT_DPI: f64 = 96.0;
@@ -68,9 +89,21 @@ const MAX_SVG_RASTER_BYTES: usize = 64 * 1024 * 1024;
 const FALLBACK_VIEWPORT_SIZE: f32 = 0.001;
 
 pub(crate) fn query_intrinsic_extent(data: &[u8]) -> Option<ImageIntrinsicExtent> {
+    query_intrinsic_extent_with_font(data, &ImageFontContext::Standalone)
+}
+
+pub(crate) fn query_intrinsic_extent_with_font(
+    data: &[u8],
+    font: &ImageFontContext,
+) -> Option<ImageIntrinsicExtent> {
     catch_unwind(AssertUnwindSafe(|| {
-        load(data, &SvgResourceContext::Isolated, SvgColorMode::Intrinsic)
-            .map(|loaded| loaded.intrinsic)
+        load(
+            data,
+            &SvgResourceContext::Isolated,
+            SvgColorMode::Intrinsic,
+            font,
+        )
+        .map(|loaded| loaded.intrinsic)
     }))
     .ok()
     .flatten()
@@ -82,10 +115,11 @@ pub(crate) fn decode(
     rotation: ImageRotation,
     realization: ImageRealization,
     colors: ImageColorContext,
+    font: &ImageFontContext,
     resources: SvgResourceContext,
 ) -> Option<DecodedSvg> {
     catch_unwind(AssertUnwindSafe(|| {
-        decode_inner(data, size, rotation, realization, colors, &resources)
+        decode_inner(data, size, rotation, realization, colors, font, &resources)
     }))
     .ok()
     .flatten()
@@ -97,9 +131,10 @@ fn decode_inner(
     rotation: ImageRotation,
     realization: ImageRealization,
     colors: ImageColorContext,
+    font: &ImageFontContext,
     resources: &SvgResourceContext,
 ) -> Option<DecodedSvg> {
-    let loaded = load(data, resources, SvgColorMode::Face(colors))?;
+    let loaded = load(data, resources, SvgColorMode::Face(colors), font)?;
     // A vector document rasterizes straight to the requested size, so GNU's
     // `compute_image_size` is applied against its natural extent here rather
     // than by resampling afterwards. Pixel extents use layout×report scale so
@@ -159,16 +194,32 @@ fn load(
     data: &[u8],
     resources: &SvgResourceContext,
     color_mode: SvgColorMode,
+    font: &ImageFontContext,
 ) -> Option<LoadedSvg> {
     let data = bounded_svg_data(data)?;
-    let geometry = root_geometry(data.as_ref())?;
-    if let Some(intrinsic) = geometry.view_box_dimensions() {
-        return load_with_dimensions(data, geometry, intrinsic, resources, color_mode);
+    let mut geometry = root_geometry(data.as_ref())?;
+    if matches!(geometry.width, RootLength::FontRelative)
+        || matches!(geometry.height, RootLength::FontRelative)
+    {
+        // Let the SVG backend resolve the document's effective root font,
+        // including author CSS, before a viewBox or ink fallback is selected.
+        let options = svg_options(&geometry, resources, font);
+        let tree = usvg::Tree::from_data(data.as_ref(), &options).ok()?;
+        if matches!(geometry.width, RootLength::FontRelative) {
+            geometry.width = RootLength::Pixels(f64::from(tree.size().width()));
+        }
+        if matches!(geometry.height, RootLength::FontRelative) {
+            geometry.height = RootLength::Pixels(f64::from(tree.size().height()));
+        }
     }
-    if let (Some(natural_width), Some(natural_height)) = (geometry.width, geometry.height)
+    if let Some(intrinsic) = geometry.view_box_dimensions() {
+        return load_with_dimensions(data, geometry, intrinsic, resources, color_mode, font);
+    }
+    if let (Some(natural_width), Some(natural_height)) =
+        (geometry.width.pixels(), geometry.height.pixels())
         && let Some(intrinsic) = ImageIntrinsicExtent::new(natural_width, natural_height)
     {
-        return load_with_dimensions(data, geometry, intrinsic, resources, color_mode);
+        return load_with_dimensions(data, geometry, intrinsic, resources, color_mode, font);
     }
 
     // A dimensionless SVG has no viewport in GNU/librsvg. Relative child
@@ -176,10 +227,10 @@ fn load(
     // content first, then give the original document that measured viewport
     // so percentages (typically a 100% background) paint correctly.
     let measurement_data = suppress_unresolved_percentages(data.as_ref())?;
-    let options = svg_options(&geometry, resources);
+    let options = svg_options(&geometry, resources, font);
     let measurement_tree = usvg::Tree::from_data(measurement_data.as_ref(), &options).ok()?;
     let intrinsic = fallback_dimensions(&measurement_tree)?;
-    load_with_dimensions(data, geometry, intrinsic, resources, color_mode)
+    load_with_dimensions(data, geometry, intrinsic, resources, color_mode, font)
 }
 
 fn load_with_dimensions(
@@ -188,11 +239,12 @@ fn load_with_dimensions(
     intrinsic: ImageIntrinsicExtent,
     resources: &SvgResourceContext,
     color_mode: SvgColorMode,
+    font: &ImageFontContext,
 ) -> Option<LoadedSvg> {
     let data = inject_root_foreground(data, &geometry, color_mode);
     let (natural_width, natural_height) = intrinsic.dimensions();
     let (data, geometry) = normalize_root_dimensions(data, geometry, natural_width, natural_height);
-    let options = svg_options(&geometry, resources);
+    let options = svg_options(&geometry, resources, font);
     let tree = usvg::Tree::from_data(data.as_ref(), &options).ok()?;
     Some(LoadedSvg { tree, intrinsic })
 }
@@ -270,8 +322,8 @@ fn normalize_root_dimensions(
     for (range, replacement) in replacements {
         normalized.splice(range, replacement.bytes());
     }
-    geometry.width = Some(width);
-    geometry.height = Some(height);
+    geometry.width = RootLength::Pixels(width);
+    geometry.height = RootLength::Pixels(height);
     geometry.width_value_range = None;
     geometry.height_value_range = None;
     (Cow::Owned(normalized), geometry)
@@ -606,14 +658,8 @@ fn root_geometry(data: &[u8]) -> Option<RootGeometry> {
 
     let width_attribute = root.attribute_node("width");
     let height_attribute = root.attribute_node("height");
-    if width_attribute.is_some_and(|attribute| !valid_root_length(attribute.value()))
-        || height_attribute.is_some_and(|attribute| !valid_root_length(attribute.value()))
-    {
-        return None;
-    }
-    let width = width_attribute.and_then(|attribute| absolute_length_in_pixels(attribute.value()));
-    let height =
-        height_attribute.and_then(|attribute| absolute_length_in_pixels(attribute.value()));
+    let width = root_length(width_attribute.map(|attribute| attribute.value()))?;
+    let height = root_length(height_attribute.map(|attribute| attribute.value()))?;
     let view_box = root
         .attribute("viewBox")
         .and_then(|value| svgtypes::ViewBox::from_str(value).ok())
@@ -654,7 +700,7 @@ fn find_start_tag_insert_pos(data: &[u8], start: usize) -> Option<usize> {
 impl RootGeometry {
     fn view_box_dimensions(&self) -> Option<ImageIntrinsicExtent> {
         let (view_width, view_height) = self.view_box?;
-        let dimensions = match (self.width, self.height) {
+        let dimensions = match (self.width.pixels(), self.height.pixels()) {
             (Some(width), Some(height)) if ImageIntrinsicExtent::new(width, height).is_some() => {
                 (width, height)
             }
@@ -670,19 +716,43 @@ impl RootGeometry {
     }
 }
 
-fn svg_options(geometry: &RootGeometry, resources: &SvgResourceContext) -> usvg::Options<'static> {
+fn svg_options(
+    geometry: &RootGeometry,
+    resources: &SvgResourceContext,
+    font: &ImageFontContext,
+) -> usvg::Options<'static> {
     let defaults = usvg::Options::default();
-    let default_size =
-        if geometry.view_box.is_none() && (geometry.width.is_none() || geometry.height.is_none()) {
-            usvg::Size::from_wh(FALLBACK_VIEWPORT_SIZE, FALLBACK_VIEWPORT_SIZE).unwrap()
-        } else {
-            defaults.default_size
-        };
+    let default_size = if geometry.view_box.is_none()
+        && (geometry.width.pixels().is_none() || geometry.height.pixels().is_none())
+    {
+        usvg::Size::from_wh(FALLBACK_VIEWPORT_SIZE, FALLBACK_VIEWPORT_SIZE).unwrap()
+    } else {
+        defaults.default_size
+    };
     usvg::Options {
         dpi: DEFAULT_DPI as f32,
         fontdb: shared_font_database(),
         image_href_resolver: restricted_image_href_resolver(resources),
         default_size,
+        // GNU image.c installs this same face rule before both intrinsic
+        // measurement and rasterization. A stylesheet also preserves inline
+        // author font declarations, unlike writing a root font-size attribute.
+        style_sheet: font.face().map(|(pixel_size, family)| {
+            let mut escaped_family = String::with_capacity(family.len());
+            for character in family.chars() {
+                match character {
+                    '\\' | '"' => {
+                        escaped_family.push('\\');
+                        escaped_family.push(character);
+                    }
+                    character if character.is_control() => {
+                        let _ = write!(escaped_family, "\\{:x} ", u32::from(character));
+                    }
+                    character => escaped_family.push(character),
+                }
+            }
+            format!("svg{{font-family:\"{escaped_family}\";font-size:{pixel_size}px;}}")
+        }),
         ..defaults
     }
 }
@@ -826,10 +896,19 @@ fn absolute_length_in_pixels(value: &str) -> Option<f64> {
     pixels.is_finite().then_some(pixels)
 }
 
-fn valid_root_length(value: &str) -> bool {
-    svgtypes::Length::from_str(value)
-        .ok()
-        .is_some_and(|length| length.number.is_finite() && length.number > 0.0)
+fn root_length(value: Option<&str>) -> Option<RootLength> {
+    let Some(value) = value else {
+        return Some(RootLength::Unspecified);
+    };
+    let length = svgtypes::Length::from_str(value).ok()?;
+    if !length.number.is_finite() || length.number <= 0.0 {
+        return None;
+    }
+    match length.unit {
+        svgtypes::LengthUnit::Em | svgtypes::LengthUnit::Ex => Some(RootLength::FontRelative),
+        svgtypes::LengthUnit::Percent => Some(RootLength::Percentage),
+        _ => absolute_length_in_pixels(value).map(RootLength::Pixels),
+    }
 }
 
 #[cfg(test)]

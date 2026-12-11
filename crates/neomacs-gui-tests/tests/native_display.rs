@@ -9,6 +9,10 @@ use std::{fs, path::PathBuf, time::Duration};
 mod linux_scroll;
 
 #[cfg(windows)]
+#[path = "native_display/clipboard_windows.rs"]
+mod clipboard_windows;
+
+#[cfg(windows)]
 #[path = "native_display/frame_focus_windows.rs"]
 mod frame_focus_windows;
 

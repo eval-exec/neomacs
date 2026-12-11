@@ -71,6 +71,11 @@ impl TaggedHeap {
 
 impl Drop for TaggedHeap {
     fn drop(&mut self) {
+        // Always release any engaged-heap count first, even on early-return
+        // abandonment paths below, so ENGAGED_ITU_HEAPS never leaks.
+        if self.itu_engaged.replace(0) != 0 {
+            super::super::cons_cell::sink::ENGAGED_ITU_HEAPS.fetch_sub(1, Ordering::AcqRel);
+        }
         // Retire the current (possibly moved) inline scalar home before any
         // abandonment or field destruction can change its backing lifetime.
         self.detach_store_protocol();
@@ -112,6 +117,9 @@ impl Drop for TaggedHeap {
             collector.join();
         }
         self._satb_layout_reserve.abandon();
+        // Detach any symbol-registry references to string objects in this
+        // heap BEFORE `string_arena` and intrusive objects drop below.
+        crate::intern::on_tagged_heap_drop(self.tagged_heap_identity());
         // No marker is active, so Tier-H's snapshot and retired originals are
         // freed with the claims state when the census carrier drops below;
         // Drop takes none of its locks.

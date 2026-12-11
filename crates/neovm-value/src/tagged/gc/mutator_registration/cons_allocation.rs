@@ -339,13 +339,15 @@ pub(super) unsafe fn initialize_next_cons(
     cdr: usize,
 ) -> TaggedValue {
     let cell = *cursor;
-    // SAFETY: caller proves the finite exclusive range has another cell.
+    // SAFETY: caller proves the finite exclusive range has another unpublished cell.
     unsafe {
-        cell.write(ConsCell {
-            car: crate::tagged::header::ConsWord::new(TaggedValue::from_bits(car)),
-            cdr_or_next: crate::tagged::header::ConsCdrWord::new(TaggedValue::from_bits(cdr)),
-        });
+        let slot = crate::tagged::cons_cell::FreshConsSlot::from_raw(cell);
+        let value = ConsCell::init_fresh_plain(
+            slot,
+            TaggedValue::from_bits(car),
+            TaggedValue::from_bits(cdr),
+        );
         *cursor = cell.add(1);
-        TaggedValue::from_cons_ptr(cell)
+        value
     }
 }

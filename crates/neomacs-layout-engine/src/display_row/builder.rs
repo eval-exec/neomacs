@@ -129,15 +129,18 @@ pub(crate) struct DisplayRowLayout {
 impl DisplayRowLayout {
     /// The pixel-calc context for evaluating `spec`, with any `(image …)`
     /// operands it contains resolved to real pixel sizes.
-    fn pixel_calc_for_space_spec(&self, spec: &neovm_core::emacs_core::Value) -> PixelCalcContext {
+    fn pixel_calc_for_space_spec(
+        &self,
+        spec: &neovm_core::emacs_core::Value,
+        font: &neomacs_display_protocol::ImageFaceFont,
+    ) -> PixelCalcContext {
         let Some(inputs) = self.space_image_params.as_ref() else {
+            // Non-window rows have no image catalog and require no image lookup.
             return self.pixel_calc.clone();
         };
-        let sizes =
-            crate::display_pixel_calc::PixelCalcImageSizes::resolve_for_space_spec(spec, inputs);
-        if sizes.is_empty() {
-            return self.pixel_calc.clone();
-        }
+        let sizes = crate::display_pixel_calc::PixelCalcImageSizes::resolve_for_space_spec(
+            spec, inputs, font,
+        );
         let mut pixel_calc = self.pixel_calc.clone();
         pixel_calc.image_sizes = sizes;
         pixel_calc
@@ -593,6 +596,16 @@ impl FixedTerminalCellAdvances {
 }
 
 pub(crate) trait DisplayGlyphMeasurer {
+    /// Opened font of the current display iterator face for image operands.
+    fn face_image_font_context(
+        &mut self,
+        _face_id: FaceId,
+    ) -> Result<neomacs_display_protocol::ImageFaceFont, crate::font::metrics::ImageFontUnavailable>
+    {
+        // Fontless test/terminal measurers cannot certify an editor image font.
+        Err(crate::font::metrics::ImageFontUnavailable::MissingService)
+    }
+
     fn glyph_advance_px(
         &mut self,
         ch: char,
@@ -1705,6 +1718,44 @@ impl DisplayRowGlyphSlot {
         &self,
     ) -> Option<neovm_core::window::LogicalCursorDimensions> {
         self.selected_primitive_dimensions
+    }
+
+    /// Per-glyph height for an overlay-string hit box (GNU `dispnew.c:6413`:
+    /// `glyph->ascent + glyph->descent`), falling back to `fallback_height`
+    /// when no concrete glyph primitive was measured. Shared by canonical
+    /// layout (`overlay_string.rs`) and offscreen row programs (`program.rs`).
+    pub(crate) fn overlay_glyph_height(&self, fallback_height: f32) -> f32 {
+        self.selected_primitive_dimensions
+            .map_or(fallback_height, |dims| dims.height as f32)
+    }
+
+    /// Resolve `(string_index, charpos)` for an overlay-string glyph slot.
+    /// When `fixed_root_source` is `Some((expected_source_id, string_index))`,
+    /// matches only slots emitted by that root source; when `None` (offscreen
+    /// prepared rows), derives `string_index = source_id - 1`.
+    pub(crate) fn overlay_string_glyph_pos(
+        &self,
+        fixed_root_source: Option<(u64, u32)>,
+    ) -> Option<crate::window_output::DisplayStringGlyphPos> {
+        let DisplaySourcePosition::LispString {
+            source_id,
+            char_index,
+            ..
+        } = &self.source
+        else {
+            return None;
+        };
+        let charpos = u32::try_from(*char_index).ok()?;
+        let string_index = match fixed_root_source {
+            Some((expected_source_id, string_index)) => {
+                (source_id.get() == expected_source_id).then_some(string_index)?
+            }
+            None => u32::try_from(source_id.get()).ok()?.checked_sub(1)?,
+        };
+        Some(crate::window_output::DisplayStringGlyphPos::new(
+            string_index,
+            charpos,
+        ))
     }
 
     pub(crate) fn text_glyph_offset(&self) -> Option<usize> {
@@ -4155,7 +4206,12 @@ impl<'layout, 'row, 'measurer> DisplayRowWriter<'layout, 'row, 'measurer> {
             return None;
         }
         let explicit_height = stretch.height.as_ref().and_then(|length| {
-            self.length_pixels(length, self.layout.height_px, PixelCalcAxis::Vertical)
+            self.length_pixels(
+                length,
+                self.layout.height_px,
+                PixelCalcAxis::Vertical,
+                face_id,
+            )
         });
         // GNU `produce_stretch_glyph` (`src/xdisp.c:32970, 32994-33000`):
         // an explicit `:height 0` stretch appends no glyph (`height > 0` fails),
@@ -4172,7 +4228,12 @@ impl<'layout, 'row, 'measurer> DisplayRowWriter<'layout, 'row, 'measurer> {
             .ascent
             .as_ref()
             .and_then(|length| {
-                self.length_pixels(length, self.layout.ascent_px, PixelCalcAxis::Vertical)
+                self.length_pixels(
+                    length,
+                    self.layout.ascent_px,
+                    PixelCalcAxis::Vertical,
+                    face_id,
+                )
             })
             .unwrap_or(0.0);
 
@@ -4389,6 +4450,7 @@ impl<'layout, 'row, 'measurer> DisplayRowWriter<'layout, 'row, 'measurer> {
                     length,
                     self.layout.char_width_px,
                     PixelCalcAxis::Horizontal,
+                    face_id,
                 )?;
                 let cols = (pixels / self.layout.char_width_px.max(1.0))
                     .ceil()
@@ -4445,7 +4507,7 @@ impl<'layout, 'row, 'measurer> DisplayRowWriter<'layout, 'row, 'measurer> {
                 // width (GNU `lookup_image`, xdisp.c:30506). Resolve the
                 // operand's images for this evaluation; the sizes are owned, so
                 // the evaluator itself stays free of the display host.
-                let pixel_calc = self.layout.pixel_calc_for_space_spec(prop);
+                let pixel_calc = self.pixel_calc_for_space_spec(prop, face_id)?;
                 let evaluated =
                     calc_pixel_width_or_height(&pixel_calc, prop, true, Some(&mut align_to));
                 // GNU xdisp.c:32878 — when no width form computes, the stretch
@@ -4528,6 +4590,30 @@ impl<'layout, 'row, 'measurer> DisplayRowWriter<'layout, 'row, 'measurer> {
         }
     }
 
+    fn pixel_calc_for_space_spec(
+        &mut self,
+        spec: &neovm_core::emacs_core::Value,
+        face_id: FaceId,
+    ) -> Option<PixelCalcContext> {
+        if !self
+            .layout
+            .space_image_params
+            .as_ref()
+            .is_some_and(|inputs| inputs.catalog.is_some())
+            || !crate::display_pixel_calc::PixelCalcImageSizes::contains_image_operand(spec)
+        {
+            // Numeric and non-window expressions need no font service.
+            return Some(self.layout.pixel_calc.clone());
+        }
+        let font = crate::font::metrics::image_font_or_diagnose(
+            self.glyph_measurer
+                .as_deref_mut()
+                .ok_or(crate::font::metrics::ImageFontUnavailable::MissingService)
+                .and_then(|measurer| measurer.face_image_font_context(face_id)),
+        )?;
+        Some(self.layout.pixel_calc_for_space_spec(spec, &font))
+    }
+
     /// Evaluate a `(space :width/:height/:ascent …)` length.
     ///
     /// `axis` selects GNU's `width_p`: `:width` is horizontal (xdisp.c:32794),
@@ -4535,10 +4621,11 @@ impl<'layout, 'row, 'measurer> DisplayRowWriter<'layout, 'row, 'measurer> {
     /// numbers scale by `FRAME_LINE_HEIGHT` rather than `FRAME_COLUMN_WIDTH`
     /// and `in`/`mm`/`cm` convert through the vertical resolution.
     fn length_pixels(
-        &self,
+        &mut self,
         length: &DisplayLength,
         em_px: f32,
         axis: PixelCalcAxis,
+        face_id: FaceId,
     ) -> Option<f32> {
         match length {
             DisplayLength::Pixels(px) => Some(*px),
@@ -4549,7 +4636,7 @@ impl<'layout, 'row, 'measurer> DisplayRowWriter<'layout, 'row, 'measurer> {
             // authority scales bare numbers consistently with the explicit
             // `Em` arm above.
             DisplayLength::Expr(prop) => {
-                let pixel_calc = self.layout.pixel_calc_for_space_spec(prop);
+                let pixel_calc = self.pixel_calc_for_space_spec(prop, face_id)?;
                 calc_pixel_width_or_height(&pixel_calc, prop, axis.is_horizontal(), None)
                     .map(|pixels| pixels as f32)
             }

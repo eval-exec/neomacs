@@ -25,6 +25,7 @@ use crate::window::DisplayFrameManagerExt;
 use crate::window::FRAME_ID_BASE;
 use neomacs_display_protocol::ImageColorSymbols;
 use neomacs_display_protocol::image_diagnostic::{ImageDiagnosticSubject, ImageFormatName};
+use neomacs_display_protocol::{ImageFaceFont, ImageFontContext};
 use neovm_eval::emacs_core::eval::Context;
 use neovm_value::display_vocab::ImageFilenameType;
 pub use neovm_value::display_vocab::ImageType;
@@ -589,11 +590,68 @@ pub fn failed_image_extent_from_items(items: &[Value]) -> FailedImageExtent {
     FailedImageExtent::new(width, height)
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn image_resolve_request_from_spec(
     spec: &Value,
     environment: ImageScaleEnvironment,
     default_colors: (u32, u32),
+    font: ImageFaceFont,
 ) -> Option<ImageResolveRequest> {
+    image_resolve_request_from_spec_with_platform(
+        spec,
+        environment,
+        default_colors,
+        font,
+        &neomacs_display_protocol::PlatformColorMap::empty_arc(),
+    )
+}
+
+pub(crate) fn image_resolve_request_from_spec_with_platform(
+    spec: &Value,
+    environment: ImageScaleEnvironment,
+    default_colors: (u32, u32),
+    font: ImageFaceFont,
+    platform_colors: &std::sync::Arc<neomacs_display_protocol::PlatformColorMap>,
+) -> Option<ImageResolveRequest> {
+    image_resolve_request_with_context(
+        spec,
+        environment,
+        default_colors,
+        ImageFontContext::Face(font),
+        platform_colors,
+    )
+}
+
+/// Descriptor-only unit fixtures explicitly have no editor face/font service.
+#[cfg(test)]
+fn standalone_image_resolve_request_from_spec(
+    spec: &Value,
+    environment: ImageScaleEnvironment,
+    default_colors: (u32, u32),
+) -> Option<ImageResolveRequest> {
+    image_resolve_request_with_context(
+        spec,
+        environment,
+        default_colors,
+        ImageFontContext::Standalone,
+        &neomacs_display_protocol::PlatformColorMap::empty_arc(),
+    )
+}
+
+fn image_resolve_request_with_context(
+    spec: &Value,
+    environment: ImageScaleEnvironment,
+    default_colors: (u32, u32),
+    font: ImageFontContext,
+    platform_colors: &std::sync::Arc<neomacs_display_protocol::PlatformColorMap>,
+) -> Option<ImageResolveRequest> {
+    // Editor callers carry an opened face. Descriptor-only standalone tests keep
+    // their explicit environment; only `em` changes for a certified editor face.
+    let dimensions = font
+        .face()
+        .map_or(environment.dimensions(), |(pixel_size, _)| {
+            environment.dimensions().with_font_size(pixel_size)
+        });
     let items = list_to_vec(spec)?;
     if items.first()?.as_bare_symbol_name() != Some("image") {
         return None;
@@ -646,14 +704,10 @@ pub(crate) fn image_resolve_request_from_spec(
                     ImageAnimationPolicy::disabled()
                 };
             }
-            ImageSpecKey::Width => width = parse_image_dimension(value, environment.dimensions()),
-            ImageSpecKey::MaxWidth => {
-                max_width = parse_image_dimension(value, environment.dimensions())
-            }
-            ImageSpecKey::Height => height = parse_image_dimension(value, environment.dimensions()),
-            ImageSpecKey::MaxHeight => {
-                max_height = parse_image_dimension(value, environment.dimensions())
-            }
+            ImageSpecKey::Width => width = parse_image_dimension(value, dimensions),
+            ImageSpecKey::MaxWidth => max_width = parse_image_dimension(value, dimensions),
+            ImageSpecKey::Height => height = parse_image_dimension(value, dimensions),
+            ImageSpecKey::MaxHeight => max_height = parse_image_dimension(value, dimensions),
             ImageSpecKey::Scale if value.is_bare_symbol_named("default") => {
                 scale = ImageScalePolicy::Default;
             }
@@ -665,7 +719,12 @@ pub(crate) fn image_resolve_request_from_spec(
             ImageSpecKey::Foreground => {
                 if let Some(pixel) = value
                     .as_lisp_string()
-                    .and_then(|name| crate::face::Color::parse(name.as_utf8_str()?))
+                    .and_then(|name| {
+                        crate::face::Color::parse_with_platform(
+                            name.as_utf8_str()?,
+                            platform_colors,
+                        )
+                    })
                     .map(|c| ((c.r as u32) << 16) | ((c.g as u32) << 8) | c.b as u32)
                 {
                     fg_color = pixel;
@@ -674,7 +733,12 @@ pub(crate) fn image_resolve_request_from_spec(
             ImageSpecKey::Background => {
                 if let Some(pixel) = value
                     .as_lisp_string()
-                    .and_then(|name| crate::face::Color::parse(name.as_utf8_str()?))
+                    .and_then(|name| {
+                        crate::face::Color::parse_with_platform(
+                            name.as_utf8_str()?,
+                            platform_colors,
+                        )
+                    })
                     .map(|c| ((c.r as u32) << 16) | ((c.g as u32) << 8) | c.b as u32)
                 {
                     bg_color = pixel;
@@ -693,6 +757,7 @@ pub(crate) fn image_resolve_request_from_spec(
     }
 
     Some(ImageResolveRequest {
+        font,
         spec,
         source,
         // GNU looks each key up independently, so precedence is by key rather
@@ -709,6 +774,7 @@ pub(crate) fn image_resolve_request_from_spec(
         // builds from the resolved face, so every measured image decoded twice.
         colors,
         color_symbols: image_color_symbols_from_items(&items),
+        platform_colors: std::sync::Arc::clone(platform_colors),
         mask: image_mask_policy_from_items(&items),
         frame,
         realization: environment.resolve(scale),
@@ -790,6 +856,41 @@ pub(crate) fn image_scale_environment_for_frame(
 ) -> Option<ImageScaleEnvironment> {
     let frame = image_frame_for_arg(eval, frame_arg)?;
     Some(image_scale_environment(frame, eval.variables()))
+}
+
+/// GNU lookup_image uses the target frame's unremapped DEFAULT_FACE_ID.
+pub(crate) fn image_font_context(
+    eval: &Context,
+    frame: &crate::window::Frame,
+) -> Result<ImageFaceFont, Flow> {
+    let face = super::xfaces::FrameFaceView::new(eval, frame.id, false)
+        .resolve_default(&crate::face::FaceRemapping::new());
+    // An unspecified family follows the same primary-family policy as row fonts.
+    let family = face
+        .family_runtime_string_shared()
+        .filter(|family| !family.is_empty())
+        .unwrap_or_else(neomacs_display_protocol::face::default_font_family);
+    match ImageFontContext::from_face(frame.font_pixel_size, family) {
+        Some(ImageFontContext::Face(font)) => Ok(font),
+        // A live image API may not substitute standalone SVG defaults for an unopened font.
+        _ => Err(signal(
+            "error",
+            vec![Value::string("Default image face has no opened font size")],
+        )),
+    }
+}
+
+pub(crate) fn image_font_context_for_frame(
+    eval: &Context,
+    frame_arg: Option<&Value>,
+) -> Result<ImageFaceFont, Flow> {
+    let frame = image_frame_for_arg(eval, frame_arg).ok_or_else(|| {
+        signal(
+            "error",
+            vec![Value::string("Window system frame should be used")],
+        )
+    })?;
+    image_font_context(eval, frame)
 }
 
 /// Resolve FRAME (or the selected frame) for image builtins.
@@ -1165,10 +1266,12 @@ pub fn builtin_image_size_in_context(eval: &mut Context, args: Vec<Value>) -> Ev
         )
     })?;
     require_image_display_host(eval)?;
-    let Some(request) = image_resolve_request_from_spec(
+    let Some(request) = image_resolve_request_from_spec_with_platform(
         &args[0],
         environment,
         eval.face_table().default_face_colors(),
+        image_font_context_for_frame(eval, args.get(2))?,
+        &eval.live_platform_colors_arc(),
     ) else {
         return Err(signal(
             "error",
@@ -1347,10 +1450,12 @@ pub fn builtin_image_mask_p_in_context(eval: &mut Context, args: Vec<Value>) -> 
         )
     })?;
     require_image_display_host(eval)?;
-    let Some(request) = image_resolve_request_from_spec(
+    let Some(request) = image_resolve_request_from_spec_with_platform(
         &args[0],
         environment,
         eval.face_table().default_face_colors(),
+        image_font_context_for_frame(eval, args.get(1))?,
+        &eval.live_platform_colors_arc(),
     ) else {
         return Err(signal(
             "error",
@@ -1528,20 +1633,11 @@ pub fn builtin_image_flush_in_context(eval: &mut Context, args: Vec<Value>) -> E
 
     require_image_display_host(eval)?;
 
-    let frame_for_env = if all_frames { None } else { args.get(1) };
-    let default_colors = eval.face_table().default_face_colors();
-    let Some(request) = image_resolve_request_from_spec(
-        &args[0],
-        image_scale_environment_for_frame(eval, frame_for_env).unwrap_or_default(),
-        default_colors,
-    ) else {
-        return Err(signal(
-            "error",
-            vec![Value::string("Invalid image specification")],
-        ));
-    };
+    // Invalidation matches this specification across all fonts and never decodes.
+    let spec = ImageSpecIdentity::from_lisp_spec(&args[0])
+        .ok_or_else(|| signal("error", vec![Value::string("Invalid image specification")]))?;
     let invalidated = eval
-        .image_host_invalidate(Some(ImageInvalidation::Spec { spec: request.spec }), None)?
+        .image_host_invalidate(Some(ImageInvalidation::Spec { spec }), None)?
         .is_some_and(|outcome| outcome.changed);
     if invalidated {
         eval.invalidate_media();
@@ -1811,10 +1907,12 @@ pub fn builtin_image_metadata_in_context(eval: &mut Context, args: Vec<Value>) -
             vec![Value::string("Window system frame should be used")],
         )
     })?;
-    let Some(request) = image_resolve_request_from_spec(
+    let Some(request) = image_resolve_request_from_spec_with_platform(
         &args[0],
         environment,
         eval.face_table().default_face_colors(),
+        image_font_context_for_frame(eval, args.get(1))?,
+        &eval.live_platform_colors_arc(),
     ) else {
         return Ok(Value::NIL);
     };
@@ -1868,10 +1966,12 @@ pub fn builtin_neomacs_image_extent_in_context(eval: &mut Context, args: Vec<Val
             vec![Value::string("Window system frame should be used")],
         )
     })?;
-    let Some(request) = image_resolve_request_from_spec(
+    let Some(request) = image_resolve_request_from_spec_with_platform(
         &args[0],
         environment,
         eval.face_table().default_face_colors(),
+        image_font_context_for_frame(eval, args.get(1))?,
+        &eval.live_platform_colors_arc(),
     ) else {
         return Ok(Value::NIL);
     };
@@ -2064,6 +2164,7 @@ mod tests;
 #[doc(hidden)]
 pub trait ImageContextExt {
     fn log_pending_image_diagnostics(&mut self);
+    fn log_image_diagnostics(&mut self, diagnostics: Vec<String>);
 }
 
 impl ImageContextExt for Context {
@@ -2090,6 +2191,10 @@ impl ImageContextExt for Context {
             .and_then(|host| host.image_catalog())
             .map(|catalog| catalog.take_pending_diagnostics())
             .unwrap_or_default();
+        log_image_diagnostics(self, diagnostics);
+    }
+
+    fn log_image_diagnostics(&mut self, diagnostics: Vec<String>) {
         log_image_diagnostics(self, diagnostics);
     }
 }

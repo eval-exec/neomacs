@@ -301,8 +301,8 @@ fn map_color(
                 .and_then(|index| TerminalColor::from_tty_color_desc(index, cells));
             return Ok(terminal.map(|terminal| {
                 descriptor_color(desc, cells).unwrap_or_else(|| {
-                    Color::from_name(name)
-                        .or_else(|| Color::from_hex(name))
+                    let platform_colors = eval.live_platform_colors_arc();
+                    Color::parse_with_platform(name, &platform_colors)
                         .unwrap_or(Color::rgb(0, 0, 0))
                         .with_terminal(terminal)
                 })
@@ -1102,7 +1102,9 @@ impl Drop for InitialTerminalFaces<'_> {
             }
             frame.face_realization.invalidate();
         }
-        *self.context.face_table_mut() = self.runtime.clone();
+        let mut restored = self.runtime.clone();
+        restored.set_platform_colors(self.context.platform_colors_arc());
+        *self.context.face_table_mut() = restored;
     }
 }
 

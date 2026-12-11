@@ -772,6 +772,9 @@ fn the_owned_storage_probe_answers_on_this_toolchain() {
 #[test]
 fn plain_vector_and_record_stores_stay_inline() {
     let mut eval = legacy_context();
+    // Prevent `keep()`'s `eval_str` from running a stress GC that promotes
+    // freshly allocated young vectors/records to old before the inline store.
+    eval.gc_stress = false;
     let ctx_ptr = &mut eval as *mut Context as *mut u8;
     let f = aset_fn();
     // Without the string intrinsic (`NEOVM_JIT_LEAF=string`), whatever the
@@ -848,6 +851,9 @@ fn a_string_store_still_reaches_the_string_inline_behind_the_vector_store() {
     #[cfg(debug_assertions)]
     use std::sync::atomic::Ordering;
     let mut eval = legacy_context();
+    // Prevent `keep()`'s `eval_str` from running a stress GC that promotes
+    // freshly allocated young vectors/records to old before the inline store.
+    eval.gc_stress = false;
     let ctx_ptr = &mut eval as *mut Context as *mut u8;
     let f = aset_fn();
     #[cfg(debug_assertions)]
@@ -1093,6 +1099,9 @@ fn tenured_owners_store_inline_once_remembered() {
 #[test]
 fn gen0_image_residents_are_tenured_and_store_inline_once_remembered() {
     let mut eval = legacy_context();
+    // Prevent `keep()`'s `eval_str` from running stress GCs between the
+    // remembered-owner inline store assertions (matches `generational_context`).
+    eval.gc_stress = false;
     let ctx_ptr = &mut eval as *mut Context as *mut u8;
     let leaf = compile_bytecode_function(&aset_fn()).expect("aset compiles");
     eval.eval_str("(setq aset-old-a (vector 1 2 3) aset-old-b (record 'r 1 2))")

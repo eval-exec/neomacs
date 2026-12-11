@@ -255,9 +255,8 @@ pub(crate) const CONTEXT_CURRENT_BUFFER_RAW_OFFSET: usize =
     CONTEXT_BUFFERS_OFFSET + buffer_walk::BUFFER_MANAGER_CURRENT_RAW_OFFSET;
 
 /// From the untagged address of a cons, its cdr.
-pub(crate) const CONS_CAR_OFFSET: usize = offset_of!(neovm_value::tagged::header::ConsCell, car);
-pub(crate) const CONS_CDR_OFFSET: usize =
-    offset_of!(neovm_value::tagged::header::ConsCell, cdr_or_next);
+pub(crate) const CONS_CAR_OFFSET: usize = neovm_value::tagged::header::ConsCell::CAR_OFFSET;
+pub(crate) const CONS_CDR_OFFSET: usize = neovm_value::tagged::header::ConsCell::CDR_OFFSET;
 
 const _: () = {
     assert!(BLV_FOUND_OFFSET == BLV_LOCAL_IF_SET_OFFSET + 1);

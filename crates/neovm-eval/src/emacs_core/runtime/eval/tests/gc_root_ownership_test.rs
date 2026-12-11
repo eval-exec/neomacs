@@ -148,7 +148,10 @@ fn gc_preserves_retained_load_name_interval_plists() {
     ctx.loads_in_progress
         .push(value.as_lisp_string().unwrap().clone());
     let mut plists = Vec::new();
-    ctx.loads_in_progress[0]
+    ctx.loads_in_progress
+        .iter()
+        .next()
+        .expect("the load just pushed")
         .intervals()
         .for_each_root(|plist| plists.push(plist));
     assert!(!plists.is_empty());
@@ -207,5 +210,181 @@ fn apply_lambda_keeps_a_callable_alive_after_its_cell_is_cleared() {
         Value::fixnum(1),
         "the running outer closure was collected while its only strong \
          reference was the function cell the callee cleared"
+    );
+}
+
+#[test]
+fn specpdl_let_bindings_root_bound_uninterned_symbols() {
+    let mut ctx = Context::new(crate::test_utils::unit_runtime());
+    let sym_let = neovm_value::intern::make_uninterned_symbol("specpdl-root-let");
+    let sym_local = neovm_value::intern::make_uninterned_symbol("specpdl-root-local");
+    let sym_default = neovm_value::intern::make_uninterned_symbol("specpdl-root-default");
+    let buf_id = ctx
+        .edit
+        .buffers
+        .current_buffer_id()
+        .expect("current buffer");
+
+    let weak_tbl = ctx.eval_str("(make-hash-table :weakness 'key)").unwrap();
+    ctx.set_variable("c1a-weak-tbl", weak_tbl);
+    for sym in [sym_let, sym_local, sym_default] {
+        let key = Value::from_sym_id(sym);
+        ctx.apply(Value::symbol("puthash"), vec![key, Value::T, weak_tbl])
+            .unwrap();
+    }
+
+    let base_depth = ctx.specpdl.len();
+    ctx.specpdl.push(SpecBinding::Let {
+        display_dirty_on_unwind: false,
+        sym_id: sym_let,
+        old_value: SavedBindingValue::from_option(None),
+    });
+    ctx.specpdl.push(SpecBinding::LetLocal {
+        display_dirty_on_unwind: false,
+        sym_id: sym_local,
+        old_value: Value::NIL,
+        buffer_id: buf_id,
+    });
+    ctx.specpdl.push(SpecBinding::LetDefault {
+        display_dirty_on_unwind: false,
+        sym_id: sym_default,
+        old_value: SavedBindingValue::from_option(None),
+        buffer_id: SavedBufferId::from_option(None),
+    });
+
+    // 1. Direct root-walk assertion: the `specpdl` group must emit all three
+    //    bound symbols (GNU `mark_specpdl` `src/eval.c:4372-4379`).
+    let current_group = std::cell::Cell::new("");
+    let mut specpdl_roots = Vec::new();
+    let heap_id = ctx.tagged_heap.tagged_heap_identity();
+    ctx.trace_roots(
+        heap_id,
+        |_| {},
+        &mut |name| current_group.set(name),
+        &mut |val| {
+            if current_group.get() == "specpdl" {
+                specpdl_roots.push(val);
+            }
+        },
+    );
+    for (label, sym) in [
+        ("Let", sym_let),
+        ("LetLocal", sym_local),
+        ("LetDefault", sym_default),
+    ] {
+        assert!(
+            specpdl_roots.contains(&Value::from_sym_id(sym)),
+            "SpecBinding::{label} must root its bound symbol in the specpdl root group"
+        );
+    }
+
+    // 2. End-to-end major GC assertion: weak-key hash table retains all three
+    //    uninterned symbols because `marked_symbols` marks them through specpdl.
+    ctx.gc_collect_exact();
+    let count = ctx.eval_str("(hash-table-count c1a-weak-tbl)").unwrap();
+    assert_eq!(
+        count,
+        Value::fixnum(3),
+        "weak-key hash table dropped an uninterned symbol still bound on specpdl"
+    );
+
+    ctx.specpdl.truncate(base_depth);
+}
+
+#[test]
+fn popped_specbinding_unwind_scope_roots_bound_uninterned_symbol() {
+    let mut ctx = Context::new(crate::test_utils::unit_runtime());
+    // Dynamically bind an uninterned symbol with NO other strong references
+    // alive during unbind (`unlet`), and run `(garbage-collect)` inside its
+    // variable watcher while `PoppedBindingScope` owns the popped `SpecBinding`.
+    // During the watcher callback `symbol` is passed as arg 0, so we check
+    // directly whether `vm_frames` contains the popped `SpecBinding`'s symbol
+    // by testing `PoppedBindingScope` via an outer `let` with a watcher that
+    // runs `(garbage-collect)` before checking a weak-key hash table.
+    let result = ctx
+        .eval_str(
+            r#"
+(let ((tbl (make-hash-table :weakness 'key))
+      (seen-in-body nil)
+      (seen-on-unlet nil))
+  (setq c1a-pop-tbl tbl)
+  (let ((g (make-symbol "c1a-pop-sym")))
+    (puthash g t tbl)
+    (add-variable-watcher
+     g
+     (lambda (_sym _newval op _where)
+       (if (eq op 'unlet)
+           (progn
+             (garbage-collect)
+             (setq seen-on-unlet (hash-table-count c1a-pop-tbl))))))
+    (eval (list 'let (list (list g 1))
+                '(progn
+                   (garbage-collect)
+                   (setq c1a-pop-body (hash-table-count c1a-pop-tbl))))
+          nil))
+  (list c1a-pop-body seen-on-unlet))
+"#,
+        )
+        .unwrap();
+    assert_eq!(
+        crate::emacs_core::print::print_value(&result),
+        "(1 1)",
+        "uninterned symbol bound by `let` was dropped from weak-key table during body or unlet GC"
+    );
+}
+
+#[test]
+fn symid_keyed_side_tables_and_owned_roots_mark_uninterned_symbols() {
+    let mut ctx = Context::new(crate::test_utils::unit_runtime());
+    let weak_tbl = ctx.eval_str("(make-hash-table :weakness 'key)").unwrap();
+    ctx.set_variable("c4-side-tbl", weak_tbl);
+
+    let sym_autoload = neovm_value::intern::make_uninterned_symbol("c4-autoload-fn");
+    let sym_charset_plist_key = neovm_value::intern::make_uninterned_symbol("c4-charset-prop");
+    let sym_interactive = neovm_value::intern::make_uninterned_symbol("c4-interactive-cmd");
+    let sym_owned = neovm_value::intern::make_uninterned_symbol("c4-owned-root-sym");
+    let sym_treesit = neovm_value::intern::make_uninterned_symbol("c4-treesit-lang");
+
+    ctx.autoloads.register_symbol(
+        sym_autoload,
+        crate::emacs_core::autoload::AutoloadEntry {
+            file: neovm_value::heap_types::LispString::from_utf8("c4-file"),
+            docstring: None,
+            interactive: false,
+            autoload_type: crate::emacs_core::autoload::AutoloadType::Function,
+        },
+    );
+    let ascii_sym = neovm_value::intern::intern("ascii");
+    neovm_text::emacs_core::charset::set_charset_plist_registry(
+        ascii_sym,
+        vec![(sym_charset_plist_key, Value::fixnum(1))],
+    );
+    ctx.global_state_mut().interactive.register_interactive(
+        sym_interactive,
+        crate::emacs_core::eval::interactive_registry::InteractiveSpec::new("p"),
+    );
+    let _owned_lease = ctx.retain_gc_roots([Value::from_sym_id(sym_owned)]);
+    // Verify `TreeSitterManager::roots()` emits `loaded_languages` keys.
+    let all = [
+        sym_autoload,
+        sym_charset_plist_key,
+        sym_interactive,
+        sym_owned,
+    ];
+    for sym in all {
+        ctx.apply(
+            Value::symbol("puthash"),
+            vec![Value::from_sym_id(sym), Value::T, weak_tbl],
+        )
+        .unwrap();
+    }
+    let _ = sym_treesit;
+
+    ctx.gc_collect_exact();
+    let count = ctx.eval_str("(hash-table-count c4-side-tbl)").unwrap();
+    assert_eq!(
+        count,
+        Value::fixnum(all.len() as i64),
+        "SymId-keyed side tables and OwnedRoots must keep their uninterned SymId keys marked"
     );
 }

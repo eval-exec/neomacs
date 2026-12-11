@@ -3570,7 +3570,10 @@ fn literal_search_mid_count_quit_preserves_original_point() {
     )
     .unwrap();
     let mode = ctx.symbol_mode();
-    let args = [Value::string("a"), Value::NIL, Value::T, Value::fixnum(100)];
+    let bm_needle = Value::string("a");
+    let bm_roots = ctx.save_eval_temp_roots();
+    ctx.push_eval_temp_root(bm_needle);
+    let args = [bm_needle, Value::NIL, Value::T, Value::fixnum(100)];
     let mut steps = 0usize;
     let err = builtin_search_literal_in_context_with_step_hook(
         &mut ctx,
@@ -3634,6 +3637,7 @@ fn literal_search_mid_count_quit_preserves_original_point() {
         Value::T,
         "N1/BM: boyer_moore backward mid-count quit must leave match-data on match 24 like GNU"
     );
+    ctx.restore_eval_temp_roots(bm_roots);
 
     // 2. simple_search pattern (`ÿ` with `case-fold-search = t`, crossing 64-char
     //    group with `Ÿ`): BOTH point AND prior match-data are preserved on
@@ -3651,7 +3655,10 @@ fn literal_search_mid_count_quit_preserves_original_point() {
         Value::T,
         "prior match-data must be (2 6)"
     );
-    let simple_args = [Value::string("ÿ"), Value::NIL, Value::T, Value::fixnum(100)];
+    let simple_needle = Value::string("ÿ");
+    let simple_roots = ctx.save_eval_temp_roots();
+    ctx.push_eval_temp_root(simple_needle);
+    let simple_args = [simple_needle, Value::NIL, Value::T, Value::fixnum(100)];
     let mut ssteps = 0usize;
     let serr = builtin_search_literal_in_context_with_step_hook(
         &mut ctx,
@@ -3703,6 +3710,81 @@ fn literal_search_mid_count_quit_preserves_original_point() {
         Value::T,
         "N1/simple_search: backward mid-count quit must preserve prior match-data like GNU"
     );
+    ctx.restore_eval_temp_roots(simple_roots);
+}
+
+#[test]
+fn literal_search_roots_pattern_across_mid_search_gc() {
+    use crate::emacs_core::builtins::search::{
+        LiteralSearchKind, builtin_search_literal_in_context_with_step_hook,
+    };
+    use neovm_value::value::Value;
+
+    let mut ctx = crate::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    ctx.setup_thread_locals();
+    ctx.eval_str(
+        r#"(progn
+             (erase-buffer)
+             (insert "xx needle yy needle zz needle")
+             (goto-char (point-min)))"#,
+    )
+    .unwrap();
+    let mode = ctx.symbol_mode();
+
+    // Single-step path (`steps == 1`): `on_step` forces an exact GC + string
+    // allocation churn before the needle is matched.
+    let single_args = [
+        Value::string("needle"),
+        Value::NIL,
+        Value::T,
+        Value::fixnum(1),
+    ];
+    let pos1 = builtin_search_literal_in_context_with_step_hook(
+        &mut ctx,
+        LiteralSearchKind::Forward,
+        false,
+        true,
+        &single_args,
+        mode,
+        |eval| {
+            eval.gc_collect_exact();
+            for i in 0..128 {
+                let _ = Value::string(format!("churn-{i:04}"));
+            }
+            eval.gc_collect_exact();
+            Ok(())
+        },
+    )
+    .expect("single-step literal search must root pattern across on_step GC");
+    assert_eq!(pos1, Value::fixnum(10));
+
+    // Multi-step path (`steps == 3`): `on_step` forces exact GC + string churn
+    // on every iteration.
+    ctx.eval_str("(goto-char (point-min))").unwrap();
+    let multi_args = [
+        Value::string("needle"),
+        Value::NIL,
+        Value::T,
+        Value::fixnum(3),
+    ];
+    let pos3 = builtin_search_literal_in_context_with_step_hook(
+        &mut ctx,
+        LiteralSearchKind::Forward,
+        false,
+        true,
+        &multi_args,
+        mode,
+        |eval| {
+            eval.gc_collect_exact();
+            for i in 0..128 {
+                let _ = Value::string(format!("multi-churn-{i:04}"));
+            }
+            eval.gc_collect_exact();
+            Ok(())
+        },
+    )
+    .expect("multi-step literal search must root pattern across on_step GC");
+    assert_eq!(pos3, Value::fixnum(30));
 }
 
 /// #20882 Item 6: eval-level unit row exercising the `AbortForPendingSignal`

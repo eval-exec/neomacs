@@ -11,7 +11,7 @@
 //! pixels take the frame's foreground pixel (`fallback`) exactly as GNU paints
 //! them — never a substitute like black.
 
-use neomacs_display_protocol::ImageColorSymbols;
+use neomacs_display_protocol::{ImageColorSymbols, PlatformColorMap};
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -35,8 +35,21 @@ pub fn decode_xpm_data_with_symbols(
     fallback: [u8; 3],
     color_symbols: &ImageColorSymbols,
 ) -> Option<(u32, u32, Vec<u8>)> {
+    decode_xpm_data_with_colors(data, fallback, color_symbols, &PlatformColorMap::empty())
+}
+
+/// Decode XPM image from in-memory data with an explicit `:color-symbols`
+/// override table and backend [`PlatformColorMap`] authority (GNU
+/// `xpm_load_image`, `src/image.c:6496, 6507`, routing color names through the
+/// frame's `defined_color_hook`).
+pub fn decode_xpm_data_with_colors(
+    data: &[u8],
+    fallback: [u8; 3],
+    color_symbols: &ImageColorSymbols,
+    platform_colors: &PlatformColorMap,
+) -> Option<(u32, u32, Vec<u8>)> {
     let strings = extract_strings(data)?;
-    decode_from_strings(&strings, fallback, color_symbols)
+    decode_from_strings(&strings, fallback, color_symbols, platform_colors)
 }
 
 /// Decode XPM image from a file path. See [`decode_xpm_data`] for `fallback`.
@@ -51,8 +64,19 @@ pub fn decode_xpm_file_with_symbols(
     fallback: [u8; 3],
     color_symbols: &ImageColorSymbols,
 ) -> Option<(u32, u32, Vec<u8>)> {
+    decode_xpm_file_with_colors(path, fallback, color_symbols, &PlatformColorMap::empty())
+}
+
+/// Decode XPM image from a file path with an explicit `:color-symbols`
+/// override table and backend [`PlatformColorMap`] authority.
+pub fn decode_xpm_file_with_colors(
+    path: &Path,
+    fallback: [u8; 3],
+    color_symbols: &ImageColorSymbols,
+    platform_colors: &PlatformColorMap,
+) -> Option<(u32, u32, Vec<u8>)> {
     let data = std::fs::read(path).ok()?;
-    decode_xpm_data_with_symbols(&data, fallback, color_symbols)
+    decode_xpm_data_with_colors(&data, fallback, color_symbols, platform_colors)
 }
 
 /// Query XPM dimensions without full decode (header only).
@@ -159,6 +183,7 @@ fn decode_from_strings(
     strings: &[&[u8]],
     fallback: [u8; 3],
     color_symbols: &ImageColorSymbols,
+    platform_colors: &PlatformColorMap,
 ) -> Option<(u32, u32, Vec<u8>)> {
     if strings.is_empty() {
         return None;
@@ -190,7 +215,7 @@ fn decode_from_strings(
             return None;
         }
         let key = line[..cpp].to_vec();
-        match parse_color_line(&line[cpp..], color_symbols)? {
+        match parse_color_line(&line[cpp..], color_symbols, platform_colors)? {
             ColorLine::Defined(color) => {
                 colors.insert(key, color);
             }
@@ -310,7 +335,11 @@ enum ColorLine {
 /// one name instead of a name and a stray token. `None` means the line is
 /// malformed, which fails the whole image in GNU too, rather than substituting
 /// a color for it.
-fn parse_color_line(rest: &[u8], color_symbols: &ImageColorSymbols) -> Option<ColorLine> {
+fn parse_color_line(
+    rest: &[u8],
+    color_symbols: &ImageColorSymbols,
+    platform_colors: &PlatformColorMap,
+) -> Option<ColorLine> {
     // GNU tokenizes with `strtok (buffer, " \t")`, so runs of blanks and tabs
     // separate and disappear.
     let mut tokens = rest
@@ -360,13 +389,13 @@ fn parse_color_line(rest: &[u8], color_symbols: &ImageColorSymbols) -> Option<Co
         && let Some(symbol) = symbol_color.as_deref()
         && let Ok(symbol) = std::str::from_utf8(symbol)
         && let Some(specified) = color_symbols.lookup(symbol)
-        && let Some(color) = resolve_color_value(specified.as_bytes())
+        && let Some(color) = resolve_color_value(specified.as_bytes(), platform_colors)
     {
         return Some(ColorLine::Defined(color));
     }
 
     Some(match chosen {
-        Some((_, value)) => match resolve_color_value(&value) {
+        Some((_, value)) => match resolve_color_value(&value, platform_colors) {
             Some(color) => ColorLine::Defined(color),
             None => ColorLine::Unresolved,
         },
@@ -376,21 +405,23 @@ fn parse_color_line(rest: &[u8], color_symbols: &ImageColorSymbols) -> Option<Co
 
 /// Resolve one color value the way GNU hands it to the frame's
 /// `defined_color_hook` (src/image.c:6505-6510): `None` is transparency,
-/// everything else is an X11 database name or a numeric spec (`#`-hex,
-/// `rgb:R/G/B`, `rgbi:R/G/B`).
+/// everything else is resolved through the backend [`PlatformColorMap`]
+/// (X11/Ns/Win32 numeric specs, platform logical colors, and `etc/rgb.txt`).
 ///
 /// `opaque` is deliberately not special-cased. The libXpm loader maps that name
 /// to the frame foreground explicitly (src/image.c:5634-5641); the hand-written
 /// loader this decoder mirrors leaves it unresolved, which paints the same
 /// pixel (src/image.c:6512-6538). `etc/images/letter.xpm` ships that name and
 /// is covered by the corpus cross-check beside these tests.
-fn resolve_color_value(value: &[u8]) -> Option<XpmColorValue> {
+fn resolve_color_value(value: &[u8], platform_colors: &PlatformColorMap) -> Option<XpmColorValue> {
     // GNU's `xstrcasecmp (max_color, "None")`.
     let value = std::str::from_utf8(value).ok()?;
     if value.eq_ignore_ascii_case("none") {
         return Some(XpmColorValue::Transparent);
     }
-    neomacs_display_protocol::x11_color_value(value).map(|(r, g, b)| XpmColorValue::Rgb([r, g, b]))
+    platform_colors
+        .resolve_rgb8(value)
+        .map(|(r, g, b)| XpmColorValue::Rgb([r, g, b]))
 }
 
 #[cfg(test)]

@@ -33,7 +33,7 @@
 #   loom-models: N pass (B bounded, E exhaustive, V native), F fail, W warn
 set -euo pipefail
 
-readonly FLOOR=11
+readonly FLOOR=12
 
 usage() {
     echo "usage: BOUND=<n> $0 [--crate REL]" >&2
@@ -251,7 +251,7 @@ run_one() {
             "${child_env[@]}" \
             cargo nextest run --manifest-path "$manifest" --locked --test-threads=1 --no-fail-fast >>"$log" 2>&1
         run_rc=$?
-        if ((run_rc == 0)) && [[ $rel == crates/neovm-core/tests/era-cons-pool-loom ]] && [[ ! -x $dir/check-negative-controls.sh ]]; then
+        if ((run_rc == 0)) && [[ $rel == crates/neovm-core/tests/era-cons-pool-loom || $rel == crates/neovm-core/tests/qsbr-reclaim-loom ]] && [[ ! -x $dir/check-negative-controls.sh ]]; then
             echo "ERROR: $rel requires executable $dir/check-negative-controls.sh" >>"$log"
             run_rc=1
         fi

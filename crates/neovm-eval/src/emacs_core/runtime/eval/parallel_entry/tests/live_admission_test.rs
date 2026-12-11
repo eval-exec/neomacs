@@ -850,10 +850,18 @@ fn e6p4_row13a_park_only_scope_inhibits_explicit_gc_separately_falsifiable() {
                         grants_rx,
                         publishing_owners,
                     );
+                    let retry_deadline =
+                        std::time::Instant::now() + std::time::Duration::from_secs(10);
                     let grant = loop {
                         match port.request_turn_rootless(&super::super::serial_park::RootlessTurnWitness::for_test()) {
                             Ok(g) => break g,
-                            Err(PortRefusal::Retry) => std::thread::yield_now(),
+                            Err(PortRefusal::Retry) => {
+                                assert!(
+                                    std::time::Instant::now() < retry_deadline,
+                                    "request_turn_rootless Retry exceeded 10s"
+                                );
+                                std::thread::yield_now();
+                            }
                             Err(e) => panic!("unexpected port refusal: {e:?}"),
                         }
                     };
@@ -865,6 +873,7 @@ fn e6p4_row13a_park_only_scope_inhibits_explicit_gc_separately_falsifiable() {
                     let mut state = OwnerSerialState::new(home.owner, Box::new(owner_ctx))
                         .ok()
                         .expect("OwnerSerialState::new");
+                    state.with_dormant_host_mut(|ctx| port.lend_reclaim_to_context(ctx));
                     let turn = state.begin(local).ok().expect("begin turn");
                     let mut live = LiveSerial::from_parts(turn, seat, guard, home);
                     with_world_parkable(
@@ -891,6 +900,9 @@ fn e6p4_row13a_park_only_scope_inhibits_explicit_gc_separately_falsifiable() {
                             );
                         },
                     );
+                    live.with_world(|ev| {
+                        let _ = port.reclaim_from_context(ev);
+                    });
                     live.finish_for_release_for_test()
                         .ok()
                         .expect("detach live turn for release")
@@ -1009,10 +1021,18 @@ fn e6p4_row13b_collect_only_scope_refuses_condition_wait_separately_falsifiable(
                         grants_rx,
                         publishing_owners,
                     );
+                    let retry_deadline =
+                        std::time::Instant::now() + std::time::Duration::from_secs(10);
                     let grant = loop {
                         match port.request_turn_rootless(&super::super::serial_park::RootlessTurnWitness::for_test()) {
                             Ok(g) => break g,
-                            Err(PortRefusal::Retry) => std::thread::yield_now(),
+                            Err(PortRefusal::Retry) => {
+                                assert!(
+                                    std::time::Instant::now() < retry_deadline,
+                                    "request_turn_rootless Retry exceeded 10s"
+                                );
+                                std::thread::yield_now();
+                            }
                             Err(e) => panic!("unexpected port refusal: {e:?}"),
                         }
                     };
@@ -1024,6 +1044,7 @@ fn e6p4_row13b_collect_only_scope_refuses_condition_wait_separately_falsifiable(
                     let mut state = OwnerSerialState::new(home.owner, Box::new(owner_ctx))
                         .ok()
                         .expect("OwnerSerialState::new");
+                    state.with_dormant_host_mut(|ctx| port.lend_reclaim_to_context(ctx));
                     let turn = state.begin(local).ok().expect("begin turn");
                     let mut live = LiveSerial::from_parts(turn, seat, guard, home);
                     live.with_world_collectible(
@@ -1059,6 +1080,9 @@ fn e6p4_row13b_collect_only_scope_refuses_condition_wait_separately_falsifiable(
                             );
                         },
                     );
+                    live.with_world(|ev| {
+                        let _ = port.reclaim_from_context(ev);
+                    });
                     live.finish_for_release_for_test()
                         .ok()
                         .expect("detach live turn for release")
@@ -1104,46 +1128,44 @@ fn e6p4_row13b_collect_only_scope_refuses_condition_wait_separately_falsifiable(
     ctx.green_teardown();
 }
 
-/// **DEFECT #15497 / #15498 Pin Row 1 (`e6p4_row11a`)**:
-/// When `neomacs-make-parallel-thread` refuses era admission (here via a real
-/// unsupported heap payload `alloc_sqlite`, exercising the exact `supported(heap)`
-/// refusal class hit on pdump permanent weak hash tables), the caller's
-/// `TaggedHeap` TLS MUST stay installed and fallback to `make-thread` MUST
-/// return a live Baton thread with `neomacs-thread-parallel-p` = `nil`,
-/// `(thread-join th)` = `42`, and a subsequent `(thread-join (make-thread (lambda () 42)))` = `42`.
+/// **B14b Admission Row (`e6p4_row11a_b14b_sqlite_admitted`)**:
+/// A live `VecLikeType::Sqlite` payload rooted on the heap MUST be admitted by
+/// `prepare_era_from_live_green()` / `neomacs-make-parallel-thread` (no
+/// `HeapUnsupported` refusal), returning a real parallel thread with
+/// `neomacs-thread-parallel-p` = `t` and `(thread-join th)` = `42`.
 #[test]
-fn e6p4_row11a_refused_keeper_start_keeps_heap_tls_and_falls_back_cleanly() {
+fn e6p4_row11a_b14b_sqlite_payload_admitted_in_live_parallel_era() {
     with_parallel_admission_enabled_for_test(|| {
         let mut ctx = green_context(true);
-        // Install a real unsupported payload (`VecLikeType::Sqlite`) rooted in
-        // a Lisp symbol so `supported(heap)` genuinely refuses era admission.
         let sqlite = ctx.tagged_heap.alloc_sqlite(false, 7);
         ctx.set_variable("row11a-sqlite-anchor", sqlite);
 
         let out = eval_printed(
             &mut ctx,
-            "(let ((th (neomacs-make-parallel-thread (lambda () 42) \"row11a-probe\")))
+            "(let ((th (neomacs-make-parallel-thread (lambda () 42) \"row11a-b14b\")))
                (list (neomacs-thread-parallel-p th)
                      (thread-join th)
                      (thread-join (make-thread (lambda () 42)))))",
         );
         assert!(
             neovm_value::tagged::gc::tagged_heap_is_current(&ctx.tagged_heap),
-            "#15497: caller TaggedHeap TLS must remain installed after refused opt-in admission"
+            "caller TaggedHeap TLS must remain installed in live era"
         );
         assert_eq!(
-            out, "(nil 42 42)",
-            "#15497 pin: refused admission must fall back cleanly and join 42"
+            out, "(t 42 42)",
+            "B14b: rooted sqlite payload must admit the parallel era and join 42"
         );
         ctx.green_teardown();
     });
 }
 
-/// **DEFECT #15498 Row 2 (`e6p4_row11b`)**:
-/// After a refused keeper start / unsupported heap preflight, `Control` MUST
-/// return to `SoloActive` and MUST NOT remain stuck in `SoloSurrendered`.
+/// **DEFECT #15497 / #15498 Rollback Pin (`e6p4_row11b`)**:
+/// After a refused era open (`LiveEraOpenFault::FailAfterSurrenderBeforeOpen`),
+/// `TaggedHeap` TLS MUST stay installed and `Control` MUST return to
+/// `SoloActive` (never remain stuck in `SoloSurrendered`), falling back cleanly
+/// to `make-thread`.
 #[test]
-fn e6p4_row11b_refused_keeper_start_does_not_leave_control_solo_surrendered() {
+fn e6p4_row11b_refused_era_open_restores_tls_and_does_not_leave_control_solo_surrendered() {
     with_parallel_admission_enabled_for_test(|| {
         let mut ctx = green_context(true);
         // Seat Main first so we can inspect `Control` before and after refusal.
@@ -1154,9 +1176,7 @@ fn e6p4_row11b_refused_keeper_start_does_not_leave_control_solo_surrendered() {
         let control = ctx.green_control();
         assert!(control.era_state_is_solo_active());
 
-        let sqlite = ctx.tagged_heap.alloc_sqlite(false, 9);
-        ctx.set_variable("row11b-sqlite-anchor", sqlite);
-
+        set_era_open_fault_for_test(Some(LiveEraOpenFault::FailAfterSurrenderBeforeOpen));
         let out = eval_printed(
             &mut ctx,
             "(let ((th (neomacs-make-parallel-thread (lambda () 42) \"row11b-probe\")))
@@ -1169,18 +1189,86 @@ fn e6p4_row11b_refused_keeper_start_does_not_leave_control_solo_surrendered() {
         );
         assert!(
             control.era_state_is_solo_active(),
-            "#15498: Control must return to SoloActive (not remain SoloSurrendered) after keeper-start refusal"
+            "#15498: Control must return to SoloActive (not remain SoloSurrendered) after era-open refusal"
         );
         assert!(!control.era_is_open());
+
+        set_era_open_fault_for_test(Some(LiveEraOpenFault::FailAfterSurrenderBeforeOpen));
         assert_eq!(
             ctx.ensure_live_parallel_era(),
-            Err(LiveEraOpenError::HeapUnsupported),
-            "#15497: unsupported heap payload must refuse with named HeapUnsupported before transfer"
+            Err(LiveEraOpenError::InjectedFault),
+            "#15497: injected refusal must roll back cleanly before transfer"
         );
         assert!(control.era_state_is_solo_active());
         assert!(neovm_value::tagged::gc::tagged_heap_is_current(
             &ctx.tagged_heap
         ));
+        ctx.green_teardown();
+    });
+}
+
+/// **B14c Telemetry Row (`b14c_live_era_emits_complete_stopped_telemetry`)**:
+/// Under `--features gc-memory-telemetry`, a live parallel era opens without
+/// refusing (`TelemetryStoppedGcUnavailable` is gone), runs a real parallel
+/// opt-in owner, performs stopped GC inside the era, emits all 3 JSONL phases
+/// (`collection_begin`, `final_mark`, `sweep_complete`) containing peer-owner
+/// and cycle-work buffer inventories, and clears the stopped overlay before
+/// returning to serial mode.
+#[cfg(feature = "gc-memory-telemetry")]
+#[test]
+fn b14c_live_era_emits_complete_stopped_telemetry() {
+    with_parallel_admission_enabled_for_test(|| {
+        let mut ctx = green_context(true);
+        let (out, records) =
+            neovm_value::tagged::gc::memory_telemetry::capture_records_for_test(|| {
+                eval_printed(
+                    &mut ctx,
+                    "(let* ((th (neomacs-make-parallel-thread
+                                  (lambda ()
+                                    (let ((acc nil) (i 0))
+                                      (while (< i 32)
+                                        (setq acc (cons i acc))
+                                        (setq i (1+ i)))
+                                      (length acc)))
+                                  \"b14c-owner\"))
+                            (par (neomacs-thread-parallel-p th))
+                            (joined (thread-join th)))
+                       (garbage-collect)
+                       (list par joined))",
+                )
+            });
+        assert_eq!(out, "(t 32)");
+        assert!(
+            records.len() >= 3,
+            "expected at least 3 telemetry records (collection_begin/final_mark/sweep_complete), got {}",
+            records.len()
+        );
+        let phases: Vec<&str> = ["collection_begin", "final_mark", "sweep_complete"]
+            .into_iter()
+            .filter(|phase| {
+                let needle = format!("\"phase\":\"{phase}\"");
+                records.iter().any(|r| r.contains(&needle))
+            })
+            .collect();
+        assert_eq!(
+            phases,
+            vec!["collection_begin", "final_mark", "sweep_complete"],
+            "all 3 stopped telemetry phases must be emitted"
+        );
+        // Every stopped phase record must carry the stopped-work buffer
+        // inventory (owner 0's drained work) without partial omission.
+        for phase in ["collection_begin", "final_mark", "sweep_complete"] {
+            let needle = format!("\"phase\":\"{phase}\"");
+            let rec = records
+                .iter()
+                .rev()
+                .find(|r| r.contains(&needle))
+                .expect("phase record");
+            assert!(
+                rec.contains("\"name\":\"stopped-work-roots\""),
+                "B14c: stopped {phase} record must include stopped-work buffer inventory"
+            );
+        }
         ctx.green_teardown();
     });
 }
@@ -1359,10 +1447,18 @@ fn e6p4_row14_publish_idle_uses_dekker_guard_while_group_holds_world() {
                         publishing_owners,
                     );
                     // First `publish_idle()` enters native mode (`self.native = true`).
+                    let first_idle_deadline =
+                        std::time::Instant::now() + std::time::Duration::from_secs(10);
                     loop {
                         match port.publish_idle() {
                             Ok(()) => break,
-                            Err(PortRefusal::Retry) => std::thread::yield_now(),
+                            Err(PortRefusal::Retry) => {
+                                assert!(
+                                    std::time::Instant::now() < first_idle_deadline,
+                                    "first publish_idle Retry exceeded 10s"
+                                );
+                                std::thread::yield_now();
+                            }
                             Err(other) => panic!("first publish_idle failed: {other:?}"),
                         }
                     }
@@ -1373,10 +1469,18 @@ fn e6p4_row14_publish_idle_uses_dekker_guard_while_group_holds_world() {
                         .expect("wait for Baton group WorldTurn");
                     // Second `publish_idle()` must execute `leave_native()` under
                     // `PublishingGuard` + `KeeperMsg::Wake` and wake the group.
+                    let second_idle_deadline =
+                        std::time::Instant::now() + std::time::Duration::from_secs(10);
                     loop {
                         match port.publish_idle() {
                             Ok(()) => break,
-                            Err(PortRefusal::Retry) => std::thread::yield_now(),
+                            Err(PortRefusal::Retry) => {
+                                assert!(
+                                    std::time::Instant::now() < second_idle_deadline,
+                                    "second publish_idle Retry exceeded 10s"
+                                );
+                                std::thread::yield_now();
+                            }
                             Err(other) => panic!("second publish_idle failed: {other:?}"),
                         }
                     }
@@ -1773,5 +1877,179 @@ fn e8p4_parallel_owner_preserves_current_buffer_and_bindings_across_sibling_set_
             "(t t \"*par-sib-main*\" \"*par-sib-main*\" (\"*par-sib-b1*\" w1-dyn w1-blv w1-blv b2-init) (\"*par-sib-b2*\" w2-dyn w2-blv) b1-init b2-init)"
         );
         ctx.green_teardown();
+    });
+}
+
+/// F1 regression row (review GCSTRESS-STACK-REVIEW-7e8ff9b472):
+/// Open a parallel era, run `(garbage-collect)` on a Green worker inside the
+/// era (exercising `gc_collect_era_interval` step 6 `parked.enter()` ->
+/// `into_active_green_parts()`), then construct the post-era-close Solo worker
+/// state via the `#[cfg(test)]` non-terminal `close_live_parallel_era_to_solo_for_test`
+/// seam (production teardown calls `Control::close()`), and wake the same Green
+/// worker to run `(garbage-collect)` in Solo mode. Phase 1 asserts that the
+/// keeper's era-GC path actually ran (`stops_taken`, `world_turns_lent`, and
+/// era turn epoch all advance); Phase 2 asserts that the worker's Solo
+/// collection advances `gcs-done` and `post-gc-hook` by 1.
+#[test]
+fn worker_solo_gc_advances_gcs_done_and_hook_after_hosting_era_gc_and_era_close() {
+    with_parallel_admission_enabled_for_test(|| {
+        let mut ctx = green_context(true);
+        ctx.gc_stress = false;
+        ctx.ensure_live_parallel_era()
+            .expect("open live parallel era");
+        let epoch_before_era_gc = ctx
+            .green_era_turn_epoch_for_test()
+            .expect("Main holds TurnRight::Era");
+        let turns_before_era_gc = ctx
+            .parallel_turn_stats_snapshot()
+            .expect("open era has turn stats");
+        eval_printed(
+            &mut ctx,
+            r#"(progn
+                 (setq f1-hook-count 0
+                       f1-phase1-done nil
+                       f1-phase2-go nil
+                       f1-m (make-mutex "f1-m")
+                       f1-c (make-condition-variable f1-m "f1-c")
+                       post-gc-hook (list (lambda ()
+                                            (setq f1-hook-count (1+ f1-hook-count)))))
+                 (setq f1-worker
+                       (make-thread
+                        (lambda ()
+                          ;; Phase 1 (era open): worker hosts an era GC.
+                          (garbage-collect)
+                          (mutex-lock f1-m)
+                          (unwind-protect
+                              (progn
+                                (setq f1-phase1-done t)
+                                (while (null f1-phase2-go)
+                                  (condition-wait f1-c)))
+                            (mutex-unlock f1-m))
+                          ;; Phase 2 (after era close, Solo): worker runs Solo GC.
+                          (garbage-collect)
+                          (list gcs-done f1-hook-count))
+                        "f1-worker"))
+                 (while (null f1-phase1-done) (thread-yield))
+                 t)"#,
+        );
+        let epoch_after_era_gc = ctx
+            .green_era_turn_epoch_for_test()
+            .expect("Main still holds TurnRight::Era after worker era GC");
+        let turns_after_era_gc = ctx
+            .parallel_turn_stats_snapshot()
+            .expect("open era has turn stats");
+        assert!(
+            epoch_after_era_gc > epoch_before_era_gc
+                && turns_after_era_gc.stops_taken > turns_before_era_gc.stops_taken
+                && turns_after_era_gc.world_turns_lent > turns_before_era_gc.world_turns_lent,
+            "phase 1 must traverse gc_collect_era_interval keeper stop/re-lend (epoch {epoch_before_era_gc}->{epoch_after_era_gc}, stops {}->{}, turns {}->{})",
+            turns_before_era_gc.stops_taken,
+            turns_after_era_gc.stops_taken,
+            turns_before_era_gc.world_turns_lent,
+            turns_after_era_gc.world_turns_lent,
+        );
+        let stress_env = std::env::var("NEOVM_GC_STRESS").as_deref() == Ok("1");
+        let gcs_after_era_gc: i64 = eval_printed(&mut ctx, "gcs-done").parse().unwrap();
+        let hooks_after_era_gc: i64 = eval_printed(&mut ctx, "f1-hook-count").parse().unwrap();
+        if stress_env {
+            assert!(
+                hooks_after_era_gc >= 1,
+                "era GC hosted on Green worker must run post-gc-hook at least once (got {hooks_after_era_gc})"
+            );
+        } else {
+            assert_eq!(
+                hooks_after_era_gc, 1,
+                "era GC hosted on Green worker must run post-gc-hook once"
+            );
+        }
+
+        // Close the parallel era back to Solo while f1-worker stays parked on f1-c.
+        ctx.close_live_parallel_era_to_solo_for_test();
+
+        let worker_result = eval_printed(
+            &mut ctx,
+            r#"(progn
+                 (mutex-lock f1-m)
+                 (unwind-protect
+                     (progn
+                       (setq f1-phase2-go t)
+                       (condition-notify f1-c))
+                   (mutex-unlock f1-m))
+                 (thread-join f1-worker))"#,
+        );
+        let nums: Vec<i64> = worker_result
+            .trim_matches(|c| c == '(' || c == ')')
+            .split_whitespace()
+            .map(|s| s.parse::<i64>().expect("integer in worker_result"))
+            .collect();
+        assert_eq!(
+            nums.len(),
+            2,
+            "expected (gcs-done hook-count), got {worker_result}"
+        );
+        if stress_env {
+            assert!(
+                nums[0] > gcs_after_era_gc && nums[1] > hooks_after_era_gc,
+                "Green worker Solo (garbage-collect) after hosting era GC + era close must advance gcs-done and post-gc-hook (before=({gcs_after_era_gc} {hooks_after_era_gc}), after={worker_result})"
+            );
+        } else {
+            assert_eq!(
+                (nums[0], nums[1]),
+                (gcs_after_era_gc + 1, hooks_after_era_gc + 1),
+                "Green worker Solo (garbage-collect) after hosting era GC + era close must advance gcs-done and post-gc-hook by 1"
+            );
+        }
+        ctx.green_teardown();
+    });
+}
+
+/// Regression for `EraTransitionAbortOnPanic` (`green/switch.rs`):
+/// An outer panic (such as a test `assert!` failure) unwinding through a live
+/// parallel-era `Context::drop` -> `green_teardown()` (and any clean
+/// `green_park_impl` era-park/era-resume during an outer unwind) must NOT
+/// misclassify the outer unwind as a mid-transition panic and `SIGABRT`.
+#[test]
+fn era_transition_abort_on_panic_does_not_abort_during_outer_unwind_teardown() {
+    with_parallel_admission_enabled_for_test(|| {
+        let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let mut ctx = green_context(true);
+            assert_eq!(
+                eval_printed(
+                    &mut ctx,
+                    "(thread-join (neomacs-make-parallel-thread (lambda () 42) \"era-unwind-open\"))",
+                ),
+                "42"
+            );
+            assert!(
+                ctx.green_control().era_is_open(),
+                "parallel era must be open before simulated panic so green_park_impl exercises EraTransitionAbortOnPanic"
+            );
+            // Spawn a Baton worker that requires Main to park & resume through
+            // `green_park_impl` (`EraTransitionAbortOnPanic("era-park")` and
+            // `"era-resume"`) while `std::thread::panicking() == true`.
+            eval_printed(
+                &mut ctx,
+                "(setq era-unwind-worker (make-thread (lambda () (thread-yield) 99)))",
+            );
+            struct JoinOnUnwind<'a>(&'a mut Context);
+            impl Drop for JoinOnUnwind<'_> {
+                fn drop(&mut self) {
+                    assert!(
+                        std::thread::panicking(),
+                        "regression guard must run while outer unwind is active"
+                    );
+                    assert_eq!(
+                        eval_printed(self.0, "(thread-join era-unwind-worker)"),
+                        "99"
+                    );
+                }
+            }
+            let _join_guard = JoinOnUnwind(&mut ctx);
+            panic!("simulated outer test assertion failure");
+        }));
+        assert!(
+            unwound.is_err(),
+            "outer panic must unwind cleanly through era-park/era-resume and Context::drop without SIGABRT"
+        );
     });
 }

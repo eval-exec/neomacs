@@ -11,15 +11,14 @@ fn young_blocks(heap: &mut TaggedHeap) -> usize {
 }
 
 pub(in crate::tagged::gc) fn handed_cons(addr: usize) -> TaggedValue {
-    use crate::tagged::header::{ConsCdrWord, ConsWord};
     let cell = addr as *mut ConsCell;
     // SAFETY: the caller just took this exclusive cell from a live reserve.
     // Both fields are initialized before publishing or collecting the value.
     unsafe {
-        cell.write(ConsCell {
-            car: ConsWord::new(TaggedValue::NIL),
-            cdr_or_next: ConsCdrWord::new(TaggedValue::NIL),
-        });
+        cell.write(ConsCell::new_unattached_for_test(
+            TaggedValue::NIL,
+            TaggedValue::NIL,
+        ));
         TaggedValue::from_cons_ptr(cell)
     }
 }

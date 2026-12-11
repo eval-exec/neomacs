@@ -184,7 +184,7 @@ use neomacs_webview::{
     StoragePartition, WebContentSize, WebProfileId, WebViewCommand, WebViewCreate, WebViewPolicy,
 };
 
-use neovm_core::buffer::{BufferId, EmacsBytePos, EmacsByteRange, LispCharPos1};
+use neovm_core::buffer::{BufferId, EmacsBytePos, LispCharPos1};
 use neovm_core::emacs_core::Value;
 use neovm_core::emacs_core::display::gui_window_system_symbol;
 use neovm_core::emacs_core::display_host::{
@@ -206,9 +206,7 @@ use neovm_core::emacs_core::eval::{
     ShaderSurfaceUniformInit, SurfaceChannelKind, SurfaceResolveRequest, VideoResolveRequest,
     WebKitResolveRequest, WebKitResolveSource,
 };
-use neovm_core::emacs_core::image_catalog::{
-    ImageCatalog, ImageResolveRequest, ImageSizeLimit, ReadyImage,
-};
+use neovm_core::emacs_core::image_catalog::{ImageCatalog, ImageResolveRequest, ImageSizeLimit};
 use neovm_core::emacs_core::intern::intern;
 use neovm_core::emacs_core::load::{
     BuildDetails, LoadupDumpInvocation, LoadupDumpMode, LoadupInvocation, RuntimeImageRole,
@@ -311,6 +309,9 @@ pub(crate) struct StartupOptions {
     rows_query_admission: neomacs_layout_engine::RowsQueryAdmission,
     frontend: FrontendKind,
     forwarded_args: Vec<String>,
+    /// Last explicit `-d` / `--display` / `-display` argument for GUI startup
+    /// (GNU `emacs.c:2092-2120`), cleared when `frontend == FrontendKind::Tty`.
+    explicit_display: Option<String>,
     terminal_device: Option<String>,
     noninteractive: bool,
     daemon: Option<daemon::Options>,
@@ -633,6 +634,7 @@ fn parse_startup_options(args: impl IntoIterator<Item = String>) -> Result<Start
         .unwrap_or_else(|| "neomacs".to_string());
     let mut forwarded_args = vec![program];
     let mut frontend = FrontendKind::Gui;
+    let mut explicit_display = None;
     let mut terminal_device = None;
     let mut noninteractive = false;
     let mut script_rewritten = false;
@@ -892,13 +894,14 @@ fn parse_startup_options(args: impl IntoIterator<Item = String>) -> Result<Start
             ArgMatch::Bare => unreachable!(),
         }
 
-        // -d / --display / -display (GNU emacs.c:2097-2099 — peek + roll
-        // back). Our window backend uses winit which reads `DISPLAY` from
-        // the environment, so we don't need to act on the value, but we
-        // still consume it from argv structurally and re-forward it so
-        // Lisp's `command-line-1` sees it where GNU does.
+        // -d / --display / -display (GNU emacs.c:2092-2120 — last one wins).
+        // Record the value for native GUI startup (selecting X11 vs Wayland
+        // and applying the target display before winit opens) and re-forward
+        // it so Lisp's `command-line-1` / `x-handle-display` observes it where
+        // GNU does.
         match argmatch(&parsed, &mut idx, "-d", Some("--display"), 3, true) {
             ArgMatch::Value(value) => {
+                explicit_display = Some(value.clone());
                 forwarded_args.push("-d".to_string());
                 forwarded_args.push(value);
                 continue;
@@ -913,6 +916,7 @@ fn parse_startup_options(args: impl IntoIterator<Item = String>) -> Result<Start
         // for this row. Use a None lstr to match.
         match argmatch(&parsed, &mut idx, "-display", None, 0, true) {
             ArgMatch::Value(value) => {
+                explicit_display = Some(value.clone());
                 forwarded_args.push("-display".to_string());
                 forwarded_args.push(value);
                 continue;
@@ -954,6 +958,7 @@ fn parse_startup_options(args: impl IntoIterator<Item = String>) -> Result<Start
         frontend = FrontendKind::Tty;
     }
     if frontend == FrontendKind::Tty {
+        explicit_display = None;
         // A TTY/batch session never opens the X display: GNU -batch/-nw do
         // not, and native display observation belongs to the GUI runtime.
         let mut tty_args = Vec::with_capacity(forwarded_args.len());
@@ -1003,6 +1008,7 @@ fn parse_startup_options(args: impl IntoIterator<Item = String>) -> Result<Start
         rows_query_admission,
         frontend,
         forwarded_args,
+        explicit_display,
         terminal_device,
         noninteractive,
         daemon,
@@ -1323,6 +1329,9 @@ fn font_entity_query(
         .and_then(neomacs_layout_engine::font_backend::FontFamilyName::new);
     let mut query = neomacs_layout_engine::font::resolver::FontEntityQuery::new(family)
         .with_selection(request.selection);
+    if let Some(driver) = request.driver {
+        query = query.with_driver(driver);
+    }
     if let Some(registry) = request.registry.as_ref().and_then(LispString::as_utf8_str) {
         query = query.with_registry(registry);
     }
@@ -1377,10 +1386,12 @@ fn core_font_entity_metadata_match(
     identity: &neomacs_display_protocol::font::ResolvedFontIdentity,
     metadata: &neomacs_layout_engine::font_backend::PlatformFontMetadata,
     registry: Option<&str>,
+    driver: Option<neovm_core::emacs_core::intern::SymId>,
     coverage_handle: Option<FontEntityHandle>,
 ) -> ResolvedFontSpecMatch {
     ResolvedFontSpecMatch {
         coverage_handle,
+        driver,
         family: LispString::from_utf8(&metadata.family),
         foundry: metadata.foundry.as_deref().map(LispString::from_utf8),
         registry: registry.map(LispString::from_utf8),
@@ -1404,6 +1415,7 @@ fn core_font_entity_match(
         &entity.matched.identity,
         &entity.matched.metadata,
         entity.registry.as_deref(),
+        entity.driver,
         catalog.intern(entity.matched.clone()),
     )
 }
@@ -1418,9 +1430,9 @@ fn core_listed_font_entity_preview(
             &entity.candidate.identity,
             &entity.candidate.metadata,
             entity.registry.as_deref(),
+            entity.driver,
             None,
         ),
-        driver: entity.driver,
         pixel_size: match size {
             PlatformFontSize::Scalable => Some(0),
             PlatformFontSize::Fixed { device_ppem_26_6 } => Some(device_ppem_26_6 >> 6),
@@ -1464,7 +1476,6 @@ fn core_visit_listed_font_entities(
             &mut |entity| {
                 let size = entity.matched.metadata.size;
                 result.push(neovm_core::emacs_core::eval::ListedFontEntity {
-                    driver: entity.driver,
                     pixel_size: match size {
                         PlatformFontSize::Scalable => Some(0),
                         PlatformFontSize::Fixed { device_ppem_26_6 } => Some(device_ppem_26_6 >> 6),
@@ -2278,6 +2289,14 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         self.resources.query(query)
     }
 
+    fn platform_logical_colors(&self) -> Vec<(String, (u8, u8, u8))> {
+        self.resources.platform_logical_colors()
+    }
+
+    fn ns_color_list_entries(&self) -> Vec<neomacs_display_protocol::NsColorEntry> {
+        self.resources.ns_color_list_entries()
+    }
+
     fn update_system_fonts(&mut self, fonts: neovm_core::emacs_core::display_host::SystemFonts) {
         self.system_fonts = fonts;
     }
@@ -2958,6 +2977,7 @@ impl DisplayHost for PrimaryWindowDisplayHost {
                     query.realized_face_epoch,
                 )
                 .with_foundry(requested_foundry)
+                .with_fontset_name(query.fontset.as_deref())
                 .with_slant(requested_slant)
                 .with_width(requested_width),
             );
@@ -3091,7 +3111,7 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         };
         let constraints =
             |query: &neovm_core::emacs_core::eval::FontSpecListQuery| FontEntityListConstraints {
-                driver: query.driver,
+                driver: query.specification.driver,
                 foundry: query
                     .foundry
                     .as_ref()
@@ -5178,7 +5198,7 @@ fn maybe_prepopulate_aot(_mode: RuntimeMode, _evaluator: &Context) {}
 /// `kill-emacs` unwinds `recursive_edit` back to here, so no kill-emacs-hook wiring
 /// is needed. Emit-side only: it WRITES `.so`s; the load path is unchanged.
 #[cfg(feature = "jit")]
-fn maybe_drain_aot_pgo(mode: RuntimeMode, evaluator: &Context) {
+fn maybe_drain_aot_pgo(mode: RuntimeMode, evaluator: &mut Context) {
     if mode != RuntimeMode::FinalRun {
         return;
     }
@@ -5192,7 +5212,7 @@ fn maybe_drain_aot_pgo(mode: RuntimeMode, evaluator: &Context) {
 
 /// No-op when the `jit` feature is off (no AOT producer compiled in).
 #[cfg(not(feature = "jit"))]
-fn maybe_drain_aot_pgo(_mode: RuntimeMode, _evaluator: &Context) {}
+fn maybe_drain_aot_pgo(_mode: RuntimeMode, _evaluator: &mut Context) {}
 
 /// Snapshot the JIT counters right before the outer command loop, so the
 /// exit report can print what the session did apart from startup. No-op
@@ -5603,7 +5623,7 @@ fn run_gui_evaluator_worker(
     // (Context still alive on this eval thread; runs BEFORE the shutdown-request
     // early return so it fires on kill-emacs too). No-op unless NEOVM_AOT_PGO set.
     if startup.daemon.is_none() {
-        maybe_drain_aot_pgo(mode, &evaluator);
+        maybe_drain_aot_pgo(mode, &mut evaluator);
     }
 
     if let Some(request) = evaluator.shutdown_request() {
@@ -5958,6 +5978,31 @@ pub unsafe fn run(mode: RuntimeMode) {
         unsafe { neomacs_webview::configure_before_threads() };
     }
 
+    // Apply an explicit CLI `-d`/`--display` target before any background
+    // threads spawn (`text_huge_pages`, tracing) so winit's `XOpenDisplay(NULL)`
+    // / Wayland socket lookup and X11 DPI/geometry helpers see the requested
+    // display.
+    #[cfg(target_os = "linux")]
+    let explicit_display_request =
+        if mode == RuntimeMode::FinalRun && startup.frontend == FrontendKind::Gui {
+            // SAFETY: `run`'s caller guarantees the process is single-threaded,
+            // and no threads or forks have occurred in `run` yet.
+            unsafe {
+                neomacs_display_runtime::display_identity::apply_explicit_display_before_threads(
+                    startup.explicit_display.as_deref(),
+                )
+            }
+        } else {
+            None
+        };
+    #[cfg(not(target_os = "linux"))]
+    let explicit_display_request: Option<
+        neomacs_display_runtime::display_identity::ExplicitDisplayRequest,
+    > = {
+        let _ = &startup.explicit_display;
+        None
+    };
+
     // Fork before tracing, display, evaluator, or worker threads exist. The
     // original invocation exits only when Lisp calls daemon-initialized.
     // SAFETY: `run`'s caller guarantees the process is single-threaded, and no
@@ -6049,7 +6094,10 @@ pub unsafe fn run(mode: RuntimeMode) {
     let gui_connection = if startup.frontend == FrontendKind::Gui {
         let system_name = graphical_system_name();
         Some(
-            match neomacs_display_runtime::render_thread::open_gui_connection_host(&system_name) {
+            match neomacs_display_runtime::render_thread::open_gui_connection_host_with_display(
+                &system_name,
+                explicit_display_request.as_ref(),
+            ) {
                 Ok(host) => match finish_gui_connection(interactivity, &host) {
                     Ok(setup) => (host, setup),
                     Err(error) => {
@@ -6414,7 +6462,7 @@ pub unsafe fn run(mode: RuntimeMode) {
     // Optional persistence invokes an unbounded external compiler. Daemon
     // shutdown must reach required TTY/process cleanup without waiting for it.
     if startup.daemon.is_none() {
-        maybe_drain_aot_pgo(mode, &evaluator);
+        maybe_drain_aot_pgo(mode, &mut evaluator);
     }
 
     let mut exit_code = 0;
@@ -6749,7 +6797,7 @@ fn run_tty_batch_evaluator_inner(
     });
     log_clean_process_exit(process_started_at, process_args);
     maybe_report_jit_stats(&evaluator);
-    maybe_drain_aot_pgo(mode, &evaluator);
+    maybe_drain_aot_pgo(mode, &mut evaluator);
 
     let mut exit_code = 0;
     if let Some(request) = evaluator.shutdown_request() {
@@ -7869,7 +7917,7 @@ fn maybe_install_startup_phase_trace(eval: &mut Context) {
 }
 
 fn ensure_dir_string(path: &Path) -> String {
-    let mut dir = path.to_string_lossy().to_string();
+    let mut dir = neovm_core::emacs_core::fileio::host_path_to_lisp_file_name_string(path);
     if !dir.ends_with('/') {
         dir.push('/');
     }

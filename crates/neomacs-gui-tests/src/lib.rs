@@ -951,6 +951,16 @@ impl GuiCommandRunner for ProcessGuiCommandRunner {
             }
             _ => {}
         }
+        // Windows test editors share one desktop clipboard. Isolate them
+        // unless the scenario opts into the real clipboard with `0`
+        // (`clipboard_windows.rs` is that scenario).
+        #[cfg(windows)]
+        if command
+            .env_value("NEOMACS_W32_ISOLATED_CLIPBOARD")
+            .is_none()
+        {
+            process.env("NEOMACS_W32_ISOLATED_CLIPBOARD", "1");
+        }
         let mut child = process.spawn()?;
 
         let stdout = child.stdout.take().expect("stdout pipe should be captured");

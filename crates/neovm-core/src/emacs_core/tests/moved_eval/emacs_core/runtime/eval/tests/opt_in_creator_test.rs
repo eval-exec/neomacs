@@ -328,3 +328,192 @@ fn a_key_pressed_during_a_yield_loop_is_read_within_the_quantum() {
         "the key waited {latency:?}, more than the 4 ms quantum plus slack"
     );
 }
+
+/// The file body the r7 B9 twins load: it enters, notifies Main, and parks
+/// in `condition-wait` until RELEASED names its thread (or `b9-go` is set).
+const B9_PARK_BODY: &str = "(mutex-lock b9-m)
+(unwind-protect
+    (progn (setq b9-entered (cons (current-thread) b9-entered))
+           (condition-notify b9-cv t)
+           (while (null (or b9-go (memq (current-thread) b9-released)))
+             (condition-wait b9-cv)))
+  (mutex-unlock b9-m))";
+
+/// Start a parallel owner that loads FILE; on an error it records the
+/// message and returns `failed`.
+fn b9_owner_form(file: &str) -> String {
+    format!(
+        "(neomacs-make-parallel-thread
+           (lambda ()
+             (condition-case e (progn (load {file:?} nil t) 'loaded)
+               (error (mutex-lock b9-m)
+                      ;; GNU's data: (error \"Recursive load\" FOUND . IN-PROGRESS),
+                      ;; the found file and the four entries already on the list.
+                      (setq b9-failed
+                            ;; `equal', a primitive: this runtime has no `string=' alias.
+                            (cons (list (car e) (car (cdr e)) (length (cdr (cdr e)))
+                                        (null (delq nil (mapcar (lambda (f) (null (equal f {file:?})))
+                                                                (cdr (cdr e))))))
+                                  b9-failed))
+                      (condition-notify b9-cv t)
+                      (mutex-unlock b9-m)
+                      'failed)))
+           \"b9-owner\")"
+    )
+}
+
+fn b9_fixture() -> (tempfile::TempDir, String) {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let file = dir.path().join("b9-park.el");
+    std::fs::write(&file, B9_PARK_BODY).expect("write the parking file");
+    let file = file.to_string_lossy().into_owned();
+    (dir, file)
+}
+
+const B9_PRELUDE: &str = "(progn (setq b9-m (make-mutex) b9-cv (make-condition-variable b9-m)
+                                  b9-entered nil b9-failed nil b9-released nil b9-go nil)
+                            'ready)";
+
+/// r7 B9 row (d), parallel-owner twin (GNU has no parallel owners; the
+/// answer is GNU's for five threads, `oracle_green_threads` row d): five
+/// owners load one parking file, and the fifth finds it four times on the
+/// World's `Vloads_in_progress` and gets "Recursive load". RED on main
+/// 3cf5386bac: each owner's Context counted only its own loads.
+#[test]
+fn b9_parallel_owners_share_the_recursive_load_count() {
+    neovm_eval::test_support::authority::with_parallel_admission_enabled_for_test(|| {
+        crate::test_utils::init_test_tracing();
+        let (_dir, file) = b9_fixture();
+        let mut ctx = crate::test_utils::new_green_context();
+        assert_eq!(eval(&mut ctx, B9_PRELUDE), "ready");
+        let owner = b9_owner_form(&file);
+        let out = eval(
+            &mut ctx,
+            &format!(
+                "(let ((ths (list {owner} {owner} {owner} {owner} {owner})))
+                   (mutex-lock b9-m)
+                   (while (< (+ (length b9-entered) (length b9-failed)) 5) (condition-wait b9-cv))
+                   (setq b9-go t) (condition-notify b9-cv t)
+                   (mutex-unlock b9-m)
+                   (let ((results (mapcar (function thread-join) ths)))
+                     (list (length b9-entered) b9-failed (length (delq 'failed results))
+                           (mapcar (function neomacs-thread-parallel-p) ths))))"
+            ),
+        );
+        assert_eq!(out, "(4 ((error \"Recursive load\" 5 t)) 4 (t t t t t))");
+    });
+}
+
+/// r7 B9 row (g), parallel-owner twin: T1 enters, T2 enters, T1 exits, T2
+/// exits. Each exit restores the list its load saw (GNU
+/// `record_load_unwind`), so T2's exit brings back T1's finished entry, and
+/// of six owners that then load the file only three fit (GNU, green row g:
+/// `(3 3)`). A truncate-by-length unwind would fit four.
+#[test]
+fn b9_parallel_owners_see_the_entry_an_interleaved_unwind_leaves() {
+    neovm_eval::test_support::authority::with_parallel_admission_enabled_for_test(|| {
+        crate::test_utils::init_test_tracing();
+        let (_dir, file) = b9_fixture();
+        let mut ctx = crate::test_utils::new_green_context();
+        assert_eq!(eval(&mut ctx, B9_PRELUDE), "ready");
+        let owner = b9_owner_form(&file);
+        let out = eval(
+            &mut ctx,
+            &format!(
+                "(let* ((wait-for (lambda (pred)
+                                    (mutex-lock b9-m)
+                                    (while (null (funcall pred)) (condition-wait b9-cv))
+                                    (mutex-unlock b9-m)))
+                        (release (lambda (th)
+                                   (mutex-lock b9-m)
+                                   (setq b9-released (cons th b9-released))
+                                   (condition-notify b9-cv t)
+                                   (mutex-unlock b9-m)))
+                        (t1 {owner}))
+                   (funcall wait-for (lambda () (memq t1 b9-entered)))
+                   (let ((t2 {owner}))
+                     (funcall wait-for (lambda () (memq t2 b9-entered)))
+                     (funcall release t1) (thread-join t1)
+                     (funcall release t2) (thread-join t2))
+                   (setq b9-entered nil)
+                   (let ((ws (list {owner} {owner} {owner} {owner} {owner} {owner})))
+                     (funcall wait-for (lambda () (= (+ (length b9-entered) (length b9-failed)) 6)))
+                     (let ((n (length b9-entered)) (nf (length b9-failed)))
+                       (mutex-lock b9-m) (setq b9-go t) (condition-notify b9-cv t) (mutex-unlock b9-m)
+                       (mapcar (function thread-join) ws)
+                       (list n nf))))"
+            ),
+        );
+        assert_eq!(out, "(3 3)");
+    });
+}
+
+/// B9 r2 (lead #22616 B1): a parallel owner's private root walk runs outside
+/// the World turn (`ticket_begin` collects `OwnerRoots` before it requests
+/// the turn), while the turn holder may be inside `load`, pushing the
+/// World-wide `Vloads_in_progress` and, on the way out, restoring the saved
+/// head, which drops the last `Arc` of the cell it replaced. The private walk
+/// therefore must not read `loads_in_progress` (or any other World inline
+/// slot). One owner loads a file in a loop while another loops a World-class
+/// call (`current-message`), so each of its ticket begins walks its private
+/// roots beside a load.
+///
+/// Today the window is not reachable: the keeper lends every serial ticket
+/// inside its own stop (`driver_core.rs`), and a ticket begin walks while its
+/// owner still runs, so no walk overlaps a turn. Under TSan
+/// (`-Zsanitizer=thread`) the row is clean with the private walk reading
+/// `loads_in_progress` and clean without it. It is a pin for the day turns
+/// and owners overlap (Phase 4).
+///
+/// Both loops are bytecode, as GNU 31.1's `byte-compile` emits them, so the
+/// owners are admitted and run their loops in parallel: an interpreted
+/// callee would run whole under one ticket, serialized with the other owner.
+/// - `b9r-walk` = `(lambda (n) (let (m) (while (> n 0) (setq m
+///   (current-message)) (setq n (1- n))) n))`: constant nil, stack-ref 1,
+///   constant 0, gtr, goto-if-nil 18, constant current-message, call 0,
+///   stack-set 1, stack-ref 1, sub1, stack-set 2, goto 1; 18: stack-ref 1,
+///   return.
+/// - `b9r-load` = `(lambda (file n) (while (> n 0) (load file nil t) (setq n
+///   (1- n))) n)`: dup, constant 0, gtr, goto-if-nil 16, constant load,
+///   stack-ref 2, constant nil, constant t, call 3, discard, sub1, goto 0;
+///   16: return.
+///
+/// Each returns its counter, 0 once the loop ran to the end; `b9r-loads`
+/// counts the loads the file itself saw.
+#[test]
+fn b9_parallel_load_unwind_beside_another_owner_s_private_root_walk() {
+    neovm_eval::test_support::authority::with_parallel_admission_enabled_for_test(|| {
+        crate::test_utils::init_test_tracing();
+        let dir = tempfile::tempdir().expect("temp dir");
+        let file = dir.path().join("b9-quick.el");
+        std::fs::write(&file, "(setq b9r-loads (1+ b9r-loads))").expect("write the load file");
+        let file = file.to_string_lossy().into_owned();
+        let mut ctx = crate::test_utils::new_green_context();
+        let out = eval(
+            &mut ctx,
+            &format!(
+                "(progn
+                   (setq b9r-loads 0)
+                   (fset 'b9r-bc (lambda (arglist bytes consts depth)
+                                   (make-byte-code arglist (apply #'unibyte-string bytes)
+                                                   consts depth)))
+                   (fset 'b9r-walk
+                         (b9r-bc 257 '(192 1 193 86 131 18 0 194 32 178 1 1 83 178 2 130 1 0 1 135)
+                                 [nil 0 current-message] 4))
+                   (fset 'b9r-load
+                         (b9r-bc 514 '(137 192 86 131 16 0 193 2 194 195 35 136 83 130 0 0 135)
+                                 [0 load nil t] 6))
+                   (let ((loader (neomacs-make-parallel-thread
+                                  (b9r-bc 0 '(192 193 194 34 135) (vector 'b9r-load {file:?} 300) 3)
+                                  \"b9r-loader\"))
+                         (walker (neomacs-make-parallel-thread
+                                  (b9r-bc 0 '(192 193 33 135) (vector 'b9r-walk 3000) 2)
+                                  \"b9r-walker\")))
+                     (list (neomacs-thread-parallel-p loader)
+                           (neomacs-thread-parallel-p walker)
+                           (thread-join loader) (thread-join walker) b9r-loads)))"
+            ),
+        );
+        assert_eq!(out, "(t t 0 0 300)");
+    });
+}

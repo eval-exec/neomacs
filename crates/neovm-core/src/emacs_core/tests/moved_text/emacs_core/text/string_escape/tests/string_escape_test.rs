@@ -1,12 +1,8 @@
 use super::*;
 
-use neovm_value::emacs_char;
-
 use crate::emacs_core::print::PrintOptions;
 
 use crate::emacs_core::print::format_lisp_string_bytes_inner;
-
-use neovm_text::emacs_core::string_escape::*;
 
 #[test]
 fn passes_through_control_chars_by_default() {

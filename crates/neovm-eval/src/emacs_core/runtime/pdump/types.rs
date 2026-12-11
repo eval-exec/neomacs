@@ -1450,6 +1450,8 @@ pub struct DumpFace {
     #[serde(default)]
     pub foundry_value: Option<DumpValue>,
     pub foundry: Option<String>,
+    #[serde(default)]
+    pub fontset_value: Option<DumpValue>,
     pub height: Option<DumpFaceHeight>,
     pub weight: Option<u16>,
     pub slant: Option<DumpFontSlant>,

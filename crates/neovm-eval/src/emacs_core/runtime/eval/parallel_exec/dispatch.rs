@@ -8,7 +8,7 @@
 //! [`ParallelArm::World(WorldSplit::Escape)`] by construction; the functions
 //! here are the dormant E4 accessors over that data.
 
-use crate::emacs_core::bytecode::Op;
+use crate::emacs_core::bytecode::{ByteCodeFunction, Op};
 use crate::emacs_core::subr::effect_catalog::{
     inventory, leaf_dispatch_slot, opcode_dispatch_slot, primitive_dispatch,
 };
@@ -19,6 +19,17 @@ use crate::emacs_core::subr::leaf::LeafId;
 
 #[allow(unused_imports)] // Stage 1 proves arms through this re-export.
 pub(crate) use crate::emacs_core::subr::effect_schema::{DispatchShapeError, dispatch_arm};
+
+/// The decoded instructions of BC when they are ready to read: a lazy GNU
+/// function's published decode, or an eager function's ops. Never initializes
+/// a cold lazy decode cell; `None` when the lazy cell is not decoded yet, so
+/// the caller escapes instead of decoding between tickets.
+pub(crate) fn ready_bytecode_ops(bc: &ByteCodeFunction) -> Option<&[Op]> {
+    match bc.lazy_gnu_code() {
+        Some(lazy) => lazy.decoded_ready().map(|decoded| decoded.ops().as_slice()),
+        None => Some(bc.ops().as_slice()),
+    }
+}
 
 /// The dispatch row of the entry with the given E1 registration index.
 /// Out-of-range indexes are `None`; every real entry (including every future
@@ -67,10 +78,9 @@ pub(crate) enum AdmissionContext {
     Primitive,
 }
 
-/// The single canonical owner-local admission predicate shared by every
-/// parallel-owner execution engine (serial VM `owner_mode.rs`, interim
-/// `VmExec`, tree-walker, and `nmjit`) (PARALLEL-IN-HOSTED-r6 §2.1, §7 A3,
-/// §7 A4).
+/// The single canonical owner-local admission predicate shared by the
+/// parallel owner's engine (the serial VM's `owner_mode.rs`), the
+/// tree-walker and `nmjit` (PARALLEL-IN-HOSTED-r6 §2.1, §7 A3, §7 A4).
 ///
 /// - `ParallelArm::Scalar`: admitted in both contexts.
 /// - `ParallelArm::Sealed(ConsFieldRead)`: admitted in both contexts (A1/A3:
@@ -83,8 +93,8 @@ pub(crate) enum AdmissionContext {
 ///   gated through `IntKernel` / ticketed dispatch (A4).
 /// - `ParallelArm::Sealed(ConsAllocation)`: admitted for the `Cons`/`List`
 ///   opcodes only (ALLOCATION A3, policy generation 3). The serial VM bumps
-///   from the owner's book; `VmExec` escapes them to a serial ticket. The
-///   `cons`/`list` primitives reached through a call stay ticketed (A3b).
+///   from the owner's book. The `cons`/`list` primitives reached through a
+///   call stay ticketed (A3b).
 /// - Every other `Sealed(_)` (`ConsFieldWrite`, `HashRead`,
 ///   `CanonicalSymbol`) and `World(PlainVar(_) | Escape)` is refused, so an
 ///   owner never stores into an existing object owner-locally.

@@ -2454,13 +2454,14 @@ impl CodingSystemManager {
             visit(Value::symbol(name));
         }
         let cache = self.lookup_cache.borrow();
-        for value in cache
+        for (&sym, &value) in cache
             .base
-            .values()
-            .chain(cache.eol_type.values())
-            .chain(cache.coding_type.values())
+            .iter()
+            .chain(cache.eol_type.iter())
+            .chain(cache.coding_type.iter())
         {
-            visit(*value);
+            visit(Value::from_sym_id(sym));
+            visit(value);
         }
     }
 }

@@ -696,6 +696,15 @@ fn frame_cell_geometry_reuses_the_effective_size_from_its_metric_observation() {
     };
 
     assert_eq!(geometry.font_size.get(), effective_size);
+    let image_font = service
+        .image_font_context_for_selection(RealizedFaceFontSelection::new(
+            "monospace",
+            400,
+            false,
+            requested_size,
+        ))
+        .expect("the cached opened font must remain available to images");
+    assert_eq!(image_font.pixel_size().get(), effective_size as u32);
 }
 
 #[cfg(target_os = "linux")]
@@ -4835,7 +4844,7 @@ fn worker_frame_switch_keeps_the_main_fallback_order() {
     // The worker service is rebuilt from this catalog, so the primary receipt
     // has to be that catalog's DejaVu Sans. A stand-in backend would fail the
     // receipt check and never reach the order map.
-    let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let eval = neovm_core::emacs_core::eval_hook_installers::new_context();
     let mut main = make_svc();
     assert!(
         main.synchronize_symbol_font_policy(true, None).changed(),
@@ -4866,6 +4875,8 @@ fn worker_frame_switch_keeps_the_main_fallback_order() {
             face: 1,
             face_epoch: 1,
         },
+        fontset_name: None,
+        default_fallback: false,
         family: "DejaVu Sans".to_string(),
         weight: 400,
         slant: 0,
@@ -4915,6 +4926,8 @@ fn stale_epoch_context_keeps_the_newer_fallback_group() {
             face: 1,
             face_epoch: 2,
         },
+        fontset_name: None,
+        default_fallback: false,
         family: "Probe".to_string(),
         weight: 400,
         slant: 0,
@@ -4944,7 +4957,7 @@ fn worker_epoch_churn_past_the_query_cap_keeps_the_moved_front() {
     use crate::display_row::face_state::DisplayRowFace;
     use crate::row_layout::font_measurement::{FontMeasurementSnapshot, WorkerFontMeasurements};
 
-    let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let eval = neovm_core::emacs_core::eval_hook_installers::new_context();
     let mut main = make_svc();
     assert!(main.synchronize_symbol_font_policy(true, None).changed());
     let mut face = DisplayRowFace::from_resolved(
@@ -4972,6 +4985,8 @@ fn worker_epoch_churn_past_the_query_cap_keeps_the_moved_front() {
                         face: 1,
                         face_epoch: 513,
                     },
+                    fontset_name: None,
+                    default_fallback: false,
                     family: "DejaVu Sans".to_string(),
                     weight: 400,
                     slant: 0,
@@ -5012,7 +5027,7 @@ fn worker_epoch_advance_prunes_its_own_fontset_caches() {
     // Main records the epoch before the worker exists. The worker's snapshot
     // therefore never advances the process mark, and its own caches still
     // have to drop the epoch it just left.
-    let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let eval = neovm_core::emacs_core::eval_hook_installers::new_context();
     let mut main = make_svc();
     assert!(main.synchronize_symbol_font_policy(true, None).changed());
     let mut face = DisplayRowFace::from_resolved(
@@ -5084,6 +5099,8 @@ fn second_service_adopts_symbol_policy_without_clearing_orders() {
                 face: 1,
                 face_epoch: 1,
             },
+            fontset_name: None,
+            default_fallback: false,
             family: "Probe".to_string(),
             weight: 400,
             slant: 0,
@@ -5131,6 +5148,8 @@ fn second_service_display_identity_keeps_the_moved_front() {
                 face: 1,
                 face_epoch: 1,
             },
+            fontset_name: None,
+            default_fallback: false,
             family: "Probe".to_string(),
             weight: 400,
             slant: 0,
@@ -5179,6 +5198,8 @@ fn second_service_catalog_sync_keeps_the_moved_front() {
                 face: 1,
                 face_epoch: 1,
             },
+            fontset_name: None,
+            default_fallback: false,
             family: "Probe".to_string(),
             weight: 400,
             slant: 0,
@@ -5233,6 +5254,8 @@ fn second_service_native_catalog_publication_keeps_the_moved_front() {
                 face: 1,
                 face_epoch: 1,
             },
+            fontset_name: None,
+            default_fallback: false,
             family: "Probe".to_string(),
             weight: 400,
             slant: 0,
@@ -5286,6 +5309,8 @@ fn second_service_unshared_catalog_event_clears_the_moved_front() {
                 face: 1,
                 face_epoch: 1,
             },
+            fontset_name: None,
+            default_fallback: false,
             family: "Probe".to_string(),
             weight: 400,
             slant: 0,
@@ -5340,6 +5365,8 @@ fn non_zero_catalog_publication_clears_orders_and_the_next_publication_clears_ag
                 face: 1,
                 face_epoch: 1,
             },
+            fontset_name: None,
+            default_fallback: false,
             family: "Probe".to_string(),
             weight: 400,
             slant: 0,
@@ -5366,6 +5393,8 @@ fn non_zero_catalog_publication_clears_orders_and_the_next_publication_clears_ag
                 face: 1,
                 face_epoch: 1,
             },
+            fontset_name: None,
+            default_fallback: false,
             family: "Probe".to_string(),
             weight: 400,
             slant: 0,
@@ -6990,6 +7019,8 @@ fn clear_face_cache_retains_opened_fonts_and_global_fallback_orders_like_gnu() {
             face: 0,
             face_epoch: 1,
         },
+        fontset_name: None,
+        default_fallback: false,
         family: "Monospace".to_owned(),
         weight: 400,
         slant: 0,
@@ -7399,4 +7430,24 @@ fn realize_frame_fonts_caches_steady_state_char_glyphs_without_re_encoding() {
     );
     assert_eq!(frame_after_clear.char_fonts, frame1.char_fonts);
     assert_eq!(frame_after_clear.fonts, frame1.fonts);
+}
+
+#[test]
+fn image_font_absence_is_explicit_and_non_image_specs_need_no_font_service() {
+    let _eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let face = crate::neovm_bridge::ResolvedFace::default();
+    let image =
+        neovm_core::emacs_core::Value::list(vec![neovm_core::emacs_core::Value::symbol("image")]);
+    assert_eq!(
+        image_font_for_face(None, &face),
+        Err(ImageFontUnavailable::MissingService)
+    );
+    assert_eq!(
+        image_font_for_spec(&image, None, &face),
+        Err(ImageFontUnavailable::MissingService)
+    );
+    assert_eq!(
+        image_font_for_spec(&neovm_core::emacs_core::Value::NIL, None, &face),
+        Ok(None)
+    );
 }

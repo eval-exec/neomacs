@@ -23,6 +23,7 @@
 use rustc_hash::FxHashMap;
 
 use neovm_value::intern::SymId;
+use neovm_value::value::Value;
 
 /// The index reserved for the first user-defined fringe bitmap. GNU's standard
 /// built-in bitmaps occupy `1..=24` (`MAX_STANDARD_FRINGE_BITMAPS` is 25 in
@@ -82,6 +83,7 @@ pub struct FringeBitmapRegistry {
     /// by the display pipeline (which only carries the integer index).
     by_index: FxHashMap<u32, SymId>,
     next_index: u32,
+    has_non_canonical_keys: bool,
 }
 
 impl FringeBitmapRegistry {
@@ -90,6 +92,23 @@ impl FringeBitmapRegistry {
             user_bitmaps: FxHashMap::default(),
             by_index: FxHashMap::default(),
             next_index: FIRST_USER_FRINGE_BITMAP_INDEX,
+            has_non_canonical_keys: false,
+        }
+    }
+
+    pub(crate) fn trace_roots_with(&self, visit: &mut dyn FnMut(Value)) {
+        if !self.has_non_canonical_keys {
+            return;
+        }
+        for &sym in self.user_bitmaps.keys() {
+            if !neovm_value::intern::is_canonical_id(sym) {
+                visit(Value::from_sym_id(sym));
+            }
+        }
+        for &sym in self.by_index.values() {
+            if !neovm_value::intern::is_canonical_id(sym) {
+                visit(Value::from_sym_id(sym));
+            }
         }
     }
 
@@ -127,6 +146,9 @@ impl FringeBitmapRegistry {
                 align: entry.align,
                 face: None,
             };
+            if !neovm_value::intern::is_canonical_id(sym) {
+                self.has_non_canonical_keys = true;
+            }
             self.user_bitmaps.insert(sym, bitmap);
             self.by_index.insert(entry.index, sym);
             assigned.push((sym, entry.index));
@@ -155,6 +177,9 @@ impl FringeBitmapRegistry {
                 index
             }
         };
+        if !neovm_value::intern::is_canonical_id(sym) {
+            self.has_non_canonical_keys = true;
+        }
         self.user_bitmaps.insert(sym, bitmap);
         self.by_index.insert(index, sym);
         index

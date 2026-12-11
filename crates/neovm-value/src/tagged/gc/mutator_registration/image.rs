@@ -141,6 +141,28 @@ pub(super) struct CollectionWork {
     tracked_remset: TrackedRememberedSet,
 }
 
+#[cfg(feature = "gc-memory-telemetry")]
+impl CollectionWork {
+    /// Append every collector-owned cycle-work vector's live length and
+    /// capacity to `out` for complete stopped-GC telemetry (B14c).
+    pub(super) fn append_telemetry_buffers(
+        &self,
+        out: &mut Vec<super::super::memory_inventory::BufferInventory>,
+    ) {
+        use super::super::memory_inventory::vector_buffer;
+        out.extend([
+            vector_buffer("stopped-work-roots", &self.roots),
+            vector_buffer("stopped-work-remembered", &self.remembered),
+            vector_buffer("stopped-work-mapped", &self.mapped),
+            vector_buffer("stopped-work-birth-headers", &self.black_headers),
+            vector_buffer("stopped-work-birth-regions", &self.black_regions),
+            vector_buffer("stopped-work-symbol-preimages", &self.symbols),
+            vector_buffer("stopped-work-cons-writes", &self.cons_writes),
+            vector_buffer("stopped-work-written-owners", &self.written_owners),
+        ]);
+    }
+}
+
 #[cfg(any(test, feature = "test-support", debug_assertions))]
 impl CollectionWork {
     pub(super) fn clear_tracked_remset(&mut self) {
@@ -475,6 +497,7 @@ impl OwnerGcState {
     pub(in crate::tagged::gc) unsafe fn publish(&mut self) -> Result<PublishedGcImage, ImageError> {
         self.validate_publication()?;
         let young = self.cold.young.take_owner_payload()?;
+        crate::value::flush_interval_retirements();
         let roots = std::mem::take(&mut self.root_scratch);
         let stats = std::mem::take(&mut self.region_stats);
         Ok(PublishedGcImage {
@@ -757,6 +780,37 @@ impl PublishedGcImage {
             float_short_runs,
             float_tail_closes
         );
+    }
+
+    /// Append this peer owner's private buffer and young-log capacities to
+    /// `out` for complete stopped-GC telemetry (B14c). Must only be called on
+    /// peer images (`images.images[1..]`), because owner 0's payload is
+    /// restored into `heap.mutators()` before collection.
+    #[cfg(feature = "gc-memory-telemetry")]
+    pub(super) fn append_peer_telemetry_buffers(
+        &self,
+        out: &mut Vec<super::super::memory_inventory::BufferInventory>,
+    ) {
+        use super::super::memory_inventory::{hash_buffer, vector_buffer};
+        let f = &self.facts;
+        out.extend([
+            vector_buffer("parallel-owner-remset", &f.remset),
+            hash_buffer("parallel-owner-mapped-remset", &f.mapped_seen),
+            vector_buffer("parallel-owner-birth-headers", &f.black_headers),
+            vector_buffer("parallel-owner-birth-regions", &f.black_regions),
+            vector_buffer("parallel-owner-symbol-preimages", &f.symbol_preimages),
+            vector_buffer("parallel-owner-major-cons-writes", &f.cons_writes),
+            hash_buffer(
+                "parallel-owner-satb-snapshotted-owners",
+                &f.snapshotted_owners,
+            ),
+            hash_buffer(
+                "parallel-owner-satb-string-preimages",
+                &f.string_preimage_addrs,
+            ),
+            vector_buffer("parallel-owner-roots", &f.roots),
+            self.young.telemetry_buffer("parallel-owner-young-blocks"),
+        ]);
     }
 
     pub(super) fn finish_collection_response(&mut self, pacing: ResponsePacing) {

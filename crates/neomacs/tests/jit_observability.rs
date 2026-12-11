@@ -2,7 +2,7 @@
 //! executable, so they need a release build with a matching pdump
 //! (`NEOMACS_GUI_TEST_BINARY` overrides the path, like `batch_startup.rs`).
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Command, Output};
 
 fn root() -> PathBuf {

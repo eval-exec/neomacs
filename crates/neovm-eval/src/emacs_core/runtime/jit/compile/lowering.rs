@@ -149,7 +149,16 @@ pub(crate) fn is_fixnum_const(fb: &FunctionBuilder, v: ClifValue) -> bool {
 pub(crate) fn is_nonheap_const(fb: &FunctionBuilder, v: ClifValue) -> bool {
     if let Some(bits) = iconst_bits(fb, v) {
         let bits = bits as usize;
-        return (bits & FIXNUM_CHECK_MASK) == FIXNUM_CHECK_VALUE || (bits & TAG_MASK) == TAG_SYMBOL;
+        if (bits & FIXNUM_CHECK_MASK) == FIXNUM_CHECK_VALUE {
+            return true;
+        }
+        if (bits & TAG_MASK) == TAG_SYMBOL {
+            // SAFETY: `bits` carries `TAG_SYMBOL` from a compiled Value iconst.
+            let val = unsafe { Value::from_bits(bits) };
+            return val
+                .as_bare_symbol_id()
+                .is_some_and(neovm_value::intern::is_canonical_id);
+        }
     }
     false
 }
@@ -909,9 +918,9 @@ pub(crate) fn lower_car_cdr(
     fb.switch_to_block(cons_blk);
     let ptr = band_imm_p(fb, a, !(TAG_MASK as i64));
     let offset = if is_cdr {
-        core::mem::offset_of!(ConsCell, cdr_or_next)
+        ConsCell::CDR_OFFSET
     } else {
-        core::mem::offset_of!(ConsCell, car)
+        ConsCell::CAR_OFFSET
     };
     let field = fb
         .ins()
@@ -1858,7 +1867,7 @@ fn emit_inline_autoload_do_load(
 ) -> Option<(Block, Variable)> {
     use neovm_value::tagged::header::{ConsCell, VecLikeHeader};
     let type_off = core::mem::offset_of!(VecLikeHeader, type_tag);
-    let car_off = core::mem::offset_of!(ConsCell, car);
+    let car_off = ConsCell::CAR_OFFSET;
     let autoload_bits = crate::emacs_core::autoload::autoload_symbol_value_bits();
     let flags = MemFlagsData::trusted();
     let miss = emit_inline_predicate_guards(fb, rt, slot);
@@ -3174,15 +3183,26 @@ pub(super) fn lower_mir_with_plan(
     let mut reloc_index: std::collections::HashMap<usize, u32> = std::collections::HashMap::new();
     for blk in &m.blocks {
         for inst in &blk.insts {
-            if let MirOp::Const(v) = &inst.op {
-                let bits = v.bits();
-                if (bits & FIXNUM_CHECK_MASK) != FIXNUM_CHECK_VALUE
-                    && v.is_heap_object()
-                    && !reloc_index.contains_key(&bits)
-                {
-                    reloc_index.insert(bits, reloc_vals.len() as u32);
-                    reloc_vals.push(*v);
+            match &inst.op {
+                MirOp::Const(v) => {
+                    let bits = v.bits();
+                    if (bits & FIXNUM_CHECK_MASK) != FIXNUM_CHECK_VALUE
+                        && super::value_needs_jit_gc_root(*v)
+                        && !reloc_index.contains_key(&bits)
+                    {
+                        reloc_index.insert(bits, reloc_vals.len() as u32);
+                        reloc_vals.push(*v);
+                    }
                 }
+                MirOp::Opaque { op, .. } => {
+                    super::collect_op_non_canonical_sym_reloc(
+                        op,
+                        &m.constants,
+                        &mut reloc_vals,
+                        &mut reloc_index,
+                    );
+                }
+                _ => {}
             }
         }
     }

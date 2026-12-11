@@ -1,0 +1,21 @@
+{
+  "kind": "Portable literal reporter-format fixtures; no native paths or external tools required.",
+  "original_failed_manifest_sha256": "1cfeb03ef3d2b72e60a97253288a52912f8a054d9d34c45a640b47dfb660c7b4",
+  "original_raw_stderr_sha256": "429e9173d998255dcd33b2af76aa14e3b451399d1eb9668761191e1a1792853f",
+  "source_format": "nextest0.9.150 human, status-all/final-status-all, success-output-final, retries0, default profile",
+  "original_line_numbers": {
+    "outer_run_header": 18960,
+    "outer_summary": 18993,
+    "outer_final_n1": 473754,
+    "stdout_delimiter": 473755,
+    "stderr_delimiter": 473768,
+    "nested_n1_run": 473775,
+    "nested_n1_PASS": 473793,
+    "nested_n1_summary": 473795
+  },
+  "fixture_rule": "Literal outer headers and bounded nested reporter lines preserved; diagnostic bulk and all environment-specific path text omitted. Expected inventory identities remain all30 across8 binaries.",
+  "old_verifier_sha256": "e2bf3e93228c43a5c1040af7e3ac2c34868ad3f05aedc547ff634ec24da85d3b",
+  "approved_verifier_sha256": "f81a4aca7bd5aac5020c0b19a07212f3f8be7a9b47d83fff0ce2465784949eef",
+  "old_verifier_fixture_sha256": "7985b526a809649fc54d5b5ac9ae35b46ff383178c0ad1cb5964e67745fed5a4",
+  "old_verify_function_sha256": "e4685937e3272d3f46e2827f0cdb1a2832ce94d1fd68a75e0e31d56fdca14055"
+}

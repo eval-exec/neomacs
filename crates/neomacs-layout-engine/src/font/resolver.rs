@@ -10,6 +10,7 @@
 mod worker_policy;
 pub(crate) use worker_policy::{
     FontPolicyCaptureError, FontPolicyMergeError, FrozenCharacterPolicies,
+    WorkerFontsetPolicyRequest,
 };
 
 use crate::font::policy::{
@@ -29,7 +30,8 @@ use crate::font_backend::{
 use neomacs_display_protocol::font::{FontBackendKind, FontFileAsset, ResolvedFontIdentity};
 use neovm_core::emacs_core::eval::FontSpecSelection;
 use neovm_core::emacs_core::fontset::{
-    FontSpecEntry, StoredFontSpec, StoredOtfSpec, fontset_generation, rendering_groups_for_char,
+    FontSpecEntry, StoredFontSpec, StoredOtfSpec, fontset_generation,
+    rendering_groups_for_fontset_char,
 };
 use neovm_core::emacs_core::intern::intern;
 use neovm_core::face::{FontSlant, FontWeight, FontWidth};
@@ -42,6 +44,7 @@ use std::sync::Mutex;
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct FontEntityQuery {
     selection: FontSpecSelection,
+    driver: Option<neovm_core::emacs_core::intern::SymId>,
     family: Option<FontFamilyName>,
     registry: Option<String>,
     language: Option<String>,
@@ -58,6 +61,11 @@ pub struct FontEntityQuery {
 impl FontEntityQuery {
     pub fn with_selection(mut self, selection: FontSpecSelection) -> Self {
         self.selection = selection;
+        self
+    }
+
+    pub fn with_driver(mut self, driver: neovm_core::emacs_core::intern::SymId) -> Self {
+        self.driver = Some(driver);
         self
     }
 
@@ -114,15 +122,12 @@ fn non_empty_query_text(value: String) -> Option<String> {
     (!value.is_empty()).then(|| value.to_owned())
 }
 
-// GNU uses these driver symbols for its HarfBuzz/Cairo and Cocoa adapters.
-// DirectWrite is a Neomacs driver, not GNU's GDI or Uniscribe implementation.
-fn font_driver_symbol(kind: FontBackendKind) -> Option<neovm_core::emacs_core::intern::SymId> {
-    match kind {
-        FontBackendKind::Fontconfig => Some(intern("ftcrhb")),
-        FontBackendKind::CoreText => Some(intern("ns")),
-        FontBackendKind::DirectWrite => Some(intern("directwrite")),
-        _ => None,
-    }
+// GNU `FONT_TYPE_INDEX` driver symbol for the active platform backend.
+// On Windows, GNU Emacs 31.1 (`src/w32fns.c:6414-6420`) registers `harfbuzz`
+// first ahead of `uniscribe` and `gdi`, so DirectWrite reports `harfbuzz`
+// rather than `uniscribe` or `nil`.
+fn font_driver_symbol(kind: FontBackendKind) -> neovm_core::emacs_core::intern::SymId {
+    intern(kind.gnu_font_driver_name())
 }
 
 /// One exact entity returned by the active platform backend.
@@ -396,6 +401,17 @@ pub struct FontResolver {
     opened_fallbacks: Mutex<HashMap<OpenedFallbackKey, Vec<PlatformFontMatch>>>,
 }
 
+/// Normalize an optional face `:fontset` name so empty strings and default
+/// fontset aliases (`"fontset-default"`, `"-*-*-*-*-*-*-*-*-*-*-*-*-fontset-default"`)
+/// all map to `None` across main-thread queries, cache keys, and worker
+/// `FrozenCharacterPolicies` captures.
+pub(crate) fn normalize_fontset_name(fontset_name: Option<&str>) -> Option<&str> {
+    fontset_name
+        .filter(|value| !value.is_empty())
+        .filter(|value| !value.eq_ignore_ascii_case("-*-*-*-*-*-*-*-*-*-*-*-*-fontset-default"))
+        .filter(|value| !value.eq_ignore_ascii_case("fontset-default"))
+}
+
 impl FontResolver {
     pub fn new(backend: Box<dyn FontBackend>) -> Self {
         Self {
@@ -538,6 +554,12 @@ impl FontResolver {
     /// platform adapter.  Unlike the former binary-side helper this never
     /// assumes Fontconfig on CoreText or DirectWrite builds.
     pub fn resolve_entity(&self, query: &FontEntityQuery) -> Option<ResolvedFontEntity> {
+        if query
+            .driver
+            .is_some_and(|driver| driver != font_driver_symbol(self.backend.kind()))
+        {
+            return None;
+        }
         if let Ok(mut cache) = self.entity_cache.lock()
             && let Some(cached) = cache.get(query)
         {
@@ -583,7 +605,7 @@ impl FontResolver {
         let resolved = selected.map(|selected| ResolvedFontEntity {
             matched: selected,
             registry: Some("iso10646-1".to_owned()),
-            driver: font_driver_symbol(self.backend.kind()),
+            driver: Some(font_driver_symbol(self.backend.kind())),
         });
         if let Ok(mut cache) = self.entity_cache.lock() {
             cache.insert(query.clone(), resolved.clone());
@@ -635,7 +657,7 @@ impl FontResolver {
         }
         if constraints
             .driver
-            .is_some_and(|driver| Some(driver) != font_driver_symbol(self.backend.kind()))
+            .is_some_and(|driver| driver != font_driver_symbol(self.backend.kind()))
         {
             return Ok(());
         }
@@ -661,7 +683,7 @@ impl FontResolver {
                     && constraints.adstyle.as_ref().is_none_or(String::is_empty)
                     && constraints.spacing.is_none_or(|spacing| metadata.spacing.is_none_or(|actual| actual == spacing))
             });
-        let driver = font_driver_symbol(self.backend.kind());
+        let driver = Some(font_driver_symbol(self.backend.kind()));
         let mut admit = |candidate: FontCandidate| -> Result<Option<ListedFontCandidate>, E> {
             let listed = ListedFontCandidate {
                 candidate: candidate.matched,
@@ -1322,6 +1344,7 @@ impl FontResolver {
         self.resolve_character(
             family,
             None,
+            None,
             ch,
             requested_weight,
             requested_slant,
@@ -1337,6 +1360,7 @@ impl FontResolver {
         &self,
         family: &str,
         foundry: Option<&str>,
+        fontset_name: Option<&str>,
         ch: char,
         requested_weight: u16,
         requested_slant: FontSlant,
@@ -1348,8 +1372,10 @@ impl FontResolver {
             return CharacterResolution::none();
         }
         let foundry = foundry.filter(|value| !value.is_empty());
+        let fontset_name = normalize_fontset_name(fontset_name);
         let key = CharCacheKey {
             fontset,
+            fontset_name: fontset_name.map(str::to_owned),
             family: family.to_string(),
             foundry: foundry.map(str::to_owned),
             ch,
@@ -1367,8 +1393,10 @@ impl FontResolver {
         if self.worker_policy.is_some() {
             return self.resolve_worker_character(key);
         }
-        let order_key = crate::font::fallback_order::FallbackOrderKey {
+        let base_order_key = crate::font::fallback_order::FallbackOrderKey {
             fontset,
+            fontset_name: key.fontset_name.clone(),
+            default_fallback: false,
             family: family.to_owned(),
             weight: requested_weight,
             slant: requested_slant.gnu_numeric(),
@@ -1387,12 +1415,14 @@ impl FontResolver {
         let generation = key.fontset_generation;
         let prefer_monospace = self.family_prefers_monospace(family);
         let mut resolution = None;
-        let mut allow_generic_fallback = true;
-        let (specific, fallback) = rendering_groups_for_char(ch);
+        let groups = rendering_groups_for_fontset_char(fontset_name, ch);
         let mut selected = None;
-        let mut fallback_winner = None;
-        let mut fallback_generation = None;
-        for entry in specific {
+        let mut fallback_stamp = None;
+        let mut base_allows_fallback = true;
+        let mut default_allows_fallback = true;
+
+        // Stage 1: base fontset's character-specific entries.
+        for entry in groups.base_specific {
             let keep_going = self.consider_fontset_entry(
                 &entry,
                 family,
@@ -1404,7 +1434,7 @@ impl FontResolver {
                 size,
                 prefer_monospace,
                 generation,
-                &mut allow_generic_fallback,
+                &mut base_allows_fallback,
                 &mut resolution,
             );
             if let Some(found) = resolution.take()
@@ -1417,8 +1447,42 @@ impl FontResolver {
                 break;
             }
         }
-        if selected.is_none() && allow_generic_fallback {
-            let fallback = crate::font::fallback_order::order_fallback_group(&order_key, fallback);
+
+        // Stage 2: default fontset's character-specific entries (when base != default).
+        if selected.is_none() && groups.has_separate_default {
+            for entry in groups.default_specific {
+                let keep_going = self.consider_fontset_entry(
+                    &entry,
+                    family,
+                    foundry,
+                    ch,
+                    requested_weight,
+                    requested_slant,
+                    requested_width,
+                    size,
+                    prefer_monospace,
+                    generation,
+                    &mut default_allows_fallback,
+                    &mut resolution,
+                );
+                if let Some(found) = resolution.take()
+                    && let Some(font) = self.finish_character_resolution(Some(found))
+                {
+                    selected = Some(font);
+                    break;
+                }
+                if !keep_going {
+                    break;
+                }
+            }
+        }
+
+        // Stage 3: base fontset's fallback group (skipped if stage 1 hit nil).
+        if selected.is_none() && base_allows_fallback {
+            let fallback = crate::font::fallback_order::order_fallback_group(
+                &base_order_key,
+                groups.base_fallback,
+            );
             for entry in &fallback {
                 let keep_going = self.consider_fontset_entry(
                     entry,
@@ -1431,17 +1495,20 @@ impl FontResolver {
                     size,
                     prefer_monospace,
                     generation,
-                    &mut allow_generic_fallback,
+                    &mut base_allows_fallback,
                     &mut resolution,
                 );
                 if let Some(found) = resolution.take()
                     && let Some(font) = self.finish_character_resolution(Some(found))
                 {
-                    fallback_generation = Some(crate::font::fallback_order::promote_fallback(
-                        &order_key, entry,
-                    ));
+                    let generation =
+                        crate::font::fallback_order::promote_fallback(&base_order_key, entry);
                     selected = Some(font);
-                    fallback_winner = Some(entry.clone());
+                    fallback_stamp = Some(crate::font::fallback_order::FallbackAnswerStamp {
+                        order_key: base_order_key.clone(),
+                        winner: entry.clone(),
+                        generation,
+                    });
                     break;
                 }
                 if !keep_going {
@@ -1450,6 +1517,56 @@ impl FontResolver {
             }
         }
 
+        // Stage 4: default fontset's fallback group (when base != default and
+        // stage 2 did not hit nil).
+        if selected.is_none() && groups.has_separate_default && default_allows_fallback {
+            let default_order_key = crate::font::fallback_order::FallbackOrderKey {
+                default_fallback: true,
+                ..base_order_key.clone()
+            };
+            let fallback = crate::font::fallback_order::order_fallback_group(
+                &default_order_key,
+                groups.default_fallback,
+            );
+            for entry in &fallback {
+                let keep_going = self.consider_fontset_entry(
+                    entry,
+                    family,
+                    foundry,
+                    ch,
+                    requested_weight,
+                    requested_slant,
+                    requested_width,
+                    size,
+                    prefer_monospace,
+                    generation,
+                    &mut default_allows_fallback,
+                    &mut resolution,
+                );
+                if let Some(found) = resolution.take()
+                    && let Some(font) = self.finish_character_resolution(Some(found))
+                {
+                    let generation =
+                        crate::font::fallback_order::promote_fallback(&default_order_key, entry);
+                    selected = Some(font);
+                    fallback_stamp = Some(crate::font::fallback_order::FallbackAnswerStamp {
+                        order_key: default_order_key,
+                        winner: entry.clone(),
+                        generation,
+                    });
+                    break;
+                }
+                if !keep_going {
+                    break;
+                }
+            }
+        }
+
+        let allow_generic_fallback = if groups.has_separate_default {
+            default_allows_fallback
+        } else {
+            base_allows_fallback
+        };
         if selected.is_none() && allow_generic_fallback {
             let policy = CapturedCharacterPolicy::capture(
                 family,
@@ -1476,19 +1593,10 @@ impl FontResolver {
                 generation,
             ));
         }
-        let fallback = fallback_winner
-            .zip(fallback_generation)
-            .map(
-                |(winner, generation)| crate::font::fallback_order::FallbackAnswerStamp {
-                    order_key,
-                    winner,
-                    generation,
-                },
-            );
-        self.store_character(key, fallback.clone(), selected.clone());
+        self.store_character(key, fallback_stamp.clone(), selected.clone());
         CharacterResolution {
             font: selected,
-            fallback,
+            fallback: fallback_stamp,
         }
     }
 
@@ -2318,6 +2426,7 @@ impl FontResolver {
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
 struct CharCacheKey {
     fontset: crate::font::fallback_order::FaceFontsetId,
+    fontset_name: Option<String>,
     family: String,
     foundry: Option<String>,
     ch: char,

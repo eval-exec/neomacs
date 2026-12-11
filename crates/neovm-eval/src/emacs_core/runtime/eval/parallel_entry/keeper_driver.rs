@@ -647,6 +647,41 @@ impl<'era> ChannelPort<'era> {
         self
     }
 
+    /// Lend this parallel owner OS thread's single `ReclaimParticipant` from
+    /// `self.mutator` to its attached serial `Context` and pin it (Item 4 / N3).
+    pub(crate) fn lend_reclaim_to_context(&mut self, ctx: &mut crate::emacs_core::eval::Context) {
+        if let Some(mut participant) = self.mutator.take_reclaim_for_serial_turn() {
+            participant.set_attached_to_context(true);
+            participant.ensure_pinned();
+            if participant.has_nudge() {
+                neovm_value::quit::ASYNC_ATTENTION
+                    .raise(neovm_value::quit::AsyncSource::EpochAdvance);
+            }
+            ctx.install_reclaim_participant(participant);
+        }
+    }
+
+    /// Return this parallel owner OS thread's single `ReclaimParticipant` from
+    /// its serial `Context` back to `self.mutator`, leaving it `EPOCH_INACTIVE`
+    /// and detached from `Context` while `NativeStopped` (Item 4 / N3).
+    /// Returns `true` iff `ctx` held a lent participant.
+    pub(crate) fn reclaim_from_context(
+        &mut self,
+        ctx: &mut crate::emacs_core::eval::Context,
+    ) -> bool {
+        if !self.mutator.reclaim_is_lent() {
+            return false;
+        }
+        if let Some(mut participant) = ctx.take_reclaim_participant() {
+            participant.set_attached_to_context(false);
+            let _ = participant.suspend_for_park();
+            self.mutator.restore_reclaim_from_serial_turn(participant);
+            true
+        } else {
+            false
+        }
+    }
+
     /// The owner is done: tell the keeper and hand the mutator back for its
     /// retire.
     pub(crate) fn exit(mut self) -> Mutator<'era> {
@@ -662,6 +697,7 @@ impl<'era> ChannelPort<'era> {
     ///
     /// Runs under [`PublishingGuard`] via [`Self::with_published_receipt_roots`]
     /// so `publish_idle()` can never bypass the Dekker guard (`E6-P.4-FU1`).
+    #[cfg(test)]
     pub(crate) fn publish_idle(&mut self) -> Result<(), PortRefusal> {
         self.with_published_receipt_roots(&[], |_, _| ())
     }
@@ -757,8 +793,8 @@ impl<'era> ChannelPort<'era> {
     ///
     /// `roots` is the owner's native-stopped root set. An owner that runs
     /// owner-local code between tickets (phase 4) keeps its live Values in its
-    /// `FrameArena`; it passes that arena's scan here so a stop that lends a
-    /// ticket traces them. The slice is reused by the Republish retry; the
+    /// detached `Context`; it passes their scan (`OwnerRoots`) here so a stop
+    /// that lends a ticket traces them. The slice is reused by the Republish retry; the
     /// ticket path publishes an empty set.
     fn with_published_receipt_roots<R>(
         &mut self,
@@ -867,8 +903,8 @@ impl<'era> ChannelPort<'era> {
         ))
     }
 
-    /// [`KeeperPort::request_turn`] publishing `roots` (the owner's
-    /// `FrameArena` scan) as the native-stopped root set for the stop that
+    /// [`KeeperPort::request_turn`] publishing `roots` (the owner's root
+    /// scan) as the native-stopped root set for the stop that
     /// lends the ticket.
     pub(crate) fn request_turn_with_roots(
         &mut self,
@@ -933,6 +969,14 @@ impl KeeperPort for ChannelPort<'_> {
             returned,
             end: driver_core::IntervalEnd::Collect { reply },
         });
+    }
+
+    fn reclaim_from_context(&mut self, ctx: &mut crate::emacs_core::eval::Context) -> bool {
+        ChannelPort::reclaim_from_context(self, ctx)
+    }
+
+    fn lend_reclaim_to_context(&mut self, ctx: &mut crate::emacs_core::eval::Context) {
+        ChannelPort::lend_reclaim_to_context(self, ctx);
     }
 
     fn request_turn_rootless(
@@ -1151,6 +1195,7 @@ impl GroupPort {
 
     /// Ask for the World and wait for it. The era being poisoned, or the
     /// keeper being gone, refuses with `Poisoned`.
+    #[cfg(test)]
     pub(crate) fn request_world(
         &mut self,
     ) -> Result<(WorldTurn, NonZeroU64, WorldLend), PortRefusal> {
@@ -1226,6 +1271,7 @@ impl GroupPort {
     /// On the group's port, not `KeeperEra` (ratified, lead #14206 R1):
     /// `KeeperEra` is keeper-confined, and this port is Green's handle on
     /// the keeper.
+    #[cfg(test)]
     pub(crate) fn idle_for_deadlock(&self, bound: Duration) -> Result<bool, PortRefusal> {
         let (reply, answer) = mpsc::sync_channel(1);
         self.inbox

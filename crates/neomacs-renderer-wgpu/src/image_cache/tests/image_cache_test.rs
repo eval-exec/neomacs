@@ -50,7 +50,9 @@ fn decode_toolbar_pixels(data: &[u8]) -> Vec<u8> {
         ImageRotation::None,
         ImageColorContext::from_pixels(0xff0000, 0xabcdef)
             .with_background_policy(neomacs_display_protocol::ImageBackgroundPolicy::Transparent),
+        &neomacs_display_protocol::ImageFontContext::Standalone,
         &neomacs_display_protocol::ImageColorSymbols::empty(),
+        &neomacs_display_protocol::PlatformColorMap::empty(),
         ImageRealization::with_device_scale(1.0, 1.0),
         ImageMaskPolicy::Preserve,
         ImageAnimationPolicy::disabled(),
@@ -178,7 +180,9 @@ fn decoder_worker_survives_a_panicking_request() {
             rotation: Default::default(),
             realization: ImageRealization::with_device_scale(1.0, 1.0),
             colors: ImageColorContext::default(),
+            font: neomacs_display_protocol::ImageFontContext::Standalone,
             color_symbols: Default::default(),
+            platform_colors: neomacs_display_protocol::PlatformColorMap::empty_arc(),
             mask: ImageMaskPolicy::default(),
             animation: ImageAnimationPolicy::disabled(),
             frame: ImageFrameIndex::default(),
@@ -198,7 +202,9 @@ fn decoder_worker_survives_a_panicking_request() {
             rotation: Default::default(),
             realization: ImageRealization::with_device_scale(1.0, 1.0),
             colors: ImageColorContext::default(),
+            font: neomacs_display_protocol::ImageFontContext::Standalone,
             color_symbols: Default::default(),
+            platform_colors: neomacs_display_protocol::PlatformColorMap::empty_arc(),
             mask: ImageMaskPolicy::default(),
             animation: ImageAnimationPolicy::disabled(),
             frame: ImageFrameIndex::default(),
@@ -461,7 +467,9 @@ fn png_mask_suppression_clears_trns_clipping_but_preserves_native_binary_alpha()
             ImageSizeSpec::default(),
             ImageRotation::None,
             ImageColorContext::default(),
+            &neomacs_display_protocol::ImageFontContext::Standalone,
             &neomacs_display_protocol::ImageColorSymbols::empty(),
+            &neomacs_display_protocol::PlatformColorMap::empty(),
             ImageRealization::default(),
             ImageMaskPolicy::Suppress,
             ImageAnimationPolicy::disabled(),
@@ -810,7 +818,11 @@ fn fractional_svg_pending_geometry_matches_decoded_geometry() {
         (53, 18)
     );
     let size = ImageSizeSpec::new(AxisSize::Exact(1000), AxisSize::Native);
-    let intrinsic = ImageCache::query_data_intrinsic_extent(data).unwrap();
+    let intrinsic = ImageCache::query_data_intrinsic_extent(
+        data,
+        &neomacs_display_protocol::ImageFontContext::Standalone,
+    )
+    .unwrap();
     let pending =
         ImageRealization::default().resolve_geometry(size, intrinsic, ImageRotation::None);
     let decoded = ImageCache::decode_data_with_metadata(data, size, ImageRotation::None, (0, 0))
@@ -1152,6 +1164,7 @@ fn svg_explicit_base_uri_resolves_a_relative_raster() {
         ImageRotation::None,
         ImageRealization::default(),
         ImageColorContext::default(),
+        &neomacs_display_protocol::ImageFontContext::Standalone,
         crate::svg::SvgResourceContext::BaseUri(base_uri.to_string_lossy().into_owned()),
     )
     .expect("an explicit :base-uri authorizes its relative raster");
@@ -1179,6 +1192,7 @@ fn svg_base_uri_cannot_authorize_parent_directory_escape() {
         ImageRotation::None,
         ImageRealization::default(),
         ImageColorContext::default(),
+        &neomacs_display_protocol::ImageFontContext::Standalone,
         crate::svg::SvgResourceContext::BaseUri(base_uri.to_string_lossy().into_owned()),
     )
     .expect("outer SVG remains valid");
@@ -1326,6 +1340,7 @@ fn hidpi_svg_keeps_logical_layout_extent_and_uses_device_pixel_raster_extent() {
         ImageRotation::None,
         neomacs_display_protocol::ImageRealization::with_device_scale(1.0, 1.75),
         ImageColorContext::default(),
+        &neomacs_display_protocol::ImageFontContext::Standalone,
         crate::svg::SvgResourceContext::Isolated,
     )
     .expect("SVG decode");
@@ -1390,6 +1405,7 @@ fn resolved_auto_scale_controls_both_svg_layout_and_raster_extents() {
         ImageRotation::None,
         neomacs_display_protocol::ImageRealization::with_device_scale(1.3 / 1.75, 1.75),
         ImageColorContext::default(),
+        &neomacs_display_protocol::ImageFontContext::Standalone,
         crate::svg::SvgResourceContext::Isolated,
     )
     .expect("SVG decode");
@@ -2005,7 +2021,9 @@ fn decode_with_bands(
         ImageSizeSpec::default(),
         ImageRotation::None,
         ImageColorContext::default(),
+        &neomacs_display_protocol::ImageFontContext::Standalone,
         &neomacs_display_protocol::ImageColorSymbols::empty(),
+        &neomacs_display_protocol::PlatformColorMap::empty(),
         ImageRealization::with_device_scale(scale, scale),
         ImageMaskPolicy::Preserve,
         ImageAnimationPolicy::disabled(),
@@ -2201,7 +2219,9 @@ fn every_band_lands_in_the_raster_the_finished_upload_resolves() {
             ImageSizeSpec::default(),
             ImageRotation::None,
             ImageColorContext::default(),
+            &neomacs_display_protocol::ImageFontContext::Standalone,
             &neomacs_display_protocol::ImageColorSymbols::empty(),
+            &neomacs_display_protocol::PlatformColorMap::empty(),
             realization,
             ImageMaskPolicy::Preserve,
             ImageAnimationPolicy::disabled(),
@@ -2284,7 +2304,9 @@ fn a_rotation_or_a_rewriting_mask_decodes_the_whole_image() {
             ImageSizeSpec::default(),
             rotation,
             ImageColorContext::default(),
+            &neomacs_display_protocol::ImageFontContext::Standalone,
             &neomacs_display_protocol::ImageColorSymbols::empty(),
+            &neomacs_display_protocol::PlatformColorMap::empty(),
             ImageRealization::default(),
             mask,
             ImageAnimationPolicy::disabled(),
@@ -2437,7 +2459,9 @@ fn a_source_below_the_threshold_keeps_the_whole_image_paths_filter() {
         ImageSizeSpec::new(AxisSize::Exact(20), AxisSize::Exact(15)),
         ImageRotation::None,
         ImageColorContext::default(),
+        &neomacs_display_protocol::ImageFontContext::Standalone,
         &neomacs_display_protocol::ImageColorSymbols::empty(),
+        &neomacs_display_protocol::PlatformColorMap::empty(),
         ImageRealization::default(),
         ImageMaskPolicy::Preserve,
         ImageAnimationPolicy::disabled(),
@@ -2483,7 +2507,9 @@ fn the_rows_a_band_hands_over_are_the_rows_the_finished_image_holds() {
         ImageSizeSpec::new(AxisSize::Exact(500), AxisSize::Exact(500)),
         ImageRotation::None,
         ImageColorContext::default(),
+        &neomacs_display_protocol::ImageFontContext::Standalone,
         &neomacs_display_protocol::ImageColorSymbols::empty(),
+        &neomacs_display_protocol::PlatformColorMap::empty(),
         ImageRealization::default(),
         ImageMaskPolicy::Preserve,
         ImageAnimationPolicy::disabled(),
@@ -2885,7 +2911,9 @@ fn disabled_animation_policy_never_serves_a_warmed_computed_sequence() {
             ImageSizeSpec::default(),
             ImageRotation::None,
             ImageColorContext::default(),
+            &neomacs_display_protocol::ImageFontContext::Standalone,
             &neomacs_display_protocol::ImageColorSymbols::empty(),
+            &neomacs_display_protocol::PlatformColorMap::empty(),
             ImageRealization::default(),
             ImageMaskPolicy::Preserve,
             policy,

@@ -26,6 +26,102 @@ fn oracle_garbage_collect_has_conses_entry() {
     assert_ok_eq("t", &o, &n);
 }
 
+#[test]
+fn oracle_gc_reclaims_unreachable_make_symbol_and_reports_free() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    // C6 (#955): 100k unreachable `(make-symbol ...)` calls followed by
+    // `(garbage-collect)` leave the live `symbols` USED count bounded (not
+    // +100k), report a non-negative integer FREE count, and advance
+    // `symbols-consed` by at least 100k.
+    let form = r#"(let* ((before (assq 'symbols (garbage-collect)))
+       (consed-before (nth 3 (memory-use-counts)))
+       (i 0))
+  (while (< i 100000)
+    (make-symbol (format "g%d" i))
+    (setq i (1+ i)))
+  (let* ((after (assq 'symbols (garbage-collect)))
+         (consed-after (nth 3 (memory-use-counts)))
+         (used-delta (- (nth 2 after) (nth 2 before)))
+         (free-after (nth 3 after))
+         (consed-delta (- consed-after consed-before)))
+    (list (<= used-delta 10)
+          (and (integerp free-after) (>= free-after 0))
+          (>= consed-delta 100000))))"#;
+    let expect = expect_test::expect![[r#""OK (t t t)""#]];
+    crate::common::assert_oracle_parity_expect(form, expect);
+}
+
+#[test]
+fn oracle_gc_custom_obarray_keeps_and_uninterns_symbols() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    // C2 (#955): custom obarray keeps interned symbols alive across GC and
+    // removes them cleanly on `unintern`.
+    let form = r#"(let* ((ob (obarray-make))
+       (s (intern "x" ob)))
+  (garbage-collect)
+  (let ((same (eq s (intern-soft "x" ob)))
+        (removed (unintern "x" ob)))
+    (garbage-collect)
+    (list same removed (intern-soft "x" ob))))"#;
+    let expect = expect_test::expect![[r#""OK (t t nil)""#]];
+    crate::common::assert_oracle_parity_expect(form, expect);
+}
+
+#[test]
+fn oracle_gc_read_print_circle_gensym_roundtrip() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    // C3 (#955): circular uninterned symbol `(#1=#:g #1#)` survives GC during
+    // a callable reader stream AND after reading, and prints identically with
+    // `print-circle` and `print-gensym`.
+    let form = r##"(let* ((src "(#1=#:g #1#)")
+       (idx 0)
+       (x (read (lambda (&optional ch)
+                  (if ch
+                      (setq idx (1- idx))
+                    (when (= idx 8)
+                      (garbage-collect))
+                    (when (< idx (length src))
+                      (prog1 (aref src idx)
+                        (setq idx (1+ idx))))))))
+       (print-circle t)
+       (print-gensym t))
+  (garbage-collect)
+  (list (eq (car x) (car (cdr x)))
+        (prin1-to-string x)))"##;
+    let expect = expect_test::expect![[r##""OK (t \"(#1=#:g #1#)\")""##]];
+    crate::common::assert_oracle_parity_expect(form, expect);
+}
+
+#[test]
+fn oracle_gc_reclaims_self_referencing_unreachable_gensyms() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    // MEDIUM 1 (#955, GNU alloc.c:6997 sweep_symbols): unreachable gensyms
+    // whose function/value/plist cells reach themselves (e.g. files.el
+    // minibuffer-with-setup-hook) must be reclaimed on GC, while a reachable
+    // gensym chain `s1 -> (lambda () s2)` survives.
+    let form = r#"(eval
+ '(let* ((before (assq 'symbols (garbage-collect)))
+         (i 0))
+    (while (< i 10000)
+      (let ((s (make-symbol "h")))
+        (fset s (lambda () s))
+        (set s (list s))
+        (put s 'self s))
+      (setq i (1+ i)))
+    (let* ((after (assq 'symbols (garbage-collect)))
+           (used-delta (- (nth 2 after) (nth 2 before)))
+           (s1 (make-symbol "chain-1"))
+           (s2 (make-symbol "chain-2")))
+      (fset s1 (let ((target s2)) (lambda () target)))
+      (setq s2 nil)
+      (garbage-collect)
+      (list (<= used-delta 10)
+            (symbol-name (funcall s1)))))
+ t)"#;
+    let expect = expect_test::expect![[r#""OK (t \"chain-2\")""#]];
+    crate::common::assert_oracle_parity_expect(form, expect);
+}
+
 // --- scan-lists ---
 
 #[test]

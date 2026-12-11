@@ -1099,6 +1099,7 @@ pub(super) fn ip_to_value(ip: IpAddr) -> (NetworkAddressFamily, Value) {
 
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(super) fn resolve_network_lookup_addresses(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
     name: &str,
     family: Option<NetworkAddressFamily>,
     hint: Option<NetworkLookupHint>,
@@ -1120,18 +1121,24 @@ pub(super) fn resolve_network_lookup_addresses(
         ..AddrInfoHints::default()
     };
 
-    let addrs = match dns_lookup::getaddrinfo(Some(normalized_name), None, Some(hints)) {
-        Ok(iter) => iter,
-        Err(_) => return Vec::new(),
-    };
+    // Blocking DNS lookup must not hold Main's QSBR pin; collect raw `IpAddr`s
+    // while unpinned and construct Lisp `Value` vectors only after re-pinning.
+    let ips = eval.with_reclaim_suspended_for_os_wait("resolve_network_lookup_addresses", |_| {
+        let Ok(addrs) = dns_lookup::getaddrinfo(Some(normalized_name), None, Some(hints)) else {
+            return Vec::new();
+        };
+        let mut ips = Vec::new();
+        for result in addrs {
+            if let Ok(info) = result {
+                ips.push(info.sockaddr.ip());
+            }
+        }
+        ips
+    });
 
     let mut out = Vec::new();
-    for result in addrs {
-        let info = match result {
-            Ok(info) => info,
-            Err(_) => continue,
-        };
-        let (resolved_family, address) = ip_to_value(info.sockaddr.ip());
+    for ip in ips {
+        let (resolved_family, address) = ip_to_value(ip);
         let include = match family {
             Some(expected) => expected == resolved_family,
             None => true,

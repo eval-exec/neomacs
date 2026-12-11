@@ -80,7 +80,23 @@ fn future_separates_stdout_stderr_and_caches_a_failed_command_result() -> Parity
             "sh" "-c"
             "printf 'release-out'; printf 'release-err' >&2; exit 7"))
           (output-buffer (process-get future 'buffer))
-          (stdout (pfuture-await-to-finish future))
+          (stderr-proc (process-get future 'stderr-process))
+          ;; `pfuture-await-to-finish' waits only on `future' and then deletes
+          ;; `stderr-process'. Under GNU `wait_reading_process_output'
+          ;; (src/process.c:5561-5601), if `future' exits before `pselect'
+          ;; visits `stderr-process', sibling fds are skipped and unread stderr
+          ;; bytes are discarded on delete. Drain `stderr-process' first in
+          ;; both runners (suppressing `future''s sentinel just as
+          ;; `pfuture-await-to-finish' itself does so it still owns cleanup).
+          (stdout
+           (progn
+             (set-process-sentinel future nil)
+             (let ((deadline (+ (float-time) 5)))
+               (while (and (< (float-time) deadline)
+                           (process-live-p stderr-proc)
+                           (string-empty-p (pfuture-stderr future)))
+                 (accept-process-output stderr-proc 0.05 nil t)))
+             (pfuture-await-to-finish future)))
           (stderr (pfuture-stderr future))
           (cached (pfuture-result future)))
      (list :status (process-status future)

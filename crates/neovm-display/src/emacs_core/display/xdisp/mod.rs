@@ -3003,9 +3003,15 @@ fn resolve_display_element(
                                         }
                                     }
                                     DisplaySpecKind::Image if frame_window_p => {
-                                        if let Some(extent) =
-                                            image_element_extent(eval, frame, content)?
-                                        {
+                                        if let Some(extent) = image_element_extent(
+                                            eval,
+                                            frame,
+                                            buffer_id,
+                                            content,
+                                            object,
+                                            position,
+                                            buffer_position,
+                                        )? {
                                             resolved = Some(DisplayElement::Pixels(extent));
                                         }
                                     }
@@ -3030,9 +3036,15 @@ fn resolve_display_element(
                                         resolved = Some(DisplayElement::MarginBaseline);
                                     }
                                     DisplaySpecKind::Image if frame_window_p => {
-                                        if let Some(extent) =
-                                            image_element_extent(eval, frame, content)?
-                                        {
+                                        if let Some(extent) = image_element_extent(
+                                            eval,
+                                            frame,
+                                            buffer_id,
+                                            content,
+                                            object,
+                                            position,
+                                            buffer_position,
+                                        )? {
                                             resolved =
                                                 Some(DisplayElement::Pixels(ElementExtent {
                                                     advance: 0.0,
@@ -3056,7 +3068,15 @@ fn resolve_display_element(
                 // one: GNU's `valid_image_p` is false without a window system,
                 // and the covered characters are then displayed normally.
                 DisplaySpecKind::Image if frame_window_p && resolved.is_none() => {
-                    if let Some(extent) = image_element_extent(eval, frame, spec)? {
+                    if let Some(extent) = image_element_extent(
+                        eval,
+                        frame,
+                        buffer_id,
+                        spec,
+                        object,
+                        position,
+                        buffer_position,
+                    )? {
                         resolved = Some(DisplayElement::Pixels(extent));
                     }
                 }
@@ -3358,34 +3378,145 @@ fn string_invisible_measure_run(
 /// touches the cell's top and bottom).  The size itself comes from the image
 /// catalog -- the same lookup redisplay uses -- so a measurement and a
 /// redisplay of the same buffer cannot disagree about how big the image is.
+#[allow(clippy::too_many_arguments)]
 fn image_element_extent(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     frame: FrameId,
+    buffer_id: BufferId,
     spec: Value,
+    object: Value,
+    position: i64,
+    buffer_position: i64,
 ) -> Result<Option<ElementExtent>, Flow> {
-    // Unconditionally root `spec` across the host catalog lookup and the
-    // subsequent `image_spec_margins`/`image_spec_ascent` reads: on a hosted
-    // Green worker `image_host_lookup_catalog` yields the Baton, so another
-    // thread may remove the buffer/overlay `display` property and trigger GC
-    // while `spec` (and any `HashKey::Ptr` derived from it) is still needed.
-    eval.routed_host_hop(&spec, |eval| {
+    // An unhosted approximation never decodes an image and needs no image font.
+    if !eval.has_image_host_access() {
+        return Ok(None);
+    }
+    // Both descriptor and source string survive font and image host hops: a
+    // routed worker can yield while another owner mutates their text properties.
+    let roots = [spec, object];
+    eval.routed_host_hop(roots.as_slice(), |eval| {
         let Some(live_frame) = eval.frame_manager().get(frame) else {
             return Ok(None);
         };
-        let cell = TextCellPixels::new(
+        let frame_cell = TextCellPixels::new(
             live_frame.char_width,
             live_frame.char_height,
             live_frame.font_cell_ascent(),
         );
         let environment =
             super::image_catalog::image_scale_environment(live_frame, eval.variables());
-        let Some(request) = super::image::image_resolve_request_from_spec(
+        let face_view = super::xfaces::FrameFaceView::new(eval, frame, false);
+        let default_face = face_view.resolve_default(&crate::face::FaceRemapping::new());
+        // Frame colors stay independent of the displaying face across font host hops.
+        let frame_colors = (
+            default_face
+                .foreground
+                .map_or(0x000000, crate::face::Color::to_pixel),
+            default_face
+                .background
+                .map_or(0x00ff_ffff, crate::face::Color::to_pixel),
+        );
+        let face = if object.is_nil() {
+            // Explicit default-face measurements use GNU DEFAULT_FACE_ID.
+            default_face.clone()
+        } else {
+            let buffer = eval.edit.buffers.get(buffer_id).ok_or_else(|| {
+                signal(
+                    "error",
+                    vec![Value::string("Image measurement buffer was deleted")],
+                )
+            })?;
+            let source_position = if object.is_buffer() {
+                position
+            } else {
+                buffer_position
+            };
+            let bytepos =
+                buffer.lisp_pos_to_accessible_emacs_byte_pos(LispCharPos1::new(source_position));
+            if object.is_buffer() {
+                super::font::resolved_face_at_buffer_byte(eval, &face_view, buffer, bytepos)
+            } else if object.is_string() {
+                super::font::resolved_overlay_string_face_at_buffer_byte(
+                    eval,
+                    &face_view,
+                    buffer,
+                    bytepos,
+                    object,
+                    CharPos0::new(position.max(0) as usize),
+                )
+            } else {
+                return Err(signal(
+                    "error",
+                    vec![Value::string("Invalid image measurement source")],
+                ));
+            }
+        };
+        let colors = (
+            face.foreground
+                .map_or(0x000000, crate::face::Color::to_pixel),
+            face.background
+                .map_or(0x00ff_ffff, crate::face::Color::to_pixel),
+        );
+        let (font, cell) = if face == default_face {
+            // The published frame font is already open; no second FontHost hop
+            // is needed for an unchanged DEFAULT_FACE_ID (including startup fixtures).
+            (
+                super::image::image_font_context(eval, live_frame)?,
+                frame_cell,
+            )
+        } else {
+            let family = face
+                .family_runtime_string_shared()
+                .filter(|family| !family.is_empty())
+                .unwrap_or_else(neomacs_display_protocol::face::default_font_family);
+            let opened = super::font::frame_font_for_request(
+                eval,
+                frame,
+                neovm_eval::emacs_core::eval::FrameFontRequest::from_face(face),
+            )?
+            .map_err(|message| signal("error", vec![Value::string(message)]))?
+            .ok_or_else(|| {
+                signal(
+                    "error",
+                    vec![Value::string("Image display face has no opened font")],
+                )
+            })?;
+            let pixel_size =
+                std::num::NonZeroU32::new(opened.font.metrics.pixel_size).ok_or_else(|| {
+                    signal(
+                        "error",
+                        vec![Value::string("Image display font has zero pixel size")],
+                    )
+                })?;
+            let font =
+                neomacs_display_protocol::ImageFaceFont::from_opened_pixels(pixel_size, family)
+                    .ok_or_else(|| {
+                        signal(
+                            "error",
+                            vec![Value::string("Image display face has no font family")],
+                        )
+                    })?;
+            let cell = TextCellPixels::new(
+                opened.font.char_width(),
+                opened.font.line_height(),
+                opened.font.metrics.ascent as f32,
+            );
+            (font, cell)
+        };
+        let Some(mut request) = super::image::image_resolve_request_from_spec_with_platform(
             &spec,
             environment,
-            eval.face_table().default_face_colors(),
+            colors,
+            font,
+            &eval.live_platform_colors_arc(),
         ) else {
             return Ok(None);
         };
+        request.colors = request
+            .colors
+            .with_frame_foreground(frame_colors.0)
+            .with_frame_background(frame_colors.1);
         let limit = environment.size_limit();
         let Some(Some(mut lookup)) = eval.image_host_lookup_catalog(request.clone(), limit)? else {
             return Ok(None);
@@ -11644,7 +11775,8 @@ fn line_number_faces_are_remapped(
     if value.is_nil() {
         return false;
     }
-    let remapping = crate::face::FaceRemapping::from_lisp(&value);
+    let platform_colors = eval.live_platform_colors_arc();
+    let remapping = crate::face::FaceRemapping::from_lisp_with_colors(&value, &platform_colors);
     remapping.get("line-number").is_some() || remapping.get("line-number-current-line").is_some()
 }
 
@@ -12104,6 +12236,11 @@ pub enum RedisplayFontificationOutcome {
     /// cannot invalidate the caller's owned layout inputs.
     #[default]
     Unchanged,
+    /// No fontification callback was entered (`PrepassObserveOnly`), but an
+    /// unfontified position exists in the range so the post-walk visible
+    /// coverage pass must fontify the positions the display walk actually
+    /// reaches.
+    DeferredToVisibleWalk,
     /// A callback may have run without marking the requested position. This
     /// includes an unsuccessful callback: it still requires fresh validation.
     CallbacksUnchanged,
@@ -12117,6 +12254,9 @@ impl RedisplayFontificationOutcome {
             (Self::CallbacksUnchanged, _) | (_, Self::CallbacksUnchanged) => {
                 Self::CallbacksUnchanged
             }
+            (Self::DeferredToVisibleWalk, _) | (_, Self::DeferredToVisibleWalk) => {
+                Self::DeferredToVisibleWalk
+            }
             (Self::Unchanged, Self::Unchanged) => Self::Unchanged,
         }
     }
@@ -12126,7 +12266,7 @@ impl RedisplayFontificationOutcome {
     }
 
     pub const fn entered_callbacks(self) -> bool {
-        !matches!(self, Self::Unchanged)
+        matches!(self, Self::CallbacksUnchanged | Self::Fontified)
     }
 }
 
@@ -12138,6 +12278,12 @@ pub enum RedisplayFontificationRequest {
     /// owns the visible stops, and the prepass exists only to give a
     /// fontifying hook (jit-lock style) a chance to mark text the walk sees.
     Prepass,
+    /// Read-only pre-walk check for synchronous layout queries: proves
+    /// already-fontified coverage without invoking `fontification-functions`
+    /// over a speculative range, deferring any unfontified text to the
+    /// post-walk visible pass so only text the walk actually reaches (bounded
+    /// by the window bottom) is fontified.
+    PrepassObserveOnly,
     /// The post-walk visible pass.  Follow GNU's `compute_stop_pos` schedule
     /// across the request; its end is the first screen row after the window
     /// end when the caller passes [`ProbeRow::Through`] (GNU
@@ -12486,6 +12632,10 @@ fn ensure_fontified_for_redisplay_inner<O: FontificationDemandObserver>(
                 break;
             }
             observer.unknown();
+            if request == RedisplayFontificationRequest::PrepassObserveOnly {
+                outcome = outcome.merge(RedisplayFontificationOutcome::DeferredToVisibleWalk);
+                break;
+            }
             // Mark before entering Lisp, including callbacks which fail,
             // decline to fontify, or remove the current buffer.
             outcome = outcome.merge(RedisplayFontificationOutcome::CallbacksUnchanged);
@@ -12947,7 +13097,11 @@ impl TextAreaClick {
         let dx = if at_gutter_col0 {
             0
         } else if tty_cell_grid
-            && point.role == crate::window::DisplayPointRole::Glyph
+            && matches!(
+                point.role,
+                crate::window::DisplayPointRole::Glyph
+                    | crate::window::DisplayPointRole::OverlayString
+            )
             && self.x >= metrics.x
             && self.x < metrics.x.saturating_add(point.width.max(1))
         {

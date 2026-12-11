@@ -30,6 +30,7 @@ pub enum RendezvousError {
     Root,
 }
 
+mod main_deadlock_verdict;
 mod model_abc;
 mod model_d;
 mod sync;

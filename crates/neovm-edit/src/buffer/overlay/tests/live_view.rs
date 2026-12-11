@@ -2,7 +2,7 @@
 //! surface.
 
 use super::*;
-use crate::buffer::{BufferId, BufferManager};
+use crate::buffer::BufferManager;
 
 fn assert_same_values(actual: &[Value], expected: &[Value], label: &str) {
     let actual_bits: Vec<usize> = actual.iter().map(|v| v.bits()).collect();

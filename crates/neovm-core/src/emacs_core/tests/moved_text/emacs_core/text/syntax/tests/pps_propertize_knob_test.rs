@@ -3,12 +3,7 @@
 
 use super::*;
 
-use neovm_edit::buffer::BufferId;
-use std::sync::atomic::{AtomicU8, Ordering};
-
 use crate::test_utils::runtime_startup_eval_one;
-
-use neovm_text::emacs_core::syntax::*;
 
 /// The call count GNU makes for `(parse-partial-sexp 1 30000)` on this text
 /// (the oracle form `pps_propertize_gnu_tests::..._in_chunks`: 15 calls), and

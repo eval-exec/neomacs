@@ -22,8 +22,9 @@ use std::sync::{OnceLock, RwLock};
 mod native_policy;
 pub(crate) use native_policy::publish_charset_preference;
 pub use native_policy::{
-    CapturedFontsetChain, FontSelectionRevision, FontsetCaptureError, FontsetRenderingEntry,
-    FontsetRenderingSpec, capture_default_fontset_chain, native_font_name,
+    CapturedFontsetChain, CapturedFontsetStageGroups, FontSelectionRevision, FontsetCaptureError,
+    FontsetRenderingEntry, FontsetRenderingSpec, capture_default_fontset_chain,
+    capture_fontset_chain, native_font_name,
 };
 use native_policy::{SharedFontsetEntries, StoredFontsetEntry};
 use strum::{EnumString, IntoStaticStr};
@@ -197,6 +198,58 @@ impl FontsetRegistry {
         Value::list(entries)
     }
 
+    fn resolve_rendering_base(&self, name: Option<&str>) -> Option<FontNameSpelling> {
+        let requested = name.map(str::trim).filter(|value| !value.is_empty())?;
+        let resolved = self.resolve_literal(requested)?;
+        if resolved == fontset_name_spelling(DEFAULT_FONTSET_NAME) {
+            return None;
+        }
+        self.fontsets.contains_key(&resolved).then_some(resolved)
+    }
+
+    fn rendering_groups_for_fontset_char(
+        &self,
+        fontset: Option<&str>,
+        ch: char,
+    ) -> FontsetRenderingGroups {
+        let code = ch as u32;
+        let default_name = fontset_name_spelling(DEFAULT_FONTSET_NAME);
+        let default_data = self.fontsets.get(&default_name);
+        if let Some(base_name) = self.resolve_rendering_base(fontset)
+            && let Some(base_data) = self.fontsets.get(&base_name)
+        {
+            let (base_specific, base_fallback) =
+                base_data.groups_for_char(code, FontsetLookupPurpose::Rendering);
+            let (default_specific, default_fallback) = default_data
+                .map(|data| data.groups_for_char(code, FontsetLookupPurpose::Rendering))
+                .unwrap_or_default();
+            return FontsetRenderingGroups {
+                base_specific,
+                default_specific,
+                base_fallback,
+                default_fallback,
+                has_separate_default: true,
+            };
+        }
+        let (base_specific, base_fallback) = default_data
+            .map(|data| data.groups_for_char(code, FontsetLookupPurpose::Rendering))
+            .unwrap_or_default();
+        FontsetRenderingGroups {
+            base_specific,
+            default_specific: Vec::new(),
+            base_fallback,
+            default_fallback: Vec::new(),
+            has_separate_default: false,
+        }
+    }
+
+    /// Flat char lookup used by pattern/inspection queries (`matching_entries_for_fontset`).
+    ///
+    /// For `FontsetLookupPurpose::Rendering` on a non-default fontset, this
+    /// concatenates all four GNU stages without applying per-stage
+    /// `ExplicitNone` short-circuiting. Actual font rendering must use
+    /// `rendering_groups_for_fontset_char` (or `CapturedFontsetChain::rendering_stage_groups`)
+    /// so stage-1 `ExplicitNone` skips only stage 3 and stage-2 `ExplicitNone` skips only stage 4.
     fn matching_entries_for_char(
         &self,
         name: &FontNameSpelling,
@@ -207,6 +260,22 @@ impl FontsetRegistry {
         let Some(data) = self.fontsets.get(name) else {
             return Vec::new();
         };
+
+        if matches!(purpose, FontsetLookupPurpose::Rendering)
+            && *name != fontset_name_spelling(DEFAULT_FONTSET_NAME)
+            && let Some(default) = self
+                .fontsets
+                .get(&fontset_name_spelling(DEFAULT_FONTSET_NAME))
+        {
+            // Match GNU `fontset_font` (`src/fontset.c:759-815`) 4-stage order:
+            // base specific -> default specific -> base fallback -> default fallback.
+            let (mut entries, base_fallback) = data.groups_for_char(code, purpose);
+            let (default_specific, default_fallback) = default.groups_for_char(code, purpose);
+            entries.extend(default_specific);
+            entries.extend(base_fallback);
+            entries.extend(default_fallback);
+            return entries;
+        }
 
         let mut entries = data.entries_for_char(code, purpose);
         if entries.is_empty()
@@ -974,19 +1043,42 @@ pub fn matching_entries_for_char(ch: char) -> Vec<FontSpecEntry> {
     matching_entries_for_fontset(DEFAULT_FONTSET_NAME, ch)
 }
 
-/// The default fontset's rendering chain, split into the character-specific
-/// group and the fallback group. Each group is in charset order. Callers that
-/// move a found fallback keep that permutation themselves.
-pub fn rendering_groups_for_char(ch: char) -> (Vec<FontSpecEntry>, Vec<FontSpecEntry>) {
-    let name = fontset_name_spelling(DEFAULT_FONTSET_NAME);
+/// Four-stage rendering groups matching GNU `fontset_font`
+/// (`src/fontset.c:759-815`):
+/// 1. `base_specific` (the face's base fontset specific char/range entries)
+/// 2. `default_specific` (`Vdefault_fontset` specific entries, when `has_separate_default`)
+/// 3. `base_fallback` (the face's base fontset fallback entries, unless stage 1 hit `nil`)
+/// 4. `default_fallback` (`Vdefault_fontset` fallback entries, when `has_separate_default` and stage 2 did not hit `nil`)
+#[derive(Clone, Debug)]
+pub struct FontsetRenderingGroups<T = FontSpecEntry> {
+    pub base_specific: Vec<T>,
+    pub default_specific: Vec<T>,
+    pub base_fallback: Vec<T>,
+    pub default_fallback: Vec<T>,
+    pub has_separate_default: bool,
+}
+
+impl<T> Default for FontsetRenderingGroups<T> {
+    fn default() -> Self {
+        Self {
+            base_specific: Vec::new(),
+            default_specific: Vec::new(),
+            base_fallback: Vec::new(),
+            default_fallback: Vec::new(),
+            has_separate_default: false,
+        }
+    }
+}
+
+/// Rendering groups for `fontset` (`None` or default fontset name uses the
+/// default fontset directly) following GNU `fontset_font`'s 4-stage priority.
+pub fn rendering_groups_for_fontset_char(
+    fontset: Option<&str>,
+    ch: char,
+) -> FontsetRenderingGroups {
     registry()
         .read()
-        .map(|slot| {
-            slot.fontsets
-                .get(&name)
-                .map(|data| data.groups_for_char(ch as u32, FontsetLookupPurpose::Rendering))
-                .unwrap_or_default()
-        })
+        .map(|slot| slot.rendering_groups_for_fontset_char(fontset, ch))
         .unwrap_or_default()
 }
 

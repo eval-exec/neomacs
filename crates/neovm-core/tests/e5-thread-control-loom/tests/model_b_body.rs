@@ -78,6 +78,19 @@ pub(super) mod cw_env {
         Flow { symbol }
     }
 
+    impl Flow {
+        /// Every model flow is a Lisp signal (the deadlock verdict, a
+        /// thread-signal); none is a shutdown or teardown flow.
+        pub(crate) fn is_signal(&self) -> bool {
+            true
+        }
+    }
+
+    /// The model's waits are never refused (product `green::switch::switch_refusal`).
+    pub(crate) fn switch_refusal(_ctx: &Context) -> Option<&'static str> {
+        None
+    }
+
     pub(crate) struct WorldBState {
         pub(crate) turn_holder: Option<ThreadKey>,
         pub(crate) mutex_owner: Option<ThreadKey>,
@@ -296,6 +309,10 @@ pub(super) mod cw_env {
     impl Context {
         pub(crate) fn green_key(&mut self) -> Option<ThreadKey> {
             None
+        }
+        /// No quit is ever requested in the model.
+        pub(crate) fn maybe_quit(&mut self) -> Result<(), Flow> {
+            Ok(())
         }
         pub(crate) fn green_seat(&mut self) -> Option<&mut GreenSeatStub> {
             None

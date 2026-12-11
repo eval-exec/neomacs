@@ -1,7 +1,7 @@
 //! P0.12 §11 GC and re-entrant unwind tests for the one-word carrier.
 
 use super::EvalError;
-use crate::emacs_core::eval::{Context, ShutdownRequest};
+use crate::emacs_core::eval::ShutdownRequest;
 use crate::emacs_core::value::Value;
 
 fn check_lisp_invariant(source: &str) {

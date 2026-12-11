@@ -8,7 +8,7 @@ use crate::host_effect::contracts::{
     DisplayEventReply, DisplayEventRequest, OwnedNativeData, SelectionHostReply, SelectionRequest,
 };
 use neomacs_display_protocol::{ImageStateEvent, SelectionOwner};
-use neovm_value::error::{EvalResult, Flow};
+use neovm_value::error::EvalResult;
 use neovm_value::value::Value;
 use std::cell::RefCell;
 use std::num::NonZeroU64;
@@ -252,7 +252,6 @@ fn hosted_parallel() -> (Context, Rc<RefCell<Recorded>>) {
     let recorded = Rc::new(RefCell::new(Recorded::default()));
     ctx.set_display_host(Box::new(RecordingHost(Rc::clone(&recorded))));
     assert!(ctx.in_hosted_green_session());
-    ctx.set_allow_hosted_parallel_era(true);
     (ctx, recorded)
 }
 

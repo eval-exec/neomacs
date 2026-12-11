@@ -1,8 +1,4 @@
-use neovm_value::error::FlowKind;
-
 use super::*;
-
-use std::fs;
 
 /// GNU reaches a `vertical-motion` goal column at `first_x + to_x`
 /// (`src/indent.c:2540`), `first_x` being `it.first_visible_x` (`:2321`), i.e.

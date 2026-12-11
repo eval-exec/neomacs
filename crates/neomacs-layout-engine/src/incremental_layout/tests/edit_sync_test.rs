@@ -29,6 +29,7 @@ fn plan() -> EditSyncPlan {
         row_snapshots: Vec::new(),
         points: Vec::new(),
         point_rows: None,
+        display_strings: Default::default(),
     }
 }
 

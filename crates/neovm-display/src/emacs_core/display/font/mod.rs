@@ -3142,9 +3142,6 @@ fn listed_font_entity(listed: &neovm_eval::emacs_core::eval::ListedFontEntity) -
         drop(fields.drain(index..index + 2));
     }
     let _ = entity.replace_vector_data(fields);
-    if let Some(driver) = listed.driver {
-        font_put_entity_field(entity, "type", Value::from_sym_id(driver));
-    }
     if let Some(size) = listed.pixel_size {
         font_put_entity_field(entity, "size", Value::fixnum(i64::from(size)));
     }
@@ -3210,9 +3207,6 @@ fn font_list_query(
     specification.frame_id = frame_id;
     Ok(neovm_eval::emacs_core::eval::FontSpecListQuery {
         specification,
-        driver: field("type")
-            .filter(|value| !value.is_nil())
-            .and_then(|value| value.as_bare_symbol_id()),
         foundry: field("foundry").and_then(|value| font_value_text_lisp_string(&value)),
         adstyle: field("adstyle").and_then(|value| font_value_text_lisp_string(&value)),
         spacing: field("spacing")
@@ -3392,6 +3386,9 @@ fn font_spec_resolve_request(
     };
 
     let elems = font_spec.as_vector_data().unwrap().clone();
+    let driver = font_vector_get_flexible(&elems, "type")
+        .filter(|value| !value.is_nil())
+        .and_then(|value| value.as_bare_symbol_id());
     let family = font_vector_get_flexible(&elems, "family")
         .and_then(|value| font_value_text_lisp_string(&value));
     let registry = font_vector_get_flexible(&elems, "registry")
@@ -3410,6 +3407,7 @@ fn font_spec_resolve_request(
     Ok(neovm_eval::emacs_core::eval::FontSpecResolveRequest {
         selection: neovm_eval::emacs_core::eval::FontSpecSelection::Enumerate,
         frame_id: find_font_frame_id(eval, frame)?,
+        driver,
         family,
         registry,
         lang,
@@ -3700,7 +3698,7 @@ fn face_remapping_for_buffer(
     if value.is_nil() {
         FaceRemapping::new()
     } else {
-        FaceRemapping::from_lisp(&value)
+        FaceRemapping::from_lisp_with_colors(&value, &eval.live_platform_colors_arc())
     }
 }
 
@@ -3740,7 +3738,8 @@ pub(crate) fn resolve_current_buffer_remapped_default_face_font(
         return Ok(None);
     }
 
-    let remapping = FaceRemapping::from_lisp(&remapping_value);
+    let remapping =
+        FaceRemapping::from_lisp_with_colors(&remapping_value, &eval.live_platform_colors_arc());
     let remapped_default = FrameFaceView::new(eval, frame_id, true).resolve_default(&remapping);
     Ok(frame_font_for_request(
         eval,
@@ -3759,11 +3758,11 @@ pub(crate) fn face_remapping_for_current_buffer(
     if value.is_nil() {
         FaceRemapping::new()
     } else {
-        FaceRemapping::from_lisp(&value)
+        FaceRemapping::from_lisp_with_colors(&value, &eval.live_platform_colors_arc())
     }
 }
 
-fn resolved_face_at_buffer_byte(
+pub(crate) fn resolved_face_at_buffer_byte(
     eval: &neovm_eval::emacs_core::eval::Context,
     face_view: &FrameFaceView<'_>,
     buffer: &Buffer,
@@ -3804,6 +3803,33 @@ fn resolved_face_at_buffer_byte(
     // Consult buffer-local face-remapping-alist
     let remapping = face_remapping_for_buffer(eval, buffer);
     face_view.resolve_face_values_with_remapping(&face_values, &remapping)
+}
+
+/// GNU face_at_pos uses the buffer's text face as an overlay-string base,
+/// ignoring overlay face properties, then merges the string's own face.
+pub(crate) fn resolved_overlay_string_face_at_buffer_byte(
+    eval: &neovm_eval::emacs_core::eval::Context,
+    face_view: &FrameFaceView<'_>,
+    buffer: &Buffer,
+    bytepos: EmacsBytePos,
+    string: Value,
+    char_pos: CharPos0,
+) -> RuntimeFace {
+    let mut values = Vec::new();
+    let face = buffer.text_props_get_property_at_emacs_byte_pos(bytepos, Value::symbol("face"));
+    // GNU face_for_overlay_string reads Qface, not font-lock-face.
+    if let Some(value) = face.filter(|value| !value.is_nil()) {
+        values.push(value);
+    }
+    if let Some(table) = get_string_text_properties_table_for_value(string) {
+        let face = table.get_property_at_char_pos(char_pos, Value::symbol("face"));
+        // GNU face_at_string_position likewise merges only Qface.
+        if let Some(value) = face.filter(|value| !value.is_nil()) {
+            values.push(value);
+        }
+    }
+    let remapping = face_remapping_for_buffer(eval, buffer);
+    face_view.resolve_face_values_with_remapping(&values, &remapping)
 }
 
 fn resolved_face_at_string_char_pos(
@@ -3954,6 +3980,13 @@ fn finish_opened_font(
         .cloned()
         .map(Value::heap_string)
         .unwrap_or_else(|| Value::string(font_full_name(&fields, metrics.pixel_size)));
+    // GNU `font_build_object` (src/font.c:260) stores the owning driver's
+    // FONT_TYPE_INDEX symbol on every opened font object; `describe-char`
+    // formats `(font-get font :type)` as the `<driver>:` prefix.
+    fields.push(Value::keyword("type"));
+    fields.push(Value::from_sym_id(intern(
+        identity.backend.gnu_font_driver_name(),
+    )));
     fields.push(Value::keyword("name"));
     fields.push(name);
     fields.push(Value::keyword("full-name"));
@@ -3983,6 +4016,9 @@ fn build_font_entity_for_spec_match(
             "neomacs-entity-handle",
             Value::fixnum(i64::from(handle.get())),
         );
+    }
+    if let Some(driver) = matched.driver {
+        push_field("type", Value::from_sym_id(driver));
     }
     // GNU orders entity fields foundry-first (XLFD order); the foundry is
     // a symbol (e.g. GOOG) read from fontconfig FC_FOUNDRY.

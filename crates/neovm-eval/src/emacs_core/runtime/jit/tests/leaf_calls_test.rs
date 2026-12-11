@@ -1237,7 +1237,7 @@ fn value_shim_return_site_does_not_treat_dead_word_as_signal() {
         .eval_str("(make-char-table 'generic)")
         .expect("char-table");
     assert!(
-        ct.with_char_table_mut(|mut t| {
+        ct.with_char_table_mut(|t| {
             t.set_default(dead);
         })
         .is_some()
@@ -1263,7 +1263,7 @@ fn bare_opcode_leaf_return_site_does_not_treat_dead_word_as_signal() {
     let ctx_ptr = &mut ev as *mut Context as *mut u8;
     // SAFETY: sentinel word only; `elt` on a vector copies the element word
     // without deref. Using a vector (rather than a cons cell) respects the
-    // `ConsCell::set_free_next` invariant that `DEAD` in `car` marks a swept
+    // `ConsCell::link_free_list` invariant that `DEAD` in `car` marks a swept
     // cons cell (enforced in debug builds by the C1 stale-cons detector).
     let dead = unsafe { Value::from_bits(Value::dead_sentinel_bits()) };
     let vec = Value::vector(vec![dead]);

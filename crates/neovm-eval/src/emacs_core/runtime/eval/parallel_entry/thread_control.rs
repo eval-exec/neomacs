@@ -151,13 +151,7 @@ pub(crate) fn parallel_deadlock_flow(
     invariant: Result<(), crate::emacs_core::eval::green::SchedulerIndexInconsistency>,
 ) -> Flow {
     match invariant {
-        Ok(()) => signal(
-            LispCondition::Error,
-            vec![Value::string(
-                "All threads are blocked: this one would wait forever \
-                 (GNU Emacs hangs here; neomacs signals)",
-            )],
-        ),
+        Ok(()) => crate::emacs_core::threads::all_threads_blocked(),
         Err(error) => {
             let message =
                 format!("neomacs internal error: scheduler wait-index invariant violated: {error}");
@@ -716,6 +710,9 @@ where
                 )));
             }
         };
+        // Return the owner's single ReclaimParticipant to Mutator BEFORE
+        // parking / `request_turn_rootless` -> `leave_native()` (G6 / N6).
+        let reclaimed_from_ctx = state.port.reclaim_from_context(ev);
         let local = state
             .local_slot
             .take()
@@ -806,6 +803,11 @@ where
         };
         *state.local_slot = Some(local2);
         *state.active_slot = Some((seat2, guard2));
+        // Re-lend and pin the owner's ReclaimParticipant onto `ev` BEFORE
+        // reattaching iff it was lent before park (G6 / N6 / N10).
+        if reclaimed_from_ctx {
+            state.port.lend_reclaim_to_context(ev);
+        }
         state
             .ops
             .reattach_with(|d, t| ev.reattach_mid_turn(d, t))
@@ -1561,7 +1563,7 @@ pub(super) fn finish_live_turn_for_retire<G: LendGuard>(
     // G5 Step 3a: final detach (`park_owner`, stow World carriers, close
     // alloc regions, `park_carrier_tls`). After `prepare_thread_completion`
     // no rollback is valid; a detach refusal fails closed like Baton's
-    // `AbortOnPanic` / `CompletionError::fail_stop`.
+    // `AbortOnUnwind` / `CompletionError::fail_stop`.
     let local = match turn.end() {
         Ok(local) => local,
         Err((_turn, refusal)) => {

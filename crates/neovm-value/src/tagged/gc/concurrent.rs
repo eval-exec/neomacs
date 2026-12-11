@@ -621,9 +621,20 @@ impl TaggedHeap {
         } else {
             GcRequest::ConcurrentMark(job)
         };
+        // Open the concurrent-mark cycle in `ReclaimRegistry` BEFORE launching
+        // the collector thread so writers' `can_free_inline_after_barrier()`
+        // and `TraceLease` capture observe `ConcurrentRunning` immediately.
+        let reclaim_cycle = self.reclaim.begin_concurrent_mark();
+        self.active_reclaim_mark_cycle = Some(reclaim_cycle);
         // SAFETY: `request` was assembled from this live heap's start
         // handshake; blocks, pages, and snapshots remain retained until join.
-        unsafe { send_to_collector(self.heap_identity(), request) };
+        unsafe {
+            send_to_collector(
+                self.heap_identity(),
+                std::sync::Arc::clone(&self.reclaim),
+                request,
+            )
+        };
         self.handshake.last_start_jobasm_us = jobasm_t0.elapsed().as_micros() as u64;
         // Pacer: open this cycle's mark window (closed by `incremental_finish`).
         self.pace_mark_start = Some(std::time::Instant::now());
@@ -765,6 +776,25 @@ impl TaggedHeap {
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             cvar.notify_all();
         }
+        // Ensure `active_mark_cycle` in `ReclaimRegistry` is cleared on EVERY
+        // exit path (including poisoned `take_for_finish`, `check_poisoned`,
+        // `take_concurrent_hash_finish_logs`, or `fold_satb_for_termination`
+        // errors) so a poisoned termination never wedges reclamation forever.
+        struct ActiveReclaimMarkGuard {
+            reclaim: std::sync::Arc<qsbr_reclaim::ReclaimRegistry>,
+            cycle: Option<std::num::NonZeroU64>,
+        }
+        impl Drop for ActiveReclaimMarkGuard {
+            fn drop(&mut self) {
+                if let Some(cycle) = self.cycle.take() {
+                    self.reclaim.finish_concurrent_mark(cycle);
+                }
+            }
+        }
+        let mut reclaim_cycle_guard = ActiveReclaimMarkGuard {
+            reclaim: std::sync::Arc::clone(&self.reclaim),
+            cycle: self.active_reclaim_mark_cycle.take(),
+        };
         let (deferred, promo, symbols) = self.gc_exited.take_for_finish(self.heap_identity())?;
         // Poison in the SATB queue invalidates collector invariants. The
         // deferred log is owned by the worker until the completion handoff.
@@ -841,6 +871,19 @@ impl TaggedHeap {
             .fold_satb_for_termination()
             .map_err(|_| MarkFinishError::PoisonedCollectorState)?;
         drop(world);
+        // Drain any remaining queued `RetireTraceDescriptor`s (R1g) into this
+        // final-remark fixpoint, then discharge this mark cycle's GC trace
+        // obligation in `ReclaimRegistry` without overriding any live reader
+        // or `NativeStopped` export pin (§5.4 item 6 / R1d).
+        let mut residual_trace_vals = Vec::new();
+        self.reclaim
+            .drain_trace_descriptors(|val| residual_trace_vals.push(val));
+        for val in residual_trace_vals {
+            self.gray_queue.push(val);
+        }
+        if let Some(cycle) = reclaim_cycle_guard.cycle.take() {
+            self.reclaim.finish_concurrent_mark(cycle);
+        }
         self.last_termination_satb = satb_words;
         self.last_termination_deferred = deferred.len();
         self.max_termination_deferred = self.max_termination_deferred.max(deferred.len());

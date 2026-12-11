@@ -167,6 +167,32 @@ fn div_color_defined_p() {
 }
 
 #[test]
+fn div_color_resolution_r1_tty() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    let expect = expect_test::expect![[
+        r##""OK ((\"rgb:ff/00/00\" t (65535 0 0) (65535 0 0) \"rgb:ff/00/00\") (\"RGB:ff/00/00\" t (65535 0 0) nil \"RGB:ff/00/00\") (\"RGBI:1/0/0\" t (65535 0 0) nil \"RGBI:1/0/0\") (\"Rgbi:0/1/0\" t (0 65535 0) nil \"Rgbi:0/1/0\") (\"rgbi:1/0/0\" t (65535 0 0) (65535 0 0) \"rgbi:1/0/0\") (\" red\" t (65535 0 0) nil \" red\") (\"Red\" t (65535 0 0) nil \"Red\") (\"red \" t (65535 0 0) nil \"red \") (\"#000100020003\" t (0 0 0) (1 2 3) \"#000100020003\") (\"#fff\" t (65535 65535 65535) (65535 65535 65535) \"#fff\") (\"\" nil nil nil (error \"Empty foreground color value\" \"\")) (\"Grey50\" t (0 0 0) nil \"Grey50\") (\"light blue\" t (0 65535 65535) nil \"light blue\") (\"LightBlue\" t (0 65535 65535) nil \"LightBlue\"))""##
+    ]];
+    crate::common::assert_oracle_parity_expect(
+        r##"(mapcar
+  (lambda (c)
+    (let* ((f (make-face (intern (format "r1-tty-face-%s" (sxhash c)))))
+           (fg (condition-case err
+                   (progn
+                     (set-face-attribute f nil :foreground c)
+                     (face-foreground f nil t))
+                 (error err))))
+      (list c
+            (color-defined-p c)
+            (color-values c)
+            (color-values-from-color-spec c)
+            fg)))
+  '("rgb:ff/00/00" "RGB:ff/00/00" "RGBI:1/0/0" "Rgbi:0/1/0" "rgbi:1/0/0"
+    " red" "Red" "red " "#000100020003" "#fff" "" "Grey50" "light blue" "LightBlue"))"##,
+        expect,
+    );
+}
+
+#[test]
 fn div_color_values_basic() {
     return_if_neovm_enable_oracle_proptest_not_set!();
     let expect =

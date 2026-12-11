@@ -1018,9 +1018,21 @@ static_assertions::assert_eq_size!(WaitCommandInput, bool);
 static_assertions::assert_impl_all!(WaitCommandInput: Copy, Send, Sync);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum WaitTargetDrain {
+    /// No targeted read in this pass requires another loop iteration.
+    #[default]
+    NotSelected,
+    /// A normal targeted read must enter MINIMUM.
+    Minimum,
+    /// The ended-target branch already drained and must leave the loop.
+    Finished,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 struct WaitServiceOutcome {
     handshake_ready: bool,
+    target_drain: WaitTargetDrain,
     process_activity: WaitProcessActivity,
     /// Non-output servicing ran during the wait: a connect completed, a
     /// sentinel/status-notify fired, or an EOF was handled. Kept SEPARATE from
@@ -1130,6 +1142,21 @@ enum WaitProcessService {
     PollContendedMasked(ProcessWaitEvents),
     Ready(ProcessWaitEvents),
 }
+
+enum WaitProcessPass {
+    Poll,
+    First,
+    AfterBlock {
+        service: WaitProcessService,
+        run_timers: bool,
+    },
+    Minimum,
+}
+
+/// Proof that the caller owns GNU's MINIMUM turn after a normal targeted read.
+/// The readiness adapter leaves exit notification to that turn.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct WaitMinimumDrain(());
 
 #[derive(Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
@@ -1303,63 +1330,31 @@ pub trait WaitContextExt {
         request: &WaitRequest,
     ) -> Result<WaitServiceOutcome, Flow>;
 
-    fn service_wait_request_first_pass(
+    #[cfg(feature = "test-support")]
+    fn service_wait_request_first_pass_for_test(
         &mut self,
         request: &WaitRequest,
     ) -> Result<WaitServiceOutcome, Flow>;
 
-    #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-    fn service_wait_request_source_events_outcome(
+    #[cfg(feature = "test-support")]
+    fn service_wait_request_source_events_outcome_for_test(
         &mut self,
         request: &WaitRequest,
         events: ProcessWaitEvents,
     ) -> Result<WaitServiceOutcome, Flow>;
 
-    fn service_wait_request_block_activity(
+    #[cfg(feature = "test-support")]
+    fn service_wait_request_block_activity_for_test(
         &mut self,
         request: &WaitRequest,
         activity: WaitBlockActivity,
         run_timers: bool,
     ) -> Result<WaitServiceOutcome, Flow>;
 
-    fn service_wait_request_processes(
-        &mut self,
-        request: &WaitRequest,
-        process_service: WaitProcessService,
-        run_timers: bool,
-        notify_status_after_timers: Option<WaitStatusNotifySite>,
-    ) -> Result<WaitServiceOutcome, Flow>;
-
-    fn wait_request_target_terminated(&self, request: &WaitRequest) -> bool;
-
-    fn service_minimum_process_drain(
-        &mut self,
-        request: &WaitRequest,
-    ) -> Result<WaitServiceOutcome, Flow>;
-
-    fn complete_wait_after_required_minimum_drain(
-        &mut self,
-        request: &WaitRequest,
-        outcome: WaitServiceOutcome,
-    ) -> Result<Option<WaitCompletion>, Flow>;
-
-    fn requeued_command_input_for_wait_request(&self, request: &WaitRequest) -> WaitCommandInput;
-
-    fn record_and_notify_status_changes(
-        &mut self,
-        request: &WaitRequest,
-        site: WaitStatusNotifySite,
-    ) -> Result<ProcessOutputServiceOutcome, Flow>;
-
     fn wait_for_tls_handshake(&mut self, id: ProcessId) -> Result<(), Flow>;
 
     fn wait_reading_process_output(&mut self, request: WaitRequest)
     -> Result<WaitCompletion, Flow>;
-
-    fn wait_reading_process_output_inner(
-        &mut self,
-        request: WaitRequest,
-    ) -> Result<WaitCompletion, Flow>;
 
     fn wait_for_process_output(
         &mut self,
@@ -1408,6 +1403,96 @@ pub trait WaitContextExt {
     fn next_wait_request_timeout(&self, request: &WaitRequest, now: Instant) -> WaitTimeoutChoice;
 
     fn wait_block(&self, request: &WaitRequest, wait_time: Duration) -> WaitBlock;
+}
+
+// A phase can defer status publication only inside the wait loop that will
+// perform the corresponding MINIMUM turn.
+trait WaitProcessLoopExt {
+    fn service_wait_request_first_pass(
+        &mut self,
+        request: &WaitRequest,
+    ) -> Result<WaitServiceOutcome, Flow>;
+
+    fn service_wait_request_block_activity(
+        &mut self,
+        request: &WaitRequest,
+        activity: WaitBlockActivity,
+        run_timers: bool,
+    ) -> Result<WaitServiceOutcome, Flow>;
+
+    fn service_wait_request_processes(
+        &mut self,
+        request: &WaitRequest,
+        pass: WaitProcessPass,
+    ) -> Result<WaitServiceOutcome, Flow>;
+
+    fn wait_request_target_terminated(&self, request: &WaitRequest) -> bool;
+
+    fn service_minimum_process_drain(
+        &mut self,
+        request: &WaitRequest,
+    ) -> Result<WaitServiceOutcome, Flow>;
+
+    fn complete_wait_after_required_minimum_drain(
+        &mut self,
+        request: &WaitRequest,
+        outcome: &mut WaitServiceOutcome,
+    ) -> Result<Option<WaitCompletion>, Flow>;
+
+    fn requeued_command_input_for_wait_request(&self, request: &WaitRequest) -> WaitCommandInput;
+
+    fn record_and_notify_status_changes(
+        &mut self,
+        request: &WaitRequest,
+        site: WaitStatusNotifySite,
+    ) -> Result<ProcessOutputServiceOutcome, Flow>;
+
+    fn wait_reading_process_output_inner(
+        &mut self,
+        request: WaitRequest,
+    ) -> Result<WaitCompletion, Flow>;
+}
+
+/// GNU `wait_reading_process_output` (`src/process.c:5561-5565`):
+/// `wait_proc && !EQ (wait_proc->status, Qrun) && !connecting_status (wait_proc->status)`.
+/// Unlike `wait_request_target_terminated`, this gates strictly on the GNU
+/// status predicate and does not include a live `TlsHandshake` whose handshake
+/// state retired while the process is still running.
+fn wait_request_target_status_ended(
+    context: &neovm_eval::emacs_core::eval::Context,
+    request: &WaitRequest,
+) -> bool {
+    request
+        .target_pid()
+        .is_some_and(|pid| process_status_ends_wait_for_pid(context, pid))
+}
+
+fn process_status_ends_wait_for_pid(
+    context: &neovm_eval::emacs_core::eval::Context,
+    pid: ProcessId,
+) -> bool {
+    context
+        .processes()
+        .get(pid)
+        .is_none_or(super::process::process_status_ends_target_wait)
+}
+
+/// GNU `wait_reading_process_output` (`src/process.c:5563-5601`): drain only
+/// `wait_proc->infd` until exhausted, without polling sibling processes.
+fn drain_terminated_target_output(
+    context: &mut neovm_eval::emacs_core::eval::Context,
+    target: ProcessId,
+) -> Result<ProcessOutputServiceOutcome, Flow> {
+    let mut total = ProcessOutputServiceOutcome::default();
+    let target_only = ProcessOutputServiceRequest::target_only(target);
+    for _ in 0..MAX_MINIMUM_DRAIN_PASSES {
+        let drained = context.poll_process_output_for_service_request(&target_only)?;
+        total.absorb(drained);
+        if !drained.has_any_process_activity() && !drained.has_serviced_activity() {
+            break;
+        }
+    }
+    Ok(total)
 }
 
 /// After-select notification owns its redraw before a bounded wait can
@@ -1578,31 +1663,25 @@ impl WaitContextExt for neovm_eval::emacs_core::eval::Context {
         &mut self,
         request: &WaitRequest,
     ) -> Result<WaitServiceOutcome, Flow> {
-        self.service_wait_request_processes(request, WaitProcessService::Poll, true, None)
+        self.service_wait_request_processes(request, WaitProcessPass::Poll)
     }
 
-    /// First pass of `wait_reading_process_output`: GNU runs `timer_check`
-    /// (process.c:5490) BEFORE the `status_notify` of :5554, so a ripe timer
-    /// fires ahead of the sentinel (and the output it drains) of a child that
-    /// already exited while Lisp was busy.
-    fn service_wait_request_first_pass(
+    #[cfg(feature = "test-support")]
+    fn service_wait_request_first_pass_for_test(
         &mut self,
         request: &WaitRequest,
     ) -> Result<WaitServiceOutcome, Flow> {
-        self.service_wait_request_processes(
-            request,
-            WaitProcessService::Poll,
-            true,
-            Some(WaitStatusNotifySite::before_the_block()),
-        )
+        debug_assert!(request.target_pid().is_none());
+        self.service_wait_request_first_pass(request)
     }
 
-    #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-    fn service_wait_request_source_events_outcome(
+    #[cfg(feature = "test-support")]
+    fn service_wait_request_source_events_outcome_for_test(
         &mut self,
         request: &WaitRequest,
         events: ProcessWaitEvents,
     ) -> Result<WaitServiceOutcome, Flow> {
+        debug_assert!(request.target_pid().is_none());
         self.service_wait_request_block_activity(
             request,
             WaitBlockActivity::from_source_events(events),
@@ -1610,365 +1689,15 @@ impl WaitContextExt for neovm_eval::emacs_core::eval::Context {
         )
     }
 
-    fn service_wait_request_block_activity(
+    #[cfg(feature = "test-support")]
+    fn service_wait_request_block_activity_for_test(
         &mut self,
         request: &WaitRequest,
         activity: WaitBlockActivity,
         run_timers: bool,
     ) -> Result<WaitServiceOutcome, Flow> {
-        if activity.has_notification_wakeup() {
-            // Frontend input is one possible notification source.  Probing the
-            // channel is harmless for diagnostics/DNS notifications and keeps
-            // the generic notifier independent of its producers.
-            let _ = self.stage_next_host_input_event_if_available()?;
-        }
-        // GNU process.c:5918-5921 checks requeued command input after select,
-        // before the next timer/process-fd service pass. The outer wait has
-        // already performed its after-select status notification here.
-        let mut requeued = WaitServiceOutcome::default();
-        requeued
-            .record_command_input_pending(self.requeued_command_input_for_wait_request(request));
-        if requeued.has_command_input_pending() {
-            request.quit.service(self)?;
-            return Ok(requeued);
-        }
-        let handshake_ready = match (request.processes, &activity.process_service) {
-            (
-                ProcessWaitPolicy::TlsHandshake(id),
-                WaitProcessService::Ready(events) | WaitProcessService::PollContendedMasked(events),
-            ) => {
-                events.ready_processes_ref().contains(&id)
-                    || events.writable_processes_ref().contains(&id)
-            }
-            // When the shared OS poller was leased by `IdleScheduler`/`NativeMain`
-            // so `wait_for_backend_events` returned `PollContended`, allow the TLS
-            // handshake loop to attempt one nonblocking `advance_handshake()` turn
-            // rather than stalling in the wait loop.
-            (ProcessWaitPolicy::TlsHandshake(_), WaitProcessService::PollContended) => true,
-            _ => false,
-        };
-        let mut outcome = self.service_wait_request_processes(
-            request,
-            activity.into_process_service(),
-            run_timers,
-            None,
-        )?;
-        outcome.handshake_ready = handshake_ready;
-        Ok(outcome)
-    }
-
-    fn service_wait_request_processes(
-        &mut self,
-        request: &WaitRequest,
-        process_service: WaitProcessService,
-        run_timers: bool,
-        notify_status_after_timers: Option<WaitStatusNotifySite>,
-    ) -> Result<WaitServiceOutcome, Flow> {
-        // GNU's kbd buffer is process-wide: a `THREAD_EVENT` a worker stored
-        // while this wait blocked (`src/thread.c:1012`) is already visible to
-        // the wait's command-input check below.  Stage it before that check so
-        // a main thread parked in `read-event` wakes on the event instead of
-        // sleeping to its deadline.
-        self.stage_pending_thread_events()?;
-        let mut outcome = WaitServiceOutcome::default();
-        let mut special_input = if request.services_special_input() {
-            self.service_wait_request_special_input_events_with_idle_policy(request.idle_policy)?
-        } else {
-            SpecialInputServiceOutcome::default()
-        };
-        outcome.absorb_special_input_activity(special_input);
-
-        // Run timers before draining process output, matching GNU's
-        // `wait_reading_process_output` (src/process.c): it runs `timer_check`
-        // near the top of the loop (before `pselect`) and only reads readable
-        // process fds afterwards, so timer callbacks fire before process
-        // filters in the same service pass. `run_timers` is false when the
-        // wait's deadline has already elapsed at wake time: GNU's loop-top
-        // deadline check (process.c:5469-5478) precedes `timer_check`, so a
-        // timer becoming ripe exactly at the deadline does not fire inside
-        // this wait — while ready process fds from the final pselect are
-        // still read.
-        if run_timers && request.runs_timers() {
-            // A non-local `throw` from a timer callback propagates out of the
-            // wait to the matching outer `catch` (GNU `timer-event-handler`
-            // catches `error` signals only).  `?` returns the throw up through
-            // `accept-process-output` to the VM `catch`, e.g. the
-            // `jsonrpc-request` catch tag completed by a zero-delay timer.
-            // timer_check also drains deferred frame/terminal hooks before
-            // checking timers (GNU keyboard.c:4763-4769). Those callbacks
-            // can mutate displayed buffers without firing a timer. Retain
-            // their display debt without changing wait completion activity.
-            let safe_callbacks_pending = self.has_pending_safe_funcalls();
-            outcome.record_timer_activity(self.service_pending_timers_with_wait_policy(false)?);
-            if safe_callbacks_pending {
-                special_input = special_input.after_callback();
-            }
-        }
-
-        // A timer may request quit while inhibit-quit is temporarily bound.
-        // Honor it before invoking display hooks or more process callbacks on
-        // `read_kbd >= 0` waits; `read_kbd < 0` (`PreserveForReadChar`) skips
-        // `maybe_quit()` per GNU `src/process.c:5396-5402` so `read_char`'s
-        // atomic `QuitClaim` owns pending cross-thread quit requests.
-        request.quit.service(self)?;
-
-        // GNU process.c:5501-5504 returns after timer_check when a callback
-        // queues unread-command-events. Preserve quit priority and leave the
-        // list for read_char, rather than waiting for physical input/deadline.
-        if self.requeued_command_input_for_wait_request(request) == WaitCommandInput::Requeued {
-            // GNU's timer-triggered redisplay precedes its unread-input break
-            // (process.c:5492-5504). A display hook may consume the event, so
-            // obtain completion evidence again after that arbitrary Lisp.
-            if request.needs_redisplay_after_service(special_input, outcome) {
-                self.redisplay()?;
-            }
-            outcome.record_command_input_pending(
-                self.requeued_command_input_for_wait_request(request),
-            );
-            return Ok(outcome);
-        }
-
-        if let Some(site) = notify_status_after_timers {
-            let notified = self.record_and_notify_status_changes(request, site)?;
-            outcome.absorb_process_activity(notified);
-        }
-
-        // Requeued Lisp input was checked at GNU's earlier timer/select sites.
-        // Keep the ready-process drain before staging low-level host input.
-        // In particular, process-only requests must drain available replies
-        // despite queued command input: GNU's read_kbd == 0 does not complete
-        // on that input (process.c:5925-5937).
-        let process_request = request.process_output_service_request();
-        // A non-local `throw` from a process filter/sentinel callback likewise
-        // propagates out of the wait to the matching outer `catch` (GNU's
-        // `read_process_output`/`exec_sentinel` never catch throws).
-        let process_outcome = match process_service {
-            WaitProcessService::Poll => {
-                self.poll_process_output_for_service_request(&process_request)?
-            }
-            WaitProcessService::PollContended => {
-                self.poll_process_output_with_writable_for_service_request(&process_request)?
-            }
-            WaitProcessService::Ready(events) | WaitProcessService::PollContendedMasked(events) => {
-                self.poll_ready_process_output_for_service_request(events, &process_request)?
-            }
-        };
-        outcome.absorb_process_activity(process_outcome);
-
-        // Ruling 5: GNU puts read host/tty events into the global `kbd_buffer`,
-        // and `detect_input_pending()` is visible to every thread (`sit-for`
-        // pushes back / never consumes). Never hide pending command input from
-        // Main (or any waiter) behind another thread's keyboard claim.
-        if let Some(query) = request.keyboard.input_query()
-            && self.stage_pending_command_input_for_wait_request(query)?
-        {
-            outcome.record_command_input_pending(WaitCommandInput::Staged);
-            if request.needs_redisplay_after_command_input(special_input) {
-                self.redisplay()?;
-            }
-            return Ok(outcome);
-        }
-        if request.needs_redisplay_after_service(special_input, outcome) {
-            self.redisplay()?;
-        }
-        Ok(outcome)
-    }
-
-    /// GNU ends a WAIT_PROC wait once the target process is no longer
-    /// running/connecting (process.c drains remaining output, then breaks);
-    /// output read during the final drain still wins via `completion_for`.
-    fn wait_request_target_terminated(&self, request: &WaitRequest) -> bool {
-        if let ProcessWaitPolicy::TlsHandshake(pid) = request.processes {
-            // Deinitialization retires TLS ownership without changing the
-            // process status. Wake its owner so negotiation can fail cleanly.
-            if !self.processes().has_pending_tls_handshake(pid) {
-                return true;
-            }
-        }
-        request.target_pid().is_some_and(|pid| {
-            self.processes()
-                .get(pid)
-                .is_none_or(super::process::process_status_ends_target_wait)
-        })
-    }
-
-    fn service_minimum_process_drain(
-        &mut self,
-        request: &WaitRequest,
-    ) -> Result<WaitServiceOutcome, Flow> {
-        // GNU's MINIMUM pass is a loop-top status_notify (:5554) and a
-        // non-running wait_proc drain (:5561-5600), then a zero-timeout
-        // select whose `nfds == 0` arm notifies again (:5854) before the
-        // `wait < TIMEOUT` break (:5866). The two record+notify calls below
-        // are that pair: a child that exits after writing its last bytes is
-        // notified inside the same wait instead of at the caller's next
-        // observation.
-        let notified = record_notify_and_redisplay_status_changes(
-            self,
-            request,
-            WaitStatusNotifySite::after_the_block(),
-        )?;
-        let activity = if self.processes().has_wait_notification_backend() {
-            self.processes()
-                .wait_for_backend_events(Duration::ZERO, ProcessWaitBackendInterest::ProcessesOnly)
-                .map_or_else(
-                    WaitBlockActivity::poll_contended,
-                    WaitBlockActivity::from_source_events,
-                )
-        } else {
-            WaitBlockActivity::poll()
-        };
-        let mut serviced = self.service_wait_request_block_activity(request, activity, true)?;
-        serviced.absorb_process_activity(notified);
-        let late = record_notify_and_redisplay_status_changes(
-            self,
-            request,
-            WaitStatusNotifySite::after_the_block(),
-        )?;
-        serviced.absorb_process_activity(late);
-        Ok(serviced)
-    }
-
-    fn complete_wait_after_required_minimum_drain(
-        &mut self,
-        request: &WaitRequest,
-        mut outcome: WaitServiceOutcome,
-    ) -> Result<Option<WaitCompletion>, Flow> {
-        // Redisplay can also queue Lisp input after the timer/select checks.
-        outcome.record_command_input_pending(self.requeued_command_input_for_wait_request(request));
-        // The service pass checks for command input BEFORE its redisplay
-        // step, so input that arrives during that redisplay (a frontend
-        // completing its wake, a config whose echo traffic lands exactly
-        // then) has missed the outcome's recording.  A wait that completes
-        // on command input must not report a lesser completion while the
-        // input is already pending: GNU's loop would keep iterating and
-        // notice the input on the next pass, so the classification the
-        // caller sees ("input pending") holds either way.  Re-stage once
-        // here, after every callback of the pass has run.
-        if request.completes_on_command_input()
-            && !outcome.has_command_input_pending()
-            && let Some(query) = request.keyboard.input_query()
-            && self.stage_pending_command_input_for_wait_request(query)?
-        {
-            outcome.record_command_input_pending(WaitCommandInput::Staged);
-        }
-        // GNU `kbd_buffer_get_event` (`src/keyboard.c:4097-4100`): a pending
-        // `quit-char` counts as available input for `read_char` (and for
-        // `sit-for` when `inhibit-quit` is non-nil, `src/keyboard.c:1395`),
-        // waking the wait so `read_char` synthesizes `quit-char` directly from
-        // `Vquit_flag` / `quit_requested`. When `inhibit-quit` is nil outside
-        // `read_char` (e.g. `sit-for` / `sleep-for`), leave the quit for
-        // `maybe_quit()` below so it signals `quit` instead.
-        if !outcome.has_command_input_pending()
-            && self.has_pending_quit_char_for_read_char()
-            && (request.sets_waiting_for_user_input()
-                || (request.completes_on_command_input() && self.is_inhibit_quit_live()))
-        {
-            outcome.record_command_input_pending(WaitCommandInput::Staged);
-        }
-        let Some(completion) = request.completion_for(outcome) else {
-            return Ok(None);
-        };
-
-        // GNU's MINIMUM mode repeats zero-time select/read cycles until no
-        // output is ready (process.c:5477, :5867-5870, :6021-6032). A single
-        // readiness pass now yields after one read, so completing after just
-        // one follow-up would leave a buffered burst for the next accept call.
-        // Keep rotating sources and checking timers/quit between reads, for
-        // both targeted and untargeted accepts, without blocking for new bytes.
-        // Explicit PTY coding still controls output-before-status ordering in
-        // the process service layer; it must not suppress the output drain.
-        //
-        // GNU has no pass limit here; the source must go quiet for the wait to
-        // return. This port keeps the same exit for a ready burst, but bounds
-        // the vacuum so a source that is readable at every pass cannot keep an
-        // already-completed accept from yielding to timers and its caller.
-        // At the default 64 KiB read cap, the bound covers 256 MiB; the
-        // one-byte read-cap burst test still drains its whole 128-byte burst.
-        //
-        // A source left readable past the bound stays in its pipe: the next
-        // accept reads it, exactly like GNU's deferred-output path. At the
-        // default 64 KiB read cap the bound covers 256 MiB, far past a pipe's
-        // usual capacity; a deliberately tiny read cap shrinks the covered
-        // burst, and the rest still waits in the pipe instead of being dropped.
-        if request.needs_minimum_process_drain_before_completion(completion, outcome) {
-            for _ in 0..MAX_MINIMUM_DRAIN_PASSES {
-                if !self
-                    .service_minimum_process_drain(request)?
-                    .has_any_process_activity()
-                {
-                    break;
-                }
-            }
-        }
-
-        Ok(Some(completion))
-    }
-
-    fn requeued_command_input_for_wait_request(&self, request: &WaitRequest) -> WaitCommandInput {
-        // GNU keyboard.c:12065-12070 is CONSP(Vunread_command_events), not
-        // requeued_events_pending_p (which also includes input-method queues).
-        // The canonical peek preserves dynamic bindings and a nil first event.
-        if request.completes_on_command_input() && self.peek_unread_command_event().is_some() {
-            WaitCommandInput::Requeued
-        } else {
-            WaitCommandInput::None
-        }
-    }
-
-    /// GNU's `got_some_output = status_notify (NULL, wait_proc)`
-    /// (src/process.c:5554, :5854), with this port's `handle_child_signal`
-    /// immediately in front of it.
-    ///
-    /// GNU splits the two: the record is made in the SIGCHLD handler and the
-    /// notification here.  This port cannot record in a handler (the walk
-    /// allocates and the table is the Lisp thread's), so it does both here --
-    /// **in one call, and that is the invariant.**  A record made without the
-    /// notification following it in the same call is what makes
-    /// `(process-live-p p)` answer `nil` with the sentinel unrun, which is the
-    /// state ledger 198 is about.
-    ///
-    /// GNU's return value is folded into `got_some_output`, which decides
-    /// whether the wait made progress; this port's equivalent is the
-    /// [`ProcessOutputServiceOutcome`] the caller absorbs into the wait's
-    /// completion decision, so the notification's own output reads count for
-    /// the wait exactly as GNU's do.
-    fn record_and_notify_status_changes(
-        &mut self,
-        request: &WaitRequest,
-        site: WaitStatusNotifySite,
-    ) -> Result<ProcessOutputServiceOutcome, Flow> {
-        let target = request.target_process();
-        // GNU `handle_child_signal`'s `FOR_EACH_PROCESS` walk (src/process.c:
-        // 7734-7763).  GNU runs it in the SIGCHLD handler; this port cannot
-        // (the process table is a `HashMap` owned by the Lisp thread and
-        // iterating it allocates, which GNU's own two warnings above the
-        // function forbid), so it runs here, at GNU's own `status_notify`
-        // sites.  It is UNCONDITIONAL because GNU's own arming is not a
-        // signal: `update_tick != process_tick` (:5524, :5845) is a counter,
-        // and it is a performance short-circuit rather than the correctness
-        // invariant -- deleting it from both of GNU's wait sites leaves GNU
-        // correct, because `status_notify`'s body is guarded per process at
-        // :7892.
-        // GNU `status_notify (NULL, wait_proc)` (:5554, :5854), over the
-        // processes whose own tick moved -- from ANY of GNU's eight sites, not
-        // just the walk above.
-        //
-        // A delivery that races the walk sets the latch again after its poll.
-        // GNU's wait does not return in that state: its handler records the
-        // child before the wait's `status_notify` reads, and the read loop
-        // rechecks child status before returning. Re-walk and notify while the
-        // latch is set (bounded) so the sentinel runs inside the same wait,
-        // which is ledger 180's sentinel-in-the-let contract.
-        let mut outcome = ProcessOutputServiceOutcome::default();
-        for _ in 0..4 {
-            let _stamped = self.processes_mut().record_child_status_changes(site);
-            outcome.absorb(self.notify_processes_with_unnotified_status_change(target)?);
-            if !crate::emacs_core::os_signal::child_signal_seen() {
-                break;
-            }
-        }
-        Ok(outcome)
+        debug_assert!(request.target_pid().is_none());
+        self.service_wait_request_block_activity(request, activity, run_timers)
     }
 
     fn wait_for_tls_handshake(&mut self, id: ProcessId) -> Result<(), Flow> {
@@ -2006,180 +1735,6 @@ impl WaitContextExt for neovm_eval::emacs_core::eval::Context {
             self.processes_mut().resume_tls_handshake_polling(id);
         }
         result
-    }
-
-    fn wait_reading_process_output_inner(
-        &mut self,
-        request: WaitRequest,
-    ) -> Result<WaitCompletion, Flow> {
-        // GNU `wait_reading_process_output_unwind` -> `clear_waiting_thread_info`
-        // (`src/process.c:5265-5269, 5372, 682-692`): keep this thread's
-        // `FdWaitTable` claims active across the post-select service/read pass
-        // and clear ALL of this thread's claims on normal return or unwind
-        // (including nested waits; an enclosing outer wait re-claims on its
-        // next iteration).
-        let mut fd_release_guard = self.new_wait_fd_claim_release_guard();
-        // GNU `prev_wait_proc_nbytes_read` (`src/process.c:5868-5870, 6190-6192`):
-        // complete a targeted wait when `wait_proc->nbytes_read` changes, even
-        // if another thread performed the read.
-        let prev_wait_proc_nbytes_read = request
-            .target_pid()
-            .map(|pid| self.processes().nbytes_read(pid));
-
-        // GNU src/process.c:5540-5556, on the first pass through the loop:
-        // before anything blocks, notify any status that changed while Lisp
-        // was busy.  Here that means running `handle_child_signal`'s walk
-        // first, because this port could not run it in the handler.
-        // A zero-timeout wait never reaches the blocking select. GNU still
-        // clears `read_output_skip` for that select (src/process.c:5702-5709)
-        // without reading the skipped channels, so the next accept reads them.
-        // Snapshot the ids first: the pass may arm a new skip on a channel it
-        // does read.
-        let zero_poll_skips = if matches!(request.deadline, WaitDeadline::Poll)
-            && request.target_process().is_none()
-        {
-            self.processes().skipping_adaptive_read_ids()
-        } else {
-            Vec::new()
-        };
-        let mut outcome = self.service_wait_request_first_pass(&request)?;
-        if !zero_poll_skips.is_empty() {
-            self.processes_mut()
-                .clear_adaptive_read_skips(&zero_poll_skips);
-        }
-        if let Some(completion) =
-            self.complete_wait_after_required_minimum_drain(&request, outcome)?
-        {
-            return Ok(completion);
-        }
-        if let (Some(pid), Some(prev)) = (request.target_pid(), prev_wait_proc_nbytes_read)
-            && self.processes().nbytes_read(pid) != prev
-        {
-            return Ok(WaitCompletion::ProcessActivity);
-        }
-        if self.wait_request_target_terminated(&request) {
-            return Ok(WaitCompletion::TargetProcessTerminated);
-        }
-        if request.poll_or_deadline_elapsed(Instant::now()) {
-            return Ok(WaitCompletion::DeadlineElapsed);
-        }
-
-        loop {
-            // GNU `kbd_buffer_get_event` (`src/keyboard.c:4097-4100`): while
-            // `read_char` is waiting for user input (`local_getcjmp` active),
-            // a pending quit-char completes the wait as available input so
-            // `read_char` synthesizes `quit_char`, records it, and clears
-            // `Vquit_flag` only if `inhibit-quit` is non-nil (instead of
-            // `maybe_quit` throwing `quit` out of the wait directly).
-            if request.sets_waiting_for_user_input() && self.has_pending_quit_char_for_read_char() {
-                return Ok(WaitCompletion::CommandInputPending);
-            }
-            // GNU `wait_reading_process_output` (`src/process.c:5396-5402`):
-            //
-            //     if (read_kbd >= 0)
-            //       maybe_quit ();
-            //     else if (pending_signals)
-            //       process_pending_signals ();
-            //
-            // `CheckQuit` (`read_kbd >= 0`: `sleep-for`, `accept-process-output`,
-            // etc.) calls `maybe_quit()` every iteration so C-g interrupts the
-            // wait promptly (and returns Ok under `inhibit-quit`).
-            // `PreserveForReadChar` (`read_kbd < 0`: `read_char` /
-            // `kbd_buffer_get_event`) only services non-quit async signals so a
-            // pending cross-thread `QuitRequest` is never drained into
-            // `Vquit_flag` before `try_synthesize_quit_char_for_read_char`'s
-            // atomic `Control::claim_quit_for_idle_reader`.
-            request.quit.service(self)?;
-
-            let now = Instant::now();
-            if request.deadline_elapsed(now) {
-                return Ok(WaitCompletion::DeadlineElapsed);
-            }
-
-            let wait_timeout = self.next_wait_request_timeout(&request, now);
-            // A zero-time block does not enter the poller, and its following
-            // service walks every live process. Leave the skip flags set
-            // across that walk so the deferred channels are not read in the
-            // same turn, then clear the snapshot. A positive wait clears the
-            // flags inside `block_for_wait_request` after the poll returns.
-            let zero_wait_skips =
-                if wait_timeout.duration.is_zero() && request.target_process().is_none() {
-                    self.processes().skipping_adaptive_read_ids()
-                } else {
-                    Vec::new()
-                };
-            let activity = self.block_for_wait_request(
-                &request,
-                wait_timeout.duration,
-                &mut fd_release_guard,
-            )?;
-            // Service cross-thread eval-tasks (e.g. a diagnostics profile
-            // capture) here: a `Poller::notify()` wakes this inner block without
-            // host input, and the block would otherwise re-loop without ever
-            // returning to the outer read_char drain point. Tasks are only the
-            // diagnostics profiler ops today (safe at any wait point); a general
-            // task must stay non-reentrant here.
-            self.drain_eval_tasks();
-            let deadline_elapsed = request.deadline_elapsed(Instant::now());
-            let run_timers = wait_timeout.run_timers_after_block(&activity, deadline_elapsed);
-            let notified = if matches!(request.quit, WaitQuitPolicy::PreserveForReadChar) {
-                self.run_main_lisp_in_read_char(|ctx| {
-                    record_notify_and_redisplay_status_changes(
-                        ctx,
-                        &request,
-                        WaitStatusNotifySite::after_the_block(),
-                    )
-                })?
-            } else {
-                record_notify_and_redisplay_status_changes(
-                    self,
-                    &request,
-                    WaitStatusNotifySite::after_the_block(),
-                )?
-            };
-            outcome = self.service_wait_request_block_activity(&request, activity, run_timers)?;
-            outcome.absorb_process_activity(notified);
-            if !zero_wait_skips.is_empty() {
-                self.processes_mut()
-                    .clear_adaptive_read_skips(&zero_wait_skips);
-            }
-
-            if let Some(completion) =
-                self.complete_wait_after_required_minimum_drain(&request, outcome)?
-            {
-                let late = if matches!(request.quit, WaitQuitPolicy::PreserveForReadChar) {
-                    self.run_main_lisp_in_read_char(|ctx| {
-                        record_notify_and_redisplay_status_changes(
-                            ctx,
-                            &request,
-                            WaitStatusNotifySite::after_the_block(),
-                        )
-                    })?
-                } else {
-                    record_notify_and_redisplay_status_changes(
-                        self,
-                        &request,
-                        WaitStatusNotifySite::after_the_block(),
-                    )?
-                };
-                outcome.absorb_process_activity(late);
-                return Ok(completion);
-            }
-            if let (Some(pid), Some(prev)) = (request.target_pid(), prev_wait_proc_nbytes_read)
-                && self.processes().nbytes_read(pid) != prev
-            {
-                return Ok(WaitCompletion::ProcessActivity);
-            }
-            if self.wait_request_target_terminated(&request) {
-                let late = record_notify_and_redisplay_status_changes(
-                    self,
-                    &request,
-                    WaitStatusNotifySite::after_the_block(),
-                )?;
-                outcome.absorb_process_activity(late);
-                return Ok(WaitCompletion::TargetProcessTerminated);
-            }
-        }
     }
 
     fn wait_for_process_output(
@@ -2368,7 +1923,15 @@ impl WaitContextExt for neovm_eval::emacs_core::eval::Context {
         } else {
             None
         };
-        let blocked = match idle_guard.ctx.wait_block(request, wait_time) {
+        // Central F6 blocking-wait boundary: `block_for_wait_request` is the
+        // one OS wait primitive under `read-event`, `read-char`, idle input
+        // wait, `sleep-for`, `sit-for`, and `accept-process-output`. Suspend
+        // Main/Context's QSBR pin to `EPOCH_INACTIVE (0)` ONLY around each
+        // non-`Context`, zero-`Value` OS wait (`with_reclaim_suspended_for_wait_backend` /
+        // `with_reclaim_suspended_for_os_wait`), keeping every `Context` / `Process`
+        // state read and quit check pinned (Item 3 / N1 / B.5).
+        let block_kind = idle_guard.ctx.wait_block(request, wait_time);
+        let blocked = match block_kind {
             WaitBlock::Poll => Ok(WaitBlockActivity::poll()),
             WaitBlock::Poller(interest) => {
                 // Mirror GNU: while blocked reading a command key,
@@ -2378,11 +1941,23 @@ impl WaitContextExt for neovm_eval::emacs_core::eval::Context {
                 let restore = idle_guard
                     .ctx
                     .begin_waiting_for_user_input_if_requested(request);
-                let activity = match idle_guard
-                    .ctx
-                    .processes()
-                    .wait_for_backend_events(wait_time, interest)
-                {
+                let snapshot = if interest.wants_processes() {
+                    idle_guard.ctx.processes().snapshot_wait_interests()
+                } else {
+                    Default::default()
+                };
+                let raw_events = idle_guard.ctx.with_reclaim_suspended_for_wait_backend(
+                    "block_for_wait_request::poller",
+                    |backend| backend.wait_for_events_snapshot(&snapshot, wait_time, interest),
+                );
+                #[cfg(any(test, feature = "test-support"))]
+                if let Some(events) = &raw_events {
+                    idle_guard
+                        .ctx
+                        .processes()
+                        .observe_native_connect_writable_for_test(events);
+                }
+                let activity = match raw_events {
                     Some(events) => {
                         // `#22572` M1 (`SelectTurn::Block`): if a `SIGCHLD` or
                         // child-status `pidfd` woke this direct poller wait,
@@ -2414,14 +1989,48 @@ impl WaitContextExt for neovm_eval::emacs_core::eval::Context {
                 .wait_for_next_host_input_event(wait_time, request.sets_waiting_for_user_input())
                 .map(|_| WaitBlockActivity::poll()),
             WaitBlock::ProcessOutputSleep => {
-                let events = idle_guard
-                    .ctx
-                    .processes()
-                    .wait_for_process_events(wait_time);
+                let snapshot = idle_guard.ctx.processes().snapshot_wait_interests();
+                let raw_events = idle_guard.ctx.with_reclaim_suspended_for_wait_backend(
+                    "block_for_wait_request::process_output_sleep",
+                    |backend| {
+                        backend.wait_for_events_snapshot(
+                            &snapshot,
+                            wait_time,
+                            ProcessWaitBackendInterest::ProcessesOnly,
+                        )
+                    },
+                );
+                #[cfg(any(test, feature = "test-support"))]
+                if let Some(events) = &raw_events {
+                    idle_guard
+                        .ctx
+                        .processes()
+                        .observe_native_connect_writable_for_test(events);
+                }
+                let events = match raw_events {
+                    Some(events) => events,
+                    None => {
+                        let fallback_sleep = wait_time.min(Duration::from_millis(10));
+                        idle_guard.ctx.with_reclaim_suspended_for_os_wait(
+                            "block_for_wait_request::process_output_sleep_fallback",
+                            |_| {
+                                std::thread::sleep(fallback_sleep);
+                            },
+                        );
+                        ProcessWaitEvents::ready_processes(
+                            idle_guard.ctx.processes().live_process_ids(),
+                        )
+                    }
+                };
                 Ok(WaitBlockActivity::from_source_events(events))
             }
             WaitBlock::Sleep => {
-                std::thread::sleep(wait_time);
+                idle_guard.ctx.with_reclaim_suspended_for_os_wait(
+                    "block_for_wait_request::sleep",
+                    |_| {
+                        std::thread::sleep(wait_time);
+                    },
+                );
                 Ok(WaitBlockActivity::ready_processes(Vec::new()))
             }
         };
@@ -2617,6 +2226,609 @@ impl WaitContextExt for neovm_eval::emacs_core::eval::Context {
 
 // The default bodies above are the implementation; this binds them to the
 // upper-layer type that owns the state.
+
+impl WaitProcessLoopExt for neovm_eval::emacs_core::eval::Context {
+    /// First pass of `wait_reading_process_output`: GNU runs `timer_check`
+    /// (process.c:5490) BEFORE the `status_notify` of :5554, so a ripe timer
+    /// fires ahead of the sentinel (and the output it drains) of a child that
+    /// already exited while Lisp was busy.
+    fn service_wait_request_first_pass(
+        &mut self,
+        request: &WaitRequest,
+    ) -> Result<WaitServiceOutcome, Flow> {
+        self.service_wait_request_processes(request, WaitProcessPass::First)
+    }
+
+    fn service_wait_request_block_activity(
+        &mut self,
+        request: &WaitRequest,
+        activity: WaitBlockActivity,
+        run_timers: bool,
+    ) -> Result<WaitServiceOutcome, Flow> {
+        if activity.has_notification_wakeup() {
+            // Frontend input is one possible notification source.  Probing the
+            // channel is harmless for diagnostics/DNS notifications and keeps
+            // the generic notifier independent of its producers.
+            let _ = self.stage_next_host_input_event_if_available()?;
+        }
+        // GNU process.c:5918-5921 checks requeued command input after select,
+        // before the next timer/process-fd service pass. The outer wait has
+        // already performed its after-select status notification here.
+        let mut requeued = WaitServiceOutcome::default();
+        requeued
+            .record_command_input_pending(self.requeued_command_input_for_wait_request(request));
+        if requeued.has_command_input_pending() {
+            request.quit.service(self)?;
+            return Ok(requeued);
+        }
+        let handshake_ready = match (request.processes, &activity.process_service) {
+            (
+                ProcessWaitPolicy::TlsHandshake(id),
+                WaitProcessService::Ready(events) | WaitProcessService::PollContendedMasked(events),
+            ) => {
+                events.ready_processes_ref().contains(&id)
+                    || events.writable_processes_ref().contains(&id)
+            }
+            // When the shared OS poller was leased by `IdleScheduler`/`NativeMain`
+            // so `wait_for_backend_events` returned `PollContended`, allow the TLS
+            // handshake loop to attempt one nonblocking `advance_handshake()` turn
+            // rather than stalling in the wait loop.
+            (ProcessWaitPolicy::TlsHandshake(_), WaitProcessService::PollContended) => true,
+            _ => false,
+        };
+        let mut outcome = self.service_wait_request_processes(
+            request,
+            WaitProcessPass::AfterBlock {
+                service: activity.into_process_service(),
+                run_timers,
+            },
+        )?;
+        outcome.handshake_ready = handshake_ready;
+        Ok(outcome)
+    }
+
+    fn service_wait_request_processes(
+        &mut self,
+        request: &WaitRequest,
+        pass: WaitProcessPass,
+    ) -> Result<WaitServiceOutcome, Flow> {
+        // GNU's kbd buffer is process-wide: a `THREAD_EVENT` a worker stored
+        // while this wait blocked (`src/thread.c:1012`) is already visible to
+        // the wait's command-input check below.  Stage it before that check so
+        // a main thread parked in `read-event` wakes on the event instead of
+        // sleeping to its deadline.
+        self.stage_pending_thread_events()?;
+        let mut outcome = WaitServiceOutcome::default();
+        let mut special_input = if request.services_special_input() {
+            self.service_wait_request_special_input_events_with_idle_policy(request.idle_policy)?
+        } else {
+            SpecialInputServiceOutcome::default()
+        };
+        outcome.absorb_special_input_activity(special_input);
+
+        // Run timers before draining process output, matching GNU's
+        // `wait_reading_process_output` (src/process.c): it runs `timer_check`
+        // near the top of the loop (before `pselect`) and only reads readable
+        // process fds afterwards, so timer callbacks fire before process
+        // filters in the same service pass. `run_timers` is false when the
+        // wait's deadline has already elapsed at wake time: GNU's loop-top
+        // deadline check (process.c:5469-5478) precedes `timer_check`, so a
+        // timer becoming ripe exactly at the deadline does not fire inside
+        // this wait — while ready process fds from the final pselect are
+        // still read.
+        if !matches!(
+            pass,
+            WaitProcessPass::AfterBlock {
+                run_timers: false,
+                ..
+            }
+        ) && request.runs_timers()
+        {
+            // A non-local `throw` from a timer callback propagates out of the
+            // wait to the matching outer `catch` (GNU `timer-event-handler`
+            // catches `error` signals only).  `?` returns the throw up through
+            // `accept-process-output` to the VM `catch`, e.g. the
+            // `jsonrpc-request` catch tag completed by a zero-delay timer.
+            // timer_check also drains deferred frame/terminal hooks before
+            // checking timers (GNU keyboard.c:4763-4769). Those callbacks
+            // can mutate displayed buffers without firing a timer. Retain
+            // their display debt without changing wait completion activity.
+            let safe_callbacks_pending = self.has_pending_safe_funcalls();
+            outcome.record_timer_activity(self.service_pending_timers_with_wait_policy(false)?);
+            if safe_callbacks_pending {
+                special_input = special_input.after_callback();
+            }
+        }
+
+        // A timer may request quit while inhibit-quit is temporarily bound.
+        // Honor it before invoking display hooks or more process callbacks on
+        // `read_kbd >= 0` waits; `read_kbd < 0` (`PreserveForReadChar`) skips
+        // `maybe_quit()` per GNU `src/process.c:5396-5402` so `read_char`'s
+        // atomic `QuitClaim` owns pending cross-thread quit requests.
+        request.quit.service(self)?;
+
+        // GNU process.c:5501-5504 returns after timer_check when a callback
+        // queues unread-command-events. Preserve quit priority and leave the
+        // list for read_char, rather than waiting for physical input/deadline.
+        if self.requeued_command_input_for_wait_request(request) == WaitCommandInput::Requeued {
+            // GNU's timer-triggered redisplay precedes its unread-input break
+            // (process.c:5492-5504). A display hook may consume the event, so
+            // obtain completion evidence again after that arbitrary Lisp.
+            if request.needs_redisplay_after_service(special_input, outcome) {
+                self.redisplay()?;
+            }
+            outcome.record_command_input_pending(
+                self.requeued_command_input_for_wait_request(request),
+            );
+            return Ok(outcome);
+        }
+
+        let notified = match pass {
+            WaitProcessPass::First => self.record_and_notify_status_changes(
+                request,
+                WaitStatusNotifySite::before_the_block(),
+            )?,
+            WaitProcessPass::Minimum => record_notify_and_redisplay_status_changes(
+                self,
+                request,
+                WaitStatusNotifySite::before_the_block(),
+            )?,
+            WaitProcessPass::Poll | WaitProcessPass::AfterBlock { .. } => {
+                ProcessOutputServiceOutcome::default()
+            }
+        };
+        outcome.absorb_process_activity(notified);
+
+        // GNU `wait_reading_process_output` (src/process.c:5561-5601): once
+        // `wait_proc` is no longer running/connecting, drain only
+        // `wait_proc->infd` until exhausted and break out of the wait without
+        // polling or reading sibling processes (even when `just-this-one` is
+        // nil). Gate strictly on the GNU status predicate (not live
+        // `TlsHandshake` retirement).
+        // A non-local `throw` from a process filter/sentinel callback likewise
+        // propagates out of the wait to the matching outer `catch` (GNU's
+        // `read_process_output`/`exec_sentinel` never catch throws).
+        let process_outcome = if let Some(target) = request
+            .target_pid()
+            .filter(|&pid| process_status_ends_wait_for_pid(self, pid))
+        {
+            let drained = drain_terminated_target_output(self, target)?;
+            outcome.target_drain = WaitTargetDrain::Finished;
+            drained
+        } else {
+            let mut process_request = request.process_output_service_request();
+            if !matches!(pass, WaitProcessPass::Poll)
+                && matches!(
+                    request.processes,
+                    ProcessWaitPolicy::Target(_) | ProcessWaitPolicy::TargetOnly(_)
+                )
+            {
+                process_request = process_request.with_minimum_drain(WaitMinimumDrain(()));
+            }
+            let process_service = match pass {
+                WaitProcessPass::AfterBlock { service, .. } => service,
+                WaitProcessPass::Minimum if self.processes().has_wait_notification_backend() => {
+                    let activity = self
+                        .processes()
+                        .wait_for_backend_events(
+                            Duration::ZERO,
+                            ProcessWaitBackendInterest::ProcessesOnly,
+                        )
+                        .map_or_else(
+                            WaitBlockActivity::poll_contended,
+                            WaitBlockActivity::from_source_events,
+                        );
+                    if activity.has_notification_wakeup() {
+                        let _ = self.stage_next_host_input_event_if_available()?;
+                    }
+                    activity.into_process_service()
+                }
+                WaitProcessPass::Poll | WaitProcessPass::First | WaitProcessPass::Minimum => {
+                    WaitProcessService::Poll
+                }
+            };
+            let output =
+                match process_service {
+                    WaitProcessService::Poll => {
+                        self.poll_process_output_for_service_request(&process_request)?
+                    }
+                    WaitProcessService::PollContended => self
+                        .poll_process_output_with_writable_for_service_request(&process_request)?,
+                    WaitProcessService::Ready(events)
+                    | WaitProcessService::PollContendedMasked(events) => self
+                        .poll_ready_process_output_for_service_request(events, &process_request)?,
+                };
+            if process_request.minimum_drain().is_some() && output.has_target_process_activity() {
+                outcome.target_drain = WaitTargetDrain::Minimum;
+            }
+            output
+        };
+        outcome.absorb_process_activity(process_outcome);
+
+        // Ruling 5: GNU puts read host/tty events into the global `kbd_buffer`,
+        // and `detect_input_pending()` is visible to every thread (`sit-for`
+        // pushes back / never consumes). Never hide pending command input from
+        // Main (or any waiter) behind another thread's keyboard claim.
+        if let Some(query) = request.keyboard.input_query()
+            && self.stage_pending_command_input_for_wait_request(query)?
+        {
+            outcome.record_command_input_pending(WaitCommandInput::Staged);
+            if request.needs_redisplay_after_command_input(special_input) {
+                self.redisplay()?;
+            }
+            return Ok(outcome);
+        }
+        if request.needs_redisplay_after_service(special_input, outcome) {
+            self.redisplay()?;
+        }
+        Ok(outcome)
+    }
+
+    /// GNU ends a WAIT_PROC wait once the target process is no longer
+    /// running/connecting (process.c drains remaining output, then breaks);
+    /// output read during the final drain still wins via `completion_for`.
+    fn wait_request_target_terminated(&self, request: &WaitRequest) -> bool {
+        if let ProcessWaitPolicy::TlsHandshake(pid) = request.processes {
+            // Deinitialization retires TLS ownership without changing the
+            // process status. Wake its owner so negotiation can fail cleanly.
+            if !self.processes().has_pending_tls_handshake(pid) {
+                return true;
+            }
+        }
+        wait_request_target_status_ended(self, request)
+    }
+
+    fn service_minimum_process_drain(
+        &mut self,
+        request: &WaitRequest,
+    ) -> Result<WaitServiceOutcome, Flow> {
+        let mut serviced =
+            self.service_wait_request_processes(request, WaitProcessPass::Minimum)?;
+        // A zero-time select can discover a child exit after loop-top
+        // notification. GNU's :5854 notification handles it before returning.
+        if serviced.target_drain == WaitTargetDrain::NotSelected
+            && !serviced.has_command_input_pending()
+        {
+            let late = record_notify_and_redisplay_status_changes(
+                self,
+                request,
+                WaitStatusNotifySite::after_the_block(),
+            )?;
+            serviced.absorb_process_activity(late);
+        }
+        Ok(serviced)
+    }
+
+    fn complete_wait_after_required_minimum_drain(
+        &mut self,
+        request: &WaitRequest,
+        outcome: &mut WaitServiceOutcome,
+    ) -> Result<Option<WaitCompletion>, Flow> {
+        // Redisplay can also queue Lisp input after the timer/select checks.
+        outcome.record_command_input_pending(self.requeued_command_input_for_wait_request(request));
+        // The service pass checks for command input BEFORE its redisplay
+        // step, so input that arrives during that redisplay (a frontend
+        // completing its wake, a config whose echo traffic lands exactly
+        // then) has missed the outcome's recording.  A wait that completes
+        // on command input must not report a lesser completion while the
+        // input is already pending: GNU's loop would keep iterating and
+        // notice the input on the next pass, so the classification the
+        // caller sees ("input pending") holds either way.  Re-stage once
+        // here, after every callback of the pass has run.
+        if request.completes_on_command_input()
+            && !outcome.has_command_input_pending()
+            && let Some(query) = request.keyboard.input_query()
+            && self.stage_pending_command_input_for_wait_request(query)?
+        {
+            outcome.record_command_input_pending(WaitCommandInput::Staged);
+        }
+        // GNU `kbd_buffer_get_event` (`src/keyboard.c:4097-4100`): a pending
+        // `quit-char` counts as available input for `read_char` (and for
+        // `sit-for` when `inhibit-quit` is non-nil, `src/keyboard.c:1395`),
+        // waking the wait so `read_char` synthesizes `quit-char` directly from
+        // `Vquit_flag` / `quit_requested`. When `inhibit-quit` is nil outside
+        // `read_char` (e.g. `sit-for` / `sleep-for`), leave the quit for
+        // `maybe_quit()` below so it signals `quit` instead.
+        if !outcome.has_command_input_pending()
+            && self.has_pending_quit_char_for_read_char()
+            && (request.sets_waiting_for_user_input()
+                || (request.completes_on_command_input() && self.is_inhibit_quit_live()))
+        {
+            outcome.record_command_input_pending(WaitCommandInput::Staged);
+        }
+        let Some(completion) = request.completion_for(*outcome) else {
+            return Ok(None);
+        };
+
+        // GNU's MINIMUM mode repeats zero-time select/read cycles until no
+        // output is ready (process.c:5477, :5867-5870, :6021-6032). A single
+        // readiness pass now yields after one read, so completing after just
+        // one follow-up would leave a buffered burst for the next accept call.
+        // Keep rotating sources and checking timers/quit between reads, for
+        // both targeted and untargeted accepts, without blocking for new bytes.
+        // Explicit PTY coding still controls output-before-status ordering in
+        // the process service layer; it must not suppress the output drain.
+        //
+        // GNU has no pass limit here; the source must go quiet for the wait to
+        // return. This port keeps the same exit for a ready burst, but bounds
+        // the vacuum so a source that is readable at every pass cannot keep an
+        // already-completed accept from yielding to timers and its caller.
+        // At the default 64 KiB read cap, the bound covers 256 MiB; the
+        // one-byte read-cap burst test still drains its whole 128-byte burst.
+        //
+        // A source left readable past the bound stays in its pipe: the next
+        // accept reads it, exactly like GNU's deferred-output path. At the
+        // default 64 KiB read cap the bound covers 256 MiB, far past a pipe's
+        // usual capacity; a deliberately tiny read cap shrinks the covered
+        // burst, and the rest still waits in the pipe instead of being dropped.
+        // An ordinary read can end the target through its filter. That read
+        // still needs the next MINIMUM turn and its timer check. Stop here
+        // only if service actually took GNU's ended-target drain arm.
+        if outcome.target_drain != WaitTargetDrain::Finished
+            && request.needs_minimum_process_drain_before_completion(completion, *outcome)
+        {
+            for _ in 0..MAX_MINIMUM_DRAIN_PASSES {
+                let drained = self.service_minimum_process_drain(request)?;
+                if drained.target_drain == WaitTargetDrain::Finished {
+                    outcome.target_drain = WaitTargetDrain::Finished;
+                    break;
+                }
+                if !drained.has_any_process_activity() {
+                    break;
+                }
+            }
+        }
+
+        Ok(Some(completion))
+    }
+
+    fn requeued_command_input_for_wait_request(&self, request: &WaitRequest) -> WaitCommandInput {
+        // GNU keyboard.c:12065-12070 is CONSP(Vunread_command_events), not
+        // requeued_events_pending_p (which also includes input-method queues).
+        // The canonical peek preserves dynamic bindings and a nil first event.
+        if request.completes_on_command_input() && self.peek_unread_command_event().is_some() {
+            WaitCommandInput::Requeued
+        } else {
+            WaitCommandInput::None
+        }
+    }
+
+    /// GNU's `got_some_output = status_notify (NULL, wait_proc)`
+    /// (src/process.c:5554, :5854), with this port's `handle_child_signal`
+    /// immediately in front of it.
+    ///
+    /// GNU splits the two: the record is made in the SIGCHLD handler and the
+    /// notification here.  This port cannot record in a handler (the walk
+    /// allocates and the table is the Lisp thread's), so it does both here --
+    /// **in one call, and that is the invariant.**  A record made without the
+    /// notification following it in the same call is what makes
+    /// `(process-live-p p)` answer `nil` with the sentinel unrun, which is the
+    /// state ledger 198 is about.
+    ///
+    /// GNU's return value is folded into `got_some_output`, which decides
+    /// whether the wait made progress; this port's equivalent is the
+    /// [`ProcessOutputServiceOutcome`] the caller absorbs into the wait's
+    /// completion decision, so the notification's own output reads count for
+    /// the wait exactly as GNU's do.
+    fn record_and_notify_status_changes(
+        &mut self,
+        request: &WaitRequest,
+        site: WaitStatusNotifySite,
+    ) -> Result<ProcessOutputServiceOutcome, Flow> {
+        let target = request.target_process();
+        // GNU `handle_child_signal`'s `FOR_EACH_PROCESS` walk (src/process.c:
+        // 7734-7763).  GNU runs it in the SIGCHLD handler; this port cannot
+        // (the process table is a `HashMap` owned by the Lisp thread and
+        // iterating it allocates, which GNU's own two warnings above the
+        // function forbid), so it runs here, at GNU's own `status_notify`
+        // sites.  It is UNCONDITIONAL because GNU's own arming is not a
+        // signal: `update_tick != process_tick` (:5524, :5845) is a counter,
+        // and it is a performance short-circuit rather than the correctness
+        // invariant -- deleting it from both of GNU's wait sites leaves GNU
+        // correct, because `status_notify`'s body is guarded per process at
+        // :7892.
+        // GNU `status_notify (NULL, wait_proc)` (:5554, :5854), over the
+        // processes whose own tick moved -- from ANY of GNU's eight sites, not
+        // just the walk above.
+        //
+        // A delivery that races the walk sets the latch again after its poll.
+        // GNU's wait does not return in that state: its handler records the
+        // child before the wait's `status_notify` reads, and the read loop
+        // rechecks child status before returning. Re-walk and notify while the
+        // latch is set (bounded) so the sentinel runs inside the same wait,
+        // which is ledger 180's sentinel-in-the-let contract.
+        let mut outcome = ProcessOutputServiceOutcome::default();
+        for _ in 0..4 {
+            let _stamped = self.processes_mut().record_child_status_changes(site);
+            outcome.absorb(self.notify_processes_with_unnotified_status_change(target)?);
+            if !crate::emacs_core::os_signal::child_signal_seen() {
+                break;
+            }
+        }
+        Ok(outcome)
+    }
+
+    fn wait_reading_process_output_inner(
+        &mut self,
+        request: WaitRequest,
+    ) -> Result<WaitCompletion, Flow> {
+        // GNU `wait_reading_process_output_unwind` -> `clear_waiting_thread_info`
+        // (`src/process.c:5265-5269, 5372, 682-692`): keep this thread's
+        // `FdWaitTable` claims active across the post-select service/read pass
+        // and clear ALL of this thread's claims on normal return or unwind
+        // (including nested waits; an enclosing outer wait re-claims on its
+        // next iteration).
+        let mut fd_release_guard = self.new_wait_fd_claim_release_guard();
+        // GNU `prev_wait_proc_nbytes_read` (`src/process.c:5868-5870, 6190-6192`):
+        // complete a targeted wait when `wait_proc->nbytes_read` changes, even
+        // if another thread performed the read.
+        let prev_wait_proc_nbytes_read = request
+            .target_pid()
+            .map(|pid| self.processes().nbytes_read(pid));
+
+        // GNU src/process.c:5540-5556, on the first pass through the loop:
+        // before anything blocks, notify any status that changed while Lisp
+        // was busy.  Here that means running `handle_child_signal`'s walk
+        // first, because this port could not run it in the handler.
+        // A zero-timeout wait never reaches the blocking select. GNU still
+        // clears `read_output_skip` for that select (src/process.c:5702-5709)
+        // without reading the skipped channels, so the next accept reads them.
+        // Snapshot the ids first: the pass may arm a new skip on a channel it
+        // does read.
+        let zero_poll_skips = if matches!(request.deadline, WaitDeadline::Poll)
+            && request.target_process().is_none()
+        {
+            self.processes().skipping_adaptive_read_ids()
+        } else {
+            Vec::new()
+        };
+        let mut outcome = self.service_wait_request_first_pass(&request)?;
+        if !zero_poll_skips.is_empty() {
+            self.processes_mut()
+                .clear_adaptive_read_skips(&zero_poll_skips);
+        }
+        if let Some(completion) =
+            self.complete_wait_after_required_minimum_drain(&request, &mut outcome)?
+        {
+            return Ok(completion);
+        }
+        if let (Some(pid), Some(prev)) = (request.target_pid(), prev_wait_proc_nbytes_read)
+            && self.processes().nbytes_read(pid) != prev
+        {
+            return Ok(WaitCompletion::ProcessActivity);
+        }
+        if outcome.target_drain == WaitTargetDrain::Finished
+            || self.wait_request_target_terminated(&request)
+        {
+            return Ok(WaitCompletion::TargetProcessTerminated);
+        }
+        if request.poll_or_deadline_elapsed(Instant::now()) {
+            return Ok(WaitCompletion::DeadlineElapsed);
+        }
+
+        loop {
+            // GNU `kbd_buffer_get_event` (`src/keyboard.c:4097-4100`): while
+            // `read_char` is waiting for user input (`local_getcjmp` active),
+            // a pending quit-char completes the wait as available input so
+            // `read_char` synthesizes `quit_char`, records it, and clears
+            // `Vquit_flag` only if `inhibit-quit` is non-nil (instead of
+            // `maybe_quit` throwing `quit` out of the wait directly).
+            if request.sets_waiting_for_user_input() && self.has_pending_quit_char_for_read_char() {
+                return Ok(WaitCompletion::CommandInputPending);
+            }
+            // GNU `wait_reading_process_output` (`src/process.c:5396-5402`):
+            //
+            //     if (read_kbd >= 0)
+            //       maybe_quit ();
+            //     else if (pending_signals)
+            //       process_pending_signals ();
+            //
+            // `CheckQuit` (`read_kbd >= 0`: `sleep-for`, `accept-process-output`,
+            // etc.) calls `maybe_quit()` every iteration so C-g interrupts the
+            // wait promptly (and returns Ok under `inhibit-quit`).
+            // `PreserveForReadChar` (`read_kbd < 0`: `read_char` /
+            // `kbd_buffer_get_event`) only services non-quit async signals so a
+            // pending cross-thread `QuitRequest` is never drained into
+            // `Vquit_flag` before `try_synthesize_quit_char_for_read_char`'s
+            // atomic `Control::claim_quit_for_idle_reader`.
+            request.quit.service(self)?;
+
+            let now = Instant::now();
+            if request.deadline_elapsed(now) {
+                return Ok(WaitCompletion::DeadlineElapsed);
+            }
+
+            let wait_timeout = self.next_wait_request_timeout(&request, now);
+            // A zero-time block does not enter the poller, and its following
+            // service walks every live process. Leave the skip flags set
+            // across that walk so the deferred channels are not read in the
+            // same turn, then clear the snapshot. A positive wait clears the
+            // flags inside `block_for_wait_request` after the poll returns.
+            let zero_wait_skips =
+                if wait_timeout.duration.is_zero() && request.target_process().is_none() {
+                    self.processes().skipping_adaptive_read_ids()
+                } else {
+                    Vec::new()
+                };
+            let activity = self.block_for_wait_request(
+                &request,
+                wait_timeout.duration,
+                &mut fd_release_guard,
+            )?;
+            // Service cross-thread eval-tasks (e.g. a diagnostics profile
+            // capture) here: a `Poller::notify()` wakes this inner block without
+            // host input, and the block would otherwise re-loop without ever
+            // returning to the outer read_char drain point. Tasks are only the
+            // diagnostics profiler ops today (safe at any wait point); a general
+            // task must stay non-reentrant here.
+            self.drain_eval_tasks();
+            let deadline_elapsed = request.deadline_elapsed(Instant::now());
+            let run_timers = wait_timeout.run_timers_after_block(&activity, deadline_elapsed);
+            let notified = if matches!(request.quit, WaitQuitPolicy::PreserveForReadChar) {
+                self.run_main_lisp_in_read_char(|ctx| {
+                    record_notify_and_redisplay_status_changes(
+                        ctx,
+                        &request,
+                        WaitStatusNotifySite::after_the_block(),
+                    )
+                })?
+            } else {
+                record_notify_and_redisplay_status_changes(
+                    self,
+                    &request,
+                    WaitStatusNotifySite::after_the_block(),
+                )?
+            };
+            outcome = self.service_wait_request_block_activity(&request, activity, run_timers)?;
+            outcome.absorb_process_activity(notified);
+            if !zero_wait_skips.is_empty() {
+                self.processes_mut()
+                    .clear_adaptive_read_skips(&zero_wait_skips);
+            }
+
+            let completion =
+                self.complete_wait_after_required_minimum_drain(&request, &mut outcome)?;
+            // GNU's ended-target arm breaks directly (process.c:5600).
+            // The terminal drain may have run in a nested MINIMUM turn.
+            if outcome.target_drain == WaitTargetDrain::Finished {
+                return Ok(completion.unwrap_or(WaitCompletion::TargetProcessTerminated));
+            }
+            if let Some(completion) = completion {
+                let late = if matches!(request.quit, WaitQuitPolicy::PreserveForReadChar) {
+                    self.run_main_lisp_in_read_char(|ctx| {
+                        record_notify_and_redisplay_status_changes(
+                            ctx,
+                            &request,
+                            WaitStatusNotifySite::after_the_block(),
+                        )
+                    })?
+                } else {
+                    record_notify_and_redisplay_status_changes(
+                        self,
+                        &request,
+                        WaitStatusNotifySite::after_the_block(),
+                    )?
+                };
+                outcome.absorb_process_activity(late);
+                return Ok(completion);
+            }
+            if let (Some(pid), Some(prev)) = (request.target_pid(), prev_wait_proc_nbytes_read)
+                && self.processes().nbytes_read(pid) != prev
+            {
+                return Ok(WaitCompletion::ProcessActivity);
+            }
+            if self.wait_request_target_terminated(&request) {
+                let late = record_notify_and_redisplay_status_changes(
+                    self,
+                    &request,
+                    WaitStatusNotifySite::after_the_block(),
+                )?;
+                outcome.absorb_process_activity(late);
+                return Ok(WaitCompletion::TargetProcessTerminated);
+            }
+        }
+    }
+}
 
 #[cfg(test)]
 #[path = "tests/fine_deadline.rs"]

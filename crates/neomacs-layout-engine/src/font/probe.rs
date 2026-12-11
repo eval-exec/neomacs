@@ -646,7 +646,7 @@ std::cfg_select! {
             measure: impl FnOnce(&freetype::Face, LoadFlag) -> Result<T, DeviceFontProbeError>,
         ) -> Result<T, DeviceFontProbeError> {
             let library = Library::init()?;
-            let mut face = open_unscaled_device_face(&library, request)?;
+            let face = open_unscaled_device_face(&library, request)?;
             face.set_pixel_sizes(request.size.get(), request.size.get())?;
             measure(&face, device_load_flags(request)?)
         }

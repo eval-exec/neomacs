@@ -3,7 +3,6 @@ use super::intern::OwnerRootIndex;
 use super::*;
 use crate::intern::parallel::RetainedBytes;
 use crate::symbol::parallel::FunctionUpdate;
-use crate::tagged::gc::mark_word::MarkWord;
 use crate::value::Value;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

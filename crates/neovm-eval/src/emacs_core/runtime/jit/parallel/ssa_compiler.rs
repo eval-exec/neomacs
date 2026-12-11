@@ -51,7 +51,7 @@ use super::runtime_v2::{
 use super::trampoline::{append_perf_map_entry, call_transition_trampolines, poll_trampoline};
 use crate::emacs_core::bytecode::function_slots::FunctionParamsExt as _;
 use crate::emacs_core::bytecode::{ByteCodeFunction, ByteCodeFunctionExt as _, FunctionParams, Op};
-use crate::emacs_core::eval::parallel_exec::vm::ready_bytecode_ops;
+use crate::emacs_core::eval::parallel_exec::dispatch::ready_bytecode_ops;
 use crate::emacs_core::jit::RuntimeStateTieringExt as _;
 use crate::emacs_core::jit::compile::{analyze_cfg, jit_layout};
 use crate::emacs_core::jit::opt::{build, ir, passes, types as opt_types};
@@ -62,8 +62,8 @@ use neovm_value::tagged::value::{
 };
 use neovm_value::value::Value;
 
-const CONS_CAR_OFFSET: i32 = offset_of!(ConsCell, car) as i32;
-const CONS_CDR_OFFSET: i32 = offset_of!(ConsCell, cdr_or_next) as i32;
+const CONS_CAR_OFFSET: i32 = ConsCell::CAR_OFFSET as i32;
+const CONS_CDR_OFFSET: i32 = ConsCell::CDR_OFFSET as i32;
 const VECLIKE_TYPE_TAG_OFFSET: i32 = offset_of!(VecLikeHeader, type_tag) as i32;
 
 /// Compilation options for [`compile_opt_ssa`].
@@ -857,10 +857,15 @@ fn validate_ssa_func(
                         min_constants_len = min_constants_len.max(i + 1);
                     } else {
                         // SAFETY: checking immediate tag bits only, never dereferencing.
-                        let is_heap = unsafe { Value::from_bits(bits.0 as usize).is_heap_object() };
-                        if is_heap {
+                        let needs_root = unsafe {
+                            crate::emacs_core::jit::compile::value_needs_jit_gc_root(
+                                Value::from_bits(bits.0 as usize),
+                            )
+                        };
+                        if needs_root {
                             return Err(ParallelCompileError::Define(
-                                "synthetic heap constant outside source pool".into(),
+                                "synthetic heap or uninterned-symbol constant outside source pool"
+                                    .into(),
                             ));
                         }
                     }
@@ -931,10 +936,14 @@ fn validate_ssa_func(
                 }
                 ir::Opcode::CheckEq(bits) => {
                     // SAFETY: inspecting immediate tag bits only, never dereferencing.
-                    let is_heap = unsafe { Value::from_bits(bits.0 as usize).is_heap_object() };
-                    if is_heap {
+                    let needs_root = unsafe {
+                        crate::emacs_core::jit::compile::value_needs_jit_gc_root(Value::from_bits(
+                            bits.0 as usize,
+                        ))
+                    };
+                    if needs_root {
                         return Err(ParallelCompileError::Define(
-                            "CheckEq with heap-object constant is not GC-independent".into(),
+                            "CheckEq with heap-object or uninterned-symbol constant is not GC-independent".into(),
                         ));
                     }
                 }

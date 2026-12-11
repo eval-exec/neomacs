@@ -419,7 +419,7 @@ fn emit_trie(
     }
     switch.emit(fb, v, not_imm);
 
-    let cdr_offset = core::mem::offset_of!(ConsCell, cdr_or_next) as i32;
+    let cdr_offset = ConsCell::CDR_OFFSET as i32;
     for &(_, block, child) in &arms {
         if child.hit.is_some() {
             continue;
@@ -470,7 +470,7 @@ fn emit_cons_arm(
         types::I64,
         MemFlagsData::trusted(),
         cell,
-        core::mem::offset_of!(ConsCell, car) as i32,
+        ConsCell::CAR_OFFSET as i32,
     );
     pending.push(cell);
     emit_trie(fb, child, car, pending, no_key, landings);

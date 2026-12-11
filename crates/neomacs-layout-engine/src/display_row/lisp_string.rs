@@ -162,6 +162,21 @@ impl<'row> DisplayRowPrefixAppendContext<'row> {
             }
             DisplayRowPrefixValue::Stretch(spec) => {
                 let metrics = self.active_face_context.active_face().metrics();
+                let image_font = if params.space_image_catalog.is_some()
+                    && crate::display_pixel_calc::PixelCalcImageSizes::contains_image_operand(&spec)
+                {
+                    match crate::font::metrics::image_font_or_diagnose(
+                        state.image_font_context_for_face(
+                            self.active_face_context.active_face().resolved_face(),
+                        ),
+                    ) {
+                        Some(font) => Some(font),
+                        // The prefix cannot resolve image geometry without an opened face.
+                        None => return position,
+                    }
+                } else {
+                    None
+                };
                 let space = DisplaySpaceGeometry::from_display_space_spec(
                     &spec,
                     position.x_px(),
@@ -171,6 +186,7 @@ impl<'row> DisplayRowPrefixAppendContext<'row> {
                     metrics.row_height(),
                     metrics.ascent(),
                     params,
+                    image_font.as_ref(),
                 );
                 if space.width_px() <= 0.0 {
                     return position;
@@ -415,6 +431,11 @@ impl<'a> LispStringSourceAppendSession<'a> {
     ) -> bool {
         self.source_state.discard_pending_item();
         self.source.discard_until_row_break(target)
+    }
+
+    fn take_last_row_break_charpos_for(&mut self, expected_source_id: u64) -> Option<u32> {
+        self.source
+            .take_last_row_break_charpos_for(expected_source_id)
     }
 }
 
@@ -854,6 +875,14 @@ impl<'a> LispStringSourceRowAppendSession<'a> {
         target: crate::display_property::DisplayPropertyTarget,
     ) -> bool {
         self.source_session.discard_pending_until_row_break(target)
+    }
+
+    pub(crate) fn take_last_row_break_charpos_for(
+        &mut self,
+        expected_source_id: u64,
+    ) -> Option<u32> {
+        self.source_session
+            .take_last_row_break_charpos_for(expected_source_id)
     }
 }
 

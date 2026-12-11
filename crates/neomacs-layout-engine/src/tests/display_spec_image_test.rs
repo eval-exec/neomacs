@@ -16,7 +16,7 @@ fn image_frame_index_survives_layout_parsing_and_realization() {
 
     let request = parse_display_image_layout(&spec, 0, 0, 0, 0)
         .expect("valid image spec")
-        .into_resolve_request(
+        .into_standalone_resolve_request(
             ImageScaleEnvironment::default(),
             DisplayImageDimensionEnvironment::new(14.0, 18.0, 7.0),
         );

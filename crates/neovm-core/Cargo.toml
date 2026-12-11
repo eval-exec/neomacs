@@ -187,7 +187,7 @@ jit = [
 vm-profile = ["neovm-eval/vm-profile"]
 # Typed differential-fuzzing seam used by the independent cargo-fuzz package.
 # Kept out of production and ordinary dependency builds.
-fuzzing = []
+fuzzing = ["neovm-text/fuzzing"]
 # Opt-in performance and measurement probes (benchmarks, callgrind micros,
 # profiling aids, latency/throughput matrices).  They are measurement tools,
 # not correctness tests, so the default suite compiles them out; run them
@@ -255,6 +255,11 @@ path = "tests/thread_safety_contracts.rs"
 [[test]]
 name = "chartable_write_contracts"
 path = "tests/chartable_write_contracts.rs"
+
+[[test]]
+name = "cons_write_permit_contracts"
+path = "tests/cons_write_permit_contracts.rs"
+required-features = ["contract-fixtures"]
 
 [[test]]
 name = "p0s3_contracts"

@@ -250,7 +250,9 @@ fn same_source_compiled_closure_instances_merge_like_gnu_function_equal() {
 fn structurally_equal_export_keys_preserve_all_counts() {
     let mut ctx = Context::new(crate::test_utils::unit_runtime());
     let first = ctx.eval_str("(lambda (value) value)").unwrap();
+    ctx.push_eval_temp_root(first);
     let second = ctx.eval_str("(lambda (value) value)").unwrap();
+    ctx.push_eval_temp_root(second);
     assert_ne!(first.bits(), second.bits());
     assert!(!first.function_equal(second));
 

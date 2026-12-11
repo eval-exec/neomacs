@@ -19,13 +19,10 @@ impl TaggedHeap {
     #[inline(always)]
     pub fn alloc_cons(&mut self, car: TaggedValue, cdr: TaggedValue) -> TaggedValue {
         let cell = self.take_cons_cell();
-        // SAFETY: `cell` is a live, cell-aligned slot of a block this heap
-        // owns, reserved for this allocation by the open region.
-        unsafe {
-            (*cell).set_car(car);
-            (*cell).set_cdr(cdr);
-            TaggedValue::from_cons_ptr(cell)
-        }
+        // SAFETY: `cell` is a live, cell-aligned, unpublished slot of a block
+        // this heap owns, reserved for this allocation by the open region.
+        let slot = unsafe { crate::tagged::cons_cell::FreshConsSlot::from_raw(cell) };
+        ConsCell::init_fresh_release(slot, car, cdr)
     }
 
     /// Whether a new object must be born marked: a cons born while a block
@@ -51,13 +48,10 @@ impl TaggedHeap {
         let mut acc = TaggedValue::NIL;
         for &value in values.iter().rev() {
             let cell = self.take_cons_cell();
-            // SAFETY: as in `alloc_cons`: an owned cell the region reserved,
-            // fully initialized before it is published.
-            unsafe {
-                (*cell).set_car(value);
-                (*cell).set_cdr(acc);
-                acc = TaggedValue::from_cons_ptr(cell);
-            }
+            // SAFETY: as in `alloc_cons`: an owned unpublished cell the region
+            // reserved, fully initialized before it is published.
+            let slot = unsafe { crate::tagged::cons_cell::FreshConsSlot::from_raw(cell) };
+            acc = ConsCell::init_fresh_release(slot, value, acc);
         }
         acc
     }

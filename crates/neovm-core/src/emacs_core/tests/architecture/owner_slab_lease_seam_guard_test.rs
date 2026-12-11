@@ -166,7 +166,7 @@ fn owner_slab_lease_seam_guard_controls_detect_synthetic_bypasses() {
     }
     assert!(owner_allows(Path::new(OWNER_FILE)));
     for bypass in [
-        "src/emacs_core/runtime/eval/parallel_exec/canonical_plain.rs",
+        "src/emacs_core/runtime/eval/parallel_exec/owner_ports.rs",
         "src/emacs_core/runtime/eval/parallel_entry/live_admission.rs",
         "src/emacs_core/runtime/eval/world/parallel_roots.rs",
     ] {

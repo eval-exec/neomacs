@@ -8,7 +8,6 @@ use crate::tagged::gc::ProofEraFinishFailure as EraFinishFailure;
 type MutatorEra<'a, K> = dyn FnMut(&mut dyn for<'e> FnMut(ParallelHeapEra<'e, K>)) + 'a;
 type Prepare<'a, K> =
     dyn FnMut(&K) -> Result<(FacadeEpochRetention, SymbolBacking), RegistrationError> + 'a;
-use crate::tagged::gc::mark_word::MarkWord;
 use crate::tagged::value::TaggedValue;
 
 fn epoch(n: u64) -> NonZeroU64 {

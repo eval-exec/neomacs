@@ -9335,3 +9335,180 @@ fn scroll_paging_reuses_carried_snapshots_for_posn_motion_and_line_height() {
         "static composition property must fail closed and re-query on vertical-motion"
     );
 }
+
+#[test]
+fn rows_until_and_pixels_until_admit_one_continuation_row_past_wrap_boundary_zero_glyph_gap() {
+    use neovm_core::{buffer::LispCharPos1, window::WindowLayoutQueryScope};
+
+    let (mut eval, frame, window) = position_query_fixture("", 640, 320);
+    // Probe how many `'a'` cells fill row 0 under `truncate-lines = nil`.
+    eval.eval_str(
+        r#"(progn
+             (setq truncate-lines nil word-wrap nil)
+             (setq buffer-display-table (make-char-table 'display-table nil))
+             (aset buffer-display-table 13 [])
+             (erase-buffer)
+             (insert (make-string 200 ?a) "\n")
+             (goto-char 1)
+             (set-window-start nil 1 t))"#,
+    )
+    .expect("setup wrap probe buffer");
+    let probe_end = WindowLayoutQueryEngine::new_without_font_metrics()
+        .query_window_layout(&mut eval, frame, window, WindowLayoutQueryScope::Viewport)
+        .expect("probe viewport")
+        .geometry()
+        .expect("probe geometry")
+        .rows[0]
+        .end_buffer_pos
+        .expect("probe row0 end")
+        .as_i64();
+
+    // Find the exact `'a'` prefix length where row 0 ends right before `\r -> []`
+    // and continuation row 1 starts at `'b'` (`cr_pos + 1`), followed by row 2 `"ccc\n"`.
+    let mut cr_pos = None;
+    for candidate in [probe_end, probe_end - 1, probe_end + 1] {
+        if candidate < 2 {
+            continue;
+        }
+        eval.eval_str(&format!(
+            r#"(progn
+                 (erase-buffer)
+                 (insert (make-string {candidate} ?a) "\r" "bbb\nccc\n")
+                 (goto-char 1)
+                 (set-window-start nil 1 t))"#
+        ))
+        .expect("populate wrap-gap buffer");
+        let full = WindowLayoutQueryEngine::new_without_font_metrics()
+            .query_window_layout(&mut eval, frame, window, WindowLayoutQueryScope::Viewport)
+            .expect("full viewport");
+        let geom = full.geometry().expect("full geometry");
+        let gap = LispCharPos1::new(candidate + 1);
+        if geom.rows.len() >= 3
+            && geom.rows[0].end_buffer_pos == Some(LispCharPos1::new(candidate))
+            && geom.rows[1].start_buffer_pos == Some(LispCharPos1::new(candidate + 2))
+        {
+            cr_pos = Some(gap);
+            break;
+        }
+    }
+    let cr_pos = cr_pos.expect("must construct exact wrap-boundary zero-glyph gap");
+    let expected_row0_end = LispCharPos1::new(cr_pos.as_i64() - 1);
+    let expected_row1_start = LispCharPos1::new(cr_pos.as_i64() + 1);
+
+    // Every `stop_after`-bounded walk scope must admit continuation row 1 so
+    // the uncovered wrap-gap `cr_pos` has its continuation owner, and must stop
+    // before row 2 ("ccc\n") so at most one extra row is walked.
+    for (label, scope) in [
+        (
+            "RowsUntil",
+            WindowLayoutQueryScope::RowsUntil {
+                start: LispCharPos1::ONE,
+                count: std::num::NonZeroUsize::new(10).unwrap(),
+                stop_after: cr_pos,
+            },
+        ),
+        (
+            "RowGeometryUntil",
+            WindowLayoutQueryScope::RowGeometryUntil {
+                start: LispCharPos1::ONE,
+                count: std::num::NonZeroUsize::new(10).unwrap(),
+                stop_after: cr_pos,
+            },
+        ),
+        (
+            "PixelsUntil",
+            WindowLayoutQueryScope::PixelsUntil {
+                start: LispCharPos1::ONE,
+                height: std::num::NonZeroUsize::new(400).unwrap(),
+                stop_after: cr_pos,
+            },
+        ),
+    ] {
+        let mut engine = WindowLayoutQueryEngine::new_without_font_metrics();
+        let outcome = engine
+            .query_window_layout(&mut eval, frame, window, scope)
+            .unwrap_or_else(|err| panic!("{label} query must succeed: {err:?}"));
+        let geom = outcome
+            .geometry()
+            .unwrap_or_else(|| panic!("{label} query must carry geometry"));
+        assert_eq!(
+            geom.rows.len(),
+            2,
+            "{label} must admit continuation row 1 past wrap-gap stop_after={cr_pos:?} and stop before row 2; rows={:?}",
+            geom.rows
+                .iter()
+                .map(|r| (r.row, r.start_buffer_pos, r.end_buffer_pos))
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(geom.rows[0].end_buffer_pos, Some(expected_row0_end));
+        assert_eq!(geom.rows[1].start_buffer_pos, Some(expected_row1_start));
+    }
+
+    // ContinuationSnap exemption coverage (`engine.rs:8658`): starting the window
+    // at the wrap-gap `\r` triggers a mid-line ContinuationSnap probe with
+    // `measurement_stop_after_charpos = Some(cr_pos)`. Re-probe the wrap width
+    // with `test_catalog::layout_engine()` so `\r` sits on its exact wrap edge;
+    // the probe must admit the continuation row and snap cleanly to its start.
+    let mut layout = crate::font::metrics::test_catalog::layout_engine();
+    eval.eval_str(
+        r#"(progn
+             (erase-buffer)
+             (insert (make-string 200 ?a) "\n")
+             (goto-char 1)
+             (set-window-start nil 1 t))"#,
+    )
+    .expect("setup ContinuationSnap probe");
+    layout.layout_frame_rust(&mut eval, frame);
+    let win_key = neomacs_display_protocol::types::DisplayWindowId::new(window.0 as i64);
+    let layout_probe_end = layout.retained_window_matrices[&win_key]
+        .display_snapshot
+        .rows[0]
+        .end_buffer_pos
+        .expect("layout probe row0 end")
+        .as_i64();
+    let mut snap_cr_pos = None;
+    for candidate in [layout_probe_end, layout_probe_end - 1, layout_probe_end + 1] {
+        if candidate < 2 {
+            continue;
+        }
+        eval.eval_str(&format!(
+            r#"(progn
+                 (erase-buffer)
+                 (insert (make-string {candidate} ?a) "\r" "bbb\nccc\n")
+                 (goto-char 1)
+                 (set-window-start nil 1 t))"#
+        ))
+        .expect("populate ContinuationSnap wrap-gap buffer");
+        layout.layout_frame_rust(&mut eval, frame);
+        let rows = &layout.retained_window_matrices[&win_key]
+            .display_snapshot
+            .rows;
+        if rows.len() >= 3
+            && rows[0].end_buffer_pos == Some(LispCharPos1::new(candidate))
+            && rows[1].start_buffer_pos == Some(LispCharPos1::new(candidate + 2))
+        {
+            snap_cr_pos = Some(LispCharPos1::new(candidate + 1));
+            break;
+        }
+    }
+    let snap_cr_pos = snap_cr_pos.expect("must construct ContinuationSnap wrap-gap");
+    let snap_cont_start = LispCharPos1::new(snap_cr_pos.as_i64() + 1);
+    eval.eval_str(&format!(
+        "(set-window-buffer nil (current-buffer)) (goto-char {}) (set-window-point nil {}) (set-window-start nil {} nil)",
+        snap_cont_start.as_i64(),
+        snap_cont_start.as_i64(),
+        snap_cr_pos.as_i64(),
+    ))
+    .expect("seat window-start on wrap-gap");
+    layout.layout_frame_rust(&mut eval, frame);
+    let snapped_start = eval
+        .eval_str("(window-start)")
+        .expect("read window-start")
+        .as_fixnum()
+        .expect("window-start fixnum");
+    assert_eq!(
+        snapped_start,
+        snap_cont_start.as_i64(),
+        "ContinuationSnap on wrap-gap window-start must snap cleanly to continuation row start"
+    );
+}

@@ -213,6 +213,9 @@ pub enum CanonicalPin {
     TestScratchRoot,
     /// `MIMETYPES` (the suite's own mailcap database).
     MimeTypes,
+    /// `NEOMACS_W32_ISOLATED_CLIPBOARD` (Windows test editors stay off the
+    /// desktop clipboard; `0` is the real-clipboard opt-out).
+    W32IsolatedClipboard,
 }
 
 impl CanonicalPin {
@@ -241,6 +244,7 @@ impl CanonicalPin {
             Self::TestWorkspaceRoot => &["NEOMACS_TEST_WORKSPACE_ROOT"],
             Self::TestScratchRoot => &["NEOMACS_TEST_SCRATCH_ROOT"],
             Self::MimeTypes => &["MIMETYPES"],
+            Self::W32IsolatedClipboard => &["NEOMACS_W32_ISOLATED_CLIPBOARD"],
         }
     }
 
@@ -269,6 +273,7 @@ impl CanonicalPin {
             "NEOMACS_TEST_WORKSPACE_ROOT" => Some(Self::TestWorkspaceRoot),
             "NEOMACS_TEST_SCRATCH_ROOT" => Some(Self::TestScratchRoot),
             "MIMETYPES" => Some(Self::MimeTypes),
+            "NEOMACS_W32_ISOLATED_CLIPBOARD" => Some(Self::W32IsolatedClipboard),
             _ => None,
         }
     }
@@ -601,6 +606,14 @@ impl CanonicalEnvironment {
             }
             CanonicalProfile::Tui => {}
         }
+        // Every spawned test editor on Windows must stay off the desktop
+        // clipboard. `0` is the opt-out used by `clipboard_windows.rs`, the
+        // one test that has to read and write the real clipboard. The
+        // in-process evaluator does not honor this through `setenv`: the
+        // backend is chosen from the process environment at first use, and
+        // `test-support` builds select the in-memory backend themselves.
+        #[cfg(windows)]
+        pairs.push(("NEOMACS_W32_ISOLATED_CLIPBOARD", OsString::from("1")));
         pairs
     }
 
@@ -609,16 +622,33 @@ impl CanonicalEnvironment {
     /// `LANGUAGE` overrides `LC_ALL` for gettext message translations, so a
     /// developer's `LANGUAGE` would translate GNU's messages out from under a
     /// recorded transcript.  `EMACSLOADPATH` redirects GNU's `load-path`
-    /// before any form runs.
+    /// before any form runs.  On Windows, `SHELL` and `ESHELL` (e.g. OpenSSH's
+    /// `SHELL=c:\windows\system32\cmd.exe`) are also stripped so startup
+    /// synthesizes `cmdproxy.exe` instead of triggering
+    /// `w32-check-shell-configuration`'s `*Shell Configuration*` window split
+    /// (`lisp/w32-fns.el:68-125`, `lisp/startup.el:1711`, `src/w32.c:3067`).
     pub fn removed_vars(&self) -> &'static [&'static str] {
-        match self.profile {
+        #[cfg(windows)]
+        {
+            match self.profile {
+                CanonicalProfile::Oracle => &["LANGUAGE", "EMACSLOADPATH", "SHELL", "ESHELL"],
+                CanonicalProfile::Tui => {
+                    &["LANGUAGE", "LC_CTYPE", "EMACSLOADPATH", "SHELL", "ESHELL"]
+                }
+                CanonicalProfile::Package => &["EMACSLOADPATH", "SHELL", "ESHELL"],
+            }
+        }
+        #[cfg(not(windows))]
+        {
             // `LANGUAGE` overrides `LC_ALL` for gettext translations of GNU's
             // messages; `EMACSLOADPATH` redirects GNU's `load-path`.  The TUI
             // grids were recorded with no `LC_CTYPE` in the ambient
             // environment either, and `LC_ALL` decides the category anyway.
-            CanonicalProfile::Oracle => &["LANGUAGE", "EMACSLOADPATH"],
-            CanonicalProfile::Tui => &["LANGUAGE", "LC_CTYPE", "EMACSLOADPATH"],
-            CanonicalProfile::Package => &["EMACSLOADPATH"],
+            match self.profile {
+                CanonicalProfile::Oracle => &["LANGUAGE", "EMACSLOADPATH"],
+                CanonicalProfile::Tui => &["LANGUAGE", "LC_CTYPE", "EMACSLOADPATH"],
+                CanonicalProfile::Package => &["EMACSLOADPATH"],
+            }
         }
     }
 
@@ -666,6 +696,14 @@ impl CanonicalEnvironment {
             ));
         }
         for name in self.removed_vars() {
+            // On Windows, `SHELL` is removed before spawning a child so
+            // `init_environment` synthesizes `cmdproxy.exe` instead of
+            // inheriting ambient `cmd.exe`. An in-process evaluator has already
+            // completed startup, so unsetting `SHELL` here would clear that
+            // synthesized value to nil.
+            if cfg!(windows) && *name == "SHELL" {
+                continue;
+            }
             form.push_str(&format!(" (setenv {} nil)", lisp_string_quote(name)));
         }
         form.push_str(" (setq");
@@ -1094,6 +1132,7 @@ fn lisp_string_quote(value: &str) -> String {
 }
 
 pub mod fresh_build_stamp;
+pub mod gated_sigstop;
 
 mod scratch;
 pub use scratch::{DiagnosticScratchDir, TestScratchDir};

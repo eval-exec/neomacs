@@ -102,6 +102,9 @@ mod e51_turn_contracts;
 #[path = "e4p2_slab_lease_contracts.rs"]
 mod e4p2_slab_lease_contracts;
 
+#[path = "load_turn_contracts.rs"]
+mod load_turn_contracts;
+
 #[cfg(feature = "contract-fixtures")]
 #[test]
 fn nmjit_n1_sketch_compile_contracts() {

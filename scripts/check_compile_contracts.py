@@ -1,20 +1,20 @@
 #!/usr/bin/env python3
 """Validate a compile-fail contract runner log produced by cargo nextest.
 
-CI runs the seven contract targets under `cargo nextest run` (B5: Rust tests
+CI runs the eight contract targets under `cargo nextest run` (B5: Rust tests
 only under nextest).  Nextest reports one status line per test function:
 
-        PASS [   0.011s] ( 1/26) neovm-core::p0s3_contracts <test>
+        PASS [   0.011s] ( 1/30) neovm-core::p0s3_contracts <test>
 
 and one summary line:
 
-     Summary [  123.456s] 26 tests run: 26 passed, 0 skipped
+     Summary [  123.456s] 30 tests run: 30 passed, 0 skipped
 
 The old cargo-test parser summed every `test result: ok. N passed` line; a
 nested trybuild harness could print `ok. 1` and mask a FAILED runner.  Here the
 per-test status lines are authoritative: any non-PASS status fails, every
 expected target must contribute exactly its expected runner count, and the
-summary must report at least 26 tests run with zero failed, timed out or
+summary must report at least 30 tests run with zero failed, timed out or
 skipped.
 
 Nextest prints a failing test twice: once in the streaming section and again in
@@ -36,13 +36,14 @@ EXPECTED = {
     # `buffer_manager_view_compile_contracts` (BufferManagerMut/EditRuntimeMut);
     # 20 since gcfix E4-P2 Slice 1 (C1) added
     # `e4p2_slab_lease_contracts::e4p2_slab_lease_compile_contracts` (OwnerSlabLease).
-    "thread_safety_contracts": 20,
+    "thread_safety_contracts": 21,
     "chartable_write_contracts": 1,
     "mint_seal_contracts": 1,
     "heap_capability_contracts": 1,
     "retained_leaf_contracts": 1,
+    "cons_write_permit_contracts": 2,
 }
-EXPECTED_TOTAL = sum(EXPECTED.values())  # 28 nextest test functions
+EXPECTED_TOTAL = sum(EXPECTED.values())  # 30 nextest test functions
 
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 STATUS = re.compile(
@@ -138,6 +139,7 @@ def _nextest_log(counts=None, overrides=None, extra="", summary_run=None, replay
             "mint_seal_contracts": "neovm-core::mint_seal_contracts",
             "heap_capability_contracts": "neovm-core::heap_capability_contracts",
             "retained_leaf_contracts": "neovm-core::retained_leaf_contracts",
+            "cons_write_permit_contracts": "neovm-core::cons_write_permit_contracts",
         }[target]
         for offset in range(count):
             index += 1
@@ -196,6 +198,14 @@ SELF_TEST_CASES = {
     "missing-runner": (
         False,
         _nextest_log(counts={**EXPECTED, "chartable_write_contracts": 0}),
+    ),
+    "missing-cons-write-permit-runner": (
+        False,
+        _nextest_log(counts={**EXPECTED, "cons_write_permit_contracts": 1}),
+    ),
+    "failed-cons-write-permit-runner": (
+        False,
+        _nextest_log(overrides={("cons_write_permit_contracts", 0): "FAIL"}),
     ),
     "wrong-per-target-count": (
         False,

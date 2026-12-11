@@ -220,14 +220,21 @@ impl<'service, 'heap> KeeperEra<'service, 'heap> {
                 | RendezvousError::Readers
                 | RendezvousError::Capacity
                 | RendezvousError::Root
-                | RendezvousError::Registration(_)
-                | RendezvousError::TelemetryStoppedGcUnavailable),
+                | RendezvousError::Registration(_)),
             ) => {
                 tracing::warn!(?err, "B18 keeper grace receipt mint refused");
                 return;
             }
         };
         self.last_grace_reclaim_epoch.set(Some(epoch));
+        // Non-GC L0 stop (R1d / §5.5): let stopped non-export-pinned mutators
+        // advance the global QSBR epoch and reclaim any grace-eligible,
+        // GC-discharged orphan backings without discharging active concurrent-
+        // mark work or overriding live marker/export pins.
+        let _ = self
+            .era
+            .reclaim_registry()
+            .try_advance_and_reclaim_orphans();
         self.grace_stats
             .receipts_minted
             .fetch_add(1, Ordering::Relaxed);

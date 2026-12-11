@@ -293,6 +293,7 @@ pub struct CharFontQuery {
     pub character: EmacsChar,
     pub family: Option<String>,
     pub foundry: Option<String>,
+    pub fontset: Option<String>,
     pub weight: Option<neovm_value::display_vocab::FontWeight>,
     pub slant: Option<neovm_value::display_vocab::FontSlant>,
     pub width: Option<neovm_value::display_vocab::FontWidth>,
@@ -309,6 +310,7 @@ impl CharFontQuery {
             character: request.character,
             family: request.face.family_runtime_string_owned(),
             foundry: request.face.foundry_runtime_string_owned(),
+            fontset: request.face.fontset_runtime_string_owned(),
             weight: request.face.weight,
             slant: request.face.slant,
             width: request.face.width,
@@ -506,6 +508,18 @@ pub trait DisplayHost {
 
     fn gui_resource(&self, _query: &GuiResourceQuery) -> Option<String> {
         None
+    }
+
+    /// Enumerate platform logical system colors once per display connection open
+    /// (Win32 `Control Panel\Colors` -> `"System*"` names, GNU `src/w32fns.c:883-927`).
+    fn platform_logical_colors(&self) -> Vec<(String, (u8, u8, u8))> {
+        Vec::new()
+    }
+
+    /// Enumerate macOS `[NSColorList availableColorLists]` entries once per
+    /// Cocoa connection open (GNU `src/nsterm.m:2280-2294`).
+    fn ns_color_list_entries(&self) -> Vec<neomacs_display_protocol::NsColorEntry> {
+        Vec::new()
     }
 
     /// Refresh native preferences independently of Lisp's font adoption policy.

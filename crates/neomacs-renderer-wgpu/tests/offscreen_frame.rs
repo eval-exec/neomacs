@@ -107,7 +107,7 @@ fn probe_adapter_conversion(h: &mut Harness) -> [u8; 4] {
     let mut frame = FrameGlyphBuffer::with_size(W as f32, H as f32);
     frame.background = Color::BLUE;
     frame.background_alpha = 0.5;
-    let mut render_probe = |h: &mut Harness| {
+    let render_probe = |h: &mut Harness| {
         h.renderer.render_frame_glyphs(
             &h.view,
             &frame,
@@ -2599,7 +2599,9 @@ fn drive_banded_load(
         ImageRotation::None,
         realization,
         ImageColorContext::default(),
+        neomacs_display_protocol::ImageFontContext::Standalone,
         neomacs_display_protocol::ImageColorSymbols::empty(),
+        neomacs_display_protocol::PlatformColorMap::empty_arc(),
         ImageMaskPolicy::Preserve,
         neomacs_display_protocol::ImageAnimationPolicy::disabled(),
         ImageFrameIndex::default(),
@@ -3042,7 +3044,9 @@ fn a_failed_banded_decode_leaves_no_partial_texture() {
         ImageRotation::None,
         ImageRealization::with_device_scale(1.0, 1.0),
         ImageColorContext::default(),
+        neomacs_display_protocol::ImageFontContext::Standalone,
         neomacs_display_protocol::ImageColorSymbols::empty(),
+        neomacs_display_protocol::PlatformColorMap::empty_arc(),
         ImageMaskPolicy::Preserve,
         neomacs_display_protocol::ImageAnimationPolicy::disabled(),
         ImageFrameIndex::default(),
@@ -3411,7 +3415,9 @@ fn fractional_scale_inline_svg_keeps_its_device_pixel_stripes() {
         ImageRotation::None,
         ImageRealization::with_device_scale(1.0, scale),
         ImageColorContext::default(),
+        neomacs_display_protocol::ImageFontContext::Standalone,
         neomacs_display_protocol::ImageColorSymbols::empty(),
+        neomacs_display_protocol::PlatformColorMap::empty_arc(),
         ImageMaskPolicy::Preserve,
         neomacs_display_protocol::ImageAnimationPolicy::disabled(),
         ImageFrameIndex::default(),
@@ -3516,7 +3522,9 @@ fn bordered_inline_svg_at_fractional_scale_keeps_exact_border_and_stripes() {
         ImageRotation::None,
         ImageRealization::with_device_scale(1.0, scale),
         ImageColorContext::default(),
+        neomacs_display_protocol::ImageFontContext::Standalone,
         neomacs_display_protocol::ImageColorSymbols::empty(),
+        neomacs_display_protocol::PlatformColorMap::empty_arc(),
         ImageMaskPolicy::Preserve,
         neomacs_display_protocol::ImageAnimationPolicy::disabled(),
         ImageFrameIndex::default(),

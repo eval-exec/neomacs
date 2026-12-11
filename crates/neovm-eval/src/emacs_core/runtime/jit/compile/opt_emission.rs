@@ -55,6 +55,8 @@ pub(super) struct SsaValues {
 /// The shared leaf scaffold, borrowed for authoritative IR emission. Threading:
 /// all mutable state belongs to this compiler invocation and its FunctionBuilder.
 pub(super) struct EmitContext<'a, 'b> {
+    #[cfg(test)]
+    pub(crate) store_receipts: Option<&'a heap_inline::TestStoreReceipts>,
     pub fb: &'a mut FunctionBuilder<'b>,
     pub func: &'a ir::Func,
     pub values: &'a SsaValues,
@@ -989,7 +991,17 @@ fn shared_operation(
         (Some(class), Some(&word)) => heap_inline::StoredValueProof::Proven(word, class),
         _ => heap_inline::StoredValueProof::Dynamic,
     };
-    let store_proof = heap_inline::StoreProof { owner, value };
+    let store_proof = heap_inline::StoreProof {
+        owner,
+        value,
+        #[cfg(test)]
+        test_observation: ctx
+            .store_receipts
+            .map(|receipts| heap_inline::TestStoreObservation {
+                source_op_pc: inst.pc,
+                receipts: std::rc::Rc::clone(receipts),
+            }),
+    };
     if array_emission::has_plain_read(ctx, inst) {
         let result = array_emission::emit_plain_read(ctx, local, inst)?;
         stack.truncate(base);

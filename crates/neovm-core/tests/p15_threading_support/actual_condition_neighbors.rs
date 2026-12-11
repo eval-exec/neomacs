@@ -106,6 +106,9 @@ pub(crate) mod emacs_core {
             pub(crate) fn green_raise_pending_signal(&mut self, _: ThreadKey) -> Result<(), Flow> {
                 unreachable!("real deferred error delivery")
             }
+            pub(crate) fn maybe_quit(&mut self) -> Result<(), Flow> {
+                unreachable!("real quit poll")
+            }
             pub(crate) fn green_in_wait_condvar<R>(
                 &mut self,
                 _: super::threads::WaitCondvar,
@@ -149,6 +152,13 @@ impl Control {
 pub(crate) struct GreenSeat {
     pub(crate) condition_wait: crate::condition_wait::ConditionWait,
     pub(crate) control: Arc<Control>,
+}
+// `condition_wait.rs` asks the real Green switch whether a park would be
+// refused (`super::switch::switch_refusal`). The verdict is the scheduler's.
+pub(crate) mod switch {
+    pub(crate) fn switch_refusal(_: &super::emacs_core::eval::Context) -> Option<&'static str> {
+        unreachable!("real Green switch refusal")
+    }
 }
 pub(crate) mod api {
     pub(crate) fn mutex_depth_exhausted() -> super::emacs_core::error::Flow {

@@ -349,6 +349,9 @@ impl LeafTier {
 /// rerun-from-start, a signal), on the owning thread (`CompiledLeaf` is
 /// `!Send`), so plain `Cell`s suffice and no hot path pays anything.
 pub(crate) struct LeafObs {
+    /// Test-only compilation receipts. Never addressed by native code or present in shipping.
+    #[cfg(test)]
+    pub(crate) store_receipts: Option<super::heap_inline::TestStoreReceipts>,
     /// The `compiled_id` this leaf was cached under; 0 = built outside the
     /// cache (tests, the AOT emit path).
     pub(crate) id: u64,
@@ -417,6 +420,8 @@ impl LeafObs {
     #[doc(hidden)]
     pub fn new(entry_counted: bool) -> Box<Self> {
         Box::new(LeafObs {
+            #[cfg(test)]
+            store_receipts: None,
             id: 0,
             osr_pc: None,
             label: None,
@@ -443,6 +448,8 @@ impl LeafObs {
     #[doc(hidden)]
     pub fn emit(&self) -> LeafEmit<'_> {
         LeafEmit {
+            #[cfg(test)]
+            store_receipts: self.store_receipts.as_ref(),
             entry_counter: self.entry_counter(),
             poll_counter: self.entry_counted.then_some(&self.t2.polls),
             t2: crate::emacs_core::jit::tier2::T2Emit::of(self),
@@ -585,6 +592,8 @@ impl LeafObs {
 /// AOT leaves bake none of these ([`Self::NONE`]).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct LeafEmit<'a> {
+    #[cfg(test)]
+    pub(crate) store_receipts: Option<&'a super::heap_inline::TestStoreReceipts>,
     pub(crate) entry_counter: Option<&'a Cell<u64>>,
     pub(crate) poll_counter: Option<&'a Cell<u64>>,
     pub(crate) t2: Option<crate::emacs_core::jit::tier2::T2Emit>,
@@ -597,6 +606,8 @@ impl LeafEmit<'_> {
     /// No counter, no countdown, no baked epoch (AOT code).
     #[doc(hidden)]
     pub const NONE: LeafEmit<'static> = LeafEmit {
+        #[cfg(test)]
+        store_receipts: None,
         entry_counter: None,
         poll_counter: None,
         t2: None,

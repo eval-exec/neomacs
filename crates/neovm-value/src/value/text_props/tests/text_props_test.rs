@@ -1210,6 +1210,150 @@ fn adjust_delete_shrinks_spanning_interval() {
 }
 
 #[test]
+fn erase_and_insert_interval_arena_stays_bounded_for_a_million_rounds() {
+    crate::test_utils::init_test_tracing();
+    let mut table = TextPropertyTable::new();
+    let face = Value::symbol("face");
+    let bold = Value::symbol("bold");
+
+    for _ in 0..1_000_000 {
+        delete_char_range(&mut table, 0, 3);
+        assert!(table.intervals.nodes.is_empty(), "erase releases all slots");
+        insert_chars_at(&mut table, 0, 3);
+        put_chars(&mut table, 0, 3, face, bold);
+        assert_eq!(table.intervals.nodes.len(), 1);
+    }
+    assert_eq!(get_at_char(&table, 2, face), Some(bold));
+}
+
+#[test]
+fn property_churn_and_partial_delete_reuse_interval_slots() {
+    crate::test_utils::init_test_tracing();
+    let mut table = TextPropertyTable::new();
+    let face = Value::symbol("face");
+    let fontified = Value::symbol("fontified");
+    let bold = Value::symbol("bold");
+    let italic = Value::symbol("italic");
+    put_chars(&mut table, 0, 16, face, bold);
+
+    for _ in 0..4_096 {
+        put_chars(&mut table, 4, 8, fontified, Value::T);
+        assert!(remove_chars(&mut table, 4, 8, fontified));
+        insert_chars_at(&mut table, 16, 4);
+        put_chars(&mut table, 16, 20, face, italic);
+        assert_eq!(get_at_char(&table, 17, face), Some(italic));
+        delete_char_range(&mut table, 16, 20);
+        assert!(
+            table.intervals.nodes.len() <= 8,
+            "partial edits reuse slots"
+        );
+    }
+    assert_eq!(get_at_char(&table, 5, face), Some(bold));
+    assert_eq!(get_at_char(&table, 5, fontified), None);
+    assert_eq!(get_at_char(&table, 16, face), None);
+}
+
+#[test]
+fn sparse_interval_arena_compacts_after_partial_delete() {
+    crate::test_utils::init_test_tracing();
+    let mut table = TextPropertyTable::new();
+    let face = Value::symbol("face");
+    let bold = Value::symbol("bold");
+    let italic = Value::symbol("italic");
+    for i in 0..512 {
+        let value = if i % 2 == 0 { bold } else { italic };
+        put_chars(&mut table, i, i + 1, face, value);
+    }
+    assert!(table.intervals.nodes.len() >= 512);
+    assert_eq!(get_at_char(&table, 511, face), Some(italic));
+
+    delete_char_range(&mut table, 1, 511);
+
+    assert!(
+        table.intervals.nodes.len() <= 6,
+        "sparse arena releases dead slots"
+    );
+    assert_eq!(get_at_char(&table, 0, face), Some(bold));
+    assert_eq!(get_at_char(&table, 1, face), Some(italic));
+    assert_eq!(get_at_char(&table, 2, face), None);
+}
+
+#[test]
+fn partial_render_reuses_interval_arena_and_preserves_header() {
+    crate::test_utils::init_test_tracing();
+    const ROWS: usize = 100;
+    const ROW_LEN: usize = 6;
+    let mut table = TextPropertyTable::new();
+    let face = Value::symbol("face");
+    let row_property = Value::symbol("row");
+    let header = Value::symbol("header");
+    let faces = [Value::symbol("bold"), Value::symbol("italic")];
+    insert_chars_at(&mut table, 0, 1);
+    put_chars(&mut table, 0, 1, face, header);
+
+    let render = |table: &mut TextPropertyTable| {
+        for (row, start) in (1..).step_by(ROW_LEN).take(ROWS).enumerate() {
+            insert_chars_at(table, start, ROW_LEN);
+            put_chars(
+                table,
+                start,
+                start + ROW_LEN,
+                face,
+                faces[row % faces.len()],
+            );
+            put_chars(
+                table,
+                start,
+                start + ROW_LEN,
+                row_property,
+                Value::fixnum(row as i64),
+            );
+        }
+    };
+
+    render(&mut table);
+    for _ in 0..200 {
+        delete_char_range(&mut table, 1, 1 + ROWS * ROW_LEN);
+        assert_eq!(table.intervals.live_node_count(), 1);
+        assert!(table.intervals.nodes.len() <= 3);
+        assert_eq!(get_at_char(&table, 0, face), Some(header));
+        render(&mut table);
+        assert_eq!(table.intervals.live_node_count(), ROWS + 1);
+        assert!(table.intervals.nodes.len() <= 3 * (ROWS + 1));
+    }
+
+    table.assert_tree_invariants_for_test();
+    for row in 0..ROWS {
+        let pos = 1 + row * ROW_LEN + 2;
+        assert_eq!(
+            get_at_char(&table, pos, row_property),
+            Some(Value::fixnum(row as i64))
+        );
+    }
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn retired_interval_id_rejects_reused_and_compacted_slots() {
+    let mut tree = IntervalTree::default();
+    let create_node = || IntervalNode::new(CharLen::new(1), CharPos0::ZERO, Value::T);
+    let retired = tree.push_node(create_node());
+    tree.recycle_unlinked_node(retired);
+    let reused = tree.push_node(create_node());
+    assert_eq!(retired.0, reused.0);
+    assert_ne!(retired, reused);
+    assert!(std::panic::catch_unwind(|| &tree.nodes[retired]).is_err());
+
+    tree.root = Some(reused);
+    tree.compact(1);
+    let compacted = tree.root.unwrap();
+    assert_eq!(reused.0, compacted.0);
+    assert_ne!(reused, compacted);
+    assert!(std::panic::catch_unwind(|| tree.linked(reused)).is_err());
+    assert_eq!(tree.nodes[compacted].total_length, CharLen::new(1));
+}
+
+#[test]
 fn adjust_delete_inside_one_interval_does_not_create_raw_boundary() {
     crate::test_utils::init_test_tracing();
     let mut table = TextPropertyTable::new();

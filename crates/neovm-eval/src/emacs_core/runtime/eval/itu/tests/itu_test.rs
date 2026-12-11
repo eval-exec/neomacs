@@ -174,6 +174,75 @@ fn zero_observable_leaks_and_error_data_identity() {
 }
 
 #[test]
+fn quoted_payload_mutation_preserves_compiled_entry_and_literal_identity() {
+    let mut ctx = new_itu_ctx(ItuMode::Verify, ItuTrigger::Call1);
+    let definition = r#"(fset 'itu-quoted-payload
+                 (eval '(function (lambda () '(old tail))) t))"#;
+    let first_call = "(setq itu-quoted-payload-object (itu-quoted-payload))";
+    let repeated_call = "(eq itu-quoted-payload-object (itu-quoted-payload))";
+    let mutation_probe = r#"(progn
+                 (setcar itu-quoted-payload-object 'new)
+                 (list (car itu-quoted-payload-object)
+                       (eq itu-quoted-payload-object (itu-quoted-payload))
+                       (car (itu-quoted-payload))))"#;
+    eval_str(&mut ctx, definition);
+    ctx.clear_itu_cache_for_test();
+
+    assert_eq!(eval_str(&mut ctx, first_call), "(old tail)");
+    assert!(ctx.itu_stats_for_test().compiled >= 1);
+    assert_eq!(ctx.itu_compiled_count_for_test(), 1);
+    assert_eq!(eval_str(&mut ctx, repeated_call), "t");
+    let before = ctx.itu_stats_for_test();
+    assert!(before.cache_hits >= 1);
+
+    let neo = eval_str(&mut ctx, mutation_probe);
+    assert_eq!(neo, "(new t new)");
+    let after = ctx.itu_stats_for_test();
+    let mode = neomacs_test_oracle::gnu::OracleMode::from_env()
+        .expect("valid explicit oracle mode for quoted-payload comparison");
+    eprintln!("ITU quoted payload: mode={mode:?}, Neo={neo:?}, before={before:?}, after={after:?}");
+    match mode {
+        neomacs_test_oracle::gnu::OracleMode::Snapshot => {
+            eprintln!("ITU quoted payload: UNATTESTED snapshot; all Context assertions still run");
+        }
+        neomacs_test_oracle::gnu::OracleMode::Verify
+        | neomacs_test_oracle::gnu::OracleMode::Live => {
+            let oracle = crate::test_utils::gnu_oracle();
+            let owner = crate::test_utils::CanonicalTestSpawn::new("itu-quoted-payload");
+            let form =
+                format!("(progn {definition} {first_call} {repeated_call} {mutation_probe})");
+            let printed_form = format!("(prin1 {form})");
+            let output = owner
+                .gnu_probe_command()
+                .args(["--batch", "--quick", "--eval", &printed_form])
+                .output()
+                .expect("run checked GNU quoted-payload comparison");
+            assert!(
+                output.status.success(),
+                "GNU quoted-payload comparison failed: {output:?}"
+            );
+            let gnu = String::from_utf8(output.stdout).expect("GNU printed UTF-8 result");
+            eprintln!(
+                "ITU quoted payload GNU: {}\n{}\nform={form}\nGNU={:?}, Neo={neo:?}, compiled_before={}, compiled_after={}",
+                oracle.stamp(),
+                oracle.recipe_check_output(),
+                gnu.trim(),
+                before.compiled,
+                after.compiled,
+            );
+            assert_eq!(gnu.trim(), neo);
+        }
+        neomacs_test_oracle::gnu::OracleMode::Refresh => {
+            panic!("quoted-payload comparison requires snapshot, verify or live, never refresh");
+        }
+    }
+    assert_eq!(after.cons_invalidations - before.cons_invalidations, 0);
+    assert_eq!(after.compiled, before.compiled);
+    assert_eq!(after.cache_hits - before.cache_hits, 2);
+    assert_eq!(ctx.itu_compiled_count_for_test(), 1);
+}
+
+#[test]
 fn live_invalidation_on_defvar_fset_and_setcar() {
     let mut ctx = new_itu_ctx(ItuMode::Verify, ItuTrigger::Call1);
     let out = eval_str(
@@ -447,4 +516,846 @@ fn bytecode_driver_keeps_live_itu_tracking_after_mode_override_off() {
     assert_eq!(ctx.itu.mode(), ItuMode::Off);
     assert!(ctx.itu_stats_for_test().compiled >= 1);
     assert!(ctx.itu.active_frames_is_empty());
+}
+
+#[test]
+fn quoted_spine_mutation_invalidates_via_world_sink() {
+    let mut ctx = new_itu_ctx(ItuMode::Verify, ItuTrigger::Call1);
+    eval_str(
+        &mut ctx,
+        r#"(fset 'itu-quote-spine (eval '(function (lambda () (quote (old tail)))) t))"#,
+    );
+    ctx.clear_itu_cache_for_test();
+
+    assert_eq!(eval_str(&mut ctx, "(itu-quote-spine)"), "(old tail)");
+    assert_eq!(ctx.itu_compiled_count_for_test(), 1);
+    let before_stats = ctx.itu_stats_for_test();
+    let before_sink = ctx.itu_sink_stats_for_test();
+    assert_eq!(before_sink.cons_invalidations, 0);
+    assert_eq!(before_sink.active_reservations, 0);
+
+    // Mutate the `(quote ...)` spine cell `(cdr qform)` itself: this changes
+    // what literal object the compiled code returns and MUST invalidate via the
+    // World-owned ConsWriteSink.
+    eval_str(
+        &mut ctx,
+        r#"(let* ((body (aref (symbol-function 'itu-quote-spine) 1))
+                  (qform (car body)))
+             (setcar (cdr qform) '(replaced)))"#,
+    );
+    let after_mut_sink = ctx.itu_sink_stats_for_test();
+    assert!(after_mut_sink.prepared_reserved >= 1);
+    assert!(after_mut_sink.premarked >= 1);
+    assert!(after_mut_sink.published >= 1);
+    assert!(after_mut_sink.cons_invalidations >= 1);
+    assert_eq!(after_mut_sink.active_reservations, 0);
+
+    assert_eq!(eval_str(&mut ctx, "(itu-quote-spine)"), "(replaced)");
+    assert!(ctx.itu_stats_for_test().compiled > before_stats.compiled);
+}
+
+#[test]
+fn same_world_special_declaration_transitions_recompile_and_match_gnu() {
+    let mut ctx = new_itu_ctx(ItuMode::Verify, ItuTrigger::Call1);
+    let definition = r#"(progn
+        (internal-make-var-non-special 'itu-epoch-local)
+        (setq itu-epoch-local 40)
+        (fset 'itu-epoch-fn
+              (eval '(function
+                      (lambda ()
+                        (let ((itu-epoch-local 3))
+                          (symbol-value 'itu-epoch-local)))) t)))"#;
+    let call = "(itu-epoch-fn)";
+    let declare = "(defvar itu-epoch-local 40)";
+    let undeclare = "(internal-make-var-non-special 'itu-epoch-local)";
+    eval_str(&mut ctx, definition);
+    ctx.clear_itu_cache_for_test();
+    let lexical = eval_str(&mut ctx, call);
+    assert_eq!(lexical, "40");
+    assert_eq!(eval_str(&mut ctx, call), "40");
+    let before = ctx.itu_stats_for_test();
+    assert!(before.cache_hits >= 1);
+    let lexical_epoch = ctx.obarray.special_var_epoch();
+    eval_str(&mut ctx, declare);
+    assert_ne!(ctx.obarray.special_var_epoch(), lexical_epoch);
+    let dynamic = eval_str(&mut ctx, call);
+    assert_eq!(dynamic, "3");
+    let after_declare = ctx.itu_stats_for_test();
+    assert!(after_declare.compiled > before.compiled);
+    assert!(after_declare.epoch_invalidations > before.epoch_invalidations);
+    let dynamic_epoch = ctx.obarray.special_var_epoch();
+    eval_str(&mut ctx, undeclare);
+    assert_ne!(ctx.obarray.special_var_epoch(), dynamic_epoch);
+    let lexical_again = eval_str(&mut ctx, call);
+    assert_eq!(lexical_again, "40");
+    let after = ctx.itu_stats_for_test();
+    assert!(after.compiled > after_declare.compiled);
+    assert!(after.epoch_invalidations > after_declare.epoch_invalidations);
+    let neo = format!("({lexical} {dynamic} {lexical_again})");
+    let form = format!(
+        "(progn {definition} (let ((before {call})) {declare} (let ((special {call})) {undeclare} (list before special {call}))))"
+    );
+    let mode = neomacs_test_oracle::gnu::OracleMode::from_env()
+        .expect("valid explicit declaration oracle mode");
+    match mode {
+        neomacs_test_oracle::gnu::OracleMode::Snapshot => {
+            eprintln!("ITU declaration transitions: UNATTESTED snapshot; form={form}; Neo={neo}");
+        }
+        neomacs_test_oracle::gnu::OracleMode::Verify
+        | neomacs_test_oracle::gnu::OracleMode::Live => {
+            let oracle = crate::test_utils::gnu_oracle();
+            let owner = crate::test_utils::CanonicalTestSpawn::new("itu-declaration-transitions");
+            let printed_form = format!("(prin1 {form})");
+            let output = owner
+                .gnu_probe_command()
+                .args(["--batch", "--quick", "--eval", &printed_form])
+                .output()
+                .expect("checked GNU declaration transitions");
+            assert!(
+                output.status.success(),
+                "GNU declaration transitions: {output:?}"
+            );
+            let gnu = String::from_utf8(output.stdout).expect("GNU printed UTF-8");
+            eprintln!(
+                "ITU declaration transitions GNU: {}\n{}\nform={form}\nGNU={:?}, Neo={neo}; before={before:?}; after={after:?}",
+                oracle.stamp(),
+                oracle.recipe_check_output(),
+                gnu.trim(),
+            );
+            assert_eq!(gnu.trim(), neo);
+        }
+        neomacs_test_oracle::gnu::OracleMode::Refresh => {
+            panic!(
+                "declaration transition comparison requires snapshot, verify or live, never refresh"
+            );
+        }
+    }
+}
+
+#[test]
+fn world_b_initialization_preserves_world_a_compiled_declaration_epoch() {
+    use std::sync::mpsc;
+
+    let (start_b, wait_for_a) = mpsc::channel();
+    let (b_ready, wait_for_b) = mpsc::channel();
+    let (finish_b, hold_b) = mpsc::channel();
+    let thread_b = std::thread::spawn(move || {
+        wait_for_a.recv().expect("World A compiled");
+        let ctx_b = new_itu_ctx(ItuMode::Off, ItuTrigger::Call1);
+        b_ready.send(()).expect("World B initialized");
+        hold_b.recv().expect("World A checked cache");
+        drop(ctx_b);
+    });
+
+    let mut ctx_a = new_itu_ctx(ItuMode::Verify, ItuTrigger::Call1);
+    eval_str(
+        &mut ctx_a,
+        "(fset 'itu-epoch-a (eval '(function (lambda () (let ((x 1)) (+ x 10)))) t))",
+    );
+    ctx_a.clear_itu_cache_for_test();
+    assert_eq!(eval_str(&mut ctx_a, "(itu-epoch-a)"), "11");
+    assert_eq!(ctx_a.itu_compiled_count_for_test(), 1);
+    let before = ctx_a.itu_stats_for_test();
+    let epoch_before = ctx_a.obarray.special_var_epoch();
+    start_b.send(()).expect("start World B initialization");
+    wait_for_b.recv().expect("World B is live");
+    let epoch_after = ctx_a.obarray.special_var_epoch();
+    let result = eval_str(&mut ctx_a, "(itu-epoch-a)");
+    let after = ctx_a.itu_stats_for_test();
+    // Retire the peer before asserting, including on the expected RED path.
+    finish_b.send(()).expect("release World B");
+    thread_b.join().expect("World B thread succeeded");
+
+    assert_eq!(result, "11");
+    assert_eq!(ctx_a.itu_sink_stats_for_test().cons_invalidations, 0);
+    assert_eq!(ctx_a.itu_sink_stats_for_test().prepared_reserved, 0);
+    assert_eq!(ctx_a.itu_sink_stats_for_test().active_reservations, 0);
+    assert_eq!(
+        after.cache_hits,
+        before.cache_hits + 1,
+        "special epoch {epoch_before} -> {epoch_after}; before={before:?}; after={after:?}",
+    );
+    assert_eq!(epoch_after, epoch_before);
+    assert_eq!(after.compiled, before.compiled);
+    assert_eq!(after.epoch_invalidations, before.epoch_invalidations);
+}
+
+#[test]
+fn two_world_isolation_unengaged_peer_and_separate_sinks() {
+    use std::sync::{Arc, Barrier};
+
+    // Each OS thread owns its own independent World and TaggedHeap. Synchronize
+    // both Worlds across three phases to verify per-World sink isolation while
+    // both heaps are simultaneously live.
+    let phase1_a_engaged = Arc::new(Barrier::new(2));
+    let phase2_b_unengaged_done = Arc::new(Barrier::new(2));
+    let phase3_b_engaged = Arc::new(Barrier::new(2));
+    let phase4_a_mutated = Arc::new(Barrier::new(2));
+
+    let b1 = Arc::clone(&phase1_a_engaged);
+    let b2 = Arc::clone(&phase2_b_unengaged_done);
+    let b3 = Arc::clone(&phase3_b_engaged);
+    let b4 = Arc::clone(&phase4_a_mutated);
+
+    let thread_b = std::thread::spawn(move || {
+        let mut ctx_b = new_itu_ctx(ItuMode::Off, ItuTrigger::Call1);
+        b1.wait();
+        assert!(!ctx_b.tagged_heap.is_itu_cons_engaged());
+
+        // Phase 2: mutate cons cells in unengaged World B while World A is engaged.
+        let b_out = eval_str(
+            &mut ctx_b,
+            r#"(let ((p (cons 'a 'b)))
+                 (setcar p 'x)
+                 (setcdr p 'y)
+                 p)"#,
+        );
+        assert_eq!(b_out, "(x . y)");
+        b2.wait();
+
+        // Phase 3: engage World B as well and compile a function in World B.
+        ctx_b.set_itu_mode_for_test(Some(ItuMode::Verify));
+        eval_str(
+            &mut ctx_b,
+            r#"(fset 'itu-iso-b (eval '(function (lambda () (let ((x 2)) (+ x 20)))) t))"#,
+        );
+        ctx_b.clear_itu_cache_for_test();
+        assert_eq!(eval_str(&mut ctx_b, "(itu-iso-b)"), "22");
+        assert!(ctx_b.tagged_heap.is_itu_cons_engaged());
+        let b_hits_before = ctx_b.itu_stats_for_test().cache_hits;
+        b3.wait();
+
+        // Phase 4: after World A mutates its own watched cell, World B's sink
+        // and cache must remain completely untouched.
+        b4.wait();
+        assert_eq!(ctx_b.itu_sink_stats_for_test().cons_invalidations, 0);
+        assert_eq!(ctx_b.itu_sink_stats_for_test().prepared_reserved, 0);
+        assert_eq!(eval_str(&mut ctx_b, "(itu-iso-b)"), "22");
+        assert_eq!(ctx_b.itu_stats_for_test().cache_hits, b_hits_before + 1);
+    });
+
+    let mut ctx_a = new_itu_ctx(ItuMode::Verify, ItuTrigger::Call1);
+    eval_str(
+        &mut ctx_a,
+        r#"(fset 'itu-iso-a (eval '(function (lambda () (let ((x 1)) (+ x 10)))) t))"#,
+    );
+    ctx_a.clear_itu_cache_for_test();
+    assert_eq!(eval_str(&mut ctx_a, "(itu-iso-a)"), "11");
+    assert!(ctx_a.tagged_heap.is_itu_cons_engaged());
+    phase1_a_engaged.wait();
+
+    // Wait for World B's unengaged mutations; World A's sink must stay quiet.
+    phase2_b_unengaged_done.wait();
+    assert_eq!(ctx_a.itu_sink_stats_for_test().prepared_reserved, 0);
+    assert_eq!(ctx_a.itu_sink_stats_for_test().cons_invalidations, 0);
+    assert_eq!(ctx_a.itu_sink_stats_for_test().active_reservations, 0);
+    let a_hits_before = ctx_a.itu_stats_for_test().cache_hits;
+    assert_eq!(eval_str(&mut ctx_a, "(itu-iso-a)"), "11");
+    assert_eq!(ctx_a.itu_stats_for_test().cache_hits, a_hits_before + 1);
+
+    // Wait for World B to engage, then mutate World A's watched body cons.
+    phase3_b_engaged.wait();
+    eval_str(
+        &mut ctx_a,
+        r#"(let ((body (aref (symbol-function 'itu-iso-a) 1)))
+             (setcar (cdr (cdr (nth 2 (car body)))) 100))"#,
+    );
+    assert!(ctx_a.itu_sink_stats_for_test().cons_invalidations >= 1);
+    assert_eq!(eval_str(&mut ctx_a, "(itu-iso-a)"), "101");
+    phase4_a_mutated.wait();
+
+    thread_b.join().expect("World B thread succeeded");
+}
+
+#[test]
+fn world_itu_write_state_reservation_overflow_and_u64_max_saturation() {
+    use super::write_state::{RESERVATION_RING_CAP, WorldItuWriteState};
+    use neovm_value::tagged::mutate::{ConsPrepareDecision, ConsSlot, ConsWriteRoute};
+
+    let state = WorldItuWriteState::new();
+    let watched_addr = 0x1000usize;
+    let unwatched_addr = 0x2000usize;
+    let proto = state.register_proto(vec![watched_addr]);
+    assert!(!state.is_proto_invalidated(&proto));
+    assert_eq!(
+        state.hook_prepare(unwatched_addr, ConsSlot::Car),
+        ConsPrepareDecision::Unwatched
+    );
+
+    // Exhaust all RESERVATION_RING_CAP slots.
+    let mut tickets = Vec::with_capacity(RESERVATION_RING_CAP);
+    for _ in 0..RESERVATION_RING_CAP {
+        match state.hook_prepare(watched_addr, ConsSlot::Car) {
+            ConsPrepareDecision::Watched(ConsWriteRoute::Reserved(ticket)) => {
+                tickets.push(ticket);
+            }
+            other => panic!("expected Reserved ticket, got {other:?}"),
+        }
+    }
+    assert_eq!(
+        state.stats_snapshot().active_reservations,
+        RESERVATION_RING_CAP
+    );
+
+    // 65th concurrent reservation must take the Overflow route.
+    assert_eq!(
+        state.hook_prepare(watched_addr, ConsSlot::Cdr),
+        ConsPrepareDecision::Watched(ConsWriteRoute::Overflow)
+    );
+    assert_eq!(state.stats_snapshot().prepared_overflow, 1);
+
+    // Overflow bump increments overflow_gen, premarks subscribers, and tracks
+    // active_overflow_writers until complete_overflow closes the interval.
+    state.hook_bump_overflow(watched_addr, ConsSlot::Cdr);
+    assert_eq!(state.overflow_gen(), 1);
+    assert_eq!(state.stats_snapshot().active_overflow_writers, 1);
+    assert!(state.is_proto_invalidated(&proto));
+    state.hook_complete_overflow(watched_addr, ConsSlot::Cdr);
+    assert_eq!(state.stats_snapshot().active_overflow_writers, 0);
+    assert_eq!(state.stats_snapshot().overflow_bumps, 1);
+    assert_eq!(state.stats_snapshot().overflow_completions, 1);
+
+    // Drain held tickets (half cancel, half premark+publish) and verify ring recycles.
+    for (i, ticket) in tickets.into_iter().enumerate() {
+        if i % 2 == 0 {
+            state.hook_cancel(ticket);
+        } else {
+            state.hook_premark(watched_addr, ConsSlot::Car, ticket);
+            state.hook_publish(watched_addr, ConsSlot::Car, ticket);
+        }
+    }
+    assert_eq!(state.stats_snapshot().active_reservations, 0);
+    let recycled = state.hook_prepare(watched_addr, ConsSlot::Car);
+    let ConsPrepareDecision::Watched(ConsWriteRoute::Reserved(ticket)) = recycled else {
+        panic!("expected recycled Reserved ticket, got {recycled:?}");
+    };
+    state.hook_cancel(ticket);
+    assert_eq!(state.stats_snapshot().active_reservations, 0);
+
+    // AM2 r6 N6: overflow_gen saturates at u64::MAX and never wraps to 0.
+    state.set_overflow_gen_for_test(u64::MAX - 1);
+    state.hook_bump_overflow(watched_addr, ConsSlot::Car);
+    assert_eq!(state.overflow_gen(), u64::MAX);
+    state.hook_bump_overflow(watched_addr, ConsSlot::Car);
+    assert_eq!(state.overflow_gen(), u64::MAX);
+    state.hook_complete_overflow(watched_addr, ConsSlot::Car);
+    state.hook_complete_overflow(watched_addr, ConsSlot::Car);
+    assert_eq!(state.stats_snapshot().active_overflow_writers, 0);
+
+    // After saturating at u64::MAX, even a newly registered proto is fail-closed.
+    let post_sat = state.register_proto(vec![watched_addr]);
+    assert!(state.is_proto_invalidated(&post_sat));
+}
+
+#[test]
+fn c3_1_green_owners_share_world_tagged_heap_and_cons_write_sink() {
+    use crate::emacs_core::eval::ThreadingMode;
+    use crate::emacs_core::subr::SubrSpec;
+
+    fn probe_world_heap(ctx: &mut Context) -> EvalResult {
+        let heap_id = ctx.tagged_heap.tagged_heap_identity();
+        let heap_ptr = ctx.tagged_heap.heap_root().as_ptr() as usize;
+        let write_state_ptr = ctx.world_lease().itu_write_state()
+            as *const super::write_state::WorldItuWriteState as usize;
+        Ok(Value::string(format!(
+            "{heap_id:?}|0x{heap_ptr:x}|0x{write_state_ptr:x}"
+        )))
+    }
+
+    // Run on a fresh OS thread so no other Context heap is installed.
+    std::thread::spawn(|| {
+        let mut ctx = Context::new_with_threading(
+            ThreadingMode::Green,
+            crate::test_utils::unit_runtime(),
+        );
+        ctx.set_itu_mode_for_test(Some(ItuMode::Verify));
+        ctx.set_itu_trigger_for_test(Some(ItuTrigger::Call1));
+        ctx.register_subr(SubrSpec::fixed0("itu-green-heap-probe", probe_world_heap));
+
+        eval_str(
+            &mut ctx,
+            r#"(fset 'itu-green-fn (eval '(function (lambda () (let ((x 1)) (+ x 10)))) t))"#,
+        );
+        ctx.clear_itu_cache_for_test();
+        assert_eq!(eval_str(&mut ctx, "(itu-green-fn)"), "11");
+        assert!(ctx.tagged_heap.is_itu_cons_engaged());
+
+        let main_probe = eval_str(&mut ctx, "(itu-green-heap-probe)");
+        let worker_probe = eval_str(
+            &mut ctx,
+            r#"(thread-join
+                 (make-thread
+                   (lambda ()
+                     (let ((info (itu-green-heap-probe))
+                           (body (aref (symbol-function 'itu-green-fn) 1)))
+                       ;; Mutate a watched cons from the Green worker thread:
+                       ;; shares World's TaggedHeap and notifies the same sink
+                       ;; without ForeignHeap.
+                       (setcar (cdr (cdr (nth 2 (car body)))) 200)
+                       info))))"#,
+        );
+        assert_eq!(
+            worker_probe, main_probe,
+            "Green worker Context must share World's HeapIdentity, TaggedHeap pointer, and WorldItuWriteState"
+        );
+        assert!(ctx.itu_sink_stats_for_test().cons_invalidations >= 1);
+        assert_eq!(ctx.itu_sink_stats_for_test().active_reservations, 0);
+        assert_eq!(eval_str(&mut ctx, "(itu-green-fn)"), "201");
+    })
+    .join()
+    .expect("C3-1 Green thread test succeeded");
+}
+
+#[test]
+fn c3_2_lisp_reachable_cons_mutations_under_itu_never_hit_foreign_heap_and_match_gnu() {
+    let mut ctx = new_itu_ctx(ItuMode::Verify, ItuTrigger::Call1);
+    let form = r#"(progn
+        (fset 'itu-c3-quote (eval '(function (lambda () '(q1 q2))) t))
+        (fset 'itu-c3-code (eval '(function (lambda () (+ 1 2))) t))
+        (let* ((fresh (cons 'a 'b))
+               (lst (list 1 2 3))
+               (q (itu-c3-quote))
+               (c1 (itu-c3-code))
+               (body (aref (symbol-function 'itu-c3-code) 1))
+               (raw '(lambda () (+ 10 20)))
+               (r1 (funcall raw)))
+          (setcar fresh 'a2)
+          (setcdr fresh 'b2)
+          (setcar (cdr lst) 22)
+          (setcdr (cdr lst) '(33))
+          (setcar q 'q1-mut)
+          (setcdr q '(q2-mut))
+          (setcar (cdr (car body)) 100)
+          (setcar (cdr (car (cdr (cdr raw)))) 1000)
+          (put 'itu-c3-plist-sym 'k1 'v1)
+          (setcdr (symbol-plist 'itu-c3-plist-sym) '(v1-mut))
+          (list fresh
+                lst
+                (itu-c3-quote)
+                (eq q (itu-c3-quote))
+                c1
+                (itu-c3-code)
+                r1
+                (funcall raw)
+                (get 'itu-c3-plist-sym 'k1))))"#;
+
+    let neo = eval_str(&mut ctx, form);
+    assert!(ctx.tagged_heap.is_itu_cons_engaged());
+    assert_eq!(
+        neo,
+        "((a2 . b2) (1 22 33) (q1-mut q2-mut) t 3 102 30 1020 v1-mut)"
+    );
+    assert_eq!(ctx.itu_sink_stats_for_test().active_reservations, 0);
+
+    let mode = neomacs_test_oracle::gnu::OracleMode::from_env()
+        .expect("valid explicit oracle mode for C3-2 comparison");
+    match mode {
+        neomacs_test_oracle::gnu::OracleMode::Snapshot => {
+            eprintln!("ITU C3-2: UNATTESTED snapshot; Neo={neo:?}");
+        }
+        neomacs_test_oracle::gnu::OracleMode::Verify
+        | neomacs_test_oracle::gnu::OracleMode::Live => {
+            let oracle = crate::test_utils::gnu_oracle();
+            let owner = crate::test_utils::CanonicalTestSpawn::new("itu-c3-2-reachable-cons");
+            let printed_form = format!("(prin1 {form})");
+            let output = owner
+                .gnu_probe_command()
+                .args(["--batch", "--quick", "--eval", &printed_form])
+                .output()
+                .expect("run checked GNU C3-2 comparison");
+            assert!(
+                output.status.success(),
+                "GNU C3-2 comparison failed: {output:?}"
+            );
+            let gnu = String::from_utf8(output.stdout).expect("GNU printed UTF-8 result");
+            eprintln!(
+                "ITU C3-2 GNU: {}\n{}\nform={form}\nGNU stdout={gnu:?}\nNeo={neo}",
+                oracle.stamp(),
+                oracle.recipe_check_output(),
+            );
+            assert_eq!(gnu.trim(), neo);
+        }
+        neomacs_test_oracle::gnu::OracleMode::Refresh => {
+            panic!("C3-2 comparison requires snapshot, verify or live, never refresh");
+        }
+    }
+}
+
+#[cfg(feature = "jit")]
+#[derive(Clone, Copy, Debug)]
+enum M3ConsStoreFixture {
+    Handcrafted,
+    GnuCompiledDup,
+}
+
+#[test]
+#[cfg(feature = "jit")]
+fn m3_p10_jit_cons_stores_under_engaged_itu_all_reach_shim_and_notify_sink() {
+    m3_p10_cons_stores_with_exact_opt_fixture(M3ConsStoreFixture::Handcrafted);
+}
+
+#[test]
+#[cfg(feature = "jit")]
+fn m3_p10_gnu_compiled_dup_cons_store_under_engaged_itu_reaches_shim_and_notifies_sink() {
+    m3_p10_cons_stores_with_exact_opt_fixture(M3ConsStoreFixture::GnuCompiledDup);
+}
+
+#[cfg(feature = "jit")]
+fn m3_p10_cons_stores_with_exact_opt_fixture(fixture: M3ConsStoreFixture) {
+    use crate::emacs_core::bytecode::ByteCodeFunctionExt;
+    use crate::emacs_core::bytecode::opcode::Op;
+    use crate::emacs_core::bytecode::value_api::TaggedValueBytecodeExt;
+    use crate::emacs_core::jit::compile::opt_census::SelectedTier;
+    use neovm_value::intern::intern;
+    use neovm_value::tagged::gc::{BarrierWindow, neovm_jit_unobserved_collection_owner};
+    use neovm_value::tagged::value::TAG_MASK;
+
+    let (proof_name, expected_raw, expected_ops, expected_depth, expected_store_pc): (
+        &str,
+        &[u8],
+        &[Op],
+        usize,
+        usize,
+    ) = match fixture {
+        M3ConsStoreFixture::Handcrafted => (
+            "p10-bc-opt-unknown-cons-setcar-fixnum",
+            &[192, 160, 135],
+            &[Op::Constant(0), Op::Setcar, Op::Return],
+            2,
+            1,
+        ),
+        M3ConsStoreFixture::GnuCompiledDup => (
+            "p10-bc-opt-gnu-compiled-dup-setcar-fixnum",
+            &[137, 192, 160, 135],
+            &[Op::Dup, Op::Constant(0), Op::Setcar, Op::Return],
+            3,
+            2,
+        ),
+    };
+
+    // 1. Start with ITU Off and warm seven ordinary hot-JIT controls.
+    //    Compile a separate straightline fixture with an exact Opt witness below.
+    let mut ctx = new_itu_ctx(ItuMode::Off, ItuTrigger::Call1);
+    eval_str(
+        &mut ctx,
+        r#"(progn
+             (defvar itu-p10-blv 0)
+             (make-variable-buffer-local 'itu-p10-blv)
+             (setq itu-p10-blv 1)
+             (setq itu-p10-dummy (cons 'd1 'd2))
+             (setq itu-p10-cell (cons 'init-a 'init-b))
+             ;; 2-arg (c v): setcar (160) / setcdr (161)
+             (fset 'p10-bc-setcar (make-byte-code 514 (unibyte-string 1 1 160 135) [] 6))
+             (fset 'p10-bc-setcdr (make-byte-code 514 (unibyte-string 1 1 161 135) [] 6))
+             ;; 1-arg (c): proven fixnum setcar (160) / setcdr (161)
+             (fset 'p10-bc-setcar-fixnum (make-byte-code 257 (unibyte-string 137 192 160 135) [42] 6))
+             (fset 'p10-bc-setcdr-fixnum (make-byte-code 257 (unibyte-string 137 192 161 135) [99] 6))
+             ;; 1-arg (v): BLV varset and BLV varbind + unbind
+             (fset 'p10-bc-blv-set (make-byte-code 257 (unibyte-string 137 16 8 135) [itu-p10-blv] 6))
+             (fset 'p10-bc-blv-let (make-byte-code 257 (unibyte-string 137 24 8 41 135) [itu-p10-blv] 6))
+             ;; 1-arg (xs): looping hot-JIT control. Its generic warm-up is not
+             ;; an exact Opt witness; the separate straightline fixture is.
+             ;;   0:137 dup; 1:58 consp; 2..4:131 13 0 goto-if-nil 13;
+             ;;   5:137 dup; 6:192 const 77; 7:160 setcar; 8:136 discard;
+             ;;   9:65 cdr; 10..12:130 0 0 goto 0; 13:135 return
+             (fset 'p10-bc-opt-guarded-setcar
+                   (make-byte-code 257
+                     (unibyte-string 137 58 131 13 0 137 192 160 136 65 130 0 0 135)
+                     [77] 6))
+             ;; Separate straightline unknown-cons + 77 fixture. Initial stack [c].
+             ;; Raw GNU byte / executable op PC:
+             ;;   0 / 0: 192 Constant(0), [c] -> [c, 77]
+             ;;   1 / 1: 160 Setcar,      [c, 77] -> [77]
+             ;;   2 / 2: 135 Return,      result 77
+             ;; The owner has no prior consp branch/refinement that could erase
+             ;; the explicit adjacent CheckType(CONS) emitted for Setcar.
+             (fset 'p10-bc-opt-unknown-cons-setcar-fixnum
+                   (make-byte-code 257 (unibyte-string 192 160 135) [77] 2))
+             ;; Exact GNU-compiled duplicate form captured by the attested oracle.
+             ;; Initial stack [c]; dup keeps c beneath the returned stored value.
+             ;; Byte / executable PC: 0 Dup, 1 Constant(0), 2 Setcar, 3 Return.
+             ;; The maximum stack is [c, c, 77], so declared depth is 3.
+             (fset 'p10-bc-opt-gnu-compiled-dup-setcar-fixnum
+                   (make-byte-code 257 (unibyte-string 137 192 160 135) [77] 3)))"#,
+    );
+    let jit_names = [
+        "p10-bc-setcar",
+        "p10-bc-setcar-fixnum",
+        "p10-bc-setcdr",
+        "p10-bc-setcdr-fixnum",
+        "p10-bc-blv-set",
+        "p10-bc-blv-let",
+        "p10-bc-opt-guarded-setcar",
+    ];
+    // Warm all seven generic controls while ITU is Off.
+    {
+        use crate::emacs_core::bytecode::ByteCodeFunctionExt;
+        use crate::emacs_core::bytecode::value_api::TaggedValueBytecodeExt;
+        use crate::emacs_core::jit::RuntimeStateTieringExt;
+        for name in jit_names {
+            let func = ctx
+                .obarray
+                .symbol_function(name)
+                .expect("registered bytecode function");
+            let bc = func.get_bytecode_data().expect("bytecode data");
+            bc.jit_runtime().set_hot_for_test();
+        }
+    }
+    let warm_once = r#"(progn
+        (p10-bc-setcar itu-p10-dummy 'x)
+        (p10-bc-setcar-fixnum itu-p10-dummy)
+        (p10-bc-setcdr itu-p10-dummy 'y)
+        (p10-bc-setcdr-fixnum itu-p10-dummy)
+        (p10-bc-blv-set 7)
+        (p10-bc-blv-let 8)
+        (p10-bc-opt-guarded-setcar (list 1 2)))"#;
+    for _ in 0..200 {
+        eval_str(&mut ctx, warm_once);
+        if jit_names
+            .iter()
+            .all(|name| ctx.jit_function_compiled_for_test(name))
+        {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    for name in jit_names {
+        assert!(
+            ctx.jit_function_compiled_for_test(name),
+            "expected `{name}` to be Cranelift JIT-compiled before ITU engages"
+        );
+    }
+    assert!(!ctx.tagged_heap.is_itu_cons_engaged());
+
+    // Exact Opt is a compile-producer fact, not a name or generic heat witness.
+    // Own-crate tests call only the private origin, never the signed authority.
+    let proof_function = ctx
+        .obarray
+        .symbol_function(proof_name)
+        .expect("registered straightline proof fixture");
+    let proof_store_pc = {
+        let bc = proof_function
+            .get_bytecode_data()
+            .expect("straightline proof bytecode");
+        assert_eq!(
+            bc.gnu_bytecode_bytes()
+                .expect("straightline proof GNU bytes")
+                .as_slice(),
+            expected_raw,
+            "{fixture:?}: retain the exact GNU instruction bytes"
+        );
+        assert_eq!(
+            bc.max_stack().get(),
+            expected_depth,
+            "{fixture:?}: declared depth"
+        );
+        assert_eq!(
+            bc.constants().as_slice(),
+            &[neovm_value::value::Value::fixnum(77)],
+            "{fixture:?}: exact stored constant"
+        );
+        // Offset maps are optional for non-Switch streams. The complete raw
+        // bytes and actual decoded sequence establish each fixture's source PC.
+        let ops = bc.executable_ops();
+        assert_eq!(
+            ops, expected_ops,
+            "{fixture:?}: exact executable instructions"
+        );
+        let store_pcs: Vec<_> = ops
+            .iter()
+            .enumerate()
+            .filter_map(|(pc, op)| matches!(op, Op::Setcar).then_some(pc))
+            .collect();
+        assert_eq!(
+            store_pcs,
+            vec![expected_store_pc],
+            "{fixture:?}: unique Setcar"
+        );
+        store_pcs[0]
+    };
+    let proof_leaf = crate::test_support::install_exact_tier_leaf_for_test(
+        &mut ctx,
+        proof_function,
+        SelectedTier::Opt,
+    );
+    let selected_tier = proof_leaf.selected_tier();
+    assert_eq!(
+        selected_tier,
+        SelectedTier::Opt,
+        "{fixture:?}: M3 proof fixture requires the actual optimizing producer"
+    );
+    {
+        let receipts = proof_leaf
+            .obs
+            .store_receipts
+            .as_ref()
+            .expect("actual Opt compilation must collect emission receipts")
+            .borrow();
+        assert_eq!(receipts.len(), 1, "one explicit store in this native leaf");
+        let receipt = &receipts[0];
+        assert_eq!(receipt.source_op_pc as usize, proof_store_pc);
+        assert!(
+            !receipt.is_cdr,
+            "{fixture:?}: selected store must emit Setcar"
+        );
+        assert!(
+            receipt.guarded_owner_exact_word,
+            "actual emitted owner proof must be exact-word GuardedCons"
+        );
+        assert!(
+            receipt.stored_fixnum_exact_word,
+            "actual consumed value proof must be exact-word Fixnum"
+        );
+        eprintln!(
+            "M3 fixture={fixture:?} name={proof_name} raw={expected_raw:?} depth={expected_depth} store_pc={proof_store_pc} selected_tier={selected_tier:?} receipts={receipts:?}"
+        );
+    }
+    // These are cells of the retained native leaf, not a Context-wide total.
+    let proof_entries = proof_leaf
+        .obs
+        .entry_counter()
+        .expect("exact-tier compilation must emit native entry counting");
+    let proof_exits = || {
+        (
+            proof_leaf.obs.deopt_at.get(),
+            proof_leaf.obs.deopt_rerun.get(),
+            proof_leaf.obs.chain_deopts.get(),
+            proof_leaf.obs.signals.get(),
+        )
+    };
+    let warm_entries = proof_entries.get();
+    let warm_exits = proof_exits();
+    assert_eq!(
+        eval_str(&mut ctx, &format!("({proof_name} itu-p10-dummy)")),
+        "77"
+    );
+    let warm_entries_after = proof_entries.get();
+    let warm_exits_after = proof_exits();
+    assert!(warm_entries_after > warm_entries);
+    assert_eq!(
+        warm_exits_after, warm_exits,
+        "Off warm call must remain native"
+    );
+
+    // 2. Engage ITU and verify HEAP_JIT_BARRIER widens to BarrierWindow::ALL.
+    ctx.set_itu_mode_for_test(Some(ItuMode::Verify));
+    eval_str(
+        &mut ctx,
+        r#"(progn
+             (fset 'itu-p10-engage (eval '(function (lambda () (+ 1 2))) t))
+             (itu-p10-engage))"#,
+    );
+    assert!(ctx.tagged_heap.is_itu_cons_engaged());
+    assert_eq!(
+        ctx.tagged_heap.jit_barrier_window_for_test(),
+        BarrierWindow::ALL
+    );
+
+    // 3. Watch `itu-p10-cell` and `itu-p10-blv`'s BLV valcell + defcell in
+    //    WorldItuWriteState so every JIT cons store to them MUST notify the sink.
+    let target_cell = ctx.eval_str("itu-p10-cell").expect("read itu-p10-cell");
+    assert!(target_cell.is_cons());
+    let blv_sym = intern("itu-p10-blv");
+    let (blv_valcell, blv_defcell) = {
+        let blv = ctx
+            .obarray
+            .blv(blv_sym)
+            .expect("itu-p10-blv must be localized");
+        (blv.valcell(), blv.defcell())
+    };
+    assert!(blv_valcell.is_cons());
+    assert!(blv_defcell.is_cons());
+
+    let _watch_handle = ctx.world_lease().itu_write_state().register_proto(vec![
+        target_cell.bits() & !TAG_MASK,
+        blv_valcell.bits() & !TAG_MASK,
+        blv_defcell.bits() & !TAG_MASK,
+    ]);
+
+    // 4. Verify every already-JIT-compiled native cons store reaches the shim
+    //    and notifies the World sink (including proven fixnum stores and BLV
+    //    varset / varbind / unbind).
+    let before = ctx.itu_sink_stats_for_test().published;
+    assert_eq!(
+        eval_str(&mut ctx, "(p10-bc-setcar itu-p10-cell 'sym1)"),
+        "sym1"
+    );
+    assert_eq!(ctx.itu_sink_stats_for_test().published, before + 1);
+
+    assert_eq!(
+        eval_str(&mut ctx, "(p10-bc-setcar-fixnum itu-p10-cell)"),
+        "42"
+    );
+    assert_eq!(ctx.itu_sink_stats_for_test().published, before + 2);
+
+    assert_eq!(
+        eval_str(&mut ctx, "(p10-bc-setcdr itu-p10-cell 'sym2)"),
+        "sym2"
+    );
+    assert_eq!(ctx.itu_sink_stats_for_test().published, before + 3);
+
+    assert_eq!(
+        eval_str(&mut ctx, "(p10-bc-setcdr-fixnum itu-p10-cell)"),
+        "99"
+    );
+    assert_eq!(ctx.itu_sink_stats_for_test().published, before + 4);
+
+    assert_eq!(eval_str(&mut ctx, "(p10-bc-blv-set 123)"), "123");
+    assert_eq!(ctx.itu_sink_stats_for_test().published, before + 5);
+
+    // `let` binds (1 store) and unbinds (1 store) the BLV valcell.
+    assert_eq!(eval_str(&mut ctx, "(p10-bc-blv-let 456)"), "456");
+    assert_eq!(ctx.itu_sink_stats_for_test().published, before + 7);
+    assert_eq!(eval_str(&mut ctx, "itu-p10-blv"), "123");
+
+    // The already-compiled exact Opt fixture must enter this same native leaf
+    // under ALL routing. Success obtained by deopt/interpreter fallback does
+    // not qualify, even if it happens to notify the sink and return 77.
+    let proof_published = ctx.itu_sink_stats_for_test().published;
+    let proof_entries_before = proof_entries.get();
+    let proof_exits_before = proof_exits();
+    assert_eq!(
+        eval_str(&mut ctx, &format!("({proof_name} itu-p10-cell)")),
+        "77"
+    );
+    // No other Lisp evaluation may intervene before these native counters.
+    let proof_entries_after = proof_entries.get();
+    let proof_exits_after = proof_exits();
+    let proof_sink_after = ctx.itu_sink_stats_for_test();
+    assert!(
+        proof_entries_after > proof_entries_before,
+        "the retained exact Opt leaf must actually enter native code"
+    );
+    assert_eq!(
+        proof_exits_after, proof_exits_before,
+        "native entry followed by deopt/rerun/chain/signal is not M3 evidence"
+    );
+    assert_eq!(proof_sink_after.published, proof_published + 1);
+    assert_eq!(proof_sink_after.active_reservations, 0);
+    eprintln!(
+        "M3 fixture={fixture:?} native Off(entries={warm_entries}->{warm_entries_after},exits={warm_exits:?}->{warm_exits_after:?}); engaged(entries={proof_entries_before}->{proof_entries_after},exits={proof_exits_before:?}->{proof_exits_after:?},published={proof_published}->{},active_reservations={})",
+        proof_sink_after.published, proof_sink_after.active_reservations,
+    );
+    assert_eq!(eval_str(&mut ctx, "(car itu-p10-cell)"), "77");
+
+    // Retain the looping hot-JIT publication control under engagement.
+    // Reset the cdr to nil so it visits exactly `itu-p10-cell`.
+    eval_str(&mut ctx, "(setcdr itu-p10-cell nil)");
+    let before_opt = ctx.itu_sink_stats_for_test().published;
+    assert_eq!(
+        eval_str(&mut ctx, "(p10-bc-opt-guarded-setcar itu-p10-cell)"),
+        "nil"
+    );
+    assert_eq!(eval_str(&mut ctx, "(car itu-p10-cell)"), "77");
+    assert_eq!(ctx.itu_sink_stats_for_test().published, before_opt + 1);
+    assert_eq!(ctx.itu_sink_stats_for_test().active_reservations, 0);
+
+    // 5. L-b: `neovm_jit_unobserved_collection_owner` must return 0 and never
+    //    re-narrow `HEAP_JIT_BARRIER` away from `BarrierWindow::ALL` while engaged.
+    let refined = unsafe { neovm_jit_unobserved_collection_owner(target_cell.bits() as i64) };
+    assert_eq!(refined, 0);
+    assert_eq!(
+        ctx.tagged_heap.jit_barrier_window_for_test(),
+        BarrierWindow::ALL
+    );
 }

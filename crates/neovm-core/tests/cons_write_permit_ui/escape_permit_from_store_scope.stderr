@@ -1,0 +1,9 @@
+error: lifetime may not live long enough
+ --> tests/cons_write_permit_ui/escape_permit_from_store_scope.rs:7:9
+  |
+6 |     with_store_state(|store| {
+  |                       ------ return type of closure is neovm_core::tagged::mutate::ConsWritePermit<'2>
+  |                       |
+  |                       has type `&'1 collection_reads::store_state::StoreState`
+7 |         unsafe { ConsWritePermit::prepare_in_store_for_test(store, cell, ConsSlot::Car) }.unwrap()
+  |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ returning this value requires that `'1` must outlive `'2`

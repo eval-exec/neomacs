@@ -409,3 +409,99 @@ fn shared_capture_reorders_a_range_once_for_all_its_characters() {
     assert_eq!(family(first.iter().next().unwrap()), Some("jis"));
     assert!(Arc::ptr_eq(&first.specific.0, &second.specific.0));
 }
+
+#[test]
+fn capture_fontset_chain_preserves_custom_and_default_four_stage_groups() {
+    use neovm_value::value::Value;
+
+    crate::test_utils::init_test_tracing();
+    super::super::reset_fontset_registry();
+
+    let custom = super::super::new_fontset(
+        "-*-*-*-*-*-*-*-*-*-*-*-*-fontset-worker4",
+        &Value::NIL,
+        None,
+        None,
+        None,
+    )
+    .expect("create custom fontset");
+    super::super::set_fontset_font(
+        &Value::string(&custom),
+        &Value::fixnum('α' as i64),
+        &Value::string("CustomAlpha"),
+        None,
+        None,
+        None,
+        None,
+    )
+    .expect("custom alpha");
+    super::super::set_fontset_font(
+        &Value::string(&custom),
+        &Value::NIL,
+        &Value::string("CustomFallback"),
+        None,
+        None,
+        None,
+        None,
+    )
+    .expect("custom fallback");
+    super::super::set_fontset_font(
+        &Value::string(DEFAULT_FONTSET_NAME),
+        &Value::fixnum('α' as i64),
+        &Value::string("DefaultAlpha"),
+        None,
+        None,
+        None,
+        None,
+    )
+    .expect("default alpha");
+    super::super::set_fontset_font(
+        &Value::string(DEFAULT_FONTSET_NAME),
+        &Value::NIL,
+        &Value::string("DefaultFallback"),
+        None,
+        None,
+        None,
+        None,
+    )
+    .expect("default fallback");
+
+    let chain = capture_fontset_chain(Some(&custom), 'α').expect("capture custom chain");
+    let groups = chain.rendering_stage_groups();
+    assert!(groups.has_separate_default);
+    assert_eq!(
+        groups
+            .base_specific
+            .iter()
+            .map(|(_, e)| family(e))
+            .collect::<Vec<_>>(),
+        vec![Some("CustomAlpha")]
+    );
+    assert_eq!(
+        groups
+            .default_specific
+            .iter()
+            .map(|(_, e)| family(e))
+            .collect::<Vec<_>>(),
+        vec![Some("DefaultAlpha")]
+    );
+    assert_eq!(
+        groups
+            .base_fallback
+            .iter()
+            .map(|(_, e)| family(e))
+            .collect::<Vec<_>>(),
+        vec![Some("CustomFallback")]
+    );
+    assert_eq!(
+        groups
+            .default_fallback
+            .iter()
+            .map(|(_, e)| family(e))
+            .collect::<Vec<_>>(),
+        vec![Some("DefaultFallback")]
+    );
+
+    let default_chain = capture_fontset_chain(None, 'α').expect("capture default chain");
+    assert!(!default_chain.rendering_stage_groups().has_separate_default);
+}

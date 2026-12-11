@@ -1,6 +1,5 @@
 //! Core-owned evaluator cases from the historical hash-probe test module.
 use super::super::*;
-use crate::emacs_core::eval::Context;
 use crate::emacs_core::intern::intern;
 
 #[test]

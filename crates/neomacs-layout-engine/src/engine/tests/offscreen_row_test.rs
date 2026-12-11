@@ -617,9 +617,14 @@ fn first_visit_with_setup_and_gc(
         );
     }
     let actual = selected_window_layout_trace(&eval, &engine, frame);
+    let actual_string_bits = selected_window_display_string_bits(&eval, frame);
     let mut fresh = engine_with_pinned_catalog(&fonts);
     fresh.layout_frame_rust(&mut eval, frame);
     assert_eq!(actual, selected_window_layout_trace(&eval, &fresh, frame));
+    assert_eq!(
+        actual_string_bits,
+        selected_window_display_string_bits(&eval, frame)
+    );
     actual
 }
 

@@ -53,7 +53,7 @@ impl SymbolBacking {
         // SAFETY: caller retains the stopped keeper; the leaf rechecks its
         // original backing, World roots, live generation and zero word.
         let obarray = unsafe { self.keeper_obarray(authority, keeper)? };
-        obarray.append_symbol_roots(SymbolRootSet::Complete, out);
+        obarray.append_symbol_roots(SymbolRootSet::CompleteIncludeCollectable, out);
         Ok(())
     }
 

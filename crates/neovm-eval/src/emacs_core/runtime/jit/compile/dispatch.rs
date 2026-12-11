@@ -817,10 +817,6 @@ pub unsafe extern "C" fn neovm_jit_setcar_collection(ctx: *mut u8, cell: i64, ne
         Value::from_bits(new_car as usize)
     };
     if compiled_cons_store(cell, new_car, false) {
-        if !ctx.is_null() {
-            // SAFETY: `ctx` is the live owner `Context` per function contract.
-            unsafe { (*(ctx as *mut Context)).itu_on_cons_mutated(cell) };
-        }
         return new_car.bits() as i64;
     }
     // SAFETY: `ctx` satisfies `neovm_jit_setcar_collection`'s live dormant `Context` contract.
@@ -847,10 +843,6 @@ pub unsafe extern "C" fn neovm_jit_setcar(ctx: *mut u8, cell: i64, new_car: i64)
         Value::from_bits(new_car as usize)
     };
     if neovm_value::tagged::mutate::set_cons_car(cell, new_car) {
-        if !ctx.is_null() {
-            // SAFETY: `ctx` is the live owner `Context` per function contract.
-            unsafe { (*(ctx as *mut Context)).itu_on_cons_mutated(cell) };
-        }
         return new_car.bits() as i64;
     }
     // SAFETY: `ctx` satisfies `neovm_jit_setcar`'s live owner `Context` contract.
@@ -873,10 +865,6 @@ pub unsafe extern "C" fn neovm_jit_setcdr_collection(ctx: *mut u8, cell: i64, ne
         Value::from_bits(new_cdr as usize)
     };
     if compiled_cons_store(cell, new_cdr, true) {
-        if !ctx.is_null() {
-            // SAFETY: `ctx` is the live owner `Context` per function contract.
-            unsafe { (*(ctx as *mut Context)).itu_on_cons_mutated(cell) };
-        }
         return new_cdr.bits() as i64;
     }
     // SAFETY: `ctx` satisfies `neovm_jit_setcdr_collection`'s live dormant `Context` contract.
@@ -903,10 +891,6 @@ pub unsafe extern "C" fn neovm_jit_setcdr(ctx: *mut u8, cell: i64, new_cdr: i64)
         Value::from_bits(new_cdr as usize)
     };
     if neovm_value::tagged::mutate::set_cons_cdr(cell, new_cdr) {
-        if !ctx.is_null() {
-            // SAFETY: `ctx` is the live owner `Context` per function contract.
-            unsafe { (*(ctx as *mut Context)).itu_on_cons_mutated(cell) };
-        }
         return new_cdr.bits() as i64;
     }
     // SAFETY: `ctx` satisfies `neovm_jit_setcdr`'s live owner `Context` contract.
@@ -919,11 +903,13 @@ pub unsafe extern "C" fn neovm_jit_setcdr(ctx: *mut u8, cell: i64, new_cdr: i64)
 /// the interpreter's full setter bookkeeping. No safe point intervenes.
 #[inline]
 fn compiled_cons_store(cell: Value, value: Value, cdr: bool) -> bool {
-    use neovm_value::tagged::collection_reads::{
-        CompiledJournalMode, compiled_journal_mode, is_observed,
+    use neovm_value::tagged::collection_reads::{CompiledJournalMode, compiled_journal_mode};
+    use neovm_value::tagged::mutate::{
+        ConsJournalPolicy, ConsSlot, classify_compiled_unobserved_cons, store_cons_slot,
     };
+    let slot = if cdr { ConsSlot::Cdr } else { ConsSlot::Car };
     // GEN1 shares this observed-owner journal decision; its remembered-set
-    // barrier is note_heap_slot_write below, exactly as in the full setter.
+    // barrier is note_heap_slot_write inside store_cons_slot, matching the full setter.
     if compiled_journal_mode() != CompiledJournalMode::Observed
         || neovm_value::tagged::gc::current_write_tracking_enabled()
     {
@@ -936,35 +922,34 @@ fn compiled_cons_store(cell: Value, value: Value, cdr: bool) -> bool {
     if !cell.is_cons() {
         return false;
     }
-    let address = cell.bits() & !TAG_MASK;
-    let (lo, hi) = neovm_value::tagged::collection_reads::compiled_observation_window();
-    let observed = if lo <= address && address < hi {
-        #[cfg(test)]
-        CONS_OBSERVATION_QUERIES.with(|count| count.set(count.get() + 1));
-        // SAFETY: `cell` passed the Cons tag check above; cons observation
-        // queries side-bitmap metadata only and never dereferences `cell`.
-        unsafe { is_observed(cell.bits()) }
-    } else {
-        false
-    };
-    if !observed {
-        // Refine the native gap before entering the shared mutation body.
+    #[cfg(test)]
+    {
+        let address = cell.bits() & !TAG_MASK;
+        let (lo, hi) = neovm_value::tagged::collection_reads::compiled_observation_window();
+        if lo <= address && address < hi {
+            CONS_OBSERVATION_QUERIES.with(|count| count.set(count.get() + 1));
+        }
+    }
+    let mut needs_gap_refine = false;
+    let stored = neovm_value::tagged::gc::with_store_state(|store| {
+        let journal = match classify_compiled_unobserved_cons(store, cell) {
+            Some(proof) => {
+                needs_gap_refine = true;
+                ConsJournalPolicy::CompiledUnobserved(proof)
+            }
+            None => ConsJournalPolicy::Record,
+        };
+        store_cons_slot(store, cell, slot, value, journal).is_ok()
+    });
+    if needs_gap_refine {
+        // Cold gap-refinement optimization runs separately from the Rust classifier
+        // proof (C2: its extern "C" i8 return never mints a journal-skip proof).
         // SAFETY: `cell` passed the cons check above and is a live word this mutator owns.
         unsafe {
             neovm_value::tagged::gc::neovm_jit_unobserved_collection_owner(cell.bits() as i64);
         }
     }
-    neovm_value::tagged::gc::with_store_state(|store| {
-        if observed {
-            neovm_value::tagged::collection_reads::record_projected_write_in_store(
-                store,
-                cell,
-                neovm_value::tagged::collection_reads::WriteProjection::Cons,
-            );
-        }
-        // SAFETY: the preceding Cons tag check validated the live owner.
-        unsafe { neovm_value::tagged::mutate::finish_cons_store_in_store(store, cell, value, cdr) }
-    })
+    stored
 }
 
 /// # Safety

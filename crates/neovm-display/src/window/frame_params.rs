@@ -6,7 +6,6 @@
 //! same split here: typed known parameters for Rust internals, plus dynamic
 //! symbol keys for Lisp-visible unknown parameters.
 
-use neovm_value::intern::{SymId, resolve_sym};
 use neovm_value::value::Value;
 use strum::{EnumString, IntoStaticStr};
 

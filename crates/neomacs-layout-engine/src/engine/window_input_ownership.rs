@@ -60,6 +60,7 @@ pub(super) fn resolve_window_display_source_params_legacy(
     evaluator: &mut neovm_core::emacs_core::Context,
     params: &WindowParams,
     purpose: WindowLayoutWalkPurpose,
+    pending_sync_images: Option<&crate::types::PendingSyncImageQueue>,
 ) -> ResolvedWindowDisplaySource {
     let window_id = neovm_core::window::WindowId(params.window_id as u64);
     // Hand layout a shared handle to the image catalog: `(space :align-to …)`
@@ -172,7 +173,9 @@ pub(super) fn resolve_window_display_source_params_legacy(
         .local_display_host_ref()
         .and_then(|host| host.image_catalog_shared())
         .map(crate::types::SharedImageCatalog);
-    params.resolve_images_sync = matches!(purpose, WindowLayoutWalkPurpose::SynchronousQuery(_));
+    params.pending_sync_images = matches!(purpose, WindowLayoutWalkPurpose::SynchronousQuery(_))
+        .then(|| pending_sync_images.cloned())
+        .flatten();
     keep_row_cursor_for_text_overlay_arrows(evaluator, &mut params);
     let params = &params;
 
@@ -258,6 +261,7 @@ pub(super) fn resolve_window_display_source_params(
     evaluator: &mut neovm_core::emacs_core::Context,
     params: &mut WindowParams,
     purpose: WindowLayoutWalkPurpose,
+    pending_sync_images: Option<&crate::types::PendingSyncImageQueue>,
 ) -> WindowDisplaySource {
     let window_id = neovm_core::window::WindowId(params.window_id as u64);
     // Hand layout a shared handle to the image catalog: `(space :align-to …)`
@@ -369,7 +373,9 @@ pub(super) fn resolve_window_display_source_params(
         .local_display_host_ref()
         .and_then(|host| host.image_catalog_shared())
         .map(crate::types::SharedImageCatalog);
-    params.resolve_images_sync = matches!(purpose, WindowLayoutWalkPurpose::SynchronousQuery(_));
+    params.pending_sync_images = matches!(purpose, WindowLayoutWalkPurpose::SynchronousQuery(_))
+        .then(|| pending_sync_images.cloned())
+        .flatten();
     keep_row_cursor_for_text_overlay_arrows(evaluator, params);
 
     if matches!(

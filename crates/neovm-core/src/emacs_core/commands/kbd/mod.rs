@@ -6,5 +6,5 @@
 //! `crate::emacs_core::kbd` path through this re-export.
 
 pub use crate::emacs_core::eval::kbd::{
-    KeyDesignatorError, key_events_from_designator, parse_kbd_string,
+    KeyDesignatorError, key_events_from_designator, keymap_events_from_designator, parse_kbd_string,
 };

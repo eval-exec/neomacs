@@ -285,7 +285,9 @@ impl Context {
             }
         }
         for frame in &self.bc_frames {
-            if frame.fun.is_heap_object() {
+            if frame.fun.is_heap_object()
+                || (frame.fun.is_bare_symbol() && !frame.fun.is_nil() && !frame.fun.is_t())
+            {
                 visit(frame.fun);
             }
         }
@@ -321,14 +323,28 @@ impl Context {
                 .iter()
                 .flat_map(|state| state.specpdl.iter()),
         ) {
+            // GNU `mark_specpdl` marks each binding's symbol with its saved
+            // value (eval.c): unwinding writes the symbol's cell, so a bound
+            // uninterned symbol must not be reclaimed while bound.
             match entry {
-                SpecBinding::Let { old_value, .. } => {
+                SpecBinding::Let {
+                    sym_id, old_value, ..
+                } => {
+                    visit(Value::from_sym_id(*sym_id));
                     if let Some(value) = old_value.get() {
                         visit(value);
                     }
                 }
-                SpecBinding::LetLocal { old_value, .. } => visit(*old_value),
-                SpecBinding::LetDefault { old_value, .. } => {
+                SpecBinding::LetLocal {
+                    sym_id, old_value, ..
+                } => {
+                    visit(Value::from_sym_id(*sym_id));
+                    visit(*old_value);
+                }
+                SpecBinding::LetDefault {
+                    sym_id, old_value, ..
+                } => {
+                    visit(Value::from_sym_id(*sym_id));
                     if let Some(value) = old_value.get() {
                         visit(value);
                     }
@@ -391,15 +407,22 @@ impl Context {
                 }
                 SpecBinding::SaveExcursion { marker, .. } => visit(*marker),
                 SpecBinding::NativeUnwind { action } => action.trace_roots(visit),
-                // EXHAUSTIVE ON PURPOSE — no catch-all arm. These four carry
-                // no Lisp value (a buffer id, two lengths, nothing), and a new
-                // `SpecBinding` variant must state which group it belongs to
-                // instead of being absorbed by a `_ => {}`. A root walk is the
-                // one match where "the compiler did not complain" and "the
-                // value is marked" must be the same sentence
+                // The saved `Vloads_in_progress` a load unwind restores: its
+                // file names keep their interval plists, as the live list's
+                // do (`string_payloads` below).
+                SpecBinding::LoadsInProgress { saved } => {
+                    for text in saved.iter() {
+                        text.trace_roots_with(visit);
+                    }
+                }
+                // EXHAUSTIVE ON PURPOSE — no catch-all arm. These three carry
+                // no traced Lisp value (a buffer id, symbol ids, nothing),
+                // and a new `SpecBinding` variant must state which group it
+                // belongs to instead of being absorbed by a `_ => {}`. A root
+                // walk is the one match where "the compiler did not complain"
+                // and "the value is marked" must be the same sentence
                 // (DIVERGENCES.md 161's residual, closed by 162).
                 SpecBinding::SaveCurrentBuffer { .. }
-                | SpecBinding::LoadsInProgress { .. }
                 | SpecBinding::RequireStack { .. }
                 | SpecBinding::Nop => {}
             }
@@ -413,30 +436,51 @@ impl Context {
         }
         group("profiler");
         self.trace_profiler_roots(visit);
-        // These Rust-owned payloads clone interval tables but share their Lisp
-        // plists. The echo buffer's copied plists do not retain the message's
-        // own copies. GNU roots echo buffers and Vloads_in_progress instead.
-        group("string_payloads");
-        for text in self
-            .current_message
-            .iter()
-            .chain(self.loads_in_progress.iter())
-            .chain(
-                self.last_redisplay_signature
-                    .iter()
-                    .flat_map(|signature| signature.current_message.iter()),
-            )
-        {
-            text.trace_roots_with(visit);
+        // World inline slots (`WorldSlot`s into the shared `GlobalState`; the
+        // `INCLUDE_INLINE_SLOTS` half of `trace_world_roots_inner`). Only the
+        // collecting walk reads them: a parking owner walks its private roots
+        // outside the World turn (`ticket_begin`, `leave_owner`), while the
+        // turn holder may be replacing these very cells. `loads_in_progress`
+        // is the sharp case: a `load` unwind restores the saved head and can
+        // drop the last `Arc` of the cell a private walk is reading.
+        if WORLD {
+            // These Rust-owned payloads clone interval tables but share their
+            // Lisp plists. The echo buffer's copied plists do not retain the
+            // message's own copies. GNU roots echo buffers and
+            // Vloads_in_progress instead.
+            group("string_payloads");
+            for text in self
+                .current_message
+                .iter()
+                .chain(self.loads_in_progress.iter())
+                .chain(
+                    self.last_redisplay_signature
+                        .iter()
+                        .flat_map(|signature| signature.current_message.iter()),
+                )
+            {
+                text.trace_roots_with(visit);
+            }
+            group("world_inline_slots");
+            if self.cached_system_name.is_heap_object() {
+                visit(*self.cached_system_name);
+            }
+            for funcall in &self.pending_safe_funcalls {
+                visit(funcall.function);
+                for arg in funcall.args.iter().copied() {
+                    visit(arg);
+                }
+            }
+            let selected_global_map = self.selected_global_map.value();
+            if !selected_global_map.is_nil() {
+                visit(selected_global_map);
+            }
         }
         group("misc");
         visit(self.lexenv);
         visit(self.quit_flag);
         visit(self.inhibit_quit);
         visit(self.throw_on_input);
-        if self.cached_system_name.is_heap_object() {
-            visit(*self.cached_system_name);
-        }
         if let Some(filter_fn) = self.interpreted_closure_filter_fn {
             visit(filter_fn);
         }
@@ -445,12 +489,6 @@ impl Context {
         for entry in self.named_call_cache.values() {
             if let NamedCallTarget::Obarray(val) = &entry.target {
                 visit(*val);
-            }
-        }
-        for funcall in &self.pending_safe_funcalls {
-            visit(funcall.function);
-            for arg in funcall.args.iter().copied() {
-                visit(arg);
             }
         }
         for hook in self.edit.last_overlay_modification_hooks() {
@@ -465,10 +503,6 @@ impl Context {
         }
         if !self.current_local_map.is_nil() {
             visit(self.current_local_map);
-        }
-        let selected_global_map = self.selected_global_map.value();
-        if !selected_global_map.is_nil() {
-            visit(selected_global_map);
         }
         if self.standard_syntax_table.is_heap_object() {
             visit(self.standard_syntax_table);
@@ -526,6 +560,9 @@ impl Context {
             self.global_state().trace_world_manager_roots(group, visit);
             group("watchers");
             self.watchers.trace_roots_with(visit);
+            for &sym in &self.active_variable_watchers {
+                visit(Value::from_sym_id(sym));
+            }
         }
         group("custom");
         self.custom.trace_roots_with(visit);
@@ -1162,30 +1199,16 @@ impl Context {
     }
 
     /// Whether this Context hosts a native session: a display or input host
-    /// is attached, or the World is a hosted session. A hosted world runs
-    /// Green threads (C4c) but no parallel era: parallel owners have no
-    /// host route.
+    /// is attached, or the World is a hosted session.
+    ///
+    /// Strictly a host fact (`PARALLEL-DEFAULT` §2): hosted sessions admit
+    /// opt-in parallel threads through the C4b host route (`HostRouteTier`)
+    /// and `MainJobRequest` (`Step 11 P1/P2/P3/P4`).
+    #[cfg(any(test, feature = "test-support"))]
     #[inline]
+    #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn hosts_native_session(&self) -> bool {
         self.has_hosted_display_session() || self.has_host_input() || self.in_hosted_green_session()
-    }
-
-    /// Phase 2 opt-in flag allowing a live parallel era in a hosted display/input
-    /// session (`PARALLEL-IN-HOSTED-r6` §6). Default is `false` unless
-    /// `NEOVM_PARALLEL_HOSTED=1` or toggled via [`Self::set_allow_hosted_parallel_era`].
-    #[inline]
-    pub(crate) fn hosted_parallel_era_allowed(&self) -> bool {
-        self.green_runtime_ref()
-            .as_ref()
-            .is_some_and(|rt| rt.allow_hosted_parallel_era.get())
-    }
-
-    /// Opt this session into (or out of) Phase 2 hosted parallel-era admission.
-    #[doc(hidden)]
-    pub fn set_allow_hosted_parallel_era(&self, allow: bool) {
-        if let Some(rt) = self.green_runtime_ref().as_ref() {
-            rt.allow_hosted_parallel_era.set(allow);
-        }
     }
 
     pub fn set_display_host(&mut self, mut host: Box<dyn DisplayHost>) {

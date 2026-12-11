@@ -304,6 +304,7 @@ impl FontMeasurementSnapshot {
                     let request = (
                         face.font_family.as_ref(),
                         face.font_foundry.as_deref(),
+                        face.font_fontset.as_deref(),
                         ch,
                         face.font_weight,
                         slant,
@@ -326,7 +327,7 @@ impl FontMeasurementSnapshot {
         // attempt is later discarded. Worker-local caches must not publish
         // that mutable connection input from a background measurement.
         let (frame, face_epoch) = fonts.realized_fontset_context();
-        for &(family, foundry, ch, weight, slant, width, size, face) in &requests {
+        for &(family, foundry, fontset_name, ch, weight, slant, width, size, face) in &requests {
             let selection = crate::font::metrics::RealizedFaceFontSelection::new(
                 family,
                 weight,
@@ -334,6 +335,7 @@ impl FontMeasurementSnapshot {
                 size,
             )
             .with_foundry(foundry)
+            .with_fontset_name(fontset_name)
             .with_slant(slant)
             .with_width(width)
             .with_fontset(frame, face, face_epoch);
@@ -423,6 +425,7 @@ impl FontMeasurementSnapshot {
 struct WorkerFaceCacheKey {
     family: neomacs_display_protocol::face::FaceString,
     foundry: Option<neomacs_display_protocol::face::FaceString>,
+    fontset: Option<neomacs_display_protocol::face::FaceString>,
     weight: u16,
     slant: neovm_core::face::FontSlant,
     width: neovm_core::face::FontWidth,
@@ -434,6 +437,7 @@ impl WorkerFaceCacheKey {
         Self {
             family: face.font_family.clone(),
             foundry: face.font_foundry.clone(),
+            fontset: face.font_fontset.clone(),
             weight: face.font_weight,
             slant: face.font_slant,
             width: face.font_width,

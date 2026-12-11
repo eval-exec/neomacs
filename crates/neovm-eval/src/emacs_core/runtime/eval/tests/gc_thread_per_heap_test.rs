@@ -28,6 +28,9 @@ fn eval(ev: &mut Context, src: &str) -> String {
 /// `NEOVM_GC_MAJOR_MAX_MINORS` (64) synchronous minors, each with its
 /// deferred sweep, before the concurrent major.
 fn launch_concurrent_mark(ev: &mut Context) {
+    // Concurrent marking cannot stay in flight while GC stress forces every
+    // safe point to collect synchronously.
+    ev.gc_stress = false;
     for _ in 0..4096 {
         eval(ev, CHURN);
         ev.gc_collect_from_current_roots_impl(false);
@@ -159,7 +162,7 @@ fn forced_collection_after_two_world_marks(join: MarkerJoin) {
     let a = Context::new(crate::test_utils::unit_runtime());
     let mut parked_a = a.park_for_test();
     let b = Context::new(crate::test_utils::unit_runtime());
-    let mut parked_b = b.park_for_test();
+    let parked_b = b.park_for_test();
     {
         let mut a = parked_a.resume_for_test().expect("resume a");
         start_mark_without_safe_points(&mut a);

@@ -115,13 +115,13 @@ pub(super) fn select_observe_signal_events(
     select_handle(token).is_some_and(|handle| handle.observe_signal_events(events))
 }
 
-pub(super) fn select_wait_until(token: SelectHandleToken, deadline: Instant) -> SelectWakeActivity {
+pub(super) fn select_poll_now(token: SelectHandleToken) -> SelectWakeActivity {
     // A missing handle must not block: report activity so the scheduler
     // rechecks its own state instead of sleeping on an unknown source.
-    // The map lock is dropped before the wait so a concurrent `notify` can
+    // The map lock is dropped before polling so a concurrent `notify` can
     // take it (see [`select_handle`]).
     select_handle(token)
-        .map(|handle| handle.wait_until(deadline))
+        .map(|handle| handle.poll_now())
         .unwrap_or(SelectWakeActivity::Fallback)
 }
 

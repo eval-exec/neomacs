@@ -1,0 +1,7 @@
+error[E0133]: call to unsafe function `gc::cons_write_sink::<impl TaggedHeap>::install_cons_write_sink` is unsafe and requires unsafe block
+  --> tests/cons_write_permit_ui/forge_sink_without_unsafe_install.rs:27:13
+   |
+27 |     let _ = heap.install_cons_write_sink(sink);
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ call to unsafe function
+   |
+   = note: consult the function's documentation for information on how to avoid undefined behavior

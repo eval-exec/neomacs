@@ -791,6 +791,12 @@ pub struct Face {
     #[serde(default)]
     pub font_foundry: Option<FaceString>,
 
+    /// GNU face `:fontset` attribute (canonical fontset name, e.g.
+    /// `"-*-*-*-*-*-*-*-*-*-*-*-*-fontset-custom"`). `None` uses the default
+    /// fontset.
+    #[serde(default)]
+    pub font_fontset: Option<FaceString>,
+
     /// GNU numeric slant (`0..=200`). `None` derives italic/normal from `attributes`.
     #[serde(default)]
     pub font_slant: Option<u16>,
@@ -838,6 +844,7 @@ impl Default for Face {
             stipple: None,
             underline_placement: UnderlinePosition::default(),
             font_foundry: None,
+            font_fontset: None,
             font_slant: None,
             font_width: None,
         }
@@ -1087,6 +1094,7 @@ impl FaceDataFFI {
             // typed layout-engine path (`render_face`) is the only producer.
             stipple: None,
             font_foundry: None,
+            font_fontset: None,
             font_slant: None,
             font_width: None,
         }

@@ -2119,11 +2119,14 @@ pub(crate) enum ForwardScrollMeasurement {
     DisplayRowsRequired,
 }
 
-fn parse_color_pixel(value: &Value) -> Option<u32> {
+fn parse_color_pixel(
+    value: &Value,
+    platform_colors: &neomacs_display_protocol::PlatformColorMap,
+) -> Option<u32> {
     value
         .as_runtime_string_owned()
         .or_else(|| value.as_bare_symbol_name().map(str::to_string))
-        .and_then(|spec| NeoColor::parse(&spec))
+        .and_then(|spec| NeoColor::parse_with_platform(&spec, platform_colors))
         .map(|color| color_to_pixel(&color))
 }
 
@@ -2182,7 +2185,7 @@ fn default_cursor_color_pixel(face_table: &FaceTable) -> u32 {
 fn frame_background_color_pixel(frame: &Frame, face_table: &FaceTable) -> u32 {
     frame
         .parameter_symbol(&crate::fixed_symbols::BACKGROUND_COLOR_PARAM)
-        .and_then(|value| parse_color_pixel(&value))
+        .and_then(|value| parse_color_pixel(&value, face_table.platform_colors()))
         .or_else(|| {
             FixedFace::Default
                 .resolve(face_table)
@@ -2195,7 +2198,7 @@ fn frame_background_color_pixel(frame: &Frame, face_table: &FaceTable) -> u32 {
 fn frame_foreground_color_pixel(frame: &Frame, face_table: &FaceTable) -> u32 {
     frame
         .parameter_symbol(&crate::fixed_symbols::FOREGROUND_COLOR_PARAM)
-        .and_then(|value| parse_color_pixel(&value))
+        .and_then(|value| parse_color_pixel(&value, face_table.platform_colors()))
         .or_else(|| {
             FixedFace::Default
                 .resolve(face_table)
@@ -2205,17 +2208,17 @@ fn frame_foreground_color_pixel(frame: &Frame, face_table: &FaceTable) -> u32 {
         .unwrap_or(0x000000)
 }
 
-fn frame_mouse_color_pixel(frame: &Frame) -> u32 {
+fn frame_mouse_color_pixel(frame: &Frame, face_table: &FaceTable) -> u32 {
     frame
         .parameter_symbol(&crate::fixed_symbols::MOUSE_COLOR_PARAM)
-        .and_then(|value| parse_color_pixel(&value))
+        .and_then(|value| parse_color_pixel(&value, face_table.platform_colors()))
         .unwrap_or(0x000000)
 }
 
 fn frame_cursor_color_pixel(frame: &Frame, face_table: &FaceTable) -> u32 {
     let pixel = frame
         .parameter_symbol(&crate::fixed_symbols::CURSOR_COLOR_PARAM)
-        .and_then(|value| parse_color_pixel(&value))
+        .and_then(|value| parse_color_pixel(&value, face_table.platform_colors()))
         .unwrap_or_else(|| default_cursor_color_pixel(face_table));
 
     // GNU GUI ports resolve `cursor-color` through x_set_cursor_color
@@ -2233,7 +2236,7 @@ fn frame_cursor_color_pixel(frame: &Frame, face_table: &FaceTable) -> u32 {
         return pixel;
     }
 
-    let mouse = frame_mouse_color_pixel(frame);
+    let mouse = frame_mouse_color_pixel(frame, face_table);
     if mouse != background {
         return mouse;
     }
@@ -2257,7 +2260,7 @@ fn frame_cursor_foreground_pixel(
     // global, so a live `let` is visible.  The caller resolves it with the
     // evaluator's current-context visible read.
     x_cursor_fore_pixel
-        .and_then(|value| parse_color_pixel(&value))
+        .and_then(|value| parse_color_pixel(&value, face_table.platform_colors()))
         .unwrap_or_else(|| frame_background_color_pixel(frame, face_table))
 }
 
@@ -2310,6 +2313,7 @@ fn parse_visual_cursor_spec(
     value: Value,
     index: usize,
     default_color: u32,
+    platform_colors: &neomacs_display_protocol::PlatformColorMap,
 ) -> Option<VisualCursorSpec> {
     let items = list_to_vec(&value)?;
     let mut charpos: Option<i64> = None;
@@ -2329,7 +2333,7 @@ fn parse_visual_cursor_spec(
                 cursor_type = value;
             }
             ":color" => {
-                if let Some(pixel) = parse_color_pixel(&value) {
+                if let Some(pixel) = parse_color_pixel(&value, platform_colors) {
                     color = pixel;
                 }
             }
@@ -2354,7 +2358,11 @@ fn parse_visual_cursor_spec(
     })
 }
 
-fn parse_visual_cursors(buffer: &Buffer, default_color: u32) -> Vec<VisualCursorSpec> {
+fn parse_visual_cursors(
+    buffer: &Buffer,
+    default_color: u32,
+    platform_colors: &neomacs_display_protocol::PlatformColorMap,
+) -> Vec<VisualCursorSpec> {
     let Some(value) = buffer_local_value(buffer, LayoutVar::NeomacsVisualCursors) else {
         return Vec::new();
     };
@@ -2364,7 +2372,9 @@ fn parse_visual_cursors(buffer: &Buffer, default_color: u32) -> Vec<VisualCursor
     items
         .into_iter()
         .enumerate()
-        .filter_map(|(index, item)| parse_visual_cursor_spec(item, index, default_color))
+        .filter_map(|(index, item)| {
+            parse_visual_cursor_spec(item, index, default_color, platform_colors)
+        })
         .collect()
 }
 
@@ -2769,7 +2779,7 @@ pub(crate) fn window_params_from_neovm_with_font_sizing_and_cache(
         buffer_local_value(buffer, LayoutVar::NeomacsCursorEffect)
             .and_then(parse_cursor_effect_profile)
     });
-    let visual_cursors = parse_visual_cursors(buffer, cursor_color);
+    let visual_cursors = parse_visual_cursors(buffer, cursor_color, face_table.platform_colors());
     // GNU reads `x-stretch-cursor` while drawing the cursor from the window's
     // buffer: display_and_set_cursor (xdisp.c:2727) and
     // x_draw_stretch_glyph_string (xterm.c:10645) run inside redisplay_window,
@@ -2820,7 +2830,8 @@ pub(crate) fn window_params_from_neovm_with_font_sizing_and_cache(
         // Filled in by `resolve_window_display_source_params`, the one place
         // every window's params pass through that also holds the evaluator.
         space_image_catalog: None,
-        resolve_images_sync: false,
+        platform_colors: face_table.platform_colors_arc(),
+        pending_sync_images: None,
         window_id: win_id.0 as i64,
         buffer_id: buffer.id().0,
         bounds: display_bounds,
@@ -4984,6 +4995,9 @@ pub struct ResolvedFace {
     pub font_family: neomacs_display_protocol::face::FaceString,
     /// Font foundry name (e.g. `"SRC"`), inherited from `default`.
     pub font_foundry: Option<neomacs_display_protocol::face::FaceString>,
+    /// Canonical `:fontset` name, if explicitly specified (or inherited from a
+    /// face with `:fontset`). `None` uses the default fontset.
+    pub font_fontset: Option<neomacs_display_protocol::face::FaceString>,
     /// Font weight (CSS 100-900).
     pub font_weight: u16,
     /// Full GNU font slant (normal, italic, oblique, reverse-italic, reverse-oblique).
@@ -5085,6 +5099,7 @@ impl Default for ResolvedFace {
             use_default_background: false,
             font_family: neomacs_display_protocol::face::empty_face_string(),
             font_foundry: None,
+            font_fontset: None,
             font_weight: 400,
             font_slant: neovm_core::face::FontSlant::Normal,
             font_width: neovm_core::face::FontWidth::Normal,
@@ -5145,6 +5160,7 @@ impl PartialEq for ResolvedFace {
             && self.use_default_background == other.use_default_background
             && self.font_family == other.font_family
             && self.font_foundry == other.font_foundry
+            && self.font_fontset == other.font_fontset
             && self.font_weight == other.font_weight
             && self.font_slant == other.font_slant
             && self.font_width == other.font_width
@@ -5216,6 +5232,7 @@ pub(crate) struct GuiDistantFaceKey {
     color_attributes: FaceColorAttributes,
     font_family: neomacs_display_protocol::face::FaceString,
     font_foundry: Option<neomacs_display_protocol::face::FaceString>,
+    font_fontset: Option<neomacs_display_protocol::face::FaceString>,
     font_weight: u16,
     font_slant: neovm_core::face::FontSlant,
     font_width: neovm_core::face::FontWidth,
@@ -5244,6 +5261,7 @@ impl std::hash::Hash for GuiDistantFaceKey {
         self.color_attributes.hash(state);
         self.font_family.hash(state);
         self.font_foundry.hash(state);
+        self.font_fontset.hash(state);
         self.font_weight.hash(state);
         self.font_slant.hash(state);
         self.font_width.hash(state);
@@ -5300,6 +5318,7 @@ impl ResolvedFace {
             self.font_size.max(1.0),
         )
         .with_foundry(self.font_foundry.as_deref())
+        .with_fontset_name(self.font_fontset.as_deref())
         .with_slant(self.font_slant)
         .with_width(self.font_width)
     }
@@ -5316,6 +5335,15 @@ impl ResolvedFace {
             .filter(|value| !value.is_empty())
         {
             self.font_foundry = Some(std::sync::Arc::from(foundry));
+        }
+        if face.fontset.is_some() {
+            // A non-None `face.fontset` overrides any inherited fontset:
+            // string names set the base fontset, while `'reset` clears back
+            // to `None` (default fontset) per GNU `merge_face_vectors` +
+            // `face_fontset`.
+            self.font_fontset = face
+                .fontset_runtime_string_shared()
+                .filter(|value| !value.is_empty());
         }
         if let Some(weight) = face.weight {
             self.font_weight = weight.css_weight();
@@ -5419,6 +5447,7 @@ impl ResolvedFace {
             color_attributes,
             font_family: self.font_family.clone(),
             font_foundry: self.font_foundry.clone(),
+            font_fontset: self.font_fontset.clone(),
             font_weight: self.font_weight,
             font_slant: self.font_slant,
             font_width: self.font_width,
@@ -6950,6 +6979,12 @@ impl FaceResolver {
         &self.default_face
     }
 
+    pub(crate) fn platform_colors_arc(
+        &self,
+    ) -> std::sync::Arc<neomacs_display_protocol::PlatformColorMap> {
+        self.face_table.platform_colors_arc()
+    }
+
     /// Resolve a named face from the face table, assigning a stable
     /// face-cache ID.
     ///
@@ -7587,7 +7622,12 @@ impl FaceResolver {
             FilteredFaceSpec::NotFiltered => {}
         }
         if Self::face_spec_is_plist(&items) {
-            let face = NeoFace::from_plist_realized("--inline--", &items, self.plist_palette());
+            let face = NeoFace::from_plist_realized_with_platform(
+                "--inline--",
+                &items,
+                self.plist_palette(),
+                self.face_table.platform_colors(),
+            );
             let face = self.resolve_face_overlay_spec(face, depth + 1, diagnostics);
             return Some(FaceSpecContribution::anonymous(face));
         }
@@ -7977,8 +8017,12 @@ impl FaceResolver {
                     FilteredFaceSpec::NotFiltered => {}
                 }
                 if Self::face_spec_is_plist(&items) {
-                    let mut inline =
-                        NeoFace::from_plist_realized("--inline--", &items, self.plist_palette());
+                    let mut inline = NeoFace::from_plist_realized_with_platform(
+                        "--inline--",
+                        &items,
+                        self.plist_palette(),
+                        self.face_table.platform_colors(),
+                    );
                     let parent = inline.inherit.take().and_then(|inherit_ref| {
                         self.resolve_buffer_face_value_overlay_spec_inner(
                             remapping,
@@ -8553,10 +8597,11 @@ impl FaceResolver {
     /// a `Face` object.  Handles the same keywords as GNU Emacs face specs.
     pub fn face_from_plist(&self, val: &Value) -> Option<NeoFace> {
         let items = list_to_vec(val)?;
-        Some(NeoFace::from_plist_realized(
+        Some(NeoFace::from_plist_realized_with_platform(
             "--inline--",
             &items,
             self.plist_palette(),
+            self.face_table.platform_colors(),
         ))
     }
 

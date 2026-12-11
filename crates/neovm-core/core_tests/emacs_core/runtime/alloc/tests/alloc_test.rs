@@ -1,5 +1,4 @@
 use super::*;
-use crate::emacs_core::eval::Context;
 use crate::emacs_core::value::list_to_vec;
 
 #[cfg(test)]

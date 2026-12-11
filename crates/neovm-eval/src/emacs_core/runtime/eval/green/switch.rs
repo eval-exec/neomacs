@@ -13,8 +13,7 @@ use super::host_service::{
     RestoredHostOwner, StepKey,
 };
 use super::scheduler::{
-    Control, Handoff, Lifecycle, NativeRelease, SchedulerIndexInconsistency, ServiceReturn,
-    ThreadKey, Wait, Wake,
+    Control, Handoff, Lifecycle, NativeRelease, ServiceReturn, ThreadKey, Wait, Wake,
 };
 use crate::host_effect::contracts::OwnedNativeData;
 use crate::host_effect::native_outcome::{CancelReason, NativeOutcome, NativeReply};
@@ -318,14 +317,7 @@ fn selection_internal_error(message: &str) -> Flow {
     )
 }
 
-/// What the scheduler concluded when no owner could run.
-enum DeadlockVerdict {
-    /// No runnable owner and the wait index agrees: the GNU deadlock signal.
-    Blocked,
-    /// No runnable owner but the wait index disagrees with the wait map: a
-    /// typed internal error instead of the misleading deadlock message.
-    IndexInconsistent(SchedulerIndexInconsistency),
-}
+use super::scheduler::DeadlockVerdict;
 
 /// Waits that gave the Baton up (tests read it).
 #[cfg(any(test, feature = "test-support"))]
@@ -340,10 +332,6 @@ enum BindingResumeError {
 }
 
 /// Ordinary waits and host service share the exact owner publication/restore path.
-#[allow(
-    dead_code,
-    reason = "routed host calls remain dormant until hosted activation"
-)]
 enum ParkRequest {
     Ordinary(Wait),
     MainNative {
@@ -364,10 +352,6 @@ enum ParkRequest {
 
 /// The consumer runs only on its restored requesting owner. It cannot borrow
 /// a mutable evaluator or run Lisp while registered reply roots are retired.
-#[allow(
-    dead_code,
-    reason = "routed host calls remain dormant until hosted activation"
-)]
 enum ParkCompletion<'owner> {
     Ordinary,
     /// Published parent roots remain live; there is no terminal acknowledgement.
@@ -607,14 +591,43 @@ pub(crate) enum WorldSeatRootError {
     BatchPublish,
 }
 
+/// Mutually exclusive turn authority held by a seated [`GreenSeat`].
+///
+/// Representing the seat's turn authority as an enum rather than
+/// `Option<TurnRight>` plus a side-channel `bool` makes it unrepresentable at
+/// compile time for a seat to hold both a bridged [`TurnRight`] (`Solo` or
+/// `Era`) and an unbridged [`ActiveWorldSeat`].
+#[derive(Default)]
+pub(crate) enum SeatTurnState {
+    /// Parked or outside any World turn.
+    #[default]
+    Parked,
+    /// Holding a bridged [`TurnRight`] (`Solo` or `Era`).
+    Baton(TurnRight),
+    /// Holding an unbridged `ActiveWorldSeat` (`WorldTurn`) entered via
+    /// `ParkedWorldSeat::enter` without a `TurnRight::Era` installed yet.
+    /// Mirrors `in_active_serial_turn()` so direct single-mutator `TaggedHeap`
+    /// STW collection is inhibited while entry 0 is frozen in the active
+    /// parallel era (#22275 (c)4), and is consumed by
+    /// `ActiveWorldSeat::into_active_green_parts` or
+    /// `ActiveWorldSeat::try_switch_out_inner`.
+    ///
+    /// `saved_baton` is always `None` in production era GC (step 2 took
+    /// `TurnRight::Era` before `try_exit_for_era_gc`); unit-test fixtures that
+    /// call `ParkedWorldSeat::park_seated` without taking `TurnRight::Solo`
+    /// stash it here while unbridged and restore it on exit.
+    UnbridgedWorldSeat { saved_baton: Option<TurnRight> },
+}
+
 /// A Lisp thread's place in its Green runtime, kept in its owner slab.
 #[doc(hidden)]
 pub struct GreenSeat {
     pub(crate) key: ThreadKey,
     pub(super) control: Arc<Control>,
     receiver: Option<OwnerReceive>,
-    /// The World's Baton, while this thread runs.
-    baton: Option<TurnRight>,
+    /// The seat's mutually exclusive turn authority (`Parked`, bridged
+    /// `Baton(TurnRight)`, or `UnbridgedWorldSeat`).
+    turn_state: SeatTurnState,
     /// A constant or native forwarder refused a rebind. Deliver this after
     /// condition-wait retakes its mutex. The owner slab traces a forwarded
     /// error's offending Lisp value, including while this owner is running.
@@ -649,32 +662,80 @@ impl GreenSeat {
     }
 
     pub(crate) fn baton_ref(&self) -> Option<&TurnRight> {
-        self.baton.as_ref()
+        match &self.turn_state {
+            SeatTurnState::Baton(right) => Some(right),
+            SeatTurnState::Parked | SeatTurnState::UnbridgedWorldSeat { .. } => None,
+        }
     }
 
     pub(crate) fn take_baton(&mut self) -> Option<TurnRight> {
-        self.baton.take()
+        match std::mem::replace(&mut self.turn_state, SeatTurnState::Parked) {
+            SeatTurnState::Baton(right) => Some(right),
+            other @ (SeatTurnState::Parked | SeatTurnState::UnbridgedWorldSeat { .. }) => {
+                self.turn_state = other;
+                None
+            }
+        }
     }
 
     pub(crate) fn install_baton(&mut self, right: TurnRight) {
-        self.baton = Some(right);
+        debug_assert!(
+            !matches!(self.turn_state, SeatTurnState::UnbridgedWorldSeat { .. }),
+            "install_baton must not overwrite an unconsumed UnbridgedWorldSeat"
+        );
+        self.turn_state = SeatTurnState::Baton(right);
+    }
+
+    pub(crate) fn enter_unbridged_world_seat(&mut self) {
+        let saved_baton = match std::mem::replace(&mut self.turn_state, SeatTurnState::Parked) {
+            SeatTurnState::Parked => None,
+            SeatTurnState::Baton(right) => Some(right),
+            SeatTurnState::UnbridgedWorldSeat { .. } => {
+                panic!("enter_unbridged_world_seat called while already UnbridgedWorldSeat")
+            }
+        };
+        self.turn_state = SeatTurnState::UnbridgedWorldSeat { saved_baton };
+    }
+
+    /// Consume `UnbridgedWorldSeat` when decomposing or switching out an
+    /// `ActiveWorldSeat`. Also accepts `Parked` because seats adopted via
+    /// `ActiveWorldSeat::from_active_green_seat` (after `take_baton` left the
+    /// seat `Parked`, e.g. `gc_collect_era_interval` step 4 `Err` and
+    /// `probe_world_seat_refusals_in_main_job`) never transition through
+    /// `ParkedWorldSeat::enter`.
+    pub(crate) fn clear_unbridged_world_seat(&mut self) {
+        let prev = std::mem::replace(&mut self.turn_state, SeatTurnState::Parked);
+        self.turn_state = match prev {
+            SeatTurnState::UnbridgedWorldSeat {
+                saved_baton: Some(right),
+            } => SeatTurnState::Baton(right),
+            SeatTurnState::UnbridgedWorldSeat { saved_baton: None } | SeatTurnState::Parked => {
+                SeatTurnState::Parked
+            }
+            SeatTurnState::Baton(_) => {
+                panic!("clear_unbridged_world_seat must not drop an active Baton")
+            }
+        };
+    }
+
+    pub(crate) fn is_unbridged_world_seat(&self) -> bool {
+        matches!(self.turn_state, SeatTurnState::UnbridgedWorldSeat { .. })
     }
 
     pub(crate) fn take_owner_step_baton(
         &mut self,
     ) -> Result<TurnRight, host_service::HostRootError> {
-        self.baton
-            .take()
+        self.take_baton()
             .ok_or(host_service::HostRootError::BatonRequired)
     }
 
     pub(crate) fn restore_owner_step_baton(&mut self, baton: TurnRight) {
         self.control.debug_assert_turn_authority(&baton);
-        if self.baton.is_some() {
+        if self.baton_ref().is_some() {
             tracing::error!("owner step attempted to duplicate its Green Baton");
             std::process::abort();
         }
-        self.baton = Some(baton);
+        self.install_baton(baton);
     }
 
     pub(crate) fn owner_step_receive(
@@ -712,7 +773,7 @@ impl std::fmt::Debug for GreenSeat {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("GreenSeat")
             .field("key", &self.key)
-            .field("running", &self.baton.is_some())
+            .field("running", &self.baton_ref().is_some())
             .finish_non_exhaustive()
     }
 }
@@ -904,8 +965,7 @@ impl Context {
             // while holding the unique World Baton.
             let (lease, payload) = {
                 let baton = seat
-                    .baton
-                    .as_ref()
+                    .baton_ref()
                     .ok_or_else(|| host_service::HostRootError::BatonRequired.to_string())?;
                 // SAFETY: verified above that `self` is main's restored owner
                 // running the exact active `MainJob` `key` and holding the
@@ -931,8 +991,7 @@ impl Context {
             };
         }
         let baton = seat
-            .baton
-            .as_ref()
+            .baton_ref()
             .ok_or_else(|| host_service::HostRootError::BatonRequired.to_string())?;
         let runtime = baton.green_runtime();
         let runtime = runtime
@@ -963,8 +1022,7 @@ impl Context {
         let baton = self
             .green_seat()
             .expect("restored main is seated")
-            .baton
-            .take()
+            .take_baton()
             .expect("restored main holds the Baton");
         let prepared = baton
             .prepare_parked_batch(&self.tagged_heap, 0)
@@ -974,7 +1032,9 @@ impl Context {
             .expect("finalize empty parked batch")
             .publish_finalized_root_batch()
             .expect("publish empty parked batch");
-        self.green_seat().expect("restored main is seated").baton = Some(baton);
+        self.green_seat()
+            .expect("restored main is seated")
+            .install_baton(baton);
         let reader = lease
             .admit_detached_reader_for_test(&self.tagged_heap)
             .expect("admit detached test reader on pinned Main lease");
@@ -1044,7 +1104,7 @@ impl Context {
         );
         let mut try_switch_out_refused = false;
         let mut try_exit_refused = false;
-        if let Some(baton) = self.green_seat().and_then(|seat| seat.baton.take()) {
+        if let Some(baton) = self.green_seat().and_then(|seat| seat.take_baton()) {
             let retention = baton.parallel_epoch_retention().ok();
             let restored = match (baton, retention) {
                 (TurnRight::Era(era), Some(retention)) => {
@@ -1068,7 +1128,7 @@ impl Context {
                         }
                         other => panic!("try_exit must refuse MainJobActive, got {other:?}"),
                     };
-                    let (turn, lend, retention) = active.into_active_green_parts();
+                    let (turn, lend, retention) = active.into_active_green_parts(self);
                     drop(retention);
                     let restored = TurnRight::Era(Box::new(
                         EraTurnRight::from_parts(turn, lend, world_handle)
@@ -1079,7 +1139,7 @@ impl Context {
                 }
                 (other, _) => other,
             };
-            self.green_seat().expect("seated").baton = Some(restored);
+            self.green_seat().expect("seated").install_baton(restored);
         }
         (
             try_switch_out_refused,
@@ -1104,7 +1164,7 @@ impl Context {
                 key,
                 control,
                 receiver: Some(OwnerReceive::new(key, receiver)),
-                baton: Some(baton),
+                turn_state: SeatTurnState::Baton(baton),
                 binding_resume_error: None,
                 condition_wait: super::condition_wait::ConditionWait::Completed,
                 parked_roots_buffer: Vec::new(),
@@ -1134,7 +1194,7 @@ impl Context {
                 key,
                 control,
                 receiver: Some(OwnerReceive::new(key, receiver)),
-                baton: None,
+                turn_state: SeatTurnState::Parked,
                 binding_resume_error: None,
                 condition_wait: super::condition_wait::ConditionWait::Completed,
                 parked_roots_buffer: Vec::new(),
@@ -1286,8 +1346,7 @@ impl Context {
             .and_then(|slab| slab.green_seat_mut())
             .ok_or(host_service::HostRootError::ForeignOwner)?;
         let baton = seat
-            .baton
-            .as_ref()
+            .baton_ref()
             .ok_or(host_service::HostRootError::BatonRequired)?;
         let runtime = baton.green_runtime();
         let runtime = runtime
@@ -1331,8 +1390,7 @@ impl Context {
             .and_then(|slab| slab.green_seat_mut())
             .ok_or(host_service::HostRootError::ForeignOwner)?;
         let baton = seat
-            .baton
-            .as_ref()
+            .baton_ref()
             .ok_or(host_service::HostRootError::BatonRequired)?;
         let runtime = baton.green_runtime();
         let runtime = runtime
@@ -2265,8 +2323,7 @@ impl Context {
             let is_era_park = self
                 .green_seat()
                 .expect("seated above")
-                .baton
-                .as_ref()
+                .baton_ref()
                 .is_some_and(TurnRight::is_era);
             // A failed retirement kept the restored owner's lease in the World.
             // Finish that obligation before publishing another census for this key.
@@ -2278,8 +2335,7 @@ impl Context {
                     let baton = self
                         .green_seat()
                         .expect("restored main holds the Baton")
-                        .baton
-                        .take()
+                        .take_baton()
                         .expect("restored main holds the Baton");
                     match $completion {
                         host_service::MainJobCompletion::Baton(slice) => {
@@ -2294,7 +2350,7 @@ impl Context {
                     }
                     self.green_seat()
                         .expect("restored main holds the Baton")
-                        .baton = Some(baton);
+                        .install_baton(baton);
                 }};
             }
             if is_era_park {
@@ -2313,6 +2369,10 @@ impl Context {
             }
             // Capture exact sources before any binding exchange. Operand roots
             // are copied below from trace_roots' jit_window on this owner only.
+            // G6 B.6 invariant: stay QSBR-pinned across `ParkedJit::prepare_reusing`,
+            // `park_owner()`, `collect_parked_roots()`, `stow_owner_state`,
+            // `stow_carried_state`, and `publish_parked_roots*`; suspend to
+            // `EPOCH_INACTIVE (0)` only AFTER root census and stow complete.
             #[cfg(feature = "jit")]
             let parked_jit = {
                 let mut scratch = std::mem::take(
@@ -2379,7 +2439,7 @@ impl Context {
                     .owner
                     .slab_mut()
                     .and_then(|slab| slab.green_seat_mut())
-                    .and_then(|seat| seat.baton.as_ref())
+                    .and_then(|seat| seat.baton_ref())
                     .expect("the running thread holds the Baton")
                     .prepare_parked_batch(&self.tagged_heap, roots.len()),
             };
@@ -2412,8 +2472,7 @@ impl Context {
             self.return_parked_root_buffer(roots);
             let seat = self.green_seat().expect("seated above");
             let mut baton = seat
-                .baton
-                .take()
+                .take_baton()
                 .expect("the running thread holds the Baton");
             let mut receiver = seat.receiver.take().expect("a seat keeps its channel");
             // The thread record keeps what another thread may read or change
@@ -2429,8 +2488,12 @@ impl Context {
             let parked_era_tls = baton.is_era();
             let parked_native_jit = Self::current_parked_native_jit_state();
             {
-                let _era_stow_guard =
-                    parked_era_tls.then_some(EraTransitionAbortOnPanic("era-park"));
+                let era_stow_guard = parked_era_tls.then(|| {
+                    crate::emacs_core::eval::AbortOnUnwind::arm(
+                        "era-park",
+                        ERA_TRANSITION_ABORT_REASON,
+                    )
+                });
                 stow_owner_state(self, &baton);
                 stow_carried_state(&baton);
                 if parked_era_tls {
@@ -2449,8 +2512,17 @@ impl Context {
                 } else {
                     self.publish_parked_roots(&baton, key, publication, parked_native_jit);
                 }
+                if let Some(guard) = era_stow_guard {
+                    guard.disarm();
+                }
             }
-            // All World/registry borrows have ended before the unique Baton moves.
+            // All World/registry borrows and root census/stow have ended before
+            // the unique Baton moves. Transition Main / parked Green Context to
+            // `EPOCH_INACTIVE (0)` (or unregister parked Baton worker) here,
+            // right before entering the blocking park / pre-8c WS-ticket yield
+            // (G6 F6 + B.6).
+            let saved_reclaim_pin = self.suspend_reclaim_for_green_park(key.id() == 0);
+            self.assert_reclaim_inactive_for_park("green_park_impl");
             let wake = match dispatch {
                 ParkDispatch::Initial(request) => {
                     let (outcome, initial_host_resume, initial_native_resume) = match request {
@@ -2521,11 +2593,8 @@ impl Context {
                     native_resume = initial_native_resume;
                     match outcome {
                         Ok(wake) => wake,
-                        Err(Handoff::NoRunnable { baton, invariant }) => {
-                            verdict = Some(match invariant {
-                                Ok(()) => DeadlockVerdict::Blocked,
-                                Err(error) => DeadlockVerdict::IndexInconsistent(error),
-                            });
+                        Err(Handoff::NoRunnable { baton, verdict: v }) => {
+                            verdict = Some(v);
                             Wake::Resume(baton)
                         }
                     }
@@ -2577,10 +2646,28 @@ impl Context {
                 mut baton,
                 disposition,
             } = receive_owner_turn(key, wake, &control, &mut receiver, &mut host);
+            // Re-pin Main or re-register resumed Green Baton worker (`fence(SeqCst)`)
+            // BEFORE restoring carrier state or loading any reclaimable backing pointer.
+            self.resume_reclaim_after_green_park(saved_reclaim_pin);
+            // If Main's deadlock verdict arrived on a plain `Wake::Resume`
+            // inside `receive_owner_turn` (after serving a `ServiceTurn`) or
+            // across `ParkDispatch::ReturnMainJob` (neither of which returns
+            // through `Control::transfer`), claim it here before restoring.
+            if matches!(disposition, OwnerRestore::Ordinary)
+                && verdict.is_none()
+                && key == ThreadKey::Main
+                && let Some(v) = control.take_main_deadlock()
+            {
+                verdict = Some(v);
+            }
             let resumed_era = parked_era_tls || baton.is_era();
             let (exit, case_table_changed, moved, case_table) = {
-                let _era_resume_guard =
-                    resumed_era.then_some(EraTransitionAbortOnPanic("era-resume"));
+                let era_resume_guard = resumed_era.then(|| {
+                    crate::emacs_core::eval::AbortOnUnwind::arm(
+                        "era-resume",
+                        ERA_TRANSITION_ABORT_REASON,
+                    )
+                });
                 if resumed_era {
                     baton.clear_stowed_for_return();
                     if !parked_era_tls {
@@ -2672,6 +2759,9 @@ impl Context {
                     case_table.map(Value::bits) != self.cached_standard_case_table.map(Value::bits);
                 self.cached_standard_case_table = case_table;
                 self.resume_owner(parked);
+                if let Some(guard) = era_resume_guard {
+                    guard.disarm();
+                }
                 (exit, case_table_changed, moved, case_table)
             };
             if case_table_changed {
@@ -2689,7 +2779,12 @@ impl Context {
             // the original park's completion, then settle the worker and
             // re-park main for its original wait.
             if let OwnerRestore::MainJob { key: job_key, tier } = disposition {
-                self.green_seat().expect("restored owner is seated").baton = Some(baton);
+                let seat = self.green_seat().expect("restored owner is seated");
+                debug_assert!(
+                    !seat.is_unbridged_world_seat(),
+                    "resuming Green owner must not hold stale UnbridgedWorldSeat"
+                );
+                seat.install_baton(baton);
                 self.with_green_runtime(|runtime| {
                     runtime.parked.borrow_mut().clear_owner_native_jit(&key);
                 });
@@ -2712,13 +2807,12 @@ impl Context {
                         let baton = self
                             .green_seat()
                             .expect("restored owner holds the Baton")
-                            .baton
-                            .take()
+                            .take_baton()
                             .expect("restored owner holds the Baton");
                         host_service::abort_pending_owner_resume(self, &baton, resume);
                         self.green_seat()
                             .expect("restored owner holds the Baton")
-                            .baton = Some(baton);
+                            .install_baton(baton);
                     }
                     self.set_shutdown_request(Some(request));
                     self.command_loop.running = false;
@@ -2735,13 +2829,12 @@ impl Context {
                         let baton = self
                             .green_seat()
                             .expect("restored owner holds the Baton")
-                            .baton
-                            .take()
+                            .take_baton()
                             .expect("restored owner holds the Baton");
                         host_service::abort_pending_owner_resume(self, &baton, resume);
                         self.green_seat()
                             .expect("restored owner holds the Baton")
-                            .baton = Some(baton);
+                            .install_baton(baton);
                     }
                     return Err(flow);
                 }
@@ -2773,7 +2866,14 @@ impl Context {
                 },
                 OwnerRestore::MainJob { .. } => unreachable!("handled above"),
             };
-            self.green_seat().expect("restored owner is seated").baton = Some(baton);
+            {
+                let seat = self.green_seat().expect("restored owner is seated");
+                debug_assert!(
+                    !seat.is_unbridged_world_seat(),
+                    "resuming Green owner must not hold stale UnbridgedWorldSeat"
+                );
+                seat.install_baton(baton);
+            }
             self.with_green_runtime(|runtime| {
                 runtime.parked.borrow_mut().clear_owner_native_jit(&key);
             });
@@ -2793,13 +2893,7 @@ impl Context {
             retirement?;
             match verdict {
                 Some(DeadlockVerdict::Blocked) => {
-                    return Err(signal(
-                        "error",
-                        vec![Value::string(
-                            "All threads are blocked: this one would wait forever \
-                             (GNU Emacs hangs here; neomacs signals)",
-                        )],
-                    ));
+                    return Err(crate::emacs_core::threads::all_threads_blocked());
                 }
                 Some(DeadlockVerdict::IndexInconsistent(error)) => {
                     let message = format!(
@@ -3275,9 +3369,18 @@ impl Context {
     /// Test-only helper for M2 (`#22630`): install a delayed pending selection
     /// adapter on Main's `MainNativePump` so a worker's `(neomacs-clipboard-get)`
     /// parks Main inside `MainNativePump::run`'s native poller wait for `delay`.
+    ///
+    /// `on_enter` is bound to the delayed-selection request. It runs once on
+    /// the pump thread, inside the physical block of a wait that still has
+    /// that request pending (scheduler already released, `poll` not yet
+    /// entered). An earlier pump wait does not take it. `None` stores nothing.
     #[cfg(any(test, feature = "test-support"))]
     #[doc(hidden)]
-    pub fn green_install_delayed_selection_pump_for_test(&mut self, delay: std::time::Duration) {
+    pub fn green_install_delayed_selection_pump_for_test(
+        &mut self,
+        delay: std::time::Duration,
+        on_enter: Option<Box<dyn FnOnce() + Send>>,
+    ) {
         struct NoopPumpDisplayHost;
         impl crate::emacs_core::eval::protocol::DisplayHost for NoopPumpDisplayHost {
             fn realize_gui_frame(
@@ -3326,7 +3429,7 @@ impl Context {
         let installed = seat
             .receiver
             .as_mut()
-            .is_some_and(|receiver| receiver.install_delayed_selection_for_test(delay));
+            .is_some_and(|receiver| receiver.install_delayed_selection_for_test(delay, on_enter));
         assert!(installed, "Main receiver must host MainNativePump");
     }
 
@@ -3742,8 +3845,11 @@ impl Context {
         self.teardown_live_parallel_era();
         // Every carrier is idle here (no Lisp thread can run after the loop
         // above). Wake and join them deterministically; idle carriers hold no
-        // Baton and touch no World state.
-        self.with_green_runtime(|runtime| runtime.carriers.drain());
+        // Baton and touch no World state. Suspend Main's QSBR pin across the
+        // blocking `carriers.drain()` join with RAII unwind safety (G6 F6 + B.2).
+        self.with_green_runtime_reclaim_suspended("green_teardown::carrier_drain", |runtime| {
+            runtime.carriers.drain();
+        });
         // All continuations have restored or terminated, and their scoped
         // collectors/readers have returned. Finish any retained failure before
         // dropping the main reservation; keep the Baton for post-teardown
@@ -3793,8 +3899,7 @@ impl Context {
         let mut baton = self
             .green_seat()
             .expect("seated era main")
-            .baton
-            .take()
+            .take_baton()
             .expect("seated era main holds TurnRight::Era");
         stow_owner_state(&mut self, &baton);
         self.green_release_seat();
@@ -4135,7 +4240,7 @@ impl Context {
                 Some(existing) => existing
                     .retain()
                     .map_err(|_| WorldSeatRootError::Retention)?,
-                None => match seat.baton.as_ref() {
+                None => match seat.baton_ref() {
                     Some(baton) => baton
                         .parallel_epoch_retention()
                         .map_err(|_| WorldSeatRootError::Retention)?,
@@ -4285,8 +4390,22 @@ impl Context {
         self.owner
             .slab()
             .and_then(|slab| slab.green_seat())
-            .and_then(|seat| seat.baton.as_ref())
+            .and_then(GreenSeat::baton_ref)
             .is_some_and(super::super::world::TurnRight::is_era)
+    }
+
+    /// True while this seated Green `Context` holds an unbridged
+    /// `ActiveWorldSeat` (`SeatTurnState::UnbridgedWorldSeat`), entered via
+    /// `ParkedWorldSeat::enter` and consumed by `ActiveWorldSeat::into_active_green_parts`
+    /// or `ActiveWorldSeat::try_switch_out_inner`. Mirrors `in_active_serial_turn()`
+    /// so direct single-mutator `TaggedHeap` STW collection is inhibited while
+    /// entry 0 is frozen in the active parallel era (#22275 (c)4).
+    #[inline]
+    pub(crate) fn in_active_unbridged_world_seat_turn(&self) -> bool {
+        self.owner
+            .slab()
+            .and_then(|slab| slab.green_seat())
+            .is_some_and(GreenSeat::is_unbridged_world_seat)
     }
 
     #[cfg(test)]
@@ -4294,7 +4413,7 @@ impl Context {
         self.owner
             .slab()
             .and_then(|slab| slab.green_seat())
-            .and_then(|seat| seat.baton.as_ref())
+            .and_then(GreenSeat::baton_ref)
             .and_then(super::super::world::TurnRight::era_turn_epoch_for_test)
     }
 
@@ -4330,13 +4449,12 @@ impl Context {
                 .expect("green_seat_holds_era_turn verified an active GreenSeat");
             let control = Arc::clone(&seat.control);
             let right = seat
-                .baton
-                .take()
+                .take_baton()
                 .expect("green_seat_holds_era_turn verified TurnRight::Era");
             let era_right = match right.into_era() {
                 Ok(era) => era,
                 Err(solo) => {
-                    seat.baton = Some(solo);
+                    seat.install_baton(solo);
                     unreachable!("green_seat_holds_era_turn verified TurnRight::Era");
                 }
             };
@@ -4356,7 +4474,7 @@ impl Context {
                         .expect("turn and world_handle came from the same EraTurnRight"),
                 ));
                 restored.enter();
-                self.green_seat().expect("seated").baton = Some(restored);
+                self.green_seat().expect("seated").install_baton(restored);
                 return Err(signal(
                     LispCondition::Error,
                     vec![Value::string(format!(
@@ -4375,7 +4493,7 @@ impl Context {
                         .expect("turn and world_handle came from the same EraTurnRight"),
                 ));
                 restored.enter();
-                self.green_seat().expect("seated").baton = Some(restored);
+                self.green_seat().expect("seated").install_baton(restored);
                 return Err(signal(
                     LispCondition::Error,
                     vec![Value::string(format!(
@@ -4398,14 +4516,14 @@ impl Context {
         let (parked, lend, returned) = match unsafe { active.try_exit_for_era_gc(self) } {
             Ok(parts) => parts,
             Err((active, refusal)) => {
-                let (turn, lend, retention) = active.into_active_green_parts();
+                let (turn, lend, retention) = active.into_active_green_parts(self);
                 drop(retention);
                 let restored = TurnRight::Era(Box::new(
                     EraTurnRight::from_parts(turn, lend, world_handle)
                         .expect("turn and world_handle came from the same EraTurnRight"),
                 ));
                 restored.enter();
-                self.green_seat().expect("seated").baton = Some(restored);
+                self.green_seat().expect("seated").install_baton(restored);
                 return Err(signal(
                     LispCondition::Error,
                     vec![Value::string(format!(
@@ -4414,6 +4532,10 @@ impl Context {
                 ));
             }
         };
+        // G6 F6 + B.2 invariant: `try_exit_for_era_gc` parked Main's WorldSeat
+        // (`EPOCH_INACTIVE`); assert inactivity in release before blocking on
+        // the keeper's `collect_era_interval` / `report_rx.recv()`.
+        self.assert_reclaim_inactive_for_park("gc_collect_era_interval");
 
         // 5. Ask the keeper to collect first in its next stop and re-lend the
         //    World to this Baton group at ring HEAD. `Control::collect_era_interval`
@@ -4421,7 +4543,7 @@ impl Context {
         //    so sibling wakes join FIFO without emitting a duplicate request.
         //
         //    Fail-closed policy (LOW-2, matching b4.3's poisoned-era abort in
-        //    `Control::await_era_world_with_port` / `EraTransitionAbortOnPanic`):
+        //    `Control::await_era_world_with_port` / `AbortOnUnwind`):
         //    once `WorldReturn` is in flight (`GroupPort::collect` cleared
         //    `lend.armed`), carrier TLS is parked and `parked` holds a retained
         //    `RootBatchLease` in `GreenRuntime::parked`. Unwinding a Baton
@@ -4467,14 +4589,16 @@ impl Context {
         let resumed = parked
             .enter(self, turn2, lend2)
             .expect("re-entering seated Baton Context after keeper collection must succeed");
-        let (turn2, lend2, retention2) = resumed.into_active_green_parts();
+        let (turn2, lend2, retention2) = resumed.into_active_green_parts(self);
         drop(retention2);
         let new_right = TurnRight::Era(Box::new(
             EraTurnRight::from_parts(turn2, lend2, world_handle)
                 .expect("keeper re-granted WorldTurn must match this World's heap identity"),
         ));
         new_right.enter();
-        self.green_seat().expect("seated Baton Context").baton = Some(new_right);
+        self.green_seat()
+            .expect("seated Baton Context")
+            .install_baton(new_right);
 
         // 7. Post-collection bookkeeping on the resumed Baton thread sourced
         //    from the keeper's completed collection (no second local scan).
@@ -4634,18 +4758,21 @@ fn receive_owner_turn(
     receiver: &mut OwnerReceive,
     host: &mut Option<&mut (dyn crate::emacs_core::eval::protocol::DisplayHost + 'static)>,
 ) -> RestoringTurn {
-    let _abort_on_panic = AbortOnPanic;
-    loop {
+    let abort_on_panic = crate::emacs_core::eval::AbortOnUnwind::arm(
+        "receive-owner-turn",
+        GREEN_CARRIER_ABORT_REASON,
+    );
+    let turn = loop {
         wake = control.intercept_acquire(key, wake, receiver.as_channel());
         let result = match wake {
             Wake::Resume(baton) => {
                 control.debug_assert_turn_authority(&baton);
                 baton.enter();
-                return RestoringTurn::ordinary(baton);
+                break RestoringTurn::ordinary(baton);
             }
             Wake::OwnerStep { key: parent, baton } => {
                 control.debug_assert_turn_authority(&baton);
-                return restoring_owner_step(key, parent, baton);
+                break restoring_owner_step(key, parent, baton);
             }
             Wake::ContinuationTurn { key: parent, baton } => {
                 if key != ThreadKey::Main {
@@ -4696,7 +4823,7 @@ fn receive_owner_turn(
                 // so main restores its owner (`&mut Context`) before running it.
                 control.debug_assert_turn_authority(&baton);
                 baton.enter();
-                return RestoringTurn::main_job(job_key, tier, baton);
+                break RestoringTurn::main_job(job_key, tier, baton);
             }
         };
         match result {
@@ -4705,11 +4832,11 @@ fn receive_owner_turn(
             ServiceReturn::ResumeMain(baton) => {
                 control.debug_assert_turn_authority(&baton);
                 baton.enter();
-                return RestoringTurn::ordinary(baton);
+                break RestoringTurn::ordinary(baton);
             }
             ServiceReturn::ResumeOwnerStep { key: parent, baton } => {
                 control.debug_assert_turn_authority(&baton);
-                return restoring_owner_step(key, parent, baton);
+                break restoring_owner_step(key, parent, baton);
             }
             ServiceReturn::ResumeMainJob {
                 key: job_key,
@@ -4718,7 +4845,7 @@ fn receive_owner_turn(
             } => {
                 control.debug_assert_turn_authority(&baton);
                 baton.enter();
-                return RestoringTurn::main_job(job_key, tier, baton);
+                break RestoringTurn::main_job(job_key, tier, baton);
             }
             ServiceReturn::Sent => {
                 wake = match receiver.as_channel().recv() {
@@ -4730,7 +4857,9 @@ fn receive_owner_turn(
                 wake = next_wake;
             }
         }
-    }
+    };
+    abort_on_panic.disarm();
+    turn
 }
 
 /// An OwnerStep wake carries no execution authority. Resolve the durable
@@ -4784,11 +4913,13 @@ pub(super) fn run_carrier_job(
     } = job;
     // A panic here would drop the Baton with this thread's owner, and every
     // parked thread would wait for it forever: end the process instead.
-    let _abort_on_panic = AbortOnPanic;
+    let abort_on_panic =
+        crate::emacs_core::eval::AbortOnUnwind::arm("run-carrier-job", GREEN_CARRIER_ABORT_REASON);
     let mut receiver = OwnerReceive::new(key, receiver);
     let Ok(wake) = receiver.as_channel().recv() else {
         // The runtime went away before this thread ever ran; the pool is
         // draining and never reuses this slot.
+        abort_on_panic.disarm();
         return super::carrier::ParkResult::Exit;
     };
     // A reused carrier went idle with its heap pointers park-nulled; prove it
@@ -4877,6 +5008,7 @@ pub(super) fn run_carrier_job(
         let parked = pool.park(carrier);
         let retired = baton.retire_thread_completion(completion);
         control.finish(retired, baton);
+        abort_on_panic.disarm();
         return parked;
     }
     let outgoing_error = baton
@@ -4946,8 +5078,7 @@ pub(super) fn run_carrier_job(
     };
     let seat = owner.green_seat().expect("seated above");
     let mut baton = seat
-        .baton
-        .take()
+        .take_baton()
         .expect("a finishing thread holds the Baton");
     if let Some(runtime) = baton.green_runtime().as_ref() {
         // GNU clears prev_thread when a thread exits: no outgoing unbind.
@@ -4984,6 +5115,7 @@ pub(super) fn run_carrier_job(
     let parked = pool.park(carrier);
     let retired = baton.retire_thread_completion(completion);
     control.finish(retired, baton);
+    abort_on_panic.disarm();
     parked
 }
 
@@ -5083,38 +5215,10 @@ pub(crate) fn carrier_job_threads_for_test() -> Vec<(u64, std::thread::ThreadId)
         .clone()
 }
 
-/// Aborts the process when a panic unwinds midway through `green_park_impl`'s
-/// era stow/TLS-park or TLS-reset/unstow windows (matching `world_seat.rs`,
-/// LOW-2).
-struct EraTransitionAbortOnPanic(&'static str);
-
-impl Drop for EraTransitionAbortOnPanic {
-    fn drop(&mut self) {
-        if std::thread::panicking() {
-            tracing::error!(
-                step = self.0,
-                "a seated Green era transition panicked between stow/TLS steps; aborting"
-            );
-            std::process::abort();
-        }
-    }
-}
-
-/// Aborts the process when dropped by a panic.
-struct AbortOnPanic;
-
-impl Drop for AbortOnPanic {
-    fn drop(&mut self) {
-        if std::thread::panicking() {
-            let thread = std::thread::current();
-            tracing::error!(
-                thread = thread.name().unwrap_or("?"),
-                "a Green Lisp thread panicked; its Baton would be lost, so the process aborts"
-            );
-            std::process::abort();
-        }
-    }
-}
+const ERA_TRANSITION_ABORT_REASON: &str =
+    "a seated Green era transition panicked between stow/TLS steps; aborting";
+const GREEN_CARRIER_ABORT_REASON: &str =
+    "a Green Lisp thread panicked; its Baton would be lost, so the process aborts";
 
 /// Test hook: the next worker panics as it starts its function.
 #[cfg(test)]

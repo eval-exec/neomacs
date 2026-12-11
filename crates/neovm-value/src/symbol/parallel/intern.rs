@@ -50,7 +50,7 @@ impl Obarray {
             .function
             .store_atomic(super::super::Value::fixnum(31));
         symbol.plist.store_atomic(super::super::Value::fixnum(47));
-        symbol.set_declared_special(true);
+        self.set_declared_special_id(id, true);
         if nonmember {
             assert!(self.clear_global_member(id));
         }
@@ -283,7 +283,7 @@ impl SymbolBacking {
         // SAFETY: matching WRITER covers the retained generation field;
         // ordinary views and restore/delete are excluded for the entire era.
         if unsafe { (*root).generation } != self.generation
-            || metadata.name() == super::super::SYMBOL_NAME_SENTINEL
+            || metadata.name().0 >= super::super::SYMBOL_NAME_COLLECTABLE_BIT
         {
             return Err(RegistrationError::Publication);
         }

@@ -1,7 +1,6 @@
 use super::{LispString, decode_declared_multibyte_char};
 use crate::emacs_core::builtins;
 use crate::emacs_core::error::FlowRef;
-use crate::emacs_core::eval::Context;
 use crate::emacs_core::value::Value;
 
 /// Decode a declared character and expose its code, so the assertions below

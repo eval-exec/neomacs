@@ -2,6 +2,7 @@
 
 use super::super::image_cache::ImageCache;
 use super::WgpuRenderer;
+use neomacs_display_protocol::ImageFontContext;
 #[cfg(feature = "video")]
 use neomacs_display_protocol::VideoId;
 use neomacs_display_protocol::{
@@ -114,7 +115,9 @@ impl WgpuRenderer {
         rotation: ImageRotation,
         realization: ImageRealization,
         colors: ImageColorContext,
+        font: ImageFontContext,
         color_symbols: neomacs_display_protocol::ImageColorSymbols,
+        platform_colors: std::sync::Arc<neomacs_display_protocol::PlatformColorMap>,
         mask: ImageMaskPolicy,
         animation: ImageAnimationPolicy,
         frame: ImageFrameIndex,
@@ -129,7 +132,9 @@ impl WgpuRenderer {
             rotation,
             realization,
             colors,
+            font,
             color_symbols,
+            platform_colors,
             mask,
             animation,
             frame,
@@ -163,7 +168,9 @@ impl WgpuRenderer {
         rotation: ImageRotation,
         realization: ImageRealization,
         colors: ImageColorContext,
+        font: ImageFontContext,
         color_symbols: neomacs_display_protocol::ImageColorSymbols,
+        platform_colors: std::sync::Arc<neomacs_display_protocol::PlatformColorMap>,
         mask: ImageMaskPolicy,
         animation: ImageAnimationPolicy,
         frame: ImageFrameIndex,
@@ -179,7 +186,9 @@ impl WgpuRenderer {
             rotation,
             realization,
             colors,
+            font,
             color_symbols,
+            platform_colors,
             mask,
             animation,
             frame,

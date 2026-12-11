@@ -1,6 +1,5 @@
 #![forbid(unsafe_code)]
 
-use super::fixture_helpers::*;
 use super::*;
 
 pub(crate) fn completion_requires_trace_and_every_explicit_reader_finish() {

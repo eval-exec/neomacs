@@ -505,13 +505,16 @@ fn test_expand_file_name_absolute() {
 #[test]
 fn test_expand_file_name_accepts_gnu_windows_absolute_paths() {
     crate::test_utils::init_test_tracing();
+    // GNU `Fexpand_file_name` (src/fileio.c:96,1345-1361,1727,1738) applies
+    // `dostounix_filename` (src/w32.c:2496-2526): `\` -> `/` and drive letter
+    // lowercased (`D:` -> `d:`) whenever expansion/normalization runs.
     assert_eq!(
         expand_file_name("emacs-lisp", Some(r"D:\a\neomacs\neomacs\lisp")),
-        "D:/a/neomacs/neomacs/lisp/emacs-lisp"
+        "d:/a/neomacs/neomacs/lisp/emacs-lisp"
     );
     assert_eq!(
         expand_file_name(r"D:\a\neomacs\neomacs\lisp", None),
-        "D:/a/neomacs/neomacs/lisp"
+        "d:/a/neomacs/neomacs/lisp"
     );
     assert!(file_name_absolute_p("D:/a/neomacs"));
     assert!(file_name_absolute_p(r"D:\a\neomacs"));
@@ -534,7 +537,7 @@ fn builtin_expand_file_name_treats_drive_paths_as_absolute_on_windows() {
         .as_lisp_string()
         .map(|ls| neovm_value::emacs_char::to_utf8_lossy(ls.as_bytes()))
         .expect("string result");
-    assert_eq!(result, "D:/a/neomacs/neomacs/lisp/emacs-lisp");
+    assert_eq!(result, "d:/a/neomacs/neomacs/lisp/emacs-lisp");
 }
 
 #[cfg(windows)]
@@ -543,7 +546,171 @@ fn host_paths_are_exposed_to_lisp_with_gnu_windows_separators() {
     crate::test_utils::init_test_tracing();
     assert_eq!(
         host_path_to_lisp_file_name_string(std::path::Path::new(r"D:\a\neomacs\neomacs\lisp")),
-        "D:/a/neomacs/neomacs/lisp"
+        "d:/a/neomacs/neomacs/lisp"
+    );
+    assert_eq!(
+        host_path_to_lisp_file_name_string(std::path::Path::new(r"\\?\C:\Users\alice\neomacs\etc")),
+        "c:/Users/alice/neomacs/etc"
+    );
+    assert_eq!(
+        host_path_to_lisp_file_name_string(std::path::Path::new(
+            r"\\?\UNC\server\share\neomacs\etc"
+        )),
+        "//server/share/neomacs/etc"
+    );
+}
+
+/// GH #968: Windows file-name primitives must apply GNU `dostounix_filename`
+/// (src/w32.c:2496-2526, src/fileio.c:480-500,612-631,681-701,1345-1361,1727-1738,2093):
+/// convert `\` to `/` and lowercase leading drive letters.
+#[cfg(windows)]
+#[test]
+fn windows_dostounix_file_name_primitives_normalize_separators_and_drive_case() {
+    crate::test_utils::init_test_tracing();
+    let mut ev = crate::emacs_core::eval_hook_installers::new_context();
+
+    // file-name-as-directory (feeds `temporary-file-directory` in cus-start.el:287)
+    for (input, expected) in [
+        (
+            r"C:\Users\alice\AppData\Local\Temp",
+            "c:/Users/alice/AppData/Local/Temp/",
+        ),
+        (
+            r"C:\Users\alice\AppData\Local\Temp\",
+            "c:/Users/alice/AppData/Local/Temp/",
+        ),
+        ("C:/Users/alice/Temp", "c:/Users/alice/Temp/"),
+        (r"\\server\share\dir", "//server/share/dir/"),
+        (r"foo\bar", "foo/bar/"),
+        ("", "./"),
+    ] {
+        let out = builtin_file_name_as_directory(&mut ev, vec![Value::string(input)])
+            .expect("file-name-as-directory");
+        assert_eq!(
+            out.as_utf8_str(),
+            Some(expected),
+            "file-name-as-directory({input:?})"
+        );
+    }
+
+    // directory-file-name
+    for (input, expected) in [
+        (r"C:\Users\alice\Temp\", "c:/Users/alice/Temp"),
+        (r"C:\Users\alice\Temp", "c:/Users/alice/Temp"),
+        (r"C:\", "c:/"),
+        (r"C:\\\", "c:/"),
+        ("D:/", "d:/"),
+        (r"\\", "//"),
+        (r"\\\", "/"),
+        (r"\\server\share\dir\", "//server/share/dir"),
+    ] {
+        let out = builtin_directory_file_name(&mut ev, vec![Value::string(input)])
+            .expect("directory-file-name");
+        assert_eq!(
+            out.as_utf8_str(),
+            Some(expected),
+            "directory-file-name({input:?})"
+        );
+    }
+
+    // file-name-directory
+    for (input, expected) in [
+        (r"C:\Users\alice\foo.el", "c:/Users/alice/"),
+        ("C:/Users/alice/foo.el", "c:/Users/alice/"),
+        (r"\\server\share\dir\foo.el", "//server/share/dir/"),
+    ] {
+        let out = builtin_file_name_directory(&mut ev, vec![Value::string(input)])
+            .expect("file-name-directory");
+        assert_eq!(
+            out.as_utf8_str(),
+            Some(expected),
+            "file-name-directory({input:?})"
+        );
+    }
+
+    // expand-file-name: backslash input, relative input, dotdot, and ~ with
+    // backslash HOME all normalize via dostounix; clean forward-slash absolute
+    // path keeps GNU's fast-path identity (src/fileio.c:1355).
+    ev.set_variable(
+        "process-environment",
+        Value::list(vec![Value::string(r"HOME=C:\Users\alice\AppData\Roaming")]),
+    );
+    for (name, default_dir, expected) in [
+        (r"C:\Users\alice\Temp", None, "c:/Users/alice/Temp"),
+        ("C:/Users/alice/Temp", None, "C:/Users/alice/Temp"),
+        ("C:/Users/../Temp", None, "c:/Temp"),
+        ("foo.el", Some(r"C:\Users\alice\"), "c:/Users/alice/foo.el"),
+        ("~", None, "c:/Users/alice/AppData/Roaming"),
+        (
+            "~/x/custom.el",
+            None,
+            "c:/Users/alice/AppData/Roaming/x/custom.el",
+        ),
+        (
+            r"~\x\custom.el",
+            None,
+            "c:/Users/alice/AppData/Roaming/x/custom.el",
+        ),
+    ] {
+        let args = match default_dir {
+            Some(dir) => vec![Value::string(name), Value::string(dir)],
+            None => vec![Value::string(name)],
+        };
+        let out = builtin_expand_file_name(&mut ev, args).expect("expand-file-name");
+        assert_eq!(
+            out.as_utf8_str(),
+            Some(expected),
+            "expand-file-name({name:?}, {default_dir:?})"
+        );
+    }
+
+    // When HOME is absent from Lisp `process-environment` on Windows,
+    // `expand-file-name` must follow the same GNU `getenv_internal` fallback
+    // order as `load` (OS HOME -> APPDATA -> USERPROFILE -> "C:/").
+    ev.set_variable("process-environment", Value::NIL);
+    let expected_os_home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("APPDATA"))
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(|raw| {
+            neovm_value::system_vocab::file_names::dostounix_filename_str(&raw.to_string_lossy())
+        })
+        .unwrap_or_else(|| "c:/".to_string());
+    let expected_os_home = expected_os_home.trim_end_matches('/');
+    let expected_os_home = if expected_os_home.len() == 2 && expected_os_home.ends_with(':') {
+        format!("{expected_os_home}/")
+    } else {
+        expected_os_home.to_string()
+    };
+    let out = builtin_expand_file_name(&mut ev, vec![Value::string("~")])
+        .expect("expand-file-name ~ with HOME absent");
+    assert_eq!(out.as_utf8_str(), Some(expected_os_home.as_str()));
+
+    // substitute-in-file-name
+    for (input, expected) in [
+        (r"C:\Users\alice\foo", "c:/Users/alice/foo"),
+        (r"a\b\~\foo", "~/foo"),
+    ] {
+        let out = builtin_substitute_in_file_name(&mut ev, vec![Value::string(input)])
+            .expect("substitute-in-file-name");
+        assert_eq!(
+            out.as_utf8_str(),
+            Some(expected),
+            "substitute-in-file-name({input:?})"
+        );
+    }
+
+    // directory-name-p accepts both `/` and `\` on Windows (src/fileio.c:710).
+    assert_eq!(
+        builtin_directory_name_p(vec![Value::string(r"C:\Users\")]).unwrap(),
+        Value::T
+    );
+    assert_eq!(
+        builtin_directory_name_p(vec![Value::string("C:/Users/")]).unwrap(),
+        Value::T
+    );
+    assert_eq!(
+        builtin_directory_name_p(vec![Value::string(r"C:\Users")]).unwrap(),
+        Value::NIL
     );
 }
 
@@ -1272,7 +1439,7 @@ fn builtin_make_directory_internal_handles_raw_unibyte_paths() {
     let _ = fs::remove_dir_all(&path);
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 #[test]
 fn test_builtin_make_symbolic_link_core_semantics() {
     let fileio_scratch =
@@ -1325,7 +1492,307 @@ fn test_builtin_make_symbolic_link_core_semantics() {
     let _ = fs::remove_dir_all(base);
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
+fn symbolic_link_signal_parts(err: neovm_value::error::Flow) -> (String, Vec<String>) {
+    match err.into_kind() {
+        FlowKind::Signal(sig) => {
+            let data = sig
+                .data
+                .iter()
+                .map(|value| value.as_utf8_str().unwrap_or("<non-utf8>").to_string())
+                .collect();
+            (sig.symbol_name().to_string(), data)
+        }
+        other => panic!("expected a signal, got {other:?}"),
+    }
+}
+
+/// GNU `Fmake_symbolic_link` (`src/fileio.c:2951-2963`): nil barfs with one
+/// name, `t` reports `(file-already-exists "File exists" TARGET LINKNAME)`
+/// when unlink cannot remove a non-empty directory, and a fixnum asks
+/// `yes-or-no-p` before replacing an existing link.
+#[cfg(any(unix, windows))]
+#[test]
+fn make_symbolic_link_eexist_ok_if_exists_matches_gnu_order() {
+    let fileio_scratch =
+        neomacs_test_env::TestScratchDir::bounded("fileio").expect("create fileio scratch");
+    crate::test_utils::init_test_tracing();
+    let root = fileio_scratch.path().join("c3-ok");
+    let dir = root.join("adir");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("keep"), b"").unwrap();
+    let link = root.join("alink");
+    let dir_s = dir.to_string_lossy().to_string();
+    let link_s = link.to_string_lossy().to_string();
+
+    let mut eval = crate::emacs_core::eval_hook_installers::new_context();
+    builtin_make_symbolic_link(
+        &mut eval,
+        vec![Value::string("old"), Value::string(&link_s)],
+    )
+    .expect("create the existing link");
+
+    let (symbol, data) = symbolic_link_signal_parts(
+        builtin_make_symbolic_link(&mut eval, vec![Value::string("x"), Value::string(&dir_s)])
+            .expect_err("nil on an existing directory must signal"),
+    );
+    assert_eq!(symbol, "file-already-exists", "{data:?}");
+    assert_eq!(
+        data.first().map(String::as_str),
+        Some("File already exists"),
+        "{data:?}"
+    );
+    assert_eq!(data.len(), 2, "{data:?}");
+    assert!(data[1].contains("adir"), "{data:?}");
+
+    let (symbol, data) = symbolic_link_signal_parts(
+        builtin_make_symbolic_link(
+            &mut eval,
+            vec![Value::string("x"), Value::string(&dir_s), Value::T],
+        )
+        .expect_err("t on a non-empty directory must report file-exists"),
+    );
+    assert_eq!(symbol, "file-already-exists", "{data:?}");
+    assert_eq!(
+        data.first().map(String::as_str),
+        Some("File exists"),
+        "{data:?}"
+    );
+    assert_eq!(data.get(1).map(String::as_str), Some("x"), "{data:?}");
+    assert_eq!(data.len(), 3, "{data:?}");
+    assert!(data[2].contains("adir"), "{data:?}");
+
+    eval.eval_str(
+        "(progn \
+            (defvar c3-answer nil) \
+            (defvar c3-prompts nil) \
+            (fset 'yes-or-no-p \
+                  (lambda (p) (setq c3-prompts (cons p c3-prompts)) c3-answer)) \
+            nil)",
+    )
+    .expect("stub yes-or-no-p");
+
+    let (symbol, data) = symbolic_link_signal_parts(
+        builtin_make_symbolic_link(
+            &mut eval,
+            vec![Value::string("x"), Value::string(&link_s), Value::fixnum(1)],
+        )
+        .expect_err("a negative fixnum answer must signal"),
+    );
+    assert_eq!(symbol, "file-already-exists", "{data:?}");
+    assert_eq!(
+        data.first().map(String::as_str),
+        Some("File already exists"),
+        "{data:?}"
+    );
+    assert_eq!(data.len(), 2, "{data:?}");
+    assert_eq!(
+        fs::read_link(&link).unwrap().to_string_lossy(),
+        "old",
+        "a negative answer must keep the old link"
+    );
+    let prompt = eval
+        .eval_str("(car c3-prompts)")
+        .expect("prompt")
+        .as_utf8_str()
+        .expect("prompt string")
+        .to_string();
+    assert!(
+        prompt.contains("already exists; make it a link anyway? "),
+        "{prompt}"
+    );
+
+    eval.eval_str("(progn (setq c3-answer t) (setq c3-prompts nil) nil)")
+        .unwrap();
+    assert_eq!(
+        builtin_make_symbolic_link(
+            &mut eval,
+            vec![Value::string("x"), Value::string(&link_s), Value::fixnum(1),],
+        )
+        .expect("a positive fixnum answer replaces the link"),
+        Value::NIL
+    );
+    assert_eq!(fs::read_link(&link).unwrap().to_string_lossy(), "x");
+    let prompt = eval
+        .eval_str("(car c3-prompts)")
+        .expect("yes prompt")
+        .as_utf8_str()
+        .expect("yes prompt string")
+        .to_string();
+    assert!(
+        prompt.contains("already exists; make it a link anyway? "),
+        "{prompt}"
+    );
+
+    let _ = fs::remove_dir_all(root);
+}
+
+/// Missing link parent at the Lisp signal, matching the Windows errno rows.
+/// The admin row is evidence only when the token holds
+/// `SeCreateSymbolicLinkPrivilege`. The non-admin row removes that privilege
+/// in-process and must signal `EPERM`, not `file-already-exists`.
+#[cfg(windows)]
+#[test]
+fn make_symbolic_link_missing_parent_lisp_rows() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = crate::emacs_core::eval_hook_installers::new_context();
+    let link_name = |label: &str| {
+        std::env::temp_dir()
+            .join(format!("neomacs-c3-missing-{}-{label}", std::process::id()))
+            .join("l")
+            .to_string_lossy()
+            .replace('\\', "/")
+    };
+
+    if neovm_value::system_vocab::w32_security::thread_privilege_available(
+        "SeCreateSymbolicLinkPrivilege",
+    ) {
+        let nil_link = link_name("lisp-nil");
+        let (symbol, data) = symbolic_link_signal_parts(
+            builtin_make_symbolic_link(
+                &mut eval,
+                vec![Value::string("x"), Value::string(&nil_link)],
+            )
+            .expect_err("admin nil"),
+        );
+        assert_eq!(symbol, "file-already-exists", "{data:?}");
+        assert_eq!(
+            data.first().map(String::as_str),
+            Some("File already exists"),
+            "{data:?}"
+        );
+        assert_eq!(data.len(), 2, "{data:?}");
+
+        let t_link = link_name("lisp-t");
+        let (symbol, data) = symbolic_link_signal_parts(
+            builtin_make_symbolic_link(
+                &mut eval,
+                vec![Value::string("x"), Value::string(&t_link), Value::T],
+            )
+            .expect_err("admin t"),
+        );
+        assert_eq!(symbol, "file-already-exists", "{data:?}");
+        assert_eq!(
+            data.first().map(String::as_str),
+            Some("File exists"),
+            "{data:?}"
+        );
+        assert_eq!(data.get(1).map(String::as_str), Some("x"), "{data:?}");
+        assert_eq!(data.len(), 3, "{data:?}");
+    } else {
+        eprintln!("admin lisp row not taken: SeCreateSymbolicLinkPrivilege is not enabled");
+    }
+
+    let _denied = neovm_value::system_vocab::w32_security::deny_thread_privilege(
+        "SeCreateSymbolicLinkPrivilege",
+    )
+    .expect("ImpersonateSelf should install a thread token");
+    let link = link_name("lisp-nonadmin");
+    let (symbol, data) = symbolic_link_signal_parts(
+        builtin_make_symbolic_link(&mut eval, vec![Value::string("x"), Value::string(&link)])
+            .expect_err("forced non-admin"),
+    );
+    assert_eq!(symbol, "file-error", "{data:?}");
+    assert_eq!(
+        data.first().map(String::as_str),
+        Some("Making symbolic link"),
+        "{data:?}"
+    );
+    let eperm = neovm_value::system_vocab::errno::Errno::new(libc::EPERM).message();
+    assert_eq!(
+        data.get(1).map(String::as_str),
+        Some(eperm.as_str()),
+        "{data:?}"
+    );
+}
+
+#[cfg(any(unix, windows))]
+#[test]
+fn builtin_make_symbolic_link_directory_symlink_replace_and_delete() {
+    let fileio_scratch =
+        neomacs_test_env::TestScratchDir::bounded("fileio").expect("create fileio scratch");
+    crate::test_utils::init_test_tracing();
+    let base = fileio_scratch.path().join("neovm-dir-symlink-test");
+    let _ = fs::remove_dir_all(&base);
+    let target_dir = base.join("real-dir");
+    let target_dir2 = base.join("real-dir-2");
+    fs::create_dir_all(&target_dir).unwrap();
+    fs::create_dir_all(&target_dir2).unwrap();
+    fs::write(target_dir.join("inside.txt"), b"ok1").unwrap();
+    fs::write(target_dir2.join("inside.txt"), b"ok2").unwrap();
+
+    let mut eval = crate::emacs_core::eval_hook_installers::new_context();
+    eval.set_variable(
+        "default-directory",
+        Value::string(format!("{}/", base.to_string_lossy().replace('\\', "/"))),
+    );
+
+    builtin_make_symbolic_link(
+        &mut eval,
+        vec![Value::string("real-dir"), Value::string("dlink")],
+    )
+    .expect("create relative directory symlink");
+    let link = base.join("dlink");
+    assert!(file_symlink_p(&link.to_string_lossy()));
+    assert_eq!(fs::read(link.join("inside.txt")).unwrap(), b"ok1");
+
+    // Replacing an existing directory symlink with OK-IF-EXISTS must remove
+    // the old symlink (via RemoveDirectoryW on Windows) without touching real-dir.
+    builtin_make_symbolic_link(
+        &mut eval,
+        vec![
+            Value::string("real-dir-2"),
+            Value::string("dlink"),
+            Value::T,
+        ],
+    )
+    .expect("replace directory symlink with ok-if-exists");
+    assert_eq!(fs::read(link.join("inside.txt")).unwrap(), b"ok2");
+    assert!(target_dir.join("inside.txt").exists());
+
+    // `delete-file` must remove the directory symlink without removing real-dir-2.
+    delete_file(&link.to_string_lossy()).expect("delete directory symlink");
+    assert!(fs::symlink_metadata(&link).is_err());
+    assert!(target_dir2.join("inside.txt").exists());
+
+    // `file-attributes` on a file symlink must report link mode ("l...") and a
+    // distinct inode from its target (GNU src/w32.c:5427-5481, 5512-5515, 5752-5753).
+    let file_target = base.join("attr-target.txt");
+    fs::write(&file_target, b"hello").unwrap();
+    builtin_make_symbolic_link(
+        &mut eval,
+        vec![Value::string("attr-target.txt"), Value::string("attr-link")],
+    )
+    .expect("create file symlink for file-attributes check");
+    let link_attrs = crate::emacs_core::dired::builtin_file_attributes(
+        &mut eval,
+        vec![Value::string("attr-link"), Value::symbol("integer")],
+    )
+    .expect("file-attributes on symlink");
+    let target_attrs = crate::emacs_core::dired::builtin_file_attributes(
+        &mut eval,
+        vec![Value::string("attr-target.txt"), Value::symbol("integer")],
+    )
+    .expect("file-attributes on target");
+    let link_items = crate::emacs_core::value::list_to_vec(&link_attrs).expect("link attrs list");
+    let target_items =
+        crate::emacs_core::value::list_to_vec(&target_attrs).expect("target attrs list");
+    assert_eq!(link_items.len(), 12);
+    assert_eq!(link_items[0].as_utf8_str(), Some("attr-target.txt"));
+    let mode_str = link_items[8].as_utf8_str().expect("mode string");
+    assert!(
+        mode_str.starts_with('l'),
+        "symlink file-attributes mode string should start with 'l', got {mode_str:?}"
+    );
+    assert_ne!(
+        link_items[10], target_items[10],
+        "symlink file-attributes inode (nth 10) must differ from target inode"
+    );
+
+    let _ = fs::remove_dir_all(base);
+}
+
+#[cfg(any(unix, windows))]
 #[test]
 fn test_builtin_make_symbolic_link_eval_uses_default_directory() {
     let fileio_scratch =
@@ -2000,7 +2467,7 @@ fn builtin_add_name_to_file_directory_target_uses_source_basename() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 #[test]
 fn builtin_make_symbolic_link_directory_target_uses_target_basename() {
     let fileio_scratch =
@@ -2027,10 +2494,17 @@ fn builtin_make_symbolic_link_directory_target_uses_target_basename() {
 
     let link = dst_dir.join("source.txt");
     assert!(link.exists());
-    assert_eq!(
-        fs::read_link(&link).unwrap().as_os_str().as_bytes(),
-        target.as_os_str().as_bytes()
-    );
+    let linked = fs::read_link(&link).unwrap();
+    // GNU `symlink(2)` stores the target bytes verbatim. `Path` equality
+    // folds `.` and repeated separators, so the Unix row keeps the byte
+    // comparison. Windows compares the decoded path.
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        assert_eq!(linked.as_os_str().as_bytes(), target.as_os_str().as_bytes());
+    }
+    #[cfg(windows)]
+    assert_eq!(linked, target);
 
     let _ = fs::remove_dir_all(&dir);
 }
@@ -2317,7 +2791,8 @@ fn test_builtin_file_truename_counter_validation() {
 fn windows_file_truename_accepts_backslash_drive_paths() {
     crate::test_utils::init_test_tracing();
     let value = call_fileio_builtin!(builtin_file_truename, vec![Value::string(r"C:\")]).unwrap();
-    assert_eq!(value.as_utf8_str(), Some("C:/"));
+    // GNU `dostounix_filename` (src/w32.c:2496-2526) lowercases drive letters.
+    assert_eq!(value.as_utf8_str(), Some("c:/"));
 }
 
 #[cfg(windows)]
@@ -2326,10 +2801,10 @@ fn windows_drive_root_is_file_truename_recursion_root() {
     crate::test_utils::init_test_tracing();
     let filename = neovm_value::heap_types::LispString::from_utf8("D:/");
     let dirfile = lisp_directory_file_name(&filename);
-    assert_eq!(dirfile.as_utf8_str(), Some("D:/"));
+    assert_eq!(dirfile.as_utf8_str(), Some("d:/"));
 
     let value = call_fileio_builtin!(builtin_file_truename, vec![Value::string("D:/")]).unwrap();
-    assert_eq!(value.as_utf8_str(), Some("D:/"));
+    assert_eq!(value.as_utf8_str(), Some("d:/"));
 }
 
 #[test]
@@ -3521,7 +3996,7 @@ fn test_builtin_file_name_ops() {
         );
         assert_eq!(
             result.unwrap().as_utf8_str(),
-            Some("D:/a/neomacs/neomacs/lisp/international/")
+            Some("d:/a/neomacs/neomacs/lisp/international/")
         );
     }
 
@@ -10045,7 +10520,7 @@ fn core_lexical_resolver_aliases_share_lower_definition_and_visible_directory() 
 
     let mut context = crate::test_utils::new_context();
     let base = if cfg!(windows) {
-        "C:/resolve-lexical/"
+        "c:/resolve-lexical/"
     } else {
         "/resolve-lexical/"
     };

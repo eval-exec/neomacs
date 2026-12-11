@@ -3367,22 +3367,22 @@ fn color_gray_and_supported_semantics() {
     }
 
     assert!(
-        builtin_color_supported_p(vec![Value::string("#123456")])
+        builtin_color_supported_p(&eval, vec![Value::string("#123456")])
             .unwrap()
             .is_truthy()
     );
     assert!(
-        builtin_color_supported_p(vec![Value::string("#fff"), Value::NIL, Value::T])
+        builtin_color_supported_p(&eval, vec![Value::string("#fff"), Value::NIL, Value::T])
             .unwrap()
             .is_truthy()
     );
     assert!(
-        builtin_color_supported_p(vec![Value::string("bogus"), Value::NIL, Value::NIL])
+        builtin_color_supported_p(&eval, vec![Value::string("bogus"), Value::NIL, Value::NIL])
             .unwrap()
             .is_nil()
     );
 
-    let supported_type = builtin_color_supported_p(vec![Value::fixnum(1)])
+    let supported_type = builtin_color_supported_p(&eval, vec![Value::fixnum(1)])
         .expect_err("color-supported-p should enforce stringp");
     match supported_type.into_kind() {
         FlowKind::Signal(sig) => {
@@ -3393,7 +3393,7 @@ fn color_gray_and_supported_semantics() {
     }
 
     let supported_frame_type =
-        builtin_color_supported_p(vec![Value::string("#fff"), Value::fixnum(1)])
+        builtin_color_supported_p(&eval, vec![Value::string("#fff"), Value::fixnum(1)])
             .expect_err("color-supported-p should validate FRAME");
     match supported_frame_type.into_kind() {
         FlowKind::Signal(sig) => {

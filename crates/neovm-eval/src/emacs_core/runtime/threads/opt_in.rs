@@ -101,9 +101,16 @@ fn admit_parallel(eval: &Context) -> Result<ParallelAdmission, NMutatorEntryErro
 
 /// `(neomacs-make-parallel-thread FUNCTION &optional NAME BUFFER-DISPOSITION)`.
 ///
-/// Ask for parallel execution of FUNCTION; when it is refused, start the
-/// ordinary thread `make-thread` would. Either way the result is a thread
-/// object with the standard semantics.
+/// Ask for parallel execution of FUNCTION in either batch or hosted
+/// (GUI/TUI/daemon) sessions; when admission is refused or deferred to the
+/// next top-level command boundary, start the ordinary thread `make-thread`
+/// would. Either way the result is a thread object with standard semantics.
+///
+/// Caveat: opening the parallel era in a hosted session currently withdraws
+/// Main's legacy serial JIT for the remainder of the session, exactly as in
+/// `--batch`, until the parallel-safe JIT replaces it. Sessions that never
+/// call `neomacs-make-parallel-thread` remain untouched (zero keeper threads,
+/// legacy JIT intact).
 #[doc(hidden)]
 pub fn builtin_neomacs_make_parallel_thread(eval: &mut Context, args: Vec<Value>) -> EvalResult {
     match admit_parallel(eval) {
@@ -141,8 +148,8 @@ pub fn builtin_neomacs_thread_parallel_p(eval: &mut Context, args: Vec<Value>) -
 /// `:world-turns-lent`, `:owner-local-dispatches`, `:escapes`,
 /// `:turn-free-share` (a float, or nil when nothing was dispatched),
 /// `:owner-run-ns-total`, `:escape-class-counts`, `:escape-class-ns-total`,
-/// `:escape-class-wait-ns-total`, `:escape-class-hold-ns-total`, and
-/// `:unadmitted-callee-escapes`.
+/// `:escape-class-wait-ns-total`, `:escape-class-hold-ns-total`,
+/// `:unadmitted-callee-escapes`, and `:entry-refusals`.
 ///
 /// Notes on escape-attribution fields:
 /// - `:escape-class-wait-ns-total` is keeper ticket wait-to-grant time
@@ -154,6 +161,13 @@ pub fn builtin_neomacs_thread_parallel_p(eval: &mut Context, args: Vec<Value>) -
 /// - `:escape-class-ns-total` is derived in the snapshot as `wait + hold`.
 /// - `:host-route` and whole-body entry refusals are attributed in
 ///   `:escape-class-*` without incrementing VM `:escapes`.
+/// - `:entry-refusals` is a plist counting the thread functions that ran whole
+///   under their owner's serial ticket instead of on the serial VM's owner
+///   mode, by reason: `:not-byte-code`, `:frame-not-admitted`,
+///   `:outside-owner-local-set` (the entry admission refused), and
+///   `:section-refused`, `:proof-mismatch`, `:debug-on-next-call` (the owner
+///   path refused an admitted body). Each is also one entry refusal in
+///   `:escape-class-*`.
 /// - Counters use lock-free `Relaxed` atomics: mid-run snapshots across active
 ///   owners are approximate; post-`thread-join` snapshots are exact.
 /// Neomacs-only; GNU has no parallel era.
@@ -211,6 +225,15 @@ pub fn builtin_neomacs_parallel_stats(eval: &mut Context, args: Vec<Value>) -> E
     let escape_class_ns_total = class_plist(&stats.escape_class_ns_total);
     let escape_class_wait_ns_total = class_plist(&stats.escape_class_wait_ns_total);
     let escape_class_hold_ns_total = class_plist(&stats.escape_class_hold_ns_total);
+    let entry_refusals = {
+        use crate::emacs_core::eval::parallel_entry::driver_core::OwnerEntryRefusal;
+        let mut items = Vec::with_capacity(OwnerEntryRefusal::COUNT * 2);
+        for reason in OwnerEntryRefusal::ALL {
+            items.push(Value::keyword_by_name(reason.keyword_name()));
+            items.push(count(stats.entry_refusals[reason as usize]));
+        }
+        Value::list(items)
+    };
     Ok(Value::list(vec![
         Value::keyword_by_name(":tickets-granted"),
         count(stats.tickets_granted),
@@ -264,6 +287,8 @@ pub fn builtin_neomacs_parallel_stats(eval: &mut Context, args: Vec<Value>) -> E
         escape_class_hold_ns_total,
         Value::keyword_by_name(":unadmitted-callee-escapes"),
         count(stats.unadmitted_callee_escapes),
+        Value::keyword_by_name(":entry-refusals"),
+        entry_refusals,
     ]))
 }
 

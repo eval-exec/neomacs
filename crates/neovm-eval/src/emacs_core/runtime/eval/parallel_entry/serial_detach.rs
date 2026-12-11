@@ -240,6 +240,7 @@ pub(crate) struct DetachedOwner {
     /// `reattach_serial_owner` can fail closed to a full carrier-TLS reset
     /// whenever a collection occurred while detached.
     detached_gc_epoch: usize,
+    saved_reclaim_pin: u32,
     /// What the owner may read of World variables while detached, minted
     /// here while still attached (lead #18524: every detach mints it).
     snapshot: DetachedSnapshot,
@@ -289,7 +290,6 @@ impl QuitFlagBinding {
 /// [`Context::detach_serial_owner_for_collect`] take it while the owner is
 /// still attached, before anything is parked. So between tickets an owner
 /// never reads the World's forwarded cells, which Main may be writing.
-/// VmExec's `CallEnv` is the same contract for its engine.
 ///
 /// Refresh contract (Step 11 P2a Condition 2):
 /// - `debug_on_next_call` and the `Local` vs `Global` classification of
@@ -415,23 +415,9 @@ static_assertions::assert_not_impl_any!(DetachedHostBindings: Send, Sync, Clone,
 static_assertions::assert_not_impl_any!(DetachedTls: Send, Sync, Clone, Copy);
 static_assertions::assert_not_impl_any!(DetachedOwner: Send, Sync, Clone, Copy);
 
-/// Aborts the process when a panic unwinds out of a detach or reattach. The
-/// owner would be left half-detached (bindings out with the TLS up, or the
-/// TLS reset with the bindings still out), which nothing can repair. A Green
-/// switch does the same (`green/switch.rs`).
-struct AbortOnPanic(&'static str);
+use crate::emacs_core::eval::AbortOnUnwind;
 
-impl Drop for AbortOnPanic {
-    fn drop(&mut self) {
-        if std::thread::panicking() {
-            tracing::error!(
-                step = self.0,
-                "a serial owner panicked between its detach steps; it would stay half-detached, so the process aborts"
-            );
-            std::process::abort();
-        }
-    }
-}
+const SERIAL_DETACH_ABORT_REASON: &str = "a serial owner panicked between its detach steps; it would stay half-detached, so the process aborts";
 
 impl Context {
     /// Take this owner off its OS thread at the end of a serial turn: refuse
@@ -451,7 +437,7 @@ impl Context {
         // is attached again.
         let snapshot = DetachedSnapshot::take(self);
         neovm_value::tagged::mutate::assert_no_heap_mut_closure();
-        let _abort = AbortOnPanic("detach");
+        let abort = AbortOnUnwind::arm("detach", SERIAL_DETACH_ABORT_REASON);
         let saved_thread_id = self.threads.current_thread_id();
         // Record this owner's current buffer on its thread record before
         // parking (GNU `release_global_lock`, `src/thread.c:105-110`;
@@ -475,10 +461,13 @@ impl Context {
         // stop / collection never observes `ImageError::RegionsOpen`.
         self.tagged_heap.close_alloc_regions();
         // SAFETY: `self` has parked its owner bindings and stowed carried
-        // World state under `AbortOnPanic`; no TLS heap loan is live, and
+        // World state under `AbortOnUnwind`; no TLS heap loan is live, and
         // `reattach_serial_owner` calls `reset_carrier_tls_for_resume()` before
         // returning.
         unsafe { park_carrier_tls() };
+        let saved_reclaim_pin = self.suspend_reclaim_for_park();
+        self.assert_reclaim_inactive_for_park("detach_serial_owner");
+        abort.disarm();
         Ok(DetachedOwner {
             host: DetachedHostBindings { parked },
             tls: DetachedTls {
@@ -490,13 +479,14 @@ impl Context {
             sim_native_tables,
             drop_guard: SharedOwnerDropGuard::new(shared_world),
             detached_gc_epoch,
+            saved_reclaim_pin,
             snapshot,
         })
     }
 
     /// Take this owner off its OS thread for a mid-turn keeper collection
     /// (L6.7c (c)): mirrors `green_park_impl` / `park_world_seat_with_roots`
-    /// ordering under one `AbortOnPanic` so every World object held only by
+    /// ordering under one `AbortOnUnwind` so every World object held only by
     /// this parked `SerialTurn`'s private execution state (`specpdl`,
     /// `vm_frames`, `lexenv`, `catch_stack`, TLS scratch, JIT pins) is rooted
     /// in the heap's `TransportRootTable` before the keeper's collecting stop.
@@ -517,7 +507,7 @@ impl Context {
         // is attached again.
         let snapshot = DetachedSnapshot::take(self);
         neovm_value::tagged::mutate::assert_no_heap_mut_closure();
-        let _abort = AbortOnPanic("serial-collect-detach");
+        let abort = AbortOnUnwind::arm("serial-collect-detach", SERIAL_DETACH_ABORT_REASON);
         let saved_thread_id = self.threads.current_thread_id();
         // Record this owner's current buffer on its thread record before
         // parking (GNU `release_global_lock`, `src/thread.c:105-110`;
@@ -590,11 +580,14 @@ impl Context {
             DetachedWorldCarriers::NotStowed
         };
         // SAFETY: owner bindings are parked and World state stowed under
-        // `AbortOnPanic`; `reattach_serial_owner` resets carrier TLS before reuse.
+        // `AbortOnUnwind`; `reattach_serial_owner` resets carrier TLS before reuse.
         unsafe { park_carrier_tls() };
         if shared_world {
             self.arm_fast_reattach_marker();
         }
+        let saved_reclaim_pin = self.suspend_reclaim_for_park();
+        self.assert_reclaim_inactive_for_park("detach_serial_owner_for_collect");
+        abort.disarm();
         Ok(DetachedOwner {
             host: DetachedHostBindings { parked },
             tls: DetachedTls {
@@ -610,6 +603,7 @@ impl Context {
             sim_native_tables,
             drop_guard: SharedOwnerDropGuard::new(shared_world),
             detached_gc_epoch: gc_epoch,
+            saved_reclaim_pin,
             snapshot,
         })
     }
@@ -706,7 +700,7 @@ impl Context {
         if self.serial_world_held_elsewhere() {
             return Err((detached, HostRefusal::WorldHeldElsewhere));
         }
-        let _abort = AbortOnPanic("reattach");
+        let abort = AbortOnUnwind::arm("reattach", SERIAL_DETACH_ABORT_REASON);
         let DetachedOwner {
             host,
             tls: DetachedTls { .. },
@@ -716,9 +710,34 @@ impl Context {
             sim_native_tables,
             drop_guard,
             detached_gc_epoch,
+            saved_reclaim_pin,
             snapshot: _,
         } = detached;
         drop_guard.disarm();
+        // G6 B.1 invariant: `reattach_serial_owner` requires a `Some`
+        // ReclaimParticipant before unstowing World state, switching buffers,
+        // resuming JIT pins, or retiring parked RootBatchLeases. Parallel
+        // owners lend & pin their Mutator's single participant BEFORE calling
+        // `reattach_serial_owner`; non-lent Contexts (Main / unit tests)
+        // arrive with their participant still installed and suspended, and
+        // resume it here before the post-resume invariant check below.
+        let participant = self.reclaim_participant.as_deref_mut().expect(
+            "G6 B.1 invariant violated: Context reattached without a ReclaimParticipant (lend_reclaim_to_context must run BEFORE reattach)",
+        );
+        if participant.is_inactive() {
+            if saved_reclaim_pin > 0 {
+                participant.resume_from_park(saved_reclaim_pin);
+            } else {
+                participant.ensure_pinned();
+            }
+        }
+        // Post-resume invariant check: participant must now be actively pinned.
+        assert!(
+            !participant.is_inactive(),
+            "G6 B.1 invariant violated: Context ReclaimParticipant must be pinned after reattach resume (pin_depth={}, epoch={})",
+            participant.pin_depth(),
+            participant.pinned_epoch()
+        );
         match world {
             DetachedWorldCarriers::Stowed => {
                 debug_assert!(
@@ -833,7 +852,7 @@ impl Context {
         } else {
             self.resume_owner(host.parked);
         }
-        drop(_abort);
+        abort.disarm();
         if moved.is_some() {
             let _ = self.sync_current_buffer_runtime_state();
         }

@@ -14084,6 +14084,31 @@ fn overlay_modification_hooks_are_collected_after_before_change_functions() {
 }
 
 #[test]
+fn overlay_modification_hooks_see_fetched_positions_after_an_insert() {
+    crate::test_utils::init_test_tracing();
+    // GNU `report_overlay_modification (FETCH_START, FETCH_END)` after
+    // before-change-functions (insdel.c:2357-2361). Inserting two characters
+    // at the start moves a deletion of 2..5 to 4..7.
+    let result = eval_one(
+        r#"(progn
+             (erase-buffer)
+             (insert "abcdefghij")
+             (setq hook-log nil)
+             (let ((ov (make-overlay 2 5)))
+               (overlay-put ov 'modification-hooks
+                            (list (lambda (_o after beg end &rest _len)
+                                    (setq hook-log
+                                          (cons (list after beg end (point))
+                                                hook-log)))))
+               (setq before-change-functions
+                     (list (lambda (_b _e) (goto-char 1) (insert "XY"))))
+               (delete-region 2 5)
+               (nreverse hook-log)))"#,
+    );
+    assert_eq!(result, "OK ((nil 4 7 3) (t 4 4 3))");
+}
+
+#[test]
 fn deleting_before_a_large_overlay_suffix_does_not_enumerate_every_overlay() {
     crate::test_utils::init_test_tracing();
     neovm_value::test_support::authority::reset_overlay_full_enumeration_visit_count();

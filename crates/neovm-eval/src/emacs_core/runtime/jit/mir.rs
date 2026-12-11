@@ -94,20 +94,16 @@ impl LispType {
         }
     }
 
-    /// True when a value of this type can never be a heap object, so it never
-    /// needs operand-stack GC rooting across a call or allocation. This mirrors
-    /// exactly what `neovm_jit_gc_push` skips at runtime: immediates (fixnum,
-    /// nil, t, predicate booleans) are never heap-allocated, and symbols are
-    /// kept live by the obarray (always a GC root), not the operand stack.
-    /// `Unknown`/`Any` and every heap type conservatively return false.
+    /// True when a value of this type can never need operand-stack GC rooting
+    /// across a call or allocation. Immediates (`Fixnum`, `Nil`, `True`,
+    /// `Boolean`) are never collected. `Symbol` is excluded because runtime
+    /// values of type `Symbol` may be uninterned (`make-symbol`) and must stay
+    /// rooted across GC-capable calls. `Unknown`/`Any` and every heap type
+    /// conservatively return false.
     pub(crate) fn never_needs_gc_root(self) -> bool {
         matches!(
             self,
-            LispType::Fixnum
-                | LispType::Nil
-                | LispType::True
-                | LispType::Boolean
-                | LispType::Symbol
+            LispType::Fixnum | LispType::Nil | LispType::True | LispType::Boolean
         )
     }
 

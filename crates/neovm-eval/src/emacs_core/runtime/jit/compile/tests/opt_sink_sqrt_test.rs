@@ -457,7 +457,7 @@ fn opt_sink_sqrt_native_equal_epoch_context_and_same_pointer_rewrite_replay_curr
     pub use crate::emacs_core::subr::{FixedMin1, SubrSpec};
     use neovm_value::symbol::FunctionEpochBump;
     let _settings = Settings::enter();
-    let mut owner = Context::new(crate::test_utils::unit_runtime());
+    let owner = Context::new(crate::test_utils::unit_runtime());
     let _ = owner.debug_on_next_call_is_armed();
     // All source constants are stable immediate symbol words. Heap arguments
     // are made/rooted in the CURRENT owner below; no heap Value migrates.

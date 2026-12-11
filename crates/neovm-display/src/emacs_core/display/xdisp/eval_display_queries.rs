@@ -4,9 +4,7 @@
 //! at redisplay boundaries through the PC2 table in
 //! `emacs_core::eval::display_query_hooks`.
 
-use neovm_eval::emacs_core::eval::display_query_hooks::{
-    self, DisplayQueryHooks, DisplayWindowHooks,
-};
+use neovm_eval::emacs_core::eval::display_query_hooks::{DisplayQueryHooks, DisplayWindowHooks};
 
 /// GNU's frame-domain window lookup, as the display table publishes it.
 fn window_domain_frame_of(

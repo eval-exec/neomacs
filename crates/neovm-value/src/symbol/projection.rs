@@ -558,11 +558,9 @@ impl Obarray {
     /// `where_buf` for the concurrent collector). Only the holder of the
     /// exclusive World Baton (Main, or a seated/ticketed worker running inside
     /// `&Context` / `&mut Context` serial authority) may call this method:
-    /// detached parallel owners never reach it (`run_owner_interpreter` does
-    /// not admit `Op::VarRef`/`Op::VarSet`/`Op::VarBind` or context-taking
-    /// builtins without first taking a serial ticket, and `VmExec::step_plain`
-    /// refuses `Localized` and `Forwarded` variables back to the serial
-    /// ticket). Because the World Baton strictly serializes every BLV reader
+    /// detached parallel owners never reach it (the serial VM's owner mode
+    /// does not admit `Op::VarRef`/`Op::VarSet`/`Op::VarBind` or
+    /// context-taking builtins without first taking a serial ticket). Because the World Baton strictly serializes every BLV reader
     /// and writer across Main buffer switches and BLV swaps, reading these
     /// `Cell`s here cannot data-race.
     #[inline]

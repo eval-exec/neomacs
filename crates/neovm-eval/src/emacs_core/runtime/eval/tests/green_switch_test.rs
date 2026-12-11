@@ -776,6 +776,372 @@ fn the_last_thread_to_block_is_told_that_all_threads_are_blocked() {
     );
 }
 
+const ALL_BLOCKED: &str = "\"All threads are blocked: this one would wait forever (GNU Emacs hangs here; neomacs signals)\"";
+
+fn context(mode: ThreadingMode) -> Context {
+    crate::test_utils::init_test_tracing();
+    #[cfg(feature = "jit")]
+    crate::emacs_core::jit::force_jit_off_for_test(true);
+    Context::new_with_threading(mode, crate::test_utils::unit_runtime())
+}
+
+/// Run ROW in both threading modes and compare all answers at once, so a
+/// failure shows every mode's result.
+fn assert_each_mode(row: impl Fn(ThreadingMode) -> String, expected: &str) {
+    let modes = [ThreadingMode::Sim, ThreadingMode::Green];
+    let got: Vec<_> = modes.iter().map(|&mode| (mode, row(mode))).collect();
+    let want: Vec<_> = modes
+        .iter()
+        .map(|&mode| (mode, expected.to_owned()))
+        .collect();
+    assert_eq!(got, want);
+}
+
+/// Main's last-blocker wait on a condition nobody can notify. GNU Emacs
+/// waits forever; Neomacs raises the all-blocked `error`. It must be a
+/// signal a handler sees (a non-signal blocked flow escaped every handler
+/// and ended a batch run with status 0), and like GNU's wait it reacquires
+/// the mutex before raising (thread.c:466-475), so the unlock after it
+/// finds the mutex held. PRELUDE runs a thread to completion first, which
+/// moves Main's wait off the no-thread path onto the scheduler's.
+fn main_condition_wait_with_no_notifier(mode: ThreadingMode, prelude: &str) -> String {
+    let mut ev = context(mode);
+    eval(
+        &mut ev,
+        &format!(
+            "(progn
+               {prelude}
+               (let* ((m (make-mutex)) (cv (make-condition-variable m)))
+                 (mutex-lock m)
+                 (list (condition-case e (condition-wait cv) (error (car (cdr e))))
+                       (condition-case e (progn (mutex-unlock m) 'unlocked)
+                         (error (car (cdr e)))))))"
+        ),
+    )
+}
+
+#[test]
+fn a_lone_main_condition_wait_signals_all_blocked_and_keeps_its_mutex() {
+    assert_each_mode(
+        |mode| main_condition_wait_with_no_notifier(mode, ""),
+        &format!("({ALL_BLOCKED} unlocked)"),
+    );
+}
+
+#[test]
+fn main_condition_wait_after_a_thread_ran_signals_all_blocked_and_keeps_its_mutex() {
+    assert_each_mode(
+        |mode| {
+            main_condition_wait_with_no_notifier(mode, "(thread-join (make-thread (lambda () 1)))")
+        },
+        &format!("({ALL_BLOCKED} unlocked)"),
+    );
+}
+
+/// The same wait at recursive depth 2, in the reported `with-mutex` shape:
+/// the all-blocked signal leaves through both `with-mutex` unwinds, so the
+/// wait must restore the saved count 2 (GNU `lisp_mutex_lock_for_thread`
+/// with `saved_count`, thread.c:466-475). Afterwards Main owns the mutex
+/// zero times: one more unlock is refused.
+fn main_condition_wait_at_depth_two(mode: ThreadingMode, prelude: &str) -> String {
+    eval(
+        &mut context(mode),
+        &format!(
+            "(progn
+               {prelude}
+               (let* ((m (make-mutex)) (cv (make-condition-variable m)))
+                 ;; `with-mutex` twice, spelt out: the unit runtime has no
+                 ;; subr.el.
+                 (list (condition-case e
+                           (progn
+                             (mutex-lock m)
+                             (unwind-protect
+                                 (progn
+                                   (mutex-lock m)
+                                   (unwind-protect (progn (condition-wait cv) 'woke)
+                                     (mutex-unlock m)))
+                               (mutex-unlock m)))
+                         (error (car (cdr e))))
+                       (condition-case nil (progn (mutex-unlock m) 'unlocked)
+                         (error 'not-held)))))"
+        ),
+    )
+}
+
+#[test]
+fn main_condition_wait_at_depth_two_restores_the_count_through_with_mutex() {
+    for prelude in ["", "(thread-join (make-thread (lambda () 1)))"] {
+        assert_each_mode(
+            |mode| main_condition_wait_at_depth_two(mode, prelude),
+            &format!("({ALL_BLOCKED} not-held)"),
+        );
+    }
+}
+
+/// A quit already pending when Main reaches a wait no thread can end wins
+/// over the all-blocked verdict (lead #22663): the quit is raised, and the
+/// mutex is still held, at depth 2, as GNU's `maybe_quit` before the call
+/// leaves it (cired2's oracle row
+/// `green_condition_wait_quit_restores_mutex_and_lock_count`, form 3).
+#[test]
+fn a_pending_quit_wins_over_main_s_all_blocked_verdict() {
+    for prelude in ["", "(thread-join (make-thread (lambda () 1)))"] {
+        assert_each_mode(
+            |mode| {
+                eval(
+                    &mut context(mode),
+                    &format!(
+                        "(progn
+                           {prelude}
+                           (let* ((m (make-mutex)) (cv (make-condition-variable m)))
+                             (mutex-lock m)
+                             (mutex-lock m)
+                             (list (condition-case e
+                                       (progn (setq quit-flag t) (condition-wait cv) 'woke)
+                                     (quit 'quit)
+                                     (error (car (cdr e))))
+                                   (condition-case nil (progn (mutex-unlock m) 'u1)
+                                     (error 'not-held))
+                                   (condition-case nil (progn (mutex-unlock m) 'u2)
+                                     (error 'not-held))
+                                   (condition-case nil (progn (mutex-unlock m) 'u3)
+                                     (error 'not-held)))))"
+                    ),
+                )
+            },
+            "(quit u1 u2 not-held)",
+        );
+    }
+}
+
+/// Main locking a mutex owned by a thread that is itself parked on a
+/// condition nobody else can notify: the same catchable all-blocked
+/// signal. Main then notifies the condition so the thread finishes.
+#[test]
+fn main_mutex_lock_held_by_a_parked_thread_signals_all_blocked() {
+    assert_each_mode(
+        |mode| {
+            eval(
+                &mut context(mode),
+                "(progn
+                   (setq tpk-m (make-mutex) tpk-w (make-mutex)
+                         tpk-cv (make-condition-variable tpk-w)
+                         tpk-th (make-thread (lambda ()
+                                               (mutex-lock tpk-m)
+                                               (mutex-lock tpk-w)
+                                               (condition-wait tpk-cv)
+                                               (mutex-unlock tpk-w)
+                                               (mutex-unlock tpk-m)
+                                               'finished))
+                         tpk-n 0)
+                   (while (and (< (setq tpk-n (1+ tpk-n)) 1000)
+                               (null (eq (thread--blocker tpk-th) tpk-cv)))
+                     (thread-yield))
+                   (list (eq (thread--blocker tpk-th) tpk-cv)
+                         (condition-case e (mutex-lock tpk-m) (error (car (cdr e))))
+                         (progn (mutex-lock tpk-w) (condition-notify tpk-cv)
+                                (mutex-unlock tpk-w) (thread-join tpk-th))))",
+            )
+        },
+        &format!("(t {ALL_BLOCKED} finished)"),
+    );
+}
+
+/// Main enters `condition-wait` while a runnable worker is still alive, and
+/// that worker exits WITHOUT notifying the condition variable.
+/// GNU 31.1 (`src/thread.c:456-475, 838-863`) hangs forever and never sets a
+/// global shutdown flag; Neomacs must signal `all_threads_blocked()`, keep the
+/// mutex held at its saved depth (1 and 2), and leave `closing == false` so
+/// subsequent `make-thread` bodies still execute normally.
+#[test]
+fn main_condition_wait_while_a_thread_is_still_runnable_signals_all_blocked() {
+    assert_each_mode(
+        |mode| {
+            eval(
+                &mut context(mode),
+                "(let* ((m (make-mutex)) (cv (make-condition-variable m)))
+                   (mutex-lock m)
+                   (make-thread (lambda () 'done))
+                   (list (condition-case e
+                             (progn (condition-wait cv) 'woke)
+                           (error (car (cdr e))))
+                         (condition-case nil (progn (mutex-unlock m) 'unlocked)
+                           (error 'not-held))
+                         (thread-join (make-thread (lambda () 'still-runs)))))",
+            )
+        },
+        &format!("({ALL_BLOCKED} unlocked still-runs)"),
+    );
+    // Same scenario at recursive lock depth 2 (`with-mutex` twice).
+    assert_each_mode(
+        |mode| {
+            eval(
+                &mut context(mode),
+                "(let* ((m (make-mutex)) (cv (make-condition-variable m)))
+                   (list (condition-case e
+                             (progn
+                               (mutex-lock m)
+                               (unwind-protect
+                                   (progn
+                                     (mutex-lock m)
+                                     (make-thread (lambda () 'done-d2))
+                                     (unwind-protect (progn (condition-wait cv) 'woke)
+                                       (mutex-unlock m)))
+                                 (mutex-unlock m)))
+                           (error (car (cdr e))))
+                         (condition-case nil (progn (mutex-unlock m) 'unlocked)
+                           (error 'not-held))
+                         (thread-join (make-thread (lambda () 'still-runs-d2)))))",
+            )
+        },
+        &format!("({ALL_BLOCKED} not-held still-runs-d2)"),
+    );
+}
+
+/// Main calls `thread-join` on a worker that is blocked on a condition
+/// variable (with another runnable worker exiting cleanly or none left).
+/// GNU 31.1 (`src/thread.c:1101-1116, 838-863`) hangs forever and leaves the
+/// blocked worker waiting; Neomacs must signal `all_threads_blocked()` on Main
+/// without waking/killing the blocked worker or setting `closing = true`, so
+/// Main can later notify the condition and join the worker cleanly.
+#[test]
+fn main_join_of_a_blocked_thread_signals_all_blocked_and_leaves_it_waiting() {
+    assert_each_mode(
+        |mode| {
+            eval(
+                &mut context(mode),
+                "(progn
+                   (setq mj-m (make-mutex)
+                         mj-cv (make-condition-variable mj-m)
+                         mj-w (make-thread
+                               (lambda ()
+                                 (mutex-lock mj-m)
+                                 (condition-wait mj-cv)
+                                 (mutex-unlock mj-m)
+                                 'woke)))
+                   (make-thread (lambda () 'unrelated-exit))
+                   (list (condition-case e
+                             (list 'joined (thread-join mj-w))
+                           (error (car (cdr e))))
+                         (thread-live-p mj-w)
+                         (eq (thread--blocker mj-w) mj-cv)
+                         (progn
+                           (mutex-lock mj-m)
+                           (condition-notify mj-cv)
+                           (mutex-unlock mj-m)
+                           (thread-join mj-w))))",
+            )
+        },
+        &format!("({ALL_BLOCKED} t t woke)"),
+    );
+}
+
+/// Main calls `mutex-lock` on a mutex held by a blocked worker `w1` while a
+/// second runnable worker `w2` exits without touching the mutex: `w2`'s exit
+/// must deliver the deadlock verdict to Main without waking/killing `w1` or
+/// leaking `closing = true`.
+#[test]
+fn main_mutex_lock_while_other_worker_exits_signals_all_blocked_and_keeps_owner_blocked() {
+    assert_each_mode(
+        |mode| {
+            eval(
+                &mut context(mode),
+                "(progn
+                   (setq mmx-m (make-mutex)
+                         mmx-w (make-mutex)
+                         mmx-cv (make-condition-variable mmx-w)
+                         mmx-th (make-thread
+                                 (lambda ()
+                                   (mutex-lock mmx-m)
+                                   (mutex-lock mmx-w)
+                                   (condition-wait mmx-cv)
+                                   (mutex-unlock mmx-w)
+                                   (mutex-unlock mmx-m)
+                                   'owner-finished))
+                         mmx-n 0)
+                   (while (and (< (setq mmx-n (1+ mmx-n)) 1000)
+                               (null (eq (thread--blocker mmx-th) mmx-cv)))
+                     (thread-yield))
+                   (make-thread (lambda () 'exiting-peer))
+                   (list (eq (thread--blocker mmx-th) mmx-cv)
+                         (condition-case e (mutex-lock mmx-m) (error (car (cdr e))))
+                         (thread-live-p mmx-th)
+                         (eq (thread--blocker mmx-th) mmx-cv)
+                         (progn
+                           (mutex-lock mmx-w)
+                           (condition-notify mmx-cv)
+                           (mutex-unlock mmx-w)
+                           (thread-join mmx-th))
+                         (thread-join (make-thread (lambda () 'after-mmx)))))",
+            )
+        },
+        &format!("(t {ALL_BLOCKED} t t owner-finished after-mmx)"),
+    );
+}
+
+/// Direct `Control` invariant check for `main_deadlock` (LOW 5):
+/// A no-op `control.wake(Main)` while Main is already `Wait::Runnable` does
+/// NOT clear `main_deadlock`; ONLY a real `Join | Mutex | Condition ->
+/// Runnable` transition clears `main_deadlock`.
+#[test]
+fn main_deadlock_real_wake_clears_only_deadlockable_wait() {
+    let mut ev = green();
+    assert_eq!(
+        eval(&mut ev, "(thread-join (make-thread (lambda () 1)))"),
+        "1"
+    );
+    let control = ev.green_control();
+    let main_key = super::ThreadKey::from_id(0);
+
+    // 1a. LOW 5: no-op wake while Main is already Runnable must NOT clear.
+    control.record_main_deadlock_for_test();
+    assert!(control.has_main_deadlock_for_test());
+    control.wake(main_key);
+    assert!(
+        control.has_main_deadlock_for_test(),
+        "LOW 5: no-op wake targeting already-Runnable Main must preserve pending main_deadlock"
+    );
+
+    // 1b. LOW 5: real Condition -> Runnable wake MUST clear main_deadlock.
+    control.set_main_condition_wait_with_deadlock_for_test(super::ConditionId::new(9001));
+    assert!(control.has_main_deadlock_for_test());
+    control.wake(main_key);
+    assert!(
+        !control.has_main_deadlock_for_test(),
+        "LOW 5: real Condition -> Runnable wake targeting Main must clear pending main_deadlock"
+    );
+}
+
+/// Isolated fresh-park clear regression (LOW 4):
+/// Spawn a ready worker that never calls `wake_locked(Main)` (Main parks via
+/// `(thread-yield)` as `Wait::Runnable` and is picked directly back by the
+/// exiting worker). Inject a stale `main_deadlock` right before `(thread-yield)`:
+/// ONLY `Control::transfer`'s `clear_on_fresh_park()` clears it. Deleting that
+/// clear makes `(thread-yield)` falsely signal `"All threads are blocked"`.
+#[test]
+fn main_deadlock_fresh_park_in_transfer_clears_stale_verdict() {
+    let mut ev = green();
+    assert_eq!(
+        eval(
+            &mut ev,
+            "(progn (setq fresh-park-ran nil) (make-thread (lambda () (setq fresh-park-ran t))) 'spawned)"
+        ),
+        "spawned"
+    );
+    let control = ev.green_control();
+    control.record_main_deadlock_for_test();
+    assert!(control.has_main_deadlock_for_test());
+    let yield_out = eval(&mut ev, "(list (thread-yield) fresh-park-ran)");
+    assert_eq!(
+        yield_out, "(nil t)",
+        "LOW 4: Control::transfer fresh-park clear must discard stale main_deadlock before worker resumes Main"
+    );
+    assert!(
+        !control.has_main_deadlock_for_test(),
+        "fresh park by Main must leave main_deadlock cleared"
+    );
+}
+
 /// A stale wait-index entry must surface as the typed internal error at the
 /// deadlock verdict, not as the GNU deadlock message. Release-only: in debug
 /// builds the per-transition checker catches the skipped removal at the seam
@@ -1680,6 +2046,8 @@ fn parking_traces_private_roots_without_world_cells() {
                 "owned_native"
                     | "owner_bindings"
                     | "treesit"
+                    | "string_payloads"
+                    | "world_inline_slots"
                     | "shared_roots"
                     | "ccl_registry"
                     | "charset_registry"
@@ -1702,6 +2070,13 @@ fn parking_traces_private_roots_without_world_cells() {
                     | "command_loop"
                     | "retained_frame_pins"
                     | "modes"
+                    | "fringe_bitmaps"
+                    | "abbrevs"
+                    | "minibuffers"
+                    | "bookmarks"
+                    | "rectangle"
+                    | "gstring_shape_cache"
+                    | "watchers"
             ))
         },
         &mut |v| {
@@ -1715,6 +2090,79 @@ fn parking_traces_private_roots_without_world_cells() {
     assert_eq!(parked, expected);
     ev.eval_temp_roots.pop();
 }
+/// B9 r2 pin (lead #22728 N2): the World inline slots live in WORLD-only
+/// root groups. The private walk names neither group, and the full walk
+/// names both, so the pin cannot pass by a group disappearing.
+#[test]
+fn world_inline_slot_groups_stay_out_of_the_private_walk() {
+    let mut ev = green();
+    let private: Vec<_> = ev.private_root_group_names();
+    for name in ["string_payloads", "world_inline_slots"] {
+        assert!(
+            !private.contains(&name),
+            "{name} must not be a private group"
+        );
+    }
+    let mut full = Vec::new();
+    ev.trace_roots(
+        ev.tagged_heap.tagged_heap_identity(),
+        |roots| {
+            neovm_value::tagged::transport::collect_shared_root_gc_roots(&ev.tagged_heap, roots)
+        },
+        &mut |name| full.push(name),
+        &mut |_| {},
+    );
+    for name in ["string_payloads", "world_inline_slots"] {
+        assert!(full.contains(&name), "the full walk traces {name}");
+    }
+    let _ = &mut ev;
+}
+
+/// B9 r2 pin (lead #22728 N2): a propertized file name on the World-wide
+/// `loads_in_progress` keeps its plist alive through the collecting walk, and
+/// stays out of a parking owner's private census, which runs outside the
+/// World turn. RED with the private walk reading `loads_in_progress` again.
+#[test]
+fn a_propertized_load_in_progress_stays_out_of_the_parked_census() {
+    use neovm_value::gc_trace::GcTrace as _;
+    let mut ev = green();
+    let name = ev
+        .eval_str("(propertize \"b9.el\" 'b9 (list 'b9-prop))")
+        .unwrap()
+        .as_lisp_string()
+        .expect("a string")
+        .clone();
+    // The exact values the entry's interval plist roots.
+    let mut plist_roots = Vec::new();
+    name.trace_roots_with(&mut |v| plist_roots.push(v));
+    assert!(!plist_roots.is_empty(), "the entry carries a plist");
+    ev.loads_in_progress.push(name);
+    let mut full = Vec::new();
+    ev.trace_roots(
+        ev.tagged_heap.tagged_heap_identity(),
+        |roots| {
+            neovm_value::tagged::transport::collect_shared_root_gc_roots(&ev.tagged_heap, roots)
+        },
+        &mut |_| {},
+        &mut |v| full.push(v),
+    );
+    for root in &plist_roots {
+        assert!(
+            full.contains(root),
+            "the collecting walk traces the entry's plist"
+        );
+    }
+    let mut parked = Vec::new();
+    ev.trace_private_roots(&mut parked);
+    for root in &plist_roots {
+        assert!(
+            !parked.contains(root),
+            "the parked census must not read the World's loads_in_progress"
+        );
+    }
+    ev.loads_in_progress.clear();
+}
+
 /// Fixed wall-time wait with a runnable peer: report select parks and peer
 /// throughput independently of the peer's machine-dependent turn count.
 #[test]

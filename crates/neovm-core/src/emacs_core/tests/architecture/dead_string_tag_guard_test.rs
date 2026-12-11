@@ -50,7 +50,7 @@ const ALLOWED_SAFE_STRING_OBJ_CASTS: &[(&str, &str)] = &[
     ),
     (
         "crates/neovm-value/src/tagged/gc/incremental.rs",
-        "mark_value",
+        "mark_string_value",
     ),
     (
         "crates/neovm-value/src/tagged/gc/incremental.rs",

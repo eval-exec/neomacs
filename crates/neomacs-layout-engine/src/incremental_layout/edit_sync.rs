@@ -339,7 +339,7 @@ pub(crate) fn backward_scroll_plan(
             (index, shift_row_positions(row, 0, 0))
         })
         .collect();
-    let (row_snapshots, points, point_rows) = shifted_snapshots(prev, &indices, 0);
+    let (row_snapshots, points, point_rows, display_strings) = shifted_snapshots(prev, &indices, 0);
     Some(EditSyncPlan {
         stop_charpos: first_row.start_charpos,
         first_unchanged_index: first_index,
@@ -348,6 +348,7 @@ pub(crate) fn backward_scroll_plan(
         row_snapshots,
         points,
         point_rows,
+        display_strings,
     })
 }
 
@@ -394,6 +395,8 @@ pub struct EditSyncPlan {
     /// Their display points (old `row`/`y`, shifted positions).
     pub(crate) points: Vec<DisplayPointSnapshot>,
     pub(crate) point_rows: Option<neovm_core::window::DisplayPointRows>,
+    /// Display/overlay strings attached to those rows (old `row`, shifted positions).
+    pub(crate) display_strings: neovm_core::window::PresentedWindowDisplayStrings,
 }
 
 /// What the row walker checks at every row boundary. Installed on the output
@@ -469,6 +472,7 @@ pub(crate) struct EditSyncInstall {
     pub(crate) row_snapshots: Vec<DisplayRowSnapshot>,
     pub(crate) points: Vec<DisplayPointSnapshot>,
     pub(crate) point_rows: Option<neovm_core::window::DisplayPointRows>,
+    pub(crate) display_strings: neovm_core::window::PresentedWindowDisplayStrings,
     /// Vertical shift in pixels (GNU `dy`); 0 when the rows kept their place.
     pub(crate) dy: f32,
 }
@@ -570,6 +574,7 @@ impl EditSyncPlan {
                 row_snapshots: self.row_snapshots,
                 points: self.points,
                 point_rows: self.point_rows,
+                display_strings: self.display_strings,
                 dy: 0.0,
             };
         }
@@ -642,11 +647,17 @@ impl EditSyncPlan {
                     })
                     .collect(),
             });
+        let display_strings = self.display_strings.filter_map_glyphs(|mut glyph| {
+            let new_row = *kept.get(&glyph.row)?;
+            glyph.row = new_row;
+            Some(glyph)
+        });
         EditSyncInstall {
             rows,
             row_snapshots,
             points,
             point_rows,
+            display_strings,
             dy: if shift_y { dy } else { 0.0 },
         }
     }
@@ -725,6 +736,7 @@ pub(crate) fn shifted_snapshots(
     Vec<DisplayRowSnapshot>,
     Vec<DisplayPointSnapshot>,
     Option<neovm_core::window::DisplayPointRows>,
+    neovm_core::window::PresentedWindowDisplayStrings,
 ) {
     let shift = |p: LispCharPos1| {
         LispCharPos1::from_one_based_usize((p.to_one_based_usize() as i64 + delta) as usize)
@@ -762,7 +774,17 @@ pub(crate) fn shifted_snapshots(
                 .collect(),
         }
     });
-    (rows, points, point_rows)
+    let display_strings = prev
+        .display_snapshot
+        .display_strings
+        .filter_map_glyphs(|mut glyph| {
+            if !indices.contains(&glyph.row) {
+                return None;
+            }
+            glyph.buffer_pos = shift(glyph.buffer_pos);
+            Some(glyph)
+        });
+    (rows, points, point_rows, display_strings)
 }
 
 /// Whether the body row `row` carries a box face anywhere: only then can its
@@ -1065,7 +1087,8 @@ fn materialize_suffix(
         delta,
         shift_mode,
     );
-    let (row_snapshots, points, point_rows) = shifted_snapshots(prev, &indices, delta);
+    let (row_snapshots, points, point_rows, display_strings) =
+        shifted_snapshots(prev, &indices, delta);
     Some(EditSyncPlan {
         stop_charpos,
         first_unchanged_index: first_index,
@@ -1074,6 +1097,7 @@ fn materialize_suffix(
         row_snapshots,
         points,
         point_rows,
+        display_strings,
     })
 }
 

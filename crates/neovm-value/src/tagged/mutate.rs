@@ -16,14 +16,26 @@ use super::collection_reads::{StoreState, WriteProjection, record_projected_writ
 use super::gc::SerialStringStorageCharge;
 use super::gc::{
     HeapWriteKind, note_heap_slot_write_in_store, note_heap_write,
-    note_mapped_cons_write_post_store, note_string_backing_allocation_in_store, with_store_state,
+    note_string_backing_allocation_in_store, with_store_state,
 };
 use super::header::{
-    BoolVectorObj, ByteCodeObj, ByteCodeSlotObject, ConsCell, HashTableObj, LambdaObj, MacroObj,
-    MarkerObj, OverlayObj, RecordObj, StringObj, VecLikeHeader, VecLikeType, VectorObj, XwidgetObj,
+    BoolVectorObj, ByteCodeObj, ByteCodeSlotObject, HashTableObj, LambdaObj, MacroObj, MarkerObj,
+    OverlayObj, RecordObj, StringObj, VecLikeHeader, VecLikeType, VectorObj, XwidgetObj,
     XwidgetViewObj,
 };
 use super::value::{TAG_MASK, TaggedValue};
+
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use super::cons_cell::permit::ConsWritePermit;
+pub use super::cons_cell::permit::{
+    ConsJournalPolicy, ConsWriteError, UnobservedConsProof, classify_compiled_unobserved_cons,
+    store_cons_slot,
+};
+pub use super::cons_cell::sink::{
+    ConsAffinityError, ConsEngageError, ConsPrepareDecision, ConsSlot, ConsWriteRoute,
+    ConsWriteSink, ConsWriteSinkInstallError, ConsWriteSinkVtable, ConsWriteTicket,
+};
 
 mod chartable;
 pub use chartable::CharTableWrite;
@@ -346,12 +358,24 @@ pub(crate) fn with_bool_vector_mut<R>(
 // arm grows: a rejected store must not gain a setter call under either mode.
 #[inline(always)]
 pub fn set_cons_car(cell: TaggedValue, value: TaggedValue) -> bool {
-    with_store_state(|store| {
-        let _ = set_cons_car_in_store(store, cell, value);
-    });
+    let store = super::gc::current_heap_store_state_ptr();
+    if !store.is_null() {
+        // SAFETY: `store` points to the installed heap's live inline `StoreState`.
+        let _ = set_cons_car_in_store(unsafe { &*store }, cell, value);
+    } else {
+        set_cons_car_without_heap(cell, value);
+    }
     // The tag is the only failure condition. Keep it visible to callers
     // even when the outlined null-heap entry performs the shared store.
     cell.is_cons()
+}
+
+#[cold]
+#[inline(never)]
+fn set_cons_car_without_heap(cell: TaggedValue, value: TaggedValue) {
+    with_store_state(|store| {
+        let _ = set_cons_car_in_store(store, cell, value);
+    });
 }
 
 /// Same store as `set_cons_car_in_store`. The production function stays `pub(crate)`.
@@ -371,19 +395,27 @@ pub(crate) fn set_cons_car_in_store(
     cell: TaggedValue,
     value: TaggedValue,
 ) -> bool {
-    if !record_projected_write_in_store(store, cell, WriteProjection::Cons) {
-        return false;
-    }
-    // SAFETY: the shared recorder validated this live Cons tag.
-    unsafe { finish_cons_store_in_store(store, cell, value, false) }
+    store_cons_slot(store, cell, ConsSlot::Car, value, ConsJournalPolicy::Record).is_ok()
 }
 
 #[inline(always)]
 pub fn set_cons_cdr(cell: TaggedValue, value: TaggedValue) -> bool {
+    let store = super::gc::current_heap_store_state_ptr();
+    if !store.is_null() {
+        // SAFETY: `store` points to the installed heap's live inline `StoreState`.
+        let _ = set_cons_cdr_in_store(unsafe { &*store }, cell, value);
+    } else {
+        set_cons_cdr_without_heap(cell, value);
+    }
+    cell.is_cons()
+}
+
+#[cold]
+#[inline(never)]
+fn set_cons_cdr_without_heap(cell: TaggedValue, value: TaggedValue) {
     with_store_state(|store| {
         let _ = set_cons_cdr_in_store(store, cell, value);
     });
-    cell.is_cons()
 }
 
 #[inline(always)]
@@ -392,44 +424,7 @@ pub(crate) fn set_cons_cdr_in_store(
     cell: TaggedValue,
     value: TaggedValue,
 ) -> bool {
-    if !record_projected_write_in_store(store, cell, WriteProjection::Cons) {
-        return false;
-    }
-    // SAFETY: the shared recorder validated this live Cons tag.
-    unsafe { finish_cons_store_in_store(store, cell, value, true) }
-}
-
-/// Complete a prepared cons store with its unchanged GC barrier.
-///
-/// # Safety
-/// `cell` must name a live, exclusively mutated ConsCell. No safe point or
-/// callback may intervene between validating that owner and this operation.
-#[inline(always)]
-#[doc(hidden)]
-pub unsafe fn finish_cons_store_in_store(
-    store: &StoreState,
-    cell: TaggedValue,
-    value: TaggedValue,
-    cdr: bool,
-) -> bool {
-    let kind = if cdr {
-        HeapWriteKind::ConsCdr
-    } else {
-        HeapWriteKind::ConsCar
-    };
-    let hit_real_window = note_heap_slot_write_in_store(store, cell, kind, usize::from(cdr), value);
-    let owner = (cell.bits() & !TAG_MASK) as *mut ConsCell;
-    unsafe {
-        if cdr {
-            (*owner).set_cdr(value)
-        } else {
-            (*owner).set_car(value)
-        }
-    }
-    if hit_real_window {
-        note_mapped_cons_write_post_store(cell);
-    }
-    true
+    store_cons_slot(store, cell, ConsSlot::Cdr, value, ConsJournalPolicy::Record).is_ok()
 }
 
 /// Complete a prepared vector/record store without retaining a payload loan

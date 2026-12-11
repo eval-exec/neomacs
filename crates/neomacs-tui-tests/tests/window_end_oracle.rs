@@ -11,8 +11,8 @@ use neomacs_tui_tests::TuiSession;
 use std::fs;
 use std::time::Duration;
 use support::{
-    assert_pair_exact_display, boot_pair, eval_expression, eval_expression_enters_minibuffer,
-    read_both, send_both, wait_for_both, write_home_file,
+    assert_pair_exact_display, boot_pair, eval_expression_enters_minibuffer, read_both, send_both,
+    wait_for_both, write_home_file,
 };
 
 const ORACLE_FILE: &str = "window-end-oracle.el";

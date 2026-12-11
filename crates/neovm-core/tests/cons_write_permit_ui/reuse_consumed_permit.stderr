@@ -1,0 +1,15 @@
+error[E0382]: use of moved value: `permit`
+ --> tests/cons_write_permit_ui/reuse_consumed_permit.rs:9:13
+  |
+7 |         if let Ok(permit) = unsafe { ConsWritePermit::prepare_in_store_for_test(store, cell, ConsSlot::Car) } {
+  |                   ------ move occurs because `permit` has type `neovm_core::tagged::mutate::ConsWritePermit<'_>`, which does not implement the `Copy` trait
+8 |             permit.commit_for_test(v1);
+  |                    ------------------- `permit` moved due to this method call
+9 |             permit.commit_for_test(v2);
+  |             ^^^^^^ value used here after move
+  |
+note: `neovm_core::tagged::mutate::ConsWritePermit::<'a>::commit_for_test` takes ownership of the receiver `self`, which moves `permit`
+ --> $WORKSPACE/crates/neovm-value/src/tagged/cons_cell/permit.rs
+  |
+  |     pub fn commit_for_test(self, value: TaggedValue) {
+  |                            ^^^^

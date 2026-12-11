@@ -28,7 +28,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use neovm_edit::buffer::{
     BufferId, CharPos0, EmacsByteLen, EmacsBytePos, EmacsByteRange, LispCharPos1,
-    TextPositionAnchor, VisitedFileModtime, text_props::TextPropertyTable,
+    TextPositionAnchor, VisitedFileModtime,
 };
 use neovm_value::heap_types::LispString;
 
@@ -47,8 +47,8 @@ pub use neovm_eval::emacs_core::eval::data::file_coding::{
     WriteCodingFallback, coding_system_value_to_name, coding_system_value_to_symbol,
     decode_file_name_lisp, resolve_write_coding_system_symbol,
 };
-pub(crate) use neovm_eval::emacs_core::eval::data::file_name_expand::current_user_home_bytes;
 pub(crate) use neovm_eval::emacs_core::eval::data::file_name_expand::expand_file_name_lisp_with_home;
+use neovm_eval::emacs_core::eval::data::file_name_expand::home_directory_from_process_environment;
 #[doc(hidden)]
 pub use neovm_eval::emacs_core::eval::data::file_name_expand::{
     default_directory_lisp_in_state, expand_file_name_lisp, resolve_filename_lisp_for_eval,
@@ -61,6 +61,8 @@ use neovm_eval::emacs_core::eval::data::file_name_expand::{
     expand_file_name_bytes_with_home, fallback_root_default_directory, file_name_lisp_from_bytes,
     lisp_file_name_absolute_system_p,
 };
+#[cfg(windows)]
+use neovm_value::system_vocab::file_names::dostounix_filename_bytes;
 
 #[cfg(unix)]
 pub(crate) mod directory_stream;
@@ -119,9 +121,8 @@ fn canonicalize_with_missing_suffix(path: &Path) -> PathBuf {
 pub fn file_truename(filename: &str, default_dir: Option<&str>) -> String {
     let expanded = expand_file_name(filename, default_dir);
     let preserve_trailing_slash = expanded.ends_with('/');
-    let mut resolved = canonicalize_with_missing_suffix(Path::new(&expanded))
-        .to_string_lossy()
-        .into_owned();
+    let mut resolved =
+        host_path_to_lisp_file_name_string(&canonicalize_with_missing_suffix(Path::new(&expanded)));
 
     if preserve_trailing_slash && resolved != "/" && !resolved.ends_with('/') {
         resolved.push('/');
@@ -1029,6 +1030,53 @@ pub struct FileAttributes {
     pub modes: u32,
 }
 
+/// Platform-neutral lstat identity fields (`st_nlink`, `st_ino`, `st_dev`)
+/// for `file-attributes` (GNU `src/dired.c` + `src/w32.c:5427-5481, 5726-5735`).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct LstatFileIdentity {
+    pub nlinks: u64,
+    pub inode: u64,
+    pub device: u64,
+}
+
+/// Query lstat identity (`nlinks`, `inode`, `device`) without following symlinks.
+pub fn lstat_file_identity(path: &Path, sym_meta: &fs::Metadata) -> LstatFileIdentity {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let _ = path;
+        LstatFileIdentity {
+            nlinks: sym_meta.nlink(),
+            inode: sym_meta.ino(),
+            device: sym_meta.dev(),
+        }
+    }
+    #[cfg(windows)]
+    {
+        let _ = sym_meta;
+        crate::emacs_core::w32::filesystem::lstat_identity(path)
+            .map(|id| LstatFileIdentity {
+                nlinks: id.nlinks,
+                inode: id.inode,
+                device: id.device,
+            })
+            .unwrap_or(LstatFileIdentity {
+                nlinks: 1,
+                inode: 0,
+                device: 0,
+            })
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = (path, sym_meta);
+        LstatFileIdentity {
+            nlinks: 1,
+            inode: 0,
+            device: 0,
+        }
+    }
+}
+
 /// Return file attributes for FILENAME, or None if the file doesn't exist.
 pub fn file_attributes(filename: &str) -> Option<FileAttributes> {
     let meta = fs::metadata(filename).ok()?;
@@ -1201,8 +1249,10 @@ fn lisp_file_name_directory(
     // `lisp_directory_file_name`.
     #[cfg(windows)]
     if matches!(bytes, [drive, b':', ..] if drive.is_ascii_alphabetic()) {
+        let mut drive_bytes = bytes[..2].to_vec();
+        dostounix_filename_bytes(&mut drive_bytes);
         return Some(file_name_lisp_from_bytes(
-            bytes[..2].to_vec(),
+            drive_bytes,
             filename.is_multibyte(),
         ));
     }
@@ -1213,18 +1263,12 @@ fn lisp_file_name_directory(
 fn lisp_file_name_normalize_directory_separators(
     filename: &neovm_value::heap_types::LispString,
 ) -> neovm_value::heap_types::LispString {
-    if !filename.as_bytes().contains(&b'\\') {
-        // GNU's Ffile_name_directory always builds a fresh string
-        // (`make_specified_string`), so text properties on the input never
-        // reach the result. A clone would carry them.
-        return file_name_lisp_from_bytes(filename.as_bytes().to_vec(), filename.is_multibyte());
-    }
+    // GNU's Ffile_name_directory always builds a fresh string
+    // (`make_specified_string`) and runs `dostounix_filename` under DOS_NT
+    // (src/fileio.c:480-500), so text properties never leak and both drive
+    // letter casing and separators are normalized.
     let mut bytes = filename.as_bytes().to_vec();
-    for byte in &mut bytes {
-        if *byte == b'\\' {
-            *byte = b'/';
-        }
-    }
+    dostounix_filename_bytes(&mut bytes);
     file_name_lisp_from_bytes(bytes, filename.is_multibyte())
 }
 
@@ -1266,13 +1310,19 @@ fn lisp_file_name_as_directory(
     if filename.as_bytes().is_empty() {
         return file_name_lisp_from_bytes(b"./".to_vec(), filename.is_multibyte());
     }
-    if filename.as_bytes().ends_with(b"/") {
-        // Ffile_name_as_directory allocates; text properties on the input
-        // must not reach the result.
-        return file_name_lisp_from_bytes(filename.as_bytes().to_vec(), filename.is_multibyte());
-    }
+    // GNU `file_name_as_directory` (src/fileio.c:612-632): append `/` unless
+    // the last byte is already `IS_DIRECTORY_SEP`, then run
+    // `dostounix_filename` under DOS_NT. Always allocates a fresh string so
+    // input text properties do not reach the result.
     let mut bytes = filename.as_bytes().to_vec();
-    bytes.push(b'/');
+    if !bytes
+        .last()
+        .is_some_and(|&byte| file_name_directory_separator_byte(byte))
+    {
+        bytes.push(b'/');
+    }
+    #[cfg(windows)]
+    dostounix_filename_bytes(&mut bytes);
     file_name_lisp_from_bytes(bytes, filename.is_multibyte())
 }
 
@@ -1285,44 +1335,36 @@ fn lisp_directory_file_name(
         // Fdirectory_file_name allocates a fresh string.
         return file_name_lisp_from_bytes(Vec::new(), filename.is_multibyte());
     }
-    #[cfg(windows)]
-    if matches!(bytes, [drive, b':', b'/', rest @ ..]
-        if drive.is_ascii_alphabetic() && rest.iter().all(|&byte| byte == b'/'))
+    // GNU `directory_file_name` (src/fileio.c:681-701): strip trailing
+    // `IS_DIRECTORY_SEP` except for `/`, `//`, and DOS_NT drive roots `c:/`,
+    // then run `dostounix_filename` under DOS_NT.
+    let mut srclen = bytes.len();
+    if !(srclen == 2
+        && file_name_directory_separator_byte(bytes[0])
+        && file_name_directory_separator_byte(bytes[1]))
     {
-        return file_name_lisp_from_bytes(bytes[..3].to_vec(), filename.is_multibyte());
+        while srclen > 1
+            && !(cfg!(windows) && srclen > 2 && bytes[srclen - 2] == b':')
+            && file_name_directory_separator_byte(bytes[srclen - 1])
+        {
+            srclen -= 1;
+        }
     }
-    if bytes.iter().all(|&byte| byte == b'/') {
-        return if bytes.len() == 2 {
-            // Fdirectory_file_name allocates; "//" stays "//" but without
-            // the input's text properties.
-            file_name_lisp_from_bytes(bytes.to_vec(), filename.is_multibyte())
-        } else {
-            file_name_lisp_from_bytes(vec![b'/'], filename.is_multibyte())
-        };
-    }
-    let trimmed_len = bytes
-        .iter()
-        .rposition(|&byte| byte != b'/')
-        .map_or(0, |pos| pos + 1);
-    file_name_lisp_from_bytes(bytes[..trimmed_len].to_vec(), filename.is_multibyte())
+    #[cfg(windows)]
+    let out = {
+        let mut out = bytes[..srclen].to_vec();
+        dostounix_filename_bytes(&mut out);
+        out
+    };
+    #[cfg(not(windows))]
+    let out = bytes[..srclen].to_vec();
+    file_name_lisp_from_bytes(out, filename.is_multibyte())
 }
 
 /// HOME for `expand-file-name`, as Emacs-internal-encoding bytes to feed the
 /// byte-native expansion core without a storage-String detour.
 pub(crate) fn home_directory_for_expand_file_name(eval: &Context) -> Option<Vec<u8>> {
-    // GNU `get_homedir`: the HOME environment variable, else the current user's
-    // home directory (passwd entry on Unix, OS-derived on Windows). Without the
-    // fallback, a session with HOME unset -- e.g. a minimal Windows build env,
-    // where GNU relies on `init_environment` having set HOME -- leaves `~`
-    // unexpanded, so `directory-files "~"` fails at startup.
-    let environment = eval.visible_variable_value_or_nil("process-environment");
-    if let super::environment::EnvironmentLookup::Value(value) =
-        super::environment::lookup_environment_list(&LispString::from_utf8("HOME"), environment)
-        && let Some(home) = eval.lisp_string(value)
-    {
-        return Some(home.as_bytes().to_vec());
-    }
-    current_user_home_bytes()
+    home_directory_from_process_environment(eval.variables())
 }
 
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
@@ -1341,7 +1383,10 @@ fn lisp_file_name_is_ascii_text(
 }
 
 fn lisp_directory_name_p(filename: &neovm_value::heap_types::LispString) -> bool {
-    filename.as_bytes().last() == Some(&b'/')
+    filename
+        .as_bytes()
+        .last()
+        .is_some_and(|&byte| file_name_directory_separator_byte(byte))
 }
 
 fn lisp_string_strip_ascii_prefix(
@@ -2236,20 +2281,40 @@ pub(crate) fn builtin_substitute_in_file_name(eval: &mut Context, args: Vec<Valu
         return file_name_handler_string_or_error(result);
     }
 
+    // GNU `Fsubstitute_in_file_name` (src/fileio.c:2092-2124): normalize
+    // separators and drive letter via `dostounix_filename` under DOS_NT before
+    // checking embedded absolute names or invoking `substitute-env-in-file-name`.
+    #[cfg(windows)]
+    let (filename, working_arg) = {
+        let mut normalized = filename.as_bytes().to_vec();
+        dostounix_filename_bytes(&mut normalized);
+        if normalized != filename.as_bytes() {
+            let ls = file_name_lisp_from_bytes(normalized, filename.is_multibyte());
+            let val = Value::heap_string(ls.clone());
+            (ls, val)
+        } else {
+            (filename, args[0])
+        }
+    };
+    #[cfg(not(windows))]
+    let working_arg = args[0];
+
     if let Some(idx) = embedded_absfilename_start(filename.as_bytes()) {
         let suffix =
             file_name_lisp_from_bytes(filename.as_bytes()[idx..].to_vec(), filename.is_multibyte());
         return builtin_substitute_in_file_name(eval, vec![Value::heap_string(suffix)]);
     }
 
-    let mut result = args[0];
+    let mut result = working_arg;
     if eval
         .obarray()
         .symbol_function("substitute-env-in-file-name")
         .is_some()
     {
-        result =
-            eval.funcall_general(Value::symbol("substitute-env-in-file-name"), vec![args[0]])?;
+        result = eval.funcall_general(
+            Value::symbol("substitute-env-in-file-name"),
+            vec![working_arg],
+        )?;
         expect_lisp_string_strict(&result)?;
     }
 
@@ -3978,6 +4043,28 @@ pub(crate) fn builtin_delete_directory(eval: &mut Context, args: Vec<Value>) -> 
     Ok(Value::NIL)
 }
 
+/// One `symlink` attempt. `Ok(())` is GNU's zero return. `Err` is the POSIX
+/// errno GNU would leave in `errno`, including Windows codes already mapped
+/// by `w32::filesystem::symlink` (`src/w32.c:6190-6220`).
+#[cfg(unix)]
+fn symlink_errno_attempt(
+    target: &LispString,
+    link_path: &Path,
+) -> Result<(), crate::emacs_core::errno::Errno> {
+    std::os::unix::fs::symlink(lisp_file_name_to_path_buf(target), link_path)
+        .map_err(|err| crate::emacs_core::errno::Errno::from_io(&err))
+}
+
+#[cfg(windows)]
+fn symlink_errno_attempt(
+    target: &LispString,
+    link_path: &Path,
+) -> Result<(), crate::emacs_core::errno::Errno> {
+    let target_str = neovm_value::emacs_char::to_utf8_lossy(target.as_bytes());
+    crate::emacs_core::w32::filesystem::symlink(&target_str, link_path)
+        .map_err(crate::emacs_core::errno::Errno::new)
+}
+
 /// `(make-symbolic-link TARGET LINKNAME &optional OK-IF-EXISTS)`
 #[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
@@ -4019,42 +4106,58 @@ pub(crate) fn builtin_make_symbolic_link(eval: &mut Context, args: Vec<Value>) -
     )? {
         return Ok(result);
     }
-    let ok_if_exists = args.get(2).is_some_and(|value| value.is_truthy());
+    // GNU `Fmake_symbolic_link` (`src/fileio.c:2951-2963`): EEXIST with nil or a
+    // fixnum calls `barf_or_query_if_file_exists(linkname, true, "make it a
+    // link", FIXNUMP, false)`. Nil signals
+    // `(file-already-exists "File already exists" LINKNAME)` and does not
+    // return (`src/fileio.c:2210-2212`). A fixnum asks `yes-or-no-p`. `t`
+    // skips that call. The caller then `emacs_unlink` (result ignored),
+    // retries, and on failure `report_file_error`, whose EEXIST data is
+    // `(file-already-exists STRERROR TARGET LINKNAME)` (`src/fileio.c:265-275`).
+    // Windows produces EEXIST when `CreateSymbolicLinkW` fails and privilege
+    // restore leaves `ERROR_SUCCESS` (`src/w32.c:1240-1242`, then `6188-6196`).
+    let ok_arg = args.get(2).copied().unwrap_or(Value::NIL);
+    let interactive = matches!(ok_arg.kind(), ValueKind::Fixnum(_));
     let link_path = lisp_file_name_to_path_buf(&linkname);
 
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     {
-        if fs::symlink_metadata(&link_path).is_ok() {
-            if !ok_if_exists {
-                return Err(signal_existing_path_value(
-                    &link_path,
+        let report = |errno| {
+            get_file_errno_data_from_errno(
+                errno,
+                "Making symbolic link",
+                vec![
+                    Value::heap_string(target.clone()),
                     Value::heap_string(linkname.clone()),
-                ));
+                ],
+            )
+        };
+        match symlink_errno_attempt(&target, &link_path) {
+            Ok(()) => Ok(Value::NIL),
+            Err(err) if err.get() == libc::EEXIST => {
+                if ok_arg.is_nil() || interactive {
+                    barf_or_query_if_file_exists(
+                        eval,
+                        &linkname,
+                        true,
+                        "make it a link",
+                        interactive,
+                        false,
+                    )?;
+                }
+                let _ = unlink_file_path(&link_path);
+                match symlink_errno_attempt(&target, &link_path) {
+                    Ok(()) => Ok(Value::NIL),
+                    Err(err) => Err(report(err)),
+                }
             }
-            fs::remove_file(&link_path).map_err(|err| {
-                signal_file_action_error_value(
-                    err,
-                    "Removing old name",
-                    Value::heap_string(linkname.clone()),
-                )
-            })?;
+            Err(err) => Err(report(err)),
         }
-        std::os::unix::fs::symlink(lisp_file_name_to_path_buf(&target), &link_path).map_err(
-            |err| {
-                signal_file_action_error_pair_values(
-                    err,
-                    "Making symbolic link",
-                    Value::heap_string(target),
-                    Value::heap_string(linkname),
-                )
-            },
-        )?;
-        Ok(Value::NIL)
     }
 
-    #[cfg(not(unix))]
+    #[cfg(not(any(unix, windows)))]
     {
-        let _ = (target, linkname, ok_if_exists);
+        let _ = (target, linkname, ok_arg, interactive, link_path);
         Err(signal(
             LispCondition::FileError,
             vec![Value::string(
@@ -6153,10 +6256,15 @@ fn decide_nonempty_file_read_coding(
         file.seek(SeekFrom::Start(begin as u64))
             .map_err(read_error)?;
         let mut probe = Vec::new();
-        (&mut *file)
-            .take((end - begin).min(4096) as u64)
-            .read_to_end(&mut probe)
-            .map_err(read_error)?;
+        eval.with_reclaim_suspended_for_os_wait(
+            "fileio::decide_nonempty_file_read_coding::probe_head",
+            |_token| {
+                (&mut *file)
+                    .take((end - begin).min(4096) as u64)
+                    .read_to_end(&mut probe)
+            },
+        )
+        .map_err(read_error)?;
         let head_end = begin + probe.len() as i64;
         if probe.len() == 4096 && head_end < end {
             let tail = file.seek(SeekFrom::End(-3072)).unwrap_or(head_end as u64) as i64;
@@ -6169,10 +6277,15 @@ fn decide_nonempty_file_read_coding(
                 .map_err(read_error)?;
             probe.truncate(1024);
             // GNU's 16 KiB read_buf reserves its first KiB for the head.
-            (&mut *file)
-                .take((end - tail_begin).min(15 * 1024) as u64)
-                .read_to_end(&mut probe)
-                .map_err(read_error)?;
+            eval.with_reclaim_suspended_for_os_wait(
+                "fileio::decide_nonempty_file_read_coding::probe_tail",
+                |_token| {
+                    (&mut *file)
+                        .take((end - tail_begin).min(15 * 1024) as u64)
+                        .read_to_end(&mut probe)
+                },
+            )
+            .map_err(read_error)?;
         }
         if let Some(coding) = decide_auto_coding_from_probe(eval, filename.clone(), &probe)? {
             return Ok((ReadCodingDecision::AutoCoding(coding), position));
@@ -7021,13 +7134,18 @@ pub(crate) fn builtin_insert_file_contents(
                 // Finsert_file_contents follows the live current buffer after prepare.
                 current_id = current_buffer_id_or_error(&eval.edit.buffers)?;
             }
-            let read_result = if ordinary_insert {
-                (&mut file)
-                    .take((read_end - begin) as u64)
-                    .read_to_end(&mut contents_bytes)
-            } else {
-                file.read_to_end(&mut contents_bytes)
-            };
+            let read_result = eval.with_reclaim_suspended_for_os_wait(
+                "fileio::insert_file_contents::read_to_end",
+                |_token| {
+                    if ordinary_insert {
+                        (&mut file)
+                            .take((read_end - begin) as u64)
+                            .read_to_end(&mut contents_bytes)
+                    } else {
+                        file.read_to_end(&mut contents_bytes)
+                    }
+                },
+            );
             if ordinary_insert && contents_bytes.is_empty() {
                 // GNU fileio.c:5001-5005 does this before closing the descriptor or
                 // reporting an I/O error. A preparation error never reaches here,

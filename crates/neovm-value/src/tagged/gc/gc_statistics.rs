@@ -123,6 +123,7 @@ impl TaggedHeap {
                 .saturating_mul(CONS_BLOCK_SIZE)
                 .saturating_sub(conses_used),
             symbols_used,
+            symbols_free: crate::intern::free_symbol_id_count(),
             strings_free: arena_free_slots(&self.string_arena),
             floats_free: arena_free_slots(&self.float_arena),
             intervals_used: usize::try_from(crate::value::text_props::intervals_live_from(

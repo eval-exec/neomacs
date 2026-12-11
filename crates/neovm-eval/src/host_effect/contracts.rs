@@ -942,6 +942,12 @@ pub enum PlatformHostRequest {
         class: String,
         inhibit_native: bool,
     },
+    /// Enumerate platform logical system colors once per display connection open
+    /// (Win32 `Control Panel\Colors` `"System*"` entries, GNU `src/w32fns.c:883-927`).
+    PlatformLogicalColors,
+    /// Enumerate macOS `NSColorList` entries (`[NSColorList availableColorLists]`,
+    /// GNU `src/nsterm.m:2280-2294`) once per Cocoa connection open.
+    NsColorListEntries,
     /// `ns-get-resource` (macOS defaults database read).
     #[cfg(target_os = "macos")]
     NsGetResource { name: String },
@@ -959,11 +965,28 @@ pub enum PlatformHostRequest {
     NsShowPanel(NsPanelKindRepr),
 }
 
+/// One macOS `NSColorList` row carried on the host-service hop.
+///
+/// Plain fields only. This module is compiled into the standalone
+/// `host-service-transport` harness, which must not depend on display crates.
+/// `neomacs_display_protocol::NsColorEntry` is converted at the eval
+/// platform-host boundary (`eval/platform_host.rs`).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct NsColorListEntry {
+    pub name: String,
+    pub xw_rgb16: (u16, u16, u16),
+    pub defined_rgb16: (u16, u16, u16),
+}
+
 /// The host's answer to a [`PlatformHostRequest`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PlatformHostReply {
     /// Resource value for `x-get-resource` or `ns-get-resource`.
     Resource(Option<String>),
+    /// Platform logical color entries `(name, (r, g, b))` for `x-open-connection`.
+    LogicalColors(Vec<(String, (u8, u8, u8))>),
+    /// macOS `NSColorList` entries for Cocoa `x-open-connection`.
+    NsColorListEntries(Vec<NsColorListEntry>),
     /// Selected path (or `None` on cancel) for `ns-read-file-name`.
     #[cfg(target_os = "macos")]
     FileName(Option<String>),

@@ -23,6 +23,7 @@ fn fractional_svg_sizing_matches_gnu_before_rasterization() {
             ImageRotation::None,
             ImageRealization::with_device_scale(scale, 1.0),
             ImageColorContext::default(),
+            &neomacs_display_protocol::ImageFontContext::Standalone,
             SvgResourceContext::Isolated,
         )
         .expect("fractional SVG should decode");
@@ -68,6 +69,7 @@ fn face_background_keeps_default_black_paths_masked_against_face_bg() {
         ImageRotation::None,
         ImageRealization::default(),
         colors,
+        &neomacs_display_protocol::ImageFontContext::Standalone,
         SvgResourceContext::Isolated,
     )
     .expect("decode reply svg");
@@ -124,6 +126,7 @@ fn negative_viewbox_does_not_limit_the_output_background() {
             ImageRotation::None,
             ImageRealization::with_device_scale(1.5, 1.5),
             colors.with_background_policy(policy),
+            &neomacs_display_protocol::ImageFontContext::Standalone,
             SvgResourceContext::Isolated,
         )
         .expect("decode SVG with a negative origin");

@@ -81,6 +81,57 @@ pub mod keyboard;
 pub mod keyboard_input;
 pub(crate) mod print_buffer;
 pub(crate) mod world;
+
+/// Fail-closed RAII guard that aborts the process if dropped while still armed.
+///
+/// Protects non-recoverable carrier-TLS, stow/unstow, era-open, carrier-turn,
+/// and `extern "C"` trampoline windows where unwinding would leave the runtime
+/// half-detached or lose the exclusive `Baton`.
+///
+/// Uses an explicit `armed` flag rather than `std::thread::panicking()` so
+/// clean transitions executed during an outer unwind (such as `Context::drop`
+/// -> `green_teardown()` or `LiveEraOpenGuard::drop`) disarm cleanly instead
+/// of falsely aborting the process.
+///
+/// Every normal exit must call [`Self::disarm`]; an early `?` or `return`
+/// inside the guarded window drops the armed guard and aborts fail-closed.
+#[must_use = "AbortOnUnwind aborts the process if dropped without calling disarm()"]
+pub(crate) struct AbortOnUnwind {
+    step: &'static str,
+    reason: &'static str,
+    armed: bool,
+}
+
+impl AbortOnUnwind {
+    #[inline]
+    pub(crate) fn arm(step: &'static str, reason: &'static str) -> Self {
+        Self {
+            step,
+            reason,
+            armed: true,
+        }
+    }
+
+    #[inline]
+    pub(crate) fn disarm(mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for AbortOnUnwind {
+    fn drop(&mut self) {
+        if self.armed {
+            let thread = std::thread::current();
+            tracing::error!(
+                step = self.step,
+                thread = thread.name().unwrap_or("?"),
+                "{}",
+                self.reason
+            );
+            std::process::abort();
+        }
+    }
+}
 #[doc(hidden)]
 pub use world::ObarrayView;
 #[doc(hidden)]
@@ -94,10 +145,14 @@ pub use world::Baton;
 // the real crate so that its crate-private constructor, not a fixture-local
 // copy of the source, is the rejected item.
 pub(crate) use world::WorldSlot;
+pub(crate) use world::load_turn::LoadTurn;
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
 pub use world::sole_owner::SoleOwnerDriver;
-pub use world::{ContextShutdownError, DisplayAuthorityError, ObarrayWriteAccess, WorldEra};
+pub use world::{
+    ContextShutdownError, DisplayAuthority, DisplayAuthorityCertificateReleaseError,
+    DisplayAuthorityError, ObarrayWriteAccess, WorldEra,
+};
 pub(crate) use world::{OwnedRootRegistryView, WorldView};
 
 pub(crate) mod subr_abi;
@@ -1480,19 +1535,22 @@ pub enum SpecBinding {
     SaveCurrentBuffer { buffer_id: neovm_edit::buffer::BufferId },
     /// save-restriction state. Matches GNU SPECPDL_UNWIND with save_restriction_restore.
     SaveRestriction { state: SavedRestrictionUnwind },
-    /// Truncate `Context::loads_in_progress` back to `len` on unbind — the
-    /// specpdl-carried form of GNU lread.c `Fload`'s
-    /// `record_unwind_protect (record_load_unwind, Vloads_in_progress)`.
-    /// Carried on the specpdl (not restored imperatively in `load_file_*`)
-    /// so EVERY unwind pops it: `Err(Flow)` propagation, condition-case
-    /// unwinds, and the panic-containment boundary restores. Truncate (not
-    /// pop) keeps it a no-op if a bootstrap reset cleared the stack first.
-    LoadsInProgress { len: usize },
-    /// Truncate `Context::require_stack` back to `len` on unbind — the
-    /// specpdl-carried form of GNU fns.c `Frequire`'s
-    /// `record_unwind_protect (require_unwind, require_nesting_list)`.
-    /// Same rationale as [`SpecBinding::LoadsInProgress`].
-    RequireStack { len: usize },
+    /// Restore `Context::loads_in_progress` to SAVED on unbind: GNU lread.c
+    /// `Fload`'s `record_unwind_protect (record_load_unwind,
+    /// Vloads_in_progress)`, which restores the list it saw rather than
+    /// popping its own entry (see [`load_nesting`] for what that does when
+    /// threads interleave). Carried on the specpdl (not restored
+    /// imperatively in `load_file_*`) so EVERY unwind restores it:
+    /// `Err(Flow)` propagation, condition-case unwinds, and the
+    /// panic-containment boundary.
+    LoadsInProgress {
+        saved: ConsStack<neovm_value::heap_types::LispString>,
+    },
+    /// Restore `Context::require_stack` to SAVED on unbind: GNU fns.c
+    /// `Frequire`'s `record_unwind_protect (require_unwind,
+    /// require_nesting_list)`. Same rationale as
+    /// [`SpecBinding::LoadsInProgress`].
+    RequireStack { saved: ConsStack<SymId> },
     /// A typed native-runtime cleanup.  Unlike Lisp `unwind-protect`, each
     /// variant carries exactly the state its cleanup requires and is traced by
     /// the GC while live on the specpdl.
@@ -2797,6 +2855,9 @@ pub struct GuiFrameHostSize {
 pub struct FontSpecResolveRequest {
     pub selection: FontSpecSelection,
     pub frame_id: neovm_value::display_vocab::FrameId,
+    /// GNU `:type` (`FONT_TYPE_INDEX`). Compared by symbol identity, including
+    /// uninterned symbols (`src/font.c:2834, 2903`).
+    pub driver: Option<SymId>,
     pub family: Option<neovm_value::heap_types::LispString>,
     pub registry: Option<neovm_value::heap_types::LispString>,
     pub lang: Option<neovm_value::heap_types::LispString>,
@@ -2813,8 +2874,6 @@ pub struct FontSpecResolveRequest {
 #[derive(Clone, Debug, PartialEq)]
 pub struct FontSpecListQuery {
     pub specification: FontSpecResolveRequest,
-    /// GNU compares driver symbols by identity, including uninterned symbols.
-    pub driver: Option<SymId>,
     pub foundry: Option<neovm_value::heap_types::LispString>,
     pub adstyle: Option<neovm_value::heap_types::LispString>,
     pub spacing: Option<i32>,
@@ -2828,7 +2887,6 @@ pub struct FontSpecListQuery {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ListedFontEntity {
     pub font: ResolvedFontSpecMatch,
-    pub driver: Option<SymId>,
     pub pixel_size: Option<u32>,
     pub average_width: Option<i32>,
 }
@@ -3035,6 +3093,8 @@ impl ResolvedFrameFont {
 pub struct ResolvedFontSpecMatch {
     /// Exact host selection, retained independently of public font properties.
     pub coverage_handle: Option<neovm_value::display_vocab::FontEntityHandle>,
+    /// GNU `FONT_TYPE_INDEX` driver symbol for the owning platform backend.
+    pub driver: Option<SymId>,
     pub family: neovm_value::heap_types::LispString,
     pub foundry: Option<neovm_value::heap_types::LispString>,
     pub registry: Option<neovm_value::heap_types::LispString>,
@@ -3657,10 +3717,12 @@ pub struct Context {
     /// `specpdl` gives the single-threaded runtime the same isolation while
     /// retaining every parked value as a GC root.
     suspended_thread_bindings: Vec<ThreadDynamicBindingState>,
-    /// Features currently being resolved through `require`.
-    pub(crate) require_stack: Vec<SymId>,
-    /// Files currently being loaded (mirrors `Vloads_in_progress` in lread.c).
-    pub(crate) loads_in_progress: Vec<neovm_value::heap_types::LispString>,
+    /// Features currently being resolved through `require`: GNU's
+    /// `require_nesting_list`, World-wide (see [`load_nesting`]).
+    pub(crate) require_stack: WorldSlot<ConsStack<SymId>>,
+    /// Files currently being loaded: GNU's `Vloads_in_progress`, World-wide
+    /// (see [`load_nesting`]).
+    pub(crate) loads_in_progress: WorldSlot<ConsStack<neovm_value::heap_types::LispString>>,
     /// Stack of active load-read cursors (nested loads).  Each entry pairs the
     /// heap `LispString` being read with a byte offset that BOTH the
     /// readevalloop AND `(read STREAM=standard-input)` advance — mirroring GNU's
@@ -4302,6 +4364,19 @@ pub struct Context {
     /// (8 bytes, niche-optimized) and appended last so every pinned offset in
     /// `context_layout_test` stays put.
     pub(crate) quit_suspensions: Option<Box<QuitSuspensionStack>>,
+    /// Always-on QSBR/epoch reclamation participant owned by Main / active
+    /// `Context` (G6, `PVM-ARCHITECTURE.md` r7 §5.5).
+    ///
+    /// - Main registers its single participant at `Context` creation (before
+    ///   Step 6a, decoupled from Step 10).
+    /// - Non-Main Green Baton workers unregister while parked so parked threads
+    ///   never inflate `registered_count > 1` (Item 4).
+    /// - Parallel owner `Context`s start with `None` and temporarily borrow
+    ///   their OS thread's single `Mutator` participant only while attached to
+    ///   a serial turn (`Option<Box<T>>` keeps the exact +8-byte niche size at
+    ///   the tail so every pinned offset in `context_layout_test` stays
+    ///   unchanged).
+    pub(crate) reclaim_participant: Option<Box<neovm_value::tagged::gc::ReclaimParticipant>>,
 }
 
 /// Token identifying one active suspension entry in [`QuitSuspensionStack`].
@@ -4409,6 +4484,368 @@ impl Context {
         #[cfg(not(feature = "jit"))]
         let _ = prev_fn;
     }
+
+    /// Always-on QSBR/epoch reclamation participant currently installed on this
+    /// `Context` (G6).
+    #[inline]
+    pub(crate) fn reclaim_participant(&self) -> &neovm_value::tagged::gc::ReclaimParticipant {
+        self.reclaim_participant
+            .as_deref()
+            .expect("Context has no installed ReclaimParticipant")
+    }
+
+    /// Mutable access to this `Context`'s QSBR/epoch reclamation participant
+    /// and `RetireBag` (G6).
+    #[inline]
+    pub(crate) fn reclaim_participant_mut(
+        &mut self,
+    ) -> &mut neovm_value::tagged::gc::ReclaimParticipant {
+        self.reclaim_participant
+            .as_deref_mut()
+            .expect("Context has no installed ReclaimParticipant")
+    }
+
+    /// Install a parallel owner OS thread's single `ReclaimParticipant` onto
+    /// its attached serial `Context` (Item 4).
+    #[inline]
+    pub(crate) fn install_reclaim_participant(
+        &mut self,
+        participant: Box<neovm_value::tagged::gc::ReclaimParticipant>,
+    ) {
+        debug_assert!(
+            self.reclaim_participant.is_none(),
+            "Context already has an installed ReclaimParticipant"
+        );
+        self.reclaim_participant = Some(participant);
+    }
+
+    /// Take back a parallel owner OS thread's single `ReclaimParticipant` when
+    /// its serial `Context` detaches (Item 4).
+    #[inline]
+    pub(crate) fn take_reclaim_participant(
+        &mut self,
+    ) -> Option<Box<neovm_value::tagged::gc::ReclaimParticipant>> {
+        self.reclaim_participant.take()
+    }
+
+    /// Consume `AsyncSource::EpochAdvance` at a clean safepoint, refresh this
+    /// participant's pinned QSBR epoch (clearing ONLY its own per-participant
+    /// nudge bit), reclaim outside locks if its `RetireBag` hit soft threshold,
+    /// and re-raise `AsyncSource::EpochAdvance` if any other `Context` still
+    /// has an unserviced nudge (G6 / R1f / Item 4).
+    #[inline]
+    pub(crate) fn service_reclaim_epoch_advance(&mut self) {
+        if !neovm_value::quit::ASYNC_ATTENTION.take(neovm_value::quit::AsyncSource::EpochAdvance) {
+            return;
+        }
+        if let Some(participant) = self.reclaim_participant.as_deref_mut() {
+            let _ = participant.take_nudge();
+            // SAFETY: `service_reclaim_epoch_advance` runs only at clean
+            // evaluator safepoints (`maybe_quit_slow`) where zero raw pointers
+            // derived from QSBR-protected backings are live.
+            let mut safepoint = unsafe {
+                neovm_value::tagged::gc::QsbrSafepointScope::assume_no_live_backing_ptrs()
+            };
+            participant.refresh_epoch_at_safepoint(&mut safepoint);
+            participant.maybe_reclaim_outside_locks(&mut safepoint);
+        }
+        if self
+            .tagged_heap
+            .reclaim_registry()
+            .has_pending_context_nudge()
+        {
+            neovm_value::quit::ASYNC_ATTENTION.raise(neovm_value::quit::AsyncSource::EpochAdvance);
+        }
+    }
+
+    /// Transition Main / this `Context`'s QSBR participant to
+    /// `EPOCH_INACTIVE (0)` before a blocking park, OS wait, or stop
+    /// acknowledgement (G6 / F6).
+    #[inline]
+    pub(crate) fn suspend_reclaim_for_park(&mut self) -> u32 {
+        #[cfg(test)]
+        let skip_for_fault = matches!(
+            self.f6_park_fault_mode_for_test(),
+            F6ParkFaultModeForTest::SkipSuspendAssert
+                | F6ParkFaultModeForTest::SkipSuspendForDeadlockProbe
+        );
+        let Some(participant) = self.reclaim_participant.as_deref_mut() else {
+            return 0;
+        };
+        #[cfg(test)]
+        if skip_for_fault {
+            participant.note_f6_fault_skip_observed_for_test();
+            return participant.pin_depth();
+        }
+        participant.suspend_for_park()
+    }
+
+    /// Central F6 invariant check executed at entry to every blocking wait,
+    /// park, stop-acknowledgement, and teardown boundary: Main/Context MUST
+    /// hold `epoch_state == EPOCH_INACTIVE (0)` while blocked, parked,
+    /// stopped, or torn down.
+    ///
+    /// Active in BOTH debug and release builds (one cheap local check on a
+    /// cold boundary).
+    #[inline]
+    pub(crate) fn assert_reclaim_inactive_for_park(&self, site: &str) {
+        #[cfg(test)]
+        if self.f6_park_fault_mode_for_test() == F6ParkFaultModeForTest::SkipSuspendForDeadlockProbe
+        {
+            return;
+        }
+        if let Some(participant) = self.reclaim_participant.as_deref() {
+            assert!(
+                participant.is_inactive(),
+                "F6 invariant violated at {site}: Main/Context ReclaimParticipant must be EPOCH_INACTIVE (0) while blocked/parked/stopped (pin_depth={}, epoch={})",
+                participant.pin_depth(),
+                participant.pinned_epoch()
+            );
+        }
+    }
+
+    /// Fail-closed release-build invariant check (N1): evaluator paths that
+    /// read Lisp heap state, variables, buffer-local values, or run hooks
+    /// (such as `maybe_quit_slow`, `service_pending_non_quit_signals_slow`,
+    /// and `has_pending_quit_char_for_read_char`) MUST execute while this
+    /// `Context`'s QSBR participant is actively pinned (NOT `EPOCH_INACTIVE`).
+    ///
+    /// Cost: one cheap local field read (`pin_depth == 0`) on an already-cold
+    /// path, active in both debug and release builds.
+    #[inline]
+    pub(crate) fn assert_reclaim_pinned_for_heap_access(&self, site: &'static str) {
+        let participant = self.reclaim_participant.as_deref().unwrap_or_else(|| {
+            panic!(
+                "G6 N1/B.1 invariant violated at {site}: Context has no ReclaimParticipant while accessing Lisp heap/variables/hooks"
+            )
+        });
+        assert!(
+            !participant.is_inactive(),
+            "G6 N1 invariant violated at {site}: Context ReclaimParticipant must be pinned while accessing Lisp heap/variables/hooks (pin_depth={}, epoch={})",
+            participant.pin_depth(),
+            participant.pinned_epoch()
+        );
+        #[cfg(any(test, feature = "test-support"))]
+        RECLAIM_PINNED_HEAP_ACCESS_CHECKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Re-pin Main / this `Context`'s QSBR participant after resuming from a
+    /// blocking wait, park, or stop acknowledgement (G6 / F6).
+    #[inline]
+    pub(crate) fn resume_reclaim_after_park(&mut self, saved_depth: u32) {
+        let Some(participant) = self.reclaim_participant.as_deref_mut() else {
+            return;
+        };
+        if participant.pin_depth() == saved_depth {
+            return;
+        }
+        participant.resume_from_park(saved_depth);
+    }
+
+    /// Central F6 blocking-wait RAII wrapper for pure OS blocking waits
+    /// (`sleep`, channel `recv`/`recv_timeout`, `libc::poll`, `JoinHandle::join`)
+    /// (Item 3 / N1).
+    ///
+    /// Transitions this `Context`'s QSBR participant to `EPOCH_INACTIVE (0)`
+    /// (failing closed in release on nested pins), asserts F6 inactivity, runs
+    /// `f(&ReclaimSuspendedToken)` without handing `&mut Context` into the
+    /// unpinned window, and restores the prior pin on normal return OR panic
+    /// unwind.
+    #[doc(hidden)]
+    #[inline]
+    pub fn with_reclaim_suspended_for_os_wait<R>(
+        &mut self,
+        site: &'static str,
+        f: impl FnOnce(&ReclaimSuspendedToken) -> R,
+    ) -> R {
+        let saved_depth = self.suspend_reclaim_for_park();
+        self.assert_reclaim_inactive_for_park(site);
+        let _guard = ReclaimSlotWaitGuard::new(&mut self.reclaim_participant, saved_depth);
+        let token = ReclaimSuspendedToken(std::marker::PhantomData);
+        f(&token)
+    }
+
+    /// Central F6 blocking-wait RAII wrapper for OS process-poller waits
+    /// (`ProcessWaitBackend::wait_for_events_snapshot`) (Item 3 / N1 / B.5).
+    ///
+    /// Disjointly borrows `self.reclaim_participant` (suspending to
+    /// `EPOCH_INACTIVE`) and `&self.processes.wait_backend` (pure OS poller
+    /// fd/latch handle holding ZERO `Process` records and ZERO Lisp `Value`s),
+    /// restoring the pin on return or unwind.
+    #[doc(hidden)]
+    #[inline]
+    pub fn with_reclaim_suspended_for_wait_backend<R>(
+        &mut self,
+        site: &'static str,
+        f: impl FnOnce(&self::data::process_state::ProcessWaitBackend) -> R,
+    ) -> R {
+        let saved_depth = self.suspend_reclaim_for_park();
+        self.assert_reclaim_inactive_for_park(site);
+        let _guard = ReclaimSlotWaitGuard::new(&mut self.reclaim_participant, saved_depth);
+        f(&self.processes.wait_backend)
+    }
+
+    /// Suspend (Main) or unregister (non-Main Green Baton worker) this
+    /// `Context`'s QSBR participant across `green_park_impl` so parked Baton
+    /// workers neither hold back `min_pinned` nor inflate `registered_count`
+    /// above 1 (Item 4).
+    #[inline]
+    pub(crate) fn suspend_reclaim_for_green_park(&mut self, is_main: bool) -> ParkedReclaimState {
+        if is_main {
+            let saved = self.suspend_reclaim_for_park();
+            self.assert_reclaim_inactive_for_park("green_park_impl");
+            return ParkedReclaimState::Suspended(saved);
+        }
+        #[cfg(test)]
+        if matches!(
+            self.f6_park_fault_mode_for_test(),
+            F6ParkFaultModeForTest::SkipSuspendAssert
+                | F6ParkFaultModeForTest::SkipSuspendForDeadlockProbe
+        ) {
+            let saved = self
+                .reclaim_participant
+                .as_deref()
+                .map_or(0, |p| p.pin_depth());
+            self.assert_reclaim_inactive_for_park("green_park_impl");
+            return ParkedReclaimState::Suspended(saved);
+        }
+        let Some(mut participant) = self.reclaim_participant.take() else {
+            return ParkedReclaimState::None;
+        };
+        let saved = participant.suspend_for_park();
+        // Dropping `participant` unregisters the parked Baton worker
+        // (`registered_count -= 1`) and hands off any pending retired entries.
+        drop(participant);
+        ParkedReclaimState::UnregisteredBaton {
+            was_pinned: saved > 0,
+        }
+    }
+
+    /// Restore Main's suspended pin or re-register a waking Green Baton worker's
+    /// QSBR participant after `green_park_impl` (Item 4).
+    #[inline]
+    pub(crate) fn resume_reclaim_after_green_park(&mut self, state: ParkedReclaimState) {
+        match state {
+            ParkedReclaimState::None => {}
+            ParkedReclaimState::Suspended(saved) => self.resume_reclaim_after_park(saved),
+            ParkedReclaimState::UnregisteredBaton { was_pinned } => {
+                let mut p = self.tagged_heap.reclaim_registry().register_main();
+                if was_pinned {
+                    p.enter_pin();
+                }
+                self.reclaim_participant = Some(Box::new(p));
+            }
+        }
+    }
+    #[cfg(test)]
+    #[inline]
+    pub(crate) fn f6_park_fault_mode_for_test(&self) -> F6ParkFaultModeForTest {
+        match self
+            .reclaim_participant
+            .as_deref()
+            .map_or(0, |p| p.f6_park_fault_mode_for_test())
+        {
+            1 => F6ParkFaultModeForTest::SkipSuspendAssert,
+            2 => F6ParkFaultModeForTest::SkipSuspendForDeadlockProbe,
+            _ => F6ParkFaultModeForTest::Normal,
+        }
+    }
+
+    #[cfg(test)]
+    #[inline]
+    pub(crate) fn set_f6_park_fault_mode_for_test(
+        &mut self,
+        mode: F6ParkFaultModeForTest,
+    ) -> F6ParkFaultModeForTest {
+        let code = match mode {
+            F6ParkFaultModeForTest::Normal => 0,
+            F6ParkFaultModeForTest::SkipSuspendAssert => 1,
+            F6ParkFaultModeForTest::SkipSuspendForDeadlockProbe => 2,
+        };
+        let prev = self
+            .reclaim_participant_mut()
+            .set_f6_park_fault_mode_for_test(code);
+        match prev {
+            1 => F6ParkFaultModeForTest::SkipSuspendAssert,
+            2 => F6ParkFaultModeForTest::SkipSuspendForDeadlockProbe,
+            _ => F6ParkFaultModeForTest::Normal,
+        }
+    }
+}
+
+/// Zero-sized `!Send`/`!Sync` token passed to pure OS blocking waits running
+/// inside [`Context::with_reclaim_suspended_for_os_wait`] (G6 / N1).
+///
+/// Passing this token instead of `&mut Context` narrows the unpinned closure
+/// signature so it receives no direct `Context` borrow (best-effort API
+/// narrowing; closures must still avoid capturing heap-accessing TLS or hooks).
+/// Deliberately non-`Copy` / non-`Clone`.
+#[doc(hidden)]
+pub struct ReclaimSuspendedToken(std::marker::PhantomData<*const ()>);
+
+/// Shared RAII guard that restores a `Context`'s QSBR `ReclaimParticipant`
+/// pin depth on normal return or panic unwind after suspending it across a
+/// blocking wait.
+pub(crate) struct ReclaimSlotWaitGuard<'a> {
+    participant: &'a mut Option<Box<neovm_value::tagged::gc::ReclaimParticipant>>,
+    saved_depth: u32,
+}
+
+impl<'a> ReclaimSlotWaitGuard<'a> {
+    #[inline]
+    pub(crate) fn new(
+        participant: &'a mut Option<Box<neovm_value::tagged::gc::ReclaimParticipant>>,
+        saved_depth: u32,
+    ) -> Self {
+        Self {
+            participant,
+            saved_depth,
+        }
+    }
+}
+
+impl Drop for ReclaimSlotWaitGuard<'_> {
+    fn drop(&mut self) {
+        if let Some(participant) = self.participant.as_deref_mut()
+            && participant.pin_depth() != self.saved_depth
+        {
+            participant.resume_from_park(self.saved_depth);
+        }
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+static RECLAIM_PINNED_HEAP_ACCESS_CHECKS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+/// Number of pinned-reclaim heap-access checks executed (N1 test helper).
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+pub fn reclaim_pinned_heap_access_checks_for_test() -> usize {
+    RECLAIM_PINNED_HEAP_ACCESS_CHECKS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Saved QSBR participant state across `green_park_impl`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ParkedReclaimState {
+    None,
+    Suspended(u32),
+    UnregisteredBaton { was_pinned: bool },
+}
+
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum F6ParkFaultModeForTest {
+    /// Normal production behavior: suspend to `EPOCH_INACTIVE` and enforce the
+    /// central F6 `assert!`.
+    Normal,
+    /// Negative control (assert check): skip the `EPOCH_INACTIVE` transition
+    /// so the central F6 `assert!` fires on park/stop entry.
+    SkipSuspendAssert,
+    /// Negative control (backpressure deadlock probe): skip the
+    /// `EPOCH_INACTIVE` transition AND suppress the `assert!` so tests can
+    /// observe the deterministic backpressure stall.
+    SkipSuspendForDeadlockProbe,
 }
 
 // A mutex does not make the host hooks, Rc leases or TLS views transferable.
@@ -4670,7 +5107,7 @@ pub(crate) fn plan_require_in_state(
     vars: VariableView<'_>,
     buf: Option<&neovm_edit::buffer::Buffer>,
     features: &mut Vec<SymId>,
-    require_stack: &[SymId],
+    require_stack: &ConsStack<SymId>,
     feature: Value,
     filename: Option<Value>,
     noerror: Option<Value>,
@@ -4724,12 +5161,12 @@ pub(crate) fn plan_require_in_state(
         }
         None => name.clone(),
     };
-    let filename = super::load::expand_tilde(&filename);
-
     // GNU `Frequire` loads with MUST-SUFFIX = t unless the caller passed an
     // explicit FILENAME (src/fns.c), so a `require`d feature is never satisfied
     // by an extensionless file — e.g. Doom's `bin/org-capture` shell script,
     // which otherwise shadowed org's `org-capture.el` and was read as Lisp.
+    // `resolve_load_path_file_in_state` handles `~` expansion via Lisp
+    // `process-environment` and the platform home fallback (GNU `openp`).
     let requirement = super::load::LoadSuffixRequirement::for_require(filename_given);
     let filename = neovm_value::heap_types::LispString::from_utf8(&filename);
     match super::load::resolve_load_path_file_in_state(vars, buf, &filename, requirement)? {
@@ -6032,20 +6469,121 @@ impl Context {
         &mut self.face_table
     }
 
+    /// Active platform logical color map (e.g. Win32 `Control Panel\Colors`).
+    pub fn platform_colors(&self) -> &neomacs_display_protocol::PlatformColorMap {
+        &self.frame_manager().platform_colors
+    }
+
+    /// Shared handle to the active platform logical color map.
+    pub fn platform_colors_arc(
+        &self,
+    ) -> std::sync::Arc<neomacs_display_protocol::PlatformColorMap> {
+        std::sync::Arc::clone(&self.frame_manager().platform_colors)
+    }
+
+    /// Resolve a live `PlatformColorMap` view reflecting any Lisp mutations to
+    /// `w32-color-map` on Win32 (GNU `w32_color_map_lookup`,
+    /// `src/w32fns.c:852-879`, **UNATTESTED** against a Windows GNU Emacs 31.1
+    /// binary).
+    ///
+    /// On non-Win32 backends (`X11`, `Ns`), returns a cheap `Arc::clone` of
+    /// the stored map with zero allocation and no Lisp variable lookup.
+    /// On Win32, when `w32-color-map` is bound, walks the live alist (with
+    /// Floyd cycle detection) into [`PlatformColorMap::win32_live`]; if
+    /// `w32-color-map` is unbound (e.g. unit tests without `x-open-connection`),
+    /// returns the stored `PlatformColorMap` handle.
+    pub fn live_platform_colors_arc(
+        &self,
+    ) -> std::sync::Arc<neomacs_display_protocol::PlatformColorMap> {
+        if !self.frame_manager().platform_colors.is_win32() {
+            return std::sync::Arc::clone(&self.frame_manager().platform_colors);
+        }
+        let Some(map_val) = self.variable_value_in_buffer(
+            self.buffer_manager().current_buffer(),
+            neovm_value::intern::intern("w32-color-map"),
+        ) else {
+            return std::sync::Arc::clone(&self.frame_manager().platform_colors);
+        };
+        let mut entries = Vec::new();
+        let mut cursor = map_val;
+        let mut slow = map_val;
+        let mut advance_slow = false;
+        while cursor.is_cons() {
+            let elt = cursor.cons_car();
+            if elt.is_cons()
+                && let Some(key) = elt.cons_car().as_lisp_string()
+                && let Some(colorref) = elt.cons_cdr().as_fixnum()
+            {
+                let r = (colorref & 0xff) as u8;
+                let g = ((colorref >> 8) & 0xff) as u8;
+                let b = ((colorref >> 16) & 0xff) as u8;
+                entries.push((key.as_bytes().to_vec(), (r, g, b)));
+            }
+            cursor = cursor.cons_cdr();
+            if advance_slow && slow.is_cons() {
+                slow = slow.cons_cdr();
+                if cursor == slow {
+                    break;
+                }
+            }
+            advance_slow = !advance_slow;
+        }
+        std::sync::Arc::new(neomacs_display_protocol::PlatformColorMap::win32_live(
+            entries,
+        ))
+    }
+
+    /// Install the platform logical color map established by `x-open-connection`
+    /// and invalidate cached face realizations so subsequent lookups see it.
+    ///
+    /// When the incoming map equals the current map (for example empty -> empty
+    /// on Linux/macOS), this is a no-op with zero allocation or cache invalidation.
+    pub fn set_platform_colors(&mut self, colors: neomacs_display_protocol::PlatformColorMap) {
+        if *self.frame_manager().platform_colors == colors {
+            debug_assert!(
+                self.face_table
+                    .platform_colors_ptr_eq(&self.frame_manager().platform_colors)
+            );
+            return;
+        }
+        let colors = std::sync::Arc::new(colors);
+        self.frame_manager_mut().platform_colors = std::sync::Arc::clone(&colors);
+        self.face_table.set_platform_colors(colors);
+        *self.materialized_face_table_source = None;
+        self.face_change_count = self.face_change_count.wrapping_add(1);
+    }
+
     /// Refresh the render-facing face table from this frame's Lisp face
     /// vectors before redisplay.
     pub fn sync_runtime_faces_for_frame(
         &mut self,
         frame_id: neovm_value::display_vocab::FrameId,
     ) -> bool {
+        if self.frame_manager().platform_colors.is_win32() {
+            let live = self.live_platform_colors_arc();
+            if *self.frame_manager().platform_colors != *live {
+                self.frame_manager_mut().platform_colors = std::sync::Arc::clone(&live);
+                self.face_table.set_platform_colors(live);
+                *self.materialized_face_table_source = None;
+                self.face_change_count = self.face_change_count.wrapping_add(1);
+            }
+        }
         if crate::emacs_core::eval::data::face::enabled() {
             return crate::emacs_core::eval::lifecycle::prepare_runtime_faces(self, frame_id);
         }
         let source = (frame_id, self.face_change_count);
         if (*self.materialized_face_table_source) == Some(source) {
+            debug_assert!(
+                self.face_table
+                    .platform_colors_ptr_eq(&self.frame_manager().platform_colors)
+            );
             return false;
         }
         crate::emacs_core::eval::lifecycle::sync_runtime_face_table(self, frame_id);
+        debug_assert!(
+            self.face_table
+                .platform_colors_ptr_eq(&self.frame_manager().platform_colors)
+        );
         *self.materialized_face_table_source = Some(source);
         true
     }
@@ -8258,6 +8796,8 @@ pub(crate) use admission::AdmissionError;
 pub mod activation;
 mod activation_owner;
 mod global_state;
+mod load_nesting;
+pub(crate) use load_nesting::ConsStack;
 mod green;
 
 /// Plain copy of one main-native wait event. The scheduler log stays
@@ -8287,8 +8827,6 @@ pub use green::{
 mod keyboard_forwarding;
 mod owner_bindings;
 pub(crate) use owner_bindings::{Channel, UndoTarget};
-#[cfg(not(feature = "contract-fixtures"))]
-pub(crate) use owner_bindings::{OwnerSlabHandle, OwnerSlabLease, OwnerSlabLeaseError};
 #[cfg(feature = "contract-fixtures")]
 #[doc(hidden)]
 pub use owner_bindings::{OwnerSlabHandle, OwnerSlabLease, OwnerSlabLeaseError};
@@ -8297,7 +8835,6 @@ pub(crate) use owner_mirrors::ParkedOwner;
 mod variable_access;
 #[doc(hidden)]
 pub use command_error::builtin_command_error_default_function;
-pub(crate) use variable_access::RawVariableView;
 pub use variable_access::{VariableStore, VariableView};
 #[doc(hidden)]
 pub use variable_access::{
@@ -8394,7 +8931,9 @@ pub use redisplay_hooks::{
     AuxiliaryRedisplayRefusal, DisplayMaintenanceOutcome, DisplayMaintenancePublication,
     GuiBoundaryServiceActivity,
 };
-pub use redisplay_hooks::{RedisplayMiniGeometryRequest, RedisplayMiniPreparationFailure};
+pub use redisplay_hooks::{
+    ForceStartSavedBufferPoint, RedisplayMiniGeometryRequest, RedisplayMiniPreparationFailure,
+};
 
 mod vm_shared;
 

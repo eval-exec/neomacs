@@ -1380,6 +1380,72 @@ fn entity_listing_restricts_the_driver_before_enumeration() {
 }
 
 #[test]
+fn resolve_entity_enforces_driver_identity_and_reports_gnu_driver_per_backend() {
+    struct KindBackend {
+        kind: FontBackendKind,
+        candidates: Vec<FontCandidate>,
+    }
+
+    impl FontBackend for KindBackend {
+        fn kind(&self) -> FontBackendKind {
+            self.kind
+        }
+        fn list_families(&self) -> Vec<FontFamilyName> {
+            Vec::new()
+        }
+        fn resolve_family(&self, family: &str) -> String {
+            family.to_owned()
+        }
+        fn family_prefers_monospace(&self, _: &str) -> bool {
+            false
+        }
+        fn list_candidates(&self, _: &FontCandidateQuery) -> Vec<FontCandidate> {
+            self.candidates.clone()
+        }
+        fn advance_catalog_generation(&mut self) {}
+        fn poll_catalog_change(&mut self) -> crate::font::catalog::FontCatalogChange {
+            crate::font::catalog::FontCatalogChange::Unchanged
+        }
+    }
+
+    for (kind, expected_name, wrong_name) in [
+        (FontBackendKind::Fontconfig, "ftcrhb", "mac-ct"),
+        (FontBackendKind::CoreText, "mac-ct", "ns"),
+        (FontBackendKind::DirectWrite, "harfbuzz", "directwrite"),
+    ] {
+        let resolver = FontResolver::new(Box::new(KindBackend {
+            kind,
+            candidates: vec![candidate("Fixture Sans", 400, FontSlant::Normal, 100)],
+        }));
+        let base_query = FontEntityQuery::new(FontFamilyName::new("Fixture Sans"));
+        let unrestricted = resolver
+            .resolve_entity(&base_query)
+            .expect("unrestricted query resolves");
+        assert_eq!(unrestricted.driver, Some(intern(expected_name)));
+
+        let matching = resolver
+            .resolve_entity(&base_query.clone().with_driver(intern(expected_name)))
+            .expect("matching driver resolves");
+        assert_eq!(matching.driver, Some(intern(expected_name)));
+
+        assert!(
+            resolver
+                .resolve_entity(&base_query.clone().with_driver(intern(wrong_name)))
+                .is_none(),
+            "{kind:?} must reject foreign driver {wrong_name}"
+        );
+        assert!(
+            resolver
+                .resolve_entity(&base_query.clone().with_driver(
+                    neovm_core::emacs_core::intern::make_uninterned_symbol(expected_name,)
+                ))
+                .is_none(),
+            "{kind:?} must compare driver symbols by identity (EQ)"
+        );
+    }
+}
+
+#[test]
 fn entity_listing_spacing_constraint_accepts_absent_catalog_spacing() {
     let mut proportional = candidate("Fixture Sans", 400, FontSlant::Normal, 0);
     proportional.matched.metadata.spacing = None;
@@ -1879,6 +1945,7 @@ fn fontset_family(
     resolver
         .resolve_character(
             "DejaVu Sans",
+            None,
             None,
             ch,
             400,
@@ -3040,6 +3107,7 @@ fn character_fallback_prefers_inherited_face_foundry_before_relaxing() {
             .resolve_character(
                 "DejaVu Sans Mono",
                 foundry,
+                None,
                 ch,
                 400,
                 FontSlant::Normal,
@@ -3065,4 +3133,170 @@ fn character_fallback_prefers_inherited_face_foundry_before_relaxing() {
     assert_eq!(resolve(None, '\u{05d0}'), "Noto Serif Hebrew");
     // When the inherited foundry has no font covering the character, relax cleanly.
     assert_eq!(resolve(Some("PfEd"), '\u{0915}'), "Noto Sans Devanagari");
+}
+
+#[test]
+fn per_face_fontset_follows_gnu_four_stage_priority_and_isolates_cache() {
+    struct FourStageBackend;
+
+    fn make_candidate(family: &str) -> FontCandidate {
+        let path = format!("/fonts/{family}.ttf");
+        let mut c = candidate(family, 400, FontSlant::Normal, 0);
+        c.matched.identity = ResolvedFontIdentity::from_file(&path, 0, None);
+        c.matched.locator = PlatformFontCandidateLocator::File(
+            FontFileAsset::new(&path, 0).expect("valid fixture path"),
+        );
+        c.matched.metadata.foundry = Some("MOCK".to_owned());
+        c.matched.metadata.spacing = None;
+        c
+    }
+
+    impl FontBackend for FourStageBackend {
+        fn kind(&self) -> FontBackendKind {
+            FontBackendKind::Fontconfig
+        }
+        fn list_families(&self) -> Vec<FontFamilyName> {
+            [
+                "Primary",
+                "CustomSpecific",
+                "DefaultSpecific",
+                "CustomFallback",
+                "DefaultFallback",
+            ]
+            .into_iter()
+            .map(|family| FontFamilyName::new(family).expect("fixture family"))
+            .collect()
+        }
+        fn resolve_family(&self, family: &str) -> String {
+            family.to_owned()
+        }
+        fn family_prefers_monospace(&self, _family: &str) -> bool {
+            false
+        }
+        fn list_candidates(&self, query: &FontCandidateQuery) -> Vec<FontCandidate> {
+            let FontCandidateScope::Family(fam) = &query.scope else {
+                return Vec::new();
+            };
+            let fam = fam.as_str();
+            if fam == "Primary"
+                && matches!(query.required, RequiredFontCoverage::Character(c) if !c.is_ascii())
+            {
+                return Vec::new();
+            }
+            if matches!(
+                fam,
+                "CustomSpecific" | "DefaultSpecific" | "CustomFallback" | "DefaultFallback"
+            ) {
+                vec![make_candidate(fam)]
+            } else {
+                Vec::new()
+            }
+        }
+        fn advance_catalog_generation(&mut self) {}
+        fn poll_catalog_change(&mut self) -> crate::font::catalog::FontCatalogChange {
+            crate::font::catalog::FontCatalogChange::Unchanged
+        }
+    }
+
+    // α: custom specific vs default specific -> Stage 1 (CustomSpecific)
+    // β: default specific vs custom fallback -> Stage 2 (DefaultSpecific)
+    // γ: no specific anywhere -> Stage 3 (CustomFallback) on custom, Stage 4 (DefaultFallback) on default
+    // δ: custom explicit nil + default fallback -> Stage 1 stops custom fallback, Stage 4 (DefaultFallback) still runs!
+    let _eval = hold_fontset(
+        r#"(progn
+             (new-fontset "-*-*-*-*-*-*-*-*-*-*-*-*-fontset-four" nil)
+             (set-fontset-font "-*-*-*-*-*-*-*-*-*-*-*-*-fontset-four" ?α "CustomSpecific")
+             (set-fontset-font "-*-*-*-*-*-*-*-*-*-*-*-*-fontset-four" ?δ nil)
+             (set-fontset-font "-*-*-*-*-*-*-*-*-*-*-*-*-fontset-four" nil "CustomFallback")
+             (set-fontset-font t ?α "DefaultSpecific")
+             (set-fontset-font t ?β "DefaultSpecific")
+             (set-fontset-font t nil "DefaultFallback"))"#,
+    );
+    let fs_custom = Some("-*-*-*-*-*-*-*-*-*-*-*-*-fontset-four");
+    let face_id = crate::font::fallback_order::FaceFontsetId {
+        frame: 77,
+        face: 3,
+        face_epoch: 1,
+    };
+
+    // 1. Main-thread FontResolver path.
+    let resolver = FontResolver::new(Box::new(FourStageBackend));
+    let resolve_main = |fs: Option<&str>, ch: char| {
+        resolver
+            .resolve_character(
+                "Primary",
+                None,
+                fs,
+                ch,
+                400,
+                FontSlant::Normal,
+                FontWidth::Normal,
+                selection_size(),
+                face_id,
+            )
+            .font
+            .expect("character must resolve")
+            .family()
+            .to_owned()
+    };
+    assert_eq!(resolve_main(None, 'α'), "DefaultSpecific");
+    assert_eq!(resolve_main(fs_custom, 'α'), "CustomSpecific");
+    assert_eq!(resolve_main(fs_custom, 'β'), "DefaultSpecific");
+    assert_eq!(resolve_main(fs_custom, 'γ'), "CustomFallback");
+    assert_eq!(resolve_main(None, 'γ'), "DefaultFallback");
+    assert_eq!(resolve_main(fs_custom, 'δ'), "DefaultFallback");
+
+    // 2. Worker FrozenCharacterPolicies path must agree on every single stage.
+    let make_req = |fontset_name, ch| WorkerFontsetPolicyRequest {
+        family: "Primary",
+        foundry: None,
+        fontset_name,
+        ch,
+        weight: 400,
+        slant: FontSlant::Normal,
+        width: FontWidth::Normal,
+        size: selection_size(),
+        fontset: face_id,
+    };
+    let requests = [
+        make_req(None, 'α'),
+        make_req(fs_custom, 'α'),
+        make_req(fs_custom, 'β'),
+        make_req(fs_custom, 'γ'),
+        make_req(None, 'γ'),
+        make_req(fs_custom, 'δ'),
+    ];
+    let policy = FrozenCharacterPolicies::capture_for_fontsets_and_primary_families(
+        &["Primary"],
+        &requests,
+        1024 * 1024,
+    )
+    .expect("capture 4-stage worker policy");
+    let mut worker = FontResolver::new(Box::new(FourStageBackend));
+    worker.install_worker_policy(std::sync::Arc::new(policy));
+    let resolve_worker = |fs: Option<&str>, ch: char| {
+        worker
+            .resolve_character(
+                "Primary",
+                None,
+                fs,
+                ch,
+                400,
+                FontSlant::Normal,
+                FontWidth::Normal,
+                selection_size(),
+                face_id,
+            )
+            .font
+            .expect("worker character must resolve")
+            .family()
+            .to_owned()
+    };
+    assert_eq!(resolve_worker(None, 'α'), "DefaultSpecific");
+    assert_eq!(resolve_worker(fs_custom, 'α'), "CustomSpecific");
+    assert_eq!(resolve_worker(fs_custom, 'β'), "DefaultSpecific");
+    assert_eq!(resolve_worker(fs_custom, 'γ'), "CustomFallback");
+    assert_eq!(resolve_worker(None, 'γ'), "DefaultFallback");
+    assert_eq!(resolve_worker(fs_custom, 'δ'), "DefaultFallback");
+    assert!(!worker.worker_policy_missing());
 }

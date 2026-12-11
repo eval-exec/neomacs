@@ -153,6 +153,55 @@ fn const_sym_id(constants: &[Value], idx: u16) -> Result<u32, CompileError> {
         .ok_or(CompileError::BadOperand)
 }
 
+/// True when `v` requires JIT GC rooting — either a heap object or a
+/// potentially collectable uninterned symbol that is not kept alive by the
+/// global obarray. Fixnums, `nil`, `t`, and bootstrap/canonical symbols return
+/// `false` without touching TLS or the symbol registry (`may_be_collectable_id`).
+#[inline(always)]
+pub(crate) fn value_needs_jit_gc_root(v: Value) -> bool {
+    if v.is_heap_object() {
+        return true;
+    }
+    if let Some(id) = v.as_bare_symbol_id() {
+        return neovm_value::intern::may_be_collectable_id(id);
+    }
+    false
+}
+
+/// If `op` carries a non-canonical symbol operand (`VarRef`, `VarSet`,
+/// `VarBind`, `CallBuiltin`, `CallBuiltinSym`), record its `Value::symbol(id)`
+/// in `reloc_vals`/`reloc_index` so `collect_jit_reloc_gc_roots` keeps it
+/// marked for as long as the compiled leaf exists.
+pub(crate) fn collect_op_non_canonical_sym_reloc(
+    op: &Op,
+    constants: &[Value],
+    reloc_vals: &mut Vec<Value>,
+    reloc_index: &mut std::collections::HashMap<usize, u32>,
+) {
+    let sym_id = match op {
+        Op::CallBuiltinSym(sym, _) => Some(*sym),
+        Op::VarRef(idx) | Op::VarSet(idx) | Op::VarBind(idx) | Op::CallBuiltin(idx, _) => {
+            constants.get(*idx as usize).and_then(|v| {
+                v.as_bare_symbol_id().or_else(|| {
+                    v.as_symbol_with_pos_sym()
+                        .and_then(|s| s.as_bare_symbol_id())
+                })
+            })
+        }
+        _ => None,
+    };
+    if let Some(id) = sym_id
+        && !neovm_value::intern::is_canonical_id(id)
+    {
+        let sym_val = Value::from_sym_id(id);
+        let bits = sym_val.bits();
+        if !reloc_index.contains_key(&bits) {
+            reloc_index.insert(bits, reloc_vals.len() as u32);
+            reloc_vals.push(sym_val);
+        }
+    }
+}
+
 /// Materialize a session-specific op-operand SymId as a Cranelift `i64`.
 ///
 /// The JIT bakes `iconst(sym)` (valid same-session). AOT must RELOC it BY NAME:
@@ -3792,18 +3841,22 @@ fn lower_leaf_body_with_plan(
 
     // R1a: per-leaf heap-constant reloc vector (see lower_mir_pure). The baseline's
     // Op::Constant loads from reloc_data[idx] instead of baking a heap pointer, so
-    // the code is GC-pointer-free + AOT-portable. Allocated here (before the
+    // the code is GC-pointer-free + AOT-portable. Uninterned (non-canonical) symbols
+    // also enter reloc_data so `collect_jit_reloc_gc_roots` keeps them marked while
+    // this leaf (live, pending, OSR, or retired) exists. Allocated here (before the
     // FunctionBuilder) so reloc_data.as_ptr() is stable when the load bakes its base.
     let mut reloc_vals: Vec<Value> = Vec::new();
     let mut reloc_index: std::collections::HashMap<usize, u32> = std::collections::HashMap::new();
     for op in ops {
         if let Op::Constant(idx) = op
             && let Some(v) = constants.get(*idx as usize)
-            && v.is_heap_object()
+            && value_needs_jit_gc_root(*v)
             && !reloc_index.contains_key(&v.bits())
         {
             reloc_index.insert(v.bits(), reloc_vals.len() as u32);
             reloc_vals.push(*v);
+        } else {
+            collect_op_non_canonical_sym_reloc(op, constants, &mut reloc_vals, &mut reloc_index);
         }
     }
     if let Some(fused) = inline::active_fused().filter(|f| f.is_v2()) {
@@ -3831,10 +3884,18 @@ fn lower_leaf_body_with_plan(
                 .copied()
                 .chain(std::iter::once(site.callback))
             {
-                if v.is_heap_object() && !reloc_index.contains_key(&v.bits()) {
+                if value_needs_jit_gc_root(v) && !reloc_index.contains_key(&v.bits()) {
                     reloc_index.insert(v.bits(), reloc_vals.len() as u32);
                     reloc_vals.push(v);
                 }
+            }
+            for op in code.ops() {
+                collect_op_non_canonical_sym_reloc(
+                    op,
+                    code.constants(),
+                    &mut reloc_vals,
+                    &mut reloc_index,
+                );
             }
         }
     }
@@ -3863,6 +3924,10 @@ fn lower_leaf_body_with_plan(
     let mut obs = LeafObs::new(super::stats::entry_counting_enabled());
     if let Some(func) = opt.as_ref() {
         opt_census::attach(&obs, &func.census);
+        #[cfg(test)]
+        {
+            obs.store_receipts = Some(Default::default());
+        }
     }
     if osr_pc.is_none() {
         obs.t2 = super::tier2::cells_for_build();

@@ -43,6 +43,7 @@ mod era_world_loan;
 mod function_write_hooks;
 mod green_owner;
 mod heap_transfer_adapter;
+pub(crate) mod load_turn;
 pub(crate) use heap_transfer_adapter::{
     PreparedHeapTransferProductionEra, freeze_live_legacy_roots, prepare_reference_free_transfer,
     recover_transferred_source,
@@ -99,6 +100,11 @@ struct World {
     /// [`neovm_value::tagged::gc::AliasableBox`]): the owning accessors, the
     /// `Context`'s heap view and the TLS slot all derive from this pointer.
     tagged_heap: neovm_value::tagged::gc::AliasableBox<neovm_value::tagged::gc::TaggedHeap>,
+    /// World-owned ITU cons-write watch tables, per-prototype `Pending` words,
+    /// and sink state (AM2 §8 / H2 / C4). Declared strictly AFTER `tagged_heap`
+    /// so `World::drop` drops `tagged_heap` before `itu_write_state` and every
+    /// bound sink callback pointer stays valid for the full heap lifetime.
+    itu_write_state: Box<super::itu::WorldItuWriteState>,
     obarray: Box<UnsafeCell<Obarray>>,
     features: Box<UnsafeCell<Vec<SymId>>>,
     watchers: Box<UnsafeCell<VariableWatcherList>>,
@@ -165,11 +171,13 @@ struct World {
     /// default / no-opt-in path never touches this lock.
     parallel_activation:
         std::sync::Mutex<super::parallel_entry::between_commands::ParallelActivationState>,
-    /// The one display authority (C4b-redisplay R2). Type-erased because the
-    /// frontend crate is above this one. Non-Send by construction: installed
+    /// The one display authority (C4b-redisplay R2 + Step 11 P3). Every
+    /// installed display authority implements [`DisplayAuthority`] so it
+    /// must release retained `CollectionReads` observation certificates before
+    /// an era heap transfer or teardown. Non-Send by construction: installed
     /// once, and obtained only as an owned `Rc` clone under the Baton, so no
     /// World borrow spans a redisplay callback or a park.
-    display_authority: RefCell<Option<Rc<dyn Any>>>,
+    display_authority: RefCell<Option<Rc<dyn DisplayAuthority>>>,
     /// The frontend's display seams (C4b-redisplay R3): one registration per
     /// World, reached by every owner through a zero-capture forwarder in its
     /// `Context` field. A seam is lent out for the length of one call, so no
@@ -213,6 +221,10 @@ impl Drop for World {
         // with the World, on the World's own thread.
         let generation = self.obarray.get_mut().generation();
         neovm_value::symbol::leave_projection_scope(generation);
+        // Purge any remaining SQLite handles owned by this World now that every
+        // Context (Main, Baton workers, parallel owners) and keeper lease has
+        // dropped.
+        super::lifecycle::retire_sqlite_world(self.tagged_heap.heap_identity());
     }
 }
 
@@ -246,7 +258,38 @@ pub enum DisplayAuthorityError {
     TypeMismatch,
 }
 
+/// Why a [`DisplayAuthority`] could not release its retained `CollectionReads`
+/// observation certificates at an era-transition boundary (`Step 11 P3 M2`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DisplayAuthorityCertificateReleaseError {
+    /// The primary layout engine is actively borrowed or inside a pass (`EngineSlot::InPass`).
+    EngineBusy,
+    /// The reentrant window-layout query engine is actively borrowed.
+    ReentrantQueryEngineBusy,
+}
+
+/// Typed World-owned frontend display authority (C4b-redisplay R2 + Step 11 P3).
+///
+/// Every installed display authority must implement
+/// [`Self::release_observation_certificates`] so no hook-less install path can
+/// silently leave `CollectionReads` certificates leased across an era transfer
+/// or teardown.
+pub trait DisplayAuthority: Any {
+    /// Drop all memoized `CollectionReads` observation certificates held by
+    /// this authority without discarding pre-warmed font/query engines.
+    fn release_observation_certificates(
+        &self,
+    ) -> Result<(), DisplayAuthorityCertificateReleaseError>;
+}
+
 impl WorldLease {
+    /// World-owned ITU cons-write invalidation state (watch tables, `Pending`
+    /// words, and sink counters). Shared provenance only.
+    #[inline(always)]
+    pub(in crate::emacs_core::eval) fn itu_write_state(&self) -> &super::itu::WorldItuWriteState {
+        &self.0.itu_write_state
+    }
+
     /// Take the session's one activation authority. The first call returns
     /// `Some`; every later call returns `None`. Visibility stops at
     /// `emacs_core::eval`, so a builtin module cannot name this accessor.
@@ -339,12 +382,12 @@ impl WorldLease {
             .unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Install the one display authority. A second install is an invariant
-    /// violation, not a replacement: the stored concrete type is fixed by the
-    /// single typed install site in the frontend.
+    /// Install the one typed display authority. A second install is an
+    /// invariant violation, not a replacement: the stored concrete type is
+    /// fixed by the single typed install site in the frontend.
     pub(in crate::emacs_core::eval) fn install_display_authority(
         &self,
-        authority: Rc<dyn Any>,
+        authority: Rc<dyn DisplayAuthority>,
     ) -> Result<(), DisplayAuthorityError> {
         let mut slot = self.0.display_authority.borrow_mut();
         if slot.is_some() {
@@ -354,10 +397,28 @@ impl WorldLease {
         Ok(())
     }
 
-    /// Clone the installed authority. The `RefCell` borrow ends inside this
-    /// accessor; the caller holds only the returned owned handle.
+    /// Clone the installed authority as `Rc<dyn Any>` for the frontend's single
+    /// typed downcast site. The `RefCell` borrow ends inside this accessor;
+    /// the caller holds only the returned owned handle.
     pub(in crate::emacs_core::eval) fn display_authority(&self) -> Option<Rc<dyn Any>> {
-        self.0.display_authority.borrow().clone()
+        self.0
+            .display_authority
+            .borrow()
+            .as_ref()
+            .map(|authority| Rc::clone(authority) as Rc<dyn Any>)
+    }
+
+    /// Release all retained `CollectionReads` observation certificates held by
+    /// the installed display authority, if any. The `RefCell` borrow ends
+    /// before invoking the authority method.
+    pub(in crate::emacs_core::eval) fn release_display_authority_observation_certificates(
+        &self,
+    ) -> Result<(), DisplayAuthorityCertificateReleaseError> {
+        let authority = self.0.display_authority.borrow().as_ref().map(Rc::clone);
+        match authority {
+            Some(authority) => authority.release_observation_certificates(),
+            None => Ok(()),
+        }
     }
 
     /// The World's frontend seam registry (R3). Callers borrow it only inside
@@ -740,6 +801,13 @@ const _: () = {
     assert!(std::mem::offset_of!(ObarrayView, admission) == 2 * std::mem::size_of::<usize>());
 };
 impl ObarrayView {
+    /// Disjoint read-only access to this World's ITU cons-write invalidation
+    /// state without borrowing `Context.itu` or `Context.tagged_heap`.
+    #[inline(always)]
+    pub(in crate::emacs_core::eval) fn itu_write_state(&self) -> &super::itu::WorldItuWriteState {
+        self.lease.itu_write_state()
+    }
+
     /// Read-only raw pointer to the canonical atomic `function_epoch` word for
     /// non-TLS `WorldBases`, derived directly from `World`'s pinned
     /// `Box<UnsafeCell<Obarray>>` projection (`self.dispatch`) without forming
@@ -1494,6 +1562,13 @@ obarray_method_proxies! {
         );
 }
 
+// Emptying a dead uninterned symbol's cell clears its function binding
+// through the function clock (`Obarray::release_unreached_symbol`).
+obarray_method_proxies! {
+    function; view_only;
+    pub(crate) fn release_unreached_symbol(id: SymId) -> bool;
+}
+
 /// Pure Context-bound owner-header read; no manager reference spans Lisp.
 #[must_use]
 pub(crate) struct DispatchReadProjection<'ctx> {
@@ -1684,11 +1759,22 @@ impl WorldStorageBuilder {
         // moving it into the World is a plain move: the address and the root
         // tag survive it. The TLS installation below re-derives from that
         // root, never from a `&mut` borrow of the heap.
-        let heap = self.tagged_heap;
+        let mut heap = self.tagged_heap;
+        let itu_write_state = Box::new(super::itu::WorldItuWriteState::new());
+        let world_generation = self.obarray.generation();
+        let cons_sink = itu_write_state.make_sink(heap.get_mut().heap_identity(), world_generation);
+        // SAFETY: `itu_write_state` is a stable heap-allocated `Sync`
+        // `WorldItuWriteState` placed after `tagged_heap` in `struct World`, so
+        // `tagged_heap` drops before `itu_write_state` and every vtable hook
+        // uses shared provenance only.
+        let install_status = unsafe { heap.get_mut().install_cons_write_sink(cons_sink) }
+            .expect("fresh World TaggedHeap must accept its WorldItuWriteState cons write sink");
+        debug_assert_eq!(install_status, neovm_value::HookInstallStatus::Installed);
         let lease = WorldLease(Arc::new(World {
             sole_context: sole_owner::SoleContextConstruction::new(),
             owned_roots: Box::new(UnsafeCell::new(self.owned_roots)),
             tagged_heap: heap,
+            itu_write_state,
             obarray: Box::new(UnsafeCell::new(self.obarray)),
             features: Box::new(UnsafeCell::new(self.features)),
             watchers: Box::new(UnsafeCell::new(self.watchers)),
@@ -2020,14 +2106,14 @@ impl Context {
         self.obarray.lease.mark_legacy_jit_withdrawn();
     }
 
-    /// Install the one display authority for this World. The frontend calls
-    /// this once at display startup; a second install is an internal error.
-    /// The Baton guard is a debug invariant: a Green owner must hold the
-    /// Baton, and Sim has no second owner to compare against.
+    /// Install the one typed display authority for this World. The frontend
+    /// calls this once at display startup; a second install is an internal
+    /// error. The Baton guard is a debug invariant: a Green owner must hold
+    /// the Baton, and Sim has no second owner to compare against.
     #[doc(hidden)]
     pub fn install_display_authority(
         &self,
-        authority: Rc<dyn Any>,
+        authority: Rc<dyn DisplayAuthority>,
     ) -> Result<(), DisplayAuthorityError> {
         debug_assert!(self.display_authority_baton_ok());
         self.obarray.lease.install_display_authority(authority)

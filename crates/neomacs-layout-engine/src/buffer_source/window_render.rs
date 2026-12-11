@@ -904,6 +904,7 @@ pub(crate) fn shorter_face_line_at_window_start<B: crate::neovm_bridge::LayoutBu
                     font_size,
                 )
                 .with_foundry(default_face.font_foundry.as_deref())
+                .with_fontset_name(default_face.font_fontset.as_deref())
                 .with_slant(default_face.font_slant)
                 .with_width(default_face.font_width),
             )

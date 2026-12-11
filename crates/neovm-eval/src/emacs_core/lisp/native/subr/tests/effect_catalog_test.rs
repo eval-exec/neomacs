@@ -289,7 +289,8 @@ fn pentry_catalog_parallel_tables_are_dense_and_canonical() {
             ParallelClass::Scalar => scalar += 1,
         }
     }
-    assert_eq!((world, sealed, scalar), (1_659, 40, 34));
+    // Five post-P3 clipboard primitives are World. Sealed and scalar stay put.
+    assert_eq!((world, sealed, scalar), (1_664, 40, 34));
     eprintln!(
         "parallel catalog: entries={} world={} sealed={} scalar={} typed_variants={} declarations={}",
         INVENTORY.len(),
@@ -568,5 +569,21 @@ fn pentry_catalog_generated_dispatch_mappings_have_no_wildcard() {
             !body[..end].contains("_ =>"),
             "{function} must enumerate every closed-enum variant (E0004 mutation fixture)"
         );
+    }
+}
+
+/// r7 B9 (lead #22394): `require`, `load` and `autoload-do-load` must stay
+/// World-class. A World-class call runs its whole body inside the serial
+/// turn, which is released only at a ParkWait, where GNU releases its
+/// global lock. That turn is what serializes loads across owners (the
+/// shared `Vloads_in_progress` / `require_nesting_list` assume it). The
+/// `LoadTurn` witness pins it in the types: the load and require bodies take
+/// one, and `Context::with_load_turn` is its only mint (B9 Part 2,
+/// `load_turn_contracts`). A reclassification that let a load body run
+/// outside the turn fails here first.
+#[test]
+fn load_entry_points_stay_world_class_so_the_turn_serializes_loads() {
+    for name in ["require", "load", "autoload-do-load"] {
+        assert_eq!(parallel_class_of(name), ParallelClass::World, "{name}");
     }
 }

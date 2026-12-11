@@ -374,6 +374,7 @@ impl TaggedHeap {
                     observed: gate.slots,
                     ..CompiledObservationGate::NONE
                 },
+                false,
             );
             let mut bytes = [0; 40];
             bytes[..size_of::<usize>()].copy_from_slice(&gap.lo.to_ne_bytes());
@@ -425,9 +426,10 @@ impl TaggedHeap {
             (*std::ptr::addr_of!((*heap).compiled_observation_exclusion_37)).set(bytes[37]);
             (*std::ptr::addr_of!((*heap).compiled_observation_exclusion_38)).set(bytes[38]);
             (*std::ptr::addr_of!((*heap).compiled_observation_exclusion_39)).set(bytes[39]);
+            let itu_engaged = Self::itu_cons_engaged_from_raw(heap);
             jit_state::JitHeapState::set_barrier_window_raw(
                 std::ptr::addr_of!((*heap).jit),
-                Self::compiled_barrier_window_for(ordinary, gate),
+                Self::compiled_barrier_window_for(ordinary, gate, itu_engaged),
             );
         }
     }
@@ -441,13 +443,17 @@ impl TaggedHeap {
         ordinary: BarrierWindow,
         gate: CompiledObservationGate,
     ) -> BarrierWindow {
-        Self::compiled_barrier_window_for(ordinary, gate)
+        Self::compiled_barrier_window_for(ordinary, gate, self.is_itu_cons_engaged())
     }
 
     fn compiled_barrier_window_for(
         ordinary: BarrierWindow,
         gate: CompiledObservationGate,
+        itu_engaged: bool,
     ) -> BarrierWindow {
+        if itu_engaged {
+            return BarrierWindow::ALL;
+        }
         let [below, above] = gate.observed;
         if below.len == 0 && above.len == 0 {
             return ordinary;
@@ -518,12 +524,13 @@ impl TaggedHeap {
     ) {
         let gap = BarrierWindow::NONE;
         let single: usize = 0;
-        let slot_window = self.compiled_barrier_window(
+        let slot_window = Self::compiled_barrier_window_for(
             ordinary,
             CompiledObservationGate {
                 observed: gate.slots,
                 ..CompiledObservationGate::NONE
             },
+            false,
         );
         let mut bytes = [0; 40];
         bytes[..size_of::<usize>()].copy_from_slice(&gap.lo.to_ne_bytes());
@@ -608,14 +615,17 @@ impl TaggedHeap {
         // Same publication edge as the cold TLS mirrors. Only the executing
         // World or a collector holding its stopped handshake may write Cells.
         let owner = self._satb_layout_reserve.observations();
+        let itu_engaged = self.is_itu_cons_engaged();
         if owner.is_detached() {
             // The detached home is outside this heap loan.
-            unsafe { owner.root().as_ref() }
-                .publish_windows(self.cons_barrier_window(window), window);
+            let store = unsafe { owner.root().as_ref() };
+            store.publish_windows(self.cons_barrier_window(window), window);
+            store.publish_itu_engaged(itu_engaged);
         } else {
             // Read the initialized tail through this legitimate heap loan.
-            unsafe { self.store.assume_init_ref() }
-                .publish_windows(self.cons_barrier_window(window), window);
+            let store = unsafe { self.store.assume_init_ref() };
+            store.publish_windows(self.cons_barrier_window(window), window);
+            store.publish_itu_engaged(itu_engaged);
         }
     }
 
@@ -728,6 +738,13 @@ pub unsafe extern "C" fn neovm_jit_unobserved_collection_owner(owner_bits: i64) 
         // SAFETY: this leaf executes under the installed Context's exclusive
         // mutator scope; raw field projections avoid creating `&TaggedHeap`.
         unsafe {
+            // While ITU cons watching is engaged on this heap, every native
+            // cons store must stay refused onto the slow shim so the World
+            // ConsWriteSink observes every write; never refine or narrow the
+            // compiled barrier window away from `BarrierWindow::ALL`.
+            if TaggedHeap::itu_cons_engaged_from_raw(heap) {
+                return false;
+            }
             let ordinary = TaggedHeap::barrier_window_from_raw(heap);
             // GEN1 refines the same hull: its native gate keeps the remembered-set
             // test after the window, so an excluded gap admits no unbarriered store.
@@ -758,7 +775,7 @@ fn original_hull_covers_refused_owner(
     // contains no callback or safepoint before the subsequent store.
     let mut observed = super::super::collection_reads::compiled_observation_gate(dump);
     observed.excluded = None;
-    TaggedHeap::compiled_barrier_window_for(ordinary, observed).covers(address)
+    TaggedHeap::compiled_barrier_window_for(ordinary, observed, false).covers(address)
 }
 
 /// Classify this mutator's observations against the currently installed

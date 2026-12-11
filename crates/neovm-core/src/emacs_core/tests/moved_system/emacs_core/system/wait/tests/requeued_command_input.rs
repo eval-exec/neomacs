@@ -34,7 +34,7 @@ fn timer_requeued_command_input_completes_the_first_service_pass() {
     ));
 
     let outcome = context
-        .service_wait_request_first_pass(&WaitRequest::read_command_input_until(
+        .service_wait_request_first_pass_for_test(&WaitRequest::read_command_input_until(
             Instant::now() + Duration::from_secs(10),
         ))
         .expect("service the ripe timer");
@@ -71,7 +71,7 @@ fn redisplay_consumed_input_does_not_leave_stale_command_completion() {
     let request = WaitRequest::read_command_input_forever();
 
     let outcome = context
-        .service_wait_request_first_pass(&request)
+        .service_wait_request_first_pass_for_test(&request)
         .expect("repaint may consume requeued input");
 
     assert_eq!(
@@ -89,7 +89,7 @@ fn requeued_command_input_after_select_completes_without_running_timers() {
     let request = WaitRequest::read_command_input_until(Instant::now() + Duration::from_secs(10));
 
     let outcome = context
-        .service_wait_request_block_activity(&request, WaitBlockActivity::poll(), false)
+        .service_wait_request_block_activity_for_test(&request, WaitBlockActivity::poll(), false)
         .expect("service the select result without a timer pass");
 
     assert_eq!(
@@ -107,7 +107,7 @@ fn requeued_command_input_after_select_completes_without_running_timers() {
         Value::list(vec![Value::from(GnuTimerTimestamp::now())]),
     );
     let outcome = context
-        .service_wait_request_block_activity(&request, WaitBlockActivity::poll(), true)
+        .service_wait_request_block_activity_for_test(&request, WaitBlockActivity::poll(), true)
         .expect("requeued input must win even when the next timer pass is permitted");
     assert_eq!(
         request.completion_for(outcome),
@@ -132,11 +132,15 @@ fn requeued_command_input_does_not_complete_non_command_waits() {
 
     for request in requests {
         let outcome = context
-            .service_wait_request_first_pass(&request)
+            .service_wait_request_first_pass_for_test(&request)
             .expect("service a non-command request");
         assert!(!outcome.has_command_input_pending());
         let outcome = context
-            .service_wait_request_block_activity(&request, WaitBlockActivity::poll(), false)
+            .service_wait_request_block_activity_for_test(
+                &request,
+                WaitBlockActivity::poll(),
+                false,
+            )
             .expect("service a non-command select result");
         assert!(!outcome.has_command_input_pending());
     }
@@ -164,7 +168,11 @@ fn non_cons_and_input_method_queues_do_not_count_as_requeued_command_input() {
     ] {
         context.set_variable("unread-command-events", value);
         let outcome = context
-            .service_wait_request_block_activity(&request, WaitBlockActivity::poll(), false)
+            .service_wait_request_block_activity_for_test(
+                &request,
+                WaitBlockActivity::poll(),
+                false,
+            )
             .expect("service a select result");
         assert!(!outcome.has_command_input_pending());
     }

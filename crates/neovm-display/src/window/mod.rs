@@ -658,6 +658,39 @@ impl WindowLayoutAttemptFreshness {
         updated
     }
 
+    /// Whether every frame-global input in this freshness token still matches
+    /// `after` (so a local re-collect of this window after a dirtying
+    /// `force_start` hook cannot leave earlier windows on the frame with stale
+    /// rows).
+    ///
+    /// Closed over the complete struct via exhaustive destructuring so adding
+    /// a new field forces an explicit frame-global vs window-local audit.
+    pub fn frame_global_inputs_match(&self, after: &Self) -> bool {
+        let Self {
+            fontset_generation,
+            context_instance_id,
+            window_topology_generation,
+            frame,
+            window: _,
+            live_buffer: _,
+            source_buffer: _,
+            source_layout_variables: _,
+            selection,
+            face_change_count,
+            media_generation,
+            body_redisplay: _,
+            function_epoch,
+        } = self;
+        *fontset_generation == after.fontset_generation
+            && *context_instance_id == after.context_instance_id
+            && *window_topology_generation == after.window_topology_generation
+            && *frame == after.frame
+            && *selection == after.selection
+            && *face_change_count == after.face_change_count
+            && *media_generation == after.media_generation
+            && *function_epoch == after.function_epoch
+    }
+
     /// Whether `after` may still publish rows produced from `self` across the
     /// given GNU redisplay boundary.
     ///

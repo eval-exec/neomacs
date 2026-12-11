@@ -636,7 +636,7 @@ const SLEEP_PINS: &[(&str, SleepPin)] = &[
     (
         "neomacs-gui-tests",
         SleepPin {
-            total: 41,
+            total: 47,
             blind_settle: 16,
         },
     ),

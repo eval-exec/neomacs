@@ -1707,3 +1707,738 @@ fn green_an_indirect_clone_has_its_bases_depth_limit() {
         expect_test::expect![[r#""OK (200 t 300 error 300)""#]],
     );
 }
+
+/// GNU `condition_wait_callback` (`src/thread.c:456-475`) always reacquires
+/// the condition variable's mutex at `saved_count` before raising a signal or
+/// quit. Attested against GNU Emacs 31.1 (`linux-gtk3`).
+#[test]
+fn green_condition_wait_quit_restores_mutex_and_lock_count() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    assert_green_oracle(
+        r##"
+(let* ((m (make-mutex))
+       (cv (make-condition-variable m))
+       (res nil)
+       (w (make-thread
+           (lambda ()
+             (mutex-lock m)
+             (mutex-lock m)
+             (let ((caught
+                    (condition-case e
+                        (progn (condition-wait cv) 'woke)
+                      (quit (list 'quit e)))))
+               ;; Must still hold m at recursive lock count 2 before unwinding.
+               (let ((u1 (condition-case e (progn (mutex-unlock m) 'ok) (error (car e))))
+                     (u2 (condition-case e (progn (mutex-unlock m) 'ok) (error (car e))))
+                     (u3 (condition-case e (progn (mutex-unlock m) 'ok) (error (car e)))))
+                 (setq res (list caught u1 u2 u3))))))))
+  (while (not (eq (thread--blocker w) cv)) (thread-yield))
+  (thread-signal w 'quit nil)
+  (while (thread-live-p w) (thread-yield))
+  (thread-join w)
+  (let* ((m2 (make-mutex))
+         (cv2 (make-condition-variable m2))
+         (res2 nil)
+         (w2 (make-thread
+              (lambda ()
+                (setq res2
+                      (condition-case e
+                          (with-mutex m2
+                            (with-mutex m2
+                              (condition-wait cv2)
+                              'woke))
+                        (quit (list 'quit e))
+                        (error (list 'error e))))))))
+    (while (not (eq (thread--blocker w2) cv2)) (thread-yield))
+    (thread-signal w2 'quit nil)
+    (while (thread-live-p w2) (thread-yield))
+    (thread-join w2)
+    (let* ((m3 (make-mutex))
+           (cv3 (make-condition-variable m3))
+           (res3 (condition-case e
+                     (with-mutex m3
+                       (with-mutex m3
+                         (setq quit-flag t)
+                         (condition-wait cv3)
+                         'woke))
+                   (quit (list 'quit e))
+                   (error (list 'error e)))))
+      (mutex-lock m2) (mutex-unlock m2)
+      (mutex-lock m3) (mutex-unlock m3)
+      (list res res2 res3 'all-unlocked))))
+"##,
+        expect_test::expect![[
+            r#""OK (((quit (quit)) ok ok error) (quit (quit)) (quit (quit)) all-unlocked)""#
+        ]],
+    );
+}
+
+/// r7 B9 row (a): A requires X and parks inside X's body; B requires X while
+/// X is still loading. X is not in `features` yet, so B loads it again: GNU
+/// never makes a requirer wait for another thread's load (fns.c Frequire,
+/// :3842-3858). The body counter reads 2.
+#[test]
+fn green_b9_a_concurrent_require_of_a_loading_feature_loads_it_again() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    assert_green_oracle(
+        r##"
+(let* ((dir (make-temp-file "neovm-b9a" t)))
+  (defvar neovm-b9a-m (make-mutex)) (defvar neovm-b9a-cv (make-condition-variable neovm-b9a-m))
+  (defvar neovm-b9a-count 0) (defvar neovm-b9a-go nil)
+  (setq neovm-b9a-count 0 neovm-b9a-go nil)
+  (unwind-protect
+      (progn
+        (with-temp-file (expand-file-name "neovm-b9a.el" dir)
+          (insert "(with-mutex neovm-b9a-m (setq neovm-b9a-count (1+ neovm-b9a-count)) (condition-notify neovm-b9a-cv t)
+                     (when (= neovm-b9a-count 1) (while (not neovm-b9a-go) (condition-wait neovm-b9a-cv))))
+                   (provide 'neovm-b9a)"))
+        (setq load-path (cons dir load-path))
+        (let ((a (make-thread (lambda () (require 'neovm-b9a) 'a-done))))
+          (with-mutex neovm-b9a-m (while (< neovm-b9a-count 1) (condition-wait neovm-b9a-cv)))
+          (let ((rb (thread-join (make-thread (lambda () (require 'neovm-b9a) 'b-done)))))
+            (with-mutex neovm-b9a-m (setq neovm-b9a-go t) (condition-notify neovm-b9a-cv t))
+            (list rb (thread-join a) neovm-b9a-count (featurep 'neovm-b9a)))))
+    (setq load-path (delete dir load-path))
+    (delete-directory dir t)))
+"##,
+        expect_test::expect![[r#""OK (b-done a-done 2 t)""#]],
+    );
+}
+
+/// r7 B9 row (b): A requires X, whose body waits until B is inside Y and
+/// then requires Y; B does the mirror image. Neither feature is provided
+/// before its body's `require` returns, so the two loads reload each other
+/// until the shared nesting list counts a feature more than 3 times, and
+/// both threads get "Recursive `require'" (fns.c:3842-3851). Nothing
+/// deadlocks. Only the error symbols are asserted: which feature the message
+/// names depends on the interleaving, and its quoting is a separate
+/// LOCAL-ISSUES entry.
+#[test]
+fn green_b9_b_cross_requires_reach_the_recursive_require_limit() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    assert_green_oracle(
+        r##"
+(let* ((dir (make-temp-file "neovm-b9b" t)))
+  (defvar neovm-b9b-m (make-mutex)) (defvar neovm-b9b-cv (make-condition-variable neovm-b9b-m))
+  (defvar neovm-b9b-in nil)
+  (setq neovm-b9b-in nil)
+  (unwind-protect
+      (progn
+        (with-temp-file (expand-file-name "neovm-b9b-x.el" dir)
+          (insert "(with-mutex neovm-b9b-m (push 'x neovm-b9b-in) (condition-notify neovm-b9b-cv t)
+                     (while (not (memq 'y neovm-b9b-in)) (condition-wait neovm-b9b-cv)))
+                   (require 'neovm-b9b-y) (provide 'neovm-b9b-x)"))
+        (with-temp-file (expand-file-name "neovm-b9b-y.el" dir)
+          (insert "(with-mutex neovm-b9b-m (push 'y neovm-b9b-in) (condition-notify neovm-b9b-cv t)
+                     (while (not (memq 'x neovm-b9b-in)) (condition-wait neovm-b9b-cv)))
+                   (require 'neovm-b9b-x) (provide 'neovm-b9b-y)"))
+        (setq load-path (cons dir load-path))
+        (let ((a (make-thread (lambda () (condition-case e (require 'neovm-b9b-x) (error (car e))))))
+              (b (make-thread (lambda () (condition-case e (require 'neovm-b9b-y) (error (car e)))))))
+          (list (thread-join a) (thread-join b) (featurep 'neovm-b9b-x) (featurep 'neovm-b9b-y))))
+    (setq load-path (delete dir load-path))
+    (delete-directory dir t)))
+"##,
+        expect_test::expect![[r#""OK (error error nil nil)""#]],
+    );
+}
+
+/// r7 B9 row (c): A, inside X's load, joins T, which requires Z. The join
+/// releases the global lock (and with it any load lock), so T loads Z and
+/// finishes, then A finishes X.
+#[test]
+fn green_b9_c_a_load_that_joins_a_requiring_thread_finishes() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    assert_green_oracle(
+        r##"
+(let* ((dir (make-temp-file "neovm-b9c" t)))
+  (defvar neovm-b9c-log nil)
+  (setq neovm-b9c-log nil)
+  (unwind-protect
+      (progn
+        (with-temp-file (expand-file-name "neovm-b9c-z.el" dir)
+          (insert "(push 'z-loaded neovm-b9c-log) (provide 'neovm-b9c-z)"))
+        (with-temp-file (expand-file-name "neovm-b9c-x.el" dir)
+          (insert "(push 'x-start neovm-b9c-log)
+                   (push (thread-join (make-thread (lambda () (require 'neovm-b9c-z) 't-done))) neovm-b9c-log)
+                   (push 'x-end neovm-b9c-log) (provide 'neovm-b9c-x)"))
+        (setq load-path (cons dir load-path))
+        (list (thread-join (make-thread (lambda () (require 'neovm-b9c-x) 'a-done)))
+              (reverse neovm-b9c-log)))
+    (setq load-path (delete dir load-path))
+    (delete-directory dir t)))
+"##,
+        expect_test::expect![[r#""OK (a-done (x-start z-loaded t-done x-end))""#]],
+    );
+}
+
+/// r7 B9 row (d): five threads load one file whose body parks. GNU's
+/// `Vloads_in_progress` is one static list (lread.c:237), so the fifth load
+/// finds the file there four times and signals "Recursive load"
+/// (lread.c:1300-1316). RED on main 3cf5386bac: each thread kept its own
+/// list and all five loaded.
+#[test]
+fn green_b9_d_recursive_load_counts_across_threads() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    assert_green_oracle(
+        r##"
+(let* ((dir (make-temp-file "neovm-b9d" t)))
+  (defvar neovm-b9-m (make-mutex)) (defvar neovm-b9-cv (make-condition-variable neovm-b9-m))
+  (defvar neovm-b9-entered 0) (defvar neovm-b9-failed nil) (defvar neovm-b9-go nil)
+  (defun neovm-b9-park-loads (file n)
+  "Start N threads that each load FILE, whose body parks until released.
+Return (ENTERED FAILED LOADED): bodies entered, error messages, and loads
+that returned."
+  (setq neovm-b9-entered 0 neovm-b9-failed nil neovm-b9-go nil)
+  (let ((ts (mapcar (lambda (_)
+                      (make-thread
+                       (lambda ()
+                         (condition-case e (progn (load file nil t) 'loaded)
+                           (error (with-mutex neovm-b9-m
+                                    ;; GNU's data: (error "Recursive load" FOUND . IN-PROGRESS).
+                                    (push (list (car e) (cadr e) (length (cddr e))
+                                                (seq-every-p (lambda (f) (string= f file)) (cddr e)))
+                                          neovm-b9-failed)
+                                              (condition-notify neovm-b9-cv t))
+                                  'failed)))))
+                    (number-sequence 1 n))))
+    (with-mutex neovm-b9-m
+      (while (< (+ neovm-b9-entered (length neovm-b9-failed)) n) (condition-wait neovm-b9-cv))
+      (setq neovm-b9-go t) (condition-notify neovm-b9-cv t))
+    (let ((results (mapcar #'thread-join ts)))
+      (list neovm-b9-entered neovm-b9-failed (length (delq 'failed results))))))
+  (unwind-protect
+      (progn
+        (with-temp-file (expand-file-name "neovm-b9-park.el" dir)
+          (insert "(with-mutex neovm-b9-m (setq neovm-b9-entered (1+ neovm-b9-entered)) (condition-notify neovm-b9-cv t)
+                     (while (not neovm-b9-go) (condition-wait neovm-b9-cv)))"))
+        (neovm-b9-park-loads (expand-file-name "neovm-b9-park.el" dir) 5))
+    (delete-directory dir t)))
+"##,
+        expect_test::expect![[r#""OK (4 ((error \"Recursive load\" 5 t)) 4)""#]],
+    );
+}
+
+/// r7 B9 row (e): A loads X, which loads Y, whose body parks in
+/// condition-wait. A's entry for Y stays on the shared list across the wait
+/// (GNU releases only the global lock there), so of four more threads
+/// loading Y, three fit and the fourth gets "Recursive load". RED on main
+/// 3cf5386bac: the four other threads counted only their own loads.
+#[test]
+fn green_b9_e_a_nested_load_parked_in_condition_wait_keeps_its_entry() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    assert_green_oracle(
+        r##"
+(let* ((dir (make-temp-file "neovm-b9e" t))
+       (y (expand-file-name "neovm-b9-park.el" dir))
+       (x (expand-file-name "neovm-b9e-x.el" dir)))
+  (defvar neovm-b9-m (make-mutex)) (defvar neovm-b9-cv (make-condition-variable neovm-b9-m))
+  (defvar neovm-b9-entered 0) (defvar neovm-b9-failed nil) (defvar neovm-b9-go nil)
+  (defun neovm-b9-park-loads (file n)
+  "Start N threads that each load FILE, whose body parks until released.
+Return (ENTERED FAILED LOADED): bodies entered, error messages, and loads
+that returned."
+  (setq neovm-b9-entered 0 neovm-b9-failed nil neovm-b9-go nil)
+  (let ((ts (mapcar (lambda (_)
+                      (make-thread
+                       (lambda ()
+                         (condition-case e (progn (load file nil t) 'loaded)
+                           (error (with-mutex neovm-b9-m (push (cadr e) neovm-b9-failed)
+                                              (condition-notify neovm-b9-cv t))
+                                  'failed)))))
+                    (number-sequence 1 n))))
+    (with-mutex neovm-b9-m
+      (while (< (+ neovm-b9-entered (length neovm-b9-failed)) n) (condition-wait neovm-b9-cv))
+      (setq neovm-b9-go t) (condition-notify neovm-b9-cv t))
+    (let ((results (mapcar #'thread-join ts)))
+      (list neovm-b9-entered neovm-b9-failed (length (delq 'failed results))))))
+  (defvar neovm-b9e-y nil)
+  (setq neovm-b9e-y y neovm-b9-entered 0 neovm-b9-failed nil neovm-b9-go nil)
+  (unwind-protect
+      (progn
+        (with-temp-file (expand-file-name "neovm-b9-park.el" dir)
+          (insert "(with-mutex neovm-b9-m (setq neovm-b9-entered (1+ neovm-b9-entered)) (condition-notify neovm-b9-cv t)
+                     (while (not neovm-b9-go) (condition-wait neovm-b9-cv)))"))
+        (with-temp-file x (insert "(load neovm-b9e-y nil t)"))
+        (let ((a (make-thread (lambda () (load x nil t) 'loaded))))
+          (with-mutex neovm-b9-m (while (< neovm-b9-entered 1) (condition-wait neovm-b9-cv)))
+          (let ((bs (mapcar (lambda (_)
+                              (make-thread
+                               (lambda ()
+                                 (condition-case e (progn (load y nil t) 'loaded)
+                                   (error (with-mutex neovm-b9-m (push (cadr e) neovm-b9-failed)
+                                                      (condition-notify neovm-b9-cv t))
+                                          'failed)))))
+                            '(1 2 3 4))))
+            (with-mutex neovm-b9-m
+              (while (< (+ neovm-b9-entered (length neovm-b9-failed)) 5) (condition-wait neovm-b9-cv))
+              (setq neovm-b9-go t) (condition-notify neovm-b9-cv t))
+            (let ((results (mapcar #'thread-join bs)))
+              (list (thread-join a) neovm-b9-entered neovm-b9-failed
+                    (length (delq 'failed results)))))))
+    (delete-directory dir t)))
+"##,
+        expect_test::expect![[r#""OK (loaded 4 (\"Recursive load\") 3)""#]],
+    );
+}
+
+/// r7 B9 row (f): five `throw`s and five `quit`s out of loads of one file
+/// each restore the shared list on the way out (record_load_unwind,
+/// lread.c:931), so five threads loading a parking file afterwards still
+/// fit exactly four, as in row (d).
+#[test]
+fn green_b9_f_throw_and_quit_out_of_a_load_restore_the_list() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    assert_green_oracle(
+        r##"
+(let* ((dir (make-temp-file "neovm-b9f" t))
+       (thrower (expand-file-name "neovm-b9f-throw.el" dir))
+       (quitter (expand-file-name "neovm-b9f-quit.el" dir)))
+  (defvar neovm-b9-m (make-mutex)) (defvar neovm-b9-cv (make-condition-variable neovm-b9-m))
+  (defvar neovm-b9-entered 0) (defvar neovm-b9-failed nil) (defvar neovm-b9-go nil)
+  (defun neovm-b9-park-loads (file n)
+  "Start N threads that each load FILE, whose body parks until released.
+Return (ENTERED FAILED LOADED): bodies entered, error messages, and loads
+that returned."
+  (setq neovm-b9-entered 0 neovm-b9-failed nil neovm-b9-go nil)
+  (let ((ts (mapcar (lambda (_)
+                      (make-thread
+                       (lambda ()
+                         (condition-case e (progn (load file nil t) 'loaded)
+                           (error (with-mutex neovm-b9-m (push (cadr e) neovm-b9-failed)
+                                              (condition-notify neovm-b9-cv t))
+                                  'failed)))))
+                    (number-sequence 1 n))))
+    (with-mutex neovm-b9-m
+      (while (< (+ neovm-b9-entered (length neovm-b9-failed)) n) (condition-wait neovm-b9-cv))
+      (setq neovm-b9-go t) (condition-notify neovm-b9-cv t))
+    (let ((results (mapcar #'thread-join ts)))
+      (list neovm-b9-entered neovm-b9-failed (length (delq 'failed results))))))
+  (unwind-protect
+      (progn
+        (with-temp-file (expand-file-name "neovm-b9-park.el" dir)
+          (insert "(with-mutex neovm-b9-m (setq neovm-b9-entered (1+ neovm-b9-entered)) (condition-notify neovm-b9-cv t)
+                     (while (not neovm-b9-go) (condition-wait neovm-b9-cv)))"))
+        (with-temp-file thrower (insert "(throw 'neovm-b9f-out 'thrown)"))
+        (with-temp-file quitter (insert "(signal 'quit nil)"))
+        (dotimes (_ 5) (catch 'neovm-b9f-out (load thrower nil t)))
+        (dotimes (_ 5) (condition-case nil (load quitter nil t) (quit nil)))
+        (neovm-b9-park-loads (expand-file-name "neovm-b9-park.el" dir) 5))
+    (delete-directory dir t)))
+"##,
+        expect_test::expect![[r#""OK (4 (\"Recursive load\") 4)""#]],
+    );
+}
+
+/// r7 B9 row (g): GNU's load unwind RESTORES the list it saw on entry
+/// (record_load_unwind, lread.c:931). T1 enters, T2 enters, T1 exits (its
+/// restore drops T2's live entry), T2 exits (its restore brings back T1's
+/// finished one). The stale entry stays, so of six threads that then load
+/// the file together only three fit. Truncating by length would leave no
+/// entry and fit four. Every step is a mutex/condvar handshake.
+#[test]
+fn green_b9_g_an_interleaved_unwind_leaves_the_entry_gnu_leaves() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    assert_green_oracle(
+        r##"
+(let* ((dir (make-temp-file "neovm-b9g" t))
+       (file (expand-file-name "neovm-b9g.el" dir)))
+  (defvar neovm-b9g-m (make-mutex)) (defvar neovm-b9g-cv (make-condition-variable neovm-b9g-m))
+  (defvar neovm-b9g-entered nil) (defvar neovm-b9g-released nil) (defvar neovm-b9g-failed nil)
+  (setq neovm-b9g-entered nil neovm-b9g-released nil neovm-b9g-failed nil)
+  (unwind-protect
+      (progn
+        (with-temp-file file
+          (insert "(with-mutex neovm-b9g-m (push (current-thread) neovm-b9g-entered) (condition-notify neovm-b9g-cv t)
+                     (while (not (memq (current-thread) neovm-b9g-released)) (condition-wait neovm-b9g-cv)))"))
+        (let* ((start (lambda ()
+                        (make-thread (lambda ()
+                                       (condition-case e (progn (load file nil t) 'loaded)
+                                         (error (with-mutex neovm-b9g-m (push (cadr e) neovm-b9g-failed)
+                                                            (condition-notify neovm-b9g-cv t))
+                                                'failed))))))
+               (wait-for (lambda (pred) (with-mutex neovm-b9g-m (while (not (funcall pred)) (condition-wait neovm-b9g-cv)))))
+               (release (lambda (th) (with-mutex neovm-b9g-m (push th neovm-b9g-released) (condition-notify neovm-b9g-cv t)))))
+          (let ((t1 (funcall start)))
+            (funcall wait-for (lambda () (memq t1 neovm-b9g-entered)))
+            (let ((t2 (funcall start)))
+              (funcall wait-for (lambda () (memq t2 neovm-b9g-entered)))
+              (funcall release t1) (thread-join t1)
+              (funcall release t2) (thread-join t2)))
+          (setq neovm-b9g-entered nil)
+          (let ((ws (mapcar (lambda (_) (funcall start)) '(1 2 3 4 5 6))))
+            (funcall wait-for (lambda () (= (+ (length neovm-b9g-entered) (length neovm-b9g-failed)) 6)))
+            (let ((n (length neovm-b9g-entered)) (nf (length neovm-b9g-failed)))
+              (dolist (w ws) (funcall release w))
+              (mapc #'thread-join ws)
+              (list n nf)))))
+    (delete-directory dir t)))
+"##,
+        expect_test::expect![[r#""OK (3 3)""#]],
+    );
+}
+
+/// PVM step 4 R1: debug-on-exit from a thread. (a) A callee frame flagged by
+/// `backtrace-debug`; (b) the thread function's OWN frame, which GNU records
+/// because `invoke_thread_function` calls it through `Ffuncall`
+/// (`src/thread.c:743-749`, `src/eval.c:3204`, `:3214-3215`). The creator is
+/// chosen with `fboundp`: GNU has no `neomacs-make-parallel-thread`, and only
+/// a parallel owner reaches the owner path this row pins (a Green
+/// `make-thread` already matched GNU). The stimulus and the compared answer
+/// are the same in both editors; `owner_local_test`'s
+/// `an_owner_thread_function_that_flags_its_own_frame_runs_the_exit_debugger`
+/// asserts the owner was parallel and ran on the serial VM.
+#[test]
+fn green_debug_on_exit_from_a_thread_function_and_its_callee() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    assert_green_oracle(
+        DEBUG_ON_EXIT_FROM_A_THREAD_FORM,
+        expect_test::expect![[r#""OK ((6.0 4) (1.5 1))""#]],
+    );
+}
+
+/// PVM step 4 deleted the second owner engine and its control knob
+/// (`NEOVM_OWNER_INTERPRETER=vmexec`). The knob is set here and ignored: the
+/// parallel owner still runs on the serial VM's owner mode, so the row above
+/// still matches GNU. While the knob existed it put the owner on the deleted
+/// engine, which ran neither exit debugger: on ec6415fb46 this row gave
+/// `((6.0 0) (1.5 0))` against GNU's `((6.0 4) (1.5 1))`.
+#[test]
+fn green_debug_on_exit_from_a_thread_ignores_the_deleted_owner_engine_knob() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    common::assert_oracle_parity_under_envs_expect(
+        DEBUG_ON_EXIT_FROM_A_THREAD_FORM,
+        &[&[
+            ("NEOVM_THREADS", "green"),
+            ("NEOVM_OWNER_INTERPRETER", "vmexec"),
+        ]],
+        expect_test::expect![[r#""OK ((6.0 4) (1.5 1))""#]],
+    );
+}
+
+/// The stimulus of the two debug-on-exit rows above.
+const DEBUG_ON_EXIT_FROM_A_THREAD_FORM: &str = r##"
+(progn
+  (require 'bytecomp)
+  (defvar dx-n 0)
+  (setq debugger (lambda (&rest a) (setq dx-n (1+ dx-n)) (car (cdr a))))
+  (defun dx-dexit (x) (backtrace-debug 1 t) (+ x 0.5))
+  (defun dx-loop (n) (let ((acc 0.0)) (while (> n 0) (setq acc (+ acc (dx-dexit 1.0)) n (1- n))) acc))
+  (byte-compile 'dx-dexit) (byte-compile 'dx-loop) (dx-loop 1)
+  (let ((spawn (if (fboundp 'neomacs-make-parallel-thread)
+                   #'neomacs-make-parallel-thread #'make-thread)))
+    (list (progn (setq dx-n 0)
+                 (let ((th (funcall spawn (byte-compile (lambda () (dx-loop 4))) "dx-a")))
+                   (list (thread-join th) dx-n)))
+          (progn (setq dx-n 0)
+                 (let ((th (funcall spawn (byte-compile (lambda () (backtrace-debug 1 t) 1.5)) "dx-b")))
+                   (list (thread-join th) dx-n))))))
+"##;
+
+/// Bounded helper for oracle forms where GNU Emacs 31.1 deliberately hangs
+/// forever (`src/thread.c:230-235, 456-475, 838-863, 1101-1116`), whereas
+/// Neomacs intentionally diverges by raising `all_threads_blocked()` on Main
+/// (established in `a9acf95e4b`).
+///
+/// MEDIUM 2: each form prints `marker` via `(message ...)` (unbuffered stderr
+/// in `--batch`) immediately before entering the blocking call. When
+/// `NEOVM_ORACLE_MODE` runs live GNU (`verify` / `live`), we bounded-wait up
+/// to 5s for `marker` to arrive (ruling out slow startup), THEN require the
+/// process to stay alive for 500ms after the marker (proving it genuinely
+/// blocked), and then kill & reap it.
+fn canonical_green_oracle_command(
+    binary: impl AsRef<std::ffi::OsStr>,
+) -> (tempfile::TempDir, neomacs_test_env::PinnedCommand) {
+    use neomacs_test_env::{CanonicalEnvironment, CanonicalProfile};
+
+    let dir = tempfile::tempdir().expect("green threads oracle tempdir");
+    let home = dir.path().join("home");
+    let tmpdir = dir.path().join("tmp");
+    std::fs::create_dir_all(&home).expect("create green threads canonical home");
+    std::fs::create_dir_all(&tmpdir).expect("create green threads canonical tmpdir");
+    let environment = CanonicalEnvironment::new(
+        CanonicalProfile::Oracle,
+        home,
+        tmpdir,
+        common::oracle_sandbox::project_root(),
+    )
+    .expect("canonical environment for green threads oracle child");
+    let command = environment.command(binary);
+    (dir, command)
+}
+
+fn assert_gnu_hangs_bounded(label: &str, marker: &str, form: &str) {
+    use std::io::{BufRead, BufReader};
+    use std::process::Stdio;
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+
+    if !common::oracle_mode_runs_live_gnu() {
+        return;
+    }
+    let emacs = common::oracle_emacs_path();
+    let (_sandbox_dir, mut cmd) = canonical_green_oracle_command(&emacs);
+    let mut child = cmd
+        .args(["-Q", "--batch", "--eval", form])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap_or_else(|err| panic!("{label}: failed to spawn GNU oracle {emacs:?}: {err}"));
+
+    let stderr = child.stderr.take().expect("piped stderr");
+    let marker_owned = marker.to_string();
+    let (marker_tx, marker_rx) = mpsc::channel::<Result<(), String>>();
+    let stderr_thread = std::thread::spawn(move || {
+        let mut reader = BufReader::new(stderr);
+        let mut line = String::new();
+        let mut captured = String::new();
+        let mut sent = false;
+        while reader.read_line(&mut line).unwrap_or(0) > 0 {
+            captured.push_str(&line);
+            if !sent && line.contains(&marker_owned) {
+                let _ = marker_tx.send(Ok(()));
+                sent = true;
+            }
+            line.clear();
+        }
+        if !sent {
+            let _ = marker_tx.send(Err(captured));
+        }
+    });
+
+    match marker_rx.recv_timeout(Duration::from_millis(5000)) {
+        Ok(Ok(())) => {}
+        Ok(Err(stderr_log)) => {
+            let status = child.wait().ok();
+            let _ = stderr_thread.join();
+            panic!(
+                "{label}: GNU Emacs 31.1 exited ({status:?}) before printing marker {marker:?}\nstderr:\n{stderr_log}"
+            );
+        }
+        Err(_) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = stderr_thread.join();
+            panic!(
+                "{label}: timed out (5s) waiting for GNU Emacs 31.1 to reach marker {marker:?} before blocking call"
+            );
+        }
+    }
+
+    let hang_deadline = Instant::now() + Duration::from_millis(500);
+    loop {
+        if let Some(status) = child
+            .try_wait()
+            .unwrap_or_else(|err| panic!("{label}: wait failed: {err}"))
+        {
+            let out = child.wait_with_output().expect("collect output");
+            let _ = stderr_thread.join();
+            panic!(
+                "{label}: GNU Emacs 31.1 exited early with {status} after reaching {marker:?} instead of hanging\nstdout: {}\nstderr: {}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr),
+            );
+        }
+        if Instant::now() >= hang_deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = stderr_thread.join();
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// GNU `src/thread.c:230-235, 456-475, 838-863, 1101-1116`: when the last
+/// runnable worker exits while Main is blocked in `condition-wait`,
+/// `thread-join` (of a blocked target), or `mutex-lock` (held by a blocked
+/// owner), GNU hangs forever (marker-gated bounded hang check: no spurious
+/// return, no global closing flag, sibling blocked threads stay alive).
+///
+/// Neomacs intentionally diverges on Main (`a9acf95e4b`, LOW 3): signals
+/// `all_threads_blocked()` on Main (retaking `condition-wait`'s mutex at its
+/// saved depth), leaves sibling blocked threads alive and waiting, and leaves
+/// `closing == false` so subsequent `make-thread` bodies still execute.
+#[test]
+fn green_main_deadlock_verdict_when_last_runnable_worker_exits_diverges_from_gnu_hang() {
+    use std::process::Stdio;
+    use std::time::{Duration, Instant};
+
+    return_if_neovm_enable_oracle_proptest_not_set!();
+
+    // 1. Live attested GNU Emacs 31.1 marker-gated bounded hang contract (3/3 cases).
+    assert_gnu_hangs_bounded(
+        "gnu-condwait-worker-exit",
+        "GNU-MARKER-CONDWAIT",
+        r#"(let* ((m (make-mutex)) (cv (make-condition-variable m)))
+             (mutex-lock m)
+             (make-thread (lambda () 'done))
+             (message "GNU-MARKER-CONDWAIT")
+             (condition-wait cv)
+             (princ "SPURIOUS-CONDWAIT\n"))"#,
+    );
+    assert_gnu_hangs_bounded(
+        "gnu-join-blocked-worker-exit",
+        "GNU-MARKER-JOIN",
+        r#"(let* ((m (make-mutex)) (cv (make-condition-variable m))
+                  (w (make-thread (lambda ()
+                                    (mutex-lock m)
+                                    (condition-wait cv)
+                                    (mutex-unlock m)
+                                    'woke))))
+             (make-thread (lambda () 'exit))
+             (message "GNU-MARKER-JOIN")
+             (princ (format "SPURIOUS-JOIN=%S\n" (thread-join w))))"#,
+    );
+    assert_gnu_hangs_bounded(
+        "gnu-mutex-blocked-worker-exit",
+        "GNU-MARKER-MUTEX",
+        r#"(let* ((m (make-mutex)) (mw (make-mutex))
+                  (cv (make-condition-variable mw))
+                  (w (make-thread (lambda ()
+                                    (mutex-lock m)
+                                    (mutex-lock mw)
+                                    (condition-wait cv)
+                                    (mutex-unlock mw)
+                                    (mutex-unlock m)))))
+             (let ((n 0))
+               (while (and (< n 1000) (not (eq (thread--blocker w) cv)))
+                 (setq n (1+ n))
+                 (thread-yield)))
+             (make-thread (lambda () 'exit))
+             (message "GNU-MARKER-MUTEX")
+             (mutex-lock m)
+             (princ "SPURIOUS-MUTEX\n"))"#,
+    );
+
+    // 2. Neomacs Green binary (`NEOVM_THREADS=green`, bounded process timeout):
+    //    signals `all_threads_blocked()` on Main across all 3 cases, keeps
+    //    mutex held at saved depth, leaves sibling blocked workers alive and
+    //    waiting, and does not leak `closing` (subsequent `make-thread` runs).
+    let neo_form = r#"(progn
+  (let* ((m (make-mutex)) (cv (make-condition-variable m)))
+    (mutex-lock m)
+    (make-thread (lambda () 'done))
+    (setq r1 (list (condition-case e
+                       (progn (condition-wait cv) 'spurious)
+                     (error (car (cdr e))))
+                   (condition-case nil (progn (mutex-unlock m) 'unlocked)
+                     (error 'not-held))
+                   (thread-join (make-thread (lambda () 'after-cv))))))
+  (let* ((m (make-mutex)) (cv (make-condition-variable m))
+         (w (make-thread (lambda ()
+                           (mutex-lock m)
+                           (condition-wait cv)
+                           (mutex-unlock m)
+                           'woke))))
+    (make-thread (lambda () 'unrelated))
+    (setq r2 (list (condition-case e
+                       (list 'spurious (thread-join w))
+                     (error (car (cdr e))))
+                   (thread-live-p w)
+                   (eq (thread--blocker w) cv)
+                   (progn (mutex-lock m) (condition-notify cv) (mutex-unlock m)
+                          (thread-join w)))))
+  (let* ((m (make-mutex)) (mw (make-mutex))
+         (cv (make-condition-variable mw))
+         (w (make-thread (lambda ()
+                           (mutex-lock m)
+                           (mutex-lock mw)
+                           (condition-wait cv)
+                           (mutex-unlock mw)
+                           (mutex-unlock m)
+                           'owner-done))))
+    (let ((n 0))
+      (while (and (< n 1000) (not (eq (thread--blocker w) cv)))
+        (setq n (1+ n))
+        (thread-yield)))
+    (make-thread (lambda () 'exiting-peer))
+    (setq r3 (list (condition-case e (mutex-lock m) (error (car (cdr e))))
+                   (thread-live-p w)
+                   (eq (thread--blocker w) cv)
+                   (progn (mutex-lock mw) (condition-notify cv) (mutex-unlock mw)
+                          (thread-join w))
+                   (thread-join (make-thread (lambda () 'after-mx))))))
+  (princ (format "%S" (list r1 r2 r3))))"#;
+
+    let (_neo_sandbox_dir, mut neo_cmd) =
+        canonical_green_oracle_command(common::neomacs_binary_path());
+    let mut child = neo_cmd
+        .env("NEOVM_THREADS", "green")
+        .args(["-Q", "--batch", "--eval", neo_form])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn neomacs binary");
+    // Drain stdout/stderr concurrently while polling so >64 KiB pipe output
+    // cannot deadlock the child process before exit.
+    let mut stdout_pipe = child.stdout.take().expect("piped stdout");
+    let mut stderr_pipe = child.stderr.take().expect("piped stderr");
+    let stdout_thread = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = std::io::Read::read_to_end(&mut stdout_pipe, &mut buf);
+        buf
+    });
+    let stderr_thread = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = std::io::Read::read_to_end(&mut stderr_pipe, &mut buf);
+        buf
+    });
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let status = loop {
+        if let Some(status) = child.try_wait().expect("poll neomacs child") {
+            break status;
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            let out_bytes = stdout_thread.join().unwrap_or_default();
+            let err_bytes = stderr_thread.join().unwrap_or_default();
+            panic!(
+                "neomacs timed out (15s) on main deadlock divergence form\nstdout={}\nstderr={}",
+                String::from_utf8_lossy(&out_bytes),
+                String::from_utf8_lossy(&err_bytes),
+            );
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let out_bytes = stdout_thread.join().expect("join stdout reader");
+    let err_bytes = stderr_thread.join().expect("join stderr reader");
+    assert!(
+        status.success(),
+        "neomacs failed: status={status:?}\nstdout={}\nstderr={}",
+        String::from_utf8_lossy(&out_bytes),
+        String::from_utf8_lossy(&err_bytes)
+    );
+    let stdout = String::from_utf8_lossy(&out_bytes);
+    let all_blocked = "\"All threads are blocked: this one would wait forever (GNU Emacs hangs here; neomacs signals)\"";
+    let expected = format!(
+        "(({all_blocked} unlocked after-cv) ({all_blocked} t t woke) ({all_blocked} t t owner-done after-mx))"
+    );
+    assert_eq!(stdout.trim(), expected);
+}
+
+/// GNU `Fthread_signal` (`src/thread.c:1002-1021`): a signal aimed at the
+/// main thread is queued as a `thread-event`, and the reader dispatches it
+/// through `special-event-map`, which `keyboard.c:14581-14585` binds to
+/// `thread-handle-event`. The handler runs (witnessed via `:before` advice,
+/// LOW 7), prints the error, and `read-event` returns nil at its timeout
+/// instead of handing the raw event to Lisp.
+#[test]
+fn green_thread_signal_to_main_runs_thread_handle_event() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    assert_green_oracle(
+        r##"
+(let ((main (current-thread))
+      (ran nil))
+  (advice-add 'thread-handle-event :before (lambda (&rest _) (setq ran t)))
+  (thread-join (make-thread (lambda () (thread-signal main 'error '("poke"))) "te-sender"))
+  (list (lookup-key special-event-map [thread-event])
+        (read-event nil nil 0.2)
+        ran))
+"##,
+        expect_test::expect![[r#""OK (thread-handle-event nil t)""#]],
+    );
+}

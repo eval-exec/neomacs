@@ -98,6 +98,7 @@ fn finite_sampling_includes_freeze_and_remove_terminal_pixels() {
         let sampled = sampler::sample(
             source.as_bytes(),
             ImageColorContext::default(),
+            &neomacs_display_protocol::ImageFontContext::Standalone,
             &crate::svg::SvgResourceContext::Isolated,
             ImageAnimationPolicy::enabled(Some(2)),
         )
@@ -112,6 +113,7 @@ fn finite_sampling_includes_freeze_and_remove_terminal_pixels() {
             Default::default(),
             Default::default(),
             Default::default(),
+            &neomacs_display_protocol::ImageFontContext::Standalone,
             crate::svg::SvgResourceContext::Isolated,
         )
         .unwrap();
@@ -137,6 +139,7 @@ fn finite_sample_count_includes_terminal_within_cap() {
     let sampled = sampler::sample(
         source.as_bytes(),
         ImageColorContext::default(),
+        &neomacs_display_protocol::ImageFontContext::Standalone,
         &crate::svg::SvgResourceContext::Isolated,
         ImageAnimationPolicy::enabled(Some(30)),
     )

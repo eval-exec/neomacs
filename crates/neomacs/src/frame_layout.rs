@@ -57,9 +57,9 @@ fn ensure_display_runtime(evaluator: &Context) {
     if evaluator.display_authority().is_some() {
         return;
     }
-    let runtime: std::rc::Rc<dyn std::any::Any> =
+    let authority: std::rc::Rc<dyn neovm_core::emacs_core::eval::DisplayAuthority> =
         std::rc::Rc::new(RedisplayRuntime::new_without_font_metrics());
-    match evaluator.install_display_authority(runtime) {
+    match evaluator.install_display_authority(authority) {
         Ok(()) | Err(neovm_core::emacs_core::eval::DisplayAuthorityError::AlreadyInstalled) => {}
         Err(error) => {
             tracing::error!(?error, "display authority install failed");

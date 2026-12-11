@@ -122,7 +122,7 @@ fn bytecode_lazy_iterative_admission_rejects_a_stale_max_stack() {
 /// still publish acceptance.
 #[test]
 fn bytecode_lazy_stale_max_stack_does_not_publish_an_admission_refusal() {
-    let mut proto = admission_function(0, 1, vec![192, 135]);
+    let proto = admission_function(0, 1, vec![192, 135]);
     assert!(proto.executes_verified_ops());
     assert!(
         proto

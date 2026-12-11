@@ -765,7 +765,7 @@ fn generational_partition_verifier_checks_unmarked_old_cons_children() {
     let child = heap.alloc_string(LispString::from_utf8("unlogged-young-child"));
     // Deliberately bypass the barrier. The old cons will stay unmarked in the
     // next minor, so an ordinary mark-only owner walk cannot find this edge.
-    unsafe { (*(owner.xcons_ptr() as *mut ConsCell)).set_car(child) };
+    unsafe { (*(owner.xcons_ptr() as *mut ConsCell)).store_car_for_gc_test(child) };
     heap.begin_minor_collection_for_test().unwrap();
     heap.seed_root(owner);
     heap.incremental_drain_all();

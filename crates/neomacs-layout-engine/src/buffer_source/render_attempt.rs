@@ -196,6 +196,8 @@ pub(crate) struct BufferSourceRenderAttemptContext<
     window_snapshot: &'a mut Option<WindowPresentationSnapshot>,
     body_completion: BodyCompletionRequest<'a>,
     chrome_eval_mode: crate::display_status_line::WindowChromeEvalMode<'a>,
+    saved_force_start_point:
+        &'a mut Option<neovm_core::emacs_core::eval::ForceStartSavedBufferPoint>,
 }
 
 /// Which live window state may be published by a completed row walk.
@@ -392,8 +394,6 @@ pub(crate) enum BufferSourceRenderAttemptOutcome {
     RetryPointIntoWindow {
         /// Layout 0-based charpos point should move to.
         point_charpos: i64,
-        /// Whether live point and `pre-redisplay-function` have already run.
-        point_already_applied: bool,
         /// Whether `pre-redisplay-function` dirtied live inputs so the retry
         /// must re-collect `WindowParams` / `BufferSnapshot` before re-walking.
         re_collect_live_inputs: bool,
@@ -530,7 +530,7 @@ impl<'emit> BufferSourceOutputState<'emit> {
         measurement_mode: DisplayRowMeasurementMode,
         overline_margin: crate::types::OverlineMargin,
         faces: WindowFaces<'output, FS>,
-        resolve_images_sync: bool,
+        pending_sync_images: Option<crate::types::PendingSyncImageQueue>,
     ) -> TextRowSourceRenderState<'output, FS> {
         TextRowSourceRenderState::from_output_render(
             TextRowOutputRenderState::from_parts(
@@ -538,7 +538,7 @@ impl<'emit> BufferSourceOutputState<'emit> {
                 output_emitter,
                 self.evaluator,
             )
-            .with_resolve_images_sync(resolve_images_sync),
+            .with_pending_sync_images(pending_sync_images),
             font_metrics,
             measurement_mode,
             overline_margin,
@@ -559,6 +559,9 @@ impl<'a, 'face, FS: crate::neovm_bridge::FaceServices>
         window_snapshot: &'a mut Option<WindowPresentationSnapshot>,
         body_completion: BodyCompletionRequest<'a>,
         chrome_eval_mode: crate::display_status_line::WindowChromeEvalMode<'a>,
+        saved_force_start_point: &'a mut Option<
+            neovm_core::emacs_core::eval::ForceStartSavedBufferPoint,
+        >,
     ) -> Self {
         Self {
             output: BufferSourceOutputState::from_parts(output, evaluator),
@@ -568,6 +571,7 @@ impl<'a, 'face, FS: crate::neovm_bridge::FaceServices>
             window_snapshot,
             body_completion,
             chrome_eval_mode,
+            saved_force_start_point,
         }
     }
 
@@ -580,6 +584,9 @@ impl<'a, 'face, FS: crate::neovm_bridge::FaceServices>
         window_snapshot: &'a mut Option<WindowPresentationSnapshot>,
         body_completion: BodyCompletionRequest<'a>,
         chrome_eval_mode: crate::display_status_line::WindowChromeEvalMode<'a>,
+        saved_force_start_point: &'a mut Option<
+            neovm_core::emacs_core::eval::ForceStartSavedBufferPoint,
+        >,
     ) -> Self {
         Self::new(
             frame_output.text_window_output_target(),
@@ -590,6 +597,7 @@ impl<'a, 'face, FS: crate::neovm_bridge::FaceServices>
             window_snapshot,
             body_completion,
             chrome_eval_mode,
+            saved_force_start_point,
         )
     }
 
@@ -605,6 +613,7 @@ impl<'a, 'face, FS: crate::neovm_bridge::FaceServices>
             window_snapshot: self.window_snapshot,
             body_completion: self.body_completion.reborrow(),
             chrome_eval_mode: self.chrome_eval_mode.reborrow(),
+            saved_force_start_point: self.saved_force_start_point,
         }
     }
 
@@ -637,6 +646,7 @@ impl<'a, 'face, FS: crate::neovm_bridge::FaceServices>
         &'a mut Option<WindowPresentationSnapshot>,
         BodyCompletionRequest<'a>,
         crate::display_status_line::WindowChromeEvalMode<'a>,
+        &'a mut Option<neovm_core::emacs_core::eval::ForceStartSavedBufferPoint>,
     ) {
         (
             self.output,
@@ -646,6 +656,7 @@ impl<'a, 'face, FS: crate::neovm_bridge::FaceServices>
             self.window_snapshot,
             self.body_completion,
             self.chrome_eval_mode,
+            self.saved_force_start_point,
         )
     }
 }

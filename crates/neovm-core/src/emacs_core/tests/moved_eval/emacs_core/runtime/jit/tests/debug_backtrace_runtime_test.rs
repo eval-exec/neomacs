@@ -9,7 +9,6 @@ use crate::emacs_core::jit::RuntimeStateTieringExt;
 use neovm_eval::test_support::authority::{
     prepare_entry_for_test, spec_shim_policy_scope_for_test,
 };
-use neovm_value::error::FlowResultExt as _;
 use neovm_value::intern::SymId;
 use neovm_value::value::{LambdaParams, Value};
 

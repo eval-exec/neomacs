@@ -11185,14 +11185,23 @@ fn network_interface_info_loopback_matches_gnu_linux_ioctl_metadata() {
 #[test]
 fn network_lookup_literal_family_filtering_helpers() {
     crate::test_utils::init_test_tracing();
+    let mut ctx = crate::test_utils::new_context();
     let loopback_v4 = int_vector(&[127, 0, 0, 1, 0]);
     let loopback_v6 = int_vector(&[0, 0, 0, 0, 0, 0, 0, 1, 0]);
 
-    let v4_any = resolve_network_lookup_addresses("127.0.0.1", None, None);
-    let v4_only =
-        resolve_network_lookup_addresses("127.0.0.1", Some(NetworkAddressFamily::Ipv4), None);
-    let v4_rejected =
-        resolve_network_lookup_addresses("127.0.0.1", Some(NetworkAddressFamily::Ipv6), None);
+    let v4_any = resolve_network_lookup_addresses(&mut ctx, "127.0.0.1", None, None);
+    let v4_only = resolve_network_lookup_addresses(
+        &mut ctx,
+        "127.0.0.1",
+        Some(NetworkAddressFamily::Ipv4),
+        None,
+    );
+    let v4_rejected = resolve_network_lookup_addresses(
+        &mut ctx,
+        "127.0.0.1",
+        Some(NetworkAddressFamily::Ipv6),
+        None,
+    );
     assert!(!v4_any.is_empty());
     assert_eq!(v4_any, v4_only);
     assert_eq!(v4_any[0], loopback_v4);
@@ -11205,10 +11214,11 @@ fn network_lookup_literal_family_filtering_helpers() {
             .is_some_and(|elements| elements.len() == 9)
     }));
 
-    let v6_any = resolve_network_lookup_addresses("::1", None, None);
-    let v6_only = resolve_network_lookup_addresses("::1", Some(NetworkAddressFamily::Ipv6), None);
+    let v6_any = resolve_network_lookup_addresses(&mut ctx, "::1", None, None);
+    let v6_only =
+        resolve_network_lookup_addresses(&mut ctx, "::1", Some(NetworkAddressFamily::Ipv6), None);
     let v6_rejected =
-        resolve_network_lookup_addresses("::1", Some(NetworkAddressFamily::Ipv4), None);
+        resolve_network_lookup_addresses(&mut ctx, "::1", Some(NetworkAddressFamily::Ipv4), None);
     assert_eq!(v6_any, v6_only);
     if let Some(first) = v6_any.first() {
         assert_eq!(first, &loopback_v6);
@@ -11216,6 +11226,7 @@ fn network_lookup_literal_family_filtering_helpers() {
     assert!(v6_rejected.is_empty());
 
     let numeric_v4 = resolve_network_lookup_addresses(
+        &mut ctx,
         "127.0.0.1",
         Some(NetworkAddressFamily::Ipv4),
         Some(NetworkLookupHint::Numeric),
@@ -11223,6 +11234,7 @@ fn network_lookup_literal_family_filtering_helpers() {
     assert_eq!(numeric_v4, vec![loopback_v4]);
     assert!(
         resolve_network_lookup_addresses(
+            &mut ctx,
             "localhost",
             Some(NetworkAddressFamily::Ipv4),
             Some(NetworkLookupHint::Numeric)
@@ -11236,23 +11248,23 @@ fn network_lookup_embedded_nul_normalizes_like_c_strings() {
     crate::test_utils::init_test_tracing();
     // The address vectors need a live heap; a canonical bare Context provides
     // one without loading the runtime image.
-    let _ctx = crate::test_utils::new_context();
+    let mut ctx = crate::test_utils::new_context();
     // A numeric literal is resolved locally, so this stays hermetic (no
     // resolver): GNU forwards the name through C APIs, where the first NUL
     // terminates the effective host name, so both lookups must be the same
     // loopback address.
-    let plain = resolve_network_lookup_addresses("127.0.0.1", None, None);
+    let plain = resolve_network_lookup_addresses(&mut ctx, "127.0.0.1", None, None);
     assert!(
         !plain.is_empty(),
         "the numeric loopback literal must resolve without DNS"
     );
-    let embedded_nul = resolve_network_lookup_addresses("127.0.0.1\0def", None, None);
+    let embedded_nul = resolve_network_lookup_addresses(&mut ctx, "127.0.0.1\0def", None, None);
     assert_eq!(embedded_nul, plain);
 
     // An empty name is rejected locally too; the NUL-only spelling is the
     // empty C string.
-    let empty = resolve_network_lookup_addresses("", None, None);
-    let nul_only = resolve_network_lookup_addresses("\0", None, None);
+    let empty = resolve_network_lookup_addresses(&mut ctx, "", None, None);
+    let nul_only = resolve_network_lookup_addresses(&mut ctx, "\0", None, None);
     assert_eq!(nul_only, empty);
 }
 
@@ -20554,6 +20566,13 @@ fn a_dropped_reference_to_a_decided_dead_process_frees_at_the_next_due_major() {
 /// therefore makes the automatic cycle a major even when minor admission is
 /// due. No explicit `(garbage-collect)` runs here and the generational switch
 /// stays at its default.
+///
+/// Ordinary pacing honors the raised threshold around the kill, so that owed
+/// major is the first automatic cycle after the reference is dropped. Stress
+/// mode collects at every allocation-bearing safe point and can spend the
+/// owed major while the variable is still live. The fields stay reachable,
+/// the debt is settled, and the dropped reference then waits for a naturally
+/// due major.
 #[test]
 fn automatic_consing_collections_reclaim_a_dead_processes_fields() {
     crate::test_utils::init_test_tracing();
@@ -20644,23 +20663,42 @@ fn automatic_consing_collections_reclaim_a_dead_processes_fields() {
                    (mapcar #'hash-table-count retired-field-payloads)))"#,
     );
     assert_eq!(killed, "OK (t \"retired-fields-auto\" (1 1 1))");
+    // Kill and the sentinel allocate. Ordinary pacing can collect before the
+    // process retires and still owe the major; stress collects often enough
+    // to spend that major while this variable is live. Branch on the mode,
+    // not on whether `gc_count` moved.
+    let stress = ev.gc_stress_for_test();
     ev.eval_str_each("(setq retired-fields-proc nil)");
-    assert_eq!(ev.processes().deleted_process_map().len(), 1);
 
     // Only automatic collections from here: a tiny threshold plus consing,
     // driven through the evaluator's safe points. No `garbage-collect`.
     // SAFETY: same test-only setup contract as above.
     unsafe { ev.tagged_heap_mut() }.set_gc_threshold(1);
-    let gc_start = ev.gc_count_for_test();
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
-    while ev.gc_count_for_test() == gc_start && std::time::Instant::now() < deadline {
-        ev.eval_str_each("(make-list 64 0)");
-        ev.gc_safe_point();
+    if !stress {
+        assert_eq!(ev.processes().deleted_process_map().len(), 1);
+        let gc_start = ev.gc_count_for_test();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while ev.gc_count_for_test() == gc_start && std::time::Instant::now() < deadline {
+            ev.eval_str_each("(make-list 64 0)");
+            ev.gc_safe_point();
+        }
+        assert!(
+            ev.gc_count_for_test() > gc_start,
+            "consing past gc-cons-threshold must complete the automatic cycle"
+        );
+    } else if ev.processes().deleted_process_map().len() > 0 {
+        // The owed major already ran while the variable was live. A minor
+        // keeps the promoted record; reclamation waits for a due major.
+        let mut cycles = 0;
+        while ev.processes().deleted_process_map().len() > 0 && cycles < 400 {
+            drive_one_automatic_cycle(&mut ev);
+            cycles += 1;
+        }
+        assert!(
+            cycles < 400,
+            "a naturally due major must reclaim the decided record"
+        );
     }
-    assert!(
-        ev.gc_count_for_test() > gc_start,
-        "consing past gc-cons-threshold must complete the automatic cycle"
-    );
 
     let counts = ev.eval_str_each("(mapcar #'hash-table-count retired-field-payloads)");
     assert_eq!(format_eval_result(&counts[0]), "OK (0 0 0)");

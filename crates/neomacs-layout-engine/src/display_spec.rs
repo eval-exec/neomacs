@@ -5,6 +5,7 @@
 //! WebKit convenience spec.  Keep symbol/plist parsing in this module so layout
 //! code consumes typed requests instead of open-coding display-spec shapes.
 
+use neomacs_display_protocol::{ImageFaceFont, ImageFontContext};
 use neovm_core::emacs_core::Value;
 use neovm_core::emacs_core::eval::{
     ShaderSurfaceLanguage, SurfaceResolveRequest, WebKitResolveRequest, WebKitResolveSource,
@@ -89,6 +90,7 @@ struct UnresolvedDisplayImageRequest {
     rotation: ImageRotation,
     colors: ImageColorContext,
     color_symbols: ImageColorSymbols,
+    platform_colors: std::sync::Arc<neomacs_display_protocol::PlatformColorMap>,
     mask: ImageMaskPolicy,
     animation: ImageAnimationPolicy,
     frame: ImageFrameIndex,
@@ -254,14 +256,41 @@ impl DisplayImageLayout {
         self,
         environment: ImageScaleEnvironment,
         dimensions: DisplayImageDimensionEnvironment,
+        font: ImageFaceFont,
     ) -> ImageResolveRequest {
+        self.into_request_with_context(environment, dimensions, ImageFontContext::Face(font))
+    }
+
+    /// Unit parsing fixtures have no editor face or font service.
+    #[cfg(test)]
+    pub(crate) fn into_standalone_resolve_request(
+        self,
+        environment: ImageScaleEnvironment,
+        dimensions: DisplayImageDimensionEnvironment,
+    ) -> ImageResolveRequest {
+        self.into_request_with_context(environment, dimensions, ImageFontContext::Standalone)
+    }
+
+    fn into_request_with_context(
+        self,
+        environment: ImageScaleEnvironment,
+        dimensions: DisplayImageDimensionEnvironment,
+        font: ImageFontContext,
+    ) -> ImageResolveRequest {
+        // GNU resolves image `em` dimensions from the looked-up face's opened
+        // pixel size, including when the image is an operand of a stretch.
+        let dimensions = font.face().map_or(dimensions, |(pixel_size, _)| {
+            dimensions.with_font_size(pixel_size)
+        });
         ImageResolveRequest {
+            font,
             spec: self.request.spec,
             source: self.request.source,
             size: self.request.size.resolve(dimensions),
             rotation: self.request.rotation,
             colors: self.request.colors,
             color_symbols: self.request.color_symbols,
+            platform_colors: self.request.platform_colors,
             mask: self.request.mask,
             animation: self.request.animation,
             frame: self.request.frame,
@@ -396,12 +425,31 @@ pub(crate) fn parse_display_fringe_layout(value: &Value) -> Option<DisplayFringe
 /// `frame_foreground` is GNU's `FRAME_FOREGROUND_PIXEL` -- the frame's
 /// `foreground-color` (src/image.c:6518) -- and `frame_background` is GNU's
 /// `FRAME_BACKGROUND_PIXEL` (src/image.c:10092-10118).
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn parse_display_image_layout(
     prop_val: &Value,
     face_fg: u32,
     face_bg: u32,
     frame_foreground: u32,
     frame_background: u32,
+) -> Option<DisplayImageLayout> {
+    parse_display_image_layout_with_colors(
+        prop_val,
+        face_fg,
+        face_bg,
+        frame_foreground,
+        frame_background,
+        &neomacs_display_protocol::PlatformColorMap::empty_arc(),
+    )
+}
+
+pub(crate) fn parse_display_image_layout_with_colors(
+    prop_val: &Value,
+    face_fg: u32,
+    face_bg: u32,
+    frame_foreground: u32,
+    frame_background: u32,
+    platform_colors: &std::sync::Arc<neomacs_display_protocol::PlatformColorMap>,
 ) -> Option<DisplayImageLayout> {
     let items = list_to_vec(prop_val)?;
     if items.first()?.as_bare_symbol_name() != Some(DisplaySpecHead::Image.into()) {
@@ -467,10 +515,10 @@ pub(crate) fn parse_display_image_layout(
                 margin = parse_image_margin(value).unwrap_or(margin);
             }
             ImageSpecKey::Foreground => {
-                fg_color = parse_image_color_pixel(value).unwrap_or(fg_color);
+                fg_color = parse_image_color_pixel(value, platform_colors).unwrap_or(fg_color);
             }
             ImageSpecKey::Background => {
-                if let Some(pixel) = parse_image_color_pixel(value) {
+                if let Some(pixel) = parse_image_color_pixel(value, platform_colors) {
                     bg_color = pixel;
                     specified_bg = Some(pixel);
                 }
@@ -497,6 +545,7 @@ pub(crate) fn parse_display_image_layout(
             rotation,
             colors,
             color_symbols: image_color_symbols_from_items(&items),
+            platform_colors: std::sync::Arc::clone(platform_colors),
             mask: image_mask_policy_from_items(&items),
             animation,
             frame,
@@ -864,10 +913,13 @@ fn parse_image_ascent(value: Value) -> Option<DisplayImageAscentPolicy> {
         .then_some(DisplayImageAscentPolicy::Percent(percent))
 }
 
-fn parse_image_color_pixel(value: Value) -> Option<u32> {
+fn parse_image_color_pixel(
+    value: Value,
+    platform_colors: &neomacs_display_protocol::PlatformColorMap,
+) -> Option<u32> {
     let color = value
         .as_lisp_string()
-        .and_then(|name| LispColor::parse(name.as_utf8_str()?))?;
+        .and_then(|name| LispColor::parse_with_platform(name.as_utf8_str()?, platform_colors))?;
     Some(((color.r as u32) << 16) | ((color.g as u32) << 8) | color.b as u32)
 }
 

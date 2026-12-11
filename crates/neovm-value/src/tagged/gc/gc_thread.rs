@@ -418,7 +418,10 @@ impl Collector {
     /// mutator's CPU affinity mask and default thread settings.
     #[cold]
     #[inline(never)]
-    fn spawn(heap: HeapIdentity) -> CollectorStart {
+    fn spawn(
+        heap: HeapIdentity,
+        reclaim: std::sync::Arc<super::qsbr_reclaim::ReclaimRegistry>,
+    ) -> CollectorStart {
         #[cfg(any(test, feature = "test-support"))]
         if let Some(error) = collector_test_support::injected_start_failure(heap) {
             return CollectorStart::Unavailable(error);
@@ -426,7 +429,7 @@ impl Collector {
         let (requests, rx) = std::sync::mpsc::channel::<GcRequest>();
         let thread = match std::thread::Builder::new()
             .name(COLLECTOR_THREAD_NAME.to_owned())
-            .spawn(move || serve_gc_requests(heap, rx))
+            .spawn(move || serve_gc_requests(heap, reclaim, rx))
         {
             Ok(thread) => thread,
             Err(error) => return CollectorStart::Unavailable(error),
@@ -465,8 +468,12 @@ pub(crate) fn collector_start_failures() -> u64 {
 
 impl CollectorHandle {
     #[cold]
-    fn start(heap: HeapIdentity, attempt: StartAttempt) -> Self {
-        match Collector::spawn(heap) {
+    fn start(
+        heap: HeapIdentity,
+        reclaim: std::sync::Arc<super::qsbr_reclaim::ReclaimRegistry>,
+        attempt: StartAttempt,
+    ) -> Self {
+        match Collector::spawn(heap, reclaim) {
             CollectorStart::Thread(collector) => Self::Thread(collector),
             CollectorStart::Unavailable(error) => {
                 COLLECTOR_START_FAILURES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -485,14 +492,22 @@ impl CollectorHandle {
 
 /// The collector's loop: drain requests until the heap retires (its sender
 /// is dropped).
-fn serve_gc_requests(heap: HeapIdentity, rx: std::sync::mpsc::Receiver<GcRequest>) {
+fn serve_gc_requests(
+    heap: HeapIdentity,
+    reclaim: std::sync::Arc<super::qsbr_reclaim::ReclaimRegistry>,
+    rx: std::sync::mpsc::Receiver<GcRequest>,
+) {
     while let Ok(req) = rx.recv() {
-        run_gc_request(heap, req);
+        run_gc_request(heap, &reclaim, req);
     }
 }
 
 /// One implementation of the request protocol for both possible executors.
-fn run_gc_request(heap: HeapIdentity, req: GcRequest) {
+fn run_gc_request(
+    heap: HeapIdentity,
+    reclaim: &std::sync::Arc<super::qsbr_reclaim::ReclaimRegistry>,
+    req: GcRequest,
+) {
     match req {
         GcRequest::MarkAll(heap_ptr, done) => {
             let p = heap_ptr.into_raw();
@@ -506,11 +521,11 @@ fn run_gc_request(heap: HeapIdentity, req: GcRequest) {
             // SAFETY: `send_to_collector`'s caller contract guarantees `job`
             // came from a world-stopped start handshake on `heap`, whose
             // storage remains retained until join.
-            unsafe { run_concurrent_mark(heap, job) };
+            unsafe { run_concurrent_mark_with_reclaim(heap, Some(reclaim), job) };
         }
         GcRequest::ConcurrentMarkEnabled(job) => {
             // SAFETY: same `send_to_collector` caller contract as above.
-            unsafe { run_concurrent_mark_enabled(heap, *job) };
+            unsafe { run_concurrent_mark_enabled_with_reclaim(heap, Some(reclaim), *job) };
         }
     }
 }
@@ -522,13 +537,17 @@ fn run_gc_request(heap: HeapIdentity, req: GcRequest) {
 /// or dedicated-thread identity. Keep the active SATB window until normal join.
 #[cold]
 #[inline(never)]
-fn run_gc_request_inline(heap: HeapIdentity, request: GcRequest) {
+fn run_gc_request_inline(
+    heap: HeapIdentity,
+    reclaim: &std::sync::Arc<super::qsbr_reclaim::ReclaimRegistry>,
+    request: GcRequest,
+) {
     let done = match &request {
         GcRequest::MarkAll(_, _) => None,
         GcRequest::ConcurrentMark(job) => Some(prepare_inline_mark(job)),
         GcRequest::ConcurrentMarkEnabled(job) => Some(prepare_inline_mark(&job.job)),
     };
-    run_gc_request(heap, request);
+    run_gc_request(heap, reclaim, request);
     if let Some(done) = done {
         // A quantum-stop bypasses the worker's drained store. Its owned result
         // is now queued, so safe-point polling must allow termination to join
@@ -566,16 +585,28 @@ fn collectors() -> std::sync::MutexGuard<'static, FxHashMap<HeapIdentity, Collec
 /// - For `GcRequest::ConcurrentMark` / `ConcurrentMarkEnabled`, the job must
 ///   satisfy [`run_concurrent_mark`]'s / [`run_concurrent_mark_enabled`]'s
 ///   start-handshake liveness and retention contract.
-pub(super) unsafe fn send_to_collector(heap: HeapIdentity, request: GcRequest) {
+pub(super) unsafe fn send_to_collector(
+    heap: HeapIdentity,
+    reclaim: std::sync::Arc<super::qsbr_reclaim::ReclaimRegistry>,
+    request: GcRequest,
+) {
     {
         use std::collections::hash_map::Entry;
         let mut registry = collectors();
         let handle = match registry.entry(heap) {
-            Entry::Vacant(entry) => entry.insert(CollectorHandle::start(heap, StartAttempt::First)),
+            Entry::Vacant(entry) => entry.insert(CollectorHandle::start(
+                heap,
+                std::sync::Arc::clone(&reclaim),
+                StartAttempt::First,
+            )),
             Entry::Occupied(entry) => {
                 let handle = entry.into_mut();
                 if let CollectorHandle::Inline = handle {
-                    *handle = CollectorHandle::start(heap, StartAttempt::Retry);
+                    *handle = CollectorHandle::start(
+                        heap,
+                        std::sync::Arc::clone(&reclaim),
+                        StartAttempt::Retry,
+                    );
                 }
                 handle
             }
@@ -591,7 +622,7 @@ pub(super) unsafe fn send_to_collector(heap: HeapIdentity, request: GcRequest) {
         }
     }
     // No registry lock spans heap marking, callbacks, or completion sends.
-    run_gc_request_inline(heap, request);
+    run_gc_request_inline(heap, &reclaim, request);
 }
 
 /// Remove `heap`'s collector at heap teardown and close its request channel:
@@ -1362,12 +1393,25 @@ fn concurrent_trace_mapped_veclike<const MAJOR: bool, const SYMBOLS: bool, E: Cl
 /// words in `job.gray` and `job.satb` must belong to that heap and stay live
 /// through start-of-cycle roots, marks, and barriers.
 pub(super) unsafe fn run_concurrent_mark(heap: HeapIdentity, job: ConcurrentMarkJob) {
+    // SAFETY: upheld by caller contract.
+    unsafe { run_concurrent_mark_with_reclaim(heap, None, job) };
+}
+
+pub(super) unsafe fn run_concurrent_mark_with_reclaim(
+    heap: HeapIdentity,
+    reclaim: Option<&std::sync::Arc<super::qsbr_reclaim::ReclaimRegistry>>,
+    job: ConcurrentMarkJob,
+) {
     if job.claims.major {
         // SAFETY: upheld by caller contract.
-        unsafe { run_concurrent_mark_impl::<true, true, LegacyClaims>(heap, job, LegacyClaims) };
+        unsafe {
+            run_concurrent_mark_impl::<true, true, LegacyClaims>(heap, reclaim, job, LegacyClaims)
+        };
     } else {
         // SAFETY: upheld by caller contract.
-        unsafe { run_concurrent_mark_impl::<false, false, LegacyClaims>(heap, job, LegacyClaims) };
+        unsafe {
+            run_concurrent_mark_impl::<false, false, LegacyClaims>(heap, reclaim, job, LegacyClaims)
+        };
     }
 }
 
@@ -1381,15 +1425,30 @@ pub(super) unsafe fn run_concurrent_mark_enabled(
     heap: HeapIdentity,
     job: EnabledConcurrentMarkJob,
 ) {
+    // SAFETY: upheld by caller contract.
+    unsafe { run_concurrent_mark_enabled_with_reclaim(heap, None, job) };
+}
+
+pub(super) unsafe fn run_concurrent_mark_enabled_with_reclaim(
+    heap: HeapIdentity,
+    reclaim: Option<&std::sync::Arc<super::qsbr_reclaim::ReclaimRegistry>>,
+    job: EnabledConcurrentMarkJob,
+) {
     // ON requires transitive bare-symbol handoff even in GEN0. This election
     // happens once, outside every classification and child-routing loop.
     if job.job.claims.major {
         // SAFETY: upheld by caller contract.
-        unsafe { run_concurrent_mark_impl::<true, true, EnabledClaims>(heap, job.job, job.claims) };
+        unsafe {
+            run_concurrent_mark_impl::<true, true, EnabledClaims>(
+                heap, reclaim, job.job, job.claims,
+            )
+        };
     } else {
         // SAFETY: upheld by caller contract.
         unsafe {
-            run_concurrent_mark_impl::<false, true, EnabledClaims>(heap, job.job, job.claims)
+            run_concurrent_mark_impl::<false, true, EnabledClaims>(
+                heap, reclaim, job.job, job.claims,
+            )
         };
     }
 }
@@ -1442,9 +1501,19 @@ fn route_snapshot_child<const MAJOR: bool, const SYMBOLS: bool, E: ClaimExtensio
 
 unsafe fn run_concurrent_mark_impl<const MAJOR: bool, const SYMBOLS: bool, E: ClaimExtension>(
     heap: HeapIdentity,
+    reclaim: Option<&std::sync::Arc<super::qsbr_reclaim::ReclaimRegistry>>,
     mut job: ConcurrentMarkJob,
     extension: E,
 ) {
+    // Register the concurrent marker with always-on QSBR/epoch reclamation
+    // BEFORE its first backing load (R1a / R1b), and pin across snapshot scans
+    // and active mark quanta. Dropping `marker_reclaim` before `job.exited.send`
+    // unpins and unregisters cleanly before final remark completes.
+    let mut marker_reclaim = reclaim.map(|reg| {
+        let mut p = reg.register_concurrent_marker();
+        p.enter_pin();
+        p
+    });
     let mut logs = WorkerMarkLogs::<E::Symbols>::default();
     use std::sync::atomic::Ordering;
     // LOAD-BEARING ORDER (task 01, vector-header claims): both start-snapshot
@@ -1609,6 +1678,18 @@ unsafe fn run_concurrent_mark_impl<const MAJOR: bool, const SYMBOLS: bool, E: Cl
             since_stop_check += 1;
             if since_stop_check >= STOP_CHECK_QUANTUM {
                 since_stop_check = 0;
+                // Refresh marker's QSBR epoch at chunk boundaries so long
+                // concurrent marks do not stall byte-only COW reclamation
+                // (R1d / R1g: queued `RetireTraceDescriptor`s retain their
+                // own cycle-scoped trace leases independently of chunk pins).
+                if let Some(p) = marker_reclaim.as_mut() {
+                    // SAFETY: chunk boundary between gray-queue pops; no raw
+                    // backing pointers are live in marker frames here.
+                    let mut safepoint = unsafe {
+                        super::qsbr_reclaim::QsbrSafepointScope::assume_no_live_backing_ptrs()
+                    };
+                    p.refresh_epoch_at_safepoint(&mut safepoint);
+                }
                 if job.stop.load(Ordering::Acquire) {
                     // SAFETY: `val` was just popped from `job.gray` in this cycle.
                     unsafe { job.gray.push(val) }; // not processed yet — hand it back too
@@ -1692,9 +1773,18 @@ unsafe fn run_concurrent_mark_impl<const MAJOR: bool, const SYMBOLS: bool, E: Cl
                 logs.note_symbol(val);
             }
         }
+        // Drain any queued `RetireTraceDescriptor`s (R1g: Value-bearing COW
+        // backings > 256 slots replaced during `ConcurrentRunning`), feeding
+        // their children into this cycle's mark worklist and discharging each
+        // descriptor's trace lease.
+        let drained_descriptors = reclaim.map_or(0, |reg| {
+            reg.drain_trace_descriptors(|child| {
+                route_snapshot_child::<MAJOR, SYMBOLS, E>(child, &mut job, &extension, &mut logs);
+            })
+        });
         // Fold the mutator's SATB log (overwritten children) into gray.
         let batch = job.satb.take_all().unwrap();
-        if batch.is_empty() {
+        if batch.is_empty() && drained_descriptors == 0 {
             // Tentatively drained. Advertise done; exit if the mutator asked.
             // Only this worker writes done during a job. A repeated idle pass
             // can read it without taking ownership of the mutator-polled line.
@@ -1704,6 +1794,12 @@ unsafe fn run_concurrent_mark_impl<const MAJOR: bool, const SYMBOLS: bool, E: Cl
             if job.stop.load(Ordering::Acquire) {
                 break 'mark;
             }
+            // Drop marker's per-chunk QSBR pin while parked idle so reclamation
+            // of byte-only backings and discharged entries never waits on idle
+            // naps; queued `RetireTraceDescriptor`s retain their trace leases.
+            if let Some(p) = marker_reclaim.as_mut() {
+                p.exit_pin();
+            }
             // Idle wait — short enough to react to new SATB quickly, long
             // enough not to peg a core. Fix B: interruptible — re-check `stop`
             // UNDER the wake lock before waiting: `join_concurrent_mark`
@@ -1712,12 +1808,17 @@ unsafe fn run_concurrent_mark_impl<const MAJOR: bool, const SYMBOLS: bool, E: Cl
             // waiting when the notify lands — a wakeup cannot be lost. The
             // timeout keeps the old 100us cadence as the SATB pickup backstop
             // (SATB pushes do not notify).
-            let (lock, cvar) = &*job.wake;
-            let guard = lock.lock().unwrap();
-            if !job.stop.load(Ordering::Acquire) {
-                let _ = cvar
-                    .wait_timeout(guard, std::time::Duration::from_micros(100))
-                    .unwrap();
+            {
+                let (lock, cvar) = &*job.wake;
+                let guard = lock.lock().unwrap();
+                if !job.stop.load(Ordering::Acquire) {
+                    let _ = cvar
+                        .wait_timeout(guard, std::time::Duration::from_micros(100))
+                        .unwrap();
+                }
+            }
+            if let Some(p) = marker_reclaim.as_mut() {
+                p.enter_pin();
             }
         } else {
             if job.done.load(Ordering::Relaxed) {
@@ -1728,6 +1829,9 @@ unsafe fn run_concurrent_mark_impl<const MAJOR: bool, const SYMBOLS: bool, E: Cl
             }
         }
     }
+    // Unpin and unregister the marker's QSBR slot before handing off the
+    // completion result to final remark.
+    drop(marker_reclaim);
     // Fix B: residual local gray (a mid-drain stop) joins the deferred
     // handoff; the termination fold routes both through the STW `mark_value`
     // drain. Empty on the normal (idle-stop) path.
@@ -1835,8 +1939,9 @@ unsafe fn sync_heap_tls_mirrors(root: *mut TaggedHeap) {
         TAGGED_HEAP_BARRIER_WINDOW.with(|w| w.set(window));
         TAGGED_HEAP_CONS_BARRIER_WINDOW.with(|w| w.set(heap.cons_barrier_window(window)));
         // This is the legitimate current loan, not the retained sibling root.
-        unsafe { heap.store.assume_init_ref() }
-            .publish_windows(heap.cons_barrier_window(window), window);
+        let store = unsafe { heap.store.assume_init_ref() };
+        store.publish_windows(heap.cons_barrier_window(window), window);
+        store.publish_itu_engaged(heap.is_itu_cons_engaged());
         heap.current_mutator_gc_mut().remembered_cache.fill(0);
     }
     clear_barrier_cache(&TAGGED_HEAP_SATB_CACHE);
@@ -2044,6 +2149,41 @@ unsafe fn attach_store_protocol(root: std::ptr::NonNull<TaggedHeap>) {
 }
 
 impl TaggedHeap {
+    /// Whether any `CollectionReads` observation certificate (memo or pinned)
+    /// or active capture is currently live against this heap's canonical
+    /// `ObservationWorld`.
+    #[cold]
+    pub fn has_live_observation_certificates(&self) -> bool {
+        self._satb_layout_reserve
+            .existing_observations()
+            .is_some_and(|owner| owner.has_live_certificates())
+    }
+
+    /// Whether any non-memo (`CertificateHolder::Pinned`) `CollectionReads`
+    /// certificate or active capture is currently live against this heap's
+    /// canonical `ObservationWorld`.
+    #[cold]
+    pub fn has_live_pinned_observation_certificates(&self) -> bool {
+        self._satb_layout_reserve
+            .existing_observations()
+            .is_some_and(|owner| owner.has_live_pinned_certificates())
+    }
+
+    /// Breakdown of live `CollectionReads` certificates by holder class against
+    /// this heap's canonical `ObservationWorld` for post-release structural
+    /// diagnostics.
+    #[cold]
+    pub fn live_observation_certificate_holders(
+        &self,
+    ) -> crate::tagged::collection_reads::LiveCertificateHolders {
+        self._satb_layout_reserve
+            .existing_observations()
+            .map_or_else(
+                crate::tagged::collection_reads::LiveCertificateHolders::default,
+                |owner| owner.live_certificate_holders(),
+            )
+    }
+
     /// Called through a legitimate loan before collector admission or Drop.
     /// Displaced heaps also retire their inline home before storage is freed.
     pub(super) fn detach_store_protocol(&self) {
@@ -2077,7 +2217,9 @@ impl TaggedHeap {
                 self.store.as_mut_ptr(),
                 std::ptr::NonNull::new_unchecked(destination),
             );
-            self.store.assume_init_ref().publish_windows(cons, window);
+            let store = self.store.assume_init_ref();
+            store.publish_windows(cons, window);
+            store.publish_itu_engaged(self.is_itu_cons_engaged());
         }
     }
 
@@ -2144,6 +2286,13 @@ impl Drop for StoppedWorldEntry {
 #[doc(hidden)]
 pub fn current_tagged_heap_identity() -> Option<usize> {
     TAGGED_HEAP_ID.with(Cell::get)
+}
+
+/// Whether the heap installed on this thread is running a concurrent mark.
+pub(crate) fn current_heap_concurrent_mark_active() -> bool {
+    TAGGED_HEAP_CONCURRENT_ACTIVE
+        .try_with(Cell::get)
+        .unwrap_or(false)
 }
 
 /// Whether the allocation slot currently names the armed per-thread test
@@ -2408,6 +2557,22 @@ pub unsafe fn with_tagged_heap<R>(f: impl FnOnce(&mut TaggedHeap) -> R) -> R {
     })
 }
 
+/// Return a raw pointer to the currently installed heap's inline `StoreState`,
+/// or null if no heap is installed on this thread. Used by `set_cons_car` /
+/// `set_cons_cdr` so their hot paths inline without a closure call frame.
+#[inline(always)]
+pub(in crate::tagged) fn current_heap_store_state_ptr()
+-> *const super::super::collection_reads::StoreState {
+    let heap = TAGGED_HEAP.with(Cell::get);
+    if heap.is_null() {
+        std::ptr::null()
+    } else {
+        // SAFETY: installation initializes the inline protocol before publishing
+        // TLS. No callback or safepoint changes installation during a slot store.
+        unsafe { std::ptr::addr_of!((*heap).store).cast() }
+    }
+}
+
 /// The shared store entry: one const-initialized heap TLS load, then inline
 /// scalar fields at fixed offsets. A null installation is supported by native
 /// symbol stores and admission tests; its outlined path never installs a heap.
@@ -2432,6 +2597,7 @@ fn store_without_heap<R>(f: impl FnOnce(&super::super::collection_reads::StoreSt
         // infer a live GEN1 heap from such a cons-window mirror.
         store.heap.set(std::ptr::null_mut());
         store.publish_windows(BarrierWindow::NONE, BarrierWindow::NONE);
+        store.publish_itu_engaged(false);
         f(store)
     })
 }
@@ -2700,7 +2866,7 @@ fn note_cons_write_slow(
 /// Memory ordering (Dekker store-load fence pair, sound under concurrent
 /// mutators and TSan):
 /// - Writer (`finish_cons_store_in_store` -> `note_mapped_cons_write_post_store`):
-///   1. Executes `ConsCell::set_car`/`set_cdr` (atomic `Release` store).
+///   1. Executes `store_cons_slot`'s private atomic `Release` store.
 ///   2. Executes `fence(SeqCst)`.
 ///   3. Loads both Bloom slots (`Relaxed`, ordered after `fence(SeqCst)`).
 ///   4. If both bits are set, bumps `DISPLAY_WATCHED_MAPPED_CONS_EPOCH` with `Release`.
@@ -2767,7 +2933,7 @@ pub fn display_watched_mapped_cons_epoch() -> u64 {
 }
 
 /// Post-store notification for real-window (including mapped pdump) cons
-/// mutations. Must run AFTER `ConsCell::set_car` / `set_cdr` so a concurrent
+/// mutations. Must run AFTER `store_cons_slot`'s atomic `Release` store so a concurrent
 /// reader observing the bumped epoch via `Acquire` is guaranteed to observe the
 /// newly stored value.
 #[cold]
@@ -3262,16 +3428,16 @@ mod mapped_display_cons_ordering_tests {
 
     /// Concurrent TSan stress test for the Dekker `SeqCst` fence pair and
     /// post-store `Release`/`Acquire` epoch protocol between a writer running
-    /// `ConsCell::set_cdr` + `note_mapped_cons_write_post_store` and a reader
+    /// `store_cons_slot` + `note_mapped_cons_write_post_store` and a reader
     /// running `display_watched_mapped_cons_epoch` + `watch_mapped_display_cons_addr`
     /// + `ConsCell::load_cdr` + epoch re-check.
     #[test]
     fn mapped_display_cons_post_store_epoch_never_caches_stale_value() {
         const ITERS: i64 = 4_000;
-        let cell = Box::new(AlignedCons(ConsCell {
-            car: crate::tagged::header::ConsWord::new(TaggedValue::NIL),
-            cdr_or_next: crate::tagged::header::ConsCdrWord::new(TaggedValue::fixnum(0)),
-        }));
+        let cell = Box::new(AlignedCons(ConsCell::new_unattached_for_test(
+            TaggedValue::NIL,
+            TaggedValue::fixnum(0),
+        )));
         let raw_ptr = Box::into_raw(cell) as usize;
         assert_eq!(raw_ptr & crate::tagged::value::TAG_MASK, 0);
         let done = Arc::new(AtomicBool::new(false));
@@ -3285,8 +3451,10 @@ mod mapped_display_cons_ordering_tests {
             let owner = unsafe { TaggedValue::from_bits(raw_ptr | crate::tagged::value::TAG_CONS) };
             for i in 1..=ITERS {
                 // SAFETY: `raw_ptr` points to the live boxed `ConsCell` and
-                // `set_cdr` uses atomic Release ordering.
-                unsafe { (*(raw_ptr as *const ConsCell)).set_cdr(TaggedValue::fixnum(i)) };
+                // `store_cdr_for_gc_test` uses atomic Release ordering.
+                unsafe {
+                    (*(raw_ptr as *const ConsCell)).store_cdr_for_gc_test(TaggedValue::fixnum(i))
+                };
                 note_mapped_cons_write_post_store(owner);
                 published_writer.store(i as u64, Ordering::Release);
             }

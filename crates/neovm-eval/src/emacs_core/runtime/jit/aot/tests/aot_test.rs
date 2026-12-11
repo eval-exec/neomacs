@@ -1650,7 +1650,7 @@ fn build_and_link_preload_writes_v2_prekey_manifest() {
     }
 
     let dir = tempfile::tempdir().expect("tempdir");
-    build_and_link_preload(&ev, dir.path()).expect("build_and_link_preload");
+    build_and_link_preload(&mut ev, dir.path()).expect("build_and_link_preload");
     let text =
         std::fs::read_to_string(dir.path().join(PRELOAD_MANIFEST_NAME)).expect("manifest written");
     let parsed = parse_preload_manifest(&text);
@@ -2057,7 +2057,7 @@ fn pgo_drain_cap_bounds_count_and_exists_skips() {
 
     // CAP=1 → exactly ONE .so emitted (the shutdown-budget lever).
     assert_eq!(
-        drain_aot_pgo_to_dir(&c, dir.path(), 1),
+        drain_aot_pgo_to_dir(&mut c, dir.path(), 1),
         1,
         "cap=1 bounds emit"
     );
@@ -2065,7 +2065,7 @@ fn pgo_drain_cap_bounds_count_and_exists_skips() {
 
     // CAP high → the remaining leaf emits; the first is `.exists()`-skipped (no dup).
     assert_eq!(
-        drain_aot_pgo_to_dir(&c, dir.path(), 128),
+        drain_aot_pgo_to_dir(&mut c, dir.path(), 128),
         1,
         "second drain emits only the not-yet-persisted leaf"
     );
@@ -2077,7 +2077,7 @@ fn pgo_drain_cap_bounds_count_and_exists_skips() {
 
     // A THIRD drain is a full no-op (both `.exists()`).
     assert_eq!(
-        drain_aot_pgo_to_dir(&c, dir.path(), 128),
+        drain_aot_pgo_to_dir(&mut c, dir.path(), 128),
         0,
         ".exists() skip → re-drain no-op"
     );
@@ -2117,7 +2117,7 @@ fn pgo_jit_set_and_wrapper_default_off() {
     // Default-off wrapper: NEOVM_AOT_PGO unset → drain_aot_pgo is a no-op even
     // though a hot leaf exists; the testable core WOULD have drained it.
     assert_eq!(
-        drain_aot_pgo(&c),
+        drain_aot_pgo(&mut c),
         0,
         "wrapper no-op when NEOVM_AOT_PGO unset"
     );
@@ -2127,7 +2127,7 @@ fn pgo_jit_set_and_wrapper_default_off() {
         "no surprise cache files by default"
     );
     assert_eq!(
-        drain_aot_pgo_to_dir(&c, dir.path(), 128),
+        drain_aot_pgo_to_dir(&mut c, dir.path(), 128),
         1,
         "the core drains the same hot leaf when explicitly targeted"
     );

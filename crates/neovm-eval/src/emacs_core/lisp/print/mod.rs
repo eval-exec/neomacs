@@ -53,10 +53,7 @@ use std::fmt::Write as _;
 use self::string_format::format_lisp_string_bytes_emacs;
 use neovm_edit::buffer::EmacsBytePos;
 use neovm_text::emacs_core::chartable::{bool_vector_length, char_table_external_slots};
-use neovm_value::intern::{
-    SymId, intern, lookup_interned_lisp_string, resolve_sym, resolve_sym_lisp_string,
-    symbol_name_confusing,
-};
+use neovm_value::intern::{SymId, intern, resolve_sym, symbol_name_confusing};
 use neovm_value::value::{
     HashKey, HashTableTest, LispHashTable, StringTextPropertyRun, Value,
     get_string_text_properties_for_value, list_to_vec,
@@ -1220,9 +1217,9 @@ fn is_print_circle_candidate(value: &Value, print_gensym: bool) -> bool {
         ValueKind::Veclike(VecLikeType::ByteCode) => true,
         ValueKind::String => string_print_circle_candidate(value),
         ValueKind::Symbol(id) if print_gensym => {
-            // Uninterned symbols only
-            let name = resolve_sym_lisp_string(id);
-            lookup_interned_lisp_string(name) != Some(id)
+            // Uninterned symbols only (canonical check avoids interning atoms
+            // for HeapOnly gensyms).
+            !neovm_value::intern::is_canonical_id(id)
         }
         ValueKind::Unbound => print_gensym,
         _ => false,
@@ -1236,10 +1233,7 @@ fn string_print_circle_candidate(value: &Value) -> bool {
 fn is_uninterned_symbol(value: &Value) -> bool {
     match value.kind() {
         ValueKind::Unbound => true,
-        ValueKind::Symbol(id) => {
-            let name = resolve_sym_lisp_string(id);
-            lookup_interned_lisp_string(name) != Some(id)
-        }
+        ValueKind::Symbol(id) => !neovm_value::intern::is_canonical_id(id),
         _ => false,
     }
 }
@@ -3976,8 +3970,7 @@ fn symbol_bytes(id: neovm_value::intern::SymId, options: PrintOptions) -> Vec<u8
     // have mutated in place since.
     // GNU print.c:2492-2494 consults interned status only for a gensym prefix.
     // Preserve atom identity when needed; visible mutable spelling stays below.
-    let needs_gensym_prefix = options.print_gensym
-        && lookup_interned_lisp_string(resolve_sym_lisp_string(id)) != Some(id);
+    let needs_gensym_prefix = options.print_gensym && !neovm_value::intern::is_canonical_id(id);
     let visible_name = neovm_value::intern::resolve_lisp_visible_symbol_name(id);
     let name = visible_name.text();
     let mut out = Vec::new();

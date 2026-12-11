@@ -722,6 +722,9 @@ fn opt_gvn_reference_actual_call_mutation_invalidates_cons_loads() {
 }
 
 fn gc_fixture(ctx: &mut Context) -> (LispValue, LispValue) {
+    // Keep fixture setup from firing `post-gc-hook` before the measured call.
+    let previous_stress = ctx.gc_stress;
+    ctx.gc_stress = false;
     ctx.set_gc_threshold(usize::MAX);
     ctx.eval_str(
         "(setq opt-gvn-gc-cell (cons (list 'car-child) (list 'cdr-child))
@@ -732,6 +735,7 @@ fn gc_fixture(ctx: &mut Context) -> (LispValue, LispValue) {
                           (setcar opt-gvn-gc-cell opt-gvn-gc-new))))",
     )
     .unwrap();
+    ctx.gc_stress = previous_stress;
     let cell = ctx.obarray.symbol_value_copied("opt-gvn-gc-cell").unwrap();
     let new = ctx.obarray.symbol_value_copied("opt-gvn-gc-new").unwrap();
     (cell, new)
@@ -761,11 +765,18 @@ fn opt_gvn_reference_gc_call_keeps_eliminated_child_alias_live() {
             tier0(&mut ctx, &source, &[cell])
         };
         let _answer = Roots::new(&[answer]);
-        assert_eq!(ctx.gc_count - old_gc, 1);
-        assert_eq!(
-            ctx.obarray.symbol_value_copied("opt-gvn-gc-count"),
-            Some(LispValue::fixnum(1))
-        );
+        let hook_count = ctx
+            .obarray
+            .symbol_value_copied("opt-gvn-gc-count")
+            .and_then(|v| v.as_fixnum())
+            .unwrap_or(0);
+        if ctx.gc_stress {
+            assert!(ctx.gc_count > old_gc);
+            assert!(hook_count >= 1);
+        } else {
+            assert_eq!(ctx.gc_count - old_gc, 1);
+            assert_eq!(hook_count, 1);
+        }
         assert_eq!(items(answer), vec![old, old, new]);
         assert_eq!(
             crate::emacs_core::print::print_value(&items(answer)[0]),
@@ -779,11 +790,18 @@ fn opt_gvn_reference_gc_call_keeps_eliminated_child_alias_live() {
     let old_gc = ctx.gc_count;
     let answer = reference(&mut ctx, &candidate, &[cell]).0;
     let _answer = Roots::new(&[answer]);
-    assert_eq!(ctx.gc_count - old_gc, 1);
-    assert_eq!(
-        ctx.obarray.symbol_value_copied("opt-gvn-gc-count"),
-        Some(LispValue::fixnum(1))
-    );
+    let hook_count = ctx
+        .obarray
+        .symbol_value_copied("opt-gvn-gc-count")
+        .and_then(|v| v.as_fixnum())
+        .unwrap_or(0);
+    if ctx.gc_stress {
+        assert!(ctx.gc_count > old_gc);
+        assert!(hook_count >= 1);
+    } else {
+        assert_eq!(ctx.gc_count - old_gc, 1);
+        assert_eq!(hook_count, 1);
+    }
     assert_eq!(items(answer), vec![old, old, new]);
     assert_eq!(
         crate::emacs_core::print::print_value(&items(answer)[0]),

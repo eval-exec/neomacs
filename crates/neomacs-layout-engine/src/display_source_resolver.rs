@@ -21,16 +21,19 @@ use crate::display_source::{
 };
 use crate::display_spec::{DisplayImageDimensionEnvironment, DisplayImageSliceSpec};
 use crate::display_spec::{
-    DisplaySpecHead, DisplayVideoReference, parse_display_image_layout,
+    DisplaySpecHead, DisplayVideoReference, parse_display_image_layout_with_colors,
     parse_display_surface_source_layout, parse_display_video_layout, parse_display_webkit_layout,
 };
-use crate::font::metrics::FontMetricsService;
+use crate::font::metrics::{
+    FontMetricsService, image_font_for_face, image_font_for_spec, image_font_or_diagnose,
+};
 use crate::frame_face_arena::FrameFaceAttempt;
 use crate::neovm_bridge::{
     BufferFaceRemapping, FaceResolver, LayoutBufferView, OrderedFaceSources, ResolvedFace,
 };
 use crate::types::WindowParams;
 use crate::unicode::decode_utf8;
+use neomacs_display_protocol::ImageFaceFont;
 use neomacs_display_protocol::face::BasicFaceId;
 use neomacs_display_protocol::types::FaceId;
 use neovm_core::buffer::CharPos0;
@@ -123,7 +126,7 @@ pub(crate) struct DisplaySourceResolveParams<'a> {
     face_basis: DisplaySourceFaceBasis<'a>,
     display_host: Option<&'a dyn DisplayHost>,
     image_scale_environment: ImageScaleEnvironment,
-    resolve_images_sync: bool,
+    pending_sync_images: Option<&'a crate::types::PendingSyncImageQueue>,
 }
 
 impl<'a> DisplaySourceResolveParams<'a> {
@@ -135,8 +138,11 @@ impl<'a> DisplaySourceResolveParams<'a> {
         self
     }
 
-    pub(crate) fn with_resolve_images_sync(mut self, enabled: bool) -> Self {
-        self.resolve_images_sync = enabled;
+    pub(crate) fn with_pending_sync_images(
+        mut self,
+        queue: Option<&'a crate::types::PendingSyncImageQueue>,
+    ) -> Self {
+        self.pending_sync_images = queue;
         self
     }
 
@@ -150,7 +156,7 @@ impl<'a> DisplaySourceResolveParams<'a> {
             face_basis,
             display_host,
             image_scale_environment,
-            resolve_images_sync: false,
+            pending_sync_images: None,
         }
     }
 
@@ -166,8 +172,8 @@ impl<'a> DisplaySourceResolveParams<'a> {
         self.image_scale_environment
     }
 
-    fn resolve_images_sync(self) -> bool {
-        self.resolve_images_sync
+    fn pending_sync_images(self) -> Option<&'a crate::types::PendingSyncImageQueue> {
+        self.pending_sync_images
     }
 }
 
@@ -240,14 +246,17 @@ impl DisplaySourceResolveState {
             self.structural_face_lookups += 1;
             self.nested_face_captures += 1;
         }
-        let (entry, reads) = neovm_core::tagged::collection_reads::capture(|| {
-            self.face_cache
-                .get_key_value(&DisplayFaceCacheKey {
-                    base_face_id,
-                    face_value: *face_value,
-                })
-                .map(|(key, id)| (key.face_value.bits(), *id))
-        });
+        let (entry, reads) = neovm_core::tagged::collection_reads::capture_for_memo(
+            neovm_core::tagged::collection_reads::ReleasableMemoKind::Layout,
+            || {
+                self.face_cache
+                    .get_key_value(&DisplayFaceCacheKey {
+                        base_face_id,
+                        face_value: *face_value,
+                    })
+                    .map(|(key, id)| (key.face_value.bits(), *id))
+            },
+        );
         // Alternating face spans across a rich viewport commonly revisit a
         // bounded working set of face plists. Retain observed pointer hits
         // (up to `MAX_OBSERVED_FACE_LOOKUPS`) so revisiting another span reuses
@@ -513,12 +522,14 @@ pub(crate) fn resolve_display_replacement(
     replacement: &DisplayMediaReplacementProperty,
     display_host: Option<&dyn DisplayHost>,
     resolved_face: &ResolvedFace,
+    font: Option<ImageFaceFont>,
     fallback_metrics: DisplayRowFallbackMetrics,
     image_scale_environment: ImageScaleEnvironment,
     image_slice: Option<DisplayImageSliceSpec>,
     frame_foreground: u32,
     frame_background: u32,
-    resolve_images_sync: bool,
+    platform_colors: &std::sync::Arc<neomacs_display_protocol::PlatformColorMap>,
+    pending_sync_images: Option<&crate::types::PendingSyncImageQueue>,
 ) -> Option<ResolvedDisplayReplacement> {
     if let Some(media) = replacement.direct_replacement() {
         return Some(resolved_media_replacement(media));
@@ -528,12 +539,14 @@ pub(crate) fn resolve_display_replacement(
         &display_prop,
         display_host,
         resolved_face,
+        font,
         fallback_metrics,
         image_scale_environment,
         image_slice,
         frame_foreground,
         frame_background,
-        resolve_images_sync,
+        platform_colors,
+        pending_sync_images,
     )
     .filter(|media| replacement.accepts_media_replacement(media))
     {
@@ -552,24 +565,28 @@ impl DisplayReplacementMediaSourceItem {
         replacement: &DisplayMediaReplacementProperty,
         display_host: Option<&dyn DisplayHost>,
         active_face_state: &DisplayRowActiveFaceState,
+        font: Option<ImageFaceFont>,
         fallback_metrics: DisplayRowFallbackMetrics,
         image_scale_environment: ImageScaleEnvironment,
         image_slice: Option<DisplayImageSliceSpec>,
         frame_foreground: u32,
         frame_background: u32,
-        resolve_images_sync: bool,
+        platform_colors: &std::sync::Arc<neomacs_display_protocol::PlatformColorMap>,
+        pending_sync_images: Option<&crate::types::PendingSyncImageQueue>,
     ) -> Option<DisplayReplacementMediaSourceResolution> {
         match resolve_display_replacement(
             display_prop,
             replacement,
             display_host,
             active_face_state.resolved_face(),
+            font,
             fallback_metrics,
             image_scale_environment,
             image_slice,
             frame_foreground,
             frame_background,
-            resolve_images_sync,
+            platform_colors,
+            pending_sync_images,
         )? {
             ResolvedDisplayReplacement::Media(media) => {
                 Some(DisplayReplacementMediaSourceResolution::Media(Self::new(
@@ -658,12 +675,18 @@ impl<'a, 'source> DisplayPropertyReplacementSourceResolveRequest<'a, 'source> {
                         replacement,
                         self.display_host,
                         self.active_face_state,
+                        image_font_or_diagnose(image_font_for_spec(
+                            spec,
+                            self.font_metrics.as_mut(),
+                            self.active_face_state.resolved_face(),
+                        ))?,
                         fallback_metrics,
                         self.params.image_scale_environment,
                         *image_slice,
                         self.params.frame_foreground,
                         self.params.frame_background,
-                        self.params.resolve_images_sync,
+                        &self.params.platform_colors,
+                        self.params.pending_sync_images.as_ref(),
                     )?;
                     let kind = match resolution {
                         DisplayReplacementMediaSourceResolution::Media(item) => {
@@ -698,6 +721,15 @@ impl<'a, 'source> DisplayPropertyReplacementSourceResolveRequest<'a, 'source> {
                     .display_replacement_stretch_source_char_width(self.font_metrics, display_ch);
                 DisplayPropertyReplacementSourceInputs::empty()
                     .with_stretch_display_char_width_px(display_char_width)
+                    .with_image_font(if self.params.space_image_catalog.is_some()
+                        && crate::display_pixel_calc::PixelCalcImageSizes::contains_image_operand(&replacement_value) {
+                        Some(image_font_or_diagnose(image_font_for_face(
+                            self.font_metrics.as_mut(), self.active_face_state.resolved_face(),
+                        ))?)
+                    } else {
+                        // Numeric and non-window stretches never require an image font.
+                        None
+                    })
             }
             DisplayReplacementProperty::Media(media_replacement) => {
                 let media = DisplayReplacementMediaSourceItem::resolve_display_property(
@@ -705,12 +737,18 @@ impl<'a, 'source> DisplayPropertyReplacementSourceResolveRequest<'a, 'source> {
                     media_replacement,
                     self.display_host,
                     self.active_face_state,
+                    image_font_or_diagnose(image_font_for_spec(
+                        &replacement_value,
+                        self.font_metrics.as_mut(),
+                        self.active_face_state.resolved_face(),
+                    ))?,
                     fallback_metrics,
                     self.params.image_scale_environment,
                     display_property.image_slice(),
                     self.params.frame_foreground,
                     self.params.frame_background,
-                    self.params.resolve_images_sync,
+                    &self.params.platform_colors,
+                    self.params.pending_sync_images.as_ref(),
                 )?;
                 DisplayPropertyReplacementSourceInputs::empty().with_media(media)
             }
@@ -808,6 +846,7 @@ impl DisplaySourceFaceScope {
 }
 
 pub(crate) struct DisplaySourcePropertyResolver<'a> {
+    font_metrics: Option<&'a mut FontMetricsService>,
     face_scope: DisplaySourceFaceScope,
     params: DisplaySourceResolveParams<'a>,
     state: &'a mut DisplaySourceResolveState,
@@ -858,12 +897,18 @@ impl<'a> DisplaySourcePropertyResolver<'a> {
         let face_basis = params.face_basis();
         state.remember_face(face_basis.base_face_id(), face_basis.base_face());
         Self {
+            font_metrics: None,
             face_scope,
             params,
             state,
             face_ids,
             pending_faces,
         }
+    }
+
+    pub(crate) fn with_font_metrics(mut self, service: Option<&'a mut FontMetricsService>) -> Self {
+        self.font_metrics = service;
+        self
     }
 
     fn resolve_item_layout(&mut self, item: &mut DisplayItem) {
@@ -1153,28 +1198,37 @@ impl DisplayItemFaceResolver for DisplaySourcePropertyResolver<'_> {
         let face_basis = self.params.face_basis();
         let fallback = face_basis.fallback_metrics();
         let resolved_face = self.state.resolved_face_for(face, face_basis.base_face());
+        let font = image_font_or_diagnose(image_font_for_spec(
+            &display_prop,
+            self.font_metrics.as_deref_mut(),
+            &resolved_face,
+        ))?;
         // The basis's canonical face is the frame's `default` face: its
         // foreground/background are GNU's FRAME_FOREGROUND_PIXEL and
         // FRAME_BACKGROUND_PIXEL, while `resolved_face` is the face this image
         // happens to be displayed under.
         let frame_foreground = face_basis.canonical_face().fg;
         let frame_background = face_basis.canonical_face().bg;
+        let platform_colors = face_basis.face_resolver().platform_colors_arc();
         resolve_display_property_media(
             &display_prop,
             self.params.display_host(),
             &resolved_face,
+            font,
             fallback,
             self.params.image_scale_environment(),
             image_slice,
             frame_foreground,
             frame_background,
-            self.params.resolve_images_sync(),
+            &platform_colors,
+            self.params.pending_sync_images(),
         )
     }
 }
 
 /// Resolve into storage owned by the row loop. In particular, the item layout
 /// is adjusted in place instead of returning a second large item aggregate.
+#[cfg(test)]
 pub(crate) fn resolve_next_display_source_item_into(
     source: &mut impl DisplayItemSource,
     face_scope: DisplaySourceFaceScope,
@@ -1183,6 +1237,20 @@ pub(crate) fn resolve_next_display_source_item_into(
     face_ids: &mut FrameFaceAttempt,
     output: &mut ResolvedDisplaySourceItem,
 ) {
+    resolve_next_display_source_item_into_with_font_metrics(
+        source, face_scope, params, state, face_ids, output, None,
+    );
+}
+
+pub(crate) fn resolve_next_display_source_item_into_with_font_metrics(
+    source: &mut impl DisplayItemSource,
+    face_scope: DisplaySourceFaceScope,
+    params: DisplaySourceResolveParams<'_>,
+    state: &mut DisplaySourceResolveState,
+    face_ids: &mut FrameFaceAttempt,
+    output: &mut ResolvedDisplaySourceItem,
+    font_metrics: Option<&mut FontMetricsService>,
+) {
     output.clear();
     let mut resolver = DisplaySourcePropertyResolver::with_scope(
         face_scope,
@@ -1190,7 +1258,8 @@ pub(crate) fn resolve_next_display_source_item_into(
         state,
         face_ids,
         &mut output.pending_faces,
-    );
+    )
+    .with_font_metrics(font_metrics);
     let mut context = DisplaySourceContext::with_face_resolver_and_non_text_area_sink(
         &mut resolver,
         &mut output.pending_non_text_area,
@@ -1218,7 +1287,7 @@ pub(crate) fn resolve_next_display_source_item(
     output
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(crate) struct DisplayMediaResolveParams<'a> {
     pub(crate) display_host: &'a dyn DisplayHost,
     /// The face this image is displayed under; a specification's `:foreground`
@@ -1231,20 +1300,22 @@ pub(crate) struct DisplayMediaResolveParams<'a> {
     /// GNU's `FRAME_BACKGROUND_PIXEL`: the frame's `background-color`, equal to
     /// the `default` face's background (src/image.c:10092-10118).
     pub(crate) frame_background: u32,
+    pub(crate) platform_colors: &'a std::sync::Arc<neomacs_display_protocol::PlatformColorMap>,
     pub(crate) fallback_metrics: DisplayRowFallbackMetrics,
     pub(crate) image_scale_environment: ImageScaleEnvironment,
     pub(crate) image_dimension_environment: DisplayImageDimensionEnvironment,
+    pub(crate) font: Option<ImageFaceFont>,
     pub(crate) image_slice: Option<DisplayImageSliceSpec>,
-    pub(crate) resolve_images_sync: bool,
+    pub(crate) pending_sync_images: Option<&'a crate::types::PendingSyncImageQueue>,
 }
 
 pub(crate) fn resolve_display_media_property(
     display_prop: &Value,
     params: DisplayMediaResolveParams<'_>,
 ) -> Option<DisplayMediaReplacement> {
-    resolve_image_display_property(display_prop, params)
-        .or_else(|| resolve_video_display_property(display_prop, params))
-        .or_else(|| resolve_webkit_display_property(display_prop, params))
+    resolve_image_display_property(display_prop, params.clone())
+        .or_else(|| resolve_video_display_property(display_prop, params.clone()))
+        .or_else(|| resolve_webkit_display_property(display_prop, params.clone()))
         .or_else(|| resolve_surface_display_property(display_prop, params))
 }
 
@@ -1252,40 +1323,35 @@ fn resolve_image_display_property(
     display_prop: &Value,
     params: DisplayMediaResolveParams<'_>,
 ) -> Option<DisplayMediaReplacement> {
-    let spec = parse_display_image_layout(
+    let spec = parse_display_image_layout_with_colors(
         display_prop,
         params.default_fg,
         params.default_bg,
         params.frame_foreground,
         params.frame_background,
+        params.platform_colors,
+    )?;
+    // An editor image without a certified face font is unavailable, never standalone.
+    let font = image_font_or_diagnose(
+        params
+            .font
+            .ok_or(crate::font::metrics::ImageFontUnavailable::NoOpenedFont),
     )?;
     let ascent = spec.ascent;
     let margin = spec.margin;
     let request = spec.into_resolve_request(
         params.image_scale_environment,
         params.image_dimension_environment,
+        font,
     );
     let limit = params.image_scale_environment.size_limit();
     let catalog = params.display_host.image_catalog()?;
-    let lookup = if params.resolve_images_sync {
+    let lookup = if let Some(queue) = params.pending_sync_images {
         let lookup = catalog.lookup(request.clone(), limit);
-        if matches!(
-            lookup,
-            neovm_core::emacs_core::image_catalog::ImageLookup::Pending(_)
-        ) {
-            match params.display_host.resolve_image_sync(request, limit) {
-                neovm_core::emacs_core::image_catalog::ImageSyncResolution::Ready(ready) => {
-                    neovm_core::emacs_core::image_catalog::ImageLookup::Ready(ready)
-                }
-                neovm_core::emacs_core::image_catalog::ImageSyncResolution::LoadFailed(failed) => {
-                    neovm_core::emacs_core::image_catalog::ImageLookup::Failed(failed)
-                }
-                neovm_core::emacs_core::image_catalog::ImageSyncResolution::TimedOut { .. }
-                | neovm_core::emacs_core::image_catalog::ImageSyncResolution::Unsupported => lookup,
-            }
-        } else {
-            lookup
+        if let neovm_core::emacs_core::image_catalog::ImageLookup::Pending(pending) = &lookup {
+            queue.record(pending.load(), request, limit);
         }
+        lookup
     } else {
         catalog.lookup(request, limit)
     };
@@ -1449,7 +1515,7 @@ fn resolve_surface_display_property(
     if let Some(channel_value) = spec.channel0_value {
         // A named-but-unresolvable channel keeps the surface unresolved
         // (blank) rather than silently rendering with a black channel.
-        spec.request.channel0 = Some(resolve_surface_channel(&channel_value, params)?);
+        spec.request.channel0 = Some(resolve_surface_channel(&channel_value, params.clone())?);
     }
     let resolved = params
         .display_host
@@ -1474,16 +1540,24 @@ fn resolve_surface_channel(
         return Some((SurfaceChannelKind::Surface, id));
     }
     if DisplaySpecHead::Image.is_head_of(value) {
-        let spec = parse_display_image_layout(
+        let spec = parse_display_image_layout_with_colors(
             value,
             params.default_fg,
             params.default_bg,
             params.frame_foreground,
             params.frame_background,
+            params.platform_colors,
+        )?;
+        let font = image_font_or_diagnose(
+            params
+                .font
+                .clone()
+                .ok_or(crate::font::metrics::ImageFontUnavailable::NoOpenedFont),
         )?;
         let request = spec.into_resolve_request(
             params.image_scale_environment,
             params.image_dimension_environment,
+            font,
         );
         let lookup = params
             .display_host
@@ -1521,12 +1595,14 @@ pub(crate) fn resolve_display_property_media(
     display_prop: &Value,
     display_host: Option<&dyn DisplayHost>,
     resolved_face: &ResolvedFace,
+    font: Option<ImageFaceFont>,
     fallback_metrics: DisplayRowFallbackMetrics,
     image_scale_environment: ImageScaleEnvironment,
     image_slice: Option<DisplayImageSliceSpec>,
     frame_foreground: u32,
     frame_background: u32,
-    resolve_images_sync: bool,
+    platform_colors: &std::sync::Arc<neomacs_display_protocol::PlatformColorMap>,
+    pending_sync_images: Option<&crate::types::PendingSyncImageQueue>,
 ) -> Option<DisplayMediaReplacement> {
     let face_metrics = display_media_face_metrics(resolved_face, fallback_metrics);
     let font_size = if resolved_face.font_size.is_finite() && resolved_face.font_size > 0.0 {
@@ -1542,15 +1618,17 @@ pub(crate) fn resolve_display_property_media(
             default_bg: resolved_face.bg,
             frame_foreground,
             frame_background,
+            platform_colors,
             fallback_metrics: face_metrics,
             image_scale_environment,
+            font,
             image_dimension_environment: DisplayImageDimensionEnvironment::new(
                 font_size,
                 face_metrics.row_height(),
                 face_metrics.char_width(),
             ),
             image_slice,
-            resolve_images_sync,
+            pending_sync_images,
         },
     )?;
     let box_expansion = if resolved_face.box_type != 0 {
@@ -1597,6 +1675,7 @@ pub(crate) fn same_resolved_face(lhs: &ResolvedFace, rhs: &ResolvedFace) -> bool
         && lhs.bg == rhs.bg
         && lhs.font_family == rhs.font_family
         && lhs.font_foundry == rhs.font_foundry
+        && lhs.font_fontset == rhs.font_fontset
         && lhs.font_weight == rhs.font_weight
         && lhs.font_slant == rhs.font_slant
         && lhs.font_width == rhs.font_width

@@ -79,21 +79,27 @@ pub(crate) fn position_buffer_rows(
         {
             // Overlay insertions carry glyph provenance, do not consume buffer
             // positions or add ordinary buffer point cells, and publish
-            // `OverlayString` goal stops at their buffer anchor (matching
+            // per-glyph `OverlayString` hit slots + `(STRING . CHARPOS)`
+            // entries at their buffer anchor (sharing the same helpers as
             // `display_row/overlay_string.rs`).
             if matches!(slot.source(), DisplaySourcePosition::LispString { .. }) {
                 if let Some(anchor) = overlay_anchor
                     && slot.width_px() > 0.0
                 {
-                    geometry.push_text_overlay_string_point(
-                        LispCharPos1::from_one_based_usize(anchor.get() + 1),
+                    let buffer_pos = LispCharPos1::from_one_based_usize(anchor.get() + 1);
+                    let string_pos = slot.overlay_string_glyph_pos(None);
+                    if let Some(glyph) = geometry.push_text_overlay_string_point(
+                        buffer_pos,
                         text_x + slot.x_px(),
                         y,
                         slot.width_px(),
                         slot_height,
                         index,
                         slot.col(),
-                    );
+                        string_pos,
+                    ) {
+                        display_string_glyphs.push(glyph);
+                    }
                 }
                 continue;
             }
@@ -159,6 +165,7 @@ pub(crate) fn position_buffer_rows(
                 geometry.note_overlay_string_row_end(
                     LispCharPos1::from_one_based_usize(end.get() + 1),
                     kind,
+                    None,
                 );
             }
             ComputedRowEnd::Truncated { .. } => {

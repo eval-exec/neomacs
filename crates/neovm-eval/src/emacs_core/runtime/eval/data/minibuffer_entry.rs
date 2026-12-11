@@ -13,7 +13,7 @@ use neovm_value::error::{
     EvalResult, Flow, LispCondition, expect_max_args, expect_min_args, signal,
 };
 use neovm_value::heap_types::LispString;
-use neovm_value::intern::{NIL_SYM_ID, SymId, T_SYM_ID, resolve_sym};
+use neovm_value::intern::{NIL_SYM_ID, SymId, T_SYM_ID};
 use neovm_value::minibuffer_state::MinibufferEntryLevel;
 use neovm_value::symbol::Obarray;
 use neovm_value::value::{Value, ValueKind, VecLikeType};

@@ -30,10 +30,10 @@ impl FakeImage {
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn leak(mapped_storage: bool) -> &'static mut FakeImage {
         let image = Box::leak(Box::new(FakeImage {
-            cons: [ConsCell {
-                car: crate::tagged::header::ConsWord::new(TaggedValue::fixnum(1)),
-                cdr_or_next: crate::tagged::header::ConsCdrWord::new(TaggedValue::NIL),
-            }],
+            cons: [ConsCell::new_unattached_for_test(
+                TaggedValue::fixnum(1),
+                TaggedValue::NIL,
+            )],
             vector: VectorObj {
                 header: VecLikeHeader::new(VecLikeType::Vector),
                 data: LispValueVec::owned(vec![TaggedValue::NIL; 2]),

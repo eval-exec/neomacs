@@ -421,6 +421,7 @@ fn wire_text(text: &Option<neovm_value::heap_types::LispString>) -> Option<WireT
 pub struct FontSpecRequestWire {
     selection: u8,
     frame: u64,
+    driver: Option<neovm_value::intern::SymId>,
     family: Option<WireText>,
     registry: Option<WireText>,
     lang: Option<WireText>,
@@ -439,6 +440,7 @@ impl FontSpecRequestWire {
                 super::FontSpecSelection::OpenBySpec => 2,
             },
             frame: request.frame_id.0,
+            driver: request.driver,
             family: wire_text(&request.family),
             registry: wire_text(&request.registry),
             lang: wire_text(&request.lang),
@@ -458,6 +460,7 @@ impl FontSpecRequestWire {
                 _ => return None,
             },
             frame_id: FrameId(self.frame),
+            driver: self.driver,
             family: self.family.map(WireText::into_lisp),
             registry: self.registry.map(WireText::into_lisp),
             lang: self.lang.map(WireText::into_lisp),
@@ -485,6 +488,7 @@ impl FontSpecRequestWire {
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct FontSpecMatchWire {
     coverage_handle: Option<u32>,
+    driver: Option<neovm_value::intern::SymId>,
     family: WireText,
     foundry: Option<WireText>,
     registry: Option<WireText>,
@@ -500,6 +504,7 @@ impl FontSpecMatchWire {
     fn from_match(matched: &super::ResolvedFontSpecMatch) -> Self {
         Self {
             coverage_handle: matched.coverage_handle.map(|handle| handle.get()),
+            driver: matched.driver,
             family: WireText::from_lisp(&matched.family),
             foundry: wire_text(&matched.foundry),
             registry: wire_text(&matched.registry),
@@ -519,6 +524,7 @@ impl FontSpecMatchWire {
                 Some(raw) => Some(neovm_value::display_vocab::FontEntityHandle::new(raw)?),
                 None => None,
             },
+            driver: self.driver,
             family: self.family.into_lisp(),
             foundry: self.foundry.map(WireText::into_lisp),
             registry: self.registry.map(WireText::into_lisp),
@@ -794,6 +800,7 @@ pub struct CharFontRequestWire {
     character: u32,
     family: Option<String>,
     foundry: Option<String>,
+    fontset: Option<String>,
     weight: Option<u16>,
     slant: Option<u16>,
     width: Option<u16>,
@@ -815,6 +822,7 @@ impl CharFontRequestWire {
             character: query.character.code(),
             family: query.family.clone(),
             foundry: query.foundry.clone(),
+            fontset: query.fontset.clone(),
             weight: weight_code(query.weight),
             slant: query.slant.map(|slant| slant.gnu_numeric()),
             width: query.width.map(|width| width.gnu_numeric()),
@@ -847,6 +855,7 @@ impl CharFontRequestWire {
                 character: neovm_value::emacs_char::EmacsChar::from_code(self.character)?,
                 family: self.family,
                 foundry: self.foundry,
+                fontset: self.fontset,
                 weight: weight_from(self.weight),
                 slant: code_from(
                     self.slant,
@@ -1156,12 +1165,12 @@ impl Context {
 }
 
 /// `FontSpecListQuery` on the encoded wire (class 1c). The driver symbol
-/// crosses as its id: the hop stays inside one process interner, and GNU
-/// compares drivers by identity (uninterned symbols included).
+/// crosses on `specification.driver` as its id: the hop stays inside one
+/// process interner, and GNU compares drivers by identity (uninterned symbols
+/// included).
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 struct FontSpecListQueryWire {
     specification: FontSpecRequestWire,
-    driver: Option<neovm_value::intern::SymId>,
     foundry: Option<WireText>,
     adstyle: Option<WireText>,
     spacing: Option<i32>,
@@ -1174,7 +1183,6 @@ impl FontSpecListQueryWire {
     fn from_query(query: &super::FontSpecListQuery) -> Self {
         Self {
             specification: FontSpecRequestWire::from_request(&query.specification),
-            driver: query.driver,
             foundry: wire_text(&query.foundry),
             adstyle: wire_text(&query.adstyle),
             spacing: query.spacing,
@@ -1187,7 +1195,6 @@ impl FontSpecListQueryWire {
     fn into_query(self) -> Option<super::FontSpecListQuery> {
         Some(super::FontSpecListQuery {
             specification: self.specification.into_request()?,
-            driver: self.driver,
             foundry: self.foundry.map(WireText::into_lisp),
             adstyle: self.adstyle.map(WireText::into_lisp),
             spacing: self.spacing,
@@ -1234,7 +1241,6 @@ impl FontListRequestWire {
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 struct ListedFontWire {
     font: FontSpecMatchWire,
-    driver: Option<neovm_value::intern::SymId>,
     pixel_size: Option<u32>,
     average_width: Option<i32>,
 }
@@ -1243,7 +1249,6 @@ impl ListedFontWire {
     fn from_listed(listed: &super::ListedFontEntity) -> Self {
         Self {
             font: FontSpecMatchWire::from_match(&listed.font),
-            driver: listed.driver,
             pixel_size: listed.pixel_size,
             average_width: listed.average_width,
         }
@@ -1262,7 +1267,6 @@ impl ListedFontsWire {
             .map(|wire| {
                 Some(super::ListedFontEntity {
                     font: wire.font.into_match()?,
-                    driver: wire.driver,
                     pixel_size: wire.pixel_size,
                     average_width: wire.average_width,
                 })

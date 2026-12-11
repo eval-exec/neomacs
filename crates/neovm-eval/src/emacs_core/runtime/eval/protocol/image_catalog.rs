@@ -6,6 +6,7 @@
 //! implementation and the scale-environment behaviour stay in the display
 //! module, which re-exports these items.
 
+use neomacs_display_protocol::ImageFontContext;
 use neomacs_display_protocol::ImageRealization as ResolvedImageRealization;
 use neomacs_display_protocol::image::EncodedBytes;
 use neomacs_display_protocol::image_diagnostic::{ImageDiagnostic, ImageLoadIdentity};
@@ -158,10 +159,18 @@ pub struct ImageResolveRequest {
     /// Face-sensitive materialization colors. These are part of the cache key,
     /// as in GNU `search_image_cache`, even for intrinsically colored images.
     pub colors: ImageColorContext,
+    /// Opened face font, used by SVG units/text and GNU image-cache identity.
+    pub font: ImageFontContext,
     /// XPM `:color-symbols` alist (`((NAME . COLOR) ...)`), carried to the XPM
     /// decoder and included in cache identity so distinct symbol bindings for
     /// identical XPM `:data` (e.g. `gamegrid-colorize-glyph`) never collide.
     pub color_symbols: ImageColorSymbols,
+    /// Active backend color-resolution policy and logical colors (e.g. Win32
+    /// `Control Panel\Colors`), carried to the XPM decoder so named XPM table
+    /// entries and `:color-symbols` resolve identically to GNU
+    /// `defined_color_hook` (`src/image.c:6496, 6507`).
+    #[serde(default = "neomacs_display_protocol::PlatformColorMap::empty_arc")]
+    pub platform_colors: std::sync::Arc<neomacs_display_protocol::PlatformColorMap>,
     /// Typed GNU `:mask` / `:heuristic-mask` postprocessing intent.
     pub mask: ImageMaskPolicy,
     /// Zero-based GNU `:index` selected from a multi-frame source.
@@ -195,7 +204,10 @@ impl PartialEq for ImageResolveRequest {
             && self.size == other.size
             && self.rotation == other.rotation
             && self.colors == other.colors
+            && self.font == other.font
             && self.color_symbols == other.color_symbols
+            && (std::sync::Arc::ptr_eq(&self.platform_colors, &other.platform_colors)
+                || self.platform_colors == other.platform_colors)
             && self.mask == other.mask
             && self.frame == other.frame
             && self.animation == other.animation
@@ -213,7 +225,9 @@ impl std::hash::Hash for ImageResolveRequest {
         self.size.hash(state);
         self.rotation.hash(state);
         self.colors.hash(state);
+        self.font.hash(state);
         self.color_symbols.hash(state);
+        self.platform_colors.hash(state);
         self.mask.hash(state);
         self.frame.hash(state);
         self.animation.hash(state);

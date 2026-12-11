@@ -35,6 +35,9 @@ fn unrooted_garbage(ev: &mut Context) {
 /// consing counter still under the threshold so each later safe point sweeps
 /// exactly one slice.
 fn start_sliced_cycle(ev: &mut Context) {
+    // Incremental multi-slice sweeps cannot be observed when GC stress forces
+    // every safe point to run a synchronous stop-the-world cycle.
+    ev.gc_stress = false;
     ev.set_gc_threshold(256 * 1024);
     // The first cycle is the stop-the-world bootstrap; later cycles mark
     // concurrently and sweep in slices.
@@ -193,7 +196,8 @@ fn two_contexts_bank_one_cycle_and_publish_the_sum_once() {
         publishes + 1,
         "the shared bank must be published once"
     );
-    assert_eq!(gc_elapsed(&main), before + 3.0);
+    let after_first = gc_elapsed(&main);
+    assert_eq!(after_first, before + 3.0);
     assert_eq!(main.tagged_heap.cycle_elapsed(), Duration::ZERO);
     main.tagged_heap.bank_cycle_elapsed(Duration::from_secs(4));
     assert_eq!(
@@ -206,7 +210,7 @@ fn two_contexts_bank_one_cycle_and_publish_the_sum_once() {
         super::gc_pacing::gc_elapsed_publish_count_for_test(),
         publishes + 2
     );
-    assert_eq!(gc_elapsed(&main), before + 7.0);
+    assert_eq!(gc_elapsed(&main), after_first + 4.0);
     assert_eq!(main.tagged_heap.cycle_elapsed(), Duration::ZERO);
 }
 
@@ -299,6 +303,7 @@ fn explicit_garbage_collect_matches_gnu_gc_elapsed_float_allocation_contract() {
 /// running a second explicit GC first, so callers can measure exact float and
 /// `gcs-done` deltas from before the split cycle starts.
 fn start_sliced_cycle_from_idle(ev: &mut Context) {
+    ev.gc_stress = false;
     unrooted_garbage(ev);
     let mut sweeping = false;
     for _ in 0..20_000 {

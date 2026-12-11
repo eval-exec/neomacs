@@ -737,6 +737,7 @@ mod unit_runtime {
         ),
         s::timefns_reset,
         s::sqlite_reset,
+        s::sqlite_retire_world,
     );
 
     /// Documented no-op process shutdown for the eval unit runtime.
@@ -4211,6 +4212,17 @@ mod plan_consistency {
                 ),
                 ("w32-get-codepage-charset", 1, Some(1), "system", "windows"),
                 ("w32-shell-execute", 2, Some(4), "system", "windows"),
+                ("w32-set-clipboard-data", 1, Some(2), "system", "windows"),
+                ("w32-get-clipboard-data", 0, Some(1), "system", "windows"),
+                ("w32-selection-exists-p", 0, Some(2), "system", "windows"),
+                ("w32-selection-targets", 0, Some(2), "system", "windows"),
+                (
+                    "w32--get-clipboard-data-media",
+                    3,
+                    Some(3),
+                    "system",
+                    "windows"
+                ),
                 (
                     "w32-use-virtual-terminal-p",
                     0,

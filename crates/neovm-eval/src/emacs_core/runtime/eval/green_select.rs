@@ -180,9 +180,12 @@ impl GreenSelectHandle {
         self.wake.arm(ControlDestination::IdleScheduler)
     }
 
-    pub(crate) fn wait_until(&self, deadline: Instant) -> SelectWakeActivity {
+    /// Non-blocking immediate readiness poll (`ReadDeadline::Immediate`).
+    pub(crate) fn poll_now(&self) -> SelectWakeActivity {
         match self.arm() {
-            Ok(registration) => self.wait_registered(&registration, deadline),
+            Ok(registration) => {
+                self.wait_registered_deadline(&registration, ReadDeadline::Immediate)
+            }
             Err(_) => SelectWakeActivity::Fallback,
         }
     }
@@ -194,6 +197,19 @@ impl GreenSelectHandle {
         &self,
         registration: &WaitRegistration,
         deadline: Instant,
+    ) -> SelectWakeActivity {
+        let deadline = if deadline <= Instant::now() {
+            ReadDeadline::Immediate
+        } else {
+            ReadDeadline::At(deadline)
+        };
+        self.wait_registered_deadline(registration, deadline)
+    }
+
+    fn wait_registered_deadline(
+        &self,
+        registration: &WaitRegistration,
+        deadline: ReadDeadline,
     ) -> SelectWakeActivity {
         let os_signal = super::ASYNC_ATTENTION.is_raised(super::AsyncSource::OsSignal)
             || super::ASYNC_ATTENTION.is_raised(super::AsyncSource::TerminationSignal);
@@ -207,11 +223,6 @@ impl GreenSelectHandle {
         }
         // `SIGNAL_KEY` is permanently `PollMode::Level` (`ProcessWaitBackend::new`),
         // so no per-wait `epoll_ctl(MOD)` rearm is needed (`#22630` N2).
-        let deadline = if deadline <= Instant::now() {
-            ReadDeadline::Immediate
-        } else {
-            ReadDeadline::At(deadline)
-        };
         let mut events = polling::Events::new();
         let outcome = match self.wake.try_native_poll(NativePollOwner::IdleScheduler) {
             Ok(mut lease) => match lease.wait(registration, &mut events, deadline) {

@@ -17,10 +17,7 @@ use super::*;
 use neovm_text::emacs_core::syntax::parse_loop::Entry;
 
 use super::super::*;
-use neovm_eval::emacs_core::eval::Context;
 use neovm_value::value::Value;
-
-use neovm_text::emacs_core::syntax::*;
 
 #[test]
 fn a_scan_resumed_at_any_loop_top_answers_as_the_uninterrupted_scan() {

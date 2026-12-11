@@ -10,6 +10,7 @@
 //! retirement from there — computed animation gets the same memory policy
 //! as authored animation, which is the point.
 
+use neomacs_display_protocol::ImageFontContext;
 use std::sync::Arc;
 
 use neomacs_display_protocol::animated_visual::SampleGrid;
@@ -52,6 +53,7 @@ pub(crate) struct SampledFrame {
 pub(crate) fn sample(
     data: &[u8],
     colors: ImageColorContext,
+    font: &ImageFontContext,
     resources: &crate::svg::SvgResourceContext,
     policy: ImageAnimationPolicy,
 ) -> Option<SampledAnimation> {
@@ -86,6 +88,7 @@ pub(crate) fn sample(
             ImageRotation::None,
             ImageRealization::default(),
             colors,
+            font,
             resources.clone(),
         )?;
         let (width, height) = decoded.geometry.raster().dimensions();
@@ -216,10 +219,11 @@ const MAX_COMPUTED_SEQUENCE_BYTES: usize = 64 * 1024 * 1024;
 pub(crate) fn sample_shared(
     data: &[u8],
     colors: ImageColorContext,
+    font: &ImageFontContext,
     resources: &crate::svg::SvgResourceContext,
     policy: ImageAnimationPolicy,
 ) -> Option<Arc<crate::image_sequence::DecodedImageSequence>> {
-    let animation = sample(data, colors, resources, policy)?;
+    let animation = sample(data, colors, font, resources, policy)?;
     let frames = animation
         .frames
         .into_iter()

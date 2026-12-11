@@ -6,6 +6,7 @@
 //! - GPU texture upload when ready
 //! - LRU cache with memory limits
 
+use neomacs_display_protocol::ImageFontContext;
 mod decoder;
 use decoder::DecodeOutputSink;
 pub use decoder::{ImageDecodeClient, ImageDecoder};
@@ -778,7 +779,9 @@ struct DecodeRequest {
     realization: ImageRealization,
     /// Resolved face colors used by face-sensitive formats and cache identity.
     colors: ImageColorContext,
+    font: ImageFontContext,
     color_symbols: neomacs_display_protocol::ImageColorSymbols,
+    platform_colors: std::sync::Arc<neomacs_display_protocol::PlatformColorMap>,
     mask: ImageMaskPolicy,
     animation: ImageAnimationPolicy,
     frame: ImageFrameIndex,
@@ -1076,7 +1079,9 @@ impl ImageCache {
                         rotation,
                         realization,
                         colors,
+                        font,
                         color_symbols,
+                        platform_colors,
                         mask,
                         animation,
                         frame,
@@ -1127,7 +1132,9 @@ impl ImageCache {
                                 size,
                                 rotation,
                                 colors,
+                                &font,
                                 &color_symbols,
+                                &platform_colors,
                                 realization,
                                 mask,
                                 animation,
@@ -1145,7 +1152,9 @@ impl ImageCache {
                                 size,
                                 rotation,
                                 colors,
+                                &font,
                                 &color_symbols,
+                                &platform_colors,
                                 realization,
                                 mask,
                                 animation,
@@ -1225,7 +1234,9 @@ impl ImageCache {
         size: ImageSizeSpec,
         rotation: ImageRotation,
         colors: ImageColorContext,
+        font: &ImageFontContext,
         color_symbols: &neomacs_display_protocol::ImageColorSymbols,
+        platform_colors: &neomacs_display_protocol::PlatformColorMap,
         realization: ImageRealization,
         mask: ImageMaskPolicy,
         animation: ImageAnimationPolicy,
@@ -1293,6 +1304,7 @@ impl ImageCache {
                 rotation,
                 realization,
                 colors,
+                font,
                 mask,
                 &crate::svg::SvgResourceContext::BaseUri(path.to_owned()),
                 animation,
@@ -1311,6 +1323,7 @@ impl ImageCache {
                 rotation,
                 realization,
                 colors,
+                font,
                 mask,
                 crate::svg::SvgResourceContext::BaseUri(path.to_owned()),
             );
@@ -1321,10 +1334,11 @@ impl ImageCache {
         // foreground this decode carries — and XBM takes both face colors.
         let fg = colors.foreground().rgba8();
         let bg = colors.background_rgba8();
-        if let Some(result) = crate::xpm::decode_xpm_file_with_symbols(
+        if let Some(result) = crate::xpm::decode_xpm_file_with_colors(
             Path::new(path),
             colors.frame_foreground().rgb8(),
             color_symbols,
+            platform_colors,
         ) {
             return NativePixels::from_raster_tuple(result).realize_bitmap(
                 size,
@@ -1349,6 +1363,7 @@ impl ImageCache {
             rotation,
             realization,
             colors,
+            font,
             mask,
             crate::svg::SvgResourceContext::BaseUri(path.to_owned()),
         )
@@ -1361,7 +1376,9 @@ impl ImageCache {
         size: ImageSizeSpec,
         rotation: ImageRotation,
         colors: ImageColorContext,
+        font: &ImageFontContext,
         color_symbols: &neomacs_display_protocol::ImageColorSymbols,
+        platform_colors: &neomacs_display_protocol::PlatformColorMap,
         realization: ImageRealization,
         mask: ImageMaskPolicy,
         animation: ImageAnimationPolicy,
@@ -1405,6 +1422,7 @@ impl ImageCache {
                 rotation,
                 realization,
                 colors,
+                font,
                 mask,
                 &resources,
                 animation,
@@ -1421,6 +1439,7 @@ impl ImageCache {
                 rotation,
                 realization,
                 colors,
+                font,
                 mask,
                 resources,
             );
@@ -1429,10 +1448,11 @@ impl ImageCache {
         // file arm for why XPM takes the frame foreground.
         let fg = colors.foreground().rgba8();
         let bg = colors.background_rgba8();
-        if let Some(result) = crate::xpm::decode_xpm_data_with_symbols(
+        if let Some(result) = crate::xpm::decode_xpm_data_with_colors(
             &data,
             colors.frame_foreground().rgb8(),
             color_symbols,
+            platform_colors,
         ) {
             return NativePixels::from_raster_tuple(result).realize_bitmap(
                 size,
@@ -1450,7 +1470,16 @@ impl ImageCache {
             );
         }
         // Fallback: try SVG via the shared vector backend.
-        Self::decode_svg_data(&data, size, rotation, realization, colors, mask, resources)
+        Self::decode_svg_data(
+            &data,
+            size,
+            rotation,
+            realization,
+            colors,
+            font,
+            mask,
+            resources,
+        )
     }
 
     /// Decode a raster source while preserving multi-frame semantics.
@@ -1506,11 +1535,12 @@ impl ImageCache {
         rotation: ImageRotation,
         realization: ImageRealization,
         colors: ImageColorContext,
+        font: &ImageFontContext,
         mask: ImageMaskPolicy,
         resources: &crate::svg::SvgResourceContext,
         policy: ImageAnimationPolicy,
     ) -> ComputedSequenceDecode {
-        match sequence_cache.resolve_svg(sequence, &data, frame, colors, resources, policy) {
+        match sequence_cache.resolve_svg(sequence, &data, frame, colors, font, resources, policy) {
             ImageSequenceResolution::Frame(frame) => {
                 let (width, height) = frame.dimensions();
                 let (rgba, embedded) = frame.into_parts();
@@ -1667,7 +1697,9 @@ impl ImageCache {
             ImageSizeSpec::default(),
             ImageRotation::None,
             ImageColorContext::default(),
+            &neomacs_display_protocol::ImageFontContext::Standalone,
             &neomacs_display_protocol::ImageColorSymbols::empty(),
+            &neomacs_display_protocol::PlatformColorMap::empty(),
             ImageRealization::default(),
             ImageMaskPolicy::Preserve,
             ImageAnimationPolicy::disabled(),
@@ -1736,7 +1768,9 @@ impl ImageCache {
             size,
             rotation,
             ImageColorContext::from_pixels(fg_bg.0, fg_bg.1),
+            &neomacs_display_protocol::ImageFontContext::Standalone,
             &neomacs_display_protocol::ImageColorSymbols::empty(),
+            &neomacs_display_protocol::PlatformColorMap::empty(),
             realization,
             ImageMaskPolicy::Preserve,
             ImageAnimationPolicy::disabled(),
@@ -1826,10 +1860,12 @@ impl ImageCache {
         rotation: ImageRotation,
         realization: ImageRealization,
         colors: ImageColorContext,
+        font: &ImageFontContext,
         mask_policy: ImageMaskPolicy,
         resources: crate::svg::SvgResourceContext,
     ) -> Option<DecodedPixels> {
-        let mut decoded = crate::svg::decode(data, size, rotation, realization, colors, resources)?;
+        let mut decoded =
+            crate::svg::decode(data, size, rotation, realization, colors, font, resources)?;
         let source_mask = classify_alpha(&decoded.rgba);
         let mask = apply_mask_policy(
             &mut decoded.rgba,
@@ -1963,10 +1999,14 @@ impl ImageCache {
     ///
     /// Raster formats read only their header; SVG requires document parsing.
     pub fn query_file_dimensions(path: &str) -> Option<ImageNativeExtent> {
-        Self::query_file_intrinsic_extent(path).map(Self::unscaled_dimensions)
+        Self::query_file_intrinsic_extent(path, &ImageFontContext::Standalone)
+            .map(Self::unscaled_dimensions)
     }
 
-    fn query_file_intrinsic_extent(path: &str) -> Option<ImageIntrinsicExtent> {
+    fn query_file_intrinsic_extent(
+        path: &str,
+        font: &ImageFontContext,
+    ) -> Option<ImageIntrinsicExtent> {
         if let Some(extent) = crate::image_probe::probe_intrinsic_extent(
             crate::image_probe::ImageProbeSource::File(path),
         ) {
@@ -1975,19 +2015,23 @@ impl ImageCache {
 
         // Fallback: try SVG.
         let data = std::fs::read(path).ok()?;
-        crate::svg::query_intrinsic_extent(&data)
+        crate::svg::query_intrinsic_extent_with_font(&data, font)
     }
 
     /// Query image data dimensions.
     ///
     /// Raster formats read only their header; SVG requires document parsing.
     pub fn query_data_dimensions(data: &[u8]) -> Option<ImageNativeExtent> {
-        Self::query_data_intrinsic_extent(data).map(Self::unscaled_dimensions)
+        Self::query_data_intrinsic_extent(data, &ImageFontContext::Standalone)
+            .map(Self::unscaled_dimensions)
     }
 
-    fn query_data_intrinsic_extent(data: &[u8]) -> Option<ImageIntrinsicExtent> {
+    fn query_data_intrinsic_extent(
+        data: &[u8],
+        font: &ImageFontContext,
+    ) -> Option<ImageIntrinsicExtent> {
         crate::image_probe::probe_intrinsic_extent(crate::image_probe::ImageProbeSource::Data(data))
-            .or_else(|| crate::svg::query_intrinsic_extent(data))
+            .or_else(|| crate::svg::query_intrinsic_extent_with_font(data, font))
     }
 
     /// Preserve the pixel-query contract: return a bounding integer extent.
@@ -2057,7 +2101,12 @@ impl ImageCache {
             rotation,
             ImageRealization::with_device_scale(1.0, raster_scale),
             colors,
+            // This renderer-owned asset API has no Lisp display face (including
+            // private chrome icons). GNU editor images use the catalog's
+            // required ImageFaceFont path; GTK toolbar face lookup is separate.
+            ImageFontContext::Standalone,
             neomacs_display_protocol::ImageColorSymbols::empty(),
+            neomacs_display_protocol::PlatformColorMap::empty_arc(),
             ImageMaskPolicy::default(),
             ImageAnimationPolicy::disabled(),
             ImageFrameIndex::default(),
@@ -2084,7 +2133,9 @@ impl ImageCache {
         rotation: ImageRotation,
         realization: ImageRealization,
         colors: ImageColorContext,
+        font: ImageFontContext,
         color_symbols: neomacs_display_protocol::ImageColorSymbols,
+        platform_colors: std::sync::Arc<neomacs_display_protocol::PlatformColorMap>,
         mask: ImageMaskPolicy,
         animation: ImageAnimationPolicy,
         frame: ImageFrameIndex,
@@ -2101,7 +2152,7 @@ impl ImageCache {
         self.image_domains
             .insert(image, ImageAccountingDomain::EmacsCache);
         // Query dimensions for the pending-image placeholder.
-        if let Some(dims) = Self::query_data_intrinsic_extent(&data) {
+        if let Some(dims) = Self::query_data_intrinsic_extent(&data, &font) {
             self.pending_dimensions.insert(
                 image,
                 realization.resolve_geometry(size, dims, rotation).layout(),
@@ -2121,7 +2172,9 @@ impl ImageCache {
             rotation,
             realization,
             colors,
+            font,
             color_symbols,
+            platform_colors,
             mask,
             animation,
             frame,
@@ -2141,7 +2194,9 @@ impl ImageCache {
         rotation: ImageRotation,
         realization: ImageRealization,
         colors: ImageColorContext,
+        font: ImageFontContext,
         color_symbols: neomacs_display_protocol::ImageColorSymbols,
+        platform_colors: std::sync::Arc<neomacs_display_protocol::PlatformColorMap>,
         mask: ImageMaskPolicy,
         animation: ImageAnimationPolicy,
         frame: ImageFrameIndex,
@@ -2156,7 +2211,9 @@ impl ImageCache {
             rotation,
             realization,
             colors,
+            font,
             color_symbols,
+            platform_colors,
             mask,
             animation,
             frame,
@@ -2176,7 +2233,9 @@ impl ImageCache {
         rotation: ImageRotation,
         realization: ImageRealization,
         colors: ImageColorContext,
+        font: ImageFontContext,
         color_symbols: neomacs_display_protocol::ImageColorSymbols,
+        platform_colors: std::sync::Arc<neomacs_display_protocol::PlatformColorMap>,
         mask: ImageMaskPolicy,
         animation: ImageAnimationPolicy,
         frame: ImageFrameIndex,
@@ -2192,7 +2251,7 @@ impl ImageCache {
         let image = load.image();
         self.image_domains.insert(image, domain);
         // Query dimensions for the pending-image placeholder.
-        if let Some(dims) = Self::query_file_intrinsic_extent(path) {
+        if let Some(dims) = Self::query_file_intrinsic_extent(path, &font) {
             self.pending_dimensions.insert(
                 image,
                 realization.resolve_geometry(size, dims, rotation).layout(),
@@ -2211,7 +2270,9 @@ impl ImageCache {
             rotation,
             realization,
             colors,
+            font,
             color_symbols,
+            platform_colors,
             mask,
             animation,
             frame,
@@ -2265,7 +2326,7 @@ impl ImageCache {
         let realization = ImageRealization::with_device_scale(1.0, raster_scale);
 
         // Query dimensions for the pending-image placeholder.
-        if let Some(dims) = Self::query_data_intrinsic_extent(data) {
+        if let Some(dims) = Self::query_data_intrinsic_extent(data, &ImageFontContext::Standalone) {
             self.pending_dimensions.insert(
                 image,
                 realization.resolve_geometry(size, dims, rotation).layout(),
@@ -2286,7 +2347,9 @@ impl ImageCache {
             rotation,
             realization,
             colors,
+            font: ImageFontContext::Standalone,
             color_symbols: Default::default(),
+            platform_colors: neomacs_display_protocol::PlatformColorMap::empty_arc(),
             mask: ImageMaskPolicy::Preserve,
             animation: ImageAnimationPolicy::disabled(),
             frame: ImageFrameIndex::default(),
@@ -2335,7 +2398,9 @@ impl ImageCache {
             rotation,
             realization,
             colors: ImageColorContext::default(),
+            font: ImageFontContext::Standalone,
             color_symbols: Default::default(),
+            platform_colors: neomacs_display_protocol::PlatformColorMap::empty_arc(),
             mask: ImageMaskPolicy::default(),
             animation: ImageAnimationPolicy::disabled(),
             frame: ImageFrameIndex::default(),
@@ -2384,7 +2449,9 @@ impl ImageCache {
             rotation,
             realization,
             colors: ImageColorContext::default(),
+            font: ImageFontContext::Standalone,
             color_symbols: Default::default(),
+            platform_colors: neomacs_display_protocol::PlatformColorMap::empty_arc(),
             mask: ImageMaskPolicy::default(),
             animation: ImageAnimationPolicy::disabled(),
             frame: ImageFrameIndex::default(),
@@ -2424,7 +2491,9 @@ impl ImageCache {
             size: ImageSizeSpec::default(),
             realization: ImageRealization::default(),
             colors: ImageColorContext::default(),
+            font: ImageFontContext::Standalone,
             color_symbols: Default::default(),
+            platform_colors: neomacs_display_protocol::PlatformColorMap::empty_arc(),
             mask: ImageMaskPolicy::default(),
             animation: ImageAnimationPolicy::disabled(),
             frame: ImageFrameIndex::default(),
@@ -2462,7 +2531,9 @@ impl ImageCache {
             size: ImageSizeSpec::default(),
             realization: ImageRealization::default(),
             colors: ImageColorContext::default(),
+            font: ImageFontContext::Standalone,
             color_symbols: Default::default(),
+            platform_colors: neomacs_display_protocol::PlatformColorMap::empty_arc(),
             mask: ImageMaskPolicy::default(),
             animation: ImageAnimationPolicy::disabled(),
             frame: ImageFrameIndex::default(),

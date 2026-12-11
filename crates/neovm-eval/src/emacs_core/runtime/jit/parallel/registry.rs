@@ -1580,7 +1580,7 @@ impl NmjitCodeRegistry {
 
     /// Wait until all currently queued background compile jobs finish (used by
     /// tests and diagnostics; never called on hot mutator paths).
-    #[cfg(feature = "jit")]
+    #[cfg(all(test, feature = "jit"))]
     pub(crate) fn drain_bg_queue(&self) {
         let mut guard = self
             .core
@@ -1889,7 +1889,7 @@ impl NmjitCodeRegistry {
         if target_pc > u32::MAX as usize || stack_depth > u16::MAX as usize {
             return Ok(NmjitOsrProbe::Ineligible);
         }
-        if crate::emacs_core::eval::parallel_exec::vm::ready_bytecode_ops(bc).is_none() {
+        if crate::emacs_core::eval::parallel_exec::dispatch::ready_bytecode_ops(bc).is_none() {
             let _ = bc.executable_ops();
         }
         let rt_arc = bc.runtime();
@@ -1930,7 +1930,7 @@ impl NmjitCodeRegistry {
             set: &self.core.compiling_osr_keys,
             key,
         };
-        let ops_len = crate::emacs_core::eval::parallel_exec::vm::ready_bytecode_ops(bc)
+        let ops_len = crate::emacs_core::eval::parallel_exec::dispatch::ready_bytecode_ops(bc)
             .map_or(0, |ops| ops.len());
         let feedback: Vec<crate::emacs_core::jit::NumericFeedback> = (0..ops_len)
             .map(|pc| bc.jit_runtime().numeric_feedback(pc))
@@ -2094,7 +2094,7 @@ impl NmjitCodeRegistry {
                 rt.mark_nmjit_loop_ineligible();
                 return NmjitBcallProbe::Ineligible;
             }
-            if crate::emacs_core::eval::parallel_exec::vm::ready_bytecode_ops(bc).is_some() {
+            if crate::emacs_core::eval::parallel_exec::dispatch::ready_bytecode_ops(bc).is_some() {
                 bc.mark_nmjit_ssa_candidate_memo();
             }
         }
@@ -2169,7 +2169,7 @@ impl NmjitCodeRegistry {
                             rt.mark_nmjit_loop_ineligible();
                             return Ok(None);
                         }
-                        if crate::emacs_core::eval::parallel_exec::vm::ready_bytecode_ops(bc)
+                        if crate::emacs_core::eval::parallel_exec::dispatch::ready_bytecode_ops(bc)
                             .is_some()
                         {
                             bc.mark_nmjit_ssa_candidate_memo();
@@ -2385,8 +2385,9 @@ impl NmjitCodeRegistry {
                     patched_prefix: cur_patched_prefix,
                 }
             } else {
-                let ops_len = crate::emacs_core::eval::parallel_exec::vm::ready_bytecode_ops(bc)
-                    .map_or(0, |ops| ops.len());
+                let ops_len =
+                    crate::emacs_core::eval::parallel_exec::dispatch::ready_bytecode_ops(bc)
+                        .map_or(0, |ops| ops.len());
                 let feedback: Vec<crate::emacs_core::jit::NumericFeedback> = (0..ops_len)
                     .map(|pc| bc.jit_runtime().numeric_feedback(pc))
                     .collect();
@@ -2442,7 +2443,7 @@ impl NmjitCodeRegistry {
             // holding `RunAccess`, then run the `opt` passes + Cranelift
             // codegen inside `run_compile` (which parks parallel owners in
             // `Mode::NativeStopped` so STW never waits on Cranelift; `R6`).
-            let ops_len = crate::emacs_core::eval::parallel_exec::vm::ready_bytecode_ops(bc)
+            let ops_len = crate::emacs_core::eval::parallel_exec::dispatch::ready_bytecode_ops(bc)
                 .map_or(0, |ops| ops.len());
             let feedback: Vec<crate::emacs_core::jit::NumericFeedback> = (0..ops_len)
                 .map(|pc| bc.jit_runtime().numeric_feedback(pc))
@@ -3085,7 +3086,7 @@ impl NmjitCodeRegistry {
         // interpreter ever ran it: decode it now (Main, `BatonWorldTurn`), as
         // `lookup_or_compile_osr_on_main` does, instead of recording it as no
         // `DirectCall` target for good.
-        if crate::emacs_core::eval::parallel_exec::vm::ready_bytecode_ops(bc).is_none() {
+        if crate::emacs_core::eval::parallel_exec::dispatch::ready_bytecode_ops(bc).is_none() {
             let _ = bc.executable_ops();
         }
         if !bytecode_direct_call_target_candidate(bc) {
@@ -3112,7 +3113,7 @@ impl NmjitCodeRegistry {
         self.core
             .direct_call_target_compile_attempts
             .fetch_add(1, Ordering::Relaxed);
-        let ops_len = crate::emacs_core::eval::parallel_exec::vm::ready_bytecode_ops(bc)
+        let ops_len = crate::emacs_core::eval::parallel_exec::dispatch::ready_bytecode_ops(bc)
             .map_or(0, |ops| ops.len());
         let feedback: Vec<crate::emacs_core::jit::NumericFeedback> = (0..ops_len)
             .map(|pc| bc.jit_runtime().numeric_feedback(pc))
@@ -3920,7 +3921,7 @@ impl Drop for PinnedNativeAnchorGuard<'_> {
 #[cfg(feature = "jit")]
 fn bytecode_direct_call_target_candidate(bc: &ByteCodeFunction) -> bool {
     use crate::emacs_core::bytecode::Op;
-    let Some(ops) = crate::emacs_core::eval::parallel_exec::vm::ready_bytecode_ops(bc) else {
+    let Some(ops) = crate::emacs_core::eval::parallel_exec::dispatch::ready_bytecode_ops(bc) else {
         return false;
     };
     ops.len() < 32
@@ -3933,7 +3934,7 @@ fn bytecode_direct_call_target_candidate(bc: &ByteCodeFunction) -> bool {
 /// inlining, matching `Q6` and Slice 3.1's loop-profitability discipline.
 #[cfg(feature = "jit")]
 fn bytecode_ssa_eligible(bc: &ByteCodeFunction) -> bool {
-    let Some(ops) = crate::emacs_core::eval::parallel_exec::vm::ready_bytecode_ops(bc) else {
+    let Some(ops) = crate::emacs_core::eval::parallel_exec::dispatch::ready_bytecode_ops(bc) else {
         return false;
     };
     if bytecode_has_backward_branch(bc) {
@@ -3958,7 +3959,7 @@ fn bytecode_ssa_eligible(bc: &ByteCodeFunction) -> bool {
 #[cfg(feature = "jit")]
 fn bytecode_ssa_candidate_quick(bc: &ByteCodeFunction) -> bool {
     use crate::emacs_core::bytecode::Op;
-    let Some(ops) = crate::emacs_core::eval::parallel_exec::vm::ready_bytecode_ops(bc) else {
+    let Some(ops) = crate::emacs_core::eval::parallel_exec::dispatch::ready_bytecode_ops(bc) else {
         return true;
     };
     if !bytecode_ssa_eligible(bc) {
@@ -4120,7 +4121,7 @@ pub(crate) fn bytecode_ssa_candidate_quick_for_test(bc: &ByteCodeFunction) -> bo
 #[cfg(feature = "jit")]
 fn bytecode_has_backward_branch(bc: &ByteCodeFunction) -> bool {
     use crate::emacs_core::bytecode::Op;
-    let Some(ops) = crate::emacs_core::eval::parallel_exec::vm::ready_bytecode_ops(bc) else {
+    let Some(ops) = crate::emacs_core::eval::parallel_exec::dispatch::ready_bytecode_ops(bc) else {
         return false;
     };
     ops.iter().enumerate().any(|(pc, op)| match *op {

@@ -102,5 +102,3 @@ pub fn unibyte_case_fold_match_len(hay: &[u8], at: usize, needle: &[u8]) -> Opti
     }
     Some(at + needle.len())
 }
-
-pub use super::char_width::{GNU_DEFAULT_WIDE_RANGES, ZERO_WIDTH_RANGES};

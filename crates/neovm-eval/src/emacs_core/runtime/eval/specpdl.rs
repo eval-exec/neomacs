@@ -247,12 +247,23 @@ impl<'a> PoppedBindingScope<'a> {
         if let Some(binding) = recovery {
             let context = roots.context();
             match binding {
-                SpecBinding::Let { old_value, .. } | SpecBinding::LetDefault { old_value, .. } => {
+                SpecBinding::Let {
+                    sym_id, old_value, ..
+                }
+                | SpecBinding::LetDefault {
+                    sym_id, old_value, ..
+                } => {
+                    context.push_vm_frame_root(Value::from_sym_id(*sym_id));
                     if let Some(value) = old_value.get() {
                         context.push_vm_frame_root(value);
                     }
                 }
-                SpecBinding::LetLocal { old_value, .. } => context.push_vm_frame_root(*old_value),
+                SpecBinding::LetLocal {
+                    sym_id, old_value, ..
+                } => {
+                    context.push_vm_frame_root(Value::from_sym_id(*sym_id));
+                    context.push_vm_frame_root(*old_value);
+                }
                 SpecBinding::LexicalEnv { old_lexenv } => context.push_vm_frame_root(*old_lexenv),
                 SpecBinding::GcRoot { value } => context.push_vm_frame_root(*value),
                 SpecBinding::UnwindProtect { forms, lexenv } => {
@@ -263,13 +274,17 @@ impl<'a> PoppedBindingScope<'a> {
                 SpecBinding::NativeUnwind { action } => {
                     action.trace_roots(&mut |value| context.push_vm_frame_root(value))
                 }
+                SpecBinding::LoadsInProgress { saved } => {
+                    for text in saved.iter() {
+                        text.trace_roots_with(&mut |value| context.push_vm_frame_root(value));
+                    }
+                }
                 SpecBinding::Backtrace { .. }
                 | SpecBinding::Backtrace1 { .. }
                 | SpecBinding::Backtrace2 { .. }
                 | SpecBinding::BacktraceNative { .. }
                 | SpecBinding::SaveCurrentBuffer { .. }
                 | SpecBinding::SaveRestriction { .. }
-                | SpecBinding::LoadsInProgress { .. }
                 | SpecBinding::RequireStack { .. }
                 | SpecBinding::Nop => {}
             }
@@ -451,8 +466,8 @@ impl Context {
                         .buffers
                         .restore_saved_restriction_state(state.into_state());
                 }
-                SpecBinding::LoadsInProgress { len } => self.loads_in_progress.truncate(len),
-                SpecBinding::RequireStack { len } => self.require_stack.truncate(len),
+                SpecBinding::LoadsInProgress { saved } => *self.loads_in_progress = saved,
+                SpecBinding::RequireStack { saved } => *self.require_stack = saved,
                 SpecBinding::NativeUnwind { action } => match action {
                     NativeUnwindAction::OwnerBinding(binding) => {
                         self.discard_owner_binding(binding)
@@ -2237,11 +2252,11 @@ impl Context {
                     .buffers
                     .restore_saved_restriction_state(state.into_state());
             }
-            SpecBinding::LoadsInProgress { len } => {
-                self.loads_in_progress.truncate(len);
+            SpecBinding::LoadsInProgress { saved } => {
+                *self.loads_in_progress = saved;
             }
-            SpecBinding::RequireStack { len } => {
-                self.require_stack.truncate(len);
+            SpecBinding::RequireStack { saved } => {
+                *self.require_stack = saved;
             }
             SpecBinding::NativeUnwind { action } => {
                 action.run(self)?;
@@ -2523,5 +2538,76 @@ impl<'a> RestrictionScope<'a> {
     #[doc(hidden)]
     pub fn finish(self, result: EvalResult) -> EvalResult {
         self.0.finish(result)
+    }
+}
+
+#[cfg(test)]
+mod c1a_specpdl_symbol_root_tests {
+    use super::*;
+
+    #[test]
+    fn popped_binding_scope_roots_let_symbols_in_vm_frames() {
+        let mut ctx = Context::new(crate::test_utils::unit_runtime());
+        let sym_let = neovm_value::intern::make_uninterned_symbol("popped-scope-let");
+        let sym_local = neovm_value::intern::make_uninterned_symbol("popped-scope-local");
+        let sym_default = neovm_value::intern::make_uninterned_symbol("popped-scope-default");
+        let buf_id = ctx
+            .edit
+            .buffers
+            .current_buffer_id()
+            .expect("current buffer");
+
+        for (label, sym, binding) in [
+            (
+                "Let",
+                sym_let,
+                SpecBinding::Let {
+                    display_dirty_on_unwind: false,
+                    sym_id: sym_let,
+                    old_value: SavedBindingValue::from_option(None),
+                },
+            ),
+            (
+                "LetLocal",
+                sym_local,
+                SpecBinding::LetLocal {
+                    display_dirty_on_unwind: false,
+                    sym_id: sym_local,
+                    old_value: Value::NIL,
+                    buffer_id: buf_id,
+                },
+            ),
+            (
+                "LetDefault",
+                sym_default,
+                SpecBinding::LetDefault {
+                    display_dirty_on_unwind: false,
+                    sym_id: sym_default,
+                    old_value: SavedBindingValue::from_option(None),
+                    buffer_id: SavedBufferId::from_option(None),
+                },
+            ),
+        ] {
+            let mut scope = PoppedBindingScope::enter(&mut ctx, binding);
+            let mut vm_roots = Vec::new();
+            let current_group = std::cell::Cell::new("");
+            let inner = scope.context();
+            let heap_id = inner.tagged_heap.tagged_heap_identity();
+            inner.trace_roots(
+                heap_id,
+                |_| {},
+                &mut |name| current_group.set(name),
+                &mut |val| {
+                    if current_group.get() == "vm_frames" {
+                        vm_roots.push(val);
+                    }
+                },
+            );
+            assert!(
+                vm_roots.contains(&Value::from_sym_id(sym)),
+                "PoppedBindingScope for SpecBinding::{label} must root its bound symbol"
+            );
+            scope.finish();
+        }
     }
 }

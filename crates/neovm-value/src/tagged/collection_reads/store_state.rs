@@ -29,6 +29,10 @@ pub(crate) struct MutatorStoreState {
 pub(crate) struct StoreWindows {
     pub(crate) cons_window: Cell<BarrierWindow>,
     pub(crate) window: Cell<BarrierWindow>,
+    /// Fast-path hint mirror of `TaggedHeap::itu_engaged` (C1).
+    /// Authoritative checks on the slow path always read `TaggedHeap::itu_engaged`
+    /// directly via raw place.
+    pub(crate) itu_engaged: Cell<u8>,
 }
 
 /// The authoritative store protocol lives inline at the heap tail while
@@ -60,6 +64,7 @@ impl StoreState {
             windows: StoreWindows {
                 cons_window: Cell::new(BarrierWindow::NONE),
                 window: Cell::new(BarrierWindow::NONE),
+                itu_engaged: Cell::new(0),
             },
             heap: Cell::new(std::ptr::null_mut()),
         }
@@ -92,6 +97,10 @@ impl StoreState {
     pub(crate) fn publish_windows(&self, cons: BarrierWindow, ordinary: BarrierWindow) {
         self.windows.cons_window.set(cons);
         self.windows.window.set(ordinary);
+    }
+
+    pub(crate) fn publish_itu_engaged(&self, engaged: bool) {
+        self.windows.itu_engaged.set(u8::from(engaged));
     }
 }
 
@@ -175,6 +184,54 @@ impl ObservationWorld {
             .cold
             .get()
             .is_some_and(|cold| !cold.borrow().captures.is_empty())
+    }
+
+    /// Cold check for whether any `CollectionReads` observation certificate
+    /// (memo or pinned) or active capture is currently live on this World.
+    #[cold]
+    pub(in crate::tagged) fn has_live_certificates(&self) -> bool {
+        self.0.cold.get().is_some_and(|cold| {
+            cold.try_borrow().map_or(true, |state| {
+                !state.captures.is_empty()
+                    || matches!(
+                        state.certificate_pool.availability(),
+                        certificate_storage::CertificateAvailability::Leased
+                    )
+            })
+        })
+    }
+
+    /// Cold check for whether any non-memo (`CertificateHolder::Pinned`)
+    /// `CollectionReads` certificate or active capture is currently live on
+    /// this World. Releasable memo certificates owned by `DisplayAuthority` /
+    /// `BufferManager` are excluded so era-open preflight can fail fast on
+    /// real pinned holders without evicting memo caches.
+    #[cold]
+    pub(in crate::tagged) fn has_live_pinned_certificates(&self) -> bool {
+        self.0.cold.get().is_some_and(|cold| {
+            cold.try_borrow().map_or(true, |state| {
+                !state.captures.is_empty() || state.certificate_pool.has_pinned_leases()
+            })
+        })
+    }
+
+    /// Cold breakdown of currently live `CollectionReads` certificates by
+    /// holder class (plus whether an active capture is in flight). Fails
+    /// closed with `active_capture: true` if `cold` is currently borrowed.
+    #[cold]
+    pub(in crate::tagged) fn live_certificate_holders(&self) -> super::LiveCertificateHolders {
+        let Some(cold) = self.0.cold.get() else {
+            return super::LiveCertificateHolders::default();
+        };
+        match cold.try_borrow() {
+            Ok(state) => state
+                .certificate_pool
+                .live_holders(!state.captures.is_empty()),
+            Err(_) => super::LiveCertificateHolders {
+                active_capture: true,
+                ..super::LiveCertificateHolders::default()
+            },
+        }
     }
 
     fn observe_scopes(&self, active: bool) {
@@ -279,6 +336,7 @@ impl ObservationWorld {
         self.store().heap.set(std::ptr::null_mut());
         self.store()
             .publish_windows(BarrierWindow::NONE, BarrierWindow::NONE);
+        self.store().publish_itu_engaged(false);
         self.refresh_location_tls();
     }
 

@@ -1,4 +1,3 @@
-use super::*;
 use crate::emacs_core::timefns::time_zone_spec::TimeZoneSpec;
 
 #[test]

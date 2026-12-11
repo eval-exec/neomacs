@@ -33,34 +33,10 @@ use super::runtime_v2::{
 };
 use neovm_value::value::Value;
 
-/// Fail-closed RAII guard matching `live_admission::AbortOnUnwind` (`F4`):
-/// guarantees any unexpected Rust panic inside `nmjit_poll_slow_rust` aborts
-/// the process cleanly BEFORE unwinding across the `extern "C"` trampoline
-/// boundary (never translating a broken Baton/safepoint invariant into a Lisp
-/// error).
-struct AbortOnUnwind(&'static str);
+use crate::emacs_core::eval::AbortOnUnwind;
 
-impl AbortOnUnwind {
-    #[inline]
-    fn arm(step: &'static str) -> Self {
-        Self(step)
-    }
-
-    #[inline]
-    fn disarm(self) {
-        std::mem::forget(self);
-    }
-}
-
-impl Drop for AbortOnUnwind {
-    fn drop(&mut self) {
-        tracing::error!(
-            step = self.0,
-            "nmjit safepoint poll panicked across extern \"C\" trampoline; aborting fail-closed"
-        );
-        std::process::abort();
-    }
-}
+const NMJIT_TRAMPOLINE_ABORT_REASON: &str =
+    "nmjit safepoint poll panicked across extern \"C\" trampoline; aborting fail-closed";
 
 /// Rust slow-path entry invoked by the Cranelift-compiled `PreserveAll`
 /// trampoline.
@@ -84,7 +60,7 @@ pub(crate) unsafe extern "C" fn nmjit_poll_slow_rust(
     // and MUST abort rather than unwinding across `extern "C"` or surfacing as
     // a catchable Lisp error. `AbortOnUnwind` + `catch_unwind` guarantees an
     // immediate fail-closed `abort()` even if a panic payload itself drops.
-    let abort_guard = AbortOnUnwind::arm("nmjit_poll_slow_rust");
+    let abort_guard = AbortOnUnwind::arm("nmjit_poll_slow_rust", NMJIT_TRAMPOLINE_ABORT_REASON);
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         assert_not_in_nmjit_leaf_call("nmjit_poll_slow_rust");
         // SAFETY: caller (the Cranelift-compiled trampoline) forwarded the live
@@ -341,7 +317,7 @@ pub(crate) unsafe extern "C" fn nmjit_call_general_rust(
     if rt.is_null() || out_result.is_null() {
         return NmjitCallStatus::Error as i64;
     }
-    let abort_guard = AbortOnUnwind::arm("nmjit_call_general_rust");
+    let abort_guard = AbortOnUnwind::arm("nmjit_call_general_rust", NMJIT_TRAMPOLINE_ABORT_REASON);
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         assert_not_in_nmjit_leaf_call("nmjit_call_general_rust");
         // SAFETY: caller forwarded the live pinned `rt` pointer.
@@ -424,7 +400,10 @@ pub(crate) unsafe extern "C" fn nmjit_resume_callee_deopt_rust(
     if rt.is_null() || deopt_out.is_null() || out_result.is_null() {
         return NmjitCallStatus::Error as i64;
     }
-    let abort_guard = AbortOnUnwind::arm("nmjit_resume_callee_deopt_rust");
+    let abort_guard = AbortOnUnwind::arm(
+        "nmjit_resume_callee_deopt_rust",
+        NMJIT_TRAMPOLINE_ABORT_REASON,
+    );
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         assert_not_in_nmjit_leaf_call("nmjit_resume_callee_deopt_rust");
         // SAFETY: caller forwarded the live pinned `rt` pointer.

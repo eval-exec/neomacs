@@ -7,6 +7,8 @@
 //! that runs Lisp (expansion against the default directory, file-name handler
 //! dispatch, locking) stays in the system layer.
 
+#[cfg(any(windows, test))]
+use std::borrow::Cow;
 #[cfg(unix)]
 use std::ffi::{CStr, CString};
 #[cfg(unix)]
@@ -15,9 +17,78 @@ use std::path::Path;
 
 use crate::heap_types::LispString;
 
+/// GNU `dostounix_filename` -> `normalize_filename(fp, '/')`
+/// (`src/w32.c:2496-2526`): lower-case a leading ASCII drive letter `A:`..`Z:`
+/// and convert every `\` directory separator to `/`.
+///
+/// Safe on Emacs multibyte/UTF-8 bytes because ASCII bytes `0x00..=0x7F` never
+/// appear as continuation bytes of any multibyte sequence.
+pub fn dostounix_filename_bytes(bytes: &mut [u8]) {
+    if bytes.len() >= 2 && bytes[1] == b':' && bytes[0].is_ascii_uppercase() {
+        bytes[0] = bytes[0].to_ascii_lowercase();
+    }
+    for byte in bytes {
+        if *byte == b'\\' {
+            *byte = b'/';
+        }
+    }
+}
+
+/// String twin of [`dostounix_filename_bytes`].
+pub fn dostounix_filename_str(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut chars = input.chars();
+    if let Some(first) = chars.next() {
+        if first.is_ascii_uppercase() && chars.as_str().starts_with(':') {
+            out.push(first.to_ascii_lowercase());
+        } else if first == '\\' {
+            out.push('/');
+        } else {
+            out.push(first);
+        }
+        for ch in chars {
+            out.push(if ch == '\\' { '/' } else { ch });
+        }
+    }
+    out
+}
+
+/// Strip a Windows verbatim path prefix (`\\?\C:\...` -> `C:\...`,
+/// `\\?\UNC\server\share...` -> `\\server\share...`, plus the slash-converted
+/// `//?/` equivalents) before presenting a host path to Lisp.
+///
+/// `std::fs::canonicalize` on Windows returns verbatim Win32 paths such as
+/// `\\?\C:\Users\...\etc`; GNU Emacs never exposes verbatim prefixes to Lisp
+/// (`//?/C:/...` breaks `locate-file`, `load-theme`, etc.).
+#[cfg(any(windows, test))]
+fn strip_windows_verbatim_prefix_str(raw: &str) -> Cow<'_, str> {
+    if let Some(rest) = raw
+        .strip_prefix(r"\\?\UNC\")
+        .or_else(|| raw.strip_prefix("//?/UNC/"))
+    {
+        return Cow::Owned(format!("//{rest}"));
+    }
+    if let Some(rest) = raw
+        .strip_prefix(r"\\?\")
+        .or_else(|| raw.strip_prefix("//?/"))
+    {
+        let bytes = rest.as_bytes();
+        if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+            return Cow::Borrowed(rest);
+        }
+    }
+    Cow::Borrowed(raw)
+}
+
+#[cfg(any(windows, test))]
+fn windows_host_path_str_to_lisp_file_name(raw: &str) -> String {
+    let stripped = strip_windows_verbatim_prefix_str(raw);
+    dostounix_filename_str(&stripped)
+}
+
 #[cfg(windows)]
 fn host_path_to_lisp_file_name_string_inner(path: &Path) -> String {
-    path.to_string_lossy().replace('\\', "/")
+    windows_host_path_str_to_lisp_file_name(&path.to_string_lossy())
 }
 
 #[cfg(not(windows))]
@@ -97,6 +168,9 @@ pub fn file_name_absolute_bytes_p(filename: &[u8]) -> bool {
         ) {
             return true;
         }
+        if matches!(filename, [b'\\', ..] | [b'~', b'\\', ..]) {
+            return true;
+        }
         if matches!(filename, [b'/', b'/', third, ..] if *third != b'/')
             || matches!(filename, [b'\\', b'\\', third, ..] if *third != b'\\')
         {
@@ -121,7 +195,12 @@ fn env_name_char(b: u8) -> bool {
 pub fn embedded_absfilename_start(bytes: &[u8]) -> Option<usize> {
     let mut i = 1usize;
     while i < bytes.len() {
-        if bytes[i - 1] == b'/' && file_name_absolute_bytes_p(&bytes[i..]) {
+        let is_sep = if cfg!(windows) {
+            bytes[i - 1] == b'/' || bytes[i - 1] == b'\\'
+        } else {
+            bytes[i - 1] == b'/'
+        };
+        if is_sep && file_name_absolute_bytes_p(&bytes[i..]) {
             return Some(i);
         }
         i += 1;
@@ -155,6 +234,10 @@ pub fn trim_embedded_absfilename_bytes(path: Vec<u8>) -> Vec<u8> {
 /// Substitute environment variables in FILENAME.
 /// Mirrors Emacs `substitute-in-file-name` behavior for local path forms.
 pub fn substitute_in_file_name(filename: &str) -> String {
+    #[cfg(windows)]
+    let normalized = dostounix_filename_str(filename);
+    #[cfg(windows)]
+    let filename = normalized.as_str();
     let bytes = filename.as_bytes();
     let mut out = String::with_capacity(filename.len());
     let mut i = 0usize;
@@ -289,5 +372,63 @@ pub fn substitute_in_file_name_lisp(filename: &LispString) -> LispString {
         let substituted =
             substitute_in_file_name(&crate::emacs_char::to_utf8_lossy(filename.as_bytes()));
         crate::strings_core::plain_str_to_lisp_string(&substituted, !substituted.is_ascii())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dostounix_lowercases_leading_drive_and_normalizes_backslashes() {
+        assert_eq!(
+            dostounix_filename_str(r"C:\Users\alice\AppData\Local\Temp"),
+            "c:/Users/alice/AppData/Local/Temp"
+        );
+        assert_eq!(
+            dostounix_filename_str(r"D:\a\neomacs\neomacs\lisp"),
+            "d:/a/neomacs/neomacs/lisp"
+        );
+        assert_eq!(
+            dostounix_filename_str("C:/Users/alice/Temp/"),
+            "c:/Users/alice/Temp/"
+        );
+        // UNC and relative paths: convert separators, leave non-drive letters intact.
+        assert_eq!(
+            dostounix_filename_str(r"\\Server\Share\Dir\File.el"),
+            "//Server/Share/Dir/File.el"
+        );
+        assert_eq!(dostounix_filename_str(r"Sub\Dir\File"), "Sub/Dir/File");
+        // Non-leading colon is not a drive letter.
+        assert_eq!(dostounix_filename_str(r"foo\C:\bar"), "foo/C:/bar");
+        // Non-ASCII UTF-8 bytes pass through intact.
+        assert_eq!(
+            dostounix_filename_str(r"C:\Users\λ\文档\a.el"),
+            "c:/Users/λ/文档/a.el"
+        );
+    }
+
+    #[test]
+    fn windows_host_path_strips_verbatim_prefixes_and_applies_dostounix() {
+        assert_eq!(
+            windows_host_path_str_to_lisp_file_name(r"\\?\C:\Users\eval\neomacs\etc"),
+            "c:/Users/eval/neomacs/etc"
+        );
+        assert_eq!(
+            windows_host_path_str_to_lisp_file_name("//?/C:/Users/eval/neomacs/etc/"),
+            "c:/Users/eval/neomacs/etc/"
+        );
+        assert_eq!(
+            windows_host_path_str_to_lisp_file_name(r"\\?\UNC\server\share\neomacs\etc"),
+            "//server/share/neomacs/etc"
+        );
+        assert_eq!(
+            windows_host_path_str_to_lisp_file_name("//?/UNC/server/share/neomacs/etc"),
+            "//server/share/neomacs/etc"
+        );
+        assert_eq!(
+            windows_host_path_str_to_lisp_file_name(r"D:\a\neomacs\neomacs\lisp"),
+            "d:/a/neomacs/neomacs/lisp"
+        );
     }
 }

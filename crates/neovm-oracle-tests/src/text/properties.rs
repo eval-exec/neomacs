@@ -123,6 +123,183 @@ fn oracle_prop_buffer_text_properties() {
 }
 
 #[test]
+fn oracle_prop_erase_and_insert_reclaims_dead_intervals() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+
+    let form = r#"
+(let* ((before (nth 2 (assq 'intervals (garbage-collect))))
+       (buffer (generate-new-buffer " *interval-reclamation-oracle*")))
+  (unwind-protect
+      (progn
+        (with-current-buffer buffer
+          (buffer-disable-undo)
+          (dotimes (_ 10000)
+            (erase-buffer)
+            (insert (propertize "abc" 'face 'bold))))
+        (garbage-collect)
+        (- (nth 2 (assq 'intervals (garbage-collect))) before))
+    (kill-buffer buffer)))
+"#;
+    let expect = expect_test::expect![[r#""OK 1""#]];
+    crate::common::assert_oracle_parity_expect(form, expect);
+}
+
+#[test]
+fn oracle_prop_sparse_interval_delete_preserves_queries_and_anchors() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+
+    // The 512 alternating runs and deletion down to two survivors match
+    // sparse_interval_arena_compacts_after_partial_delete.
+    let form = r#"
+(progn
+  (require 'text-property-search)
+  (with-temp-buffer
+    (buffer-disable-undo)
+    (let ((left-value (vector 'left))
+          (right-value (list 'right))
+          (inserted-value (vector 'inserted)))
+      (insert (make-string 512 ?a))
+      (dotimes (i 512)
+        (put-text-property (1+ i) (+ i 2) 'token
+                           (if (= (% i 2) 0) left-value right-value)))
+      (let* ((left (copy-marker 1))
+             (middle (copy-marker 256))
+             (right (copy-marker 512 t))
+             (tail (copy-marker (point-max)))
+             (overlay (make-overlay left tail))
+             (intervals (object-intervals (current-buffer)))
+             (left-plist (text-properties-at left))
+             (right-plist (text-properties-at right))
+             (positions
+              (lambda ()
+                (list (marker-position left) (marker-position middle)
+                      (marker-position right) (marker-position tail)
+                      (overlay-start overlay) (overlay-end overlay))))
+             (search
+              (lambda (start value)
+                (save-excursion
+                  (goto-char start)
+                  (let ((match (text-property-search-forward 'token value #'eq)))
+                    (list (prop-match-beginning match) (prop-match-end match)
+                          (eq (prop-match-value match) value) (point))))))
+             (before
+              (list (length intervals)
+                    (funcall positions)
+                    (next-single-property-change left 'token)
+                    (funcall search left right-value)
+                    (funcall search 511 right-value))))
+        (delete-region 2 512)
+        (let* ((survivors (object-intervals (current-buffer)))
+               (after-delete
+                (list (length survivors)
+                      (funcall positions)
+                      (eq (text-properties-at left) left-plist)
+                      (eq (text-properties-at right) right-plist)
+                      (next-single-property-change left 'token)
+                      (next-single-property-change right 'token)
+                      (funcall search left left-value)
+                      (funcall search left right-value))))
+          (goto-char middle)
+          (insert (propertize "x" 'token inserted-value))
+          (list :before before
+                :after-delete after-delete
+                :after-insert
+                (list (length (object-intervals (current-buffer)))
+                      (buffer-substring-no-properties (point-min) (point-max))
+                      (funcall positions)
+                      (next-single-property-change left 'token)
+                      (next-single-property-change middle 'token)
+                      (funcall search left inserted-value)
+                      (funcall search middle right-value))))))))
+"#;
+    let expect = expect_test::expect![[
+        r#""OK (:before (512 (1 256 512 513 1 513) 2 (2 3 t 3) (512 513 t 513)) :after-delete (2 (1 2 2 3 1 3) t t 2 nil (1 2 t 2) (2 3 t 3)) :after-insert (3 \"axa\" (1 2 3 4 1 4) 2 3 (2 3 t 3) (3 4 t 4)))""#
+    ]];
+    crate::common::assert_oracle_parity_expect(form, expect);
+}
+
+#[test]
+fn oracle_prop_buffer_object_intervals_shares_live_plists() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+
+    let form = r#"
+(with-temp-buffer
+  (let ((first-value (vector 'first))
+        (last-value (list 'last))
+        (replacement (vector 'replacement)))
+    (insert "abc")
+    (put-text-property 1 2 'token first-value)
+    (put-text-property 3 4 'token last-value)
+    (let* ((one (object-intervals (current-buffer)))
+           (two (object-intervals (current-buffer)))
+           (first-plist (nth 2 (nth 0 one)))
+           (last-plist (nth 2 (nth 2 one)))
+           (identity
+            (list (eq one two)
+                  (eq (car one) (car two))
+                  (eq first-plist (nth 2 (nth 0 two)))
+                  (eq last-plist (nth 2 (nth 2 two)))
+                  (eq first-plist (text-properties-at 1))
+                  (eq last-plist (text-properties-at 3))
+                  (eq (plist-get last-plist 'token) last-value))))
+      (put-text-property 1 2 'token replacement)
+      (list (mapcar (lambda (run) (list (car run) (cadr run)
+                                       (and (nth 2 run) t)))
+                    one)
+            identity
+            (eq (plist-get first-plist 'token) replacement)
+            (eq (get-text-property 1 'token) replacement)))))
+"#;
+    let expect =
+        expect_test::expect![[r#""OK (((0 1 t) (1 2 nil) (2 3 t)) (nil nil t t t t t) t t)""#]];
+    crate::common::assert_oracle_parity_expect(form, expect);
+}
+
+#[test]
+fn oracle_prop_previous_property_change_compares_eq_values() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+
+    let form = r#"
+(let* ((left (list 'same))
+       (right (list 'same))
+       (text (concat (propertize "a" 'token left)
+                     (propertize "b" 'token right))))
+  (list
+   (list (eq left right) (equal left right)
+         (next-property-change 0 text)
+         (previous-property-change 2 text)
+         (previous-property-change 2 text -7)
+         (previous-property-change 2 text 1)
+         (next-single-property-change 0 'token text)
+         (previous-single-property-change 2 'token text))
+   (with-temp-buffer
+     (insert text "cd")
+     (let ((wide (list (next-property-change 1)
+                       (previous-property-change 3)
+                       (previous-property-change 3 nil 1)
+                       (previous-property-change 3 nil 2)
+                       (previous-single-property-change 3 'token))))
+       (narrow-to-region 3 4)
+       (let ((narrowed (list (previous-property-change 3)
+                             (previous-property-change 3 nil 1))))
+         (narrow-to-region 3 3)
+         (list wide narrowed
+               (list (previous-property-change 3)
+                     (previous-property-change 3 nil 1))))))
+   (with-temp-buffer
+     (insert "ab")
+     (set-text-properties 1 2 (list 'token 'same 'extra 'same))
+     (set-text-properties 2 3 (list 'token 'same 'other 'value))
+     (setcar (nthcdr 2 (text-properties-at 1)) 'token)
+     (list (next-property-change 1) (previous-property-change 3)))))
+"#;
+    let expect = expect_test::expect![[
+        r#""OK ((nil t 1 1 1 1 1 1) ((2 2 2 2 2) (nil 2) (nil 1)) (nil nil))""#
+    ]];
+    crate::common::assert_oracle_parity_expect(form, expect);
+}
+
+#[test]
 fn oracle_prop_propertize_preserves_string() {
     return_if_neovm_enable_oracle_proptest_not_set!();
 

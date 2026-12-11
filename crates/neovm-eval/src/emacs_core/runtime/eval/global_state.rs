@@ -138,6 +138,12 @@ global_state! {
     face_table: FaceTable,
     /// The face table's materialized source (xfaces.c frame caches).
     materialized_face_table_source: Option<(neovm_value::display_vocab::FrameId, u64)>,
+    /// lread.c `Vloads_in_progress` (:237): a static, shared by every
+    /// thread, so "Recursive load" counts across threads (r7 B9).
+    loads_in_progress: super::ConsStack<neovm_value::heap_types::LispString>,
+    /// fns.c `require_nesting_list` (:3768): a static, shared by every
+    /// thread, so "Recursive `require'" counts across threads (r7 B9).
+    require_stack: super::ConsStack<SymId>,
     /// xmenu.c menu-bar rebuild generation.
     menu_bar_rebuild_generation: u64,
     /// xdisp.c last redisplay's inputs.
@@ -213,6 +219,8 @@ impl GlobalState {
             command_loop,
             face_table: FaceTable::new(),
             materialized_face_table_source: None,
+            loads_in_progress: super::ConsStack::default(),
+            require_stack: super::ConsStack::default(),
             menu_bar_rebuild_generation: 0,
             last_redisplay_signature: None,
             pending_safe_funcalls: Vec::new(),
@@ -281,6 +289,7 @@ impl GlobalState {
             interactive,
             minibuffers,
             current_message,
+            loads_in_progress,
             modes,
             threads,
             kmacro,
@@ -300,9 +309,10 @@ impl GlobalState {
             quit_char: _,
             materialized_face_table_source: _,
             menu_bar_rebuild_generation: _,
-            // Holds `SymId`s for defined fringe bitmaps; rooted via the
-            // `fringe-bitmaps` Lisp variable (matching GNU).
-            fringe_bitmaps: _,
+            // Symbol ids of the features being required (fns.c
+            // `require_nesting_list`); untraced, as on the Context before B9.
+            require_stack: _,
+            fringe_bitmaps,
             message_log_need_newline: _,
             noninteractive_need_newline: _,
             message_buf_print: _,
@@ -318,11 +328,17 @@ impl GlobalState {
         if INCLUDE_INLINE_SLOTS {
             visit(*cached_system_name);
             visit(selected_global_map.value());
-            for text in current_message.iter().chain(
-                last_redisplay_signature
-                    .iter()
-                    .flat_map(|signature| signature.current_message.iter()),
-            ) {
+            // `Vloads_in_progress`'s file names keep their interval plists,
+            // as `current_message`'s do (lread.c:237 is a GC-protected static).
+            for text in current_message
+                .iter()
+                .chain(loads_in_progress.iter())
+                .chain(
+                    last_redisplay_signature
+                        .iter()
+                        .flat_map(|signature| signature.current_message.iter()),
+                )
+            {
                 text.trace_roots_with(visit);
             }
             for call in pending_safe_funcalls {
@@ -362,6 +378,8 @@ impl GlobalState {
         native_tool_bar_dispatch.trace_roots_with(visit);
         group("modes");
         modes.trace_roots_with(visit);
+        group("fringe_bitmaps");
+        fringe_bitmaps.trace_roots_with(visit);
     }
 }
 

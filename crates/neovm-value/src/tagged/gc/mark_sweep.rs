@@ -377,6 +377,7 @@ impl TaggedHeap {
         // -- Seed gray queue from roots --
         self.gray_queue.clear();
         self.marked_symbols.clear();
+        self.symbol_reclaim.begin_cycle();
         self.weak_hash_tables.clear();
         self.weak_hash_tables_set.clear();
         self.mark_cons_block_cache = None;
@@ -491,7 +492,7 @@ impl TaggedHeap {
         //    full collection traces and sweeps it. Neither path ever sets the
         //    permanent bit, and no reader freezes their mark against a later
         //    parity: only the permanent generation is skipped.
-        let mut young_head: *mut GcHeader = std::ptr::null_mut();
+        let young_head: *mut GcHeader = std::ptr::null_mut();
         let mut obj = self.all_objects;
         while !obj.is_null() {
             // SAFETY: the sweep completed, so every node is a live
@@ -815,7 +816,7 @@ impl TaggedHeap {
     /// preserve their edges to all collectible generations and symbol ids.
     fn permanent_child_needs_trace(&self, value: TaggedValue) -> bool {
         if let crate::tagged::value::ValueKind::Symbol(id) = value.gc_kind() {
-            return !crate::intern::is_canonical_id(id);
+            return !crate::intern::is_canonical_id_for_gc(id);
         }
         if self.owner_is_mapped(value) {
             return false;
@@ -1135,7 +1136,7 @@ impl TaggedHeap {
             // repair. Symbol ids have no generation byte, so retain them
             // conservatively on minors; current full cycles still mark them.
             return self.is_minor_collection()
-                || crate::intern::is_canonical_id(id)
+                || crate::intern::is_canonical_id_for_gc(id)
                 || self.marked_symbols.contains(id);
         }
         let image_live = self.partition_dump && !self.dump_blackened && self.first_cycle_concurrent;
@@ -2019,13 +2020,32 @@ impl TaggedHeap {
         self.finalize_collection(stopped, mark_us, bytes_before, t0);
     }
 
+    /// Same as [`Self::is_value_marked`], consulting `reclaim_lock` for
+    /// symbol canonicality so weak-table mark/sweep never re-locks the symbol
+    /// registry while `finish_stopped_mark_adapters` holds the write guard.
+    #[inline]
+    fn is_value_marked_with_reclaim(
+        &self,
+        reclaim_lock: &crate::intern::SymbolReclaimLock,
+        value: TaggedValue,
+    ) -> bool {
+        if let crate::tagged::value::ValueKind::Symbol(id) = value.gc_kind() {
+            return self.is_minor_collection()
+                || reclaim_lock.is_canonical_id(id)
+                || self.marked_symbols.contains(id);
+        }
+        self.is_value_marked(value)
+    }
+
     /// Post-mark adapters shared by `complete_collection` and
     /// `incremental_finish`.
     ///
     /// The order is fixed: ephemeron fixpoint, doomed finalizers, fixpoint,
-    /// weak sweep, then the three explicit reclaims. This method is the only
-    /// caller of those steps, except the era path's test permit, which still
-    /// calls `mark_and_sweep_weak_tables` by itself.
+    /// weak sweep, the uninterned-symbol condemnation (which reads the final
+    /// symbol marks under the already-held `SymbolReclaimLock`), then the
+    /// explicit reclaims. This method is the only caller of those steps,
+    /// except the era path's test permit, which still calls
+    /// `mark_and_sweep_weak_tables` by itself.
     ///
     /// Does not run `mark_all_on_gc_thread` or `finalize_collection`. Does
     /// not run queued Lisp finalizers or host destroy. Empty explicit maps
@@ -2039,7 +2059,17 @@ impl TaggedHeap {
             !self.has_unfinished_concurrent_mark(),
             "finish_stopped_mark_adapters cannot run while a concurrent mark is unfinished"
         );
-        self.mark_reached_ephemeron_records_to_fixpoint();
+        // Decide symbol-reclaim contention ONCE before ephemerons, finalizers,
+        // and weak tables run. When `try_write()` contends (or on minor / first
+        // partition cycles), `reclaim_lock` is `KeepAll`, so every collectable
+        // symbol cell and `HeapOnly` name string of this heap is marked inside
+        // the ordinary fixpoint BEFORE weak sweep — guaranteeing no weak table
+        // is ever marked after `mark_and_sweep_weak_tables`.
+        let mut reclaim_lock = crate::intern::SymbolReclaimLock::acquire_for_gc(
+            !(self.is_minor_collection() || self.is_partition_first_cycle()),
+        );
+        self.mark_pending_pinned_symbols_for_cycle(&reclaim_lock);
+        self.mark_reached_ephemeron_records_to_fixpoint(&reclaim_lock);
         // Queue doomed finalizers before the weak sweep (GNU
         // `queue_doomed_finalizers` runs before
         // `mark_and_sweep_weak_table_contents` in `garbage_collect`): their
@@ -2048,13 +2078,19 @@ impl TaggedHeap {
         let finalizer_t0 = std::time::Instant::now();
         self.mark_and_queue_doomed_finalizers();
         let finalizer_us = finalizer_t0.elapsed().as_micros() as u64;
-        self.mark_reached_ephemeron_records_to_fixpoint();
+        self.mark_reached_ephemeron_records_to_fixpoint(&reclaim_lock);
         // Resolve weak hash tables now that the main mark has drained. Both
         // the sync and incremental paths converge here with the mutator
         // stopped, so this is single-threaded.
         let weak_t0 = std::time::Instant::now();
-        self.mark_and_sweep_weak_tables();
+        self.mark_and_sweep_weak_tables(&reclaim_lock);
         let weak_us = weak_t0.elapsed().as_micros() as u64;
+        self.condemn_unreached_uninterned_symbols(&mut reclaim_lock);
+        drop(reclaim_lock);
+        debug_assert!(
+            self.weak_hash_tables.is_empty(),
+            "finish_stopped_mark_adapters must leave weak_hash_tables empty"
+        );
         self.reclaim_unreached_retired_processes();
         self.reclaim_unreached_killed_buffers();
         self.reclaim_unreached_deleted_frames();
@@ -2105,6 +2141,7 @@ impl TaggedHeap {
             self.mark_or_push_child(function, "doomed-finalizer-function");
         }
         self.mark_all();
+        self.symbol_reclaim.invalidate_heap_only_scan();
         self.doomed_finalizer_functions.extend(doomed);
     }
 
@@ -2162,7 +2199,7 @@ impl TaggedHeap {
     /// survives per its table's weakness — iterate to stability because a value
     /// in one weak table may be a key in another — then non-surviving entries
     /// are removed.
-    fn mark_and_sweep_weak_tables(&mut self) {
+    fn mark_and_sweep_weak_tables(&mut self, reclaim_lock: &crate::intern::SymbolReclaimLock) {
         // Seed the always-swept weak-table registry into this cycle's worklist.
         // It covers image-permanent and collectible runtime-tenured tables. The
         // main mark can skip these owners, but their entries still need weak
@@ -2189,7 +2226,7 @@ impl TaggedHeap {
             }
         }
 
-        self.mark_reached_ephemeron_records_to_fixpoint();
+        self.mark_reached_ephemeron_records_to_fixpoint(reclaim_lock);
 
         if self.weak_hash_tables.is_empty() {
             return;
@@ -2217,8 +2254,9 @@ impl TaggedHeap {
                             #[cfg(any(test, feature = "test-support"))]
                             WEAK_ENTRY_VISITS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                             let (key, value) = (entry.key, entry.value);
-                            let key_survives = self.is_value_marked(key);
-                            let value_survives = self.is_value_marked(value);
+                            let key_survives = self.is_value_marked_with_reclaim(reclaim_lock, key);
+                            let value_survives =
+                                self.is_value_marked_with_reclaim(reclaim_lock, value);
                             if Self::keep_weak_entry(weakness, key_survives, value_survives) {
                                 if !key_survives {
                                     self.mark_or_push_child(key, "weak-hash-key");
@@ -2237,8 +2275,17 @@ impl TaggedHeap {
             marked |= self.mark_reached_killed_buffers();
             marked |= self.mark_reached_deleted_frames();
             marked |= self.mark_reached_deleted_windows();
-            // Drain whatever those surviving entries reached, then re-check.
-            self.mark_all();
+            marked |= self.mark_reached_collectable_symbol_cells(reclaim_lock.keep_all());
+            // Drain whatever those surviving entries reached so newly marked
+            // `HeapOnly` symbols are visible before scanning their names.
+            if marked {
+                self.mark_all();
+                self.symbol_reclaim.invalidate_heap_only_scan();
+            }
+            if self.mark_reached_heap_only_symbol_names(reclaim_lock) {
+                self.mark_all();
+                marked = true;
+            }
             if !marked {
                 break;
             }
@@ -2257,8 +2304,8 @@ impl TaggedHeap {
                     ht.data.retain_entries(|key, value| {
                         Self::keep_weak_entry(
                             weakness,
-                            self.is_value_marked(key),
-                            self.is_value_marked(value),
+                            self.is_value_marked_with_reclaim(reclaim_lock, key),
+                            self.is_value_marked_with_reclaim(reclaim_lock, value),
                         )
                     });
                 })
@@ -2268,18 +2315,30 @@ impl TaggedHeap {
 
     /// Mark retired-process, killed-buffer, deleted-frame, and deleted-window
     /// fields to one joint fixpoint. A field of any kind can reach the key
-    /// object of another, so all four ephemeron sets are drained together
+    /// object of another, so all ephemeron sets are drained together
     /// rather than one after another.
-    fn mark_reached_ephemeron_records_to_fixpoint(&mut self) {
+    fn mark_reached_ephemeron_records_to_fixpoint(
+        &mut self,
+        reclaim_lock: &crate::intern::SymbolReclaimLock,
+    ) {
         loop {
             let processes = self.mark_reached_retired_processes();
             let buffers = self.mark_reached_killed_buffers();
             let frames = self.mark_reached_deleted_frames();
             let windows = self.mark_reached_deleted_windows();
-            if !(processes || buffers || frames || windows) {
+            let symbol_cells = self.mark_reached_collectable_symbol_cells(reclaim_lock.keep_all());
+            let ephemerons = processes || buffers || frames || windows || symbol_cells;
+            if ephemerons {
+                self.mark_all();
+                self.symbol_reclaim.invalidate_heap_only_scan();
+            }
+            let symbol_names = self.mark_reached_heap_only_symbol_names(reclaim_lock);
+            if symbol_names {
+                self.mark_all();
+            }
+            if !(ephemerons || symbol_names) {
                 break;
             }
-            self.mark_all();
         }
     }
 
@@ -2687,7 +2746,11 @@ impl TaggedHeap {
         // `done_rx` until the collector finishes `mark_all()`.
         unsafe {
             let heap_ptr = HeapPtr::new(ptr);
-            send_to_collector(self.identity, GcRequest::MarkAll(heap_ptr, done_tx));
+            send_to_collector(
+                self.identity,
+                std::sync::Arc::clone(&self.reclaim),
+                GcRequest::MarkAll(heap_ptr, done_tx),
+            );
         }
         // Block until the GC thread has finished marking on the shared heap.
         done_rx.recv().expect("neovm-gc thread did not respond");

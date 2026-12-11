@@ -330,6 +330,15 @@ impl DisplayWhenConditions {
         matches!(self, Self::Evaluated(answers) if !answers.visits.sites.borrow().is_empty())
     }
 
+    /// Exact `(FORM, site)` answers already evaluated for this walk.
+    #[inline]
+    pub(crate) fn exact_answers(&self) -> Option<&FxHashMap<DisplayWhenSiteKey, bool>> {
+        match self {
+            Self::Structural => None,
+            Self::Evaluated(answers) => Some(&answers.exact),
+        }
+    }
+
     /// Retained rows have no dependency record for arbitrary Lisp FORM
     /// results. Rewalk a window with evaluated forms (or a failed evaluation)
     /// instead of replaying glyphs produced by a previous answer.
@@ -478,13 +487,12 @@ pub(crate) enum DisplayWhenSettlement {
 
 /// The answers evaluated after a walk, carried to the frame relayout that
 /// replays it, the one-replay budget per window, and the record each window's
-/// walk settled in the current frame pass.  Owned by one logical frame
-/// attempt (`RedisplayLispLedger`, a stack local of the frame function), so
-/// none of it is thread-local or otherwise per-thread state that outlives an
-/// attempt; its keys' Lisp objects are pushed onto the scratch GC root stack
-/// under the frame function's scope when they are carried, so the Lisp the
-/// replay runs first (fontification, the span scan) cannot collect them and
-/// let another object take their address.
+/// walk settled in the current frame pass.  Owned by one logical frame or
+/// synchronous-query attempt (`RedisplayLispLedger`, a stack local), so none
+/// of it is thread-local or outlives an attempt; its keys' Lisp objects are
+/// retained via ledger-owned [`neovm_core::emacs_core::owned_roots::OwnedRoots`]
+/// leases, so inner `ScratchGcRootScope` drops and GC cycles between retry
+/// passes cannot collect them or let another object take their address.
 #[derive(Debug, Default)]
 pub(crate) struct DisplayWhenReplayLedger {
     windows: FxHashMap<neovm_core::window::WindowId, DisplayWhenCarry>,
@@ -493,6 +501,7 @@ pub(crate) struct DisplayWhenReplayLedger {
 #[derive(Debug, Default)]
 struct DisplayWhenCarry {
     answers: FxHashMap<DisplayWhenSiteKey, bool>,
+    roots: Vec<neovm_core::emacs_core::owned_roots::OwnedRoots>,
     replayed: bool,
     /// What this frame pass's walk settled for the window; `None` until a
     /// leaf settles one (a window the pass did not lay out keeps no record).
@@ -513,6 +522,35 @@ impl DisplayWhenReplayLedger {
             .get(&window)
             .map(|carry| &carry.answers)
             .filter(|answers| !answers.is_empty())
+    }
+
+    /// Record evaluated `(FORM, site)` answers for WINDOW so retry passes
+    /// within the same logical query replay them without re-evaluating Lisp.
+    /// Retains key Lisp objects via ledger-owned `OwnedRoots` leases and does
+    /// not consume the one-replay budget (`replayed`).
+    pub(crate) fn record_answers(
+        &mut self,
+        window: neovm_core::window::WindowId,
+        answers: &FxHashMap<DisplayWhenSiteKey, bool>,
+        retainer: &neovm_core::emacs_core::owned_roots::OwnedRootRetainer,
+    ) {
+        if answers.is_empty() {
+            return;
+        }
+        let carry = self.windows.entry(window).or_default();
+        let mut new_roots = Vec::new();
+        for (&key, &holds) in answers {
+            if let std::collections::hash_map::Entry::Vacant(slot) = carry.answers.entry(key) {
+                new_roots.push(key.form);
+                new_roots.push(key.object);
+                slot.insert(holds);
+            }
+        }
+        if !new_roots.is_empty()
+            && let Some(owned) = retainer.retain(new_roots)
+        {
+            carry.roots.push(owned);
+        }
     }
 
     /// Record what this frame pass's walk settled for WINDOW.  Last write
@@ -579,6 +617,21 @@ pub(crate) fn settle_display_when_visits(
     target: crate::display_property::DisplayPropertyTarget,
     ledger: &mut DisplayWhenReplayLedger,
 ) -> DisplayWhenSettlement {
+    settle_display_when_visits_with_mode(
+        evaluator, buf_id, window_id, conditions, target, ledger, false,
+    )
+}
+
+#[inline]
+pub(crate) fn settle_display_when_visits_with_mode(
+    evaluator: &mut Context,
+    buf_id: BufferId,
+    window_id: neovm_core::window::WindowId,
+    conditions: &DisplayWhenConditions,
+    target: crate::display_property::DisplayPropertyTarget,
+    ledger: &mut DisplayWhenReplayLedger,
+    record_all_holds: bool,
+) -> DisplayWhenSettlement {
     let DisplayWhenConditions::Evaluated(answers) = conditions else {
         // The span's forms could not be evaluated: the walk drew by the
         // structural rule throughout.
@@ -594,7 +647,15 @@ pub(crate) fn settle_display_when_visits(
             DisplayWhenRecord::Known
         });
     }
-    evaluate_recorded_display_when_visits(evaluator, buf_id, window_id, answers, target, ledger)
+    evaluate_recorded_display_when_visits(
+        evaluator,
+        buf_id,
+        window_id,
+        answers,
+        target,
+        ledger,
+        record_all_holds,
+    )
 }
 
 #[inline(never)]
@@ -605,6 +666,7 @@ fn evaluate_recorded_display_when_visits(
     answers: &DisplayWhenAnswers,
     target: crate::display_property::DisplayPropertyTarget,
     ledger: &mut DisplayWhenReplayLedger,
+    record_all_holds: bool,
 ) -> DisplayWhenSettlement {
     let sites = std::mem::take(&mut *answers.visits.sites.borrow_mut());
     let evaluated = match evaluator.evaluate_display_when_sites(
@@ -634,10 +696,19 @@ fn evaluate_recorded_display_when_visits(
             return DisplayWhenSettlement::Settled(DisplayWhenRecord::Unknown);
         }
     };
-    // The walk drew every one of these clauses as holding.
+    // The walk drew every one of these clauses as holding. For synchronous
+    // layout queries, record the evaluated answers in the query-scoped ledger
+    // (without spending the replay budget) so image-resolve retries replay
+    // them instead of re-evaluating Lisp; live redisplay keeps its existing
+    // exhaustion retry semantics unchanged.
     if evaluated.values().all(|holds| *holds) {
+        if record_all_holds {
+            let retainer = evaluator.owned_root_retainer();
+            ledger.record_answers(window_id, &evaluated, &retainer);
+        }
         return DisplayWhenSettlement::Settled(DisplayWhenRecord::Known);
     }
+    let retainer = evaluator.owned_root_retainer();
     let carry = ledger.windows.entry(window_id).or_default();
     if carry.replayed {
         // The bound: one replay per window and redisplay.  Keep the replay's
@@ -646,9 +717,16 @@ fn evaluate_recorded_display_when_visits(
         return DisplayWhenSettlement::Settled(DisplayWhenRecord::Unknown);
     }
     carry.replayed = true;
+    let mut new_roots = Vec::with_capacity(evaluated.len() * 2);
     for (key, holds) in evaluated {
-        neovm_core::emacs_core::eval::push_scratch_gc_roots(&[key.form, key.object]);
+        new_roots.push(key.form);
+        new_roots.push(key.object);
         carry.answers.insert(key, holds);
+    }
+    if !new_roots.is_empty()
+        && let Some(owned) = retainer.retain(new_roots)
+    {
+        carry.roots.push(owned);
     }
     DisplayWhenSettlement::Replay
 }
@@ -710,6 +788,50 @@ pub(crate) fn evaluate_window_display_when_forms_at_end(
     target: crate::display_property::DisplayPropertyTarget,
     end_boundary: DisplayWhenEndBoundary,
 ) -> DisplayWhenConditions {
+    evaluate_window_display_when_forms_at_end_with_carried(
+        evaluator,
+        buf_id,
+        window_id,
+        from,
+        to,
+        target,
+        end_boundary,
+        None,
+    )
+}
+
+pub(crate) fn evaluate_window_display_when_forms_with_carried(
+    evaluator: &mut Context,
+    buf_id: BufferId,
+    window_id: Option<u64>,
+    from: CharPos0,
+    to: CharPos0,
+    target: crate::display_property::DisplayPropertyTarget,
+    carried: Option<&FxHashMap<DisplayWhenSiteKey, bool>>,
+) -> DisplayWhenConditions {
+    evaluate_window_display_when_forms_at_end_with_carried(
+        evaluator,
+        buf_id,
+        window_id,
+        from,
+        to,
+        target,
+        DisplayWhenEndBoundary::InclusiveAnchor,
+        carried,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn evaluate_window_display_when_forms_at_end_with_carried(
+    evaluator: &mut Context,
+    buf_id: BufferId,
+    window_id: Option<u64>,
+    from: CharPos0,
+    to: CharPos0,
+    target: crate::display_property::DisplayPropertyTarget,
+    end_boundary: DisplayWhenEndBoundary,
+    carried: Option<&FxHashMap<DisplayWhenSiteKey, bool>>,
+) -> DisplayWhenConditions {
     // GNU's `Vline_prefix` / `Vwrap_prefix` DEFVARs, read through the same
     // buffer-defaults precedence as the generic helper but without resolving
     // the two fixed spellings by name on every layout pass.
@@ -720,18 +842,44 @@ pub(crate) fn evaluate_window_display_when_forms_at_end(
     .into_iter()
     .filter_map(|symbol| evaluator.buffer_default_value_fixed(symbol))
     .collect();
-    let run_sites = match evaluator.buffer_manager().get(buf_id) {
-        Some(buffer) => collect_when_form_run_sites(
-            buffer,
-            window_id,
-            from,
-            to,
-            &default_prefixes,
-            end_boundary,
-        ),
-        None => Vec::new(),
+    let Some(run_sites) = evaluator.buffer_manager().get(buf_id).map(|buffer| {
+        collect_when_form_run_sites(buffer, window_id, from, to, &default_prefixes, end_boundary)
+    }) else {
+        return DisplayWhenConditions::structural();
     };
-    let sites: Vec<DisplayWhenSite> = run_sites.iter().map(|run| run.site).collect();
+    let mut reused_answers = FxHashMap::default();
+    let mut sites: Vec<DisplayWhenSite> = Vec::with_capacity(run_sites.len());
+    for run in &run_sites {
+        let mut all_carried = carried.is_some();
+        if let Some(carried_map) = carried {
+            let mut saw_when = false;
+            DisplayPropertySpecs::of(run.site.property).for_each(|spec| {
+                if let Some((form, _)) = display_spec_when_parts(spec) {
+                    saw_when = true;
+                    let key = DisplayWhenSiteKey::at(form, &run.site);
+                    if let Some(&holds) = carried_map.get(&key) {
+                        reused_answers.insert(key, holds);
+                    } else {
+                        all_carried = false;
+                    }
+                }
+                std::ops::ControlFlow::Continue(())
+            });
+            if !saw_when {
+                all_carried = false;
+            }
+        }
+        if !all_carried {
+            sites.push(run.site);
+        }
+    }
+    if sites.is_empty() {
+        return DisplayWhenConditions::evaluated(
+            Value::make_buffer(buf_id),
+            &run_sites,
+            reused_answers,
+        );
+    }
     match evaluator.evaluate_display_when_sites(
         buf_id,
         window_id.map(neovm_core::window::WindowId),
@@ -742,7 +890,10 @@ pub(crate) fn evaluate_window_display_when_forms_at_end(
                 .is_some()
         },
     ) {
-        Ok(answers) => {
+        Ok(mut answers) => {
+            for (key, holds) in reused_answers {
+                answers.entry(key).or_insert(holds);
+            }
             DisplayWhenConditions::evaluated(Value::make_buffer(buf_id), &run_sites, answers)
         }
         // A `throw` (or an exit) out of a display FORM unwinds redisplay in

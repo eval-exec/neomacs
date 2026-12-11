@@ -269,6 +269,13 @@ impl<'owner, 'era> ResumeGcImage<'owner, 'era> {
         if state.readers != 0 {
             return Err(RendezvousError::Readers);
         }
+        // G6 B.4 invariant: check BEFORE restoring local state or committing
+        // `EntryPhase::Running` / `finish_debt` that this Mutator still owns
+        // its `ReclaimParticipant` (never panicking after commit before
+        // `notify_all()`).
+        if self.owner.reclaim_is_lent() {
+            return Err(RendezvousError::Publication);
+        }
         // All lock refusals occur before restoration. The confined restore
         // itself takes no mutex and preserves its image on validation failure.
         let local = self
@@ -310,6 +317,13 @@ impl<'owner, 'era> ResumeGcImage<'owner, 'era> {
             // publication shell or let a new request activate after failure.
             gate.rendezvous.poison();
             registry.poison_with_gate(&gate);
+        }
+        drop(gate);
+        if completion.is_ok() {
+            // Returning to `Mode::Running`: centrally re-pin with R1b
+            // `fence(SeqCst)` BEFORE this owner can load any reclaimable
+            // backing pointer (Item 2).
+            self.owner.ensure_reclaim_pinned_for_running();
         }
         registry.park.wake.notify_all();
         completion

@@ -1368,7 +1368,9 @@ impl<'face> WindowChromeDisplayRowRequest<'face> {
 
 /// Plain-value cache of the most recent non-flow chrome outputs evaluated for
 /// each `(window, chrome kind)` during one logical frame attempt's retry
-/// passes. Values are rooted in the frame attempt's `ScratchGcRootScope`.
+/// Chrome outputs captured during converging passes and synchronous-query
+/// image-resolve retries. Each entry owns its `OwnedRoots` lease directly for
+/// the lifetime of this map, independent of any nested `ScratchGcRootScope`.
 #[derive(Default)]
 pub(crate) struct CapturedChromeOutputs {
     entries: rustc_hash::FxHashMap<
@@ -1376,7 +1378,10 @@ pub(crate) struct CapturedChromeOutputs {
             neomacs_display_protocol::types::DisplayWindowId,
             WindowChromeKind,
         ),
-        ModeLineDisplayOutput,
+        (
+            ModeLineDisplayOutput,
+            Option<neovm_core::emacs_core::owned_roots::OwnedRoots>,
+        ),
     >,
     captures: usize,
 }
@@ -1389,9 +1394,14 @@ impl CapturedChromeOutputs {
             WindowChromeKind,
         ),
         output: ModeLineDisplayOutput,
+        retainer: &neovm_core::emacs_core::owned_roots::OwnedRootRetainer,
     ) {
+        let roots = retainer.retain(
+            std::iter::once(output.value())
+                .chain(output.source_spans().iter().map(|span| span.source())),
+        );
         self.captures += 1;
-        self.entries.insert(key, output);
+        self.entries.insert(key, (output, roots));
     }
 
     pub(crate) fn get(
@@ -1401,7 +1411,7 @@ impl CapturedChromeOutputs {
             WindowChromeKind,
         ),
     ) -> Option<&ModeLineDisplayOutput> {
-        self.entries.get(key)
+        self.entries.get(key).map(|(output, _)| output)
     }
 
     pub(crate) const fn captures(&self) -> usize {
@@ -1413,6 +1423,13 @@ pub(crate) enum WindowChromeEvalMode<'a> {
     Converging {
         captured: Option<&'a mut CapturedChromeOutputs>,
     },
+    /// Replay a previously captured chrome output for `(window, kind)` if
+    /// present; otherwise evaluate once and retain it (with ledger-owned
+    /// `OwnedRoots`) so retry passes within the same synchronous layout query
+    /// do not re-evaluate `:eval` chrome Lisp.
+    ReplayOrCapture {
+        captured: &'a mut CapturedChromeOutputs,
+    },
     ExhaustionSnapshot {
         captured: &'a CapturedChromeOutputs,
     },
@@ -1423,6 +1440,9 @@ impl WindowChromeEvalMode<'_> {
         match self {
             Self::Converging { captured } => WindowChromeEvalMode::Converging {
                 captured: captured.as_deref_mut(),
+            },
+            Self::ReplayOrCapture { captured } => WindowChromeEvalMode::ReplayOrCapture {
+                captured: &mut **captured,
             },
             Self::ExhaustionSnapshot { captured } => {
                 WindowChromeEvalMode::ExhaustionSnapshot { captured }
@@ -1495,17 +1515,31 @@ impl<'state, 'services, 'face> WindowChromeRowsRenderState<'state, 'services, 'f
                 if !self.evaluator.has_mode_line_display_flow()
                     && let Some(captured) = captured.as_deref_mut()
                 {
-                    // Root the flattened string and every source span in the
-                    // enclosing frame-attempt ScratchGcRootScope so they
-                    // survive GC between converging retries and an eventual
-                    // ExhaustionSnapshot pass.
-                    neovm_core::emacs_core::eval::push_scratch_gc_root(output.value());
-                    for span in output.source_spans() {
-                        neovm_core::emacs_core::eval::push_scratch_gc_root(span.source());
-                    }
-                    captured.record(key, output.clone());
+                    let retainer = self.evaluator.owned_root_retainer();
+                    captured.record(key, output.clone(), &retainer);
                 }
                 output
+            }
+            WindowChromeEvalMode::ReplayOrCapture { captured } => {
+                if let Some(previous) = captured.get(&key) {
+                    self.pass_records.record_chrome_generated(window_id, false);
+                    previous.clone()
+                } else {
+                    let output = eval_status_line_format_output(
+                        self.evaluator,
+                        self.pass_records,
+                        kind,
+                        window_id,
+                        buffer_id,
+                        target_cols,
+                    )
+                    .unwrap_or_else(fallback);
+                    if !self.evaluator.has_mode_line_display_flow() {
+                        let retainer = self.evaluator.owned_root_retainer();
+                        captured.record(key, output.clone(), &retainer);
+                    }
+                    output
+                }
             }
             WindowChromeEvalMode::ExhaustionSnapshot { captured } => {
                 if let Some(previous) = captured.get(&key) {

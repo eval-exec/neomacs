@@ -575,7 +575,14 @@ impl Context {
         let invocation_directory = exe_path
             .as_ref()
             .and_then(|p| p.parent())
-            .map(|d| format!("{}/", d.to_string_lossy()))
+            .map(|d| {
+                let mut dir =
+                    neovm_value::system_vocab::file_names::host_path_to_lisp_file_name_string(d);
+                if !dir.ends_with('/') {
+                    dir.push('/');
+                }
+                dir
+            })
             .unwrap_or_else(|| "./".to_string());
         obarray.seed_value("invocation-name", Value::string(invocation_name));
         obarray.make_special("invocation-name");
@@ -2444,11 +2451,13 @@ impl Context {
     }
 
     /// A Context over the World views READY, with SEED's execution state
-    /// and every owner-private manager fresh. Defaults to [`ContextRole::Main`];
-    /// non-Main constructors use [`Self::assemble_with_role`].
+    /// and every owner-private manager fresh. Defaults to [`ContextRole::Main`]
+    /// and registers a pinned `Main`-role QSBR participant; non-Main
+    /// constructors use [`Self::assemble_with_role`] or
+    /// [`Self::assemble_without_reclaim`].
     #[doc(hidden)]
     pub fn assemble(world: world::ReadyWorld, seed: ExecutionSeed) -> Self {
-        Self::assemble_with_role(world, seed, super::ContextRole::Main)
+        Self::assemble_with_role_and_reclaim(world, seed, super::ContextRole::Main, true)
     }
 
     /// Assemble a Context with a fixed [`ContextRole`] determined at construction.
@@ -2457,6 +2466,27 @@ impl Context {
         world: world::ReadyWorld,
         seed: ExecutionSeed,
         role: super::ContextRole,
+    ) -> Self {
+        Self::assemble_with_role_and_reclaim(world, seed, role, true)
+    }
+
+    /// Same as [`Self::assemble_with_role`] but does NOT register a new QSBR
+    /// participant (used by parallel owner serial `Context`s, which borrow
+    /// their OS thread's single `Mutator` participant while attached to a
+    /// serial turn, Item 4).
+    pub(crate) fn assemble_without_reclaim(
+        world: world::ReadyWorld,
+        seed: ExecutionSeed,
+        role: super::ContextRole,
+    ) -> Self {
+        Self::assemble_with_role_and_reclaim(world, seed, role, false)
+    }
+
+    fn assemble_with_role_and_reclaim(
+        world: world::ReadyWorld,
+        seed: ExecutionSeed,
+        role: super::ContextRole,
+        register_reclaim: bool,
     ) -> Self {
         let quit_requested = world.quit_requested().with_non_main_owner(!role.is_main());
         quit_requested.set_quit_char(*world.global.quit_char);
@@ -2470,6 +2500,11 @@ impl Context {
             dynamic_module: dynamic_module_registry,
             in_flight: in_flight_registry,
         } = seed.registries;
+        let reclaim_participant = register_reclaim.then(|| {
+            let mut p = world.tagged_heap.reclaim_registry().register_main();
+            p.enter_pin();
+            Box::new(p)
+        });
         Self {
             role,
             integer_width_context: Default::default(),
@@ -2509,8 +2544,8 @@ impl Context {
             runtime_projection_mask: seed.core_eval_symbols.runtime_projection_mask,
             print_symbols_bare: seed.print_symbols_bare,
             features: world.features,
-            require_stack: Vec::new(),
-            loads_in_progress: Vec::new(),
+            require_stack: world.global.require_stack,
+            loads_in_progress: world.global.loads_in_progress,
             load_read_cursors: Vec::new(),
             last_uncaught_signal_backtrace: None,
             edit: neovm_edit::buffer::EditRuntime::new(world.buffers),
@@ -2564,6 +2599,7 @@ impl Context {
             ),
             display_var_fingerprint_memo_active: std::sync::atomic::AtomicBool::new(false),
             quit_suspensions: None,
+            reclaim_participant,
             redisplay_fn: None,
             mode_line_display_flow: None,
             redisplay_prepare_fn: None,
@@ -2768,8 +2804,10 @@ impl Context {
         // which runs after Context construction.
         let default_directory = std::env::current_dir()
             .ok()
-            .and_then(|p| p.to_str().map(|s| s.to_string()))
-            .map(|mut s| {
+            .filter(|p| p.to_str().is_some())
+            .map(|p| {
+                let mut s =
+                    neovm_value::system_vocab::file_names::host_path_to_lisp_file_name_string(&p);
                 if !s.ends_with('/') {
                     s.push('/');
                 }
@@ -2844,6 +2882,16 @@ impl Context {
             }
             _ => {}
         }
+        // GNU `src/keyboard.c:14581-14585` (`#ifdef THREADS_ENABLED`): a
+        // `thread-signal` aimed at the main thread queues a `thread-event`,
+        // which the command loop dispatches here to `thread-handle-event`
+        // (thread.el), so the error message is shown.
+        list_keymap_define(
+            special_event_map,
+            Value::symbol("thread-event"),
+            Value::symbol("thread-handle-event"),
+            neovm_value::tagged::SymbolMode::Bare,
+        );
         // GNU keyboard.c installs file notification events in
         // `special-event-map` when file notification support is present.
         list_keymap_define(
@@ -3065,7 +3113,9 @@ impl Drop for Context {
         }
         #[cfg(feature = "jit")]
         if let Some(cache) = self.cached_nmjit_era.take() {
-            cache.registry.shutdown_bg_worker();
+            self.with_reclaim_suspended_for_os_wait("Context::drop::shutdown_bg_worker", |_| {
+                cache.registry.shutdown_bg_worker();
+            });
         }
         super::data::dynamic_module_registry::retire_dynamic_module_registry(
             &self.dynamic_module_registry,

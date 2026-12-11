@@ -1,0 +1,1 @@
+printf READY; IFS= read -r _go && kill -STOP $$; sleep 30

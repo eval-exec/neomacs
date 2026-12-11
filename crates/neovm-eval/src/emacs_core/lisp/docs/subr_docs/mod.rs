@@ -239,17 +239,50 @@ const _: () = {
     }
 };
 
-/// Look up the doc string for a subr. Returns `None` if the table has no
-/// entry, which is GNU's answer too: a subr whose `DEFUN` this port defines
-/// and GNU does not has no `etc/DOC` record either.
+/// Documentation strings for Neomacs-specific subrs that GNU Emacs does not
+/// define. Checked only after [`gnu_table::GNU_SUBR_DOCS`] so GNU subr docs
+/// remain byte-identical to GNU Emacs 31.1's `etc/DOC`.
+pub(crate) static NEOMACS_SUBR_DOCS: &[(&str, &str)] = &[(
+    "neomacs-make-parallel-thread",
+    "Start a new thread running FUNCTION, requesting parallel execution.\n\
+NAME and BUFFER-DISPOSITION have the same meaning as in `make-thread'.\n\
+If parallel admission is refused or deferred to the next top-level command\n\
+boundary, start an ordinary `make-thread' instead and return the same\n\
+thread object (`neomacs-thread-parallel-p' returns nil for that thread).\n\
+\n\
+Both batch and hosted (GUI/TUI/daemon) sessions admit parallel threads.\n\
+Caveat: opening the parallel era in a hosted session currently withdraws\n\
+Main's legacy serial JIT for the remainder of the session, exactly as in\n\
+`--batch', until close-on-zero-owners or a parallel-safe JIT is implemented.\n\
+Sessions that never call `neomacs-make-parallel-thread' keep zero keeper\n\
+threads and retain the legacy JIT unchanged.\n\
+\n\
+(fn FUNCTION &optional NAME BUFFER-DISPOSITION)",
+)];
+
+const _: () = {
+    let mut index = 0;
+    while index < NEOMACS_SUBR_DOCS.len() {
+        let doc = NEOMACS_SUBR_DOCS[index].1;
+        assert!(!doc_is_a_skip_placeholder(doc));
+        assert!(!doc_starts_with_a_space_or_tab(doc));
+        assert!(!doc_starts_with_a_newline_but_has_a_body(doc));
+        assert!(!doc_ends_with_whitespace(doc));
+        index += 1;
+    }
+};
+
+/// Look up the doc string for a subr. Checks GNU Emacs's snarfed table first,
+/// then Neomacs-own subr docs. Returns `None` if neither table has an entry.
 ///
-/// O(n) linear scan over `gnu_table::GNU_SUBR_DOCS`. Called only on
-/// documentation-query paths, never from `eval`/`funcall`/dispatch.
+/// O(n) linear scan over `gnu_table::GNU_SUBR_DOCS` then `NEOMACS_SUBR_DOCS`.
+/// Called only on documentation-query paths, never from `eval`/`funcall`/dispatch.
 #[inline]
 pub(crate) fn lookup(subr: &SnarfedSubr) -> Option<&'static str> {
     gnu_table::GNU_SUBR_DOCS
         .iter()
         .find(|(n, _)| *n == subr.name())
+        .or_else(|| NEOMACS_SUBR_DOCS.iter().find(|(n, _)| *n == subr.name()))
         .map(|(_, doc)| *doc)
 }
 

@@ -68,7 +68,8 @@ DISPLAY=:99 target/release-fast/neomacs -Q \
 ```
 
 (Wayland alternative: `weston --backend=headless --socket=neomacs-agent` and
-`WAYLAND_DISPLAY=neomacs-agent WINIT_UNIX_BACKEND=wayland`.)
+`WAYLAND_DISPLAY=neomacs-agent` — Wayland is selected automatically when
+`WAYLAND_DISPLAY` is set, or pass `--display=neomacs-agent`.)
 
 Then iterate — send input, observe, repeat:
 

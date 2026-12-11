@@ -41,6 +41,7 @@ fn file_request_on_active_heap(path: &str) -> ImageResolveRequest {
     ]);
     let items = list_to_vec(&spec).expect("test image spec is a list");
     ImageResolveRequest {
+        font: neomacs_display_protocol::ImageFontContext::Standalone,
         spec: ImageSpecIdentity::from_lisp_spec(&spec).expect("test image spec"),
         identity: image_load_identity(&spec, &items),
         source: ImageResolveSource::File(ImageFileName::from_utf8(path)),
@@ -48,6 +49,7 @@ fn file_request_on_active_heap(path: &str) -> ImageResolveRequest {
         rotation: Default::default(),
         colors: ImageColorContext::default(),
         color_symbols: Default::default(),
+        platform_colors: neomacs_display_protocol::PlatformColorMap::empty_arc(),
         mask: Default::default(),
         animation: ImageAnimationPolicy::disabled(),
         frame: Default::default(),
@@ -886,6 +888,7 @@ fn animation_bookkeeping_mutations_hit_existing_catalog_entry_for_file_and_data(
         ]);
         let items = list_to_vec(&spec).expect("test data spec is a list");
         ImageResolveRequest {
+            font: neomacs_display_protocol::ImageFontContext::Standalone,
             spec: ImageSpecIdentity::from_lisp_spec(&spec).expect("data spec identity"),
             identity: image_load_identity(&spec, &items),
             source: ImageResolveSource::Data(ImageDataSource::Isolated(EncodedBytes::copy_of(
@@ -895,6 +898,7 @@ fn animation_bookkeeping_mutations_hit_existing_catalog_entry_for_file_and_data(
             rotation: Default::default(),
             colors: ImageColorContext::default(),
             color_symbols: Default::default(),
+            platform_colors: neomacs_display_protocol::PlatformColorMap::empty_arc(),
             mask: Default::default(),
             animation: ImageAnimationPolicy::disabled(),
             frame: ImageFrameIndex::new(0),

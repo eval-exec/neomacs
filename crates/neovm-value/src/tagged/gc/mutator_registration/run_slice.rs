@@ -189,11 +189,20 @@ impl<'brand> RunSlice<'brand, '_> {
         let owner = slot_value(cell);
         let stored = slot_value(value);
         let ptr = cons_ptr(owner)?;
-        if car {
-            unsafe { (*ptr).set_car(stored) };
+        let slot = if car {
+            crate::tagged::mutate::ConsSlot::Car
         } else {
-            unsafe { (*ptr).set_cdr(stored) };
-        }
+            crate::tagged::mutate::ConsSlot::Cdr
+        };
+        crate::tagged::gc::with_store_state(|store| {
+            let _ = crate::tagged::mutate::store_cons_slot(
+                store,
+                owner,
+                slot,
+                stored,
+                crate::tagged::mutate::ConsJournalPolicy::Record,
+            );
+        });
         if !stored.is_fixnum() {
             self.allocation
                 .registry

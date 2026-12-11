@@ -4422,6 +4422,9 @@ pub struct FrameManager {
     /// are rare and pay the increment; redisplay can then reject a stale leaf
     /// plan in O(1) after arbitrary Lisp callbacks.
     pub window_topology_generation: u64,
+    /// Platform logical color map populated once per graphical connection open
+    /// (e.g. Win32 `Control Panel\Colors` `"System*"` entries).
+    pub platform_colors: std::sync::Arc<neomacs_display_protocol::PlatformColorMap>,
 }
 
 // --- E5-FM-6b snapshot/record impls (stage-4 W2/E5) ---
@@ -5156,10 +5159,40 @@ impl WindowDisplaySnapshot {
                 .or_else(|| run.first())
                 .cloned()
         };
-        if exact.is_some() {
-            return exact;
+        if let Some(point) = exact {
+            // An overlay `before-string` at `pos` precedes any buffer character
+            // at `pos`. When `pos` itself drew no glyph (e.g. `\r -> []`), GNU
+            // `pos_visible_p` overshoots the `before-string` and zero-glyph
+            // character to the next visible glyph on the same row.
+            if point.role == DisplayPointRole::OverlayString
+                && let Some(next) = self
+                    .iter_row_points(point.row)
+                    .find(|candidate| candidate.buffer_pos > pos && candidate.role.is_position())
+            {
+                return Some(next);
+            }
+            return Some(point);
         }
-        let row = self.row_for_buffer_pos(pos)?;
+        let Some(row) = self.row_for_buffer_pos(pos) else {
+            // A zero-glyph character (such as `\r -> []`) skipped right before
+            // a wrapped continuation row falls between two contiguous rows
+            // (`prev.end_buffer_pos < pos < next.start_buffer_pos`) with
+            // `prev.truncated_end_buffer_pos` absent. GNU `pos_visible_p`
+            // overshoots it to the continuation row's first visible glyph.
+            // Requiring contiguous `(row, y + height)` ensures a snapshot
+            // missing an entire visible row still returns `None`.
+            let next_row = self.rows.windows(2).find_map(|pair| {
+                let prev = &pair[0];
+                let next = &pair[1];
+                (prev.truncated_end_buffer_pos.is_none()
+                    && prev.row.saturating_add(1) == next.row
+                    && prev.y.saturating_add(prev.height) == next.y
+                    && prev.end_buffer_pos.is_some_and(|end| end < pos)
+                    && next.start_buffer_pos.is_some_and(|start| pos < start))
+                .then_some(next)
+            })?;
+            return self.iter_row_points(next_row.row).next();
+        };
         if Self::pos_in_truncated_tail(row, pos) {
             return self.truncated_tail_point(row);
         }
@@ -5301,7 +5334,29 @@ impl WindowDisplaySnapshot {
                 WindowSnapshotRowAtY::Within(row) => (row.row, Some(row)),
                 // GNU's ZV exit: the walk ran out of buffer above this Y, so the
                 // answer is the last text row's own end, which is point-max.
-                WindowSnapshotRowAtY::BelowLastTextRow(row) => return self.row_end_point(row),
+                // When a trailing-newline EOB overlay string published a
+                // sourceless insertion-boundary point on the row below the last
+                // finished `DisplayRowSnapshot`, prefer that boundary row.
+                WindowSnapshotRowAtY::BelowLastTextRow(row) => {
+                    if let Some(virtual_eob_row) = self
+                        .body_rows
+                        .iter()
+                        .filter(|body_row| body_row.output_row > row.row)
+                        .find_map(|body_row| {
+                            self.iter_row_points(body_row.output_row)
+                                .find(|point| {
+                                    point.role.is_hit_testable()
+                                        && y >= point.y
+                                        && y < point.y.saturating_add(point.height.max(1))
+                                })
+                                .map(|_| body_row.output_row)
+                        })
+                    {
+                        (virtual_eob_row, None)
+                    } else {
+                        return self.row_end_point(row);
+                    }
+                }
                 WindowSnapshotRowAtY::NoTextRow => return None,
             }
         };
@@ -5878,6 +5933,7 @@ impl Default for FrameManager {
             next_navigation_intent_generation: std::num::NonZeroU64::MIN,
             pending_content_transition_intents: PendingContentTransitionIntents::default(),
             window_topology_generation: 1,
+            platform_colors: neomacs_display_protocol::PlatformColorMap::empty_arc(),
         }
     }
 }
@@ -9414,6 +9470,7 @@ impl FrameManager {
             next_navigation_intent_generation: std::num::NonZeroU64::MIN,
             pending_content_transition_intents: PendingContentTransitionIntents::default(),
             window_topology_generation: 1,
+            platform_colors: neomacs_display_protocol::PlatformColorMap::empty_arc(),
         }
     }
 

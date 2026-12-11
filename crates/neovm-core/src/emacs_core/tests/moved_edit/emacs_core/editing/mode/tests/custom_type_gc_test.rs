@@ -1,9 +1,6 @@
 //! Recursive custom-type descriptors are runtime roots, independently of the
 //! variable's default value. These tests use explicit roots and no Lisp code.
 
-use neovm_value::intern::SymId;
-use std::collections::HashMap;
-
 use super::{CustomType, CustomVariable, GcTrace, LispString, ModeRegistry, Value};
 
 use neovm_value::tagged::gc::TaggedHeap;
@@ -58,10 +55,11 @@ fn nested_custom_type_choices_survive_full_gc() {
             assert!(heap.owns_heap_value_for_test(value));
             assert!(heap.owns_heap_value_for_test(text));
         }
-        // Existing mode roots and the default value keep their positions;
-        // choice payloads follow depth-first field and choice-vector order.
-        assert_eq!(roots.len(), 3 + stored.len());
-        assert_eq!(&roots[3..], stored.as_slice());
+        // Existing mode roots (plus the traced `fundamental-mode` and
+        // `recursive-choice-root` SymId keys) and the default value precede
+        // the choice payloads, which follow depth-first field and choice-vector order.
+        assert_eq!(roots.len(), 5 + stored.len());
+        assert_eq!(&roots[5..], stored.as_slice());
 
         let type_ = &registry
             .get_custom_variable("recursive-choice-root")

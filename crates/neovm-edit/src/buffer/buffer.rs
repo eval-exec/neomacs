@@ -43,7 +43,7 @@ pub use super::text::{BufferTextBackendKind, ImplementedBufferTextBackendKind};
 // buffer.h:330-462.
 use super::overlay::{OverlayList, OverlaySnapshot};
 use super::shared::{SavedPointBeforeCommand, SharedUndoState};
-use super::text_props::{ObjectIntervalRun, TextPropertyTable};
+use super::text_props::{ObjectIntervalPlistRun, ObjectIntervalRun, TextPropertyTable};
 use super::undo;
 #[cfg(any(test, feature = "test-support"))]
 use super::visited_file_modtime::BaseVisitedFileModtime;
@@ -3299,6 +3299,11 @@ impl Buffer {
         self.bump_display_var_write_epoch();
         self.keymap = Value::NIL;
         self.overlays.delete_all_overlays();
+        // Step 11 P3 r3 N1: drop cached `CachedWordWrapPolicy` (which holds a
+        // `CollectionReads` observation certificate) at kill time before moving
+        // the buffer into `dead_buffers`, so a killed category-wrapped buffer
+        // never leaks a live certificate across era open or teardown.
+        self.store_word_wrap_policy_cache(None);
         // GNU free_buffer_text releases bytes, not MODIFF/SAVE_MODIFF.
         // Removed cons nodes can still be visited by an active buffer walk.
         let modification_state = (
@@ -4558,6 +4563,12 @@ impl Buffer {
     pub fn text_props_object_interval_runs(&self) -> Vec<ObjectIntervalRun> {
         self.text
             .text_props_object_interval_runs(self.total_char_len())
+    }
+
+    #[doc(hidden)]
+    pub fn text_props_object_interval_plist_runs(&self) -> Vec<ObjectIntervalPlistRun> {
+        self.text
+            .text_props_object_interval_plist_runs(self.total_char_len())
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -8360,6 +8371,22 @@ impl BufferManager {
                 links
             });
         BufferListCursor::new(links)
+    }
+
+    /// Release every buffer's cached `CachedWordWrapPolicy` (which holds a
+    /// `CollectionReads` observation certificate) before a parallel-era heap
+    /// transfer or teardown (`Step 11 P3`) so `detach_source_observations()`
+    /// observes zero leased certificates. `mark_killed_after_local_reset()`
+    /// already clears killed buffers at kill time; we also sweep `dead_buffers`
+    /// defensively so no killed buffer can ever retain a certificate. The next
+    /// layout pass rebuilds live buffers' memoization caches transparently.
+    pub fn clear_all_word_wrap_policy_caches(&self) {
+        for buffer in self.buffers.values() {
+            buffer.store_word_wrap_policy_cache(None);
+        }
+        for buffer in self.dead_buffers.values() {
+            buffer.store_word_wrap_policy_cache(None);
+        }
     }
 
     /// List all live buffer ids in buffer-list order, with the most recently

@@ -300,6 +300,16 @@ fn std_stdio(stdio: ChildStdio) -> std::process::Stdio {
     }
 }
 
+/// Step yielded by [`SpawnedChildIo::wait_with_output_interruptible`] so the
+/// evaluator keeps its QSBR pin active during `Attention` (`maybe_quit` / Lisp
+/// heap reads / signal hooks) and suspends it strictly around `OsBlock`
+/// (`libc::poll` / `waitpid`) (G6 / N1).
+#[cfg(unix)]
+pub(crate) enum InterruptibleWaitStep<'a> {
+    Attention,
+    OsBlock(&'a mut dyn FnMut()),
+}
+
 /// Child wait/kill IO for the evaluator-owned spawn state (peer ruling
 /// 16:2xZ).  Declared and implemented in the system layer; the state type
 /// lives in eval data and only its fields are read here.
@@ -310,7 +320,7 @@ pub(crate) trait SpawnedChildIo {
     #[cfg(unix)]
     fn wait_with_output_interruptible(
         self,
-        attention: impl FnMut() -> io::Result<()>,
+        step: impl FnMut(InterruptibleWaitStep<'_>) -> io::Result<()>,
     ) -> io::Result<Output>;
     #[cfg(any(test, not(unix)))]
     fn wait_with_output(self) -> io::Result<Output>;
@@ -389,7 +399,7 @@ impl SpawnedChildIo for SpawnedChild {
     #[cfg(unix)]
     fn wait_with_output_interruptible(
         mut self,
-        mut attention: impl FnMut() -> io::Result<()>,
+        mut step: impl FnMut(InterruptibleWaitStep<'_>) -> io::Result<()>,
     ) -> io::Result<Output> {
         drop(self.stdin.take());
         let result = (|| {
@@ -399,7 +409,7 @@ impl SpawnedChildIo for SpawnedChild {
                 self.stderr.take(),
                 wake,
                 50,
-                &mut attention,
+                &mut step,
             )?;
             // The child can close both pipes before exiting, and even a child
             // that exits normally closes them a moment before it becomes
@@ -410,7 +420,7 @@ impl SpawnedChildIo for SpawnedChild {
             let mut exit = None;
             let mut nap = 1;
             let status = loop {
-                attention()?;
+                step(InterruptibleWaitStep::Attention)?;
                 if let Some(status) = self.try_wait()? {
                     break status;
                 }
@@ -422,7 +432,7 @@ impl SpawnedChildIo for SpawnedChild {
                     nap = (nap * 2).min(10);
                     timeout
                 };
-                wait_for_exit_or_wake(exit.as_ref(), wake, timeout)?;
+                wait_for_exit_or_wake(exit.as_ref(), wake, timeout, &mut step)?;
             };
             Ok(Output {
                 status,
@@ -432,7 +442,9 @@ impl SpawnedChildIo for SpawnedChild {
         })();
         if result.is_err() {
             if self.kill().is_ok() {
-                let _ = self.wait();
+                let _ = step(InterruptibleWaitStep::OsBlock(&mut || {
+                    let _ = self.wait();
+                }));
             }
         }
         result
@@ -490,7 +502,12 @@ fn exit_wake_fd(_child: &SpawnedChild) -> Option<std::os::fd::OwnedFd> {
 /// stderr while this thread drains stdout.
 #[cfg(all(unix, test))]
 fn drain_pipes(stdout: Option<File>, stderr: Option<File>) -> io::Result<(Vec<u8>, Vec<u8>)> {
-    drain_pipes_with_attention(stdout, stderr, None, -1, &mut || Ok(()))
+    drain_pipes_with_attention(stdout, stderr, None, -1, &mut |step| {
+        if let InterruptibleWaitStep::OsBlock(block) = step {
+            block();
+        }
+        Ok(())
+    })
 }
 
 /// Multiplex all synchronous pipes and the evaluator's signal wake. A bounded
@@ -501,7 +518,7 @@ fn drain_pipes_with_attention(
     stderr: Option<File>,
     wake: Option<libc::c_int>,
     timeout: libc::c_int,
-    attention: &mut impl FnMut() -> io::Result<()>,
+    step: &mut impl FnMut(InterruptibleWaitStep<'_>) -> io::Result<()>,
 ) -> io::Result<(Vec<u8>, Vec<u8>)> {
     use std::os::fd::AsRawFd;
     let mut out = Vec::new();
@@ -511,7 +528,7 @@ fn drain_pipes_with_attention(
         set_nonblocking(file.as_raw_fd())?;
     }
     while sources.iter().any(Option::is_some) {
-        attention()?;
+        step(InterruptibleWaitStep::Attention)?;
         let mut fds: Vec<libc::pollfd> = sources
             .iter()
             .flatten()
@@ -528,9 +545,17 @@ fn drain_pipes_with_attention(
                 revents: 0,
             });
         }
-        // SAFETY: initialized pollfd array with its exact length.
-        if unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, timeout) } < 0 {
-            let error = io::Error::last_os_error();
+        let mut poll_rc = 0;
+        let mut poll_err = None;
+        step(InterruptibleWaitStep::OsBlock(&mut || {
+            // SAFETY: initialized pollfd array with its exact length.
+            poll_rc = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, timeout) };
+            if poll_rc < 0 {
+                poll_err = Some(io::Error::last_os_error());
+            }
+        }))?;
+        if poll_rc < 0 {
+            let error = poll_err.unwrap_or_else(io::Error::last_os_error);
             if error.kind() == io::ErrorKind::Interrupted {
                 continue;
             }
@@ -541,7 +566,7 @@ fn drain_pipes_with_attention(
         {
             crate::emacs_core::os_signal::drain_wake_pipe(fd);
         }
-        attention()?;
+        step(InterruptibleWaitStep::Attention)?;
         for source in &mut sources {
             if let Some((file, buffer)) = source
                 && fds
@@ -564,6 +589,7 @@ fn wait_for_exit_or_wake(
     exit: Option<&std::os::fd::OwnedFd>,
     wake: Option<libc::c_int>,
     timeout: libc::c_int,
+    step: &mut impl FnMut(InterruptibleWaitStep<'_>) -> io::Result<()>,
 ) -> io::Result<()> {
     use std::os::fd::AsRawFd;
     let mut fds: Vec<libc::pollfd> = exit
@@ -576,9 +602,17 @@ fn wait_for_exit_or_wake(
             revents: 0,
         })
         .collect();
-    // SAFETY: initialized pollfd array with its exact length.
-    if unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, timeout) } < 0 {
-        let error = io::Error::last_os_error();
+    let mut poll_rc = 0;
+    let mut poll_err = None;
+    step(InterruptibleWaitStep::OsBlock(&mut || {
+        // SAFETY: initialized pollfd array with its exact length.
+        poll_rc = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, timeout) };
+        if poll_rc < 0 {
+            poll_err = Some(io::Error::last_os_error());
+        }
+    }))?;
+    if poll_rc < 0 {
+        let error = poll_err.unwrap_or_else(io::Error::last_os_error);
         if error.kind() == io::ErrorKind::Interrupted {
             return Ok(());
         }

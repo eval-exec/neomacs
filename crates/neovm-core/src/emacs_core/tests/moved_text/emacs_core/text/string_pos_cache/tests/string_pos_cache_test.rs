@@ -1,5 +1,3 @@
-use neovm_value::emacs_char;
-
 use neovm_value::heap_types::LispString;
 
 use neovm_value::string_pos_cache::*;

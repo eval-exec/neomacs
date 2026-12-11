@@ -147,28 +147,19 @@ impl Context {
             AdmissionScope<'heap>,
         ) -> (QuiescentCollector<'heap>, super::Baton, R),
     ) -> Result<R, OwnedParallelError> {
-        struct AbortOnPanic(&'static str);
-        impl Drop for AbortOnPanic {
-            fn drop(&mut self) {
-                if std::thread::panicking() {
-                    eprintln!(
-                        "fatal: panic while Context TLS heap is cleared in {}",
-                        self.0
-                    );
-                    std::process::abort();
-                }
-            }
-        }
         // SAFETY: `abort_on_unwind` arms immediately after
         // `prepare_owned_admission` succeeds and is disarmed only after
         // `recover_serial_context(recovery)` completes, so a panic inside
         // `prepared.run` or recovery aborts the process rather than returning
         // a cleared/abandoned `&mut Context` to a `catch_unwind` caller.
         let prepared = unsafe { self.prepare_owned_admission()? };
-        let abort_on_unwind = AbortOnPanic("admit-owned-with");
+        let abort_on_unwind = crate::emacs_core::eval::AbortOnUnwind::arm(
+            "admit-owned-with",
+            "fatal: panic while Context TLS heap is cleared in admit-owned-with",
+        );
         let (recovery, result) = prepared.run(plan, body);
         self.recover_serial_context(recovery);
-        std::mem::forget(abort_on_unwind);
+        abort_on_unwind.disarm();
         result
     }
 
@@ -213,8 +204,7 @@ fn map_rendezvous(error: RendezvousError) -> OwnedParallelError {
         | RendezvousError::Generation
         | RendezvousError::Readers
         | RendezvousError::Capacity
-        | RendezvousError::Root
-        | RendezvousError::TelemetryStoppedGcUnavailable => OwnedParallelError::Publication,
+        | RendezvousError::Root => OwnedParallelError::Publication,
     }
 }
 

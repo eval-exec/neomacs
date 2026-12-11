@@ -60,6 +60,7 @@ fn focused_listing_unknown_width_does_not_leave_a_synthetic_legacy_zero() {
     let _eval = Context::new(crate::test_utils::unit_runtime());
     let font = ResolvedFontSpecMatch {
         coverage_handle: None,
+        driver: Some(intern("ftcrhb")),
         family: LispString::from_utf8("Fixed Fixture"),
         foundry: None,
         registry: Some(LispString::from_utf8("iso10646-1")),
@@ -72,7 +73,6 @@ fn focused_listing_unknown_width_does_not_leave_a_synthetic_legacy_zero() {
     };
     let entity = listed_font_entity(&neovm_eval::emacs_core::eval::ListedFontEntity {
         font: font.clone(),
-        driver: Some(intern("ftcrhb")),
         pixel_size: Some(16),
         average_width: None,
     });
@@ -88,7 +88,6 @@ fn focused_listing_unknown_width_does_not_leave_a_synthetic_legacy_zero() {
     );
     let known = listed_font_entity(&neovm_eval::emacs_core::eval::ListedFontEntity {
         font,
-        driver: Some(intern("ftcrhb")),
         pixel_size: Some(0),
         average_width: Some(0),
     });

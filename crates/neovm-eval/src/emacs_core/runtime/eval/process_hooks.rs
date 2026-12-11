@@ -286,12 +286,9 @@ pub(crate) fn select_control_source(token: SelectHandleToken) -> Option<Arc<Cont
     select::select_control_source(token)
 }
 
-/// Recheck select readiness without arming (a registered wait is live).
-pub(crate) fn select_wait_until(
-    token: SelectHandleToken,
-    deadline: Instant,
-) -> super::green_select::SelectWakeActivity {
-    select::select_wait_until(token, deadline)
+/// Non-blocking immediate readiness poll without arming a long wait.
+pub(crate) fn select_poll_now(token: SelectHandleToken) -> super::green_select::SelectWakeActivity {
+    select::select_poll_now(token)
 }
 
 pub(crate) fn select_withhold_unclaimed_processes(

@@ -2430,6 +2430,7 @@ impl DisplaySpaceGeometry {
         default_height: f32,
         default_ascent: f32,
         params: &WindowParams,
+        image_font: Option<&neomacs_display_protocol::ImageFaceFont>,
     ) -> Self {
         use crate::display_pixel_calc::PixelCalcContext;
 
@@ -2489,9 +2490,15 @@ impl DisplaySpaceGeometry {
             scroll_bar_on_left: false,
             line_number_pixel_width: line_number_pixel_width as f64,
             symbol_values: std::collections::HashMap::new(),
-            image_sizes: crate::display_pixel_calc::PixelCalcImageSizes::resolve_for_space_spec(
-                spec,
-                &params.space_image_inputs(),
+            image_sizes: image_font.map_or_else(
+                crate::display_pixel_calc::PixelCalcImageSizes::default,
+                |font| {
+                    crate::display_pixel_calc::PixelCalcImageSizes::resolve_for_space_spec(
+                        spec,
+                        &params.space_image_inputs(),
+                        font,
+                    )
+                },
             ),
         };
 
@@ -2551,6 +2558,7 @@ impl DisplayReplacementStretchSourceItem {
         default_ascent: f32,
         fallback_cursor_width_px: f32,
         params: &WindowParams,
+        image_font: Option<&neomacs_display_protocol::ImageFaceFont>,
     ) -> Self {
         let geometry = DisplaySpaceGeometry::from_display_space_spec(
             spec,
@@ -2561,6 +2569,7 @@ impl DisplayReplacementStretchSourceItem {
             default_height,
             default_ascent,
             params,
+            image_font,
         );
         Self::from_space_extents(
             geometry.width,
@@ -2780,6 +2789,7 @@ impl DisplayPropertyReplacementSourceItem {
 pub(crate) struct DisplayPropertyReplacementSourceInputs {
     string_cursor_slot_width_px: Option<f32>,
     stretch_display_char_width_px: Option<f32>,
+    image_font: Option<neomacs_display_protocol::ImageFaceFont>,
     media: Option<DisplayReplacementMediaSourceResolution>,
 }
 
@@ -2788,6 +2798,7 @@ impl DisplayPropertyReplacementSourceInputs {
         Self {
             string_cursor_slot_width_px: None,
             stretch_display_char_width_px: None,
+            image_font: None,
             media: None,
         }
     }
@@ -2799,6 +2810,14 @@ impl DisplayPropertyReplacementSourceInputs {
 
     pub(crate) fn with_stretch_display_char_width_px(mut self, width_px: f32) -> Self {
         self.stretch_display_char_width_px = Some(width_px);
+        self
+    }
+
+    pub(crate) fn with_image_font(
+        mut self,
+        font: Option<neomacs_display_protocol::ImageFaceFont>,
+    ) -> Self {
+        self.image_font = font;
         self
     }
 
@@ -2844,6 +2863,7 @@ impl DisplayPropertyReplacementSourceItem {
                     metrics.ascent(),
                     metrics.char_width(),
                     params,
+                    inputs.image_font.as_ref(),
                 ),
             )),
             DisplayReplacementProperty::Media(_) => inputs.media.map(Self::Media),
@@ -2995,6 +3015,7 @@ impl LispStringPrefixPosition {
 
 pub(crate) struct LispStringSourceCursor {
     stack: LispStringSourceStack,
+    last_row_break_source: Option<(u64, u32)>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -3109,6 +3130,7 @@ impl LispStringSourceCursor {
     ) -> Option<Self> {
         Some(Self {
             stack: LispStringSourceStack::with_root(source_id, value, base_face, origin, scope)?,
+            last_row_break_source: None,
         })
     }
 
@@ -3129,7 +3151,17 @@ impl LispStringSourceCursor {
                 box_boundaries,
                 scope,
             )?,
+            last_row_break_source: None,
         })
+    }
+
+    pub(crate) fn take_last_row_break_charpos_for(
+        &mut self,
+        expected_source_id: u64,
+    ) -> Option<u32> {
+        self.last_row_break_source
+            .take()
+            .and_then(|(source_id, charpos)| (source_id == expected_source_id).then_some(charpos))
     }
 
     pub(crate) fn with_tty_glyphless_char_display(
@@ -3171,7 +3203,20 @@ impl LispStringSourceCursor {
 
 impl DisplayItemSource for LispStringSourceCursor {
     fn next_item(&mut self, context: &mut DisplaySourceContext<'_>) -> Option<DisplayItem> {
-        self.stack.next_item(context)
+        let item = self.stack.next_item(context)?;
+        if matches!(item.kind, DisplayItemKind::RowBreak(_)) {
+            self.last_row_break_source = match item.span.start {
+                DisplaySourcePosition::LispString {
+                    source_id,
+                    char_index,
+                    ..
+                } => u32::try_from(char_index)
+                    .ok()
+                    .map(|charpos| (source_id.get(), charpos)),
+                _ => None,
+            };
+        }
+        Some(item)
     }
 }
 

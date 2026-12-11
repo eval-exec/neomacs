@@ -273,6 +273,7 @@ fn sampling_disabled_policy_stays_static() {
         sampler::sample(
             PULSING_CIRCLE.as_bytes(),
             ImageColorContext::default(),
+            &neomacs_display_protocol::ImageFontContext::Standalone,
             &super::super::svg::SvgResourceContext::Isolated,
             ImageAnimationPolicy::disabled(),
         )
@@ -287,6 +288,7 @@ fn sampling_static_document_has_no_frames() {
         sampler::sample(
             static_document.as_bytes(),
             ImageColorContext::default(),
+            &neomacs_display_protocol::ImageFontContext::Standalone,
             &super::super::svg::SvgResourceContext::Isolated,
             ImageAnimationPolicy::enabled(None),
         )
@@ -300,6 +302,7 @@ fn sampling_quantizes_a_loop_into_distinct_frames() {
     let animation = sampler::sample(
         PULSING_CIRCLE.as_bytes(),
         ImageColorContext::default(),
+        &neomacs_display_protocol::ImageFontContext::Standalone,
         &super::super::svg::SvgResourceContext::Isolated,
         ImageAnimationPolicy::enabled(Some(4)),
     )

@@ -26,6 +26,7 @@
 //! call sites in the codebase yet; this is Step 1 of the display-engine
 //! unification plan. See `docs/plans/2026-04-11-display-engine-unification.md`.
 
+use neomacs_display_protocol::ImageFaceFont;
 use neovm_core::emacs_core::Value;
 use std::collections::HashMap;
 use strum::{EnumString, IntoStaticStr};
@@ -119,16 +120,50 @@ impl PixelCalcImageSizes {
         self.entries.push((spec, (width, height)));
     }
 
+    /// Detect image operands without realizing fonts for numeric stretches.
+    /// Cons identity bounds cycles and shared subexpressions to one visit each.
+    pub(crate) fn contains_image_operand(spec: &Value) -> bool {
+        if !spec.is_cons() {
+            return false;
+        }
+        if spec.cons_car().is_bare_symbol_named("image") {
+            return true;
+        }
+        if !spec.cons_car().is_cons() && !spec.cons_cdr().is_cons() {
+            return false;
+        }
+        let mut seen = std::collections::HashSet::new();
+        let mut pending = vec![*spec];
+        while let Some(value) = pending.pop() {
+            if !value.is_cons() || !seen.insert(value) {
+                continue;
+            }
+            let car = value.cons_car();
+            if car.is_bare_symbol_named("image") {
+                return true;
+            }
+            if car.is_cons() {
+                pending.push(car);
+            }
+            let cdr = value.cons_cdr();
+            if cdr.is_cons() {
+                pending.push(cdr);
+            }
+        }
+        false
+    }
+
     /// Resolve every `(image …)` operand reachable in `spec` through the
     /// image catalog — GNU's inline `lookup_image` (xdisp.c:30506).
-    ///
-    /// Empty without a catalog (terminal frames), which reproduces GNU's
-    /// `FRAME_WINDOW_P` guard: the operand fails, so the whole expression
-    /// fails and `:align-to` goes unapplied.
-    pub fn resolve_for_space_spec(spec: &Value, inputs: &PixelCalcImageInputs) -> Self {
+    /// Empty without a catalog, matching GNU's terminal-frame guard.
+    pub fn resolve_for_space_spec(
+        spec: &Value,
+        inputs: &PixelCalcImageInputs,
+        font: &ImageFaceFont,
+    ) -> Self {
         let mut sizes = Self::default();
         if inputs.catalog.is_some() {
-            collect_space_image_operands(spec, inputs, &mut sizes, 0);
+            collect_space_image_operands(spec, inputs, font, &mut sizes, 0);
         }
         sizes
     }
@@ -164,15 +199,19 @@ pub struct PixelCalcImageInputs {
     /// `gif_load` for borders outside frame 0 and transparent pixels when
     /// `:background` is omitted (src/image.c:10092-10118).
     pub frame_background: u32,
-    /// When `true` (synchronous Lisp measurement queries), resolve cold
-    /// `Pending` image operands via `catalog.resolve_sync`. Live redisplay
-    /// keeps this `false` so presentation never blocks on decoding.
-    pub resolve_images_sync: bool,
+    /// Active backend color-resolution policy and logical colors.
+    pub platform_colors: std::sync::Arc<neomacs_display_protocol::PlatformColorMap>,
+    /// When `Some` (synchronous Lisp measurement queries), record cold
+    /// `Pending` image operands so the outer `LayoutEngine` resolves them via
+    /// `Context::image_host_resolve_sync` outside layout and retries. Live
+    /// redisplay leaves this `None` so presentation never blocks on decoding.
+    pub pending_sync_images: Option<crate::types::PendingSyncImageQueue>,
 }
 
 fn collect_space_image_operands(
     value: &Value,
     inputs: &PixelCalcImageInputs,
+    font: &ImageFaceFont,
     sizes: &mut PixelCalcImageSizes,
     depth: u32,
 ) {
@@ -182,40 +221,24 @@ fn collect_space_image_operands(
         return;
     }
     if value.cons_car().is_bare_symbol_named("image")
-        && let Some(layout) = crate::display_spec::parse_display_image_layout(
+        && let Some(layout) = crate::display_spec::parse_display_image_layout_with_colors(
             value,
             inputs.default_fg,
             inputs.default_bg,
             inputs.frame_foreground,
             inputs.frame_background,
+            &inputs.platform_colors,
         )
         && let Some(catalog) = inputs.catalog.as_ref()
     {
-        let request = layout.into_resolve_request(inputs.scale, inputs.dimensions);
+        let request = layout.into_resolve_request(inputs.scale, inputs.dimensions, font.clone());
         let limit = inputs.scale.size_limit();
-        let lookup = if inputs.resolve_images_sync {
+        let lookup = if let Some(queue) = inputs.pending_sync_images.as_ref() {
             let lookup = catalog.lookup(request.clone(), limit);
-            if matches!(
-                lookup,
-                neovm_core::emacs_core::image_catalog::ImageLookup::Pending(_)
-            ) {
-                match catalog.resolve_sync(request, limit) {
-                    neovm_core::emacs_core::image_catalog::ImageSyncResolution::Ready(ready) => {
-                        neovm_core::emacs_core::image_catalog::ImageLookup::Ready(ready)
-                    }
-                    neovm_core::emacs_core::image_catalog::ImageSyncResolution::LoadFailed(
-                        failed,
-                    ) => neovm_core::emacs_core::image_catalog::ImageLookup::Failed(failed),
-                    neovm_core::emacs_core::image_catalog::ImageSyncResolution::TimedOut {
-                        ..
-                    }
-                    | neovm_core::emacs_core::image_catalog::ImageSyncResolution::Unsupported => {
-                        lookup
-                    }
-                }
-            } else {
-                lookup
+            if let neovm_core::emacs_core::image_catalog::ImageLookup::Pending(pending) = &lookup {
+                queue.record(pending.load(), request, limit);
             }
+            lookup
         } else {
             catalog.lookup(request, limit)
         };
@@ -230,8 +253,8 @@ fn collect_space_image_operands(
     // Recurse over BOTH halves: in `(0.5 . IMAGE-SPEC)` — GNU's `(NUM . EXPR)`
     // product — the image spec is the CDR, not an element, so a car-only walk
     // would never see it.
-    collect_space_image_operands(&value.cons_car(), inputs, sizes, depth + 1);
-    collect_space_image_operands(&value.cons_cdr(), inputs, sizes, depth + 1);
+    collect_space_image_operands(&value.cons_car(), inputs, font, sizes, depth + 1);
+    collect_space_image_operands(&value.cons_cdr(), inputs, font, sizes, depth + 1);
 }
 
 /// Context equivalent to the fields of GNU's `struct it` that

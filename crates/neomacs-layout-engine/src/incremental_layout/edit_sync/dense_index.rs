@@ -174,6 +174,16 @@ pub(super) fn plan(
                 .collect(),
         }
     });
+    let display_strings = prev
+        .display_snapshot
+        .display_strings
+        .filter_map_glyphs(|mut glyph| {
+            if !indices.contains(glyph.row) {
+                return None;
+            }
+            glyph.buffer_pos = shift(glyph.buffer_pos);
+            Some(glyph)
+        });
     #[cfg(test)]
     super::dense_index_test_support::note_dense_plan();
     Some(EditSyncPlan {
@@ -184,6 +194,7 @@ pub(super) fn plan(
         row_snapshots,
         points,
         point_rows,
+        display_strings,
     })
 }
 
@@ -262,6 +273,11 @@ pub(super) fn install(
                 })
                 .collect(),
         });
+    let display_strings = plan.display_strings.filter_map_glyphs(|mut glyph| {
+        let new_row = kept.at(glyph.row)?;
+        glyph.row = new_row;
+        Some(glyph)
+    });
     #[cfg(test)]
     super::dense_index_test_support::note_dense_install();
     EditSyncInstall {
@@ -269,6 +285,7 @@ pub(super) fn install(
         row_snapshots,
         points,
         point_rows,
+        display_strings,
         dy: if shift_y { dy } else { 0.0 },
     }
 }

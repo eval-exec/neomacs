@@ -102,6 +102,7 @@ fn plan(source: &[(usize, MatrixRow)], delta: i64, mode: DeferShiftMode) -> Edit
         row_snapshots: snapshots,
         point_rows: Some(DisplayPointRows::from_points(points.clone())),
         points,
+        display_strings: Default::default(),
     }
 }
 
@@ -110,6 +111,7 @@ fn assert_installed_equal(left: &EditSyncInstall, right: &EditSyncInstall) {
     assert_eq!(left.row_snapshots, right.row_snapshots);
     assert_eq!(left.points, right.points);
     assert_eq!(left.point_rows, right.point_rows);
+    assert_eq!(left.display_strings, right.display_strings);
     assert_eq!(left.dy, right.dy);
 }
 
@@ -217,6 +219,7 @@ fn rejected_or_unsynchronized_attempt_drops_only_shared_handles() {
             row_snapshots: vec![],
             points: vec![],
             point_rows: None,
+            display_strings: Default::default(),
         };
         assert!(
             plan.stop()
@@ -616,6 +619,49 @@ fn backward_scroll_stays_ready_with_original_zero_delta_cursor_semantics() {
     assert_eq!(format!("{rows:?}"), format!("{original_zero:?}"));
     assert!(!std::ptr::eq(rows[0].1.as_ref(), body[0].1.as_ref()));
     assert!(std::ptr::eq(rows[1].1.as_ref(), body[1].1.as_ref()));
+}
+
+/// The backward-scroll plan reuses old rows below the new walk; their
+/// overlay/display string glyphs must travel with them (same string root,
+/// same row, unchanged buffer positions at delta 0) so `posn-at-x-y` on a
+/// reused row still reports `posn-string`. Glyphs on rows outside the reused
+/// body are dropped.
+#[test]
+fn backward_scroll_plan_carries_display_string_glyphs_of_reused_rows() {
+    use neovm_core::window::{PresentedDisplayStringGlyph, PresentedWindowDisplayStrings};
+    let eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let hint = neovm_core::Value::string(": MyStruct");
+    // SAFETY: `hint` belongs to `eval`'s installed mutator and stays alive
+    // for the test.
+    let shared = unsafe { eval.share_values(&[hint]) }.expect("share hint");
+    let mut matrix = fixture_matrix(100, 4);
+    let glyph = |row: i64, charpos: u32| PresentedDisplayStringGlyph {
+        row,
+        x: 8 * i64::from(charpos),
+        col: i64::from(charpos),
+        buffer_pos: LispCharPos1::new(101 + 10 * row),
+        string_index: 0,
+        charpos,
+    };
+    std::sync::Arc::make_mut(&mut matrix.display_snapshot).display_strings =
+        PresentedWindowDisplayStrings::new(
+            shared,
+            vec![glyph(0, 0), glyph(1, 0), glyph(1, 1), glyph(3, 2)],
+        );
+    let body: Vec<_> = matrix.matrix.rows.iter().enumerate().take(2).collect();
+    let plan = backward_scroll_plan(&matrix, &body).unwrap();
+    assert_eq!(
+        plan.display_strings.glyphs(),
+        &[glyph(0, 0), glyph(1, 0), glyph(1, 1)],
+        "only the reused rows' string glyphs, unshifted at delta 0"
+    );
+    assert_eq!(plan.display_strings.strings().len(), 1);
+    let root = &plan.display_strings.strings()[0];
+    assert_eq!(
+        eval.materialize(root).expect("hint root").value().bits(),
+        hint.bits(),
+        "the reused glyphs keep the same string object (eq)"
+    );
 }
 
 /// Native retained rows with independent buffer provenance and complete

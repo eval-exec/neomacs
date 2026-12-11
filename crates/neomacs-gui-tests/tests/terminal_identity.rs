@@ -367,3 +367,75 @@ fn cached_image_uses_each_actual_display_identity_without_image_mutation() {
     assert_ne!(x11.expected_identity, wayland.expected_identity);
     assert_named_identity(&wayland);
 }
+
+#[test]
+fn explicit_x11_display_flag_overrides_wayland_environment() {
+    let artifacts = owned_artifacts("explicit-x11-over-wayland");
+    let x11 = DisplayHarness::for_backend(GuiBackend::LinuxX11)
+        .start_session(&artifacts.join("x11"))
+        .expect("start owned X11 display");
+    let wayland = DisplayHarness::for_backend(GuiBackend::LinuxWayland)
+        .start_session(&artifacts.join("wayland"))
+        .expect("start owned Wayland display");
+    let x11_display = session_value(x11.env(), "DISPLAY");
+    let wayland_display = session_value(wayland.env(), "WAYLAND_DISPLAY");
+    assert_ne!(x11_display, wayland_display);
+
+    let form = format!(
+        r#"(progn
+  (unless (equal (getenv "DISPLAY") {expected_display})
+    (error "Expected DISPLAY=%s, got %s" {expected_display} (getenv "DISPLAY")))
+  {INITIAL_IDENTITY_FORM}
+  (kill-emacs 0))"#,
+        expected_display = serde_json::to_string(x11_display).unwrap()
+    );
+    let mut command = gui_command(&neomacs_binary(), &artifacts, &form);
+    command.arg("-d").arg(x11_display);
+    // Provide BOTH a live Wayland compositor AND a dead ambient DISPLAY
+    // (`:99999`), while passing `-d <live Xvfb>`. Without the native
+    // `DISPLAY` update in `apply_explicit_display_before_threads`, winit's
+    // `XOpenDisplay(NULL)` would connect to `:99999` and fail.
+    apply_session_environment(&mut command, x11.env());
+    command
+        .env("DISPLAY", ":99999")
+        .env(
+            "XDG_RUNTIME_DIR",
+            session_value(wayland.env(), "XDG_RUNTIME_DIR"),
+        )
+        .env("WAYLAND_DISPLAY", wayland_display)
+        .env_remove("WAYLAND_SOCKET");
+    remove_backend_forces(&mut command);
+
+    let mut child = spawn_gui(&mut command, &artifacts);
+    let status = wait_for_gui(&mut child, &artifacts);
+    assert_initial_gui_identity(&artifacts, x11_display, status);
+}
+
+#[test]
+fn broken_wayland_display_falls_back_to_x11_in_auto_mode() {
+    let artifacts = owned_artifacts("broken-wayland-fallback-x11");
+    let x11 = DisplayHarness::for_backend(GuiBackend::LinuxX11)
+        .start_session(&artifacts.join("x11"))
+        .expect("start owned X11 display");
+    let x11_display = session_value(x11.env(), "DISPLAY");
+    let empty_runtime_dir = artifacts.join("empty-xdg-runtime");
+    fs::create_dir_all(&empty_runtime_dir).expect("create empty XDG_RUNTIME_DIR");
+
+    let form = format!("(progn {INITIAL_IDENTITY_FORM} (kill-emacs 0))");
+    let mut command = gui_command(&neomacs_binary(), &artifacts, &form);
+    apply_session_environment(&mut command, x11.env());
+    command
+        .env("XDG_RUNTIME_DIR", &empty_runtime_dir)
+        .env("WAYLAND_DISPLAY", "wayland-nonexistent-gh965")
+        .env_remove("WAYLAND_SOCKET");
+    remove_backend_forces(&mut command);
+
+    let mut child = spawn_gui(&mut command, &artifacts);
+    let status = wait_for_gui(&mut child, &artifacts);
+    assert_initial_gui_identity(&artifacts, x11_display, status);
+    let stderr = fs::read_to_string(artifacts.join("stderr.log")).unwrap_or_default();
+    assert!(
+        stderr.contains("falling back to X11"),
+        "expected stderr fallback notice; stderr=\n{stderr}"
+    );
+}

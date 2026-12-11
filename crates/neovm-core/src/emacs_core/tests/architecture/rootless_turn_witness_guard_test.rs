@@ -4,12 +4,11 @@
 //! Enforces three structural invariants across all production source files:
 //! 1. `request_turn_with_roots(&[])` has strictly ONE production call site:
 //!    `ChannelPort::request_turn_rootless` in `parallel_entry/keeper_driver.rs`.
-//! 2. `request_turn_rootless(...)` has strictly the 4 proven-rootless
-//!    production call sites (A6):
+//! 2. `request_turn_rootless(...)` has strictly the 3 proven-rootless
+//!    production call sites (A6; `ParkedSerial::resume` is test-only):
 //!    - `live_admission.rs::run_parallel_opt_in_owner` (`BootstrapBeforeContext`),
 //!    - `thread_control.rs::with_park_scope_on_frame` (`ParkedInTransportTable`),
-//!    - `serial_park.rs::resume_ticket_for_collect` (`ParkedInTransportTable`),
-//!    - `serial_park.rs::resume` (`ParkedInTransportTable`).
+//!    - `serial_park.rs::resume_ticket_for_collect` (`ParkedInTransportTable`).
 //! 3. `with_host_hop_roots` has ZERO production call sites (all host hops use
 //!    `routed_host_hop<H: EscapeRoots + ?Sized>`).
 
@@ -22,14 +21,10 @@ const EXPECTED_EMPTY_ROOTS_SITE: (&str, &str) = (
     "request_turn_rootless",
 );
 
-const EXPECTED_ROOTLESS_SITES: [(&str, &str); 4] = [
+const EXPECTED_ROOTLESS_SITES: [(&str, &str); 3] = [
     (
         "emacs_core/runtime/eval/parallel_entry/live_admission.rs",
         "run_parallel_opt_in_owner",
-    ),
-    (
-        "emacs_core/runtime/eval/parallel_entry/serial_park.rs",
-        "resume",
     ),
     (
         "emacs_core/runtime/eval/parallel_entry/serial_park.rs",
@@ -201,7 +196,7 @@ fn rootless_turn_witness_and_routed_host_hop_production_guard() {
     assert_eq!(
         actual_rootless.len(),
         EXPECTED_ROOTLESS_SITES.len(),
-        "A6: request_turn_rootless must have strictly 4 production call sites, found: {rootless_found:?}"
+        "A6: request_turn_rootless must have strictly 3 production call sites, found: {rootless_found:?}"
     );
     for (idx, (expected_suffix, expected_fn)) in EXPECTED_ROOTLESS_SITES.iter().enumerate() {
         let (actual_rel, actual_fn) = &actual_rootless[idx];

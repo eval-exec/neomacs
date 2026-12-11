@@ -6,9 +6,12 @@ use super::{
 
 impl Control {
     /// ME ended: hand the Baton to the next thread, wake its joiners, and
-    /// return without waiting. With no thread able to run, the runtime is
-    /// closing: every waiting thread is woken (it signals) and gets the
-    /// Baton in turn.
+    /// return without waiting. With no thread able to run and a live Main
+    /// blocked in a join, mutex, or condition wait (where GNU `src/thread.c`
+    /// hangs forever), record `main_deadlock` and wake ONLY Main so it raises
+    /// `all_threads_blocked()` without setting `closing = true` or killing
+    /// sibling blocked threads. Otherwise the runtime is closing: every
+    /// waiting thread is woken and gets the Baton in turn.
     #[doc(hidden)]
     pub fn finish(
         &self,
@@ -25,29 +28,46 @@ impl Control {
         // finding #2): the joiners and the native main already observed the
         // exit publication above, and the record goes before the Baton can
         // move, so the next owner never selects or scans a dead entry.
+        let receiver = super::EraReceiverDrop {
+            control: self,
+            key: me,
+        };
         {
             let mut state = self.state();
             Self::remove_key(&mut state, me);
         }
+        drop(receiver);
         if baton.is_era() {
             self.finish_era(baton);
             return;
         }
         let next = match self.pick_next() {
             PickNext::Owner(next) => Some(next),
-            PickNext::NoRunnable(_) => {
+            PickNext::NoRunnable(invariant) => {
                 let mut state = self.state();
-                state.closing = true;
-                let blocked: Vec<ThreadKey> = state
-                    .waits
-                    .iter()
-                    .filter(|(_, wait)| !matches!(wait, Wait::Exited))
-                    .map(|(key, _)| *key)
-                    .collect();
-                for key in blocked {
-                    Self::wake_locked(&mut state, key);
+                if let Some((next, _)) = Self::pick(&mut state) {
+                    Some(NextOwner::Resume(next))
+                } else if Self::should_deliver_main_deadlock_on_exit_locked(&state) {
+                    // A live Main parked in a wait only a running thread could
+                    // end (GNU hangs forever, `src/thread.c:230-235, 456-475,
+                    // 838-863, 1101-1116`): deliver the deadlock verdict to
+                    // Main only, leaving `closing == false` and sibling
+                    // blocked threads waiting.
+                    Self::record_main_deadlock_locked(&mut state, invariant);
+                    Self::pick(&mut state).map(|(next, _)| NextOwner::Resume(next))
+                } else {
+                    state.closing = true;
+                    let blocked: Vec<ThreadKey> = state
+                        .waits
+                        .iter()
+                        .filter(|(_, wait)| !matches!(wait, Wait::Exited))
+                        .map(|(key, _)| *key)
+                        .collect();
+                    for key in blocked {
+                        Self::wake_locked(&mut state, key);
+                    }
+                    Self::pick(&mut state).map(|(next, _)| NextOwner::Resume(next))
                 }
-                Self::pick(&mut state).map(|(next, _)| NextOwner::Resume(next))
             }
         };
         match next {
@@ -86,13 +106,16 @@ impl Control {
                 let (eligible_now, to_withhold) = self.has_eligible_owner_now(&mut state);
                 let step = if self.era_ring_waiter(&state) {
                     if eligible_now {
-                        let EraState::EraOpen(era) = &mut state.era else {
-                            std::process::abort();
+                        let (requester, port) = {
+                            let Some(era) = state.era.link_mut() else {
+                                std::process::abort();
+                            };
+                            let Some(requester) = era.requester.clone() else {
+                                std::process::abort();
+                            };
+                            let port = era.port.take();
+                            (requester, port)
                         };
-                        let Some(requester) = era.requester.clone() else {
-                            std::process::abort();
-                        };
-                        let port = era.port.take();
                         state.set_era_turn(GroupTurn::Requested);
                         EraFinishStep::CaseIi {
                             baton,
@@ -169,8 +192,8 @@ impl Control {
                     let action = if state.baton_participants_empty() {
                         IdleAction::Done
                     } else {
-                        let turn = match &state.era {
-                            EraState::EraOpen(era) => era.turn,
+                        let turn = match state.era.get() {
+                            EraState::EraOpen(era) => era.turn.get(),
                             _ => return,
                         };
                         match turn {
@@ -186,8 +209,8 @@ impl Control {
                                     self.has_eligible_owner_now(&mut state);
                                 to_withhold = withhold;
                                 let now_requested = matches!(
-                                    &state.era,
-                                    EraState::EraOpen(era) if era.turn == GroupTurn::Requested
+                                    state.era.get(),
+                                    EraState::EraOpen(era) if era.turn.get() == GroupTurn::Requested
                                 );
                                 if now_requested {
                                     match Self::take_era_port_if_requested(&mut state) {
@@ -237,8 +260,8 @@ impl Control {
                         let state = self.state();
                         if state.baton_participants_empty()
                             || !matches!(
-                                &state.era,
-                                EraState::EraOpen(era) if era.turn == GroupTurn::Idle
+                                state.era.get(),
+                                EraState::EraOpen(era) if era.turn.get() == GroupTurn::Idle
                             )
                         {
                             continue;
@@ -266,15 +289,26 @@ impl Control {
                                     enrolled_owners,
                                 ) && !state.baton_participants_empty()
                                 {
-                                    state.closing = true;
-                                    let blocked: Vec<ThreadKey> = state
-                                        .waits
-                                        .iter()
-                                        .filter(|(_, wait)| !matches!(wait, Wait::Exited))
-                                        .map(|(key, _)| *key)
-                                        .collect();
-                                    for key in blocked {
-                                        Self::wake_locked(&mut state, key);
+                                    if Self::should_deliver_main_deadlock_on_exit_locked(&state) {
+                                        // Same contract as Solo `Control::finish`:
+                                        // deliver the deadlock verdict to Main
+                                        // only, leaving `closing == false` and
+                                        // sibling blocked threads waiting while
+                                        // still acquiring a WorldTurn to hand
+                                        // to Main so this carrier drains cleanly.
+                                        let invariant = Self::verify_invariants(&state);
+                                        Self::record_main_deadlock_locked(&mut state, invariant);
+                                    } else {
+                                        state.closing = true;
+                                        let blocked: Vec<ThreadKey> = state
+                                            .waits
+                                            .iter()
+                                            .filter(|(_, wait)| !matches!(wait, Wait::Exited))
+                                            .map(|(key, _)| *key)
+                                            .collect();
+                                        for key in blocked {
+                                            Self::wake_locked(&mut state, key);
+                                        }
                                     }
                                     Self::coalesce_request_locked(&mut state);
                                     Self::take_era_port_if_requested(&mut state)
@@ -294,8 +328,8 @@ impl Control {
                         let state = self.state();
                         if state.baton_participants_empty()
                             || !matches!(
-                                &state.era,
-                                EraState::EraOpen(era) if era.turn == GroupTurn::Idle
+                                state.era.get(),
+                                EraState::EraOpen(era) if era.turn.get() == GroupTurn::Idle
                             )
                         {
                             continue;

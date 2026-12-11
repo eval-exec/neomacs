@@ -58,7 +58,7 @@ use super::runtime_v2::{
 use super::trampoline::{append_perf_map_entry, poll_trampoline};
 use crate::emacs_core::bytecode::function_slots::FunctionParamsExt as _;
 use crate::emacs_core::bytecode::{ByteCodeFunction, ByteCodeFunctionExt as _, FunctionParams, Op};
-use crate::emacs_core::eval::parallel_exec::vm::ready_bytecode_ops;
+use crate::emacs_core::eval::parallel_exec::dispatch::ready_bytecode_ops;
 use crate::emacs_core::jit::RuntimeStateTieringExt as _;
 use neovm_value::tagged::header::ConsCell;
 use neovm_value::tagged::value::{
@@ -66,7 +66,7 @@ use neovm_value::tagged::value::{
 };
 use neovm_value::value::Value;
 
-const CONS_CDR_OFFSET: i32 = std::mem::offset_of!(ConsCell, cdr_or_next) as i32;
+const CONS_CDR_OFFSET: i32 = ConsCell::CDR_OFFSET as i32;
 const STRIP_MINING_STRIDE: i64 = 255;
 
 /// Uniform C-ABI signature for Slice 3.1 compiled looping `nmjit` kernels.
@@ -245,8 +245,8 @@ impl NmjitLoopPlan {
 
     pub(crate) fn collect_reloc_roots(&self) -> Vec<Value> {
         let mut roots = Vec::new();
-        let mut push_if_heap = |v: Value| {
-            if v.is_heap_object() && !roots.contains(&v) {
+        let mut push_if_rooted = |v: Value| {
+            if crate::emacs_core::jit::compile::value_needs_jit_gc_root(v) && !roots.contains(&v) {
                 roots.push(v);
             }
         };
@@ -258,10 +258,10 @@ impl NmjitLoopPlan {
                     return_val: ConstSource::Immediate(v),
                 } = *op
                 {
-                    push_if_heap(v);
+                    push_if_rooted(v);
                 }
                 for r in extra_roots {
-                    push_if_heap(*r);
+                    push_if_rooted(*r);
                 }
             }
             Self::UncountedConsListLen { .. } => {}

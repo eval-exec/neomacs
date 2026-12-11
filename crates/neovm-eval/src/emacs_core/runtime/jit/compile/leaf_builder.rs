@@ -546,6 +546,8 @@ pub(super) fn build_leaf_fn<S: LeafSink>(
                 point: crate::emacs_core::jit::opt::sink_recipes::RecipePoint::Entry(func.entry),
                 sink_produced: HashMap::new(),
                 stored_values: Default::default(),
+                #[cfg(test)]
+                store_receipts: emit.store_receipts,
             })?;
         } else {
             for (leader_index, &l) in cfg.leaders.iter().enumerate() {

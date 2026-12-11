@@ -671,86 +671,94 @@ fn builtin_search_literal_in_context_inner(
     mut on_step: impl FnMut(&mut super::eval::Context) -> Result<(), Flow>,
 ) -> EvalResult {
     expect_args_range(kind.name(), args, 1, 4)?;
-    let pattern = expect_lisp_string(&args[0])?;
+    let _ = expect_lisp_string(&args[0])?;
     let (current_id, opts, start_pt, start_char) =
         current_search_context_in_manager(&eval.edit.buffers, args, kind.as_search_kind())?;
 
-    // Single-step hot path (`opts.steps == 1`, the overwhelming common case):
-    // GNU `boyer_moore` (`src/search.c:2046`) and `simple_search`
-    // (`src/search.c:1730-1737`) are 100% identical when `count == 1` (both
-    // poll `maybe_quit()` before matching and publish `match-data` only if
-    // the single match succeeds). Keeping `opts.steps != 1` (zero-count,
-    // `literal_search_is_boyer_moore_eligible`, multi-step point rollback,
-    // deferred match-data publication) in a `#[cold] #[inline(never)]` helper
-    // keeps `builtin_search_forward_4` / `builtin_search_backward_4` small
-    // and avoids the redundant second `buffers.get` + `publish_buffer_into`.
-    if opts.steps == 1 {
-        on_step(eval)?;
-        let mut regs = super::regex::SearchRegisters::default();
-        let result = {
-            let buf = eval
-                .edit
-                .buffers
-                .get(current_id)
-                .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
-            match opts.direction {
-                SearchDirection::Forward => super::regex::search_forward_into_with_symbols(
-                    buf,
-                    pattern,
-                    opts.bound.map(|bound| bound.get()),
-                    false,
-                    case_fold,
-                    &mut regs,
-                    mode,
-                ),
-                SearchDirection::Backward => super::regex::search_backward_into_with_symbols(
-                    buf,
-                    pattern,
-                    opts.bound.map(|bound| bound.get()),
-                    false,
-                    case_fold,
-                    &mut regs,
-                    mode,
-                ),
-            }
-        };
-        return match result {
-            Ok(Some(point)) => {
-                let match_data = update_match_data.then_some(&mut eval.match_data);
-                let end = commit_buffer_search_success(
+    let saved_roots = eval.save_eval_temp_roots();
+    if args[0].is_heap_object() {
+        eval.push_eval_temp_root(args[0]);
+    }
+    let outcome = (|| {
+        // Single-step hot path (`opts.steps == 1`, the overwhelming common case):
+        // GNU `boyer_moore` (`src/search.c:2046`) and `simple_search`
+        // (`src/search.c:1730-1737`) are 100% identical when `count == 1` (both
+        // poll `maybe_quit()` before matching and publish `match-data` only if
+        // the single match succeeds). Keeping `opts.steps != 1` (zero-count,
+        // `literal_search_is_boyer_moore_eligible`, multi-step point rollback,
+        // deferred match-data publication) in a `#[cold] #[inline(never)]` helper
+        // keeps `builtin_search_forward_4` / `builtin_search_backward_4` small
+        // and avoids the redundant second `buffers.get` + `publish_buffer_into`.
+        if opts.steps == 1 {
+            on_step(eval)?;
+            let pattern = expect_lisp_string(&args[0])?;
+            let mut regs = super::regex::SearchRegisters::default();
+            let result = {
+                let buf = eval
+                    .edit
+                    .buffers
+                    .get(current_id)
+                    .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
+                match opts.direction {
+                    SearchDirection::Forward => super::regex::search_forward_into_with_symbols(
+                        buf,
+                        pattern,
+                        opts.bound.map(|bound| bound.get()),
+                        false,
+                        case_fold,
+                        &mut regs,
+                        mode,
+                    ),
+                    SearchDirection::Backward => super::regex::search_backward_into_with_symbols(
+                        buf,
+                        pattern,
+                        opts.bound.map(|bound| bound.get()),
+                        false,
+                        case_fold,
+                        &mut regs,
+                        mode,
+                    ),
+                }
+            };
+            return match result {
+                Ok(Some(point)) => {
+                    let match_data = update_match_data.then_some(&mut eval.match_data);
+                    let end = commit_buffer_search_success(
+                        &mut eval.edit.buffers,
+                        current_id,
+                        point,
+                        &regs,
+                        match_data,
+                    )?;
+                    buffer_byte_to_char_result_in_manager(&eval.edit.buffers, current_id, end)
+                }
+                Ok(None) => Err(signal(LispCondition::SearchFailed, vec![args[0]])),
+                Err(_) => handle_search_failure_in_manager(
                     &mut eval.edit.buffers,
                     current_id,
-                    point,
-                    &regs,
-                    match_data,
-                )?;
-                buffer_byte_to_char_result_in_manager(&eval.edit.buffers, current_id, end)
-            }
-            Ok(None) => Err(signal(LispCondition::SearchFailed, vec![args[0]])),
-            Err(_) => handle_search_failure_in_manager(
-                &mut eval.edit.buffers,
-                current_id,
-                args[0],
-                opts,
-                start_pt,
-                SearchErrorKind::NotFound,
-            ),
-        };
-    }
+                    args[0],
+                    opts,
+                    start_pt,
+                    SearchErrorKind::NotFound,
+                ),
+            };
+        }
 
-    builtin_search_literal_multi_step(
-        eval,
-        current_id,
-        pattern,
-        args[0],
-        opts,
-        start_pt,
-        start_char,
-        case_fold,
-        update_match_data,
-        mode,
-        on_step,
-    )
+        builtin_search_literal_multi_step(
+            eval,
+            current_id,
+            args[0],
+            opts,
+            start_pt,
+            start_char,
+            case_fold,
+            update_match_data,
+            mode,
+            on_step,
+        )
+    })();
+    eval.restore_eval_temp_roots(saved_roots);
+    outcome
 }
 
 #[cold]
@@ -759,7 +767,6 @@ fn builtin_search_literal_in_context_inner(
 fn builtin_search_literal_multi_step(
     eval: &mut super::eval::Context,
     current_id: neovm_edit::buffer::BufferId,
-    pattern: &neovm_value::heap_types::LispString,
     pattern_value: Value,
     opts: SearchOptions,
     start_pt: EmacsBytePos,
@@ -783,8 +790,10 @@ fn builtin_search_literal_multi_step(
     // - In both cases `search_command` (`src/search.c:1101`) calls `SET_PT`
     //   only after all `count` steps succeed, so a failed count or mid-count
     //   quit leaves buffer point at `start_pt`.
-    let publish_per_step = update_match_data
-        && literal_search_is_boyer_moore_eligible(eval, current_id, pattern, case_fold, mode);
+    let publish_per_step = update_match_data && {
+        let pattern = expect_lisp_string(&pattern_value)?;
+        literal_search_is_boyer_moore_eligible(eval, current_id, pattern, case_fold, mode)
+    };
 
     let mut regs = super::regex::SearchRegisters::default();
     let mut last_pos = None;
@@ -796,6 +805,7 @@ fn builtin_search_literal_multi_step(
                 .goto_buffer_emacs_byte_pos(current_id, start_pt);
             return Err(flow);
         }
+        let pattern = expect_lisp_string(&pattern_value)?;
         let result = {
             let buf = eval
                 .edit
@@ -1841,28 +1851,44 @@ fn handle_tty_escape_retry_abort(
 fn run_with_tty_escape_retry(
     eval: &mut super::eval::Context,
     restore_point: bool,
+    rooted_args: &[Value],
     mut body: impl FnMut(&mut super::eval::Context, &mut super::regex::RegexQuitControl) -> EvalResult,
 ) -> EvalResult {
-    let saved_point = restore_point
-        .then(|| {
-            eval.edit
-                .buffers
-                .current_buffer()
-                .map(|b| (b.id(), b.point_emacs_byte_pos()))
-        })
-        .flatten();
-    let mut declined_pending: u32 = 0;
-    loop {
-        let mut quit_ctrl =
-            super::regex::RegexQuitControl::retryable_tty_escape_skip_pending(declined_pending);
-        let result = body(eval, &mut quit_ctrl);
-        if quit_ctrl.aborted() {
-            handle_tty_escape_retry_abort(eval, saved_point, &quit_ctrl, &mut declined_pending)?;
-            continue;
+    let saved_roots = eval.save_eval_temp_roots();
+    for &arg in rooted_args {
+        if arg.is_heap_object() {
+            eval.push_eval_temp_root(arg);
         }
-        eval.maybe_quit()?;
-        return result;
     }
+    let outcome = (|| {
+        let saved_point = restore_point
+            .then(|| {
+                eval.edit
+                    .buffers
+                    .current_buffer()
+                    .map(|b| (b.id(), b.point_emacs_byte_pos()))
+            })
+            .flatten();
+        let mut declined_pending: u32 = 0;
+        loop {
+            let mut quit_ctrl =
+                super::regex::RegexQuitControl::retryable_tty_escape_skip_pending(declined_pending);
+            let result = body(eval, &mut quit_ctrl);
+            if quit_ctrl.aborted() {
+                handle_tty_escape_retry_abort(
+                    eval,
+                    saved_point,
+                    &quit_ctrl,
+                    &mut declined_pending,
+                )?;
+                continue;
+            }
+            eval.maybe_quit()?;
+            return result;
+        }
+    })();
+    eval.restore_eval_temp_roots(saved_roots);
+    outcome
 }
 
 #[doc(hidden)]
@@ -1873,9 +1899,14 @@ pub fn builtin_re_search_forward_4(
     noerror: Value,
     count: Value,
 ) -> EvalResult {
-    run_with_tty_escape_retry(eval, true, |eval, quit_ctrl| {
-        builtin_re_search_forward_4_once(eval, regexp, bound, noerror, count, quit_ctrl)
-    })
+    run_with_tty_escape_retry(
+        eval,
+        true,
+        &[regexp, bound, noerror, count],
+        |eval, quit_ctrl| {
+            builtin_re_search_forward_4_once(eval, regexp, bound, noerror, count, quit_ctrl)
+        },
+    )
 }
 
 fn builtin_re_search_forward_4_once(
@@ -2265,7 +2296,7 @@ fn buffer_regexp_search_fast(
 
 #[doc(hidden)]
 pub fn builtin_re_search_backward(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
-    run_with_tty_escape_retry(eval, true, |eval, quit_ctrl| {
+    run_with_tty_escape_retry(eval, true, &args, |eval, quit_ctrl| {
         builtin_re_search_backward_once(eval, &args, quit_ctrl)
     })
 }
@@ -2365,7 +2396,7 @@ pub fn builtin_posix_search_forward(
     eval: &mut super::eval::Context,
     args: Vec<Value>,
 ) -> EvalResult {
-    run_with_tty_escape_retry(eval, true, |eval, quit_ctrl| {
+    run_with_tty_escape_retry(eval, true, &args, |eval, quit_ctrl| {
         builtin_posix_search_forward_once(eval, &args, quit_ctrl)
     })
 }
@@ -2429,7 +2460,7 @@ pub fn builtin_posix_search_backward(
     eval: &mut super::eval::Context,
     args: Vec<Value>,
 ) -> EvalResult {
-    run_with_tty_escape_retry(eval, true, |eval, quit_ctrl| {
+    run_with_tty_escape_retry(eval, true, &args, |eval, quit_ctrl| {
         builtin_posix_search_backward_once(eval, &args, quit_ctrl)
     })
 }
@@ -2504,7 +2535,7 @@ pub fn builtin_looking_at_2(
     regexp: Value,
     inhibit_modify: Value,
 ) -> EvalResult {
-    run_with_tty_escape_retry(eval, false, |eval, quit_ctrl| {
+    run_with_tty_escape_retry(eval, false, &[regexp, inhibit_modify], |eval, quit_ctrl| {
         builtin_looking_at_2_once(eval, regexp, inhibit_modify, quit_ctrl)
     })
 }
@@ -2696,7 +2727,7 @@ pub(crate) fn builtin_looking_at_p(
     eval: &mut super::eval::Context,
     args: Vec<Value>,
 ) -> EvalResult {
-    run_with_tty_escape_retry(eval, false, |eval, quit_ctrl| {
+    run_with_tty_escape_retry(eval, false, &args, |eval, quit_ctrl| {
         builtin_looking_at_p_once(eval, &args, quit_ctrl)
     })
 }
@@ -2799,7 +2830,7 @@ fn builtin_looking_at_p_with_state_and_syntax_properties_with_quit(
 
 #[doc(hidden)]
 pub fn builtin_posix_looking_at(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
-    run_with_tty_escape_retry(eval, false, |eval, quit_ctrl| {
+    run_with_tty_escape_retry(eval, false, &args, |eval, quit_ctrl| {
         builtin_posix_looking_at_once(eval, &args, quit_ctrl)
     })
 }
@@ -3039,7 +3070,7 @@ pub(crate) fn builtin_string_match(
 
 #[doc(hidden)]
 pub fn builtin_string_match_slice(eval: &mut super::eval::Context, args: &[Value]) -> EvalResult {
-    run_with_tty_escape_retry(eval, false, |eval, quit_ctrl| {
+    run_with_tty_escape_retry(eval, false, args, |eval, quit_ctrl| {
         builtin_string_match_slice_once(eval, args, quit_ctrl)
     })
 }
@@ -3400,7 +3431,7 @@ pub(crate) fn builtin_string_match_p_with_case_fold(
 
 #[doc(hidden)]
 pub fn builtin_posix_string_match(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalResult {
-    run_with_tty_escape_retry(eval, false, |eval, quit_ctrl| {
+    run_with_tty_escape_retry(eval, false, &args, |eval, quit_ctrl| {
         builtin_posix_string_match_once(eval, &args, quit_ctrl)
     })
 }

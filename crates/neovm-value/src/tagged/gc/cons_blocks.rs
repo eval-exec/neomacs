@@ -274,7 +274,9 @@ impl ConsBlock {
             if self.trailer().is_live_generational(i) {
                 live += 1;
             } else {
-                unsafe { (*cell).set_free_next(*free_list) };
+                // SAFETY: `cell` is unreachable and reclaimed during sweep.
+                let slot = unsafe { crate::tagged::cons_cell::ReclaimedConsSlot::from_raw(cell) };
+                ConsCell::link_free_list(slot, *free_list);
                 *free_list = cell;
             }
         }
@@ -345,9 +347,9 @@ impl ConsBlock {
             if self.trailer().is_marked(i) {
                 live += 1;
             } else {
-                unsafe {
-                    (*cell).set_free_next(*free_list);
-                }
+                // SAFETY: `cell` is unreachable and reclaimed during sweep.
+                let slot = unsafe { crate::tagged::cons_cell::ReclaimedConsSlot::from_raw(cell) };
+                ConsCell::link_free_list(slot, *free_list);
                 *free_list = cell;
             }
         }

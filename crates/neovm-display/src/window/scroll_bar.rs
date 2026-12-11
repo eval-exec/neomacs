@@ -1,6 +1,4 @@
 use neovm_value::value::Value;
-use num_enum::{IntoPrimitive, TryFromPrimitive};
-use strum::{EnumString, IntoStaticStr};
 
 pub(crate) fn is_valid_vertical_scroll_bar_value(value: Value) -> bool {
     value.is_nil()

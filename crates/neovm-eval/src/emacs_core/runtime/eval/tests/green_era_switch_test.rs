@@ -1042,11 +1042,13 @@ fn l67b_b43_main_excluded_native_released_does_not_livelock_in_era_idle() {
     let (_solo, _wh, _port) = control.close_era(escrowed).expect("close era");
 }
 
-/// HIGH-2b: when a worker exits via `finish_era` Case (i) while Main is the
-/// sole surviving Baton thread and is blocked on a condition variable with NO
+/// HIGH-2b + Main deadlock verdict in `finish_era`: when a worker exits via
+/// `finish_era` Case (i) while Main is blocked on a condition variable with NO
 /// live parallel owner, `finish_era` runs QD2 `query_era_idle_for_deadlock()`,
-/// wakes Main, and returns cleanly so the parked carrier slot never wedges
-/// against `carriers.drain()`.
+/// delivers the `all_threads_blocked()` deadlock verdict to Main WITHOUT
+/// leaking `closing = true` (so subsequent `make-thread` bodies still run and
+/// Main still holds its mutex), and lets the worker's carrier return cleanly
+/// so `carriers.drain()` never wedges.
 #[test]
 fn l67b_b43_worker_exit_with_blocked_main_and_no_peer_reports_deadlock_and_drains_carrier() {
     run_in_live_green_era(
@@ -1065,25 +1067,93 @@ fn l67b_b43_worker_exit_with_blocked_main_and_no_peer_reports_deadlock_and_drain
         },
         false,
         |_state, _port, _home, _idle_receipt| {},
-        move |main, _control| {
+        move |main, control| {
             // Spawn a worker that yields once and exits WITHOUT notifying
             // b43-fin-cv, while Main locks b43-fin-mx and blocks in
             // condition-wait. When the worker exits, finish_era enters Case (i)
-            // with Main blocked and no live parallel owner -> QD2 wakes Main
-            // and the worker's carrier returns cleanly (so retire's
-            // carriers.drain() completes instead of wedging).
+            // with Main blocked and no live parallel owner -> QD2 records
+            // `main_deadlock`, wakes Main with `all_threads_blocked()`, keeps
+            // `closing == false`, keeps `b43-fin-mx` held, and returns the
+            // carrier cleanly so `carriers.drain()` completes.
             let out = eval(
                 main,
                 "(progn
                    (mutex-lock b43-fin-mx)
                    (make-thread (lambda () (thread-yield) 'worker-exited))
-                   (condition-wait b43-fin-cv)
-                   (mutex-unlock b43-fin-mx)
-                   'woken-by-qd2)",
+                   (list (condition-case e
+                             (progn (condition-wait b43-fin-cv) 'spurious-wake)
+                           (error (car (cdr e))))
+                         (condition-case nil (progn (mutex-unlock b43-fin-mx) 'unlocked)
+                           (error 'not-held))
+                         (thread-join (make-thread (lambda () 'after-era-dl)))))",
             );
             assert_eq!(
-                out, "woken-by-qd2",
-                "HIGH-2b: finish_era QD2 must wake blocked Main and let carrier exit cleanly"
+                out,
+                "(\"All threads are blocked: this one would wait forever (GNU Emacs hangs here; neomacs signals)\" unlocked after-era-dl)",
+                "HIGH-2b: finish_era QD2 must deliver all-blocked verdict, keep mutex held, avoid closing leak, and drain carrier cleanly"
+            );
+            assert!(
+                !control.is_closing(),
+                "finish_era Main deadlock verdict must not leak Control::closing"
+            );
+        },
+    );
+}
+
+/// Era `finish_era` mixed case: Main blocks in `thread-join` on a sibling
+/// Baton worker `w-sib` parked on `cv-sib` while a second runnable worker
+/// `w-exit` exits via `finish_era`. `finish_era` must wake ONLY Main with the
+/// deadlock verdict, leaving `w-sib` alive and blocked on `cv-sib` and
+/// `closing == false`, so Main can later notify `cv-sib` and join `w-sib`.
+#[test]
+fn finish_era_deadlock_verdict_wakes_only_main_and_leaves_sibling_blocked() {
+    run_in_live_green_era(
+        "finish-era-sib-dl",
+        |src| {
+            assert_eq!(
+                eval(
+                    src,
+                    "(progn
+                       (setq fes-mx (make-mutex \"fes-mx\"))
+                       (setq fes-cv (make-condition-variable fes-mx \"fes-cv\"))
+                       'ok)"
+                ),
+                "ok"
+            );
+        },
+        false,
+        |_state, _port, _home, _idle_receipt| {},
+        move |main, control| {
+            let out = eval(
+                main,
+                "(progn
+                   (setq fes-sib
+                         (make-thread
+                          (lambda ()
+                            (mutex-lock fes-mx)
+                            (condition-wait fes-cv)
+                            (mutex-unlock fes-mx)
+                            'sib-woke)))
+                   (make-thread (lambda () (thread-yield) 'exiter-done))
+                   (list (condition-case e
+                             (list 'joined (thread-join fes-sib))
+                           (error (car (cdr e))))
+                         (thread-live-p fes-sib)
+                         (eq (thread--blocker fes-sib) fes-cv)
+                         (progn
+                           (mutex-lock fes-mx)
+                           (condition-notify fes-cv)
+                           (mutex-unlock fes-mx)
+                           (thread-join fes-sib))))",
+            );
+            assert_eq!(
+                out,
+                "(\"All threads are blocked: this one would wait forever (GNU Emacs hangs here; neomacs signals)\" t t sib-woke)",
+                "finish_era deadlock verdict must wake only Main, keep sibling blocked on fes-cv, and let later notify+join succeed"
+            );
+            assert!(
+                !control.is_closing(),
+                "finish_era deadlock verdict must leave closing == false"
             );
         },
     );
@@ -1238,7 +1308,7 @@ fn l67b_b43_active_world_seat_from_active_green_seat_roundtrip_and_wrong_heap_re
     let resumed = parked
         .enter(&mut main, turn2, lend2)
         .expect("re-enter seated main after collect_era_interval");
-    let (turn2, lend2, retention2) = resumed.into_active_green_parts();
+    let (turn2, lend2, retention2) = resumed.into_active_green_parts(&mut main);
     assert_eq!(turn2.identity(), id2);
     assert_eq!(retention2.heap_identity(), real_heap);
     lend2.give_back(WorldReturned::from_end(turn2));
@@ -1459,8 +1529,13 @@ fn l67b_b44_garbage_collect_subr_and_bytecode_in_era_collect_before_queued_owner
                 gc0 >= 1,
                 "pre-era setup collection must make tagged_heap.gc_collections() >= 1"
             );
+            let hook0 = main
+                .obarray
+                .symbol_value_copied("b44-hook-count")
+                .and_then(|v| v.as_int())
+                .unwrap_or(0);
             let gc_elapsed_0 = main
-                .eval_str("gc-elapsed")
+                .builtin_var_value_by_name("gc-elapsed")
                 .expect("read gc-elapsed")
                 .as_number_f64()
                 .expect("gc-elapsed number");
@@ -1492,14 +1567,40 @@ fn l67b_b44_garbage_collect_subr_and_bytecode_in_era_collect_before_queued_owner
                 epoch1 > epoch0,
                 "subr (garbage-collect) must route through GroupPort::collect (epoch {epoch1} > {epoch0})"
             );
-            assert_eq!(main.tagged_heap.gc_collections(), gc0 + 1);
+            let gc1 = main.tagged_heap.gc_collections();
+            if main.gc_stress {
+                assert!(
+                    gc1 > gc0,
+                    "subr (garbage-collect) must advance tagged_heap.gc_collections() ({gc1} > {gc0})"
+                );
+            } else {
+                assert_eq!(
+                    gc1,
+                    gc0 + 1,
+                    "subr (garbage-collect) must advance tagged_heap.gc_collections() by 1"
+                );
+            }
             assert_eq!(
-                main.eval_str("gcs-done").unwrap().as_int().unwrap(),
-                (gc0 + 1) as i64,
+                main.builtin_var_value_by_name("gcs-done")
+                    .and_then(|v| v.as_int())
+                    .unwrap(),
+                gc1 as i64,
                 "LOW-1: gcs-done must match keeper report.cycle == tagged_heap.gc_collections()"
             );
             assert_eq!(eval(main, "b44-fin-ran"), "t", "doomed finalizer ran");
-            assert_eq!(eval(main, "b44-hook-count"), "1", "post-gc-hook ran once");
+            let hook1 = main
+                .obarray
+                .symbol_value_copied("b44-hook-count")
+                .and_then(|v| v.as_int())
+                .unwrap_or(0);
+            if main.gc_stress {
+                assert!(
+                    hook1 > hook0,
+                    "post-gc-hook must have run after subr GC ({hook1} > {hook0})"
+                );
+            } else {
+                assert_eq!(hook1, 1, "post-gc-hook must run exactly once after subr GC");
+            }
             assert!(
                 !peer_ran.load(Ordering::Acquire),
                 "b5 HEAD re-insert: caller must resume BEFORE queued owner O"
@@ -1508,6 +1609,12 @@ fn l67b_b44_garbage_collect_subr_and_bytecode_in_era_collect_before_queued_owner
 
             // 2. Bytecode `(garbage-collect)` uses the same native entry:
             //    same guarantees.
+            let gc1_before_bc = main.tagged_heap.gc_collections();
+            let hook1_before_bc = main
+                .obarray
+                .symbol_value_copied("b44-hook-count")
+                .and_then(|v| v.as_int())
+                .unwrap_or(0);
             let stats2 = main
                 .eval_str(r#"(funcall (make-byte-code 0 "\300\040\207" [garbage-collect] 1))"#)
                 .expect("bytecode (garbage-collect) succeeds in era");
@@ -1521,24 +1628,49 @@ fn l67b_b44_garbage_collect_subr_and_bytecode_in_era_collect_before_queued_owner
                 epoch2 > epoch1,
                 "bytecode (garbage-collect) must route through GroupPort::collect (epoch {epoch2} > {epoch1})"
             );
-            assert_eq!(main.tagged_heap.gc_collections(), gc0 + 2);
+            let gc2 = main.tagged_heap.gc_collections();
+            if main.gc_stress {
+                assert!(
+                    gc2 > gc1_before_bc,
+                    "bytecode (garbage-collect) must advance tagged_heap.gc_collections() ({gc2} > {gc1_before_bc})"
+                );
+            } else {
+                assert_eq!(
+                    gc2,
+                    gc0 + 2,
+                    "bytecode (garbage-collect) must advance tagged_heap.gc_collections() by 1"
+                );
+            }
             assert_eq!(
-                main.eval_str("gcs-done").unwrap().as_int().unwrap(),
-                (gc0 + 2) as i64,
+                main.builtin_var_value_by_name("gcs-done")
+                    .and_then(|v| v.as_int())
+                    .unwrap(),
+                gc2 as i64,
                 "LOW-1: gcs-done must stay synced with keeper report.cycle after bytecode GC"
             );
-            assert_eq!(
-                eval(main, "b44-hook-count"),
-                "2",
-                "post-gc-hook ran after bytecode GC"
-            );
+            let hook2 = main
+                .obarray
+                .symbol_value_copied("b44-hook-count")
+                .and_then(|v| v.as_int())
+                .unwrap_or(0);
+            if main.gc_stress {
+                assert!(
+                    hook2 > hook1_before_bc,
+                    "post-gc-hook must have run after bytecode GC ({hook2} > {hook1_before_bc})"
+                );
+            } else {
+                assert_eq!(
+                    hook2, 2,
+                    "post-gc-hook must run exactly once after bytecode GC"
+                );
+            }
             assert!(
                 !peer_ran.load(Ordering::Acquire),
                 "b5 HEAD re-insert: caller still resumed BEFORE queued owner O"
             );
             assert_eq!(eval(main, "b44-peer-ran"), "nil");
             let gc_elapsed_2 = main
-                .eval_str("gc-elapsed")
+                .builtin_var_value_by_name("gc-elapsed")
                 .expect("read gc-elapsed after GCs")
                 .as_number_f64()
                 .expect("gc-elapsed number");
@@ -1553,6 +1685,8 @@ fn l67b_b44_garbage_collect_subr_and_bytecode_in_era_collect_before_queued_owner
             //    GroupPort::collect and resumes before queued peer O); then a
             //    subsequent `(garbage-collect-maybe 1)` with ~0 debt returns nil
             //    without ending the interval.
+            let prev_stress = main.gc_stress;
+            main.gc_stress = false;
             let threshold = main.tagged_heap.gc_threshold();
             let n = (threshold / 16 / 4).max(1024);
             let form = format!("(progn (make-list {n} nil) (garbage-collect-maybe 10))");
@@ -1582,6 +1716,7 @@ fn l67b_b44_garbage_collect_subr_and_bytecode_in_era_collect_before_queued_owner
                 Some(epoch3),
                 "no-op (garbage-collect-maybe 1) must not end interval"
             );
+            main.gc_stress = prev_stress;
 
             // Clean up post-gc-hook and yield so queued owner O now runs.
             assert_eq!(eval(main, "(setq post-gc-hook nil)"), "nil");
@@ -1686,6 +1821,36 @@ fn l67b_b44_era_lisp_collect_preserves_rooted_cons_and_reclaims_garbage() {
 
             main.set_variable("gc-cons-threshold", saved_threshold);
             main.set_variable("gc-cons-percentage", saved_percentage);
+        },
+    );
+}
+
+/// Isolated fresh-park clear regression for `Control::transfer_era_idle_window`
+/// (review #23124 LOW A(a)):
+/// Inject a stale `main_deadlock` while Main holds `TurnRight::Era` and invoke
+/// `green_fairness_slice` -> `green_idle_window(IdleWindow::BetweenCommands)`
+/// -> `Control::transfer_era_idle_window`. Deleting `clear_on_fresh_park()` in
+/// `transfer_era_idle_window` leaves the stale verdict pending, so
+/// `green_park_impl` claims it via `take_main_deadlock()` and returns
+/// `Err("All threads are blocked...")`.
+#[test]
+fn main_deadlock_fresh_park_in_transfer_era_idle_window_clears_stale_verdict() {
+    run_in_live_green_era(
+        "idle-window-dl-clear",
+        |_| {},
+        false,
+        |_state, _port, _home, _idle_receipt| {},
+        move |main, control| {
+            control.record_main_deadlock_for_test();
+            assert!(control.has_main_deadlock_for_test());
+            main.green_fairness_slice(std::time::Duration::from_millis(1))
+                .expect(
+                    "LOW A(a): transfer_era_idle_window fresh-park clear must discard stale main_deadlock before Main resumes",
+                );
+            assert!(
+                !control.has_main_deadlock_for_test(),
+                "transfer_era_idle_window must leave main_deadlock cleared"
+            );
         },
     );
 }

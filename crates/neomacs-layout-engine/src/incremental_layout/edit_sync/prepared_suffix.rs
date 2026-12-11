@@ -274,6 +274,9 @@ impl EditSyncPlan {
         if let Some(points) = &mut self.point_rows {
             points.rows.retain(|row| keep(row.row()));
         }
+        self.display_strings = self
+            .display_strings
+            .filter_map_glyphs(|glyph| keep(glyph.row).then_some(glyph));
         self.stop_charpos = origin.source.get();
         self.first_unchanged_index = first.get();
         self.first_unchanged_y = origin.y.get();

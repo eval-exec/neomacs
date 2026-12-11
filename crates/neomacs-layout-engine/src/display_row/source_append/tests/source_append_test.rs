@@ -136,7 +136,7 @@ use neomacs_display_protocol::types::{Color, Rect};
 use neovm_core::buffer::{Buffer, BufferId, CharPos0, EmacsBytePos, EmacsByteRange, LispCharPos1};
 use neovm_core::emacs_core::eval::{DisplayHost, GuiFrameHostRequest};
 use neovm_core::emacs_core::image_catalog::{
-    ImageCatalog, ImageLookup, ImageResolveRequest, ImageSizeLimit, PendingImage, ReadyImage,
+    ImageCatalog, ImageLookup, ImageResolveRequest, ImageSizeLimit, PendingImage,
 };
 use neovm_core::emacs_core::value::StringTextPropertyRun;
 use neovm_core::emacs_core::{Context, Value};
@@ -4100,7 +4100,7 @@ fn buffer_text_overflow_render_request_handles_character_wrap_transition() {
     let row_limit = context.row_limit;
     let table = FaceTable::new();
     let face_resolver = FaceResolver::new(&table, 0x00ffffff, 0x000000, 14.0, None);
-    let mut font_metrics: Option<FontMetricsService> = None;
+    let font_metrics: Option<FontMetricsService> = None;
     let mut cursor_info = CursorCaptureState::new();
     let mut face_ids = FrameFaceAttempt::for_test_with_next_id(1);
     context.builder.set_face_attempt(face_ids.clone());
@@ -8117,12 +8117,15 @@ fn buffer_end_of_buffer_tail_render_request_captures_cursor_and_renders_overlay(
     assert_eq!(captured.col, 3);
     assert_eq!(x, 32.0);
     assert_eq!(col, 4);
+    // EOB insertion boundary lands AFTER the EOB before-string "Z" (GNU
+    // `IT_EOB` after `load_overlay_strings`), while the visual cursor stays at
+    // col 3 before "Z".
     let eob = context
         .output_emitter
         .point_for_lisp_buffer_pos(LispCharPos1::new(4))
         .expect("visible EOB insertion boundary");
-    assert_eq!((eob.x, eob.y, eob.width, eob.height), (24, 0, 8, 18));
-    assert_eq!((eob.row, eob.col), (0, 3));
+    assert_eq!((eob.x, eob.y, eob.width, eob.height), (32, 0, 8, 18));
+    assert_eq!((eob.row, eob.col), (0, 4));
     context
         .builder
         .edit_current_row_for_test(|row| {
@@ -10681,7 +10684,8 @@ fn append_lisp_string_to_text_row_resolves_image_display_property_through_displa
         DisplayTabPolicy::from_origin_and_tab_width(text_bounds.x, 8),
     );
     let end = {
-        let mut font_metrics = None;
+        // Certify the image font without relying on the host font catalog.
+        let mut font_metrics = Some(crate::font::metrics::test_catalog::metrics_service());
         let mut source_render = text_row_source_render_state(
             &mut builder,
             &mut output_emitter,
@@ -11078,7 +11082,8 @@ fn display_property_replacement_measures_non_unicode_first_escape_glyph() {
 fn display_property_media_replacement_carries_the_frame_foreground() {
     let _eval = neovm_core::emacs_core::eval_hook_installers::new_context();
     let active_face = test_active_face_state(FaceId::new(7), 8.0);
-    let mut font_metrics = None;
+    // Graphical XPM lookup requires the realized face font, just like SVG.
+    let mut font_metrics = Some(crate::font::metrics::test_catalog::metrics_service());
     let mut params = test_display_space_window_params();
     params.default_fg = 0x00_aa_00_00;
     params.frame_foreground = 0x00_12_34_56;
@@ -11132,7 +11137,8 @@ fn display_property_media_replacement_carries_the_frame_foreground() {
 fn margin_media_replacement_carries_the_frame_foreground() {
     let _eval = neovm_core::emacs_core::eval_hook_installers::new_context();
     let active_face = test_active_face_state(FaceId::new(7), 8.0);
-    let mut font_metrics = None;
+    // Margin images use the same realized-font lookup precondition.
+    let mut font_metrics = Some(crate::font::metrics::test_catalog::metrics_service());
     let mut params = test_display_space_window_params();
     params.default_fg = 0x00_aa_00_00;
     params.frame_foreground = 0x00_12_34_56;
@@ -11850,7 +11856,8 @@ fn display_replacement_stretch_append_item_names_cursor_and_extent_policy() {
 fn test_display_space_window_params() -> WindowParams {
     WindowParams {
         space_image_catalog: None,
-        resolve_images_sync: false,
+        platform_colors: neomacs_display_protocol::PlatformColorMap::empty_arc(),
+        pending_sync_images: None,
         window_id: 1,
         buffer_id: 1,
         bounds: Rect::new(0.0, 0.0, 800.0, 600.0),
@@ -12084,6 +12091,7 @@ fn display_replacement_stretch_append_item_resolves_display_space_property() {
         13.0,
         8.0,
         &test_display_space_window_params(),
+        None,
     );
 
     assert_eq!(item.width_px(), 16.0);
@@ -12219,12 +12227,14 @@ fn display_replacement_media_append_item_resolves_direct_media_property() {
         &replacement,
         None,
         &active_face,
+        None,
         DisplayRowFallbackMetrics::from_default_face_extents(8.0, 16.0, 12.0),
         neovm_core::emacs_core::image_catalog::ImageScaleEnvironment::default(),
         None,
         0,
         0,
-        false,
+        &neomacs_display_protocol::PlatformColorMap::empty_arc(),
+        None,
     )
     .expect("direct media replacement");
 
@@ -12249,12 +12259,14 @@ fn display_replacement_media_append_item_resolves_placeholder_item_without_host(
         &DisplayMediaReplacementProperty::Image,
         None,
         &active_face,
+        None,
         DisplayRowFallbackMetrics::from_default_face_extents(8.0, 16.0, 12.0),
         neovm_core::emacs_core::image_catalog::ImageScaleEnvironment::default(),
         None,
         0,
         0,
-        false,
+        &neomacs_display_protocol::PlatformColorMap::empty_arc(),
+        None,
     )
     .expect("image placeholder");
 

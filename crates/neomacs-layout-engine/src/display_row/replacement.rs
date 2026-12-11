@@ -262,8 +262,12 @@ impl DisplayReplacementStringLineBreak {
         self.box_run_membership
     }
 
-    pub(crate) fn display_string_pos(self) -> Option<(u32, u32)> {
-        self.string_index.zip(self.string_char_index)
+    pub(crate) fn display_string_pos(self) -> Option<crate::window_output::DisplayStringGlyphPos> {
+        self.string_index
+            .zip(self.string_char_index)
+            .map(|(string_index, charpos)| {
+                crate::window_output::DisplayStringGlyphPos::new(string_index, charpos)
+            })
     }
 }
 

@@ -567,40 +567,34 @@ impl KeymapLookupEvent {
     }
 }
 
-/// Scan one keymap level, retaining callback results and pending tails so
-/// filters may collect or detach bindings without invalidating the walk.
-pub(crate) fn lookup_in_keymap_level_impl(
-    keymap: &Value,
-    event: KeymapLookupEvent,
-    noinherit: bool,
-    t_ok: bool,
-    resolve_keyelt: bool,
-    resolution: &mut dyn KeyeltResolution,
-    symbol_mode: SymbolMode,
-) -> Result<Option<Value>, Flow> {
-    let mut visited = KeymapVisited::new();
-    lookup_in_keymap_level_visited(
-        keymap,
-        event,
-        noinherit,
-        t_ok,
-        resolve_keyelt,
-        resolution,
-        &mut visited,
-        symbol_mode,
-    )
+/// Specific match vs unbound result from scanning one keymap level
+/// (`lookup_in_keymap_level_visited`).
+enum KeymapLevelHit {
+    /// Specific binding (plain command, prefix keymap, or explicit `nil`).
+    Specific(Value),
+    /// No specific binding found at this level.
+    Unbound,
+}
+
+/// Outcome of scanning one keymap level, keeping a recorded `(t . DEF)` default
+/// separate from specific matches so GNU `access_keymap_1` (`src/keymap.c:375-488`)
+/// can continue searching the parent chain / dotted tail before resolving the
+/// default via `get_keyelt`.
+struct KeymapLevelOutcome {
+    hit: KeymapLevelHit,
+    t_binding: Option<Value>,
 }
 
 fn lookup_in_keymap_level_visited(
     keymap: &Value,
     event: KeymapLookupEvent,
     noinherit: bool,
-    t_ok: bool,
+    mut t_ok: bool,
     resolve_keyelt: bool,
     resolution: &mut dyn KeyeltResolution,
     visited: &mut KeymapVisited,
     symbol_mode: SymbolMode,
-) -> Result<Option<Value>, Flow> {
+) -> Result<KeymapLevelOutcome, Flow> {
     let keymap_bits = keymap.bits();
     if visited.contains(&keymap_bits) {
         // Neomacs termination guard: GNU Emacs has no cycle check in
@@ -608,10 +602,16 @@ fn lookup_in_keymap_level_visited(
         // keymaps such as `(fset 'c (list 'keymap 'c 'c))`. Skipping a map
         // already on the active recursion path prevents exponential blowup
         // and stack overflow while still allowing DAG-shared members.
-        return Ok(None);
+        return Ok(KeymapLevelOutcome {
+            hit: KeymapLevelHit::Unbound,
+            t_binding: None,
+        });
     }
     let Some(mut cursor) = keymap_binding_spine(keymap, symbol_mode) else {
-        return Ok(None);
+        return Ok(KeymapLevelOutcome {
+            hit: KeymapLevelHit::Unbound,
+            t_binding: None,
+        });
     };
     visited.push(keymap_bits);
     let result = (|| {
@@ -669,7 +669,10 @@ fn lookup_in_keymap_level_visited(
                             } else if prefix_binding.is_some() {
                                 break;
                             } else {
-                                return Ok(Some(val));
+                                return Ok(KeymapLevelOutcome {
+                                    hit: KeymapLevelHit::Specific(val),
+                                    t_binding,
+                                });
                             }
                         }
                         // nil in char-table means unbound — fall through
@@ -699,7 +702,10 @@ fn lookup_in_keymap_level_visited(
                         } else if prefix_binding.is_some() {
                             break;
                         } else {
-                            return Ok(Some(val));
+                            return Ok(KeymapLevelOutcome {
+                                hit: KeymapLevelHit::Specific(val),
+                                t_binding,
+                            });
                         }
                     }
                 }
@@ -745,7 +751,10 @@ fn lookup_in_keymap_level_visited(
                     } else if prefix_binding.is_some() {
                         break;
                     } else {
-                        return Ok(Some(found));
+                        return Ok(KeymapLevelOutcome {
+                            hit: KeymapLevelHit::Specific(found),
+                            t_binding,
+                        });
                     }
                 }
                 cursor = entry_cdr;
@@ -768,23 +777,26 @@ fn lookup_in_keymap_level_visited(
                     } else if prefix_binding.is_some() {
                         break;
                     } else {
-                        return Ok(Some(val));
+                        return Ok(KeymapLevelOutcome {
+                            hit: KeymapLevelHit::Specific(val),
+                            t_binding,
+                        });
                     }
                 }
                 // Check for (t . COMMAND) default binding.
-                // GNU keymap.c:425-429: when t_ok, record the first t binding
-                // but keep scanning for a specific match.
+                // GNU `access_keymap_1` (`src/keymap.c:425-429`): when `t_ok`,
+                // record the raw `DEF` without running `get_keyelt` yet, clear
+                // `t_ok`, and keep scanning both this level and its parent chain.
                 if t_ok
-                    && t_binding.is_none()
                     && eq_value_swp(
                         &binding_car,
                         &Value::T,
                         symbol_mode == SymbolMode::Positioned,
                     )
                 {
-                    resolution.retain_value(entry_cdr);
-                    t_binding =
-                        Some(resolution.resolve(binding_cdr, resolve_keyelt, symbol_mode)?);
+                    resolution.retain_value(binding_cdr);
+                    t_binding = Some(binding_cdr);
+                    t_ok = false;
                 }
             }
 
@@ -802,15 +814,14 @@ fn lookup_in_keymap_level_visited(
             let _ = resolution.resolve_keymap(cursor, symbol_mode)?;
         }
 
-        // If no specific binding found but we have a t default binding, use it.
-        // Matches GNU keymap.c:486-487.
-        if let Some(binding) = prefix_binding {
-            Ok(Some(binding))
+        let hit = if let Some(binding) = prefix_binding {
+            KeymapLevelHit::Specific(binding)
         } else if nil_binding_found {
-            Ok(Some(Value::NIL))
+            KeymapLevelHit::Specific(Value::NIL)
         } else {
-            Ok(t_binding)
-        }
+            KeymapLevelHit::Unbound
+        };
+        Ok(KeymapLevelOutcome { hit, t_binding })
     })();
     visited.pop();
     result
@@ -823,28 +834,6 @@ fn lookup_in_keymap_level_visited(
 /// That distinction is why this cannot just call [`list_keymap_access_impl`],
 /// which returns nil for both: an explicit nil entry SHADOWS the members and
 /// parents that follow, while no entry at all lets them through.
-pub(crate) fn access_keymap_in_member(
-    member: &Value,
-    event: KeymapLookupEvent,
-    noinherit: bool,
-    t_ok: bool,
-    resolve_keyelt: bool,
-    resolution: &mut dyn KeyeltResolution,
-    symbol_mode: SymbolMode,
-) -> Result<Option<Value>, Flow> {
-    let mut visited = KeymapVisited::new();
-    access_keymap_in_member_visited(
-        member,
-        event,
-        noinherit,
-        t_ok,
-        resolve_keyelt,
-        resolution,
-        &mut visited,
-        symbol_mode,
-    )
-}
-
 fn access_keymap_in_member_visited(
     member: &Value,
     event: KeymapLookupEvent,
@@ -855,70 +844,104 @@ fn access_keymap_in_member_visited(
     visited: &mut KeymapVisited,
     symbol_mode: SymbolMode,
 ) -> Result<Option<Value>, Flow> {
-    let found = lookup_in_keymap_level_visited(
-        member,
-        event,
-        noinherit,
-        t_ok,
-        resolve_keyelt,
-        resolution,
-        visited,
-        symbol_mode,
-    )?;
-    if noinherit {
-        return Ok(found);
-    }
-    match found {
-        // A prefix keymap merges with whatever the member's parent binds for the
-        // same event, exactly as it would if the member were looked up directly.
-        // Only resolve (and potentially autoload) a dotted symbol parent when
-        // we actually need to consult it (GNU `keymap.c:467-468` breaks on a
-        // plain command before touching the tail).
-        Some(binding) if resolution.is_keymap(binding, symbol_mode) => {
-            resolution.retain_value(binding);
-            let parent = get_keymap_tail_parent_resolved(member, resolution, symbol_mode)?;
-            if !parent.is_nil() {
-                let parent_binding = list_keymap_access_with_event_visited(
-                    &parent,
-                    event,
-                    false,
-                    t_ok,
-                    resolve_keyelt,
-                    resolution,
-                    visited,
-                    symbol_mode,
-                )?;
-                if let Some(parent_entry) =
-                    resolve_parent_prefix_entry(parent_binding, resolution, symbol_mode)?
-                {
-                    let composed =
-                        compose_prefix_with_parent_keymap(&binding, &parent_entry, symbol_mode);
-                    resolution.retain_value(composed);
-                    return Ok(Some(composed));
+    let mut current = *member;
+    let mut cur_t_ok = t_ok;
+    let mut t_binding: Option<Value> = None;
+    let initial_visited_len = visited.len();
+    let result = (|| {
+        loop {
+            resolution.poll_quit()?;
+            let current_bits = current.bits();
+            if visited.contains(&current_bits) {
+                break;
+            }
+            let outcome = lookup_in_keymap_level_visited(
+                &current,
+                event,
+                noinherit,
+                cur_t_ok,
+                resolve_keyelt,
+                resolution,
+                visited,
+                symbol_mode,
+            )?;
+            if let Some(raw_default) = outcome.t_binding {
+                t_binding = Some(raw_default);
+                cur_t_ok = false;
+            }
+            match outcome.hit {
+                // A prefix keymap merges with whatever the member's parent
+                // binds for the same event, passing the updated `cur_t_ok`
+                // (`src/keymap.c:398-412`). Only resolve (and potentially
+                // autoload) a dotted symbol parent when we need to consult it.
+                KeymapLevelHit::Specific(binding) => {
+                    if !noinherit && resolution.is_keymap(binding, symbol_mode) {
+                        visited.push(current_bits);
+                        resolution.retain_value(binding);
+                        let parent =
+                            get_keymap_tail_parent_resolved(&current, resolution, symbol_mode)?;
+                        if !parent.is_nil() {
+                            let parent_binding = access_keymap_in_member_visited(
+                                &parent,
+                                event,
+                                false,
+                                cur_t_ok,
+                                resolve_keyelt,
+                                resolution,
+                                visited,
+                                symbol_mode,
+                            )?
+                            .unwrap_or(Value::NIL);
+                            if let Some(parent_entry) = resolve_parent_prefix_entry(
+                                parent_binding,
+                                resolution,
+                                symbol_mode,
+                            )? {
+                                let composed = compose_prefix_with_parent_keymap(
+                                    &binding,
+                                    &parent_entry,
+                                    symbol_mode,
+                                );
+                                resolution.retain_value(composed);
+                                return Ok(Some(composed));
+                            }
+                        }
+                    }
+                    // Specific binding (including explicit nil) shadows both
+                    // remaining parents and any recorded `(t . DEF)` default.
+                    return Ok(Some(binding));
+                }
+                // Nothing specific at this level: keep searching the parent
+                // chain / dotted tail while carrying `t_binding` forward
+                // (`src/keymap.c:380-393, 425-429`).
+                KeymapLevelHit::Unbound => {
+                    if noinherit {
+                        break;
+                    }
+                    visited.push(current_bits);
+                    let parent =
+                        get_keymap_tail_parent_resolved(&current, resolution, symbol_mode)?;
+                    if parent.is_nil() {
+                        break;
+                    }
+                    current = parent;
                 }
             }
-            Ok(Some(binding))
         }
-        Some(binding) => Ok(Some(binding)),
-        // Nothing at the member's own level: its parent chain still applies.
-        None => {
-            let parent = get_keymap_tail_parent_resolved(member, resolution, symbol_mode)?;
-            if parent.is_nil() {
-                Ok(None)
-            } else {
-                access_keymap_in_member_visited(
-                    &parent,
-                    event,
-                    noinherit,
-                    t_ok,
-                    resolve_keyelt,
-                    resolution,
-                    visited,
-                    symbol_mode,
-                )
-            }
+        // GNU `access_keymap_1` (`src/keymap.c:486-487`): no specific binding
+        // found anywhere in the parent chain; now resolve the recorded default
+        // via `get_keyelt`.
+        match t_binding {
+            Some(raw_default) => Ok(Some(resolution.resolve(
+                raw_default,
+                resolve_keyelt,
+                symbol_mode,
+            )?)),
+            None => Ok(None),
         }
-    }
+    })();
+    visited.truncate(initial_visited_len);
+    result
 }
 
 /// Resolve a parent's binding into a mergeable prefix keymap entry, matching
@@ -1106,85 +1129,19 @@ fn list_keymap_access_with_event_visited(
     visited: &mut KeymapVisited,
     symbol_mode: SymbolMode,
 ) -> Result<Value, Flow> {
-    let mut current = *keymap;
-    let initial_visited_len = visited.len();
-    let result = (|| {
-        loop {
-            resolution.poll_quit()?;
-            let current_bits = current.bits();
-            if visited.contains(&current_bits) {
-                return Ok(Value::NIL);
-            }
-
-            // Look up the event in the current keymap level only.
-            // Some(val) means "found" (val may be nil for explicit nil binding).
-            // None means "not found at this level".
-            match lookup_in_keymap_level_visited(
-                &current,
-                event,
-                noinherit,
-                t_ok,
-                resolve_keyelt,
-                resolution,
-                visited,
-                symbol_mode,
-            )? {
-                Some(binding) => {
-                    if !noinherit && resolution.is_keymap(binding, symbol_mode) {
-                        // Found a prefix keymap at this level. Check if parent
-                        // also has a prefix keymap for the same event. If so,
-                        // create a composed keymap: (keymap child-sub . parent-sub)
-                        visited.push(current_bits);
-                        let parent =
-                            get_keymap_tail_parent_resolved(&current, resolution, symbol_mode)?;
-                        if !parent.is_nil() {
-                            resolution.retain_value(binding);
-                            let parent_binding = list_keymap_access_with_event_visited(
-                                &parent,
-                                event,
-                                false,
-                                t_ok,
-                                resolve_keyelt,
-                                resolution,
-                                visited,
-                                symbol_mode,
-                            )?;
-                            if let Some(parent_entry) = resolve_parent_prefix_entry(
-                                parent_binding,
-                                resolution,
-                                symbol_mode,
-                            )? {
-                                let composed = compose_prefix_with_parent_keymap(
-                                    &binding,
-                                    &parent_entry,
-                                    symbol_mode,
-                                );
-                                resolution.retain_value(composed);
-                                return Ok(composed);
-                            }
-                        }
-                    }
-                    // Return the found binding (even if nil — nil shadows parents)
-                    return Ok(binding);
-                }
-                None => {
-                    // No binding at this level. Follow parent chain if allowed.
-                    if noinherit {
-                        return Ok(Value::NIL);
-                    }
-                    visited.push(current_bits);
-                    let parent =
-                        get_keymap_tail_parent_resolved(&current, resolution, symbol_mode)?;
-                    if parent.is_nil() {
-                        return Ok(Value::NIL);
-                    }
-                    current = parent;
-                }
-            }
-        }
-    })();
-    visited.truncate(initial_visited_len);
-    result
+    // GNU `access_keymap` (`src/keymap.c:492-497`): thin wrapper over
+    // `access_keymap_1` converting `Qunbound` (`None`) to `Qnil`.
+    Ok(access_keymap_in_member_visited(
+        keymap,
+        event,
+        noinherit,
+        t_ok,
+        resolve_keyelt,
+        resolution,
+        visited,
+        symbol_mode,
+    )?
+    .unwrap_or(Value::NIL))
 }
 
 pub(crate) fn list_keymap_access_impl(
@@ -2247,22 +2204,51 @@ pub fn list_keymap_lookup_one_runtime(
     event: &Value,
     t_ok: bool,
 ) -> Result<Value, Flow> {
-    let symbol_mode = ctx.symbol_mode();
+    let mut symbol_mode = ctx.symbol_mode();
     let root_scope = ctx.save_specpdl_roots();
     ctx.push_specpdl_root(*keymap);
     ctx.push_specpdl_root(*event);
-    let result = {
-        let mut resolution: &mut Context = ctx;
-        list_keymap_access_with_event(
-            keymap,
-            KeymapLookupEvent::from_event(*event, symbol_mode),
-            false,
-            t_ok,
-            true,
-            &mut resolution,
-            symbol_mode,
-        )
-    };
+    let result = (|| {
+        let mut resolution = &mut *ctx;
+        let mut map = *keymap;
+        let mut event = KeymapLookupEvent::from_event(*event, symbol_mode);
+        if let Some(code) = event.value().as_fixnum()
+            && code & KEY_CHAR_META != 0
+        {
+            // GNU access_keymap_1 resolves the Meta prefix on the composed
+            // map first, including any higher-precedence command.
+            let variable = KeymapStateVariable::MetaPrefixChar;
+            let mut prefix = variable
+                .global_value(resolution.variables())
+                .and_then(|value| value.as_fixnum())
+                .unwrap_or(KEY_META_PREFIX_CHAR_DEFAULT);
+            if prefix & KEY_CHAR_META != 0 {
+                prefix = KEY_META_PREFIX_CHAR_DEFAULT;
+                resolution.assign_by_id(variable.symbol_id(), Value::fixnum(prefix));
+            }
+            let binding = list_keymap_access_with_event(
+                &map,
+                KeymapLookupEvent::from_event(Value::fixnum(prefix), symbol_mode),
+                false,
+                t_ok,
+                true,
+                &mut resolution,
+                symbol_mode,
+            )?;
+            // A prefix filter or autoload can change how symbols are read.
+            symbol_mode = resolution.symbol_mode();
+            if let Some(prefix_map) = resolution.resolve_keymap(binding, symbol_mode)? {
+                map = prefix_map;
+                event = KeymapLookupEvent(Value::fixnum(code & !KEY_CHAR_META));
+            } else if t_ok {
+                event = KeymapLookupEvent(Value::T);
+            } else {
+                return Ok(Value::NIL);
+            }
+            symbol_mode = resolution.symbol_mode();
+        }
+        list_keymap_access_with_event(&map, event, false, t_ok, true, &mut resolution, symbol_mode)
+    })();
     ctx.restore_specpdl_roots(root_scope);
     result
 }
@@ -2444,46 +2430,29 @@ pub fn lookup_key_in_keymaps_in_obarray_runtime(
     events: &[Value],
     t_ok: bool,
 ) -> EvalResult {
-    let symbol_mode = ctx.symbol_mode();
     if events.is_empty() {
         return Ok(keymaps.first().copied().unwrap_or(Value::NIL));
     }
+    match keymaps {
+        [] => return Ok(Value::NIL),
+        [keymap] => return lookup_key_in_obarray_runtime(ctx, *keymap, events, t_ok),
+        _ => {}
+    }
 
-    // Root the entire `keymaps` slice and any heap events without allocating a
-    // holder cons list (N1 / r3-L1): an autoload or menu-item `:filter` on an
-    // earlier keymap may replace a buffer's local map or mutate
-    // `minor-mode-map-alist` and trigger GC while later entries remain live
-    // only in the caller's Rust slice.
+    // GNU Flookup_key and the command reader follow prefix events through a
+    // single ordered map. An earlier non-prefix binding ends the walk, while
+    // an earlier prefix can merge with later prefix maps.
     let root_scope = ctx.save_specpdl_roots();
     for value in keymaps.iter().chain(events.iter()) {
         if value.is_heap_object() {
             ctx.push_specpdl_root(*value);
         }
     }
-    let result = (|| -> EvalResult {
-        let mut best = Value::NIL;
-        for keymap in keymaps {
-            let direct = lookup_key_in_obarray_runtime(ctx, *keymap, events, t_ok)?;
-            if !direct.is_nil() && !direct.is_fixnum() {
-                return Ok(direct);
-            }
-
-            if let Some(expanded) =
-                expand_meta_prefix_char_events_in_obarray(ctx.variables(), events, symbol_mode)
-            {
-                let expanded_result = lookup_key_in_obarray_runtime(ctx, *keymap, &expanded, t_ok)?;
-                if !expanded_result.is_nil() && !expanded_result.is_fixnum() {
-                    return Ok(expanded_result);
-                }
-            }
-
-            if best.is_nil() {
-                best = direct;
-            }
-        }
-
-        Ok(best)
-    })();
+    let mut items = Vec::with_capacity(keymaps.len() + 1);
+    items.push(KeymapMarker::Keymap.symbol_value());
+    items.extend_from_slice(keymaps);
+    let composed = Value::list(items);
+    let result = lookup_key_in_obarray_runtime(ctx, composed, events, t_ok);
     ctx.restore_specpdl_roots(root_scope);
     result
 }
@@ -4434,28 +4403,7 @@ pub fn command_remapping_lookup_in_keymaps_autoload(
         KeymapMarker::Remap.symbol_value(),
         Value::from_sym_id(command),
     ];
-    // Mirror GNU `Fcommand_remapping` / `Fkey_binding` (`src/keymap.c:1229-1243,
-    // 1810`): wrap multi-map slices in `(keymap . keymaps)` so `lookup_key`
-    // merges `remap` submaps and loads unloaded autoload members across all
-    // active keymaps rather than stopping after the first map.
-    let raw = if keymaps.len() == 1 {
-        lookup_key_in_obarray_runtime(ctx, keymaps[0], &events, false)?
-    } else {
-        let root_scope = ctx.save_specpdl_roots();
-        for map in keymaps {
-            if map.is_heap_object() {
-                ctx.push_specpdl_root(*map);
-            }
-        }
-        let mut items = Vec::with_capacity(keymaps.len() + 1);
-        items.push(KeymapMarker::Keymap.symbol_value());
-        items.extend_from_slice(keymaps);
-        let composed = Value::list(items);
-        ctx.push_specpdl_root(composed);
-        let res = lookup_key_in_obarray_runtime(ctx, composed, &events, false);
-        ctx.restore_specpdl_roots(root_scope);
-        res?
-    };
+    let raw = lookup_key_in_keymaps_in_obarray_runtime(ctx, keymaps, &events, false)?;
     if raw.is_nil() || raw.is_fixnum() {
         return Ok(None);
     }

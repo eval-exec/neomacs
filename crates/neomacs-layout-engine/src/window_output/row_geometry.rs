@@ -24,6 +24,11 @@ struct CurrentRowProgress {
     x: i64,
     start_col: i64,
     start_x: i64,
+    /// Buffer position where this row's walk began (GNU `row->start = it->start`,
+    /// `src/xdisp.c:25875`), recorded at row birth without marking
+    /// `current_row_has_output` true so speculative empty rows can still be
+    /// abandoned.
+    walk_start: Option<LispCharPos1>,
 }
 
 /// Emitter lookup precedes publication's canonical sort. A fresh closed row
@@ -32,6 +37,25 @@ struct CurrentRowProgress {
 enum PointLookupGroup {
     FreshRow { index: usize },
     ReusedRows { start: usize, end: usize },
+}
+
+/// Whether a row's string-newline terminator belongs to a `'display`
+/// replacement string (which owns the buffer position via `InsertionBoundary`)
+/// or an overlay `before-string`/`after-string` (which must stay non-positional
+/// via `OverlayString` so `posn-at-point` still lands on the buffer character).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StringRowTerminatorRole {
+    DisplayString,
+    OverlayString,
+}
+
+impl StringRowTerminatorRole {
+    const fn point_role(self) -> neovm_core::window::DisplayPointRole {
+        match self {
+            Self::DisplayString => neovm_core::window::DisplayPointRole::InsertionBoundary,
+            Self::OverlayString => neovm_core::window::DisplayPointRole::OverlayString,
+        }
+    }
 }
 
 pub(super) struct WindowRowGeometry {
@@ -64,11 +88,11 @@ pub(super) struct WindowRowGeometry {
     /// glyph of its own. Recorded rather than published on the spot so that
     /// closing the row is the only thing that can publish it.
     current_row_terminator: Option<DisplayRowTerminator>,
-    /// Embedded-newline terminator inside a `'display` replacement string
-    /// (e.g. `\n` in `"AB\nCD"`), published as an insertion boundary at the
+    /// Embedded-newline terminator inside a `'display` replacement string or
+    /// overlay string (e.g. `\n` in `"AB\nCD"` / `"BE\nFO"`), published at the
     /// row's end pen even when earlier glyphs on the same row share the same
     /// covered `buffer_pos`.
-    current_row_display_string_terminator: Option<DisplayRowTerminator>,
+    current_row_display_string_terminator: Option<(DisplayRowTerminator, StringRowTerminatorRole)>,
     current_row_progress: Option<CurrentRowProgress>,
     last_newline_ascent: Option<i64>,
     current_row_line_number_cols: usize,
@@ -316,27 +340,71 @@ impl WindowRowGeometry {
     }
 
     pub(super) fn point_for_buffer_pos(&self, pos: LispCharPos1) -> Option<DisplayPointSnapshot> {
+        let mut fallback: Option<DisplayPointSnapshot> = None;
         if let Some(frozen) = &self.point_rows {
             for group in &self.point_lookup_groups {
-                let point = match *group {
-                    PointLookupGroup::FreshRow { index } => frozen.rows[index]
-                        .points_emission_order()
-                        .find(|point| point.buffer_pos == pos),
-                    PointLookupGroup::ReusedRows { start, end } => frozen.rows[start..end]
-                        .iter()
-                        .flat_map(DisplayPointRow::points)
-                        .filter(|point| point.buffer_pos == pos)
-                        .min_by_key(|point| (point.buffer_pos, point.row, point.col, point.x)),
+                let (preferred, group_fallback) = match *group {
+                    PointLookupGroup::FreshRow { index } => {
+                        let mut first_overlay = None;
+                        let mut first_non_overlay = None;
+                        for point in frozen.rows[index].points_emission_order() {
+                            if point.buffer_pos != pos {
+                                continue;
+                            }
+                            if point.role != neovm_core::window::DisplayPointRole::OverlayString {
+                                first_non_overlay = Some(point);
+                                break;
+                            }
+                            if first_overlay.is_none() {
+                                first_overlay = Some(point);
+                            }
+                        }
+                        (first_non_overlay, first_overlay)
+                    }
+                    PointLookupGroup::ReusedRows { start, end } => {
+                        let first_non_overlay = frozen.rows[start..end]
+                            .iter()
+                            .flat_map(DisplayPointRow::points)
+                            .filter(|point| {
+                                point.buffer_pos == pos
+                                    && point.role
+                                        != neovm_core::window::DisplayPointRole::OverlayString
+                            })
+                            .min_by_key(|point| (point.buffer_pos, point.row, point.col, point.x));
+                        let first_overlay = if first_non_overlay.is_none() {
+                            frozen.rows[start..end]
+                                .iter()
+                                .flat_map(DisplayPointRow::points)
+                                .filter(|point| point.buffer_pos == pos)
+                                .min_by_key(|point| {
+                                    (point.buffer_pos, point.row, point.col, point.x)
+                                })
+                        } else {
+                            None
+                        };
+                        (first_non_overlay, first_overlay)
+                    }
                 };
-                if point.is_some() {
-                    return point;
+                if preferred.is_some() {
+                    return preferred;
+                }
+                if fallback.is_none() {
+                    fallback = group_fallback;
                 }
             }
         }
-        self.points
-            .iter()
-            .find(|point| point.buffer_pos == pos)
-            .cloned()
+        for point in &self.points {
+            if point.buffer_pos != pos {
+                continue;
+            }
+            if point.role != neovm_core::window::DisplayPointRole::OverlayString {
+                return Some(point.clone());
+            }
+            if fallback.is_none() {
+                fallback = Some(point.clone());
+            }
+        }
+        fallback
     }
 
     pub(super) fn point_for_lisp_buffer_pos(
@@ -474,6 +542,18 @@ impl WindowRowGeometry {
         y: i64,
         x: i64,
     ) {
+        self.begin_current_row_progress_with_walk_start(display_row_index, row, col, y, x, None);
+    }
+
+    pub(super) fn begin_current_row_progress_with_walk_start(
+        &mut self,
+        display_row_index: Option<usize>,
+        row: i64,
+        col: i64,
+        y: i64,
+        x: i64,
+        walk_start: Option<LispCharPos1>,
+    ) {
         self.current_row_line_number_cols = 0;
         self.current_row_leading_skip = neovm_core::window::DisplayRowLeadingSkip::None;
         self.current_row_progress = Some(CurrentRowProgress {
@@ -484,6 +564,7 @@ impl WindowRowGeometry {
             x,
             start_col: col,
             start_x: x,
+            walk_start,
         });
     }
 
@@ -539,8 +620,12 @@ impl WindowRowGeometry {
     ) {
         self.note_display_buffer_pos(buffer_pos);
         self.current_row_end_source = DisplayRowEndSource::DisplayStringNewline;
-        self.current_row_display_string_terminator =
-            cell.map(|cell| DisplayRowTerminator::new(buffer_pos, cell));
+        self.current_row_display_string_terminator = cell.map(|cell| {
+            (
+                DisplayRowTerminator::new(buffer_pos, cell),
+                StringRowTerminatorRole::DisplayString,
+            )
+        });
     }
 
     pub(super) fn note_display_string_wrap(&mut self, buffer_pos: LispCharPos1) {
@@ -552,6 +637,7 @@ impl WindowRowGeometry {
         &mut self,
         buffer_pos: LispCharPos1,
         kind: crate::display_origin::OverlayStringKind,
+        cell: Option<super::DisplayRowTerminatorCell>,
     ) {
         self.note_display_buffer_pos(buffer_pos);
         self.current_row_end_source = match kind {
@@ -562,6 +648,12 @@ impl WindowRowGeometry {
                 DisplayRowEndSource::OverlayAfterString
             }
         };
+        if let Some(cell) = cell {
+            self.current_row_display_string_terminator = Some((
+                DisplayRowTerminator::new(buffer_pos, cell),
+                StringRowTerminatorRole::OverlayString,
+            ));
+        }
     }
 
     /// Record where this row's WALK began, for a row whose first drawn glyph is
@@ -596,17 +688,35 @@ impl WindowRowGeometry {
         self.current_row_leading_skip = neovm_core::window::DisplayRowLeadingSkip::Hscroll;
     }
 
-    /// Record where a row's leading non-hscroll zero-glyph prefix began
-    /// (invisible text, empty display-table vector `[]`, or `zero-width`
-    /// glyphless character). Unlike [`Self::note_row_hscroll_start`], these
-    /// skipped characters are NOT hidden by hscroll: GNU `display_line` records
-    /// `row->start = it->start` (`src/xdisp.c:25875`) before skipping them, and
-    /// `pos_visible_p` (`src/xdisp.c:1808-1813`) overshoots to the row's first
-    /// visible glyph.
+    /// Record where a row's leading invisible-text prefix began. Unlike
+    /// [`Self::note_row_hscroll_start`], these skipped characters are NOT
+    /// hidden by hscroll: GNU `display_line` records `row->start = it->start`
+    /// (`src/xdisp.c:25874`) before skipping them, and `pos_visible_p`
+    /// (`src/xdisp.c:1808-1813`) overshoots to the row's first visible glyph.
     pub(super) fn note_row_invisible_prefix_start(&mut self, buffer_pos: LispCharPos1) {
         if self.current_row_first_display_pos.is_none() {
-            self.current_row_first_display_pos = Some(buffer_pos);
-            self.current_row_leading_skip = neovm_core::window::DisplayRowLeadingSkip::Invisible;
+            // If the immediately preceding row ended in an overlay
+            // `before-string` at this exact anchor, GNU's `handle_invisible_prop`
+            // advanced past the stacked position before `display_line` opened
+            // this row with `row->start = it->start` (`src/xdisp.c:25874`), so
+            // this row starts at its first visible buffer character rather than
+            // repeating the anchor.
+            let preceded_by_before_string_at_anchor = self.rows.last().is_some_and(|prev| {
+                prev.end_source == DisplayRowEndSource::OverlayBeforeString
+                    && prev.end_buffer_pos == Some(buffer_pos)
+            });
+            if !preceded_by_before_string_at_anchor {
+                self.current_row_first_display_pos = Some(buffer_pos);
+                self.current_row_leading_skip =
+                    neovm_core::window::DisplayRowLeadingSkip::Invisible;
+            } else if let Some(progress) = self.current_row_progress.as_mut()
+                && progress.walk_start == Some(buffer_pos)
+            {
+                // Clear `walk_start` too so `push_text_row` does not pull
+                // `start_buffer_pos` back to the preceding before-string anchor
+                // instead of this row's first visible buffer character.
+                progress.walk_start = None;
+            }
         }
     }
 
@@ -704,7 +814,9 @@ impl WindowRowGeometry {
             self.current_row_terminator = None;
             return None;
         }
-        if let Some(terminator) = self.current_row_display_string_terminator.take() {
+        if let Some((terminator, terminator_role)) =
+            self.current_row_display_string_terminator.take()
+        {
             if !self.points.iter().any(|point| {
                 point.row == progress.row
                     && point.x == progress.x
@@ -712,7 +824,7 @@ impl WindowRowGeometry {
                     && point.buffer_pos == terminator.pos
             }) {
                 self.points.push(DisplayPointSnapshot {
-                    role: neovm_core::window::DisplayPointRole::InsertionBoundary,
+                    role: terminator_role.point_role(),
                     buffer_pos: terminator.pos,
                     x: progress.x,
                     y: progress.y,
@@ -868,14 +980,14 @@ impl WindowRowGeometry {
         );
     }
 
-    /// Publish the screen span occupied by an overlay `before-string` or
-    /// `after-string` attached at `buffer_pos` on a BODY row.
+    /// Publish one glyph slot of an overlay `before-string` or `after-string`
+    /// attached at `buffer_pos` on a BODY row and, when `string_pos` is
+    /// present, return the matching [`PresentedDisplayStringGlyph`] using the
+    /// exact same published `(row, x, col)` coordinates.
     ///
-    /// Published with [`DisplayPointRole::OverlayString`] so `point_for_buffer_pos`
-    /// keeps preferring the drawn buffer glyph after a `before-string`, while
-    /// `MOVE_TO_X` goal-column walks (`vertical-motion`, `line-move-visual`,
-    /// `scroll-up`/`scroll-down`) stop on `buffer_pos` across the overlay span
-    /// (GNU `move_it_in_display_line_to`, `src/xdisp.c:10385-10406`).
+    /// Shared by both canonical layout (`WindowOutputEmitter`) and the
+    /// offscreen prepared-body path (`prepared_body.rs`) so both paths follow
+    /// one contract.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn push_text_overlay_string_point(
         &mut self,
@@ -886,11 +998,12 @@ impl WindowRowGeometry {
         height: f32,
         row: usize,
         col: usize,
-    ) {
+        string_pos: Option<super::DisplayStringGlyphPos>,
+    ) -> Option<neovm_core::window::PresentedDisplayStringGlyph> {
         self.note_query_y(glyph_y);
         self.note_query_metrics(height, 0.0);
         if !self.content_kind.has_points() {
-            return;
+            return None;
         }
         let row_i64 = self.text_row_base + row as i64;
         let x = (glyph_x - self.text_x).round() as i64;
@@ -898,15 +1011,6 @@ impl WindowRowGeometry {
         let y = (glyph_y - self.window_top).round() as i64;
         let height_i64 = height.max(1.0).round() as i64;
         let col_i64 = col.saturating_add(self.current_row_line_number_cols) as i64;
-        if let Some(last) = self.points.last_mut()
-            && last.role == neovm_core::window::DisplayPointRole::OverlayString
-            && last.row == row_i64
-            && last.buffer_pos == buffer_pos
-        {
-            last.width = end_x.saturating_sub(last.x).max(last.width);
-            last.height = last.height.max(height_i64);
-            return;
-        }
         self.points.push(DisplayPointSnapshot {
             role: neovm_core::window::DisplayPointRole::OverlayString,
             buffer_pos,
@@ -917,6 +1021,14 @@ impl WindowRowGeometry {
             row: row_i64,
             col: col_i64,
         });
+        string_pos.map(|pos| neovm_core::window::PresentedDisplayStringGlyph {
+            row: row_i64,
+            x,
+            col: col_i64,
+            buffer_pos,
+            string_index: pos.string_index,
+            charpos: pos.charpos,
+        })
     }
 
     /// Publish a visible insertion boundary that has row geometry but no
@@ -941,6 +1053,45 @@ impl WindowRowGeometry {
         }
     }
 
+    /// Publish an EOB insertion boundary on a virtual continuation row opened
+    /// by a multi-line EOB overlay string without marking that virtual row as
+    /// owning a buffer source span (`start_buffer_pos`/`end_buffer_pos` stay
+    /// `None` so vertical motion preserves physical source-row distances).
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn push_sourceless_text_insertion_boundary(
+        &mut self,
+        buffer_pos: LispCharPos1,
+        x: f32,
+        y: f32,
+        width: f32,
+        height: f32,
+        row: usize,
+        col: usize,
+    ) {
+        self.note_query_y(y);
+        self.note_query_metrics(height, 0.0);
+        if !self.content_kind.has_points() {
+            return;
+        }
+        let role = if self.source_extent == crate::types::WindowSourceExtent::AccessibleEnd
+            || self.posn_object_extent_mode().enabled()
+        {
+            neovm_core::window::DisplayPointRole::InsertionBoundary
+        } else {
+            neovm_core::window::DisplayPointRole::Glyph
+        };
+        self.points.push(DisplayPointSnapshot {
+            role,
+            buffer_pos,
+            x: (x - self.text_x).round() as i64,
+            y: (y - self.window_top).round() as i64,
+            width: width.max(0.0).round() as i64,
+            height: height.max(1.0).round() as i64,
+            row: self.text_row_base + row as i64,
+            col: col.saturating_add(self.current_row_line_number_cols) as i64,
+        });
+    }
+
     pub(super) fn current_display_text_row_index(&self) -> usize {
         self.current_row_progress
             .and_then(|progress| progress.display_row_index)
@@ -953,6 +1104,29 @@ impl WindowRowGeometry {
 
     pub(super) fn note_truncated_end(&mut self, end: LispCharPos1) {
         self.truncated_end_buffer_pos = Some(end);
+    }
+
+    /// Whether the current or a previously emitted row has reached or passed
+    /// `target` (including a right-truncated tail). Returns `false` when
+    /// `target` was a zero-glyph character skipped right at a wrap boundary so
+    /// both `Position` queries and `RowsUntil`/`PixelsUntil` stops allow the
+    /// following continuation row to render and own `target`.
+    pub(super) fn has_covered_target(&self, target: LispCharPos1) -> bool {
+        self.current_row_last_display_pos
+            .is_some_and(|end| end >= target)
+            || self
+                .truncated_end_buffer_pos
+                .is_some_and(|end| end >= target)
+            || self
+                .current_row_progress
+                .and_then(|progress| progress.walk_start)
+                .is_some_and(|start| start > target)
+            || self.rows.last().is_some_and(|row| {
+                row.truncated_end_buffer_pos
+                    .or(row.end_buffer_pos)
+                    .is_some_and(|end| end >= target)
+                    || row.start_buffer_pos.is_some_and(|start| start > target)
+            })
     }
 
     pub(super) fn push_text_row(
@@ -991,6 +1165,18 @@ impl WindowRowGeometry {
                     .push(PointLookupGroup::FreshRow { index });
             }
         }
+        let first_display_pos = self.current_row_first_display_pos.take();
+        let last_display_pos = self.current_row_last_display_pos.take();
+        let mut leading_skip = std::mem::take(&mut self.current_row_leading_skip);
+        let start_buffer_pos = match (first_display_pos, row_progress.walk_start) {
+            (Some(first), Some(walk_start)) if walk_start < first => {
+                if leading_skip == neovm_core::window::DisplayRowLeadingSkip::None {
+                    leading_skip = neovm_core::window::DisplayRowLeadingSkip::Invisible;
+                }
+                Some(walk_start)
+            }
+            (first, _) => first,
+        };
         self.rows.push(DisplayRowSnapshot {
             row: row_progress.row,
             y: row_progress.y,
@@ -1000,10 +1186,10 @@ impl WindowRowGeometry {
             start_col: row_progress.start_col,
             end_x: row_progress.x,
             end_col: row_progress.col,
-            start_buffer_pos: self.current_row_first_display_pos.take(),
-            end_buffer_pos: self.current_row_last_display_pos.take(),
+            start_buffer_pos,
+            end_buffer_pos: last_display_pos,
             end_source: std::mem::take(&mut self.current_row_end_source),
-            leading_skip: std::mem::take(&mut self.current_row_leading_skip),
+            leading_skip,
             truncated_end_buffer_pos: self.truncated_end_buffer_pos.take(),
             // Fringe bitmaps are stamped onto the matrix row after the walk
             // that pushes this snapshot row, so they are filled in later from

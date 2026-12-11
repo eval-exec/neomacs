@@ -195,6 +195,22 @@ impl PendingScope {
     }
 }
 
+/// Saved original `PT` of a window's buffer during a `force_start` clamp when
+/// that window is non-selected or redisplayed while another buffer is current
+/// (`GNU src/xdisp.c:20555, 20866-20903, 21607-21622`).
+///
+/// Restored by [`Context::gnu_restore_force_start_buffer_point`] at the end of
+/// the window's redisplay so both dirtying `pre-redisplay-function` retries
+/// and later Lisp in the same window's redisplay (fontification, mode-line
+/// `:eval`, `%l`) observe the temporary clamped `PT` without recentering
+/// `window-start` to `opoint`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[doc(hidden)]
+pub struct ForceStartSavedBufferPoint {
+    buffer: BufferId,
+    opoint: LispCharPos1,
+}
+
 /// Numeric dimension record stored by one exclusively borrowed Context. Copies
 /// are immutable observations; independent mutators share no mutable record or Lisp state.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -2024,54 +2040,197 @@ impl Context {
         result
     }
 
+    /// GNU `redisplay_window` `force_start` invisible-text skip
+    /// (`src/xdisp.c:20778-20799`): when point did not appear on a forced
+    /// window start, inspect `(get-char-property PT 'invisible buffer)` against
+    /// `buffer`'s `buffer-invisibility-spec`. If `TEXT_PROP_MEANS_INVISIBLE` is
+    /// non-zero, return `(next-single-char-property-change PT 'invisible
+    /// buffer)` (or `ZV` when that returns `nil`).
+    #[doc(hidden)]
+    pub fn gnu_force_start_invisible_skip_alt_pt(
+        &self,
+        buffer: BufferId,
+        point_lisp: LispCharPos1,
+    ) -> Option<LispCharPos1> {
+        let buf = self.edit.buffers.get(buffer)?;
+        let begv = buf.point_min_lisp_char_pos();
+        let zv = buf.point_max_lisp_char_pos();
+        if point_lisp < begv || point_lisp >= zv {
+            return None;
+        }
+        let invisible_sym = Value::symbol(WellKnown::Invisible.id());
+        let buffer_val = Value::make_buffer(buffer);
+        let pos_val = Value::fixnum(point_lisp.as_i64());
+        // Pass the buffer object (NOT a window), matching GNU's
+        // `get_char_property_and_overlay (make_fixnum (PT), Qinvisible, Qnil, NULL)`
+        // with `current_buffer = w->contents` (`w = NULL`).
+        let get_args = [pos_val, invisible_sym, buffer_val];
+        let invprop =
+            neovm_edit::emacs_core::textprop::builtin_get_char_property_with_window_lookup(
+                self.variables(),
+                &self.edit.buffers,
+                crate::emacs_core::eval::data::window_state::char_property_window_lookup(Some(
+                    &self.frames,
+                )),
+                &get_args,
+            )
+            .ok()?;
+        let spec = self
+            .variable_value_in_buffer(Some(buf), WellKnown::BufferInvisibilitySpec.id())
+            .unwrap_or(Value::T);
+        if !neovm_value::display_vocab::text_prop_means_invisible(invprop, spec).hides_source() {
+            return None;
+        }
+        let next_args = [pos_val, invisible_sym, buffer_val, Value::NIL];
+        let next_pos = neovm_edit::emacs_core::textprop::builtin_next_single_char_property_change_in_buffers_with_symbols(
+            self.variables(),
+            crate::emacs_core::eval::data::window_state::char_property_window_lookup(Some(
+                &self.frames,
+            )),
+            &self.edit.buffers,
+            &next_args,
+            self.symbol_mode(),
+        )
+        .ok()
+        .and_then(|value| value.as_fixnum())
+        .filter(|&n| n >= 1)
+        .map(LispCharPos1::new)
+        .unwrap_or(zv);
+        Some(next_pos)
+    }
+
     /// Run `pre-redisplay-function` for a single window after `force_start`
-    /// clamped point into the viewport (GNU `src/xdisp.c:20887-20891`).
+    /// clamped point into the viewport (GNU `src/xdisp.c:20555, 20871-20891,
+    /// 21607-21623`).
     ///
-    /// Clears this window's and buffer's dirty marks before invoking
-    /// `dsafe_calln (true, Vpre_redisplay_function, Fcons (window, Qnil))`,
-    /// then reports whether the callback re-dirtied the window, the buffer,
-    /// or all windows (requiring a second layout pass). Any pre-existing
-    /// buffer dirty mark is restored after probing so sibling windows sharing
-    /// the buffer keep their pending demand.
+    /// Switches `current_buffer` to `buffer` (so buffer-local
+    /// `pre-redisplay-function` in `buffer` is consulted and hooks observe
+    /// `(current-buffer) == buffer`), temporarily sets `buffer`'s `PT` to
+    /// `point_lisp` when `restore_buffer_point` is true (non-selected window,
+    /// or selected window redisplayed while another buffer is current), invokes
+    /// `dsafe_calln (true, Vpre_redisplay_function, Fcons (window, Qnil))`, and
+    /// restores the prior `current_buffer`.
+    ///
+    /// When `restore_buffer_point` is true and the hook returns `Ok(dirtied)`,
+    /// `buffer`'s temporary `PT` is intentionally left at the clamped position
+    /// and the caller receives `Some(ForceStartSavedBufferPoint)` to restore at
+    /// the end of this window's redisplay via
+    /// [`Self::gnu_restore_force_start_buffer_point`]. On `Err(flow)`, the
+    /// saved `opoint` is restored immediately before returning.
     #[doc(hidden)]
     pub fn gnu_run_pre_redisplay_for_force_start_clamp(
         &mut self,
         window: WindowId,
         buffer: BufferId,
-    ) -> Result<bool, Flow> {
-        let Some(function) = self.special_variable_value_by_id(PRE_REDISPLAY_FUNCTION.id()) else {
-            return Ok(false);
+        point_lisp: LispCharPos1,
+        restore_buffer_point: bool,
+    ) -> Result<(bool, Option<ForceStartSavedBufferPoint>), Flow> {
+        let old_buffer = self.edit.buffers.current_buffer_id();
+        let saved_opoint = if restore_buffer_point {
+            self.edit
+                .buffers
+                .get(buffer)
+                .map(|buf| ForceStartSavedBufferPoint {
+                    buffer,
+                    opoint: buf.point_lisp_char_pos(),
+                })
+        } else {
+            None
         };
-        if !builtins::types::value_is_function(self, function) {
-            return Ok(false);
+        if old_buffer != Some(buffer) && self.set_current_buffer_unrecorded(buffer).is_err() {
+            return Ok((false, None));
         }
-        // `gnu_mark_buffer_redisplay` keys `redisplay_text` by the shared text
-        // root (so indirect buffers share text-dirty state with their base).
-        let text_root = self
-            .edit
-            .buffers
-            .shared_text_root_id(buffer)
-            .unwrap_or(buffer);
-        self.gnu_redisplay_hooks.redisplay_windows.remove(&window);
-        let had_buffer_dirty = self.gnu_redisplay_hooks.redisplay_text.remove(&text_root);
-        let prev_windows_scope =
-            std::mem::replace(&mut self.gnu_redisplay_hooks.windows, PendingScope::None);
-        let window_val = Value::make_window(window.0);
-        let windows = Value::cons(window_val, Value::NIL);
-        let roots = self.save_specpdl_roots();
-        self.push_specpdl_root(function);
-        self.push_specpdl_root(windows);
-        let result = self.dsafe_call(true, function, vec![windows]);
-        self.restore_specpdl_roots(roots);
-        let dirtied = self.gnu_redisplay_hooks.redisplay_windows.contains(&window)
-            || self.gnu_redisplay_hooks.redisplay_text.contains(&text_root)
-            || self.gnu_redisplay_hooks.windows == PendingScope::All;
-        self.gnu_redisplay_hooks.windows.raise(prev_windows_scope);
-        if had_buffer_dirty {
-            self.gnu_redisplay_hooks.redisplay_text.insert(text_root);
+        if restore_buffer_point {
+            if let Some(byte_pos) = self
+                .edit
+                .buffers
+                .get(buffer)
+                .map(|buf| buf.lisp_pos_to_emacs_byte_pos(point_lisp))
+            {
+                let _ = self
+                    .buffer_manager_view_mut()
+                    .goto_buffer_emacs_byte_pos(buffer, byte_pos);
+            }
         }
-        result?;
-        Ok(dirtied)
+
+        let outcome = (|| -> Result<bool, Flow> {
+            let Some(function) = self.special_variable_value_by_id(PRE_REDISPLAY_FUNCTION.id())
+            else {
+                return Ok(false);
+            };
+            if !builtins::types::value_is_function(self, function) {
+                return Ok(false);
+            }
+            // `gnu_mark_buffer_redisplay` keys `redisplay_text` by the shared
+            // text root (so indirect buffers share text-dirty state with their
+            // base).
+            let text_root = self
+                .edit
+                .buffers
+                .shared_text_root_id(buffer)
+                .unwrap_or(buffer);
+            self.gnu_redisplay_hooks.redisplay_windows.remove(&window);
+            let had_buffer_dirty = self.gnu_redisplay_hooks.redisplay_text.remove(&text_root);
+            let prev_windows_scope =
+                std::mem::replace(&mut self.gnu_redisplay_hooks.windows, PendingScope::None);
+            let window_val = Value::make_window(window.0);
+            let windows = Value::cons(window_val, Value::NIL);
+            let roots = self.save_specpdl_roots();
+            self.push_specpdl_root(function);
+            self.push_specpdl_root(windows);
+            let result = self.dsafe_call(true, function, vec![windows]);
+            self.restore_specpdl_roots(roots);
+            let dirtied = self.gnu_redisplay_hooks.redisplay_windows.contains(&window)
+                || self.gnu_redisplay_hooks.redisplay_text.contains(&text_root)
+                || self.gnu_redisplay_hooks.windows == PendingScope::All;
+            self.gnu_redisplay_hooks.windows.raise(prev_windows_scope);
+            if had_buffer_dirty {
+                self.gnu_redisplay_hooks.redisplay_text.insert(text_root);
+            }
+            result?;
+            Ok(dirtied)
+        })();
+
+        if let Some(old_id) = old_buffer
+            && self.edit.buffers.current_buffer_id() != Some(old_id)
+        {
+            let _ = self.set_current_buffer_unrecorded(old_id);
+        }
+        match outcome {
+            Ok(dirtied) => Ok((dirtied, saved_opoint)),
+            Err(flow) => {
+                if let Some(saved) = saved_opoint {
+                    self.gnu_restore_force_start_buffer_point(saved);
+                }
+                Err(flow)
+            }
+        }
+    }
+
+    /// Restore the saved `opoint` of a window's buffer at the end of that
+    /// window's redisplay (`GNU src/xdisp.c:21607-21622`).
+    #[doc(hidden)]
+    pub fn gnu_restore_force_start_buffer_point(&mut self, saved: ForceStartSavedBufferPoint) {
+        if let Some(byte_pos) = self.edit.buffers.get(saved.buffer).map(|buf| {
+            let begv = buf.point_min_lisp_char_pos();
+            let zv = buf.point_max_lisp_char_pos();
+            if saved.opoint < begv {
+                buf.point_min_emacs_byte_pos()
+            } else if saved.opoint > zv {
+                // GNU `src/xdisp.c:21609-21610` writes `TEMP_SET_PT_BOTH (Z, Z_BYTE)`.
+                // `goto_buffer_emacs_byte_pos` clamps to `BEGV..=ZV` to uphold
+                // Neomacs's buffer-point invariant, so passing
+                // `total_emacs_byte_end_pos()` is behaviour-neutral relative to
+                // `ZV` under narrowing and equals `Z` when unnarrowed.
+                buf.total_emacs_byte_end_pos()
+            } else {
+                buf.lisp_pos_to_emacs_byte_pos(saved.opoint)
+            }
+        }) {
+            let _ = self
+                .buffer_manager_view_mut()
+                .goto_buffer_emacs_byte_pos(saved.buffer, byte_pos);
+        }
     }
 
     #[doc(hidden)]
@@ -2610,7 +2769,7 @@ impl<'a> MiniDisplaySource<'a> {
             None
         };
         let binding_count = eval.specpdl.len();
-        let mut scope = Self {
+        let scope = Self {
             eval,
             request,
             old_window,
@@ -2842,7 +3001,7 @@ pub enum NamedHookCall {
 pub fn named_hook_value(
     eval: &mut crate::emacs_core::eval::Context,
     symbol: neovm_value::intern::SymId,
-    mut value: Value,
+    value: Value,
     args: &[Value],
     inherit: bool,
     mode: NamedHookCall,

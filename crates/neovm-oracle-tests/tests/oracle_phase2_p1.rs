@@ -16,10 +16,7 @@
 use crate::common;
 use common::return_if_neovm_enable_oracle_proptest_not_set;
 
-const PARALLEL_HOSTED_ENVS: &[&[(&str, &str)]] = &[
-    &[("NEOVM_THREADS", "green")],
-    &[("NEOVM_THREADS", "green"), ("NEOVM_PARALLEL_HOSTED", "1")],
-];
+const PARALLEL_HOSTED_ENVS: &[&[(&str, &str)]] = &[&[], &[("NEOVM_THREADS", "green")]];
 
 fn assert_p1_oracle(form: &str, expected: expect_test::Expect) {
     common::assert_oracle_parity_under_envs_expect(form, PARALLEL_HOSTED_ENVS, expected);

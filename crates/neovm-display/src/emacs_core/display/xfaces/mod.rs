@@ -2247,6 +2247,16 @@ pub(crate) fn realize_default_lisp_face_for_frame(
         if let Some(font) = live_frame_font_attribute_fallback(eval, frame_id, LFaceAttr::Font) {
             set_lisp_face_vector_attr(vector, LFaceAttr::Font, font);
         }
+        // GNU `realize_default_face` (`src/xfaces.c:6030`) unconditionally
+        // writes `fontset_name (FRAME_FONTSET (f))` into the `default` face's
+        // `:fontset` slot on every GUI realization, overwriting any prior user
+        // override. Neomacs does not yet synthesize per-frame `FRAME_FONTSET`
+        // objects, so it stores the canonical default fontset name.
+        set_lisp_face_vector_attr(
+            vector,
+            LFaceAttr::Fontset,
+            Value::string(super::fontset::DEFAULT_FONTSET_NAME),
+        );
         if let Some(frame) = eval.frame_manager_mut().get_mut(frame_id) {
             frame.default_face_done = true;
         }
@@ -2304,16 +2314,44 @@ pub(crate) type TtyColorMap = rustc_hash::FxHashMap<String, crate::face::Color>;
 /// gives every conversion site one `resolve` choke point and makes it
 /// impossible to consult the palette without saying which policy is in
 /// force.
+static EMPTY_PLATFORM_COLORS: neomacs_display_protocol::PlatformColorMap =
+    neomacs_display_protocol::PlatformColorMap::empty();
+
 #[derive(Clone, Copy)]
 pub(crate) enum FaceColorResolver<'a> {
-    /// GUI frames and Lisp-query table builds: context-free X11/hex parse.
-    Standard,
+    /// GUI frames and Lisp-query table builds: numeric spec -> platform logical
+    /// colors -> X11 `rgb.txt`.
+    Standard(&'a neomacs_display_protocol::PlatformColorMap),
     /// TTY frames: the terminal's registered palette wins, then the
     /// standard parse as GNU's failed-tty_lookup_color fallback.
-    TtyPalette(&'a TtyColorMap),
+    TtyPalette {
+        tty: &'a TtyColorMap,
+        platform: &'a neomacs_display_protocol::PlatformColorMap,
+    },
+    /// Win32 GUI frames (**UNATTESTED** against a Windows GNU Emacs 31.1
+    /// binary; source contract `src/w32fns.c:852-879, 931-973` at
+    /// `a360712c9d`): resolves live `w32-color-map` entries (plus numeric
+    /// 8-bit truncation and trailing-digit stripping) without any overhead on
+    /// non-Windows platforms.
+    Win32Live(&'a neovm_eval::emacs_core::eval::Context),
 }
 
-impl FaceColorResolver<'_> {
+impl<'a> FaceColorResolver<'a> {
+    fn for_gui(eval: &'a neovm_eval::emacs_core::eval::Context) -> Self {
+        if eval.platform_colors().is_win32() {
+            Self::Win32Live(eval)
+        } else {
+            Self::Standard(eval.platform_colors())
+        }
+    }
+
+    fn platform(self) -> &'a neomacs_display_protocol::PlatformColorMap {
+        match self {
+            Self::Standard(platform) | Self::TtyPalette { platform, .. } => platform,
+            Self::Win32Live(eval) => eval.platform_colors(),
+        }
+    }
+
     /// Realize a color SPEC into render-layer pixels under this frame-class
     /// policy — the sole bridge from [`crate::face::SpecifiedColor`] to
     /// [`crate::face::RealizedColor`], mirroring GNU's realize_*_face step.
@@ -2321,10 +2359,15 @@ impl FaceColorResolver<'_> {
         use crate::face::{Color, SpecifiedColor};
         match spec {
             SpecifiedColor::Named(s) => {
-                let standard = || Color::from_name(s).or_else(|| Color::from_hex(s));
+                let standard = || Color::parse_with_platform(s, self.platform());
                 match self {
-                    Self::Standard => standard(),
-                    Self::TtyPalette(palette) => palette.get(s.as_str()).copied().or_else(standard),
+                    Self::Standard(_) => standard(),
+                    Self::TtyPalette { tty, .. } => tty.get(s.as_str()).copied().or_else(standard),
+                    Self::Win32Live(eval) => {
+                        resolve_w32_color_16bit_live(eval, s).map(|(r, g, b)| {
+                            Color::rgb((r >> 8) as u8, (g >> 8) as u8, (b >> 8) as u8)
+                        })
+                    }
                 }
             }
             SpecifiedColor::Rgb(r, g, b) => Some(Color::rgb(*r, *g, *b)),
@@ -2511,7 +2554,11 @@ fn snapshot_tty_color_alist(
 }
 
 pub(crate) fn runtime_face_from_lisp_face_vector(face_name: &str, vector: Value) -> RuntimeFace {
-    runtime_face_from_lisp_face_vector_resolved(face_name, vector, FaceColorResolver::Standard)
+    runtime_face_from_lisp_face_vector_resolved(
+        face_name,
+        vector,
+        FaceColorResolver::Standard(&EMPTY_PLATFORM_COLORS),
+    )
 }
 
 pub(crate) fn runtime_face_from_lisp_face_vector_resolved(
@@ -2530,7 +2577,16 @@ pub(crate) fn runtime_face_from_lisp_face_vector_resolved(
                 value.as_utf8_str(),
                 Some("unspecified-fg" | "unspecified-bg")
             );
-        if !terminal_default && runtime_unspecified_lisp_face_attr(attr, value) {
+        // GNU `merge_face_vectors` copies `reset` (which is `!UNSPECIFIEDP`)
+        // over inherited `:fontset` values so `face_fontset` sees `!STRINGP`
+        // and falls back to the frame's default fontset.
+        let fontset_reset = attr == LFaceAttr::Fontset
+            && face_value_is_sentinel(
+                value,
+                FaceSentinel::Reset,
+                neovm_value::tagged::SymbolMode::Bare,
+            );
+        if !terminal_default && !fontset_reset && runtime_unspecified_lisp_face_attr(attr, value) {
             continue;
         }
         if let Some(face_attr) = lisp_value_to_face_attr_resolved(attr, value, resolver) {
@@ -2589,7 +2645,7 @@ pub(crate) fn runtime_face_table_from_frame_lisp_faces(
         eval,
         frame_id,
         preserve_default_baseline,
-        FaceColorResolver::Standard,
+        FaceColorResolver::for_gui(eval),
     )
 }
 
@@ -2608,6 +2664,7 @@ pub(crate) fn runtime_face_table_from_frame_lisp_faces_resolved(
     } else {
         crate::face::FaceTable::new()
     };
+    table.set_platform_colors(eval.platform_colors_arc());
     for (face_name, lisp_face_id, vector) in frame_lisp_face_table_entries(eval, frame_id) {
         if preserve_default_baseline && face_name == "default" {
             continue;
@@ -2639,6 +2696,7 @@ pub(crate) fn runtime_face_table_from_frame_lisp_faces_incremental(
     dirty: &rustc_hash::FxHashSet<Box<str>>,
 ) -> crate::face::FaceTable {
     let mut table = previous.clone();
+    table.set_platform_colors(eval.platform_colors_arc());
     let Some(frame_table) = eval
         .frame_manager()
         .get(frame_id)
@@ -2677,7 +2735,7 @@ pub(crate) fn runtime_face_table_from_frame_lisp_faces_incremental(
         let runtime_face = runtime_face_from_lisp_face_vector_resolved(
             face_name,
             vector,
-            FaceColorResolver::Standard,
+            FaceColorResolver::for_gui(eval),
         );
         if let Some(lisp_face_id) = lisp_face_id {
             table.define_lisp_face(lisp_face_id, face_name, runtime_face);
@@ -2848,7 +2906,7 @@ impl<'a> FrameFaceView<'a> {
                     return Some(runtime_face_from_lisp_face_vector_resolved(
                         name,
                         vector,
-                        FaceColorResolver::Standard,
+                        FaceColorResolver::for_gui(self.eval),
                     ));
                 }
                 if unseeded_placeholder {
@@ -2975,10 +3033,11 @@ impl<'a> FrameFaceView<'a> {
         if face_id_eq(first, WellKnown::ForegroundColor.id(), symbol_mode) {
             let color_val = face_ref.cons_cdr();
             if color_val.is_string() {
-                let inline = RuntimeFace::from_plist_realized(
+                let inline = RuntimeFace::from_plist_realized_with_platform(
                     "--inline--",
                     &[Value::keyword("foreground-color"), color_val],
                     self.tty_palette(),
+                    self.eval.platform_colors(),
                 );
                 *target = target.merge(&inline);
             }
@@ -2987,10 +3046,11 @@ impl<'a> FrameFaceView<'a> {
         if face_id_eq(first, WellKnown::BackgroundColor.id(), symbol_mode) {
             let color_val = face_ref.cons_cdr();
             if color_val.is_string() {
-                let inline = RuntimeFace::from_plist_realized(
+                let inline = RuntimeFace::from_plist_realized_with_platform(
                     "--inline--",
                     &[Value::keyword("background-color"), color_val],
                     self.tty_palette(),
+                    self.eval.platform_colors(),
                 );
                 *target = target.merge(&inline);
             }
@@ -3002,8 +3062,12 @@ impl<'a> FrameFaceView<'a> {
             .is_some_and(|name| name.starts_with(':'))
         {
             if let Some(items) = list_to_vec(&face_ref) {
-                let mut inline =
-                    RuntimeFace::from_plist_realized("--inline--", &items, self.tty_palette());
+                let mut inline = RuntimeFace::from_plist_realized_with_platform(
+                    "--inline--",
+                    &items,
+                    self.tty_palette(),
+                    self.eval.platform_colors(),
+                );
                 let inherit_ref = inline.inherit.take();
                 if let Some(inherit_ref) = inherit_ref {
                     self.merge_face_ref(inherit_ref, target, remapping, stack);
@@ -3043,8 +3107,11 @@ pub fn sync_runtime_face_table_from_frame_lisp_faces(
         .is_some_and(|f| f.window_system.is_none());
     let tty_palette = tty.then(|| build_tty_color_map(eval, frame_id));
     let resolver = match &tty_palette {
-        Some(palette) => FaceColorResolver::TtyPalette(palette),
-        None => FaceColorResolver::Standard,
+        Some(palette) => FaceColorResolver::TtyPalette {
+            tty: palette,
+            platform: eval.platform_colors(),
+        },
+        None => FaceColorResolver::for_gui(eval),
     };
     *eval.face_table_mut() =
         runtime_face_table_from_frame_lisp_faces_resolved(eval, frame_id, false, resolver);
@@ -4347,6 +4414,47 @@ pub fn builtin_internal_set_lisp_face_attribute(
                 }
             }
 
+            if canonical_attr == LFaceAttr::Fontset
+                && !face_value_is_sentinel(canonical_value, FaceSentinel::Reset, symbol_mode)
+            {
+                // GNU `Finternal_set_lisp_face_attribute` QCfontset arm
+                // (`src/xfaces.c:3698-3715`) calls `Fquery_fontset (value, Qnil)`
+                // for every value other than `reset`. `Fquery_fontset` runs
+                // `check_window_system (NULL)` (which checks `display_available()`,
+                // i.e. any live window-system display, not just the selected frame)
+                // and `CHECK_STRING (pattern)`, and a nil result signals
+                // `(error "Invalid fontset name" value)`.
+                let has_window_system = super::display::x_window_system_active(eval)
+                    || eval.frame_manager().frame_list().into_iter().any(|id| {
+                        eval.frame_manager()
+                            .get(id)
+                            .and_then(|frame| frame.effective_window_system())
+                            .is_some_and(super::display::gui_window_system_active_value)
+                    });
+                if !has_window_system {
+                    return Err(super::display::window_system_not_initialized_error());
+                }
+                let Some(ls) = canonical_value.as_lisp_string() else {
+                    return Err(signal(
+                        LispCondition::WrongTypeArgument,
+                        vec![Value::symbol("stringp"), canonical_value],
+                    ));
+                };
+                let pattern = neovm_value::emacs_char::to_utf8_lossy(ls.as_bytes());
+                let resolved = if pattern.is_empty() {
+                    None
+                } else {
+                    super::fontset::query_fontset_registry(&pattern, false)
+                };
+                let Some(canonical_name) = resolved else {
+                    return Err(signal(
+                        "error",
+                        vec![Value::string("Invalid fontset name"), canonical_value],
+                    ));
+                };
+                canonical_value = Value::string(canonical_name);
+            }
+
             // GNU's QCfont arm validates whenever it runs: always on the
             // new-frame-defaults pass (FRAME t, and the first half of FRAME
             // 0), and on live frames only when they have a window system --
@@ -4744,8 +4852,9 @@ fn lisp_value_to_face_attr_resolved(
             }
             if let Some(s) = value.as_utf8_str() {
                 // GNU map_tty_color covers only fg/bg/underline; overline
-                // and strike-through colors keep the context-free parse.
-                let c = FaceColorResolver::Standard.realize(&SpecifiedColor::parse(s))?;
+                // and strike-through colors keep the non-TTY color lookup.
+                let c = FaceColorResolver::Standard(resolver.platform())
+                    .realize(&SpecifiedColor::parse(s))?;
                 return Some(FaceAttrValue::Color(c));
             }
             Some(FaceAttrValue::Bool(value.is_truthy()))
@@ -4757,7 +4866,7 @@ fn lisp_value_to_face_attr_resolved(
             // `Face::set_attribute` records `FaceDecoration::Disabled` and
             // overrides an inherited box; invalid values (`0`, floats, unknown
             // symbols) return `None` instead of fabricating a box.
-            match crate::face::parse_box_value(&value) {
+            match crate::face::parse_box_value_with_platform(&value, resolver.platform()) {
                 crate::face::FaceDecoration::Enabled(border) => Some(FaceAttrValue::Box(border)),
                 crate::face::FaceDecoration::Disabled => Some(FaceAttrValue::Bool(false)),
                 crate::face::FaceDecoration::Unspecified => None,
@@ -4784,7 +4893,24 @@ fn lisp_value_to_face_attr_resolved(
                 Some(FaceAttrValue::Stipple(Some(value)))
             }
         }
-        LFaceAttr::Font | LFaceAttr::Fontset => None,
+        LFaceAttr::Fontset => {
+            if value.is_string() {
+                Some(FaceAttrValue::Fontset(Some(value)))
+            } else if face_value_is_sentinel(
+                value,
+                FaceSentinel::Reset,
+                neovm_value::tagged::SymbolMode::Bare,
+            ) || value.is_nil()
+            {
+                // GNU `merge_face_vectors` copies `reset` over inherited
+                // values, and `face_fontset` treats non-string values as `-1`
+                // (falling back to the default fontset).
+                Some(FaceAttrValue::Fontset(Some(Value::symbol("reset"))))
+            } else {
+                None
+            }
+        }
+        LFaceAttr::Font => None,
     }
 }
 #[doc(hidden)]
@@ -5271,11 +5397,13 @@ fn graphic_color_target_frame_id(
         .map(|_| frame_id))
 }
 
-fn parse_color_16bit_any(color_name: &str) -> Option<(i64, i64, i64)> {
-    let lower = color_name.trim().to_lowercase();
-    // GNU resolves a numeric spec first (`parse_color_spec`: #hex, rgb:, rgbi:)
-    // and only then looks the name up as a terminal color.
-    parse_color_spec(lower.as_bytes()).or_else(|| parse_named_color_16bit(&lower))
+fn parse_color_16bit_any(
+    color_name: &str,
+    platform: &neomacs_display_protocol::PlatformColorMap,
+) -> Option<(i64, i64, i64)> {
+    platform
+        .resolve_16bit(color_name)
+        .map(|(r, g, b)| (i64::from(r), i64::from(g), i64::from(b)))
 }
 
 /// `(color-defined-p COLOR &optional FRAME)` -- nil if unknown; otherwise truthy
@@ -5314,8 +5442,114 @@ pub fn builtin_xw_color_defined_p_ctx(
         }
     };
     Ok(Value::bool_val(
-        parse_color_16bit_any(&color_name).is_some(),
+        resolve_color_16bit_for_ctx(ctx, &color_name).is_some(),
     ))
+}
+
+/// Walk the live Lisp `w32-color-map` alist (`((NAME . COLORREF) ...)`)
+/// case-insensitively, matching GNU `w32_color_map_lookup`
+/// (`src/w32fns.c:852-879`, **UNATTESTED** against a Windows GNU Emacs 31.1
+/// binary). Uses Floyd cycle detection so a circular user list terminates.
+fn lookup_live_w32_color_map_rgb8(map_val: Value, name: &str) -> Option<(u8, u8, u8)> {
+    let mut cursor = map_val;
+    let mut slow = map_val;
+    let mut advance_slow = false;
+    while cursor.is_cons() {
+        let elt = cursor.cons_car();
+        if elt.is_cons()
+            && let Some(key) = elt.cons_car().as_lisp_string()
+            && key.as_bytes().eq_ignore_ascii_case(name.as_bytes())
+            && let Some(colorref) = elt.cons_cdr().as_fixnum()
+        {
+            let r = (colorref & 0xff) as u8;
+            let g = ((colorref >> 8) & 0xff) as u8;
+            let b = ((colorref >> 16) & 0xff) as u8;
+            return Some((r, g, b));
+        }
+        cursor = cursor.cons_cdr();
+        if advance_slow && slow.is_cons() {
+            slow = slow.cons_cdr();
+            if cursor == slow {
+                break;
+            }
+        }
+        advance_slow = !advance_slow;
+    }
+    None
+}
+
+/// Resolve a color on Win32 using GNU `x_to_w32_color` / `w32_color_map_lookup`
+/// (`src/w32fns.c:852-879, 931-973`, **UNATTESTED** against a Windows GNU Emacs
+/// 31.1 binary): strict lowercase `parse_color_spec` truncated to 8-bit, then
+/// live `w32-color-map` lookup (with trailing ASCII digit stripping fallback)
+/// when `w32-color-map` is bound, falling back to `PlatformColorMap` only when
+/// `w32-color-map` is unbound (e.g. unit tests without `x-open-connection`).
+pub(crate) fn resolve_w32_color_16bit_live(
+    ctx: &neovm_eval::emacs_core::eval::Context,
+    color_name: &str,
+) -> Option<(i64, i64, i64)> {
+    let expand_8bit =
+        |(r, g, b): (u8, u8, u8)| (i64::from(r) * 257, i64::from(g) * 257, i64::from(b) * 257);
+    if let Some((r, g, b)) = neomacs_display_protocol::x11_color_spec_16bit(color_name.as_bytes()) {
+        return Some(expand_8bit((
+            (r >> 8) as u8,
+            (g >> 8) as u8,
+            (b >> 8) as u8,
+        )));
+    }
+    if let Some(map_val) = ctx.variable_value_in_buffer(
+        ctx.buffer_manager().current_buffer(),
+        intern("w32-color-map"),
+    ) {
+        if let Some(rgb8) = lookup_live_w32_color_map_rgb8(map_val, color_name) {
+            return Some(expand_8bit(rgb8));
+        }
+        let bytes = color_name.as_bytes();
+        if let Some(&last) = bytes.last()
+            && last.is_ascii_digit()
+        {
+            let mut end = bytes.len();
+            while end > 1 && bytes[end - 1].is_ascii_digit() {
+                end -= 1;
+            }
+            if let Some(approx) = color_name.get(..end)
+                && let Some(rgb8) = lookup_live_w32_color_map_rgb8(map_val, approx)
+            {
+                return Some(expand_8bit(rgb8));
+            }
+        }
+        return None;
+    }
+    parse_color_16bit_any(color_name, ctx.platform_colors())
+}
+
+fn resolve_color_16bit_for_ctx(
+    ctx: &neovm_eval::emacs_core::eval::Context,
+    color_name: &str,
+) -> Option<(i64, i64, i64)> {
+    if ctx.platform_colors().is_win32() {
+        resolve_w32_color_16bit_live(ctx, color_name)
+    } else {
+        parse_color_16bit_any(color_name, ctx.platform_colors())
+    }
+}
+
+/// Resolve a color through GNU's `FRAME_TERMINAL(f)->defined_color_hook`
+/// (`color-distance`, `src/xfaces.c:4809`, `alloc = false`; `color-gray-p`,
+/// `src/xfaces.c:1214`). On macOS (`Ns`), mirrors `ns_query_color` truncation
+/// (`src/nsterm.m:2324-2326`) rather than `Fxw_color_values` `lrint` rounding
+/// (`src/nsfns.m:2642-2643`).
+fn resolve_defined_color_16bit_for_ctx(
+    ctx: &neovm_eval::emacs_core::eval::Context,
+    color_name: &str,
+) -> Option<(i64, i64, i64)> {
+    if ctx.platform_colors().is_win32() {
+        resolve_w32_color_16bit_live(ctx, color_name)
+    } else {
+        ctx.platform_colors()
+            .resolve_defined_16bit(color_name)
+            .map(|(r, g, b)| (i64::from(r), i64::from(g), i64::from(b)))
+    }
 }
 
 /// `(color-values COLOR &optional FRAME)` -- resolve COLOR and return a
@@ -5364,7 +5598,7 @@ pub fn builtin_xw_color_values_ctx(
             ));
         }
     };
-    let Some((r, g, b)) = parse_color_16bit_any(&color_name) else {
+    let Some((r, g, b)) = resolve_color_16bit_for_ctx(ctx, &color_name) else {
         return Ok(Value::NIL);
     };
     Ok(Value::list(vec![
@@ -5428,13 +5662,18 @@ fn color_is_gray(r: i64, g: i64, b: i64) -> bool {
 /// `(color-supported-p COLOR &optional FRAME BACKGROUND-P)` -- t if COLOR
 /// resolves on this build's color parser.
 #[doc(hidden)]
-pub fn builtin_color_supported_p(args: Vec<Value>) -> EvalResult {
+pub fn builtin_color_supported_p(
+    ctx: &neovm_eval::emacs_core::eval::Context,
+    args: Vec<Value>,
+) -> EvalResult {
     expect_min_args("color-supported-p", &args, 1)?;
     expect_max_args("color-supported-p", &args, 3)?;
     let color = expect_color_string(&args[0])?;
     expect_optional_color_frame_arg(&args, 1)?;
     let _ = args.get(2);
-    Ok(Value::bool_val(parse_color_16bit_any(&color).is_some()))
+    Ok(Value::bool_val(
+        resolve_color_16bit_for_ctx(ctx, &color).is_some(),
+    ))
 }
 
 fn expect_optional_color_distance_frame_arg(
@@ -5494,7 +5733,8 @@ fn resolve_color_distance_rgb(
     }
     let color = font_string_text(value).expect("checked string");
     if graphic {
-        return parse_color_16bit_any(&color).ok_or_else(|| invalid_color_error(value));
+        return resolve_defined_color_16bit_for_ctx(ctx, &color)
+            .ok_or_else(|| invalid_color_error(value));
     }
     // TTY frame: resolve via `tty-color-desc' -> (NAME INDEX R G B), exactly as
     // GNU's `tty_lookup_color' does. GNU guards this with `Ffboundp
@@ -5520,7 +5760,7 @@ fn resolve_color_distance_rgb(
     if let Some(default) = TtyDefaultColor::from_name(&color) {
         return Ok(default.rgb());
     }
-    parse_color_16bit_any(&color)
+    parse_color_16bit_any(&color, ctx.platform_colors())
         .map(approximate_tty_color)
         .ok_or_else(|| invalid_color_error(value))
 }

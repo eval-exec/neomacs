@@ -2123,7 +2123,6 @@ fn insert_coding_result<H: TextHost>(
     ctx: &mut H,
     buffer_id: neovm_edit::buffer::BufferId,
     text: &neovm_value::heap_types::LispString,
-    restore_point: Option<TextPositionAnchor>,
 ) -> Result<(), neovm_value::error::Flow> {
     // GNU `decode_coding_object`/`encode_coding_object` set `coding->dst_multibyte`
     // from the destination buffer's `enable-multibyte-characters` (coding.c:8144-8145),
@@ -2138,19 +2137,9 @@ fn insert_coding_result<H: TextHost>(
         .ok_or_else(|| signal("error", vec![Value::string("Selecting deleted buffer")]))?
         .get_multibyte();
     let stored = coding_result_for_buffer_multibyte(text, target_multibyte);
-    // GNU runs the destination buffer's before/after-change functions for a
-    // conversion that inserts into a buffer (BEG = END = the insertion point
-    // before, then the inserted extent with OLD-LEN 0 after), so go through the
-    // hook-running insert rather than the raw storage insert.
-    neovm_edit::emacs_core::editfns::insert_lisp_string_with_change_hooks_in_buffer(
-        ctx, buffer_id, &stored,
-    )?;
-    if let Some(point) = restore_point {
-        let _ = ctx
-            .buffers_view_mut()
-            .set_buffer_point_anchor(buffer_id, point);
-    }
-    Ok(())
+    // Gap insert: hooks see BEG = END = the post-callback point, after-change
+    // runs with point still there, and an empty result still notifies.
+    neovm_edit::emacs_core::editfns::ModificationLease::insert_coding_gap(ctx, buffer_id, &stored)
 }
 
 fn coding_string_destination(
@@ -7279,14 +7268,15 @@ fn builtin_coding_string_in_context_body<H: TextHost>(
             vec![Value::symbol("stringp"), result],
         ));
     }
-    if entry.reports_coding_result() {
-        ctx.set_variable_by_name(
-            "last-coding-system-used",
-            Value::from_sym_id(reported_coding.symbol()),
-        );
-    }
-
     let Some(buffer_id) = destination else {
+        // No buffer hooks run on the string-return path. GNU still publishes
+        // last-coding-system-used after the conversion (coding.c:9643).
+        if entry.reports_coding_result() {
+            ctx.set_variable_by_name(
+                "last-coding-system-used",
+                Value::from_sym_id(reported_coding.symbol()),
+            );
+        }
         return Ok(result);
     };
     let result_text = result
@@ -7295,19 +7285,32 @@ fn builtin_coding_string_in_context_body<H: TextHost>(
         .clone();
     if let Some(MuleDestination::Written(written)) = run.mule_destination.take() {
         written.finish(ctx, false)?;
+        if entry.reports_coding_result() {
+            ctx.set_variable_by_name(
+                "last-coding-system-used",
+                Value::from_sym_id(reported_coding.symbol()),
+            );
+        }
         return Ok(Value::fixnum(
             run.produced_chars()
                 .unwrap_or_else(|| result_text.schars() as i64),
         ));
     }
-    let restore_point = ctx.buffers().get(buffer_id).map(|buf| buf.point_anchor());
-    if restore_point.is_none() {
+    if ctx.buffers().get(buffer_id).is_none() {
         return Err(signal(
             "error",
             vec![Value::string("Selecting deleted buffer")],
         ));
     }
-    insert_coding_result(ctx, buffer_id, &result_text, restore_point)?;
+    insert_coding_result(ctx, buffer_id, &result_text)?;
+    // Hooks and a read-only barf must observe the previous value
+    // (coding.c:9643-9644). Publish only after the insertion returns.
+    if entry.reports_coding_result() {
+        ctx.set_variable_by_name(
+            "last-coding-system-used",
+            Value::from_sym_id(reported_coding.symbol()),
+        );
+    }
     let produced_chars = run
         .produced_chars()
         .unwrap_or_else(|| result_text.schars() as i64);
@@ -8249,15 +8252,14 @@ fn builtin_coding_region<H: TextHost>(
                     hook_produced_chars.unwrap_or_else(|| result_text.schars() as i64),
                 ));
             }
-            let restore_point = ctx.buffers().get(buffer_id).map(|buf| buf.point_anchor());
-            if restore_point.is_none() {
+            if ctx.buffers().get(buffer_id).is_none() {
                 return Err(signal(
                     "error",
                     vec![Value::string("Selecting deleted buffer")],
                 ));
             }
             let produced_chars = hook_produced_chars.unwrap_or_else(|| result_text.schars() as i64);
-            insert_coding_result(ctx, buffer_id, &result_text, restore_point)?;
+            insert_coding_result(ctx, buffer_id, &result_text)?;
             Ok(Value::fixnum(produced_chars))
         }
     }
