@@ -730,6 +730,109 @@ fn batch_window_body_width_excludes_margins() {
 }
 
 #[test]
+fn tty_text_width_keeps_the_separator_column() {
+    crate::test_utils::init_test_tracing();
+    let mut ev = Context::new(crate::test_utils::unit_runtime());
+    let buf = ev.edit.buffers.create_buffer("*scratch*");
+    ev.edit.buffers.set_current(buf);
+    let fid = ev.frame_manager_mut().create_frame("F1", 80, 24, buf);
+    {
+        let frame = ev.frame_manager_mut().get_mut(fid).expect("frame");
+        frame.char_width = 1.0;
+        frame.char_height = 1.0;
+    }
+    let left = ev.frame_manager().get(fid).expect("frame").selected_window;
+    let right = ev
+        .frame_manager_mut()
+        .split_window(
+            fid,
+            left,
+            crate::window::SplitDirection::Horizontal,
+            buf,
+            None,
+            crate::window::SplitPlacement::AfterTarget,
+        )
+        .expect("split");
+    let row = |ev: &mut Context, wid: crate::window::WindowId| {
+        let window = Value::make_window(wid.0);
+        let body = super::builtin_window_body_width(ev, &[window, Value::NIL]).expect("body");
+        let text = super::builtin_window_text_width(ev, vec![window, Value::NIL]).expect("text");
+        let body_px = super::builtin_window_body_width(ev, &[window, Value::T]).expect("body px");
+        let text_px =
+            super::builtin_window_text_width(ev, vec![window, Value::T]).expect("text px");
+        let total = super::builtin_window_total_width(ev, vec![window]).expect("total");
+        let bar_w = super::builtin_window_scroll_bar_width(ev, vec![window]).expect("bar width");
+        let bar_h = super::builtin_window_scroll_bar_height(ev, vec![window]).expect("bar height");
+        (body, text, body_px, text_px, total, bar_w, bar_h)
+    };
+    let left_row = row(&mut ev, left);
+    let right_row = row(&mut ev, right);
+    assert_eq!(
+        (
+            left_row.0,
+            left_row.1,
+            left_row.2,
+            left_row.3,
+            left_row.4,
+            right_row.0,
+            right_row.1,
+            left_row.5,
+            left_row.6,
+        ),
+        (
+            Value::fixnum(39),
+            Value::fixnum(40),
+            Value::fixnum(39),
+            Value::fixnum(40),
+            Value::fixnum(40),
+            Value::fixnum(40),
+            Value::fixnum(40),
+            Value::fixnum(0),
+            Value::fixnum(0),
+        )
+    );
+}
+
+#[test]
+fn window_scroll_bar_dimensions_ignore_publication() {
+    crate::test_utils::init_test_tracing();
+    let mut ev = Context::new(crate::test_utils::unit_runtime());
+    let buf = ev.edit.buffers.create_buffer("*scratch*");
+    ev.edit.buffers.set_current(buf);
+    let fid = ev.frame_manager_mut().create_frame("F1", 800, 600, buf);
+    ev.frame_manager_mut()
+        .get_mut(fid)
+        .expect("frame")
+        .set_window_system(Some(Value::symbol("neo")));
+    ev.eval_str("(set-window-scroll-bars nil 13 'left 9 'bottom t)")
+        .expect("set scroll bars");
+    publish_selected_gui_window_regions(
+        &mut ev,
+        fid,
+        1,
+        crate::window::PresentedWindowRegions {
+            outer: neomacs_display_protocol::types::Rect::new(0.0, 0.0, 800.0, 600.0),
+            text_body: neomacs_display_protocol::types::Rect::new(0.0, 0.0, 700.0, 500.0),
+            left_scroll_bar: Some(neomacs_display_protocol::types::Rect::new(
+                0.0, 0.0, 30.0, 500.0,
+            )),
+            horizontal_scroll_bar: Some(neomacs_display_protocol::types::Rect::new(
+                0.0, 560.0, 800.0, 4.0,
+            )),
+            ..Default::default()
+        },
+    );
+    assert_eq!(
+        ev.eval_str(
+            "(list (window-scroll-bar-width) (window-scroll-bar-height) (window-body-width nil t))"
+        )
+        .map(|value| neovm_eval::emacs_core::print::print_value(&value))
+        .expect("live scroll bars"),
+        "(13 9 771)"
+    );
+}
+
+#[test]
 fn gui_window_body_geometry_excludes_fringes_and_margins() {
     crate::test_utils::init_test_tracing();
     let mut ev = Context::new(crate::test_utils::unit_runtime());
@@ -799,14 +902,21 @@ fn gui_window_body_geometry_excludes_fringes_and_margins() {
     assert_eq!(
         super::builtin_window_body_width(&mut ev, &vec![Value::NIL, Value::T])
             .expect("window-body-width"),
-        // GNU `window-body-width` also subtracts the frame-default right
-        // scroll-bar area when a GUI frame inherits `vertical-scroll-bar = t`.
-        Value::fixnum(748)
+        // The publication above says 748 and an 8 px scroll bar. The live
+        // window still has the 16 px frame default:
+        // 800 - 16 scroll - 8 - 12 fringes - (1+2)*8 margins = 740.
+        Value::fixnum(740)
     );
     assert_eq!(
         super::builtin_window_text_width(&mut ev, vec![Value::NIL, Value::T])
             .expect("window-text-width"),
-        Value::fixnum(748)
+        Value::fixnum(740)
+    );
+    assert_eq!(
+        super::builtin_window_scroll_bar_width(&mut ev, vec![Value::NIL])
+            .expect("window-scroll-bar-width"),
+        Value::fixnum(16),
+        "the published 8 px scroll bar must not replace the live area"
     );
     // `window-edges' is lisp/window.el:3839 and has no Rust subr any more
     // (DIVERGENCES.md 154).  Its BODY/PIXELWISE right edge is
@@ -1007,13 +1117,49 @@ fn gui_window_body_width_reads_new_margins_before_redisplay() {
         Value::fixnum(764)
     );
 
-    // Margins wider than the window clamp to 0 (GNU `window.c:1138`), never
-    // negative.
-    super::builtin_set_window_margins(
-        &mut ev,
-        vec![Value::NIL, Value::fixnum(60), Value::fixnum(60)],
-    )
-    .expect("set excessive margins");
+    // GNU `set_window_margins` (window.c:8447) refuses a pair that does not
+    // fit and leaves the previous margins in place. 60 + 60 columns do not
+    // fit in this window, so the width stays the cleared-margin width.
+    assert_eq!(
+        super::builtin_set_window_margins(
+            &mut ev,
+            vec![Value::NIL, Value::fixnum(60), Value::fixnum(60)],
+        )
+        .expect("refuse excessive margins"),
+        Value::NIL
+    );
+    assert_eq!(
+        super::builtin_window_margins(&mut ev, &vec![Value::NIL]).expect("margins unchanged"),
+        Value::cons(Value::NIL, Value::NIL)
+    );
+    assert_eq!(
+        super::builtin_window_body_width(&mut ev, &vec![Value::NIL, Value::T])
+            .expect("width unchanged after a refused margin pair"),
+        Value::fixnum(764)
+    );
+
+    // The clamp in `window_body_width` (window.c:1137) is reached by narrowing
+    // a window whose margins already fit, not by storing a pair GNU refuses.
+    assert_eq!(
+        super::builtin_set_window_margins(
+            &mut ev,
+            vec![Value::NIL, Value::fixnum(1), Value::fixnum(1)],
+        )
+        .expect("fitting margins"),
+        Value::T
+    );
+    let window_id = ev.frame_manager().get(fid).expect("frame").selected_window;
+    {
+        let frame = ev.frame_manager_mut().get_mut(fid).expect("frame");
+        let window = frame.find_window_mut(window_id).expect("window");
+        let bounds = *window.bounds();
+        window.set_bounds(crate::window::Rect::new(
+            bounds.x,
+            bounds.y,
+            40.0,
+            bounds.height,
+        ));
+    }
     assert_eq!(
         super::builtin_window_body_width(&mut ev, &vec![Value::NIL, Value::T])
             .expect("window-body-width clamped to zero"),
@@ -1025,22 +1171,30 @@ fn gui_window_body_width_reads_new_margins_before_redisplay() {
         Value::fixnum(0)
     );
 
-    // Fractional char_width subtracts unrounded margins to match the layout
-    // publisher (`neovm_bridge.rs`): 800 - 20 (fringes) - 16 (scroll bar) -
-    // (1 * 8.5 + 1 * 8.5) = 747 (rounding each margin to 9 would give 746).
-    ev.frame_manager_mut()
-        .get_mut(fid)
-        .expect("frame")
-        .char_width = 8.5;
-    super::builtin_set_window_margins(
-        &mut ev,
-        vec![Value::NIL, Value::fixnum(1), Value::fixnum(1)],
-    )
-    .expect("set 1/1 margins with fractional char_width");
+    // Restore a width where 1+1 columns fit, then use an integer column
+    // width. 8.5 rounds to 9 (GNU `FRAME_COLUMN_WIDTH` is an int):
+    // 800 - 20 fringes - 16 scroll - (1+1)*9 = 746.
+    {
+        let frame = ev.frame_manager_mut().get_mut(fid).expect("frame");
+        let window = frame.find_window_mut(window_id).expect("window");
+        let bounds = *window.bounds();
+        window.set_bounds(crate::window::Rect::new(
+            bounds.x,
+            bounds.y,
+            800.0,
+            bounds.height,
+        ));
+        frame.char_width = 8.5;
+    }
     assert_eq!(
         super::builtin_window_body_width(&mut ev, &vec![Value::NIL, Value::T])
-            .expect("window-body-width fractional char_width"),
-        Value::fixnum(747)
+            .expect("window-body-width integer column width"),
+        Value::fixnum(746)
+    );
+    assert_eq!(
+        super::builtin_window_body_width(&mut ev, &vec![Value::NIL])
+            .expect("canonical columns use the rounded column width"),
+        Value::fixnum(746 / 9)
     );
 }
 

@@ -41,8 +41,9 @@ use neovm_value::value::{Value, ValueKind, VecLikeType, list_to_vec};
 use std::collections::HashSet;
 use strum::{EnumString, IntoStaticStr};
 
-mod body_geometry;
-pub use body_geometry::window_scroll_bar_box_y_and_height;
+mod live_geometry;
+pub(crate) use live_geometry::window_body_width_pixels;
+pub use live_geometry::window_scroll_bar_box_y_and_height;
 mod redisplay_core_defaults;
 
 use crate::emacs_core::xfaces::realization::XfacesRealizationContextExt;
@@ -446,7 +447,7 @@ pub fn builtin_coordinates_in_window_p(
     }
 
     let chrome = |line| {
-        body_geometry::chrome_height_pixels(frames, &buffers, window.frame(), window.window(), line)
+        live_geometry::chrome_height_pixels(frames, &buffers, window.frame(), window.window(), line)
     };
     let mode_line = chrome(WindowChromeLine::ModeLine)? as f64;
     let tab_line = chrome(WindowChromeLine::TabLine)? as f64;
@@ -1904,88 +1905,6 @@ fn window_height_pixels(w: &Window) -> i64 {
 
 fn window_width_pixels(w: &Window) -> i64 {
     w.bounds().width.max(0.0) as i64
-}
-
-/// Text-area width of a leaf window in pixels (total minus scroll bars,
-/// fringes, margins, and the right divider or terminal separator), clamped to
-/// `>= 0` (GNU `window.c:1138`).  Shared with auto-hscroll (`super::hscroll`)
-/// so the column geometry it follows matches what `window-body-width` reports
-/// and what the layout engine renders.
-pub(crate) fn window_body_width_pixels(frames: &FrameManager, fid: FrameId, w: &Window) -> i64 {
-    let Some(frame) = frames.get(fid) else {
-        return window_width_pixels(w).max(0);
-    };
-    match w {
-        Window::Leaf { margins, .. } => {
-            let char_width = frame.char_width.max(1.0);
-            let left_margin = margins.left() as f32 * char_width;
-            let right_margin = margins.right() as f32 * char_width;
-            let graphical = frame.effective_window_system().is_some();
-            let (left_fringe, right_fringe) = if graphical {
-                let (left, right, _, _) = frames
-                    .window_fringes(w.id())
-                    .unwrap_or((0, 0, false, false));
-                (left.max(0) as f32, right.max(0) as f32)
-            } else {
-                (0.0, 0.0)
-            };
-            let left_scroll_bar = frames.window_left_scroll_bar_area_width(w.id()).max(0) as f32;
-            let right_scroll_bar = frames.window_right_scroll_bar_area_width(w.id()).max(0) as f32;
-            let right_divider_or_tty_separator = if window_is_rightmost(frame, w.id()) {
-                0.0
-            } else {
-                let divider = frame.effective_divider_width(FrameDivider::Right);
-                if divider > 0 {
-                    divider as f32
-                } else if graphical {
-                    0.0
-                } else {
-                    char_width.round().max(1.0)
-                }
-            };
-            (w.bounds().width.max(0.0)
-                - left_scroll_bar
-                - right_scroll_bar
-                - left_fringe
-                - right_fringe
-                - left_margin
-                - right_margin
-                - right_divider_or_tty_separator)
-                .max(0.0) as i64
-        }
-        Window::Internal { .. } => window_width_pixels(w).max(0),
-    }
-}
-
-/// Body width in pixels for Lisp queries. GNU `window_body_width`
-/// (window.c:1096-1113) reads the live window fields, so a redisplay
-/// publication only counts while it still describes this window: its
-/// outer width must match the live bounds and its margin columns must
-/// match the live margins. Otherwise (e.g. `set-window-margins` ran but
-/// no redisplay has published yet, or the minibuffer activation replaced
-/// the snapshot) fall back to the field-computed width. Mirrors the
-/// height guard in `body_geometry`.
-fn window_body_width_pixels_current(
-    frames: &FrameManager,
-    fid: FrameId,
-    w: &Window,
-) -> Result<i64, Flow> {
-    if let Some(regions) = published_window_regions(frames, fid, w.id())? {
-        let margins_match = match w {
-            Window::Leaf { margins, .. } => {
-                regions.left_margin_columns() == i64::try_from(margins.left()).unwrap_or(i64::MAX)
-                    && regions.right_margin_columns()
-                        == i64::try_from(margins.right()).unwrap_or(i64::MAX)
-            }
-            Window::Internal { .. } => false,
-        };
-        let outer_matches =
-            published_geometry(regions.outer_width_pixels())? == window_width_pixels(w);
-        if margins_match && outer_matches {
-            return published_geometry(regions.text_body_width_pixels());
-        }
-    }
-    Ok(window_body_width_pixels(frames, fid, w))
 }
 
 fn is_minibuffer_window(frames: &FrameManager, fid: FrameId, wid: WindowId) -> bool {
@@ -4343,21 +4262,51 @@ pub fn builtin_set_window_margins(
         0
     };
 
+    let current = match frames.get(fid).and_then(|frame| frame.find_window(wid)) {
+        Some(Window::Leaf { margins, .. }) => *margins,
+        _ => return Ok(Value::NIL),
+    };
+    if current.left() == left && current.right() == right {
+        return Ok(Value::NIL);
+    }
+    // GNU `set_window_margins` (window.c:8445-8460) leaves the margins
+    // unchanged when the new pair would leave fewer than two columns.
+    let unit = frames
+        .get(fid)
+        .map(live_geometry::frame_column_width)
+        .unwrap_or(1)
+        .max(1);
+    let pixel_width = frames
+        .get(fid)
+        .and_then(|frame| frame.find_window(wid))
+        .map(window_width_pixels)
+        .unwrap_or(0);
+    let fringes = frames
+        .window_fringes(wid)
+        .map(|(left_fringe, right_fringe, _, _)| left_fringe.max(0) + right_fringe.max(0))
+        .unwrap_or(0);
+    let scroll = frames.window_scroll_bar_area_width(wid).max(0);
+    let margin_px = (left as i64)
+        .saturating_add(right as i64)
+        .saturating_mul(unit);
+    let occupied = fringes.saturating_add(scroll).saturating_add(margin_px);
+    let min_safe = unit.saturating_mul(2);
+    if occupied > pixel_width || pixel_width - occupied < min_safe {
+        return Ok(Value::NIL);
+    }
+
     if let Some(Window::Leaf { margins, .. }) = frames
         .get_mut(fid)
         .and_then(|frame| frame.find_window_mut(wid))
     {
-        let next = WindowMargins::new(left, right);
-        if *margins != next {
-            *margins = next;
-            if let Some(frame) = frames.get_mut(fid) {
-                frame.tty_posn_apply_window_adjustment(wid);
-            }
-            // GNU apply_window_adjustment (window.c:8415-8421).
-            adjust_frame_glyph_matrices(eval, fid);
-            eval.gnu_mark_window_redisplay(wid);
-            return Ok(Value::T);
+        *margins = WindowMargins::new(left, right);
+        if let Some(frame) = frames.get_mut(fid) {
+            frame.tty_posn_apply_window_adjustment(wid);
         }
+        // GNU apply_window_adjustment (window.c:8415-8421).
+        adjust_frame_glyph_matrices(eval, fid);
+        eval.gnu_mark_window_redisplay(wid);
+        return Ok(Value::T);
     }
     Ok(Value::NIL)
 }
@@ -4626,11 +4575,6 @@ pub fn builtin_window_scroll_bar_width(
         args.first(),
         WindowDomain::Live,
     )?;
-    if let Some(regions) = published_window_regions(frames, fid, wid)? {
-        return Ok(Value::fixnum(published_geometry(
-            regions.scroll_bar_width_pixels(),
-        )?));
-    }
     Ok(Value::fixnum(frames.window_scroll_bar_area_width(wid)))
 }
 
@@ -4648,11 +4592,6 @@ pub fn builtin_window_scroll_bar_height(
         args.first(),
         WindowDomain::Live,
     )?;
-    if let Some(regions) = published_window_regions(frames, fid, wid)? {
-        return Ok(Value::fixnum(published_geometry(
-            regions.horizontal_scroll_bar_height_pixels(),
-        )?));
-    }
     Ok(Value::fixnum(frames.window_scroll_bar_area_height(wid)))
 }
 /// `(window-mode-line-height &optional WINDOW)` -> integer.
@@ -4669,7 +4608,7 @@ pub fn builtin_window_mode_line_height(
         args.first(),
         WindowDomain::Live,
     )?;
-    let height = body_geometry::chrome_height_pixels(
+    let height = live_geometry::chrome_height_pixels(
         frames,
         &buffers,
         fid,
@@ -4692,7 +4631,7 @@ pub fn builtin_window_header_line_height(
         args.first(),
         WindowDomain::Live,
     )?;
-    Ok(Value::fixnum(body_geometry::chrome_height_pixels(
+    Ok(Value::fixnum(live_geometry::chrome_height_pixels(
         frames,
         &buffers,
         fid,
@@ -4714,7 +4653,7 @@ pub fn builtin_window_tab_line_height(
         args.first(),
         WindowDomain::Live,
     )?;
-    Ok(Value::fixnum(body_geometry::chrome_height_pixels(
+    Ok(Value::fixnum(live_geometry::chrome_height_pixels(
         frames,
         &buffers,
         fid,
@@ -4837,7 +4776,7 @@ pub fn hook_window_body_dimensions(
     let window = get_leaf(frames, fid, wid)?;
     Ok((
         window_body_width_pixels(frames, fid, window),
-        body_geometry::current_body_height_pixels(frames, buffers, fid, wid)?,
+        live_geometry::current_body_height_pixels(frames, buffers, fid, wid)?,
     ))
 }
 
@@ -4849,7 +4788,7 @@ fn window_body_height_for_window(
     unit: WindowBodyUnit,
     remapped: Option<WindowBodyCellSize>,
 ) -> EvalResult {
-    let pixels = body_geometry::body_height_pixels(frames, buffers, fid, wid)?;
+    let pixels = live_geometry::body_height_pixels(frames, buffers, fid, wid)?;
     Ok(Value::fixnum(unit.measure(
         WindowBodyAxis::Height,
         pixels,
@@ -4878,7 +4817,7 @@ pub fn builtin_window_body_width(
     )?;
     let remapped = remapped_window_body_cell_size(eval, fid, unit)?;
     let window = get_leaf(&eval.frame_manager(), fid, wid)?;
-    let pixels = window_body_width_pixels_current(&eval.frame_manager(), fid, window)?;
+    let pixels = window_body_width_pixels(&eval.frame_manager(), fid, window);
     Ok(Value::fixnum(unit.measure(
         WindowBodyAxis::Width,
         pixels,
@@ -4903,7 +4842,7 @@ pub fn builtin_window_text_height(
         WindowDomain::Live,
     )?;
     let pixelwise = args.get(1).is_some_and(|v| v.is_truthy());
-    let body = body_geometry::body_height_pixels(frames, &buffers, fid, wid)?;
+    let body = live_geometry::body_height_pixels(frames, &buffers, fid, wid)?;
     if pixelwise {
         Ok(Value::fixnum(body))
     } else {
@@ -4933,15 +4872,16 @@ pub fn builtin_window_text_width(
     )?;
     let w = get_leaf(frames, fid, wid)?;
     let pixelwise = args.get(1).is_some_and(|v| v.is_truthy());
-    let width = window_body_width_pixels_current(frames, fid, w)?;
+    let width = live_geometry::window_text_width_pixels(frames, fid, w);
     if pixelwise {
         Ok(Value::fixnum(width))
     } else {
-        let cw = frames
+        let columns = frames
             .get(fid)
-            .map(|f| f.char_width.max(1.0))
-            .unwrap_or(8.0);
-        Ok(Value::fixnum((width as f32 / cw).floor() as i64))
+            .map(live_geometry::frame_column_width)
+            .unwrap_or(1)
+            .max(1);
+        Ok(Value::fixnum(width.max(0) / columns))
     }
 }
 /// `(window-total-height &optional WINDOW ROUND)` -> integer.
