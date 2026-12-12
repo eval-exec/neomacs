@@ -304,6 +304,83 @@ impl NmjitDirectCallEntry {
     pub(crate) const OFF_LEAF_ID: i32 = offset_of!(Self, leaf_id) as i32;
 }
 
+/// The only direct-call row [`OwnerRuntimeV2::set_direct_calls`] accepts.
+///
+/// Transparent over [`NmjitDirectCallEntry`] so the leaf machine code keeps
+/// the same loads. A non-leaf entry is a different type, so the owner fill
+/// path cannot name it (12a Rule 1).
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct LeafDirectCallEntry(pub(crate) NmjitDirectCallEntry);
+
+impl LeafDirectCallEntry {
+    pub(crate) const EMPTY: Self = Self(NmjitDirectCallEntry::EMPTY);
+}
+
+/// Main-only direct call to an entry-compiled function that itself calls.
+///
+/// The first 32 bytes match [`NmjitDirectCallEntry`] so the shared direct-call
+/// body can load `entry` / `func_bits` / `consts_ptr` / `leaf_id` from either
+/// table. The tail is the fill-time function epoch and the callee's own
+/// direct-call tables (one level; a self-recursive slot points back at these
+/// arrays). Owners never store this type. `entry == 0` misses to `CallGeneral`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct MainNonLeafDirectCallEntry {
+    /// Offset 0: finalized `NmjitLoopEntry` address (`0` = unresolved).
+    pub(crate) entry: usize,
+    /// Offset 8: live callee `ByteCodeFunction` tagged bits.
+    pub(crate) func_bits: u64,
+    /// Offset 16: live callee constants slice pointer.
+    pub(crate) consts_ptr: *const u64,
+    /// Offset 24: active `NmjitLeafId::get()`.
+    pub(crate) leaf_id: u64,
+    /// Offset 32: `function_epoch` observed when this slot was filled.
+    pub(crate) fill_epoch: u64,
+    /// Offset 40: callee's leaf direct-call table (null if it has none).
+    pub(crate) nested_leaf_ptr: *const NmjitDirectCallEntry,
+    /// Offset 48: length of `nested_leaf_ptr`.
+    pub(crate) nested_leaf_len: usize,
+    /// Offset 56: callee's Main-only non-leaf table.
+    pub(crate) nested_nonleaf_ptr: *const MainNonLeafDirectCallEntry,
+    /// Offset 64: length of `nested_nonleaf_ptr`.
+    pub(crate) nested_nonleaf_len: usize,
+}
+
+impl MainNonLeafDirectCallEntry {
+    pub(crate) const EMPTY: Self = Self {
+        entry: 0,
+        func_bits: 0,
+        consts_ptr: std::ptr::null(),
+        leaf_id: 0,
+        fill_epoch: 0,
+        nested_leaf_ptr: std::ptr::null(),
+        nested_leaf_len: 0,
+        nested_nonleaf_ptr: std::ptr::null(),
+        nested_nonleaf_len: 0,
+    };
+    pub(crate) const SIZE: usize = std::mem::size_of::<Self>();
+    pub(crate) const OFF_ENTRY: i32 = offset_of!(Self, entry) as i32;
+    pub(crate) const OFF_FUNC_BITS: i32 = offset_of!(Self, func_bits) as i32;
+    pub(crate) const OFF_CONSTS_PTR: i32 = offset_of!(Self, consts_ptr) as i32;
+    pub(crate) const OFF_LEAF_ID: i32 = offset_of!(Self, leaf_id) as i32;
+    pub(crate) const OFF_FILL_EPOCH: i32 = offset_of!(Self, fill_epoch) as i32;
+    pub(crate) const OFF_NESTED_LEAF_PTR: i32 = offset_of!(Self, nested_leaf_ptr) as i32;
+    pub(crate) const OFF_NESTED_LEAF_LEN: i32 = offset_of!(Self, nested_leaf_len) as i32;
+    pub(crate) const OFF_NESTED_NONLEAF_PTR: i32 = offset_of!(Self, nested_nonleaf_ptr) as i32;
+    pub(crate) const OFF_NESTED_NONLEAF_LEN: i32 = offset_of!(Self, nested_nonleaf_len) as i32;
+}
+
+/// Non-empty Main non-leaf slots installed by [`OwnerRuntimeV2::set_main_nonleaf_calls`].
+#[cfg(test)]
+pub(crate) static MAIN_NONLEAF_DIRECT_FILLS: AtomicU32 = AtomicU32::new(0);
+
+/// Cranelift instruction count of one non-leaf direct-call hot path
+/// (poll, epoch, depth, nested-table swap, the shared call, and the
+/// immediate depth/table restore). `0` until a non-leaf site is lowered.
+#[cfg(test)]
+pub(crate) static NONLEAF_HOT_CLIF_INSTS: AtomicU32 = AtomicU32::new(0);
+
 /// Status returned from `nmjit_call_general_trampoline` and
 /// `nmjit_resume_callee_deopt_trampoline` into native code (`Slice 3.2c`).
 #[repr(i64)]
@@ -561,6 +638,11 @@ pub(crate) struct OwnerRuntimeV2 {
     /// not a fallback. Lets `on_call` charge exactly that site's leaf instead
     /// of inferring it from the callee's identity.
     pub(crate) direct_fallback_slot: u64,
+    /// Offset 128: Main-only non-leaf direct-call table. Null on owners and
+    /// on any activation that did not call [`Self::set_main_nonleaf_calls`].
+    pub(crate) main_nonleaf_calls_ptr: *const MainNonLeafDirectCallEntry,
+    /// Offset 136: number of entries in `main_nonleaf_calls_ptr`.
+    pub(crate) main_nonleaf_calls_len: usize,
 }
 
 impl OwnerRuntimeV2 {
@@ -579,6 +661,10 @@ impl OwnerRuntimeV2 {
     pub(crate) const OFF_DIRECT_CALLS_LEN: i32 = offset_of!(Self, direct_calls_len) as i32;
     pub(crate) const OFF_DIRECT_CALL_EXECUTED: i32 = offset_of!(Self, direct_call_executed) as i32;
     pub(crate) const OFF_DIRECT_FALLBACK_SLOT: i32 = offset_of!(Self, direct_fallback_slot) as i32;
+    pub(crate) const OFF_MAIN_NONLEAF_CALLS_PTR: i32 =
+        offset_of!(Self, main_nonleaf_calls_ptr) as i32;
+    pub(crate) const OFF_MAIN_NONLEAF_CALLS_LEN: i32 =
+        offset_of!(Self, main_nonleaf_calls_len) as i32;
 
     /// Construct a pinned runtime header for one `nmjit` activation.
     ///
@@ -612,17 +698,41 @@ impl OwnerRuntimeV2 {
             direct_calls_len: 0,
             direct_call_executed: 0,
             direct_fallback_slot: 0,
+            main_nonleaf_calls_ptr: std::ptr::null(),
+            main_nonleaf_calls_len: 0,
         }
     }
 
-    /// Install the per-activation resolved direct-call table (`Slice 3.2c`).
+    /// Install the per-activation leaf direct-call table (`Slice 3.2c`).
+    ///
+    /// The parameter type is [`LeafDirectCallEntry`]. A non-leaf row does not
+    /// coerce to it, so an owner fill cannot install one.
     ///
     /// # Safety
     /// `entries` must stay valid and pinned for the duration of the native call.
     #[inline(always)]
-    pub(crate) unsafe fn set_direct_calls(&mut self, entries: &[NmjitDirectCallEntry]) {
-        self.direct_calls_ptr = entries.as_ptr();
+    pub(crate) unsafe fn set_direct_calls(&mut self, entries: &[LeafDirectCallEntry]) {
+        self.direct_calls_ptr = entries.as_ptr().cast::<NmjitDirectCallEntry>();
         self.direct_calls_len = entries.len();
+    }
+
+    /// Install the Main-only non-leaf direct-call table (12a).
+    ///
+    /// `entries` must outlive every native read of this activation, including
+    /// a self-recursive callee that keeps the same pointer as its nested
+    /// table. The store is an ordinary pointer write. Owners do not call this.
+    #[inline(always)]
+    pub(crate) fn set_main_nonleaf_calls(&mut self, entries: &[MainNonLeafDirectCallEntry]) {
+        self.main_nonleaf_calls_ptr = entries.as_ptr();
+        self.main_nonleaf_calls_len = entries.len();
+        #[cfg(test)]
+        {
+            let n =
+                u32::try_from(entries.iter().filter(|e| e.entry != 0).count()).unwrap_or(u32::MAX);
+            if n != 0 {
+                MAIN_NONLEAF_DIRECT_FILLS.fetch_add(n, Ordering::Relaxed);
+            }
+        }
     }
 
     /// Populate per-call callee metadata before invoking a shared template
@@ -670,7 +780,12 @@ const _: () = {
     assert!(OwnerRuntimeV2::OFF_DIRECT_CALLS_LEN == 104);
     assert!(OwnerRuntimeV2::OFF_DIRECT_CALL_EXECUTED == 112);
     assert!(OwnerRuntimeV2::OFF_DIRECT_FALLBACK_SLOT == 120);
+    assert!(OwnerRuntimeV2::OFF_MAIN_NONLEAF_CALLS_PTR == 128);
+    assert!(OwnerRuntimeV2::OFF_MAIN_NONLEAF_CALLS_LEN == 136);
     assert!(NmjitDirectCallEntry::SIZE == 32);
+    assert!(MainNonLeafDirectCallEntry::SIZE == 72);
+    assert!(MainNonLeafDirectCallEntry::OFF_FILL_EPOCH == 32);
+    assert!(MainNonLeafDirectCallEntry::OFF_NESTED_NONLEAF_LEN == 64);
     assert!(NmjitDirectCallEntry::OFF_ENTRY == 0);
     assert!(NmjitDirectCallEntry::OFF_FUNC_BITS == 8);
     assert!(NmjitDirectCallEntry::OFF_CONSTS_PTR == 16);

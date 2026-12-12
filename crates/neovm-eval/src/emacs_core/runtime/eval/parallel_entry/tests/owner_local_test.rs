@@ -2841,9 +2841,9 @@ fn s3b_serial_owner_enters_a_compiled_loop_through_nmjit() {
 /// call falls back to the interpreter with Main's value and effects. The
 /// callee ends with a call whose side effect counts invocations: `(lambda (n)
 /// (let ((i 0)) (while (< i n) (% i 7) (setq i (1+ i))) (p4-s3b-side) i))`
-/// (the discarded `%` is the numeric work the registry requires before it
-/// compiles a loop that calls, `bytecode_ssa_candidate_quick`). The registry
-/// compiles it on the owner's probe (`active >= 1`), the native run returns
+/// (the discarded `%` is numeric work inside the loop; a call-bearing body is
+/// already an `nmjit` candidate, and the legacy Fast pin is a separate gate).
+/// The registry compiles it on the owner's probe (`active >= 1`), the native run returns
 /// `None` (an owner's `on_call` is None, so the call deopts at its site, or
 /// the body leaves in its prologue), and the counter reads exactly 3000.
 ///
