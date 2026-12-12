@@ -981,7 +981,11 @@ fn sync_live_frame_font_state_rooted(
                 }
                 super::fontset::set_default_face_fontset_name(eval, frame_id, name);
             }
-            None => super::fontset::sync_frame_fontset_after_font_change(eval, frame_id),
+            None => super::fontset::sync_frame_fontset_after_font_change(
+                eval,
+                frame_id,
+                &resolution.font_value,
+            ),
         }
     }
 

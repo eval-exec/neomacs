@@ -2167,6 +2167,30 @@ pub(crate) fn ensure_frame_fontset(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     frame_id: crate::window::FrameId,
 ) -> Option<String> {
+    match frame_font_object_for_fontset(eval, frame_id) {
+        Some(font) => ensure_frame_fontset_for_font(eval, frame_id, &font),
+        None => {
+            let cached = eval.frame_manager().get(frame_id)?.frame_fontset.clone();
+            live_frame_fontset(&cached).map(|cached| cached.name.clone())
+        }
+    }
+}
+
+/// [`ensure_frame_fontset`] for the font `x_new_font` just opened.
+///
+/// `set-frame-font` can install the opened font on the frame before the
+/// default face vector the resolver reads has been refreshed, so deriving
+/// the font back from frame state is stale exactly at that seam. GNU's
+/// `x_new_font` receives the opened font object itself and calls
+/// `fontset_from_font` on it; passing it here makes the frame fontset
+/// answer as soon as `set-frame-font` returns (`face-attribute 'default
+/// :fontset` and `query-fontset`), and numbers the auto fontsets in the
+/// order the distinct opened fonts appear.
+pub(crate) fn ensure_frame_fontset_for_font(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    frame_id: crate::window::FrameId,
+    font: &Value,
+) -> Option<String> {
     let cached = {
         let frame = eval.frame_manager().get(frame_id)?;
         if frame.effective_window_system().is_none() {
@@ -2174,10 +2198,7 @@ pub(crate) fn ensure_frame_fontset(
         }
         frame.frame_fontset.clone()
     };
-    let Some(font) = frame_font_object_for_fontset(eval, frame_id) else {
-        return live_frame_fontset(&cached).map(|cached| cached.name.clone());
-    };
-    let Some(opened) = opened_font_for_fontset(&font) else {
+    let Some(opened) = opened_font_for_fontset(font) else {
         return live_frame_fontset(&cached).map(|cached| cached.name.clone());
     };
     let identity = opened.identity;
@@ -2230,8 +2251,9 @@ pub(crate) fn ensure_frame_fontset(
 pub(crate) fn sync_frame_fontset_after_font_change(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     frame_id: crate::window::FrameId,
+    font: &Value,
 ) {
-    let Some(name) = ensure_frame_fontset(eval, frame_id) else {
+    let Some(name) = ensure_frame_fontset_for_font(eval, frame_id, font) else {
         return;
     };
     if let Some(vector) = super::xfaces::lookup_frame_lisp_face_vector(eval, frame_id, "default") {
@@ -2375,10 +2397,18 @@ pub fn fontset_arg_for_set_fontset_font(
         .and_then(|frame| frame.effective_window_system())
         .is_some();
     if !graphical {
-        return Err(signal(
-            "error",
-            vec![Value::string("Can't use fontsets in non-GUI frames")],
-        ));
+        // GNU reaches this through `error()`, which formats the message
+        // with `format-message`, so the literal apostrophe is requoted by
+        // the effective `text-quoting-style` before it becomes signal data.
+        let quoting = neovm_text::emacs_core::coding::effective_text_quoting_style(
+            eval.variables(),
+            eval.symbol_mode(),
+        );
+        let message = neovm_text::emacs_core::coding::requote_c_error_message(
+            "Can't use fontsets in non-GUI frames",
+            quoting,
+        );
+        return Err(signal("error", vec![Value::string(message)]));
     }
     Ok(match ensure_frame_fontset(eval, frame_id) {
         Some(name) => Value::string(name),
