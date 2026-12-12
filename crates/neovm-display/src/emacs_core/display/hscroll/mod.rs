@@ -15,16 +15,19 @@
 //!   inert unbounded-width `TextExtent` walk from the LOGICAL line start
 //!   (continuation widths included), the equivalent of GNU's infinite-width
 //!   iterator.
-//! * A frontend re-lays out its frame (BTree up to `MAX_HSCROLL_RETRIES`
-//!   retries, xdisp.c:17344) when any window's hscroll changed, mirroring
-//!   GNU's cleared desired matrices plus redisplay retry.
+//! * A frontend re-lays out its frame (up to `MAX_HSCROLL_RETRIES` retries,
+//!   xdisp.c:17344) when any window's hscroll changed, mirroring GNU's
+//!   cleared desired matrices plus redisplay retry.
 //!
-//! The pure decision core (`compute_auto_hscroll`) keeps the trigger and the
-//! pixel-to-column division testable without a frame. `AutoHscrollInput`
-//! carries distinct `cursor_x` (produced, clamped matrix x) and `point_x`
-//! (unbounded line x).
+//! The pure decision core keeps the TRIGGER (`AutoHscrollTrigger`: the
+//! produced cursor and row flags) separate from the amount's input
+//! (`AutoHscrollInput` plus a measured `LineX`). GNU never derives the amount
+//! from the matrix cursor: when the inert walk cannot answer this cycle
+//! (`Unavailable`, `LayoutBusy`, `Failed`), the window keeps its hscroll and
+//! the next redisplay retries.
 
 use crate::window::DisplayFrameExt;
+#[cfg(test)]
 use crate::window::DisplayFrameManagerExt;
 use neovm_edit::emacs_core::display_metrics::{FrameColumnWidth, LineX, WindowX};
 use neovm_value::value::Value;
@@ -75,33 +78,26 @@ impl HscrollStep {
     }
 }
 
-/// Inputs to the pure auto-hscroll computation.
+/// Inputs GNU's auto-hscroll TRIGGER reads: the produced matrix cursor and
+/// the row flags.
 ///
-/// GNU `hscroll_window_tree` decides in PIXELS: it compares the produced
-/// matrix cursor's window x against `hscroll-margin * FRAME_COLUMN_WIDTH`
-/// (src/xdisp.c:16745) and computes `hscroll = max(0, it.current_x -
-/// wanted_x) / FRAME_COLUMN_WIDTH` (src/xdisp.c:16830-16862). Every x here
-/// is a pixel value from the laid-out row; `column_width` is the frame's
-/// canonical cell width, the only place columns are reintroduced (the
-/// committed `w->hscroll` is a column count).
+/// This deliberately has no `point_x`. The trigger compares
+/// `w->cursor.x` with `hscroll-margin * FRAME_COLUMN_WIDTH`
+/// (src/xdisp.c:16745); STEP 7's unbounded line x is the AMOUNT's input
+/// only. Keeping it out of this type makes "the clamped cursor decides the
+/// amount" a type error rather than a silent fallback.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct AutoHscrollInput {
+pub(crate) struct AutoHscrollTrigger {
     /// GNU `w->cursor.x`: point's window-relative x, line-number gutter
     /// included (it is drawn inside the text area). CLAMPED: the desired
     /// matrix never produces a cursor x past the row's truncation column.
     pub(crate) cursor_x: WindowX,
-    /// GNU `it.current_x`: point's LINE-relative x with the line-number
-    /// gutter excluded (the infinite-width walk does not produce it).
-    /// UNCLAMPED: this is the value STEP 7 subtracts from.
-    pub(crate) point_x: LineX,
     /// GNU `text_area_width`: the text area in pixels (gutter included).
     pub(crate) body_px: i64,
     /// The line-number gutter's pixel width (GNU `x_offset`).
     pub(crate) gutter_px: i64,
     /// GNU `h_margin`: `hscroll-margin` in pixels.
     pub(crate) h_margin_px: i64,
-    /// `FRAME_COLUMN_WIDTH`: pixels per canonical column.
-    pub(crate) column_width: FrameColumnWidth,
     /// The window's current `hscroll` (columns).
     pub(crate) cur_hscroll: i64,
     /// Lower bound on auto hscroll (`w->min_hscroll`); usually 0.
@@ -120,6 +116,25 @@ pub(crate) struct AutoHscrollInput {
     /// hscroll is not suspended *and* `auto-hscroll-mode` is `current-line`.
     /// Only that mode arms trigger (C) below.
     pub(crate) hscrolling_current_line: bool,
+}
+
+/// Inputs to the pure auto-hscroll COMPUTATION.
+///
+/// GNU `hscroll_window_tree` decides in PIXELS: `hscroll = max(0,
+/// it.current_x - wanted_x) / FRAME_COLUMN_WIDTH` (src/xdisp.c:16830-16862).
+/// `point_x` must come from STEP 7's unbounded `TextExtent` walk; the trigger
+/// never supplies it. `column_width` is the frame's canonical cell width, the
+/// only place columns are reintroduced (the committed `w->hscroll` is a
+/// column count).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct AutoHscrollInput {
+    pub(crate) trigger: AutoHscrollTrigger,
+    /// GNU `it.current_x`: point's LINE-relative x with the line-number
+    /// gutter excluded (the infinite-width walk does not produce it).
+    /// UNCLAMPED: this is the value STEP 7 subtracts from.
+    pub(crate) point_x: LineX,
+    /// `FRAME_COLUMN_WIDTH`: pixels per canonical column.
+    pub(crate) column_width: FrameColumnWidth,
     /// Whether point sits at the end of its display line (GNU
     /// `ITERATOR_AT_END_OF_LINE_P`).  This is the `C-e` case: GNU then targets
     /// the right end of the window (`text_area_width - 4 * colw`) instead of
@@ -132,30 +147,30 @@ pub(crate) struct AutoHscrollInput {
 /// GNU `hscroll_window_tree` STEP 5 (trigger): whether the produced matrix
 /// asks for a recompute. This reads only the desired matrix's cursor and row
 /// flags, exactly like GNU's trigger at src/xdisp.c:16740-16770.
-pub(crate) fn auto_hscroll_triggered(input: &AutoHscrollInput) -> bool {
+pub(crate) fn auto_hscroll_triggered(trigger: &AutoHscrollTrigger) -> bool {
     // GNU only auto-hscrolls when the line is truncated. A wrapped line is
     // fully visible, so the cursor never leaves the window horizontally.
-    if !input.line_truncated {
+    if !trigger.line_truncated {
         return false;
     }
-    let h_margin = input.h_margin_px;
-    let cursor_x = input.cursor_x.px();
+    let h_margin = trigger.h_margin_px;
+    let cursor_x = trigger.cursor_x.px();
     // (A) Point inside the LEFT margin while already hscrolled -> scroll back
     //     toward column 0.  GNU: `w->hscroll && cursor.x <= h_margin +
     //     x_offset` (src/xdisp.c:16745).
-    let in_left_margin = input.cur_hscroll != 0 && cursor_x <= h_margin + input.gutter_px;
+    let in_left_margin = trigger.cur_hscroll != 0 && cursor_x <= h_margin + trigger.gutter_px;
     // (B) Point inside the RIGHT margin on a right-truncated line -> scroll
     //     right (the `C-e` case).  GNU: `truncated_on_right_p &&
     //     cursor.x >= text_area_width - h_margin`.
-    let in_right_margin = input.truncated_right && cursor_x >= input.body_px - h_margin;
+    let in_right_margin = trigger.truncated_right && cursor_x >= trigger.body_px - h_margin;
     // (C) Moved onto a short line that needs no hscroll while still hscrolled
     //     -> reset.  GNU: `hscl && w->hscroll != w->min_hscroll &&
     //     !truncated_on_left_p`. `hscl` is load-bearing: with the default
     //     `auto-hscroll-mode' t GNU never resets a window's hscroll from this
     //     branch, and an explicit `set-window-hscroll' survives redisplay.
-    let reset_short_line = input.hscrolling_current_line
-        && input.cur_hscroll != input.min_hscroll
-        && !input.truncated_left;
+    let reset_short_line = trigger.hscrolling_current_line
+        && trigger.cur_hscroll != trigger.min_hscroll
+        && !trigger.truncated_left;
     in_left_margin || in_right_margin || reset_short_line
 }
 
@@ -165,49 +180,71 @@ pub(crate) fn auto_hscroll_triggered(input: &AutoHscrollInput) -> bool {
 /// Pure mirror of GNU `hscroll_window_tree`'s STEP 5 (trigger) + STEP 7
 /// (compute) + STEP 8 (commit), in pixels. Returns `Some(new)` only when a
 /// recompute is triggered AND `new != cur_hscroll`.
+#[cfg(test)]
 pub(crate) fn compute_auto_hscroll(input: &AutoHscrollInput) -> Option<i64> {
-    if !auto_hscroll_triggered(input) {
+    if !auto_hscroll_triggered(&input.trigger) {
         return None;
     }
+    compute_auto_hscroll_amount(input)
+}
 
+/// STEP 7 + STEP 8 for an already-fired trigger and a MEASURED line x.
+///
+/// GNU's STEP 7 walk always runs; a frontend whose inert `TextExtent` query
+/// cannot answer this cycle (`Unavailable`, `LayoutBusy`, `Failed`) must not
+/// commit an amount derived from the clamped cursor x. The caller passes the
+/// walk's outcome here; `None` keeps the window's current hscroll and lets
+/// the next redisplay retry, exactly as GNU's cleared/retried redisplay does.
+pub(crate) fn compute_auto_hscroll_with_walk(
+    trigger: &AutoHscrollTrigger,
+    walk: Option<LineX>,
+    column_width: FrameColumnWidth,
+    point_at_eol: bool,
+    step: HscrollStep,
+) -> Option<i64> {
+    let point_x = walk?;
+    compute_auto_hscroll_amount(&AutoHscrollInput {
+        trigger: *trigger,
+        point_x,
+        column_width,
+        point_at_eol,
+        step,
+    })
+}
+
+fn compute_auto_hscroll_amount(input: &AutoHscrollInput) -> Option<i64> {
+    let trigger = &input.trigger;
     let width = input.column_width.px();
-    let h_margin = input.h_margin_px;
-    let cursor_x = input.cursor_x.px();
+    let h_margin = trigger.h_margin_px;
+    let cursor_x = trigger.cursor_x.px();
     let point_x = input.point_x.px();
-    let in_right_margin = input.truncated_right && cursor_x >= input.body_px - h_margin;
+    let in_right_margin = trigger.truncated_right && cursor_x >= trigger.body_px - h_margin;
 
     // STEP 7 compute (pixel form).  `point_x` is point's line x without the
     // line-number gutter (`it.current_x`); the wanted positions are pixels.
     let wanted_headroom = |wanted_px: i64| point_x - wanted_px;
     let new_px = match input.step {
         HscrollStep::Center => {
-            // Default centering target (GNU STEP 7):
-            //   target_left = ITERATOR_AT_END_OF_LINE_P
-            //                 ? text_area_width - 4 * colw
-            //                 : text_area_width / 2
-            // At end of line (the `C-e` case) GNU pushes point to the right end
-            // of the window — only 4 columns of slack — so the maximum amount
-            // of the preceding line stays visible.  Otherwise it centers point.
             let target_left = if input.point_at_eol {
-                (input.body_px - 4 * width).max(0)
+                (trigger.body_px - 4 * width).max(0)
             } else {
-                input.body_px / 2
+                trigger.body_px / 2
             };
             wanted_headroom(target_left)
         }
         HscrollStep::Columns(n) => {
             let wanted = if in_right_margin {
-                input.body_px - n * width - h_margin
+                trigger.body_px - n * width - h_margin
             } else {
-                n * width + h_margin + input.gutter_px
+                n * width + h_margin + trigger.gutter_px
             };
             wanted_headroom(wanted)
         }
         HscrollStep::Fraction(f) => {
             let wanted = if in_right_margin {
-                (input.body_px as f64 * (1.0 - f)) as i64 - h_margin
+                (trigger.body_px as f64 * (1.0 - f)) as i64 - h_margin
             } else {
-                (input.body_px as f64 * f) as i64 + h_margin + input.gutter_px
+                (trigger.body_px as f64 * f) as i64 + h_margin + trigger.gutter_px
             };
             wanted_headroom(wanted)
         }
@@ -215,10 +252,10 @@ pub(crate) fn compute_auto_hscroll(input: &AutoHscrollInput) -> Option<i64> {
 
     // GNU divides the pixel headroom by the frame column width (integer
     // division) and never goes below the user lower bound.
-    let new_hscroll = (new_px.max(0) / width).max(input.min_hscroll);
+    let new_hscroll = (new_px.max(0) / width).max(trigger.min_hscroll);
 
     // STEP 8 commit: only report a change.
-    (new_hscroll != input.cur_hscroll).then_some(new_hscroll)
+    (new_hscroll != trigger.cur_hscroll).then_some(new_hscroll)
 }
 
 // ---------------------------------------------------------------------------
@@ -550,37 +587,37 @@ pub fn update_auto_hscroll_after_layout(ctx: &mut Context, frame_id: FrameId) ->
                 0
             })
         .max(0);
-        // The STEP 7 walk normally replaces this with the unbounded line x;
-        // this is the explicit degraded form when the walk cannot run.
-        let point_x = LineX::from_window_x(cursor_x, cur_hscroll, column_width);
-        let mut input = AutoHscrollInput {
+        let trigger = AutoHscrollTrigger {
             cursor_x,
-            point_x,
             body_px,
             gutter_px: x_offset,
             h_margin_px: h_margin_cols.saturating_mul(column_width.px()),
-            column_width,
             cur_hscroll,
             min_hscroll,
             truncated_right,
             truncated_left,
             line_truncated: cur_hscroll != 0 || truncated_right,
             hscrolling_current_line,
-            point_at_eol,
-            step: step_kind,
         };
-        if auto_hscroll_triggered(&input)
-            && let Some(measured) = infinite_line_x(ctx, frame_id, win_id, buffer_id, point_lisp)
-        {
-            // GNU STEP 7 walks the row with `last_visible_x = DISP_INFINITY`
-            // (xdisp.c:16790-16824): `it.current_x` is point's x on the whole
-            // line, not the desired matrix's clamped cursor x. The matrix
-            // cursor answers only the trigger. The measured x already counts
-            // the produced line-number field (GNU 31.1: hscroll 148 for a
-            // 300-column line with a 4-column field), so it is not added again.
-            input.point_x = measured;
+        if !auto_hscroll_triggered(&trigger) {
+            continue;
         }
-        let decision = compute_auto_hscroll(&input);
+        // GNU STEP 7 walks the row with `last_visible_x = DISP_INFINITY`
+        // (xdisp.c:16790-16824): `it.current_x` is point's x on the whole
+        // line, not the desired matrix's clamped cursor x. When the inert
+        // TextExtent walk cannot answer this cycle (`Unavailable`,
+        // `LayoutBusy`, `Failed`), skip the commit: GNU never derives the
+        // amount from the matrix cursor, and the next redisplay retries.
+        let Some(walk) = infinite_line_x(ctx, frame_id, win_id, buffer_id, point_lisp) else {
+            continue;
+        };
+        let decision = compute_auto_hscroll_with_walk(
+            &trigger,
+            Some(walk),
+            column_width,
+            point_at_eol,
+            step_kind,
+        );
         let Some(new_hscroll) = decision else {
             continue;
         };
@@ -591,7 +628,7 @@ pub fn update_auto_hscroll_after_layout(ctx: &mut Context, frame_id: FrameId) ->
                 "auto-hscroll: win={:?} cursor_x={} point_x={} body_px={} {} -> {}",
                 win_id,
                 cursor_x.px(),
-                input.point_x.px(),
+                walk.px(),
                 body_px,
                 *hscroll,
                 new_hscroll,

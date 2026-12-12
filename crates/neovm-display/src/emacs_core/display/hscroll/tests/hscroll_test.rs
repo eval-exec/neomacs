@@ -15,20 +15,22 @@ fn centered(point_col: i64, text_cols: i64, h_margin: i64, cur_hscroll: i64) -> 
     let right_edge = text_cols - h_margin;
     let screen_col = point_col - cur_hscroll;
     AutoHscrollInput {
-        cursor_x: WindowX::new(screen_col),
+        trigger: AutoHscrollTrigger {
+            cursor_x: WindowX::new(screen_col),
+            body_px: text_cols,
+            gutter_px: 0,
+            h_margin_px: h_margin,
+            cur_hscroll,
+            min_hscroll: 0,
+            truncated_right: screen_col >= right_edge,
+            truncated_left: point_col >= right_edge,
+            // GNU's default `auto-hscroll-mode' is t, not `current-line', so
+            // `hscl' is false in every scenario that does not say otherwise.
+            hscrolling_current_line: false,
+            line_truncated: true,
+        },
         point_x: LineX::new(point_col),
-        body_px: text_cols,
-        gutter_px: 0,
-        h_margin_px: h_margin,
         column_width: FrameColumnWidth::new(1),
-        cur_hscroll,
-        min_hscroll: 0,
-        truncated_right: screen_col >= right_edge,
-        truncated_left: point_col >= right_edge,
-        // GNU's default `auto-hscroll-mode' is t, not `current-line', so `hscl'
-        // is false in every scenario that does not say otherwise.
-        hscrolling_current_line: false,
-        line_truncated: true,
         point_at_eol: false,
         step: HscrollStep::Center,
     }
@@ -114,7 +116,7 @@ fn reset_onto_short_line_back_to_zero() {
 fn reset_respects_min_hscroll_lower_bound() {
     // Same short line but min_hscroll = 30: never go below it.
     let mut input = centered(10, 160, 5, 220);
-    input.min_hscroll = 30;
+    input.trigger.min_hscroll = 30;
     assert_eq!(compute_auto_hscroll(&input), Some(30));
 }
 
@@ -124,7 +126,7 @@ fn eol_target_respects_min_hscroll_floor() {
     // EOL target, the floor wins. C-e on a 300-col line / 160-col window would
     // compute 300 - 156 = 144, but min_hscroll = 200 floors it to 200.
     let mut input = at_eol(300, 160, 5, 0);
-    input.min_hscroll = 200;
+    input.trigger.min_hscroll = 200;
     assert_eq!(compute_auto_hscroll(&input), Some(200));
 }
 
@@ -148,7 +150,7 @@ fn explicit_hscroll_survives_when_only_current_line_mode_would_reset() {
 #[test]
 fn current_line_mode_resets_the_same_short_line() {
     let mut input = centered(9, 40, 0, 2);
-    input.hscrolling_current_line = true;
+    input.trigger.hscrolling_current_line = true;
     assert_eq!(compute_auto_hscroll(&input), Some(0));
 }
 
@@ -189,7 +191,7 @@ fn left_margin_not_triggered_when_not_hscrolled() {
 #[test]
 fn wrapped_line_never_scrolls() {
     let mut input = centered(300, 160, 5, 0);
-    input.line_truncated = false;
+    input.trigger.line_truncated = false;
     assert_eq!(compute_auto_hscroll(&input), None);
 }
 
@@ -496,6 +498,27 @@ fn post_layout_decision_scrolls_a_right_margin_cursor() {
         row,
         (780, 2),
     );
+    // GNU STEP 7 re-walks the line to an infinite width; the inert
+    // `TextExtent` query answers with point's line x (780 px), not the
+    // matrix cursor's clamped 780. Without this walk the pass must skip the
+    // commit (`layout_busy_walk_keeps_hscroll_until_the_next_redisplay`).
+    let line_end = crate::window::WindowDisplaySnapshot {
+        rows: vec![crate::window::DisplayRowSnapshot {
+            row: 0,
+            start_buffer_pos: Some(LispCharPos1::new(1)),
+            end_buffer_pos: Some(LispCharPos1::new(60)),
+            end_x: 780,
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    ctx.install_window_layout_query(move |_eval, _frame, _window, _scope| {
+        crate::window::WindowLayoutQueryOutcome::Ready(crate::window::WindowLayoutQuery::new(
+            LispCharPos1::new(60),
+            Some(line_end.clone()),
+        ))
+    })
+    .expect("install the STEP 7 walk");
     let changed = update_auto_hscroll_after_layout(&mut ctx, frame_id);
     assert!(changed);
     // Center target = body/2 = 400 px; (780 - 400) / 10 = 38 columns.
@@ -529,4 +552,36 @@ fn post_layout_decision_ignores_a_wrapped_row() {
     );
     assert!(!update_auto_hscroll_after_layout(&mut ctx, frame_id));
     assert_eq!(window_hscroll(&ctx, frame_id, window_id), 0);
+}
+
+/// GNU STEP 7 always walks the line. A frontend whose inert `TextExtent`
+/// query cannot answer this cycle (`LayoutBusy`, `Unavailable`, `Failed`)
+/// must keep the window's hscroll and retry on the next redisplay instead of
+/// committing an amount derived from the clamped matrix cursor x.
+#[test]
+fn layout_busy_walk_keeps_hscroll_until_the_next_redisplay() {
+    let input = at_eol(300, 160, 5, 0);
+    assert!(auto_hscroll_triggered(&input.trigger));
+    // The walk produces GNU's 300 - (160 - 4) = 144 columns.
+    assert_eq!(
+        compute_auto_hscroll_with_walk(
+            &input.trigger,
+            Some(input.point_x),
+            input.column_width,
+            input.point_at_eol,
+            input.step,
+        ),
+        Some(144)
+    );
+    // LayoutBusy/Unavailable/Failed => no measured line x => no commit.
+    assert_eq!(
+        compute_auto_hscroll_with_walk(
+            &input.trigger,
+            None,
+            input.column_width,
+            input.point_at_eol,
+            input.step,
+        ),
+        None
+    );
 }

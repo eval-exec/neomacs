@@ -691,17 +691,6 @@ impl LineX {
     pub const fn px(self) -> i64 {
         self.0
     }
-
-    /// The line x implied by the produced matrix cursor when the unbounded
-    /// walk cannot run: `cursor.x + hscroll * FRAME_COLUMN_WIDTH`. Explicit
-    /// and named because it is the degraded path, not the STEP 7 answer.
-    pub fn from_window_x(window_x: WindowX, hscroll: i64, column_width: FrameColumnWidth) -> Self {
-        Self(
-            window_x
-                .px()
-                .saturating_add(hscroll.saturating_mul(column_width.px())),
-        )
-    }
 }
 
 /// One measured-motion request: all coordinates are in the source buffer,
