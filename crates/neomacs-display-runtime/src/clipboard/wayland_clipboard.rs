@@ -1,21 +1,27 @@
-//! Native Wayland `wl_data_device` + `zwp_primary_selection_device_v1`
-//! clipboard backend.
+//! Native Wayland `zwp_primary_selection_device_v1` backend and the pipe
+//! reader for Winit's single `wl_data_device`.
 //!
-//! Replaces `smithay-clipboard` so Neomacs matches GNU Emacs's selection
+//! Winit owns the only `wl_data_device` per seat. CLIPBOARD stores, disowns,
+//! ownership and the local-text fast path run on the display event-loop thread
+//! (`render_thread::command_processing`), and foreign `wl_data_source.send`
+//! requests are served by Winit's non-blocking writer. This worker reads only
+//! the focused offer Winit snapshots (`ClipboardOffer::start_receive`), owns
+//! PRIMARY, and pumps both through one poll loop.
+//!
+//! It replaces `smithay-clipboard` so Neomacs matches GNU Emacs's selection
 //! semantics (`src/pgtkselect.c` + `lisp/select.el`):
 //!
-//! * when this process owns the selection (an uncancelled source is live),
-//!   reads are served locally as plain verbatim text (`SelectionValue::Decoded`)
-//!   without a pipe round-trip (`lisp/term/neo-win.el` pairs that with the
-//!   stored Lisp string to preserve text properties and `eq` identity);
-//! * foreign selections transfer raw wire bytes (`SelectionValue::ForeignBytes`)
-//!   with no Rust-side universal-newline rewriting so Lisp decodes them with
-//!   `selection-coding-system`, `next-selection-coding-system`,
-//!   `inhibit-eol-conversion`, and GNU's `decode_eol` rules (#951);
+//! * foreign CLIPBOARD and PRIMARY selections transfer raw wire bytes
+//!   (`SelectionValue::ForeignBytes`) with no Rust-side universal-newline
+//!   rewriting so Lisp decodes them with `selection-coding-system`,
+//!   `next-selection-coding-system`, `inhibit-eol-conversion`, and GNU's
+//!   `decode_eol` rules (#951);
 //! * `wl_keyboard::enter` records the active seat alongside `has_focus` and
-//!   `latest_serial`, so clipboard stores work as soon as a window is focused;
-//! * both `CLIPBOARD` and `PRIMARY` support disowning (`set_selection(None)`)
-//!   and report `SelectionOwner::ThisProcess` while our source is live;
+//!   `latest_serial`; PRIMARY stores work as soon as a window is focused, and
+//!   the seat's `SeatKey` matches Winit's snapshot across independently bound
+//!   `wl_seat` proxies;
+//! * PRIMARY supports disowning (`set_selection(None)`) and reports
+//!   `SelectionOwner::ThisProcess` while its source is live;
 //! * reads and writes are multiplexed non-blockingly in one poll loop with
 //!   bounded per-turn budgets, size caps, and inactivity/total timeouts, so
 //!   self-paste never deadlocks and stalled or streaming foreign owners cannot
@@ -23,7 +29,7 @@
 
 use super::text_policy::{TextMime, TextRead};
 use crate::thread_comm::ClipboardSelection;
-use winit::platform::wayland::{ClipboardOffer, ClipboardReceiveBound, ClipboardReceiveError};
+use winit::platform::wayland::{ClipboardOffer, ClipboardReceiveError, SeatKey};
 
 use crossbeam_channel::{Receiver, Sender, TryRecvError};
 use neomacs_display_protocol::{SelectionOwner, SelectionValue};
@@ -38,11 +44,8 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use wayland_backend::client::{Backend, InvalidId, ObjectId, WaylandError};
-use wayland_client::protocol::{
-    wl_callback, wl_data_device, wl_data_device_manager, wl_data_offer, wl_data_source,
-    wl_keyboard, wl_pointer, wl_registry, wl_seat,
-};
+use wayland_backend::client::{Backend, ObjectId, WaylandError};
+use wayland_client::protocol::{wl_callback, wl_keyboard, wl_pointer, wl_registry, wl_seat};
 use wayland_client::{
     Connection, Dispatch, DispatchError, EventQueue, Proxy, QueueHandle, WEnum, delegate_noop,
     event_created_child,
@@ -126,7 +129,6 @@ enum WorkerCommand {
 
 enum PendingSync {
     Store {
-        selection: ClipboardSelection,
         candidate_id: Option<ObjectId>,
         reply: Sender<Result<(), String>>,
         deadline: Instant,
@@ -228,110 +230,78 @@ impl FocusTracker {
 }
 
 struct SeatEntry {
-    global_name: u32,
+    seat_key: SeatKey,
     seat: wl_seat::WlSeat,
     has_keyboard_capability: bool,
     keyboard: Option<wl_keyboard::WlKeyboard>,
     pointer: Option<wl_pointer::WlPointer>,
-    data_device: Option<wl_data_device::WlDataDevice>,
     primary_device: Option<zwp_primary_selection_device_v1::ZwpPrimarySelectionDeviceV1>,
     focus: FocusTracker,
-    pending_data_offers: Vec<wl_data_offer::WlDataOffer>,
-    selection_offer: Option<wl_data_offer::WlDataOffer>,
-    drag_offer: Option<wl_data_offer::WlDataOffer>,
     pending_primary_offers: Vec<zwp_primary_selection_offer_v1::ZwpPrimarySelectionOfferV1>,
     primary_offer: Option<zwp_primary_selection_offer_v1::ZwpPrimarySelectionOfferV1>,
 }
 
-/// CLIPBOARD read source.
-///
-/// [`ClipboardRead::Focused`] is transferred with [`ClipboardOffer::receive`],
-/// which reports a destroyed proxy as [`ClipboardReceiveError::Retired`].
-/// [`ClipboardRead::Secondary`] is the one fallback, and the path used when
-/// the snapshot is missing, dead, or for another seat. That request goes
-/// through [`Proxy::send_request`] so a dead id is not a zero-byte read.
-enum ClipboardRead {
-    Focused(ClipboardOffer),
-    Secondary(wl_data_offer::WlDataOffer, Vec<String>),
+#[derive(Debug)]
+enum ClipboardStartFailure {
+    Absence(TextRead),
+    Error(String),
 }
 
 impl SeatEntry {
-    fn new(global_name: u32, seat: wl_seat::WlSeat) -> Self {
+    fn new(seat_key: SeatKey, seat: wl_seat::WlSeat) -> Self {
         Self {
-            global_name,
+            seat_key,
             seat,
             has_keyboard_capability: false,
             keyboard: None,
             pointer: None,
-            data_device: None,
             primary_device: None,
             focus: FocusTracker::default(),
-            pending_data_offers: Vec::new(),
-            selection_offer: None,
-            drag_offer: None,
             pending_primary_offers: Vec::new(),
             primary_offer: None,
         }
     }
 
-    /// Weston (including WSLg) sends a selection to both devices but only
-    /// services the last offer. Reading the other can look like empty text.
-    ///
-    /// Winit snapshots the most recently focused seat before our display
-    /// sync. The snapshot carries that seat, and a snapshot for a different
-    /// seat is ignored. A selection the compositor has already sent, but
-    /// Winit has not dispatched, is not in the snapshot. On compositors that
-    /// notify both devices the secondary offer may then be newer. Closing
-    /// that window means reading only Winit's device; this worker still binds
-    /// a second `wl_data_device` so a retired snapshot can fall back once.
-    fn clipboard_offer(&self, focused: Option<ClipboardOffer>) -> Option<ClipboardRead> {
-        if let Some(focused) =
-            focused.filter(|snapshot| snapshot.is_alive() && snapshot.seat() == &self.seat.id())
-        {
-            return Some(ClipboardRead::Focused(focused));
-        }
-        let offer = self.selection_offer.as_ref()?;
-        let mimes = offer
-            .data::<OfferMimes>()
-            .map(OfferMimes::snapshot)
-            .unwrap_or_default();
-        Some(ClipboardRead::Secondary(offer.clone(), mimes))
+    fn matches_focused_snapshot(&self, snapshot: &ClipboardOffer) -> bool {
+        snapshot.is_alive() && snapshot.seat() == self.seat_key
     }
 
-    /// Send `wl_data_offer.receive` on this worker's offer.
+    /// Initiate a non-blocking CLIPBOARD receive pipe for the worker's
+    /// `active_reads` poll loop.
     ///
-    /// One request. `InvalidId` is not an empty selection: the caller already
-    /// used this offer as the fallback, or the snapshot was never alive.
-    fn receive_secondary(
+    /// Winit owns the only `wl_data_device`; its snapshot is the only reader.
+    /// A snapshot for another seat is a different selection we must not read,
+    /// and a snapshot that retired before `wl_data_offer.receive` was
+    /// marshaled is no longer observable. Neither is an empty selection.
+    fn start_clipboard_receive(
         &self,
-        offer: &wl_data_offer::WlDataOffer,
-        mime: TextMime,
-        writer: BorrowedFd<'_>,
-    ) -> Result<TextMime, TextRead> {
-        offer
-            .send_request(wl_data_offer::Request::Receive {
-                mime_type: mime.as_str().to_owned(),
-                fd: writer,
-            })
-            .map(|()| mime)
-            .map_err(|InvalidId| {
-                if self.selection_offer.is_none() {
-                    TextRead::NoSelection
-                } else {
-                    TextRead::NotObservable
-                }
-            })
-    }
-
-    fn clear_data_offers(&mut self) {
-        if let Some(offer) = self.selection_offer.take() {
-            offer.destroy();
+        focused: Option<ClipboardOffer>,
+    ) -> Result<(PipeReader, TextMime), ClipboardStartFailure> {
+        let Some(snapshot) = focused else {
+            return Err(ClipboardStartFailure::Absence(TextRead::NoSelection));
+        };
+        if !self.matches_focused_snapshot(&snapshot) {
+            return Err(ClipboardStartFailure::Absence(TextRead::NotObservable));
         }
-        if let Some(offer) = self.drag_offer.take() {
-            offer.destroy();
-        }
-        for offer in self.pending_data_offers.drain(..) {
-            offer.destroy();
+        let Some(mime) = TextMime::choose(snapshot.mime_types()) else {
+            return Err(ClipboardStartFailure::Absence(TextRead::TargetUnavailable));
+        };
+        let (reader, writer) = std::io::pipe().map_err(|err| {
+            ClipboardStartFailure::Error(format!("Wayland clipboard pipe: {err}"))
+        })?;
+        match snapshot.start_receive(mime.as_str(), writer.as_fd()) {
+            Ok(()) => {
+                // Only the selection owner may hold the write end, or EOF never arrives.
+                drop(writer);
+                Ok((reader, mime))
+            }
+            Err(ClipboardReceiveError::Retired) => {
+                drop((reader, writer));
+                Err(ClipboardStartFailure::Absence(TextRead::NotObservable))
+            }
+            Err(err) => Err(ClipboardStartFailure::Error(format!(
+                "Wayland clipboard receive: {err}"
+            ))),
         }
     }
 
@@ -347,13 +317,7 @@ impl SeatEntry {
     fn release_keyboard_resources(&mut self) {
         self.has_keyboard_capability = false;
         self.focus.on_keyboard_leave();
-        self.clear_data_offers();
         self.clear_primary_offers();
-        if let Some(device) = self.data_device.take()
-            && device.version() >= 2
-        {
-            device.release();
-        }
         if let Some(device) = self.primary_device.take() {
             device.destroy();
         }
@@ -509,12 +473,10 @@ impl<T: PartialEq> LiveSourceList<T> {
 struct WorkerState {
     connection: Connection,
     qh: QueueHandle<Self>,
-    data_device_manager: Option<wl_data_device_manager::WlDataDeviceManager>,
     primary_manager:
         Option<zwp_primary_selection_device_manager_v1::ZwpPrimarySelectionDeviceManagerV1>,
     seats: HashMap<ObjectId, SeatEntry>,
     latest_seat: Option<ObjectId>,
-    clipboard_sources: LiveSourceList<wl_data_source::WlDataSource>,
     primary_sources: LiveSourceList<zwp_primary_selection_source_v1::ZwpPrimarySelectionSourceV1>,
     next_source_token: u64,
     next_sync_id: u64,
@@ -529,11 +491,9 @@ impl WorkerState {
         Self {
             connection,
             qh,
-            data_device_manager: None,
             primary_manager: None,
             seats: HashMap::new(),
             latest_seat: None,
-            clipboard_sources: LiveSourceList::default(),
             primary_sources: LiveSourceList::default(),
             next_source_token: 1,
             next_sync_id: 1,
@@ -553,27 +513,18 @@ impl WorkerState {
         )
     }
 
-    /// Snapshot the current selection offer's MIME list on the active focused
+    /// Snapshot the primary selection offer's MIME list on the active focused
     /// seat: `None` means unfocused / unobservable; `Some(None)` means focused
     /// with no selection owner; `Some(Some(mimes))` means focused with a live
     /// selection offer advertising `mimes`.
-    fn focused_offer_mimes(&self, selection: ClipboardSelection) -> Option<Option<Vec<String>>> {
+    fn primary_offer_mimes(&self) -> Option<Option<Vec<String>>> {
         let seat = self.active_seat().ok()?;
-        let mimes = match selection {
-            ClipboardSelection::Clipboard => seat.selection_offer.as_ref().map(|offer| {
-                offer
-                    .data::<OfferMimes>()
-                    .map(OfferMimes::snapshot)
-                    .unwrap_or_default()
-            }),
-            ClipboardSelection::Primary => seat.primary_offer.as_ref().map(|offer| {
-                offer
-                    .data::<OfferMimes>()
-                    .map(OfferMimes::snapshot)
-                    .unwrap_or_default()
-            }),
-        };
-        Some(mimes)
+        Some(seat.primary_offer.as_ref().map(|offer| {
+            offer
+                .data::<OfferMimes>()
+                .map(OfferMimes::snapshot)
+                .unwrap_or_default()
+        }))
     }
 
     fn ensure_seat_devices(&mut self, seat_id: &ObjectId) {
@@ -582,11 +533,6 @@ impl WorkerState {
         };
         if !entry.has_keyboard_capability {
             return;
-        }
-        if entry.data_device.is_none()
-            && let Some(mgr) = &self.data_device_manager
-        {
-            entry.data_device = Some(mgr.get_data_device(&entry.seat, &self.qh, seat_id.clone()));
         }
         if entry.primary_device.is_none()
             && let Some(mgr) = &self.primary_manager
@@ -615,12 +561,6 @@ impl WorkerState {
         let _callback = self.connection.display().sync(&self.qh, SyncToken(id));
     }
 
-    fn push_clipboard_source(&mut self, source: wl_data_source::WlDataSource) {
-        self.clipboard_sources.push(source, |evicted| {
-            evicted.destroy();
-        });
-    }
-
     fn push_primary_source(
         &mut self,
         source: zwp_primary_selection_source_v1::ZwpPrimarySelectionSourceV1,
@@ -630,54 +570,38 @@ impl WorkerState {
         });
     }
 
-    fn reconcile_store_sync(&mut self, selection: ClipboardSelection, candidate_id: &ObjectId) {
-        let offer_mimes = self.focused_offer_mimes(selection);
+    fn reconcile_store_sync(&mut self, candidate_id: &ObjectId) {
+        let offer_mimes = self.primary_offer_mimes();
         let offer_slice = offer_mimes.as_ref().map(|opt| opt.as_deref());
-        match selection {
-            ClipboardSelection::Clipboard => {
-                self.clipboard_sources.reconcile_store_sync(
-                    |source| source.id() == *candidate_id,
-                    offer_slice,
-                    |source| source.data::<SourceText>().map(|d| d.marker_mime.as_str()),
-                    |rejected| rejected.destroy(),
-                );
-            }
-            ClipboardSelection::Primary => {
-                self.primary_sources.reconcile_store_sync(
-                    |source| source.id() == *candidate_id,
-                    offer_slice,
-                    |source| source.data::<SourceText>().map(|d| d.marker_mime.as_str()),
-                    |rejected| rejected.destroy(),
-                );
-            }
-        }
+        self.primary_sources.reconcile_store_sync(
+            |source| source.id() == *candidate_id,
+            offer_slice,
+            |source| source.data::<SourceText>().map(|d| d.marker_mime.as_str()),
+            |rejected| rejected.destroy(),
+        );
     }
 
-    /// Return our own plain text when the compositor's live selection offer on
+    /// Return our own PRIMARY text when the compositor's live primary offer on
     /// the focused seat advertises one of our sources' private marker MIMEs
     /// (`lisp/term/neo-win.el` pairs this with the stored Lisp string to
     /// preserve text properties and `eq` identity).
     ///
     /// Checking the compositor's live offer marker proves this source is the
     /// active selection rather than a silently rejected `set_selection`.
-    fn owned_local_text(&self, selection: ClipboardSelection) -> Option<String> {
-        let offer_mimes = self.focused_offer_mimes(selection)??;
-        match selection {
-            ClipboardSelection::Clipboard => self
-                .clipboard_sources
-                .find_by_marker(&offer_mimes, |source| {
-                    source.data::<SourceText>().map(|d| d.marker_mime.as_str())
-                })
-                .and_then(|source| source.data::<SourceText>())
-                .map(|data| data.text.as_ref().to_owned()),
-            ClipboardSelection::Primary => self
-                .primary_sources
-                .find_by_marker(&offer_mimes, |source| {
-                    source.data::<SourceText>().map(|d| d.marker_mime.as_str())
-                })
-                .and_then(|source| source.data::<SourceText>())
-                .map(|data| data.text.as_ref().to_owned()),
-        }
+    fn owned_local_primary_text(&self) -> Option<String> {
+        let seat = self.active_seat().ok()?;
+        let offer_mimes = seat.primary_offer.as_ref().map(|offer| {
+            offer
+                .data::<OfferMimes>()
+                .map(OfferMimes::snapshot)
+                .unwrap_or_default()
+        })?;
+        self.primary_sources
+            .find_by_marker(&offer_mimes, |source| {
+                source.data::<SourceText>().map(|d| d.marker_mime.as_str())
+            })
+            .and_then(|source| source.data::<SourceText>())
+            .map(|data| data.text.as_ref().to_owned())
     }
 
     fn handle_store(
@@ -686,9 +610,18 @@ impl WorkerState {
         text: Option<String>,
         reply: Sender<Result<(), String>>,
     ) {
+        if matches!(selection, ClipboardSelection::Clipboard) {
+            // Winit owns the only `wl_data_device`; the display event-loop
+            // thread performs CLIPBOARD stores and disowns through
+            // `ActiveEventLoop::set_clipboard`/`clear_clipboard`.
+            let _ = reply.send(Err(
+                "CLIPBOARD stores run on the display event loop".to_owned()
+            ));
+            return;
+        }
         let Ok(seat) = self.active_seat() else {
             if text.is_none() {
-                self.destroy_sources(selection);
+                self.primary_sources.drain_all(|source| source.destroy());
             }
             // Wayland forbids claiming a selection without seat focus. Match
             // previous non-erroring behaviour when unfocused so startup or
@@ -699,130 +632,61 @@ impl WorkerState {
         let serial = seat.focus.latest_serial;
         let seat_id = seat.seat.id();
 
-        match (selection, text) {
-            (ClipboardSelection::Clipboard, Some(text)) => {
-                let Some(mgr) = self.data_device_manager.clone() else {
-                    let _ = reply.send(Err(
-                        "Wayland compositor does not advertise wl_data_device_manager".to_owned(),
-                    ));
-                    return;
-                };
-                let Some(device) = self
-                    .seats
-                    .get(&seat_id)
-                    .and_then(|seat| seat.data_device.clone())
-                else {
-                    let _ = reply.send(Err("Wayland seat has no wl_data_device".to_owned()));
-                    return;
-                };
-                let text: Arc<str> = Arc::from(text);
-                let marker_mime = self.next_marker_mime();
-                let source = mgr.create_data_source(
-                    &self.qh,
-                    SourceText {
-                        text,
-                        marker_mime: marker_mime.clone(),
-                    },
-                );
-                for mime in TextMime::ALL {
-                    source.offer(mime.as_str().to_owned());
-                }
-                source.offer(marker_mime);
-                let candidate_id = source.id();
-                device.set_selection(Some(&source), serial);
-                self.push_clipboard_source(source);
-                self.queue_sync(PendingSync::Store {
-                    selection: ClipboardSelection::Clipboard,
-                    candidate_id: Some(candidate_id),
-                    reply,
-                    deadline: Instant::now() + TRANSFER_IDLE_TIMEOUT,
-                });
+        if let Some(text) = text {
+            let Some(mgr) = self.primary_manager.clone() else {
+                let _ = reply.send(Err(
+                    "Wayland compositor does not advertise zwp_primary_selection_device_manager_v1"
+                        .to_owned(),
+                ));
+                return;
+            };
+            let Some(device) = self
+                .seats
+                .get(&seat_id)
+                .and_then(|seat| seat.primary_device.clone())
+            else {
+                let _ = reply.send(Err(
+                    "Wayland seat has no primary-selection device".to_owned()
+                ));
+                return;
+            };
+            let text: Arc<str> = Arc::from(text);
+            let marker_mime = self.next_marker_mime();
+            let source = mgr.create_source(
+                &self.qh,
+                SourceText {
+                    text,
+                    marker_mime: marker_mime.clone(),
+                },
+            );
+            for mime in TextMime::ALL {
+                source.offer(mime.as_str().to_owned());
             }
-            (ClipboardSelection::Clipboard, None) => {
-                if let Some(device) = self
-                    .seats
-                    .get(&seat_id)
-                    .and_then(|seat| seat.data_device.as_ref())
-                {
-                    device.set_selection(None, serial);
-                }
-                self.destroy_sources(ClipboardSelection::Clipboard);
-                self.queue_sync(PendingSync::Store {
-                    selection: ClipboardSelection::Clipboard,
-                    candidate_id: None,
-                    reply,
-                    deadline: Instant::now() + TRANSFER_IDLE_TIMEOUT,
-                });
-            }
-            (ClipboardSelection::Primary, Some(text)) => {
-                let Some(mgr) = self.primary_manager.clone() else {
-                    let _ = reply.send(Err(
-                        "Wayland compositor does not advertise zwp_primary_selection_device_manager_v1"
-                            .to_owned(),
-                    ));
-                    return;
-                };
-                let Some(device) = self
-                    .seats
-                    .get(&seat_id)
-                    .and_then(|seat| seat.primary_device.clone())
-                else {
-                    let _ = reply.send(Err(
-                        "Wayland seat has no primary-selection device".to_owned()
-                    ));
-                    return;
-                };
-                let text: Arc<str> = Arc::from(text);
-                let marker_mime = self.next_marker_mime();
-                let source = mgr.create_source(
-                    &self.qh,
-                    SourceText {
-                        text,
-                        marker_mime: marker_mime.clone(),
-                    },
-                );
-                for mime in TextMime::ALL {
-                    source.offer(mime.as_str().to_owned());
-                }
-                source.offer(marker_mime);
-                let candidate_id = source.id();
-                device.set_selection(Some(&source), serial);
-                self.push_primary_source(source);
-                self.queue_sync(PendingSync::Store {
-                    selection: ClipboardSelection::Primary,
-                    candidate_id: Some(candidate_id),
-                    reply,
-                    deadline: Instant::now() + TRANSFER_IDLE_TIMEOUT,
-                });
-            }
-            (ClipboardSelection::Primary, None) => {
-                if let Some(device) = self
-                    .seats
-                    .get(&seat_id)
-                    .and_then(|seat| seat.primary_device.as_ref())
-                {
-                    device.set_selection(None, serial);
-                }
-                self.destroy_sources(ClipboardSelection::Primary);
-                self.queue_sync(PendingSync::Store {
-                    selection: ClipboardSelection::Primary,
-                    candidate_id: None,
-                    reply,
-                    deadline: Instant::now() + TRANSFER_IDLE_TIMEOUT,
-                });
-            }
+            source.offer(marker_mime);
+            let candidate_id = source.id();
+            device.set_selection(Some(&source), serial);
+            self.push_primary_source(source);
+            self.queue_sync(PendingSync::Store {
+                candidate_id: Some(candidate_id),
+                reply,
+                deadline: Instant::now() + TRANSFER_IDLE_TIMEOUT,
+            });
+            return;
         }
-    }
 
-    fn destroy_sources(&mut self, selection: ClipboardSelection) {
-        match selection {
-            ClipboardSelection::Clipboard => {
-                self.clipboard_sources.drain_all(|source| source.destroy());
-            }
-            ClipboardSelection::Primary => {
-                self.primary_sources.drain_all(|source| source.destroy());
-            }
+        if let Some(device) = self
+            .seats
+            .get(&seat_id)
+            .and_then(|seat| seat.primary_device.as_ref())
+        {
+            device.set_selection(None, serial);
         }
+        self.primary_sources.drain_all(|source| source.destroy());
+        self.queue_sync(PendingSync::Store {
+            candidate_id: None,
+            reply,
+            deadline: Instant::now() + TRANSFER_IDLE_TIMEOUT,
+        });
     }
 
     fn start_load(
@@ -832,118 +696,58 @@ impl WorkerState {
         reply: Sender<Result<TextRead, String>>,
     ) {
         // Because `Load` ran a `wl_display.sync` round-trip first, any
-        // compositor `cancelled` event for a selection taken by another client
-        // has already been dispatched.  If our own source is still live, serve
-        // its verbatim text locally without a pipe transfer.
-        if let Some(local) = self.owned_local_text(selection) {
+        // compositor `cancelled` event for PRIMARY taken by another client has
+        // already been dispatched. If our own PRIMARY source is still live,
+        // serve its verbatim text locally without a pipe transfer. CLIPBOARD
+        // local ownership is answered on the display event-loop thread from
+        // Winit's data-transfer state.
+        if matches!(selection, ClipboardSelection::Primary)
+            && let Some(local) = self.owned_local_primary_text()
+        {
             let _ = reply.send(Ok(TextRead::Text(SelectionValue::Decoded(local))));
             return;
         }
 
-        let seat = match self.active_seat() {
-            Ok(seat) => seat,
-            Err(absence) => {
-                let _ = reply.send(Ok(absence));
-                return;
-            }
-        };
-
         let (reader, mime) = match selection {
             ClipboardSelection::Clipboard => {
-                if self.data_device_manager.is_none() || seat.data_device.is_none() {
-                    let _ = reply.send(Err("Wayland CLIPBOARD is not supported".to_owned()));
+                // The snapshot names the seat Winit observed. Match it to this
+                // worker's seat proxy by registry global, without requiring the
+                // worker's own keyboard focus: Winit is the authority on which
+                // seat is focused, and its snapshot already dispatched.
+                let Some(snapshot) = focused else {
+                    let _ = reply.send(Ok(TextRead::NoSelection));
                     return;
+                };
+                let Some(seat) = self
+                    .seats
+                    .values()
+                    .find(|seat| seat.matches_focused_snapshot(&snapshot))
+                else {
+                    // Another seat or an offer that retired before the
+                    // request: not observable from this worker.
+                    let _ = reply.send(Ok(TextRead::NotObservable));
+                    return;
+                };
+                match seat.start_clipboard_receive(Some(snapshot)) {
+                    Ok((reader, mime)) => (reader, mime),
+                    Err(ClipboardStartFailure::Absence(absence)) => {
+                        let _ = reply.send(Ok(absence));
+                        return;
+                    }
+                    Err(ClipboardStartFailure::Error(err)) => {
+                        let _ = reply.send(Err(err));
+                        return;
+                    }
                 }
-                // A focused snapshot is read with `ClipboardOffer::receive`.
-                // That call blocks this worker until the bound. It flushes
-                // Winit's connection and does not dispatch this queue.
-                // `Ok([])` is an empty selection. `TimedOut`, `Exceeded`, and
-                // `Io` are failures. Only `Retired` falls back, once, onto a
-                // different offer via `send_request`.
-                let (offer, mimes) = match seat.clipboard_offer(focused) {
-                    None => {
-                        let _ = reply.send(Ok(TextRead::NoSelection));
-                        return;
-                    }
-                    Some(ClipboardRead::Secondary(offer, mimes)) => (offer, mimes),
-                    Some(ClipboardRead::Focused(snapshot)) => {
-                        let Some(mime) = TextMime::choose(snapshot.mime_types()) else {
-                            let _ = reply.send(Ok(TextRead::TargetUnavailable));
-                            return;
-                        };
-                        let bound = ClipboardReceiveBound {
-                            max_bytes: MAX_SELECTION_BYTES,
-                            idle: TRANSFER_IDLE_TIMEOUT,
-                            total: MAX_TRANSFER_DURATION,
-                        };
-                        match snapshot.receive(mime.as_str(), bound) {
-                            Ok(bytes) => {
-                                let _ =
-                                    reply.send(Ok(TextRead::Text(mime.into_foreign_value(bytes))));
-                                return;
-                            }
-                            Err(ClipboardReceiveError::Retired) => {
-                                let Some(ClipboardRead::Secondary(offer, mimes)) =
-                                    seat.clipboard_offer(None)
-                                else {
-                                    let _ = reply.send(Ok(TextRead::NoSelection));
-                                    return;
-                                };
-                                // The same id is already dead. A second request
-                                // on it would not be a different device.
-                                if offer.id() == snapshot.offer_id() {
-                                    let _ = reply.send(Ok(TextRead::NotObservable));
-                                    return;
-                                }
-                                (offer, mimes)
-                            }
-                            Err(ClipboardReceiveError::TimedOut) => {
-                                let _ = reply
-                                    .send(Err("Wayland clipboard transfer timed out".to_owned()));
-                                return;
-                            }
-                            Err(ClipboardReceiveError::Exceeded) => {
-                                let _ = reply.send(Err(
-                                    "Wayland clipboard transfer exceeded size limit".to_owned(),
-                                ));
-                                return;
-                            }
-                            Err(ClipboardReceiveError::Io(err)) => {
-                                let _ =
-                                    reply.send(Err(format!("Wayland clipboard receive: {err}")));
-                                return;
-                            }
-                            Err(err) => {
-                                let _ =
-                                    reply.send(Err(format!("Wayland clipboard receive: {err}")));
-                                return;
-                            }
-                        }
-                    }
-                };
-                let Some(mime) = TextMime::choose(&mimes) else {
-                    let _ = reply.send(Ok(TextRead::TargetUnavailable));
-                    return;
-                };
-                let (reader, writer) = match std::io::pipe() {
-                    Ok(pair) => pair,
-                    Err(err) => {
-                        let _ = reply.send(Err(format!("Wayland clipboard pipe: {err}")));
-                        return;
-                    }
-                };
-                let mime = match seat.receive_secondary(&offer, mime, writer.as_fd()) {
-                    Ok(mime) => mime,
+            }
+            ClipboardSelection::Primary => {
+                let seat = match self.active_seat() {
+                    Ok(seat) => seat,
                     Err(absence) => {
                         let _ = reply.send(Ok(absence));
                         return;
                     }
                 };
-                // Only the selection owner may hold the write end, or EOF never arrives.
-                drop(writer);
-                (reader, mime)
-            }
-            ClipboardSelection::Primary => {
                 if self.primary_manager.is_none() || seat.primary_device.is_none() {
                     let _ = reply.send(Err("Wayland PRIMARY is not supported".to_owned()));
                     return;
@@ -988,32 +792,30 @@ impl WorkerState {
         });
     }
 
-    /// Wayland selection ownership classification.
+    /// Wayland PRIMARY ownership classification.
     ///
-    /// When a focused seat has a live selection offer, match its advertised
+    /// When a focused seat has a live primary offer, match its advertised
     /// MIMEs against our sources' private per-source marker MIMEs so a silently
     /// rejected `set_selection` (even a first store with no earlier source) can
-    /// never be mistaken for `ThisProcess`.  When unfocused, fall back to
+    /// never be mistaken for `ThisProcess`. When unfocused, fall back to
     /// `Unknown` unless a live uncancelled source exists.
+    ///
+    /// CLIPBOARD ownership is answered on the display event-loop thread from
+    /// Winit's data-transfer state; this worker has no CLIPBOARD source.
     fn current_owner(&self, selection: ClipboardSelection) -> SelectionOwner {
-        if let Some(offer_opt) = self.focused_offer_mimes(selection) {
+        if matches!(selection, ClipboardSelection::Clipboard) {
+            return SelectionOwner::Unknown;
+        }
+        if let Some(offer_opt) = self.primary_offer_mimes() {
             return match offer_opt {
                 None => SelectionOwner::None,
                 Some(mimes) => {
-                    let is_ours = match selection {
-                        ClipboardSelection::Clipboard => self
-                            .clipboard_sources
-                            .find_by_marker(&mimes, |source| {
-                                source.data::<SourceText>().map(|d| d.marker_mime.as_str())
-                            })
-                            .is_some(),
-                        ClipboardSelection::Primary => self
-                            .primary_sources
-                            .find_by_marker(&mimes, |source| {
-                                source.data::<SourceText>().map(|d| d.marker_mime.as_str())
-                            })
-                            .is_some(),
-                    };
+                    let is_ours = self
+                        .primary_sources
+                        .find_by_marker(&mimes, |source| {
+                            source.data::<SourceText>().map(|d| d.marker_mime.as_str())
+                        })
+                        .is_some();
                     if is_ours {
                         SelectionOwner::ThisProcess
                     } else {
@@ -1022,11 +824,7 @@ impl WorkerState {
                 }
             };
         }
-        let owns_source = match selection {
-            ClipboardSelection::Clipboard => !self.clipboard_sources.is_empty(),
-            ClipboardSelection::Primary => !self.primary_sources.is_empty(),
-        };
-        if owns_source {
+        if !self.primary_sources.is_empty() {
             SelectionOwner::ThisProcess
         } else {
             SelectionOwner::Unknown
@@ -1091,15 +889,13 @@ impl WorkerState {
             }
         }
         self.active_writes.clear();
-        self.destroy_sources(ClipboardSelection::Clipboard);
-        self.destroy_sources(ClipboardSelection::Primary);
+        self.primary_sources.drain_all(|source| source.destroy());
         for (_, mut seat) in self.seats.drain() {
             seat.destroy_all();
         }
         if let Some(mgr) = self.primary_manager.take() {
             mgr.destroy();
         }
-        self.data_device_manager = None;
         let _ = self.connection.flush();
     }
 }
@@ -1119,21 +915,7 @@ impl Dispatch<wl_registry::WlRegistry, ()> for WorkerState {
                 interface,
                 version,
             } => {
-                if interface == wl_data_device_manager::WlDataDeviceManager::interface().name
-                    && state.data_device_manager.is_none()
-                {
-                    let mgr = registry.bind::<wl_data_device_manager::WlDataDeviceManager, _, _>(
-                        name,
-                        version.min(3),
-                        qh,
-                        (),
-                    );
-                    state.data_device_manager = Some(mgr);
-                    let seat_ids: Vec<ObjectId> = state.seats.keys().cloned().collect();
-                    for seat_id in seat_ids {
-                        state.ensure_seat_devices(&seat_id);
-                    }
-                } else if interface
+                if interface
                     == zwp_primary_selection_device_manager_v1::ZwpPrimarySelectionDeviceManagerV1::interface()
                         .name
                     && state.primary_manager.is_none()
@@ -1151,14 +933,17 @@ impl Dispatch<wl_registry::WlRegistry, ()> for WorkerState {
                 } else if interface == wl_seat::WlSeat::interface().name {
                     let seat = registry.bind::<wl_seat::WlSeat, _, _>(name, version.min(5), qh, ());
                     let seat_id = seat.id();
-                    state.seats.insert(seat_id, SeatEntry::new(name, seat));
+                    state
+                        .seats
+                        .insert(seat_id, SeatEntry::new(SeatKey::from_global_name(name), seat));
                 }
             }
             wl_registry::Event::GlobalRemove { name } => {
+                let removed_key = SeatKey::from_global_name(name);
                 let removed_id = state
                     .seats
                     .iter()
-                    .find_map(|(id, entry)| (entry.global_name == name).then(|| id.clone()));
+                    .find_map(|(id, entry)| (entry.seat_key == removed_key).then(|| id.clone()));
                 if let Some(seat_id) = removed_id {
                     if let Some(mut seat) = state.seats.remove(&seat_id) {
                         seat.destroy_all();
@@ -1173,7 +958,6 @@ impl Dispatch<wl_registry::WlRegistry, ()> for WorkerState {
     }
 }
 
-delegate_noop!(WorkerState: ignore wl_data_device_manager::WlDataDeviceManager);
 delegate_noop!(
     WorkerState: ignore zwp_primary_selection_device_manager_v1::ZwpPrimarySelectionDeviceManagerV1
 );
@@ -1192,13 +976,12 @@ impl Dispatch<wl_callback::WlCallback, SyncToken> for WorkerState {
         {
             match pending {
                 PendingSync::Store {
-                    selection,
                     candidate_id,
                     reply,
                     ..
                 } => {
                     if let Some(candidate_id) = candidate_id {
-                        state.reconcile_store_sync(selection, &candidate_id);
+                        state.reconcile_store_sync(&candidate_id);
                     }
                     let _ = reply.send(Ok(()));
                 }
@@ -1306,91 +1089,6 @@ impl Dispatch<wl_pointer::WlPointer, ObjectId> for WorkerState {
             wl_pointer::Event::Button { serial, .. } | wl_pointer::Event::Enter { serial, .. } => {
                 seat.focus.on_input_serial(serial);
                 state.latest_seat = Some(seat_id.clone());
-            }
-            _ => {}
-        }
-    }
-}
-
-impl Dispatch<wl_data_device::WlDataDevice, ObjectId> for WorkerState {
-    fn event(
-        state: &mut Self,
-        _: &wl_data_device::WlDataDevice,
-        event: wl_data_device::Event,
-        seat_id: &ObjectId,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-        let Some(seat) = state.seats.get_mut(seat_id) else {
-            return;
-        };
-        match event {
-            wl_data_device::Event::DataOffer { id } => {
-                seat.pending_data_offers.push(id);
-            }
-            wl_data_device::Event::Enter { id, .. } => {
-                if let Some(old) = seat.drag_offer.take() {
-                    old.destroy();
-                }
-                if let Some(offer) = id {
-                    seat.pending_data_offers.retain(|pending| pending != &offer);
-                    seat.drag_offer = Some(offer);
-                }
-            }
-            wl_data_device::Event::Leave => {
-                if let Some(old) = seat.drag_offer.take() {
-                    old.destroy();
-                }
-            }
-            wl_data_device::Event::Selection { id } => {
-                if let Some(old) = seat.selection_offer.take() {
-                    old.destroy();
-                }
-                if let Some(offer) = id {
-                    seat.pending_data_offers.retain(|pending| pending != &offer);
-                    seat.selection_offer = Some(offer);
-                }
-            }
-            _ => {}
-        }
-    }
-
-    event_created_child!(WorkerState, wl_data_device::WlDataDevice, [
-        wl_data_device::EVT_DATA_OFFER_OPCODE => (wl_data_offer::WlDataOffer, OfferMimes::default()),
-    ]);
-}
-
-impl Dispatch<wl_data_offer::WlDataOffer, OfferMimes> for WorkerState {
-    fn event(
-        _: &mut Self,
-        _: &wl_data_offer::WlDataOffer,
-        event: wl_data_offer::Event,
-        mimes: &OfferMimes,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-        if let wl_data_offer::Event::Offer { mime_type } = event {
-            mimes.push(mime_type);
-        }
-    }
-}
-
-impl Dispatch<wl_data_source::WlDataSource, SourceText> for WorkerState {
-    fn event(
-        state: &mut Self,
-        source: &wl_data_source::WlDataSource,
-        event: wl_data_source::Event,
-        data: &SourceText,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-        match event {
-            wl_data_source::Event::Send { mime_type, fd } => {
-                state.start_write(Arc::clone(&data.text), fd, &mime_type);
-            }
-            wl_data_source::Event::Cancelled => {
-                state.clipboard_sources.on_cancelled(source);
-                source.destroy();
             }
             _ => {}
         }
@@ -1626,17 +1324,25 @@ fn run_worker(connection: Connection, commands: Receiver<WorkerCommand>, mut wak
 
     let _registry = connection.display().get_registry(&qh, ());
     // Roundtrip twice so initial globals and initial wl_seat capabilities
-    // (keyboard + data_device + primary_device) are bound before handling
-    // requests.
+    // (keyboard + primary_device) are bound before handling requests.
     if queue.roundtrip(&mut state).is_err() || queue.roundtrip(&mut state).is_err() {
         state.shutdown_cleanup("Wayland clipboard initialization failed");
         return;
     }
 
+    run_worker_loop(&mut queue, &mut state, commands, &mut wake_rx);
+}
+
+fn run_worker_loop(
+    queue: &mut EventQueue<WorkerState>,
+    state: &mut WorkerState,
+    commands: Receiver<WorkerCommand>,
+    wake_rx: &mut PipeReader,
+) {
     let mut exit_reason = "Wayland clipboard worker stopped".to_owned();
 
     loop {
-        drain_wake_pipe(&mut wake_rx);
+        drain_wake_pipe(wake_rx);
         loop {
             match commands.try_recv() {
                 Ok(WorkerCommand::Store {
@@ -1678,7 +1384,7 @@ fn run_worker(connection: Connection, commands: Receiver<WorkerCommand>, mut wak
             break;
         }
 
-        if let Err(err) = dispatch_all_pending(&mut queue, &mut state) {
+        if let Err(err) = dispatch_all_pending(queue, state) {
             exit_reason = err;
             break;
         }
@@ -1692,7 +1398,7 @@ fn run_worker(connection: Connection, commands: Receiver<WorkerCommand>, mut wak
             .active_writes
             .retain_mut(|write| pump_write(write, now) == TransferStep::Pending);
 
-        if let Err(err) = flush_queue(&queue) {
+        if let Err(err) = flush_queue(queue) {
             exit_reason = err;
             break;
         }
@@ -1714,7 +1420,7 @@ fn run_worker(connection: Connection, commands: Receiver<WorkerCommand>, mut wak
             let mut pollfds =
                 Vec::with_capacity(2 + state.active_reads.len() + state.active_writes.len());
             pollfds.push(PollFd::new(&conn_fd, PollFlags::IN));
-            pollfds.push(PollFd::new(&wake_rx, PollFlags::IN));
+            pollfds.push(PollFd::new(wake_rx, PollFlags::IN));
             for read in &state.active_reads {
                 pollfds.push(PollFd::new(&read.reader, PollFlags::IN));
             }

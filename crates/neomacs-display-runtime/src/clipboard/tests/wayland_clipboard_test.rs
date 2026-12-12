@@ -2,6 +2,22 @@
 
 use super::*;
 use std::os::fd::OwnedFd;
+use wayland_client::protocol::wl_data_offer;
+
+// Production snapshots come from Winit's device, so the worker never receives
+// `wl_data_offer` events. The fixtures still bind a live offer proxy to build
+// a `ClipboardOffer`; its events have no meaning here.
+impl Dispatch<wl_data_offer::WlDataOffer, OfferMimes> for WorkerState {
+    fn event(
+        _: &mut Self,
+        _: &wl_data_offer::WlDataOffer,
+        _: wl_data_offer::Event,
+        _: &OfferMimes,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
 
 fn pipe_transfer(
     mime: TextMime,
@@ -338,172 +354,236 @@ fn live_source_list_marker_reconcile_handles_first_store_rejection_and_never_evi
     assert!(list.is_empty());
 }
 
-// Two live client proxies with different text MIME types. Keep the peer
+// Two separately bound `wl_seat` proxies for the same registry global (Winit's
+// and this worker's) plus a live `wl_data_offer` to snapshot. Keep the peer
 // socket open so it can hold a file descriptor sent by the client.
-fn clipboard_offers() -> (
-    SeatEntry,
-    Connection,
-    wl_data_offer::WlDataOffer,
-    wl_registry::WlRegistry,
-    EventQueue<WorkerState>,
-    std::os::unix::net::UnixStream,
-) {
+struct OfferFixture {
+    seat: SeatEntry,
+    connection: Connection,
+    offer: wl_data_offer::WlDataOffer,
+    _winit_seat: wl_seat::WlSeat,
+    _registry: wl_registry::WlRegistry,
+    _queue: EventQueue<WorkerState>,
+    _server: std::os::unix::net::UnixStream,
+}
+
+fn offer_fixture(global: u32) -> OfferFixture {
     let (client, server) = std::os::unix::net::UnixStream::pair().unwrap();
     let connection = Connection::from_socket(client).unwrap();
     let queue = connection.new_event_queue::<WorkerState>();
     let qh = queue.handle();
     let registry = connection.display().get_registry(&qh, ());
-    let mut seat = SeatEntry::new(1, registry.bind(1, 1, &qh, ()));
-    let mimes = OfferMimes::default();
-    mimes.push("text/plain".into());
-    let secondary = registry.bind::<wl_data_offer::WlDataOffer, _, _>(2, 1, &qh, mimes);
-    seat.selection_offer = Some(secondary);
-    let focused =
-        registry.bind::<wl_data_offer::WlDataOffer, _, _>(3, 1, &qh, OfferMimes::default());
-    (seat, connection, focused, registry, queue, server)
+    let worker_seat = registry.bind::<wl_seat::WlSeat, _, _>(global, 1, &qh, ());
+    let winit_seat = registry.bind::<wl_seat::WlSeat, _, _>(global, 1, &qh, ());
+    assert_ne!(
+        worker_seat.id(),
+        winit_seat.id(),
+        "production binds separate wl_seat proxies on Winit and worker queues"
+    );
+    let seat = SeatEntry::new(SeatKey::from_global_name(global), worker_seat);
+    let offer = registry.bind::<wl_data_offer::WlDataOffer, _, _>(3, 1, &qh, OfferMimes::default());
+    OfferFixture {
+        seat,
+        connection,
+        offer,
+        _winit_seat: winit_seat,
+        _registry: registry,
+        _queue: queue,
+        _server: server,
+    }
 }
 
 fn focused_snapshot(
     connection: &Connection,
     offer: &wl_data_offer::WlDataOffer,
-    seat: &SeatEntry,
+    seat_key: SeatKey,
 ) -> ClipboardOffer {
     ClipboardOffer::from_live_offer(
         connection.clone(),
         offer.clone(),
         vec!["text/plain;charset=utf-8".into()],
-        seat.seat.id(),
+        seat_key,
     )
 }
 
-#[test]
-fn focused_clipboard_offer_takes_precedence_over_the_secondary_device() {
-    let (seat, connection, raw, _registry, _queue, _server) = clipboard_offers();
-    let secondary = seat.selection_offer.as_ref().unwrap().clone();
-
-    let ClipboardRead::Focused(chosen) = seat
-        .clipboard_offer(Some(focused_snapshot(&connection, &raw, &seat)))
-        .unwrap()
-    else {
-        panic!("a live snapshot for this seat is the focused offer");
-    };
-    assert_eq!(chosen.offer_id(), raw.id());
-    assert_eq!(
-        TextMime::choose(chosen.mime_types()),
-        Some(TextMime::TextPlainUtf8)
-    );
-
-    // A new selection can retire the snapshot while the request is queued.
-    raw.destroy();
-    for stale_or_missing in [Some(focused_snapshot(&connection, &raw, &seat)), None] {
-        let ClipboardRead::Secondary(offer, types) =
-            seat.clipboard_offer(stale_or_missing).unwrap()
-        else {
-            panic!("a retired or missing snapshot uses the secondary device");
-        };
-        assert_eq!(offer.id(), secondary.id());
-        assert_eq!(TextMime::choose(&types), Some(TextMime::TextPlain));
+fn receive_absence(seat: &SeatEntry, focused: Option<ClipboardOffer>) -> TextRead {
+    match seat.start_clipboard_receive(focused) {
+        Ok(_) => panic!("expected an absence, not a started transfer"),
+        Err(ClipboardStartFailure::Absence(absence)) => absence,
+        Err(ClipboardStartFailure::Error(err)) => panic!("expected an absence, got: {err}"),
     }
 }
 
 #[test]
-fn focused_offer_for_another_seat_uses_the_secondary_device() {
-    let (seat, connection, raw, registry, queue, _server) = clipboard_offers();
-    let qh = queue.handle();
-    let other = registry.bind::<wl_seat::WlSeat, _, _>(4, 1, &qh, ());
-    let foreign = ClipboardOffer::from_live_offer(
-        connection,
-        raw,
-        vec!["text/plain;charset=utf-8".into()],
-        other.id(),
+fn focused_clipboard_offer_matches_distinct_seat_proxy_for_same_global() {
+    let fixture = offer_fixture(1);
+    let snapshot = focused_snapshot(&fixture.connection, &fixture.offer, fixture.seat.seat_key);
+    // A live snapshot for the same registry global is readable even though
+    // Winit's `wl_seat` proxy id differs from the worker's.
+    let (reader, mime) = fixture
+        .seat
+        .start_clipboard_receive(Some(snapshot))
+        .expect("the focused offer starts a non-blocking transfer");
+    assert_eq!(mime, TextMime::TextPlainUtf8);
+    drop(reader);
+}
+
+#[test]
+fn snapshot_for_another_seat_global_is_not_read() {
+    let fixture = offer_fixture(1);
+    let foreign = focused_snapshot(
+        &fixture.connection,
+        &fixture.offer,
+        SeatKey::from_global_name(4),
     );
     assert!(foreign.is_alive());
-
-    let ClipboardRead::Secondary(offer, types) = seat.clipboard_offer(Some(foreign)).unwrap()
-    else {
-        panic!("a snapshot for another seat is not this worker's focused offer");
-    };
-    assert_eq!(offer.id(), seat.selection_offer.unwrap().id());
-    assert_eq!(TextMime::choose(&types), Some(TextMime::TextPlain));
+    assert_eq!(
+        receive_absence(&fixture.seat, Some(foreign)),
+        TextRead::NotObservable
+    );
 }
 
 #[test]
-fn focused_offer_retired_after_selection_retries_the_secondary_receive() {
-    let (seat, connection, raw, _registry, _queue, _server) = clipboard_offers();
-    let snapshot = focused_snapshot(&connection, &raw, &seat);
-    let ClipboardRead::Focused(chosen) = seat
-        .clipboard_offer(Some(focused_snapshot(&connection, &raw, &seat)))
-        .unwrap()
-    else {
-        panic!("the snapshot is alive when it is chosen");
-    };
-    assert_eq!(chosen.offer_id(), raw.id());
+fn retired_snapshot_is_not_observable_not_empty() {
+    let fixture = offer_fixture(1);
+    let snapshot = focused_snapshot(&fixture.connection, &fixture.offer, fixture.seat.seat_key);
+    fixture.offer.destroy();
     assert_eq!(
-        TextMime::choose(chosen.mime_types()),
-        Some(TextMime::TextPlainUtf8)
+        receive_absence(&fixture.seat, Some(snapshot)),
+        TextRead::NotObservable,
+        "a retired offer is not an empty selection"
     );
-    raw.destroy();
+}
 
-    let error = snapshot
-        .receive(
-            "text/plain;charset=utf-8",
-            ClipboardReceiveBound {
-                max_bytes: 64,
-                idle: Duration::from_millis(200),
-                total: Duration::from_millis(500),
-            },
-        )
-        .expect_err("a destroyed offer is retired, not an empty selection");
-    assert!(matches!(error, ClipboardReceiveError::Retired), "{error}");
+#[test]
+fn missing_snapshot_is_no_selection() {
+    let fixture = offer_fixture(1);
+    assert_eq!(receive_absence(&fixture.seat, None), TextRead::NoSelection);
+}
 
-    let ClipboardRead::Secondary(offer, types) = seat.clipboard_offer(None).unwrap() else {
-        panic!("the fallback is the secondary device");
-    };
-    assert_ne!(offer.id(), snapshot.offer_id());
-    let mime = TextMime::choose(&types).unwrap();
-    assert_eq!(mime, TextMime::TextPlain);
+#[test]
+fn clipboard_store_is_rejected_by_the_worker() {
+    let (client, _server) = std::os::unix::net::UnixStream::pair().unwrap();
+    let connection = Connection::from_socket(client).unwrap();
+    let queue = connection.new_event_queue::<WorkerState>();
+    let mut state = WorkerState::new(connection.clone(), queue.handle());
+    let (reply, rx) = crossbeam_channel::bounded(1);
+    state.handle_store(ClipboardSelection::Clipboard, Some("x".to_owned()), reply);
+    assert_eq!(
+        rx.recv().unwrap(),
+        Err("CLIPBOARD stores run on the display event loop".to_owned())
+    );
+}
 
-    let (mut reader, writer) = std::io::pipe().unwrap();
-    let received = seat
-        .receive_secondary(&offer, mime, writer.as_fd())
+#[test]
+fn focused_read_does_not_block_queued_primary_store_or_shutdown() {
+    let (client, _server) = std::os::unix::net::UnixStream::pair().unwrap();
+    let connection = Connection::from_socket(client).unwrap();
+    let (mut wake_rx, mut wake_tx) = std::io::pipe().unwrap();
+    set_non_blocking(wake_rx.as_fd()).unwrap();
+    set_non_blocking(wake_tx.as_fd()).unwrap();
+
+    let (cmd_tx, cmd_rx) = crossbeam_channel::unbounded();
+    let (load_reply, load_rx) = crossbeam_channel::bounded(1);
+    let (ready_tx, ready_rx) = crossbeam_channel::bounded(1);
+    let (done_tx, done_rx) = crossbeam_channel::bounded(1);
+
+    let worker = std::thread::spawn(move || {
+        let mut queue = connection.new_event_queue::<WorkerState>();
+        let qh = queue.handle();
+        let mut state = WorkerState::new(connection.clone(), qh.clone());
+        let registry = connection.display().get_registry(&qh, ());
+        let worker_seat = registry.bind::<wl_seat::WlSeat, _, _>(2, 5, &qh, ());
+        let _winit_seat = registry.bind::<wl_seat::WlSeat, _, _>(2, 5, &qh, ());
+        let seat_id = worker_seat.id();
+        let focused_offer =
+            registry.bind::<wl_data_offer::WlDataOffer, _, _>(3, 1, &qh, OfferMimes::default());
+
+        let mut seat = SeatEntry::new(SeatKey::from_global_name(2), worker_seat);
+        seat.has_keyboard_capability = true;
+        seat.focus.on_keyboard_enter(7);
+        state.seats.insert(seat_id.clone(), seat);
+        state.latest_seat = Some(seat_id);
+
+        let snapshot = focused_snapshot(&connection, &focused_offer, SeatKey::from_global_name(2));
+        state.start_load(ClipboardSelection::Clipboard, Some(snapshot), load_reply);
+        assert_eq!(
+            state.active_reads.len(),
+            1,
+            "focused read must be queued onto active_reads instead of blocking"
+        );
+        let _ = ready_tx.send(());
+
+        run_worker_loop(&mut queue, &mut state, cmd_rx, &mut wake_rx);
+        let _ = done_tx.send(());
+    });
+
+    ready_rx
+        .recv_timeout(Duration::from_millis(500))
+        .expect("start_load must return without waiting for the foreign clipboard owner");
+    assert!(
+        matches!(load_rx.try_recv(), Err(TryRecvError::Empty)),
+        "stalled foreign focused read must still be pending in active_reads"
+    );
+
+    // PRIMARY is the store the worker still owns. Disowning it must run while
+    // the CLIPBOARD read is pending, and shutdown must not wait for that read.
+    let (store_reply, store_rx) = crossbeam_channel::bounded(1);
+    cmd_tx
+        .send(WorkerCommand::Store {
+            selection: ClipboardSelection::Primary,
+            text: None,
+            reply: store_reply,
+        })
         .unwrap();
-    drop(writer);
-    assert_eq!(received, TextMime::TextPlain);
+    let _ = wake_tx.write(&WAKE_BYTE);
 
-    // Only a successful receive on the remaining proxy can send a copy of
-    // the writer to the peer. A silently dropped request would give EOF.
-    connection.flush().unwrap();
-    set_non_blocking(reader.as_fd()).unwrap();
+    cmd_tx.send(WorkerCommand::Exit).unwrap();
+    let _ = wake_tx.write(&WAKE_BYTE);
+
+    done_rx
+        .recv_timeout(Duration::from_millis(500))
+        .expect("worker shutdown must not wait on a pending focused read");
+    worker.join().unwrap();
+
+    // Receiving the shutdown error (rather than RecvError/Disconnected) on
+    // `store_rx` proves `handle_store` ran and queued `PendingSync::Store`
+    // before `Exit` tore down the worker, while `load_rx` was still in
+    // `active_reads`; shutdown then fails both.
     assert_eq!(
-        reader.read(&mut [0]).unwrap_err().kind(),
-        ErrorKind::WouldBlock
+        store_rx.recv().unwrap(),
+        Err("Wayland clipboard worker stopped".to_owned())
+    );
+    assert_eq!(
+        load_rx.recv().unwrap(),
+        Err("Wayland clipboard worker stopped".to_owned())
     );
 }
 
 #[test]
-fn retired_clipboard_offers_do_not_synthesize_empty_text() {
-    let (mut seat, connection, raw, _registry, _queue, _server) = clipboard_offers();
-    let snapshot = focused_snapshot(&connection, &raw, &seat);
-    raw.destroy();
-    let secondary = seat.selection_offer.as_ref().unwrap().clone();
-    assert!(secondary.is_alive());
-    secondary.destroy();
-
-    // The dead snapshot is not the focused path. The secondary proxy is the
-    // one read, and a dead id is an absence, not empty text.
-    let ClipboardRead::Secondary(offer, types) = seat.clipboard_offer(Some(snapshot)).unwrap()
-    else {
-        panic!("a dead snapshot falls back to the secondary offer");
-    };
-    let mime = TextMime::choose(&types).unwrap();
-    let (_reader, writer) = std::io::pipe().unwrap();
-    assert_eq!(
-        seat.receive_secondary(&offer, mime, writer.as_fd()),
-        Err(TextRead::NotObservable)
+fn start_clipboard_receive_surfaces_io_error_without_fallback() {
+    let fixture = offer_fixture(1);
+    let (focused_client, focused_server) = std::os::unix::net::UnixStream::pair().unwrap();
+    let focused_conn = Connection::from_socket(focused_client).unwrap();
+    let focused_queue = focused_conn.new_event_queue::<WorkerState>();
+    let focused_qh = focused_queue.handle();
+    let focused_registry = focused_conn.display().get_registry(&focused_qh, ());
+    let focused_offer = focused_registry.bind::<wl_data_offer::WlDataOffer, _, _>(
+        3,
+        1,
+        &focused_qh,
+        OfferMimes::default(),
     );
-    seat.selection_offer = None;
-    assert_eq!(
-        seat.receive_secondary(&offer, mime, writer.as_fd()),
-        Err(TextRead::NoSelection)
+    drop(focused_server);
+
+    let snapshot = focused_snapshot(&focused_conn, &focused_offer, fixture.seat.seat_key);
+    assert!(snapshot.is_alive());
+    let err = fixture
+        .seat
+        .start_clipboard_receive(Some(snapshot))
+        .expect_err("a connection flush error must surface");
+    assert!(
+        matches!(err, ClipboardStartFailure::Error(_)),
+        "expected an I/O error rather than an absence"
     );
 }

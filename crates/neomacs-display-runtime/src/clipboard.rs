@@ -54,12 +54,17 @@ enum ServiceCommand {
 
 /// A non-blocking handle to the serialized, display-owned clipboard worker.
 ///
-/// Native clipboard calls never run on Winit's event-loop thread.  In
-/// particular, reading from a Wayland selection may wait on another client;
-/// isolating that wait keeps rendering and input responsive.
+/// Blocking native calls never run on Winit's event-loop thread. In
+/// particular, reading from a Wayland selection may wait on another client, so
+/// the worker owns the pipe read; the render thread only issues Winit's
+/// non-blocking clipboard store, disown and ownership calls.
 pub(crate) struct ClipboardService {
     commands: Sender<ServiceCommand>,
     worker: Option<JoinHandle<()>>,
+    /// True when CLIPBOARD reads, stores, disowns and ownership all go through
+    /// Winit's single Wayland `wl_data_device`. The worker then owns only the
+    /// pipe read, PRIMARY, and its poll loop.
+    native_wayland: bool,
 }
 
 impl ClipboardService {
@@ -81,7 +86,7 @@ impl ClipboardService {
                             raw_display.display.as_ptr(),
                         )?
                     };
-                    return Self::start(WaylandClipboard::new(clipboard, display));
+                    return Self::start(WaylandClipboard::new(clipboard, display), true);
                 }
             }
             _ => {
@@ -90,10 +95,13 @@ impl ClipboardService {
         }
 
         tracing::info!("Clipboard service using the arboard platform backend");
-        Self::start(ArboardClipboard::new()?)
+        Self::start(ArboardClipboard::new()?, false)
     }
 
-    fn start(backend: impl ClipboardBackend + 'static) -> Result<Self, String> {
+    fn start(
+        backend: impl ClipboardBackend + 'static,
+        native_wayland: bool,
+    ) -> Result<Self, String> {
         let (commands, receiver) = crossbeam_channel::bounded(REQUEST_QUEUE_CAPACITY);
         let worker = std::thread::Builder::new()
             .name("neomacs-clipboard".to_owned())
@@ -102,12 +110,18 @@ impl ClipboardService {
         Ok(Self {
             commands,
             worker: Some(worker),
+            native_wayland,
         })
+    }
+
+    /// True when Winit owns the only Wayland data device for this display.
+    pub(crate) fn uses_winit_wayland_device(&self) -> bool {
+        self.native_wayland
     }
 
     #[cfg(test)]
     fn with_backend(backend: impl ClipboardBackend + 'static) -> Self {
-        Self::start(backend).expect("clipboard worker should start")
+        Self::start(backend, false).expect("clipboard worker should start")
     }
 
     #[cfg(test)]
@@ -642,10 +656,11 @@ impl ClipboardBackend for WaylandClipboard {
         {
             return Ok(primary.load());
         }
-        // Hyprland delivers the selection only to winit's data device, so our
-        // secondary data device can report an absence while the compositor
-        // holds a selection.  Which selections may then consult the
-        // data-control fallback is `text_policy::wayland_read`'s business.
+        // Winit's data device sees the focused seat's selection. When it
+        // cannot observe one at all (no seat input yet, or an offer that
+        // retired before the snapshot), a compositor that advertises
+        // data-control may still answer without focus; which absences consult
+        // that fallback is `text_policy::wayland_read`'s business.
         let native = self.clipboard.text(selection, context.focused_offer);
         text_policy::wayland_read(selection, native, || self.data_control_text())
     }
