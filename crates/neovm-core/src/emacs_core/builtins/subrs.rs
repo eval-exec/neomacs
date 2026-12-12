@@ -1404,9 +1404,9 @@ pub(crate) fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
     neovm_system::emacs_core::stages::register_subrs(ctx, SubrSegment::Stage17);
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
         "format-time-string",
-        NativeFn::ContextVec(|_ctx, args| {
-            crate::emacs_core::format_time_entries::builtin_format_time_string(args)
-        }),
+        NativeFn::ContextVec(
+            crate::emacs_core::format_time_entries::builtin_format_time_string_in_context,
+        ),
         SubrArity::new(1, Some(3)),
     )));
 
