@@ -3509,14 +3509,21 @@ impl DisplayFrameManagerExt for FrameManager {
 /// Proof that `set_window_buffer`'s install step ran. Only the bookkeeping
 /// step consumes it, so the fallible chrome setters cannot run before the
 /// display count/time, markers and last-selected bookkeeping GNU performs
-/// inside `set_window_buffer` (src/window.c:4347-4392).
-pub(crate) struct InstalledWindowBuffer(WindowId);
+/// inside `set_window_buffer` (src/window.c:4347-4392). The token carries the
+/// buffer the install actually put in the window, so the bookkeeping cannot
+/// be handed a different one.
+pub(crate) struct InstalledWindowBuffer {
+    window: WindowId,
+    buffer: BufferId,
+}
 
 /// Proof that the post-install bookkeeping ran. Only
 /// [`DisplayFrameManagerCrateExt::apply_set_window_buffer_chrome`] consumes
 /// it, which encodes GNU's install -> bookkeeping -> fringes -> scroll bars
 /// -> margins order (src/window.c:4391-4411).
-pub(crate) struct BookkeptWindowBuffer(WindowId);
+pub(crate) struct BookkeptWindowBuffer {
+    window: WindowId,
+}
 
 pub(crate) trait DisplayFrameManagerCrateExt {
     fn split_window_with_combination_limit(
@@ -3550,6 +3557,8 @@ pub(crate) trait DisplayFrameManagerCrateExt {
         update: NewTotalUpdate,
     ) -> Result<WindowTotal, neovm_value::tagged::value::FixnumRangeError>;
 
+    /// `None` means no install happened (the window is gone); the caller must
+    /// not run the bookkeeping or chrome steps.
     fn install_set_window_buffer_state(
         &mut self,
         window_id: WindowId,
@@ -3557,12 +3566,11 @@ pub(crate) trait DisplayFrameManagerCrateExt {
         window_start: LispCharPos1,
         point: LispCharPos1,
         preserve_display_state: bool,
-    ) -> Result<InstalledWindowBuffer, Flow>;
+    ) -> Result<Option<InstalledWindowBuffer>, Flow>;
 
     fn complete_set_window_buffer_bookkeeping(
         &mut self,
         installed: InstalledWindowBuffer,
-        buffer_id: BufferId,
         selected_window: Option<WindowId>,
         buffers: &mut neovm_edit::buffer::BufferManagerMut<'_>,
     ) -> Result<BookkeptWindowBuffer, Flow>;
@@ -3766,9 +3774,9 @@ impl DisplayFrameManagerCrateExt for FrameManager {
         window_start: LispCharPos1,
         point: LispCharPos1,
         preserve_display_state: bool,
-    ) -> Result<InstalledWindowBuffer, Flow> {
+    ) -> Result<Option<InstalledWindowBuffer>, Flow> {
         let Some(frame_id) = self.find_window_frame_id(window_id) else {
-            return Ok(InstalledWindowBuffer(window_id));
+            return Ok(None);
         };
         if let Some(Window::Leaf {
             buffer_id: leaf_buffer_id,
@@ -3817,7 +3825,10 @@ impl DisplayFrameManagerCrateExt for FrameManager {
                 *preserve_vscroll_p = false;
             }
         }
-        Ok(InstalledWindowBuffer(window_id))
+        Ok(Some(InstalledWindowBuffer {
+            window: window_id,
+            buffer: buffer_id,
+        }))
     }
 
     /// GNU `set_window_buffer`'s post-install bookkeeping, which must run
@@ -3828,11 +3839,13 @@ impl DisplayFrameManagerCrateExt for FrameManager {
     fn complete_set_window_buffer_bookkeeping(
         &mut self,
         installed: InstalledWindowBuffer,
-        buffer_id: BufferId,
         selected_window: Option<WindowId>,
         buffers: &mut neovm_edit::buffer::BufferManagerMut<'_>,
     ) -> Result<BookkeptWindowBuffer, Flow> {
-        let window_id = installed.0;
+        let InstalledWindowBuffer {
+            window: window_id,
+            buffer: buffer_id,
+        } = installed;
         crate::emacs_core::window_cmds::update_buffer_display_metadata_in_state(
             buffers, buffer_id,
         )?;
@@ -3846,7 +3859,7 @@ impl DisplayFrameManagerCrateExt for FrameManager {
         if selected_window == Some(window_id) {
             let _ = buffers.set_buffer_last_selected_window(buffer_id, Some(window_id));
         }
-        Ok(BookkeptWindowBuffer(window_id))
+        Ok(BookkeptWindowBuffer { window: window_id })
     }
 
     /// GNU `set_window_buffer`'s fallible chrome steps, in order: fringes
@@ -3858,7 +3871,7 @@ impl DisplayFrameManagerCrateExt for FrameManager {
         defaults: WindowBufferDisplayDefaults,
         buffers: &BufferManager,
     ) -> Result<(), Flow> {
-        let window_id = bookkept.0;
+        let BookkeptWindowBuffer { window: window_id } = bookkept;
         let Some(frame_id) = self.find_window_frame_id(window_id) else {
             return Ok(());
         };

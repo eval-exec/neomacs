@@ -6021,6 +6021,18 @@ pub fn builtin_set_window_buffer(
                     ))],
                 ));
             }
+            // GNU `Fset_window_buffer` clears a weak (non-t) dedication
+            // BEFORE record-window-buffer runs the buffer-list-update hook
+            // (`src/window.c:4473-4475`), so the hook already sees it cleared.
+            if old_buffer_id != buf_id
+                && dedicated != Value::NIL
+                && dedicated != Value::T
+                && let Some(Window::Leaf { dedicated, .. }) = frames
+                    .get_mut(fid)
+                    .and_then(|frame| frame.find_window_mut(wid))
+            {
+                *dedicated = Value::NIL;
+            }
             let _ = buffers.set_buffer_last_window_start(
                 old_buffer_id,
                 old_window_start.max(LispCharPos1::ONE),
@@ -6088,7 +6100,7 @@ pub fn builtin_set_window_buffer(
     if run_buffer_list_hook {
         neovm_eval::emacs_core::builtins::run_buffer_list_update_hook(eval)?;
     }
-    {
+    let pending_chrome = {
         let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
         if buffers.get(buf_id).is_none() {
             return Err(signal(
@@ -6153,18 +6165,11 @@ pub fn builtin_set_window_buffer(
                 })
                 .unwrap_or((LispCharPos1::ONE, LispCharPos1::ONE))
         };
-        // GNU `Fset_window_buffer` clears a weak (non-t) dedication BEFORE
-        // `set_window_buffer` installs the buffer (`src/window.c:4473`).
-        if old_state.is_some_and(|(old_buf, _, _, ded)| {
-            old_buf != buf_id && ded != Value::NIL && ded != Value::T
-        }) && let Some(frame) = frames.get_mut(fid)
-            && let Some(Window::Leaf { dedicated, .. }) = frame.find_window_mut(wid)
-        {
-            *dedicated = Value::NIL;
-        }
         // GNU `set_window_buffer` order: install, bookkeeping (display
         // count/time, markers, last-selected), then the FALLIBLE chrome
         // setters: fringes, scroll bars, margins LAST (src/window.c:4347-4411).
+        // Only a real install yields the token; a vanished window skips the
+        // bookkeeping and chrome steps but still runs the call tail below.
         let installed = frames.install_set_window_buffer_state(
             wid,
             buf_id,
@@ -6172,21 +6177,35 @@ pub fn builtin_set_window_buffer(
             next_point,
             same_buffer && keep_margins,
         )?;
-        let bookkept = frames.complete_set_window_buffer_bookkeeping(
-            installed,
-            buf_id,
-            selected_window,
-            &mut buffers,
-        )?;
-        frames.apply_set_window_buffer_chrome(
-            bookkept,
-            WindowBufferDisplayDefaults {
-                margins: next_margins,
-                fringes: next_fringes,
-                scroll_bars: next_scroll_bars,
-            },
-            &buffers,
-        )?;
+        installed
+            .map(|installed| {
+                frames
+                    .complete_set_window_buffer_bookkeeping(
+                        installed,
+                        selected_window,
+                        &mut buffers,
+                    )
+                    .map(|bookkept| {
+                        (
+                            bookkept,
+                            WindowBufferDisplayDefaults {
+                                margins: next_margins,
+                                fringes: next_fringes,
+                                scroll_bars: next_scroll_bars,
+                            },
+                        )
+                    })
+            })
+            .transpose()?
+    };
+    if let Some((bookkept, defaults)) = pending_chrome {
+        // GNU `set_window_buffer` marks the window for redisplay and a mode
+        // line update BEFORE the fallible chrome setters (`window.c:4385-4386`),
+        // so a chrome error cannot skip the mark.
+        eval.gnu_mark_window_redisplay(wid);
+        eval.mark_chrome_dirty_window(wid);
+        let (frames, buffers) = eval.frame_manager_and_buffer_view_mut();
+        frames.apply_set_window_buffer_chrome(bookkept, defaults, &buffers)?;
         // GNU clears current rows even for the same buffer when margins are
         // reset. Adjustment can then repopulate only a changed real allocation;
         // the entire operation precedes eager window-scroll-functions.

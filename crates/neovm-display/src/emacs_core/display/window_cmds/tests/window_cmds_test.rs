@@ -7771,6 +7771,19 @@ fn set_window_buffer_bookkeeping_precedes_a_fallible_chrome_step() {
         "buffer installed, margins untouched, display count/time set and the weak dedication cleared"
     );
 
+    // GNU marks the window for redisplay and a mode-line update BEFORE the
+    // fallible chrome setters (src/window.c:4385-4386), so the fringe error
+    // above must not skip either mark.
+    let window_id = ev.frame_manager().get(fid).expect("frame").selected_window;
+    assert!(
+        !ev.gnu_window_needs_no_redisplay(fid, window_id),
+        "a chrome error must not skip the redisplay mark"
+    );
+    assert!(
+        ev.chrome_dirty().is_dirty(window_id),
+        "a chrome error must not skip the mode-line mark"
+    );
+
     // The horizontal scroll-bar kind takes the same path: the buffer is
     // installed and the margins stay unchanged.
     let name = " *swb-hbogus-margin*";
