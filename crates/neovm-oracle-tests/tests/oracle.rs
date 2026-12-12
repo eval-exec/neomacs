@@ -43,6 +43,9 @@ mod oracle_combination;
 #[path = "oracle_command_error_discard.rs"]
 mod oracle_command_error_discard;
 
+#[path = "oracle_error_message_wording.rs"]
+mod oracle_error_message_wording;
+
 #[path = "oracle_compute_motion_raw_bytes.rs"]
 mod oracle_compute_motion_raw_bytes;
 

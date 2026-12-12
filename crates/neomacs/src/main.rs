@@ -7955,9 +7955,7 @@ fn run_gnu_startup_inner(eval: &mut Context) {
     );
 
     if let Err(other) = result {
-        let mut other_bytes = Vec::new();
-        let _ = other.write_to(&mut other_bytes);
-        let other = String::from_utf8_lossy(&other_bytes);
+        let other = other.into_protocol_string();
         let last_phase = eval
             .builtin_var_value_by_name("neomacs--startup-last-phase")
             .map(|value| diagnostic_repr(&value).to_string());

@@ -500,7 +500,11 @@ pub(crate) struct HelpFormatter;
 
 impl HelpFormatter {
     /// Format a `describe-function` help string.
-    pub(crate) fn describe_function(name: &str, value: &Value, doc: Option<&str>) -> String {
+    pub(crate) fn describe_function(
+        name: &str,
+        value: &Value,
+        doc: Option<&str>,
+    ) -> crate::emacs_core::print::LispPrinted {
         let mut out = String::new();
 
         let kind = match value.kind() {
@@ -591,11 +595,15 @@ impl HelpFormatter {
             out.push_str("\nNot documented.\n");
         }
 
-        out
+        crate::emacs_core::print::LispPrinted::from_printer(out)
     }
 
     /// Format a `describe-variable` help string.
-    pub(crate) fn describe_variable(name: &str, value: &Value, doc: Option<&str>) -> String {
+    pub(crate) fn describe_variable(
+        name: &str,
+        value: &Value,
+        doc: Option<&str>,
+    ) -> crate::emacs_core::print::LispPrinted {
         let mut out = String::new();
 
         let printed = print_value(value);
@@ -611,7 +619,7 @@ impl HelpFormatter {
             out.push_str("\nNot documented.\n");
         }
 
-        out
+        crate::emacs_core::print::LispPrinted::from_printer(out)
     }
 
     /// Format a `describe-key` help string.

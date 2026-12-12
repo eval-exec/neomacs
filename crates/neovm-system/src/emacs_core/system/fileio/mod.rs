@@ -8027,6 +8027,17 @@ fn finish_write_region_visit(eval: &mut Context, current: BufferId, visited: Val
     let _ = eval.edit.buffers.set_buffer_file_name(current, visited);
 }
 
+/// GNU `write_region` completion message (`Wrote %s` / `Added to %s` /
+/// `Updated %s`). Isolated so the message primitive stays an audited call
+/// and the rest of `write-region` is not a printer.
+fn write_region_completion_message(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    format: &str,
+    file_name: Value,
+) -> EvalResult {
+    neovm_eval::emacs_core::builtins::builtin_message(eval, &[Value::string(format), file_name])
+}
+
 /// The native half of `write-region`, run inside the caller's
 /// `RestrictionScope`.
 fn write_region_without_handler(
@@ -8253,13 +8264,7 @@ fn write_region_without_handler(
     if !native_auto_save_active(eval) && visit.reports_completion() && !eval.noninteractive() {
         let completion =
             WriteRegionCompletion::from_append_argument(args.get(3).copied().unwrap_or(Value::NIL));
-        neovm_eval::emacs_core::builtins::builtin_message(
-            eval,
-            &[
-                Value::string(completion.message_format()),
-                visit.file_name(),
-            ],
-        )?;
+        write_region_completion_message(eval, completion.message_format(), visit.file_name())?;
     }
     Ok(Value::NIL)
 }

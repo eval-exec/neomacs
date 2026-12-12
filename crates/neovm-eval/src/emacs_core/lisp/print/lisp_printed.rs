@@ -11,8 +11,12 @@
 //!
 //! - [`LispPrinted::into_lisp_string`] for a Lisp string/`prin1-to-string`
 //!   caller, a signal's data, or a buffer.
-//! - [`LispPrinted::into_lisp_bytes`] / [`LispPrinted::write_to`] for host
-//!   interchange (batch runners, stderr). A byte sink cannot be a log field.
+//! - [`LispPrinted::write_stderr`] / [`LispPrinted::write_file`] for a host
+//!   file or the process stderr. Those sinks take the destination; they do
+//!   not hand back a `Vec<u8>` or an `impl Write` a caller can decode.
+//! - [`LispPrinted::into_protocol_string`] for an audited protocol field that
+//!   cannot hold this type (`ImageDiagnosticSubject`). The diagnostic guard
+//!   rejects that name outside an audited function.
 //!
 //! The unbounded text extractors [`LispPrinted::as_lisp_text`] and
 //! [`LispPrinted::into_lisp_text`] are `pub(crate)`: only the printer modules
@@ -37,7 +41,7 @@ impl LispPrinted {
     ///
     /// Production visibility is crate-private: this is the printer/sink-only
     /// path. Lisp-visible callers use [`Self::into_lisp_string`]; host callers
-    /// use [`Self::into_lisp_bytes`] or [`Self::write_to`].
+    /// use [`Self::write_stderr`] or [`Self::write_file`].
     ///
     /// `test-support` builds (the oracle, core and example test harnesses)
     /// keep the extractor public so a test can compare printed text without a
@@ -75,20 +79,27 @@ impl LispPrinted {
         Value::string(self.0)
     }
 
-    /// The printer's exact text as bytes, for host interchange.
+    /// Printer text for a protocol field that cannot hold [`LispPrinted`].
     ///
-    /// A byte sink is not a log field: `Vec<u8>` has no `Display`/`Debug`
-    /// formatting contract for Lisp text, and this consumes the value.
+    /// This is not a byte buffer. A `Vec<u8>` or `impl Write` sink can be
+    /// decoded with `from_utf8_lossy` and logged; this method is the one
+    /// named door, and the diagnostic guard rejects the name outside an
+    /// audited function.
     #[must_use]
-    pub fn into_lisp_bytes(self) -> Vec<u8> {
-        self.0.into_bytes()
+    pub fn into_protocol_string(self) -> String {
+        self.0
     }
 
-    /// Write the printer's exact text to a host sink (stderr, a file).
-    ///
-    /// The sink writes bytes; it cannot become a tracing format argument.
-    pub fn write_to(&self, sink: &mut impl std::io::Write) -> std::io::Result<()> {
-        sink.write_all(self.0.as_bytes())
+    /// Write the printer's exact bytes to the process stderr.
+    pub fn write_stderr(&self) -> std::io::Result<()> {
+        use std::io::Write;
+        std::io::stderr().write_all(self.0.as_bytes())
+    }
+
+    /// Write the printer's exact bytes to an already-open file.
+    pub fn write_file(&self, file: &mut std::fs::File) -> std::io::Result<()> {
+        use std::io::Write;
+        file.write_all(self.0.as_bytes())
     }
 }
 

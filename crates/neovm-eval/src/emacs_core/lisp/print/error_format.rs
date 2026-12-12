@@ -18,7 +18,7 @@ use neovm_edit::emacs_core::display_metrics::WindowId;
 pub use neovm_value::error::{
     EvalError, EvalResult, Flow, FlowKind, FlowRef, LispCondition, SignalData, signal,
 };
-use neovm_value::errors::signal_matches_condition_value_sym;
+use neovm_value::errors::signal_conditions_contain;
 use neovm_value::intern::format_symbol_name_for_diagnostic;
 use neovm_value::intern::intern;
 use neovm_value::value::{Value, ValueKind, VecLikeType};
@@ -1170,72 +1170,243 @@ fn bounded_lisp_string_utf8(text: &neovm_value::heap_types::LispString) -> Strin
     }
 }
 
-/// Bounded command-loop log line.
+/// Sink for one `print_error_message` walk (print.c:1144-1165).
 ///
-/// Mirrors GNU `print_error_message` / `Ferror_message_string` wording:
-/// `(error STRING)` returns STRING; otherwise the first datum (for `error`)
-/// or the symbol's `error-message` property is the message, and the remaining
-/// data is printed after ": " (", " between items). A non-string message is
-/// "peculiar error". Never calls `error-message-string` or the unbounded Lisp
-/// printer, so an 80-level shared vector cannot expand here.
-#[doc(hidden)]
-pub fn diagnostic_command_message(
-    obarray: &neovm_value::symbol::Obarray,
-    sig: &SignalData,
-) -> String {
-    let error_symbol = intern("error");
-    // Ferror_message_string: (error STRING) returns that very string.
-    if sig.symbol == error_symbol
-        && sig.raw_data.is_none()
-        && sig.data.len() == 1
-        && let Some(text) = sig.data[0].as_lisp_string()
-    {
-        return bounded_lisp_string_utf8(text);
+/// `error-message-string` passes the unbounded Lisp `princ`/`prin1`. The
+/// command-loop log passes a bounded printer. This walk is the only place
+/// that writes the separator and chooses `princ` or `prin1`, so the two
+/// callers cannot diverge on GNU's wording.
+trait ErrorMessagePrinter {
+    fn write_ascii(&mut self, text: &str);
+    fn write_princ(&mut self, eval: &crate::emacs_core::eval::Context, value: Value);
+    fn write_prin1(&mut self, eval: &crate::emacs_core::eval::Context, value: Value);
+}
+
+/// Unbounded sink used by Lisp `error-message-string`.
+struct LispErrorPrinter {
+    text: Option<neovm_value::heap_types::LispString>,
+}
+
+impl LispErrorPrinter {
+    fn push(&mut self, part: neovm_value::heap_types::LispString) {
+        self.text = Some(match self.text.take() {
+            None => part,
+            Some(prev) => prev.concat(&part),
+        });
     }
-    // print_error_message: errname = car(ERROR-DATA). For `error`, the first
-    // datum is the message; otherwise it is the symbol's error-message.
-    let (errmsg, tail): (Option<String>, &[Value]) =
-        if sig.symbol == error_symbol && sig.raw_data.is_none() {
-            match sig.data.first() {
-                Some(first) => (
-                    first.as_lisp_string().map(bounded_lisp_string_utf8),
-                    &sig.data[1..],
-                ),
-                None => (None, &sig.data[..0]),
+
+    fn finish(self) -> neovm_value::heap_types::LispString {
+        self.text.unwrap_or_else(|| lisp_lit(""))
+    }
+}
+
+impl ErrorMessagePrinter for LispErrorPrinter {
+    fn write_ascii(&mut self, text: &str) {
+        self.push(lisp_lit(text));
+    }
+
+    fn write_princ(&mut self, eval: &crate::emacs_core::eval::Context, value: Value) {
+        self.push(error_arg_lisp(eval, &value, ErrorDatumPrintMode::Princ));
+    }
+
+    fn write_prin1(&mut self, eval: &crate::emacs_core::eval::Context, value: Value) {
+        self.push(error_arg_lisp(eval, &value, ErrorDatumPrintMode::Prin1));
+    }
+}
+
+/// Bounded sink the command-loop log passes into `print_error_message`.
+struct BoundedErrorPrinter {
+    text: String,
+}
+
+impl BoundedErrorPrinter {
+    fn push(&mut self, extra: &str) {
+        if self.text.len() >= super::DIAGNOSTIC_BYTE_BUDGET {
+            return;
+        }
+        self.text.push_str(extra);
+    }
+
+    fn finish(self) -> String {
+        cap_diagnostic_bytes(&self.text)
+    }
+}
+
+impl ErrorMessagePrinter for BoundedErrorPrinter {
+    fn write_ascii(&mut self, text: &str) {
+        self.push(text);
+    }
+
+    fn write_princ(&mut self, _eval: &crate::emacs_core::eval::Context, value: Value) {
+        if let Some(text) = value.as_lisp_string() {
+            // Slice the raw bytes before a lossy conversion so a multi-megabyte
+            // error string never allocates ahead of the diagnostic cap.
+            self.push(&bounded_lisp_string_utf8(text));
+        } else {
+            self.push(&super::diagnostic_princ_text(&value));
+        }
+    }
+
+    fn write_prin1(&mut self, _eval: &crate::emacs_core::eval::Context, value: Value) {
+        self.push(&super::diagnostic_repr(&value).to_string());
+    }
+}
+
+/// Cars of a cons chain, stopping at an atom or a cycle.
+///
+/// This is `FOR_EACH_TAIL` without signalling `circular-list`: the log must
+/// stay bounded, and a dotted cdr (`(arith-error . 42)`) contributes no car.
+fn cons_cars(mut tail: Value, cap: Option<usize>) -> Vec<Value> {
+    let mut out = Vec::new();
+    let mut tortoise = tail;
+    let mut step = 0u64;
+    while tail.is_cons() {
+        if cap.is_some_and(|limit| out.len() >= limit) {
+            break;
+        }
+        out.push(tail.cons_car());
+        tail = tail.cons_cdr();
+        step += 1;
+        if step.is_multiple_of(2) {
+            if tortoise.is_cons() {
+                tortoise = tortoise.cons_cdr();
+            }
+            if tortoise.bits() == tail.bits() {
+                break;
+            }
+        }
+    }
+    out
+}
+
+/// Payload cars of a signal, as `Fcdr_safe` of the error cons sees them.
+///
+/// Lisp `signal` stores the original DATA in `raw_data` even when that DATA
+/// is a proper list. An atom (`(arith-error . 42)`) has no cars. A missing
+/// raw payload is the vector a Rust `signal` built, which is already a
+/// proper list.
+fn signal_payload_cars(sig: &SignalData, cap: Option<usize>) -> Vec<Value> {
+    if let Some(raw) = sig.raw_data {
+        return cons_cars(raw, cap);
+    }
+    match cap {
+        Some(limit) => sig.data.iter().copied().take(limit).collect(),
+        None => sig.data.clone(),
+    }
+}
+
+/// GNU `print_error_message` (print.c:1070-1166), minus the echo-area
+/// `message3` return (stream `Qt`), which is not the string or log path.
+///
+/// `max_tail_items` bounds only the data tail. `None` is the Lisp path.
+/// The command-loop log passes [`BoundedErrorPrinter`] so a shared vector
+/// is one bounded print, never an unbounded walk. The printer does not
+/// choose `princ` versus `prin1`; this function does.
+fn print_error_message(
+    eval: &mut crate::emacs_core::eval::Context,
+    symbol: neovm_value::intern::SymId,
+    items: &[Value],
+    max_tail_items: Option<usize>,
+    printer: &mut impl ErrorMessagePrinter,
+) {
+    let error_symbol = intern("error");
+    let mut errmsg = Value::NIL;
+    let mut tail = items;
+    let mut file_error = false;
+    if symbol == error_symbol {
+        if let Some((first, rest)) = items.split_first() {
+            errmsg = *first;
+            tail = rest;
+        }
+    } else {
+        let raw_message = eval
+            .obarray
+            .get_property_id(symbol, intern("error-message"))
+            .unwrap_or(Value::NIL);
+        // print.c:1107-1114. `safe_funcall` mutes a signal to nil; any other
+        // failure also keeps the original property. A nil result is ignored.
+        let substitute_bound = eval
+            .obarray
+            .symbol_function_id(intern("substitute-command-keys"))
+            .is_some();
+        let substituted = if substitute_bound {
+            match eval.safe_funcall(Value::symbol("substitute-command-keys"), vec![raw_message]) {
+                Ok(value) => value,
+                Err(_) => Value::NIL,
             }
         } else {
-            let msg = obarray
-                .get_property_id(sig.symbol, intern("error-message"))
-                .as_ref()
-                .and_then(Value::as_lisp_string)
-                .map(bounded_lisp_string_utf8)
-                .filter(|text| !text.is_empty());
-            (msg, &sig.data[..])
+            Value::NIL
         };
-    let mut out = match errmsg {
-        Some(text) => text,
-        None => "peculiar error".to_string(),
-    };
-    if let Some(raw) = sig.raw_data {
-        out.push_str(": ");
-        out.push_str(&super::diagnostic_repr(&raw).to_string());
-    } else if !tail.is_empty() {
-        // GNU writes the separator once (": "), then ", " between items.
-        if !out.is_empty() {
-            out.push_str(": ");
-        }
-        let cap = super::DIAGNOSTIC_PRINT_LENGTH as usize;
-        for (index, value) in tail.iter().take(cap).enumerate() {
-            if index > 0 {
-                out.push_str(", ");
-            }
-            out.push_str(&super::diagnostic_repr(value).to_string());
-        }
-        if tail.len() > cap {
-            out.push_str(", ...");
+        errmsg = if substituted.is_nil() {
+            raw_message
+        } else {
+            substituted
+        };
+        file_error = signal_conditions_contain(
+            &eval.obarray,
+            symbol,
+            intern("file-error"),
+            eval.symbol_mode(),
+        );
+        // print.c:1141. The first datum replaces the property. An atom tail
+        // (`(arith-error . 42)`) is not a cons, so the property stands and
+        // the atom is not printed.
+        if file_error && let Some((first, rest)) = items.split_first() {
+            errmsg = *first;
+            tail = rest;
         }
     }
-    cap_diagnostic_bytes(&out)
+
+    let princ_items =
+        file_error || symbol == intern("end-of-file") || symbol == intern("user-error");
+    let mut sep: Option<&str> = Some(": ");
+    if let Some(text) = errmsg.as_lisp_string() {
+        if text.is_empty() {
+            // SCHARS == 0: print.c sets sep to NULL and writes no colon.
+            sep = None;
+        } else {
+            printer.write_princ(eval, errmsg);
+        }
+    } else {
+        printer.write_ascii("peculiar error");
+    }
+    let limit = max_tail_items.unwrap_or(usize::MAX);
+    for (index, item) in tail.iter().copied().enumerate() {
+        if index >= limit {
+            printer.write_ascii(", ...");
+            break;
+        }
+        if let Some(separator) = sep {
+            printer.write_ascii(separator);
+        }
+        sep = Some(", ");
+        if princ_items {
+            printer.write_princ(eval, item);
+        } else {
+            printer.write_prin1(eval, item);
+        }
+    }
+}
+
+/// Bounded command-loop log line.
+///
+/// The same `print_error_message` walk as `error-message-string`. The log
+/// passes [`BoundedErrorPrinter`] into that walk, so an 80-level shared
+/// vector stays inside the print-length and byte budget. It does not call
+/// `error-message-string` or the unbounded Lisp printer.
+#[doc(hidden)]
+pub fn diagnostic_command_message(
+    eval: &mut crate::emacs_core::eval::Context,
+    sig: &SignalData,
+) -> String {
+    let cap = super::DIAGNOSTIC_PRINT_LENGTH as usize;
+    // One past the cap so a longer tail still reports `, ...`.
+    let items = signal_payload_cars(sig, Some(cap.saturating_add(1)));
+    let mut printer = BoundedErrorPrinter {
+        text: String::new(),
+    };
+    print_error_message(eval, sig.symbol, &items, Some(cap), &mut printer);
+    printer.finish()
 }
 
 fn cap_diagnostic_bytes(text: &str) -> String {
@@ -1575,8 +1746,9 @@ fn error_message_string_rendered(
     error_data: &Value,
 ) -> EvalResult {
     let symbol_mode = eval.symbol_mode();
-    // Emacs expects ERROR-DATA to be a list (or nil).
-    let (symbol, data) = match error_data.kind() {
+    // Emacs expects ERROR-DATA to be a list (or nil). A non-symbol car is
+    // not a condition name; GNU's `Fget` on it is not this port's path.
+    let (symbol, items) = match error_data.kind() {
         ValueKind::Cons => {
             let pair_car = error_data.cons_car();
             let pair_cdr = error_data.cons_cdr();
@@ -1584,8 +1756,7 @@ fn error_message_string_rendered(
                 Some(symbol) => symbol,
                 None => return Ok(Value::string("peculiar error")),
             };
-            let rest = error_data_tail_to_vec(pair_cdr);
-            (symbol, rest)
+            (symbol, cons_cars(pair_cdr, None))
         }
         ValueKind::Nil => return Ok(Value::heap_string(lisp_lit("peculiar error"))),
         _ => {
@@ -1595,199 +1766,9 @@ fn error_message_string_rendered(
             ));
         }
     };
-
-    // GNU `print_error_message` treats a signal as printable when its
-    // `error-message` property is a string.  This deliberately includes
-    // non-error conditions such as `quit` and `minibuffer-quit`, whose
-    // `error-conditions` do not include `error`.
-    let error_symbol = intern("error");
-    let user_error_symbol = intern("user-error");
-    let Some(base_message_value) = eval
-        .obarray
-        .get_property_id(symbol, intern("error-message"))
-    else {
-        if data.is_empty() {
-            return Ok(Value::heap_string(lisp_lit("peculiar error")));
-        }
-        let detail = join_lisp(
-            data.iter()
-                .map(|v| error_arg_lisp(eval, v, ErrorDatumPrintMode::Prin1))
-                .collect(),
-            ", ",
-        );
-        return Ok(Value::heap_string(
-            lisp_lit("peculiar error: ").concat(&detail),
-        ));
-    };
-
-    // GNU `print_error_message` passes the `error-message` property of every
-    // condition other than plain `error` through `substitute-command-keys`.
-    // Besides command substitutions, this applies the user's
-    // `text-quoting-style`.  The callback is intentionally a safe funcall:
-    // error rendering must keep the original message if the Lisp helper
-    // itself signals.  A non-nil, non-string callback result is retained and
-    // consequently renders as a peculiar error, matching GNU's downstream
-    // printer behavior.
-    let base_message_value = if symbol != error_symbol
-        && eval
-            .obarray
-            .symbol_function_id(intern("substitute-command-keys"))
-            .is_some()
-    {
-        let substituted = eval.safe_funcall(
-            Value::symbol("substitute-command-keys"),
-            vec![base_message_value],
-        )?;
-        if substituted.is_nil() {
-            base_message_value
-        } else {
-            substituted
-        }
-    } else {
-        base_message_value
-    };
-
-    let Some(_) = base_message_value.as_lisp_string() else {
-        if data.is_empty() {
-            return Ok(Value::heap_string(lisp_lit("peculiar error")));
-        }
-        let detail = join_lisp(
-            data.iter()
-                .map(|v| error_arg_lisp(eval, v, ErrorDatumPrintMode::Prin1))
-                .collect(),
-            ", ",
-        );
-        return Ok(Value::heap_string(
-            lisp_lit("peculiar error: ").concat(&detail),
-        ));
-    };
-    let base_message = error_arg_lisp(eval, &base_message_value, ErrorDatumPrintMode::Princ);
-
-    if data.is_empty() {
-        if symbol == error_symbol {
-            return Ok(Value::heap_string(lisp_lit("peculiar error")));
-        }
-        if symbol == user_error_symbol {
-            return Ok(Value::heap_string(lisp_lit("")));
-        }
-        return Ok(Value::heap_string(base_message));
-    }
-
-    // `user-error` always renders payload data directly.
-    if symbol == user_error_symbol {
-        if let Some(first) = data.first().filter(|v| v.as_lisp_string().is_some()) {
-            let first_str = error_arg_lisp(eval, first, ErrorDatumPrintMode::Princ);
-            let rest = &data[1..];
-            if rest.is_empty() {
-                return Ok(Value::heap_string(first_str));
-            }
-            let rest_j = join_lisp(
-                rest.iter()
-                    .map(|v| error_arg_lisp(eval, v, ErrorDatumPrintMode::Princ))
-                    .collect(),
-                ", ",
-            );
-            return Ok(Value::heap_string(
-                first_str.concat(&lisp_lit(", ")).concat(&rest_j),
-            ));
-        }
-        let detail = join_lisp(
-            data.iter()
-                .map(|v| error_arg_lisp(eval, v, ErrorDatumPrintMode::Princ))
-                .collect(),
-            ", ",
-        );
-        return Ok(Value::heap_string(detail));
-    }
-
-    let is_file_error_family = signal_matches_condition_value_sym(
-        &eval.obarray,
-        symbol,
-        &Value::from_sym_id(intern("file-error")),
-        symbol_mode,
-    );
-    let is_file_locked = symbol == intern("file-locked");
-
-    // `file-locked` is an oddball in Emacs: it always reports "peculiar error"
-    // with all payload elements, even if the first datum is a string.
-    if is_file_locked {
-        let detail = join_lisp(
-            data.iter()
-                .map(|v| error_arg_lisp(eval, v, ErrorDatumPrintMode::Prin1))
-                .collect(),
-            ", ",
-        );
-        return Ok(Value::heap_string(
-            lisp_lit("peculiar error: ").concat(&detail),
-        ));
-    }
-
-    // `error` and file-error-family conditions use a leading string for
-    // user-facing detail.
-    if symbol == error_symbol || is_file_error_family {
-        if let Some(first) = data.first().filter(|v| v.as_lisp_string().is_some()) {
-            let first_str = error_arg_lisp(eval, first, ErrorDatumPrintMode::Princ);
-            let rest = &data[1..];
-            if rest.is_empty() {
-                return Ok(Value::heap_string(first_str));
-            }
-            let print_mode = if symbol == error_symbol {
-                ErrorDatumPrintMode::Prin1
-            } else {
-                ErrorDatumPrintMode::Princ
-            };
-            let rest_j = join_lisp(
-                rest.iter()
-                    .map(|v| error_arg_lisp(eval, v, print_mode))
-                    .collect(),
-                ", ",
-            );
-            return Ok(Value::heap_string(
-                first_str.concat(&lisp_lit(": ")).concat(&rest_j),
-            ));
-        }
-
-        // `error` and most file-error-family members render peculiar payload
-        // data from the second element onward when no leading message string
-        // is present.
-        if data.len() > 1 {
-            let detail = join_lisp(
-                data[1..]
-                    .iter()
-                    .map(|v| error_arg_lisp(eval, v, ErrorDatumPrintMode::Prin1))
-                    .collect(),
-                ", ",
-            );
-            return Ok(Value::heap_string(
-                lisp_lit("peculiar error: ").concat(&detail),
-            ));
-        }
-        return Ok(Value::heap_string(lisp_lit("peculiar error")));
-    }
-
-    let print_mode = if symbol == intern("end-of-file") {
-        ErrorDatumPrintMode::Princ
-    } else {
-        ErrorDatumPrintMode::Prin1
-    };
-    let detail = join_lisp(
-        data.iter()
-            .map(|v| error_arg_lisp(eval, v, print_mode))
-            .collect(),
-        ", ",
-    );
-    Ok(Value::heap_string(
-        base_message.concat(&lisp_lit(": ")).concat(&detail),
-    ))
-}
-
-fn error_data_tail_to_vec(mut tail: Value) -> Vec<Value> {
-    let mut data = Vec::new();
-    while tail.is_cons() {
-        data.push(tail.cons_car());
-        tail = tail.cons_cdr();
-    }
-    data
+    let mut printer = LispErrorPrinter { text: None };
+    print_error_message(eval, symbol, &items, None, &mut printer);
+    Ok(Value::heap_string(printer.finish()))
 }
 
 /// GNU `print_error_message` chooses between `Fprinc` and `Fprin1` for an
@@ -1824,21 +1805,4 @@ fn error_arg_lisp(
 /// multibyte piece is present.
 fn lisp_lit(s: &str) -> neovm_value::heap_types::LispString {
     neovm_value::heap_types::LispString::from_unibyte(s.as_bytes().to_vec())
-}
-
-/// Concatenate LispString `items` with `sep` between them, using Emacs string
-/// concatenation (which unifies unibyte/multibyte pieces correctly).
-fn join_lisp(
-    items: Vec<neovm_value::heap_types::LispString>,
-    sep: &str,
-) -> neovm_value::heap_types::LispString {
-    let sep_ls = lisp_lit(sep);
-    let mut iter = items.into_iter();
-    let Some(mut acc) = iter.next() else {
-        return neovm_value::heap_types::LispString::from_unibyte(Vec::new());
-    };
-    for item in iter {
-        acc = acc.concat(&sep_ls).concat(&item);
-    }
-    acc
 }

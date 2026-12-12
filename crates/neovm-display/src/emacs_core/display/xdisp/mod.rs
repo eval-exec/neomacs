@@ -13808,9 +13808,7 @@ fn snapshot_request_from_args(
                     "error",
                     vec![Value::string(format!(
                         "Invalid frame snapshot format: {} (use text, text-faces, json, json-geometry or display-debug)",
-                        String::from_utf8_lossy(
-                            &neovm_eval::emacs_core::print::print_value(value).into_lisp_bytes(),
-                        )
+                        neovm_eval::emacs_core::print::print_value(value).into_protocol_string()
                     ))],
                 ));
             }

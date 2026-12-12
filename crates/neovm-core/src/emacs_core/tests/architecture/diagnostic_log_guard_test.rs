@@ -51,8 +51,11 @@ const AUDITED_FUNCTIONS: &[(&str, &str)] = &[
     ("lisp/cl_lib/mod.rs", "builtin_seq_concatenate"),
     ("lisp/cl_lib/mod.rs", "builtin_cl_map"),
     ("lisp/native/builtins/treesit.rs", "expand_pattern_value"),
+    ("lisp/native/builtins/treesit.rs", "expand_query_value"),
     ("runtime/bytecode/opcode.rs", "disasm_value_text"),
     ("runtime/bytecode/opcode.rs", "jump_table_text"),
+    ("runtime/bytecode/opcode.rs", "disasm_constant"),
+    ("runtime/bytecode/chunk.rs", "disassemble"),
     ("runtime/debug/mod.rs", "describe_function"),
     ("runtime/debug/mod.rs", "describe_variable"),
     (
@@ -60,6 +63,7 @@ const AUDITED_FUNCTIONS: &[(&str, &str)] = &[
         "sf_condition_case_value_named",
     ),
     ("lisp/native/builtins/selection_step.rs", "selection_text"),
+    ("lisp/native/builtins/selection_step.rs", "routed_set"),
     (
         "lisp/native/builtins/stubs.rs",
         "direct_neomacs_clipboard_set",
@@ -80,10 +84,16 @@ const AUDITED_FUNCTIONS: &[(&str, &str)] = &[
     ),
     ("commands/interactive/mod.rs", "interactive_visible_arg"),
     ("runtime/eval/command_error.rs", "error_data_message"),
+    (
+        "runtime/eval/command_error.rs",
+        "command_error_default_report",
+    ),
     ("runtime/eval/signal_dispatch.rs", "skip_debugger"),
     ("runtime/eval/command_loop.rs", "log_finalizer_failure"),
     ("system/fileio/mod.rs", "auto_save_error"),
     ("lisp/native/builtins/misc_pure.rs", "builtin_message"),
+    ("lisp/native/builtins/mod.rs", "message_traced"),
+    ("system/fileio/mod.rs", "write_region_completion_message"),
     ("lisp/native/builtins/misc_pure.rs", "builtin_message_box"),
     (
         "lisp/native/builtins/misc_pure.rs",
@@ -120,6 +130,7 @@ fn is_allowlisted_name(name: &str) -> bool {
     matches!(
         name,
         "diagnostic_repr"
+            | "diagnostic_princ_text"
             | "format_symbol_name_for_diagnostic"
             | "diagnostic_signal_data"
             | "diagnostic_command_message"
@@ -130,17 +141,39 @@ fn is_allowlisted_name(name: &str) -> bool {
 
 /// A public function in a printer module whose body may call the printer.
 /// `map_flow` turns a blocked thread into a user-visible error string.
+///
+/// `format_` is not a prefix. A new `format_for_log` is a neutral wrapper.
+/// The names below are the printer's real `format_*` surfaces.
 fn known_printer_surface(name: &str) -> bool {
     is_forbidden_name(name)
         || is_allowlisted_name(name)
         || name.starts_with("print")
-        || name.starts_with("format_")
+        || explicit_format_surface(name)
         || name.starts_with("builtin_")
         || name.starts_with("install_")
         || name.starts_with("reset_")
         || name == "map_flow"
+        // The two sinks `print_error_message` writes through. Named, not a
+        // prefix: a new `princ` wrapper is still a neutral printer.
+        || matches!(name, "write_princ" | "write_prin1")
         // A TLS fingerprint mixes counters; it is not printer text.
         || name == "carrier_tls_fingerprint"
+}
+
+fn explicit_format_surface(name: &str) -> bool {
+    matches!(
+        name,
+        "format_float_with_output_format"
+            | "format_float_with_options"
+            | "format_lisp_string_bytes_inner_emacs"
+            | "format_lisp_string_bytes_inner"
+            | "format_lisp_string_emacs"
+            | "format_lisp_string_bytes_emacs"
+            | "format_lisp_string_bytes_diagnostic_prefix"
+            | "format_opaque_handle_in_state"
+            | "format_window_handle_in_state"
+            | "format_eval_error"
+    )
 }
 
 fn is_forbidden_name(name: &str) -> bool {
@@ -165,7 +198,32 @@ fn is_forbidden_name(name: &str) -> bool {
         || name == "builtin_format_slice"
         || name == "format_value_bytes_in_state_with_options"
         || name == "format_value_bytes_in_state_with_options_indexed"
-        || matches!(name, "as_lisp_text" | "into_lisp_text" | "from_printer")
+        || matches!(
+            name,
+            "as_lisp_text"
+                | "into_lisp_text"
+                | "from_printer"
+                | "into_lisp_bytes"
+                | "into_protocol_string"
+                | "builtin_message"
+                | "builtin_princ"
+                | "builtin_print"
+        )
+}
+
+/// Audited producers that return printer text. Calling one is not itself a
+/// violation. Binding or logging the result is, the same way an extractor is.
+fn printer_text_producer(name: &str) -> bool {
+    matches!(
+        name,
+        "expand_pattern_value"
+            | "disasm_value_text"
+            | "jump_table_text"
+            | "describe_function"
+            | "describe_variable"
+            | "selection_text"
+            | "error_data_message"
+    )
 }
 
 fn local_oracle_prin1(relative: &str, segments: &[String]) -> bool {
@@ -289,12 +347,20 @@ struct PrinterAllowlistScan<'a> {
     /// Locals assigned from printer text (or a macro that expands a printer).
     /// Logging one later is a hoisted sink even inside an audited function.
     tainted_locals: HashSet<String>,
+    /// Printer producer that tainted each local (`describe_function` and the
+    /// other `LispPrinted` returns). A later log of the local names the producer.
+    taint_sources: HashMap<String, Vec<String>>,
     /// The `let` binding currently being visited, if any.
     current_local: Option<Vec<String>>,
     current_local_tainted: bool,
     /// Inside a trait impl: an impl method is reachable through the trait even
     /// without a written `pub`.
     in_trait_impl: bool,
+    /// First pass, allowlisted modules: which functions call a printer directly.
+    fn_direct_forbidden: HashMap<String, bool>,
+    /// Callees named from each function, so a private helper taints its caller.
+    fn_callees: HashMap<String, Vec<String>>,
+    fn_reachable: HashMap<String, bool>,
 }
 
 fn is_log_macro(path: &syn::Path) -> bool {
@@ -322,7 +388,12 @@ fn collect_pat_idents(pat: &syn::Pat, out: &mut Vec<String>) {
 fn unconditional_log_sink(name: &str) -> bool {
     matches!(
         name,
-        "as_lisp_text" | "into_lisp_text" | "into_lisp_string" | "from_printer"
+        "as_lisp_text"
+            | "into_lisp_text"
+            | "into_lisp_string"
+            | "from_printer"
+            | "into_lisp_bytes"
+            | "into_protocol_string"
     )
 }
 
@@ -373,6 +444,13 @@ impl PrinterAllowlistScan<'_> {
     }
 
     fn note_segments(&mut self, segments: &[String], line: usize) {
+        if !self.wrapper_pass && self.module_allowlisted {
+            if let Some(last) = segments.last().cloned()
+                && let Some(func) = self.fn_stack.last().cloned()
+            {
+                self.fn_callees.entry(func).or_default().push(last);
+            }
+        }
         if self.wrapper_pass {
             let Some(last) = segments.last() else {
                 return;
@@ -387,13 +465,18 @@ impl PrinterAllowlistScan<'_> {
         if self.current_local.is_some()
             && let Some(last) = segments.last()
         {
-            let last = self.resolved(last);
-            if is_forbidden_name(last)
-                || unconditional_log_sink(last)
-                || self.tainted_locals.contains(last)
+            let last = self.resolved(last).to_string();
+            let producer = printer_text_producer(&last);
+            if is_forbidden_name(&last)
+                || unconditional_log_sink(&last)
+                || producer
+                || self.tainted_locals.contains(&last)
                 || segments.iter().any(|segment| segment == "error_format")
             {
                 self.current_local_tainted = true;
+                if producer {
+                    self.remember_producer(&last);
+                }
             }
         }
         let Some(name) = self.violation_name(segments) else {
@@ -407,6 +490,31 @@ impl PrinterAllowlistScan<'_> {
             return;
         }
         self.push_violation(&name, line);
+    }
+
+    /// Remember which printer producer fed the `let` or assignment in progress.
+    fn remember_producer(&mut self, producer: &str) {
+        let Some(locals) = self.current_local.clone() else {
+            return;
+        };
+        for local in locals {
+            if local.starts_with('<') {
+                continue;
+            }
+            self.taint_sources
+                .entry(local)
+                .or_default()
+                .push(producer.to_string());
+        }
+    }
+
+    /// A log of a tainted local names both the local and the producer that filled it.
+    fn report_hoisted(&mut self, local: &str, line: usize) {
+        self.push_violation(&format!("logs hoisted printer text `{local}`"), line);
+        let sources = self.taint_sources.get(local).cloned().unwrap_or_default();
+        for source in sources {
+            self.push_violation(&source, line);
+        }
     }
 
     fn note_log_macro(&mut self, tokens: TokenStream, fallback_line: usize) {
@@ -426,7 +534,7 @@ impl PrinterAllowlistScan<'_> {
                 continue;
             }
             if let Some(last) = segments.last()
-                && unconditional_log_sink(last)
+                && (unconditional_log_sink(last) || printer_text_producer(last))
             {
                 self.push_violation(last, line);
             }
@@ -434,7 +542,8 @@ impl PrinterAllowlistScan<'_> {
                 && let Some(last) = segments.last()
                 && self.tainted_locals.contains(last)
             {
-                self.push_violation(&format!("logs hoisted printer text `{last}`"), line);
+                let local = last.clone();
+                self.report_hoisted(&local, line);
             }
         }
         if bounded {
@@ -449,10 +558,8 @@ impl PrinterAllowlistScan<'_> {
                 for name in &tainted {
                     if text.contains(&format!("{{{name}}}")) || text.contains(&format!("{{{name}:"))
                     {
-                        self.push_violation(
-                            &format!("logs hoisted printer text `{name}`"),
-                            literal.span().start().line,
-                        );
+                        let line = literal.span().start().line;
+                        self.report_hoisted(name, line);
                     }
                 }
             }
@@ -471,15 +578,23 @@ impl PrinterAllowlistScan<'_> {
     fn enter_fn(&mut self, name: String, reachable: bool, visit: impl FnOnce(&mut Self)) {
         let saved = std::mem::take(&mut self.active_forbidden);
         let saved_tainted = std::mem::take(&mut self.tainted_locals);
+        let saved_sources = std::mem::take(&mut self.taint_sources);
         let saved_current = self.current_local.take();
         let saved_local_tainted = std::mem::replace(&mut self.current_local_tainted, false);
         self.fn_stack.push(name.clone());
         visit(self);
         self.tainted_locals = saved_tainted;
+        self.taint_sources = saved_sources;
         self.current_local = saved_current;
         self.current_local_tainted = saved_local_tainted;
         let found = std::mem::replace(&mut self.active_forbidden, saved);
         self.fn_stack.pop();
+        let direct = !found.is_empty();
+        if !self.wrapper_pass && self.module_allowlisted {
+            self.fn_direct_forbidden.insert(name.clone(), direct);
+            self.fn_reachable.insert(name.clone(), reachable);
+            self.fn_callees.entry(name.clone()).or_default();
+        }
         // Any function (private, inherent or trait method) in a printer module
         // is a potential wrapper: a full printer with a neutral name must be
         // named so its callers are checked.
@@ -487,7 +602,7 @@ impl PrinterAllowlistScan<'_> {
             || !self.module_allowlisted
             || !reachable
             || known_printer_surface(&name)
-            || found.is_empty()
+            || !direct
         {
             return;
         }
@@ -600,9 +715,48 @@ impl<'ast> Visit<'ast> for PrinterAllowlistScan<'_> {
         visit::visit_expr_path(self, expr);
     }
 
+    fn visit_expr_assign(&mut self, expr: &'ast syn::ExprAssign) {
+        let target = path_ident(&expr.left);
+        if let Some(target) = target {
+            let saved_current = self.current_local.take();
+            let saved_tainted = std::mem::replace(&mut self.current_local_tainted, false);
+            self.current_local = Some(vec![target.clone()]);
+            visit::visit_expr_assign(self, expr);
+            if self.current_local_tainted {
+                self.tainted_locals.insert(target);
+            }
+            self.current_local = saved_current;
+            self.current_local_tainted = saved_tainted;
+        } else {
+            visit::visit_expr_assign(self, expr);
+        }
+    }
+
     fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
         let name = ident_text(&call.method.to_string()).to_string();
         self.note_segments(std::slice::from_ref(&name), call.method.span().start().line);
+        if matches!(name.as_str(), "push_str" | "extend") {
+            let saved_current = self.current_local.take();
+            let saved_tainted = std::mem::replace(&mut self.current_local_tainted, false);
+            self.current_local = Some(vec!["<push>".to_string()]);
+            for arg in &call.args {
+                self.visit_expr(arg);
+            }
+            let args_tainted = self.current_local_tainted;
+            self.current_local = saved_current;
+            self.current_local_tainted = saved_tainted;
+            self.visit_expr(&call.receiver);
+            if args_tainted && let Some(ident) = path_ident(&call.receiver) {
+                self.tainted_locals.insert(ident);
+            }
+            return;
+        }
+        // `write_to` is a real method on terminals and images. It is a printer
+        // sink only when the receiver is printer text (`print_value(v).write_to`).
+        if name == "write_to" && expr_mentions_printer(&call.receiver, &self.tainted_locals) {
+            self.push_violation("write_to", call.method.span().start().line);
+            taint_path_idents(&call.args, &mut self.tainted_locals);
+        }
         visit::visit_expr_method_call(self, call);
     }
 
@@ -624,6 +778,7 @@ impl<'ast> Visit<'ast> for PrinterAllowlistScan<'_> {
                 let last = self.resolved(last);
                 is_forbidden_name(last)
                     || unconditional_log_sink(last)
+                    || printer_text_producer(last)
                     || self.tainted_locals.contains(last)
             })
         });
@@ -734,6 +889,116 @@ fn walk_rust_sources(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
     out
 }
 
+fn path_ident(expr: &syn::Expr) -> Option<String> {
+    let syn::Expr::Path(path) = expr else {
+        return None;
+    };
+    if path.path.segments.len() != 1 {
+        return None;
+    }
+    Some(ident_text(&path.path.segments[0].ident.to_string()).to_string())
+}
+
+fn expr_mentions_printer(expr: &syn::Expr, tainted: &HashSet<String>) -> bool {
+    struct Walk<'a> {
+        tainted: &'a HashSet<String>,
+        hit: bool,
+    }
+    impl Visit<'_> for Walk<'_> {
+        fn visit_expr_path(&mut self, expr: &syn::ExprPath) {
+            if let Some(last) = expr.path.segments.last() {
+                let name = ident_text(&last.ident.to_string()).to_string();
+                if is_forbidden_name(&name)
+                    || printer_text_producer(&name)
+                    || self.tainted.contains(&name)
+                {
+                    self.hit = true;
+                }
+            }
+            visit::visit_expr_path(self, expr);
+        }
+
+        fn visit_expr_method_call(&mut self, call: &syn::ExprMethodCall) {
+            let name = ident_text(&call.method.to_string()).to_string();
+            if is_forbidden_name(&name)
+                || unconditional_log_sink(&name)
+                || printer_text_producer(&name)
+            {
+                self.hit = true;
+            }
+            visit::visit_expr_method_call(self, call);
+        }
+    }
+    let mut walk = Walk {
+        tainted,
+        hit: false,
+    };
+    walk.visit_expr(expr);
+    walk.hit
+}
+
+fn taint_path_idents(
+    args: &syn::punctuated::Punctuated<syn::Expr, syn::token::Comma>,
+    tainted: &mut HashSet<String>,
+) {
+    for arg in args {
+        if let Some(name) = path_ident(arg) {
+            tainted.insert(name);
+        }
+        if let syn::Expr::Reference(reference) = arg
+            && let Some(name) = path_ident(&reference.expr)
+        {
+            tainted.insert(name);
+        }
+    }
+}
+
+fn settle_indirect_wrappers(scan: &mut PrinterAllowlistScan<'_>) {
+    if !scan.module_allowlisted {
+        return;
+    }
+    let mut tainted: HashSet<String> = scan
+        .fn_direct_forbidden
+        .iter()
+        .filter(|(_, direct)| **direct)
+        .map(|(name, _)| name.clone())
+        .collect();
+    loop {
+        let mut grew = false;
+        let names: Vec<String> = scan.fn_callees.keys().cloned().collect();
+        for name in names {
+            if tainted.contains(&name) {
+                continue;
+            }
+            let calls_tainted = scan
+                .fn_callees
+                .get(&name)
+                .is_some_and(|callees| callees.iter().any(|callee| tainted.contains(callee)));
+            if calls_tainted {
+                tainted.insert(name);
+                grew = true;
+            }
+        }
+        if !grew {
+            break;
+        }
+    }
+    for name in tainted {
+        let reachable = scan.fn_reachable.get(&name).copied().unwrap_or(false);
+        if !reachable
+            || known_printer_surface(&name)
+            || scan.wrapper_names.iter().any(|wrapper| wrapper == &name)
+        {
+            continue;
+        }
+        scan.violations.push(format!(
+            "{}: neutral printer wrapper `{name}`",
+            scan.relative
+        ));
+        scan.wrapper_names.push(name);
+    }
+}
+
 fn scan_source(relative: &str, source: &str) -> Vec<String> {
     let parsed =
         syn::parse_file(source).unwrap_or_else(|error| panic!("parse {relative}: {error}"));
@@ -747,11 +1012,16 @@ fn scan_source(relative: &str, source: &str) -> Vec<String> {
         wrapper_names: Vec::new(),
         wrapper_pass: false,
         tainted_locals: HashSet::new(),
+        taint_sources: HashMap::new(),
         current_local: None,
         current_local_tainted: false,
         in_trait_impl: false,
+        fn_direct_forbidden: HashMap::new(),
+        fn_callees: HashMap::new(),
+        fn_reachable: HashMap::new(),
     };
     scan.visit_file(&parsed);
+    settle_indirect_wrappers(&mut scan);
     if !scan.wrapper_names.is_empty() {
         scan.wrapper_pass = true;
         scan.visit_file(&parsed);
@@ -1224,5 +1494,178 @@ fn the_scan_rejects_the_missed_printer_shapes() {
     assert!(
         write_then_log.contains("logs hoisted printer text `text`"),
         "write! into a local then logging it must be reported:\n{write_then_log}"
+    );
+
+    let format_for_log = scan_source(
+        "crates/neovm-eval/src/emacs_core/lisp/print/mod.rs",
+        r#"
+            pub fn format_for_log(value: &Value) -> String {
+                print_value(value).into_lisp_text()
+            }
+            fn caller(value: &Value) {
+                format_for_log(value);
+            }
+        "#,
+    )
+    .join("\n");
+    assert!(
+        format_for_log.contains("neutral printer wrapper `format_for_log`"),
+        "the scan rejects a format_ name that is not an explicit printer surface:\n{format_for_log}"
+    );
+    assert!(
+        format_for_log.contains("calls neutral printer wrapper format_for_log"),
+        "the scan rejects a caller of format_for_log:\n{format_for_log}"
+    );
+
+    let private_helper = scan_source(
+        "crates/neovm-eval/src/emacs_core/lisp/print/mod.rs",
+        r#"
+            fn format_private(value: &Value) -> String {
+                print_value(value).into_lisp_text()
+            }
+            pub fn diagnostic_extra(value: &Value) -> String {
+                format_private(value)
+            }
+            fn caller(value: &Value) {
+                diagnostic_extra(value);
+            }
+        "#,
+    )
+    .join("\n");
+    assert!(
+        private_helper.contains("neutral printer wrapper `diagnostic_extra`"),
+        "the scan rejects a public function whose only printer call is a private helper:\n{private_helper}"
+    );
+    assert!(
+        private_helper.contains("calls neutral printer wrapper diagnostic_extra"),
+        "the scan rejects a caller of that private-helper wrapper:\n{private_helper}"
+    );
+
+    let bytes = scan_source(
+        "fixture.rs",
+        r#"
+            fn leak(value: &Value) {
+                let text = print_value(value).into_lisp_bytes();
+                tracing::error!("{}", String::from_utf8_lossy(&text));
+            }
+        "#,
+    )
+    .join("\n");
+    assert!(
+        bytes.contains("into_lisp_bytes"),
+        "the scan rejects into_lisp_bytes:\n{bytes}"
+    );
+
+    let protocol = scan_source(
+        "fixture.rs",
+        r#"
+            fn leak(value: &Value) {
+                let text = print_value(value).into_protocol_string();
+                tracing::error!("{text}");
+            }
+        "#,
+    )
+    .join("\n");
+    assert!(
+        protocol.contains("into_protocol_string"),
+        "the scan rejects into_protocol_string outside an audited function:\n{protocol}"
+    );
+
+    let write_to_sink = scan_source(
+        "commands/keyboard/command_loop.rs",
+        r#"
+            fn recursive_edit(value: &Value) {
+                let mut buffer = Vec::new();
+                print_value(value).write_to(&mut buffer);
+                tracing::error!("{}", String::from_utf8_lossy(&buffer));
+            }
+        "#,
+    )
+    .join("\n");
+    assert!(
+        write_to_sink.contains("write_to")
+            && write_to_sink.contains("logs hoisted printer text `buffer`"),
+        "the scan rejects write_to of printer text into a logged buffer:\n{write_to_sink}"
+    );
+
+    let assigned = scan_source(
+        "fixture.rs",
+        r#"
+            fn leak(value: &Value) {
+                let mut text = String::new();
+                text = print_value(value).into_lisp_text();
+                tracing::error!("{text}");
+            }
+        "#,
+    )
+    .join("\n");
+    assert!(
+        assigned.contains("logs hoisted printer text `text`"),
+        "the scan rejects an assignment of printer text:\n{assigned}"
+    );
+
+    let pushed = scan_source(
+        "fixture.rs",
+        r#"
+            fn leak(value: &Value) {
+                let mut text = String::new();
+                text.push_str(print_value(value).as_lisp_text());
+                tracing::error!("{text}");
+            }
+        "#,
+    )
+    .join("\n");
+    assert!(
+        pushed.contains("logs hoisted printer text `text`"),
+        "the scan rejects push_str of printer text:\n{pushed}"
+    );
+
+    let extended = scan_source(
+        "fixture.rs",
+        r#"
+            fn leak(value: &Value) {
+                let mut text = String::new();
+                text.extend(print_value(value).as_lisp_text().chars());
+                tracing::error!("{text}");
+            }
+        "#,
+    )
+    .join("\n");
+    assert!(
+        extended.contains("logs hoisted printer text `text`"),
+        "the scan rejects extend of printer text:\n{extended}"
+    );
+
+    let message_primitives = scan_source(
+        "fixture.rs",
+        r#"
+            fn leak(ctx: &mut Context, value: Value) {
+                builtin_message(ctx, &[Value::string("%S"), value]);
+                builtin_princ(ctx, vec![value]);
+                builtin_print(ctx, vec![value]);
+            }
+        "#,
+    )
+    .join("\n");
+    assert!(
+        message_primitives.contains("builtin_message")
+            && message_primitives.contains("builtin_princ")
+            && message_primitives.contains("builtin_print"),
+        "the scan rejects builtin_message, builtin_princ, and builtin_print:\n{message_primitives}"
+    );
+
+    let producer = scan_source(
+        "fixture.rs",
+        r#"
+            fn leak(name: &str, value: &Value) {
+                let text = describe_function(name, value, None);
+                tracing::error!("{text}");
+            }
+        "#,
+    )
+    .join("\n");
+    assert!(
+        producer.contains("describe_function"),
+        "the scan rejects a logged describe_function result:\n{producer}"
     );
 }

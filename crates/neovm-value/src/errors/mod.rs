@@ -241,7 +241,9 @@ pub fn init_standard_errors(obarray: &mut Obarray) {
 
     // --- Direct children of `error` ---
 
-    register_simple(obarray, "user-error", "User error", &["error"]);
+    // GNU `data.c` `PUT_ERROR (Quser_error, error_tail, "")`: an empty
+    // `error-message` so `print_error_message` prints the data with no colon.
+    register_simple(obarray, "user-error", "", &["error"]);
     // GNU src/thread.c `syms_of_threads`.
     register_simple(
         obarray,
