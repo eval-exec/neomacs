@@ -135,7 +135,9 @@ impl Receipts {
             timestamp.nanoseconds
         );
         let temporary = self.path.with_extension("pending");
-        match fs::write(&temporary, receipt).and_then(|()| fs::rename(&temporary, &self.path)) {
+        match fs::write(&temporary, receipt).and_then(|()| {
+            neomacs_atomic_publish::publish_staged_path(&temporary, &self.path).map_err(Into::into)
+        }) {
             Ok(()) => self.latest_presented = submission.serial,
             Err(error) => tracing::warn!(%error, "cannot write native presentation receipt"),
         }

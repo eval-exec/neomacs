@@ -1980,7 +1980,7 @@ fn publish(staged: &Path, output: &Path) -> Result<()> {
     if had_old {
         fs::rename(output, &old)?;
     }
-    if let Err(error) = fs::rename(staged, output) {
+    if let Err(error) = neomacs_atomic_publish::publish_staged_path(staged, output) {
         if had_old && let Err(restore_error) = fs::rename(&old, output) {
             let retained = backup.keep().join("info");
             return Err(format!("could not publish Info manuals: {error}; could not restore previous set: {restore_error}; previous manuals retained at {}", retained.display()).into());

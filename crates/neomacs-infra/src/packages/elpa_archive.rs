@@ -409,7 +409,7 @@ fn prepare_cached_package(
             marker_tmp.display()
         )
     })?;
-    fs::rename(&marker_tmp, &ready_marker).map_err(|error| {
+    neomacs_atomic_publish::publish_staged_path(&marker_tmp, &ready_marker).map_err(|error| {
         format!(
             "failed to publish package cache marker {}: {error}",
             ready_marker.display()
@@ -457,7 +457,7 @@ fn publish_tarball(directory: &Path, path: &Path, bytes: &[u8]) -> Result<(), St
             path.display()
         )
     })?;
-    staged.persist(path).map_err(|error| {
+    neomacs_atomic_publish::publish_staged_tempfile(staged, path).map_err(|error| {
         format!(
             "failed to publish vendored tarball {}: {error}",
             path.display()

@@ -209,7 +209,7 @@ pub fn source_file(name: &str, contents: &str) -> Result<ProvisionedSourceFile, 
                 path.display()
             )
         })?;
-        staged.persist(&path).map_err(|error| {
+        neomacs_atomic_publish::publish_staged_tempfile(staged, &path).map_err(|error| {
             format!(
                 "failed to publish cached source file {}: {error}",
                 path.display()

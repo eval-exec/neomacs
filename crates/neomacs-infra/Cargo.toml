@@ -19,6 +19,7 @@ publish = false
 # instead of silently dirtying the fixture for every other test.
 
 [dependencies]
+neomacs-atomic-publish.workspace = true
 neomacs-test-env.workspace = true
 fs4.workspace = true
 tempfile.workspace = true

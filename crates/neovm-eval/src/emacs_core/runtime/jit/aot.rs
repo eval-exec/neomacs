@@ -5517,7 +5517,7 @@ fn pgo_atomic_place(
         "{content_hash:032x}_{ABI_TAG:08x}.{pid}.{ctr}_{nanos}.tmp"
     ));
     link_object_to_so(obj_bytes, &tmp_path)?;
-    std::fs::rename(&tmp_path, &final_path).map_err(|e| {
+    neomacs_atomic_publish::publish_staged_path(&tmp_path, &final_path).map_err(|e| {
         // Best-effort cleanup so a failed drain leaves no dangling temp.
         let _ = std::fs::remove_file(&tmp_path);
         module_init_err(format!("pgo atomic rename → {}: {e}", final_path.display()))

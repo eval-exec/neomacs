@@ -3878,7 +3878,7 @@ fn bootstrap_fingerprint_memo_store(memo_path: &Path, stat_key: &str, fingerprin
     if temp.write_all(body.as_bytes()).is_err() || temp.flush().is_err() {
         return;
     }
-    let _ = temp.persist(memo_path);
+    let _ = neomacs_atomic_publish::publish_staged_tempfile(temp, memo_path);
 }
 
 fn bootstrap_content_fingerprint(runtime_root: &Path, files: &[PathBuf]) -> String {

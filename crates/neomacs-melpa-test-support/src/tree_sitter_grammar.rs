@@ -284,7 +284,7 @@ fn attempt_pin_prefetch(
             marker_tmp.display()
         )
     })?;
-    fs::rename(&marker_tmp, &paths.ready_marker).map_err(|error| {
+    neomacs_atomic_publish::publish_staged_path(&marker_tmp, &paths.ready_marker).map_err(|error| {
         format!(
             "failed to publish Tree-sitter grammar cache marker {}: {error}",
             paths.ready_marker.display()

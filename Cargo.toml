@@ -3,6 +3,7 @@ members = [
     "crates/neomacs",
     "crates/neomacs-terminfo",
     "crates/neomacs-allocator",
+    "crates/neomacs-atomic-publish",
     "crates/neomacs-diagnostics",
     "crates/neomacs-display-protocol",
     "crates/neomacs-display-runtime",
@@ -115,6 +116,7 @@ neomacs-video-model = { path = "crates/neomacs-video-model" }
 neomacs-webview = { path = "crates/neomacs-webview", default-features = false }
 neomacs-renderer-wgpu = { path = "crates/neomacs-renderer-wgpu", default-features = false }
 neomacs-diagnostics = { path = "crates/neomacs-diagnostics", default-features = false }
+neomacs-atomic-publish = { path = "crates/neomacs-atomic-publish" }
 neomacs-perf = { path = "crates/neomacs-perf", default-features = false }
 neomacs-test-env = { path = "crates/neomacs-test-env" }
 neomacs-test-oracle = { path = "crates/neomacs-test-oracle" }

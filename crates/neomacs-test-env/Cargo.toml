@@ -7,6 +7,7 @@ license.workspace = true
 publish = false
 
 [dependencies]
+neomacs-atomic-publish.workspace = true
 libc.workspace = true
 sha2.workspace = true
 tempfile.workspace = true

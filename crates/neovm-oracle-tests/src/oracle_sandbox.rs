@@ -450,15 +450,14 @@ fn ensure_dir_locals_barrier(scratch_root: &Path) -> Result<(), String> {
         .write_all(b"((nil . nil))\n")
         .and_then(|()| staged.flush())
         .map_err(|error| format!("failed to write oracle dir-locals barrier: {error}"))?;
-    match staged.persist_noclobber(&barrier) {
-        Ok(_) => Ok(()),
-        Err(error) if error.error.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
-        Err(error) => Err(format!(
-            "failed to install oracle dir-locals barrier {}: {}",
-            barrier.display(),
-            error.error
-        )),
-    }
+    neomacs_atomic_publish::publish_new_tempfile(staged, &barrier)
+        .map(|_| ())
+        .map_err(|error| {
+            format!(
+                "failed to install oracle dir-locals barrier {}: {error}",
+                barrier.display()
+            )
+        })
 }
 
 fn create_case_tempdir_in(project_root: &Path) -> Result<OracleCaseDirectory, String> {

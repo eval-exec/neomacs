@@ -1592,12 +1592,14 @@ fn prepare_cached_source_artifact_with_tools<'a>(
             origin_tmp.display()
         )
     })?;
-    fs::rename(&origin_tmp, &source_origin_marker).map_err(|error| {
-        format!(
-            "failed to publish source origin marker {}: {error}",
-            source_origin_marker.display()
-        )
-    })?;
+    neomacs_atomic_publish::publish_staged_path(&origin_tmp, &source_origin_marker).map_err(
+        |error| {
+            format!(
+                "failed to publish source origin marker {}: {error}",
+                source_origin_marker.display()
+            )
+        },
+    )?;
 
     let marker_tmp = root.join(format!("ready.{}.tmp", std::process::id()));
     fs::write(&marker_tmp, &expected).map_err(|error| {
@@ -1606,7 +1608,7 @@ fn prepare_cached_source_artifact_with_tools<'a>(
             marker_tmp.display()
         )
     })?;
-    fs::rename(&marker_tmp, &ready).map_err(|error| {
+    neomacs_atomic_publish::publish_staged_path(&marker_tmp, &ready).map_err(|error| {
         format!(
             "failed to publish source package marker {}: {error}",
             ready.display()
@@ -1899,7 +1901,7 @@ fn publish_cache_marker(marker: &Path, contents: &str, label: &str) -> Result<()
     let temporary = marker.with_file_name(format!("{file_name}.{}.tmp", std::process::id()));
     fs::write(&temporary, contents)
         .map_err(|error| format!("failed to write {label} {}: {error}", temporary.display()))?;
-    fs::rename(&temporary, marker)
+    neomacs_atomic_publish::publish_staged_path(&temporary, marker)
         .map_err(|error| format!("failed to publish {label} {}: {error}", marker.display()))?;
     Ok(())
 }

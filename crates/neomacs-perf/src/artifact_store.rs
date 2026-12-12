@@ -20,8 +20,10 @@ pub(crate) fn write_json_atomically(path: &Path, value: &impl Serialize) -> Resu
         path: temporary.clone(),
         source,
     })?;
-    fs::rename(&temporary, path).map_err(|source| PerfError::WriteArtifact {
-        path: path.to_path_buf(),
-        source,
+    neomacs_atomic_publish::publish_staged_path(&temporary, path).map_err(|err| {
+        PerfError::WriteArtifact {
+            path: path.to_path_buf(),
+            source: err.into_io_error(),
+        }
     })
 }

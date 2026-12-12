@@ -142,7 +142,10 @@ impl Observer {
                     pending.serial, frame, pending.layout.get(), pending.size.0, pending.size.1, pending.scale,
                     observation.uncertainty_ns, time.clock_id, time.nanoseconds / 1_000_000_000, time.nanoseconds % 1_000_000_000);
                 let temporary = path.with_extension("pending");
-                match std::fs::write(&temporary, receipt).and_then(|()| std::fs::rename(&temporary, path)) {
+                match std::fs::write(&temporary, receipt).and_then(|()| {
+                    neomacs_atomic_publish::publish_staged_path(&temporary, path)
+                        .map_err(Into::into)
+                }) {
                     Ok(()) => self.latest_written = pending.serial,
                     Err(error) => tracing::warn!(%error, "cannot write X11 presentation receipt"),
                 }

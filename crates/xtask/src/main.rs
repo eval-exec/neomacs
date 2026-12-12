@@ -4345,7 +4345,7 @@ fn update_subdirs_file(dir: &Path) -> Result<UpdateSubdirsChange> {
         fs::remove_file(&temp).map_err(|err| format!("remove {}: {err}", temp.display()))?;
         Ok(UpdateSubdirsChange::Unchanged)
     } else {
-        fs::rename(&temp, &target)
+        neomacs_atomic_publish::publish_staged_path(&temp, &target)
             .map_err(|err| format!("rename {} to {}: {err}", temp.display(), target.display()))?;
         Ok(UpdateSubdirsChange::Written)
     }

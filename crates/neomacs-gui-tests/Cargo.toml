@@ -47,6 +47,7 @@ path = "src/bin/neomacs-font-xwayland-parity.rs"
 test = false
 
 [dependencies]
+neomacs-atomic-publish.workspace = true
 getrandom.workspace = true
 neomacs-infra.workspace = true
 neomacs-test-env.workspace = true

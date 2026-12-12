@@ -112,7 +112,8 @@ fn module_copy_string_contents_and_siblings_parity() {
         "neovm-oracle-test-module-{}-{seq}-{name}",
         std::process::id()
     ));
-    std::fs::rename(&artifact, &module_path).expect("move test-module cdylib");
+    neomacs_atomic_publish::publish_staged_path(&artifact, &module_path)
+        .expect("move test-module cdylib");
     let _ = std::fs::remove_dir_all(&target_dir);
 
     struct Cleanup(PathBuf);

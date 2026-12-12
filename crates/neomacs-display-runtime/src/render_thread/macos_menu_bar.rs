@@ -341,7 +341,7 @@ impl MacosMenuBarHost {
             let response = self.execute_test_command(mtm, &command.cmd);
             let tmp = command.reply_path.with_extension("tmp");
             if std::fs::write(&tmp, response).is_ok() {
-                let _ = std::fs::rename(&tmp, &command.reply_path);
+                let _ = neomacs_atomic_publish::publish_staged_path(&tmp, &command.reply_path);
             }
         }
     }

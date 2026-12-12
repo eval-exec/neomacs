@@ -324,9 +324,7 @@ fn write_surface_readback_png(
     image
         .write_to(pending.as_file_mut(), image::ImageFormat::Png)
         .map_err(|err| format!("image save error: {err}"))?;
-    pending
-        .persist(path)
-        .map_err(|err| format!("image publication error: {err}"))?;
+    publish_staged_file(pending, path).map_err(|err| format!("image publication error: {err}"))?;
     tracing::info!("Wrote debug surface readback PNG {}", path.display());
     Ok(())
 }
@@ -342,10 +340,29 @@ fn write_surface_readback_serial(path: &Path, presentation_id: u64) -> Result<()
         .map_err(|err| format!("serial staging error: {err}"))?;
     writeln!(pending.as_file_mut(), "{presentation_id}")
         .map_err(|err| format!("serial write error: {err}"))?;
-    pending
-        .persist(path)
-        .map_err(|err| format!("serial publication error: {err}"))?;
+    publish_staged_file(pending, path).map_err(|err| format!("serial publication error: {err}"))?;
     Ok(())
+}
+
+/// Publish a finished staging file onto `destination`.
+///
+/// The stable path is the contract: an already-open reader keeps the previous
+/// bytes, and a later open of `destination` sees this capture. Unix `rename`
+/// does that. Windows `MoveFileEx(MOVEFILE_REPLACE_EXISTING)` — what
+/// `tempfile`'s `persist` calls — returns `ERROR_ACCESS_DENIED` while any
+/// handle, including one opened with `FILE_SHARE_DELETE`, still has the
+/// destination. `std::fs::rename` retries that failure with `FileRenameInfoEx`
+/// and POSIX semantics (Rust 1.96 `std::sys::fs::windows::rename`): the open
+/// handle keeps the old bytes, and the name points at this file.
+///
+/// The staging file is created `FILE_ATTRIBUTE_TEMPORARY`. Clear that before
+/// the rename, matching `tempfile`'s persist, so a published capture is not
+/// left on the cache-only temporary attribute.
+fn publish_staged_file(
+    pending: tempfile::NamedTempFile,
+    destination: &Path,
+) -> std::io::Result<()> {
+    neomacs_atomic_publish::publish_staged_tempfile(pending, destination).map_err(Into::into)
 }
 
 fn widest_mode_line_rect(frame: &FrameGlyphBuffer) -> Option<(u32, u32, u32, u32)> {

@@ -630,8 +630,8 @@ pub(crate) fn write_image(path: &Path, sections: &[ImageSection<'_>]) -> Result<
             .set_permissions(std::fs::Permissions::from_mode(after_write))
             .map_err(DumpError::write_io)?;
     }
-    file.persist(&target)
-        .map_err(|err| DumpError::write_io(err.error))?;
+    neomacs_atomic_publish::publish_staged_tempfile(file, &target)
+        .map_err(|err| DumpError::write_io(err.into_io_error()))?;
     Ok(())
 }
 
