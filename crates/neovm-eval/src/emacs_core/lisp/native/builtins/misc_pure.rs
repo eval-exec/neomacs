@@ -161,6 +161,81 @@ fn message_log_coalesce(
     no_coalesce
 }
 
+/// GNU `message_dolog`'s tail trim when `message-log-max` is an integer
+/// (xdisp.c:12454-12459):
+///
+/// ```c
+/// if (FIXNATP (Vmessage_log_max))
+///   {
+///     scan_newline (Z, Z_BYTE, BEG, BEG_BYTE,
+///                   -XFIXNAT (Vmessage_log_max) - 1, false);
+///     del_range_both (BEG, BEG_BYTE, PT, PT_BYTE, false);
+///   }
+/// ```
+///
+/// `find_newline` scanning backwards returns the position *after* the
+/// COUNTth match (search.c:649-672), so the scan lands just past the
+/// newline that ends the oldest line worth keeping, and the deletion drops
+/// every older line.  When the log holds fewer than MAX+1 newlines the
+/// scan hits BEG and nothing is deleted.  `FIXNATP` admits only
+/// non-negative integers; `t` and other values never trim.  GNU relies on
+/// `*Messages*` having no undo, and deletes through the same measured,
+/// hook-free path the duplicate coalescing above uses.
+///
+/// Returns the deleted range so the caller can shift a saved point the way
+/// GNU's `oldpoint` marker does: a position inside the deleted prefix
+/// clamps to BEG, a later one moves back by the deleted length.
+fn trim_message_log(
+    ctx: &mut super::eval::Context,
+    buf_id: neovm_edit::buffer::BufferId,
+    max_lines: usize,
+) -> Option<(
+    neovm_edit::buffer::EmacsBytePos,
+    neovm_edit::buffer::EmacsByteLen,
+)> {
+    use neovm_edit::buffer::{EmacsByteLen, EmacsByteRange};
+    let bob = ctx
+        .edit
+        .buffers
+        .get(buf_id)?
+        .full_emacs_byte_range()
+        .start();
+    let cut = {
+        let buf = ctx.edit.buffers.get(buf_id)?;
+        let mut cut = bob;
+        let mut scan_from = buf.full_emacs_byte_range().end();
+        let mut found: usize = 0;
+        loop {
+            let Some(newline) = buf.prev_newline_emacs_byte(scan_from, bob) else {
+                cut = bob;
+                break;
+            };
+            found += 1;
+            cut = newline.add_len(EmacsByteLen::new(1));
+            if found > max_lines {
+                break;
+            }
+            // `prev_newline_emacs_byte` treats `from` as exclusive, so the
+            // next search must resume at the newline just matched.
+            scan_from = newline;
+        }
+        cut
+    };
+    if cut <= bob {
+        return None;
+    }
+    if let Ok(edit) = neovm_edit::emacs_core::editfns::buffer_edit_range_for_byte_range_in_manager(
+        &ctx.edit.buffers,
+        buf_id,
+        EmacsByteRange::new(bob, cut),
+    ) {
+        ctx.edit
+            .buffers
+            .delete_buffer_measured_region(buf_id, edit)?;
+    }
+    Some((bob, cut.saturating_offset_from(bob)))
+}
+
 /// Log a message to the *Messages* buffer, matching GNU Emacs message_dolog
 /// in xdisp.c.  Creates the buffer if it doesn't exist.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -247,6 +322,7 @@ fn message_dolog(
     // GNU `log_message` calls `message_log_maybe_newline` before logging a
     // complete message.  Echo-area printer output deliberately leaves a
     // fragment open, so the next ordinary message first terminates it.
+    let mut completed_pending_fragment = false;
     if termination != MessageLogTermination::Fragment {
         // GNU `message_log_maybe_newline`: only a preceding *fragment* (echo-area
         // printer output logged without a newline) owes a terminator. GNU keeps
@@ -267,6 +343,7 @@ fn message_dolog(
                 .get(buf_id)
                 .map(|buffer| buffer.full_emacs_byte_range().end())
                 .unwrap_or(old_full_end);
+            completed_pending_fragment = true;
         }
     }
 
@@ -310,6 +387,18 @@ fn message_dolog(
         }
     }
 
+    // GNU trims only when it just completed a line (`nlflag`).  A fragment
+    // leaves its line open, and a pending-fragment flush that found nothing
+    // to terminate does not enter `message_dolog` in GNU at all.
+    let trim = if termination == MessageLogTermination::Line || completed_pending_fragment {
+        log_max
+            .as_fixnum()
+            .filter(|max| *max >= 0)
+            .and_then(|max| trim_message_log(ctx, buf_id, max as usize))
+    } else {
+        None
+    };
+
     if let Some(new_full_end) = ctx
         .edit
         .buffers
@@ -329,6 +418,16 @@ fn message_dolog(
         }
         let restored_point = if point_at_end {
             new_full_end
+        } else if let Some((deleted_from, deleted_len)) = trim {
+            // GNU restores point from the `oldpoint` marker (xdisp.c:12344),
+            // whose position clamps into a deletion: a point inside the
+            // trimmed prefix lands at BEG, a later one moves back by the
+            // deleted length.
+            if old_pt_byte < deleted_from.add_len(deleted_len) {
+                deleted_from
+            } else {
+                old_pt_byte.saturating_sub_len(deleted_len)
+            }
         } else {
             old_pt_byte
         };
@@ -373,6 +472,18 @@ impl super::eval::Context {
     #[doc(hidden)]
     pub fn append_to_log_fragment(&mut self, message: &neovm_value::heap_types::LispString) {
         message_dolog(self, message, MessageLogTermination::Fragment);
+    }
+
+    /// GNU `message_log_maybe_newline` (xdisp.c:12288-12293): terminate a
+    /// line left open by echo-area printer output.  A no-op when the
+    /// `message_log_need_newline` flag is clear, exactly like GNU's guard.
+    #[doc(hidden)]
+    pub fn message_log_maybe_newline(&mut self) {
+        message_dolog(
+            self,
+            &neovm_value::heap_types::LispString::from_unibyte(Vec::new()),
+            MessageLogTermination::FlushPendingFragment,
+        );
     }
 }
 

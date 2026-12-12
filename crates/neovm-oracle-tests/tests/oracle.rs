@@ -157,6 +157,9 @@ mod oracle_kill_emacs_shutdown;
 #[path = "oracle_make_indirect_buffer_validation.rs"]
 mod oracle_make_indirect_buffer_validation;
 
+#[path = "oracle_message_log_max_trim.rs"]
+mod oracle_message_log_max_trim;
+
 #[path = "oracle_minibuffer_selected_window.rs"]
 mod oracle_minibuffer_selected_window;
 
