@@ -812,7 +812,7 @@ impl<'a> LoadDecoder<'a> {
                 // bits; untag, remap, re-tag.
                 let baked = unsafe {
                     /* SAFETY: dumped word */
-                    Value::from_bits(unsafe { word.read_unaligned() })
+                    Value::from_bits({ word.read_unaligned() })
                 };
                 let dump_id = baked.as_bare_symbol_id().ok_or_else(|| {
                     DumpError::ImageFormatError(format!(
@@ -865,7 +865,7 @@ impl<'a> LoadDecoder<'a> {
                 let word = mapped_heap.value_word_ptr(location_offset)?;
                 let baked = unsafe {
                     /* SAFETY: dumped word */
-                    Value::from_bits(unsafe { word.read_unaligned() })
+                    Value::from_bits({ word.read_unaligned() })
                 };
                 let dump_id = baked.as_bare_symbol_id().ok_or_else(|| {
                     DumpError::ImageFormatError(format!(

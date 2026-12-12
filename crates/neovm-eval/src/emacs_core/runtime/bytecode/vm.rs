@@ -8207,7 +8207,7 @@ impl<'a> Vm<'a> {
                                 if let Some(encoded) = fixnum_tagged_i64(a).checked_add(rhs_payload)
                                 {
                                     unsafe {
-                                        *cursor.get_unchecked_mut(len - 2) = unsafe {
+                                        *cursor.get_unchecked_mut(len - 2) = {
                                             /* SAFETY: bytecode word */
                                             Value::from_bits(encoded as usize)
                                         };
@@ -8410,7 +8410,7 @@ impl<'a> Vm<'a> {
                                     fixnum_tagged_i64(top).checked_add(1_i64 << FIXNUM_SHIFT)
                                 {
                                     unsafe {
-                                        *cursor.get_unchecked_mut(len - 1) = unsafe {
+                                        *cursor.get_unchecked_mut(len - 1) = {
                                             /* SAFETY: bytecode word */
                                             Value::from_bits(encoded as usize)
                                         };
@@ -10746,7 +10746,7 @@ impl<'a> Vm<'a> {
         // SAFETY: the caller's `nargs` words.
         let arg = |i: usize| unsafe {
             /* SAFETY: bytecode word */
-            Value::from_bits(unsafe { *args_ptr.add(i) } as usize)
+            Value::from_bits({ *args_ptr.add(i) } as usize)
         };
         let function = arg(0);
         let bc = function.get_bytecode_data()?;
@@ -11004,7 +11004,7 @@ impl<'a> Vm<'a> {
                     // SAFETY: args_ptr addresses `nargs` valid words.
                     let arg = unsafe {
                         /* SAFETY: bytecode word */
-                        Value::from_bits(unsafe { *args_ptr.add(i) } as usize)
+                        Value::from_bits({ *args_ptr.add(i) } as usize)
                     };
                     rest = heap.alloc_cons(arg, rest);
                 }
@@ -11112,7 +11112,7 @@ impl<'a> Vm<'a> {
             // SAFETY: args_ptr addresses `nargs` valid words.
             args.push(unsafe {
                 /* SAFETY: bytecode word */
-                Value::from_bits(unsafe { *args_ptr.add(i) } as usize)
+                Value::from_bits({ *args_ptr.add(i) } as usize)
             });
         }
         // SAFETY: the seam-provided dormant Context.

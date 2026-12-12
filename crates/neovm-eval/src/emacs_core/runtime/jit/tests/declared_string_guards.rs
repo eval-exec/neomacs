@@ -82,7 +82,7 @@ fn declared_multibyte_high_bytes_miss_jit_raw_byte_aref_and_aset_guards() {
             /* SAFETY: the shim success word is Value::bits; the signal word is not decoded */
             Value::from_bits(
                 // SAFETY: the test frame supplies the live `ctx` and argument words; the shim contract holds.
-                unsafe { neovm_jit_aref(context_ptr, args[0].bits() as i64, args[1].bits() as i64) }
+                { neovm_jit_aref(context_ptr, args[0].bits() as i64, args[1].bits() as i64) }
                     as usize,
             )
         },

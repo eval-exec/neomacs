@@ -101,7 +101,9 @@ fn deferred_child_reaping_transfers_ownership_without_blocking_wait() {
     // neither wait nor signal the registry's child a second time.
     let mut io = LiveProcessIo::default();
     // SAFETY: standalone test `LiveProcessIo` is never registered on a poller.
-    unsafe { io.set_child(owner) };
+    {
+        io.set_child(owner)
+    };
     drop(io);
     sweep();
     assert!(state.probes.load(Ordering::Relaxed) >= 1);

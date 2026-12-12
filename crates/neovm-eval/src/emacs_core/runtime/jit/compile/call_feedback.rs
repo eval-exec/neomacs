@@ -318,7 +318,7 @@ pub(super) unsafe fn record_at(
         // SAFETY: the generated code stored `nargs` words at `args_ptr`.
         unsafe {
             /* SAFETY: JIT constant-pool word */
-            Value::from_bits(unsafe { *args_ptr } as usize)
+            Value::from_bits({ *args_ptr } as usize)
         }
     } else {
         Value::NIL

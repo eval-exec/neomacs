@@ -430,7 +430,7 @@ impl Context {
         // native argument buffer remains valid throughout the frame's life.
         unsafe {
             let slot = self.specpdl.as_mut_ptr().add(len);
-            let read = |i: usize| unsafe {
+            let read = |i: usize| {
                 /* SAFETY: real Value word */
                 Value::from_bits(*args_ptr.add(i) as usize)
             };
@@ -533,7 +533,7 @@ impl Context {
             // the `nargs` words the entry recorded.
             let read = |i: usize| unsafe {
                 /* SAFETY: real Value word */
-                Value::from_bits(unsafe { *frame_args.add(i) } as usize)
+                Value::from_bits({ *frame_args.add(i) } as usize)
             };
             self.specpdl[index] = match NativeFrameArity::of(nargs) {
                 NativeFrameArity::One => SpecBinding::Backtrace1 {
@@ -994,7 +994,7 @@ impl Context {
                 let args = (0..*nargs as usize)
                     .map(|i| unsafe {
                         /* SAFETY: real Value word */
-                        Value::from_bits(unsafe { *args_ptr.add(i) } as usize)
+                        Value::from_bits({ *args_ptr.add(i) } as usize)
                     })
                     .collect();
                 Some((*function, args, false, false))
@@ -1172,7 +1172,7 @@ impl Context {
                 let values = (0..nargs)
                     .map(|i| unsafe {
                         /* SAFETY: real Value word */
-                        Value::from_bits(unsafe { *args_ptr.add(i) } as usize)
+                        Value::from_bits({ *args_ptr.add(i) } as usize)
                     })
                     .collect::<LispArgVec>();
                 (function, values)

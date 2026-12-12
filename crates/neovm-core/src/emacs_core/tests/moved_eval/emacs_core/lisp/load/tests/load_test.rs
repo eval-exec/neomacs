@@ -17250,7 +17250,7 @@ fn dump_emacs_portable_maps_efbig_write_failures_to_gnus_write_action() {
         command.pre_exec(|| {
             // SAFETY: getrlimit/setrlimit/signal are async-signal-safe and
             // operate on the forked child only.  Only the soft limit moves.
-            unsafe {
+            {
                 let mut limit: libc::rlimit = std::mem::zeroed();
                 if libc::getrlimit(libc::RLIMIT_FSIZE, &mut limit) != 0 {
                     return Err(std::io::Error::last_os_error());
@@ -17496,7 +17496,7 @@ fn spawn_enospc_worker(
                 Err(_error) => {
                     // SAFETY: raw write to the inherited stdout pipe; the
                     // static marker bytes need no allocation.
-                    unsafe {
+                    {
                         let marker = DUMP_ENOSPC_SETUP_FAILED.as_bytes();
                         libc::write(1, marker.as_ptr().cast(), marker.len());
                         libc::write(1, b"\n".as_ptr().cast(), 1);

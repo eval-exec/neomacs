@@ -912,7 +912,7 @@ impl ConsCatalog {
                 unsafe {
                     state.allocator.return_unused(
                         // SAFETY: the tail names a registered live block.
-                        unsafe { ConsBlock::cell_ptr_at(tail.base, tail.cursor as usize) },
+                        { ConsBlock::cell_ptr_at(tail.base, tail.cursor as usize) },
                         unused,
                     )
                 };
@@ -1135,7 +1135,7 @@ impl ConsCatalog {
                     unsafe {
                         state.allocator.return_unused(
                             // SAFETY: the tail names a registered live block.
-                            unsafe { ConsBlock::cell_ptr_at(tail.base, tail.cursor as usize) },
+                            { ConsBlock::cell_ptr_at(tail.base, tail.cursor as usize) },
                             unused,
                         )
                     };

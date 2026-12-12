@@ -160,9 +160,8 @@ fn canonical_young_nested_selected_owner_capture_retire_and_panic_restore() {
                     &scan_contract::StoppedMutatorsProof::for_test(),
                     |root| {
                         // SAFETY: nested selection retains the same exclusion.
-                        let mut nested = unsafe {
-                            scan_contract::SingleMutatorWorld::from_heap(&mut *root.as_ptr())
-                        };
+                        let mut nested =
+                            { scan_contract::SingleMutatorWorld::from_heap(&mut *root.as_ptr()) };
                         assert_eq!(nested.current_young_registration_id(), c);
                         nested
                             .with_stopped_young_logs(|_, logs, _| {

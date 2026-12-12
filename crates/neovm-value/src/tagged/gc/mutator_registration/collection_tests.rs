@@ -391,7 +391,7 @@ fn two_requesters_collect_transitive_world_private_and_image_roots<K, W>(
                     stopped.with_owner_image_mut_for_test(first.0, |image| {
                         // SAFETY: `root`, `remembered`, and `cons_write` are live
                         // objects allocated on this stopped era's heap.
-                        unsafe {
+                        {
                             image.seed_collection_words_for_test(
                                 MarkWord::of(root.2),
                                 MarkWord::of(remembered.2),
@@ -467,7 +467,7 @@ fn native_image_logs_fold_once_across_repeated_full_majors<K, W>(
                 unsafe {
                     stopped.with_owner_image_mut_for_test(key, |image| {
                         // SAFETY: `word` is a live object on this stopped era's heap.
-                        unsafe {
+                        {
                             image.seed_collection_words_for_test(
                                 MarkWord::nil(),
                                 MarkWord::of(word),
