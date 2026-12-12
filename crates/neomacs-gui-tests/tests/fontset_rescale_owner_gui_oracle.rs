@@ -44,9 +44,19 @@ fn fontset_rescale_owner_matches_gnu() {
     // Row i: a frame font opened under a rule keeps its opened size; a later
     // fontset change must not scale it again.
     assert_eq!(gnu["i-deffont"], 19, "GNU: 10 pt * 1.5 = 19 px: {gnu}");
-    assert_eq!(gnu["i-at"], gnu["i-deffont"], "GNU font-at is FRAME_FONT: {gnu}");
+    assert_eq!(
+        gnu["i-at"], gnu["i-deffont"],
+        "GNU font-at is FRAME_FONT: {gnu}"
+    );
     assert_eq!(gnu["i-charh"], 23, "{gnu}");
-    for key in ["i-deffont", "i-at", "i-charh", "i2-deffont", "i2-at", "i2-charh"] {
+    for key in [
+        "i-deffont",
+        "i-at",
+        "i-charh",
+        "i2-deffont",
+        "i2-at",
+        "i2-charh",
+    ] {
         assert_eq!(native[key], gnu[key], "{key}: {native} vs {gnu}");
     }
 
@@ -87,16 +97,71 @@ fn fontset_rescale_owner_matches_gnu() {
     for key in ["j-alpha", "j-zhe"] {
         assert_eq!(native[key], gnu[key], "{key}: {native} vs {gnu}");
     }
+
+    // Row d: a fontset name as the frame font opens its ASCII font through
+    // `set-face-attribute :font`; the frame fontset and the frame's `font`
+    // parameter do not move.
+    for key in [
+        "d-fontset",
+        "d-fontparam",
+        "d-deffont",
+        "d-zhe",
+        "d-alpha",
+        "d-fontset2",
+    ] {
+        assert_eq!(native[key], gnu[key], "{key}: {native} vs {gnu}");
+    }
+    assert_eq!(
+        gnu["d-fontset"], gnu["d-fontset2"],
+        "GNU: setting a fontset's rules does not move FRAME_FONTSET: {gnu}"
+    );
+
+    // Row g (review item M2): `set-fontset-font nil 'latin` is ascii_changed.
+    // GNU opens the spec on the default face, keeps FRAME_FONTSET, and saves
+    // the opened XLFD in the `font` parameter.
+    for key in [
+        "g0-fontset",
+        "g-fontparam",
+        "g-at",
+        "g-deffont",
+        "g-fontset",
+    ] {
+        assert_eq!(native[key], gnu[key], "{key}: {native} vs {gnu}");
+    }
+    assert_eq!(
+        gnu["g-fontset"], gnu["g0-fontset"],
+        "GNU keeps the frame fontset: {gnu}"
+    );
+    assert_eq!(
+        native["g-fontparam"], gnu["g-fontparam"],
+        "the opened ASCII font is the frame's new `font` parameter: {native} vs {gnu}"
+    );
+
+    // Row h (review item M1): `check_fontset_name` signals through `error`,
+    // whose message carries the effective text-quoting-style.
+    assert_eq!(gnu["h-car"], "error", "GNU signals error: {gnu}");
+    assert_eq!(native["h-car"], gnu["h-car"], "{native} vs {gnu}");
+    assert_eq!(
+        native["h-msg"], gnu["h-msg"],
+        "the signal data must match GNU's quoting: {native} vs {gnu}"
+    );
 }
 
 /// The pinned faces the fixture names: DejaVu Sans Mono for the frame font,
 /// DejaVu Sans for the script row, and FreeSerif for every realized face.
 fn copy_rescale_fonts(fonts: &std::path::Path) {
     let desktop = neomacs_test_fonts::desktop_fonts().directory();
-    for name in ["DejaVuSansMono.ttf", "DejaVuSansMono-Bold.ttf", "DejaVuSans.ttf"] {
+    for name in [
+        "DejaVuSansMono.ttf",
+        "DejaVuSansMono-Bold.ttf",
+        "DejaVuSans.ttf",
+    ] {
         copy_fixture(&desktop.join(name), &fonts.join(name));
     }
-    copy_fixture(neomacs_test_fonts::free_serif(), &fonts.join("FreeSerif.ttf"));
+    copy_fixture(
+        neomacs_test_fonts::free_serif(),
+        &fonts.join("FreeSerif.ttf"),
+    );
 }
 
 fn copy_fixture(source: &std::path::Path, destination: &std::path::Path) {
@@ -105,10 +170,7 @@ fn copy_fixture(source: &std::path::Path, destination: &std::path::Path) {
         .unwrap_or_else(|error| panic!("copy {}: {error}", source.display()));
 }
 
-fn run(
-    engine: Engine,
-    run_scratch: &mut Vec<neomacs_test_env::TestScratchDir>,
-) -> Value {
+fn run(engine: Engine, run_scratch: &mut Vec<neomacs_test_env::TestScratchDir>) -> Value {
     let root = neomacs_infra::workspace_root();
     let binary = match engine {
         Engine::Neomacs => {
@@ -171,7 +233,10 @@ fn run(
         GuiBackend::LinuxX11,
         &root,
         &artifacts,
-        GuiScenario::new(SCENARIO, root.join("crates/neomacs-gui-tests/fixtures").join(FIXTURE)),
+        GuiScenario::new(
+            SCENARIO,
+            root.join("crates/neomacs-gui-tests/fixtures").join(FIXTURE),
+        ),
     )
     .without_paint_proof()
     .with_program(binary)

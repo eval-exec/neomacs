@@ -185,9 +185,58 @@
   (push (cons "j-zhe" (fsr-at "zhe")) state)
   state)
 
+(defun fsr-row-d (state)
+  ;; A fontset name as the frame font: `set-frame-font' goes through
+  ;; `set-face-attribute :font', where a string naming a fontset means its
+  ;; ASCII font (`src/xfaces.c:3656-3661'). FRAME_FONTSET does not move and
+  ;; the `font' frame parameter keeps the frame's font.
+  (fsr-reset)
+  (create-fontset-from-fontset-spec
+   "-*-DejaVu Sans Mono-*-*-*-*-16-*-*-*-*-*-fontset-rv")
+  (set-frame-font "fontset-rv" nil t)
+  (push (cons "d-fontset" (face-attribute 'default :fontset)) state)
+  (push (cons "d-fontparam" (frame-parameter nil 'font)) state)
+  (push (cons "d-deffont" (fsr-deffont)) state)
+  (set-fontset-font "fontset-rv" 'cyrillic (font-spec :family "FreeSerif" :size 11))
+  (set-fontset-font nil 'greek (font-spec :family "FreeSerif" :size 9))
+  (fsr-buf "A" (fsr-tagged "Ж" "zhe" nil) (fsr-tagged "α" "alpha" nil) "\n")
+  (redisplay t)
+  (push (cons "d-zhe" (fsr-at "zhe")) state)
+  (push (cons "d-alpha" (fsr-at "alpha")) state)
+  (push (cons "d-fontset2" (face-attribute 'default :fontset)) state)
+  state)
+
+(defun fsr-row-g (state)
+  ;; `set-fontset-font' on the frame fontset's latin script is
+  ;; `ascii_changed': GNU opens the spec on the default face, keeps
+  ;; FRAME_FONTSET, and saves the opened XLFD in the `font' parameter.
+  (fsr-reset)
+  (set-frame-font "DejaVu Sans Mono-12" nil t)
+  (push (cons "g0-fontset" (face-attribute 'default :fontset)) state)
+  (set-fontset-font nil 'latin (font-spec :family "FreeSerif"))
+  (push (cons "g-fontparam" (frame-parameter nil 'font)) state)
+  (fsr-buf "A\n")
+  (redisplay t)
+  (push (cons "g-at" (fsr-at-begin)) state)
+  (push (cons "g-deffont" (fsr-deffont)) state)
+  (push (cons "g-fontset" (face-attribute 'default :fontset)) state)
+  state)
+
+(defun fsr-row-h (state)
+  ;; `check_fontset_name' signals through `error', so the message carries
+  ;; the effective text-quoting-style.
+  (let ((err (condition-case e
+                 (progn (set-fontset-font "Nonexistent Font-12" 'han "FreeSerif")
+                        nil)
+               (error e))))
+    (push (cons "h-car" (format "%S" (car-safe err))) state)
+    (push (cons "h-msg" (nth 1 err)) state))
+  state)
+
 (defun fsr-probe ()
   (condition-case err
       (let ((state nil))
+        (setq state (fsr-row-d state))
         (setq state (fsr-row-i state))
         (setq state (fsr-row-e state))
         (setq state (fsr-row-a state))
@@ -195,6 +244,8 @@
         (setq state (fsr-row-b state))
         (setq state (fsr-row-c state))
         (setq state (fsr-row-j state))
+        (setq state (fsr-row-g state))
+        (setq state (fsr-row-h state))
         (with-temp-file (getenv "NEOMACS_GUI_STATE_JSON")
           (insert (json-encode (cons (cons "passed" t) (nreverse state))))))
     (error

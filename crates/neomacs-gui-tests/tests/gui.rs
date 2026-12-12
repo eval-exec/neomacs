@@ -202,6 +202,9 @@ mod font_open_gui_oracle;
 #[path = "fontset_spec_size_gui_oracle.rs"]
 mod fontset_spec_size_gui_oracle;
 
+#[path = "fontset_rescale_owner_gui_oracle.rs"]
+mod fontset_rescale_owner_gui_oracle;
+
 #[path = "color_resolution_gui_oracle.rs"]
 mod color_resolution_gui_oracle;
 
