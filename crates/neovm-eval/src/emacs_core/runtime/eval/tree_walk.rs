@@ -844,6 +844,8 @@ impl Context {
     pub fn eval_cons_form(&mut self, form: Value) -> EvalResult {
         // GNU eval.c:2600-2602: `maybe_quit` and `maybe_gc` run before the
         // frame is recorded, exactly at the point `eval_sub` runs them.
+        // The poll dispatches the quit before returning, so a hook sees
+        // the caller's bindings rather than the bindings left after unwind.
         self.maybe_quit_before_gc()?;
         if self.gc_safe_point_exact_should_collect() {
             self.collect_at_eval_safe_point(form)?;

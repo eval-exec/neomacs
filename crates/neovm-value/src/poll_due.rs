@@ -1,169 +1,231 @@
-//! One "poll due, root first" token.
+//! The evaluator's one poll token: [`PollDue`], "quit polls are due here".
 //!
-//! Lead #24498 / #24493, peer #24492 / #24497. The kernel lives here, one
-//! crate below the evaluator, so a tail walk with no `Context` can carry the
-//! same type as an atom lookup. The span returns [`PollDue`]. The caller
-//! publishes roots, then [`PollDue::resume`] polls through a [`QuitPoll`].
-//! There is no accessor for the carried value.
+//! A computation that runs long without a byte-code back edge (a list walk,
+//! an atom lookup) reaches points where GNU Emacs calls `maybe_quit`
+//! (`src/lisp.h` `FOR_EACH_TAIL_INTERNAL`, `rarely_quit`; emacs-mirror
+//! a360712c9d). The code that reaches such a point does not poll itself: it
+//! hands its caller a [`PollDue`] holding the value it would go on with, and
+//! the caller resolves the token in one of two ways.
 //!
-//! `resume` may run `due` polls after the span only for [`PureSpan`]: the
-//! deferred work had no Lisp-observable effect. [`EachPoint`] is one poll,
-//! resolved before the next step. The atom `Fassq` replay is a pure span.
-//! `TailWalk::step` is one point.
+//! - **Main** (and any thread with a quit poller): [`PollDue::resume`] RUNS
+//!   the due polls through a [`QuitPoll`] (the evaluator's `Context` runs
+//!   `maybe_quit`; a caller without a `Context` runs the leaf poller), then
+//!   yields the value. A token cannot be resolved without running them, and
+//!   `#[must_use]` keeps it from being dropped silently.
+//! - **A parallel owner**: [`PollDue::preempt`] polls the owner's edge
+//!   through the same trait. A pending stop or interrupt ends the
+//!   computation with a [`Preemption`] (this is its only maker), which
+//!   carries the edge's cause and nothing the computation read: the owner
+//!   parks and restarts the computation from its operands.
 //!
-//! Producers, and the only constructors:
-//! - [`PollDue::from_pure_count`], used by the atom lookup
-//! - [`PollDue::from_tail_step`], used by `TailWalk::step`
+//! # Order
 //!
-//! [`PollDue::preempt`] is the only maker of [`Preemption`].
+//! The polls run BEFORE whatever the producer left pending in the value:
+//! GNU's `FOR_EACH_TAIL_STEP_CYCLEP` calls `maybe_quit` before that step's
+//! cycle compare, so a walk's token carries the pending compare and the
+//! caller makes it after resolving (`tail_walk::TailWalk::settle`). With
+//! `quit-flag` set, `length` of a circular list quits rather than signalling
+//! `circular-list` whenever the quit point comes first.
+//!
+//! # Spans
+//!
+//! `S` says how many polls one token may batch:
+//!
+//! - [`EachPoint`]: exactly one, at the point GNU polls. Its only
+//!   constructor, [`PollDue::each_point`], sets `due == 1`.
+//! - [`PureSpan`]: `due >= 1` polls deferred to the end of a span that ran
+//!   no Lisp and had no side effect a quit could have interrupted, so
+//!   running them together at its end is unobservable. Its constructor,
+//!   [`PollDue::pure_span`], takes the [`PureSpanProof`] the producer names.
+//!
+//! [`PollDue::resume`] debug-asserts the rule.
+//!
+//! The producers are listed in the architecture guard
+//! (`poll_due_producer_guard_test`): `tail_walk::TailWalk` and the
+//! evaluator's atom lookup. This file has no dependency, so the Loom model
+//! `crates/neovm-core/tests/pure-walk-loom` compiles it as it ships.
+#![forbid(unsafe_code)]
 
-use std::marker::PhantomData;
-use std::num::NonZeroU32;
+/// Run one quit poll, with LIVE (the value the producer goes on with) still
+/// reachable: a poll's slow path can run Lisp, so a caller that roots values
+/// roots what LIVE holds across it.
+pub trait QuitPoll<T: ?Sized> {
+    /// What a poll that does not return ends with: a signal (`quit`, a
+    /// `thread-signal`) for Main, the edge's cause for an owner.
+    type Flow;
 
-use crate::quit::{LeafQuitPoll, poll_quit_for_leaf};
+    /// One poll at a quit point.
+    fn quit_poll(&mut self, live: &T) -> Result<(), Self::Flow>;
+}
 
-/// How many GNU quit points the deferred span crossed. Never zero: a span
-/// that crossed none returns its value directly and mints no token.
-pub type DuePolls = NonZeroU32;
+/// How many polls one [`PollDue`] may batch (sealed).
+pub trait PollSpan: sealed::Sealed {
+    /// Whether a token of this span may carry more than one poll.
+    const BATCHES: bool;
+}
 
-/// The span did not mutate Lisp-visible state, so the owed polls may run
-/// together after it.
-pub enum PureSpan {}
-
-/// The span can mutate Lisp-visible state, so each quit point is resolved
-/// before the next step (`due` is 1).
+/// One poll, at the point GNU polls (`due == 1` by construction).
+#[derive(Debug)]
 pub enum EachPoint {}
 
-pub trait PollSpan {
-    const MAY_BATCH: bool;
+/// Polls deferred to the end of a span with no Lisp and no side effect
+/// (`due >= 1`, [`PureSpanProof`]).
+#[derive(Debug)]
+pub enum PureSpan {}
+
+impl PollSpan for EachPoint {
+    const BATCHES: bool = false;
 }
 
 impl PollSpan for PureSpan {
-    const MAY_BATCH: bool = true;
+    const BATCHES: bool = true;
 }
 
-impl PollSpan for EachPoint {
-    const MAY_BATCH: bool = false;
+mod sealed {
+    pub trait Sealed {}
+    impl Sealed for super::EachPoint {}
+    impl Sealed for super::PureSpan {}
 }
 
-/// Something that can run one GNU quit poll.
-///
-/// `Context` runs `maybe_quit`. A caller with no `Context` uses
-/// [`LeafQuitPoller`], which delegates to [`poll_quit_for_leaf`].
-pub trait QuitPoll {
-    type Error;
-    fn poll_quit(&mut self) -> Result<(), Self::Error>;
-}
+/// The producer's statement that the span whose polls it batches ran no
+/// Lisp and had no side effect a quit could have interrupted.
+#[derive(Clone, Copy, Debug)]
+pub struct PureSpanProof(());
 
-/// Context-free poller. One call is one [`poll_quit_for_leaf`].
-pub struct LeafQuitPoller;
-
-impl QuitPoll for LeafQuitPoller {
-    type Error = LeafQuitPoll;
-
+impl PureSpanProof {
+    /// The producer states that its span ran no Lisp, allocated nothing a
+    /// caller can observe and stored nothing: a quit delivered at the end of
+    /// the span leaves the state a quit at any point inside it would have.
     #[inline(always)]
-    fn poll_quit(&mut self) -> Result<(), LeafQuitPoll> {
-        match poll_quit_for_leaf() {
-            LeafQuitPoll::Continue => Ok(()),
-            other => Err(other),
-        }
+    pub const fn span_ran_no_lisp_and_stored_nothing() -> Self {
+        Self(())
     }
 }
 
-/// A quit poll is due. Root and publish live values, then [`Self::resume`]
-/// or [`Self::preempt`].
-#[must_use = "a quit poll is due: root/publish live values, then resolve it"]
+/// How many polls are due (at least one).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DuePolls(core::num::NonZeroU32);
+
+impl DuePolls {
+    /// One poll.
+    pub const ONE: Self = Self(core::num::NonZeroU32::MIN);
+
+    /// The count.
+    #[inline(always)]
+    pub const fn get(self) -> u32 {
+        self.0.get()
+    }
+}
+
+/// Quit polls are due before the computation goes on with `next`.
+#[must_use = "a due poll must run: `resume` (Main) or `preempt` (an owner)"]
+#[derive(Debug)]
 pub struct PollDue<T, S: PollSpan> {
     next: T,
     due: DuePolls,
-    _span: PhantomData<S>,
+    span: core::marker::PhantomData<S>,
 }
 
-impl<T> PollDue<T, PureSpan> {
-    /// Producer for a pure span, used by the atom lookup. `polls == 0`
-    /// returns the value and mints no token.
+impl<T> PollDue<T, EachPoint> {
+    /// One poll is due before the computation goes on with NEXT.
     #[inline(always)]
-    pub fn from_pure_count(next: T, polls: u32) -> Result<Self, T> {
-        match DuePolls::new(polls) {
-            Some(due) => Ok(Self {
-                next,
-                due,
-                _span: PhantomData,
-            }),
-            None => Err(next),
+    pub fn each_point(next: T) -> Self {
+        Self {
+            next,
+            due: DuePolls::ONE,
+            span: core::marker::PhantomData,
         }
     }
 }
 
-impl<T> PollDue<T, EachPoint> {
-    /// Producer: `TailWalk::step`. One quit point, resolved before the next
-    /// step.
+impl<T> PollDue<T, PureSpan> {
+    /// DUE polls, deferred to the end of a span PROOF says is pure, are due
+    /// before the computation goes on with NEXT.
     #[inline(always)]
-    pub fn from_tail_step(next: T) -> Self {
+    pub fn pure_span(next: T, due: core::num::NonZeroU32, proof: PureSpanProof) -> Self {
+        let PureSpanProof(()) = proof;
         Self {
             next,
-            due: DuePolls::MIN,
-            _span: PhantomData,
+            due: DuePolls(due),
+            span: core::marker::PhantomData,
         }
     }
 }
 
 impl<T, S: PollSpan> PollDue<T, S> {
-    /// Run the owed quit polls, then yield the carried value.
-    ///
-    /// A pure span may batch every poll after the lookup. An each-point
-    /// span must have `due == 1`.
+    /// How many polls are due.
     #[inline(always)]
-    pub fn resume<Q: QuitPoll>(self, poller: &mut Q) -> Result<T, Q::Error> {
-        debug_assert!(
-            S::MAY_BATCH || self.due.get() == 1,
-            "PollDue batching is only for a pure span; an effectful span resolves at each quit point"
-        );
-        let mut left = self.due.get();
-        while left != 0 {
-            poller.poll_quit()?;
-            left -= 1;
-        }
-        Ok(self.next)
+    pub fn due(&self) -> DuePolls {
+        self.due
     }
 
-    /// Abandon the carried value without polling. The only maker of
-    /// [`Preemption`].
+    /// The value the computation goes on with, for rooting it (read only).
     #[inline(always)]
-    pub fn preempt<C>(self, cause: C) -> Preemption<C> {
-        Preemption { cause }
+    pub fn live(&self) -> &T {
+        &self.next
+    }
+
+    /// Main's resolution: RUN the due polls through Q, then yield the value.
+    /// A poll that does not return (a quit, a `thread-signal`) ends the
+    /// computation with its flow.
+    #[inline(always)]
+    pub fn resume<Q: QuitPoll<T>>(self, q: &mut Q) -> Result<T, Q::Flow> {
+        debug_assert!(
+            S::BATCHES || self.due.get() == 1,
+            "an EachPoint token carries exactly one poll"
+        );
+        let mut left = self.due.get();
+        loop {
+            q.quit_poll(&self.next)?;
+            left -= 1;
+            if left == 0 {
+                return Ok(self.next);
+            }
+        }
+    }
+
+    /// An owner's resolution: poll the owner's edge (Q) for each due poll;
+    /// a pending stop or interrupt ends the computation with a
+    /// [`Preemption`] holding the edge's cause, and nothing the computation
+    /// read. The only maker of a [`Preemption`].
+    #[inline(always)]
+    pub fn preempt<Q: QuitPoll<T>>(self, q: &mut Q) -> Result<T, Preemption<Q::Flow>> {
+        debug_assert!(
+            S::BATCHES || self.due.get() == 1,
+            "an EachPoint token carries exactly one poll"
+        );
+        let mut left = self.due.get();
+        loop {
+            if let Err(cause) = q.quit_poll(&self.next) {
+                return Err(Preemption { cause });
+            }
+            left -= 1;
+            if left == 0 {
+                return Ok(self.next);
+            }
+        }
     }
 }
 
-/// An owner restart. Constructed only by [`PollDue::preempt`].
+/// An owner's computation ended at a due poll that found a stop or an
+/// interrupt pending, with the edge's CAUSE. Holds nothing the computation
+/// read; only [`PollDue::preempt`] makes one.
+#[must_use = "a preempted computation parks at the owner's poll and restarts"]
+#[derive(Debug, PartialEq, Eq)]
 pub struct Preemption<C> {
     cause: C,
 }
 
 impl<C> Preemption<C> {
+    /// The cause the owner parks with.
     #[inline(always)]
-    pub fn cause(self) -> C {
+    pub fn into_cause(self) -> C {
         self.cause
     }
-}
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn pure_count_zero_mints_nothing_and_a_leaf_resumes_a_batch() {
-        assert!(matches!(
-            PollDue::<u8, PureSpan>::from_pure_count(1, 0),
-            Err(1)
-        ));
-        let due = PollDue::<u8, PureSpan>::from_pure_count(4, 2).unwrap();
-        assert_eq!(due.resume(&mut LeafQuitPoller).unwrap(), 4);
-    }
-
-    #[test]
-    fn each_point_preempt_is_the_only_preemption() {
-        let due = PollDue::<u8, EachPoint>::from_tail_step(7);
-        assert_eq!(due.preempt("park").cause(), "park");
+    /// The cause, read only.
+    #[inline(always)]
+    pub fn cause(&self) -> &C {
+        &self.cause
     }
 }

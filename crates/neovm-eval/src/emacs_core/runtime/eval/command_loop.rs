@@ -4667,9 +4667,15 @@ impl Context {
         Ok(())
     }
 
+    /// Quit, then GC-entry callers. The quit is dispatched at this poll.
+    ///
+    /// Cons-form entry (`eval_cons_form`) calls this before it records a
+    /// frame. Dispatching inside the poll runs the hook while the caller's
+    /// dynamic bindings are still live. Returning the unsearched signal
+    /// dispatched it only after those bindings had unwound.
     #[doc(hidden)]
     pub fn maybe_quit_before_gc(&mut self) -> Result<(), Flow> {
-        self.maybe_quit()
+        self.poll_quit_dispatching()
     }
 
     /// Match GNU `eval_sub` / `funcall_general`: quit check first, then GC.
