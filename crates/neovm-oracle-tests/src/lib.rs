@@ -412,6 +412,9 @@ mod substitute_key_definition_semantics;
 mod substring;
 mod suppress_keymap_semantics;
 mod surface_diverges;
+#[cfg(test)]
+#[path = "swb_order_test.rs"]
+mod swb_order;
 mod symbol;
 mod syntax;
 mod sys_compat_semantics;

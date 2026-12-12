@@ -136,6 +136,9 @@ mod scroll_paging_914_gui_oracle;
 #[path = "vertical_motion_pixel_goal_985.rs"]
 mod vertical_motion_pixel_goal_985;
 
+#[path = "set_window_buffer_order_swb.rs"]
+mod set_window_buffer_order_swb;
+
 // Only the Linux desktop-font suites (which pin a Linux font package) use
 // this helper; compiling it on other hosts is dead code.
 #[cfg(target_os = "linux")]

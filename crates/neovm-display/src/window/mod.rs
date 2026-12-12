@@ -99,7 +99,8 @@ pub(crate) use display_ext::{
 };
 
 pub(crate) use display::{
-    WindowBufferDisplayDefaults, WindowFringeDefaults, WindowScrollBarDefaults,
+    WindowBufferDisplayDefaults, WindowFringeDefaults, WindowMarginDefaults,
+    WindowScrollBarDefaults,
 };
 pub(crate) use display::{frame_config_scroll_bar_height, frame_config_scroll_bar_width};
 pub use frame_params::{CursorTypeSymbol, FrameFullscreen, FrameParam, FrameParamKey};

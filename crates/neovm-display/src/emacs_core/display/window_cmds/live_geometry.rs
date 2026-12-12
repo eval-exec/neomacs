@@ -133,7 +133,7 @@ fn frame_scroll_bar_area_height(frame: &crate::window::Frame) -> i64 {
 
 /// GNU `set_window_margins` (`window.c:8448-8452`). The divider and the TTY
 /// separator are not part of this check.
-pub(super) fn margins_fit(
+pub(crate) fn margins_fit(
     frames: &FrameManager,
     fid: FrameId,
     wid: WindowId,
@@ -287,14 +287,35 @@ pub(crate) fn extract_optional_dimension(value: &Value) -> Result<Option<i32>, F
     if value.is_nil() {
         return Ok(None);
     }
-    let n = super::expect_int(value)?;
-    if !(0..=i64::from(i32::MAX)).contains(&n) {
+    extract_dimension(value).map(Some)
+}
+
+/// GNU `extract_dimension` (`src/window.c:8430-8434`): nil is -1 (the frame
+/// default), everything else goes through `check_integer_range (d, 0,
+/// INT_MAX)`. A bignum is an INTEGERP, so an out-of-range bignum is
+/// `args-out-of-range` carrying the original value, never
+/// `wrong-type-argument integerp`.
+pub(crate) fn extract_dimension(value: &Value) -> Result<i32, Flow> {
+    if value.is_nil() {
+        return Ok(-1);
+    }
+    let in_range = value
+        .as_int()
+        .filter(|n| (0..=i64::from(i32::MAX)).contains(n));
+    if let Some(n) = in_range {
+        return Ok(n as i32);
+    }
+    let integer = value.as_int().is_some() || value.as_bignum().is_some();
+    if !integer {
         return Err(signal(
-            LispCondition::ArgsOutOfRange,
-            vec![*value, Value::fixnum(0), Value::fixnum(i64::from(i32::MAX))],
+            LispCondition::WrongTypeArgument,
+            vec![Value::symbol("integerp"), *value],
         ));
     }
-    Ok(Some(n as i32))
+    Err(signal(
+        LispCondition::ArgsOutOfRange,
+        vec![*value, Value::fixnum(0), Value::fixnum(i64::from(i32::MAX))],
+    ))
 }
 
 /// Text-area width of a leaf window in pixels.
