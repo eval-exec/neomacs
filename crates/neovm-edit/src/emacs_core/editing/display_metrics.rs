@@ -501,6 +501,18 @@ impl WindowBodyCellSize {
             WindowBodyAxis::Height => self.height,
         }
     }
+
+    /// GNU `FRAME_COLUMN_WIDTH` / `FRAME_LINE_HEIGHT` are ints. A fractional
+    /// frame metric rounds to that column or line size before any multiply
+    /// or divide (`src/frame.h` `FRAME_COLUMN_WIDTH`).
+    pub fn along_whole_pixels(self, axis: WindowBodyAxis) -> i64 {
+        let raw = self.along(axis);
+        if raw.is_finite() && raw > 0.0 {
+            raw.round().max(1.0) as i64
+        } else {
+            1
+        }
+    }
 }
 
 fn positive_or_one(value: f32) -> f32 {

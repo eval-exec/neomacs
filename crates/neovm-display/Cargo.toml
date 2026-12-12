@@ -70,6 +70,10 @@ neovm-eval = { path = "../neovm-eval", default-features = false, features = ["te
 tempfile.workspace = true
 libc.workspace = true
 malachite.workspace = true
+# Publication guard parses Rust instead of scanning tokens. `span-locations`
+# gives the violation the source line syn recovered.
+syn = { version = "3.0.3", features = ["full", "visit"] }
+proc-macro2 = { version = "1", features = ["span-locations"] }
 
 [lints.rust]
 # Split-wave class guard (LEAD 11:5xZ): deny accidental self-recursion.
