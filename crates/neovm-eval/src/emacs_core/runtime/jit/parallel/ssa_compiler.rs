@@ -44,9 +44,9 @@ use super::loop_compiler::{
 };
 use super::runtime_v2::{
     DeoptDesc, DeoptFrameDesc, DeoptFuncSource, DeoptReason, DeoptValueLoc, DirectCallSpec,
-    MAX_DEOPT_SPILL_WORDS, MAX_DIRECT_CALL_SLOTS, MAX_NMJIT_CALL_ARGS, NmjitCallStatus,
-    NmjitDeoptOut, NmjitDirectCallEntry, NmjitLoopExit, OwnerRuntimeV2, SafepointEntry, WorldBases,
-    itu_invalidation_seq, nmjit_alloc_float, nmjit_aset_vector,
+    MAX_DEOPT_SPILL_WORDS, MAX_DIRECT_CALL_SLOTS, MAX_NMJIT_CALL_ARGS, MainNonLeafDirectCallEntry,
+    NmjitCallStatus, NmjitDeoptOut, NmjitDirectCallEntry, NmjitLoopExit, OwnerRuntimeV2,
+    SafepointEntry, WorldBases, itu_invalidation_seq, nmjit_alloc_float, nmjit_aset_vector,
 };
 use super::trampoline::{append_perf_map_entry, call_transition_trampolines, poll_trampoline};
 use crate::emacs_core::bytecode::function_slots::FunctionParamsExt as _;
@@ -1293,6 +1293,10 @@ struct SsaLowerer<'a, 'b> {
     call_args_slot: Option<StackSlot>,
     call_result_slot: Option<StackSlot>,
     callee_deopt_slot: Option<StackSlot>,
+    /// Four saved `rt` table words (leaf ptr/len, non-leaf ptr/len) across a
+    /// Main non-leaf direct call. Absent when this function has no direct-call
+    /// sites, so the leaf path never allocates it.
+    nested_table_slot: Option<StackSlot>,
     vars: Vec<Option<Variable>>,
     clif_blocks: Vec<ClifBlock>,
     deopt_descs: &'a mut Vec<DeoptDesc>,
@@ -1358,12 +1362,16 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
         let call_result_slot = has_calls.then(|| {
             fb.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, 8, 3))
         });
-        let callee_deopt_slot = (has_calls && direct_call_sig_ref.is_some()).then(|| {
+        let direct_sites = has_calls && direct_call_sig_ref.is_some();
+        let callee_deopt_slot = direct_sites.then(|| {
             fb.create_sized_stack_slot(StackSlotData::new(
                 StackSlotKind::ExplicitSlot,
                 std::mem::size_of::<NmjitDeoptOut>() as u32,
                 3,
             ))
+        });
+        let nested_table_slot = direct_sites.then(|| {
+            fb.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, 32, 3))
         });
 
         let mut vars = vec![None; func.values.len()];
@@ -1422,6 +1430,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             call_args_slot,
             call_result_slot,
             callee_deopt_slot,
+            nested_table_slot,
             vars,
             clif_blocks,
             deopt_descs,
@@ -3212,11 +3221,616 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
         }
     }
 
+    /// Shared direct-call body. `nonleaf` is a Rust flag: the depth adjustment
+    /// and the nested-table swap are not emitted on the leaf path, so that
+    /// path stays the straight-line leaf sequence.
+    ///
+    /// On the non-leaf path the caller has already checked poll, epoch, and
+    /// depth. This body increments `native_depth` and installs the callee's
+    /// tables, and puts both back immediately after `call_indirect` so a cold
+    /// exit cannot leak them.
+    #[allow(clippy::too_many_arguments)]
+    fn emit_direct_call_body(
+        &mut self,
+        rt: ClifValue,
+        entry_base: ClifValue,
+        callee_entry: ClifValue,
+        sig_ref: cranelift_codegen::ir::SigRef,
+        call_args_ptr: ClifValue,
+        nargs_val: ClifValue,
+        call_result_ptr: ClifValue,
+        callee_deopt_slot: StackSlot,
+        slot_idx: usize,
+        roots: &[ir::Value],
+        resume_ref: cranelift_codegen::ir::FuncRef,
+        after_call: ClifBlock,
+        general_blk: ClifBlock,
+        nonleaf: bool,
+        #[cfg(test)] hot_base: Option<usize>,
+    ) {
+        if nonleaf {
+            let depth = self.fb.ins().load(
+                types::I32,
+                MemFlagsData::trusted(),
+                rt,
+                OwnerRuntimeV2::OFF_NATIVE_DEPTH,
+            );
+            let deeper = self.fb.ins().iadd_imm(depth, 1);
+            self.fb.ins().store(
+                MemFlagsData::trusted(),
+                deeper,
+                rt,
+                OwnerRuntimeV2::OFF_NATIVE_DEPTH,
+            );
+            let saved = self
+                .nested_table_slot
+                .expect("nested_table_slot allocated when a direct-call site exists");
+            let saved_leaf_ptr = self.fb.ins().load(
+                types::I64,
+                MemFlagsData::trusted(),
+                rt,
+                OwnerRuntimeV2::OFF_DIRECT_CALLS_PTR,
+            );
+            let saved_leaf_len = self.fb.ins().load(
+                types::I64,
+                MemFlagsData::trusted(),
+                rt,
+                OwnerRuntimeV2::OFF_DIRECT_CALLS_LEN,
+            );
+            let saved_nonleaf_ptr = self.fb.ins().load(
+                types::I64,
+                MemFlagsData::trusted(),
+                rt,
+                OwnerRuntimeV2::OFF_MAIN_NONLEAF_CALLS_PTR,
+            );
+            let saved_nonleaf_len = self.fb.ins().load(
+                types::I64,
+                MemFlagsData::trusted(),
+                rt,
+                OwnerRuntimeV2::OFF_MAIN_NONLEAF_CALLS_LEN,
+            );
+            self.fb
+                .ins()
+                .stack_store(types::I64, saved_leaf_ptr, saved, 0);
+            self.fb
+                .ins()
+                .stack_store(types::I64, saved_leaf_len, saved, 8);
+            self.fb
+                .ins()
+                .stack_store(types::I64, saved_nonleaf_ptr, saved, 16);
+            self.fb
+                .ins()
+                .stack_store(types::I64, saved_nonleaf_len, saved, 24);
+            let nested_leaf_ptr = self.fb.ins().load(
+                types::I64,
+                MemFlagsData::trusted(),
+                entry_base,
+                MainNonLeafDirectCallEntry::OFF_NESTED_LEAF_PTR,
+            );
+            let nested_leaf_len = self.fb.ins().load(
+                types::I64,
+                MemFlagsData::trusted(),
+                entry_base,
+                MainNonLeafDirectCallEntry::OFF_NESTED_LEAF_LEN,
+            );
+            let nested_nonleaf_ptr = self.fb.ins().load(
+                types::I64,
+                MemFlagsData::trusted(),
+                entry_base,
+                MainNonLeafDirectCallEntry::OFF_NESTED_NONLEAF_PTR,
+            );
+            let nested_nonleaf_len = self.fb.ins().load(
+                types::I64,
+                MemFlagsData::trusted(),
+                entry_base,
+                MainNonLeafDirectCallEntry::OFF_NESTED_NONLEAF_LEN,
+            );
+            self.fb.ins().store(
+                MemFlagsData::trusted(),
+                nested_leaf_ptr,
+                rt,
+                OwnerRuntimeV2::OFF_DIRECT_CALLS_PTR,
+            );
+            self.fb.ins().store(
+                MemFlagsData::trusted(),
+                nested_leaf_len,
+                rt,
+                OwnerRuntimeV2::OFF_DIRECT_CALLS_LEN,
+            );
+            self.fb.ins().store(
+                MemFlagsData::trusted(),
+                nested_nonleaf_ptr,
+                rt,
+                OwnerRuntimeV2::OFF_MAIN_NONLEAF_CALLS_PTR,
+            );
+            self.fb.ins().store(
+                MemFlagsData::trusted(),
+                nested_nonleaf_len,
+                rt,
+                OwnerRuntimeV2::OFF_MAIN_NONLEAF_CALLS_LEN,
+            );
+        }
+
+        let one_i64 = self.fb.ins().iconst(types::I64, 1);
+        self.fb.ins().store(
+            MemFlagsData::trusted(),
+            one_i64,
+            rt,
+            OwnerRuntimeV2::OFF_DIRECT_CALL_EXECUTED,
+        );
+        let callee_func_bits = self.fb.ins().load(
+            types::I64,
+            MemFlagsData::trusted(),
+            entry_base,
+            NmjitDirectCallEntry::OFF_FUNC_BITS,
+        );
+        let callee_consts_ptr = self.fb.ins().load(
+            types::I64,
+            MemFlagsData::trusted(),
+            entry_base,
+            NmjitDirectCallEntry::OFF_CONSTS_PTR,
+        );
+        let orig_callee = self.fb.use_var(self.v_callee);
+        let orig_consts = self.fb.use_var(self.v_consts_ptr);
+        let orig_deopt_out = self.fb.ins().load(
+            types::I64,
+            MemFlagsData::trusted(),
+            rt,
+            OwnerRuntimeV2::OFF_DEOPT_OUT,
+        );
+        let callee_deopt_ptr = self.fb.ins().stack_addr(types::I64, callee_deopt_slot, 0);
+        let zero_i32 = self.fb.ins().iconst(types::I32, 0);
+        let fallback_i32 = self
+            .fb
+            .ins()
+            .iconst(types::I32, DeoptReason::Fallback as i64);
+        self.fb
+            .ins()
+            .stack_store(types::I64, zero_i32, callee_deopt_slot, 0);
+        self.fb
+            .ins()
+            .stack_store(types::I64, fallback_i32, callee_deopt_slot, 4);
+        self.fb.ins().store(
+            MemFlagsData::trusted(),
+            callee_func_bits,
+            rt,
+            OwnerRuntimeV2::OFF_CALLEE_FUNC,
+        );
+        self.fb.ins().store(
+            MemFlagsData::trusted(),
+            callee_consts_ptr,
+            rt,
+            OwnerRuntimeV2::OFF_CALLEE_CONSTANTS_PTR,
+        );
+        self.fb.ins().store(
+            MemFlagsData::trusted(),
+            callee_deopt_ptr,
+            rt,
+            OwnerRuntimeV2::OFF_DEOPT_OUT,
+        );
+        let call = self.fb.ins().call_indirect(
+            sig_ref,
+            callee_entry,
+            &[rt, call_args_ptr, nargs_val, call_result_ptr],
+        );
+        let exit_code = self.fb.inst_results(call)[0];
+        if nonleaf {
+            let depth = self.fb.ins().load(
+                types::I32,
+                MemFlagsData::trusted(),
+                rt,
+                OwnerRuntimeV2::OFF_NATIVE_DEPTH,
+            );
+            let shallower = self.fb.ins().iadd_imm(depth, -1);
+            self.fb.ins().store(
+                MemFlagsData::trusted(),
+                shallower,
+                rt,
+                OwnerRuntimeV2::OFF_NATIVE_DEPTH,
+            );
+            let saved = self
+                .nested_table_slot
+                .expect("nested_table_slot allocated when a direct-call site exists");
+            let saved_leaf_ptr = self.fb.ins().stack_load(types::I64, types::I64, saved, 0);
+            let saved_leaf_len = self.fb.ins().stack_load(types::I64, types::I64, saved, 8);
+            let saved_nonleaf_ptr = self.fb.ins().stack_load(types::I64, types::I64, saved, 16);
+            let saved_nonleaf_len = self.fb.ins().stack_load(types::I64, types::I64, saved, 24);
+            self.fb.ins().store(
+                MemFlagsData::trusted(),
+                saved_leaf_ptr,
+                rt,
+                OwnerRuntimeV2::OFF_DIRECT_CALLS_PTR,
+            );
+            self.fb.ins().store(
+                MemFlagsData::trusted(),
+                saved_leaf_len,
+                rt,
+                OwnerRuntimeV2::OFF_DIRECT_CALLS_LEN,
+            );
+            self.fb.ins().store(
+                MemFlagsData::trusted(),
+                saved_nonleaf_ptr,
+                rt,
+                OwnerRuntimeV2::OFF_MAIN_NONLEAF_CALLS_PTR,
+            );
+            self.fb.ins().store(
+                MemFlagsData::trusted(),
+                saved_nonleaf_len,
+                rt,
+                OwnerRuntimeV2::OFF_MAIN_NONLEAF_CALLS_LEN,
+            );
+        }
+        self.fb.ins().store(
+            MemFlagsData::trusted(),
+            orig_callee,
+            rt,
+            OwnerRuntimeV2::OFF_CALLEE_FUNC,
+        );
+        self.fb.ins().store(
+            MemFlagsData::trusted(),
+            orig_consts,
+            rt,
+            OwnerRuntimeV2::OFF_CALLEE_CONSTANTS_PTR,
+        );
+        self.fb.ins().store(
+            MemFlagsData::trusted(),
+            orig_deopt_out,
+            rt,
+            OwnerRuntimeV2::OFF_DEOPT_OUT,
+        );
+        #[cfg(test)]
+        if let Some(base) = hot_base {
+            let n = self.fb.func.dfg.num_insts().saturating_sub(base);
+            if let Ok(n) = u32::try_from(n) {
+                super::runtime_v2::NONLEAF_HOT_CLIF_INSTS
+                    .fetch_max(n, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
+
+        let is_ret =
+            self.fb
+                .ins()
+                .icmp_imm(IntCC::Equal, exit_code, NmjitLoopExit::Returned as i64);
+        let direct_ok_blk = self.fb.create_block();
+        let direct_cold_blk = self.fb.create_block();
+        self.fb.set_cold_block(direct_cold_blk);
+        self.fb
+            .ins()
+            .brif(is_ret, direct_ok_blk, &[], direct_cold_blk, &[]);
+
+        self.fb.switch_to_block(direct_ok_blk);
+        let result_slot = self
+            .call_result_slot
+            .expect("call_result_slot allocated when has_calls");
+        let direct_res = self
+            .fb
+            .ins()
+            .stack_load(types::I64, types::I64, result_slot, 0);
+        self.fb
+            .ins()
+            .jump(after_call, &[BlockArg::Value(direct_res)]);
+
+        self.fb.switch_to_block(direct_cold_blk);
+        let is_f64 =
+            self.fb
+                .ins()
+                .icmp_imm(IntCC::Equal, exit_code, NmjitLoopExit::ReturnedF64 as i64);
+        let box_f64_blk = self.fb.create_block();
+        self.fb.set_cold_block(box_f64_blk);
+        let check_deopt_blk = self.fb.create_block();
+        self.fb.set_cold_block(check_deopt_blk);
+        self.fb
+            .ins()
+            .brif(is_f64, box_f64_blk, &[], check_deopt_blk, &[]);
+
+        self.fb.switch_to_block(box_f64_blk);
+        let raw_f64 = self
+            .fb
+            .ins()
+            .stack_load(types::I64, types::F64, result_slot, 0);
+        let af_ref = self
+            .alloc_float_ref
+            .expect("alloc_float_ref declared when needs_world_heap");
+        let boxed_call = self.fb.ins().call(af_ref, &[rt, raw_f64]);
+        let boxed_val = self.fb.inst_results(boxed_call)[0];
+        let boxed_ok = self.fb.ins().icmp_imm(IntCC::NotEqual, boxed_val, 0);
+        self.fb.ins().brif(
+            boxed_ok,
+            after_call,
+            &[BlockArg::Value(boxed_val)],
+            self.err_blk,
+            &[],
+        );
+
+        self.fb.switch_to_block(check_deopt_blk);
+        let is_deopt = self
+            .fb
+            .ins()
+            .icmp_imm(IntCC::Equal, exit_code, NmjitLoopExit::Deopt as i64);
+        let classify_deopt_blk = self.fb.create_block();
+        self.fb.set_cold_block(classify_deopt_blk);
+        self.fb
+            .ins()
+            .brif(is_deopt, classify_deopt_blk, &[], self.err_blk, &[]);
+
+        self.fb.switch_to_block(classify_deopt_blk);
+        let c_deopt_id = self
+            .fb
+            .ins()
+            .stack_load(types::I64, types::I32, callee_deopt_slot, 0);
+        let c_reason = self
+            .fb
+            .ins()
+            .stack_load(types::I64, types::I32, callee_deopt_slot, 4);
+        let id_zero = self.fb.ins().icmp_imm(IntCC::Equal, c_deopt_id, 0);
+        let is_fallback =
+            self.fb
+                .ins()
+                .icmp_imm(IntCC::Equal, c_reason, DeoptReason::Fallback as i64);
+        let pre_mutation = self.fb.ins().bor(id_zero, is_fallback);
+        let resume_callee_blk = self.fb.create_block();
+        self.fb.set_cold_block(resume_callee_blk);
+        let note_fallback_blk = self.fb.create_block();
+        self.fb.set_cold_block(note_fallback_blk);
+        self.fb
+            .ins()
+            .brif(pre_mutation, note_fallback_blk, &[], resume_callee_blk, &[]);
+
+        self.fb.switch_to_block(note_fallback_blk);
+        let fallback_slot = self.fb.ins().iconst(types::I64, (slot_idx + 1) as i64);
+        self.fb.ins().store(
+            MemFlagsData::trusted(),
+            fallback_slot,
+            rt,
+            OwnerRuntimeV2::OFF_DIRECT_FALLBACK_SLOT,
+        );
+        self.fb.ins().jump(general_blk, &[]);
+
+        self.fb.switch_to_block(resume_callee_blk);
+        let cur_callee = self.fb.use_var(self.v_callee);
+        self.fb
+            .ins()
+            .stack_store(types::I64, cur_callee, self.root_slots[0], 0);
+        for (i, &rv) in roots.iter().enumerate() {
+            let cv = self.use_val(rv);
+            self.fb
+                .ins()
+                .stack_store(types::I64, cv, self.root_slots[1 + i], 0);
+        }
+        let sp = self.fb.ins().get_stack_pointer(types::I64);
+        let slot_val = self.fb.ins().iconst(types::I64, slot_idx as i64);
+        let rc_inst = self.fb.ins().call(
+            resume_ref,
+            &[
+                rt,
+                sp,
+                slot_val,
+                call_args_ptr,
+                nargs_val,
+                callee_deopt_ptr,
+                call_result_ptr,
+            ],
+        );
+        for slot_i in 0..=roots.len() {
+            self.fb.func.dfg.append_user_stack_map_entry(
+                rc_inst,
+                UserStackMapEntry {
+                    ty: types::I64,
+                    slot: self.root_slots[slot_i],
+                    offset: 0,
+                },
+            );
+        }
+        let rc_status = self.fb.inst_results(rc_inst)[0];
+        let rc_reloaded_callee =
+            self.fb
+                .ins()
+                .stack_load(types::I64, types::I64, self.root_slots[0], 0);
+        self.fb.def_var(self.v_callee, rc_reloaded_callee);
+        let rc_reloaded_consts = self.fb.ins().load(
+            types::I64,
+            MemFlagsData::trusted(),
+            rt,
+            OwnerRuntimeV2::OFF_CALLEE_CONSTANTS_PTR,
+        );
+        self.fb.def_var(self.v_consts_ptr, rc_reloaded_consts);
+        let rc_reloaded_poll = self.fb.ins().load(
+            types::I64,
+            MemFlagsData::trusted(),
+            rt,
+            OwnerRuntimeV2::OFF_POLL_WORD_PTR,
+        );
+        self.fb.def_var(self.v_poll_ptr, rc_reloaded_poll);
+        for (i, &rv) in roots.iter().enumerate() {
+            let reloaded =
+                self.fb
+                    .ins()
+                    .stack_load(types::I64, types::I64, self.root_slots[1 + i], 0);
+            self.def_val(rv, reloaded);
+        }
+        let rc_ok = self
+            .fb
+            .ins()
+            .icmp_imm(IntCC::Equal, rc_status, NmjitCallStatus::Ok as i64);
+        let rc_ok_blk = self.fb.create_block();
+        let rc_non_ok_blk = self.fb.create_block();
+        self.fb.set_cold_block(rc_non_ok_blk);
+        self.fb
+            .ins()
+            .brif(rc_ok, rc_ok_blk, &[], rc_non_ok_blk, &[]);
+        self.fb.switch_to_block(rc_ok_blk);
+        let rc_res = self
+            .fb
+            .ins()
+            .stack_load(types::I64, types::I64, result_slot, 0);
+        self.fb.ins().jump(after_call, &[BlockArg::Value(rc_res)]);
+        self.fb.switch_to_block(rc_non_ok_blk);
+        let rc_sig =
+            self.fb
+                .ins()
+                .icmp_imm(IntCC::Equal, rc_status, NmjitCallStatus::Signal as i64);
+        self.fb
+            .ins()
+            .brif(rc_sig, self.signal_blk, &[], self.err_blk, &[]);
+    }
+
+    /// Main-only non-leaf direct call, taken when the leaf slot's entry is 0.
+    ///
+    /// GNU `Bcall` order: quit/GC poll, then function-epoch validity, then
+    /// `native_depth` against `depth_limit`. A miss goes to `CallGeneral`
+    /// without incrementing depth. There is no owner test in the machine
+    /// code; a null Main table is a miss.
+    #[allow(clippy::too_many_arguments)]
+    fn emit_nonleaf_direct_call(
+        &mut self,
+        rt: ClifValue,
+        slot_idx: usize,
+        sig_ref: cranelift_codegen::ir::SigRef,
+        call_args_ptr: ClifValue,
+        nargs_val: ClifValue,
+        call_result_ptr: ClifValue,
+        callee_deopt_slot: StackSlot,
+        roots: &[ir::Value],
+        resume_ref: cranelift_codegen::ir::FuncRef,
+        after_call: ClifBlock,
+        general_blk: ClifBlock,
+    ) {
+        #[cfg(test)]
+        let hot_base = self.fb.func.dfg.num_insts();
+        let nl_ptr = self.fb.ins().load(
+            types::I64,
+            MemFlagsData::trusted(),
+            rt,
+            OwnerRuntimeV2::OFF_MAIN_NONLEAF_CALLS_PTR,
+        );
+        let nl_len = self.fb.ins().load(
+            types::I64,
+            MemFlagsData::trusted(),
+            rt,
+            OwnerRuntimeV2::OFF_MAIN_NONLEAF_CALLS_LEN,
+        );
+        let slot_ok = self
+            .fb
+            .ins()
+            .icmp_imm(IntCC::UnsignedGreaterThan, nl_len, slot_idx as i64);
+        let ptr_ok = self.fb.ins().icmp_imm(IntCC::NotEqual, nl_ptr, 0);
+        let table_ok = self.fb.ins().band(slot_ok, ptr_ok);
+        let check_entry_blk = self.fb.create_block();
+        self.fb
+            .ins()
+            .brif(table_ok, check_entry_blk, &[], general_blk, &[]);
+
+        self.fb.switch_to_block(check_entry_blk);
+        let entry_offset = (slot_idx * MainNonLeafDirectCallEntry::SIZE) as i64;
+        let entry_base = self.fb.ins().iadd_imm(nl_ptr, entry_offset);
+        let callee_entry = self.fb.ins().load(
+            types::I64,
+            MemFlagsData::trusted(),
+            entry_base,
+            MainNonLeafDirectCallEntry::OFF_ENTRY,
+        );
+        let has_entry = self.fb.ins().icmp_imm(IntCC::NotEqual, callee_entry, 0);
+        let guard_blk = self.fb.create_block();
+        self.fb
+            .ins()
+            .brif(has_entry, guard_blk, &[], general_blk, &[]);
+
+        self.fb.switch_to_block(guard_blk);
+        let poll_ptr = self.fb.ins().load(
+            types::I64,
+            MemFlagsData::trusted(),
+            rt,
+            OwnerRuntimeV2::OFF_POLL_WORD_PTR,
+        );
+        let poll = self
+            .fb
+            .ins()
+            .load(types::I64, MemFlagsData::trusted(), poll_ptr, 0);
+        let poll_clear = self.fb.ins().icmp_imm(IntCC::Equal, poll, 0);
+        let epoch_blk = self.fb.create_block();
+        self.fb
+            .ins()
+            .brif(poll_clear, epoch_blk, &[], general_blk, &[]);
+
+        self.fb.switch_to_block(epoch_blk);
+        let bases = self.fb.ins().load(
+            types::I64,
+            MemFlagsData::trusted(),
+            rt,
+            OwnerRuntimeV2::OFF_WORLD_BASES,
+        );
+        let epoch_ptr = self.fb.ins().load(
+            types::I64,
+            MemFlagsData::trusted(),
+            bases,
+            WorldBases::OFF_FUNCTION_EPOCH_PTR,
+        );
+        let epoch = self
+            .fb
+            .ins()
+            .load(types::I64, MemFlagsData::trusted(), epoch_ptr, 0);
+        let fill_epoch = self.fb.ins().load(
+            types::I64,
+            MemFlagsData::trusted(),
+            entry_base,
+            MainNonLeafDirectCallEntry::OFF_FILL_EPOCH,
+        );
+        let epoch_ok = self.fb.ins().icmp(IntCC::Equal, epoch, fill_epoch);
+        let depth_blk = self.fb.create_block();
+        self.fb
+            .ins()
+            .brif(epoch_ok, depth_blk, &[], general_blk, &[]);
+
+        self.fb.switch_to_block(depth_blk);
+        let native_depth = self.fb.ins().load(
+            types::I32,
+            MemFlagsData::trusted(),
+            rt,
+            OwnerRuntimeV2::OFF_NATIVE_DEPTH,
+        );
+        let depth_limit = self.fb.ins().load(
+            types::I32,
+            MemFlagsData::trusted(),
+            rt,
+            OwnerRuntimeV2::OFF_DEPTH_LIMIT,
+        );
+        let over = self
+            .fb
+            .ins()
+            .icmp(IntCC::UnsignedGreaterThan, native_depth, depth_limit);
+        let body_blk = self.fb.create_block();
+        self.fb.ins().brif(over, general_blk, &[], body_blk, &[]);
+
+        self.fb.switch_to_block(body_blk);
+        self.emit_direct_call_body(
+            rt,
+            entry_base,
+            callee_entry,
+            sig_ref,
+            call_args_ptr,
+            nargs_val,
+            call_result_ptr,
+            callee_deopt_slot,
+            slot_idx,
+            roots,
+            resume_ref,
+            after_call,
+            general_blk,
+            true,
+            #[cfg(test)]
+            Some(hot_base),
+        );
+    }
+
     /// Lower `Op::Call(nargs)` with:
-    /// - Fast path (`DirectCall`): when `direct_call_by_pc` assigned a slot and
-    ///   `rt.direct_calls_ptr[slot].entry != 0`, invokes the call-free,
+    /// - Leaf fast path (`DirectCall`): when `direct_call_by_pc` assigned a slot
+    ///   and `rt.direct_calls_ptr[slot].entry != 0`, invokes the call-free,
     ///   non-polling compiled leaf directly via `call_indirect` with ZERO
-    ///   `UserStackMap` spills and ZERO VM/backtrace transitions (~15 insns).
+    ///   `UserStackMap` spills and ZERO VM/backtrace transitions.
+    /// - Main non-leaf fast path: when that leaf entry is 0 and
+    ///   `rt.main_nonleaf_calls_ptr[slot]` is filled, checks the quit word,
+    ///   function epoch, and `native_depth` against `depth_limit`, then uses
+    ///   the same direct body. Owners leave the non-leaf table null.
     /// - Cold / general path (`CallGeneral` & `ResumeCalleeDeopt`): spills live
     ///   heap roots into `root_slots`, invokes the Cranelift transition
     ///   trampoline with a `UserStackMap` covering `root_slots[0..=roots.len()]`,
@@ -3304,296 +3918,55 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             );
             let has_entry = self.fb.ins().icmp_imm(IntCC::NotEqual, callee_entry, 0);
             let direct_blk = self.fb.create_block();
+            let nonleaf_blk = self.fb.create_block();
             self.fb
                 .ins()
-                .brif(has_entry, direct_blk, &[], general_blk, &[]);
+                .brif(has_entry, direct_blk, &[], nonleaf_blk, &[]);
 
-            // Hot DirectCall path: invoke call-free, non-polling leaf directly!
+            // Leaf path: call-free, non-polling. `nonleaf = false` emits none
+            // of the epoch, poll, depth, or nested-table operations.
             //
-            // Async-`C-g` granularity note: because a `DirectCall` target is a
-            // bounded straight-line leaf (no backward edges, no internal calls)
-            // and `populate_direct_calls` clears all direct-call entries
-            // whenever `!ctx.maybe_quit_hot_ok()`, an asynchronous `C-g`
-            // arriving mid-leaf executes at most one straight-line leaf before
-            // the caller's next back-edge poll or call transition checks quit.
+            // Async-`C-g` granularity: a leaf is a bounded straight-line body
+            // and `populate_direct_calls` clears leaf entries whenever
+            // `!ctx.maybe_quit_hot_ok()`, so a quit mid-leaf runs at most one
+            // straight-line leaf before the caller's next poll or transition.
             self.fb.switch_to_block(direct_blk);
-            // `S3'(a)`: Record that a native `DirectCall` executed before
-            // invoking the leaf so a subsequent frameless or unresumable deopt
-            // in the caller never falls back to pc 0 and re-runs side effects.
-            let one_i64 = self.fb.ins().iconst(types::I64, 1);
-            self.fb.ins().store(
-                MemFlagsData::trusted(),
-                one_i64,
+            self.emit_direct_call_body(
                 rt,
-                OwnerRuntimeV2::OFF_DIRECT_CALL_EXECUTED,
-            );
-            let callee_func_bits = self.fb.ins().load(
-                types::I64,
-                MemFlagsData::trusted(),
                 entry_base,
-                NmjitDirectCallEntry::OFF_FUNC_BITS,
-            );
-            let callee_consts_ptr = self.fb.ins().load(
-                types::I64,
-                MemFlagsData::trusted(),
-                entry_base,
-                NmjitDirectCallEntry::OFF_CONSTS_PTR,
-            );
-            let orig_callee = self.fb.use_var(self.v_callee);
-            let orig_consts = self.fb.use_var(self.v_consts_ptr);
-            let orig_deopt_out = self.fb.ins().load(
-                types::I64,
-                MemFlagsData::trusted(),
-                rt,
-                OwnerRuntimeV2::OFF_DEOPT_OUT,
-            );
-            let callee_deopt_ptr = self.fb.ins().stack_addr(types::I64, callee_deopt_slot, 0);
-            // Reset `callee_deopt_slot.deopt_id = 0` and `.reason = Fallback (3)`.
-            let zero_i32 = self.fb.ins().iconst(types::I32, 0);
-            let fallback_i32 = self
-                .fb
-                .ins()
-                .iconst(types::I32, DeoptReason::Fallback as i64);
-            self.fb
-                .ins()
-                .stack_store(types::I64, zero_i32, callee_deopt_slot, 0);
-            self.fb
-                .ins()
-                .stack_store(types::I64, fallback_i32, callee_deopt_slot, 4);
-            self.fb.ins().store(
-                MemFlagsData::trusted(),
-                callee_func_bits,
-                rt,
-                OwnerRuntimeV2::OFF_CALLEE_FUNC,
-            );
-            self.fb.ins().store(
-                MemFlagsData::trusted(),
-                callee_consts_ptr,
-                rt,
-                OwnerRuntimeV2::OFF_CALLEE_CONSTANTS_PTR,
-            );
-            self.fb.ins().store(
-                MemFlagsData::trusted(),
-                callee_deopt_ptr,
-                rt,
-                OwnerRuntimeV2::OFF_DEOPT_OUT,
-            );
-            let call = self.fb.ins().call_indirect(
-                sig_ref,
                 callee_entry,
-                &[rt, call_args_ptr, nargs_val, call_result_ptr],
-            );
-            let exit_code = self.fb.inst_results(call)[0];
-            // Immediately restore caller's `rt` callee/constants/deopt_out.
-            self.fb.ins().store(
-                MemFlagsData::trusted(),
-                orig_callee,
-                rt,
-                OwnerRuntimeV2::OFF_CALLEE_FUNC,
-            );
-            self.fb.ins().store(
-                MemFlagsData::trusted(),
-                orig_consts,
-                rt,
-                OwnerRuntimeV2::OFF_CALLEE_CONSTANTS_PTR,
-            );
-            self.fb.ins().store(
-                MemFlagsData::trusted(),
-                orig_deopt_out,
-                rt,
-                OwnerRuntimeV2::OFF_DEOPT_OUT,
-            );
-
-            let is_ret =
-                self.fb
-                    .ins()
-                    .icmp_imm(IntCC::Equal, exit_code, NmjitLoopExit::Returned as i64);
-            let direct_ok_blk = self.fb.create_block();
-            let direct_cold_blk = self.fb.create_block();
-            self.fb.set_cold_block(direct_cold_blk);
-            self.fb
-                .ins()
-                .brif(is_ret, direct_ok_blk, &[], direct_cold_blk, &[]);
-
-            self.fb.switch_to_block(direct_ok_blk);
-            let direct_res = self
-                .fb
-                .ins()
-                .stack_load(types::I64, types::I64, call_result_slot, 0);
-            self.fb
-                .ins()
-                .jump(after_call, &[BlockArg::Value(direct_res)]);
-
-            // Cold direct-call exit (`ReturnedF64` / `Deopt` / `Error`).
-            self.fb.switch_to_block(direct_cold_blk);
-            let is_f64 =
-                self.fb
-                    .ins()
-                    .icmp_imm(IntCC::Equal, exit_code, NmjitLoopExit::ReturnedF64 as i64);
-            let box_f64_blk = self.fb.create_block();
-            self.fb.set_cold_block(box_f64_blk);
-            let check_deopt_blk = self.fb.create_block();
-            self.fb.set_cold_block(check_deopt_blk);
-            self.fb
-                .ins()
-                .brif(is_f64, box_f64_blk, &[], check_deopt_blk, &[]);
-
-            self.fb.switch_to_block(box_f64_blk);
-            let raw_f64 = self
-                .fb
-                .ins()
-                .stack_load(types::I64, types::F64, call_result_slot, 0);
-            let af_ref = self
-                .alloc_float_ref
-                .expect("alloc_float_ref declared when needs_world_heap");
-            let boxed_call = self.fb.ins().call(af_ref, &[rt, raw_f64]);
-            let boxed_val = self.fb.inst_results(boxed_call)[0];
-            let boxed_ok = self.fb.ins().icmp_imm(IntCC::NotEqual, boxed_val, 0);
-            self.fb.ins().brif(
-                boxed_ok,
-                after_call,
-                &[BlockArg::Value(boxed_val)],
-                self.err_blk,
-                &[],
-            );
-
-            self.fb.switch_to_block(check_deopt_blk);
-            let is_deopt =
-                self.fb
-                    .ins()
-                    .icmp_imm(IntCC::Equal, exit_code, NmjitLoopExit::Deopt as i64);
-            let classify_deopt_blk = self.fb.create_block();
-            self.fb.set_cold_block(classify_deopt_blk);
-            self.fb
-                .ins()
-                .brif(is_deopt, classify_deopt_blk, &[], self.err_blk, &[]);
-
-            self.fb.switch_to_block(classify_deopt_blk);
-            let c_deopt_id = self
-                .fb
-                .ins()
-                .stack_load(types::I64, types::I32, callee_deopt_slot, 0);
-            let c_reason = self
-                .fb
-                .ins()
-                .stack_load(types::I64, types::I32, callee_deopt_slot, 4);
-            let id_zero = self.fb.ins().icmp_imm(IntCC::Equal, c_deopt_id, 0);
-            let is_fallback =
-                self.fb
-                    .ins()
-                    .icmp_imm(IntCC::Equal, c_reason, DeoptReason::Fallback as i64);
-            let pre_mutation = self.fb.ins().bor(id_zero, is_fallback);
-            let resume_callee_blk = self.fb.create_block();
-            self.fb.set_cold_block(resume_callee_blk);
-            let note_fallback_blk = self.fb.create_block();
-            self.fb.set_cold_block(note_fallback_blk);
-            self.fb
-                .ins()
-                .brif(pre_mutation, note_fallback_blk, &[], resume_callee_blk, &[]);
-
-            // Non-resumable callee exit (`Fallback`): tell `on_call` which
-            // site's bound leaf fell back (`slot_idx + 1`), so it charges
-            // exactly that leaf (#45 step 1), then take the general call.
-            self.fb.switch_to_block(note_fallback_blk);
-            let fallback_slot = self.fb.ins().iconst(types::I64, (slot_idx + 1) as i64);
-            self.fb.ins().store(
-                MemFlagsData::trusted(),
-                fallback_slot,
-                rt,
-                OwnerRuntimeV2::OFF_DIRECT_FALLBACK_SLOT,
-            );
-            self.fb.ins().jump(general_blk, &[]);
-
-            // Mid-body callee deopt (`deopt_id != 0 && reason != Fallback`):
-            // spill caller roots + UserStackMap and resume callee from exact PC!
-            self.fb.switch_to_block(resume_callee_blk);
-            let cur_callee = self.fb.use_var(self.v_callee);
-            self.fb
-                .ins()
-                .stack_store(types::I64, cur_callee, self.root_slots[0], 0);
-            for (i, &rv) in roots.iter().enumerate() {
-                let cv = self.use_val(rv);
-                self.fb
-                    .ins()
-                    .stack_store(types::I64, cv, self.root_slots[1 + i], 0);
-            }
-            let sp = self.fb.ins().get_stack_pointer(types::I64);
-            let slot_val = self.fb.ins().iconst(types::I64, slot_idx as i64);
-            let rc_inst = self.fb.ins().call(
+                sig_ref,
+                call_args_ptr,
+                nargs_val,
+                call_result_ptr,
+                callee_deopt_slot,
+                slot_idx,
+                &roots,
                 resume_ref,
-                &[
-                    rt,
-                    sp,
-                    slot_val,
-                    call_args_ptr,
-                    nargs_val,
-                    callee_deopt_ptr,
-                    call_result_ptr,
-                ],
+                after_call,
+                general_blk,
+                false,
+                #[cfg(test)]
+                None,
             );
-            for slot_i in 0..=roots.len() {
-                self.fb.func.dfg.append_user_stack_map_entry(
-                    rc_inst,
-                    UserStackMapEntry {
-                        ty: types::I64,
-                        slot: self.root_slots[slot_i],
-                        offset: 0,
-                    },
-                );
-            }
-            let rc_status = self.fb.inst_results(rc_inst)[0];
-            let rc_reloaded_callee =
-                self.fb
-                    .ins()
-                    .stack_load(types::I64, types::I64, self.root_slots[0], 0);
-            self.fb.def_var(self.v_callee, rc_reloaded_callee);
-            let rc_reloaded_consts = self.fb.ins().load(
-                types::I64,
-                MemFlagsData::trusted(),
+
+            // Leaf entry is 0. A compiled non-leaf, if Main filled one, is
+            // checked here. A null table (owners, or no fill) misses to
+            // CallGeneral without an owner branch.
+            self.fb.switch_to_block(nonleaf_blk);
+            self.emit_nonleaf_direct_call(
                 rt,
-                OwnerRuntimeV2::OFF_CALLEE_CONSTANTS_PTR,
+                slot_idx,
+                sig_ref,
+                call_args_ptr,
+                nargs_val,
+                call_result_ptr,
+                callee_deopt_slot,
+                &roots,
+                resume_ref,
+                after_call,
+                general_blk,
             );
-            self.fb.def_var(self.v_consts_ptr, rc_reloaded_consts);
-            // `B1'`: reload `v_poll_ptr` after `on_resume_callee_deopt` in case
-            // the resumed callee set `quit-flag` or bound `throw-on-input`.
-            let rc_reloaded_poll = self.fb.ins().load(
-                types::I64,
-                MemFlagsData::trusted(),
-                rt,
-                OwnerRuntimeV2::OFF_POLL_WORD_PTR,
-            );
-            self.fb.def_var(self.v_poll_ptr, rc_reloaded_poll);
-            for (i, &rv) in roots.iter().enumerate() {
-                let reloaded =
-                    self.fb
-                        .ins()
-                        .stack_load(types::I64, types::I64, self.root_slots[1 + i], 0);
-                self.def_val(rv, reloaded);
-            }
-            let rc_ok = self
-                .fb
-                .ins()
-                .icmp_imm(IntCC::Equal, rc_status, NmjitCallStatus::Ok as i64);
-            let rc_ok_blk = self.fb.create_block();
-            let rc_non_ok_blk = self.fb.create_block();
-            self.fb.set_cold_block(rc_non_ok_blk);
-            self.fb
-                .ins()
-                .brif(rc_ok, rc_ok_blk, &[], rc_non_ok_blk, &[]);
-            self.fb.switch_to_block(rc_ok_blk);
-            let rc_res = self
-                .fb
-                .ins()
-                .stack_load(types::I64, types::I64, call_result_slot, 0);
-            self.fb.ins().jump(after_call, &[BlockArg::Value(rc_res)]);
-            self.fb.switch_to_block(rc_non_ok_blk);
-            let rc_sig =
-                self.fb
-                    .ins()
-                    .icmp_imm(IntCC::Equal, rc_status, NmjitCallStatus::Signal as i64);
-            self.fb
-                .ins()
-                .brif(rc_sig, self.signal_blk, &[], self.err_blk, &[]);
         } else {
             self.fb.ins().jump(general_blk, &[]);
         }

@@ -3069,11 +3069,11 @@ impl Context {
     ) -> NmjitMainRunResult {
         use super::parallel_entry::driver_core::RingWaiter;
         use crate::emacs_core::jit::parallel::{
-            DeoptReason, DirectCallResolve, DirectCallSpec, MAX_DIRECT_CALL_SLOTS,
-            NativeFrameAnchor, NmjitCallStatus, NmjitCodeRegistry, NmjitDeoptOut,
-            NmjitDirectCallEntry, NmjitExecutionWitness, NmjitLeafId, NmjitPollContext,
-            NmjitPollStatus, NmjitRunOutcome, OwnerRuntimeV2, WorldBases, itu_invalidation_seq,
-            resolve_deopt_frames_with_float_box,
+            DeoptReason, DirectCallResolve, DirectCallSpec, LeafDirectCallEntry,
+            MAX_DIRECT_CALL_SLOTS, MainNonLeafDirectCallEntry, NativeFrameAnchor, NmjitCallStatus,
+            NmjitCodeRegistry, NmjitDeoptOut, NmjitDirectCallEntry, NmjitExecutionWitness,
+            NmjitLeafId, NmjitLoopDispatch, NmjitPollContext, NmjitPollStatus, NmjitRunOutcome,
+            OwnerRuntimeV2, WorldBases, itu_invalidation_seq, resolve_deopt_frames_with_float_box,
         };
         /// RAII root guard pushing Main's active [`NativeFrameAnchor`] into
         /// `NmjitMainEraCache::active_native_anchors` for the duration of
@@ -3227,94 +3227,294 @@ impl Context {
             self.bc_buf
                 .resize(direct_roots_base + direct_specs.len(), Value::NIL);
         }
-        // Skip 256-byte zero-initialization on kernels without `DirectCall`
-        // slots (`S4`): initialize only `&mut direct_entries[..direct_specs.len()]`
-        // when `direct_specs` is non-empty.
+        // Leaf rows stay `LeafDirectCallEntry` (the only type `set_direct_calls`
+        // accepts). Non-leaf rows are a different type, so an owner fill cannot
+        // name them. Nested tables are one level deep: a self-recursive slot
+        // points back at its own row, and a distinct non-leaf keeps null nested
+        // pointers so its calls miss to `CallGeneral`.
         let mut direct_entries =
-            std::mem::MaybeUninit::<[NmjitDirectCallEntry; MAX_DIRECT_CALL_SLOTS]>::uninit();
+            std::mem::MaybeUninit::<[LeafDirectCallEntry; MAX_DIRECT_CALL_SLOTS]>::uninit();
+        let mut nonleaf_entries =
+            std::mem::MaybeUninit::<[MainNonLeafDirectCallEntry; MAX_DIRECT_CALL_SLOTS]>::uninit();
+        let mut nested_leaf =
+            [[NmjitDirectCallEntry::EMPTY; MAX_DIRECT_CALL_SLOTS]; MAX_DIRECT_CALL_SLOTS];
+        let mut nested_nonleaf =
+            [[MainNonLeafDirectCallEntry::EMPTY; MAX_DIRECT_CALL_SLOTS]; MAX_DIRECT_CALL_SLOTS];
 
         // `resolve` (#45 step 1): at a native entry a bound callee that is not
         // compiled yet may be compiled (or queued) once as a `DirectCall`-only
         // leaf (`CompileAtEntry`); inside a transition's
         // `refresh_after_transition` only installed leaves are bound
-        // (`BindOnly`).
+        // (`BindOnly`). Non-leaves are never compiled here: only a lock-free
+        // probe of an already published loop slot can fill one.
         let populate_direct_calls =
             |ctx: &mut Context,
              reg: &NmjitCodeRegistry,
              specs: &[DirectCallSpec],
-             entries: &mut [std::mem::MaybeUninit<NmjitDirectCallEntry>],
+             leaf_entries: &mut [std::mem::MaybeUninit<LeafDirectCallEntry>],
+             nonleaf_entries: &mut [std::mem::MaybeUninit<MainNonLeafDirectCallEntry>],
+             nested_leaf: &mut [[NmjitDirectCallEntry; MAX_DIRECT_CALL_SLOTS];
+                      MAX_DIRECT_CALL_SLOTS],
+             nested_nonleaf: &mut [[MainNonLeafDirectCallEntry; MAX_DIRECT_CALL_SLOTS];
+                      MAX_DIRECT_CALL_SLOTS],
              resolve: DirectCallResolve| {
                 if specs.is_empty() {
                     return;
                 }
+                let clear_row = |ctx: &mut Context,
+                                 i: usize,
+                                 leaf_entries: &mut [std::mem::MaybeUninit<
+                    LeafDirectCallEntry,
+                >],
+                                 nonleaf_entries: &mut [std::mem::MaybeUninit<
+                    MainNonLeafDirectCallEntry,
+                >],
+                                 nested_leaf: &mut [[NmjitDirectCallEntry; MAX_DIRECT_CALL_SLOTS];
+                                          MAX_DIRECT_CALL_SLOTS],
+                                 nested_nonleaf: &mut [[MainNonLeafDirectCallEntry; MAX_DIRECT_CALL_SLOTS];
+                                          MAX_DIRECT_CALL_SLOTS]| {
+                    leaf_entries[i].write(LeafDirectCallEntry::EMPTY);
+                    nonleaf_entries[i].write(MainNonLeafDirectCallEntry::EMPTY);
+                    nested_leaf[i] = [NmjitDirectCallEntry::EMPTY; MAX_DIRECT_CALL_SLOTS];
+                    nested_nonleaf[i] = [MainNonLeafDirectCallEntry::EMPTY; MAX_DIRECT_CALL_SLOTS];
+                    ctx.bc_buf[direct_roots_base + i] = Value::NIL;
+                };
                 if ctx.compiler_function_overrides_active()
                     || ctx.obarray.debug_on_next_call_armed_fast()
                     || !ctx.maybe_quit_hot_ok()
                     || ctx.depth.saturating_add(2) > ctx.max_depth
                 {
-                    for (i, entry) in entries[..specs.len()].iter_mut().enumerate() {
-                        entry.write(NmjitDirectCallEntry::EMPTY);
-                        ctx.bc_buf[direct_roots_base + i] = Value::NIL;
+                    for i in 0..specs.len() {
+                        clear_row(
+                            ctx,
+                            i,
+                            leaf_entries,
+                            nonleaf_entries,
+                            nested_leaf,
+                            nested_nonleaf,
+                        );
                     }
                     return;
                 }
-                for (i, spec) in specs.iter().enumerate() {
-                    let mut resolved = NmjitDirectCallEntry::EMPTY;
-                    let mut rooted = Value::NIL;
-                    if let neovm_value::symbol::FunctionCellSnapshot::Bound(callee_val) =
-                        ctx.obarray.function_cell_snapshot(spec.sym_id)
-                        && callee_val.veclike_type() == Some(VecLikeType::ByteCode)
-                        && let Some(callee_bc) = callee_val.get_bytecode_data()
-                        && let Some(cd) = reg
-                            .probe_compiled_dispatch_lockfree(callee_bc)
-                            .filter(|cd| cd.is_direct_call_leaf())
-                            .or_else(|| reg.resolve_direct_call_target(callee_bc, resolve))
-                        && cd.is_direct_call_leaf()
-                        && (!cd.inlines_sqrt() || ctx.sqrt_primitive_active())
-                        && (spec.nargs as usize) >= cd.nargs()
-                        && (spec.nargs as usize) <= cd.max_args()
+                let fill_epoch = ctx.obarray.canonical_function_epoch();
+                let admits = |ctx: &Context,
+                              cd: NmjitLoopDispatch,
+                              callee_bc: &super::super::bytecode::ByteCodeFunction,
+                              nargs: u16| {
+                    (!cd.inlines_sqrt() || ctx.sqrt_primitive_active())
+                        && (nargs as usize) >= cd.nargs()
+                        && (nargs as usize) <= cd.max_args()
                         && callee_bc.constants().len() >= cd.min_constants_len()
                         && super::super::bytecode::vm::charge_frame_position(
                             ctx.bytecode_stack_position,
                             callee_bc.max_stack().get(),
                         )
                         .is_some()
+                };
+                for (i, spec) in specs.iter().enumerate() {
+                    nested_leaf[i] = [NmjitDirectCallEntry::EMPTY; MAX_DIRECT_CALL_SLOTS];
+                    nested_nonleaf[i] = [MainNonLeafDirectCallEntry::EMPTY; MAX_DIRECT_CALL_SLOTS];
+                    let mut rooted = Value::NIL;
+                    let mut leaf_resolved = NmjitDirectCallEntry::EMPTY;
+                    let mut nonleaf_resolved = MainNonLeafDirectCallEntry::EMPTY;
+                    if let neovm_value::symbol::FunctionCellSnapshot::Bound(callee_val) =
+                        ctx.obarray.function_cell_snapshot(spec.sym_id)
+                        && callee_val.veclike_type() == Some(VecLikeType::ByteCode)
+                        && let Some(callee_bc) = callee_val.get_bytecode_data()
                     {
-                        rooted = callee_val;
-                        resolved = NmjitDirectCallEntry {
-                            entry: cd.entry_addr(),
-                            func_bits: callee_val.bits() as u64,
-                            consts_ptr: callee_bc.constants().as_ptr().cast::<u64>(),
-                            leaf_id: cd.id().get(),
-                        };
+                        let leaf_cd = reg
+                            .probe_compiled_dispatch_lockfree(callee_bc)
+                            .filter(|cd| cd.is_direct_call_leaf())
+                            .or_else(|| reg.resolve_direct_call_target(callee_bc, resolve))
+                            .filter(|cd| {
+                                cd.is_direct_call_leaf() && admits(ctx, *cd, callee_bc, spec.nargs)
+                            });
+                        if let Some(cd) = leaf_cd {
+                            rooted = callee_val;
+                            leaf_resolved = NmjitDirectCallEntry {
+                                entry: cd.entry_addr(),
+                                func_bits: callee_val.bits() as u64,
+                                consts_ptr: callee_bc.constants().as_ptr().cast::<u64>(),
+                                leaf_id: cd.id().get(),
+                            };
+                        } else if let Some(cd) = reg
+                            .probe_compiled_dispatch_lockfree(callee_bc)
+                            .filter(|cd| {
+                                !cd.is_direct_call_leaf() && admits(ctx, *cd, callee_bc, spec.nargs)
+                            })
+                        {
+                            rooted = callee_val;
+                            // SAFETY: `cd` was probed from `reg`, which stays
+                            // alive for this activation. The spec slice is
+                            // pinned in the compiled code object.
+                            let nested_specs = unsafe { cd.direct_call_specs() };
+                            let nlen = nested_specs.len().min(MAX_DIRECT_CALL_SLOTS);
+                            let nested_leaf_ptr = nested_leaf[i].as_ptr();
+                            let nested_nonleaf_ptr = nested_nonleaf[i].as_ptr();
+                            for (j, nested) in nested_specs.iter().take(nlen).enumerate() {
+                                let neovm_value::symbol::FunctionCellSnapshot::Bound(nested_val) =
+                                    ctx.obarray.function_cell_snapshot(nested.sym_id)
+                                else {
+                                    continue;
+                                };
+                                if nested_val.veclike_type() != Some(VecLikeType::ByteCode) {
+                                    continue;
+                                }
+                                let Some(nested_bc) = nested_val.get_bytecode_data() else {
+                                    continue;
+                                };
+                                if std::ptr::eq(nested_bc, callee_bc) {
+                                    if !admits(ctx, cd, callee_bc, nested.nargs) {
+                                        continue;
+                                    }
+                                    nested_nonleaf[i][j] = MainNonLeafDirectCallEntry {
+                                        entry: cd.entry_addr(),
+                                        func_bits: callee_val.bits() as u64,
+                                        consts_ptr: callee_bc.constants().as_ptr().cast::<u64>(),
+                                        leaf_id: cd.id().get(),
+                                        fill_epoch,
+                                        nested_leaf_ptr,
+                                        nested_leaf_len: nlen,
+                                        nested_nonleaf_ptr,
+                                        nested_nonleaf_len: nlen,
+                                    };
+                                    #[cfg(test)]
+                                    {
+                                        crate::emacs_core::jit::parallel::runtime_v2::MAIN_NONLEAF_DIRECT_FILLS
+                                            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                                    }
+                                    continue;
+                                }
+                                let nested_leaf_cd = reg
+                                    .probe_compiled_dispatch_lockfree(nested_bc)
+                                    .filter(|d| d.is_direct_call_leaf())
+                                    .or_else(|| reg.resolve_direct_call_target(nested_bc, resolve))
+                                    .filter(|d| {
+                                        d.is_direct_call_leaf()
+                                            && admits(ctx, *d, nested_bc, nested.nargs)
+                                    });
+                                if let Some(d) = nested_leaf_cd {
+                                    nested_leaf[i][j] = NmjitDirectCallEntry {
+                                        entry: d.entry_addr(),
+                                        func_bits: nested_val.bits() as u64,
+                                        consts_ptr: nested_bc.constants().as_ptr().cast::<u64>(),
+                                        leaf_id: d.id().get(),
+                                    };
+                                    continue;
+                                }
+                                if let Some(d) =
+                                    reg.probe_compiled_dispatch_lockfree(nested_bc).filter(|d| {
+                                        !d.is_direct_call_leaf()
+                                            && admits(ctx, *d, nested_bc, nested.nargs)
+                                    })
+                                {
+                                    // One level only. Deeper distinct callees
+                                    // miss to `CallGeneral`.
+                                    nested_nonleaf[i][j] = MainNonLeafDirectCallEntry {
+                                        entry: d.entry_addr(),
+                                        func_bits: nested_val.bits() as u64,
+                                        consts_ptr: nested_bc.constants().as_ptr().cast::<u64>(),
+                                        leaf_id: d.id().get(),
+                                        fill_epoch,
+                                        nested_leaf_ptr: std::ptr::null(),
+                                        nested_leaf_len: 0,
+                                        nested_nonleaf_ptr: std::ptr::null(),
+                                        nested_nonleaf_len: 0,
+                                    };
+                                    #[cfg(test)]
+                                    {
+                                        crate::emacs_core::jit::parallel::runtime_v2::MAIN_NONLEAF_DIRECT_FILLS
+                                            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                                    }
+                                }
+                            }
+                            nonleaf_resolved = MainNonLeafDirectCallEntry {
+                                entry: cd.entry_addr(),
+                                func_bits: callee_val.bits() as u64,
+                                consts_ptr: callee_bc.constants().as_ptr().cast::<u64>(),
+                                leaf_id: cd.id().get(),
+                                fill_epoch,
+                                nested_leaf_ptr: if nlen == 0 {
+                                    std::ptr::null()
+                                } else {
+                                    nested_leaf_ptr
+                                },
+                                nested_leaf_len: nlen,
+                                nested_nonleaf_ptr: if nlen == 0 {
+                                    std::ptr::null()
+                                } else {
+                                    nested_nonleaf_ptr
+                                },
+                                nested_nonleaf_len: nlen,
+                            };
+                            #[cfg(test)]
+                            {
+                                crate::emacs_core::jit::parallel::runtime_v2::MAIN_NONLEAF_DIRECT_FILLS
+                                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            }
+                        }
                     }
                     ctx.bc_buf[direct_roots_base + i] = rooted;
-                    entries[i].write(resolved);
+                    leaf_entries[i].write(LeafDirectCallEntry(leaf_resolved));
+                    nonleaf_entries[i].write(nonleaf_resolved);
                 }
             };
 
-        let direct_entries_uninit_ptr: *mut std::mem::MaybeUninit<NmjitDirectCallEntry> =
+        let direct_entries_uninit_ptr: *mut std::mem::MaybeUninit<LeafDirectCallEntry> =
             direct_entries.as_mut_ptr().cast();
         let direct_entries_ptr: *mut NmjitDirectCallEntry = direct_entries.as_mut_ptr().cast();
+        let nonleaf_entries_uninit_ptr: *mut std::mem::MaybeUninit<MainNonLeafDirectCallEntry> =
+            nonleaf_entries.as_mut_ptr().cast();
         if !direct_specs.is_empty() {
-            // SAFETY: `direct_specs.len() <= MAX_DIRECT_CALL_SLOTS`; `populate_direct_calls`
-            // initializes every slot in `0..direct_specs.len()`.
-            let uninit_slice = unsafe {
+            // SAFETY: `direct_specs.len() <= MAX_DIRECT_CALL_SLOTS`. The
+            // closure initializes every slot in `0..direct_specs.len()` of
+            // both tables. `LeafDirectCallEntry` is `repr(transparent)` over
+            // `NmjitDirectCallEntry`, so the leaf-pointer cast matches the
+            // loads the leaf path emits.
+            let leaf_uninit = unsafe {
                 std::slice::from_raw_parts_mut(direct_entries_uninit_ptr, direct_specs.len())
+            };
+            let nonleaf_uninit = unsafe {
+                std::slice::from_raw_parts_mut(nonleaf_entries_uninit_ptr, direct_specs.len())
             };
             populate_direct_calls(
                 self,
                 &registry,
                 direct_specs,
-                uninit_slice,
+                leaf_uninit,
+                nonleaf_uninit,
+                &mut nested_leaf,
+                &mut nested_nonleaf,
                 DirectCallResolve::CompileAtEntry,
             );
-            // SAFETY: `direct_entries[..direct_specs.len()]` was just initialized
-            // and stays pinned on this stack frame for the entire native call.
-            let init_slice =
-                unsafe { std::slice::from_raw_parts(direct_entries_ptr, direct_specs.len()) };
-            unsafe { rt.set_direct_calls(init_slice) };
+            // SAFETY: both prefixes were just initialized and stay pinned on
+            // this stack frame for the entire native call. Install the
+            // pointers even when every entry is still empty, so a later
+            // in-place refresh is visible to machine code.
+            let leaf_init = unsafe {
+                std::slice::from_raw_parts(
+                    direct_entries_uninit_ptr.cast::<LeafDirectCallEntry>(),
+                    direct_specs.len(),
+                )
+            };
+            let nonleaf_init = unsafe {
+                std::slice::from_raw_parts(
+                    nonleaf_entries_uninit_ptr.cast::<MainNonLeafDirectCallEntry>(),
+                    direct_specs.len(),
+                )
+            };
+            unsafe { rt.set_direct_calls(leaf_init) };
+            rt.set_main_nonleaf_calls(nonleaf_init);
         }
+
+        // Copy the addresses so `refresh_after_transition` stays `Fn`.
+        // `on_poll`, `on_call`, and `on_resume_callee_deopt` are all live
+        // together and each may refresh; a mutable capture of the stack
+        // tables would make that unshareable.
+        let nested_leaf_ptr: *mut [[NmjitDirectCallEntry; MAX_DIRECT_CALL_SLOTS];
+            MAX_DIRECT_CALL_SLOTS] = std::ptr::from_mut(&mut nested_leaf);
+        let nested_nonleaf_ptr: *mut [[MainNonLeafDirectCallEntry; MAX_DIRECT_CALL_SLOTS];
+            MAX_DIRECT_CALL_SLOTS] = std::ptr::from_mut(&mut nested_nonleaf);
 
         let refresh_after_transition =
             |ctx: &mut Context, reg: &NmjitCodeRegistry, rt_ref: &mut OwnerRuntimeV2| {
@@ -3334,18 +3534,36 @@ impl Context {
                 };
                 if !direct_specs.is_empty() {
                     // SAFETY: native code is suspended inside this synchronous
-                    // callback on Main, so `direct_entries` has exclusive access.
-                    let entries = unsafe {
+                    // callback on Main, so the caller's stack tables have
+                    // exclusive access. Refresh writes those arrays, not the
+                    // pointers currently installed in `rt` (a non-leaf call
+                    // may have swapped them to the callee's nested row). The
+                    // caller's restore after return makes the refill visible.
+                    let leaf_entries = unsafe {
                         std::slice::from_raw_parts_mut(
                             direct_entries_uninit_ptr,
                             direct_specs.len(),
                         )
                     };
+                    let nonleaf_entries = unsafe {
+                        std::slice::from_raw_parts_mut(
+                            nonleaf_entries_uninit_ptr,
+                            direct_specs.len(),
+                        )
+                    };
+                    // SAFETY: both arrays stay on this frame until the native
+                    // call returns, and the three callbacks run one at a time
+                    // on Main. No other borrow of the arrays is live here.
+                    let nested_leaf = unsafe { &mut *nested_leaf_ptr };
+                    let nested_nonleaf = unsafe { &mut *nested_nonleaf_ptr };
                     populate_direct_calls(
                         ctx,
                         reg,
                         direct_specs,
-                        entries,
+                        leaf_entries,
+                        nonleaf_entries,
+                        nested_leaf,
+                        nested_nonleaf,
                         DirectCallResolve::BindOnly,
                     );
                 }
@@ -3569,15 +3787,40 @@ impl Context {
             // `(error "Lisp nesting exceeds ‘max-lisp-eval-depth’")` on Bcall
             // depth overflow (NOT `(excessive-lisp-nesting N)` from
             // `enter_interpreted_eval_depth`).
-            if ctx.depth + 1 > ctx.max_depth {
-                let mut vm = super::super::bytecode::Vm::from_context(ctx);
-                if let Err(flow) = vm.enter_published_bytecode_call_depth() {
+            //
+            // A Main non-leaf direct call increments `rt.native_depth` and
+            // does not increment `ctx.depth`. Fold those frames in before the
+            // published check. `native_depth` of 0 or 1 adds nothing and keeps
+            // today's check, including leaving `ctx.depth` raised when the
+            // helper signals.
+            let native_extra = rt_ref.native_depth.saturating_sub(1) as usize;
+            if native_extra == 0 {
+                if ctx.depth + 1 > ctx.max_depth {
+                    let mut vm = super::super::bytecode::Vm::from_context(ctx);
+                    if let Err(flow) = vm.enter_published_bytecode_call_depth() {
+                        ctx.bc_buf.truncate(call_roots_base);
+                        transition_state.borrow_mut().0 = Some(flow);
+                        refresh_after_transition(ctx, registry_ref, rt_ref);
+                        return NmjitCallStatus::Signal;
+                    }
+                    vm.leave_bytecode_call_depth();
+                }
+            } else if ctx.depth.saturating_add(native_extra).saturating_add(1) > ctx.max_depth {
+                let saved_depth = ctx.depth;
+                ctx.depth = ctx.depth.saturating_add(native_extra);
+                let entered = {
+                    let mut vm = super::super::bytecode::Vm::from_context(ctx);
+                    let entered = vm.enter_published_bytecode_call_depth();
+                    vm.leave_bytecode_call_depth();
+                    entered
+                };
+                ctx.depth = saved_depth;
+                if let Err(flow) = entered {
                     ctx.bc_buf.truncate(call_roots_base);
                     transition_state.borrow_mut().0 = Some(flow);
                     refresh_after_transition(ctx, registry_ref, rt_ref);
                     return NmjitCallStatus::Signal;
                 }
-                vm.leave_bytecode_call_depth();
             }
             // Re-read GC-rooted (potentially moved during `maybe_quit`) callee
             // and arguments from `ctx.bc_buf`.

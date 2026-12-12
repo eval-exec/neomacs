@@ -21,10 +21,11 @@
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 use super::runtime_v2::{
-    DeoptReason, DeoptValueLoc, NmjitDeoptOut, NmjitPollContext, NmjitPollStatus, NmjitRunOutcome,
-    OwnerRuntimeV2, WorldBases, bump_itu_invalidation_seq, count_native_roots,
-    itu_invalidation_seq, push_native_roots, resolve_deopt_frames,
-    resolve_deopt_frames_with_float_box, visit_native_root_slots_mut,
+    DeoptReason, DeoptValueLoc, LeafDirectCallEntry, MAIN_NONLEAF_DIRECT_FILLS,
+    MainNonLeafDirectCallEntry, NONLEAF_HOT_CLIF_INSTS, NmjitDeoptOut, NmjitDirectCallEntry,
+    NmjitPollContext, NmjitPollStatus, NmjitRunOutcome, OwnerRuntimeV2, WorldBases,
+    bump_itu_invalidation_seq, count_native_roots, itu_invalidation_seq, push_native_roots,
+    resolve_deopt_frames, resolve_deopt_frames_with_float_box, visit_native_root_slots_mut,
 };
 use super::ssa_compiler::{SsaCompileOptions, compile_bytecode_ssa, compile_opt_ssa};
 use crate::emacs_core::bytecode::chunk::ByteCodeFunctionExt;
@@ -6725,7 +6726,6 @@ fn nmjit_ssa_direct_call_only_caller_never_reruns_after_post_call_deopt() {
 
     // Directly verify `OwnerRuntimeV2::direct_call_executed == 1` on the native
     // DirectCall path with ZERO `on_call` / `on_resume_callee_deopt` callbacks:
-    use crate::emacs_core::jit::parallel::NmjitDirectCallEntry;
     let registry = ctx.live_era_nmjit_registry().unwrap();
     let leaf_bc = leaf_val.get_bytecode_data().unwrap();
     let caller_bc = caller_add_val.get_bytecode_data().unwrap();
@@ -6742,12 +6742,12 @@ fn nmjit_ssa_direct_call_only_caller_never_reruns_after_post_call_deopt() {
     );
     let mut deopt_out = NmjitDeoptOut::empty();
     let poll_word: u64 = 0;
-    let direct_entry = NmjitDirectCallEntry {
+    let direct_entry = LeafDirectCallEntry(NmjitDirectCallEntry {
         entry: leaf_dispatch.entry_addr(),
         func_bits: leaf_val.bits() as u64,
         consts_ptr: leaf_bc.constants().as_ptr().cast::<u64>(),
         leaf_id: leaf_dispatch.id().get(),
-    };
+    });
     let mut rt = OwnerRuntimeV2::new(
         std::ptr::from_ref(&poll_word),
         &world_bases,
@@ -6930,16 +6930,16 @@ fn nmjit_ssa_opaque_aset_leaf_forbids_frameless_fallback_and_never_double_mutate
     ctx.green_teardown();
 }
 
-/// 25. Slice 3.2c r3 S4: `bytecode_ssa_candidate_quick` MUST require `'sqrt`
-///     in call position (`Op::Constant(idx)` followed by `Op::Call(1)`), NOT
-///     merely anywhere in the constant pool.
+/// 25. 12a heat: a call-bearing body is an `nmjit` candidate whether or not
+///     `'sqrt` is the callee. Call-free tiny straight-line helpers stay out.
+///     The legacy Fast pin is a different gate and is not consulted here.
 #[test]
-fn nmjit_ssa_candidate_quick_requires_sqrt_in_call_position() {
+fn nmjit_ssa_candidate_quick_admits_call_bearing_bodies() {
     use crate::emacs_core::jit::parallel::registry::bytecode_ssa_candidate_quick_for_test;
     let mut ctx = green_context();
 
     // 1. Loop `(while (< i n) (foo 'sqrt) (setq i (1+ i)))`: `'sqrt` is a
-    //    data argument to `foo`, NOT the callee of `Op::Call(1)`.
+    //    data argument. The body still calls, so it is a candidate.
     let (data_arg_loop, _) = make_bc_fn(
         1,
         0,
@@ -6965,12 +6965,11 @@ fn nmjit_ssa_candidate_quick_requires_sqrt_in_call_position() {
         6,
     );
     assert!(
-        !bytecode_ssa_candidate_quick_for_test(data_arg_loop.get_bytecode_data().unwrap()),
-        "S4: call loop passing 'sqrt as a data arg to another function must NOT qualify via has_sqrt_call"
+        bytecode_ssa_candidate_quick_for_test(data_arg_loop.get_bytecode_data().unwrap()),
+        "12a: a call loop that passes 'sqrt as a data arg is a candidate"
     );
 
-    // 2. Loop `(while (< i n) (let ((a 'sqrt)) (foo i)) (setq i (1+ i)))`:
-    //    `'sqrt` appears earlier in constants/ops before `Op::Call(1)`, NOT in callee slot.
+    // 2. `'sqrt` appears before another `Op::Call(1)`. Still a call.
     let (earlier_const_loop, _) = make_bc_fn(
         1,
         0,
@@ -6998,12 +6997,11 @@ fn nmjit_ssa_candidate_quick_requires_sqrt_in_call_position() {
         6,
     );
     assert!(
-        !bytecode_ssa_candidate_quick_for_test(earlier_const_loop.get_bytecode_data().unwrap()),
-        "S4: call loop with non-callee 'sqrt before another Call(1) must NOT qualify via has_sqrt_call"
+        bytecode_ssa_candidate_quick_for_test(earlier_const_loop.get_bytecode_data().unwrap()),
+        "12a: a call loop with a non-callee 'sqrt is a candidate"
     );
 
-    // 3. Loop `(while (< i n) (setq x (sqrt x)) (setq i (1+ i)))`: `'sqrt` IS
-    //    in the callee slot of `Op::Call(1)`!
+    // 3. `(sqrt x)` in call position.
     let (sqrt_call_loop, _) = make_bc_fn(
         2,
         0,
@@ -7026,7 +7024,444 @@ fn nmjit_ssa_candidate_quick_requires_sqrt_in_call_position() {
     );
     assert!(
         bytecode_ssa_candidate_quick_for_test(sqrt_call_loop.get_bytecode_data().unwrap()),
-        "S4: loop calling (sqrt x) in call position MUST qualify as an SSA candidate"
+        "12a: a loop calling (sqrt x) is a candidate"
+    );
+
+    // 4. Call-free tiny straight-line stays on the interpreter.
+    let (tiny, _) = make_bc_fn(1, 0, vec![Op::StackRef(0), Op::Add1, Op::Return], vec![], 2);
+    assert!(
+        !bytecode_ssa_candidate_quick_for_test(tiny.get_bytecode_data().unwrap()),
+        "12a: a call-free tiny straight-line helper is not a candidate"
+    );
+    ctx.green_teardown();
+}
+
+/// 12a: Cranelift instruction count of one non-leaf direct-call hot path
+/// (poll, epoch, depth, nested-table swap, the shared call, and the
+/// immediate restore). This is IR instructions, not machine instructions.
+#[test]
+fn nonleaf_direct_call_hot_path_records_clif_insts() {
+    // `make_bc_fn` allocates the arglist on the thread heap.
+    let mut ctx = green_context();
+    NONLEAF_HOT_CLIF_INSTS.store(0, Ordering::Relaxed);
+    let (_val, bc) = make_bc_fn(
+        1,
+        0,
+        vec![
+            Op::Constant(0),
+            Op::StackRef(0),
+            Op::Constant(1),
+            Op::Lss,
+            Op::GotoIfNil(11),
+            Op::Constant(2),
+            Op::StackRef(2),
+            Op::Call(1),
+            Op::Pop,
+            Op::Add1,
+            Op::Goto(1),
+            Op::Pop,
+            Op::Return,
+        ],
+        vec![
+            Value::fixnum(0),
+            Value::fixnum(1),
+            Value::symbol("s12a-inst-callee"),
+        ],
+        6,
+    );
+    let feedback = vec![crate::emacs_core::jit::NumericFeedback::Float; bc.ops().len()];
+    compile_bytecode_ssa(&bc, &feedback).expect("a single constant-symbol call compiles");
+    let n = NONLEAF_HOT_CLIF_INSTS.load(Ordering::Relaxed);
+    eprintln!("nonleaf_hot_clif_insts {n}");
+    assert!(
+        (20..400).contains(&n),
+        "non-leaf hot path clif insts out of range: {n}"
+    );
+    ctx.green_teardown();
+}
+
+/// 12a (a)(c)(d): a non-leaf slot whose leaf entry is 0 takes the direct body
+/// only when the poll word is clear, `fill_epoch` matches, and `native_depth`
+/// is within `depth_limit`. A miss is `CallGeneral`, which is `Error` with
+/// no `on_call` installed. `native_depth` is not incremented on that miss.
+#[test]
+fn main_nonleaf_direct_call_checks_epoch_poll_and_depth() {
+    use crate::emacs_core::jit::RuntimeStateTieringExt as _;
+    let mut ctx = green_context();
+    ctx.ensure_live_parallel_era().unwrap();
+
+    let mut leaf_ops = Vec::new();
+    leaf_ops.push(Op::StackRef(0));
+    leaf_ops.push(Op::Constant(0));
+    leaf_ops.push(Op::Aref);
+    for _ in 0..10 {
+        leaf_ops.push(Op::Constant(1));
+        leaf_ops.push(Op::Add);
+        leaf_ops.push(Op::Constant(1));
+        leaf_ops.push(Op::Sub);
+    }
+    leaf_ops.push(Op::Add1);
+    leaf_ops.push(Op::StackRef(1));
+    leaf_ops.push(Op::Constant(0));
+    leaf_ops.push(Op::StackRef(2));
+    leaf_ops.push(Op::Aset);
+    leaf_ops.push(Op::Return);
+    let (leaf_val, _) = make_bc_fn(1, 0, leaf_ops, vec![Value::fixnum(0), Value::fixnum(1)], 10);
+    ctx.obarray.set_symbol_function("s12a-guard-leaf", leaf_val);
+    leaf_val
+        .get_bytecode_data()
+        .unwrap()
+        .jit_runtime()
+        .set_hot_for_test();
+    let _ = ctx
+        .funcall_general_untraced(leaf_val, vec![Value::vector(vec![Value::fixnum(0)])])
+        .expect("compile guard leaf");
+
+    let (caller_val, _) = make_bc_fn(
+        2,
+        0,
+        vec![
+            Op::Constant(0),
+            Op::StackRef(0),
+            Op::Constant(1),
+            Op::Lss,
+            Op::GotoIfNil(11),
+            Op::Constant(2),
+            Op::StackRef(3),
+            Op::Call(1),
+            Op::Pop,
+            Op::Add1,
+            Op::Goto(1),
+            Op::Pop,
+            Op::StackRef(1),
+            Op::Constant(0),
+            Op::Aref,
+            Op::StackRef(1),
+            Op::Add,
+            Op::Return,
+        ],
+        vec![
+            Value::fixnum(0),
+            Value::fixnum(1),
+            Value::symbol("s12a-guard-leaf"),
+        ],
+        8,
+    );
+    caller_val
+        .get_bytecode_data()
+        .unwrap()
+        .jit_runtime()
+        .set_hot_for_test();
+    let warm_v = Value::vector(vec![Value::fixnum(0)]);
+    let _ = ctx
+        .funcall_general_untraced(caller_val, vec![warm_v, Value::fixnum(4)])
+        .expect("compile guard caller");
+
+    let registry = ctx.live_era_nmjit_registry().unwrap();
+    let leaf_bc = leaf_val.get_bytecode_data().unwrap();
+    let caller_bc = caller_val.get_bytecode_data().unwrap();
+    let leaf_dispatch = registry
+        .probe_compiled_dispatch_lockfree(leaf_bc)
+        .or_else(|| registry.probe_direct_call_target_lockfree(leaf_bc))
+        .expect("guard leaf compiled");
+    let caller_dispatch = registry
+        .probe_compiled_dispatch_lockfree(caller_bc)
+        .expect("guard caller compiled");
+
+    let mut run = |epoch: u64,
+                   fill_epoch: u64,
+                   poll: u64,
+                   native_depth: u32,
+                   depth_limit: u32,
+                   v0: i64|
+     -> (
+        Result<NmjitRunOutcome, crate::emacs_core::jit::parallel::NmjitRegistryError>,
+        u64,
+        u32,
+        i64,
+    ) {
+        let func_epoch = AtomicU64::new(epoch);
+        let world_bases = WorldBases::new(
+            std::ptr::from_ref(&func_epoch).cast::<u64>(),
+            itu_invalidation_seq(),
+        );
+        let mut deopt_out = NmjitDeoptOut::empty();
+        let poll_word = poll;
+        let mut rt = OwnerRuntimeV2::new(
+            std::ptr::from_ref(&poll_word),
+            &world_bases,
+            &registry,
+            &mut deopt_out,
+            depth_limit,
+        );
+        rt.native_depth = native_depth;
+        let leaf_slot = LeafDirectCallEntry::EMPTY;
+        let nonleaf_slot = MainNonLeafDirectCallEntry {
+            entry: leaf_dispatch.entry_addr(),
+            func_bits: leaf_val.bits() as u64,
+            consts_ptr: leaf_bc.constants().as_ptr().cast::<u64>(),
+            leaf_id: leaf_dispatch.id().get(),
+            fill_epoch,
+            nested_leaf_ptr: std::ptr::null(),
+            nested_leaf_len: 0,
+            nested_nonleaf_ptr: std::ptr::null(),
+            nested_nonleaf_len: 0,
+        };
+        unsafe {
+            rt.set_direct_calls(std::slice::from_ref(&leaf_slot));
+            rt.set_world_heap(std::ptr::from_mut(&mut *ctx.tagged_heap));
+        }
+        rt.set_main_nonleaf_calls(std::slice::from_ref(&nonleaf_slot));
+        let v = Value::vector(vec![Value::fixnum(v0)]);
+        let outcome = unsafe {
+            registry.run_loop_dispatch_outcome(
+                caller_dispatch,
+                &mut rt,
+                caller_val,
+                caller_bc.constants().as_slice(),
+                &[v, Value::fixnum(4)],
+            )
+        };
+        let executed = rt.direct_call_executed;
+        let depth_after = rt.native_depth;
+        rt.clear_world_heap();
+        let got = v.as_vector_data().unwrap().at(0).as_fixnum().unwrap_or(-1);
+        (outcome, executed, depth_after, got)
+    };
+
+    let (outcome, executed, depth_after, got) = run(9, 1, 0, 1, 64, 0);
+    assert!(
+        outcome.is_err() || matches!(outcome, Ok(NmjitRunOutcome::Error)),
+        "stale fill_epoch must miss to CallGeneral, got {outcome:?}"
+    );
+    assert_eq!(executed, 0);
+    assert_eq!(depth_after, 1);
+    assert_eq!(got, 0, "stale epoch must not run the callee");
+
+    let (outcome, executed, depth_after, got) = run(9, 9, 1, 1, 64, 0);
+    assert!(
+        outcome.is_err() || matches!(outcome, Ok(NmjitRunOutcome::Error)),
+        "poll word must miss to CallGeneral, got {outcome:?}"
+    );
+    assert_eq!(executed, 0);
+    assert_eq!(depth_after, 1);
+    assert_eq!(got, 0, "a pending poll must not run the callee");
+
+    let (outcome, executed, depth_after, got) = run(9, 9, 0, 5, 2, 0);
+    assert!(
+        outcome.is_err() || matches!(outcome, Ok(NmjitRunOutcome::Error)),
+        "native_depth above depth_limit must miss, got {outcome:?}"
+    );
+    assert_eq!(executed, 0);
+    assert_eq!(depth_after, 5, "depth miss must not increment native_depth");
+    assert_eq!(got, 0);
+
+    let (outcome, executed, depth_after, got) = run(9, 9, 0, 1, 64, 0);
+    match outcome {
+        Ok(NmjitRunOutcome::Returned(v)) => assert_eq!(v.as_fixnum(), Some(5)),
+        other => panic!("matching epoch must take the direct path, got {other:?}"),
+    }
+    assert_eq!(executed, 1);
+    assert_eq!(depth_after, 1, "direct call must restore native_depth");
+    assert_eq!(got, 1, "callee must have run once");
+    drop(registry);
+    ctx.green_teardown();
+}
+
+/// 12a row 1: a hot loop calls `mid`, whose body fsets `mid` to the already
+/// compiled non-leaf `nine`. The next iteration runs `nine`.
+#[test]
+fn main_nonleaf_redefine_between_direct_calls_runs_the_new_body() {
+    use crate::emacs_core::jit::RuntimeStateTieringExt as _;
+    let mut ctx = green_context();
+    ctx.ensure_live_parallel_era().unwrap();
+    let fills0 = MAIN_NONLEAF_DIRECT_FILLS.load(Ordering::Relaxed);
+
+    let (id_val, _) = make_bc_fn(1, 0, vec![Op::StackRef(0), Op::Return], vec![], 2);
+    ctx.obarray.set_symbol_function("s12a-id", id_val);
+
+    let (nine_val, _) = make_bc_fn(
+        1,
+        0,
+        vec![
+            Op::Constant(0),
+            Op::StackRef(1),
+            Op::Call(1),
+            Op::Add1,
+            Op::Return,
+        ],
+        vec![Value::symbol("s12a-id")],
+        4,
+    );
+    ctx.obarray.set_symbol_function("s12a-nine", nine_val);
+    nine_val
+        .get_bytecode_data()
+        .unwrap()
+        .jit_runtime()
+        .set_hot_for_test();
+    let nine_out = ctx
+        .funcall_general_untraced(nine_val, vec![Value::fixnum(8)])
+        .expect("warm nine");
+    assert_eq!(nine_out.as_fixnum(), Some(9));
+
+    let (mid_val, _) = make_bc_fn(
+        1,
+        0,
+        vec![
+            Op::Constant(0),
+            Op::Constant(1),
+            Op::Constant(2),
+            Op::Call(2),
+            Op::Pop,
+            Op::StackRef(0),
+            Op::Return,
+        ],
+        vec![Value::symbol("fset"), Value::symbol("s12a-mid"), nine_val],
+        4,
+    );
+    ctx.obarray.set_symbol_function("s12a-mid", mid_val);
+    mid_val
+        .get_bytecode_data()
+        .unwrap()
+        .jit_runtime()
+        .set_hot_for_test();
+
+    let (loop_val, _) = make_bc_fn(
+        1,
+        0,
+        vec![
+            Op::Constant(0),
+            Op::Constant(0),
+            Op::StackRef(0),
+            Op::StackRef(3),
+            Op::Lss,
+            Op::GotoIfNil(14),
+            Op::Constant(1),
+            Op::Constant(2),
+            Op::Call(1),
+            Op::StackSet(2),
+            Op::StackRef(0),
+            Op::Add1,
+            Op::StackSet(1),
+            Op::Goto(2),
+            Op::StackRef(1),
+            Op::Return,
+        ],
+        vec![
+            Value::fixnum(0),
+            Value::symbol("s12a-mid"),
+            Value::fixnum(8),
+        ],
+        8,
+    );
+    ctx.obarray.set_symbol_function("s12a-loop", loop_val);
+    loop_val
+        .get_bytecode_data()
+        .unwrap()
+        .jit_runtime()
+        .set_hot_for_test();
+    let out = ctx
+        .funcall_general_untraced(loop_val, vec![Value::fixnum(2)])
+        .expect("redefine loop");
+    assert_eq!(
+        out.as_fixnum(),
+        Some(9),
+        "the second call must run nine, not mid"
+    );
+    assert!(
+        MAIN_NONLEAF_DIRECT_FILLS.load(Ordering::Relaxed) > fills0,
+        "the second call must have filled a non-leaf slot"
+    );
+    ctx.green_teardown();
+}
+
+/// 12a row 2: deep recursion through direct calls signals GNU's bytecode
+/// depth error, and the slow path is taken once rather than once per frame.
+#[test]
+fn main_nonleaf_direct_recursion_hits_max_lisp_eval_depth() {
+    use crate::emacs_core::jit::RuntimeStateTieringExt as _;
+    let mut ctx = green_context();
+    ctx.ensure_live_parallel_era().unwrap();
+    let fills0 = MAIN_NONLEAF_DIRECT_FILLS.load(Ordering::Relaxed);
+
+    let (rec_val, rec_bc) = make_bc_fn(
+        1,
+        0,
+        vec![
+            Op::StackRef(0),
+            Op::Constant(0),
+            Op::Eqlsign,
+            Op::GotoIfNil(6),
+            Op::Constant(0),
+            Op::Return,
+            Op::Constant(1),
+            Op::StackRef(1),
+            Op::Sub1,
+            Op::Call(1),
+            Op::Add1,
+            Op::Return,
+        ],
+        vec![Value::fixnum(0), Value::symbol("s12a-rec")],
+        6,
+    );
+    let feedback = vec![crate::emacs_core::jit::NumericFeedback::Float; rec_bc.ops().len()];
+    compile_bytecode_ssa(&rec_bc, &feedback).expect("recursive bytecode compiles");
+    ctx.obarray.set_symbol_function("s12a-rec", rec_val);
+    let bc = rec_val.get_bytecode_data().unwrap();
+    bc.jit_runtime().set_hot_for_test();
+    // Publish before the depth row. One `set_hot_for_test` plus one call can
+    // compile on the Sync path and still return through the interpreter when
+    // the slot was Unclassified, so the deep `eval_str` must not be the first
+    // probe.
+    let registry = ctx
+        .live_era_nmjit_registry()
+        .expect("open era publishes nmjit");
+    registry
+        .lookup_or_compile_loop_fast_on_main(bc, None)
+        .expect("lookup")
+        .expect("recursive bytecode must publish an nmjit dispatch");
+    let entered_warm = Context::main_nmjit_entered_for_test();
+    let warm = ctx
+        .funcall_general_untraced(rec_val, vec![Value::fixnum(4)])
+        .expect("warm recursion");
+    assert_eq!(warm.as_fixnum(), Some(4));
+    assert!(
+        Context::main_nmjit_entered_for_test() > entered_warm,
+        "warm recursion must enter the published dispatch"
+    );
+
+    let before = ctx.parallel_turn_stats_snapshot().unwrap();
+    let entered_before = Context::main_nmjit_entered_for_test();
+    let printed = eval_printed(
+        &mut ctx,
+        "(progn (setq max-lisp-eval-depth 200) (condition-case e (s12a-rec 100000) (error e)))",
+    );
+    let after = ctx.parallel_turn_stats_snapshot().unwrap();
+    let entered_after = Context::main_nmjit_entered_for_test();
+    assert!(
+        printed.contains("Lisp nesting exceeds ‘max-lisp-eval-depth’"),
+        "depth row printed {printed}"
+    );
+    assert!(
+        !printed.contains("excessive-lisp-nesting"),
+        "bytecode depth row must not signal excessive-lisp-nesting: {printed}"
+    );
+    let transitions = after.nmjit_call_transitions - before.nmjit_call_transitions;
+    assert!(
+        transitions < 16,
+        "direct recursion must not transition once per frame (transitions {transitions})"
+    );
+    // `nmjit_dispatches` counts a Returned outcome or an `on_poll` hit. A
+    // depth Signal does neither, so the entry counter is the native-entry proof.
+    assert!(
+        entered_after > entered_before,
+        "the deep call must have entered native code (entered {entered_before} -> {entered_after}, dispatches {} -> {})",
+        before.nmjit_dispatches,
+        after.nmjit_dispatches
+    );
+    assert!(
+        MAIN_NONLEAF_DIRECT_FILLS.load(Ordering::Relaxed) > fills0,
+        "the recursive call must have filled a non-leaf slot"
     );
     ctx.green_teardown();
 }

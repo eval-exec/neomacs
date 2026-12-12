@@ -3950,103 +3950,39 @@ fn bytecode_ssa_eligible(bc: &ByteCodeFunction) -> bool {
 /// Fast one-pass static eligibility filter for open-era Bcall tiering (`S4`).
 ///
 /// Returns `true` when `bc` has not yet decoded its ops (so lazy `.elc`
-/// functions are not prematurely rejected) or when every decoded opcode is in
-/// the Slice 3.2b supported subset AND `bytecode_ssa_eligible(bc)` holds.
-/// Non-candidates (e.g. dynamic bindings, `cons`-allocating helpers, or tiny
-/// `< 32`-op straight-line wrappers) are immediately marked `Ineligible` on
-/// Call 1 and cached in `Vm::recent_interpreter_call` with zero atomic heat
-/// increments.
+/// functions are not prematurely rejected), when every decoded opcode is in
+/// the Slice 3.2b supported subset and the body contains an `Op::Call` (12a:
+/// a call-bearing body, including a small straight-line recursion, is a heat
+/// candidate), or when a call-free body is [`bytecode_ssa_eligible`] (a back
+/// edge, or at least 32 ops). Call-free tiny straight-line helpers stay out.
+/// Dynamic bindings and other unsupported opcodes are marked `Ineligible` on
+/// Call 1. Cold candidates stay interpreted until `hot_threshold`.
+///
+/// The legacy Fast pin (`body_is_call_heavy`) is a different gate and stays.
 #[cfg(feature = "jit")]
 fn bytecode_ssa_candidate_quick(bc: &ByteCodeFunction) -> bool {
     use crate::emacs_core::bytecode::Op;
     let Some(ops) = crate::emacs_core::eval::parallel_exec::dispatch::ready_bytecode_ops(bc) else {
         return true;
     };
-    if !bytecode_ssa_eligible(bc) {
-        return false;
-    }
     let mut has_call = false;
-    let mut has_heavy_compute = false;
-    let mut has_sqrt_call = false;
-    let consts = bc.constants();
-    // Exact zero-allocation basic-block stack simulation (`true` iff that slot
-    // holds literal `'sqrt`) to detect `'sqrt` strictly in `Op::Call(1)` callee
-    // position without false positives when `'sqrt` merely appears in constants
-    // or as a non-callee argument (`S4`).
-    let mut sqrt_stack = [false; 64];
-    let mut sp: usize = 0;
-    let push = |stack: &mut [bool; 64], sp: &mut usize, val: bool| {
-        if *sp < stack.len() {
-            stack[*sp] = val;
-        }
-        *sp += 1;
-    };
-    let pop = |stack: &[bool; 64], sp: &mut usize| -> bool {
-        if *sp == 0 {
-            return false;
-        }
-        *sp -= 1;
-        if *sp < stack.len() { stack[*sp] } else { false }
-    };
     for op in ops {
         match *op {
-            Op::Constant(idx) => {
-                let is_sqrt = consts.get(idx as usize).is_some_and(|c| {
-                    c.as_symbol_id(neovm_value::tagged::SymbolMode::Bare)
-                        .is_some_and(|id| neovm_value::intern::resolve_sym(id) == "sqrt")
-                });
-                push(&mut sqrt_stack, &mut sp, is_sqrt);
-            }
-            Op::Nil | Op::True => push(&mut sqrt_stack, &mut sp, false),
-            Op::Dup => {
-                let top = if sp > 0 && sp - 1 < sqrt_stack.len() {
-                    sqrt_stack[sp - 1]
-                } else {
-                    false
-                };
-                push(&mut sqrt_stack, &mut sp, top);
-            }
-            Op::StackRef(n) => {
-                let depth = usize::from(n);
-                let val = if depth < sp && sp - 1 - depth < sqrt_stack.len() {
-                    sqrt_stack[sp - 1 - depth]
-                } else {
-                    false
-                };
-                push(&mut sqrt_stack, &mut sp, val);
-            }
-            Op::Pop => {
-                let _ = pop(&sqrt_stack, &mut sp);
-            }
-            Op::StackSet(n) => {
-                let val = pop(&sqrt_stack, &mut sp);
-                let depth = usize::from(n);
-                if depth > 0 && depth <= sp && sp - depth < sqrt_stack.len() {
-                    sqrt_stack[sp - depth] = val;
-                }
-            }
-            Op::DiscardN(n) => {
-                let keep_tos = (n & 0x80) != 0;
-                let count = usize::from(n & 0x7f);
-                let tos = if keep_tos {
-                    pop(&sqrt_stack, &mut sp)
-                } else {
-                    false
-                };
-                sp = sp.saturating_sub(count);
-                if keep_tos {
-                    push(&mut sqrt_stack, &mut sp, tos);
-                }
-            }
-            Op::Goto(_)
+            Op::Constant(_)
+            | Op::Nil
+            | Op::True
+            | Op::Dup
+            | Op::StackRef(_)
+            | Op::Pop
+            | Op::StackSet(_)
+            | Op::DiscardN(_)
+            | Op::Goto(_)
             | Op::GotoIfNil(_)
             | Op::GotoIfNotNil(_)
             | Op::GotoIfNilElsePop(_)
             | Op::GotoIfNotNilElsePop(_)
-            | Op::Return => {
-                sp = 0;
-            }
-            Op::Null
+            | Op::Return
+            | Op::Null
             | Op::Not
             | Op::Consp
             | Op::Listp
@@ -4060,11 +3996,8 @@ fn bytecode_ssa_candidate_quick(bc: &ByteCodeFunction) -> bool {
             | Op::CdrSafe
             | Op::Add1
             | Op::Sub1
-            | Op::Negate => {
-                let _ = pop(&sqrt_stack, &mut sp);
-                push(&mut sqrt_stack, &mut sp, false);
-            }
-            Op::Eq
+            | Op::Negate
+            | Op::Eq
             | Op::Add
             | Op::Sub
             | Op::Eqlsign
@@ -4073,44 +4006,20 @@ fn bytecode_ssa_candidate_quick(bc: &ByteCodeFunction) -> bool {
             | Op::Leq
             | Op::Geq
             | Op::Max
-            | Op::Min => {
-                let _ = pop(&sqrt_stack, &mut sp);
-                let _ = pop(&sqrt_stack, &mut sp);
-                push(&mut sqrt_stack, &mut sp, false);
-            }
-            Op::Mul | Op::Div | Op::Rem | Op::Aref => {
-                has_heavy_compute = true;
-                let _ = pop(&sqrt_stack, &mut sp);
-                let _ = pop(&sqrt_stack, &mut sp);
-                push(&mut sqrt_stack, &mut sp, false);
-            }
-            Op::Aset => {
-                has_heavy_compute = true;
-                let _ = pop(&sqrt_stack, &mut sp);
-                let _ = pop(&sqrt_stack, &mut sp);
-                let _ = pop(&sqrt_stack, &mut sp);
-                push(&mut sqrt_stack, &mut sp, false);
-            }
-            Op::Call(n) if n <= 8 => {
-                has_call = true;
-                for _ in 0..n {
-                    let _ = pop(&sqrt_stack, &mut sp);
-                }
-                let callee_is_sqrt = pop(&sqrt_stack, &mut sp);
-                if n == 1 && callee_is_sqrt {
-                    has_sqrt_call = true;
-                }
-                push(&mut sqrt_stack, &mut sp, false);
-            }
+            | Op::Min
+            | Op::Mul
+            | Op::Div
+            | Op::Rem
+            | Op::Aref
+            | Op::Aset => {}
+            Op::Call(n) if n <= 8 => has_call = true,
             _ => return false,
         }
     }
-    // `S4`: Counted loops that merely dispatch `Op::Call` (with `1+`/`<`
-    // loop counters or cons/predicate walkers like Magit helpers) cannot
-    // amortize `CallGeneral` against `run_loop`'s iterative `Bcall`; require
-    // real numeric (`*`, `/`, `%`, or call-position `sqrt`) or vector (`aref`,
-    // `aset`) compute alongside `Op::Call` (e.g. `elb-advance` / `elb-applyforces`).
-    !has_call || has_heavy_compute || has_sqrt_call
+    if has_call {
+        return true;
+    }
+    bytecode_ssa_eligible(bc)
 }
 
 #[cfg(all(test, feature = "jit"))]

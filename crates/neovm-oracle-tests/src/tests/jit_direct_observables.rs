@@ -70,3 +70,24 @@ fn oracle_jit_quit_inside_a_warmed_direct_callee_unwinds_and_recovers() {
     let expect = expect_test::expect![[r#""OK ((caught (quit)) nil 10)""#]];
     crate::common::assert_oracle_parity_with_env_expect(form, JIT_ENV, expect);
 }
+
+/// Bytecode `Bcall` depth overflow (`src/bytecode.c` depth check, Neomacs
+/// `bytecode_depth_overflow_flow`). A byte-compiled self-call signals
+/// `(error "Lisp nesting exceeds ‘max-lisp-eval-depth’")`.
+#[test]
+fn oracle_direct_bytecode_recursion_matches_max_lisp_eval_depth_error() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    let form = r#"(progn
+  (defalias 'neovm--j12a-rec
+    (byte-compile
+     (lambda (n)
+       (if (= n 0) 0 (1+ (neovm--j12a-rec (1- n)))))))
+  (dotimes (_ 20) (neovm--j12a-rec 4))
+  (let ((max-lisp-eval-depth 200))
+    (condition-case e
+        (neovm--j12a-rec 100000)
+      (error e))))"#;
+    let expect =
+        expect_test::expect![[r#""OK (error \"Lisp nesting exceeds ‘max-lisp-eval-depth’\")""#]];
+    crate::common::assert_oracle_parity_with_env_expect(form, JIT_ENV, expect);
+}
