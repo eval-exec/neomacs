@@ -24,8 +24,20 @@ enum Engine {
 fn fontset_spec_size_matches_gnu() {
     let mut run_scratch = Vec::new();
     let sarasa = sarasa_mono_sc_file();
-    let native = run(Engine::Neomacs, sarasa.as_ref(), &mut run_scratch);
-    let gnu = run(Engine::Gnu, sarasa.as_ref(), &mut run_scratch);
+    let native = run(
+        Engine::Neomacs,
+        "fontset-spec-size",
+        "fontset-spec-size.el",
+        sarasa.as_ref(),
+        &mut run_scratch,
+    );
+    let gnu = run(
+        Engine::Gnu,
+        "fontset-spec-size",
+        "fontset-spec-size.el",
+        sarasa.as_ref(),
+        &mut run_scratch,
+    );
     eprintln!("FONTSET_SIZE native={native} gnu={gnu}");
     assert_eq!(gnu["passed"], true, "GNU contract failed: {gnu}");
     assert_eq!(native["passed"], true, "Neomacs contract failed: {native}");
@@ -68,6 +80,92 @@ fn fontset_spec_size_matches_gnu() {
     }
 }
 
+#[test]
+fn fontset_frame_font_matches_gnu() {
+    let mut run_scratch = Vec::new();
+    let sarasa = sarasa_mono_sc_file();
+    let native = run(
+        Engine::Neomacs,
+        "fontset-frame-font",
+        "fontset-frame-font.el",
+        sarasa.as_ref(),
+        &mut run_scratch,
+    );
+    let gnu = run(
+        Engine::Gnu,
+        "fontset-frame-font",
+        "fontset-frame-font.el",
+        sarasa.as_ref(),
+        &mut run_scratch,
+    );
+    eprintln!("FONTSET_FRAME native={native} gnu={gnu}");
+    assert_eq!(gnu["passed"], true, "GNU contract failed: {gnu}");
+    assert_eq!(native["passed"], true, "Neomacs contract failed: {native}");
+    // The face pixel size follows the display. Latin must stay on that face
+    // size; do not pin 18 or 19.
+    assert_eq!(native["ascii-px"], gnu["ascii-px"], "{native} vs {gnu}");
+    assert_eq!(
+        gnu["latin-px"], gnu["ascii-px"],
+        "GNU latin must keep the frame face size: {gnu}"
+    );
+    assert_eq!(native["latin-px"], gnu["latin-px"], "{native} vs {gnu}");
+    assert_eq!(
+        native["latin-family"], gnu["latin-family"],
+        "{native} vs {gnu}"
+    );
+    assert_eq!(
+        gnu["latin2-px"], gnu["ascii-px"],
+        "GNU é must keep the frame face size: {gnu}"
+    );
+    assert_eq!(native["latin2-px"], gnu["latin2-px"], "{native} vs {gnu}");
+    assert_eq!(
+        native["latin2-family"], gnu["latin2-family"],
+        "{native} vs {gnu}"
+    );
+    assert_eq!(
+        gnu["omega-px"], 10,
+        "GNU Ω stays on the unicode :size 10: {gnu}"
+    );
+    assert_eq!(native["omega-px"], gnu["omega-px"], "{native} vs {gnu}");
+    assert_eq!(
+        native["omega-family"], gnu["omega-family"],
+        "{native} vs {gnu}"
+    );
+    assert_ne!(
+        native["omega-px"], native["ascii-px"],
+        "the unicode spec must stay distinct from the face: {native}"
+    );
+    assert_eq!(
+        gnu["cyr-px"], 11,
+        "GNU nil cyrillic :size 11 beats unicode: {gnu}"
+    );
+    assert_eq!(native["cyr-px"], gnu["cyr-px"], "{native} vs {gnu}");
+    assert_eq!(native["cyr-family"], gnu["cyr-family"], "{native} vs {gnu}");
+    assert_eq!(gnu["alpha-px"], 1, "GNU :size 0 opens at 1 px: {gnu}");
+    assert_eq!(native["alpha-px"], gnu["alpha-px"], "{native} vs {gnu}");
+    assert_eq!(
+        native["alpha-family"], gnu["alpha-family"],
+        "{native} vs {gnu}"
+    );
+    assert_eq!(
+        gnu["beta-px"], 1,
+        "GNU :size 0.3 at 96 dpi truncates to 0 and opens at 1 px: {gnu}"
+    );
+    assert_eq!(native["beta-px"], gnu["beta-px"], "{native} vs {gnu}");
+    assert_eq!(
+        native["beta-family"], gnu["beta-family"],
+        "{native} vs {gnu}"
+    );
+    if sarasa.is_some() {
+        assert_eq!(gnu["kana-px"], 1, "GNU ア :size 0 opens at 1 px: {gnu}");
+        assert_eq!(native["kana-px"], gnu["kana-px"], "{native} vs {gnu}");
+        assert_eq!(
+            native["kana-family"], gnu["kana-family"],
+            "{native} vs {gnu}"
+        );
+    }
+}
+
 fn sarasa_mono_sc_file() -> Option<PathBuf> {
     let output = Command::new("fc-list")
         .args(["Sarasa Mono SC", "file"])
@@ -89,6 +187,8 @@ fn sarasa_mono_sc_file() -> Option<PathBuf> {
 
 fn run(
     engine: Engine,
+    scenario: &str,
+    fixture: &str,
     sarasa: Option<&PathBuf>,
     run_scratch: &mut Vec<neomacs_test_env::TestScratchDir>,
 ) -> Value {
@@ -131,7 +231,7 @@ fn run(
             binary
         }
     };
-    let artifacts = neomacs_test_env::TestScratchDir::new("gui-fontset-spec-size")
+    let artifacts = neomacs_test_env::TestScratchDir::new(&format!("gui-{scenario}"))
         .expect("create owned GUI scratch");
     run_scratch.push(artifacts.clone());
     let fonts = artifacts.join("fonts");
@@ -167,8 +267,8 @@ fn run(
         &root,
         &artifacts,
         GuiScenario::new(
-            "fontset-spec-size",
-            root.join("crates/neomacs-gui-tests/fixtures/fontset-spec-size.el"),
+            scenario,
+            root.join("crates/neomacs-gui-tests/fixtures").join(fixture),
         ),
     )
     .without_paint_proof()
@@ -194,8 +294,7 @@ fn run(
             read_state(&result.artifacts.gui_state)
         }
         Engine::Gnu => {
-            let artifacts =
-                GuiArtifactSet::new(&artifacts, GuiBackend::LinuxX11, "fontset-spec-size");
+            let artifacts = GuiArtifactSet::new(&artifacts, GuiBackend::LinuxX11, scenario);
             fs::create_dir_all(artifacts.json.parent().unwrap()).unwrap();
             let mut command = plan.command_spec();
             command

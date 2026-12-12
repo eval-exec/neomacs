@@ -1034,8 +1034,10 @@ pub(crate) fn builtin_set_fontset_font(
     let char_script_table = eval.builtin_var_value_by_name("char-script-table");
     let charset_script_alist = eval.builtin_var_value_by_name("charset-script-alist");
     let font_encoding_alist = eval.builtin_var_value_by_name("font-encoding-alist");
+    let fontset =
+        crate::emacs_core::fontset::fontset_arg_for_set_fontset_font(eval, &args[0], args.get(3))?;
     crate::emacs_core::fontset::set_fontset_font(
-        &args[0],
+        &fontset,
         &args[1],
         &args[2],
         args.get(4),

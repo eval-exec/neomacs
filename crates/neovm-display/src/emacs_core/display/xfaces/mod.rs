@@ -2195,15 +2195,16 @@ pub(crate) fn realize_default_lisp_face_for_frame(
     else {
         return;
     };
-    let Some(frame) = eval.frame_manager().get(frame_id) else {
-        return;
+    let (window_system, default_face_done) = {
+        let Some(frame) = eval.frame_manager().get(frame_id) else {
+            return;
+        };
+        // GNU `realize_default_face` drives `set_lface_from_font` with
+        // `f->default_face_done_p` as FORCE_P (src/xfaces.c:6029).  The first
+        // realization fills only unspecified slots; later realizations replace
+        // every font-derived slot with the opened frame font's value.
+        (frame.effective_window_system(), frame.default_face_done)
     };
-    let window_system = frame.effective_window_system();
-    // GNU `realize_default_face` drives `set_lface_from_font` with
-    // `f->default_face_done_p` as FORCE_P (src/xfaces.c:6029).  The first
-    // realization fills only unspecified slots; later realizations replace
-    // every font-derived slot with the opened frame font's value.
-    let default_face_done = frame.default_face_done;
 
     if window_system.is_none() {
         set_lisp_face_vector_attr(vector, LFaceAttr::Family, Value::string("default"));
@@ -2250,13 +2251,13 @@ pub(crate) fn realize_default_lisp_face_for_frame(
         // GNU `realize_default_face` (`src/xfaces.c:6030`) unconditionally
         // writes `fontset_name (FRAME_FONTSET (f))` into the `default` face's
         // `:fontset` slot on every GUI realization, overwriting any prior user
-        // override. Neomacs does not yet synthesize per-frame `FRAME_FONTSET`
-        // objects, so it stores the canonical default fontset name.
-        set_lisp_face_vector_attr(
-            vector,
-            LFaceAttr::Fontset,
-            Value::string(super::fontset::DEFAULT_FONTSET_NAME),
-        );
+        // override. `fontset_from_font` supplies that frame fontset. Until the
+        // frame font is an opened object, or the script table is not loaded,
+        // the canonical default fontset name stays in the slot and the next
+        // realization retries.
+        let fontset_name = super::fontset::ensure_frame_fontset(eval, frame_id)
+            .unwrap_or_else(|| super::fontset::DEFAULT_FONTSET_NAME.to_string());
+        set_lisp_face_vector_attr(vector, LFaceAttr::Fontset, Value::string(fontset_name));
         if let Some(frame) = eval.frame_manager_mut().get_mut(frame_id) {
             frame.default_face_done = true;
         }

@@ -3983,6 +3983,13 @@ pub struct Frame {
     /// which makes that immediate realization non-forcing and the next
     /// redisplay realization forcing.
     pub default_face_done: bool,
+    /// Name of this frame's automatic fontset (`fontset_from_font`). Absent
+    /// on a TTY frame and until the frame font is an opened font object.
+    pub frame_fontset: Option<String>,
+    /// Downcased `name|registry` of the font that produced `frame_fontset`.
+    /// A different opened font reuses or builds another automatic fontset
+    /// instead of wiping the entries already added to this one.
+    pub frame_fontset_font: Option<String>,
     /// GNU `struct frame.icon_name`: explicit icon name, or nil.
     pub icon_name: Value,
     /// GNU `struct frame.focus_frame`: frame receiving this frame's keystrokes,
@@ -8346,6 +8353,8 @@ impl Frame {
             explicit_name: false,
             explicit_default_font_attrs: 0,
             default_face_done: false,
+            frame_fontset: None,
+            frame_fontset_font: None,
             icon_name: Value::NIL,
             focus_frame: Value::NIL,
             parent_frame: Value::NIL,

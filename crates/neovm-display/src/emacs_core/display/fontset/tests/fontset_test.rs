@@ -1422,3 +1422,120 @@ fn rendering_groups_for_fontset_char_matches_gnu_four_stage_order() {
         assert_eq!(family_names(&g.base_specific), vec!["DefaultBeta"]);
     }
 }
+
+#[test]
+fn frame_fontset_installs_an_unsized_registry_on_latin_and_fallback() {
+    crate::test_utils::init_test_tracing();
+    reset_fontset_registry();
+    reset_charset_registry();
+    install_loadup_unicode_bmp();
+    let alist = Value::cons(
+        Value::cons(
+            Value::string("iso10646-1$"),
+            Value::cons(Value::symbol("unicode-bmp"), Value::NIL),
+        ),
+        Value::NIL,
+    );
+    // The cons CDR is nil, so the target is latin. Expanding latin needs
+    // `char-script-table`. A miss must not allocate `fontset-startup`.
+    assert!(
+        install_frame_fontset_for_font("DejaVu Sans Mono", "iso10646-1", None, None, Some(&alist))
+            .is_none()
+    );
+    assert!(query_fontset_registry("fontset-startup", false).is_none());
+
+    let table = Value::make_char_table(Value::symbol("char-script-table"), Value::NIL, 0);
+    neovm_value::chartab::char_table_set_range_direct(
+        table,
+        0x00E0,
+        0x00FF,
+        Value::symbol("latin"),
+        neovm_value::tagged::SymbolMode::Bare,
+    );
+    let name = install_frame_fontset_for_font(
+        "DejaVu Sans Mono",
+        "iso10646-1",
+        Some(&table),
+        None,
+        Some(&alist),
+    )
+    .expect("latin target expands");
+    assert!(
+        name.ends_with("-fontset-startup"),
+        "first automatic fontset is startup, got {name}"
+    );
+    assert_eq!(
+        query_fontset_registry("dejavu sans mono", false).as_deref(),
+        Some(name.as_str())
+    );
+
+    let is_frame_spec = |entry: &FontSpecEntry| {
+        matches!(
+            entry,
+            FontSpecEntry::Font(spec)
+                if spec.family.is_none()
+                    && spec.size.is_none()
+                    && spec.registry == Some(intern("iso10646-1"))
+        )
+    };
+    let latin = rendering_groups_for_fontset_char(Some(&name), 'à');
+    assert!(latin.has_separate_default);
+    assert!(
+        latin.base_specific.iter().any(is_frame_spec),
+        "à is latin, so the unsized frame font is stage 1: {latin:?}"
+    );
+    let omega = rendering_groups_for_fontset_char(Some(&name), 'Ω');
+    assert!(
+        omega.base_specific.is_empty(),
+        "Ω is not latin; iso10646-1's nil repertory must not take it: {omega:?}"
+    );
+    assert!(
+        omega.base_fallback.iter().any(is_frame_spec),
+        "the nil target is the frame fontset fallback: {omega:?}"
+    );
+
+    set_fontset_font(
+        &Value::string(&name),
+        &Value::fixnum(0x03A9),
+        &Value::vector(vec![
+            Value::keyword("font-spec"),
+            Value::keyword("family"),
+            Value::string("Probe Serif"),
+        ]),
+        None,
+        None,
+        None,
+        None,
+    )
+    .expect("user entry on the frame fontset");
+    let again = install_frame_fontset_for_font(
+        "DejaVu Sans Mono",
+        "iso10646-1",
+        Some(&table),
+        None,
+        Some(&alist),
+    )
+    .expect("same font reuses the fontset");
+    assert_eq!(again, name);
+    let kept = rendering_groups_for_fontset_char(Some(&name), 'Ω');
+    assert!(
+        kept.base_specific.iter().any(|entry| {
+            matches!(entry, FontSpecEntry::Font(spec) if spec.family == Some(intern("Probe Serif")))
+        }),
+        "re-realizing the same font must not wipe set-fontset-font: {kept:?}"
+    );
+
+    let second = install_frame_fontset_for_font(
+        "Nimbus Mono",
+        "iso10646-1",
+        Some(&table),
+        None,
+        Some(&alist),
+    )
+    .expect("a different font gets the next automatic fontset");
+    assert!(
+        second.ends_with("-fontset-auto1"),
+        "second automatic fontset is fontset-auto1, got {second}"
+    );
+    assert_ne!(second, name);
+}

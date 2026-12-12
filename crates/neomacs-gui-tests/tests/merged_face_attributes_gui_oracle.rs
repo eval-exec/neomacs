@@ -476,11 +476,10 @@ fn face_fontset_attribute_selection_and_metrics_match_gnu_on_x11() {
         "GNU default face must keep rendering through its frame fontset after redisplay"
     );
 
-    // 1b. Known pre-existing divergence (recorded in LOCAL-ISSUES.md):
-    // GNU synthesizes a per-frame automatic fontset (`FRAME_FONTSET(f)` via
-    // `fontset_from_font`, ending in `-fontset-startup`), whereas Neomacs does
-    // not yet synthesize per-frame fontsets and stores `fontset-default`'s
-    // canonical XLFD name. Pin both exact values rather than hiding the gap.
+    // The default face's `:fontset` is the frame's automatic fontset.
+    // GNU `realize_default_face` writes `fontset_name (FRAME_FONTSET (f))`,
+    // and the first `fontset_from_font` alias is `fontset-startup`. The full
+    // XLFD need not be identical; the suffix is the contract.
     let gnu_default_fs = gnu["default_fs_value"]
         .as_str()
         .expect("gnu default_fs_value string");
@@ -491,9 +490,9 @@ fn face_fontset_attribute_selection_and_metrics_match_gnu_on_x11() {
         gnu_default_fs.ends_with("-fontset-startup"),
         "expected GNU startup frame fontset, got {gnu_default_fs:?}"
     );
-    assert_eq!(
-        neo_default_fs, "-*-*-*-*-*-*-*-*-*-*-*-*-fontset-default",
-        "expected Neomacs canonical default fontset name, got {neo_default_fs:?}"
+    assert!(
+        neo_default_fs.ends_with("-fontset-startup"),
+        "expected Neomacs startup frame fontset, got {neo_default_fs:?}"
     );
 
     // 2. Verify layout actually measured with the `:fontset` font (pixel width parity).
