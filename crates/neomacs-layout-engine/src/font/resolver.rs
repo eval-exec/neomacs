@@ -2494,11 +2494,16 @@ impl FontResolver {
 
 /// Pixel size a fontset entry opens at.
 ///
-/// GNU `font_pixel_size` (`src/font.c`) returns a positive fixnum as pixels
-/// and converts a positive float with `POINT_TO_PIXEL` (`src/font.h`,
-/// `PT_PER_INCH` 72.27) after truncating the dpi to an integer. Zero, nil,
-/// and a non-positive result keep the face size, which is the
-/// `pixel_size == 0` arm of `font_find_for_lface`.
+/// GNU `font_open_for_lface` (`src/font.c`) passes a spec's non-nil `:size`
+/// through `font_pixel_size`, including a fixnum 0 and a float whose
+/// `POINT_TO_PIXEL` (`src/font.h`, `PT_PER_INCH` 72.27) truncates to 0.
+/// `font_open_entity` then starts at that pixel size and increments until
+/// the opened font has a positive average width and height, so a true zero
+/// opens at 1 px. `font_find_for_lface`'s `pixel_size == 0` arm only selects
+/// the entity; it does not choose this open size. Nil, a negative size, and
+/// a non-positive dpi keep the face size. `font_pixel_size_from_points`
+/// still returns `None` for a non-positive conversion; this function is what
+/// turns a true zero into 1.
 fn fontset_entry_open_size(
     face: FontSelectionSize,
     spec_size: Option<StoredFontSize>,
@@ -2506,6 +2511,7 @@ fn fontset_entry_open_size(
 ) -> FontSelectionSize {
     let pixels = match spec_size {
         Some(StoredFontSize::Pixels(px)) if px > 0 => Some(px),
+        Some(StoredFontSize::Pixels(0)) => Some(1),
         Some(StoredFontSize::Points { bits, dpi }) => {
             let points = f64::from_bits(bits);
             let dpi = match dpi {
@@ -2513,7 +2519,10 @@ fn fontset_entry_open_size(
                 Some(_) => return face,
                 None => f64::from(frame_dpi),
             };
-            crate::font::sizing::font_pixel_size_from_points(points, dpi)
+            match crate::font::sizing::font_pixel_size_from_points(points, dpi) {
+                Some(px) => Some(px),
+                None => zero_point_open_pixel(points, dpi),
+            }
         }
         _ => None,
     };
@@ -2521,6 +2530,21 @@ fn fontset_entry_open_size(
         Some(px) => FontSelectionSize::new(px as f32, face.device_scale()),
         None => face,
     }
+}
+
+/// `Some(1)` when `POINT_TO_PIXEL` truncates to 0 for a non-negative point
+/// size at a positive dpi. Negative points and a non-positive dpi return
+/// `None` so the caller keeps the face size.
+fn zero_point_open_pixel(points: f64, dpi: f64) -> Option<i64> {
+    if !points.is_finite() || points < 0.0 {
+        return None;
+    }
+    let dpi = dpi.trunc();
+    if !dpi.is_finite() || dpi <= 0.0 {
+        return None;
+    }
+    let pixels = (points * dpi / crate::font::sizing::GNU_POINTS_PER_INCH + 0.5).trunc();
+    (pixels == 0.0).then_some(1)
 }
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]

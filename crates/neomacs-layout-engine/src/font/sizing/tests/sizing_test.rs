@@ -202,8 +202,9 @@ fn fontset_float_size_uses_font_pixel_size_not_open_font() {
     // GNU font_pixel_size (src/font.c) truncates dpi to int, then
     // POINT_TO_PIXEL (src/font.h, PT_PER_INCH 72.27) truncates toward zero
     // after +0.5. 9pt at 96 dpi is 12; the same points at 96.9 dpi stay 12
-    // because the dpi is stored in an int first. A non-positive result keeps
-    // the face size, so this helper returns None.
+    // because the dpi is stored in an int first. This helper returns None for
+    // a non-positive result. A true zero opens at 1 px in
+    // `fontset_entry_open_size`, via `font_open_entity`, not here.
     assert_eq!(font_pixel_size_from_points(9.0, 96.0), Some(12));
     assert_eq!(font_pixel_size_from_points(9.0, 96.9), Some(12));
     assert_eq!(font_pixel_size_from_points(0.0, 96.0), None);
