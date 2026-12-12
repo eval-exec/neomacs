@@ -706,7 +706,7 @@ impl<'a> BufferManagerMut<'a> {
     #[inline]
     pub fn casify_replace_buffer_region_with_expansions(
         &mut self,
-        id: BufferId,
+        permit: &super::ModificationPermit,
         byte_range: EmacsByteRange,
         text: &LispString,
         expansions: &[CasifyExpansion],
@@ -714,7 +714,7 @@ impl<'a> BufferManagerMut<'a> {
         properties: &CasingPropertyMode<'_>,
     ) -> Result<(), Flow> {
         self.manager.casify_replace_buffer_region_with_expansions(
-            id,
+            permit,
             byte_range,
             text,
             expansions,
@@ -742,12 +742,12 @@ impl<'a> BufferManagerMut<'a> {
     #[inline]
     pub fn transpose_buffer_regions(
         &mut self,
-        id: BufferId,
+        permit: &super::ModificationPermit,
         transposition: TextTransposition,
         anchor_policy: TranspositionAnchorPolicy,
     ) -> Option<()> {
         self.manager
-            .transpose_buffer_regions(id, transposition, anchor_policy)
+            .transpose_buffer_regions(permit, transposition, anchor_policy)
     }
 
     #[inline]

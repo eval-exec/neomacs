@@ -809,6 +809,29 @@ impl AsRef<Value> for RetainedLispValue {
     }
 }
 
+impl RetainedLispValue {
+    /// The pinned word, read back after Lisp has run.
+    ///
+    /// [`AsRef`] returns the `Value` copied at construction. `Value` is
+    /// `Copy`, so that word is not the slot the collector keeps. Callers
+    /// that use the object after a hook read it here. A payload with no
+    /// traceable word (an immediate, `nil`, or `t`) was not pinned and
+    /// returns the copied word.
+    pub fn current(&self) -> Value {
+        let Some(pin) = &self._pin.pin else {
+            return self.value;
+        };
+        pin.registry
+            .lock()
+            .slots
+            .get(pin.slot)
+            .and_then(|slot| slot.as_ref())
+            .and_then(|words| words.first().copied())
+            .map(|word| word.value())
+            .unwrap_or(self.value)
+    }
+}
+
 impl InFlightRoots {
     /// Pin every traceable value in `payload` for the handle's lifetime.
     ///

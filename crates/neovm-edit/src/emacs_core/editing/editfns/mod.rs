@@ -62,6 +62,7 @@ editfns_cached_symbol!(
     "inhibit-modification-hooks"
 );
 editfns_cached_symbol!(deactivate_mark_symbol, "deactivate-mark");
+editfns_cached_symbol!(last_coding_system_used_symbol, "last-coding-system-used");
 editfns_cached_symbol!(
     undo_auto_undoable_change_symbol,
     "undo-auto--undoable-change"
@@ -644,9 +645,26 @@ fn run_preserving_change_start<H: crate::emacs_core::edit_host::EditHost>(
         })
 }
 
+/// Capability that lets `finish_prepare` take a [`ModificationPermit`].
+///
+/// The constructor is private to this module. `ModificationPermit::after_prepare`
+/// accepts the token and is otherwise not a mint: `pub(in)` cannot point at
+/// `editfns` from `buffer::permit`, because `editfns` is not an ancestor.
+pub(crate) struct AfterPrepare {
+    _private: (),
+}
+
+impl AfterPrepare {
+    fn new() -> Self {
+        Self { _private: () }
+    }
+}
+
 /// Start position after before-change, plus the permit for the buffer that
-/// was current when preparation returned. `permit` is `None` only when no
-/// buffer is current.
+/// was current when preparation *started* the hook step. A hook that
+/// switches buffers does not retarget the permit: insertion keeps writing
+/// the buffer that was prepared. `permit` is `None` only when no buffer is
+/// current.
 pub(super) struct PreparedBufferChange {
     pub(super) start: CharPos0,
     pub(super) permit: Option<ModificationPermit>,
@@ -658,7 +676,7 @@ fn finish_prepare(
 ) -> PreparedBufferChange {
     PreparedBufferChange {
         start,
-        permit: buffer_id.map(ModificationPermit::minted),
+        permit: buffer_id.map(|id| ModificationPermit::after_prepare(id, AfterPrepare::new())),
     }
 }
 
@@ -667,7 +685,8 @@ fn finish_prepare(
 /// `range` is measured in the current buffer; its 1-based character positions
 /// are what the Lisp hooks receive. Returns the change's start after the
 /// callbacks ran (moved only for `ChangeStartPolicy::Preserved`), and the
-/// permit for the buffer that is still current.
+/// permit for the buffer that was current before those callbacks. A hook
+/// may select another buffer; the permit still names the prepared one.
 fn prepare_buffer_change<H: crate::emacs_core::edit_host::EditHost>(
     host: &mut H,
     range: TextEditRange,
@@ -1505,12 +1524,27 @@ impl ModificationLease {
     /// every encode exit restores the caller. A decode error after prepare
     /// has returned restores the caller too: that is the `unbind_to` at
     /// coding.c:8261.
-    pub fn insert_coding_gap<H: crate::emacs_core::edit_host::EditHost>(
+    ///
+    /// `after_change` runs after `signal_after_change` and before the saved
+    /// `deactivate-mark` is written (coding.c:8178-8195, then 8260). Decode's
+    /// post-read conversion is that callback: it sees `t`, and the caller's
+    /// value is written afterwards into whatever buffer the callback left
+    /// current. A caller with nothing to run passes a no-op.
+    ///
+    /// The caller's `deactivate-mark` is an updatable specpdl root for the
+    /// whole lease. The before-change hook can drop the binding and collect,
+    /// and `Value` is `Copy`, so the word read at entry is not the slot.
+    pub fn insert_coding_gap<H, After>(
         host: &mut H,
         buffer_id: crate::buffer::BufferId,
         payload: Value,
         role: CodingGapRole,
-    ) -> Result<(), Flow> {
+        after_change: After,
+    ) -> Result<(), Flow>
+    where
+        H: crate::emacs_core::edit_host::EditHost,
+        After: FnOnce(&mut H, crate::buffer::TextPositionAnchor) -> Result<(), Flow>,
+    {
         // GNU reads `Vdeactivate_mark` at entry, in the caller's buffer
         // (coding.c:8081, 8314). Reading after the switch would store the
         // destination's own value.
@@ -1518,6 +1552,7 @@ impl ModificationLease {
         let saved_current = host.edit_and_vars().0.buffers.current_buffer_id();
         let roots = host.save_specpdl_roots();
         let payload_slot = host.push_specpdl_root_slot(payload);
+        let saved_mark_slot = host.push_specpdl_root_slot(saved_mark);
         // Set only once prepare has returned. Decode uses it as the stand-in
         // for "code_conversion_save has recorded the caller".
         let mut prepare_returned = false;
@@ -1580,14 +1615,208 @@ impl ModificationLease {
                 CharLen::ZERO,
                 CharLen::new(inserted_chars),
             )?;
+            // Post-read sees the buffer after-change left current, and `t`
+            // from prepare. It runs before the saved mark is written back.
+            after_change(host, at)?;
             if matches!(role, CodingGapRole::Encode) {
                 // Undo a hook that switched buffers before the assignment.
                 // Decode deliberately does not: the hook's buffer is the one
                 // that receives the saved value (coding.c:8260).
                 host.set_current_buffer_unrecorded(buffer_id)?;
             }
+            let saved_mark = host.specpdl_root_value(&saved_mark_slot);
             host.set_variable(Value::from_sym_id(deactivate_mark_symbol()), saved_mark)?;
             Ok(())
+        })();
+        host.restore_specpdl_roots(roots);
+        let restore_caller = match role {
+            CodingGapRole::Encode => true,
+            CodingGapRole::Decode => prepare_returned,
+        };
+        if restore_caller && let Some(saved) = saved_current {
+            host.restore_current_buffer_if_live(saved);
+        }
+        result
+    }
+
+    /// In-place `decode_coding_object` / `encode_coding_object` for a generic
+    /// coding system (coding.c:8114-8121 and 8382-8392, then 8170-8260).
+    ///
+    /// Prepare runs first, so before-change sees the live
+    /// `last-coding-system-used` and the caller's `deactivate-mark`. `produce`
+    /// then converts the text of the *re-measured* range. The replacement uses
+    /// the permit prepare already minted, so it does not run before-change a
+    /// second time. `after` is post-read: it runs after after-change, while
+    /// `deactivate-mark` is still `t`, and returns the produced character
+    /// count including its own insertions.
+    ///
+    /// DO NOT MATCH: GNU's in-place decode deletes with the pre-hook byte
+    /// positions (`del_range_2` at coding.c:8118, `preserve_ptr` NULL). A
+    /// before-change hook that inserts at the region start is discarded
+    /// ("abcdef" for insert "Z" at 2 on "abcdef", region 2 4). This owner
+    /// reads the re-measured range, which keeps the insertion ("aZbcdef",
+    /// the same result as emacs-mule). GNU's other-buffer encode reads
+    /// `dst_pos = PT` in the buffer the hook left current (coding.c:8420)
+    /// and writes at a stale gap. Neither case has an oracle row.
+    ///
+    /// The returned count is `coding->produced_char` after post-read, and
+    /// point has already been restored the way the `saved_pt >= 0` block does
+    /// (coding.c:8216-8234).
+    pub fn replace_coding_region<H, Produce, After>(
+        host: &mut H,
+        buffer_id: crate::buffer::BufferId,
+        byte_range: EmacsByteRange,
+        role: CodingGapRole,
+        produce: Produce,
+        after: After,
+    ) -> Result<i64, Flow>
+    where
+        H: crate::emacs_core::edit_host::EditHost,
+        Produce: FnOnce(&mut H, Value) -> Result<Value, Flow>,
+        After: FnOnce(&mut H, crate::buffer::TextPositionAnchor, i64) -> Result<i64, Flow>,
+    {
+        let saved_mark = host.visible_variable_value_or_nil(deactivate_mark_symbol());
+        let saved_coding = host.visible_variable_value_or_nil(last_coding_system_used_symbol());
+        let saved_current = host.edit_and_vars().0.buffers.current_buffer_id();
+        let (saved_pt, from_char, old_chars) = {
+            let buffer = host
+                .edit_and_vars()
+                .0
+                .buffers
+                .get(buffer_id)
+                .ok_or_else(|| signal("error", vec![Value::string("Selecting deleted buffer")]))?;
+            let saved_pt = buffer.point_lisp_char_pos().as_i64();
+            let from_char = buffer
+                .emacs_byte_pos_to_lisp_char_pos(byte_range.start())
+                .as_i64();
+            let to_char = buffer
+                .emacs_byte_pos_to_lisp_char_pos(byte_range.end())
+                .as_i64();
+            (saved_pt, from_char, to_char - from_char)
+        };
+        let roots = host.save_specpdl_roots();
+        let saved_mark_slot = host.push_specpdl_root_slot(saved_mark);
+        let saved_coding_slot = host.push_specpdl_root_slot(saved_coding);
+        let mut prepare_returned = false;
+        let result = (|| {
+            host.set_current_buffer_unrecorded(buffer_id)?;
+            if matches!(role, CodingGapRole::Decode) {
+                // coding.c:8115 moves point to FROM before before-change.
+                // Encode leaves point where the caller put it (coding.c:8382).
+                let _ = host
+                    .edit_and_vars()
+                    .0
+                    .buffers
+                    .goto_buffer_emacs_byte_pos(buffer_id, byte_range.start());
+            }
+            let edit_range = buffer_edit_range_for_byte_range_in_manager(
+                &host.edit_and_vars().0.buffers,
+                buffer_id,
+                byte_range,
+            )?;
+            let session = PendingTextEdit::new(edit_range, RemeasureRule::ReplaceRange)
+                .prepare(host)?
+                .ok_or_else(|| signal("error", vec![Value::string("Selecting deleted buffer")]))?;
+            prepare_returned = true;
+            // A before-change hook may select another buffer. The replacement
+            // still belongs to the buffer that was prepared.
+            host.set_current_buffer_unrecorded(buffer_id)?;
+            let prepared = session.range();
+            let at = crate::buffer::TextPositionAnchor::new(
+                prepared.char_start(),
+                prepared.byte_start(),
+            );
+            let source = {
+                let text = host
+                    .edit_and_vars()
+                    .0
+                    .buffers
+                    .get(buffer_id)
+                    .ok_or_else(|| {
+                        signal("error", vec![Value::string("Selecting deleted buffer")])
+                    })?
+                    .buffer_substring_lisp_string_range(EmacsByteRange::new(
+                        prepared.byte_start(),
+                        prepared.byte_end(),
+                    ));
+                Value::heap_string(text)
+            };
+            let source_slot = host.push_specpdl_root_slot(source);
+            let replacement = produce(host, host.specpdl_root_value(&source_slot))?;
+            let replacement_slot = host.push_specpdl_root_slot(replacement);
+            // The conversion publishes `last-coding-system-used`. Hold that
+            // write so after-change still sees the value before-change saw,
+            // then publish it once post-read has returned (coding.c:9496).
+            let published_slot = host.push_specpdl_root_slot(
+                host.visible_variable_value_or_nil(last_coding_system_used_symbol()),
+            );
+            host.set_variable(
+                Value::from_sym_id(last_coding_system_used_symbol()),
+                host.specpdl_root_value(&saved_coding_slot),
+            )?;
+            let inserted_chars = {
+                let rooted = host.specpdl_root_value(&replacement_slot);
+                let text = rooted.as_lisp_string().ok_or_else(|| {
+                    signal(
+                        LispCondition::WrongTypeArgument,
+                        vec![Value::symbol("stringp"), rooted],
+                    )
+                })?;
+                let (edit, _vars) = host.edit_and_vars();
+                session
+                    .lease(&mut edit.buffers)
+                    .ok_or_else(|| {
+                        signal("error", vec![Value::string("Selecting deleted buffer")])
+                    })?
+                    .replace(text)
+                    .ok_or_else(|| {
+                        signal("error", vec![Value::string("Selecting deleted buffer")])
+                    })?;
+                text.schars()
+            };
+            host.set_current_buffer_unrecorded(buffer_id)?;
+            // `insert_from_gap` leaves PT at the insertion position
+            // (insdel.c:1197). The measured replace leaves it at the end.
+            let _ = host
+                .edit_and_vars()
+                .0
+                .buffers
+                .set_buffer_point_anchor(buffer_id, at);
+            signal_after_change_chars(
+                host,
+                prepared.char_start(),
+                prepared.char_len(),
+                CharLen::new(inserted_chars),
+            )?;
+            let produced = after(host, at, inserted_chars as i64)?;
+            // In-place re-selects the source before fixing point and before
+            // writing `deactivate-mark` (coding.c:8216, then 8260). Encode
+            // does the same because `encode_coding` left current at the
+            // destination (coding.c:7759, 8518).
+            host.set_current_buffer_unrecorded(buffer_id)?;
+            let new_pt = if saved_pt < from_char {
+                saved_pt
+            } else if saved_pt < from_char + old_chars {
+                from_char
+            } else {
+                saved_pt + (produced - old_chars)
+            };
+            if let Some(buffer) = host.edit_and_vars().0.buffers.get(buffer_id) {
+                let byte_pos =
+                    buffer.lisp_pos_to_accessible_emacs_byte_pos(LispCharPos1::new(new_pt));
+                let _ = host
+                    .edit_and_vars()
+                    .0
+                    .buffers
+                    .goto_buffer_emacs_byte_pos(buffer_id, byte_pos);
+            }
+            let saved_mark = host.specpdl_root_value(&saved_mark_slot);
+            host.set_variable(Value::from_sym_id(deactivate_mark_symbol()), saved_mark)?;
+            host.set_variable(
+                Value::from_sym_id(last_coding_system_used_symbol()),
+                host.specpdl_root_value(&published_slot),
+            )?;
+            Ok(produced)
         })();
         host.restore_specpdl_roots(roots);
         let restore_caller = match role {
@@ -2500,14 +2729,14 @@ pub fn builtin_erase_buffer<H: crate::emacs_core::edit_host::EditHost>(
     )?;
     let change = TextChange::deletion(delete_range);
     let permit = if !byte_range.is_empty() {
-        signal_before_text_change(host, change)?
+        Some(signal_before_text_change(host, change)?)
     } else {
-        ModificationPermit::from_hook_decision(current_id)
+        None
     };
     // Edit phase: the read view and the edit runtime come from the one
     // disjoint-borrow pair; while `edit`/`vars` live, no host call runs.
     let (edit, vars) = host.edit_and_vars();
-    erase_buffer_impl(vars, &[], &mut edit.buffers, &permit, vec![])?;
+    erase_buffer_impl(vars, &[], &mut edit.buffers, permit.as_ref(), vec![])?;
     if !byte_range.is_empty() {
         signal_after_text_change(host, change)?;
     }
@@ -2519,7 +2748,7 @@ pub(crate) fn erase_buffer_impl<'a, Vars: EditVariableRead<'a>>(
     vars: Vars,
     dynamic: &[OrderedRuntimeBindingMap],
     buffers: &mut BufferManager,
-    permit: &ModificationPermit,
+    permit: Option<&ModificationPermit>,
     args: Vec<Value>,
 ) -> EvalResult {
     expect_args("erase-buffer", &args, 0)?;
@@ -2545,7 +2774,9 @@ pub(crate) fn erase_buffer_impl<'a, Vars: EditVariableRead<'a>>(
     if !byte_range.is_empty() {
         let delete_range =
             buffer_edit_range_for_byte_range_in_manager(buffers, current_id, byte_range)?;
-        let _ = buffers.delete_measured(permit, delete_range);
+        if let Some(permit) = permit {
+            let _ = buffers.delete_measured(permit, delete_range);
+        }
     }
     // GNU `buffer.c:2486-2487`: "Use of erase-buffer implies that the
     // future text is not really related to the past text" -- `save_length'

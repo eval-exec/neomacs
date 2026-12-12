@@ -4325,12 +4325,10 @@ pub fn builtin_treesit_parse_string(
     // insertion here names its buffer, so nothing needs selecting at all.
     // The scratch buffer was created with hook inhibition. The insert is that
     // decision's continuation, not a second before-change.
-    let permit = neovm_edit::buffer::ModificationPermit::from_hook_decision(buffer_id);
-    let _ = neovm_edit::emacs_core::editfns::ModificationLease::insert_storage(
-        &mut eval.edit.buffers,
-        &permit,
-        text,
-    );
+    let _ = eval
+        .edit
+        .buffers
+        .insert_hook_inhibited_lisp(buffer_id, text);
     let parser = builtin_treesit_parser_create(
         eval,
         vec![

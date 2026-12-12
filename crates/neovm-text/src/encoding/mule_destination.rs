@@ -62,10 +62,28 @@ pub(super) struct Written {
     produced_bytes: i64,
     destination: Destination,
     /// Before-change capability for every chunk of this production.
-    permit: neovm_edit::buffer::ModificationPermit,
-    /// `deactivate-mark` in the caller's buffer, read before any `set_buffer`.
-    caller_deactivate_mark: Value,
+    /// `None` when the edit is a file-gap continuation or the prepared
+    /// buffer is not the one this owner writes. Those arms seal inside
+    /// the buffer module and do not remint here.
+    permit: Option<neovm_edit::buffer::ModificationPermit>,
+    /// `deactivate-mark` in the caller's buffer, read before any `set_buffer`
+    /// and pinned before `prepare` runs before-change.
+    ///
+    /// The hook may set that binding to nil and collect. This collector does
+    /// not scan the Rust stack, so the cons has to already be in this pin.
+    /// Publish re-reads [`RetainedLispValue::current`].
+    caller_deactivate_mark: RetainedLispValue,
     caller_mark_published: bool,
+    /// Post-read follows this notification. The saved mark stays `t` through
+    /// that hook and is written afterwards (coding.c:8178, then 8260).
+    defer_caller_mark: bool,
+    /// Caller to put back after the deferred mark write. Notify leaves the
+    /// after-change buffer current so post-read runs there.
+    caller_restore_after_post_read: Option<BufferId>,
+    /// In-place conversion re-selects the source before the mark write
+    /// (coding.c:8216). Other-buffer decode writes into the buffer
+    /// after-change and post-read left current.
+    reselect_before_mark: bool,
 }
 
 impl Written {
@@ -159,15 +177,23 @@ impl Written {
         let stored = coding_result_for_buffer_multibyte(&text, multibyte);
         // insert_from_gap does not advance PT (insdel.c:1167). Keep our
         // insertion cursor separate from the Lisp-visible point.
+        let id = self.buffer;
+        let cursor = self.end;
         ctx.buffers_view_mut()
-            .goto_buffer_emacs_byte_pos(self.buffer, self.end)
+            .goto_buffer_emacs_byte_pos(id, cursor)
             .ok_or_else(deleted)?;
-        neovm_edit::emacs_core::editfns::ModificationLease::insert_storage_in_view(
-            &mut ctx.buffers_view_mut(),
-            &self.permit,
-            &stored,
-        )
-        .ok_or_else(deleted)?;
+        if let Some(permit) = &self.permit {
+            neovm_edit::emacs_core::editfns::ModificationLease::insert_storage_in_view(
+                &mut ctx.buffers_view_mut(),
+                permit,
+                &stored,
+            )
+            .ok_or_else(deleted)?;
+        } else {
+            ctx.buffers_view_mut()
+                .insert_prepared_file_storage(id, &stored)
+                .ok_or_else(deleted)?;
+        }
         self.end = ctx
             .buffers()
             .get(self.buffer)
@@ -211,23 +237,35 @@ impl Written {
                 // tails. Use a true insertion: replacing an empty range would
                 // also record an empty deletion and a second first-change entry.
                 debug_assert_eq!(self.end, self.before.byte_start());
+                let id = self.buffer;
+                let at = self.before.byte_start();
                 ctx.buffers_view_mut()
-                    .goto_buffer_emacs_byte_pos(self.buffer, self.before.byte_start())
+                    .goto_buffer_emacs_byte_pos(id, at)
                     .ok_or_else(deleted)?;
-                neovm_edit::emacs_core::editfns::ModificationLease::insert_storage_in_view(
-                    &mut ctx.buffers_view_mut(),
-                    &self.permit,
-                    &stored,
-                )
-                .ok_or_else(deleted)?;
-            } else if current != stored {
-                ctx.buffers_view_mut()
-                    .replace_emacs_bytes(
-                        &self.permit,
-                        EmacsByteRange::new(self.before.byte_start(), self.end),
+                if let Some(permit) = &self.permit {
+                    neovm_edit::emacs_core::editfns::ModificationLease::insert_storage_in_view(
+                        &mut ctx.buffers_view_mut(),
+                        permit,
                         &stored,
                     )
                     .ok_or_else(deleted)?;
+                } else {
+                    ctx.buffers_view_mut()
+                        .insert_prepared_file_storage(id, &stored)
+                        .ok_or_else(deleted)?;
+                }
+            } else if current != stored {
+                let id = self.buffer;
+                let range = EmacsByteRange::new(self.before.byte_start(), self.end);
+                if let Some(permit) = &self.permit {
+                    ctx.buffers_view_mut()
+                        .replace_emacs_bytes(permit, range, &stored)
+                        .ok_or_else(deleted)?;
+                } else {
+                    ctx.buffers_view_mut()
+                        .replace_coding_continuation(id, range, &stored)
+                        .ok_or_else(deleted)?;
+                }
             } else {
                 let old = current
                     .intervals()
@@ -321,7 +359,11 @@ impl Written {
         Ok(())
     }
 
-    pub(super) fn notify_after_change<H: TextHost>(&mut self, ctx: &mut H) -> Result<(), Flow> {
+    pub(super) fn notify_after_change<H: TextHost>(
+        &mut self,
+        ctx: &mut H,
+        defer_caller_mark: bool,
+    ) -> Result<(), Flow> {
         // Object notification precedes post-read and is nonnegative. The
         // file caller notifies only for a positive post-read produced count.
         let produced =
@@ -357,19 +399,20 @@ impl Written {
         // whatever buffer after-change left current (coding.c:8260), before
         // the unwind restores the caller. A hook that switches buffers
         // therefore receives the value; the destination keeps `t` from prepare.
-        if result.is_ok() {
+        // Post-read runs in that same buffer while the value is still `t`
+        // (coding.c:8178-8195), so a following post-read defers the write and
+        // the restore.
+        if result.is_ok() && !defer_caller_mark {
             self.publish_caller_deactivate_mark(ctx, false)?;
         }
-        match self.destination {
-            Destination::Object => {
-                if let Some(previous) = previous {
-                    let _ = ctx.select_current_buffer(
-                        previous,
-                        neovm_edit::buffer::BufferRecording::Recorded,
-                    );
-                }
+        if result.is_ok() && defer_caller_mark {
+            self.defer_caller_mark = true;
+            self.caller_restore_after_post_read = previous;
+        } else if matches!(self.destination, Destination::Object) {
+            if let Some(previous) = previous {
+                let _ = ctx
+                    .select_current_buffer(previous, neovm_edit::buffer::BufferRecording::Recorded);
             }
-            Destination::FileGap => {}
         }
         result
     }
@@ -392,8 +435,13 @@ impl Written {
         let old_chars = buffer.total_char_len().get() as i64;
         let old_bytes = buffer.total_emacs_byte_len().get() as i64;
         let undo = RetainedLispValue::from(buffer.get_undo_list());
-        let _ =
-            ctx.select_current_buffer(self.buffer, neovm_edit::buffer::BufferRecording::Recorded);
+        // Notify already left the after-change buffer current when post-read
+        // was deferred. Selecting the destination here would undo a hook's
+        // `set-buffer` before the post-read function runs.
+        if !self.defer_caller_mark {
+            let _ = ctx
+                .select_current_buffer(self.buffer, neovm_edit::buffer::BufferRecording::Recorded);
+        }
         ctx.buffers_view_mut()
             .set_buffer_undo_list(self.buffer, Value::T)
             .ok_or_else(deleted)?;
@@ -433,22 +481,41 @@ impl Written {
         // its destination measurement and restores its previous caller buffer.
         let restored = ctx
             .buffers_view_mut()
-            .set_buffer_undo_list(self.buffer, *undo.as_ref())
+            .set_buffer_undo_list(self.buffer, undo.current())
             .ok_or_else(deleted);
-        match self.destination {
-            Destination::Object => {
-                if let Some(previous) = previous {
-                    let _ = ctx.select_current_buffer(
-                        previous,
-                        neovm_edit::buffer::BufferRecording::Recorded,
-                    );
-                }
-            }
-            Destination::FileGap => {
+        // The hook has returned. In-place re-selects the source first
+        // (coding.c:8216); other-buffer decode writes into the buffer the
+        // hook left current. Then the caller's saved value replaces `t`.
+        let publish_error = if self.defer_caller_mark && result.is_ok() {
+            if self.reselect_before_mark {
                 let _ = ctx.select_current_buffer(
                     self.buffer,
                     neovm_edit::buffer::BufferRecording::Recorded,
                 );
+            }
+            self.publish_caller_deactivate_mark(ctx, false).err()
+        } else {
+            None
+        };
+        if let Some(caller) = self.caller_restore_after_post_read.take() {
+            let _ =
+                ctx.select_current_buffer(caller, neovm_edit::buffer::BufferRecording::Recorded);
+        } else {
+            match self.destination {
+                Destination::Object => {
+                    if let Some(previous) = previous {
+                        let _ = ctx.select_current_buffer(
+                            previous,
+                            neovm_edit::buffer::BufferRecording::Recorded,
+                        );
+                    }
+                }
+                Destination::FileGap => {
+                    let _ = ctx.select_current_buffer(
+                        self.buffer,
+                        neovm_edit::buffer::BufferRecording::Recorded,
+                    );
+                }
             }
         }
         let produced = match result {
@@ -456,6 +523,9 @@ impl Written {
             Err(panic) => std::panic::resume_unwind(panic),
         };
         restored?;
+        if let Some(error) = publish_error {
+            return Err(error);
+        }
         self.produced = produced;
         Ok(produced)
     }
@@ -539,7 +609,7 @@ impl Written {
         };
         ctx.set_variable(
             Value::from_sym_id(intern("deactivate-mark")),
-            self.caller_deactivate_mark,
+            self.caller_deactivate_mark.current(),
         )?;
         if let Some(previous) = previous {
             let _ =
@@ -564,8 +634,11 @@ impl<'a, H: TextHost> Sink<'a, H> {
         leave_destination_current_on_error: bool,
     ) -> Result<Self, Flow> {
         // GNU reads `Vdeactivate_mark` in the caller's buffer before any
-        // `set_buffer` (coding.c:8081 decode, 8314 encode).
-        let caller_deactivate_mark = ctx.visible_variable_value_or_nil(intern("deactivate-mark"));
+        // `set_buffer` (coding.c:8081 decode, 8314 encode). Pin before
+        // `prepare`: before-change can drop the binding and collect, and a
+        // `Value` copied onto this stack is not a root.
+        let caller_deactivate_mark =
+            RetainedLispValue::from(ctx.visible_variable_value_or_nil(intern("deactivate-mark")));
         let previous = ctx.buffers().current_buffer_id();
         let _ = ctx.select_current_buffer(
             request.buffer(),
@@ -612,10 +685,7 @@ impl<'a, H: TextHost> Sink<'a, H> {
                     .ok_or_else(deleted)?;
             }
             let (prepared_range, prepared_permit) = match request {
-                Request::FileGap { .. } => (
-                    range,
-                    neovm_edit::buffer::ModificationPermit::from_hook_decision(request.buffer()),
-                ),
+                Request::FileGap { .. } => (range, None),
                 _ => {
                     let session = neovm_edit::emacs_core::editfns::PendingTextEdit::new(
                         range,
@@ -623,7 +693,7 @@ impl<'a, H: TextHost> Sink<'a, H> {
                     )
                     .prepare(ctx)?
                     .ok_or_else(deleted)?;
-                    (session.range(), session.into_permit())
+                    (session.range(), Some(session.into_permit()))
                 }
             };
             let (id, before) = if matches!(request, Request::Insert(_) | Request::FileGap { .. }) {
@@ -672,15 +742,24 @@ impl<'a, H: TextHost> Sink<'a, H> {
                 ctx.treesit_begin_buffer_edit(id, before.byte_range());
             }
             // Insert re-selects the requested destination after a hook switches
-            // away. Before-change already ran there; the permit names that buffer.
-            let permit = if prepared_permit.buffer_id() == id {
-                prepared_permit
-            } else {
-                neovm_edit::buffer::ModificationPermit::from_hook_decision(id)
+            // away. Keep the prepared permit only when it names that buffer.
+            // A mismatch or a file gap edits `id` through a named owner. Do
+            // not retarget `id` to the permit after the range was remeasured.
+            let permit = match prepared_permit {
+                Some(permit) if permit.buffer_id() == id => Some(permit),
+                _ => None,
             };
-            ctx.buffers_view_mut()
-                .delete_measured(&permit, before)
-                .ok_or_else(deleted)?;
+            if !before.is_empty() {
+                if let Some(permit) = &permit {
+                    ctx.buffers_view_mut()
+                        .delete_measured(permit, before)
+                        .ok_or_else(deleted)?;
+                } else {
+                    ctx.buffers_view_mut()
+                        .delete_coding_continuation(id, before)
+                        .ok_or_else(deleted)?;
+                }
+            }
             ctx.buffers_view_mut()
                 .goto_buffer_emacs_byte_pos(id, before.byte_start())
                 .ok_or_else(deleted)?;
@@ -698,6 +777,9 @@ impl<'a, H: TextHost> Sink<'a, H> {
                     permit,
                     caller_deactivate_mark,
                     caller_mark_published: false,
+                    defer_caller_mark: false,
+                    caller_restore_after_post_read: None,
+                    reselect_before_mark: matches!(request, Request::Replace(_, _)),
                 },
                 source,
             ))

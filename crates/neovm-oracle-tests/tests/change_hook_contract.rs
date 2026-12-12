@@ -220,9 +220,11 @@ pub const DEACTIVATE_MARK_SWITCH_ENCODE_OK: &str = "OK (callerval otherval)";
 /// Latin-1 decode into another buffer, with a before-change hook that
 /// forces a collection. The inserted text keeps `(charset iso-8859-1)`.
 /// The converted string is a heap object the hook can otherwise collect
-/// (precise GC, no stack scan). Pinned oracle, both the region door and
-/// the string door: `#("xéyé" 0 4 (charset iso-8859-1))`.
-pub const GC_LATIN1_OTHER_BUFFER: &str = r#"(let ((churn
+/// (precise GC, no stack scan). The leading count is how many times the
+/// hook ran: a path that never calls it must not match. Pinned oracle,
+/// both the region door and the string door, one hook each.
+pub const GC_LATIN1_OTHER_BUFFER: &str = r#"(let ((runs 0)
+      (churn
        (lambda ()
          (let ((junk nil))
            (dotimes (n 3) (garbage-collect))
@@ -233,7 +235,9 @@ pub const GC_LATIN1_OTHER_BUFFER: &str = r#"(let ((churn
            (let ((b (generate-new-buffer " pr970-gc")))
              (with-current-buffer b
                (add-hook 'before-change-functions
-                         (lambda (&rest _) (funcall churn))
+                         (lambda (&rest _)
+                           (setq runs (1+ runs))
+                           (funcall churn))
                          nil t))
              (with-temp-buffer
                (set-buffer-multibyte nil)
@@ -243,7 +247,142 @@ pub const GC_LATIN1_OTHER_BUFFER: &str = r#"(let ((churn
                  (decode-coding-string "x\351y\351" 'latin-1 nil b)))
              (prog1 (with-current-buffer b (buffer-string))
                (kill-buffer b))))))
-    (list (funcall run 'region) (funcall run 'string))))"#;
+    (let ((region (funcall run 'region))
+          (string (funcall run 'string)))
+      (list runs region string))))"#;
 
 pub const GC_LATIN1_OTHER_BUFFER_OK: &str =
-    "OK (#(\"xéyé\" 0 4 (charset iso-8859-1)) #(\"xéyé\" 0 4 (charset iso-8859-1)))";
+    "OK (2 #(\"xéyé\" 0 4 (charset iso-8859-1)) #(\"xéyé\" 0 4 (charset iso-8859-1)))";
+
+/// The caller's `deactivate-mark` cons stays live across a before-change
+/// hook that drops the binding and collects. Six doors: decode/encode
+/// string, decode/encode region, and emacs-mule decode via the string and
+/// region entries. Each door repeats three times; `delete-dups` leaves one
+/// printed value. Pinned oracle, every door's `delete-dups` result prints
+/// `("(callerval \"keep\")")`, and `mapcar` of the six doors is that list.
+pub const GC_DEACTIVATE_MARK_SIX_DOORS: &str = r#"(let ((churn
+       (lambda ()
+         (let ((junk nil))
+           (dotimes (_ 3) (garbage-collect))
+           (setq junk nil)
+           (dotimes (i 200000)
+             (push (list 'junk i (make-string 2 ?q)) junk))
+           (garbage-collect))))
+      (b (generate-new-buffer " pr970-g1b"))
+      (caller (generate-new-buffer " pr970-g1c")))
+  (with-current-buffer b
+    (add-hook 'before-change-functions
+              (lambda (&rest _)
+                (with-current-buffer caller (setq deactivate-mark nil))
+                (funcall churn))
+              nil t))
+  (let ((once
+         (lambda (op)
+           (let (res)
+             (dotimes (_ 3)
+               (with-current-buffer caller
+                 (erase-buffer)
+                 (insert "abcd")
+                 (setq deactivate-mark (list 'callerval (copy-sequence "keep")))
+                 (cond
+                  ((eq op 'dcs) (decode-coding-string "xy" 'utf-8 nil b))
+                  ((eq op 'dcr) (decode-coding-region 1 3 'utf-8 b))
+                  ((eq op 'ecr) (encode-coding-region 1 3 'utf-8 b))
+                  ((eq op 'ecs) (encode-coding-string "xy" 'utf-8 nil b))
+                  ((eq op 'mule-dcr) (decode-coding-region 1 5 'emacs-mule b))
+                  ((eq op 'mule-dcs)
+                   (decode-coding-string "abcd" 'emacs-mule nil b))))
+               (push (format "%S" (buffer-local-value 'deactivate-mark b)) res))
+             (delete-dups res)))))
+    (prog1 (mapcar once '(dcs dcr ecr ecs mule-dcr mule-dcs))
+      (kill-buffer b)
+      (kill-buffer caller))))"#;
+
+pub const GC_DEACTIVATE_MARK_SIX_DOORS_OK: &str = "OK ((\"(callerval \\\"keep\\\")\") (\"(callerval \\\"keep\\\")\") (\"(callerval \\\"keep\\\")\") (\"(callerval \\\"keep\\\")\") (\"(callerval \\\"keep\\\")\") (\"(callerval \\\"keep\\\")\"))";
+
+/// Other-buffer decode. The post-read hook drops `last-coding-system-used`
+/// and collects; the destination's before-change hook still reads the cons
+/// the caller saved. Pinned oracle transcript:
+/// `OK ("(sentinel \"keep\")")`.
+pub const GC_REGION_CODING_ACROSS_POST_READ: &str = r#"(let ((churn
+       (lambda ()
+         (let ((junk nil))
+           (dotimes (_ 3) (garbage-collect))
+           (setq junk nil)
+           (dotimes (i 200000)
+             (push (list 'junk i (make-string 2 ?q)) junk))
+           (garbage-collect)))))
+  (fset 'pr970-g2-post
+        (lambda (len)
+          (setq last-coding-system-used nil)
+          (funcall churn)
+          len))
+  (define-coding-system 'pr970-g2 "probe"
+    :coding-type 'utf-8 :mnemonic ?P
+    :post-read-conversion 'pr970-g2-post)
+  (let ((b (generate-new-buffer " pr970-g2b"))
+        (seen nil))
+    (with-current-buffer b
+      (add-hook 'before-change-functions
+                (lambda (&rest _)
+                  (push (format "%S" last-coding-system-used) seen))
+                nil t))
+    (with-temp-buffer
+      (insert "abcd")
+      (dotimes (_ 3)
+        (setq last-coding-system-used (list 'sentinel (copy-sequence "keep")))
+        (decode-coding-region 1 3 'pr970-g2 b)))
+    (prog1 (delete-dups seen)
+      (kill-buffer b))))"#;
+
+pub const GC_REGION_CODING_ACROSS_POST_READ_OK: &str = "OK (\"(sentinel \\\"keep\\\")\")";
+
+/// In-place utf-8 decode and encode. Hooks see the previous
+/// `last-coding-system-used` and the caller's `deactivate-mark`; after-change
+/// sees `t` from prepare; the final value is the caller's again. Text is
+/// unchanged. Pinned oracle for both doors.
+pub const IN_PLACE_CODING_HOOKS: &str = r#"(let ((run
+       (lambda (which)
+         (with-temp-buffer
+           (insert "abcdef")
+           (goto-char 5)
+           (setq deactivate-mark 'callerval
+                 last-coding-system-used 'sentinel)
+           (let (log)
+             (add-hook 'before-change-functions
+                       (lambda (b e)
+                         (push (list 'before b e last-coding-system-used
+                                     deactivate-mark)
+                               log))
+                       nil t)
+             (add-hook 'after-change-functions
+                       (lambda (b e l)
+                         (push (list 'after b e l last-coding-system-used
+                                     deactivate-mark)
+                               log))
+                       nil t)
+             (if (eq which 'encode)
+                 (encode-coding-region 2 4 'utf-8)
+               (decode-coding-region 2 4 'utf-8))
+             (list (reverse log) deactivate-mark (buffer-string)))))))
+  (list (funcall run 'decode) (funcall run 'encode)))"#;
+
+pub const IN_PLACE_CODING_HOOKS_OK: &str = "OK ((((before 2 4 sentinel callerval) (after 2 4 2 sentinel t)) callerval \"abcdef\") (((before 2 4 sentinel callerval) (after 2 4 2 sentinel t)) callerval \"abcdef\"))";
+
+/// In-place encode re-reads the range after before-change. A hook that
+/// inserts "Z" at the region start leaves that character in the encoded
+/// text. Pinned oracle: `"aZbcdef"`.
+///
+/// DO NOT MATCH: GNU's in-place decode deletes with the pre-hook byte
+/// positions (coding.c:8118) and drops that "Z" (`"abcdef"`). GNU's
+/// other-buffer encode reads `dst_pos` in the buffer the hook left current
+/// (coding.c:8420). Neither has a row here.
+pub const IN_PLACE_ENCODE_KEEPS_HOOK_INSERT: &str = r#"(with-temp-buffer
+  (insert "abcdef")
+  (add-hook 'before-change-functions
+            (lambda (&rest _) (goto-char 2) (insert "Z"))
+            nil t)
+  (encode-coding-region 2 4 'utf-8)
+  (buffer-string))"#;
+
+pub const IN_PLACE_ENCODE_KEEPS_HOOK_INSERT_OK: &str = "OK \"aZbcdef\"";

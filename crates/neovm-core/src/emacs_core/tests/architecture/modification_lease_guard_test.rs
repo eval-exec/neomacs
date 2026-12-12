@@ -303,6 +303,51 @@ struct MentionScan<'a> {
 }
 
 impl<'ast> Visit<'ast> for MentionScan<'_> {
+    fn visit_item_fn(&mut self, func: &'ast syn::ItemFn) {
+        if cfg_is_non_shipping(&func.attrs) {
+            return;
+        }
+        visit::visit_item_fn(self, func);
+    }
+
+    fn visit_item_impl(&mut self, item: &'ast syn::ItemImpl) {
+        if cfg_is_non_shipping(&item.attrs) {
+            return;
+        }
+        visit::visit_item_impl(self, item);
+    }
+
+    fn visit_item_mod(&mut self, module: &'ast syn::ItemMod) {
+        if cfg_is_non_shipping(&module.attrs) {
+            return;
+        }
+        visit::visit_item_mod(self, module);
+    }
+
+    fn visit_impl_item_fn(&mut self, method: &'ast syn::ImplItemFn) {
+        if cfg_is_non_shipping(&method.attrs) {
+            return;
+        }
+        visit::visit_impl_item_fn(self, method);
+    }
+
+    fn visit_item_macro(&mut self, mac: &'ast syn::ItemMacro) {
+        if cfg_is_non_shipping(&mac.attrs) {
+            return;
+        }
+        // `Visit` does not walk `macro_rules!` token streams. A mint hidden
+        // in a macro body would otherwise compile and pass this guard.
+        let text = mac.mac.tokens.to_string();
+        for name in self.banned {
+            if text
+                .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                .any(|word| word == *name)
+            {
+                self.hits.push((*name).to_string());
+            }
+        }
+    }
+
     fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
         self.note(&call.method);
         visit::visit_expr_method_call(self, call);
@@ -314,6 +359,24 @@ impl<'ast> Visit<'ast> for MentionScan<'_> {
         }
         visit::visit_expr_path(self, path);
     }
+}
+
+/// `cfg(test)` and `cfg(any(test, feature = "test-support"))` items are
+/// absent from a shipping build. `cfg(not(test))` is the shipping arm.
+fn cfg_is_non_shipping(attrs: &[syn::Attribute]) -> bool {
+    attrs.iter().any(|attr| {
+        if !attr.path().is_ident("cfg") {
+            return false;
+        }
+        let Ok(list) = attr.meta.require_list() else {
+            return false;
+        };
+        let text = list.tokens.to_string().replace(' ', "");
+        if text.contains("not(test") || text.contains("not(any(test") {
+            return false;
+        }
+        text == "test" || text.contains("\"test-support\"")
+    })
 }
 
 impl MentionScan<'_> {
@@ -438,86 +501,36 @@ const RAW_STORAGE: &[&str] = &[
     "replace_buffer_contents_lisp_string_raw",
 ];
 
-/// `(path suffix, function)` pairs allowed to call `from_hook_decision`.
-/// The function already ran before-change, or it is the site that decided
-/// not to. `begin` and `replace_contents` are keyed by file: those names
-/// occur all over the tree.
-const HOOK_DECISION_ALLOW: &[(&str, &str)] = &[
-    (
-        "system/fileio/mod.rs",
-        "signal_and_delete_file_replace_region",
-    ),
-    (
-        "system/fileio/mod.rs",
-        "signal_and_insert_file_replace_text",
-    ),
-    (
-        "system/fileio/mod.rs",
-        "insert_file_contents_into_current_buffer_in_state",
-    ),
-    ("system/fileio/mod.rs", "insert_prepared_file_contents"),
-    ("system/fileio/mod.rs", "decide_auto_coding_from_probe"),
-    (
-        "system/fileio/mod.rs",
-        "delete_staged_bytes_for_auto_coding_probe_unwind",
-    ),
-    ("system/callproc/mod.rs", "builtin_call_process_region_impl"),
-    (
-        "system/process/builtins.rs",
-        "insert_default_process_buffer_payload",
-    ),
-    (
-        "commands/minibuffer/mod.rs",
-        "install_minibuffer_buffer_contents",
-    ),
-    (
-        "commands/minibuffer/window_state.rs",
-        "erase_expired_minibuffer_buffer_in_state",
-    ),
-    (
-        "commands/minibuffer/window_state.rs",
-        "find_or_create_minibuffer_buffer_in_state",
-    ),
-    ("editing/editfns/mod.rs", "builtin_erase_buffer"),
-    ("builtins/misc_pure.rs", "message_dolog"),
-    ("builtins/misc_eval.rs", "write_terpri_output"),
-    ("builtins/misc_eval.rs", "finish_write_char_in_eval"),
-    ("builtins/treesit.rs", "builtin_treesit_parse_string"),
-    (
-        "runtime/eval/context_api.rs",
-        "mirror_message_to_echo_area_buffer",
-    ),
-    ("code_conversion_workspace.rs", "replace_contents"),
-    ("code_conversion_workspace.rs", "prepare_work_buffer"),
-    ("encoding/mule_destination.rs", "begin"),
-    (
-        "builtins/search.rs",
-        "builtin_replace_match_with_state_and_flags",
-    ),
+/// Buffer mutators whose names are unique. `insert` is not here: `Vec` and
+/// `String` use that identifier. A call whose receiver is `get_mut` or
+/// `current_buffer_mut` is still rejected below.
+const BUFFER_MUTATORS: &[&str] = &[
+    "delete_emacs_byte_range",
+    "replace_emacs_byte_range_lisp_string",
+    "replace_lisp_string_with_text_props",
 ];
 
 #[test]
-fn unlisted_from_hook_decision_rejects() {
+fn macro_body_mint_is_visible_to_the_walker() {
     let source = r#"
-        impl Sink {
-            fn begin(&mut self) {
-                ModificationPermit::from_hook_decision(id);
-            }
-        }
-        fn sneak() {
-            ModificationPermit::from_hook_decision(id);
+        macro_rules! sneak {
+            ($id:expr) => {
+                ModificationPermit::from_hook_decision($id);
+                buffer.delete_emacs_byte_range($id);
+            };
         }
     "#;
-    let hits = function_mentions(&parse(source), &["from_hook_decision"]);
-    assert!(
-        hits.iter()
-            .any(|(func, name)| func == "sneak" && name == "from_hook_decision"),
-        "an unlisted continuation mint rejects from_hook_decision, got {hits:?}"
+    let hits = banned_mentions(
+        &parse(source),
+        &["from_hook_decision", "delete_emacs_byte_range"],
     );
     assert!(
-        hits.iter()
-            .any(|(func, name)| func == "begin" && name == "from_hook_decision"),
-        "an impl method mint rejects from_hook_decision when the walker skips it, got {hits:?}"
+        hits.iter().any(|name| name == "from_hook_decision"),
+        "a macro_rules body mint is visible, got {hits:?}"
+    );
+    assert!(
+        hits.iter().any(|name| name == "delete_emacs_byte_range"),
+        "a macro_rules body mutator is visible, got {hits:?}"
     );
 }
 
@@ -536,20 +549,83 @@ fn raw_storage_outside_buffer_rejects() {
 }
 
 #[test]
-fn from_hook_decision_stays_on_the_continuation_allowlist() {
+fn minted_stays_inside_the_buffer_module() {
     let mut violations = Vec::new();
-    for (rel, source) in production_sources_mentioning(&["from_hook_decision"]) {
-        let file = syn::parse_file(&source).unwrap_or_else(|error| panic!("parse {rel}: {error}"));
-        for (func, name) in function_mentions(&file, &["from_hook_decision"]) {
-            if !hook_decision_allowed(&rel, &func) {
-                violations.push(format!("{rel}::{func} mints {name}"));
+    for (rel, source) in
+        production_sources_mentioning(&["ModificationPermit::minted", "from_hook_decision"])
+    {
+        if rel.ends_with("modification_lease_guard_test.rs") {
+            continue;
+        }
+        if rel.contains("neovm-edit/src/buffer/") {
+            if source.contains("from_hook_decision") {
+                violations.push(format!("{rel} still names from_hook_decision"));
             }
+            continue;
+        }
+        violations.push(rel);
+    }
+    assert!(
+        violations.is_empty(),
+        "permit mint escaped the buffer module: {violations:?}"
+    );
+}
+
+#[test]
+fn buffer_mutators_stay_inside_the_buffer_module() {
+    let mut violations = Vec::new();
+    for (rel, source) in production_sources_mentioning(BUFFER_MUTATORS) {
+        // Benches compile with the test-support feature, where these methods
+        // are public. A shipping lib build does not.
+        if rel.contains("neovm-edit/src/buffer/") || rel.contains("/benches/") {
+            continue;
+        }
+        let file = syn::parse_file(&source).unwrap_or_else(|error| panic!("parse {rel}: {error}"));
+        for hit in banned_mentions(&file, BUFFER_MUTATORS) {
+            violations.push(format!("{rel} calls {hit}"));
+        }
+        for hit in get_mut_insert_calls(&file) {
+            violations.push(format!("{rel} calls {hit}"));
         }
     }
     assert!(
         violations.is_empty(),
-        "from_hook_decision outside the continuation allowlist: {violations:?}"
+        "buffer mutator outside crate::buffer: {violations:?}"
     );
+}
+
+fn get_mut_insert_calls(file: &syn::File) -> Vec<String> {
+    let mut scan = GetMutInsert { hits: Vec::new() };
+    scan.visit_file(file);
+    scan.hits
+}
+
+struct GetMutInsert {
+    hits: Vec<String>,
+}
+
+impl<'ast> Visit<'ast> for GetMutInsert {
+    fn visit_item_fn(&mut self, func: &'ast syn::ItemFn) {
+        if cfg_is_non_shipping(&func.attrs) {
+            return;
+        }
+        visit::visit_item_fn(self, func);
+    }
+
+    fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
+        if call.method == "insert" && receiver_is_buffer_mutator(&call.receiver) {
+            self.hits
+                .push("insert on get_mut/current_buffer_mut".to_string());
+        }
+        visit::visit_expr_method_call(self, call);
+    }
+}
+
+fn receiver_is_buffer_mutator(expr: &syn::Expr) -> bool {
+    let syn::Expr::MethodCall(inner) = expr else {
+        return false;
+    };
+    inner.method == "get_mut" || inner.method == "current_buffer_mut"
 }
 
 #[test]
@@ -568,67 +644,6 @@ fn raw_storage_stays_inside_the_buffer_module() {
         violations.is_empty(),
         "raw storage door outside crate::buffer: {violations:?}"
     );
-}
-
-fn hook_decision_allowed(rel: &str, func: &str) -> bool {
-    HOOK_DECISION_ALLOW
-        .iter()
-        .any(|(suffix, name)| rel.ends_with(suffix) && func == *name)
-}
-
-fn function_mentions(file: &syn::File, watched: &[&str]) -> Vec<(String, String)> {
-    let mut scan = FunctionMention {
-        watched,
-        stack: Vec::new(),
-        hits: Vec::new(),
-    };
-    scan.visit_file(file);
-    scan.hits
-}
-
-struct FunctionMention<'a> {
-    watched: &'a [&'a str],
-    stack: Vec<String>,
-    hits: Vec<(String, String)>,
-}
-
-impl<'ast> Visit<'ast> for FunctionMention<'_> {
-    fn visit_item_fn(&mut self, func: &'ast syn::ItemFn) {
-        self.stack.push(func.sig.ident.to_string());
-        visit::visit_item_fn(self, func);
-        self.stack.pop();
-    }
-
-    fn visit_impl_item_fn(&mut self, method: &'ast syn::ImplItemFn) {
-        self.stack.push(method.sig.ident.to_string());
-        visit::visit_impl_item_fn(self, method);
-        self.stack.pop();
-    }
-
-    fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
-        self.note(&call.method);
-        visit::visit_expr_method_call(self, call);
-    }
-
-    fn visit_expr_path(&mut self, path: &'ast syn::ExprPath) {
-        if let Some(segment) = path.path.segments.last() {
-            self.note(&segment.ident);
-        }
-        visit::visit_expr_path(self, path);
-    }
-}
-
-impl FunctionMention<'_> {
-    fn note(&mut self, ident: &syn::Ident) {
-        if self.watched.iter().any(|name| ident == name) {
-            let func = self
-                .stack
-                .last()
-                .cloned()
-                .unwrap_or_else(|| "<module>".to_string());
-            self.hits.push((func, ident.to_string()));
-        }
-    }
 }
 
 /// Rust sources under `crates/`, excluding `tests/` and `target/`.

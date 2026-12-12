@@ -5,7 +5,7 @@
 //! call sites from inventing buffer names, retention policies, or nested-call
 //! cleanup independently.
 
-use neovm_edit::buffer::{BufferId, BufferManager, ModificationPermit};
+use neovm_edit::buffer::{BufferId, BufferManager};
 use neovm_value::heap_types::LispString;
 use neovm_value::value::Value;
 
@@ -150,9 +150,8 @@ impl CodeConversionWorkspace {
         lease: &CodeConversionBufferLease,
         text: &LispString,
     ) {
-        let permit = ModificationPermit::from_hook_decision(lease.buffer_id());
         buffers
-            .replace_contents_lisp(&permit, text)
+            .replace_code_conversion_work_lisp(lease.buffer_id(), text)
             .expect("an active code-conversion lease owns a live buffer");
     }
 }
@@ -168,9 +167,8 @@ fn prepare_work_buffer(
         // user-created canonical buffer and every reuse.
         work.set_undo_list(Value::T);
     }
-    let permit = ModificationPermit::from_hook_decision(buffer);
     buffers
-        .replace_contents(&permit, "")
+        .clear_code_conversion_work(buffer)
         .expect("newly acquired code-conversion buffer must be live");
     buffers
         .set_buffer_multibyte_flag(buffer, multibyte)
