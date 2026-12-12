@@ -110,3 +110,4 @@ unexpected_cfgs = { level = "warn", check-cfg = [
 
 [dev-dependencies]
 neomacs-test-env.workspace = true
+syn = { version = "3.0.3", features = ["full", "visit"] }

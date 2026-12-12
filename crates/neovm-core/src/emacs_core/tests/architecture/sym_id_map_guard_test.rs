@@ -477,10 +477,13 @@ const AUDITED_SYMID_MAPS: &[AuditedSymIdMap] = &[
         policy: SymIdTablePolicy::TransientOrSnapshot,
     },
     // neovm-value
+    // Moved with the map into `CanonicalIndex`. Still inserted only when
+    // `canonical` is true (`insert_published` / `insert_restored`);
+    // `remove_published` drops the name. Uninterned ids are not stored.
     AuditedSymIdMap {
         crate_dir: "neovm-value",
-        relative: "intern/mod.rs",
-        owner: "SymbolRegistry",
+        relative: "intern/canonical_index.rs",
+        owner: "CanonicalIndex",
         field: "canonical_by_name",
         policy: SymIdTablePolicy::CanonicalOnly,
     },
