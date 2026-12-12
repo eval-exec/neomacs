@@ -322,8 +322,11 @@ pub fn points_to_layout_pixels(points: f32, dpi: f32) -> f32 {
 ///
 /// `dpi` is truncated to an integer first (`FRAME_RES` or `FONT_DPI_INDEX`
 /// stored in an `int`). `POINT_TO_PIXEL` is `(points * dpi / 72.27 + 0.5)`
-/// assigned to `int`, which truncates toward zero. A non-positive result
-/// means the caller keeps the face size (`pixel_size == 0`).
+/// assigned to `int`, which truncates toward zero. This helper returns
+/// `None` for a non-positive result. A true zero is not "keep the face":
+/// `font_open_entity` increments from 0, and `fontset_entry_open_size` turns
+/// that zero into 1 px. `font_find_for_lface`'s `pixel_size == 0` arm only
+/// selects the entity.
 pub fn font_pixel_size_from_points(points: f64, dpi: f64) -> Option<i64> {
     if !points.is_finite() || points <= 0.0 {
         return None;
