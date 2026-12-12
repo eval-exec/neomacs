@@ -85,6 +85,15 @@ mod sealed {
     pub trait Sealed {}
     impl Sealed for super::EachPoint {}
     impl Sealed for super::PureSpan {}
+
+    /// The only mint of a [`super::PureSpanProof`]. The module is private, so
+    /// another crate cannot name this path. `pub(crate)` keeps the proof
+    /// inside neovm-value; [`super::PollDue::after_pure_span`] is the one
+    /// function other crates can call.
+    #[inline(always)]
+    pub(crate) const fn pure_span_proof() -> super::PureSpanProof {
+        super::PureSpanProof(())
+    }
 }
 
 /// The producer's statement that the span whose polls it batches ran no
@@ -96,9 +105,11 @@ impl PureSpanProof {
     /// The producer states that its span ran no Lisp, allocated nothing a
     /// caller can observe and stored nothing: a quit delivered at the end of
     /// the span leaves the state a quit at any point inside it would have.
+    ///
+    /// Crate-private. The sealed mint is [`sealed::pure_span_proof`].
     #[inline(always)]
-    pub const fn span_ran_no_lisp_and_stored_nothing() -> Self {
-        Self(())
+    pub(crate) const fn span_ran_no_lisp_and_stored_nothing() -> Self {
+        sealed::pure_span_proof()
     }
 }
 
@@ -141,14 +152,29 @@ impl<T> PollDue<T, EachPoint> {
 impl<T> PollDue<T, PureSpan> {
     /// DUE polls, deferred to the end of a span PROOF says is pure, are due
     /// before the computation goes on with NEXT.
+    ///
+    /// Crate-private. Callers outside this crate use [`Self::after_pure_span`],
+    /// which mints the proof itself.
     #[inline(always)]
-    pub fn pure_span(next: T, due: core::num::NonZeroU32, proof: PureSpanProof) -> Self {
+    pub(crate) fn pure_span(next: T, due: core::num::NonZeroU32, proof: PureSpanProof) -> Self {
         let PureSpanProof(()) = proof;
         Self {
             next,
             due: DuePolls(due),
             span: core::marker::PhantomData,
         }
+    }
+
+    /// DUE polls at the end of a pure span, before the computation goes on
+    /// with NEXT. This is the one cross-crate mint: the proof constructor
+    /// stays in [`sealed`].
+    #[inline(always)]
+    pub fn after_pure_span(next: T, due: core::num::NonZeroU32) -> Self {
+        Self::pure_span(
+            next,
+            due,
+            PureSpanProof::span_ran_no_lisp_and_stored_nothing(),
+        )
     }
 }
 
