@@ -7236,6 +7236,38 @@ impl Context {
         }
     }
 
+    /// GNU `eval_sub`'s symbol arm: `Fassq` over
+    /// `Vinternal_interpreter_environment` (`src/eval.c:2591-2593`) and then
+    /// `Fsymbol_value`. `Fassq` walks with `FOR_EACH_TAIL`, whose stepper
+    /// polls quit after step 2 and after each `2^(k+1) - 2`-th step
+    /// (`src/lisp.h:5886-5889`); the lexenv cache records that count, so a
+    /// hit replays the same cadence without walking. `nil` is a symbol and
+    /// goes through the same path.
+    ///
+    /// The walk still does not collect or run Lisp; only the quit poll at
+    /// the end may signal.
+    #[doc(hidden)]
+    pub fn eval_symbol_with_quit(&mut self, sym_id: SymId) -> EvalResult {
+        let (binding, polls) = if self.lexical_binding() {
+            self.lexenv_lookup_cached_with_polls(self.lexenv, sym_id)
+        } else {
+            (None, 0)
+        };
+        for _ in 0..polls {
+            self.maybe_quit()?;
+        }
+        if let Some(value) = binding {
+            return Ok(value);
+        }
+        match self.find_symbol_value_by_id(sym_id)? {
+            SymbolValueLookup::Bound(value) => Ok(value),
+            SymbolValueLookup::Unbound => Err(signal(
+                LispCondition::VoidVariable,
+                vec![value_from_symbol_id(sym_id)],
+            )),
+        }
+    }
+
     #[doc(hidden)]
     pub fn eval_symbol(&self, symbol: &str) -> EvalResult {
         self.eval_symbol_by_id(intern(symbol))
