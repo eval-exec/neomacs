@@ -179,7 +179,13 @@ pub struct ItuStats {
 /// `Context`-owned ITU state (stored behind `Box<ItuState>` on `Context`).
 pub(crate) struct ItuState {
     pub(crate) cache: ItuCache,
-    pub(crate) active_frames: Vec<ItuActiveFrame>,
+    /// Live activation frames, oldest first.
+    ///
+    /// Entry and exit are owned by [`Context::with_itu_activation`], which is
+    /// the only producer and consumer. Other modules read frames through
+    /// [`Self::active_frames`], [`Self::active_frame`] and
+    /// [`Self::active_frame_mut`], so a push or pop cannot be added elsewhere.
+    active_frames: Vec<ItuActiveFrame>,
     pub(crate) stats: ItuStats,
     /// Cached `SymId` for `edebug-entered` so the runtime guard avoids re-interning.
     edebug_entered_sym: SymId,
@@ -236,6 +242,22 @@ impl ItuState {
     #[inline]
     pub(crate) fn active_frames_is_empty(&self) -> bool {
         self.active_frames.is_empty()
+    }
+
+    /// The live activation frames, oldest first, read-only.
+    #[inline]
+    pub(crate) fn active_frames(&self) -> &[ItuActiveFrame] {
+        &self.active_frames
+    }
+
+    #[inline]
+    pub(crate) fn active_frame(&self, index: usize) -> Option<&ItuActiveFrame> {
+        self.active_frames.get(index)
+    }
+
+    #[inline]
+    pub(crate) fn active_frame_mut(&mut self, index: usize) -> Option<&mut ItuActiveFrame> {
+        self.active_frames.get_mut(index)
     }
 
     #[inline]
@@ -899,69 +921,78 @@ impl Context {
             pin_vm || body_resume.is_some() || tracks_source_depth,
         );
 
-        self.itu.active_frames.push(ItuActiveFrame {
-            owner_specpdl_index,
-            entry_specpdl_len,
-            cache_key: key,
-            hidden_bc_bits: hidden_bc.bits(),
-            bc_frame_base: None,
-            active_pc: None,
-            entry_depth,
-            inlined_fault: None,
-            frame_map,
-            lexical: key.mode != ItuBindingMode::Dynamic,
-            body_resume,
-            virtual_debug_on_exit: SmallVec::new(),
-        });
+        // The activation is live only inside this scope. `with_itu_activation`
+        // pushes the frame, runs the closure, and pops exactly once on every
+        // exit path inside it, so an early return cannot leave the stack
+        // unbalanced.
+        let (result, activation) = self.with_itu_activation(
+            ItuActiveFrame {
+                owner_specpdl_index,
+                entry_specpdl_len,
+                cache_key: key,
+                hidden_bc_bits: hidden_bc.bits(),
+                bc_frame_base: None,
+                active_pc: None,
+                entry_depth,
+                inlined_fault: None,
+                frame_map,
+                lexical: key.mode != ItuBindingMode::Dynamic,
+                body_resume,
+                virtual_debug_on_exit: SmallVec::new(),
+            },
+            |ctx| {
+                let Some(bc_data) = hidden_bc.get_bytecode_data() else {
+                    return Err(signal(LispCondition::InvalidFunction, vec![func_value]));
+                };
+                // SAFETY: `hidden_bc` is strongly GC-rooted in
+                // `self.itu.cache` (and copied onto `bc_frames` during VM
+                // execution / scratch root during JIT).
+                let bc_ptr = bc_data as *const crate::emacs_core::bytecode::ByteCodeFunction;
 
-        let Some(bc_data) = hidden_bc.get_bytecode_data() else {
-            self.itu.active_frames.pop();
-            if let Some(base) = lexenv_specpdl_base {
-                return self.unbind_to_with_result(
-                    base,
-                    Err(signal(LispCondition::InvalidFunction, vec![func_value])),
-                );
-            }
-            return Err(signal(LispCondition::InvalidFunction, vec![func_value]));
-        };
-        // SAFETY: `hidden_bc` is strongly GC-rooted in `self.itu.cache` (and
-        // copied onto `bc_frames` during VM execution / scratch root during JIT).
-        let bc_ptr = bc_data as *const crate::emacs_core::bytecode::ByteCodeFunction;
+                let result = match call_args {
+                    ItuCallArgs::Slice(slice) => {
+                        let arg_vec = super::LispArgVec::from_slice(slice);
+                        if prefer_vm {
+                            let mut vm = crate::emacs_core::bytecode::Vm::from_context(ctx);
+                            // SAFETY: `hidden_bc` is rooted for the duration of
+                            // the call.
+                            vm.execute_with_func_value(unsafe { &*bc_ptr }, arg_vec, hidden_bc)
+                        } else {
+                            // SAFETY: `hidden_bc` is rooted for the duration of
+                            // the call.
+                            ctx.execute_bytecode_call(unsafe { &*bc_ptr }, arg_vec, hidden_bc)
+                        }
+                    }
+                    ItuCallArgs::BcStack { first_arg, nargs } => {
+                        if prefer_vm {
+                            let mut vm = crate::emacs_core::bytecode::Vm::from_context(ctx);
+                            // SAFETY: `hidden_bc` is rooted; args sit at
+                            // bc_buf[first_arg..first_arg+nargs].
+                            vm.execute_from_stack_args(
+                                unsafe { &*bc_ptr },
+                                first_arg,
+                                nargs,
+                                hidden_bc,
+                            )
+                        } else {
+                            let arg_vec = super::LispArgVec::from_slice(
+                                &ctx.bc_buf[first_arg..first_arg + nargs],
+                            );
+                            // SAFETY: `hidden_bc` is rooted for the duration of
+                            // the call.
+                            ctx.execute_bytecode_call(unsafe { &*bc_ptr }, arg_vec, hidden_bc)
+                        }
+                    }
+                };
 
-        let result = match call_args {
-            ItuCallArgs::Slice(slice) => {
-                let arg_vec = super::LispArgVec::from_slice(slice);
-                if prefer_vm {
-                    let mut vm = crate::emacs_core::bytecode::Vm::from_context(self);
-                    // SAFETY: `hidden_bc` is rooted for the duration of the call.
-                    vm.execute_with_func_value(unsafe { &*bc_ptr }, arg_vec, hidden_bc)
-                } else {
-                    // SAFETY: `hidden_bc` is rooted for the duration of the call.
-                    self.execute_bytecode_call(unsafe { &*bc_ptr }, arg_vec, hidden_bc)
+                if tracks_source_depth {
+                    ctx.depth = entry_depth;
                 }
-            }
-            ItuCallArgs::BcStack { first_arg, nargs } => {
-                if prefer_vm {
-                    let mut vm = crate::emacs_core::bytecode::Vm::from_context(self);
-                    // SAFETY: `hidden_bc` is rooted; args sit at bc_buf[first_arg..first_arg+nargs].
-                    vm.execute_from_stack_args(unsafe { &*bc_ptr }, first_arg, nargs, hidden_bc)
-                } else {
-                    let arg_vec =
-                        super::LispArgVec::from_slice(&self.bc_buf[first_arg..first_arg + nargs]);
-                    // SAFETY: `hidden_bc` is rooted for the duration of the call.
-                    self.execute_bytecode_call(unsafe { &*bc_ptr }, arg_vec, hidden_bc)
-                }
-            }
-        };
+                result
+            },
+        );
 
-        if tracks_source_depth {
-            self.depth = entry_depth;
-        }
-        let resume = self
-            .itu
-            .active_frames
-            .pop()
-            .and_then(|frame| frame.body_resume);
+        let resume = activation.and_then(|frame| frame.body_resume);
         let result = if let Some(resume) = resume
             && let Some(tail) = resume.pending_tail
         {
@@ -988,6 +1019,33 @@ impl Context {
         } else {
             result
         }
+    }
+
+    /// Run `body` with exactly one live ITU activation frame.
+    ///
+    /// The frame is pushed before `body` and popped after it returns, on every
+    /// exit path inside the closure. The popped frame is returned so the
+    /// caller can honor its `body_resume`.
+    ///
+    /// This scope is the guard a `Drop` type cannot be: `body` executes the
+    /// nested VM through `&mut Context`, so safe Rust cannot also hand it a
+    /// guard holding `&mut self.itu`. `active_frames` is private to this
+    /// module and this function holds its only push and pop, so no other path
+    /// can enter or leave an activation unpaired.
+    fn with_itu_activation<R>(
+        &mut self,
+        frame: ItuActiveFrame,
+        body: impl FnOnce(&mut Self) -> R,
+    ) -> (R, Option<ItuActiveFrame>) {
+        let outer = self.itu.active_frames.len();
+        self.itu.active_frames.push(frame);
+        let result = body(self);
+        debug_assert_eq!(
+            self.itu.active_frames.len(),
+            outer + 1,
+            "an ITU activation body must return with exactly its own frame live"
+        );
+        (result, self.itu.active_frames.pop())
     }
 
     /// Request a tree-walker continuation after a completed source statement.

@@ -7111,6 +7111,15 @@ impl<'a> Vm<'a> {
                 }
             }
             loop {
+                // The entry classification is constant across the driver: an
+                // activation enters a nested VM and pops before this driver
+                // resumes, and iterative Bcall/Breturn never push one. Debug
+                // builds and the TSan rows then enforce the const monomorph.
+                debug_assert_eq!(
+                    ITU_ACTIVE,
+                    !self.ctx.itu.active_frames_is_empty(),
+                    "ITU_ACTIVE must equal the activation stack's emptiness at the opcode head"
+                );
                 // SAFETY: GNU's FETCH is `*pc++` with no bound check; the
                 // decode-time `seal_ops` invariant makes the same fetch sound
                 // here. `pc_local` starts and resumes at a saved value
