@@ -119,22 +119,39 @@ pub(crate) fn parse_itu_trigger_knob(value: Option<&str>) -> ItuTrigger {
     }
 }
 
-#[inline]
-pub(crate) fn process_itu_mode() -> ItuMode {
-    let raw = ITU_MODE.load(Ordering::Relaxed);
-    let val = if raw == KNOB_UNREAD {
-        let parsed = parse_itu_knob(std::env::var("NEOVM_ITU").ok().as_deref()) as u8;
-        ITU_MODE.store(parsed, Ordering::Relaxed);
-        parsed
-    } else {
-        raw
-    };
+/// Map a stored knob byte to a mode. `0xff` is unread and never stored.
+#[inline(always)]
+fn itu_mode_from_stored(val: u8) -> ItuMode {
     match val {
         1 => ItuMode::Stats,
         2 => ItuMode::On,
         3 => ItuMode::Verify,
         _ => ItuMode::Off,
     }
+}
+
+/// The stored `NEOVM_ITU` knob.
+///
+/// The environment read lives in [`process_itu_mode_from_env`]. Leaving
+/// `std::env::var` in this function made the shipping build reserve that
+/// frame on every call, including after the knob was stored. An interpreted
+/// `funcall` then retired the frame on the idle path (`src/eval.c:3194` has
+/// no such read). Unset stays [`ItuMode::Off`].
+#[inline(always)]
+pub(crate) fn process_itu_mode() -> ItuMode {
+    let raw = ITU_MODE.load(Ordering::Relaxed);
+    if raw == KNOB_UNREAD {
+        return process_itu_mode_from_env();
+    }
+    itu_mode_from_stored(raw)
+}
+
+#[cold]
+#[inline(never)]
+fn process_itu_mode_from_env() -> ItuMode {
+    let parsed = parse_itu_knob(std::env::var("NEOVM_ITU").ok().as_deref()) as u8;
+    ITU_MODE.store(parsed, Ordering::Relaxed);
+    itu_mode_from_stored(parsed)
 }
 
 #[inline]
@@ -216,7 +233,7 @@ impl ItuState {
         }
     }
 
-    #[inline]
+    #[inline(always)]
     pub(crate) fn mode(&self) -> ItuMode {
         #[cfg(any(test, feature = "test-support"))]
         if let Some(m) = self.mode_override {
@@ -234,7 +251,7 @@ impl ItuState {
         process_itu_trigger()
     }
 
-    #[inline]
+    #[inline(always)]
     pub(crate) fn engaged(&self) -> bool {
         self.mode() != ItuMode::Off
     }
