@@ -31,10 +31,25 @@ pub(crate) struct MacPlatform {
     ephemeral_stores: HashMap<WebProfileId, Retained<WKWebsiteDataStore>>,
     _config: WebViewSystemConfig,
     wake: WebViewWake,
+    /// The exclusive slot leased for this webview system. WKWebView has no
+    /// arbitrary-directory data store on macOS <14; where named stores exist
+    /// (14+), the store identifier is derived from this slot so two instances
+    /// can never map to one persistent store.
+    profile_slot: Option<crate::profile_slot::ProfileSlot>,
+    slot_error: Option<String>,
 }
 
 impl MacPlatform {
     pub(crate) fn new(config: WebViewSystemConfig, wake: WebViewWake) -> Self {
+        let (profile_slot, slot_error) = match config.profile_root.as_deref() {
+            Some(root) => {
+                match crate::profile_slot::ProfileSlot::acquire(root, config.profile_slot_policy) {
+                    Ok(slot) => (Some(slot), None),
+                    Err(error) => (None, Some(error.to_string())),
+                }
+            }
+            None => (None, None),
+        };
         Self {
             mtm: MainThreadMarker::new(),
             hosts: HashMap::new(),
@@ -42,6 +57,8 @@ impl MacPlatform {
             ephemeral_stores: HashMap::new(),
             _config: config,
             wake,
+            profile_slot,
+            slot_error,
         }
     }
 
@@ -54,6 +71,9 @@ impl MacPlatform {
         })?;
         match *storage {
             StoragePartition::Persistent(profile) => {
+                if let Some(error) = &self.slot_error {
+                    return Err(format!("webview profile slot unavailable: {error}"));
+                }
                 if let Some(store) = self.persistent_stores.get(&profile) {
                     return Ok(store.clone());
                 }
@@ -62,8 +82,15 @@ impl MacPlatform {
                 // profile remains stable but cannot be physically isolated by
                 // the OS API on those releases.
                 let store = if objc2::available!(macos = 14.0) {
-                    let high = profile.get() >> 48;
-                    let low = profile.get() & 0x0000_ffff_ffff_ffff;
+                    // The identifier is derived from the leased slot plus the
+                    // profile id: two instances always land on different
+                    // slots, so they can never share one persistent store.
+                    let slot = self
+                        .profile_slot
+                        .as_ref()
+                        .map(|slot| slot.directory().to_string_lossy().into_owned())
+                        .unwrap_or_default();
+                    let (high, low) = slot_profile_uuid_parts(&slot, profile.get());
                     let uuid = format!("4e454f4d-4143-5300-{high:04x}-{low:012x}");
                     let uuid =
                         NSUUID::initWithUUIDString(NSUUID::alloc(), &NSString::from_str(&uuid))
@@ -86,6 +113,21 @@ impl MacPlatform {
                 Ok(store)
             }
         }
+    }
+
+    /// A stable UUID payload for (leased slot, profile id). WebKit's named data
+    /// stores are keyed by a UUID, so this maps each slot's profile to its own
+    /// store. On macOS <14 there is no named-store API; the process-wide default
+    /// store is used and slots cannot be physically isolated by WebKit.
+    fn slot_profile_uuid_parts(slot: &str, profile: u64) -> (u64, u64) {
+        use std::hash::{Hash, Hasher};
+        let mut first = std::collections::hash_map::DefaultHasher::new();
+        ("neomacs-webview-slot", slot, profile).hash(&mut first);
+        let mut second = std::collections::hash_map::DefaultHasher::new();
+        ("neomacs-webview-slot-2", slot, profile).hash(&mut second);
+        let high = first.finish() >> 48;
+        let low = second.finish() & 0x0000_ffff_ffff_ffff;
+        (high, low)
     }
 
     fn retain_host(host: &WebViewHost) -> Option<Retained<NSView>> {

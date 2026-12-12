@@ -4306,6 +4306,7 @@ dependencies = [
  "bindgen",
  "bitflags 2.13.1",
  "block2",
+ "fs4",
  "glib",
  "libc",
  "neomacs-display-protocol",

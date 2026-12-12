@@ -428,6 +428,9 @@ struct WpeRuntime {
     // Must drop after views, profiles, and native leases so the thread-default
     // GLib context remains alive for all WPE/GObject destruction.
     backend: WpeBackend,
+    /// Released after every view and website-data session has dropped, so the
+    /// next instance can lease this slot only once our tree is gone.
+    _profile_slot: Option<crate::profile_slot::ProfileSlot>,
 }
 
 /// Pick the DRM render node the WPE display and WebKit's processes use.
@@ -591,10 +594,24 @@ impl WpeRuntime {
             }
         }
         .map_err(|error| error.to_string())?;
+        // Lease one profile slot for this webview system; WebKit's website
+        // data directories live under the slot so two instances never share
+        // a persistent store.
+        let profile_slot = match config.profile_root.as_deref() {
+            Some(root) => Some(
+                crate::profile_slot::ProfileSlot::acquire(root, config.profile_slot_policy)
+                    .map_err(|error| error.to_string())?,
+            ),
+            None => None,
+        };
+        let profile_root = profile_slot
+            .as_ref()
+            .map(|slot| slot.directory().to_path_buf())
+            .or(config.profile_root);
         let frame_transport =
             WpeFrameTransport::resolve(config.frame_transport, config.dma_buf_import_formats);
         Ok(Self {
-            profile_root: config.profile_root,
+            profile_root,
             transport_preference: config.frame_transport,
             frame_transport,
             profiles: HashMap::new(),
@@ -606,6 +623,7 @@ impl WpeRuntime {
             mailbox,
             wake,
             backend,
+            _profile_slot: profile_slot,
         })
     }
 

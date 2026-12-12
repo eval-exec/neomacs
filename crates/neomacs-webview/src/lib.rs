@@ -12,6 +12,7 @@ mod load_state;
 mod model;
 mod platform;
 mod presentation;
+mod profile_slot;
 mod system;
 
 #[cfg(test)]
@@ -32,6 +33,7 @@ pub use model::{
     WebViewGeneration, WebViewHost, WebViewInitError, WebViewInput, WebViewInputTarget,
     WebViewModifiers, WebViewOccurrenceId, WebViewPolicy, WebViewSceneRevision, WebViewScrollDelta,
     WebViewState, WebViewSystemConfig, WebViewWake,
+    ProfileSlotPolicy,
 };
 pub use neomacs_display_protocol::WebViewId;
 pub use presentation::{

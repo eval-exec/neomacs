@@ -848,9 +848,22 @@ fn configured_frame_transport() -> WebViewFrameTransport {
     frame_transport_from_source(value.as_deref())
 }
 
+/// How a configured profile root maps to this process's exclusive profile
+/// slot. `FirstFree` is the default-root policy: take slot 1 or the next
+/// free sibling. `Exclusive` is the policy for an explicitly requested root:
+/// the instance either owns that exact directory or fails.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum ProfileSlotPolicy {
+    #[default]
+    FirstFree,
+    Exclusive,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WebViewSystemConfig {
     pub profile_root: Option<PathBuf>,
+    /// The lease policy for `profile_root`; set from the resolved source.
+    pub profile_slot_policy: ProfileSlotPolicy,
     pub frame_transport: WebViewFrameTransport,
     /// Formats the receiving renderer can import on its current device.
     /// Unknown support defaults to pixels; exporter support alone is insufficient.
@@ -861,6 +874,7 @@ impl Default for WebViewSystemConfig {
     fn default() -> Self {
         Self {
             profile_root: current_user_profile_root(),
+            profile_slot_policy: current_user_profile_slot_policy(),
             frame_transport: configured_frame_transport(),
             dma_buf_import_formats: Default::default(),
         }
@@ -884,6 +898,18 @@ fn profile_root_from_sources(
             home.filter(|path| path.is_absolute())
                 .map(|path| path.join(home_relative))
         })
+}
+
+/// An explicit, absolute `NEOMACS_WEBVIEW_PROFILE_ROOT` is leased
+/// exclusively: two instances must never silently share a requested root.
+/// The default root fans out to the first free slot instead.
+fn current_user_profile_slot_policy() -> ProfileSlotPolicy {
+    let explicit = std::env::var_os("NEOMACS_WEBVIEW_PROFILE_ROOT").map(PathBuf::from);
+    if explicit.is_some_and(|path| path.is_absolute()) {
+        ProfileSlotPolicy::Exclusive
+    } else {
+        ProfileSlotPolicy::FirstFree
+    }
 }
 
 fn current_user_profile_root() -> Option<PathBuf> {
