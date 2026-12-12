@@ -394,7 +394,7 @@ fn raw_unibyte_probe_insertion_matches_gnu_accounting_across_backends() {
         let mut guard = crate::buffer::RawUnibyteCodingProbeGuard::enter(&mut buffers, id).unwrap();
         let raw_payload = neovm_value::heap_types::LispString::from_unibyte(vec![0xC3, 0xA9]);
         guard
-            .insert_lisp_string_into_buffer(id, &raw_payload)
+            .insert_lisp_string_into_buffer_for_fixture(id, &raw_payload)
             .unwrap();
         {
             let buf = guard.get(id).unwrap();
@@ -856,7 +856,7 @@ fn physical_edit_lease_validates_live_geometry_and_cancellation() {
         .expect("live buffer")
         .set_multibyte_value(true);
     buffers
-        .insert_lisp_string_into_buffer(id, &LispString::from_utf8("aé€"))
+        .insert_lisp_string_into_buffer_for_fixture(id, &LispString::from_utf8("aé€"))
         .expect("seed multibyte text");
     for (start, end) in [(2, 1), (0, 4), (4, 4)] {
         assert!(
@@ -924,7 +924,7 @@ fn physical_edit_lease_consumes_typed_multibyte_mutations() {
         .expect("live buffer")
         .set_multibyte_value(true);
     buffers
-        .insert_lisp_string_into_buffer(id, &LispString::from_utf8("aé€"))
+        .insert_lisp_string_into_buffer_for_fixture(id, &LispString::from_utf8("aé€"))
         .expect("seed multibyte text");
     let extracted = buffers
         .prepare_buffer_edit(

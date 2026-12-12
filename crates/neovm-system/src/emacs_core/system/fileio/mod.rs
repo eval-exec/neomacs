@@ -4979,12 +4979,14 @@ fn signal_and_delete_file_replace_region(
         current_id,
         byte_range,
     )?;
-    if signal_hooks {
-        neovm_edit::emacs_core::editfns::signal_before_text_change(eval, change)?;
-    }
+    let permit = if signal_hooks {
+        neovm_edit::emacs_core::editfns::signal_before_text_change(eval, change)?
+    } else {
+        neovm_edit::buffer::ModificationPermit::from_hook_decision(current_id)
+    };
     eval.edit
         .buffers
-        .delete_buffer_measured_region(current_id, change.old_range())
+        .delete_measured(&permit, change.old_range())
         .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
     if signal_hooks {
         neovm_edit::emacs_core::editfns::signal_after_text_change(eval, change)?;
@@ -5013,16 +5015,18 @@ fn signal_and_insert_file_replace_text(
             EmacsByteRange::from_start_len(byte_pos, EmacsByteLen::ZERO),
             text,
         )?;
-    if signal_hooks {
-        neovm_edit::emacs_core::editfns::signal_before_text_change(eval, change)?;
-    }
+    let permit = if signal_hooks {
+        neovm_edit::emacs_core::editfns::signal_before_text_change(eval, change)?
+    } else {
+        neovm_edit::buffer::ModificationPermit::from_hook_decision(current_id)
+    };
     // GNU's `insert-file-contents' REPLACE path performs a deletion and
     // then an ordinary insertion (`insert_from_buffer`), not one atomic
     // `adjust_markers_for_replace` edit.  Markers collapsed to the insert
     // position by the deletion must therefore honor their insertion type.
     neovm_edit::emacs_core::editfns::ModificationLease::insert_storage(
         &mut eval.edit.buffers,
-        current_id,
+        &permit,
         text,
     )
     .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
@@ -5308,12 +5312,14 @@ fn insert_file_contents_into_current_buffer_in_state(
                 EmacsByteRange::from_start_len(pt_before.emacs_byte_pos(), EmacsByteLen::ZERO),
                 contents,
             )?;
-        if signal_hooks && !contents.is_empty() {
-            neovm_edit::emacs_core::editfns::signal_before_text_change(eval, change)?;
-        }
+        let permit = if signal_hooks && !contents.is_empty() {
+            neovm_edit::emacs_core::editfns::signal_before_text_change(eval, change)?
+        } else {
+            neovm_edit::buffer::ModificationPermit::from_hook_decision(current_id)
+        };
         neovm_edit::emacs_core::editfns::ModificationLease::insert_storage(
             &mut eval.edit.buffers,
-            current_id,
+            &permit,
             contents,
         )
         .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
@@ -6332,9 +6338,10 @@ fn insert_prepared_file_contents(
         let byte_at = at.emacs_byte_pos();
         eval.treesit_begin_buffer_edit(buffer, EmacsByteRange::new(byte_at, byte_at));
     }
+    let permit = neovm_edit::buffer::ModificationPermit::from_hook_decision(buffer);
     neovm_edit::emacs_core::editfns::ModificationLease::insert_storage(
         &mut eval.edit.buffers,
-        buffer,
+        &permit,
         text,
     )
     .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
@@ -6543,9 +6550,10 @@ fn decide_auto_coding_from_probe(
         .map(|buf| buf.full_emacs_byte_range())
         .unwrap_or(EmacsByteRange::EMPTY);
     if !old_range.is_empty() {
+        let permit = neovm_edit::buffer::ModificationPermit::from_hook_decision(work_buffer);
         eval.edit
             .buffers
-            .delete_buffer_emacs_byte_range(work_buffer, old_range)
+            .delete_emacs_bytes(&permit, old_range)
             .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
     }
     eval.edit
@@ -6555,9 +6563,10 @@ fn decide_auto_coding_from_probe(
     // GNU's nonempty-buffer path probes the head and tail in a work buffer
     // (src/fileio.c, BEG < Z), unlike its whole-file empty-buffer path.
     let raw = neovm_value::heap_types::LispString::from_unibyte(probe.to_vec());
+    let permit = neovm_edit::buffer::ModificationPermit::from_hook_decision(work_buffer);
     neovm_edit::emacs_core::editfns::ModificationLease::insert_storage(
         &mut eval.edit.buffers,
-        work_buffer,
+        &permit,
         &raw,
     )
     .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
@@ -6662,7 +6671,8 @@ fn delete_staged_bytes_for_auto_coding_probe_unwind(
             .edit
             .buffers
             .with_preserved_modification_state(buffer_id, |buffers| {
-                buffers.delete_buffer_emacs_byte_range(buffer_id, delete_range)
+                let permit = neovm_edit::buffer::ModificationPermit::from_hook_decision(buffer_id);
+                buffers.delete_emacs_bytes(&permit, delete_range)
             });
     }
 }

@@ -28353,7 +28353,7 @@ fn a_buffer_change_during_redisplay_is_not_recorded_as_already_displayed() {
                     .buffer_string(),
             );
             // Output arrives mid-paint: it is NOT part of the frame just drawn.
-            ev.edit.buffers.insert_lisp_string_into_buffer(
+            ev.edit.buffers.insert_lisp_string_into_buffer_for_fixture(
                 current,
                 &neovm_value::heap_types::LispString::from_utf8("late output\n"),
             );

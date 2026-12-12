@@ -1653,7 +1653,8 @@ impl Context {
                 // adjustment and panic ("buffer text edit position underflow").
                 // Clear first (with the flag still matching the existing
                 // content), then toggle on the now-empty buffer, then insert.
-                let _ = self.edit.buffers.replace_buffer_contents(id, "");
+                let permit = neovm_edit::buffer::ModificationPermit::from_hook_decision(id);
+                let _ = self.edit.buffers.replace_contents(&permit, "");
                 let buffer_is_multibyte = self
                     .edit
                     .buffers
@@ -1672,14 +1673,15 @@ impl Context {
                 let _ = self
                     .edit
                     .buffers
-                    .replace_buffer_contents_lisp_string(id, &resolved.text);
+                    .replace_contents_lisp(&permit, &resolved.text);
                 Some(resolved.text)
             }
             None => {
                 // Clearing the message: only touch the echo buffer if it already
                 // exists; do not materialize it just to empty it.
                 let id = self.echo_area_display_buffer()?;
-                let _ = self.edit.buffers.replace_buffer_contents(id, "");
+                let permit = neovm_edit::buffer::ModificationPermit::from_hook_decision(id);
+                let _ = self.edit.buffers.replace_contents(&permit, "");
                 None
             }
         }

@@ -176,7 +176,7 @@ fn call_process_region_delete_respects_buffer_read_only() {
     assert!(eval.edit.buffers.switch_current(buffer_id));
     eval.edit
         .buffers
-        .insert_lisp_string_into_buffer(buffer_id, &LispString::from_utf8("rodata"))
+        .insert_lisp_string_into_buffer_for_fixture(buffer_id, &LispString::from_utf8("rodata"))
         .expect("insert");
     eval.edit
         .buffers
@@ -241,7 +241,7 @@ fn call_process_region_delete_happens_before_the_program_lookup_like_gnu() {
         assert!(eval.edit.buffers.switch_current(buffer_id));
         eval.edit
             .buffers
-            .insert_lisp_string_into_buffer(buffer_id, &LispString::from_utf8("hello"))
+            .insert_lisp_string_into_buffer_for_fixture(buffer_id, &LispString::from_utf8("hello"))
             .expect("insert");
 
         let r = builtin_call_process_region(

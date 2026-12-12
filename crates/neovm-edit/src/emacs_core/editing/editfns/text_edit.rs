@@ -14,7 +14,8 @@
 
 use super::{BufferChangeKind, ChangeStartPolicy, prepare_buffer_change};
 use crate::buffer::{
-    Buffer, CharPos0, CharRange, PreparedBufferEdit, TextEditRange, TextMeasurement,
+    Buffer, CharPos0, CharRange, ModificationPermit, PreparedBufferEdit, TextEditRange,
+    TextMeasurement,
 };
 use neovm_value::error::Flow;
 
@@ -51,6 +52,41 @@ pub struct PreparedTextEdit {
     measured_at: TextMeasurement,
 }
 
+/// [`PreparedTextEdit`] plus the permit minted by the same preparation.
+/// The edit stays [`Copy`]; the permit does not.
+#[must_use = "lease and mutate the prepared range, then signal its after-change"]
+#[doc(hidden)]
+pub struct PreparedTextEditSession {
+    edit: PreparedTextEdit,
+    permit: ModificationPermit,
+}
+
+impl PreparedTextEditSession {
+    #[doc(hidden)]
+    pub fn range(&self) -> TextEditRange {
+        self.edit.range()
+    }
+
+    /// The exclusive lease that mutates the prepared range.
+    #[doc(hidden)]
+    pub fn lease<'a>(
+        &self,
+        buffers: &'a mut crate::buffer::BufferManager,
+    ) -> Option<PreparedBufferEdit<'a>> {
+        self.edit.lease(buffers)
+    }
+
+    #[doc(hidden)]
+    pub fn permit(&self) -> &ModificationPermit {
+        &self.permit
+    }
+
+    #[doc(hidden)]
+    pub fn into_permit(self) -> ModificationPermit {
+        self.permit
+    }
+}
+
 impl PendingTextEdit {
     /// RANGE is measured in the current buffer and already validated against
     /// the accessible region by the caller (GNU's `validate_region`).
@@ -67,19 +103,23 @@ impl PendingTextEdit {
     pub fn prepare<H: crate::emacs_core::edit_host::EditHost>(
         self,
         host: &mut H,
-    ) -> Result<Option<PreparedTextEdit>, Flow> {
+    ) -> Result<Option<PreparedTextEditSession>, Flow> {
         let before = {
             let (edit, _vars) = host.edit_and_vars();
             edit.buffers
                 .current_buffer_id()
                 .and_then(|buffer| TextMeasurement::of(&edit.buffers, buffer))
         };
-        let from = prepare_buffer_change(
+        let prepared_change = prepare_buffer_change(
             host,
             self.range,
             BufferChangeKind::Characters,
             ChangeStartPolicy::Preserved,
         )?;
+        let from = prepared_change.start;
+        let Some(permit) = prepared_change.permit else {
+            return Ok(None);
+        };
         let Some(buffer) = host.edit_and_vars().0.buffers.current_buffer_id() else {
             return Ok(None);
         };
@@ -103,7 +143,10 @@ impl PendingTextEdit {
                 live.edit_range_for_char_range(chars)
             }
         };
-        Ok(Some(PreparedTextEdit { range, measured_at }))
+        Ok(Some(PreparedTextEditSession {
+            edit: PreparedTextEdit { range, measured_at },
+            permit,
+        }))
     }
 
     fn remeasured_chars(self, live: &Buffer, from: CharPos0) -> CharRange {

@@ -9,7 +9,8 @@ fn safe_in_place_edits_through_views(ctx: &mut Context) {
     let id = {
         let mut bm = ctx.buffer_manager_view_mut();
         let id = bm.create_buffer("pass-control");
-        let _ = bm.replace_buffer_contents(id, "abc");
+        let permit = neovm_core::buffer::ModificationPermit::from_hook_decision(id);
+        let _ = bm.replace_contents(&permit, "abc");
         let _ = bm.goto_buffer_emacs_byte_pos(id, EmacsBytePos::new(2));
         let _current = bm.current_buffer_id();
         id

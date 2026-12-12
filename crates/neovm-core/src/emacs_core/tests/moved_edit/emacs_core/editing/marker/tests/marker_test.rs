@@ -334,7 +334,7 @@ fn set_marker_within_the_same_buffer_leaves_the_marker_chain_alone() {
         assert!(ctx.edit.buffers.switch_current(buffer_id));
         ctx.edit
             .buffers
-            .insert_lisp_string_into_buffer(
+            .insert_lisp_string_into_buffer_for_fixture(
                 buffer_id,
                 &neovm_value::heap_types::LispString::from_utf8("abcdefghij"),
             )
@@ -385,7 +385,7 @@ fn set_marker_within_the_same_buffer_leaves_the_marker_chain_alone() {
         let other_id = ctx.edit.buffers.create_buffer("marker-chain-order-other");
         ctx.edit
             .buffers
-            .insert_lisp_string_into_buffer(
+            .insert_lisp_string_into_buffer_for_fixture(
                 other_id,
                 &neovm_value::heap_types::LispString::from_utf8("zyxwv"),
             )

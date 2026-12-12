@@ -4323,9 +4323,12 @@ pub fn builtin_treesit_parse_string(
     // caller's buffer again BEFORE creating the parser (treesit.c:2874-2879),
     // so a failing parser creation leaves the caller's buffer current. The
     // insertion here names its buffer, so nothing needs selecting at all.
+    // The scratch buffer was created with hook inhibition. The insert is that
+    // decision's continuation, not a second before-change.
+    let permit = neovm_edit::buffer::ModificationPermit::from_hook_decision(buffer_id);
     let _ = neovm_edit::emacs_core::editfns::ModificationLease::insert_storage(
         &mut eval.edit.buffers,
-        buffer_id,
+        &permit,
         text,
     );
     let parser = builtin_treesit_parser_create(

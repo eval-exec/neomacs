@@ -195,9 +195,10 @@ pub(crate) fn install_minibuffer_buffer_contents(
     buffers
         .restore_buffer_emacs_byte_restriction(buffer_id, old_text_range)
         .expect("minibuffer buffer widen");
+    let permit = neovm_edit::buffer::ModificationPermit::from_hook_decision(buffer_id);
     if !old_text_range.is_empty() {
         buffers
-            .delete_buffer_emacs_byte_range(buffer_id, old_text_range)
+            .delete_emacs_bytes(&permit, old_text_range)
             .expect("minibuffer buffer delete");
     }
     buffers
@@ -205,7 +206,7 @@ pub(crate) fn install_minibuffer_buffer_contents(
         .expect("minibuffer buffer goto");
 
     neovm_edit::emacs_core::editfns::ModificationLease::insert_storage_in_view(
-        buffers, buffer_id, prompt,
+        buffers, &permit, prompt,
     )
     .expect("minibuffer prompt insert");
     let prompt_end = buffers
@@ -245,7 +246,7 @@ pub(crate) fn install_minibuffer_buffer_contents(
     if let Some(initial) = initial {
         neovm_edit::emacs_core::editfns::ModificationLease::insert_storage_in_view(
             buffers,
-            buffer_id,
+            &permit,
             initial.text(),
         )
         .expect("minibuffer initial input insert");

@@ -422,6 +422,257 @@ fn walk_methods<'a>(items: &'a [syn::Item], visit: &mut dyn FnMut(&'a syn::ImplI
     }
 }
 
+/// Storage mutators that edit by `BufferId` and run no before-change.
+/// They stay inside `crate::buffer`. A mention outside that module is a
+/// second door.
+const RAW_STORAGE: &[&str] = &[
+    "insert_into_buffer_raw",
+    "insert_lisp_string_into_buffer_raw",
+    "insert_into_buffer_before_markers_raw",
+    "insert_lisp_string_into_buffer_before_markers_raw",
+    "delete_buffer_emacs_byte_range_raw",
+    "delete_buffer_measured_region_raw",
+    "replace_buffer_emacs_byte_range_lisp_string_raw",
+    "replace_buffer_measured_region_lisp_string_raw",
+    "replace_buffer_contents_raw",
+    "replace_buffer_contents_lisp_string_raw",
+];
+
+/// `(path suffix, function)` pairs allowed to call `from_hook_decision`.
+/// The function already ran before-change, or it is the site that decided
+/// not to. `begin` and `replace_contents` are keyed by file: those names
+/// occur all over the tree.
+const HOOK_DECISION_ALLOW: &[(&str, &str)] = &[
+    (
+        "system/fileio/mod.rs",
+        "signal_and_delete_file_replace_region",
+    ),
+    (
+        "system/fileio/mod.rs",
+        "signal_and_insert_file_replace_text",
+    ),
+    (
+        "system/fileio/mod.rs",
+        "insert_file_contents_into_current_buffer_in_state",
+    ),
+    ("system/fileio/mod.rs", "insert_prepared_file_contents"),
+    ("system/fileio/mod.rs", "decide_auto_coding_from_probe"),
+    (
+        "system/fileio/mod.rs",
+        "delete_staged_bytes_for_auto_coding_probe_unwind",
+    ),
+    ("system/callproc/mod.rs", "builtin_call_process_region_impl"),
+    (
+        "system/process/builtins.rs",
+        "insert_default_process_buffer_payload",
+    ),
+    (
+        "commands/minibuffer/mod.rs",
+        "install_minibuffer_buffer_contents",
+    ),
+    (
+        "commands/minibuffer/window_state.rs",
+        "erase_expired_minibuffer_buffer_in_state",
+    ),
+    (
+        "commands/minibuffer/window_state.rs",
+        "find_or_create_minibuffer_buffer_in_state",
+    ),
+    ("editing/editfns/mod.rs", "builtin_erase_buffer"),
+    ("builtins/misc_pure.rs", "message_dolog"),
+    ("builtins/misc_eval.rs", "write_terpri_output"),
+    ("builtins/misc_eval.rs", "finish_write_char_in_eval"),
+    ("builtins/treesit.rs", "builtin_treesit_parse_string"),
+    (
+        "runtime/eval/context_api.rs",
+        "mirror_message_to_echo_area_buffer",
+    ),
+    ("code_conversion_workspace.rs", "replace_contents"),
+    ("code_conversion_workspace.rs", "prepare_work_buffer"),
+    ("encoding/mule_destination.rs", "begin"),
+    (
+        "builtins/search.rs",
+        "builtin_replace_match_with_state_and_flags",
+    ),
+];
+
+#[test]
+fn unlisted_from_hook_decision_rejects() {
+    let source = r#"
+        impl Sink {
+            fn begin(&mut self) {
+                ModificationPermit::from_hook_decision(id);
+            }
+        }
+        fn sneak() {
+            ModificationPermit::from_hook_decision(id);
+        }
+    "#;
+    let hits = function_mentions(&parse(source), &["from_hook_decision"]);
+    assert!(
+        hits.iter()
+            .any(|(func, name)| func == "sneak" && name == "from_hook_decision"),
+        "an unlisted continuation mint rejects from_hook_decision, got {hits:?}"
+    );
+    assert!(
+        hits.iter()
+            .any(|(func, name)| func == "begin" && name == "from_hook_decision"),
+        "an impl method mint rejects from_hook_decision when the walker skips it, got {hits:?}"
+    );
+}
+
+#[test]
+fn raw_storage_outside_buffer_rejects() {
+    let source = r#"
+        fn sneak() {
+            buffers.insert_into_buffer_raw(id, text);
+        }
+    "#;
+    let hits = banned_mentions(&parse(source), RAW_STORAGE);
+    assert!(
+        !hits.is_empty(),
+        "a raw storage door outside the buffer module rejects the call"
+    );
+}
+
+#[test]
+fn from_hook_decision_stays_on_the_continuation_allowlist() {
+    let mut violations = Vec::new();
+    for (rel, source) in production_sources_mentioning(&["from_hook_decision"]) {
+        let file = syn::parse_file(&source).unwrap_or_else(|error| panic!("parse {rel}: {error}"));
+        for (func, name) in function_mentions(&file, &["from_hook_decision"]) {
+            if !hook_decision_allowed(&rel, &func) {
+                violations.push(format!("{rel}::{func} mints {name}"));
+            }
+        }
+    }
+    assert!(
+        violations.is_empty(),
+        "from_hook_decision outside the continuation allowlist: {violations:?}"
+    );
+}
+
+#[test]
+fn raw_storage_stays_inside_the_buffer_module() {
+    let mut violations = Vec::new();
+    for (rel, source) in production_sources_mentioning(RAW_STORAGE) {
+        if rel.contains("neovm-edit/src/buffer/") {
+            continue;
+        }
+        let file = syn::parse_file(&source).unwrap_or_else(|error| panic!("parse {rel}: {error}"));
+        for hit in banned_mentions(&file, RAW_STORAGE) {
+            violations.push(format!("{rel} calls {hit}"));
+        }
+    }
+    assert!(
+        violations.is_empty(),
+        "raw storage door outside crate::buffer: {violations:?}"
+    );
+}
+
+fn hook_decision_allowed(rel: &str, func: &str) -> bool {
+    HOOK_DECISION_ALLOW
+        .iter()
+        .any(|(suffix, name)| rel.ends_with(suffix) && func == *name)
+}
+
+fn function_mentions(file: &syn::File, watched: &[&str]) -> Vec<(String, String)> {
+    let mut scan = FunctionMention {
+        watched,
+        stack: Vec::new(),
+        hits: Vec::new(),
+    };
+    scan.visit_file(file);
+    scan.hits
+}
+
+struct FunctionMention<'a> {
+    watched: &'a [&'a str],
+    stack: Vec<String>,
+    hits: Vec<(String, String)>,
+}
+
+impl<'ast> Visit<'ast> for FunctionMention<'_> {
+    fn visit_item_fn(&mut self, func: &'ast syn::ItemFn) {
+        self.stack.push(func.sig.ident.to_string());
+        visit::visit_item_fn(self, func);
+        self.stack.pop();
+    }
+
+    fn visit_impl_item_fn(&mut self, method: &'ast syn::ImplItemFn) {
+        self.stack.push(method.sig.ident.to_string());
+        visit::visit_impl_item_fn(self, method);
+        self.stack.pop();
+    }
+
+    fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
+        self.note(&call.method);
+        visit::visit_expr_method_call(self, call);
+    }
+
+    fn visit_expr_path(&mut self, path: &'ast syn::ExprPath) {
+        if let Some(segment) = path.path.segments.last() {
+            self.note(&segment.ident);
+        }
+        visit::visit_expr_path(self, path);
+    }
+}
+
+impl FunctionMention<'_> {
+    fn note(&mut self, ident: &syn::Ident) {
+        if self.watched.iter().any(|name| ident == name) {
+            let func = self
+                .stack
+                .last()
+                .cloned()
+                .unwrap_or_else(|| "<module>".to_string());
+            self.hits.push((func, ident.to_string()));
+        }
+    }
+}
+
+/// Rust sources under `crates/`, excluding `tests/` and `target/`.
+/// A file is returned only when its text contains one of `needles`.
+fn production_sources_mentioning(needles: &[&str]) -> Vec<(String, String)> {
+    // `CARGO_MANIFEST_DIR` is already `crates/neovm-core`. `..` is the
+    // crates tree. A further `crates` segment does not exist.
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut stack = vec![root.clone()];
+    let mut out = Vec::new();
+    while let Some(dir) = stack.pop() {
+        let entries = std::fs::read_dir(&dir)
+            .unwrap_or_else(|error| panic!("read {}: {error}", dir.display()));
+        for entry in entries {
+            let entry = entry.unwrap_or_else(|error| panic!("read {}: {error}", dir.display()));
+            let path = entry.path();
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if path.is_dir() {
+                if name == "tests" || name == "target" || name.starts_with('.') {
+                    continue;
+                }
+                stack.push(path);
+                continue;
+            }
+            if !name.ends_with(".rs") {
+                continue;
+            }
+            let source = std::fs::read_to_string(&path)
+                .unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
+            if !needles.iter().any(|needle| source.contains(needle)) {
+                continue;
+            }
+            let rel = path
+                .strip_prefix(&root)
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .replace('\\', "/");
+            out.push((rel, source));
+        }
+    }
+    out
+}
+
 fn parse(source: &str) -> syn::File {
     syn::parse_file(source).unwrap_or_else(|error| panic!("parse fixture: {error}"))
 }

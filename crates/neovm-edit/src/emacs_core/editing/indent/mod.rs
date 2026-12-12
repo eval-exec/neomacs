@@ -3336,7 +3336,7 @@ fn insert_inheriting_indentation<H: EditHost>(
             EmacsByteLen::new(indentation_len),
         ),
     )?;
-    super::editfns::signal_before_text_change(host, change)?;
+    let permit = super::editfns::signal_before_text_change(host, change)?;
     let symbol_mode = host.symbol_mode();
     // Edit phase: `symbol_mode` (Copy, captured above as before) is the only
     // value crossing the boundary; the view never escapes it.
@@ -3348,6 +3348,7 @@ fn insert_inheriting_indentation<H: EditHost>(
         vars,
         &[],
         &mut edit.buffers,
+        &permit,
         Value::string(indentation),
         super::buffer::InsertPieceMarkerPlacement::AfterMarkers,
         super::buffer::InsertPiecePropertyMode::InheritAdjoining,

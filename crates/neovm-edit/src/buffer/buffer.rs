@@ -8984,13 +8984,17 @@ impl BufferManager {
         Some(())
     }
 
-    pub fn replace_buffer_contents(&mut self, id: BufferId, text: &str) -> Option<()> {
+    pub(in crate::buffer) fn replace_buffer_contents_raw(
+        &mut self,
+        id: BufferId,
+        text: &str,
+    ) -> Option<()> {
         let delete_range = {
             let buf = self.buffers.get(&id)?;
             buf.full_emacs_byte_range()
         };
         if !delete_range.is_empty() {
-            self.delete_buffer_emacs_byte_range(id, delete_range)?;
+            self.delete_buffer_emacs_byte_range_raw(id, delete_range)?;
         }
         {
             let buf = self.storage_mut().buffers.get_mut(&id)?;
@@ -8998,13 +9002,13 @@ impl BufferManager {
             buf.goto_emacs_byte_pos(EmacsBytePos::new(0));
         }
         if !text.is_empty() {
-            self.insert_into_buffer(id, text)?;
+            self.insert_into_buffer_raw(id, text)?;
             self.goto_buffer_emacs_byte_pos(id, EmacsBytePos::new(0))?;
         }
         Some(())
     }
 
-    pub fn replace_buffer_contents_lisp_string(
+    pub(in crate::buffer) fn replace_buffer_contents_lisp_string_raw(
         &mut self,
         id: BufferId,
         text: &neovm_value::heap_types::LispString,
@@ -9019,7 +9023,7 @@ impl BufferManager {
             buf.full_emacs_byte_range()
         };
         if !delete_range.is_empty() {
-            self.delete_buffer_emacs_byte_range(id, delete_range)?;
+            self.delete_buffer_emacs_byte_range_raw(id, delete_range)?;
         }
         {
             let buf = self.storage_mut().buffers.get_mut(&id)?;
@@ -9027,10 +9031,44 @@ impl BufferManager {
             buf.goto_emacs_byte_pos(EmacsBytePos::new(0));
         }
         if !text.is_empty() {
-            self.insert_lisp_string_into_buffer(id, text)?;
+            self.insert_lisp_string_into_buffer_raw(id, text)?;
             self.goto_buffer_emacs_byte_pos(id, EmacsBytePos::new(0))?;
         }
         Some(())
+    }
+
+    /// Replace the whole buffer named by `permit`.
+    pub fn replace_contents(
+        &mut self,
+        permit: &crate::buffer::ModificationPermit,
+        text: &str,
+    ) -> Option<()> {
+        self.replace_buffer_contents_raw(permit.buffer_id(), text)
+    }
+
+    /// Replace the whole buffer named by `permit` with a Lisp string.
+    pub fn replace_contents_lisp(
+        &mut self,
+        permit: &crate::buffer::ModificationPermit,
+        text: &neovm_value::heap_types::LispString,
+    ) -> Option<()> {
+        self.replace_buffer_contents_lisp_string_raw(permit.buffer_id(), text)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn replace_buffer_contents(&mut self, id: BufferId, text: &str) -> Option<()> {
+        let permit = crate::buffer::ModificationPermit::fixture(id);
+        self.replace_contents(&permit, text)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn replace_buffer_contents_lisp_string(
+        &mut self,
+        id: BufferId,
+        text: &neovm_value::heap_types::LispString,
+    ) -> Option<()> {
+        let permit = crate::buffer::ModificationPermit::fixture(id);
+        self.replace_contents_lisp(&permit, text)
     }
 
     pub fn clear_buffer_local_properties(

@@ -772,8 +772,8 @@ pub(crate) fn builtin_insert_abbrev_table_description(
                 insert_pos,
                 TextExtent::from_emacs_bytes(text.as_bytes(), target_multibyte),
             )?;
-            super::editfns::signal_before_text_change(eval, change)?;
-            let _ = eval.edit.buffers.insert_into_buffer(current_id, &text);
+            let permit = super::editfns::signal_before_text_change(eval, change)?;
+            let _ = eval.edit.buffers.insert_text(&permit, &text);
             super::editfns::signal_after_text_change(eval, change)?;
         }
         return Ok(Value::NIL);
@@ -844,8 +844,8 @@ pub(crate) fn builtin_insert_abbrev_table_description(
             insert_pos,
             TextExtent::from_emacs_bytes(text.as_bytes(), target_multibyte),
         )?;
-        super::editfns::signal_before_text_change(eval, change)?;
-        let _ = eval.edit.buffers.insert_into_buffer(current_id, &text);
+        let permit = super::editfns::signal_before_text_change(eval, change)?;
+        let _ = eval.edit.buffers.insert_text(&permit, &text);
         super::editfns::signal_after_text_change(eval, change)?;
     }
     Ok(Value::NIL)
