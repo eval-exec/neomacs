@@ -7260,28 +7260,31 @@ impl Context {
     /// hit replays the same cadence without walking. `nil` is a symbol and
     /// goes through the same path.
     ///
-    /// The walk still does not collect or run Lisp; only the quit poll at
-    /// the end may signal.
+    /// The walk still does not collect or run Lisp. A non-zero `Fassq`
+    /// count comes back as `PollDue<EvalResult, PureSpan>` inside
+    /// [`AfterPureLookup`]: the caller publishes roots, then `resume` runs
+    /// the polls. The span is pure, so batching those polls after the
+    /// lookup preserves GNU's order.
     #[doc(hidden)]
-    pub fn eval_symbol_with_quit(&mut self, sym_id: SymId) -> EvalResult {
+    pub fn eval_symbol_with_quit(&mut self, sym_id: SymId) -> AfterPureLookup<EvalResult> {
         let (binding, polls) = if self.lexical_binding() {
             self.lexenv_lookup_cached_with_polls(self.lexenv, sym_id)
         } else {
             (None, 0)
         };
-        for _ in 0..polls {
-            self.maybe_quit()?;
-        }
-        if let Some(value) = binding {
-            return Ok(value);
-        }
-        match self.find_symbol_value_by_id(sym_id)? {
-            SymbolValueLookup::Bound(value) => Ok(value),
-            SymbolValueLookup::Unbound => Err(signal(
-                LispCondition::VoidVariable,
-                vec![value_from_symbol_id(sym_id)],
-            )),
-        }
+        let result = if let Some(value) = binding {
+            Ok(value)
+        } else {
+            match self.find_symbol_value_by_id(sym_id) {
+                Ok(SymbolValueLookup::Bound(value)) => Ok(value),
+                Ok(SymbolValueLookup::Unbound) => Err(signal(
+                    LispCondition::VoidVariable,
+                    vec![value_from_symbol_id(sym_id)],
+                )),
+                Err(flow) => Err(flow),
+            }
+        };
+        AfterPureLookup::from_atom_lookup(result, polls)
     }
 
     #[doc(hidden)]
@@ -9040,6 +9043,9 @@ mod construct;
 mod dispatch_class;
 mod form_head_cache;
 mod ns_surface;
+mod poll_due;
+pub(crate) use poll_due::AfterPureLookup;
+
 mod tree_walk;
 use dispatch_class::FormHead;
 pub(crate) use form_head_cache::FormHeadCache;
