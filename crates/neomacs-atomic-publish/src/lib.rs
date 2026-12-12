@@ -20,6 +20,11 @@
 //! sets by default). A reader that opens the file without `FILE_SHARE_DELETE`
 //! will still cause `rename` to fail with `ERROR_ACCESS_DENIED`.
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "This crate is the publication seam: it is the one place allowed to call the direct filesystem publication functions."
+)]
+
 use std::fmt;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -208,7 +213,44 @@ pub fn copy_atomically(source: &Path, dest: &Path) -> Result<(), PublishError> {
             dest: dest.to_path_buf(),
             source: source_err,
         })?;
-    publish_staged_tempfile(staged, dest)
+    // A read-only source would make both the staged file and (on a replace) the
+    // destination read-only, which blocks the rename and leaves a temp file
+    // that NamedTempFile's Drop cannot delete. Clear the attribute on both
+    // before publishing; the published bytes are unchanged.
+    #[cfg(windows)]
+    {
+        clear_readonly_attribute(staged.path()).map_err(|source_err| PublishError::Stage {
+            dest: dest.to_path_buf(),
+            source: source_err,
+        })?;
+        clear_readonly_attribute(dest).map_err(|source_err| PublishError::Stage {
+            dest: dest.to_path_buf(),
+            source: source_err,
+        })?;
+    }
+    publish_staged_tempfile(staged, dest)?;
+    #[cfg(unix)]
+    if let Ok(dir) = std::fs::File::open(parent) {
+        let _ = dir.sync_all();
+    }
+    Ok(())
+}
+
+/// Clear the Windows read-only attribute; a missing path is already
+/// replaceable.
+#[cfg(windows)]
+fn clear_readonly_attribute(path: &Path) -> io::Result<()> {
+    let permissions = match std::fs::metadata(path) {
+        Ok(metadata) => metadata.permissions(),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    if !permissions.readonly() {
+        return Ok(());
+    }
+    let mut permissions = permissions;
+    permissions.set_readonly(false);
+    std::fs::set_permissions(path, permissions)
 }
 
 /// Stage `bytes` in `dest`'s parent directory and atomically publish onto `dest`.
@@ -223,6 +265,45 @@ pub fn write_atomically(dest: &Path, bytes: &[u8]) -> Result<(), PublishError> {
     staged
         .write_all(bytes)
         .and_then(|()| staged.flush())
+        .and_then(|()| staged.as_file().sync_all())
+        .map_err(|source| PublishError::Stage {
+            dest: dest.to_path_buf(),
+            source,
+        })?;
+    publish_staged_tempfile(staged, dest)?;
+    #[cfg(unix)]
+    if let Ok(dir) = std::fs::File::open(parent) {
+        let _ = dir.sync_all();
+    }
+    Ok(())
+}
+
+/// Stage `bytes` and atomically publish them onto an existing file while
+/// keeping that file's permissions (for example an executable's mode bits).
+///
+/// A destination that does not exist is published with the staged file's
+/// permissions, like [`write_atomically`].
+pub fn rewrite_atomically(dest: &Path, bytes: &[u8]) -> Result<(), PublishError> {
+    let parent = dest.parent().ok_or_else(|| PublishError::MissingParent {
+        dest: dest.to_path_buf(),
+    })?;
+    let mut staged = NamedTempFile::new_in(parent).map_err(|source| PublishError::Stage {
+        dest: dest.to_path_buf(),
+        source,
+    })?;
+    staged
+        .write_all(bytes)
+        .and_then(|()| staged.flush())
+        .and_then(|()| {
+            let permissions = match std::fs::metadata(dest) {
+                Ok(metadata) => metadata.permissions(),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                    staged.as_file().metadata()?.permissions()
+                }
+                Err(error) => return Err(error),
+            };
+            staged.as_file().set_permissions(permissions)
+        })
         .and_then(|()| staged.as_file().sync_all())
         .map_err(|source| PublishError::Stage {
             dest: dest.to_path_buf(),

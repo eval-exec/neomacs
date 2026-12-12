@@ -3668,7 +3668,13 @@ fn patch_primary_executable_fingerprint(
     }
     let image = load_executable_fingerprint_image(&paths.final_bin)?;
     let fingerprint = executable_fingerprint_from_image(&image);
-    patch_loaded_executable_fingerprint(image, &fingerprint)?;
+    // Patch a staged copy and publish it: the linked binary is a shipped
+    // artifact, so a reader must never observe a half-patched fingerprint.
+    let mut patched = image.normalized;
+    for slot in &image.slots {
+        patched[*slot..*slot + fingerprint.len()].copy_from_slice(&fingerprint);
+    }
+    neomacs_atomic_publish::rewrite_atomically(&paths.final_bin, &patched)?;
     println!(
         "  INFO  patched pdump fingerprint {}",
         uppercase_hex(&fingerprint)
@@ -3744,14 +3750,6 @@ fn patch_executable_fingerprint(path: &Path, fingerprint: &[u8; 32]) -> Result<(
         return Err(format!("missing pdump fingerprint record in {}", path.display()).into());
     }
     patch_executable_fingerprint_slots(path, &slots, fingerprint)?;
-    Ok(())
-}
-
-fn patch_loaded_executable_fingerprint(
-    image: ExecutableFingerprintImage,
-    fingerprint: &[u8; 32],
-) -> Result<()> {
-    patch_executable_fingerprint_slots(&image.path, &image.slots, fingerprint)?;
     Ok(())
 }
 

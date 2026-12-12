@@ -2038,9 +2038,26 @@ pub(crate) fn build_and_link_preload(
     // pdump) obarray, so the classification matches by construction.
     let (obj, stats) = build_preload_object(&members, Some(&ctx.obarray))?;
     let so_path = out_dir.join(PRELOAD_SO_NAME);
-    ctx.with_reclaim_suspended_for_os_wait("jit::aot::build_and_link_preload", |_token| {
-        link_object_to_so(&obj, &so_path)
-    })?;
+    // The preload library ships beside the pdump and is dlopen'd by runtime
+    // processes. Link it under a unique staged name and publish by rename, so
+    // a concurrent/stale reader never observes a partially written library
+    // (the same rule the PGO drain path applies to its unit `.so` files).
+    let staged = staged_sibling(&so_path, "tmp");
+    let linked = ctx.with_reclaim_suspended_for_os_wait(
+        "jit::aot::build_and_link_preload",
+        |_token| link_object_to_so(&obj, &staged),
+    );
+    if let Err(error) = linked {
+        let _ = std::fs::remove_file(&staged);
+        return Err(error);
+    }
+    if let Err(error) = neomacs_atomic_publish::publish_staged_path(&staged, &so_path) {
+        let _ = std::fs::remove_file(&staged);
+        return Err(module_init_err(format!(
+            "publish preload library {}: {error}",
+            so_path.display()
+        )));
+    }
 
     let mut manifest = String::new();
     manifest.push_str(&format!("version {PRELOAD_MANIFEST_VERSION}\n"));
@@ -2174,6 +2191,29 @@ fn assert_aot_imports_exported(obj: &[u8]) -> Result<(), CompileError> {
 // R1c-6: `try_load_leaf` — the cache's AOT consult.
 // ---------------------------------------------------------------------------
 
+/// Unique staged sibling for an atomic publish. The name composes pid, a
+/// monotonic counter, and nanos, so concurrent producers in one directory
+/// never share an intermediate file.
+fn staged_sibling(final_path: &std::path::Path, extension: &str) -> std::path::PathBuf {
+    use std::sync::atomic::Ordering;
+    let directory = final_path
+        .parent()
+        .unwrap_or_else(|| std::path::Path::new("."));
+    let stem = final_path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "artifact".to_string());
+    let counter = PGO_TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    directory.join(format!(
+        "{stem}.{}.{counter}_{nanos}.{extension}",
+        std::process::id()
+    ))
+}
+
 /// Link a relocatable object's bytes into a loadable module at `so_path`.
 /// The host process must export the `neovm_jit_*` shims (linked `-rdynamic`)
 /// so the loader can bind the module's undefined imports at dlopen.
@@ -2188,8 +2228,9 @@ pub(crate) fn link_object_to_so(
     so_path: &std::path::Path,
 ) -> Result<(), CompileError> {
     use std::io::Write;
-    // Write the `.o` beside the target `.so` (same dir; temp name).
-    let o_path = so_path.with_extension("o");
+    // Write the `.o` beside the target `.so` under a unique staged name: two
+    // concurrent links of the same final name must not share an object file.
+    let o_path = staged_sibling(so_path, "o");
     std::fs::File::create(&o_path)
         .and_then(|mut f| f.write_all(obj_bytes))
         .map_err(|e| module_init_err(format!("write .o: {e}")))?;
