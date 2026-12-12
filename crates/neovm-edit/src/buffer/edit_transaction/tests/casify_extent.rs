@@ -19,7 +19,7 @@ fn casify_same_byte_extent_can_grow_character_extent() {
     let expansion = CasifyExpansion::new(CharPos0::ZERO, CharLen::new(2)).unwrap();
     buffers
         .casify_replace_buffer_region_with_expansions(
-            id,
+            &crate::buffer::ModificationPermit::fixture(id),
             EmacsByteRange::from_usize(0, 3),
             &LispString::from_utf8("SSX"),
             &[expansion],
@@ -51,7 +51,7 @@ fn casify_point_uses_expansion_site_instead_of_region_end() {
     ];
     buffers
         .casify_replace_buffer_region_with_expansions(
-            id,
+            &crate::buffer::ModificationPermit::fixture(id),
             EmacsByteRange::from_usize(0, 7),
             &LispString::from_utf8("ASSBSSC"),
             &expansions,
@@ -78,7 +78,7 @@ fn casify_growth_beyond_narrowed_end_keeps_coordinate_pairs_coherent() {
     let expansion = CasifyExpansion::new(CharPos0::new(1), CharLen::new(2)).unwrap();
     buffers
         .casify_replace_buffer_region_with_expansions(
-            id,
+            &crate::buffer::ModificationPermit::fixture(id),
             EmacsByteRange::from_usize(0, 4),
             &LispString::from_utf8("ASSZ"),
             &[expansion],

@@ -4660,23 +4660,21 @@ pub(crate) fn builtin_replace_match_with_state_and_flags(
         .edit_range_for_buffer_emacs_byte_range(current_id, old_byte_range)
         .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
 
-    let minted;
-    let permit = match prepared_permit {
-        Some(permit) => permit,
-        None => {
-            // The string-argument arm returned above. A buffer arm that did
-            // not come from `PendingTextEdit::prepare` is the continuation of
-            // a path that already decided not to signal before-change.
-            minted = neovm_edit::buffer::ModificationPermit::from_hook_decision(current_id);
-            &minted
-        }
-    };
-    super::super::fns::replace_buffer_region_lisp_string_in_manager(
-        buffers,
-        permit,
-        old_range,
-        &replacement,
-    )?;
+    if let Some(permit) = prepared_permit {
+        super::super::fns::replace_buffer_region_lisp_string_in_manager(
+            buffers,
+            permit,
+            old_range,
+            &replacement,
+        )?;
+    } else {
+        // The string-argument arm returned above. A buffer arm that did
+        // not come from `PendingTextEdit::prepare` is the continuation of
+        // a path that already decided not to signal before-change.
+        buffers
+            .replace_match_continuation(current_id, old_range, &replacement)
+            .ok_or_else(|| signal("error", vec![Value::string("Selecting deleted buffer")]))?;
+    }
     let replacement_byte_range = EmacsByteRange::new(
         old_byte_range.start(),
         old_byte_range

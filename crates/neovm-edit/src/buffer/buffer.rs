@@ -7,6 +7,9 @@
 #[path = "insdel.rs"]
 mod insdel;
 
+#[path = "skip_owners.rs"]
+mod skip_owners;
+
 #[path = "buffer_list_cursor.rs"]
 mod buffer_list_cursor;
 
@@ -4765,7 +4768,25 @@ impl Buffer {
         self.text.text_props_slice_emacs_byte_range(clamped)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn replace_lisp_string_with_text_props(
+        &mut self,
+        text: &neovm_value::heap_types::LispString,
+        text_props: TextPropertyTable,
+    ) {
+        self.replace_lisp_string_with_text_props_storage(text, text_props);
+    }
+
+    #[cfg(not(any(test, feature = "test-support")))]
+    pub(crate) fn replace_lisp_string_with_text_props(
+        &mut self,
+        text: &neovm_value::heap_types::LispString,
+        text_props: TextPropertyTable,
+    ) {
+        self.replace_lisp_string_with_text_props_storage(text, text_props);
+    }
+
+    fn replace_lisp_string_with_text_props_storage(
         &mut self,
         text: &neovm_value::heap_types::LispString,
         text_props: TextPropertyTable,

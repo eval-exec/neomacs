@@ -1628,8 +1628,7 @@ fn write_terpri_output(eval: &mut super::eval::Context, target: Value) -> Result
                     vec![Value::string("Output buffer no longer exists")],
                 ));
             }
-            let permit = neovm_edit::buffer::ModificationPermit::from_hook_decision(id);
-            let _ = eval.edit.buffers.insert_text(&permit, "\n");
+            let _ = eval.edit.buffers.insert_print_newline(id);
             Ok(())
         }
         _other => {
@@ -2587,12 +2586,7 @@ pub(crate) fn finish_write_char_in_eval(
                     ));
                 }
                 let ls = neovm_value::heap_types::LispString::from_emacs_bytes(bytes);
-                let permit = neovm_edit::buffer::ModificationPermit::from_hook_decision(id);
-                let _ = neovm_edit::emacs_core::editfns::ModificationLease::insert_storage(
-                    &mut eval.edit.buffers,
-                    &permit,
-                    &ls,
-                );
+                let _ = eval.edit.buffers.insert_print_char(id, &ls);
             }
         }
         _other => {

@@ -93,7 +93,13 @@ impl Buffer {
         self.execute_insert_text_plan(&bytes, plan)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn insert(&mut self, text: &str) -> TextInsertion {
+        self.insert_internal(text, InsertMarkerPlacement::AfterMarkers)
+    }
+
+    #[cfg(not(any(test, feature = "test-support")))]
+    pub(crate) fn insert(&mut self, text: &str) -> TextInsertion {
         self.insert_internal(text, InsertMarkerPlacement::AfterMarkers)
     }
 
@@ -171,7 +177,25 @@ impl Buffer {
         self.execute_insert_text_plan(converted.as_bytes(), plan)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn replace_emacs_byte_range_lisp_string(
+        &mut self,
+        byte_range: EmacsByteRange,
+        text: &LispString,
+    ) -> TextReplacement {
+        self.replace_emacs_byte_range_lisp_string_storage(byte_range, text)
+    }
+
+    #[cfg(not(any(test, feature = "test-support")))]
+    pub(crate) fn replace_emacs_byte_range_lisp_string(
+        &mut self,
+        byte_range: EmacsByteRange,
+        text: &LispString,
+    ) -> TextReplacement {
+        self.replace_emacs_byte_range_lisp_string_storage(byte_range, text)
+    }
+
+    fn replace_emacs_byte_range_lisp_string_storage(
         &mut self,
         byte_range: EmacsByteRange,
         text: &LispString,
@@ -203,7 +227,17 @@ impl Buffer {
     /// Delete an Emacs-byte range.
     ///
     /// Adjusts point, mark, markers, and the narrowing boundary.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn delete_emacs_byte_range(&mut self, byte_range: EmacsByteRange) -> TextEditRange {
+        self.delete_emacs_byte_range_storage(byte_range)
+    }
+
+    #[cfg(not(any(test, feature = "test-support")))]
+    pub(crate) fn delete_emacs_byte_range(&mut self, byte_range: EmacsByteRange) -> TextEditRange {
+        self.delete_emacs_byte_range_storage(byte_range)
+    }
+
+    fn delete_emacs_byte_range_storage(&mut self, byte_range: EmacsByteRange) -> TextEditRange {
         if byte_range.is_empty() {
             return TextEditRange::default();
         }
@@ -798,7 +832,7 @@ impl BufferManager {
     #[doc(hidden)]
     pub fn casify_replace_buffer_region_with_expansions(
         &mut self,
-        id: BufferId,
+        permit: &crate::buffer::ModificationPermit,
         byte_range: EmacsByteRange,
         text: &LispString,
         expansions: &[crate::buffer::CasifyExpansion],
@@ -811,6 +845,7 @@ impl BufferManager {
                 vec![neovm_value::value::Value::string("No current buffer")],
             )
         };
+        let id = permit.buffer_id();
         if byte_range.start() >= byte_range.end() {
             return Err(missing());
         }
@@ -857,10 +892,11 @@ impl BufferManager {
 
     pub fn transpose_buffer_regions(
         &mut self,
-        id: BufferId,
+        permit: &crate::buffer::ModificationPermit,
         transposition: TextTransposition,
         anchor_policy: TranspositionAnchorPolicy,
     ) -> Option<()> {
+        let id = permit.buffer_id();
         self.execute_shared_text_edit(id, |buffer| {
             buffer.transpose_regions(transposition, anchor_policy);
             let edit = MeasuredSameLenEdit::covering(transposition.span_edit_range());

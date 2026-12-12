@@ -235,9 +235,8 @@ fn message_dolog(
         return;
     };
     // Logging is a continuation of `message`, which already decided the
-    // *Messages* buffer. One permit covers the terminator, the coalesced
-    // replacement, and the trailing newline.
-    let permit = neovm_edit::buffer::ModificationPermit::from_hook_decision(buf_id);
+    // *Messages* buffer. Each storage edit seals that skip inside the buffer
+    // module. The permit is not handed back.
     if let Some(full_range) = ctx.edit.buffers.full_buffer_emacs_byte_range(buf_id) {
         let _ = ctx
             .edit
@@ -261,7 +260,7 @@ fn message_dolog(
                 .edit
                 .buffers
                 .goto_buffer_emacs_byte_pos(buf_id, old_full_end);
-            let _ = ctx.edit.buffers.insert_text(&permit, "\n");
+            let _ = ctx.edit.buffers.insert_message_log_text(buf_id, "\n");
             old_full_end = ctx
                 .edit
                 .buffers
@@ -297,7 +296,7 @@ fn message_dolog(
                     del_range,
                 )
             {
-                let _ = ctx.edit.buffers.delete_measured(&permit, edit);
+                let _ = ctx.edit.buffers.delete_message_log_measured(buf_id, edit);
             }
         }
         // Issue #131: `*Messages*` content must stay byte-faithful. Always go
@@ -305,13 +304,9 @@ fn message_dolog(
         // `insert_from_string` byte-level multibyte conversion (raw eight-bit
         // bytes preserved as raw-byte chars) instead of a lossy Rust-String
         // round-trip that would corrupt them.
-        let _ = neovm_edit::emacs_core::editfns::ModificationLease::insert_storage(
-            &mut ctx.edit.buffers,
-            &permit,
-            &log_text,
-        );
+        let _ = ctx.edit.buffers.insert_message_log_lisp(buf_id, &log_text);
         if termination == MessageLogTermination::Line {
-            let _ = ctx.edit.buffers.insert_text(&permit, "\n");
+            let _ = ctx.edit.buffers.insert_message_log_text(buf_id, "\n");
         }
     }
 

@@ -246,8 +246,10 @@ pub(super) fn insert_default_process_buffer_payload(
             neovm_edit::emacs_core::editfns::signal_after_text_change(eval, change)?;
         }
         DefaultProcessBufferInsertion::StatusMessage(text) => {
-            let permit = neovm_edit::buffer::ModificationPermit::from_hook_decision(buffer_id);
-            let _ = eval.edit.buffers.insert_text_before_markers(&permit, text);
+            let _ = eval
+                .edit
+                .buffers
+                .insert_process_status_before_markers(buffer_id, text);
         }
     }
 

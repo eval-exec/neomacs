@@ -278,7 +278,7 @@ fn casify_region_records_gnu_undo_shape_when_changed() {
     let (mut mgr, id) = casify_manager_with_text("hello world");
 
     mgr.casify_replace_buffer_region_with_expansions(
-        id,
+        &neovm_edit::buffer::ModificationPermit::fixture(id),
         neovm_edit::buffer::EmacsByteRange::from_usize(0, 5),
         &LispString::from_utf8("HELLO"),
         &[],
@@ -330,7 +330,7 @@ fn casify_region_records_undo_even_when_unchanged() {
     }
 
     mgr.casify_replace_buffer_region_with_expansions(
-        id,
+        &neovm_edit::buffer::ModificationPermit::fixture(id),
         neovm_edit::buffer::EmacsByteRange::from_usize(0, 5),
         &LispString::from_utf8("HELLO"),
         &[],

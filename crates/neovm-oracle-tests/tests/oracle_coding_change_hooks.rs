@@ -230,3 +230,36 @@ fn coding_string_before_hook_relocates_the_insertion() {
         expect_test::expect![[r#""OK (((3 5 3)) 3 \"<>ab\")""#]],
     );
 }
+
+#[test]
+fn deactivate_mark_cons_survives_a_collecting_hook_on_six_doors() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    common::assert_oracle_parity_expect(
+        GC_DEACTIVATE_MARK_SIX_DOORS,
+        attested(GC_DEACTIVATE_MARK_SIX_DOORS_OK),
+    );
+}
+
+#[test]
+fn region_coding_cons_survives_a_collecting_post_read() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    common::assert_oracle_parity_expect(
+        GC_REGION_CODING_ACROSS_POST_READ,
+        attested(GC_REGION_CODING_ACROSS_POST_READ_OK),
+    );
+}
+
+#[test]
+fn in_place_coding_hooks_see_the_previous_coding_system_and_mark() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    common::assert_oracle_parity_expect(IN_PLACE_CODING_HOOKS, attested(IN_PLACE_CODING_HOOKS_OK));
+}
+
+#[test]
+fn in_place_encode_keeps_a_before_change_insert_inside_the_region() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    common::assert_oracle_parity_expect(
+        IN_PLACE_ENCODE_KEEPS_HOOK_INSERT,
+        attested(IN_PLACE_ENCODE_KEEPS_HOOK_INSERT_OK),
+    );
+}
