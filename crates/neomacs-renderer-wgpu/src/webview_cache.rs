@@ -15,13 +15,7 @@ use std::time::Instant;
 use neomacs_display_protocol::types::WebViewId;
 
 use crate::external_buffer::DmaBufBuffer;
-use crate::submission_retirement::SubmissionRetirementQueue;
-
-/// Foreign ownership that must outlive an imported texture: the WPE buffer
-/// and its native lease. Type-erased because the cache is not generic over
-/// the frame owner; the blanket impl keeps the only requirement (`Send`).
-trait FrameLease: Send {}
-impl<T: Send> FrameLease for T {}
+use crate::submission_retirement::{RetainedSubmission, SubmissionRetirementQueue};
 
 /// Where a cached WebView texture gets its memory.
 enum CachedTexture {
@@ -30,18 +24,10 @@ enum CachedTexture {
     /// after the retirement submission proves the GPU stopped sampling.
     Imported {
         texture: wgpu::Texture,
-        _lease: Box<dyn FrameLease>,
+        _lease: Box<dyn RetainedSubmission>,
     },
     /// Uploaded from pixels; the texture owns its memory.
     Owned { texture: wgpu::Texture },
-}
-
-impl CachedTexture {
-    fn texture(&self) -> &wgpu::Texture {
-        match self {
-            Self::Imported { texture, .. } | Self::Owned { texture } => texture,
-        }
-    }
 }
 
 /// Cached WebView texture.
@@ -58,14 +44,6 @@ pub struct CachedWebView {
     /// in a frame's visuals is dated to it, and the updates that stamp it
     /// arrive on the webview's own schedule, not on a frame boundary.
     pub last_updated: Instant,
-}
-
-impl CachedWebView {
-    /// The cached GPU texture.
-    #[must_use]
-    pub fn texture(&self) -> &wgpu::Texture {
-        self.texture.texture()
-    }
 }
 
 // The retirement queue moves entries across threads. Keep that requirement
@@ -247,6 +225,13 @@ impl WgpuWebViewCache {
         if let Some(replaced) = replaced {
             self.retire(replaced);
         }
+        tracing::debug!(
+            view = view_id.get(),
+            width,
+            height,
+            zero_copy = true,
+            "imported WebView DMA-BUF frame"
+        );
 
         Ok(())
     }
@@ -336,10 +321,11 @@ impl WgpuWebViewCache {
         }
 
         tracing::info!(
-            "update_view_from_pixels: successfully uploaded {}x{} texture for view {}",
+            view = view_id.get(),
             width,
             height,
-            view_id
+            zero_copy = false,
+            "uploaded WebView pixel frame"
         );
         true
     }

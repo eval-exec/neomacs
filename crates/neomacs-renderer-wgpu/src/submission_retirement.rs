@@ -6,7 +6,7 @@ use std::thread::{self, JoinHandle};
 /// This is deliberately an ownership-only trait: the retirement thread never
 /// inspects a browser frame or imported texture. Dropping the value is the
 /// acknowledgement that the exact GPU submission which consumed it retired.
-trait RetainedSubmission: Send {}
+pub(crate) trait RetainedSubmission: Send {}
 
 impl<T: Send> RetainedSubmission for T {}
 

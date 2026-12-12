@@ -9,36 +9,44 @@
 //! pixels to sample.
 //!
 //! These types make the difference reportable instead of assumed. They live
-//! in the protocol crate because the renderer, the display runtime, the
-//! evaluator, and the webview crate all need to name them.
+//! in the protocol crate because the display runtime and the evaluator will
+//! consume the report alongside the webview crate; today only the webview
+//! crate constructs it.
+//!
+//! The report is a property of the build. Runtime failures are reported when
+//! the backend is constructed and, per view, as `WebViewEvent::Failed`.
 
 /// The WebView engine compiled into this build.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "kebab-case")]
+///
+/// New engines add a variant here together with their backend; the capability
+/// match in `neomacs-webview` then fails to compile until it is handled.
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    PartialEq,
+    strum::IntoStaticStr,
+    serde::Serialize,
+    serde::Deserialize,
+)]
+#[serde(rename_all = "lowercase")]
+#[strum(serialize_all = "lowercase")]
 pub enum WebViewEngineId {
     /// WPE WebKit, Linux.
     Wpe,
-    /// WebKitGTK, Linux.
-    WebKitGtk,
     /// WKWebView, macOS.
     WkWebView,
     /// WebView2, Windows.
     WebView2,
-    /// Chromium Embedded Framework.
-    Cef,
 }
 
 impl WebViewEngineId {
     /// A stable lower-case name for diagnostics and Lisp.
     #[must_use]
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Wpe => "wpe",
-            Self::WebKitGtk => "webkitgtk",
-            Self::WkWebView => "wkwebview",
-            Self::WebView2 => "webview2",
-            Self::Cef => "cef",
-        }
+    pub fn name(self) -> &'static str {
+        self.into()
     }
 }
 
@@ -52,34 +60,19 @@ pub enum WebViewPresentationModel {
     NativeView,
     /// The engine renders into an OS composition visual (WebView2 hosting).
     CompositionVisual,
-    /// The engine can only produce CPU pixels; preview tier only.
-    CpuSnapshot,
 }
 
 impl WebViewPresentationModel {
-    /// Whether the host draws the engine's output itself.
-    ///
-    /// Only a sampled buffer participates in the host scene. A CPU snapshot
-    /// reaches the host only through an explicit capture request.
-    #[must_use]
-    pub const fn is_host_composited(self) -> bool {
-        matches!(self, Self::SampledBuffer)
-    }
-
     /// The stacking slot this presentation forces.
     ///
     /// Deriving stacking from the presentation makes the invalid pair
     /// (`NativeView` + `Inline`) unrepresentable: a native view or an OS
-    /// composition visual is always above the host's GPU surface, and a CPU
-    /// snapshot has no live slot at all.
+    /// composition visual is always above the host's GPU surface.
     #[must_use]
-    pub const fn stacking(self) -> Option<WebViewStackingSlot> {
+    pub const fn stacking(self) -> WebViewStackingSlot {
         match self {
-            Self::SampledBuffer => Some(WebViewStackingSlot::Inline),
-            Self::NativeView | Self::CompositionVisual => {
-                Some(WebViewStackingSlot::AboveGpuContent)
-            }
-            Self::CpuSnapshot => None,
+            Self::SampledBuffer => WebViewStackingSlot::Inline,
+            Self::NativeView | Self::CompositionVisual => WebViewStackingSlot::AboveGpuContent,
         }
     }
 }
@@ -123,26 +116,10 @@ pub enum WebViewCapabilities {
     },
     /// No WebView backend is compiled into this build.
     NotBuilt,
-    /// The backend is compiled but its runtime is missing (for example a
-    /// WebView2 runtime that is not installed).
-    MissingRuntime {
-        engine: WebViewEngineId,
-        remediation: String,
-    },
-    /// The backend requires GPU features this host does not provide.
-    UnsupportedGraphics {
-        engine: WebViewEngineId,
-        reason: String,
-    },
-    /// The backend was present but failed to initialize.
-    InitializationFailed {
-        engine: WebViewEngineId,
-        error: String,
-    },
 }
 
 impl WebViewCapabilities {
-    /// An initialized backend with a known presentation.
+    /// A compiled backend with a known presentation.
     #[must_use]
     pub const fn available(
         engine: WebViewEngineId,
@@ -162,41 +139,11 @@ impl WebViewCapabilities {
         Self::NotBuilt
     }
 
-    /// The backend is compiled but its runtime is absent.
-    #[must_use]
-    pub fn missing_runtime(engine: WebViewEngineId, remediation: impl Into<String>) -> Self {
-        Self::MissingRuntime {
-            engine,
-            remediation: remediation.into(),
-        }
-    }
-
-    /// The backend needs GPU features this host lacks.
-    #[must_use]
-    pub fn unsupported_graphics(engine: WebViewEngineId, reason: impl Into<String>) -> Self {
-        Self::UnsupportedGraphics {
-            engine,
-            reason: reason.into(),
-        }
-    }
-
-    /// The backend failed to initialize.
-    #[must_use]
-    pub fn initialization_failed(engine: WebViewEngineId, error: impl Into<String>) -> Self {
-        Self::InitializationFailed {
-            engine,
-            error: error.into(),
-        }
-    }
-
     /// The engine, when one is compiled in.
     #[must_use]
     pub const fn engine(&self) -> Option<WebViewEngineId> {
         match self {
-            Self::Available { engine, .. }
-            | Self::MissingRuntime { engine, .. }
-            | Self::UnsupportedGraphics { engine, .. }
-            | Self::InitializationFailed { engine, .. } => Some(*engine),
+            Self::Available { engine, .. } => Some(*engine),
             Self::NotBuilt => None,
         }
     }
@@ -206,15 +153,14 @@ impl WebViewCapabilities {
     pub const fn presentation(&self) -> Option<WebViewPresentationModel> {
         match self {
             Self::Available { presentation, .. } => Some(*presentation),
-            _ => None,
+            Self::NotBuilt => None,
         }
     }
 
     /// The stacking slot, derived from the presentation model.
     #[must_use]
     pub fn stacking(&self) -> Option<WebViewStackingSlot> {
-        self.presentation()
-            .and_then(WebViewPresentationModel::stacking)
+        self.presentation().map(WebViewPresentationModel::stacking)
     }
 
     /// The input routing, once the backend is available.
@@ -222,11 +168,11 @@ impl WebViewCapabilities {
     pub const fn input(&self) -> Option<WebViewInputRouting> {
         match self {
             Self::Available { input, .. } => Some(*input),
-            _ => None,
+            Self::NotBuilt => None,
         }
     }
 
-    /// Whether the backend initialized and can present.
+    /// Whether this build has a usable backend.
     #[must_use]
     pub const fn is_available(&self) -> bool {
         matches!(self, Self::Available { .. })

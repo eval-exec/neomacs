@@ -106,9 +106,11 @@ impl WebViewSystem {
     ///
     /// This is a property of the build, not of an instance: it answers before
     /// any view exists, so callers can decide whether host-drawn overlays may
-    /// cover web content.
+    /// cover web content. Runtime failures are reported separately: `new`
+    /// returns `WebViewInitError`, and a view that fails later reports
+    /// `WebViewEvent::Failed`.
     #[must_use]
-    pub const fn capabilities() -> crate::WebViewCapabilities {
+    pub const fn compiled_capabilities() -> crate::WebViewCapabilities {
         CurrentPlatform::capabilities()
     }
 

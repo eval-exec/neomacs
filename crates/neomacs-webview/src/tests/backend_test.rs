@@ -103,54 +103,67 @@ fn every_event_reports_its_view_and_generation() {
     );
 }
 
-/// The compiled backend names itself before any view exists. A build with no
-/// backend must answer `NotBuilt` rather than pretending a platform default.
+/// Each compiled backend reports its full presentation matrix before any view
+/// exists. A build with no backend must answer `NotBuilt` rather than
+/// pretending a platform default.
 #[test]
-fn compiled_backend_names_its_engine() {
-    let capabilities = crate::WebViewSystem::capabilities();
+fn compiled_backend_reports_its_full_presentation_matrix() {
+    use crate::{
+        WebViewCapabilities, WebViewEngineId, WebViewInputRouting, WebViewPresentationModel,
+        WebViewStackingSlot,
+    };
+
+    let capabilities = crate::WebViewSystem::compiled_capabilities();
 
     #[cfg(all(feature = "webview", target_os = "linux"))]
-    assert_eq!(capabilities.engine(), Some(crate::WebViewEngineId::Wpe));
+    {
+        assert_eq!(
+            capabilities,
+            WebViewCapabilities::available(
+                WebViewEngineId::Wpe,
+                WebViewPresentationModel::SampledBuffer,
+                WebViewInputRouting::HostForwarded,
+            )
+        );
+        assert_eq!(capabilities.stacking(), Some(WebViewStackingSlot::Inline));
+    }
+
     #[cfg(all(feature = "webview", target_os = "macos"))]
-    assert_eq!(
-        capabilities.engine(),
-        Some(crate::WebViewEngineId::WkWebView)
-    );
+    {
+        assert_eq!(
+            capabilities,
+            WebViewCapabilities::available(
+                WebViewEngineId::WkWebView,
+                WebViewPresentationModel::NativeView,
+                WebViewInputRouting::Native,
+            )
+        );
+        assert_eq!(
+            capabilities.stacking(),
+            Some(WebViewStackingSlot::AboveGpuContent)
+        );
+    }
+
     #[cfg(all(feature = "webview", target_os = "windows"))]
-    assert_eq!(
-        capabilities.engine(),
-        Some(crate::WebViewEngineId::WebView2)
-    );
+    {
+        assert_eq!(
+            capabilities,
+            WebViewCapabilities::available(
+                WebViewEngineId::WebView2,
+                WebViewPresentationModel::CompositionVisual,
+                WebViewInputRouting::Mixed,
+            )
+        );
+        assert_eq!(
+            capabilities.stacking(),
+            Some(WebViewStackingSlot::AboveGpuContent)
+        );
+    }
+
     #[cfg(not(any(
         all(feature = "webview", target_os = "linux"),
         all(feature = "webview", target_os = "macos"),
         all(feature = "webview", target_os = "windows")
     )))]
-    assert_eq!(capabilities, crate::WebViewCapabilities::not_built());
-}
-
-/// A native view or composition visual is drawn above the host's GPU surface;
-/// only a sampled buffer may claim to participate in the host scene. This is
-/// the invariant popup and child-frame routing depends on.
-#[test]
-fn compiled_backend_reports_a_consistent_stacking_slot() {
-    use crate::{WebViewPresentationModel, WebViewStackingSlot};
-
-    let capabilities = crate::WebViewSystem::capabilities();
-    let Some(presentation) = capabilities.presentation() else {
-        assert!(!capabilities.is_available());
-        return;
-    };
-    let stacking = capabilities
-        .stacking()
-        .expect("an available backend names a stacking slot");
-    match presentation {
-        WebViewPresentationModel::SampledBuffer => {
-            assert_eq!(stacking, WebViewStackingSlot::Inline);
-        }
-        WebViewPresentationModel::NativeView | WebViewPresentationModel::CompositionVisual => {
-            assert_eq!(stacking, WebViewStackingSlot::AboveGpuContent);
-        }
-        WebViewPresentationModel::CpuSnapshot => {}
-    }
+    assert_eq!(capabilities, WebViewCapabilities::not_built());
 }
