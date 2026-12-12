@@ -257,6 +257,20 @@ impl Context {
         // Lisp_Object in the C frame that stays visible to GC while the form
         // runs.  The traced slot is that visibility for a precise GC; an
         // improper tail ends the loop without a signal.
+        //
+        // One atom is `eval_sub` of that atom (`src/eval.c:2587-2598`): no
+        // quit, no depth frame, no backtrace. A successful lookup does not
+        // collect, so it does not need the continuation root. An error, a
+        // cons, or a further form falls through and roots before Lisp runs.
+        // `sf_progn_value` does not call this function.
+        if body.is_cons() && body.cons_cdr().is_nil() {
+            let form = body.cons_car();
+            if !form.is_cons()
+                && let Some(Ok(value)) = self.try_eval_atom_undispatched(form)
+            {
+                return Ok(value);
+            }
+        }
         let temp_scope = self.save_sequence_temp_roots();
         let continuation = self.push_saved_continuation(body);
         let result = (|| {
