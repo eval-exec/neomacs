@@ -1039,6 +1039,8 @@ impl FontResolver {
                 prefer_monospace: self.family_prefers_monospace(&family),
                 queried_family: Some(&family),
                 size,
+                backend: self.backend.kind(),
+                rescale: crate::font::rescale::captured_rules(),
             },
             EqualScoreTie::Discovery,
             &[],
@@ -1177,6 +1179,8 @@ impl FontResolver {
                     prefer_monospace,
                     queried_family,
                     size,
+                    backend: self.backend.kind(),
+                    rescale: crate::font::rescale::captured_rules(),
                 };
                 if let Some(matched) = select_best_candidate(
                     self.classify_unknown_candidate_sizes(matching),
@@ -1991,6 +1995,8 @@ impl FontResolver {
                 prefer_monospace,
                 queried_family: family.as_family(),
                 size: policy.size,
+                backend: self.backend.kind(),
+                rescale: crate::font::rescale::captured_rules(),
             };
             let candidates = self.backend.list_candidates(&query);
             // GNU `font_spec_match` rejects a font whose GSUB/GPOS capability
@@ -2463,6 +2469,11 @@ struct SelectionRequest<'a> {
     prefer_monospace: bool,
     queried_family: Option<&'a str>,
     size: FontSelectionSize,
+    /// Platform adapter supplying the entity view's fixed registry.
+    backend: FontBackendKind,
+    /// `face-font-rescale-alist` captured at the evaluator boundary. GNU
+    /// scales the requested size per candidate entity in `font_score`.
+    rescale: std::sync::Arc<neovm_core::emacs_core::fontset::FontRescaleRules>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -2639,9 +2650,17 @@ fn candidate_score(
             candidate.matched.metadata.spacing,
             request.prefer_monospace,
         ) + family_affinity_score(request.queried_family, candidate.matched.family());
+    // GNU `font_score`: the spec's pixel size is multiplied by THIS entity's
+    // `font_rescale_ratio` before it is compared with the entity's size.
+    let entity = crate::font::rescale::entity_view(&candidate.matched.metadata, request.backend);
+    let requested_26_6 = crate::font::rescale::rescaled_device_px_26_6(
+        request.size.device_px_26_6(),
+        &entity,
+        &request.rescale,
+    );
     candidate_selection_score(
         compatibility,
-        request.size.device_px_26_6(),
+        requested_26_6,
         FontWeight::from_css_weight(request.weight),
         request.slant,
         request.width,

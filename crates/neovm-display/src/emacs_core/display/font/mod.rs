@@ -684,6 +684,10 @@ pub(crate) fn frame_font_for_request(
     use neovm_eval::emacs_core::eval::font_host::{
         FontHostReply, FontHostRequest, FrameFontRequestWire,
     };
+    // `set-frame-font` opens the frame font through `font_open_for_lface`,
+    // which reads `face-font-rescale-alist`. Capture the live value here, the
+    // evaluator-side boundary of that open.
+    let _ = super::fontset::refresh_face_font_rescale_rules(eval);
     match eval.host_route_tier() {
         neovm_eval::emacs_core::eval::HostRouteTier::LocalMain => {
             return Ok(eval
@@ -890,6 +894,14 @@ fn sync_live_frame_font_state_rooted(
                 flow
             );
         }
+    }
+
+    // GNU's `set_new_font_hook` is `x_new_font`: it gives the frame its
+    // fontset from the font object at once (`fontset_from_font`,
+    // src/xterm.c), and `gui_set_font` ends in `recompute_basic_faces`, which
+    // writes that fontset's name on the default face (src/frame.c).
+    if is_font_object(&resolution.font_value) {
+        super::fontset::sync_frame_fontset_after_font_change(eval, frame_id);
     }
 
     let Some(frame) = eval.frame_manager().get(frame_id) else {
@@ -2193,7 +2205,12 @@ fn font_parse_fcname_enum_word(elems: &mut Vec<Value>, word: &str) {
 /// Store a `key=val` fontconfig property.  Recognized keys map to basic
 /// font-spec slots; unknown keys are dropped (GNU would route them to the
 /// font driver's `filter_properties`, which has no effect on a bare spec).
-fn font_parse_fcname_keyval(elems: &mut Vec<Value>, key: &str, val: &str) {
+fn font_parse_fcname_keyval(
+    elems: &mut Vec<Value>,
+    key: &str,
+    val: &str,
+    intern_name: FontNameInterner<'_>,
+) {
     match key {
         "pixelsize" => {
             if let Ok(n) = val.parse::<i64>() {
@@ -2220,7 +2237,7 @@ fn font_parse_fcname_keyval(elems: &mut Vec<Value>, key: &str, val: &str) {
             }
         }
         "foundry" | "family" | "adstyle" | "lang" | "script" => {
-            font_parse_set(elems, key, Value::from_sym_id(intern(val)));
+            font_parse_set(elems, key, Value::from_sym_id(intern_name(val)));
         }
         "registry" => font_parse_set(
             elems,
@@ -2239,7 +2256,11 @@ fn font_parse_fcname_keyval(elems: &mut Vec<Value>, key: &str, val: &str) {
 /// Port of GNU `font_parse_fcname` (src/font.c): parse a fontconfig-style name
 /// such as `"Monospace-10"`, `"Family:weight=bold"`, or `"Family-12:bold"` into
 /// font-spec properties.  Returns `false` on an empty name (GNU `-1`).
-fn font_parse_fcname(elems: &mut Vec<Value>, name: &str) -> bool {
+fn font_parse_fcname(
+    elems: &mut Vec<Value>,
+    name: &str,
+    intern_name: FontNameInterner<'_>,
+) -> bool {
     if name.is_empty() {
         return false;
     }
@@ -2288,17 +2309,13 @@ fn font_parse_fcname(elems: &mut Vec<Value>, name: &str) -> bool {
     let Some(family_end) = family_end else {
         // No size and no property data: a plain family name (possibly GTK-style
         // with trailing style words / size separated by spaces).
-        return font_parse_fcname_plain(elems, name);
+        return font_parse_fcname_plain(elems, name, intern_name);
     };
 
     // Family.
     if family_end > 0 {
         let family = unescape_fcname(&name[..family_end]);
-        font_parse_set(
-            elems,
-            "family",
-            Value::from_sym_id(intern((&family).as_ref())),
-        );
+        font_parse_set(elems, "family", Value::from_sym_id(intern_name(&family)));
     }
 
     // Point size (stored as a float, matching GNU `make_float`).
@@ -2325,7 +2342,7 @@ fn font_parse_fcname(elems: &mut Vec<Value>, name: &str) -> bool {
             if let Some(eq) = segment.find('=') {
                 let key = &segment[..eq];
                 let val = &segment[eq + 1..];
-                font_parse_fcname_keyval(elems, key, val);
+                font_parse_fcname_keyval(elems, key, val, intern_name);
             } else {
                 font_parse_fcname_enum_word(elems, segment);
             }
@@ -2355,7 +2372,11 @@ fn unescape_fcname(s: &str) -> String {
 /// `"Monospace"`, `"DejaVu Sans Bold 12"`.  Ported from the `else` branch of
 /// GNU `font_parse_fcname`: scan backwards for a numeric size, then for known
 /// style words, the remainder being the family.
-fn font_parse_fcname_plain(elems: &mut Vec<Value>, name: &str) -> bool {
+fn font_parse_fcname_plain(
+    elems: &mut Vec<Value>,
+    name: &str,
+    intern_name: FontNameInterner<'_>,
+) -> bool {
     let bytes = name.as_bytes();
     let len = bytes.len();
 
@@ -2453,7 +2474,7 @@ fn font_parse_fcname_plain(elems: &mut Vec<Value>, name: &str) -> bool {
         font_parse_set(
             elems,
             "family",
-            Value::from_sym_id(intern((unescape_fcname(&name[..family_end])).as_ref())),
+            Value::from_sym_id(intern_name(&unescape_fcname(&name[..family_end]))),
         );
     }
     if let Some(f) = size {
@@ -2492,7 +2513,11 @@ mod xlfd_fields;
 
 /// GNU first parses ordinary XLFD fields, expands abbreviated wildcard
 /// fields by their contents, and retries surplus dashes as a family name.
-fn font_parse_xlfd(elems: &mut Vec<Value>, name: &str) -> Result<bool, Flow> {
+fn font_parse_xlfd(
+    elems: &mut Vec<Value>,
+    name: &str,
+    intern_name: FontNameInterner<'_>,
+) -> Result<bool, Flow> {
     for retry_family in [false, true] {
         if retry_family && name.bytes().filter(|byte| *byte == b'-').count() <= XLFD_LAST {
             break;
@@ -2501,7 +2526,7 @@ fn font_parse_xlfd(elems: &mut Vec<Value>, name: &str) -> Result<bool, Flow> {
             continue;
         };
         let mut parsed = elems.clone();
-        if font_parse_xlfd_fields(&mut parsed, &fields)? {
+        if font_parse_xlfd_fields(&mut parsed, &fields, intern_name)? {
             *elems = parsed;
             return Ok(true);
         }
@@ -2512,6 +2537,7 @@ fn font_parse_xlfd(elems: &mut Vec<Value>, name: &str) -> Result<bool, Flow> {
 fn font_parse_xlfd_fields(
     elems: &mut Vec<Value>,
     fields: &xlfd_fields::ParsedXlfdFields,
+    intern_name: FontNameInterner<'_>,
 ) -> Result<bool, Flow> {
     let (f, abbreviated) = match fields {
         xlfd_fields::ParsedXlfdFields::Complete(fields) => (fields, false),
@@ -2525,7 +2551,7 @@ fn font_parse_xlfd_fields(
         let value = if f[index] == "*" {
             Value::NIL
         } else {
-            Value::from_sym_id(intern((&f[index]).as_ref()))
+            Value::from_sym_id(intern_name(&f[index]))
         };
         font_parse_set(elems, key, value);
     }
@@ -2556,7 +2582,7 @@ fn font_parse_xlfd_fields(
         if adstyle == "*" {
             Value::NIL
         } else {
-            Value::from_sym_id(intern(adstyle))
+            Value::from_sym_id(intern_name(adstyle))
         },
     );
 
@@ -2568,7 +2594,7 @@ fn font_parse_xlfd_fields(
         font_parse_set(
             elems,
             "registry",
-            Value::from_sym_id(intern((combined).as_ref())),
+            Value::from_sym_id(intern_name(&combined)),
         );
     } else if !abbreviated {
         // The abbreviated path retains an earlier registry when both fields
@@ -2638,15 +2664,76 @@ fn font_parse_xlfd_fields(
     Ok(true)
 }
 
+/// Interns a name property read from a font NAME's text (family, foundry,
+/// adstyle, registry, language, script): GNU `font_intern_prop`.
+pub(crate) type FontNameInterner<'a> = &'a dyn Fn(&str) -> SymId;
+
+fn intern_font_name_text(text: &str) -> SymId {
+    intern(text)
+}
+
 /// Port of GNU `font_parse_name` (src/font.c): dispatch a font NAME string to
 /// the XLFD or fontconfig parser and store the parsed properties into ELEMS
 /// (a font-spec property vector).  Returns `false` if the name cannot be parsed.
 fn font_parse_name(elems: &mut Vec<Value>, name: &str) -> Result<bool, Flow> {
+    font_parse_name_with(elems, name, &intern_font_name_text)
+}
+
+/// [`font_parse_name`] with the interner that names the properties read from
+/// NAME. A NAME that is a view of Lisp string bytes interns them over those
+/// bytes ([`font_parse_name_value`]).
+fn font_parse_name_with(
+    elems: &mut Vec<Value>,
+    name: &str,
+    intern_name: FontNameInterner<'_>,
+) -> Result<bool, Flow> {
     if name.starts_with('-') || name.contains('*') || name.contains('?') {
-        font_parse_xlfd(elems, name)
+        font_parse_xlfd(elems, name, intern_name)
     } else {
-        Ok(font_parse_fcname(elems, name))
+        Ok(font_parse_fcname(elems, name, intern_name))
     }
+}
+
+/// GNU `Ffont_spec (:name NAME)`, the one reader of a font NAME in Lisp: the
+/// name is parsed into ELEMS' basic slots by [`font_parse_name`] and recorded
+/// under `:name`. Returns `false` when the name cannot be parsed.
+///
+/// GNU reads a Lisp string's bytes. NAME is viewed as one character per byte
+/// for the parser, which only tells ASCII delimiters, digits and keywords
+/// apart, and every property it names is interned over the real bytes, so a
+/// raw-byte family keeps its bytes instead of a lossy replacement character.
+#[doc(hidden)]
+pub(crate) fn font_parse_name_value(elems: &mut Vec<Value>, name: &Value) -> Result<bool, Flow> {
+    let Some(lisp_string) = name.as_lisp_string() else {
+        return Err(signal(
+            LispCondition::WrongTypeArgument,
+            vec![Value::symbol("stringp"), *name],
+        ));
+    };
+    let multibyte = lisp_string.is_multibyte();
+    let intern_name = |text: &str| {
+        let bytes = latin1_bytes(text);
+        let lisp_string = if multibyte {
+            LispString::from_emacs_bytes(bytes)
+        } else {
+            LispString::from_unibyte(bytes)
+        };
+        neovm_value::intern::intern_lisp_string(&lisp_string)
+    };
+    font_parse_name_with(elems, &latin1_view(lisp_string.as_bytes()), &intern_name)
+}
+
+/// One character per byte of a font name: a lossless view for the ASCII-only
+/// structure of [`font_parse_name_with`].
+fn latin1_view(bytes: &[u8]) -> String {
+    bytes.iter().map(|&byte| char::from(byte)).collect()
+}
+
+/// The bytes behind a slice of a [`latin1_view`] string.
+fn latin1_bytes(text: &str) -> Vec<u8> {
+    text.chars()
+        .map(|character| character as u32 as u8)
+        .collect()
 }
 
 /// Build a font-spec from a font NAME string (GNU `font_spec_from_name`):
@@ -2841,16 +2928,13 @@ pub(crate) fn font_spec(args: Vec<Value>) -> EvalResult {
             .map(|name| name.trim_start_matches(':'))
             == Some("name")
         {
-            let Some(name) = font_string_text(value) else {
-                return Err(signal(
-                    LispCondition::WrongTypeArgument,
-                    vec![Value::symbol("stringp"), *value],
-                ));
-            };
-            if !font_parse_name(&mut elems, &name)? {
+            if !font_parse_name_value(&mut elems, value)? {
                 return Err(signal(
                     "error",
-                    vec![Value::string(format!("Invalid font name: {name}"))],
+                    vec![Value::string(format!(
+                        "Invalid font name: {}",
+                        font_string_text(value).unwrap_or_default()
+                    ))],
                 ));
             }
             font_parse_set(&mut elems, "name", *value);
@@ -3514,6 +3598,44 @@ pub(crate) fn font_family_list(
     ))
 }
 
+/// XLFD GNU `fontset_from_font` registers: the font's spec fields, with
+/// `FONT_REGISTRY_INDEX` replaced by the automatic alias (`fontset-startup`,
+/// `fontset-autoN`). `Ffont_xlfd_name` then renders that spec, not the opened
+/// object's `FONT_NAME_INDEX`.
+pub(crate) fn fontset_xlfd_with_registry(font: &Value, registry_alias: &str) -> Option<String> {
+    let fields = font_value_fields(font)?;
+    let mut elems = vec![Value::keyword(FONT_ENTITY_TAG)];
+    let mut index = 1usize;
+    while index + 1 < fields.len() {
+        let key_name = fields
+            .at(index)
+            .as_bare_symbol_name()
+            .unwrap_or("")
+            .trim_start_matches(':');
+        // The opened name would short-circuit only on a font object. Drop it,
+        // and drop the old registry, so the alias is the sole registry field.
+        if !matches!(
+            key_name,
+            "name" | "full-name" | "file" | "type" | "registry" | "neomacs-entity-handle"
+        ) {
+            elems.push(fields.at(index));
+            elems.push(fields.at(index + 1));
+        }
+        index += 2;
+    }
+    elems.push(Value::keyword("registry"));
+    elems.push(Value::from_sym_id(intern(registry_alias)));
+    rendered_xlfd(&elems)
+}
+
+fn rendered_xlfd(elems: &[Value]) -> Option<String> {
+    let rendered = font_xlfd_name(vec![Value::vector(elems.to_vec()), Value::NIL]).ok()?;
+    rendered
+        .is_string()
+        .then(|| font_string_text(&rendered))
+        .flatten()
+}
+
 /// `(font-xlfd-name FONT &optional FOLD-WILDCARDS)` -- render font-spec fields
 /// into an XLFD string; wildcard folding is supported in compatibility mode.
 pub(crate) fn font_xlfd_name(args: Vec<Value>) -> EvalResult {
@@ -3874,7 +3996,10 @@ pub(crate) fn build_font_object(face: &RuntimeFace) -> Value {
 /// GNU font objects carry the OPENED pixel size in FONT_SIZE (the XLFD's
 /// pixel field prints it); pass `pixel_size` when the resolver knows it.
 #[cfg(any(test, feature = "test-support"))]
-fn build_font_object_with_pixel_size(face: &RuntimeFace, pixel_size: Option<i64>) -> Value {
+pub(crate) fn build_font_object_with_pixel_size(
+    face: &RuntimeFace,
+    pixel_size: Option<i64>,
+) -> Value {
     let fields = font_object_property_fields(face, pixel_size);
     let stable_name = font_name_for_face(face)
         .as_runtime_string_owned()
@@ -4663,6 +4788,10 @@ pub(crate) fn resolve_font_match(
     face: &RuntimeFace,
     realized_fontset: Option<(u32, u64)>,
 ) -> Result<Option<neovm_eval::emacs_core::eval::ResolvedFontMatch>, Flow> {
+    // GNU reads `face-font-rescale-alist` inside `font_rescale_ratio` at every
+    // font open. The engine resolves the font, so capture the live value here,
+    // at the evaluator-side boundary shared by `font-at` and layout.
+    let _ = super::fontset::refresh_face_font_rescale_rules(eval);
     let (use_primary_font, char_script_table) = symbol_font_policy_inputs(eval);
     let (realized_face_id, realized_face_epoch) = match realized_fontset {
         Some((face_id, epoch)) => (Some(face_id), Some(epoch)),

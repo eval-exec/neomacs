@@ -7,6 +7,7 @@ pub use neovm_eval::emacs_core::eval::data::fontset_state::{
 use neovm_eval::emacs_core::eval::data::fontset_state::{
     FontsetDataSnapshot, FontsetRangeEntrySnapshot, FontsetRegistrySnapshot,
 };
+use neovm_eval::emacs_core::eval::data::window_state::FrameFontset;
 use neovm_text::emacs_core::charset::{
     charset_canonical_name, charset_contains_char, charset_exists, charset_target_ranges,
 };
@@ -20,6 +21,7 @@ use std::collections::HashMap;
 use std::sync::{OnceLock, RwLock};
 
 mod native_policy;
+mod rescale;
 pub(crate) use native_policy::publish_charset_preference;
 pub use native_policy::{
     CapturedFontsetChain, CapturedFontsetStageGroups, FontSelectionRevision, FontsetCaptureError,
@@ -27,6 +29,10 @@ pub use native_policy::{
     capture_fontset_chain, native_font_name,
 };
 use native_policy::{SharedFontsetEntries, StoredFontsetEntry};
+pub use rescale::{
+    FontRescaleMatcher, FontRescaleRule, FontRescaleRules, face_font_rescale_rules,
+    refresh_face_font_rescale_rules, rescale_pattern_string,
+};
 use strum::{EnumString, IntoStaticStr};
 
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
@@ -88,6 +94,14 @@ struct FontsetRegistry {
     alias_to_name: HashMap<FontNameSpelling, FontNameSpelling>,
     fontsets: HashMap<FontNameSpelling, FontsetData>,
     generation: u64,
+    /// GNU `auto_fontset_alist`, keyed by the opened font's downcased name
+    /// and registry. Reusing the identity leaves `set-fontset-font` entries
+    /// in place when the default face is realized again.
+    auto_by_font: HashMap<String, FontNameSpelling>,
+    /// GNU `num_auto_fontsets`. Zero names the next fontset `fontset-startup`;
+    /// later values name `fontset-autoN`. Not restored from a dump: the frame
+    /// still points at the fontset name, and a missing name is installed again.
+    next_auto: u32,
 }
 
 static_assertions::assert_impl_all!(FontsetRegistry: Send, Sync, Clone, std::fmt::Debug);
@@ -107,6 +121,8 @@ impl FontsetRegistry {
             alias_to_name,
             fontsets,
             generation: 1,
+            auto_by_font: HashMap::new(),
+            next_auto: 0,
         }
     }
 
@@ -171,6 +187,57 @@ impl FontsetRegistry {
         let data = self.fontsets.entry(name.clone()).or_default();
         data.update_targets(targets, entry, add);
         self.generation = self.generation.wrapping_add(1);
+    }
+
+    /// GNU `fontset_from_font` (`src/fontset.c`): the first automatic fontset
+    /// is `fontset-startup`, later ones are `fontset-autoN`, and each is named
+    /// `Ffont_xlfd_name` of the font's spec with the alias as its registry.
+    /// The same font identity returns the existing fontset and does not
+    /// replace its rules.
+    fn install_auto_fontset(
+        &mut self,
+        identity: &str,
+        font_name: &str,
+        xlfd_for_alias: impl FnOnce(&str) -> Option<String>,
+        entry: &FontSpecEntry,
+        specific: &[FontsetTarget],
+    ) -> Option<String> {
+        if let Some(existing) = self.auto_by_font.get(identity)
+            && self.fontsets.contains_key(existing)
+        {
+            return Some(fontset_name_runtime(existing));
+        }
+        let alias = if self.next_auto == 0 {
+            "fontset-startup".to_string()
+        } else {
+            format!("fontset-auto{}", self.next_auto)
+        };
+        let xlfd = xlfd_for_alias(&alias)?;
+        self.next_auto = self.next_auto.saturating_add(1);
+        let registered = self.register_fontset(
+            fontset_name_spelling(&xlfd),
+            Some(fontset_name_spelling(&alias)),
+        );
+        let lowered_font = font_name.to_ascii_lowercase();
+        if !lowered_font.is_empty() && !lowered_font.contains("fontset") {
+            self.alias_to_name
+                .insert(fontset_name_spelling(&lowered_font), registered.clone());
+        }
+        self.auto_by_font
+            .insert(identity.to_string(), registered.clone());
+        self.update_targets(
+            &registered,
+            specific.to_vec(),
+            entry.clone(),
+            FontsetAddMode::Overwrite,
+        );
+        self.update_targets(
+            &registered,
+            vec![FontsetTarget::Fallback],
+            entry.clone(),
+            FontsetAddMode::Overwrite,
+        );
+        Some(fontset_name_runtime(&registered))
     }
 
     fn list_value(&self) -> Value {
@@ -860,6 +927,8 @@ pub fn restore_fontset_registry(snapshot: FontsetRegistrySnapshot) {
         alias_to_name,
         fontsets,
         generation: snapshot.generation.max(1),
+        auto_by_font: HashMap::new(),
+        next_auto: 0,
     };
     if let Ok(mut slot) = registry().write() {
         *slot = restored;
@@ -1007,6 +1076,10 @@ pub fn query_fontset_registry(pattern: &str, regexpp: bool) -> Option<String> {
 
 pub(crate) fn resolve_fontset_name_arg(value: &Value) -> Result<String, Flow> {
     match value.kind() {
+        // Lisp `set-fontset-font` rewrites nil to the frame fontset before
+        // calling here. A nil that still arrives is the default fontset, which
+        // is also what `t` means. A direct Rust call with nil keeps that
+        // mapping so batch tests do not require a GUI frame fontset.
         ValueKind::Nil | ValueKind::T => Ok(DEFAULT_FONTSET_NAME.to_string()),
         ValueKind::String => {
             let requested =
@@ -1016,13 +1089,12 @@ pub(crate) fn resolve_fontset_name_arg(value: &Value) -> Result<String, Flow> {
             }
             // A plain font name is not a fontset name. The classic idiom
             // `(set-fontset-font (frame-parameter nil 'font) CHARSET FONT-SPEC)`
-            // passes the frame's font; GNU's `check_fontset_name` resolves it to
-            // the frame's fontset (the one used for display). neomacs renders
-            // from the single default fontset, so map any font name there --
-            // otherwise the spec lands on a fontset nothing consults and the
-            // CJK font is silently ignored (issue #177). A real
-            // `-...-fontset-NAME` XLFD (which contains "fontset") keeps its own
-            // name.
+            // passes the frame's font; GNU's `check_fontset_name` resolves it
+            // through the alias `fontset_from_font` records for that XLFD.
+            // Once that alias exists, the query above returns the frame
+            // fontset. A name that is not an alias still maps to the default
+            // fontset so an unknown font does not start erroring (issue #177).
+            // A real `-...-fontset-NAME` XLFD keeps its own name.
             if requested.contains("fontset") {
                 Ok(requested)
             } else {
@@ -1245,8 +1317,22 @@ fn parse_font_spec_entry(
             spec.definition = Some(resolve_font_definition(&spec, font_encoding_alist));
             Ok(FontSpecEntry::Font(spec))
         }
+        // GNU `Fset_fontset_font`: `font_spec = Ffont_spec (:name FONTNAME)`.
+        // The name goes through the one font-name parser, so "Family-9"
+        // and ":pixelsize=13" name a size, not one family called "Family-9".
         ValueKind::String => {
-            let mut spec = parse_font_name_string(value.as_lisp_string().expect("checked string"));
+            let mut elems = vec![Value::keyword(crate::emacs_core::font::FONT_SPEC_TAG)];
+            if !crate::emacs_core::font::font_parse_name_value(&mut elems, value)? {
+                // `Ffont_spec` signals a plain error for a name it cannot parse.
+                return Err(signal(
+                    "error",
+                    vec![Value::string(format!(
+                        "Invalid font name: {}",
+                        crate::emacs_core::font::font_string_text(value).unwrap_or_default()
+                    ))],
+                ));
+            }
+            let mut spec = parse_font_vector(&elems);
             spec.definition = Some(resolve_font_definition(&spec, font_encoding_alist));
             Ok(FontSpecEntry::Font(spec))
         }
@@ -1264,21 +1350,14 @@ fn parse_font_spec_entry(
 }
 
 fn parse_font_vector(items: &[Value]) -> StoredFontSpec {
-    let family = font_vector_get_flexible(items, "family")
-        .and_then(|value| intern_font_name_value(&value))
-        .or_else(|| {
-            font_vector_get_flexible(items, "name")
-                .and_then(|value| value.as_lisp_string().map(parse_font_name_string))
-                .and_then(|spec| spec.family)
-        });
+    // GNU reads the spec's slots (`AREF (font_spec, FONT_FAMILY_INDEX)` and
+    // the like). A `:name` extra property is not re-read here: `font-spec`
+    // has already parsed it into the slots.
+    let family =
+        font_vector_get_flexible(items, "family").and_then(|value| intern_font_name_value(&value));
     let registry = font_vector_get_flexible(items, "registry")
         .and_then(|value| value_text(&value))
-        .map(|registry| intern(&registry.to_ascii_lowercase()))
-        .or_else(|| {
-            font_vector_get_flexible(items, "name")
-                .and_then(|value| value.as_lisp_string().map(parse_font_name_string))
-                .and_then(|spec| spec.registry)
-        });
+        .map(|registry| intern(&registry.to_ascii_lowercase()));
     let lang = font_vector_get_flexible(items, "lang")
         .and_then(|value| value_text(&value))
         .map(|lang| intern(&lang.to_ascii_lowercase()));
@@ -1416,68 +1495,6 @@ fn intern_font_name_value(value: &Value) -> Option<neovm_value::intern::SymId> {
             .map(neovm_value::intern::intern_lisp_string),
         ValueKind::Symbol(id) => Some(id),
         _ => None,
-    }
-}
-
-/// Issue #131: parse an XLFD/font-name string over its real Emacs bytes and
-/// intern the family/registry via `intern_lisp_string`, so a raw-unibyte family
-/// name keeps its bytes instead of going through the PUA-sentinel storage form.
-fn parse_font_name_string(name: &neovm_value::heap_types::LispString) -> StoredFontSpec {
-    let multibyte = name.is_multibyte();
-    let intern_part = |bytes: &[u8]| -> neovm_value::intern::SymId {
-        let ls = if multibyte {
-            neovm_value::heap_types::LispString::from_emacs_bytes(bytes.to_vec())
-        } else {
-            neovm_value::heap_types::LispString::from_unibyte(bytes.to_vec())
-        };
-        neovm_value::intern::intern_lisp_string(&ls)
-    };
-
-    let trimmed = name.as_bytes().trim_ascii();
-    if trimmed.first() == Some(&b'-') {
-        let parts: Vec<&[u8]> = trimmed.split(|&b| b == b'-').collect();
-        if parts.len() >= 15 {
-            let family = parts
-                .get(2)
-                .copied()
-                .filter(|value| !value.is_empty() && *value != b"*");
-            let registry = if parts.len() >= 3 {
-                let mut registry = parts[parts.len() - 2].to_vec();
-                registry.push(b'-');
-                registry.extend_from_slice(parts[parts.len() - 1]);
-                if registry.contains(&b'*') {
-                    None
-                } else {
-                    registry.make_ascii_lowercase();
-                    Some(registry)
-                }
-            } else {
-                None
-            };
-            return StoredFontSpec {
-                family: family.map(intern_part),
-                registry: registry.map(|registry| intern_part(&registry)),
-                lang: None,
-                weight: None,
-                slant: None,
-                width: None,
-                otf: None,
-                size: None,
-                definition: None,
-            };
-        }
-    }
-
-    StoredFontSpec {
-        family: (!trimmed.is_empty()).then(|| intern_part(trimmed)),
-        registry: None,
-        lang: None,
-        weight: None,
-        slant: None,
-        width: None,
-        otf: None,
-        size: None,
-        definition: None,
     }
 }
 
@@ -1769,6 +1786,286 @@ fn font_vector_get_flexible(items: &[Value], prop: &str) -> Option<Value> {
         index += 2;
     }
     None
+}
+
+fn opened_font_identity(font_name: &str, registry: &str) -> String {
+    format!(
+        "{}|{}",
+        font_name.to_ascii_lowercase(),
+        registry.to_ascii_lowercase()
+    )
+}
+
+/// GNU `fontset_from_font` target (`src/fontset.c`).
+///
+/// `find_font_encoding` (`src/font.c`) matches `font-encoding-alist` against
+/// the registry name. A cons value uses its CDR. A CDR that is not a charset,
+/// including nil, becomes `latin`, which is why `iso10646-1` does not steal
+/// characters outside the latin script from a sized `t` entry. A charset
+/// symbol is used as itself. No match is `latin`.
+fn fontset_from_font_target(registry: &str, font_encoding_alist: Option<&Value>) -> String {
+    let Some(alist) = font_encoding_alist else {
+        return "latin".to_string();
+    };
+    for entry in list_to_vec(alist) {
+        if !entry.is_cons() {
+            continue;
+        }
+        let pattern_value = entry.cons_car();
+        let Some(pattern) = pattern_value.as_lisp_string() else {
+            continue;
+        };
+        if !neovm_text::emacs_core::regex::predicate_match_ignore_case(pattern, registry)
+            .unwrap_or(false)
+        {
+            continue;
+        }
+        let value = entry.cons_cdr();
+        let target = match value.kind() {
+            ValueKind::Symbol(id) if charset_exists(resolve_sym(id)) => {
+                Some(resolve_sym(id).to_string())
+            }
+            ValueKind::Cons => {
+                let Some(encoding) = value.cons_car().as_bare_symbol_id() else {
+                    continue;
+                };
+                if !charset_exists(resolve_sym(encoding)) {
+                    continue;
+                }
+                let repertory = value.cons_cdr();
+                if repertory.is_nil() {
+                    Some("latin".to_string())
+                } else if let Some(id) = repertory.as_bare_symbol_id() {
+                    if charset_exists(resolve_sym(id)) {
+                        Some(resolve_sym(id).to_string())
+                    } else {
+                        Some("latin".to_string())
+                    }
+                } else {
+                    Some("latin".to_string())
+                }
+            }
+            _ => continue,
+        };
+        if let Some(name) = target {
+            return name;
+        }
+    }
+    "latin".to_string()
+}
+
+/// The opened font `fontset_from_font` describes: its registry (the fontset's
+/// target), its full name (the ascii font), and the identity GNU's
+/// `auto_fontset_alist` is keyed by.
+struct OpenedFontForFontset {
+    font_name: String,
+    registry: String,
+    identity: String,
+}
+
+fn opened_font_for_fontset(font: &Value) -> Option<OpenedFontForFontset> {
+    let fields = crate::emacs_core::font::font_value_fields(font)?;
+    let registry = crate::emacs_core::font::font_vector_get_flexible(fields, "registry")
+        .and_then(|value| crate::emacs_core::font::font_value_text(&value))
+        .filter(|registry| !registry.is_empty())?;
+    let font_name = crate::emacs_core::font::font_vector_get_flexible(fields, "name")
+        .and_then(|value| crate::emacs_core::font::font_value_text(&value))
+        .unwrap_or_default();
+    Some(OpenedFontForFontset {
+        identity: opened_font_identity(&font_name, &registry),
+        font_name,
+        registry,
+    })
+}
+
+/// GNU `fontset_from_font` (`src/fontset.c`) for one opened FONT.
+///
+/// Returns `None` when the script or charset target cannot be expanded yet,
+/// which is what happens before `char-script-table` is loaded. That miss is
+/// not cached, so a later realization retries. Targets are expanded before
+/// the registry write lock is taken and before `next_auto` advances.
+#[doc(hidden)]
+pub fn install_frame_fontset_for_font(
+    font: &Value,
+    char_script_table: Option<&Value>,
+    charset_script_alist: Option<&Value>,
+    font_encoding_alist: Option<&Value>,
+) -> Option<String> {
+    let opened = opened_font_for_fontset(font)?;
+    let target_name = fontset_from_font_target(&opened.registry, font_encoding_alist);
+    let specific = expand_target(
+        &Value::from_sym_id(intern(&target_name)),
+        char_script_table,
+        charset_script_alist,
+        false,
+    )
+    .ok()?;
+    if specific.is_empty() {
+        return None;
+    }
+    let spec = Value::vector(vec![
+        Value::keyword("font-spec"),
+        Value::keyword("registry"),
+        Value::string(opened.registry.clone()),
+    ]);
+    let entry = parse_font_spec_entry(&spec, font_encoding_alist).ok()?;
+    let mut slot = registry().write().ok()?;
+    slot.install_auto_fontset(
+        &opened.identity,
+        &opened.font_name,
+        // `name = Ffont_xlfd_name (fontset_spec, Qnil, Qt)` for the copied
+        // spec whose registry is the alias.
+        |alias| crate::emacs_core::font::fontset_xlfd_with_registry(font, alias),
+        &entry,
+        &specific,
+    )
+}
+
+/// A frame's fontset while the registry still holds it.
+fn live_frame_fontset(cached: &Option<FrameFontset>) -> Option<&FrameFontset> {
+    cached
+        .as_ref()
+        .filter(|cached| query_fontset_registry(&cached.name, false).is_some())
+}
+
+/// The opened font `fontset_from_font` should describe.
+///
+/// `x-create-frame` stores that object in the internal `font-parameter` slot.
+/// `x-create-frame-with-faces` then overwrites the slot with the user's font
+/// request, which is nil when the user did not pass one (`lisp/faces.el`).
+/// GNU's `FRAME_FONT` is not that request: `set_lface_from_font` keeps the
+/// opened object on the default face, and `FRAME_FONTSET` stays with the frame.
+fn frame_font_object_for_fontset(
+    eval: &neovm_eval::emacs_core::eval::Context,
+    frame_id: crate::window::FrameId,
+) -> Option<Value> {
+    if let Some(font) = eval.frame_manager().get(frame_id).and_then(|frame| {
+        frame
+            .fixed_parameter(crate::window::FrameQueryParam::FontParameter)
+            .filter(crate::emacs_core::font::is_font_object)
+    }) {
+        return Some(font);
+    }
+    let vector = super::xfaces::lookup_frame_lisp_face_vector(eval, frame_id, "default")?;
+    let font =
+        super::xfaces::lisp_face_vector_attr(vector, neovm_value::display_vocab::LFaceAttr::Font)?;
+    crate::emacs_core::font::is_font_object(&font).then_some(font)
+}
+
+/// GNU `fontset_from_font` for `frame_id`, stored on the frame.
+///
+/// A TTY frame returns `None`. A GUI frame with no opened font and no frame
+/// fontset yet also returns `None`, and the caller keeps the default fontset
+/// name. Once `fontset_from_font` has run, later realizations keep that
+/// fontset even after `font-parameter` stops being an opened object.
+/// Realizing again with the same font reuses the fontset and does not wipe
+/// entries added with `set-fontset-font`. A failed expand (the script table
+/// is not loaded yet) is not cached.
+pub(crate) fn ensure_frame_fontset(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    frame_id: crate::window::FrameId,
+) -> Option<String> {
+    let cached = {
+        let frame = eval.frame_manager().get(frame_id)?;
+        if frame.effective_window_system().is_none() {
+            return None;
+        }
+        frame.frame_fontset.clone()
+    };
+    let Some(font) = frame_font_object_for_fontset(eval, frame_id) else {
+        return live_frame_fontset(&cached).map(|cached| cached.name.clone());
+    };
+    let Some(opened) = opened_font_for_fontset(&font) else {
+        return live_frame_fontset(&cached).map(|cached| cached.name.clone());
+    };
+    let identity = opened.identity;
+    // GNU finds the fontset in `auto_fontset_alist` by the font spec itself.
+    // The identity is that lookup's key: the same font keeps its fontset.
+    if let Some(cached) = live_frame_fontset(&cached)
+        && cached.font == identity
+    {
+        return Some(cached.name.clone());
+    }
+    let char_script_table = eval.builtin_var_value_by_name("char-script-table");
+    let charset_script_alist = eval.builtin_var_value_by_name("charset-script-alist");
+    let font_encoding_alist = eval.builtin_var_value_by_name("font-encoding-alist");
+    let Some(installed) = install_frame_fontset_for_font(
+        &font,
+        char_script_table.as_ref(),
+        charset_script_alist.as_ref(),
+        font_encoding_alist.as_ref(),
+    ) else {
+        // The script table may still be unloaded. Keep the previous frame
+        // fontset and try this font again on the next realization.
+        return live_frame_fontset(&cached).map(|cached| cached.name.clone());
+    };
+    // GNU `fontset_from_font` records the new fontset's aliases on
+    // `Vfontset_alias_alist` (`src/fontset.c`), the variable `fontset-name-p`
+    // and `mule-diag` read. The registry is the single owner of those aliases;
+    // project its live value onto the Lisp variable at this boundary so the
+    // two cannot disagree. A reused fontset (early return above) leaves the
+    // variable alone, as GNU's `auto_fontset_alist` hit does.
+    let saved = neovm_eval::emacs_core::eval::save_scratch_gc_roots();
+    let alias_alist = fontset_alias_alist_startup_value();
+    neovm_eval::emacs_core::eval::push_scratch_gc_root(alias_alist);
+    eval.set_variable("fontset-alias-alist", alias_alist);
+    neovm_eval::emacs_core::eval::restore_scratch_gc_roots(saved);
+    if let Some(frame) = eval.frame_manager_mut().get_mut(frame_id) {
+        frame.frame_fontset = Some(FrameFontset {
+            name: installed.clone(),
+            font: identity,
+        });
+    }
+    Some(installed)
+}
+
+/// GNU `gui_set_font` after `x_new_font`: `recompute_basic_faces` realizes
+/// the default face, which writes `fontset_name (FRAME_FONTSET (f))` on it
+/// (`src/xfaces.c`). With that, `(face-attribute 'default :fontset)` and
+/// `query-fontset` of the frame font answer as soon as `set-frame-font`
+/// returns, before any redisplay. A frame whose fontset cannot be installed
+/// yet keeps its current name for the next realization.
+pub(crate) fn sync_frame_fontset_after_font_change(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    frame_id: crate::window::FrameId,
+) {
+    let Some(name) = ensure_frame_fontset(eval, frame_id) else {
+        return;
+    };
+    if let Some(vector) = super::xfaces::lookup_frame_lisp_face_vector(eval, frame_id, "default") {
+        super::xfaces::set_lisp_face_vector_attr(
+            vector,
+            neovm_value::display_vocab::LFaceAttr::Fontset,
+            Value::string(name),
+        );
+    }
+}
+
+/// Resolve the fontset argument of Lisp `set-fontset-font`.
+///
+/// `nil` is the selected frame's automatic fontset when that frame has an
+/// opened GUI font. `t` and every other argument are unchanged. A TTY frame,
+/// or a GUI frame whose font is not open yet, leaves `nil` in place so
+/// [`resolve_fontset_name_arg`] still maps it to the default fontset. GNU
+/// signals "Can't use fontsets in non-GUI frames"; batch callers depend on
+/// the default mapping, so this function does not start signaling that error.
+pub fn fontset_arg_for_set_fontset_font(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    fontset: &Value,
+    frame: Option<&Value>,
+) -> Result<Value, Flow> {
+    if !fontset.is_nil() {
+        return Ok(*fontset);
+    }
+    let frame_id = crate::emacs_core::window_cmds::resolve_frame_id(
+        eval,
+        frame,
+        crate::emacs_core::window_cmds::FrameDomain::Live,
+    )?;
+    Ok(match ensure_frame_fontset(eval, frame_id) {
+        Some(name) => Value::string(name),
+        None => Value::NIL,
+    })
 }
 
 /// The Neomacs counterpart of GNU's `syms_of_fontset` (`src/fontset.c:2155`).

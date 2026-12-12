@@ -685,6 +685,16 @@ struct MetricsCacheKey {
     font_size_centipx: i32,
     device_scale_bits: u32,
     fontset_generation: u64,
+    /// The size is an already-opened object's pixel size (no rescale), not a
+    /// requested face/fontset size.
+    sizing_opened: bool,
+    /// The `face-font-rescale-alist` revision an *open* was performed under.
+    /// Only a cache of an open operation sets this: GNU re-runs
+    /// `font_open_for_lface` (`src/font.c`) on every `set-frame-font`, so a
+    /// changed alist must produce a fresh open even for an unchanged size.
+    /// Realized-face answers keep 0, because their opened font object does
+    /// not change when the variable does.
+    rescale_generation: u64,
 }
 
 #[derive(Debug, Clone)]
@@ -943,7 +953,23 @@ impl MetricsCacheKey {
             font_size_centipx: (font_size * 100.0) as i32,
             device_scale_bits: device_scale.get().to_bits(),
             fontset_generation,
+            sizing_opened: false,
+            rescale_generation: 0,
         }
+    }
+
+    fn with_sizing(mut self, sizing: FontSizingRequest) -> Self {
+        self.sizing_opened = sizing == FontSizingRequest::Opened;
+        self
+    }
+
+    /// Binds this cache entry to the `face-font-rescale-alist` revision it
+    /// opened under. Used by open operations, whose result is a function of
+    /// the rules; a realized face's font is an already-open object and does
+    /// not take this.
+    fn with_rescale_generation(mut self, generation: u64) -> Self {
+        self.rescale_generation = generation;
+        self
     }
 
     fn with_face_style(
@@ -976,6 +1002,7 @@ impl MetricsCacheKey {
             && self.italic == selection.slant.is_italic()
             && self.device_scale_bits == device_scale.get().to_bits()
             && self.fontset_generation == fontset_generation
+            && self.sizing_opened == (selection.sizing == FontSizingRequest::Opened)
             && self.fontset == crate::font::fallback_order::FaceFontsetId::default()
             && self.fontset_name.is_none()
             && self.foundry.as_deref() == foundry
@@ -1004,6 +1031,19 @@ struct CachedFaceMetricsSlot {
 
 const FACE_METRICS_MRU_CAP: usize = 8;
 
+/// Whether a size is an input to GNU `font_open_for_lface`, which applies
+/// `face-font-rescale-alist`, or the size of an object that is already open.
+///
+/// The distinction is load-bearing: `font-at`/layout pass a requested face or
+/// fontset size, while glyph text metrics re-resolve the family of an ALREADY
+/// opened object at that object's own pixel size. Applying the ratio twice
+/// would scale a rescaled font again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FontSizingRequest {
+    Requested,
+    Opened,
+}
+
 /// Effective face attributes after inheritance, inline faces, and buffer remapping.
 ///
 /// GNU `font_find_for_lface` uses this family for both ASCII and family-less
@@ -1019,6 +1059,7 @@ pub struct RealizedFaceFontSelection<'a> {
     slant: FontSlant,
     width: FontWidth,
     font_size: f32,
+    sizing: FontSizingRequest,
     /// Realized fontset. `new` uses the implicit face so callers that are
     /// not measuring a frame face keep one shared order.
     fontset: crate::font::fallback_order::FaceFontsetId,
@@ -1039,8 +1080,17 @@ impl<'a> RealizedFaceFontSelection<'a> {
             },
             width: FontWidth::Normal,
             font_size,
+            sizing: FontSizingRequest::Requested,
             fontset: crate::font::fallback_order::FaceFontsetId::default(),
         }
+    }
+
+    /// The size is the pixel size of an object that is already open, so
+    /// `font_open_for_lface` has run: do not apply the rescale ratio again.
+    #[doc(hidden)]
+    pub fn with_opened_size(mut self) -> Self {
+        self.sizing = FontSizingRequest::Opened;
+        self
     }
 
     pub fn with_foundry(mut self, foundry: Option<&'a str>) -> Self {
@@ -2501,7 +2551,11 @@ impl FontMetricsService {
             self.device_scale,
             generation,
         )
-        .with_face_style(foundry, slant, width);
+        .with_face_style(foundry, slant, width)
+        // GNU reopens the frame font on every `set-frame-font`
+        // (`x_new_font` -> `font_open_for_lface`), so a new
+        // `face-font-rescale-alist` must not reuse the previous open.
+        .with_rescale_generation(crate::font::rescale::captured_rules().generation());
         if let Some(cached) = self.opened_face_font_cache.get(&key) {
             return cached.clone();
         }
@@ -2533,6 +2587,26 @@ impl FontMetricsService {
         matched: &crate::font_backend::PlatformFontMatch,
         pixel_size: u32,
     ) -> Option<SelectedFontInfo> {
+        self.open_platform_match_font_with_sizing(matched, pixel_size, FontSizingRequest::Requested)
+    }
+
+    /// `open-font` on a listed entity. GNU `Fopen_font` passes its size to
+    /// `font_open_entity`, not `font_open_for_lface`, so
+    /// `face-font-rescale-alist` does not apply a second time.
+    pub fn open_platform_match_font_opened(
+        &mut self,
+        matched: &crate::font_backend::PlatformFontMatch,
+        pixel_size: u32,
+    ) -> Option<SelectedFontInfo> {
+        self.open_platform_match_font_with_sizing(matched, pixel_size, FontSizingRequest::Opened)
+    }
+
+    fn open_platform_match_font_with_sizing(
+        &mut self,
+        matched: &crate::font_backend::PlatformFontMatch,
+        pixel_size: u32,
+        sizing: FontSizingRequest,
+    ) -> Option<SelectedFontInfo> {
         let font_size = pixel_size.max(1) as f32;
         let family = matched.metadata.family.clone();
         let weight = matched.weight().unwrap_or(400);
@@ -2551,6 +2625,7 @@ impl FontMetricsService {
             weight,
             italic,
             font_size,
+            sizing,
         )?;
         if handle.font.identity != matched.identity {
             return None;
@@ -3894,6 +3969,27 @@ impl FontMetricsService {
         width: FontWidth,
         font_size: f32,
     ) -> Option<LayoutFontHandle> {
+        self.materialized_font_for_face_style_with_sizing(
+            family,
+            foundry,
+            weight,
+            slant,
+            width,
+            font_size,
+            FontSizingRequest::Requested,
+        )
+    }
+
+    fn materialized_font_for_face_style_with_sizing(
+        &mut self,
+        family: &str,
+        foundry: Option<&str>,
+        weight: u16,
+        slant: FontSlant,
+        width: FontWidth,
+        font_size: f32,
+        sizing: FontSizingRequest,
+    ) -> Option<LayoutFontHandle> {
         let family = if family.trim().is_empty() {
             "monospace"
         } else {
@@ -3922,6 +4018,7 @@ impl FontMetricsService {
             slant,
             width,
             font_size,
+            sizing,
             fontset: crate::font::fallback_order::FaceFontsetId::default(),
         };
         if let Some(idx) = self.face_metrics_mru.iter().position(|slot| {
@@ -3946,7 +4043,8 @@ impl FontMetricsService {
             self.device_scale,
             generation,
         )
-        .with_face_style(foundry, slant, width);
+        .with_face_style(foundry, slant, width)
+        .with_sizing(sizing);
         if let Some(cached) = self.resolved_face_font_cache.get(&key) {
             let result = cached.clone();
             let vertical = result
@@ -3969,6 +4067,7 @@ impl FontMetricsService {
             slant,
             width,
             font_size,
+            sizing,
             captured.as_ref().map(|(policy, _)| (policy, generation)),
         );
         self.resolved_face_font_cache
@@ -3994,6 +4093,7 @@ impl FontMetricsService {
         slant: FontSlant,
         width: FontWidth,
         font_size: f32,
+        sizing: FontSizingRequest,
         captured_policy: Option<(&super::policy::CapturedFontFamilyPolicy, u64)>,
     ) -> Option<LayoutFontHandle> {
         // The platform-selected file/index is the primary face identity.
@@ -4019,6 +4119,7 @@ impl FontMetricsService {
             weight,
             slant.is_italic(),
             font_size,
+            sizing,
         )
     }
 
@@ -4033,7 +4134,31 @@ impl FontMetricsService {
         weight: u16,
         italic: bool,
         font_size: f32,
+        sizing: FontSizingRequest,
     ) -> Option<LayoutFontHandle> {
+        // GNU `font_open_for_lface`: the requested pixel size is multiplied by
+        // `font_rescale_ratio (entity)` before opening. Every path that opens
+        // an entity (frame font, face font, fontset entry, `open-font`,
+        // `font-at`) reaches this one materialization point with its
+        // unscaled requested size, so the ratio is applied exactly once.
+        let font_size = match platform
+            .as_ref()
+            .filter(|_| sizing == FontSizingRequest::Requested)
+        {
+            Some(matched) => {
+                let view = crate::font::rescale::entity_view(
+                    &matched.metadata,
+                    self.font_resolver.backend_kind(),
+                );
+                crate::font::rescale::rescaled_layout_px(
+                    font_size,
+                    self.device_scale,
+                    &view,
+                    &crate::font::rescale::captured_rules(),
+                )
+            }
+            None => font_size,
+        };
         // GNU/Fontconfig's raw spacing code, carried into the opened font
         // object; captured before the match below consumes `platform`.
         let entity_spacing = platform
@@ -4567,13 +4692,14 @@ impl FontMetricsService {
         selection: RealizedFaceFontSelection<'_>,
     ) -> Option<LayoutFontHandle> {
         if ch.is_ascii() {
-            return self.materialized_font_for_face_style(
+            return self.materialized_font_for_face_style_with_sizing(
                 selection.family,
                 selection.foundry,
                 selection.weight,
                 selection.slant,
                 selection.width,
                 selection.font_size,
+                selection.sizing,
             );
         }
 
@@ -4581,13 +4707,14 @@ impl FontMetricsService {
         // symbol covered by this realized face's ASCII font stays on that font
         // before the base fontset is consulted.
         if self.symbol_font_policy.uses_primary_font_for(ch)
-            && let Some(primary) = self.materialized_font_for_face_style(
+            && let Some(primary) = self.materialized_font_for_face_style_with_sizing(
                 selection.family,
                 selection.foundry,
                 selection.weight,
                 selection.slant,
                 selection.width,
                 selection.font_size,
+                selection.sizing,
             )
             && self.materialized_font_has_char(&primary, ch)
         {
@@ -4673,7 +4800,7 @@ impl FontMetricsService {
     ) -> Option<LayoutFontHandle> {
         // A fontset `:size` opens this character's font at that pixel size.
         // The face size still selects the face's own font and the cache key.
-        let font_size = resolved.open_layout_px.unwrap_or(selection.font_size);
+        let mut font_size = resolved.open_layout_px.unwrap_or(selection.font_size);
         let spacing = resolved
             .platform
             .as_ref()
@@ -4697,6 +4824,27 @@ impl FontMetricsService {
                 resolved.weight,
                 font_size,
                 FontResolutionSource::FontsetFallback,
+            );
+        }
+        // GNU `font_open_for_lface` (`src/font.c`): a scalable entity opens at
+        // `size * font_rescale_ratio (entity)`. A fixed-size bitmap takes the
+        // branch above, where GNU keeps the entity's own size. `Opened` means
+        // the caller already carries an opened pixel size (glyph metrics of an
+        // opened font object), which is final. The scaled size is the open's
+        // identity, so the interned cache below reopens when the rules change
+        // back: the requested 13 px and the opened 19 px are different keys.
+        if selection.sizing == FontSizingRequest::Requested
+            && let Some(matched) = resolved.platform.as_ref()
+        {
+            let view = crate::font::rescale::entity_view(
+                &matched.metadata,
+                self.font_resolver.backend_kind(),
+            );
+            font_size = crate::font::rescale::rescaled_layout_px(
+                font_size,
+                self.device_scale,
+                &view,
+                &crate::font::rescale::captured_rules(),
             );
         }
         let fast_cache_key = resolved
@@ -6222,6 +6370,7 @@ impl FontMetricsService {
             slant,
             width,
             font_size,
+            sizing: FontSizingRequest::Requested,
             fontset: crate::font::fallback_order::FaceFontsetId::default(),
         };
         if let Some(idx) = self.face_metrics_mru.iter().position(|slot| {
@@ -6306,6 +6455,7 @@ impl FontMetricsService {
             slant: selection.slant,
             width: selection.width,
             font_size: selection.font_size,
+            sizing: selection.sizing,
             fontset: crate::font::fallback_order::FaceFontsetId::default(),
         };
         // Fast path: check `face_metrics_mru` first to avoid allocating a

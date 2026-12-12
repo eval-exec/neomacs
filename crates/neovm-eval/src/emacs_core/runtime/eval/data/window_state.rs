@@ -3958,6 +3958,19 @@ pub enum FramePointerVisibility {
     Invisible,
 }
 
+/// The automatic fontset GNU `fontset_from_font` installs for one opened frame font.
+///
+/// `name` and `font` are one fact: the XLFD name and the opened font that
+/// produced it. A frame cannot advertise a fontset whose font was never recorded.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FrameFontset {
+    /// `Ffont_xlfd_name` of the font spec with its registry replaced by the alias.
+    pub name: String,
+    /// Downcased `name|registry` of that opened font. The same identity reuses
+    /// this fontset instead of wiping entries added with `set-fontset-font`.
+    pub font: String,
+}
+
 /// A frame (top-level window/screen).
 pub struct Frame {
     /// GNU `f->change_stamp`: the epoch bumped each time the window change
@@ -3987,6 +4000,9 @@ pub struct Frame {
     /// which makes that immediate realization non-forcing and the next
     /// redisplay realization forcing.
     pub default_face_done: bool,
+    /// This frame's automatic fontset (`fontset_from_font`). Absent on a TTY
+    /// frame and until the frame font is an opened font object.
+    pub frame_fontset: Option<FrameFontset>,
     /// GNU `struct frame.icon_name`: explicit icon name, or nil.
     pub icon_name: Value,
     /// GNU `struct frame.focus_frame`: frame receiving this frame's keystrokes,
@@ -8371,6 +8387,7 @@ impl Frame {
             explicit_name: false,
             explicit_default_font_attrs: 0,
             default_face_done: false,
+            frame_fontset: None,
             icon_name: Value::NIL,
             focus_frame: Value::NIL,
             parent_frame: Value::NIL,
