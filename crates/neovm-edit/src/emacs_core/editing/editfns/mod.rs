@@ -238,6 +238,55 @@ pub fn replace_buffer_emacs_byte_range_lisp_string<H: crate::emacs_core::edit_ho
     Ok(())
 }
 
+/// [`replace_buffer_emacs_byte_range_lisp_string`] for a replacement that the
+/// caller holds as a rooted Lisp [`Value`].
+///
+/// The plain version reads `&LispString` after `PendingTextEdit::prepare`,
+/// which runs `before-change-functions`; a Rust-owned string's interval plists
+/// are not roots, so a `garbage-collect` there could corrupt the replacement
+/// properties. This variant roots the value for the whole edit and takes the
+/// borrow only after the hooks, as GNU's conservatively scanned C frame allows
+/// (`replace_range`, insdel.c:1502-1513). Coding conversions reach the in-place
+/// branch with exactly that hazard.
+pub fn replace_buffer_emacs_byte_range_lisp_string_rooted<
+    H: crate::emacs_core::edit_host::EditHost,
+>(
+    host: &mut H,
+    buffer_id: crate::buffer::BufferId,
+    byte_range: EmacsByteRange,
+    replacement: Value,
+) -> Result<(), Flow> {
+    let range = buffer_edit_range_for_byte_range_in_manager(
+        &host.edit_and_vars().0.buffers,
+        buffer_id,
+        byte_range,
+    )?;
+    let pending = PendingTextEdit::new(range, RemeasureRule::ReplaceRange);
+    let roots = host.save_specpdl_roots();
+    host.push_specpdl_root(replacement);
+    let result = (|| {
+        let Some(prepared) = pending.prepare(host)? else {
+            return Ok(());
+        };
+        let replacement = replacement.as_lisp_string().ok_or_else(|| {
+            signal(
+                LispCondition::WrongTypeArgument,
+                vec![Value::symbol("stringp"), replacement],
+            )
+        })?;
+        let new_extent = prepared
+            .lease(&mut host.edit_and_vars().0.buffers)
+            .and_then(|lease| lease.replace(replacement))
+            .ok_or_else(|| signal("error", vec![Value::string("Selecting deleted buffer")]))?;
+        signal_after_text_change(
+            host,
+            crate::buffer::TextChange::new(prepared.range(), new_extent),
+        )
+    })();
+    host.restore_specpdl_roots(roots);
+    result
+}
+
 pub(crate) fn text_change_for_replacement_in_manager(
     buffers: &BufferManager,
     buffer_id: crate::buffer::BufferId,
@@ -1384,13 +1433,23 @@ impl ModificationLease {
         crate::emacs_core::marker::unchain_marker(buffers, &end);
     }
 
-    /// Insert `text` into `buffer_id` the way `decode_coding_object` inserts
+    /// Insert `payload` into `buffer_id` the way `decode_coding_object` inserts
     /// into a different buffer. An empty string still runs both hooks and
     /// still barfs when the buffer is read-only.
+    ///
+    /// `payload` is the decoded heap string as a Lisp [`Value`], not a
+    /// `&LispString`. The before-change step below runs arbitrary Lisp, and
+    /// the collector is precise with no stack scan
+    /// (`neovm-core/src/tagged/CONCURRENT_GC.md` §595), so a Rust-owned
+    /// `LispString` and its interval plists would not survive a
+    /// `garbage-collect` in a hook. Rooting the `Value` for the whole lease and
+    /// taking the `&LispString` only after the hooks reproduces GNU, whose C
+    /// frame is scanned conservatively (`copy_text`, insdel.c:1053;
+    /// `string_intervals`, :1093).
     pub fn insert_coding_gap<H: crate::emacs_core::edit_host::EditHost>(
         host: &mut H,
         buffer_id: crate::buffer::BufferId,
-        text: &LispString,
+        payload: Value,
     ) -> Result<(), Flow> {
         // GNU reads `Vdeactivate_mark` at entry, in the caller's buffer, and
         // writes it back with the destination current (coding.c:8081/8260,
@@ -1398,6 +1457,8 @@ impl ModificationLease {
         // own value.
         let saved_mark = host.visible_variable_value_or_nil(deactivate_mark_symbol());
         let saved_current = host.edit_and_vars().0.buffers.current_buffer_id();
+        let roots = host.save_specpdl_roots();
+        host.push_specpdl_root(payload);
         let result = (|| {
             host.set_current_buffer_unrecorded(buffer_id)?;
             let byte_pos = host
@@ -1416,35 +1477,45 @@ impl ModificationLease {
                 .get(buffer_id)
                 .map(|buffer| buffer.point_anchor())
                 .ok_or_else(|| signal("error", vec![Value::string("Selecting deleted buffer")]))?;
-            if !text.is_empty() {
-                host.edit_and_vars()
-                    .0
-                    .buffers
-                    .insert_lisp_string_into_buffer(buffer_id, text)
-                    .ok_or_else(|| {
-                        signal("error", vec![Value::string("Selecting deleted buffer")])
-                    })?;
-                // insert_from_gap leaves PT at the insertion position when the
-                // gap was already there (insdel.c:1197). The storage insert
-                // advances point; put it back before after-change-functions.
-                host.edit_and_vars()
-                    .0
-                    .buffers
-                    .set_buffer_point_anchor(buffer_id, at)
-                    .ok_or_else(|| {
-                        signal("error", vec![Value::string("Selecting deleted buffer")])
-                    })?;
-            }
+            // Take the borrow after the safepoint, use it only across native
+            // storage code, and drop it before the after-change hooks run.
+            let inserted_chars = {
+                let text = payload.as_lisp_string().ok_or_else(|| {
+                    signal("error", vec![Value::string("Selecting deleted buffer")])
+                })?;
+                if !text.is_empty() {
+                    host.edit_and_vars()
+                        .0
+                        .buffers
+                        .insert_lisp_string_into_buffer(buffer_id, text)
+                        .ok_or_else(|| {
+                            signal("error", vec![Value::string("Selecting deleted buffer")])
+                        })?;
+                    // insert_from_gap leaves PT at the insertion position when
+                    // the gap was already there (insdel.c:1197). The storage
+                    // insert advances point; put it back before
+                    // after-change-functions.
+                    host.edit_and_vars()
+                        .0
+                        .buffers
+                        .set_buffer_point_anchor(buffer_id, at)
+                        .ok_or_else(|| {
+                            signal("error", vec![Value::string("Selecting deleted buffer")])
+                        })?;
+                }
+                text.schars()
+            };
             host.set_current_buffer_unrecorded(buffer_id)?;
             signal_after_change_chars(
                 host,
                 at.char_pos(),
                 CharLen::ZERO,
-                CharLen::new(text.schars()),
+                CharLen::new(inserted_chars),
             )?;
             host.set_variable(Value::from_sym_id(deactivate_mark_symbol()), saved_mark)?;
             Ok(())
         })();
+        host.restore_specpdl_roots(roots);
         if let Some(saved) = saved_current {
             host.restore_current_buffer_if_live(saved);
         }

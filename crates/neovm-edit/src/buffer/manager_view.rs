@@ -539,7 +539,6 @@ impl<'a> BufferManagerMut<'a> {
     }
 
     #[inline]
-    #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn insert_lisp_string_into_buffer(
         &mut self,
         id: BufferId,
@@ -554,7 +553,6 @@ impl<'a> BufferManagerMut<'a> {
     }
 
     #[inline]
-    #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn insert_lisp_string_into_buffer_before_markers(
         &mut self,
         id: BufferId,

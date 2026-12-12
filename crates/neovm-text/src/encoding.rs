@@ -2122,7 +2122,7 @@ fn transformed_region_string_in_context<H: TextHost>(
 fn insert_coding_result<H: TextHost>(
     ctx: &mut H,
     buffer_id: neovm_edit::buffer::BufferId,
-    text: &neovm_value::heap_types::LispString,
+    text: Value,
 ) -> Result<(), neovm_value::error::Flow> {
     // GNU `decode_coding_object`/`encode_coding_object` set `coding->dst_multibyte`
     // from the destination buffer's `enable-multibyte-characters` (coding.c:8144-8145),
@@ -2131,15 +2131,31 @@ fn insert_coding_result<H: TextHost>(
     // (coding.c:7060-7064). Reconcile here so every buffer destination caller
     // (`decode-coding-string`, `encode-coding-string`, `decode-coding-region`,
     // `encode-coding-region`) shares one seam.
+    //
+    // `text` is the converted heap string as a Lisp `Value`; the caller keeps it
+    // rooted for this call. Building `stored` copies it, and the lease roots
+    // that copy across the before-change hooks.
     let target_multibyte = ctx
         .buffers()
         .get(buffer_id)
         .ok_or_else(|| signal("error", vec![Value::string("Selecting deleted buffer")]))?
         .get_multibyte();
-    let stored = coding_result_for_buffer_multibyte(text, target_multibyte);
+    let stored = {
+        let source = text.as_lisp_string().ok_or_else(|| {
+            signal(
+                neovm_value::error::LispCondition::WrongTypeArgument,
+                vec![Value::symbol("stringp"), text],
+            )
+        })?;
+        coding_result_for_buffer_multibyte(source, target_multibyte)
+    };
     // Gap insert: hooks see BEG = END = the post-callback point, after-change
     // runs with point still there, and an empty result still notifies.
-    neovm_edit::emacs_core::editfns::ModificationLease::insert_coding_gap(ctx, buffer_id, &stored)
+    neovm_edit::emacs_core::editfns::ModificationLease::insert_coding_gap(
+        ctx,
+        buffer_id,
+        Value::heap_string(stored),
+    )
 }
 
 fn coding_string_destination(
@@ -7449,10 +7465,14 @@ fn builtin_coding_string_in_context_body<H: TextHost>(
         }
         return Ok(result);
     };
-    let result_text = result
+    // Read the character count before any hook runs. `result` is the Lisp
+    // object; keep it rooted for the insert below instead of cloning it into a
+    // Rust-owned `LispString`, whose interval plists a `garbage-collect` in a
+    // change hook could collect.
+    let fallback_chars = result
         .as_lisp_string()
         .expect("string validated above")
-        .clone();
+        .schars();
     if let Some(MuleDestination::Written(written)) = run.mule_destination.take() {
         written.finish(ctx, false)?;
         if entry.reports_coding_result() {
@@ -7462,8 +7482,7 @@ fn builtin_coding_string_in_context_body<H: TextHost>(
             );
         }
         return Ok(Value::fixnum(
-            run.produced_chars()
-                .unwrap_or_else(|| result_text.schars() as i64),
+            run.produced_chars().unwrap_or(fallback_chars as i64),
         ));
     }
     if ctx.buffers().get(buffer_id).is_none() {
@@ -7472,7 +7491,8 @@ fn builtin_coding_string_in_context_body<H: TextHost>(
             vec![Value::string("Selecting deleted buffer")],
         ));
     }
-    insert_coding_result(ctx, buffer_id, &result_text)?;
+    let result_root = neovm_value::error::RetainedLispValue::from(result);
+    insert_coding_result(ctx, buffer_id, result)?;
     // Hooks and a read-only barf must observe the previous value
     // (coding.c:9643-9644). Publish only after the insertion returns.
     if entry.reports_coding_result() {
@@ -7481,9 +7501,8 @@ fn builtin_coding_string_in_context_body<H: TextHost>(
             Value::from_sym_id(reported_coding.symbol()),
         );
     }
-    let produced_chars = run
-        .produced_chars()
-        .unwrap_or_else(|| result_text.schars() as i64);
+    let produced_chars = run.produced_chars().unwrap_or(fallback_chars as i64);
+    drop(result_root);
     Ok(Value::fixnum(produced_chars))
 }
 
@@ -8351,7 +8370,11 @@ fn builtin_coding_region<H: TextHost>(
             return Err(flow);
         }
     };
-    let result_text = result
+    // Keep the converted Lisp object rooted for the whole function instead of
+    // cloning it into a Rust-owned `LispString`. Both branches below run change
+    // hooks that can `garbage-collect`; a hook must not be able to collect the
+    // text or its interval plists.
+    let result_chars = result
         .as_lisp_string()
         .ok_or_else(|| {
             signal(
@@ -8359,7 +8382,8 @@ fn builtin_coding_region<H: TextHost>(
                 vec![Value::symbol("stringp"), result],
             )
         })?
-        .clone();
+        .schars();
+    let _result_root = neovm_value::error::RetainedLispValue::from(result);
     // `last-coding-system-used' is NOT re-set here.  GNU's `code_convert_region`
     // records `CODING_ID_NAME (coding.id)` (src/coding.c:9497) -- the coding
     // system as the conversion left it, which for an undecided end-of-line type
@@ -8383,16 +8407,20 @@ fn builtin_coding_region<H: TextHost>(
                 .get(current_id)
                 .map(|buf| buf.get_multibyte())
                 .unwrap_or(true);
-            let stored = coding_result_for_buffer_multibyte(&result_text, target_multibyte);
+            let stored = coding_result_for_buffer_multibyte(
+                result.as_lisp_string().expect("string validated above"),
+                target_multibyte,
+            );
             // In-place point restoration uses buffer position units (bytes in a
             // unibyte buffer, chars in a multibyte buffer — GNU `src/coding.c:8228-8233`),
             // while `code_convert_region` returns `coding.produced_char` (decoded/encoded
             // character count, `src/coding.c:9497-9499`).
+            let stored_chars = stored.schars() as i64;
             let inserted_units = match direct_written.as_ref() {
                 Some(written) => written.storage_units(ctx)?,
-                None => stored.schars() as i64,
+                None => stored_chars,
             };
-            let produced_chars = hook_produced_chars.unwrap_or_else(|| result_text.schars() as i64);
+            let produced_chars = hook_produced_chars.unwrap_or(result_chars as i64);
             // Capture point geometry BEFORE the replacement so we can mirror
             // GNU's in-place point restoration (coding.c
             // `decode_coding_object`/`encode_coding_object`, the `saved_pt >= 0`
@@ -8419,11 +8447,11 @@ fn builtin_coding_region<H: TextHost>(
             if let Some(written) = direct_written {
                 written.finish(ctx, false)?;
             } else {
-                neovm_edit::emacs_core::editfns::replace_buffer_emacs_byte_range_lisp_string(
+                neovm_edit::emacs_core::editfns::replace_buffer_emacs_byte_range_lisp_string_rooted(
                     ctx,
                     current_id,
                     EmacsByteRange::new(EmacsBytePos::new(start_byte), EmacsBytePos::new(end_byte)),
-                    &stored,
+                    Value::heap_string(stored),
                 )?;
             }
             // GNU restores PT after replacing the region in place:
@@ -8456,7 +8484,7 @@ fn builtin_coding_region<H: TextHost>(
             let inserted = if let Some(written) = direct_written {
                 written.finish(ctx, false)?;
                 Ok(Value::fixnum(
-                    hook_produced_chars.unwrap_or_else(|| result_text.schars() as i64),
+                    hook_produced_chars.unwrap_or(result_chars as i64),
                 ))
             } else if ctx.buffers().get(buffer_id).is_none() {
                 Err(signal(
@@ -8464,9 +8492,8 @@ fn builtin_coding_region<H: TextHost>(
                     vec![Value::string("Selecting deleted buffer")],
                 ))
             } else {
-                let produced_chars =
-                    hook_produced_chars.unwrap_or_else(|| result_text.schars() as i64);
-                insert_coding_result(ctx, buffer_id, &result_text)?;
+                let produced_chars = hook_produced_chars.unwrap_or(result_chars as i64);
+                insert_coding_result(ctx, buffer_id, result)?;
                 Ok(Value::fixnum(produced_chars))
             };
             if inserted.is_ok() {
