@@ -16,6 +16,10 @@ fn git(directory: &std::path::Path, arguments: &[&str]) {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn git_metadata_watch_paths_are_absolute_and_worktree_aware() {
     let workspace_tmp = crate::workspace_root().join("tmp");
     fs::create_dir_all(&workspace_tmp).expect("create workspace-local test scratch root");

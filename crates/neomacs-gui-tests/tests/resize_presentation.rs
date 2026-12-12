@@ -53,6 +53,10 @@ impl ResizeScenario {
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn run_resize_test(scenario: ResizeScenario) {
     if !x11_backend_requested() {
         return;
@@ -478,6 +482,10 @@ fn wait_for_resized_mode_line(
 /// rows.  Include the host's font directories but assign the rasterization
 /// properties explicitly.  `XDG_CACHE_HOME` keeps fontconfig's cache inside
 /// the test's artifact directory so no host cache state is consulted.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn pin_font_rendering(artifact_root: &Path) -> (PathBuf, PathBuf) {
     let fontconfig = artifact_root.join("resize-fonts.conf");
     let cache = artifact_root.join("fontconfig-cache");

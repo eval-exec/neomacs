@@ -567,6 +567,10 @@ fn every_workspace_package_has_one_predictable_home_under_crates() {
 
 #[test]
 #[cfg(unix)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn doom_install_contract_uses_neomacs_in_an_isolated_home() {
     use std::os::unix::fs::PermissionsExt;
 
@@ -929,6 +933,10 @@ fn windows_installer_removes_the_previous_owned_payload_before_replacement() {
 
 #[test]
 #[cfg(unix)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn windows_uninstall_manifest_names_only_packaged_files_and_empty_directories() {
     let repo_root = repository_root();
     let fixture = test_temp_dir();
@@ -964,6 +972,10 @@ fn windows_uninstall_manifest_names_only_packaged_files_and_empty_directories() 
 
 #[test]
 #[cfg(unix)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn windows_gstreamer_packager_accepts_official_pango_runtime_shape() {
     let repo_root = repository_root();
     let fixture = test_temp_dir();
@@ -1560,6 +1572,10 @@ fn usage_places_preloaded_lisp_compile_before_final_pdump() {
 /// file is rewritten, an identical one is left alone (and reported as not
 /// rewritten, so the pipeline only prints its INFO line when it acted).
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn tracked_ldefs_boot_restore_rewrites_only_a_changed_file() {
     let tempdir = test_temp_dir();
     let path = tempdir.join("ldefs-boot.el");
@@ -1577,6 +1593,10 @@ fn tracked_ldefs_boot_restore_rewrites_only_a_changed_file() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn parse_preloaded_lisp_sources_matches_gnu_lisp_mk_shape() {
     let tempdir = test_temp_dir();
     let lisp_root = tempdir.join("lisp");
@@ -1612,6 +1632,10 @@ fn parse_preloaded_lisp_sources_matches_gnu_lisp_mk_shape() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn preloaded_characters_dependencies_match_gnu_makefile_rule() {
     let tempdir = test_temp_dir();
     let lisp_root = tempdir.join("lisp");
@@ -1629,6 +1653,10 @@ fn preloaded_characters_dependencies_match_gnu_makefile_rule() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn bytecode_rebuild_with_dependencies_follows_newer_dependency_elc() {
     let tempdir = test_temp_dir();
     let source = tempdir.join("characters.el");
@@ -1645,6 +1673,10 @@ fn bytecode_rebuild_with_dependencies_follows_newer_dependency_elc() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn check_reports_missing_bytecode() {
     let (root, lisp) = check_fixture("COMPILE_FIRST =\nMAIN_FIRST =\n");
     write_fresh_elc(&lisp.join("loadup.el"));
@@ -1658,6 +1690,10 @@ fn check_reports_missing_bytecode() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn check_fresh_tree_has_no_work() {
     let (root, lisp) = check_fixture("COMPILE_FIRST =\nMAIN_FIRST =\n");
     write_fresh_elc(&lisp.join("loadup.el"));
@@ -1678,6 +1714,10 @@ fn check_fresh_tree_has_no_work() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn check_propagates_rebuild_to_transitive_dependents() {
     let (root, lisp) = check_fixture(
         "COMPILE_FIRST =\nMAIN_FIRST =\n\
@@ -1706,6 +1746,10 @@ fn check_propagates_rebuild_to_transitive_dependents() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn check_compile_main_dependency_rule_selects_a_fresh_compile_first_source() {
     let (root, lisp) = check_fixture(
         "COMPILE_FIRST = $(lisp)/emacs-lisp/foo.elc\n\
@@ -1738,6 +1782,10 @@ fn check_compile_main_dependency_rule_selects_a_fresh_compile_first_source() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn check_keeps_a_fresh_source_when_dependency_bytecode_is_older() {
     let (root, lisp) = check_fixture(
         "COMPILE_FIRST = $(lisp)/emacs-lisp/foo.elc\n\
@@ -1788,6 +1836,10 @@ fn check_reports_a_dangling_subdirs_symlink() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn check_reports_stale_leim_generation_and_its_bytecode() {
     let (root, lisp) = check_fixture("COMPILE_FIRST =\nMAIN_FIRST =\n");
     write_fresh_elc(&lisp.join("loadup.el"));
@@ -1814,6 +1866,10 @@ fn check_reports_stale_leim_generation_and_its_bytecode() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn check_reports_a_generated_output_missing_from_the_tree() {
     let (root, lisp) = check_fixture("COMPILE_FIRST =\nMAIN_FIRST =\n");
     write_fresh_elc(&lisp.join("loadup.el"));
@@ -1831,6 +1887,10 @@ fn check_reports_a_generated_output_missing_from_the_tree() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn check_reports_leim_list_when_a_dictionary_changes() {
     let (root, lisp) = check_fixture("COMPILE_FIRST =\nMAIN_FIRST =\n");
     write_fresh_elc(&lisp.join("loadup.el"));
@@ -1870,6 +1930,10 @@ fn check_reports_leim_list_when_a_dictionary_changes() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn check_leim_converter_is_a_prerequisite() {
     let (root, lisp) = check_fixture("COMPILE_FIRST =\nMAIN_FIRST =\n");
     write_fresh_elc(&lisp.join("loadup.el"));
@@ -1894,6 +1958,10 @@ fn check_leim_converter_is_a_prerequisite() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn check_leim_list_updater_is_a_prerequisite() {
     let (root, lisp) = check_fixture("COMPILE_FIRST =\nMAIN_FIRST =\n");
     write_fresh_elc(&lisp.join("loadup.el"));
@@ -1925,6 +1993,10 @@ fn check_leim_list_updater_is_a_prerequisite() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn loaddefs_contents_find_a_removed_source() {
     let tempdir = test_temp_dir();
     fs::write(tempdir.join("present.el"), "").unwrap();
@@ -1943,6 +2015,10 @@ fn loaddefs_contents_find_a_removed_source() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn loaddefs_files_with_missing_sources_find_the_generated_file() {
     let (root, lisp) = check_fixture("COMPILE_FIRST =\nMAIN_FIRST =\n");
     write_fresh_elc(&lisp.join("loadup.el"));
@@ -1970,6 +2046,10 @@ fn loaddefs_files_with_missing_sources_find_the_generated_file() {
 /// not `<dir>/loaddefs.el` (`cl-loaddefs.el`, `calc-loaddefs.el`, ...).  It
 /// records the same sections and must be scanned too.
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn loaddefs_files_with_missing_sources_scan_named_secondary_outputs() {
     let (root, lisp) = check_fixture("COMPILE_FIRST =\nMAIN_FIRST =\n");
     write_fresh_elc(&lisp.join("loadup.el"));
@@ -1999,6 +2079,10 @@ fn loaddefs_files_with_missing_sources_scan_named_secondary_outputs() {
 /// recorded source must therefore force the full-regeneration path by
 /// removing the primary sources, while secondary seeds and bytecode stay.
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn incremental_missing_source_forces_full_regeneration_without_touching_bytecode() {
     let repo = test_temp_dir();
     let lisp = repo.join("lisp");
@@ -2079,6 +2163,10 @@ fn incremental_missing_source_forces_full_regeneration_without_touching_bytecode
 /// for the deleted source would survive the full regeneration.  The
 /// post-generation sweep must remove it while keeping healthy outputs.
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn incremental_cleanup_removes_secondary_outputs_still_recording_a_removed_source() {
     let (root, lisp) = check_fixture("COMPILE_FIRST =\nMAIN_FIRST =\n");
     write_fresh_elc(&lisp.join("loadup.el"));
@@ -2140,6 +2228,10 @@ fn leim_list_generation_prefers_newer_sources_before_loading_quail() {
 /// append on the next incremental run.  The failure must remove it.
 #[cfg(unix)]
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn failed_leim_list_generation_removes_the_partial_output() {
     use std::os::unix::fs::PermissionsExt;
 
@@ -2185,6 +2277,10 @@ fn failed_leim_list_generation_removes_the_partial_output() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn check_custom_finder_follows_gnu_file_presence() {
     let (root, lisp) = check_fixture("COMPILE_FIRST =\nMAIN_FIRST =\n");
     write_fresh_elc(&lisp.join("loadup.el"));
@@ -2217,6 +2313,10 @@ fn check_custom_finder_follows_gnu_file_presence() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn check_reports_stale_semantic_grammar() {
     let (root, lisp) = check_fixture("COMPILE_FIRST =\nMAIN_FIRST =\n");
     write_fresh_elc(&lisp.join("loadup.el"));
@@ -2236,6 +2336,10 @@ fn check_reports_stale_semantic_grammar() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn check_reports_leim_list_regeneration() {
     let (root, lisp) = check_fixture("COMPILE_FIRST =\nMAIN_FIRST =\n");
     write_fresh_elc(&lisp.join("loadup.el"));
@@ -2267,6 +2371,10 @@ fn check_reports_subdirs_drift_and_round_trips_through_update() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn parse_compile_first_skips_native_entries_by_default() {
     let tempdir = test_temp_dir();
     let lisp_root = tempdir.join("lisp");
@@ -2287,6 +2395,10 @@ endif
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn parse_compile_first_includes_native_entries_when_enabled() {
     let tempdir = test_temp_dir();
     let lisp_root = tempdir.join("lisp");
@@ -2469,6 +2581,10 @@ fn compile_main_rebuild_closure_follows_gnu_make_prerequisites() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn compile_main_sources_needing_rebuild_follows_newer_prerequisite_elc() {
     let tempdir = test_temp_dir();
     let lisp_root = tempdir.join("lisp");
@@ -2505,6 +2621,10 @@ fn compile_main_sources_needing_rebuild_follows_newer_prerequisite_elc() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn generated_lisp_bytecode_files_collects_nested_elc_files() {
     let tempdir = test_temp_dir();
     let lisp_root = tempdir.join("lisp");
@@ -2743,6 +2863,10 @@ fn update_subdirs_file_matches_gnu_script_order_and_filters() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn update_subdirs_file_removes_stale_file_when_no_subdirs_remain() {
     let tempdir = test_temp_dir();
     let lisp_root = tempdir.join("lisp");
@@ -2759,6 +2883,10 @@ fn update_subdirs_file_removes_stale_file_when_no_subdirs_remain() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn compile_main_sources_follow_gnu_no_byte_compile_filter() {
     let tempdir = test_temp_dir();
     let lisp_root = tempdir.join("lisp");
@@ -3210,6 +3338,10 @@ plain-entry
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn executable_fingerprint_patch_is_idempotent() {
     let tempdir = test_temp_dir();
     let binary = tempdir.join("neomacs");
@@ -3231,6 +3363,10 @@ fn executable_fingerprint_patch_is_idempotent() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn executable_fingerprint_patches_all_records() {
     let tempdir = test_temp_dir();
     let binary = tempdir.join("neomacs");
@@ -3253,6 +3389,10 @@ fn executable_fingerprint_patches_all_records() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn executable_role_copy_replaces_existing_file() {
     let tempdir = test_temp_dir();
     let source = tempdir.join("neomacs");
@@ -3267,6 +3407,10 @@ fn executable_role_copy_replaces_existing_file() {
 
 #[cfg(unix)]
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn executable_role_copy_breaks_existing_hardlink() {
     let tempdir = test_temp_dir();
     let source = tempdir.join("neomacs");
@@ -3304,6 +3448,10 @@ fn cargo_program_uses_path_lookup() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn resolve_program_on_path_returns_absolute_path_from_path() {
     let tempdir = test_temp_dir();
     let bin = tempdir.join("bin");
@@ -3442,6 +3590,10 @@ fn unidata_generator_args_use_gnu_batch_shape() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn generated_unidata_source_files_match_gnu_gen_clean_shape() {
     let tempdir = test_temp_dir();
     let repo = tempdir.join("repo");
@@ -3561,6 +3713,10 @@ fn motion_parity_repo_root() -> PathBuf {
 
 #[test]
 #[cfg(unix)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn motion_parity_compare_refuses_two_sweeps_of_different_frames() {
     let fixture = test_temp_dir();
     let wide = fixture.join("gnu-160.txt");
@@ -3588,6 +3744,10 @@ fn motion_parity_compare_refuses_two_sweeps_of_different_frames() {
 
 #[test]
 #[cfg(unix)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn motion_parity_compare_allows_a_geometry_mismatch_only_when_asked() {
     let fixture = test_temp_dir();
     let wide = fixture.join("gnu-160.txt");
@@ -3614,6 +3774,10 @@ fn motion_parity_compare_allows_a_geometry_mismatch_only_when_asked() {
 
 #[test]
 #[cfg(unix)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn motion_parity_compare_headline_carries_the_frame_it_measured() {
     let fixture = test_temp_dir();
     let gnu = fixture.join("gnu.txt");
@@ -3640,6 +3804,10 @@ fn motion_parity_compare_headline_carries_the_frame_it_measured() {
 
 #[test]
 #[cfg(unix)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn motion_parity_compare_refuses_when_the_two_editors_describe_different_windows() {
     let fixture = test_temp_dir();
     let gnu = fixture.join("gnu.txt");
@@ -3815,6 +3983,10 @@ fn motion_parity_sweep_publishes_every_documented_geometry() {
 
 #[test]
 #[cfg(unix)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn motion_parity_compare_refuses_a_sweep_that_did_not_write_its_probes() {
     // The most dangerous answer a comparator can give is a perfect one taken
     // from nothing.  Two empty files used to score `divergent=0' with exit 0,
@@ -3891,6 +4063,10 @@ fn motion_parity_audit_stamps_the_frame_and_the_window_height() {
 
 /// A minimal Lisp tree for `--check`: `lisp/Makefile.in`, `lisp/loadup.el`,
 /// and whatever sources the test adds under `lisp/`.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn check_fixture(makefile: &str) -> (TestScratchDir, PathBuf) {
     let root = test_temp_dir();
     let lisp = root.join("lisp");
@@ -3913,6 +4089,10 @@ fn write_fresh_elc(source: &Path) {
     write_elc_newer_than(source, source);
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn write_file_newer_than(path: &Path, contents: &str, older: &Path) {
     let older_mtime = fs::metadata(older).unwrap().modified().unwrap();
     for attempt in 0..200 {
@@ -3934,6 +4114,10 @@ fn test_temp_dir() -> TestScratchDir {
         .expect("create xtask test scratch")
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn write_elc_newer_than(source: &Path, older: &Path) {
     let older_mtime = fs::metadata(older).unwrap().modified().unwrap();
     let elc = source.with_extension("elc");
@@ -3972,6 +4156,10 @@ fn write_elc_newer_than(source: &Path, older: &Path) {
 /// every `.el` under the tree and undoes the timestamp on any whose content is
 /// unchanged, so a generator added later is covered without being registered.
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn regenerating_a_lisp_source_with_identical_bytes_does_not_age_its_bytecode() {
     let root = test_temp_dir();
     let lisp = root.join("lisp");
@@ -4066,6 +4254,10 @@ fn regenerating_a_lisp_source_with_identical_bytes_does_not_age_its_bytecode() {
 /// The capture reads the whole tree, not a registry, so a generated file
 /// nobody listed is still covered.
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn the_mtime_capture_covers_every_el_under_the_tree_and_no_elc() {
     let root = test_temp_dir();
     let lisp = root.join("lisp");
@@ -4139,6 +4331,10 @@ fn stale_bytecode_count(root: &Path) -> usize {
 ///
 /// RED before ledger 207.
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn a_no_byte_compile_run_deletes_no_bytecode_it_will_not_put_back() {
     let repo = test_temp_dir();
     let lisp = repo.join("lisp");
@@ -4229,6 +4425,10 @@ fn a_no_byte_compile_run_deletes_no_bytecode_it_will_not_put_back() {
 /// Green before ledger 207 -- it states the behaviour the guard must not
 /// break, and without it "never delete anything" would satisfy both.
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn a_recompiling_run_clears_primary_but_keeps_secondary_loaddefs_bytecode() {
     let repo = test_temp_dir();
     let lisp = repo.join("lisp");
@@ -4305,6 +4505,10 @@ fn a_recompiling_run_clears_primary_but_keeps_secondary_loaddefs_bytecode() {
 ///
 /// RED before the loaddefs lifecycle fix.
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn full_loaddefs_regeneration_keeps_secondary_bootstrap_seeds_loadable() {
     let repo = test_temp_dir();
     let lisp = repo.join("lisp");
@@ -4369,6 +4573,10 @@ fn full_loaddefs_regeneration_keeps_secondary_bootstrap_seeds_loadable() {
 ///
 /// RED before ledger 207: the module did not exist.
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn compile_main_reads_gnus_rule_from_the_shared_module() {
     use compile_main_rule::BytecodeCoverage;
 
@@ -4471,6 +4679,10 @@ fn motion_parity_delta_output(output: &std::process::Output) -> String {
 
 #[test]
 #[cfg(unix)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn motion_parity_delta_refuses_a_sweep_that_wrote_nothing() {
     let fixture = test_temp_dir();
     let before_gnu = fixture.join("before-gnu.txt");
@@ -4507,6 +4719,10 @@ fn motion_parity_delta_refuses_a_sweep_that_wrote_nothing() {
 
 #[test]
 #[cfg(unix)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn motion_parity_delta_refuses_a_before_and_after_taken_in_different_frames() {
     let fixture = test_temp_dir();
     let before_gnu = fixture.join("before-gnu.txt");
@@ -4542,6 +4758,10 @@ fn motion_parity_delta_refuses_a_before_and_after_taken_in_different_frames() {
 
 #[test]
 #[cfg(unix)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn motion_parity_delta_fails_when_a_probe_that_agreed_becomes_divergent() {
     let fixture = test_temp_dir();
     let before_gnu = fixture.join("before-gnu.txt");
@@ -4588,6 +4808,10 @@ fn motion_parity_delta_fails_when_a_probe_that_agreed_becomes_divergent() {
 
 #[test]
 #[cfg(unix)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn motion_parity_delta_scores_a_fixed_probe_as_fixed() {
     let fixture = test_temp_dir();
     let before_gnu = fixture.join("before-gnu.txt");
@@ -4625,6 +4849,10 @@ fn motion_parity_delta_scores_a_fixed_probe_as_fixed() {
     );
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn write_matching_bootstrap_stamp(options: &FreshBuildOptions) {
     let paths = pipeline_paths(options);
     fs::create_dir_all(paths.final_bin.parent().unwrap()).unwrap();
@@ -4643,6 +4871,10 @@ fn write_matching_bootstrap_stamp(options: &FreshBuildOptions) {
 /// Build a hermetic repo fixture with NO `.git` directory, fresh Lisp bytecode,
 /// generated outputs, bootstrap-sensitive Rust/reference inputs, and a matching
 /// `v2` fresh-build stamp.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn bootstrap_escalation_fixture() -> (TestScratchDir, PathBuf, FreshBuildOptions, PipelinePaths) {
     let (root, lisp) = check_fixture("COMPILE_FIRST =\nMAIN_FIRST =\n");
     write_fresh_elc(&lisp.join("loadup.el"));
@@ -4724,6 +4956,10 @@ fn bootstrap_escalation_fixture() -> (TestScratchDir, PathBuf, FreshBuildOptions
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn check_reports_bootstrap_needed_when_stamp_missing_or_xtask_input_drifts() {
     let (root, lisp) = check_fixture("COMPILE_FIRST =\nMAIN_FIRST =\n");
     write_fresh_elc(&lisp.join("loadup.el"));
@@ -4788,6 +5024,10 @@ fn check_reports_bootstrap_needed_when_stamp_missing_or_xtask_input_drifts() {
 /// the full clean sweep, and updates the stamp so the next run settles back to
 /// `Incremental`.
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn default_fresh_build_auto_escalates_on_bootstrap_sensitive_input_drift_and_settles() {
     let (root, lisp, options, paths) = bootstrap_escalation_fixture();
 
@@ -4868,6 +5108,10 @@ fn default_fresh_build_auto_escalates_on_bootstrap_sensitive_input_drift_and_set
 /// (stays Incremental and keeps unrelated `.elc` and generated sources intact),
 /// and build-generated outputs inside `admin/unidata/` do not cause false drift.
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn pure_leaf_lisp_edit_and_unidata_outputs_do_not_escalate() {
     let (root, lisp, options, paths) = bootstrap_escalation_fixture();
 
@@ -4904,6 +5148,10 @@ fn pure_leaf_lisp_edit_and_unidata_outputs_do_not_escalate() {
 /// escalates once and then settles back to Incremental once a valid stamp is
 /// written.
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn missing_or_legacy_stamp_escalates_once_then_settles() {
     let (_root, lisp, options, paths) = bootstrap_escalation_fixture();
 
@@ -4958,6 +5206,10 @@ fn missing_or_legacy_stamp_escalates_once_then_settles() {
 /// drifted, keeps existing outputs, and preserves the prior stamp fingerprint
 /// so the next default run still sees the un-bootstrapped drift.
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn explicit_incremental_honors_opt_out_without_clearing_drift() {
     let (root, lisp, auto_options, paths) = bootstrap_escalation_fixture();
     let inc_options = FreshBuildOptions::parse_with_env(
@@ -5008,6 +5260,10 @@ fn explicit_incremental_honors_opt_out_without_clearing_drift() {
 /// declared in lisp/Makefile.in must auto-escalate default fresh-build to
 /// Bootstrap and report bootstrap needed in --check.
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn compile_first_byte_compiler_edit_auto_escalates() {
     let (root, lisp) = check_fixture(
         "COMPILE_FIRST = $(lisp)/emacs-lisp/macroexp.elc \\\n\
@@ -5051,6 +5307,10 @@ fn compile_first_byte_compiler_edit_auto_escalates() {
 /// r3 Finding #2 (RED before fix): editing crates/xtask/compile-deps.el or
 /// crates/xtask/Cargo.toml must auto-escalate default fresh-build to Bootstrap.
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn xtask_compile_deps_el_and_cargo_toml_edits_auto_escalate() {
     let (root, _lisp, options, paths) = bootstrap_escalation_fixture();
     fs::write(root.join("crates/xtask/compile-deps.el"), ";; deps v1\n").unwrap();
@@ -5091,6 +5351,10 @@ fn xtask_compile_deps_el_and_cargo_toml_edits_auto_escalate() {
 /// Lisp files must auto-escalate, while generated preloaded outputs never
 /// trigger self-drift.
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn direct_lisp_generators_outer_dump_sources_and_preloaded_macros_auto_escalate() {
     let (root, lisp, options, paths) = bootstrap_escalation_fixture();
     fs::write(
@@ -5162,6 +5426,10 @@ fn direct_lisp_generators_outer_dump_sources_and_preloaded_macros_auto_escalate(
 /// or rsync -a).
 #[cfg(unix)]
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn bootstrap_plan_forces_unidata_regeneration_even_when_outputs_are_newer() {
     use std::os::unix::fs::PermissionsExt;
 
@@ -5300,6 +5568,10 @@ fn bootstrap_plan_forces_unidata_regeneration_even_when_outputs_are_newer() {
 /// Additional hardening: a corrupted/unreadable stamp auto-escalates and
 /// `--no-byte-compile` never clears un-bootstrapped input drift.
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn corrupted_stamp_auto_escalates_and_no_byte_compile_preserves_prior_fingerprint() {
     let (root, _lisp, options, paths) = bootstrap_escalation_fixture();
 
@@ -5353,6 +5625,10 @@ fn corrupted_stamp_auto_escalates_and_no_byte_compile_preserves_prior_fingerprin
 /// generated outputs inside `lisp/emacs-lisp/` (`cl-loaddefs.el`, `subdirs.el`,
 /// `*.elc`) must never cause self-drift.
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn emacs_lisp_macro_tree_semantic_drivers_and_build_support_auto_escalate() {
     let (root, lisp, options, paths) = bootstrap_escalation_fixture();
 

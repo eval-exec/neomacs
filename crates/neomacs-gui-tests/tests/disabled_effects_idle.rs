@@ -107,6 +107,10 @@ fn wait_for_file(path: &Path, child: &mut Child, timeout: Duration, label: &str)
 
 #[test]
 // Prerequisites: requires release binary/pdump, GL Weston (--renderer=gl), and a hardware GPU adapter (quality_mode=Full).
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn wayland_gpu_only_disabled_effects_present_loop_goes_idle() {
     let root = neomacs_infra::workspace_root();
     let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")

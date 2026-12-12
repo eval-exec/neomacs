@@ -53,6 +53,10 @@ fn run_child(configure: impl FnOnce(&mut Command)) -> Output {
 /// Exercise the public resolver in a fresh process, including its cache.
 #[cfg(unix)]
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test scratch file written inside this oracle test's own scratch tree."
+)]
 fn explicit_oracle_path_is_required_even_when_path_has_a_pinned_editor() {
     use std::os::unix::fs::PermissionsExt;
     let directory = TestDirectory::new();
@@ -183,6 +187,10 @@ struct ProbeFixture {
 
 #[cfg(unix)]
 impl ProbeFixture {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Fake GNU Emacs executable and dump planted in a fresh directory."
+    )]
     fn new(doc_slot: &str) -> Self {
         use std::os::unix::fs::PermissionsExt;
         let directory = TestDirectory::new();

@@ -346,6 +346,10 @@ impl ReportSink {
     /// or stderr when the knob is unset or the path cannot be opened (one
     /// `tracing::warn!`, never a panic — a report must not kill a run).
     #[doc(hidden)]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "JIT diagnostic report, profile, or generated-code cache; not the artifact publication seam."
+    )]
     pub fn choose(path: Option<&std::ffi::OsStr>) -> ReportSink {
         let Some(path) = path else {
             return ReportSink::Stderr;
@@ -911,6 +915,10 @@ pub(crate) fn naming_enabled() -> bool {
 /// unless a report knob is set. MUST run on the eval thread: it reads the
 /// thread-local compile aggregates and caches. Read-only on `ctx`: no
 /// interning, no Lisp allocation, no safepoint.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "JIT diagnostic report, profile, or generated-code cache; not the artifact publication seam."
+)]
 pub fn report_at_exit(ctx: &crate::emacs_core::eval::Context) {
     front_diag::flush_at_exit();
     exit_snapshot::report_at_exit(&STATS.with(Cell::get));

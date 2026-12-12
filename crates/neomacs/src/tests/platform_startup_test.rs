@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! Exercise platform policy through Lisp using a real, process-local Fontconfig
 //! catalog. This does not pretend to run AppKit or DirectWrite on Linux.
 

@@ -370,6 +370,10 @@ pub fn confirmed(layout: PresentationId, time: PlatformTimestamp) {
     observed(layout, time, PresentationObservation::Compositor);
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "Diagnostic input-latency report file; not published content."
+)]
 pub fn observed(
     layout: PresentationId,
     time: PlatformTimestamp,

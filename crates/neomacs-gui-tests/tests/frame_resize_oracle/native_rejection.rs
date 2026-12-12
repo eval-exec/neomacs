@@ -22,6 +22,10 @@ fn wayland_rejected_resize_restores_native_grid_before_font_change_like_gnu() {
     paired_rejection(GuiBackend::LinuxWayland);
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn paired_rejection(backend: GuiBackend) {
     let mut run_scratch = Vec::new();
     let root = neomacs_infra::workspace_root();
@@ -119,6 +123,10 @@ fn paired_rejection(backend: GuiBackend) {
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn observe(
     root: &Path,
     artifacts: &neomacs_test_env::TestScratchDir,

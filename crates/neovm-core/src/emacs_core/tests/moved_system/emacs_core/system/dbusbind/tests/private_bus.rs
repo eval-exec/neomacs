@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! A private D-Bus daemon for tests that must not share the ambient buses.
 //!
 //! The machine's session bus is shared with every other process of the user

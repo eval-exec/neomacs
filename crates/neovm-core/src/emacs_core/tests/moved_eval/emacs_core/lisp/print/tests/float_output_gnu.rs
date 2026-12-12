@@ -1,5 +1,8 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! GNU print.c:1222-1284 float-output-format precision and readability.
 //! Each evaluator owns its printer settings; no cross-mutator cache is used.
+
 use crate::emacs_core::print::{format_float_with_output_format, print_value};
 use std::path::PathBuf;
 

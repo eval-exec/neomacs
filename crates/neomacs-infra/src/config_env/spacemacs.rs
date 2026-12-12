@@ -69,6 +69,10 @@ impl SpacemacsEnvironment {
         Some(Self { root })
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "User configuration materialization into the config tree; not the artifact publication seam."
+    )]
     pub fn materialize(source: SpacemacsSource) -> Result<Self, String> {
         let spec = Spec::load("spacemacs")?;
         let root = common::fixture_root("spacemacs", &spec.revision);

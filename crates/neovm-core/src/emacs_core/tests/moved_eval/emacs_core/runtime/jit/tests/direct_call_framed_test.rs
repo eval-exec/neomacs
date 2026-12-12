@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! Stage 2c: GNU 31.1 observations for actual `crate::emacs_core::jit::compile::EntryShape::Framed` calls.
 //! GNU bytecode.c records the original call before setup_frame, Bvarbind can
 //! collect, and eval.c:unwind_to_catch unbinds before restoring handlers/depth.

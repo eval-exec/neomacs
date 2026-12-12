@@ -71,6 +71,10 @@ fn wait_for_file(path: &Path, what: &str, timeout: Duration) {
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn capture(display_env: &[(String, String)], artifacts: &Path, name: &str) -> image::DynamicImage {
     use std::io::Write as _;
     let stopwatch = neomacs_gui_tests::DiagnosticStopwatch::start();
@@ -182,6 +186,10 @@ fn region_mean(pixels: &image::DynamicImage, rect: (u32, u32, u32, u32)) -> f64 
 #[test]
 // Prerequisites: fresh Neomacs binary/pdump, a display backend on PATH and
 // grim. The display harness provides the headless session.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn child_frame_fades_progress_across_presented_frames() {
     let root = neomacs_infra::crate_root!().join("../..");
     let artifacts = neomacs_test_env::TestScratchDir::new("gui-child-frame-animation")

@@ -112,6 +112,10 @@ impl Observer {
             .then(|| now.plus(Duration::from_millis(4)))
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "direct fn in dispatch: run-owned diagnostic, cache, fixture, or lock data, not a shipped artifact."
+    )]
     pub(super) fn dispatch<'a>(
         &mut self,
         device: &wgpu::Device,

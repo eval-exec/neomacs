@@ -41,6 +41,10 @@ const ELISP_BENCHMARKS_PIN: GnuElpaPackage = GnuElpaPackage::ELISP_BENCHMARKS;
 /// `fibn-tc`), so 17 files produce 22 measured benchmarks.
 const EXPECTED_BENCHMARK_COUNT: u32 = 17;
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "Benchmark fixture input: copies workspace input data for a perf scenario; not a published artifact."
+)]
 pub(crate) fn prepare(
     workspace_root: &Path,
     request: &RunRequest,

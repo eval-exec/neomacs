@@ -484,6 +484,10 @@ struct TargetOwnership {
     _lock: File,
 }
 impl TargetOwnership {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "PGO tooling lock, recorded profile data, or staged product copies for a profiling build; not shipped artifacts."
+    )]
     fn acquire(target: &Path) -> Result<Self> {
         if !target.is_absolute()
             || target
@@ -787,6 +791,10 @@ fn inventory(raw: &Path) -> Result<Vec<Value>> {
     }
     Ok(result)
 }
+#[expect(
+    clippy::disallowed_methods,
+    reason = "build-tooling step in write_json: writes a run-owned build tree, command log, or staged input; shipped artifacts publish through the seam."
+)]
 fn write_json(path: &Path, value: &Value) -> Result<()> {
     let temporary = path.with_extension("json.new");
     fs::write(&temporary, serde_json::to_vec_pretty(value)?)?;
@@ -808,6 +816,10 @@ fn git_value(root: &Path, args: &[&str]) -> Option<String> {
 fn source(root: &Path) -> Value {
     json!({"path":root,"commit":git_value(root,&["rev-parse","HEAD"]),"tree":git_value(root,&["rev-parse","HEAD^{tree}"]),"tracked_changes":git_value(root,&["status","--porcelain","--untracked-files=no"])})
 }
+#[expect(
+    clippy::disallowed_methods,
+    reason = "PGO tooling lock, recorded profile data, or staged product copies for a profiling build; not shipped artifacts."
+)]
 fn recorded(
     root: &Path,
     label: &str,
@@ -963,6 +975,10 @@ enum Products {
     Editor,
     EditorAndClient,
 }
+#[expect(
+    clippy::disallowed_methods,
+    reason = "PGO tooling lock, recorded profile data, or staged product copies for a profiling build; not shipped artifacts."
+)]
 fn copy_products(native: &Path, stage: &Path, products: Products) -> Result<()> {
     fs::create_dir_all(stage)?;
     let names: &[&str] = match products {
@@ -1124,6 +1140,10 @@ fn merge_arguments(paths: &RunPaths, passes: &Value) -> Result<Vec<OsString>> {
     Ok(args)
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "PGO tooling lock, recorded profile data, or staged product copies for a profiling build; not shipped artifacts."
+)]
 pub(super) fn run(options: &FreshBuildOptions) -> Result<()> {
     let contract = CodegenContract::for_consumer(&options.profile)?;
     let toolchain = NativeToolchain::discover()?;

@@ -245,6 +245,10 @@ fn preflight_refuses_a_cache_root_outside_the_checkout() {
 /// must accept that logical path and name the checkout that owns the link.
 #[cfg(unix)]
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "direct fn in preflight_accepts_a_logical_target_symlink_when_cargo_target_dir_is_unset: run-owned diagnostic, cache, fixture, or lock data, not a shipped artifact."
+)]
 fn preflight_accepts_a_logical_target_symlink_when_cargo_target_dir_is_unset() {
     fn inside_checkout(mut path: &Path) -> bool {
         loop {
@@ -441,6 +445,10 @@ fn assert_external_is_on_the_build_volume(external: &Path, volume: &Path) {
 /// launches. The checkout marker must not make that absolute target legal.
 #[cfg(unix)]
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "direct fn in preflight_refuses_an_absolute_cargo_target_dir_outside_the_checkout: run-owned diagnostic, cache, fixture, or lock data, not a shipped artifact."
+)]
 fn preflight_refuses_an_absolute_cargo_target_dir_outside_the_checkout() {
     if ancestor_has_checkout(Path::new("/tmp")) {
         eprintln!("skipping: /tmp itself is inside a checkout on this host");
@@ -467,6 +475,10 @@ fn preflight_refuses_an_absolute_cargo_target_dir_outside_the_checkout() {
 /// symlink back into the checkout would hide the skew.
 #[cfg(unix)]
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "direct fn in preflight_refuses_a_logical_target_path_that_lives_outside_the_checkout: run-owned diagnostic, cache, fixture, or lock data, not a shipped artifact."
+)]
 fn preflight_refuses_a_logical_target_path_that_lives_outside_the_checkout() {
     if ancestor_has_checkout(Path::new("/tmp")) {
         eprintln!("skipping: /tmp itself is inside a checkout on this host");
@@ -493,6 +505,10 @@ fn preflight_refuses_a_logical_target_path_that_lives_outside_the_checkout() {
 /// unset, because the walk then starts at `<worktree>/target`.
 #[cfg(unix)]
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "direct fn in preflight_accepts_a_worktree_target_symlink_onto_the_external_volume: run-owned diagnostic, cache, fixture, or lock data, not a shipped artifact."
+)]
 fn preflight_accepts_a_worktree_target_symlink_onto_the_external_volume() {
     if ancestor_has_checkout(Path::new("/tmp")) {
         eprintln!("skipping: /tmp itself is inside a checkout on this host");
@@ -536,6 +552,10 @@ fn preflight_accepts_a_worktree_target_symlink_onto_the_external_volume() {
 
 #[cfg(unix)]
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "direct fn in dependency_regeneration_preserves_every_source_lock_field: run-owned diagnostic, cache, fixture, or lock data, not a shipped artifact."
+)]
 fn dependency_regeneration_preserves_every_source_lock_field() {
     let fixture =
         MelpaSandbox::new("dependency-regeneration-contract").expect("create fixture sandbox");
@@ -643,6 +663,10 @@ fn dependency_regeneration_preserves_every_source_lock_field() {
 
 #[cfg(unix)]
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "direct fn in scenario_installs_then_probes_in_a_fresh_process: run-owned diagnostic, cache, fixture, or lock data, not a shipped artifact."
+)]
 fn scenario_installs_then_probes_in_a_fresh_process() {
     use std::os::unix::fs::PermissionsExt;
 
@@ -691,6 +715,10 @@ printf '%s\n' 'NEOMACS-MELPA-OUTCOME:OK (:package simple-single :value 42)' >&2
 
 #[cfg(unix)]
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "direct fn in oracle_scenario_compares_matching_lisp_signals: run-owned diagnostic, cache, fixture, or lock data, not a shipped artifact."
+)]
 fn oracle_scenario_compares_matching_lisp_signals() {
     use std::os::unix::fs::PermissionsExt;
 
@@ -726,6 +754,10 @@ fi
 
 #[cfg(unix)]
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "direct fn in oracle_scenario_reports_a_value_divergence: run-owned diagnostic, cache, fixture, or lock data, not a shipped artifact."
+)]
 fn oracle_scenario_reports_a_value_divergence() {
     use std::os::unix::fs::PermissionsExt;
 
@@ -765,6 +797,10 @@ printf '%s\n' 'NEOMACS-MELPA-OUTCOME:OK {value}' >&2
 
 #[cfg(unix)]
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "direct fn in direct_elisp_oracle_runs_one_form_without_a_package_install: run-owned diagnostic, cache, fixture, or lock data, not a shipped artifact."
+)]
 fn direct_elisp_oracle_runs_one_form_without_a_package_install() {
     use std::os::unix::fs::PermissionsExt;
 
@@ -797,6 +833,10 @@ fi
 
 #[cfg(unix)]
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "direct fn in batch_timeout_names_the_probe_that_started_but_did_not_finish: run-owned diagnostic, cache, fixture, or lock data, not a shipped artifact."
+)]
 fn batch_timeout_names_the_probe_that_started_but_did_not_finish() {
     use std::os::unix::fs::PermissionsExt;
 
@@ -832,6 +872,10 @@ exec sleep 30
 
 #[cfg(unix)]
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "direct fn in batch_timeout_reports_a_malformed_partial_protocol: run-owned diagnostic, cache, fixture, or lock data, not a shipped artifact."
+)]
 fn batch_timeout_reports_a_malformed_partial_protocol() {
     use std::os::unix::fs::PermissionsExt;
 
@@ -871,6 +915,10 @@ exec sleep 30
 
 #[cfg(unix)]
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "direct fn in batch_report_keeps_every_case_after_differential_mismatches: run-owned diagnostic, cache, fixture, or lock data, not a shipped artifact."
+)]
 fn batch_report_keeps_every_case_after_differential_mismatches() {
     use std::os::unix::fs::PermissionsExt;
 
@@ -928,6 +976,10 @@ printf '%s\n' 'NEOMACS-MELPA-BEGIN:first' 'NEOMACS-MELPA-OUTCOME:first:OK 2' 'NE
 
 #[cfg(unix)]
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "direct fn in batch_forms_larger_than_the_process_argument_limit_are_loaded_from_workspace_scratch: run-owned diagnostic, cache, fixture, or lock data, not a shipped artifact."
+)]
 fn batch_forms_larger_than_the_process_argument_limit_are_loaded_from_workspace_scratch() {
     use std::os::unix::fs::PermissionsExt;
 
@@ -1218,6 +1270,10 @@ fn git_source_acquisition_is_shallow_and_never_reads_a_package_catalog() {
 
 #[cfg(unix)]
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "direct fn in scenario_timeout_identifies_the_stalled_phase: run-owned diagnostic, cache, fixture, or lock data, not a shipped artifact."
+)]
 fn scenario_timeout_identifies_the_stalled_phase() {
     use std::os::unix::fs::PermissionsExt;
 
@@ -1251,6 +1307,10 @@ exec sleep 5
 
 #[cfg(unix)]
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "direct fn in scenario_error_markers_identify_runtime_scenario_and_phase: run-owned diagnostic, cache, fixture, or lock data, not a shipped artifact."
+)]
 fn scenario_error_markers_identify_runtime_scenario_and_phase() {
     use std::os::unix::fs::PermissionsExt;
 
@@ -1288,6 +1348,10 @@ printf 'NEOMACS-MELPA-INSTALLED:simple-single\t1.3\n'
 
 #[cfg(unix)]
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "direct fn in ert_scenario_forwards_the_test_file_and_selector: run-owned diagnostic, cache, fixture, or lock data, not a shipped artifact."
+)]
 fn ert_scenario_forwards_the_test_file_and_selector() {
     use std::os::unix::fs::PermissionsExt;
 

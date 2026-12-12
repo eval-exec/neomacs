@@ -83,6 +83,10 @@ fn md_oracle() -> CachedMelpaOracle {
 /// `etaf-org-preview-doctor` reports `(executable-find "ffmpeg")`. Binding
 /// `exec-path` to this directory makes GNU Emacs and Neomacs agree, whether
 /// or not the host PATH has ffmpeg.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "Stand-in ffmpeg written into a directory this test creates."
+)]
 fn controlled_ffmpeg_exec_dir() -> neomacs_test_env::TestScratchDir {
     let dir = neomacs_test_env::TestScratchDir::new("etaf-org-ffmpeg-probe")
         .expect("create the ffmpeg probe directory");

@@ -1,7 +1,10 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! GNU 31.1 count/byte identity fixtures. Refresh exclusively with UPDATE_EXPECT=1.
 //! These observations never iterate a malformed multibyte symbol name. GNU's
 //! declared SCHARS need not agree with byte decoding after a mixed-domain
 //! shorthand substitution (src/lread.c:5004; src/alloc.c:2241-2247).
+
 use crate::test_utils::runtime_startup_eval_one;
 use std::path::PathBuf;
 

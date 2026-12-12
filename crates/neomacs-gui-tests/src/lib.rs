@@ -638,6 +638,10 @@ impl GuiTestPlan {
         result
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "GUI harness scratch file. The directory is created for this run and removed with it."
+    )]
     fn run_with_owned_scratch(
         &self,
         runner: &mut impl GuiCommandRunner,

@@ -994,6 +994,10 @@ fn prepare_lxgw_nerd_regular() -> Result<PathBuf, FixtureError> {
     prepare_lxgw_nerd_regular_in(&font_fixture_cache_root(), font_fixture_fetch_policy())
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "pinned LXGW font-cache population in the package cache; not a published artifact."
+)]
 fn prepare_lxgw_nerd_regular_in(
     cache: &Path,
     policy: FontFixtureFetchPolicy,
@@ -1287,6 +1291,10 @@ fn prepare_spleen_fixtures_locked(cache_root: &Path) -> Result<SpleenFixtures, F
     Ok(SpleenFixtures { root: fixture_root })
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "Verified font-fixture cache or its lock; not a published artifact."
+)]
 fn open_lock(path: &Path) -> Result<File, FixtureError> {
     OpenOptions::new()
         .create(true)
@@ -1317,6 +1325,10 @@ fn all_extracted_files_match(root: &Path) -> Result<bool, FixtureError> {
     Ok(true)
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "Verified font-fixture cache or its lock; not a published artifact."
+)]
 fn extract_verified_fonts(archive_path: &Path, root: &Path) -> Result<(), FixtureError> {
     // Publish each verified font atomically into the shared cache instead of
     // removing and re-extracting the tree in place. A lockless reader must
@@ -1395,6 +1407,10 @@ fn extract_verified_fonts(archive_path: &Path, root: &Path) -> Result<(), Fixtur
     Ok(())
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "derived gzip font written to a partial file and published through the seam; the direct write never targets the final name."
+)]
 fn ensure_gzipped_pcf(root: &Path) -> Result<(), FixtureError> {
     let source_path = root.join("spleen-8x16.pcf");
     let gzip_path = root.join("spleen-8x16.pcf.gz");
@@ -1472,6 +1488,10 @@ fn read_all(path: &Path) -> Result<Vec<u8>, FixtureError> {
     })
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "Verified font-fixture cache or its lock; not a published artifact."
+)]
 fn write_all(path: &Path, bytes: &[u8]) -> Result<(), FixtureError> {
     let mut file = File::create(path).map_err(|source| FixtureError::Io {
         path: path.to_path_buf(),

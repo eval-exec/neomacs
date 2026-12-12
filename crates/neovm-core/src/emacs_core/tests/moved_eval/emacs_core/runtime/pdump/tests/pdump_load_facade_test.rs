@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! Pdump tests whose subject is the core load facade.
 //!
 //! `load_from_dump` and the bootstrap / runtime-image constructors live in
@@ -8,6 +10,7 @@
 //! because the obarray field is `pub(crate)`. Buffer state is the public
 //! `edit.buffers` field. The auto-save failure-time round trip also asserts
 //! the dumped image field, through the existing `dump_evaluator` surface.
+
 use neovm_value::intern::intern;
 
 use neovm_edit::buffer::LispCharPos1;

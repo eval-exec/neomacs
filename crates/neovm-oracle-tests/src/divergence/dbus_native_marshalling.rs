@@ -14,6 +14,10 @@ struct PrivateBus {
 }
 
 impl PrivateBus {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Oracle test sandbox form file or flock inside the test's scratch tree; not a published artifact."
+    )]
     fn start() -> Self {
         let root = neomacs_infra::workspace_root().join("tmp");
         std::fs::create_dir_all(&root).unwrap();

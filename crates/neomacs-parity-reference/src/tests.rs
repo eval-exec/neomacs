@@ -31,6 +31,10 @@ struct Fixture {
 impl Fixture {
     /// `version` is what the script reports; `fingerprint` the 32 bytes the
     /// dump header carries at offset 16.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Test fixture: installs a stand-in binary for the parity harness; not a published artifact."
+    )]
     fn new(version: &str, fingerprint: [u8; FINGERPRINT_LEN]) -> Self {
         let dir = tempfile::tempdir().expect("tempdir");
         let executable = dir.path().join("emacs");
@@ -90,6 +94,10 @@ struct InstalledFixture {
 }
 
 impl InstalledFixture {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Test fixture: installs a stand-in binary for the parity harness; not a published artifact."
+    )]
     fn new(version: &str, fingerprint: [u8; FINGERPRINT_LEN]) -> Self {
         let dir = tempfile::tempdir().expect("tempdir");
         let bin = dir.path().join("bin");
@@ -228,6 +236,10 @@ fn a_different_release_is_refused_by_its_version() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "direct fn in byte_provenance_does_not_gate_the_release: run-owned diagnostic, cache, fixture, or lock data, not a shipped artifact."
+)]
 fn byte_provenance_does_not_gate_the_release() {
     // The manifest still RECORDS the executable and dump bytes (observe and
     // pin-reference write them), but the identity is the release, so a
@@ -270,6 +282,10 @@ fn a_missing_dump_is_refused_and_named_as_the_dump() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "direct fn in a_file_that_is_not_a_dump_is_named_as_such_rather_than_misread: run-owned diagnostic, cache, fixture, or lock data, not a shipped artifact."
+)]
 fn a_file_that_is_not_a_dump_is_named_as_such_rather_than_misread() {
     let fixture = Fixture::new("31.0.90", pinned_fingerprint());
     let manifest = fixture.manifest();
@@ -437,6 +453,10 @@ fn attestor_script() -> PathBuf {
 }
 
 /// Write `manifest` to a file the shell attestor can read, comments and all.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "Planted pin fixture for the shell attestor. The file is created in a fresh directory; the pin tool uses write_atomically."
+)]
 fn write_manifest(dir: &Path, manifest: &ReferenceManifest) -> PathBuf {
     let path = dir.join("parity-reference.toml");
     fs::write(
@@ -570,6 +590,10 @@ fn both_readers_refuse_the_same_planted_references() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "direct fn in both_readers_refuse_the_same_malformed_pins: run-owned diagnostic, cache, fixture, or lock data, not a shipped artifact."
+)]
 fn both_readers_refuse_the_same_malformed_pins() {
     // The parsers are the part most likely to drift apart, and a parser that
     // shrugs is how a pin silently stops being checked.  Every corruption here
@@ -671,6 +695,10 @@ fn both_readers_treat_the_opt_out_as_exact() {
 // cost an hour to exercise thirty lines of shell.
 
 /// A stand-in for `neomacs --version` reporting `revision`.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "Planted executable stub in a fresh directory for the pin tests."
+)]
 fn port_stub(dir: &Path, name: &str, revision: &str) -> PathBuf {
     let path = dir
         .join(::neomacs_test_env::RelativeTestPath::new(name).expect("relative test fixture path"));

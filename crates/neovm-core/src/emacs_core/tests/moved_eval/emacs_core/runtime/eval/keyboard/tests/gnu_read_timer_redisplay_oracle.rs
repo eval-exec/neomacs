@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! GNU keyboard.c:2693-2721 runs ripe timers before preliminary redisplay.
 //! Timer-created unread events remain visible to that redisplay, before the
 //! later unread-event check (:2992-3010). Batch/inhibit guards only skip display.

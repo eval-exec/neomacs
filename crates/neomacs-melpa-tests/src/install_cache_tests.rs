@@ -142,6 +142,10 @@ fn scenario_load(
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "direct fn in concurrent_scenarios_build_a_native_module_once: run-owned diagnostic, cache, fixture, or lock data, not a shipped artifact."
+)]
 fn concurrent_scenarios_build_a_native_module_once() {
     let marker = unique_marker();
     let package = format!("neomacs-native-cache-fixture-{marker}");

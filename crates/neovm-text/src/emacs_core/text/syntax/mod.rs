@@ -8026,6 +8026,10 @@ pub fn builtin_parse_partial_sexp_6<H: TextHost>(
     // linearly, and this runs on EVERY parse-partial-sexp — a fontification
     // pass paid 185M Ir (58k calls) just asking for a debug knob.
     static SYNTAX_STATS_FILE: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "syntax-stats diagnostic file appended to only when NEOMACS_SYNTAX_STATS_FILE names it; not published content."
+    )]
     if let Some(stats_path) = SYNTAX_STATS_FILE
         .get_or_init(|| std::env::var("NEOMACS_SYNTAX_STATS_FILE").ok())
         .as_deref()

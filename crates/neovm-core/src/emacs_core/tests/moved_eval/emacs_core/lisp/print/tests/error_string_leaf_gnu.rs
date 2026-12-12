@@ -1,8 +1,11 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! GNU print.c:1046-1061 renders errors through the multibyte scratch buffer.
 //! No-escape strings ignore print limits/properties (2376-2380), retain the
 //! byte8 protocol (472-495), and remain circle candidates (1329-1336,2300-2329).
 //! This oracle covers an optimization invariant; the unoptimized printer
 //! should already pass it. Expectations are refreshed only from GNU 31.1.
+
 use std::path::PathBuf;
 
 const PROGRAM: &str = r#"(let (rows)

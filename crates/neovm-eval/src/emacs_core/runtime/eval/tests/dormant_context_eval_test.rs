@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! At most one active Context per thread. A second `Context::new`, pdump
 //! load/restore, or `setup_thread_locals` while another live heap is installed
 //! refuses in release before the first TLS write. Parking (`ParkedContext`)

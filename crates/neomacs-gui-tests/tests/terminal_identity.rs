@@ -66,6 +66,10 @@ fn remove_backend_forces(command: &mut Command) {
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn gui_command(binary: &Path, artifacts: &Path, form: &str) -> Command {
     let mut command = Command::new(binary);
     command
@@ -115,6 +119,10 @@ fn session_value<'a>(environment: &'a [(String, String)], name: &str) -> &'a str
         .unwrap_or_else(|| panic!("owned display session has no {name}"))
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn spawn_gui(command: &mut Command, artifacts: &Path) -> OwnedChild {
     fs::write(artifacts.join("command.txt"), format!("{command:?}\n")).unwrap();
     OwnedChild(command.spawn().expect("start real Neomacs GUI"))
@@ -235,6 +243,10 @@ fn assert_inherited_wayland_identity(unused_display: Option<&str>) {
     assert_initial_gui_identity(&artifacts, "wayland", status);
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn run_named_identity(backend: GuiBackend, scenario: &str, image: Option<&Path>) -> IdentityRun {
     let display_variable = match backend {
         GuiBackend::LinuxX11 => "DISPLAY",

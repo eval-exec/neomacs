@@ -2042,10 +2042,10 @@ pub(crate) fn build_and_link_preload(
     // a concurrent/stale reader never observes a partially written library
     // (the same rule the PGO drain path applies to its unit `.so` files).
     let staged = staged_sibling(&so_path, "tmp");
-    let linked = ctx.with_reclaim_suspended_for_os_wait(
-        "jit::aot::build_and_link_preload",
-        |_token| link_object_to_so(&obj, &staged),
-    );
+    let linked = ctx
+        .with_reclaim_suspended_for_os_wait("jit::aot::build_and_link_preload", |_token| {
+            link_object_to_so(&obj, &staged)
+        });
     if let Err(error) = linked {
         let _ = std::fs::remove_file(&staged);
         return Err(error);
@@ -2222,6 +2222,10 @@ fn staged_sibling(final_path: &std::path::Path, extension: &str) -> std::path::P
 /// bundle must opt into late binding with `-undefined dynamic_lookup`, and a
 /// bundle (`-bundle`) is the macOS shape for a dlopen'd plugin.
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "JIT diagnostic report, profile, or generated-code cache; not the artifact publication seam."
+)]
 pub(crate) fn link_object_to_so(
     obj_bytes: &[u8],
     so_path: &std::path::Path,

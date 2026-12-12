@@ -367,6 +367,10 @@ fn apply_environment(command: &mut Command, environment: &[(OsString, OsString)]
 ///
 /// On failure the error carries the tail of that file, because the editor's
 /// diagnostics for a broken tree are in its output, not in the exit status.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "Runtime-image lock or bounded-command log; coordination/diagnostic, not published content."
+)]
 fn run_bounded(
     command: &mut Command,
     output_path: &Path,
@@ -420,6 +424,10 @@ fn output_tail(path: &Path) -> String {
 ///
 /// The lock file is separate from the image because the bootstrap deletes
 /// and rewrites the image itself; the lock must outlive that.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "Runtime-image lock or bounded-command log; coordination/diagnostic, not published content."
+)]
 fn lock_beside(image: &Path) -> Result<fs::File, String> {
     let mut lock_name = image
         .file_name()

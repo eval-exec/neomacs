@@ -5094,6 +5094,10 @@ pub(crate) fn force_clif_dump_for_test(path: Option<String>) {
     CLIF_DUMP_TEST_OVERRIDE.with(|p| *p.borrow_mut() = Some(path));
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "JIT diagnostic report, profile, or generated-code cache; not the artifact publication seam."
+)]
 fn append_clif_record(path: &str, func: &cranelift_codegen::ir::Function, header: &str) {
     use std::io::Write;
     if let Ok(mut f) = std::fs::OpenOptions::new()

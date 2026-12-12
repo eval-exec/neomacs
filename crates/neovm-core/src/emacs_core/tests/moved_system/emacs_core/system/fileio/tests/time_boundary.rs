@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 use super::*;
 use neovm_edit::buffer::VisitedFileModtime;
 use neovm_value::value::Value;

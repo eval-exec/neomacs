@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! Syntactic regression ratchet over the listed item kinds and legacy raw
 //! `&mut BufferManager` / `&mut EditRuntime` accessor table (rt A3 2c (d)).
 //!

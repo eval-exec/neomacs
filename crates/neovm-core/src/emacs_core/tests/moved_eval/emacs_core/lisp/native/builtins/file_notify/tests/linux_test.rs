@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! Re-homed from eval's file_notify/tests/linux_test.rs (P1 F1).
 //!
 //! Driver calls are re-pointed to the GNU-visible Lisp subrs
@@ -8,6 +10,7 @@
 //! source form, because that would evaluate the aspect list and callback
 //! symbol as code.  The thread-local reset is the eval authority fence.
 //! Test names and assertions are unchanged.
+
 use crate::test_utils::runtime_startup_context;
 use crate::test_utils::workspace_root;
 use neovm_eval::test_support::authority::reset_file_notify_thread_locals_for_test;

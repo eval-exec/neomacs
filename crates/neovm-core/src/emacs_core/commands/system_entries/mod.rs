@@ -56,6 +56,10 @@ pub(crate) fn builtin_open_dribble_file(eval: &mut Context, args: Vec<Value>) ->
     Ok(Value::NIL)
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "GNU redirect-debugging-output: writes the user-named file in place as GNU does."
+)]
 pub(crate) fn builtin_redirect_debugging_output(
     eval: &mut crate::emacs_core::eval::Context,
     args: Vec<Value>,

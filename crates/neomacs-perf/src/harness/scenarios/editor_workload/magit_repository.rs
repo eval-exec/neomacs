@@ -194,6 +194,10 @@ const MAGIT_HEAVY_UNSTAGED: u32 = 12;
 const MAGIT_HEAVY_STAGED: u32 = 8;
 const MAGIT_HEAVY_UNTRACKED: u32 = 10;
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "Magit fixture files written into a repository this prepare creates."
+)]
 pub(super) fn prepare_magit_repository(
     run_directory: &Path,
     scenario: ScenarioId,
@@ -255,6 +259,10 @@ pub(super) fn prepare_magit_repository(
 /// changes, stashes, and the recent-commit log. Each is filled here, so
 /// `magit-refresh` runs the section machinery it runs in a session instead of
 /// short-circuiting on empty output.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "Magit working-tree fixture written into a repository this prepare creates."
+)]
 fn prepare_working_magit_repository(repository: &Path) -> Result<(), String> {
     let name_of = |index: u32| format!("src/module_{index:02}.rs");
     fs::create_dir_all(repository.join("src"))

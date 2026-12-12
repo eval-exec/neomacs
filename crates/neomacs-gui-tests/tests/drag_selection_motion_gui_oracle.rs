@@ -16,6 +16,7 @@
 //! within the glyph-cell changes along the path (the fixture computes them
 //! with `posn-at-x-y`), and the final region to equal GNU's.
 #![cfg(target_os = "linux")]
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 
 use neomacs_gui_tests::interaction::{
     DesktopDriver, DesktopPoint, DesktopRect, linux::LinuxSession,

@@ -874,6 +874,10 @@ mod unix_impl {
         evaluator.clear_top_level_eval_state();
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "batch-zygote result receipt in the private run directory, read by the parent process; not a shipped artifact."
+    )]
     pub(crate) fn run_batch_zygote(
         socket_path: &Path,
         mode: RuntimeMode,

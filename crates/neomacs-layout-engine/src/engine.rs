@@ -6824,6 +6824,10 @@ impl LayoutEngine {
         if let Some(stats_path) = diagnostic_knobs::layout_stats_path() {
             use std::io::Write as _;
             let s = &self.layout_stats;
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "per-frame layout-stats diagnostic appended only when NEOMACS_LAYOUT_STATS_FILE names a path; not published content."
+            )]
             if let Ok(mut f) = std::fs::OpenOptions::new()
                 .create(true)
                 .append(true)

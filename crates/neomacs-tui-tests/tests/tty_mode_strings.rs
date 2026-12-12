@@ -673,6 +673,10 @@ fn check_suspend_tty_and_resume_tty(program: &Path, label: &str, is_gnu: bool) {
     );
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn check_suspend_emacs_hooks_cannot_suspend_and_bad_arg(
     program: &Path,
     label: &str,
@@ -931,6 +935,10 @@ fn check_cannot_suspend_real_subshell_survives_sigint(program: &Path, label: &st
     );
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn check_emergency_escape_mode_strings(program: &Path, label: &str, is_gnu: bool) {
     // Non-orphaned job-control wrapper (same topology as `tty_emergency_escape.rs`)
     // so the 2nd C-g under `inhibit-quit` genuinely delivers `SIGTSTP`.

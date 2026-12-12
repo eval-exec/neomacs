@@ -10,7 +10,9 @@
 //! Slot 1 is the configured root itself, so existing users keep their cookies
 //! and logins. Later slots are sibling directories `<root>-<n>`. The lock file
 //! lives inside the slot; the OS releases the lock when the process exits,
-//! including on a crash, so there are no stale locks and no PID files.
+//! including on a crash, so there is no stale-lock protocol. The owner record
+//! only names the holder to a human; a stale one is replaced by the next
+//! holder and never grants or denies the slot on its own.
 //!
 //! The lock file itself carries no data: Windows byte-range locks are
 //! mandatory, so a second handle cannot read a locked file even to learn who
@@ -75,6 +77,10 @@ impl SlotOwner {
         })
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the owner record is diagnostic metadata beside the locked file; the OS lock is the lease and the record is replaced by the next holder."
+    )]
     fn write(&self, path: &Path) -> std::io::Result<()> {
         std::fs::write(
             path,
@@ -220,6 +226,10 @@ impl ProfileSlot {
         &self.directory
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the profile lock file is opened in place so the OS lock is taken on the file itself; publishing it through the seam would release the lock"
+    )]
     fn try_slot(directory: &Path) -> Result<SlotAttempt, ProfileSlotError> {
         std::fs::create_dir_all(directory).map_err(|source| ProfileSlotError::Io {
             path: directory.to_path_buf(),
@@ -258,10 +268,12 @@ impl ProfileSlot {
                         .unwrap_or(0),
                     version: env!("CARGO_PKG_VERSION").to_string(),
                 };
-                owner.write(&owner_path).map_err(|source| ProfileSlotError::Io {
-                    path: owner_path.clone(),
-                    source,
-                })?;
+                owner
+                    .write(&owner_path)
+                    .map_err(|source| ProfileSlotError::Io {
+                        path: owner_path.clone(),
+                        source,
+                    })?;
                 Ok(SlotAttempt::Acquired(Self {
                     directory: directory.to_path_buf(),
                     _lock: lock,
@@ -291,6 +303,8 @@ pub(crate) fn slot_directory(root: &Path, index: u32) -> PathBuf {
 
 #[cfg(test)]
 mod tests {
+    #![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
     use super::*;
     use crate::ProfileSlotPolicy;
 

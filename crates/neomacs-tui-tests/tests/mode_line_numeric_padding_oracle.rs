@@ -1,3 +1,4 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 #![cfg(unix)]
 //! Direct redisplay oracle for numeric pads inside inherited min-width runs.
 //! Expected rows are collected from live GNU; format-mode-line's separate

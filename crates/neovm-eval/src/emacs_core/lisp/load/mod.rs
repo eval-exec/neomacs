@@ -4055,6 +4055,10 @@ impl std::fmt::Display for BootstrapCacheLockError {
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "Bootstrap load lock file; coordination, not published content."
+)]
 fn open_bootstrap_lock_file(lock_path: &Path) -> Result<std::fs::File, String> {
     if let Some(parent) = lock_path.parent()
         && !parent.exists()

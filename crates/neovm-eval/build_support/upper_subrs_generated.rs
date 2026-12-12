@@ -348,6 +348,10 @@ pub fn rendered(repo_root: &Path) -> Result<String, String> {
 }
 
 /// Write (or, with `check`, verify) the generated source.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "build-script output in generate: this build writes generated sources into its own OUT_DIR; no other process publishes them."
+)]
 pub fn generate(repo_root: &Path, check: bool) -> Result<(), String> {
     let rendered = rendered(repo_root)?;
     let path = repo_root.join(GENERATED);

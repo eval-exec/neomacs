@@ -132,6 +132,10 @@ const DELETE_PROBE: &str = r#"
 (setq linux-delete-ready-timer (run-with-timer 0.05 0.05 #'linux-delete-publish-ready))
 "#;
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn compare(backend: GuiBackend, scenario: KeyScenario) {
     let root = neomacs_infra::workspace_root();
     let artifacts = neomacs_test_env::TestScratchDir::new("gui-extended-keysyms")
@@ -405,6 +409,10 @@ fn native_keysyms() -> Vec<String> {
     keys
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn install_x11_keymap(env: &[(String, String)], artifacts: &Path) -> Result<(), String> {
     // Xvfb's default map puts F24 on a control-modified level. xdotool then
     // sends C-f24 to GNU, so give every tested keysym its own unmodified key.

@@ -1853,6 +1853,10 @@ pub fn rendered(repo_root: &Path) -> Result<String, String> {
 }
 
 /// Write (or `--check`) the ledger and generated table.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "Build-time ledger source generated into the crate. It is not a runtime published artifact."
+)]
 pub fn generate(repo_root: &Path, check: bool, source: Option<&Path>) -> Result<(), String> {
     let ledger_path = repo_root.join(LEDGER);
     let generated_path = repo_root.join(GENERATED);

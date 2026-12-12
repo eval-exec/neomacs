@@ -54,6 +54,10 @@ with tarfile.open(sys.argv[1], 'r:gz') as archive:
 "#;
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn melpa_agent_shell_resume_paints_without_false_source_mutation_like_gnu() {
     let mut case_scratch = Vec::new();
     assert_eq!(std::env::var("NEOVM_ORACLE_MODE").as_deref(), Ok("verify"));

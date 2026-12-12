@@ -156,6 +156,10 @@ pub struct FixtureLog {
 }
 
 impl FixtureLog {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "GUI test fixture or log owned by the test harness; not a published artifact."
+    )]
     pub fn open(path: &Path) -> io::Result<Self> {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
@@ -809,6 +813,10 @@ pub mod terminal_signal_observer {
     /// Arm SIGHUP/SIGTERM observation against `log`.  The descriptor is
     /// intentionally leaked: it must remain valid inside the handler until
     /// the process dies.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "GUI test fixture or log owned by the test harness; not a published artifact."
+    )]
     pub fn install(log: &Path) {
         let Ok(file) = OpenOptions::new().create(true).append(true).open(log) else {
             return;
@@ -877,6 +885,10 @@ impl FixturePaths {
 }
 
 #[cfg(test)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test module: scratch files under a tempdir"
+)]
 mod tests {
     use super::*;
     use crate::telega_fixture::protocol::print_expr;

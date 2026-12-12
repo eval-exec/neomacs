@@ -476,6 +476,10 @@ fn force_cbsym_generic() -> bool {
     *FORCE.get_or_init(|| std::env::var("NEOVM_JIT_FORCE_CBSYM_GENERIC").as_deref() == Ok("1"))
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "JIT diagnostic report, profile, or generated-code cache; not the artifact publication seam."
+)]
 fn jit_profile_emit(
     f: &ByteCodeFunction,
     obarray: Option<&Obarray>,

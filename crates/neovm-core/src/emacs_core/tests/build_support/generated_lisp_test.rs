@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! Standing check: **one artifact, one generator.**
 //!
 //! `lisp/international/charscript.el` and `lisp/international/emoji-zwj.el`

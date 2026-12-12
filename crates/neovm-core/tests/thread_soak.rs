@@ -75,6 +75,8 @@
 //! No product code, no product knob, no TLS byte, no Context/World field:
 //! this target only reads env and spawns processes.
 
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 use std::collections::BTreeMap;
 use std::env;
 use std::fs;

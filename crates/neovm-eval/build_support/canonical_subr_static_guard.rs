@@ -965,6 +965,10 @@ pub(super) fn validate_static_subr_sources(
 }
 
 #[cfg(test)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test module: scratch files under a tempdir"
+)]
 mod tests {
     use super::*;
     const MODULE: &str = r#"

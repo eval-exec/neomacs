@@ -264,6 +264,10 @@ impl Fixture {
     /// `--fg-daemon` with no controlling terminal. GNU `init_display` returns
     /// before `init_tty` when `IS_DAEMON` (`dispnew.c:7222-7237`), so the
     /// initial `/dev/tty` fatal never runs.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+    )]
     fn foreground_without_controlling_tty(&mut self, name: &str) {
         use std::os::unix::process::CommandExt;
         let mut command = self.editor();
@@ -301,6 +305,10 @@ impl Fixture {
         assert_eq!(self.eval(name, "(+ 20 22)"), "42");
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+    )]
     fn write_init(&self, body: &str) {
         let marker = self.path("owned-pid");
         fs::write(
@@ -762,6 +770,10 @@ fn signals_inside_explicit_exit_reenter_the_hook_exit_with_the_signal_and_do_not
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn batch_preserves_inherited_ignored_hup_and_completes_its_action() {
     use std::os::unix::process::CommandExt;
     let fixture = Fixture::new();
@@ -829,6 +841,10 @@ fn termination_signals_restore_attached_client_terminal_modes() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn sigchld_retention_and_lost_authority_never_signal_an_auto_reaped_child() {
     // SIGCHLD/subreaper policy is process-wide: never mutate the parallel
     // Cargo harness. The child runs only this test, including on plain cargo test.
@@ -1060,6 +1076,10 @@ fn closed_server_socket_preservation_rejects_a_replacement_inode() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn daemon_shutdown_preserves_a_replacement_socket_path() {
     use std::os::unix::net::UnixListener;
     let mut fixture = Fixture::new();
@@ -1085,6 +1105,10 @@ fn daemon_shutdown_preserves_a_replacement_socket_path() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn alternate_editor_runs_before_tty_validation_or_reading_stdin() {
     // The public native gate needs only the matching product binaries. An
     // explicitly selected GNU oracle exercises the same strict assertions.
@@ -1144,6 +1168,10 @@ fn alternate_editor_runs_before_tty_validation_or_reading_stdin() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn alternate_editor_preserves_filename_argv_and_literal_command_tokens() {
     let mut binaries = vec![env!("CARGO_BIN_EXE_neomacsclient").to_owned()];
     if let Some(gnu) = std::env::var_os("NEOMACS_GNU_EMACSCLIENT") {
@@ -1303,6 +1331,10 @@ fn optional_aot_persistence_does_not_block_daemon_terminal_and_process_cleanup()
 
 const HOT_AOT_LEAF: &str = "(progn (defalias 'daemon-aot-leaf (byte-compile (lambda (x) (+ x 1)))) (unless (byte-code-function-p (symbol-function 'daemon-aot-leaf)) (error \"not bytecode\")) (dotimes (i 3000) (daemon-aot-leaf i)) (unless (= (daemon-aot-leaf 41) 42) (error \"wrong result\")))";
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn configure_blocking_aot(fixture: &Fixture, command: &mut Command) {
     fs::create_dir(fixture.path("bin")).unwrap();
     fs::create_dir(fixture.path("aot")).unwrap();
@@ -1332,6 +1364,10 @@ fn configure_blocking_aot(fixture: &Fixture, command: &mut Command) {
         );
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn signal_terminal_cleanup(pgo: bool) {
     use std::io::Read;
     for sig in [libc::SIGTERM, libc::SIGHUP] {
@@ -1734,6 +1770,10 @@ fn inherited_readiness_descriptor_errors_identify_the_operation() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn empty_alternates_connect_to_live_servers_without_creation_permissions() {
     let mut fixture = Fixture::new();
     fixture.foreground("live", &["-Q"]);
@@ -1776,6 +1816,10 @@ fn empty_alternates_connect_to_live_servers_without_creation_permissions() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn client_startup_rejects_unsafe_directories_and_symlink_locks() {
     let fixture = Fixture::new();
     fs::create_dir(fixture.path("unsafe")).unwrap();
@@ -1801,6 +1845,10 @@ fn client_startup_rejects_unsafe_directories_and_symlink_locks() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn startup_deadline_includes_lock_wait_and_does_not_start_a_second_daemon() {
     use std::os::fd::AsRawFd;
     let fixture = Fixture::new();
@@ -1832,6 +1880,10 @@ fn startup_deadline_includes_lock_wait_and_does_not_start_a_second_daemon() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn daemon_client_tty_attaches_evaluates_detaches_and_leaves_daemon_usable() {
     use std::io::Read;
     use std::os::fd::AsRawFd;
@@ -2035,6 +2087,10 @@ fn full_socket_backlog_has_a_bounded_client_wait_without_duplicate_startup() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn auto_start_waits_for_initialization_even_when_init_binds_server_early() {
     let fixture = Fixture::new();
     fixture.write_init(&format!(
@@ -2142,6 +2198,10 @@ fn assert_startup_locked(fixture: &Fixture, name: &str) {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn reply_timeout_starts_after_gated_initialization_and_zero_is_rejected() {
     let fixture = Fixture::new();
     gate_startup(&fixture, false);
@@ -2185,6 +2245,10 @@ fn reply_timeout_starts_after_gated_initialization_and_zero_is_rejected() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn initiating_client_death_preserves_startup_owner_before_and_after_bind() {
     for early in [false, true] {
         for signal in [libc::SIGTERM, libc::SIGKILL] {
@@ -2274,6 +2338,10 @@ fn initiating_client_death_preserves_startup_owner_before_and_after_bind() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn direct_background_startup_waits_for_gate_and_does_not_leak_capabilities() {
     let fixture = Fixture::new();
     fixture.write_init(&format!(
@@ -2314,6 +2382,10 @@ fn direct_background_startup_waits_for_gate_and_does_not_leak_capabilities() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn startup_wait_expiry_leaves_initializer_owned_and_never_replays_request() {
     for early in [false, true] {
         let fixture = Fixture::new();

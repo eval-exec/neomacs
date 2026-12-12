@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! GNU Emacs `handle_interrupt` (`src/keyboard.c:12618-12711`) controlling-TTY
 //! 2nd-`C-g` emergency escape oracle test.
 //!

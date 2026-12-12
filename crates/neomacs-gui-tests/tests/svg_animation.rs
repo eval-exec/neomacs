@@ -1,6 +1,7 @@
 //! Finite SVG image.el playback, compression and XML namespace detection.
 
 #![cfg(target_os = "linux")]
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 
 use std::{fs, path::Path, thread, time::Duration};
 

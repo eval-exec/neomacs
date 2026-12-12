@@ -223,6 +223,10 @@ pub fn pinned_file_with_limit(
     })
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "Package or pinned-fixture cache population; not a published artifact."
+)]
 fn pinned_file_in_with_fetch<F>(
     root: &Path,
     name: &str,
@@ -510,6 +514,10 @@ where
 
 /// Stage already-verified bytes in a sibling temporary directory inside `root`
 /// and publish them atomically via rename.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "private cache, lock, or generated build input in publish_verified: a run-owned path, not a shipped artifact."
+)]
 fn publish_verified(
     root: &Path,
     name: &str,

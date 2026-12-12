@@ -12,6 +12,10 @@ use std::{fs, thread, time::Duration};
 const VERTICO_PIN: (&str, &str) = ("vertico", "20260805.1129");
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn thin_only_family_metrics_and_vertico_completion_match_gnu() {
     let root = neomacs_infra::workspace_root();
     let control = neomacs_test_env::TestScratchDir::new("gui-thin-only-font")

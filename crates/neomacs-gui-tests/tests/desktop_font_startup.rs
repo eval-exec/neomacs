@@ -240,6 +240,10 @@ fn check_fixture_with_desktop(
     check_fixture_with_font(output, scenario, fixture, desktop, None)
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn check_fixture_with_font(
     output: WaylandOutput,
     scenario: &str,

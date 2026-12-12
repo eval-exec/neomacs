@@ -24,6 +24,10 @@ fn unseal_file(path: &Path) {
 
 #[cfg(unix)]
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn sealed_inventory_detects_post_seal_mutation() {
     let owner = tempfile::tempdir().expect("fixture root");
     let root = owner.path();
@@ -64,6 +68,10 @@ fn sealed_inventory_detects_post_seal_mutation() {
 
 #[cfg(unix)]
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn package_identity_records_the_elpa_layout() {
     let owner = tempfile::tempdir().expect("fixture root");
     let root = owner.path();
@@ -132,6 +140,10 @@ fn package_identity_records_the_elpa_layout() {
 /// Initialize a synthetic straight repo checkout with one commit, the way
 /// the bootstrap leaves recipe repos: a real git tree at a pinned commit.
 #[cfg(unix)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn git_repo(path: &Path, file: &'static str) {
     use std::process::Command;
     fs::create_dir_all(path).expect("repo dir");
@@ -182,6 +194,10 @@ fn link_built_straight_package(straight: &Path, pkg: &str, repo: &str, file: &st
 
 #[cfg(unix)]
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn package_identity_records_the_straight_layout() {
     let owner = tempfile::tempdir().expect("fixture root");
     let root = owner.path();
@@ -385,6 +401,10 @@ fn straight_records_from_retired_schemas_fail_closed() {
 
 #[cfg(unix)]
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn straight_missing_build_dir_or_unlinked_package_fails_closed() {
     // Missing build-<ver> dir fails closed.
     let owner = tempfile::tempdir().expect("fixture root");
@@ -410,6 +430,10 @@ fn straight_missing_build_dir_or_unlinked_package_fails_closed() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn spec_straight_pins_round_trip_and_lockfile_format() {
     let owner = tempfile::tempdir().expect("spec dir");
     let spec_dir = owner.path();
@@ -541,6 +565,10 @@ fn check_package_pin_reports_exact_repo_diff_and_observed_record() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn spec_platform_pins_are_independent() {
     let owner = tempfile::tempdir().expect("spec dir");
     let spec_dir = owner.path();
@@ -563,6 +591,10 @@ fn spec_platform_pins_are_independent() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn repinning_linux_updates_the_key_packages_for_selects() {
     let owner = tempfile::tempdir().expect("spec dir");
     let spec_dir = owner.path();
@@ -604,6 +636,10 @@ fn repinning_linux_updates_the_key_packages_for_selects() {
 
 #[cfg(unix)]
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn spec_pin_binds_the_recorded_package_identity() {
     let owner = tempfile::tempdir().expect("spec dir");
     let spec_dir = owner.path();

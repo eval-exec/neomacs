@@ -663,6 +663,10 @@ fn poll_closure_error_leaves_the_owner_usable() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn poll_fast_path_continue_ns() {
     Context::with_test_collection_era(
         |_context| (),

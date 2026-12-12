@@ -1,5 +1,6 @@
 //! Issue #359: preserve GNU ftcrfont.c:144-171 raster policy for the same font.
 #![cfg(target_os = "linux")]
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 
 use neomacs_gui_tests::{
     DisplayHarness, GuiArtifactSet, GuiBackend, GuiScenario, GuiTestPlan, HangCap,

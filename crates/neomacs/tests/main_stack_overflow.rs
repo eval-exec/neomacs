@@ -616,6 +616,7 @@ fn make_thread_interpreted_recursion_ends_in_a_depth_error() {
 /// pinned only to "clean Lisp error, no signal", with NO depth assertion.
 #[test]
 #[cfg(feature = "release-pdump-tests")]
+#[expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 fn dynamic_l_file_deep_recursion_ends_in_a_clean_lisp_error() {
     let scratch = neomacs_test_env::TestScratchDir::new(
         "dynamic_l_file_deep_recursion_ends_in_a_clean_lisp_error",

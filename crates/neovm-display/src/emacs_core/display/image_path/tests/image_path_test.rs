@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! Tests for image `:file` path resolution.
 //!
 //! These lock in GNU's `image_find_image_fd` -> `openp` contract (the

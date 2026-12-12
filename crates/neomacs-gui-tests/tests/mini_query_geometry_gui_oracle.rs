@@ -14,6 +14,10 @@ use neomacs_gui_tests::{
 use std::{fs, path::PathBuf, process::Command, time::Duration};
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn window_end_fontification_message_matches_gnu() {
     let root = neomacs_infra::workspace_root();
     let artifacts = neomacs_test_env::TestScratchDir::new("gui-mini-query-geometry-gui-oracle")

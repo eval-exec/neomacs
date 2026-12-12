@@ -13,6 +13,10 @@ pub(crate) fn unix_time_ms() -> u128 {
         .as_millis()
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "profile run artifact JSON staged inside this profile run's own directory; read only by the harness, not a published product."
+)]
 pub(crate) fn write_json_atomically(path: &Path, value: &impl Serialize) -> Result<(), PerfError> {
     let json = serde_json::to_vec_pretty(value).map_err(PerfError::SerializeArtifact)?;
     let temporary = path.with_extension("json.tmp");

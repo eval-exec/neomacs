@@ -452,6 +452,10 @@ pub fn write_stamp(binary: &Path, lisp_root: &Path) -> io::Result<PathBuf> {
 /// compile-main pass, when both the binary and the Lisp tree are final.  Any
 /// earlier verification cache is removed: a new stamp invalidates cached
 /// verdicts for the old one.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "fresh-build stamp staged in a temp file beside the stamp and published through the seam by this function."
+)]
 pub fn write_stamp_with_bootstrap_inputs(
     binary: &Path,
     lisp_root: &Path,
@@ -726,6 +730,10 @@ fn read_cache(
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "verification cache entry in the private build cache; not a published artifact."
+)]
 fn write_cache(
     binary: &Path,
     stamp_sha: &str,
@@ -748,6 +756,10 @@ fn write_cache(
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "Build-stamp verification lock beside the stamp; coordination, not published content."
+)]
 fn with_verification_lock<T>(binary: &Path, check: impl FnOnce() -> T) -> T {
     let path = verification_lock_path(binary);
     let file = fs::OpenOptions::new()
@@ -778,6 +790,10 @@ fn with_verification_lock<T>(binary: &Path, check: impl FnOnce() -> T) -> T {
 }
 
 #[cfg(test)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test module: scratch files under a tempdir"
+)]
 mod tests {
     use super::*;
 

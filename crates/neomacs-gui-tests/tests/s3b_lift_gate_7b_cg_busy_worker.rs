@@ -244,6 +244,10 @@ const BUSY_WORKER_PROBE_EL: &str = r#";;; -*- lexical-binding: t; -*-
        (write-region "loaded\n" nil loaded-file nil 'silent)))))
 "#;
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn run_busy_worker_variant(variant: &str) {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .parent()
@@ -469,6 +473,10 @@ const INHIBIT_QUIT_PEER_PROBE_EL: &str = r#";;; -*- lexical-binding: t; -*-
 /// X11 `C-g` arrives, sees `t`, and yields. Thread B (without `inhibit-quit`)
 /// must catch `(quit)` promptly while idle Main never runs `keyboard-quit`.
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn s3b_7b_cg_under_inhibit_quit_does_not_steal_from_runnable_peer() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .parent()
@@ -657,6 +665,10 @@ const TIMER_POST_REDISPLAY_PROBE_EL: &str = r#";;; -*- lexical-binding: nil; -*-
 /// `redisplay` is observed by `:eval` (`rd_saw_qf = true`) and owned by Main
 /// (`kq_count = 1`), while the worker runs to completion (`worker_status = "completed"`).
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn s3b_7b_cg_during_main_timer_post_redisplay_owned_by_main() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .parent()
@@ -805,6 +817,10 @@ const BLOCKED_MAIN_PROBE_EL: &str = r#";;; -*- lexical-binding: t; -*-
   (run-at-time 0.1 nil (lambda () (write-region "loaded\n" nil loaded-file nil 'silent))))
 "#;
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn run_blocked_main_variant(mode: &str) {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .parent()
@@ -968,6 +984,10 @@ const PROCESS_FILTER_NO_TIMER_PROBE_EL: &str = r#";;; -*- lexical-binding: nil; 
 /// during the filter is observed by the filter (`filter_saw_qf = true`) and
 /// owned by Main (`kq_count = 1`), while the worker completes.
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn s3b_7b_cg_during_process_filter_without_timer_owned_by_main() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .parent()
@@ -1141,6 +1161,10 @@ const COMMAND_LOOP_REDISPLAY_PROBE1_EL: &str = r#";;; -*- lexical-binding: nil; 
 /// `inhibit-quit = t` read wrapper (`command_loop.rs:662-670`) routes Main's
 /// owned quit through `keyboard-quit` (`kq_count = 1`, `quit_msg = true`).
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn s3b_7b_cg_during_command_loop_redisplay_without_timer_owned_by_main() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .parent()
@@ -1300,6 +1324,10 @@ const OWNER_INHIBIT_QUIT_OVER_25MS_PROBE_EL: &str = r#"
 /// itself after `inhibit-quit` unwinds, while idle Main in `read_char` never
 /// steals `C-g` or quits (`kq_count == 0`, `quit_msg == false`).
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn s3b_7b_owner_under_inhibit_quit_over_25ms_keeps_cg_and_main_does_not_quit() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .parent()
@@ -1462,6 +1490,10 @@ const R8_N1_RAW_PLUS_CG_UNWIND_PROBE_EL: &str = r#";;; -*- lexical-binding: t; -
 /// WITHOUT signaling `quit`, then restore `quit-flag == t` on normal exit — matching
 /// attested GNU Emacs 31.1 identically.
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn s3b_7b_r8_n1_raw_quit_flag_plus_cg_does_not_quit_inside_unwind_protect_cleanup_like_gnu() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .parent()

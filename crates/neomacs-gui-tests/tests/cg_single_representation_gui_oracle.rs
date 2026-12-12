@@ -307,6 +307,10 @@ const BUSY_WORKER_PROBE_EL: &str = r#";;; -*- lexical-binding: t; -*-
          (kill-emacs 0))))))
 "#;
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn run_gui_probe(
     binary: &Path,
     label: &str,

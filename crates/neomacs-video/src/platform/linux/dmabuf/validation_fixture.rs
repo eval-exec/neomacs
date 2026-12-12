@@ -38,6 +38,10 @@ struct ValidationLog {
 }
 
 impl ValidationLog {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "validation-layer messages are appended to this fixture's own diagnostic log; not a published product."
+    )]
     fn record(&self, severity: vk::DebugUtilsMessageSeverityFlagsEXT, message: String) {
         // No Vulkan calls while holding this lock; callbacks may arrive on
         // arbitrary threads. Recover poisoning so FFI never unwinds here.

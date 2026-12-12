@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! Host-OS tests for the complete native worker-to-Lisp delivery path.
 
 use super::*;

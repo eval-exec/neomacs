@@ -261,6 +261,10 @@ pub struct TuiTempFile {
 }
 
 impl TuiTempFile {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "TUI fixture file written into a directory this test creates."
+    )]
     pub fn new(prefix: &str, file_name: impl AsRef<Path>, contents: impl AsRef<[u8]>) -> Self {
         let directory = TuiTempDirectory::new(prefix);
         let path = directory.join(file_name);

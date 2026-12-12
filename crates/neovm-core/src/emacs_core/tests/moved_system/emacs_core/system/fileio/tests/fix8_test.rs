@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! GNU-parity regression tests for file-error data shapes, `copy-file`
 //! same-file/missing-source handling, the REPLACE affix-elision return value,
 //! and `make-temp-name` file-name decoding.

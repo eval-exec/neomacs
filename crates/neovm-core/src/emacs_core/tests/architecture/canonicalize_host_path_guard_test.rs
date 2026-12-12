@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! Architecture guard: a production `canonicalize` ident is forbidden outside
 //! `neovm-value`'s `host_path` seam.
 //!

@@ -89,6 +89,7 @@ macro_rules! eval_absent_layer_slots {
             /// logged line and every TLS entry carries the hit class.
             static HIT_LOG: OnceLock<Mutex<Option<std::fs::File>>> = OnceLock::new();
 
+            #[expect(clippy::disallowed_methods, reason = "direct fn in record_hit: run-owned diagnostic, cache, fixture, or lock data, not a shipped artifact.")]
             fn record_hit(kind: AbsentLayerHit, marker: &'static str) {
                 let enabled = std::env::var_os("NEOVM_ABSENT_LAYER_LOG");
                 if let Some(path) = enabled {

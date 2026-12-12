@@ -480,6 +480,10 @@ fn wayland_session_owns_runtime_below_long_artifact_root() {
 
 #[cfg(target_os = "linux")]
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn x11_session_owns_authenticated_tcp_display_below_artifact_root() {
     let _workspace = neomacs_infra::workspace_root();
     let root = neomacs_test_env::TestScratchDir::new("gui-harness-contract")
@@ -1105,6 +1109,10 @@ struct FakeRunner {
 }
 
 impl GuiCommandRunner for FakeRunner {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+    )]
     fn run(
         &mut self,
         command: &neomacs_gui_tests::CommandSpec,

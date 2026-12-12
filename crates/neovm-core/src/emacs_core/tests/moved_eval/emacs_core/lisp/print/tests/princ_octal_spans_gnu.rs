@@ -1,6 +1,9 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! GNU character.c:773-835 and print.c:472-495 preserve ordinary Emacs
 //! character spans while converting raw byte8 pairs into octal ASCII.
 //! Compare the public error path and the shared encoder with GNU-derived data.
+
 use std::path::PathBuf;
 
 use crate::emacs_core::print::{PrincStringOutput, princ_string_bytes, print_value};

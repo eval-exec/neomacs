@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 use crate::emacs_core::Context;
 use crate::emacs_core::builtins::builtin_documentation_stringp;
 use crate::test_utils::{

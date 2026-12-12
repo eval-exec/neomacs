@@ -65,6 +65,10 @@ fn generate(variant: Variant) -> String {
     source
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "Scenario fixture written into a repository this prepare creates."
+)]
 pub(crate) fn prepare(
     workspace_root: &Path,
     request: &RunRequest,

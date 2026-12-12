@@ -159,6 +159,10 @@ pub fn prefetch_cached_tree_sitter_grammar_from_subdirectory(
     )
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "MELPA test fixture or grammar-cache population; not a published artifact."
+)]
 fn prefetch_cached_tree_sitter_grammar_with_source_directory(
     gnu_emacs: &EmacsRuntime,
     language: &str,
@@ -250,6 +254,10 @@ const GRAMMAR_PREFETCH_BACKOFF: [Duration; 2] = [Duration::from_secs(2), Duratio
 /// the pin's bytes, build through GNU Emacs, and publish the ready marker.
 /// The caller holds the cache lock, so consecutive attempts cannot race
 /// another prefetch of the same pin.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "pinned grammar cache prefetch into the package cache this test harness owns; not a published artifact."
+)]
 fn attempt_pin_prefetch(
     gnu_emacs: &EmacsRuntime,
     source: GrammarSourceSpec<'_>,

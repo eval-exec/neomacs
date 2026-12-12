@@ -48,6 +48,10 @@ pub(crate) const PROCESS_CARRYOVER_CHUNKS: u64 = 64;
 /// Partial-run carryover boundaries per iteration (`PROCESS_CARRYOVER_CHUNKS - 1`).
 pub(crate) const PROCESS_CARRYOVER_BOUNDARIES: u64 = PROCESS_CARRYOVER_CHUNKS - 1;
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "Benchmark fixture input: copies workspace input data for a perf scenario; not a published artifact."
+)]
 pub(crate) fn prepare(
     workspace_root: &Path,
     request: &RunRequest,

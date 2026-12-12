@@ -7,6 +7,10 @@ use std::path::Path;
 
 #[cfg(unix)]
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn first_text_change_locks_a_clean_file_visiting_buffer_like_gnu() {
     crate::test_utils::init_test_tracing();
     let scratch = neomacs_test_env::TestScratchDir::new("first-change-lock")
@@ -228,6 +232,10 @@ fn visit_file_in_current_buffer(eval: &mut neovm_eval::emacs_core::eval::Context
 /// `"hello\n"`.
 #[cfg(unix)]
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn modifying_externally_locked_file_propagates_file_locked_and_leaves_buffer_untouched() {
     crate::test_utils::init_test_tracing();
     let dir = tempfile::tempdir().expect("tempdir");
@@ -283,6 +291,10 @@ fn modifying_externally_locked_file_propagates_file_locked_and_leaves_buffer_unt
 /// "USER@HOST (pid PID)" before handing it to ask-user-about-lock.
 #[cfg(unix)]
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn ask_user_about_lock_steal_and_proceed_answers_match_gnu() {
     crate::test_utils::init_test_tracing();
     let dir = tempfile::tempdir().expect("tempdir");
@@ -360,6 +372,10 @@ fn ask_user_about_lock_steal_and_proceed_answers_match_gnu() {
 /// while file-locked-p reports it as a file-error.
 #[cfg(unix)]
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn unparseable_lock_contents_are_an_error_not_another_owner() {
     crate::test_utils::init_test_tracing();
     let dir = tempfile::tempdir().expect("tempdir");
@@ -392,6 +408,10 @@ fn unparseable_lock_contents_are_an_error_not_another_owner() {
 /// file free.
 #[cfg(unix)]
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn empty_lock_file_is_zapped_and_reported_free() {
     let dir = tempfile::tempdir().expect("tempdir");
     let lock_path = dir.path().join(".#empty");
@@ -413,6 +433,10 @@ fn empty_lock_file_is_zapped_and_reported_free() {
 /// lock that can never be verified.
 #[cfg(unix)]
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn lock_host_comes_from_lisp_system_name_like_gnu() {
     crate::test_utils::init_test_tracing();
     let dir = tempfile::tempdir().expect("tempdir");
@@ -453,6 +477,10 @@ fn lock_host_comes_from_lisp_system_name_like_gnu() {
 /// GNU Ffile_locked_p returns only the USER part for another owner.
 #[cfg(unix)]
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn file_locked_p_names_only_the_user_for_another_owner() {
     crate::test_utils::init_test_tracing();
     let dir = tempfile::tempdir().expect("tempdir");
@@ -525,6 +553,10 @@ fn seed_superseded_visiting_buffer(
 /// aborts the modification that asked for the lock.
 #[cfg(unix)]
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn supersession_threat_signal_propagates_out_of_lock_file_like_gnu() {
     crate::test_utils::init_test_tracing();
     let dir = tempfile::tempdir().expect("tempdir");
@@ -550,6 +582,10 @@ fn supersession_threat_signal_propagates_out_of_lock_file_like_gnu() {
 /// Flock_file from prepare_to_modify_buffer_1, before any text is inserted.
 #[cfg(unix)]
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn supersession_threat_aborts_the_first_text_change_like_gnu() {
     crate::test_utils::init_test_tracing();
     let dir = tempfile::tempdir().expect("tempdir");
@@ -579,6 +615,10 @@ fn supersession_threat_aborts_the_first_text_change_like_gnu() {
 /// (filelock.c:601-608) — the lock-file docstring says so explicitly.
 #[cfg(unix)]
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn supersession_threat_is_checked_even_when_create_lockfiles_is_nil_like_gnu() {
     crate::test_utils::init_test_tracing();
     let dir = tempfile::tempdir().expect("tempdir");
@@ -609,6 +649,10 @@ fn supersession_threat_is_checked_even_when_create_lockfiles_is_nil_like_gnu() {
 /// (filelock.c:607) — the file on disk was changed by us.
 #[cfg(unix)]
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn supersession_threat_is_skipped_when_we_own_the_lock_like_gnu() {
     crate::test_utils::init_test_tracing();
     let dir = tempfile::tempdir().expect("tempdir");
@@ -639,6 +683,10 @@ fn supersession_threat_is_skipped_when_we_own_the_lock_like_gnu() {
 /// just declined to produce.
 #[cfg(unix)]
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn make_lock_file_name_errors_propagate_like_gnu() {
     crate::test_utils::init_test_tracing();
     let dir = tempfile::tempdir().expect("tempdir");
@@ -674,6 +722,10 @@ fn make_lock_file_name_errors_propagate_like_gnu() {
 /// ("~/..."), so the expanded name never matches its own buffer.
 #[cfg(unix)]
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn only_the_lock_file_name_expands_the_filename_like_gnu() {
     crate::test_utils::init_test_tracing();
     let dir = tempfile::tempdir().expect("tempdir");
@@ -726,6 +778,10 @@ fn only_the_lock_file_name_expands_the_filename_like_gnu() {
 /// The bare strerror text carries no Rust "(os error N)" suffix.
 #[cfg(unix)]
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn lock_error_data_matches_gnu_report_file_errno_shape() {
     crate::test_utils::init_test_tracing();
     let dir = tempfile::tempdir().expect("tempdir");
@@ -749,6 +805,10 @@ fn lock_error_data_matches_gnu_report_file_errno_shape() {
 /// userlock--handle-unlock-error, returning nil: unlock-file never signals.
 #[cfg(unix)]
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn unlock_file_routes_lock_errors_to_the_userlock_handler_like_gnu() {
     crate::test_utils::init_test_tracing();
     let dir = tempfile::tempdir().expect("tempdir");

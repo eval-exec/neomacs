@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 use std::path::PathBuf;
 
 use sha2::{Digest, Sha256};

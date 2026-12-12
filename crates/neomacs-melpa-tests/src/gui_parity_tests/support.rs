@@ -73,6 +73,10 @@ impl PinnedPairFonts {
         }
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "MELPA test fixture or grammar-cache population; not a published artifact."
+    )]
     fn prepare_config(root: &Path) -> Result<PathBuf, String> {
         let fonts = root.join("fonts");
         fs::create_dir_all(&fonts).map_err(|error| {
@@ -267,6 +271,10 @@ fn paired_gui_failure(
     )
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "GUI parity editor fixture written into the case directory."
+)]
 fn run_editor(
     display: &DisplaySession,
     runtime: &EmacsRuntime,

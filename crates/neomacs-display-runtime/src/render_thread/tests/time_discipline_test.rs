@@ -46,6 +46,12 @@ fn allowlist() -> BTreeMap<&'static str, &'static str> {
              begin_fps_cpu_span; the frame sample is the same for both ends of \
              that span, so it cannot measure it.",
         ),
+        (
+            "src/render_thread/lifecycle.rs",
+            "exit_after_webview_shutdown arms a 10ms wakeup so the real event \
+             loop polls WebView2 shutdown until BrowserProcessExited or the \
+             platform deadline. A frame sample is not a shutdown timer.",
+        ),
     ])
 }
 

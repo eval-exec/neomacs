@@ -1063,6 +1063,10 @@ pub fn generate_fixture(
     generate_inner(manifest, project_root, out, ParallelGate::Syntactic, sites)
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "build-script output in generate_inner: this build writes generated sources into its own OUT_DIR; no other process publishes them."
+)]
 fn generate_inner(
     manifest: &Path,
     project_root: &Path,

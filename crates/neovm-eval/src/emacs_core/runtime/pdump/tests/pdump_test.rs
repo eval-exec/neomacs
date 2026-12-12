@@ -1181,6 +1181,10 @@ fn test_restore_snapshot_rejects_global_member_without_symbol_entry() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn test_failed_load_after_symbol_table_leaves_interner_usable() {
     crate::test_utils::init_test_tracing();
     // A load that fails AFTER the symbol-table section has populated the

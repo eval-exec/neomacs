@@ -26,6 +26,10 @@ const PHASES: &[&str] = &[
 ];
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn default_family_fallback_realization_and_height_remap_match_attested_gnu() {
     let mut case_scratch = Vec::new();
     assert_eq!(std::env::var("NEOVM_ORACLE_MODE").as_deref(), Ok("verify"));
@@ -145,6 +149,10 @@ fn default_family_fallback_realization_and_height_remap_match_attested_gnu() {
     );
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn attest(root: &Path, dir: &Path, gnu: &Path) {
     let prefix = gnu.parent().unwrap().parent().unwrap();
     let output = Command::new("bash")
@@ -162,6 +170,10 @@ fn attest(root: &Path, dir: &Path, gnu: &Path) {
     eprintln!("{}", String::from_utf8_lossy(&output.stdout));
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn fontconfig(dir: &Path, expanded: bool) -> PathBuf {
     let fonts = dir.join("fonts");
     fs::create_dir_all(&fonts).unwrap();
@@ -205,6 +217,10 @@ fn fontconfig(dir: &Path, expanded: bool) -> PathBuf {
     config
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn run_editor(plan: GuiTestPlan) -> Value {
     // Font and geometry APIs need no GPU readback.
     let files = plan.write_manifest().unwrap();

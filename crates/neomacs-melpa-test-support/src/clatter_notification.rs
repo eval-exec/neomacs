@@ -54,6 +54,10 @@ pub struct PrivateClatterService {
 }
 
 impl PrivateClatterService {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Notification fixture script written into the support directory for this case."
+    )]
     pub fn start(control: &Path) -> Result<Self, String> {
         fs::create_dir_all(control.join("home")).map_err(|error| error.to_string())?;
         fs::create_dir_all(control.join("tmp")).map_err(|error| error.to_string())?;
@@ -144,6 +148,10 @@ impl PrivateClatterService {
         ]
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Notification client script written into the support directory for this case."
+    )]
     pub fn write_client_script(&self, packages: &PreparedPackageSet) -> Result<PathBuf, String> {
         let script = self.control.join("client.el");
         fs::write(&script, format!("{}\n{CLIENT}", packages.startup_elisp()))

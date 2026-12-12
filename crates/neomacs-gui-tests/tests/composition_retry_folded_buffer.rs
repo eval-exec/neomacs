@@ -61,6 +61,10 @@ const FIXTURE: &str = r#";;; Issue #830 folded automatic-composition coverage re
 "#;
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn folded_cloud_variation_selector_redisplay_survives_against_gnu() {
     let mut case_scratch = Vec::new();
     assert_eq!(std::env::var("NEOVM_ORACLE_MODE").as_deref(), Ok("verify"));
@@ -174,6 +178,10 @@ fn folded_cloud_variation_selector_redisplay_survives_against_gnu() {
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn private_fonts(artifacts: &Path) -> PathBuf {
     let fonts = artifacts.join("emoji-font");
     let cache = artifacts.join("fontconfig-cache");

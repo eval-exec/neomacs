@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! Pre-release hardware X11 presentation-timing gate on an owned editor window.
 //! Owned by the Linux release owner (pre-release cadence, and on changes to
 //! `presentation_feedback/x11.rs` or `native_presentation/`; see
@@ -5,6 +7,7 @@
 //!   NEOMACS_REQUIRE_X11_TIMING=1 cargo nextest run -p neomacs-gui-tests --test gui -E 'test(x11_presentation::)'
 //! Requires a built editor/pdump, live DISPLAY, xdotool, and hardware Vulkan VK_EXT_present_timing.
 #![cfg(target_os = "linux")]
+
 use serde_json::Value;
 use std::{
     fs,

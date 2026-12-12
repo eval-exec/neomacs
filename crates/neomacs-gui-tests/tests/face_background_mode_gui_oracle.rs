@@ -1,3 +1,4 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 #![cfg(target_os = "linux")]
 //! GNU oracle coverage for a graphical frame's default-face colors.
 //!

@@ -73,6 +73,10 @@ const PRELUDE: &str = r####"
     (error (list (car err) (cadr err)))))
 "####;
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "Stand-in CLI written into a directory this test creates."
+)]
 fn cli_path(scratch: &neomacs_test_env::TestScratchDir) -> PathBuf {
     let path = scratch.join("neomacs-video-studio-cli.sh");
     fs::write(&path, CLI_SCRIPT).expect("write the video-studio CLI fixture");

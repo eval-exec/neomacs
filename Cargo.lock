@@ -3866,7 +3866,6 @@ dependencies = [
 name = "neomacs-atomic-publish"
 version = "0.0.22"
 dependencies = [
- "syn 3.0.9",
  "tempfile",
  "windows-sys 0.61.2",
 ]

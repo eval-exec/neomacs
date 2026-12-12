@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! Fatal-signal parity against the pinned GNU oracle (P4/P6).
 //!
 //! These run the real `neomacs` binary and GNU 31.1 on a pty whose child is

@@ -414,6 +414,10 @@ pub(crate) struct ActiveRecording {
 }
 
 impl ActiveRecording {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "TUI test recording file owned by the test; not a published artifact."
+    )]
     fn start(
         path: PathBuf,
         identity: &RecordingIdentity,

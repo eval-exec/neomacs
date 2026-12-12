@@ -575,6 +575,10 @@ fn load_neomacs_gui_term_layer_for_test(eval: &mut Context) {
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn copy_source_fixture(dir: &std::path::Path, rel: &str) -> PathBuf {
     let source = source_bootstrap_path(rel);
     let copied = dir.join(rel);
@@ -624,6 +628,10 @@ fn active_catch_throw_is_not_logged_as_load_form_failure() {
 /// load.  This pins the shared-cursor behavior: `(read)` returns the next form
 /// AND that form is skipped by the loop.
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn load_binds_standard_input_so_read_consumes_the_next_top_level_form() {
     crate::test_utils::init_test_tracing();
     let dir = tempdir().expect("tempdir");
@@ -663,6 +671,10 @@ fn load_binds_standard_input_so_read_consumes_the_next_top_level_form() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn load_interns_read_symbols_in_global_obarray() {
     crate::test_utils::init_test_tracing();
     let dir = tempdir().expect("tempdir");
@@ -1286,6 +1298,10 @@ fn obsolete_function_alias_metadata_survives_gc_stress_after_help_runtime() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn bindings_split_source_survives_gc_stress_after_help_runtime() {
     crate::test_utils::init_test_tracing();
 
@@ -1446,6 +1462,10 @@ fn gnu_window_el_defines_window_size_aliases() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn bootstrap_source_fingerprint_tracks_loaded_lisp_artifacts() {
     let temp = tempdir().expect("temp runtime root");
     let runtime_root = temp.path();
@@ -1471,6 +1491,10 @@ fn bootstrap_source_fingerprint_tracks_loaded_lisp_artifacts() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn bootstrap_dump_path_changes_when_runtime_lisp_changes() {
     let temp = tempdir().expect("temp runtime root");
     let runtime_root = temp.path();
@@ -1614,6 +1638,10 @@ fn runtime_image_loader_falls_back_to_fingerprinted_candidate_when_primary_is_mi
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn runtime_image_loader_stops_on_primary_fingerprint_mismatch() {
     crate::test_utils::init_test_tracing();
     let dir = tempdir().expect("runtime image tempdir");
@@ -1762,6 +1790,10 @@ fn finalize_cached_bootstrap_eval_strips_transient_compile_features() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn load_file_stops_immediately_on_kill_emacs() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
@@ -2663,6 +2695,10 @@ const BOOTSTRAP_CACHE_LOCK_READY_ENV: &str = "NEOVM_BOOTSTRAP_CACHE_LOCK_READY";
 const BOOTSTRAP_CACHE_LOCK_HOLDER_TEST: &str = "bootstrap_cache_lock_holder_worker";
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn bootstrap_cache_lock_holder_worker() {
     crate::test_utils::init_test_tracing();
     let Some(lock_path) = std::env::var_os(BOOTSTRAP_CACHE_LOCK_HOLDER_ENV) else {
@@ -2777,6 +2813,10 @@ fn bootstrap_cache_parallel_creation_is_safe() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn bootstrap_cache_parallel_stale_repair_is_safe() {
     crate::test_utils::init_test_tracing();
     let dir = tempfile::tempdir().expect("tempdir");
@@ -4942,6 +4982,10 @@ fn bootstrap_runtime_view_hello_file_command_path_matches_gnu() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn bootstrap_runtime_file_directories_are_unibyte_and_vc_mode_matches_gnu() {
     crate::test_utils::init_test_tracing();
     let mut eval = create_bootstrap_evaluator_cached().expect("bootstrap");
@@ -5565,6 +5609,10 @@ fn bootstrap_runtime_read_char_from_minibuffer_exits_after_first_self_insert() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn bootstrap_runtime_save_some_buffers_space_saves_modified_file() {
     init_test_tracing();
     let dir = tempdir().expect("save-some tempdir");
@@ -6586,6 +6634,10 @@ fn bootstrap_runtime_previous_history_element_recalls_read_expression_history_en
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn bootstrap_runtime_disabled_command_from_visited_file_restores_single_selected_file_window() {
     init_test_tracing();
     let dir = tempdir().expect("visited-file disabled-command tempdir");
@@ -6731,6 +6783,10 @@ fn bootstrap_runtime_kill_buffer_quit_windows_deletes_pop_up_help_window() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn bootstrap_runtime_cx_s_space_saves_typed_edit_from_command_loop() {
     init_test_tracing();
     let dir = tempdir().expect("save-some typed tempdir");
@@ -7385,6 +7441,10 @@ pub(super) fn eval_rendered(eval: &mut Context, form: &str) -> String {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn bootstrap_require_reports_loaded_file_that_failed_to_provide_feature() {
     crate::test_utils::init_test_tracing();
     let dir = tempdir().expect("tempdir");
@@ -8550,6 +8610,10 @@ fn bootstrap_runtime_message_logging_does_not_change_other_buffer_order() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn bootstrap_runtime_command_loop_cx_b_uses_recent_file_buffer_as_second_default() {
     crate::test_utils::init_test_tracing();
     let mut eval = create_bootstrap_evaluator_cached().expect("bootstrap");
@@ -9006,6 +9070,10 @@ fn cached_bootstrap_eval_with_loaded_file(path: &std::path::Path, form: &str) ->
     eval_rendered(&mut eval, form)
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn cached_bootstrap_with_loaded_source(source: &str, form: &str) -> String {
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join("vm-gv-load.el");
@@ -9027,6 +9095,10 @@ fn fresh_bootstrap_eval_with_loaded_file(path: &std::path::Path, form: &str) -> 
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn load_source_applies_read_symbol_shorthands_from_file_local_variables() {
     crate::test_utils::init_test_tracing();
     let dir = tempfile::tempdir().expect("tempdir");
@@ -9060,6 +9132,10 @@ fn load_source_applies_read_symbol_shorthands_from_file_local_variables() {
 /// equal-length shorthands keep their source order. Expected value from GNU
 /// 31.1.
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn load_source_sorts_file_local_shorthands_stably_by_length() {
     crate::test_utils::init_test_tracing();
     let dir = tempfile::tempdir().expect("tempdir");
@@ -9089,6 +9165,10 @@ fn load_source_sorts_file_local_shorthands_stably_by_length() {
 /// is measured in characters, so multibyte padding must not push a valid
 /// section out of it by byte count.
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn load_source_reads_shorthands_only_from_the_final_local_variables_window() {
     crate::test_utils::init_test_tracing();
     let dir = tempfile::tempdir().expect("tempdir");
@@ -9133,6 +9213,10 @@ fn load_source_reads_shorthands_only_from_the_final_local_variables_window() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn profile_single_bootstrap_file_load() {
     crate::test_utils::init_test_tracing();
     if std::env::var("NEOVM_PROFILE_BOOTSTRAP_FILE").is_err() {
@@ -9386,6 +9470,10 @@ fn plan_load_missing_uses_gnu_file_missing_condition_data() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn resolve_autoload_load_path_requires_load_suffix_like_gnu() {
     let scratch = neomacs_test_env::TestScratchDir::new(
         "resolve_autoload_load_path_requires_load_suffix_like_gnu",
@@ -9467,6 +9555,10 @@ fn raw_names_rejected() -> bool {
 
 #[cfg(unix)]
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn builtin_load_accepts_raw_unibyte_absolute_filename_values() {
     let scratch = neomacs_test_env::TestScratchDir::new(
         "builtin_load_accepts_raw_unibyte_absolute_filename_values",
@@ -9523,6 +9615,10 @@ fn builtin_load_accepts_raw_unibyte_absolute_filename_values() {
 
 #[cfg(unix)]
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn builtin_load_resolves_raw_unibyte_load_path_entries() {
     let scratch = neomacs_test_env::TestScratchDir::new(
         "builtin_load_resolves_raw_unibyte_load_path_entries",
@@ -9585,6 +9681,10 @@ fn builtin_load_resolves_raw_unibyte_load_path_entries() {
 
 #[cfg(unix)]
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn builtin_load_substitutes_environment_variables_before_search() {
     let scratch = neomacs_test_env::TestScratchDir::new(
         "builtin_load_substitutes_environment_variables_before_search",
@@ -9680,6 +9780,10 @@ fn builtin_load_dispatches_file_name_handlers_before_search() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn find_file_with_suffix_flags() {
     let scratch = neomacs_test_env::TestScratchDir::new("find_file_with_suffix_flags")
         .expect("create owned test scratch");
@@ -9739,6 +9843,10 @@ fn find_file_with_suffix_flags() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn builtin_load_honors_bare_live_representation_suffix() {
     crate::test_utils::init_test_tracing();
     let dir = tempdir().expect("load representation fixture");
@@ -9775,6 +9883,10 @@ fn builtin_load_honors_bare_live_representation_suffix() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn builtin_load_rejects_non_string_live_suffix_entries() {
     crate::test_utils::init_test_tracing();
     let dir = tempdir().expect("load suffix validation fixture");
@@ -9818,6 +9930,10 @@ fn builtin_load_rejects_non_string_live_suffix_entries() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn builtin_load_does_not_try_bare_name_when_representation_suffixes_are_nil() {
     crate::test_utils::init_test_tracing();
     let dir = tempdir().expect("nil representation fixture");
@@ -9851,6 +9967,10 @@ fn builtin_load_does_not_try_bare_name_when_representation_suffixes_are_nil() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn builtin_load_finds_representation_of_already_suffixed_name() {
     crate::test_utils::init_test_tracing();
     let dir = tempdir().expect("represented suffixed-name fixture");
@@ -9893,6 +10013,10 @@ fn builtin_load_finds_representation_of_already_suffixed_name() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn builtin_load_must_suffix_accepts_exact_name_with_directory() {
     crate::test_utils::init_test_tracing();
     let dir = tempdir().expect("directory-qualified load fixture");
@@ -9922,6 +10046,10 @@ fn builtin_load_must_suffix_accepts_exact_name_with_directory() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn builtin_load_nosuffix_does_not_read_live_suffix_variables() {
     crate::test_utils::init_test_tracing();
     let dir = tempdir().expect("nosuffix load fixture");
@@ -9950,6 +10078,10 @@ fn builtin_load_nosuffix_does_not_read_live_suffix_variables() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn bootstrap_find_file_uses_runtime_loaddefs_when_present() {
     let scratch = neomacs_test_env::TestScratchDir::new(
         "bootstrap_find_file_uses_runtime_loaddefs_when_present",
@@ -10023,6 +10155,10 @@ fn collect_loaddefs_autoload_args_preserves_raw_unibyte_file_name() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn find_file_prefers_earlier_load_path_directory() {
     let scratch =
         neomacs_test_env::TestScratchDir::new("find_file_prefers_earlier_load_path_directory")
@@ -10060,6 +10196,10 @@ fn find_file_prefers_earlier_load_path_directory() {
 
 #[cfg(unix)]
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn require_expands_tilde_load_path_entries_before_later_directories() {
     crate::test_utils::init_test_tracing();
     let home = PathBuf::from(std::env::var_os("HOME").expect("HOME for tilde expansion"));
@@ -10106,6 +10246,10 @@ fn require_expands_tilde_load_path_entries_before_later_directories() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn require_preserves_buffer_match_data_on_success_and_error() {
     crate::test_utils::init_test_tracing();
     let dir = tempdir().expect("create require match-data fixture dir");
@@ -10176,6 +10320,10 @@ fn require_preserves_buffer_match_data_on_success_and_error() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn find_file_prefers_newer_source_when_enabled() {
     let scratch =
         neomacs_test_env::TestScratchDir::new("find_file_prefers_newer_source_when_enabled")
@@ -10216,6 +10364,10 @@ fn find_file_prefers_newer_source_when_enabled() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn load_file_records_load_history() {
     let scratch = neomacs_test_env::TestScratchDir::new("load_file_records_load_history")
         .expect("create owned test scratch");
@@ -10260,6 +10412,10 @@ fn load_file_records_load_history() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn load_file_records_gnu_style_defalias_provide_and_require_history_items() {
     let scratch = neomacs_test_env::TestScratchDir::new(
         "load_file_records_gnu_style_defalias_provide_and_require_his",
@@ -10338,6 +10494,10 @@ fn load_file_records_gnu_style_defalias_provide_and_require_history_items() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn builtin_load_uses_hist_file_name_when_purify_flag_is_set() {
     let scratch = neomacs_test_env::TestScratchDir::new(
         "builtin_load_uses_hist_file_name_when_purify_flag_is_set",
@@ -10414,6 +10574,10 @@ fn builtin_load_uses_hist_file_name_when_purify_flag_is_set() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn builtin_load_records_preloaded_files_only_while_purifying() {
     let scratch = neomacs_test_env::TestScratchDir::new(
         "builtin_load_records_preloaded_files_only_while_purifying",
@@ -10471,6 +10635,10 @@ fn builtin_load_records_preloaded_files_only_while_purifying() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn require_records_the_requested_feature_name_not_the_found_path() {
     let scratch = neomacs_test_env::TestScratchDir::new(
         "require_records_the_requested_feature_name_not_the_found_pat",
@@ -10552,6 +10720,10 @@ fn require_records_the_requested_feature_name_not_the_found_path() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn builtin_load_prepends_history_entry_and_preserves_existing_tail() {
     let scratch = neomacs_test_env::TestScratchDir::new(
         "builtin_load_prepends_history_entry_and_preserves_existing_t",
@@ -10600,6 +10772,10 @@ fn builtin_load_prepends_history_entry_and_preserves_existing_tail() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn load_file_exact_gc_roots_load_history_and_after_load_filename() {
     let scratch = neomacs_test_env::TestScratchDir::new(
         "load_file_exact_gc_roots_load_history_and_after_load_filenam",
@@ -10935,6 +11111,10 @@ fn runtime_identity_replaces_image_owned_operating_system_release() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn nested_load_restores_parent_load_file_name() {
     let scratch =
         neomacs_test_env::TestScratchDir::new("nested_load_restores_parent_load_file_name")
@@ -10995,6 +11175,10 @@ fn nested_load_restores_parent_load_file_name() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn nested_load_exact_gc_preserves_reader_load_file_name() {
     let scratch = neomacs_test_env::TestScratchDir::new(
         "nested_load_exact_gc_preserves_reader_load_file_name",
@@ -11064,6 +11248,10 @@ fn nested_load_exact_gc_preserves_reader_load_file_name() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn load_replaces_t_user_init_file_with_found_filename() {
     crate::test_utils::init_test_tracing();
     let temp = tempdir().expect("tempdir");
@@ -11101,6 +11289,10 @@ fn load_replaces_t_user_init_file_with_found_filename() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn after_load_error_formatting_handles_raw_unibyte_signal_names() {
     crate::test_utils::init_test_tracing();
     let temp = tempdir().expect("tempdir");
@@ -11128,6 +11320,10 @@ fn after_load_error_formatting_handles_raw_unibyte_signal_names() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn load_file_binds_load_true_file_name_and_current_load_list() {
     let scratch = neomacs_test_env::TestScratchDir::new(
         "load_file_binds_load_true_file_name_and_current_load_list",
@@ -11193,6 +11389,10 @@ fn load_file_binds_load_true_file_name_and_current_load_list() {
 
 #[cfg(unix)]
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn load_file_semantics_accept_raw_unibyte_filename_values() {
     let scratch = neomacs_test_env::TestScratchDir::new(
         "load_file_semantics_accept_raw_unibyte_filename_values",
@@ -11254,6 +11454,10 @@ fn load_file_semantics_accept_raw_unibyte_filename_values() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn load_file_accepts_shebang_and_honors_second_line_lexical_binding_cookie() {
     let scratch = neomacs_test_env::TestScratchDir::new(
         "load_file_accepts_shebang_and_honors_second_line_lexical_bin",
@@ -11301,6 +11505,10 @@ fn load_file_accepts_shebang_and_honors_second_line_lexical_binding_cookie() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn load_file_does_not_enable_lexical_binding_from_non_cookie_second_line_text() {
     let scratch = neomacs_test_env::TestScratchDir::new(
         "load_file_does_not_enable_lexical_binding_from_non_cookie_se",
@@ -11350,6 +11558,10 @@ fn load_file_does_not_enable_lexical_binding_from_non_cookie_second_line_text() 
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn autoload_load_preserves_callers_dynamic_lexical_binding() {
     crate::test_utils::init_test_tracing();
     let dir = tempdir().expect("create temp autoload fixture dir");
@@ -11391,6 +11603,10 @@ fn autoload_load_preserves_callers_dynamic_lexical_binding() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn nested_source_load_preserves_current_buffer_local_lexical_binding() {
     crate::test_utils::init_test_tracing();
     let dir = tempdir().expect("create temp nested load fixture dir");
@@ -11444,6 +11660,10 @@ fn nested_source_load_preserves_current_buffer_local_lexical_binding() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn load_file_accepts_utf8_bom_prefixed_source() {
     let scratch =
         neomacs_test_env::TestScratchDir::new("load_file_accepts_utf8_bom_prefixed_source")
@@ -11482,6 +11702,10 @@ fn load_file_accepts_utf8_bom_prefixed_source() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn load_file_preserves_literal_carriage_return_inside_string() {
     let scratch = neomacs_test_env::TestScratchDir::new(
         "load_file_preserves_literal_carriage_return_inside_string",
@@ -11522,6 +11746,10 @@ fn load_file_preserves_literal_carriage_return_inside_string() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn load_file_normalizes_crlf_source_before_reading_forms() {
     let scratch = neomacs_test_env::TestScratchDir::new(
         "load_file_normalizes_crlf_source_before_reading_forms",
@@ -11558,6 +11786,10 @@ fn load_file_normalizes_crlf_source_before_reading_forms() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn load_file_reads_utf8_emacs_extended_char_literals() {
     let scratch =
         neomacs_test_env::TestScratchDir::new("load_file_reads_utf8_emacs_extended_char_literals")
@@ -11669,6 +11901,10 @@ fn lisp_source_reader_accepts_utf8_emacs_extended_char_literals_in_full_ethiopic
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn load_file_single_line_shebang_signals_end_of_file() {
     let scratch =
         neomacs_test_env::TestScratchDir::new("load_file_single_line_shebang_signals_end_of_file")
@@ -11726,6 +11962,10 @@ fn load_form_log_preview_keeps_source_elisp_forms() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn load_elc_preserves_unicode_symbol_identity() {
     crate::test_utils::init_test_tracing();
     let dir = tempfile::tempdir().expect("fixture directory");
@@ -11746,6 +11986,10 @@ fn load_elc_preserves_unicode_symbol_identity() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn load_elc_decodes_characters_but_skips_docstring_bytes() {
     crate::test_utils::init_test_tracing();
     let dir = tempfile::tempdir().expect("fixture directory");
@@ -11771,6 +12015,10 @@ fn load_elc_decodes_characters_but_skips_docstring_bytes() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn load_elc_is_supported() {
     let scratch = neomacs_test_env::TestScratchDir::new("load_elc_is_supported")
         .expect("create owned test scratch");
@@ -11805,6 +12053,10 @@ fn load_elc_is_supported() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn load_elc_preserves_unibyte_reader_literals() {
     let scratch =
         neomacs_test_env::TestScratchDir::new("load_elc_preserves_unibyte_reader_literals")
@@ -11849,6 +12101,10 @@ fn load_elc_preserves_unibyte_reader_literals() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn load_elc_gz_is_rejected() {
     let scratch = neomacs_test_env::TestScratchDir::new("load_elc_gz_is_rejected")
         .expect("create owned test scratch");
@@ -11877,6 +12133,10 @@ fn load_elc_gz_is_rejected() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn load_module_suffix_dispatches_to_dynamic_module_loader() {
     let scratch = neomacs_test_env::TestScratchDir::new(
         "load_module_suffix_dispatches_to_dynamic_module_loader",
@@ -11909,6 +12169,10 @@ fn load_module_suffix_dispatches_to_dynamic_module_loader() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn find_file_finds_elc_only_artifact_after_elc_loading_enabled() {
     let scratch = neomacs_test_env::TestScratchDir::new(
         "find_file_finds_elc_only_artifact_after_elc_loading_enabled",
@@ -11938,6 +12202,10 @@ fn find_file_finds_elc_only_artifact_after_elc_loading_enabled() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn load_elc_gz_is_explicitly_unsupported() {
     let scratch = neomacs_test_env::TestScratchDir::new("load_elc_gz_is_explicitly_unsupported")
         .expect("create owned test scratch");
@@ -12383,6 +12651,10 @@ fn compiled_custom_declare_face_call_before_faces_succeeds() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn source_cycle_spacing_form_loads_after_bootstrap_prefix() {
     crate::test_utils::init_test_tracing();
     let mut eval = partial_bootstrap_eval_until("simple", false);
@@ -12480,6 +12752,10 @@ fn partial_bootstrap_with_demoted_errors_swallows_footer_local_variables_error()
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn partial_bootstrap_load_with_code_conversion_swallows_footer_local_variables_error() {
     crate::test_utils::init_test_tracing();
     let mut eval = partial_bootstrap_eval_until("emacs-lisp/macroexp", false);
@@ -12511,6 +12787,10 @@ fn partial_bootstrap_load_with_code_conversion_swallows_footer_local_variables_e
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn partial_bootstrap_load_with_code_conversion_preserves_utf8_emacs_extended_source_chars() {
     crate::test_utils::init_test_tracing();
     let mut eval = partial_bootstrap_eval_until("emacs-lisp/macroexp", false);
@@ -12537,6 +12817,10 @@ fn partial_bootstrap_load_with_code_conversion_preserves_utf8_emacs_extended_sou
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn partial_bootstrap_load_with_code_conversion_consumes_utf8_signature() {
     crate::test_utils::init_test_tracing();
     let mut eval = partial_bootstrap_eval_until("emacs-lisp/macroexp", false);
@@ -12563,6 +12847,10 @@ fn partial_bootstrap_load_with_code_conversion_consumes_utf8_signature() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn partial_bootstrap_source_load_restores_current_buffer_after_eval_buffer_switches_buffer() {
     crate::test_utils::init_test_tracing();
     let mut eval = partial_bootstrap_eval_until("emacs-lisp/macroexp", false);
@@ -12593,6 +12881,10 @@ fn partial_bootstrap_source_load_restores_current_buffer_after_eval_buffer_switc
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn partial_bootstrap_load_with_code_conversion_preserves_current_buffer_local_lexical_binding() {
     crate::test_utils::init_test_tracing();
     let mut eval = partial_bootstrap_eval_until("emacs-lisp/macroexp", false);
@@ -14425,6 +14717,10 @@ fn bootstrap_define_inline_sets_compiler_macro_properties() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn expanded_cache_replay_preserves_oclosure_define_class_registration() {
     crate::test_utils::init_test_tracing();
     let dir = tempfile::tempdir().expect("tempdir");
@@ -15524,6 +15820,10 @@ fn key_parse_modifier_bits() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn generated_loaddefs_replays_metadata_forms_on_bootstrap_runtime_surface() {
     let scratch = neomacs_test_env::TestScratchDir::new(
         "generated_loaddefs_replays_metadata_forms_on_bootstrap_runti",
@@ -16035,6 +16335,10 @@ fn alloc_class_profile_replay_nadvice() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn require_skips_an_extensionless_file_shadowing_the_feature() {
     // Doom keeps shell scripts in `~/.config/emacs/bin` -- among them
     // `org-capture`, with no extension -- and that directory can precede org's
@@ -16088,6 +16392,10 @@ fn require_skips_an_extensionless_file_shadowing_the_feature() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn load_reads_each_form_through_load_read_function() {
     // GNU `readevalloop` reads every top-level form through
     // `load-read-function` when it is non-nil:
@@ -16193,6 +16501,10 @@ struct FingerprintTree {
 
 impl FingerprintTree {
     #[doc(hidden)]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+    )]
     pub fn new() -> Self {
         let dir = tempfile::tempdir().expect("temp dir");
         let root = dir.path().join("runtime");
@@ -16222,6 +16534,10 @@ impl FingerprintTree {
     /// about memo HITS have to age them or they would be measuring the race
     /// guard instead.
     #[doc(hidden)]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+    )]
     pub fn age_sources(&self) {
         let aged =
             std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000);
@@ -16291,6 +16607,10 @@ fn bootstrap_source_fingerprint_reads_every_source_only_on_the_first_call() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn bootstrap_source_fingerprint_rehashes_when_a_source_file_changes() {
     let tree = FingerprintTree::new();
     let before = tree.fingerprint();
@@ -16314,6 +16634,10 @@ fn bootstrap_source_fingerprint_rehashes_when_a_source_file_changes() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn bootstrap_source_fingerprint_ignores_touches_that_leave_contents_alone() {
     let tree = FingerprintTree::new();
     let before = tree.fingerprint();
@@ -16346,6 +16670,10 @@ fn bootstrap_source_fingerprint_ignores_touches_that_leave_contents_alone() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn bootstrap_fingerprint_memo_survives_a_corrupt_file() {
     let tree = FingerprintTree::new();
     let expected = tree.fingerprint();
@@ -16372,6 +16700,10 @@ fn bootstrap_fingerprint_memo_survives_a_corrupt_file() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn bootstrap_fingerprint_memo_keeps_a_bounded_number_of_tree_states() {
     let tree = FingerprintTree::new();
     for generation in 0..(BOOTSTRAP_FINGERPRINT_MEMO_ENTRIES + 4) {
@@ -16392,6 +16724,10 @@ fn bootstrap_fingerprint_memo_keeps_a_bounded_number_of_tree_states() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn bootstrap_source_fingerprint_catches_a_same_length_edit_in_one_mtime_tick() {
     // The stat key is (path, length, mtime). An edit that preserves the length
     // and lands in the same coarse mtime tick as the previous write moves none
@@ -16977,6 +17313,10 @@ fn dump_emacs_portable_under_umask_022_writes_world_readable() {
 /// truncated under its mappings).
 #[test]
 #[cfg(unix)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn dump_emacs_portable_keeps_an_existing_targets_mode() {
     use std::os::unix::fs::PermissionsExt;
 
@@ -17011,6 +17351,10 @@ fn dump_emacs_portable_keeps_an_existing_targets_mode() {
 /// The rename-based writer must resolve the link and replace the target.
 #[test]
 #[cfg(unix)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn dump_emacs_portable_writes_through_a_symlink() {
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
@@ -17082,6 +17426,10 @@ fn dump_emacs_portable_creates_through_a_dangling_symlink() {
 /// mode check, so this test has nothing to compare there.
 #[test]
 #[cfg(unix)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn dump_emacs_portable_refuses_a_read_only_target_like_gnu() {
     use std::os::unix::fs::PermissionsExt;
 
@@ -17134,6 +17482,10 @@ fn dump_emacs_portable_refuses_a_read_only_target_like_gnu() {
 /// CAP_FSETID and keeps the bits, so the expectation follows the euid.
 #[test]
 #[cfg(target_os = "linux")]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn dump_emacs_portable_drops_setuid_like_gnu() {
     use std::os::unix::fs::PermissionsExt;
 
@@ -17541,6 +17893,10 @@ fn dump_emacs_portable_enospc_setup_failure_is_a_clean_skip() {
 /// `process-environment` `HOME` (including Windows backslash `HOME`/`APPDATA`)
 /// rather than only OS `std::env::var_os("HOME")`.
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn load_and_locate_file_expand_tilde_from_lisp_process_environment() {
     crate::test_utils::init_test_tracing();
     let fake_home = tempdir().expect("temp fake HOME");

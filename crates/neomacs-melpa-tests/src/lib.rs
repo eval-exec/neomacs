@@ -4939,6 +4939,10 @@ const DIRECT_PROBE_LOG_MAX_BYTES: u64 = 1024 * 1024;
 const DIRECT_PROBE_POLL_INTERVAL: Duration = Duration::from_millis(10);
 const DIRECT_PROBE_TERM_GRACE: Duration = Duration::from_millis(500);
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "Direct editor probe fixture written into the probe directory."
+)]
 fn run_direct_editor_probe(
     runtime: &EmacsRuntime,
     name: &str,
@@ -6311,6 +6315,10 @@ pub fn run_delete_and_probe_scenario(
 
 /// Exercise `package-vc` against a local Git repository through install,
 /// restart, upgrade, delete, and restart-after-delete.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "MELPA test fixture or grammar-cache population; not a published artifact."
+)]
 pub fn run_package_vc_lifecycle(runtime: &EmacsRuntime) -> Result<PackageVcReport, String> {
     let scenario_name = "offline-package-vc-lifecycle";
     let sandbox = MelpaSandbox::new(scenario_name)?;
@@ -6608,6 +6616,10 @@ fn run_outcome_phase(
     run_phase_with_validation(runtime, sandbox, scenario_name, phase, form, false)
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "Phase fixture written into the phase directory for this validation run."
+)]
 fn run_phase_with_validation(
     runtime: &EmacsRuntime,
     sandbox: &MelpaSandbox,

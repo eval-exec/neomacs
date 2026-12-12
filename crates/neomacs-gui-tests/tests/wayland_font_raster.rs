@@ -37,6 +37,10 @@ struct Observation {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn wayland_desktop_raster_startup_and_notifications_restore_same_policy_pixels_and_metrics() {
     let root = neomacs_infra::workspace_root();
     let artifacts = neomacs_test_env::TestScratchDir::new("gui-wayland-font-raster")
@@ -216,6 +220,10 @@ fn xml(path: &Path) -> String {
         .replace('<', "&lt;")
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn set_policy(
     env: &[(String, String)],
     artifacts: &Path,
@@ -252,6 +260,10 @@ fn set_policy(
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn spawn_editor(
     root: &Path,
     dir: &neomacs_test_env::TestScratchDir,
@@ -329,6 +341,10 @@ fn mapped_rect(runtime: &Path, dir: &Path, pid: u32) -> Value {
     find(&tree, pid).expect("native visible view belongs to the exact editor PID")
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn settle(
     editor: &mut OwnedEditor,
     dir: &Path,
@@ -438,6 +454,10 @@ fn settle(
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn stop_editor(editor: &mut OwnedEditor, dir: &Path) {
     fs::write(dir.join("control"), "stop").unwrap();
     let deadline = neomacs_gui_tests::HangCap::new(Duration::from_secs(10));

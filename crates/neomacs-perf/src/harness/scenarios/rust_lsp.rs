@@ -47,6 +47,10 @@ const fn replay_fixture(scenario: ScenarioId) -> (&'static str, u64) {
         _ => ("rust-lsp-diagnostics.json", 4),
     }
 }
+#[expect(
+    clippy::disallowed_methods,
+    reason = "Benchmark fixture input: copies workspace input data for a perf scenario; not a published artifact."
+)]
 pub(crate) fn prepare(
     workspace_root: &Path,
     request: &RunRequest,
@@ -369,6 +373,10 @@ pub(crate) fn valid_rust_lsp_typing_measurements(
     measurements
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "Benchmark fixture input: copies workspace input data for a perf scenario; not a published artifact."
+)]
 fn copy_grammar_libraries(
     cached_directory: &Path,
     run_directory: &Path,

@@ -14,6 +14,10 @@ use std::{
 };
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn fontconfig_hintstyle_preserves_scaled_noto_advances_against_attested_gnu() {
     let mut case_scratch = Vec::new();
     assert_eq!(std::env::var("NEOVM_ORACLE_MODE").as_deref(), Ok("verify"));
@@ -132,6 +136,10 @@ fn fontconfig_hintstyle_preserves_scaled_noto_advances_against_attested_gnu() {
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn attest(root: &Path, dir: &Path, gnu: &Path) {
     let prefix = gnu.parent().unwrap().parent().unwrap();
     let check = Command::new("bash")
@@ -150,6 +158,10 @@ fn attest(root: &Path, dir: &Path, gnu: &Path) {
     eprintln!("{stdout}");
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn fontconfig(dir: &Path, fonts: &Path, hintstyle: &str) -> PathBuf {
     let cache = dir.join("fc-cache");
     fs::create_dir_all(&cache).unwrap();
@@ -179,6 +191,10 @@ fn fontconfig(dir: &Path, fonts: &Path, hintstyle: &str) -> PathBuf {
     config
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn run_editor(plan: GuiTestPlan) -> Value {
     let files = plan.write_manifest().unwrap();
     let command = plan.command_spec();
@@ -199,6 +215,10 @@ fn run_editor(plan: GuiTestPlan) -> Value {
 /// A family name does not turn per-glyph advances into frame columns. GNU
 /// xterm.c:27153 always publishes the opened font's native average_width.
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn fontconfig_frame_columns_follow_native_average_width_against_attested_gnu() {
     let mut case_scratch = Vec::new();
     assert_eq!(std::env::var("NEOVM_ORACLE_MODE").as_deref(), Ok("verify"));

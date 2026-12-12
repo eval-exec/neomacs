@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! Transposition observations refreshed only from GNU Emacs 31.1.
 
 use crate::test_utils::runtime_startup_eval_one;

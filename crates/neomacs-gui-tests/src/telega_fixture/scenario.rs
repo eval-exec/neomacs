@@ -77,6 +77,10 @@ pub struct AvatarImage {
 }
 
 impl AvatarImage {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Synthetic Telega avatar written into the fixture directory for this scenario."
+    )]
     pub fn write(&self) -> io::Result<()> {
         if let Some(parent) = self.path.parent() {
             fs::create_dir_all(parent)?;

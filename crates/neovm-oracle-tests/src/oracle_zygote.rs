@@ -640,6 +640,10 @@ mod unix_impl {
         }
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Oracle test sandbox form file or flock inside the test's scratch tree; not a published artifact."
+    )]
     fn acquire_flock(lock_path: &Path) -> Result<fs::File, String> {
         let file = OpenOptions::new()
             .create(true)
@@ -1372,6 +1376,10 @@ mod unix_impl {
     }
 
     #[cfg(test)]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "test module: scratch files under a tempdir"
+    )]
     mod tests {
         use super::*;
         use std::thread;

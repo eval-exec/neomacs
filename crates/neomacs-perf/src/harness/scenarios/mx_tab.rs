@@ -45,6 +45,10 @@ pub(crate) fn prepare_steady(
     )
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "Benchmark fixture input: copies workspace input data for a perf scenario; not a published artifact."
+)]
 fn prepare_with(
     workspace_root: &Path,
     request: &RunRequest,

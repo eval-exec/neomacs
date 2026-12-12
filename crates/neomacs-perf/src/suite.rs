@@ -1080,6 +1080,10 @@ pub struct SuiteReport {
 }
 
 impl PerfHarness {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Copy of the previous suite artifact into a directory this call just created."
+    )]
     pub fn suite(&self, request: &SuiteRequest) -> Result<SuiteReport, PerfError> {
         request.validate()?;
         let preflight_host = collect_host_provenance(&request.machine);

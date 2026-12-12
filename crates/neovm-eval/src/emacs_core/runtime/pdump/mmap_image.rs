@@ -467,6 +467,10 @@ fn bake_relocations_at_planned_base(
 }
 
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "GNU-compatible O_RDWR permission probe; the image itself is staged and renamed, not written in place."
+)]
 pub(crate) fn write_image(path: &Path, sections: &[ImageSection<'_>]) -> Result<(), DumpError> {
     if sections.is_empty() {
         return Err(DumpError::ImageFormatError(
@@ -691,6 +695,10 @@ pub(crate) fn header_size_for_test() -> usize {
 /// invalid relocation shapes at write time (by design), and re-writing an
 /// already-baked heap would double-bake — so they corrupt the file directly.
 #[cfg(test)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "direct fn in corrupt_section_on_disk_for_test: run-owned diagnostic, cache, fixture, or lock data, not a shipped artifact."
+)]
 pub(crate) fn corrupt_section_on_disk_for_test(
     path: &Path,
     kind: DumpSectionKind,

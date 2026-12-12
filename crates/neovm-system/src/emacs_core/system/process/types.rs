@@ -2205,6 +2205,10 @@ pub(super) fn emacs_invocation_argv0() -> String {
 /// fd 2 and writes the same bytes.  `O_NOCTTY` keeps that open from claiming a
 /// controlling terminal for the editor.
 #[cfg(unix)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "GNU file or process primitive: writes, copies, or moves the user-named destination with GNU semantics; not the artifact seam."
+)]
 pub(super) fn write_exec_failure_diagnostic_to_tty(
     tty: &std::path::Path,
     program: &std::ffi::OsStr,

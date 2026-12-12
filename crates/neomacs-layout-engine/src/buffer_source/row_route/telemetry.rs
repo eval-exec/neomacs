@@ -161,6 +161,10 @@ pub(crate) static ROUTE_SKIPPED_COUNT: std::sync::atomic::AtomicUsize =
 
 /// The cumulative telemetry line for this process, or `None` when the stats
 /// file env is unset. Appended by the engine once per accepted frame.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "Diagnostic layout/syntax stats file appended only when the env knob names it; not published content."
+)]
 pub(crate) fn route_stats_append_report() {
     use std::io::Write as _;
     let Some(path) = route_stats_file() else {

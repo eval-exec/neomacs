@@ -224,6 +224,10 @@ fn collect_probes(options: &Options) -> Result<Vec<Probe>> {
     Ok(probes)
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "GC stress probe output written by xtask; test data, not published content."
+)]
 fn run_probe(options: &Options, probe: &Probe) -> Result<()> {
     let stdout_path = options.out_dir.join(format!("{}.out", probe.name));
     let stderr_path = options.out_dir.join(format!("{}.err", probe.name));

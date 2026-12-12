@@ -22,6 +22,10 @@ use crate::harness::{
     prepare_gui_runtime_directory, require_positive_phase, scenario_outcome, sha256_file,
 };
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "Benchmark fixture input: copies workspace input data for a perf scenario; not a published artifact."
+)]
 pub(crate) fn prepare(
     workspace_root: &Path,
     request: &RunRequest,
@@ -158,6 +162,10 @@ struct JournalInputProvenance {
 /// With `journal_file` the caller's file is **copied** in and the source is
 /// never opened for writing; `verify_external_journal_unchanged` re-checks
 /// that after the run.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "Benchmark fixture input: copies workspace input data for a perf scenario; not a published artifact."
+)]
 fn prepare_org_journal_repository(
     run_directory: &Path,
     journal_file: Option<&Path>,

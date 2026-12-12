@@ -259,6 +259,10 @@ pub fn init(target: LogTarget) -> LoggingGuard {
 /// synchronously (no tracing, no allocator surprises) before chaining
 /// to the default hook ensures we always have the first panic's site
 /// on disk.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "Diagnostic log, census, or telemetry file; not published content."
+)]
 fn install_first_panic_capture() {
     use std::io::Write as _;
     let default_hook = std::panic::take_hook();
@@ -446,6 +450,10 @@ fn default_layer(target: LogTarget) -> Option<BoxedLayer> {
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "Diagnostic log, census, or telemetry file; not published content."
+)]
 fn open_file_layer(
     path: &std::path::Path,
 ) -> (

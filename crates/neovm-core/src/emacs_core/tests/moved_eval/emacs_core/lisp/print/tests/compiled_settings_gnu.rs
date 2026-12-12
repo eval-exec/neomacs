@@ -1,6 +1,9 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! GNU 31.1 settings and stream observations through byte-compiled callers.
 //! Run the same filter with the default JIT and NEOVM_JIT=0. Mutable
 //! evaluator state belongs to the calling test thread; no env writes occur.
+
 use std::path::PathBuf;
 
 fn oracle(

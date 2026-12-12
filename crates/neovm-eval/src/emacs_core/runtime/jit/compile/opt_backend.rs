@@ -526,6 +526,10 @@ fn record(func: Option<&ir::Func>, verdict: &str, ops: usize, baseline_params: u
         use std::io::Write;
         static OUTPUT: std::sync::Mutex<()> = std::sync::Mutex::new(());
         let _guard = OUTPUT.lock().unwrap_or_else(|p| p.into_inner());
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "JIT optimization-census diagnostic appended only when its env knob names a file; not a shipped artifact."
+        )]
         if let Ok(mut output) = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
@@ -562,6 +566,10 @@ fn record(func: Option<&ir::Func>, verdict: &str, ops: usize, baseline_params: u
             use std::io::Write;
             static OUTPUT: std::sync::Mutex<()> = std::sync::Mutex::new(());
             let _guard = OUTPUT.lock().unwrap_or_else(|p| p.into_inner());
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "JIT optimization-census diagnostic appended only when its env knob names a file; not a shipped artifact."
+            )]
             if let Ok(mut output) = std::fs::OpenOptions::new()
                 .create(true)
                 .append(true)

@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! #390: native close requests must leave the display alive for Lisp's decision.
 //! Uses an isolated headless Sway session: IPC sends xdg_toplevel.close, wtype
 //! supplies real keyboard input, and grim captures the rendered confirmation.

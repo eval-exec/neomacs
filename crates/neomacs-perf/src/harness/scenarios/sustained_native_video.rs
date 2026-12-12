@@ -23,6 +23,10 @@ use crate::native_video::{
     NativeVideoGraphicsBackend, NativeVideoPresentationTarget, discover_media_metadata,
 };
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "Benchmark fixture input: copies workspace input data for a perf scenario; not a published artifact."
+)]
 pub(crate) fn prepare(
     workspace_root: &Path,
     request: &RunRequest,

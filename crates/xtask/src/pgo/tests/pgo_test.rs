@@ -370,6 +370,10 @@ fn generation_and_consumers_have_matched_shipping_codegen_and_explicit_target_ow
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn each_run_has_fresh_persistent_profile_paths_without_deleting_earlier_data() {
     let directory = tempfile::tempdir().unwrap();
     let first = RunPaths::new(directory.path()).unwrap();
@@ -382,6 +386,10 @@ fn each_run_has_fresh_persistent_profile_paths_without_deleting_earlier_data() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn merge_requires_both_exact_pass_inventories_and_excludes_preparation() {
     let directory = tempfile::tempdir().unwrap();
     let paths = RunPaths::new(directory.path()).unwrap();
@@ -413,6 +421,10 @@ fn merge_requires_both_exact_pass_inventories_and_excludes_preparation() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn product_publication_keeps_native_outputs_and_includes_the_shipped_client() {
     let directory = tempfile::tempdir().unwrap();
     let native = directory.path().join("target/host/release-pgo");
@@ -438,6 +450,10 @@ fn product_publication_keeps_native_outputs_and_includes_the_shipped_client() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn generation_and_consumer_publish_from_their_own_native_targets() {
     let directory = tempfile::tempdir().unwrap();
     let paths = RunPaths::new(directory.path()).unwrap();
@@ -517,6 +533,10 @@ fn generation_owner_rejects_consumer_publication_alias_and_dangling_alias() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn changed_merge_preserves_the_generation_cargo_target() {
     let directory = tempfile::tempdir().unwrap();
     let (owner, paths, passes, command) = cleanup_fixture(directory.path());
@@ -704,6 +724,10 @@ fn preparation_and_training_use_the_same_module_pool_with_separate_owners() {
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn cleanup_fixture(target: &Path) -> (TargetOwnership, RunPaths, Value, Value) {
     let owner = TargetOwnership::acquire(target).unwrap();
     let paths = RunPaths::new(target).unwrap();
@@ -731,6 +755,10 @@ fn cleanup_receipt(proof: &VerifiedMerge) -> Value {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn verified_merge_prunes_only_generation_intermediates_and_keeps_sealed_evidence() {
     let directory = tempfile::tempdir().unwrap();
     let (owner, paths, passes, command) = cleanup_fixture(directory.path());
@@ -830,6 +858,10 @@ fn verified_merge_prunes_only_generation_intermediates_and_keeps_sealed_evidence
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn failed_or_changed_merge_cannot_authorize_cleanup() {
     let directory = tempfile::tempdir().unwrap();
     let (owner, paths, passes, mut command) = cleanup_fixture(directory.path());
@@ -860,6 +892,10 @@ fn failed_or_changed_merge_cannot_authorize_cleanup() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn changed_training_after_merge_preserves_every_raw_before_cleanup() {
     let directory = tempfile::tempdir().unwrap();
     let (owner, paths, passes, command) = cleanup_fixture(directory.path());
@@ -909,6 +945,10 @@ fn cleanup_rejects_a_different_run_owner_before_deleting_anything() {
 
 #[cfg(unix)]
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn cleanup_rejects_symlinked_generation_ancestor_before_any_removal() {
     let directory = tempfile::tempdir().unwrap();
     let (owner, paths, passes, command) = cleanup_fixture(directory.path());
@@ -936,6 +976,10 @@ fn cleanup_rejects_symlinked_generation_ancestor_before_any_removal() {
 
 #[cfg(unix)]
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn cleanup_rejects_symlinked_generation_target_before_any_removal() {
     let directory = tempfile::tempdir().unwrap();
     let (owner, paths, passes, command) = cleanup_fixture(directory.path());
@@ -969,6 +1013,10 @@ fn cleanup_rejects_symlinked_generation_target_before_any_removal() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn target_owner_lock_is_exclusive_and_released_on_drop() {
     let directory = tempfile::tempdir().unwrap();
     let owner = TargetOwnership::acquire(directory.path()).unwrap();
@@ -984,6 +1032,10 @@ fn target_owner_lock_is_exclusive_and_released_on_drop() {
 
 #[cfg(unix)]
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn cleanup_does_not_follow_internal_symlinks_and_accepts_trusted_target_alias() {
     let directory = tempfile::tempdir().unwrap();
     let real = directory.path().join("real");
@@ -1014,6 +1066,10 @@ fn cleanup_does_not_follow_internal_symlinks_and_accepts_trusted_target_alias() 
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn unrelated_batch_receipt_cannot_select_a_training_fixture_for_deletion() {
     let directory = tempfile::tempdir().unwrap();
     let (_owner, paths, mut passes, command) = cleanup_fixture(directory.path());
@@ -1031,6 +1087,10 @@ fn unrelated_batch_receipt_cannot_select_a_training_fixture_for_deletion() {
 
 #[cfg(unix)]
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn symlinked_training_repository_is_rejected_before_removing_profiles() {
     let directory = tempfile::tempdir().unwrap();
     let (owner, paths, passes, command) = cleanup_fixture(directory.path());

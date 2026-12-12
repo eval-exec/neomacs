@@ -130,6 +130,10 @@ fn face_font_fallback_xlfd_resize_matches_gnu_on_x11() {
     );
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn run_fallback_resize(
     engine: Engine,
     run_scratch: &mut Vec<neomacs_test_env::TestScratchDir>,
@@ -257,6 +261,10 @@ fn run_fallback_resize(
     state
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn run(engine: Engine) {
     let root = neomacs_infra::workspace_root();
     let (_name, binary) = match engine {

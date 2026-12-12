@@ -1,3 +1,4 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 #![cfg(unix)]
 //! GNU oracle for `-nw` (TTY) `redisplay_internal` retry semantics:
 //!

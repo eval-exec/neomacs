@@ -259,10 +259,14 @@ impl TaggedHeap {
 // records stay ephemeron state. These assertions reject silent
 // hot-layout drift during ordinary compilation, independently of the
 // runtime knob. The complete staged DWARF table remains the final gate.
+// The GC memory-telemetry feature appends the stopped-world inventory
+// overlay to the heap's tail by design; the shipping hot-layout assertion
+// applies to the default layout without that optional field.
 #[cfg(all(
     target_arch = "x86_64",
     target_pointer_width = "64",
-    not(any(test, feature = "test-support"))
+    not(any(test, feature = "test-support")),
+    not(feature = "gc-memory-telemetry")
 ))]
 const _: () = {
     use std::mem::{align_of, offset_of, size_of};

@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 use crate::emacs_core::autoload::*;
 use crate::emacs_core::eval::VariableView;
 use neovm_value::symbol::CanonicalAccess;

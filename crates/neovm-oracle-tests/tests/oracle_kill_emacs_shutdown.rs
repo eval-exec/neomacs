@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! Observe deliberate shutdown from outside the editor process. No Lisp form
 //! after kill-emacs can observe unlock/unlink or final process cleanup.
 #![cfg(unix)]

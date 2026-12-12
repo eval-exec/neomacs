@@ -84,6 +84,10 @@ struct Client {
 impl Client {
     /// Attach both standard streams to a sized PTY so client mode selection
     /// follows the terminal invocation reported in issue #688.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+    )]
     fn spawn(mut command: PinnedCommand, stderr: &Path) -> Self {
         let mut master = -1;
         let mut slave = -1;
@@ -341,6 +345,10 @@ impl<'a> Fixture<'a> {
         )
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+    )]
     fn with_display_environment(
         display: &'a DisplaySession,
         isolation: &Path,
@@ -457,6 +465,10 @@ impl<'a> Fixture<'a> {
 
     /// Read the real daemon's environment, rather than assuming the spawn
     /// builder propagated the owned display's selected Vulkan driver.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+    )]
     fn assert_daemon_vulkan_environment(&self) {
         let path = PathBuf::from(format!("/proc/{}/environ", self.daemon.0.id()));
         let environment = fs::read(&path).expect("read owned daemon environment");
@@ -527,6 +539,10 @@ impl<'a> Fixture<'a> {
 
     /// [`Self::evaluate`] on a deadline the caller already owns, so a polling
     /// loop cannot outlast its hang cap inside this helper.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+    )]
     fn evaluate_within(&self, form: &str, deadline: &neomacs_gui_tests::HangCap) -> String {
         let ordinal = EVALUATE_ORDINAL.fetch_add(1, Ordering::Relaxed);
         let wall_ns = || Some(neomacs_gui_tests::diagnostic_unix_ns_label());
@@ -614,6 +630,10 @@ impl<'a> Fixture<'a> {
     }
 
     /// Compare Elisp data without depending on the client pretty printer.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+    )]
     fn assert_eval_data(&self, form: &str, expected_literal: &str, label: &str) -> String {
         self.evaluate(&format!(
             "(progn (setq neomacsclient-test-observation {form}) neomacsclient-test-observation)"
@@ -640,6 +660,10 @@ impl<'a> Fixture<'a> {
         });
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+    )]
     fn assert_boot_identity(&self) {
         let observed = self.evaluate(
             "(list x-display-name initial-window-system (window-system) (terminal-name))",
@@ -670,6 +694,10 @@ impl<'a> Fixture<'a> {
     // /proc/environ records the original exec environment block, including
     // descriptors later consumed/unset. The separate Lisp hygiene assertion
     // checks the logical environment after startup has consumed a live socket.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+    )]
     fn assert_unforced_daemon_environment(&self) {
         let path = PathBuf::from(format!("/proc/{}/environ", self.daemon.0.id()));
         let bytes = fs::read(&path).expect("read actual owned daemon display environment");
@@ -1235,6 +1263,10 @@ fn daemon_direct_nil_display_ignores_an_empty_wayland_name_before_owned_x11() {
 
 #[test]
 // Prerequisites: fresh-built editor/client, an owned Weston and Vulkan.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn anonymous_daemon_direct_frame_refuses_a_missing_name_with_a_live_wayland_socket() {
     let artifacts = identity_artifacts("direct-anonymous");
     let isolation = neomacs_test_env::TestScratchDir::bounded("gui-direct-anonymous-").unwrap();
@@ -1336,6 +1368,10 @@ fn anonymous_daemon_direct_frame_refuses_a_missing_name_with_a_live_wayland_sock
     ).unwrap();
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn assert_invalid_wayland_descriptor_is_not_a_native_host(
     display: Option<&DisplaySession>,
     artifacts: neomacs_test_env::TestScratchDir,

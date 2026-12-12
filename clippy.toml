@@ -1,0 +1,21 @@
+# Publication calls that may not appear outside the atomic-publication seam
+# (neomacs-atomic-publish). Clippy resolves these paths through imports and
+# aliases, so a call cannot hide behind `use std::fs as f` or a function value.
+#
+# The lint is enabled only by the publication lint job:
+#   cargo clippy ... -- -A clippy::all -D clippy::disallowed_methods
+# Every legitimate direct use carries
+#   #[expect(clippy::disallowed_methods, reason = "<category>: <why>")]
+# at the call site so `unfulfilled_lint_expectations` makes a stale entry fail.
+disallowed-methods = [
+    { path = "std::fs::write", reason = "truncates a destination in place; publications go through the atomic-publish seam" },
+    { path = "std::fs::rename", reason = "moves a path without staging; publications go through the atomic-publish seam" },
+    { path = "std::fs::copy", reason = "copies onto a destination in place; use copy_atomically" },
+    { path = "std::fs::hard_link", reason = "publishes without a staged rename; use the atomic-publish seam" },
+    { path = "std::fs::File::create", reason = "truncates/creates a destination in place; use the atomic-publish seam" },
+    { path = "std::fs::File::create_new", reason = "creates a destination in place; use the atomic-publish seam" },
+    { path = "std::fs::OpenOptions::open", reason = "opens a destination for in-place write; use the atomic-publish seam" },
+    { path = "tempfile::NamedTempFile::persist", reason = "tempfile's persist uses MoveFileExW, which fails on Windows while a reader holds the old file; use the atomic-publish seam" },
+    { path = "tempfile::NamedTempFile::persist_noclobber", reason = "tempfile's persist_noclobber uses MoveFileExW; use the atomic-publish seam" },
+    { path = "tempfile::TempPath::persist", reason = "TempPath::persist uses MoveFileExW; use the atomic-publish seam" },
+]

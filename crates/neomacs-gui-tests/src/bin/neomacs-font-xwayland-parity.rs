@@ -43,6 +43,10 @@ mod linux {
         ),
     ];
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "GUI test fixture or log owned by the test harness; not a published artifact."
+    )]
     pub(super) fn run() {
         assert_eq!(std::env::var("NEOVM_ORACLE_MODE").as_deref(), Ok("verify"));
         let root = neomacs_infra::workspace_root();
@@ -373,6 +377,10 @@ mod linux {
     fn word(path: &Path) -> String {
         format!("'{}'", path.to_str().unwrap().replace('\'', "'\\''"))
     }
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "direct fn in save: run-owned diagnostic, cache, fixture, or lock data, not a shipped artifact."
+    )]
     fn save(path: &Path, data: &Value) {
         let temporary = path.with_extension("tmp");
         fs::write(&temporary, serde_json::to_vec_pretty(data).unwrap()).unwrap();
@@ -420,6 +428,10 @@ mod linux {
         reaped: bool,
     }
     impl OwnedProcess {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "GUI test fixture or log owned by the test harness; not a published artifact."
+        )]
         fn spawn(mut command: Command, dir: &Path) -> Self {
             directory(dir.to_owned());
             command
@@ -575,6 +587,10 @@ mod linux {
         process: OwnedProcess,
         gnu: bool,
     }
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "XWayland parity harness log. The file is created in this run's artifact directory."
+    )]
     fn editor(
         root: &Path,
         artifacts: &Path,
@@ -627,6 +643,10 @@ mod linux {
         }
     }
     impl Editor {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "XWayland parity stop marker in this run's artifact directory. It is a test phase file, not a published artifact."
+        )]
         fn stop(&mut self) {
             fs::write(self.process.dir.join("phase"), "stop").unwrap();
             self.process.wait_success(Duration::from_secs(5));
@@ -684,6 +704,10 @@ mod linux {
             thread::sleep(Duration::from_millis(30));
         }
     }
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "XWayland parity observation log. The file is created in this run's artifact directory."
+    )]
     fn observe(
         editor: &mut Editor,
         display: &OwnedDisplay,

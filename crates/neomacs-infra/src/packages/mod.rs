@@ -148,6 +148,10 @@ impl ProvisionedPackage {
 
     /// Write [`Self::activation_elisp`] to `directory/startup.el` and return
     /// its path — the `-l` mount for suites that boot editors with arguments.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Per-suite startup.el written into a directory the caller just created. The content-addressed package cache uses the seam."
+    )]
     pub fn write_startup_file(&self, directory: &Path) -> Result<PathBuf, String> {
         std::fs::create_dir_all(directory).map_err(|error| {
             format!(
@@ -174,6 +178,10 @@ impl ProvisionedPackage {
 /// under the shared cache keyed by its sha256, and every caller receives
 /// the same path — deduplicated by construction, drift by definition
 /// (different contents get different addresses).
+#[expect(
+    clippy::disallowed_methods,
+    reason = "private cache, lock, or generated build input in source_file: a run-owned path, not a shipped artifact."
+)]
 pub fn source_file(name: &str, contents: &str) -> Result<ProvisionedSourceFile, String> {
     use sha2::{Digest, Sha256};
     let digest = hex_string(&Sha256::digest(contents.as_bytes()));

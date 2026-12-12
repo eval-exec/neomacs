@@ -1,7 +1,10 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! GNU print.c:2470-2530 prints exact live symbol names, gates #: on gensym,
 //! and gates reader escapes on escapeflag. character.h:464-483 converts unibyte
 //! symbol names to byte8 even for callable streams, unlike top-level strings.
 //! A preservation oracle; no regression/red result is implied.
+
 use std::path::PathBuf;
 
 const PROGRAM: &str = r#"(let ((print-circle nil) (print-continuous-numbering nil)

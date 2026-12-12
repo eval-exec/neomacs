@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! Regression tests for `call-process` / `call-process-region`
 //! working-directory validation, relative-INFILE expansion, the DELETE
 //! read-only check, and file-open error data — asserting GNU behavior.

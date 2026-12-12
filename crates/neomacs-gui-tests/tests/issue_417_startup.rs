@@ -131,6 +131,10 @@ fn check_startup(backend: GuiBackend, editor: Editor) {
     check_case(backend, editor, StartupCase::Complete);
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn check_case(backend: GuiBackend, editor: Editor, case: StartupCase) {
     let root = neomacs_infra::workspace_root();
     let name = match (editor, backend) {
@@ -402,6 +406,10 @@ fn run_invalid_initial_frame_with_prompt_exit(plan: GuiTestPlan, ready: &Path) -
 struct ReleaseEarlyInit(PathBuf);
 
 impl Drop for ReleaseEarlyInit {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+    )]
     fn drop(&mut self) {
         // Release on assertion unwind too, so the scoped runner can reap its
         // owned editor before the isolated X server is dropped.
@@ -409,6 +417,10 @@ impl Drop for ReleaseEarlyInit {
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn run_at_early_init_barrier(
     plan: GuiTestPlan,
     display_env: &[(String, String)],
@@ -461,6 +473,10 @@ fn run_at_early_init_barrier(
 
 /// Observe actual X11 mapping while Lisp is paused after initialization.
 /// Logical invisibility alone cannot detect a prematurely exposed native window.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn run_at_invisible_initial_frame_barrier(
     plan: GuiTestPlan,
     display_env: &[(String, String)],

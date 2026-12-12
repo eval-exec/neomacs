@@ -1,3 +1,4 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 #![cfg(target_os = "linux")]
 //! M-CTXMENU: right-click popup menus must appear, on GNU's terms.
 //!

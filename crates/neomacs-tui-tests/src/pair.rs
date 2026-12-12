@@ -895,6 +895,10 @@ fn trace_lines(path: &Path) -> usize {
 
 // ── File helpers ──────────────────────────────────────────────────────
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "HOME fixture file for one TUI pair. The directory is isolated to that pair."
+)]
 pub fn write_home_file(session: &TuiSession, name: &str, contents: &str) {
     let path = session.home_dir().join(name);
     fs::write(path, contents).expect("write test file in isolated HOME");
@@ -937,6 +941,10 @@ pub fn write_shared_temp_file(name: &str, contents: &str) -> TuiTempFile {
 /// Use this when the fixture's path is itself displayed (for example on
 /// `diff-buffer-with-file`'s command line): a short caller-owned root keeps
 /// both displayed paths from depending on the ambient `TMPDIR` depth.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "Shared TUI fixture file written into a directory the pair owns."
+)]
 pub fn write_shared_file_in(directory: &Path, name: &str, contents: &str) -> PathBuf {
     let path = directory.join(name);
     fs::write(&path, contents).expect("write shared TUI fixture file");

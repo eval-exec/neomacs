@@ -624,6 +624,10 @@ fn insert_process_output_in_state(
     )
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "Elisp process output file. GNU writes the bytes the process produced to the path the user named."
+)]
 fn write_output_target_in_state(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     target: &OutputTarget,
@@ -888,6 +892,10 @@ fn resolve_call_process_region_write_coding(
         .unwrap_or_else(|| "raw-text".to_string())
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "GNU file or process primitive: writes, copies, or moves the user-named destination with GNU semantics; not the artifact seam."
+)]
 fn run_process_command_in_state(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     program: &LispString,
@@ -1308,6 +1316,10 @@ fn builtin_call_process_impl(
     )
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "GNU file or process primitive: writes, copies, or moves the user-named destination with GNU semantics; not the artifact seam."
+)]
 fn builtin_call_process_region_impl(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,

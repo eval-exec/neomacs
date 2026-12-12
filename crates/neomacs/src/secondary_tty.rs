@@ -371,6 +371,10 @@ struct TtyDevice {
 
 #[cfg(unix)]
 impl TtyDevice {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Daemon/TTY lock, log, or device open; not published content."
+    )]
     fn open(path: &str, mut capabilities: super::tty_output::Capabilities) -> Result<Self, String> {
         use std::os::fd::AsRawFd;
         use std::os::unix::fs::OpenOptionsExt;
@@ -484,6 +488,10 @@ impl SecondaryTtySession {
         self.device.erase_char
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Daemon/TTY lock, log, or device open; not published content."
+    )]
     fn open(
         request: &TtyFrameOpenRequest,
         input_tx: HostInputPublisher,

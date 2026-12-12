@@ -1,5 +1,8 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! A physical C-x C-s preserves a Shift_JIS file's charset-only character.
 #![cfg(unix)]
+
 use neomacs_tui_tests::{TuiLaunch, TuiSession, TuiTempDirectory, TuiTerminalConfig};
 use std::{fs, path::PathBuf, time::Duration};
 

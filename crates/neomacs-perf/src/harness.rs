@@ -423,6 +423,10 @@ impl PerfHarness {
     /// it. Keeping validation and artifact publication together prevents an
     /// adapter from turning a mismatch into a valid sample.
     #[cfg(test)]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "scenario fixture result recorded in this run's own artifact directory; not a published product."
+    )]
     pub(crate) fn record_fixture_result(
         &self,
         request: &RunRequest,
@@ -1056,6 +1060,10 @@ impl PerfCapture {
         self.gate.take();
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "perf-report text written into the profile directory this capture created."
+    )]
     fn collect(&self) -> Result<Vec<ArtifactFile>, ProfileCaptureError> {
         if !self.data.is_file() {
             return Err(ProfileCaptureError {
@@ -1803,6 +1811,10 @@ fn command_error_details(error: CommandError, timeout: Duration) -> (String, Opt
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "Adapter stdout and stderr logs written into the run directory this call created."
+)]
 fn write_process_output(
     run_directory: &Path,
     output: &Output,

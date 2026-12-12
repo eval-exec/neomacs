@@ -507,6 +507,10 @@ impl TaggedHeap {
 /// The census data file (`NEOVM_GC_CENSUS_FILE`), opened for appending
 /// once per process; `None` when unset or unopenable (the tracing record
 /// still goes out).
+#[expect(
+    clippy::disallowed_methods,
+    reason = "diagnostic log, census, or telemetry file; not published content."
+)]
 fn census_file() -> Option<&'static std::sync::Mutex<std::fs::File>> {
     static FILE: std::sync::OnceLock<Option<std::sync::Mutex<std::fs::File>>> =
         std::sync::OnceLock::new();

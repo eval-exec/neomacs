@@ -6,6 +6,10 @@ use neomacs_melpa_test_support::{
 };
 use std::{fs, time::Duration};
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "Notification case fixture written into the case directory."
+)]
 fn run_notification_case(label: &str, runtime: EmacsRuntime, packages: &PreparedPackageSet) {
     let artifacts = neomacs_test_env::TestScratchDir::bounded("clatter-dbus")
         .expect("create bounded Clatter D-Bus artifacts");

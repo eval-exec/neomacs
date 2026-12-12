@@ -51,6 +51,10 @@ struct Ready {
 /// have identical decorations or rasterization. No unrelated Lisp
 /// polling/redisplay rescues this test; the capture itself injects no input.
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn vanilla_menu_and_resize_preserve_glyph_pixels_like_gnu() {
     let root = neomacs_infra::workspace_root();
     let artifacts = neomacs_test_env::TestScratchDir::new("gui-native-menus")
@@ -133,6 +137,10 @@ fn exit_vanilla_fixture(env: &[(String, String)]) {
     input(env, &["key", "--clearmodifiers", "ctrl+x", "ctrl+c"]);
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn observe_vanilla_menu_resize(
     env: &[(String, String)],
     window: &str,
@@ -431,6 +439,10 @@ fn settled_vanilla_pixels(
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn native_submenu_hover_keeps_editor_and_compositor_alive() {
     with_native_menu(
         "native-menus.el",
@@ -666,6 +678,10 @@ fn with_native_menu(
     with_native_menu_at_scale(fixture, 1, exercise);
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn with_native_menu_at_scale(
     fixture: &str,
     scale: u32,

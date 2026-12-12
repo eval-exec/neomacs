@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! Integration test for dynamic module loading and calling.
 //!
 //! Builds a Rust cdylib test module, loads it via `module-load`,

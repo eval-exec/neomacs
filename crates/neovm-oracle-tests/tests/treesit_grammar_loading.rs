@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! Real pinned grammar libraries through GNU 31.1's public Lisp API.
 //!
 //! The grammar cache is a pin, not a clone: 'cargo xtask treesit-grammars'
@@ -5,6 +7,7 @@
 //! against its SHA-256 before publishing it. These rows read that cache
 //! without the network -- a cold cache fails loudly naming the prefetch
 //! command instead of flaking on a TLS hiccup mid-clone.
+
 use neomacs_melpa_test_support::{
     EmacsRuntime, GNU31_TREE_SITTER_GRAMMARS, MelpaSandbox, TreeSitterGrammarCase, elisp_string,
     output_with_timeout, output_with_timeout_pinned,

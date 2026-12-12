@@ -437,6 +437,10 @@ fn query_system_boot_time_sec() -> i64 {
     i64::try_from(sysinfo::System::boot_time()).unwrap_or(0)
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "Emacs lock file: coordination content, not a published artifact."
+)]
 fn create_lock_file(lock_path: &Path, contents: &str, force: bool) -> io::Result<()> {
     if force {
         match fs::remove_file(lock_path) {

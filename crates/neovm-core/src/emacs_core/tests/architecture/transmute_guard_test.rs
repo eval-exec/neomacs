@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! Ratchet unsafe conversions in every production module, in every feature
 //! configuration. Follow module declarations rather than guessing from file
 //! names: a production module named `tests` must still be checked.

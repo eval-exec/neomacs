@@ -2,6 +2,7 @@
 //! Source contract: pinned xdisp.c:21419-21483, display_mode_lines after body;
 //! native cursor/matrix queries do not rerun chrome, fresh visibility does.
 #![cfg(target_os = "linux")]
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 
 use neomacs_gui_tests::{
     DisplayHarness, GuiBackend, GuiRunOptions, GuiRunStatus, GuiScenario, GuiTestPlan,

@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! GNU-backed buffer primitive regressions. Refresh cached expectations only
 //! from GNU with UPDATE_EXPECT=1; conditions are ordinary Lisp result lists.
 

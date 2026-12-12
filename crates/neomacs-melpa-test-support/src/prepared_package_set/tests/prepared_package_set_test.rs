@@ -1,5 +1,9 @@
 use super::*;
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn fixture() -> (tempfile::TempDir, PathBuf) {
     let root = tempfile::tempdir().expect("create package fixture");
     let package_dir = root.path().join("elpa/example-1.2.3");
@@ -243,6 +247,10 @@ fn source_startup_uses_compiled_byte_compiler_without_self_compilation() {
 /// regardless of how the attested oracle was installed.
 #[cfg(unix)]
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn source_startup_silences_jka_compr_messages_for_compressed_libraries() {
     use std::process::Command;
 

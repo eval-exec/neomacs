@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! Attested GNU Emacs 31.1 GUI oracle for failed-image display geometry,
 //! measurement (`window-text-pixel-size` / `posn-at-point`), and hollow-box
 //! rendering (`src/image.c:3568-3583`, `src/xterm.c:10283-10286`, `6737-6752`).

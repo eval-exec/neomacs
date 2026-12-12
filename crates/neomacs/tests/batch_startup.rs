@@ -134,6 +134,10 @@ fn cursor_blink_defcustom_override_survives_nonforced_sync_until_mode_changes() 
 /// normal startup still publishes initial state while an `init.el` override is
 /// preserved across `neomacs--setup-cursor-blink`.
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn init_file_setopt_cursor_blink_enabled_survives_window_setup() {
     let root = neomacs_infra::crate_root!().join("../..");
     let binary = release_binary(&root);

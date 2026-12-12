@@ -220,3 +220,137 @@ jobs:
         run: >-
           cargo metadata --no-deps --format-version 1
           | python3 -I scripts/ci/check-test-targets.py
+
+  publication-lint:
+    name: publication seam (clippy disallowed_methods)
+    if: ${{ github.event_name != 'schedule' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - *checkout
+
+      - uses: ./.github/actions/install-build-deps
+
+      - name: Set up Rust tooling
+        uses: ./.github/actions/setup-rust
+        with:
+          cache-key: ci-publication-lint
+
+      # The Linux workspace check compiles neomacs-webview's Linux backend,
+      # whose build.rs runs bindgen against the EGL/WPE headers.
+      # wpe-platform-2.0 is optional; the other headers are required.
+      - name: Install WPE dev headers
+        run: |
+          sudo apt-get install -y --no-install-recommends \
+            libegl-dev \
+            libwpewebkit-1.0-dev \
+            libwpe-1.0-dev \
+            libwpebackend-fdo-1.0-dev
+
+      - name: Install clippy and the Windows target
+        run: |
+          rustup component add clippy
+          rustup target add x86_64-pc-windows-gnu
+
+      # Type-resolved replacement for the removed syn walker: rustc resolves
+      # imports, module aliases, bound builders, function values, and macro
+      # expansions, so a publication call cannot hide behind one of them.
+      # No --all-features: neomacs declares platform-allocator, mimalloc, and
+      # jemalloc mutually exclusive, so the union cannot be compiled. This
+      # matches the workspace check the review ran (default features).
+      - name: Publication calls outside the seam
+        run: |
+          cargo clippy --workspace --all-targets -- \
+            -A clippy::all \
+            -D clippy::disallowed_methods \
+            -D clippy::disallowed_types \
+            -D unfulfilled_lint_expectations
+
+      # The webview cfg is not in the workspace defaults. Compile it on Linux
+      # (WPE headers above) and on Windows (next step).
+      - name: Publication calls with the Linux webview feature
+        run: |
+          cargo clippy -p neomacs-webview -p neomacs-display-runtime \
+            -p neomacs-renderer-wgpu --all-targets --features webview -- \
+            -A clippy::all \
+            -D clippy::disallowed_methods \
+            -D clippy::disallowed_types \
+            -D unfulfilled_lint_expectations
+
+      # The webview crate's Windows code is not compiled by the Linux target.
+      - name: Publication calls in the Windows webview crate
+        run: |
+          cargo clippy --target x86_64-pc-windows-gnu -p neomacs-webview \
+            --all-targets --features webview -- \
+            -A clippy::all \
+            -D clippy::disallowed_methods \
+            -D clippy::disallowed_types \
+            -D unfulfilled_lint_expectations
+
+      # The allocator features are mutually exclusive; run the ones that are
+      # not in the default set one at a time. jemalloc-profiling implies
+      # jemalloc and enables a different code path.
+      - name: Publication calls with the alternate allocators
+        run: |
+          for allocator in mimalloc jemalloc jemalloc-profiling; do
+            cargo clippy -p neomacs --all-targets \
+              --no-default-features \
+              --features "jit,neo-term,sqlite,$allocator" -- \
+              -A clippy::all \
+              -D clippy::disallowed_methods \
+              -D clippy::disallowed_types \
+              -D unfulfilled_lint_expectations
+          done
+
+      - name: Publication calls with release-pdump-tests
+        run: |
+          cargo clippy -p neomacs --all-targets --features release-pdump-tests -- \
+            -A clippy::all \
+            -D clippy::disallowed_methods \
+            -D clippy::disallowed_types \
+            -D unfulfilled_lint_expectations
+
+      - name: Publication calls with the Windows tooling feature
+        run: |
+          cargo clippy --target x86_64-pc-windows-gnu -p neomacs --all-targets \
+            --features windows-tools -- \
+            -A clippy::all \
+            -D clippy::disallowed_methods \
+            -D clippy::disallowed_types \
+            -D unfulfilled_lint_expectations
+
+      # neomacs is the only crate whose features are mutually exclusive; its
+      # remaining optional features are not allocator variants, so one run
+      # compiles them together.
+      - name: Publication calls with neomacs's remaining optional features
+        run: |
+          cargo clippy -p neomacs --all-targets \
+            --features "dbus-vendored,gc-memory-telemetry,gui-test-control,video,vm-profile,webview,xwidgets" -- \
+            -A clippy::all \
+            -D clippy::disallowed_methods \
+            -D clippy::disallowed_types \
+            -D unfulfilled_lint_expectations
+
+      # Every other crate's complete feature set compiles in one run.
+      - name: Publication calls with each crate's full feature set
+        run: |
+          packages=$(cargo metadata --no-deps --format-version 1 |
+            python3 -c 'import json,sys; print(" ".join(p["name"] for p in json.load(sys.stdin)["packages"] if p["name"] != "neomacs"))')
+          for package in $packages; do
+            cargo clippy -p "$package" --all-targets --all-features -- \
+              -A clippy::all \
+              -D clippy::disallowed_methods \
+              -D clippy::disallowed_types \
+              -D unfulfilled_lint_expectations
+          done
+
+      - name: Fail when a Cargo feature is not compiled by a lint job
+        run: ./scripts/ci/check-publication-lint-features.sh
+
+      # Every direct shape (alias, bound builder, function value, macro body,
+      # temp-looking destination) must be rejected, and a stale committed
+      # expectation must fail.
+      - name: Publication lint fails closed
+        run: ./scripts/ci/check-publication-lint-shapes.sh

@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! Offscreen frame render harness for the frame scheduling plan's retained
 //! geometry / shader cursor stages.
 //!

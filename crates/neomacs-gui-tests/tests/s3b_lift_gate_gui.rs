@@ -99,6 +99,10 @@ fn wait_for_exit(cap: &HangCap, label: &str, artifacts: &Path, child: &mut Child
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn spawn_x11_editor(
     binary: &Path,
     script: &Path,
@@ -339,6 +343,10 @@ fn read_json_file(path: &Path) -> JsonValue {
 /// bound without blocking on the Baton, and releasing `w-mid` finishes cleanly
 /// with no crash.
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn s3b_lift_gate_6a_worker_layout_on_real_main_native_pump() {
     let root = neomacs_infra::workspace_root();
     let artifacts = scenario_dir(&root, "6a-r5-pump");
@@ -627,6 +635,10 @@ fn s3b_lift_gate_6a_worker_layout_on_real_main_native_pump() {
 /// CUT4C-PLAN §1 item 6(b): `font-at` from a hosted Green worker answers
 /// identically to main on a realized fontset.
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn s3b_lift_gate_6b_worker_font_at_matches_main() {
     let root = neomacs_infra::workspace_root();
     let artifacts = scenario_dir(&root, "6b-font-at");
@@ -699,6 +711,10 @@ fn s3b_lift_gate_6b_worker_font_at_matches_main() {
 /// `(clear-font-cache)` from a hosted Green worker answer from the real font
 /// catalog identically to main.
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn s3b_lift_gate_6f_worker_font_catalog_matches_main() {
     let root = neomacs_infra::workspace_root();
     let artifacts = scenario_dir(&root, "6f-font-catalog");
@@ -787,6 +803,10 @@ fn s3b_lift_gate_6f_worker_font_catalog_matches_main() {
 /// and `alpha` drive the real native window (verified via `xwininfo` on X11
 /// and `swaymsg -t get_tree` on headless Sway).
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn s3b_lift_gate_6d_worker_frame_controls_move_real_window() {
     let root = neomacs_infra::workspace_root();
     let binary = neomacs_binary(&root);
@@ -1050,6 +1070,10 @@ fn s3b_lift_gate_6e_worker_frame_resizes_match_real_window_manager() {
     let root = neomacs_infra::workspace_root();
     let binary = neomacs_binary(&root);
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+    )]
     fn run_resize_probe(
         root: &Path,
         binary: &Path,
@@ -1203,6 +1227,10 @@ fn s3b_lift_gate_6e_worker_frame_resizes_match_real_window_manager() {
 /// parked in `thread-join`. The real display host applies the system-font
 /// update on main and the worker receives its keys in order.
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn s3b_lift_gate_6c_worker_read_event_services_system_fonts_and_preserves_key_order() {
     let root = neomacs_infra::workspace_root();
     let artifacts = scenario_dir(&root, "6c-system-fonts");
@@ -1345,6 +1373,10 @@ fn s3b_lift_gate_6c_worker_read_event_services_system_fonts_and_preserves_key_or
 /// CUT4C-PLAN §1 item 7(a): `x-popup-menu` from a worker + Escape produces
 /// `(quit (quit))` on both the attested GNU 31.1 oracle and hosted Green.
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn s3b_lift_gate_7a_worker_x_popup_menu_escape_signals_quit_like_gnu() {
     let root = neomacs_infra::workspace_root();
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
@@ -1523,6 +1555,10 @@ fn s3b_lift_gate_7c_worker_while_no_input_never_consumes_main_key() {
                 (kill-emacs 0))))))))
 "#;
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+    )]
     fn run_wni(
         root: &Path,
         label: &str,
@@ -1668,6 +1704,10 @@ fn s3b_lift_gate_7c_worker_input_pending_p_sees_host_key_without_consuming() {
         (kill-emacs 0))))))
 "#;
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+    )]
     fn run_case(
         root: &Path,
         label: &str,
@@ -1781,6 +1821,10 @@ fn s3b_lift_gate_7c_worker_while_no_input_wakes_on_host_key_without_consuming() 
         (kill-emacs 0))))))
 "#;
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+    )]
     fn run_case(
         root: &Path,
         label: &str,

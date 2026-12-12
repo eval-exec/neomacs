@@ -1,3 +1,4 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 #![cfg(unix)]
 //! Issue #702 Round 2 (Correctness): newlines collapsed by `buffer-display-table`
 //! (entries without a trailing `?\n`, e.g. `[]` or `[? ]`) or by `composition`

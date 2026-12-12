@@ -40,6 +40,10 @@ fn committed_v0021_baseline_manifest_loads_and_validates_schema() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn baseline_manifest_verifies_binary_and_pdump_and_rejects_tampering() {
     let dir = tempfile::tempdir().expect("tempdir");
     let bin_dir = dir.path().join("bin");
@@ -148,6 +152,10 @@ fn baseline_manifest_verifies_binary_and_pdump_and_rejects_tampering() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn baseline_manifest_rejects_unknown_schema_version() {
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join("bad.json");
@@ -181,6 +189,10 @@ fn baseline_manifest_rejects_unknown_schema_version() {
 
 #[cfg(unix)]
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn verify_perf_baseline_shell_script_enforces_manifest_and_env_var_contract() {
     use std::os::unix::fs::PermissionsExt;
     use std::process::Command;
@@ -456,6 +468,10 @@ fn verify_perf_baseline_shell_script_enforces_manifest_and_env_var_contract() {
 
 #[cfg(unix)]
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn build_perf_baseline_script_rejects_unattested_release_manifest_only() {
     use std::os::unix::fs::PermissionsExt;
     use std::process::Command;
@@ -524,6 +540,10 @@ fn build_perf_baseline_script_rejects_unattested_release_manifest_only() {
 
 #[cfg(unix)]
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn build_perf_baseline_script_rejects_unsafe_out_dir_and_manifest_only_failures_atomically() {
     use std::os::unix::fs::PermissionsExt;
     use std::process::Command;
@@ -1207,6 +1227,10 @@ tar -czf "dist/${{root}}.tar.gz" -C "$stage" "$root"
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn baseline_manifest_rejects_empty_optional_provenance_fields() {
     let dir = tempfile::tempdir().expect("tempdir");
     for (field, value) in [
@@ -1255,6 +1279,10 @@ fn baseline_manifest_rejects_empty_optional_provenance_fields() {
 
 #[cfg(unix)]
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn release_baseline_profile_policy_requires_shipping_settings_without_an_overlay() {
     use std::process::Command;
     let dir = tempfile::tempdir().expect("tempdir");
@@ -1300,6 +1328,10 @@ fn release_baseline_profile_policy_requires_shipping_settings_without_an_overlay
 
 #[cfg(unix)]
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn dist_baseline_profile_policy_preserves_fat_settings_and_rejects_unknown_overlays() {
     use std::process::Command;
     let dir = tempfile::tempdir().expect("tempdir");

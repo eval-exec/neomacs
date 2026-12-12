@@ -4,6 +4,10 @@ use crate::common::{
 };
 const ENVS: &[&[(&str, &str)]] = &[&[("NEOVM_JIT", "0")], &[]];
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "direct fn in oracle_directory_files_zero_count_opens_and_matches: run-owned diagnostic, cache, fixture, or lock data, not a shipped artifact."
+)]
 fn oracle_directory_files_zero_count_opens_and_matches() {
     return_if_neovm_enable_oracle_proptest_not_set!();
     let dir = OracleSandbox::create_fixture_tempdir().unwrap();

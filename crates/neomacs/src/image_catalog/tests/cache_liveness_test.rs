@@ -76,6 +76,10 @@ impl Drop for OwnedChild {
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn run_owned(case: &str) {
     // Declared before OwnedChild so teardown reaps the child before scratch drops.
     let directory = TestScratchDir::new(&format!("cache-policy-{case}")).unwrap();
@@ -207,6 +211,10 @@ fn take_ack(command: RenderCommand) -> std::sync::mpsc::SyncSender<()> {
 
 #[test]
 #[ignore = "owned subprocess fixture; ordinary parent rows validate execution and reap it"]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn owned_cache_policy_fixture() {
     let case = std::env::var(CASE_ENV).expect("parent-selected fixture case");
     let result =

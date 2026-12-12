@@ -34,6 +34,10 @@ fn prepare_zip_font_result(
     )
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "pinned layout font-cache population in the package cache; not a published artifact."
+)]
 fn prepare_zip_font_result_in(
     cache: &Path,
     archive: &PinnedZip,

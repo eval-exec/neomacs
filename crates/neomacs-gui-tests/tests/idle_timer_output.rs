@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! An idle callback must run and paint despite timer and subprocess wakeups.
 #![cfg(target_os = "linux")]
 

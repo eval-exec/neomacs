@@ -615,8 +615,7 @@ impl RenderApp {
             self.lifecycle_flags.about_to_wait_seen = true;
         }
         if self.lifecycle_flags.is_shutting_down() {
-            self.handle_exiting();
-            event_loop.exit();
+            self.exit_after_webview_shutdown(event_loop);
             return;
         }
         if let Some(pending) = self.gpu_startup.take() {
@@ -661,7 +660,7 @@ impl RenderApp {
                 ) {
                     self.lifecycle_flags
                         .request_shutdown(super::state::RenderShutdownReason::EvaluatorShutdown);
-                    event_loop.exit();
+                    self.exit_after_webview_shutdown(event_loop);
                     return;
                 }
                 self.startup_commands.push_back(command);
@@ -702,8 +701,7 @@ impl RenderApp {
             },
         );
         if self.process_commands() {
-            self.handle_exiting();
-            event_loop.exit();
+            self.exit_after_webview_shutdown(event_loop);
             return;
         }
         #[cfg(target_os = "macos")]
@@ -1530,6 +1528,36 @@ impl RenderApp {
             self.gpu_startup_cancelled
                 .store(true, std::sync::atomic::Ordering::Relaxed);
             drop(pending);
+        }
+    }
+
+    /// Keep the event loop alive until WebView2 shutdown finishes.
+    ///
+    /// `drive_shutdown` is polled from this loop so `BrowserProcessExited`
+    /// arrives on the real pump. Drop does not nest a message pump.
+    pub(super) fn exit_after_webview_shutdown(&mut self, event_loop: &dyn ActiveEventLoop) -> bool {
+        if !self.webview_shutdown_done() {
+            event_loop.set_control_flow(ControlFlow::WaitUntil(
+                std::time::Instant::now() + std::time::Duration::from_millis(10),
+            ));
+            return false;
+        }
+        self.handle_exiting();
+        event_loop.exit();
+        true
+    }
+
+    fn webview_shutdown_done(&mut self) -> bool {
+        #[cfg(feature = "webview")]
+        {
+            match self.webview_system.as_mut() {
+                Some(system) => system.drive_shutdown(),
+                None => true,
+            }
+        }
+        #[cfg(not(feature = "webview"))]
+        {
+            true
         }
     }
 

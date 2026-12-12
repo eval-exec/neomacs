@@ -38,6 +38,10 @@ pub(super) fn parse_option(arg: &str) -> Option<Options> {
 /// The caller must ensure no other threads exist in the current process
 /// (required by `std::env::remove_var` and `libc::fork`).
 #[cfg(unix)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "Daemon/TTY lock, log, or device open; not published content."
+)]
 pub(super) unsafe fn prepare(options: Option<&Options>) -> Result<Option<DaemonNotifier>, String> {
     use std::io::{Read, Write};
     use std::os::fd::AsRawFd;

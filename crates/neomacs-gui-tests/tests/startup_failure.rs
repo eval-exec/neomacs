@@ -36,6 +36,10 @@ fn find_lavapipe_manifest(explicit: Option<PathBuf>, roots: &[PathBuf]) -> Optio
 
 #[cfg(target_os = "linux")]
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn lavapipe_manifest_discovery_uses_available_files_and_preserves_override() {
     let fixture = neomacs_test_env::TestScratchDir::new("gui-vulkan-manifest").unwrap();
     let roots = [fixture.join("first"), fixture.join("second")];
@@ -110,6 +114,10 @@ enum GpuStartupAction {
 }
 
 #[cfg(target_os = "linux")]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn check_pending_gpu(action: GpuStartupAction) {
     use std::{
         os::unix::fs::OpenOptionsExt,
@@ -513,6 +521,10 @@ enum PendingFontAction {
 }
 
 #[cfg(target_os = "linux")]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn run_with_pending_font(action: PendingFontAction) -> neomacs_gui_tests::GuiRunResult {
     use std::{io::Write, os::unix::fs::OpenOptionsExt, process::Command};
 

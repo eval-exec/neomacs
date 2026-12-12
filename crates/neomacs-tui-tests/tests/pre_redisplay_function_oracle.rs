@@ -1,3 +1,4 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 #![cfg(unix)]
 //! GNU oracle for `pre-redisplay-functions` (P3.5 C15/J): how often redisplay
 //! runs them and for which windows, across idle `(redisplay)` and

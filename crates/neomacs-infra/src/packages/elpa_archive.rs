@@ -215,6 +215,10 @@ pub fn prepare_cached_gnu_elpa_package(
     prepare_cached_package(driver, package, &installs)
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "Package or pinned-fixture cache population; not a published artifact."
+)]
 fn prepare_cached_package(
     driver: &dyn PackageInstallDriver,
     package: GnuElpaPackage,
@@ -438,6 +442,10 @@ fn validate_identity(name: &str, version: &str) -> Result<(), String> {
 
 /// Publish a tarball into the cache atomically, so a crashed install never
 /// leaves a partial file for a later run to hand to GNU Emacs.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "private cache, lock, or generated build input in publish_tarball: a run-owned path, not a shipped artifact."
+)]
 fn publish_tarball(directory: &Path, path: &Path, bytes: &[u8]) -> Result<(), String> {
     if fs::read(path).is_ok_and(|existing| existing == bytes) {
         return Ok(());

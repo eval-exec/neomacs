@@ -1,3 +1,4 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 #![cfg(unix)]
 //! Attested live GNU 31.1 oracle for odd-remainder distribution when growing
 //! and shrinking 2- and 3-window vertical splits on TTY frames via both

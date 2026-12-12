@@ -98,6 +98,10 @@ impl DoomEnvironment {
 
     /// Bootstrap the fixture with GNU Emacs and seal it.  Safe to re-run:
     /// an already-sealed fixture for the pinned revision is reused.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Doom fixture content written into a new tree before seal. The seal records use write_atomically."
+    )]
     pub fn materialize(source: DoomSource) -> Result<Self, String> {
         let spec = DoomSpec::load()?;
         let root = common::fixture_root("doom", &spec.revision);

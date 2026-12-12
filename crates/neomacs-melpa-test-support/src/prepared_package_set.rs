@@ -315,6 +315,10 @@ impl PreparedPackageSet {
 
     /// Write the startup form to a stable file suitable for `--load` in a PTY
     /// launch, avoiding shell or command-line quoting.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "MELPA fixture startup file written into a directory this test creates."
+    )]
     pub fn write_startup_file(&self, directory: &Path) -> Result<PathBuf, String> {
         fs::create_dir_all(directory).map_err(|error| {
             format!(

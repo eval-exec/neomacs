@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! Architecture guard: every production `thread_local!` static has a
 //! carrier TLS class (peer review condition 4).
 //!

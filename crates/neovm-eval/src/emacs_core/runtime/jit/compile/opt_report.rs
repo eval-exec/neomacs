@@ -152,6 +152,10 @@ impl Ledger {
     #[cold]
     #[inline(never)]
     #[doc(hidden)]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "JIT diagnostic report, profile, or generated-code cache; not the artifact publication seam."
+    )]
     pub fn late_event(&mut self, kind: &'static str, path: &std::path::Path) {
         if !self.sealed {
             return;
@@ -413,6 +417,10 @@ pub(crate) fn report_at_exit() {
 
 #[cold]
 #[inline(never)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "JIT diagnostic report, profile, or generated-code cache; not the artifact publication seam."
+)]
 fn seal(ledger: &Mutex<Ledger>, path: &std::path::Path) {
     let mut state = lock(ledger);
     if state.sealed {

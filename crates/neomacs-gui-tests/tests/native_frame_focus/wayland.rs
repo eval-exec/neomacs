@@ -1,5 +1,7 @@
 //! #395: compositor activation must route real Wayland keys to that frame.
 
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 use super::*;
 use neomacs_gui_tests::{CommandSpec, GuiArtifactSet, GuiCommandRunner};
 

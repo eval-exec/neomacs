@@ -84,6 +84,10 @@ fn hidden_buffer_newlines_keep_the_current_gutter_on_the_point_line() {
 /// boundary around start line63. This intentionally requires an attested
 /// oracle and a real GUI; unsupported setup is a failure, never a skip.
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn native_line_number_gui_matrix_capacity_matches_attested_gnu() {
     let mut case_scratch = Vec::new();
     use std::{fs, process::Command};
@@ -222,6 +226,10 @@ fn native_line_number_gui_matrix_capacity_matches_attested_gnu() {
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn run_gui_capacity_editor(
     binary: &std::path::Path,
     editor: &str,

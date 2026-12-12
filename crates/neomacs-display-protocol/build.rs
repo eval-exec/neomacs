@@ -19,6 +19,10 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "build-script output in main: this build writes generated sources into its own OUT_DIR; no other process publishes them."
+)]
 fn main() {
     println!("cargo:rerun-if-env-changed=CARGO_WORKSPACE_DIR");
     let workspace = PathBuf::from(

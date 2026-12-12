@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! E6-P.1: the opt-in creator `neomacs-make-parallel-thread` and its hint
 //! `neomacs-thread-parallel-p` (pentry DESIGN §6).
 //!

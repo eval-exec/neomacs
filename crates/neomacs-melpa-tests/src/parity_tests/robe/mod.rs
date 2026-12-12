@@ -215,6 +215,10 @@ fn verify_artifact_digest(artifact: &Path, expected: &str) -> Result<(), String>
 /// The editor subprocess reads the command vector from `runtime-command.el`,
 /// avoiding global environment mutation while GNU Emacs and Neomacs run in
 /// parallel.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "MELPA test fixture or grammar-cache population; not a published artifact."
+)]
 fn prepare_robe_runtime() -> Result<PathBuf, String> {
     let cache = neomacs_infra::melpa_cache_root()
         .join("tool-cache/robe")

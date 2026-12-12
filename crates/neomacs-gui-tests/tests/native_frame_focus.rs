@@ -20,6 +20,10 @@ use neomacs_gui_tests::{
 use serde_json::Value;
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn native_x11_focus_routes_typing_to_the_focused_frame() {
     match std::env::var("NEOMACS_GUI_TEST_BACKEND").ok().as_deref() {
         None | Some("x11" | "linux-x11") => {}
@@ -158,6 +162,10 @@ fn exercise_native_input(
     Ok(())
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn expect_buffers(
     artifacts: &Path,
     stage: &str,

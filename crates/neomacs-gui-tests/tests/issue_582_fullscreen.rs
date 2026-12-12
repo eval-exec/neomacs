@@ -94,6 +94,10 @@ struct Desktop {
 }
 
 impl Desktop {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+    )]
     fn start(name: &str, gnu: bool) -> Self {
         let root = neomacs_infra::workspace_root();
         let artifacts = neomacs_test_env::TestScratchDir::new("gui-issue-582-fullscreen")
@@ -215,6 +219,10 @@ impl Desktop {
         eprintln!("font height {height}: {metrics:?}");
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+    )]
     fn request(&mut self, request: Request) -> Metrics {
         self.sequence += 1;
         let temporary = self.artifacts.join("request.next");
@@ -325,6 +333,10 @@ impl Desktop {
         self.wait_for_edges(self.root_rect(), "FULLSCREEN");
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+    )]
     fn wait_for_edges(&self, expected: Rect, state: &str) {
         let mut last = None;
         let cap = neomacs_gui_tests::HangCap::from_secs(20);
@@ -369,6 +381,10 @@ impl Desktop {
         assert!(output.status.success(), "native root capture: {output:?}");
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+    )]
     fn record_geometry(&self, stage: &str) {
         fs::write(
             self.artifacts
@@ -500,6 +516,10 @@ fn tool(env: &[(String, String)], program: &str, args: &[&str]) -> Output {
         .unwrap_or_else(|error| panic!("required {program}: {error}"))
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn log(artifacts: &Path, name: &str) -> Stdio {
     Stdio::from(
         fs::File::create(artifacts.join(

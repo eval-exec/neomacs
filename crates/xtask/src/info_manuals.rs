@@ -216,6 +216,10 @@ pub(crate) fn run(repo: &Path, args: impl IntoIterator<Item = OsString>) -> Resu
 /// `bootstrap-clean` deletes the Info files before building, so a failed build
 /// then has none; this stage keeps the previous set until the new one replaces
 /// it.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "emacsver.texi written into a tempdir stage. The published Info directory is moved by publish through the seam."
+)]
 pub(crate) fn build(
     repo: &Path,
     runtime: &Path,
@@ -1049,6 +1053,10 @@ fn is_digest(text: &str) -> bool {
 }
 
 /// The stamp of a staged set: one block per manual, then the index.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "Input stamp written inside the staged Info directory. publish moves that directory onto the destination through the seam."
+)]
 fn write_stamp(output: &Path, plan: &InfoPlan<'_>, repo: &Path) -> Result<()> {
     let mut text = String::from(INPUTS_HEADER);
     text.push('\n');
@@ -1971,6 +1979,10 @@ fn compile_manual(
 }
 
 /// Replace an old generated set only after successful compilation and indexing.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "Directory backup and restore around `publish_staged_path`. The publication itself uses the seam; these renames move the previous tree aside and back."
+)]
 fn publish(staged: &Path, output: &Path) -> Result<()> {
     let backup = tempfile::Builder::new()
         .prefix(".neomacs-info-old-")
@@ -1991,6 +2003,10 @@ fn publish(staged: &Path, output: &Path) -> Result<()> {
 }
 
 #[cfg(test)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test module: scratch files under a tempdir"
+)]
 mod tests {
     use super::*;
 

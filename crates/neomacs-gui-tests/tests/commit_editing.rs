@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! Real command-input and small-font newline regressions, including macOS.
 #![cfg(any(target_os = "linux", target_os = "macos"))]
 

@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! VM runtime tests requiring core's canonical upper-layer registration.
 //!
 //! Eval's `new_vm_runtime_harness` delegates to full `Context::new`.

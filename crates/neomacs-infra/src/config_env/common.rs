@@ -240,6 +240,10 @@ impl Spec {
 
     /// [`Self::pin_packages`] with the host named explicitly, so tests can
     /// exercise a host other than the one running them.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Fixture package pin written into a new tree. The inventory and manifest that seal that tree use write_atomically."
+    )]
     pub fn pin_packages_for_host(
         manifest_dir: &Path,
         name: &str,
@@ -301,6 +305,10 @@ impl Spec {
 
     /// Record or replace the `[straight_pins]` table in `<name>-spec.toml`
     /// from a sealed Straight fixture's built-package repo list.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Fixture straight-repo pin written into a new tree. The inventory and manifest that seal that tree use write_atomically."
+    )]
     pub fn pin_straight_repos(
         manifest_dir: &Path,
         name: &str,
@@ -505,6 +513,10 @@ pub fn shallow_fetch(repo: &str, revision: &str, tree: &Path) -> Result<(), Stri
 /// and elpa symlink per-version build directories; replicate the link
 /// itself rather than copying through it).  Permissions default to the
 /// process umask; the seal fixes the final modes.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "User configuration materialization into the config tree; not the artifact publication seam."
+)]
 pub fn copy_tree(source: &Path, destination: &Path) -> Result<(), String> {
     let meta = fs::symlink_metadata(source)
         .map_err(|error| format!("stat {}: {error}", source.display()))?;

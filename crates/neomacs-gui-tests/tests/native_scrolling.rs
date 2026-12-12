@@ -302,6 +302,10 @@ fn run_native_scroll_scenario(
     run_native_scroll_scenario_with_mode(kind, target, lines, rich, stalled, resolved, false);
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn run_native_scroll_scenario_with_mode(
     kind: ScrollKind,
     target: ScrollTarget,

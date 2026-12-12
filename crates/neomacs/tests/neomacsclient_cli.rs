@@ -158,6 +158,10 @@ fn neomacsclient_parent_id_implies_a_new_graphical_frame() {
 
 #[cfg(unix)]
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn neomacsclient_create_frame_requests_window_system_without_display_arg() {
     // The name predates GNU's tty-frame transport: this test once pinned
     // `-window-system` for `-c` with no display.  GNU 31.1 resolves a
@@ -400,6 +404,10 @@ fn neomacsclient_fatal_tty_checks_the_terminal_name_before_term() {
 
 #[cfg(unix)]
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn neomacsclient_tty_requires_term_when_stdout_is_a_terminal() {
     use std::fs::File;
     use std::os::unix::net::UnixListener;
@@ -458,6 +466,10 @@ fn neomacsclient_tty_requires_term_when_stdout_is_a_terminal() {
 
 #[cfg(unix)]
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn neomacsclient_tty_accepts_an_empty_term() {
     use std::fs::File;
     use std::io::{Read, Write};
@@ -530,6 +542,10 @@ fn neomacsclient_tty_accepts_an_empty_term() {
 
 #[cfg(unix)]
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn neomacsclient_term_buffer_tty_is_rejected_like_gnu() {
     use std::fs::File;
     use std::os::unix::net::UnixListener;
@@ -590,6 +606,10 @@ fn neomacsclient_term_buffer_tty_is_rejected_like_gnu() {
 
 #[cfg(unix)]
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn neomacsclient_tty_identifies_its_terminal_to_the_server() {
     use std::fs::{File, OpenOptions};
     use std::io::{Read, Write};
@@ -653,6 +673,10 @@ fn neomacsclient_tty_identifies_its_terminal_to_the_server() {
 
 #[cfg(unix)]
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn neomacsclient_tty_forwards_resize_to_the_server_process() {
     use std::fs::{File, OpenOptions};
     use std::io::{Read, Write};
@@ -730,6 +754,10 @@ fn neomacsclient_tty_forwards_resize_to_the_server_process() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn neomacsclient_sends_gnu_auth_for_tcp_server_file() {
     use std::fs;
     use std::io::{Read, Write};
@@ -834,6 +862,10 @@ fn spawn_tcp_reply_receiver(
     })
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn assert_client_print_reply(reply: &'static [u8], expected: &[u8]) {
     let (dir, _) = socket_tempdir("nv-client-print-");
     let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("TCP fixture");
@@ -884,6 +916,10 @@ fn neomacsclient_print_nonl_unquotes_payload_without_a_separator() {
 /// get_server_config (GNU emacsclient.c:1026-1037) treats the header as
 /// bytes: metadata after the port is not a UTF-8 string requirement.
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn neomacsclient_tcp_config_accepts_non_utf8_header_metadata() {
     let (dir, _) = socket_tempdir("nv-client-config-");
     let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("TCP fixture");
@@ -955,6 +991,10 @@ fn neomacsclient_windows_tcp_config_uses_appdata_for_default_and_relative_names(
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn assert_tcp_config_fatal_without_alternate(contents: &[u8], message: &str) {
     let (dir, _) = socket_tempdir("nv-client-fatal-config-");
     let marker = dir.path().join("alternate-was-run");

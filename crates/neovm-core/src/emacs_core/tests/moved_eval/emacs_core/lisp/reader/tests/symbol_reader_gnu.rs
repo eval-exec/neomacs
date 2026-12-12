@@ -1,4 +1,7 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! GNU 31.1 reader/symbol regression fixtures, refreshed only from GNU.
+
 use crate::test_utils::runtime_startup_eval_one;
 use std::path::PathBuf;
 fn assert_gnu(

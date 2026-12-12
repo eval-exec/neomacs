@@ -897,6 +897,10 @@ fn prepare_source_checkout<'a>(
     })
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "Package or pinned-fixture cache population; not a published artifact."
+)]
 fn prepare_tool_checkout(
     label: &str,
     repository: &str,
@@ -1047,6 +1051,10 @@ fn extract_docstrip_source(source: &str, options: &[&str]) -> Result<String, Str
     Ok(output)
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "generated AUCTeX runtime files written into a cache tree this function creates; the cache root is private, not a shipped artifact."
+)]
 fn prepare_auctex_runtime_tree(checkout: &Path) -> Result<(), String> {
     const OUTPUTS: &[(&str, &[&[&str]], &str)] = &[
         (
@@ -1372,6 +1380,10 @@ fn prepare_cached_source_artifact(
     prepare_cached_source_artifact_with_tools(driver, source, SOURCE_BUILD_TOOLS)
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "Generated source-build inputs inside a cache tree. The ready and origin markers are published through the seam."
+)]
 fn prepare_cached_source_artifact_with_tools<'a>(
     driver: &dyn PackageInstallDriver,
     source: LockedPackageSource<'a>,
@@ -1888,6 +1900,10 @@ fn warm_load_time_native_builds(
     Ok(())
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "private cache, lock, or generated build input in publish_cache_marker: a run-owned path, not a shipped artifact."
+)]
 fn publish_cache_marker(marker: &Path, contents: &str, label: &str) -> Result<(), String> {
     let file_name = marker
         .file_name()
@@ -1906,6 +1922,10 @@ fn publish_cache_marker(marker: &Path, contents: &str, label: &str) -> Result<()
     Ok(())
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "Package or pinned-fixture cache population; not a published artifact."
+)]
 pub fn prepare_cached_locked_package_plan(
     driver: &dyn PackageInstallDriver,
     plan: &[LockedPackageSource<'_>],

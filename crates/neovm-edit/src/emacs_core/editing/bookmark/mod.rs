@@ -860,6 +860,10 @@ fn set_bookmark_timestamp<H: crate::emacs_core::edit_host::EditHost>(
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 /// (bookmark-save &optional PARG FILE BATCH) -> nil or save-stamp list
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
+#[expect(
+    clippy::disallowed_methods,
+    reason = "Elisp bookmark-save. GNU write-region truncates the user's bookmark file; this is that primitive, not the publication seam."
+)]
 pub(crate) fn builtin_bookmark_save<H: crate::emacs_core::edit_host::EditHost>(
     host: &mut H,
     args: Vec<Value>,

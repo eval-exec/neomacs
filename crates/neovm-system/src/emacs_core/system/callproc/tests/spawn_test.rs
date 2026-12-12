@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! Pipe-stdio child creation: session isolation (issue #132), descriptor
 //! wiring, environment and working-directory semantics, output draining,
 //! and the `posix_spawn` engine selection.

@@ -106,6 +106,10 @@ struct CursorCase<'a> {
     env: &'a [(String, String)],
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn run_case(
     case: &CursorCase<'_>,
     root: &Path,
@@ -172,6 +176,10 @@ fn run_case(
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn drive(case: &CursorCase<'_>, state_file: &Path, readback: &Path) {
     let dir = &case.dir;
     let ready = state_file.with_extension("json.ready");

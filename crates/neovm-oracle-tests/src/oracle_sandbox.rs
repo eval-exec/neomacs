@@ -497,6 +497,10 @@ fn create_case_tempdir_in(project_root: &Path) -> Result<OracleCaseDirectory, St
     })
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "Oracle test sandbox form file or flock inside the test's scratch tree; not a published artifact."
+)]
 fn write_form_file(case_root: &Path, form: &str) -> Result<PathBuf, String> {
     let form_path = case_root.join("form.el");
     let mut file = fs::File::create(&form_path)

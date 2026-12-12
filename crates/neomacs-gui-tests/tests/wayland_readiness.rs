@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! Native target readiness, independent of Lisp timers and GPU readback.
 #![cfg(target_os = "linux")]
 

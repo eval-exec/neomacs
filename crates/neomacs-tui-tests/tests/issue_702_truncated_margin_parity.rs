@@ -1,3 +1,4 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 #![cfg(unix)]
 //! Issue #702 Slice 1: truncated long lines in a window with display margins
 //! must place the `$` truncation glyph at the last column of `TEXT_AREA`

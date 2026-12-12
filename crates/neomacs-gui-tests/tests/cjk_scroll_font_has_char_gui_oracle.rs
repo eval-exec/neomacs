@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! #612: Scrolling a 999-line unique-CJK buffer with `hl-line-mode`,
 //! `line-spacing 0.2`, `cursor-type nil`, and `space :align-to` must not
 //! regress into per-character full-catalog font scans or per-character

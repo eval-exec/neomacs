@@ -200,6 +200,10 @@ fn path() -> Option<&'static Path> {
     super::super::compile::jit_exit_path()
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "JIT diagnostic report, profile, or generated-code cache; not the artifact publication seam."
+)]
 fn append(path: &Path, record: &str) -> io::Result<()> {
     let mut file = std::fs::OpenOptions::new()
         .create(true)

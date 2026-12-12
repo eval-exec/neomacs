@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! Variable ops inline in JIT code (`compile::inline_vars`, P1.4 Stage B):
 //! each shape a fast path takes must answer as the interpreter answers and
 //! take no shim; each shape or state it must refuse (a watcher, an alias, a
@@ -6,6 +8,7 @@
 //!
 //! The Stage A transcripts (`eval/tests/var_fast.rs`) run every scenario on
 //! each knob value too (`INLINE_ENGINES`).
+
 use neovm_value::intern::intern;
 
 use crate::emacs_core::bytecode::{ByteCodeFunction, Op, Vm};

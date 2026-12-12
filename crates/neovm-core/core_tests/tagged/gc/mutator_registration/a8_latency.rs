@@ -611,6 +611,10 @@ fn read_catalog_waits() -> (u64, u64, u64, u64, u64, u64) {
 
 /// One scenario: `ackers` loops of `kind` plus optionally one native owner
 /// (blocked for the whole run, or re-entering every round).
+#[expect(
+    clippy::disallowed_methods,
+    reason = "direct fn in run_scenario: run-owned diagnostic, cache, fixture, or lock data, not a shipped artifact."
+)]
 fn run_scenario(
     name: &str,
     ackers: usize,

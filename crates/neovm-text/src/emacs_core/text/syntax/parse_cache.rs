@@ -696,6 +696,10 @@ fn maybe_write_stats_file() {
 /// Formatting and filesystem work belongs only to an enabled periodic flush.
 #[cold]
 #[inline(never)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "Parser-cache statistics log. The file is a diagnostic dump, not a published artifact."
+)]
 fn write_stats_file(path: &str) {
     let stats = parse_cache_stats();
     let _ = std::fs::write(

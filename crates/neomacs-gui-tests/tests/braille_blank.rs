@@ -24,6 +24,10 @@ const READBACK_ENV: [&str; 3] = [
 ];
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn blank_braille_keeps_advance_without_ink_or_rasterize_retries_like_gnu() {
     assert_eq!(std::env::var("NEOVM_ORACLE_MODE").as_deref(), Ok("verify"));
     let gnu = neomacs_test_oracle::gnu::gnu_oracle().executable_path();
@@ -178,6 +182,10 @@ fn advances(positions: &Value) -> Vec<i64> {
         .collect()
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn run_editor(
     root: &Path,
     dir: &neomacs_test_env::TestScratchDir,

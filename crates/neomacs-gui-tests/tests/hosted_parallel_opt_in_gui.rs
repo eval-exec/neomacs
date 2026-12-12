@@ -84,6 +84,10 @@ fn wait_for_exit(cap: &HangCap, label: &str, artifacts: &Path, child: &mut Child
     }
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn spawn_x11_editor(
     binary: &Path,
     script: &Path,
@@ -150,6 +154,10 @@ fn read_json_file(path: &Path) -> JsonValue {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn hosted_gui_make_thread_only_keeps_parallel_era_inactive() {
     let root = neomacs_infra::workspace_root();
     let artifacts = scenario_dir("plain-make-thread");
@@ -234,6 +242,10 @@ fn hosted_gui_make_thread_only_keeps_parallel_era_inactive() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn hosted_gui_opt_in_parallel_thread_admits_after_redisplay_and_runs_display_and_process() {
     let root = neomacs_infra::workspace_root();
     let artifacts = scenario_dir("parallel-opt-in");

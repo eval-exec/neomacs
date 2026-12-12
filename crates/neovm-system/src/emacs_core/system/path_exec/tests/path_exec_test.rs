@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! Every shipped layout gets a row here: the probe in
 //! [`super::path_exec_candidates`] is only as good as the set of trees it was
 //! written against, and a packaging script that stages a directory this file

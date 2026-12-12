@@ -103,6 +103,10 @@ pub(crate) struct AsmLeafInfo<'a> {
 
 /// Append the stashed disassembly for the leaf just finalized at
 /// `info.entry`. A no-op when nothing was stashed (the knob is off).
+#[expect(
+    clippy::disallowed_methods,
+    reason = "JIT diagnostic report, profile, or generated-code cache; not the artifact publication seam."
+)]
 pub(crate) fn flush(info: &AsmLeafInfo<'_>) {
     let Some(pending) = PENDING.with(|p| p.borrow_mut().take()) else {
         return;

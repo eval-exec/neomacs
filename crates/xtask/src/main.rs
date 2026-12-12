@@ -2858,6 +2858,10 @@ fn leim_list_generation_args(leim_dir: &Path) -> Vec<OsString> {
     ]
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "Build-tooling in-place step on a generated build input or output; shipped artifacts are published through the seam."
+)]
 fn append_leim_ext(output: &Path, leim_ext: &Path) -> Result<()> {
     let contents = fs::read_to_string(leim_ext)?;
     let append = leim_ext_append_contents(&contents);
@@ -3041,6 +3045,10 @@ fn make_output_writable(options: &FreshBuildOptions, output: &Path) -> Result<()
     Ok(())
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "Build-tooling in-place step on a generated build input or output; shipped artifacts are published through the seam."
+)]
 fn run_sed_unicode_data_to_output(
     options: &FreshBuildOptions,
     input: &Path,
@@ -3336,6 +3344,10 @@ impl UnchangedSourceMtimes {
     ///
     /// Returns the number of files restored -- which is the number of
     /// pointless rewrites this build performed, and worth printing.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Build-tooling in-place step on a generated build input or output; shipped artifacts are published through the seam."
+    )]
     fn restore_unchanged(&self) -> Result<usize> {
         let restored = self
             .entries
@@ -3753,6 +3765,10 @@ fn patch_executable_fingerprint(path: &Path, fingerprint: &[u8; 32]) -> Result<(
     Ok(())
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "Build-tooling in-place step on a generated build input or output; shipped artifacts are published through the seam."
+)]
 fn patch_executable_fingerprint_slots(
     path: &Path,
     slots: &[usize],
@@ -4315,6 +4331,10 @@ enum UpdateSubdirsChange {
     Removed,
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "build-tooling step in update_subdirs_file: writes a run-owned build tree, command log, or staged input; shipped artifacts publish through the seam."
+)]
 fn update_subdirs_file(dir: &Path) -> Result<UpdateSubdirsChange> {
     let subdirs = update_subdirs_expression(dir)?;
     let target = dir.join("subdirs.el");
@@ -4598,6 +4618,10 @@ fn compile_main_jobs() -> usize {
 
 /// Run `compile-deps.el` with the final binary to list the files each of
 /// `sources` loads while it is byte-compiled, as edges between `sources`.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "Load-scan program and source list written into a tempdir. Those paths are not published."
+)]
 fn scan_compile_main_load_dependencies(
     options: &FreshBuildOptions,
     paths: &PipelinePaths,

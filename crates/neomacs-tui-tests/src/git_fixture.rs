@@ -89,6 +89,10 @@ pub struct GitFixture {
 
 impl GitFixture {
     /// Create `spec`'s repository below `sandbox_root`.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Git fixture file contents written into a repository this create builds."
+    )]
     pub fn create(sandbox_root: &Path, spec: &GitFixtureSpec) -> Result<Self, String> {
         let path = sandbox_root.join(spec.directory);
         std::fs::create_dir_all(&path)

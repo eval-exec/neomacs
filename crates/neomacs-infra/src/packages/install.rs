@@ -123,6 +123,10 @@ pub fn package_preparation_run_id() -> String {
 
 /// Publish a shared preparation failure so concurrent cache callers fail
 /// fast with the same error instead of repeating the doomed install.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "private cache, lock, or generated build input in publish_package_preparation_failure: a run-owned path, not a shipped artifact."
+)]
 pub fn publish_package_preparation_failure(
     failed_marker: &Path,
     failure_prefix: &str,

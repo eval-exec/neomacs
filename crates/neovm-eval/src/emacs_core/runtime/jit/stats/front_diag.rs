@@ -272,6 +272,10 @@ fn render(b: &Buffer, out: &mut impl Write) -> io::Result<()> {
 
 /// Explicit final-report flush; caller must be outside the timed workload/active compile.
 /// Each independent mutator flushes its own buffer. No reporting knobs are enabled.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "JIT diagnostic report, profile, or generated-code cache; not the artifact publication seam."
+)]
 pub(crate) fn flush_at_exit() {
     let Some(path) = path() else {
         return;

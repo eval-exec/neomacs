@@ -397,6 +397,10 @@ impl WestonBenchSession {
     /// Start one compositor and wait until it can accept clients: the
     /// Wayland socket exists, and when [`WestonBenchConfig::xwayland`] is
     /// set, weston has reported its X server on a display.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Compositor or X-server log file owned by the launched process; diagnostic, not published content."
+    )]
     pub fn start(artifact_root: &Path, config: WestonBenchConfig) -> io::Result<Self> {
         if config.width == 0 || config.height == 0 {
             return Err(io::Error::other(
@@ -852,6 +856,10 @@ fn xauth_add(authority: &Path, display: &str, cookie: &str) -> io::Result<()> {
     )))
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "Compositor or X-server log file owned by the launched process; diagnostic, not published content."
+)]
 fn start_xvfb_on(
     artifact_root: &Path,
     width: u32,
@@ -1048,6 +1056,10 @@ impl Drop for PendingXvfbSession {
 /// policy, not harness mechanics. Software rendering is the portable default;
 /// set `NEOMACS_GUI_SWAY_RENDERER=gles2` (and, if needed,
 /// `WLR_RENDER_DRM_DEVICE`) for hardware performance measurements.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "Private Sway config and renderer request for a compositor this function starts. The files are not a shared published artifact."
+)]
 pub fn start_sway(artifact_root: &Path, config: &str) -> io::Result<DisplaySession> {
     fs::create_dir_all(artifact_root)?;
     set_owner_only_dir_permissions(artifact_root)?;
@@ -1168,6 +1180,10 @@ impl Drop for PendingCompositorChild {
 /// Linux so concurrent test processes never collide on `WAYLAND_DISPLAY` or
 /// exceed `sockaddr_un`'s path limit. Dropping the returned [`DisplaySession`]
 /// kills `labwc`, reaps it, and removes its private runtime directory.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "Compositor or X-server log file owned by the launched process; diagnostic, not published content."
+)]
 pub fn start_labwc_headless(artifact_root: &Path) -> io::Result<DisplaySession> {
     fs::create_dir_all(artifact_root)?;
     let runtime_directory = RuntimeDirectory::new(artifact_root)?;
@@ -1355,6 +1371,10 @@ fn locale_pin() -> (String, String) {
 }
 
 #[cfg(test)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test module: scratch files under a tempdir"
+)]
 mod displayfd_tests {
     use super::*;
 
@@ -1484,6 +1504,10 @@ mod displayfd_tests {
 }
 
 #[cfg(test)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test module: scratch files under a tempdir"
+)]
 mod wait_for_path_tests {
     use super::*;
 

@@ -109,6 +109,10 @@ fn direct_envelope_rejects_malformed_partial_and_trailing_records() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "direct fn in direct_outcome_reader_rejects_partial_and_oversized_files: run-owned diagnostic, cache, fixture, or lock data, not a shipped artifact."
+)]
 fn direct_outcome_reader_rejects_partial_and_oversized_files() {
     let sandbox = MelpaSandbox::new("direct-outcome-reader-contract")
         .expect("create workspace-local reader sandbox");
@@ -172,6 +176,10 @@ fn direct_log_observation_discards_ascii_whitespace_only_terminal_noise() {
 
 #[cfg(unix)]
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "direct fn in direct_wrapped_logs_round_trip_through_gnu_reader_without_byte_loss: run-owned diagnostic, cache, fixture, or lock data, not a shipped artifact."
+)]
 fn direct_wrapped_logs_round_trip_through_gnu_reader_without_byte_loss() {
     use neomacs_melpa_test_support::elisp_string;
 
