@@ -2784,10 +2784,13 @@ fn clipboard_sway_unfocused_disown_clears_selection() {
 }
 
 /// A store whose sync completes after focus moved must stay undecided, and a
-/// later foreign selection must win: the local store must not be reported as
-/// owned once another client owns the compositor selection.
+/// A focused store followed by focus loss to another toplevel and a foreign
+/// selection takeover must clear local ownership and read the foreign value.
+/// (The narrower race where focus leaves before the store's `wl_display.sync`
+/// completes is tested deterministically by the fork unit row
+/// `focus_changed_candidate_stays_undecided_and_settles_on_focus_return`.)
 #[test]
-fn clipboard_sway_focus_lost_before_sync_does_not_stick_owned() {
+fn clipboard_sway_focus_loss_and_foreign_takeover_clears_ownership() {
     let root = neomacs_infra::workspace_root();
     let artifacts = neomacs_test_env::TestScratchDir::new("gui-clip-early-sway")
         .expect("create owned GUI scratch");

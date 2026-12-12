@@ -258,7 +258,9 @@ impl DataControlReader {
 
     /// Queue one read: create a device and a sync. The compositor sends the
     /// current selection when the device is created, before the sync's done.
-    pub(super) fn begin(&mut self, now: Instant) -> Result<(), String> {
+    /// The request deadline honors the caller's `expires_at` capped by
+    /// `TRANSFER_TIMEOUT` (R4-4).
+    pub(super) fn begin(&mut self, now: Instant, expires_at: Instant) -> Result<(), String> {
         if self.request.is_some() {
             return Err("data-control reader already has a request".to_owned());
         }
@@ -277,7 +279,7 @@ impl DataControlReader {
         self.request = Some(DcRequest {
             device,
             _sync: sync,
-            deadline: now + TRANSFER_TIMEOUT,
+            deadline: expires_at.min(now + TRANSFER_TIMEOUT),
             phase: DcPhase::AwaitingSelection,
         });
         Ok(())

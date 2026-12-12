@@ -338,14 +338,13 @@ impl PrivateSelection {
     }
 }
 
-/// The text this process stored on a Wayland selection, keyed by source token.
+/// The single local text value this process stored on each Wayland selection
+/// (matching GNU `LOCAL_SELECTION`, `pgtkselect.c:176-200`, `:1644-1655`).
 ///
-/// Winit owns the outgoing source and reports ownership as a
-/// [`SelectionToken`](winit::platform::wayland::SelectionToken). Text is kept
-/// per token, so a settled store that was silently rejected falls back to the
-/// accepted source's text instead of serving the rejected value. A token is
-/// served only while Winit names it as the owner, so a foreign takeover can
-/// never read a stale value; a miss falls through to the compositor's offer.
+/// Winit owns the outgoing source channels and reports ownership via
+/// [`SelectionOwnership`](winit::platform::wayland::SelectionOwnership).
+/// The stored value is served while Winit reports this process as the focused
+/// seat's owner; any non-owned state falls through to the compositor's offer.
 #[cfg(target_os = "linux")]
 #[derive(Debug, Default)]
 pub(crate) struct WaylandOwnedText {

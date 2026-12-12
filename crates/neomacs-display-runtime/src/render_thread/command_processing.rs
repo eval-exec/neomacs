@@ -185,8 +185,9 @@ impl RenderApp {
         }
     }
 
-    /// Answer `selection` on `reply`: the stored text while this process owns
-    /// that exact source token, else the focused seat's current offer.
+    /// Answer `selection` on `reply`: the single local stored value while
+    /// Winit reports this process as owning `selection` on the focused seat,
+    /// else the focused seat's current offer.
     ///
     /// Ownership is a property of this process's outgoing source, never of an
     /// incoming offer. `selection_ownership` dispatches the events Winit
@@ -219,10 +220,10 @@ impl RenderApp {
             let _ = reply.send(Ok(Some(SelectionValue::Decoded(text.to_owned()))));
             return;
         }
-        // A foreign owner, or this process's older source after a rejected
-        // candidate: read the offer the focused seat currently shows. The
-        // pipe reader owns the transfer and applies the data-control fallback
-        // for CLIPBOARD when no offer is observable.
+        // Not owned by this process on the focused seat: read the offer the
+        // focused seat currently shows. The pipe reader owns the transfer and
+        // applies the data-control fallback for CLIPBOARD when no offer is
+        // observable.
         let offer = event_loop.selection_offer(kind);
         reader.start_read(selection, offer, expires_at, reply);
     }

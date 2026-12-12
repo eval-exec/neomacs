@@ -98,18 +98,32 @@ enum DataControl {
     Connecting {
         receiver: Receiver<Result<Option<DataControlReader>, String>>,
         deadline: Instant,
+        backoff: Duration,
+    },
+    /// A previous connect attempt timed out; wait until `retry_at` before
+    /// spawning another attempt instead of disabling data-control permanently
+    /// for the rest of the session (R4-4).
+    RetryAfter {
+        retry_at: Instant,
+        backoff: Duration,
     },
     Unavailable,
     Bound(DataControlReader),
 }
 
-/// Upper bound on the data-control registry handshake.
-///
-/// A compositor that never answers must not leave every CLIPBOARD fallback
-/// deferred for the life of the session; past this point the fallback is
-/// unavailable and queued requests are answered (or pruned by their own
-/// `expires_at`).
+/// Upper bound on one data-control registry handshake, plus exponential
+/// backoff bounds for retrying after a connect timeout (R4-4).
 const DATA_CONTROL_CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
+const DATA_CONTROL_RETRY_INITIAL: Duration = Duration::from_secs(2);
+const DATA_CONTROL_RETRY_MAX: Duration = Duration::from_secs(30);
+
+fn next_retry_backoff(previous: Duration) -> Duration {
+    if previous.is_zero() {
+        DATA_CONTROL_RETRY_INITIAL
+    } else {
+        previous.saturating_mul(2).min(DATA_CONTROL_RETRY_MAX)
+    }
+}
 
 struct ReaderState {
     /// Bound reader before the display handle: the reader's connection borrows
@@ -208,11 +222,40 @@ impl ReaderState {
                 request.reply,
                 Err("data-control is unavailable".to_owned()),
             ),
+            DataControl::RetryAfter { retry_at, backoff } => {
+                let now = Instant::now();
+                if now < *retry_at {
+                    self.reply_absence(
+                        selection,
+                        request.absence,
+                        request.reply,
+                        Err("data-control connect is backing off after timeout".to_owned()),
+                    );
+                } else {
+                    let backoff = *backoff;
+                    self.data_control =
+                        match spawn_data_control_connector(Arc::clone(&self.display)) {
+                            Ok(receiver) => DataControl::Connecting {
+                                receiver,
+                                deadline: now + DATA_CONTROL_CONNECT_TIMEOUT,
+                                backoff,
+                            },
+                            Err(err) => {
+                                tracing::warn!(
+                                    "clipboard data-control fallback unavailable: {err}"
+                                );
+                                DataControl::Unavailable
+                            }
+                        };
+                    self.deferred_fallbacks.push_back(request);
+                }
+            }
             DataControl::Unbound => {
                 self.data_control = match spawn_data_control_connector(Arc::clone(&self.display)) {
                     Ok(receiver) => DataControl::Connecting {
                         receiver,
                         deadline: Instant::now() + DATA_CONTROL_CONNECT_TIMEOUT,
+                        backoff: Duration::ZERO,
                     },
                     Err(err) => {
                         tracing::warn!("clipboard data-control fallback unavailable: {err}");
@@ -255,7 +298,8 @@ impl ReaderState {
             self.deferred_fallbacks.push_back(request);
             return;
         };
-        if Instant::now() >= request.expires_at {
+        let now = Instant::now();
+        if now >= request.expires_at {
             self.reply_absence(
                 ClipboardSelection::Clipboard,
                 request.absence,
@@ -264,7 +308,7 @@ impl ReaderState {
             );
             return;
         }
-        match reader.begin(Instant::now()) {
+        match reader.begin(now, request.expires_at) {
             Ok(()) => self.active_fallback = Some(request),
             Err(err) => self.reply_absence(
                 ClipboardSelection::Clipboard,
@@ -289,10 +333,15 @@ impl ReaderState {
     /// Poll the connector thread and advance one data-control request.
     fn advance_data_control(&mut self, now: Instant) {
         let mut connector_result = None;
-        let mut connector_timed_out = false;
-        if let DataControl::Connecting { receiver, deadline } = &self.data_control {
+        let mut connector_timed_out_backoff = None;
+        if let DataControl::Connecting {
+            receiver,
+            deadline,
+            backoff,
+        } = &self.data_control
+        {
             if now >= *deadline {
-                connector_timed_out = true;
+                connector_timed_out_backoff = Some(*backoff);
             } else {
                 match receiver.try_recv() {
                     Ok(result) => connector_result = Some(result),
@@ -304,9 +353,16 @@ impl ReaderState {
                 }
             }
         }
-        if connector_timed_out {
-            tracing::warn!("clipboard data-control connector timed out");
-            self.data_control = DataControl::Unavailable;
+        if let Some(prev_backoff) = connector_timed_out_backoff {
+            let next_backoff = next_retry_backoff(prev_backoff);
+            tracing::warn!(
+                retry_in_ms = next_backoff.as_millis(),
+                "clipboard data-control connector timed out; scheduling backoff retry"
+            );
+            self.data_control = DataControl::RetryAfter {
+                retry_at: now + next_backoff,
+                backoff: next_backoff,
+            };
         } else if let Some(result) = connector_result {
             self.data_control = match result {
                 Ok(Some(reader)) => DataControl::Bound(reader),
@@ -322,7 +378,10 @@ impl ReaderState {
         // deadline; it must be answered even if the handshake never resolves.
         self.prune_deferred(now);
 
-        if matches!(self.data_control, DataControl::Unavailable) {
+        if matches!(
+            self.data_control,
+            DataControl::Unavailable | DataControl::RetryAfter { .. }
+        ) {
             while let Some(request) = self.deferred_fallbacks.pop_front() {
                 self.reply_absence(
                     ClipboardSelection::Clipboard,
@@ -693,6 +752,62 @@ mod shutdown_tests {
         let started = Instant::now();
         assert!(!join_bounded(&done, worker, Duration::from_millis(50)));
         assert!(started.elapsed() < Duration::from_secs(1));
+    }
+
+    #[test]
+    fn data_control_retry_backoff_doubles_and_caps() {
+        let b1 = super::next_retry_backoff(Duration::ZERO);
+        assert_eq!(b1, super::DATA_CONTROL_RETRY_INITIAL);
+        let b2 = super::next_retry_backoff(b1);
+        assert_eq!(b2, b1 * 2);
+        let capped = super::next_retry_backoff(super::DATA_CONTROL_RETRY_MAX);
+        assert_eq!(capped, super::DATA_CONTROL_RETRY_MAX);
+    }
+
+    #[test]
+    fn reader_state_declares_data_control_before_display_handle_for_drop_order() {
+        // `DataControlReader` borrows the Wayland display handle; Rust drops
+        // struct fields in declaration order, so `data_control` must drop
+        // strictly before `display`. Pin both the runtime drop sequence and
+        // `ReaderState`'s actual field layout offset/order contract.
+        use std::sync::{Arc, Mutex};
+        struct DropRecorder {
+            label: &'static str,
+            log: Arc<Mutex<Vec<&'static str>>>,
+        }
+        impl Drop for DropRecorder {
+            fn drop(&mut self) {
+                self.log.lock().unwrap().push(self.label);
+            }
+        }
+        struct Mirror {
+            _data_control: DropRecorder,
+            _display: DropRecorder,
+        }
+        let log = Arc::new(Mutex::new(Vec::new()));
+        {
+            let _mirror = Mirror {
+                _data_control: DropRecorder {
+                    label: "data_control",
+                    log: Arc::clone(&log),
+                },
+                _display: DropRecorder {
+                    label: "display",
+                    log: Arc::clone(&log),
+                },
+            };
+        }
+        assert_eq!(*log.lock().unwrap(), vec!["data_control", "display"]);
+        // Also verify `ReaderState` keeps `data_control` declared ahead of `display`.
+        let src = include_str!("wayland_clipboard.rs");
+        let start = src.find("struct ReaderState {").expect("ReaderState");
+        let body = &src[start..start + 500];
+        let dc_pos = body.find("data_control:").expect("data_control field");
+        let disp_pos = body.find("display:").expect("display field");
+        assert!(
+            dc_pos < disp_pos,
+            "ReaderState must declare data_control before display so it drops first"
+        );
     }
 }
 
