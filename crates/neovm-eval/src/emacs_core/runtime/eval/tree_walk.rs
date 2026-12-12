@@ -41,12 +41,12 @@ pub(super) struct IdleConsEntry(());
 
 /// A body sequence's non-publishing prefix answer.
 enum BodySequenceShortcut {
-    /// The body is one atom and its lookup succeeded, or every form is a
-    /// fixnum: the value needs no published continuation.
+    /// The body is one atom and its lookup succeeded with no quit polls, or
+    /// every form is a fixnum: the value needs no published continuation.
     Value(Value),
-    /// The body is one atom whose lookup failed; the walk publishes the
-    /// captured continuation and dispatches this same flow.
-    Flow(Flow),
+    /// One atom whose quit polls or error must run after the walk publishes
+    /// the continuation. Re-running the lookup would repeat the cadence.
+    Pending(AfterPureLookup<EvalResult>),
     /// Some form can run Lisp: take the publishing walk.
     Walk,
 }
@@ -184,11 +184,11 @@ impl SourceCallOperands {
     fn evaluate(&mut self, ctx: &mut Context, form: Value, cursor: Value) -> EvalResult {
         crate::emacs_core::subr::leaf::debug_assert_no_leaf_active!("eval");
         match ctx.try_eval_atom_undispatched(form) {
-            Some(Ok(value)) => Ok(value),
-            Some(Err(flow)) => {
-                // The signal hook can run Lisp and collect.
+            Some(AfterPureLookup::Ready(Ok(value))) => Ok(value),
+            Some(looked) => {
+                // The quit slow path and the signal hook can run Lisp.
                 self.root_cursor(ctx, cursor);
-                ctx.dispatch_signal_flow_cold(flow)
+                looked.finish_after_roots(ctx)
             }
             None => {
                 self.root_cursor(ctx, cursor);
@@ -294,7 +294,9 @@ impl Context {
     pub(super) fn eval_body_sequence(&mut self, body: Value) -> EvalResult {
         match self.body_sequence_shortcut(body) {
             BodySequenceShortcut::Value(value) => Ok(value),
-            BodySequenceShortcut::Flow(flow) => self.eval_body_sequence_walk(body, Some(flow)),
+            BodySequenceShortcut::Pending(looked) => {
+                self.eval_body_sequence_walk(body, Some(looked))
+            }
             BodySequenceShortcut::Walk => self.eval_body_sequence_walk(body, None),
         }
     }
@@ -313,8 +315,12 @@ impl Context {
             if !form.is_cons() {
                 self.debug_assert_eval_entry();
                 match self.try_eval_atom_undispatched(form) {
-                    Some(Ok(value)) => return BodySequenceShortcut::Value(value),
-                    Some(Err(flow)) => return BodySequenceShortcut::Flow(flow),
+                    Some(AfterPureLookup::Ready(Ok(value))) => {
+                        return BodySequenceShortcut::Value(value);
+                    }
+                    Some(looked) => {
+                        return BodySequenceShortcut::Pending(looked);
+                    }
                     None => {}
                 }
             }
@@ -329,7 +335,11 @@ impl Context {
     /// atom error for the first form: publish the continuation, then dispatch
     /// that same flow. Re-running the lookup would repeat its quit cadence.
     #[inline(never)]
-    fn eval_body_sequence_walk(&mut self, body: Value, first: Option<Flow>) -> EvalResult {
+    fn eval_body_sequence_walk(
+        &mut self,
+        body: Value,
+        first: Option<AfterPureLookup<EvalResult>>,
+    ) -> EvalResult {
         // GNU `funcall_lambda` evaluates the body with `Fprogn`
         // (eval.c:3448-3455, 433-446): the body is a sequence owner, the rest
         // is read BEFORE the form runs, and the saved continuation is a
@@ -348,9 +358,9 @@ impl Context {
                 cursor = rest;
                 // The cons arm does not call `eval_sub`: that call repeated
                 // the tag test the shortcut had already performed.
-                let eval = if let Some(flow) = first.take() {
+                let eval = if let Some(looked) = first.take() {
                     self.set_saved_continuation(continuation, rest);
-                    self.dispatch_signal_result_if_needed(Err(flow))
+                    looked.finish_after_roots(self)
                 } else {
                     self.eval_sequence_owner_form(form, continuation, rest)
                 };
@@ -415,10 +425,10 @@ impl Context {
         // publish; a signal and the defensive cons arm do, before Lisp runs.
         self.debug_assert_eval_entry();
         match self.try_eval_atom_undispatched(form) {
-            Some(Ok(value)) => Ok(value),
-            Some(Err(flow)) => {
+            Some(AfterPureLookup::Ready(Ok(value))) => Ok(value),
+            Some(looked) => {
                 self.set_saved_continuation(continuation, rest);
-                self.dispatch_signal_result_if_needed(Err(flow))
+                looked.finish_after_roots(self)
             }
             None => {
                 self.set_saved_continuation(continuation, rest);
@@ -437,34 +447,31 @@ impl Context {
     pub fn eval_sub(&mut self, form: Value) -> EvalResult {
         self.debug_assert_eval_entry();
         match self.try_eval_atom_undispatched(form) {
-            Some(result) => self.dispatch_signal_result_if_needed(result),
+            Some(looked) => looked.finish_after_roots(self),
             None => self.eval_cons_dispatch(form),
         }
     }
 
-    /// Shared atom lookup, without signal delivery (the caller publishes its
-    /// roots first).
+    /// Shared atom lookup, without signal delivery and without quit polls.
     ///
     /// GNU eval.c:2585-2599 checks symbols/lexical bindings before self-eval;
     /// data.c:1645-1661 constructs the unbound-variable signal after lookup.
-    /// The lookup still does not collect, run Lisp, or park, but GNU's
-    /// `Fassq` quit point is part of this path: a symbol (including `nil`)
-    /// whose lexical walk reaches `FOR_EACH_TAIL`'s second step may quit.
+    /// The lookup does not collect, run Lisp, or park. GNU's `Fassq` quit
+    /// count is `PollDue<_, PureSpan>` when it is non-zero: the caller
+    /// publishes its roots, then `resume` runs the polls, then dispatches.
     /// Cons forms refuse before symbol projection. SymbolMode::unwrap never
     /// turns a cons into another kind, so the common cons path skips it.
     #[inline(always)]
-    pub(super) fn try_eval_atom_undispatched(&mut self, form: Value) -> Option<EvalResult> {
+    pub(super) fn try_eval_atom_undispatched(
+        &mut self,
+        form: Value,
+    ) -> Option<AfterPureLookup<EvalResult>> {
         if form.is_cons() {
             return None;
         }
         if form.is_nil() {
             let (value, polls) = self.eval_nil_constant_fast_with_polls();
-            for _ in 0..polls {
-                if let Err(flow) = self.maybe_quit() {
-                    return Some(Err(flow));
-                }
-            }
-            return Some(Ok(value));
+            return Some(AfterPureLookup::from_atom_lookup(Ok(value), polls));
         }
         #[cfg(debug_assertions)]
         let collections_before_lookup = self.tagged_heap.gc_collections();
@@ -474,7 +481,7 @@ impl Context {
         // policy between this projection and the symbol test.
         let result = Some(match form_unwrapped.as_bare_symbol_id() {
             Some(sym_id) => self.eval_symbol_with_quit(sym_id),
-            None => Ok(form_unwrapped),
+            None => AfterPureLookup::Ready(Ok(form_unwrapped)),
         });
         #[cfg(debug_assertions)]
         debug_assert_eq!(

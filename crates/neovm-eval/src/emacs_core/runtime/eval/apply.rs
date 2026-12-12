@@ -6560,6 +6560,11 @@ impl FormalBindings for LexicalFormalBindings<'_> {
     }
 
     fn maybe_quit(&mut self) -> Result<(), Flow> {
+        // The hot path is the inline flag load. Rooting the environment is
+        // only for the slow path, which can run Lisp or collect.
+        if self.context.maybe_quit_hot_ok() {
+            return Ok(());
+        }
         // GNU's formal loop polls at its head (src/eval.c:3399). The
         // partially built environment is a Rust local here, unlike GNU's C
         // local that the conservative scan sees, so root it across the poll

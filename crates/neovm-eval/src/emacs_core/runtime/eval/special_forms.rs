@@ -105,11 +105,11 @@ impl<'a, const N: usize> EvalCarrierRoots<'a, N> {
     fn eval_child(&mut self, form: Value, carriers: [Value; N]) -> EvalResult {
         crate::emacs_core::subr::leaf::debug_assert_no_leaf_active!("eval");
         match self.context.try_eval_atom_undispatched(form) {
-            Some(Ok(value)) => Ok(value),
-            Some(Err(flow)) => {
-                // Signal hooks and debugger entry may run Lisp and collect.
+            Some(AfterPureLookup::Ready(Ok(value))) => Ok(value),
+            Some(looked) => {
+                // Quit's slow path and signal hooks may run Lisp and collect.
                 self.publish(carriers);
-                self.context.dispatch_signal_flow_cold(flow)
+                looked.finish_after_roots(self.context)
             }
             None => {
                 self.publish(carriers);

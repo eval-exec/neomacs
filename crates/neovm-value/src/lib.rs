@@ -26,6 +26,7 @@ pub mod kmacro;
 pub mod list_scan;
 pub mod minibuffer_state;
 pub mod plist;
+pub mod poll_due;
 pub mod prefix;
 pub mod quit;
 pub mod random;
