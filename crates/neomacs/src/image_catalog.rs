@@ -339,6 +339,18 @@ impl AsyncImageCatalog {
         (source, None)
     }
 
+    /// Resolve a user `icon-type` file name through GNU `image_find_image_fd`
+    /// (`~/...`, absolute, or searched along `(data-directory/images . x-bitmap-file-path)`).
+    #[cfg(not(windows))]
+    pub(super) fn resolve_icon_file(&self, path: &str) -> Option<String> {
+        ImageFileRequest::classify(
+            path,
+            self.home_directory.as_deref(),
+            self.search_path.clone(),
+        )
+        .resolve()
+    }
+
     /// Re-queue every known entry for decode + upload after the renderer's
     /// image cache was destroyed by a GPU device loss.
     ///

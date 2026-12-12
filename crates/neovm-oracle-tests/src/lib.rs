@@ -195,6 +195,7 @@ mod hash_table_shared_dag;
 mod help_doc_semantics;
 mod history_semantics;
 mod hook_mutation_semantics;
+mod icon_type_semantics;
 mod identity_operations;
 mod r#if;
 mod ignore_error_semantics;
