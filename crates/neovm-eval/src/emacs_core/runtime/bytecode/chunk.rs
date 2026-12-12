@@ -624,11 +624,8 @@ impl ByteCodeFunctionExt for ByteCodeFunction {
         // Same GNU `prin1` (print-escape-newlines t) the code lines use,
         // never the value layer's `<Value>` Display placeholder.
         for (i, c) in self.constants().iter().enumerate() {
-            out.push_str(&format!(
-                "  {}: {}\n",
-                i,
-                crate::emacs_core::bytecode::opcode::disasm_value_text(c)
-            ));
+            let printed = crate::emacs_core::bytecode::opcode::disasm_value_text(c);
+            out.push_str(&format!("  {}: {}\n", i, printed.as_lisp_text()));
         }
 
         out.push_str("code:\n");

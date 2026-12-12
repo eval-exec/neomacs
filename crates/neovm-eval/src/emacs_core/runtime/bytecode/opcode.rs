@@ -27,9 +27,10 @@ pub(crate) trait OpDisasmExt {
 }
 
 /// GNU `prin1` of a constant with `print-escape-newlines` bound (disass.el:290).
-pub(crate) fn disasm_value_text(value: &neovm_value::value::Value) -> String {
+pub(crate) fn disasm_value_text(
+    value: &neovm_value::value::Value,
+) -> crate::emacs_core::print::LispPrinted {
     crate::emacs_core::print::print_value_with_options(value, disasm_print_options())
-        .into_lisp_text()
 }
 
 /// GNU `disassemble-recursive-indent` (disass.el:51).
@@ -83,7 +84,9 @@ fn hash_table_test_text(table: &neovm_value::value::LispHashTable) -> String {
 
 /// GNU jump-table arm (disass.el:249-258): the constant before `byte-switch`
 /// prints the switch table it feeds.
-fn jump_table_text(table: &neovm_value::value::LispHashTable) -> String {
+fn jump_table_text(
+    table: &neovm_value::value::LispHashTable,
+) -> crate::emacs_core::print::LispPrinted {
     let options = disasm_print_options();
     let mut out = format!("<jump-table-{} (", hash_table_test_text(table));
     let mut first = true;
@@ -99,7 +102,7 @@ fn jump_table_text(table: &neovm_value::value::LispHashTable) -> String {
         );
     }
     out.push_str(")>");
-    out
+    crate::emacs_core::print::LispPrinted::from_printer(out)
 }
 
 /// GNU disass.el:260-284 arms for a `byte-constant` whose value is compiled
@@ -119,7 +122,7 @@ fn disasm_constant(
     if matches!(next, Some(Op::Switch))
         && let Some(table) = value.as_hash_table()
     {
-        return jump_table_text(table);
+        return jump_table_text(table).into_lisp_text();
     }
     if value.is_bytecode()
         && let Some(function) = value.get_bytecode_data()
@@ -168,7 +171,7 @@ fn disasm_constant(
             return out.trim_end().to_string();
         }
     }
-    disasm_value_text(&value)
+    disasm_value_text(&value).into_lisp_text()
 }
 
 /// Build the byte-code function a raw `(byte-code BYTES CONSTS DEPTH)` list

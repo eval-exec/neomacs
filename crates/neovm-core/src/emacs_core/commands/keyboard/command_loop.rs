@@ -564,7 +564,7 @@ impl CommandLoopHost for Context {
     /// `report_command_error', which dispatches through Lisp's buffer-local
     /// `command-error-function' and still uses the full printer.
     fn command_error_message(&mut self, sig: &SignalData) -> String {
-        crate::emacs_core::print::diagnostic_command_message(self.obarray(), sig)
+        crate::emacs_core::print::diagnostic_command_message(self, sig)
     }
 
     /// Freeze a command-loop diagnostic before `command-error-function' runs.

@@ -96,7 +96,9 @@ impl super::Context {
                 });
         if !is_minibuffer_quit && self.noninteractive() {
             let rendered = self.error_data_message(data);
-            eprintln!("{context_text}{rendered}");
+            eprint!("{context_text}");
+            let _ = rendered.write_stderr();
+            eprintln!();
             // GNU calls Fkill_emacs (-1) here, which runs kill-emacs-hook and
             // exits with status 255. Same path as the kill-emacs builtin: the
             // guarded shutdown boundary owns status 255 before its hooks and
@@ -122,7 +124,7 @@ impl super::Context {
             self.bitch_at_user()?;
         }
         let rendered = self.error_data_message(data);
-        let text = format!("{context_text}{rendered}");
+        let text = format!("{context_text}{}", rendered.as_lisp_text());
         crate::emacs_core::builtins::misc_pure::builtin_message(self, &[Value::string(text)])?;
         Ok(())
     }
@@ -130,14 +132,15 @@ impl super::Context {
     /// GNU `print_error_message`'s message half: `error-message-string` of the
     /// `(SYMBOL . DATA)` pair.
     #[doc(hidden)]
-    pub fn error_data_message(&mut self, data: Value) -> String {
-        match crate::emacs_core::print::builtin_error_message_string(self, vec![data]) {
+    pub fn error_data_message(&mut self, data: Value) -> crate::emacs_core::print::LispPrinted {
+        let text = match crate::emacs_core::print::builtin_error_message_string(self, vec![data]) {
             Ok(text) => text
                 .as_utf8_str()
                 .map(|s| s.to_string())
                 .unwrap_or_else(|| "peculiar error".to_string()),
             Err(_) => "peculiar error".to_string(),
-        }
+        };
+        crate::emacs_core::print::LispPrinted::from_printer(text)
     }
 }
 

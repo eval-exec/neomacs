@@ -101,9 +101,7 @@ mod frame_snapshot_policy;
 /// `display` parameter, the Lisp `DISPLAY` environment and the native host's
 /// connection identity must all agree with it.
 fn printed_text_for_test(printed: neovm_core::emacs_core::print::LispPrinted) -> String {
-    let mut bytes = Vec::new();
-    let _ = printed.write_to(&mut bytes);
-    String::from_utf8_lossy(&bytes).into_owned()
+    printed.into_protocol_string()
 }
 
 fn gui_display_identity() -> neomacs_display_protocol::GraphicalDisplayIdentity {

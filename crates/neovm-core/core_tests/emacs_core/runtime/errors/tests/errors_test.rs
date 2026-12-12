@@ -1016,6 +1016,145 @@ fn builtin_error_message_string_wrong_arity() {
     assert!(result.is_err());
 }
 
+fn command_log(eval: &mut crate::emacs_core::eval::Context, symbol: &str, data: Value) -> String {
+    let flow = neovm_value::error::signal_with_data_id(neovm_value::intern::intern(symbol), data);
+    let FlowKind::Signal(sig) = flow.into_kind() else {
+        panic!("expected a signal");
+    };
+    crate::emacs_core::print::diagnostic_command_message(eval, &sig)
+}
+
+fn lisp_error_text(eval: &mut crate::emacs_core::eval::Context, error_data: Value) -> String {
+    builtin_error_message_string(eval, vec![error_data])
+        .expect("error-message-string")
+        .as_utf8_str()
+        .expect("error-message-string returns a string")
+        .to_string()
+}
+
+/// GNU `print_error_message` wording, shared by `error-message-string` and
+/// the command-loop log. Each row is one line of the #975 r4 table.
+#[test]
+fn print_error_message_wording_matches_gnu_for_the_log_and_the_string() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = crate::test_utils::new_context();
+    init_runtime_errors(&mut eval);
+    // SAFETY: publishes one condition's plist the way `define-error` does.
+    // No Lisp, no collection, no dispatch change.
+    unsafe {
+        eval.obarray_view_mut().with_legacy_value_write(|obarray| {
+            put_error_properties(
+                obarray,
+                "probe-empty-msg",
+                "",
+                vec!["probe-empty-msg", "error"],
+            );
+        });
+    }
+
+    let boom = Value::list(vec![Value::string("boom"), Value::fixnum(1)]);
+    assert_eq!(
+        lisp_error_text(&mut eval, Value::cons(Value::symbol("error"), boom)),
+        "boom: 1"
+    );
+    assert_eq!(command_log(&mut eval, "error", boom), "boom: 1");
+
+    let user = Value::list(vec![Value::string("Foo bar")]);
+    assert_eq!(
+        lisp_error_text(&mut eval, Value::cons(Value::symbol("user-error"), user)),
+        "Foo bar"
+    );
+    assert_eq!(command_log(&mut eval, "user-error", user), "Foo bar");
+    assert_eq!(
+        eval.obarray()
+            .get_property_id(
+                neovm_value::intern::intern("user-error"),
+                neovm_value::intern::intern("error-message")
+            )
+            .and_then(|value| value.as_utf8_str())
+            .map(str::to_string),
+        Some(String::new())
+    );
+
+    let missing = Value::list(vec![
+        Value::string("Opening input file"),
+        Value::string("No such file or directory"),
+        Value::string("/nonexistent"),
+    ]);
+    let missing_text = "Opening input file: No such file or directory, /nonexistent";
+    assert_eq!(
+        lisp_error_text(
+            &mut eval,
+            Value::cons(Value::symbol("file-missing"), missing)
+        ),
+        missing_text
+    );
+    assert_eq!(
+        command_log(&mut eval, "file-missing", missing),
+        missing_text
+    );
+
+    let empty = Value::list(vec![Value::string("a"), Value::fixnum(1)]);
+    assert_eq!(
+        lisp_error_text(
+            &mut eval,
+            Value::cons(Value::symbol("probe-empty-msg"), empty)
+        ),
+        "\"a\", 1"
+    );
+    assert_eq!(command_log(&mut eval, "probe-empty-msg", empty), "\"a\", 1");
+
+    let eof = Value::list(vec![Value::string("x")]);
+    assert_eq!(
+        lisp_error_text(&mut eval, Value::cons(Value::symbol("end-of-file"), eof)),
+        "End of file during parsing: x"
+    );
+    assert_eq!(
+        command_log(&mut eval, "end-of-file", eof),
+        "End of file during parsing: x"
+    );
+
+    let arith = Value::fixnum(42);
+    assert_eq!(
+        lisp_error_text(&mut eval, Value::cons(Value::symbol("arith-error"), arith)),
+        "Arithmetic error"
+    );
+    assert_eq!(
+        command_log(&mut eval, "arith-error", arith),
+        "Arithmetic error"
+    );
+
+    // `user-error` princs the datum. A list of one string is `(a)`, not
+    // `("a")`. The log printer is bounded `princ`, so it matches the Lisp
+    // string on this shape.
+    let quoted = Value::list(vec![Value::list(vec![Value::string("a")])]);
+    assert_eq!(
+        lisp_error_text(&mut eval, Value::cons(Value::symbol("user-error"), quoted)),
+        "(a)"
+    );
+    assert_eq!(command_log(&mut eval, "user-error", quoted), "(a)");
+
+    let mut node = Value::vector(vec![Value::symbol("leaf")]);
+    for _ in 0..80 {
+        node = Value::vector(vec![node, node]);
+    }
+    let dag = Value::list(vec![Value::string("boom"), node]);
+    let logged = command_log(&mut eval, "error", dag);
+    assert!(
+        logged.starts_with("boom:"),
+        "log should princ the error string, got {logged}"
+    );
+    assert!(
+        !logged.contains("(\"boom\""),
+        "log should not prin1 the whole data list, got {logged}"
+    );
+    assert!(
+        logged.len() < 400,
+        "80-level vector must stay inside the diagnostic budget, got {} bytes",
+        logged.len()
+    );
+}
+
 /// Evaluate SRC in a bare context that has `scan-error` defined, returning the
 /// printed value or signal.
 ///

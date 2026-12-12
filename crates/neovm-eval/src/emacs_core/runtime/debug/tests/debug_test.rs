@@ -368,7 +368,7 @@ fn help_describe_function_lambda() {
         doc_form: None,
         interactive: None,
     });
-    let output = HelpFormatter::describe_function("my-add", &lam, None);
+    let output = HelpFormatter::describe_function("my-add", &lam, None).into_lisp_text();
     assert!(output.contains("my-add is a Lisp function."));
     assert!(output.contains("(my-add X Y)"));
     assert!(output.contains("Add X and Y."));
@@ -389,7 +389,8 @@ fn help_describe_function_with_docstore() {
         interactive: None,
     });
     // Docstore doc overrides inline
-    let output = HelpFormatter::describe_function("my-fn", &lam, Some("Docstore doc."));
+    let output =
+        HelpFormatter::describe_function("my-fn", &lam, Some("Docstore doc.")).into_lisp_text();
     assert!(output.contains("Docstore doc."));
     assert!(!output.contains("Inline doc."));
 }
@@ -398,7 +399,8 @@ fn help_describe_function_with_docstore() {
 fn help_describe_function_subr() {
     crate::test_utils::init_test_tracing();
     let subr = Value::subr(intern("car"));
-    let output = HelpFormatter::describe_function("car", &subr, Some("Return the car of LIST."));
+    let output = HelpFormatter::describe_function("car", &subr, Some("Return the car of LIST."))
+        .into_lisp_text();
     assert!(output.contains("car is a built-in function."));
     assert!(output.contains("Return the car of LIST."));
 }
@@ -407,7 +409,7 @@ fn help_describe_function_subr() {
 fn help_describe_function_no_doc() {
     crate::test_utils::init_test_tracing();
     let subr = Value::subr(intern("mystery"));
-    let output = HelpFormatter::describe_function("mystery", &subr, None);
+    let output = HelpFormatter::describe_function("mystery", &subr, None).into_lisp_text();
     assert!(output.contains("Not documented."));
 }
 
@@ -423,7 +425,7 @@ fn help_describe_function_closure() {
         doc_form: None,
         interactive: None,
     });
-    let output = HelpFormatter::describe_function("my-closure", &lam, None);
+    let output = HelpFormatter::describe_function("my-closure", &lam, None).into_lisp_text();
     assert!(output.contains("a Lisp closure"));
 }
 
@@ -434,7 +436,8 @@ fn help_describe_variable() {
         "fill-column",
         &Value::fixnum(70),
         Some("Column beyond which automatic line-filling takes place."),
-    );
+    )
+    .into_lisp_text();
     assert!(output.contains("fill-column's value is 70"));
     assert!(output.contains("Column beyond which"));
 }
@@ -442,7 +445,7 @@ fn help_describe_variable() {
 #[test]
 fn help_describe_variable_no_doc() {
     let _harness = crate::test_utils::unit_harness();
-    let output = HelpFormatter::describe_variable("x", &Value::NIL, None);
+    let output = HelpFormatter::describe_variable("x", &Value::NIL, None).into_lisp_text();
     assert!(output.contains("x's value is nil"));
     assert!(output.contains("Not documented."));
 }
@@ -618,7 +621,7 @@ fn help_formatter_with_optional_and_rest() {
         doc_form: None,
         interactive: None,
     });
-    let output = HelpFormatter::describe_function("complex-fn", &lam, None);
+    let output = HelpFormatter::describe_function("complex-fn", &lam, None).into_lisp_text();
     assert!(output.contains("(complex-fn X &optional Y &rest ARGS)"));
     assert!(output.contains("A function with complex params."));
 }
@@ -637,7 +640,7 @@ fn help_formatter_macro() {
         doc_form: None,
         interactive: None,
     });
-    let output = HelpFormatter::describe_function("my-macro", &mac, None);
+    let output = HelpFormatter::describe_function("my-macro", &mac, None).into_lisp_text();
     assert!(output.contains("a Lisp macro"));
     assert!(output.contains("(my-macro BODY)"));
 }

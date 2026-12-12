@@ -652,7 +652,7 @@ impl Context {
     ) -> Result<bool, Flow> {
         self.skip_debugger_with_message(conditions, |ctx| {
             Ok(Value::string(
-                crate::emacs_core::print::diagnostic_command_message(ctx.obarray(), sig),
+                crate::emacs_core::print::diagnostic_command_message(ctx, sig),
             ))
         })
     }

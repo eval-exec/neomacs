@@ -92,14 +92,19 @@ fn reply_mismatch(reply: &SelectionReply) -> Flow {
 
 /// Set-argument semantics, identical to `direct_neomacs_*_set`: nil clears,
 /// a string is converted lossily, anything else is printed on this caller.
-fn selection_text(name: &'static str, args: &[Value]) -> Result<Option<String>, Flow> {
+fn selection_text(
+    name: &'static str,
+    args: &[Value],
+) -> Result<Option<crate::emacs_core::print::LispPrinted>, Flow> {
     expect_args(name, args, 1)?;
     Ok(match args[0].kind() {
         ValueKind::Nil => None,
-        ValueKind::String => args[0]
-            .as_lisp_string()
-            .map(|ls| neovm_value::emacs_char::to_utf8_lossy(ls.as_bytes())),
-        _ => Some(crate::emacs_core::print::print_value(&args[0]).into_lisp_text()),
+        ValueKind::String => args[0].as_lisp_string().map(|ls| {
+            crate::emacs_core::print::LispPrinted::from_printer(
+                neovm_value::emacs_char::to_utf8_lossy(ls.as_bytes()),
+            )
+        }),
+        _ => Some(crate::emacs_core::print::print_value(&args[0])),
     })
 }
 
@@ -110,7 +115,7 @@ fn routed_set(
     name: &'static str,
     request: impl FnOnce(Option<String>) -> SelectionRequest,
 ) -> EvalResult {
-    let text = selection_text(name, &args)?;
+    let text = selection_text(name, &args)?.map(|printed| printed.into_lisp_text());
     match ctx.green_host_selection(request(text)) {
         Ok(SelectionReply::Set) => Ok(Value::NIL),
         Ok(SelectionReply::HostError(message)) => Err(host_error(message)),

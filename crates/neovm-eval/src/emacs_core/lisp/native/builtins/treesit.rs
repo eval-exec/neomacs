@@ -1083,23 +1083,32 @@ fn pattern_keyword_expansion(name: &str) -> Option<&'static str> {
 
 // GNU treesit.el matches pattern keywords with pcase structural equality,
 // rather than SYMBOLP/XSYMBOL; positioned atoms retain their printed form.
-fn expand_pattern_value(pattern: Value, mode: SymbolMode) -> Result<String, Flow> {
+fn expand_pattern_value(
+    pattern: Value,
+    mode: SymbolMode,
+) -> Result<crate::emacs_core::print::LispPrinted, Flow> {
     if let Some(name) = pattern.as_bare_symbol_name()
         && let Some(expanded) = pattern_keyword_expansion(name)
     {
-        return Ok(expanded.to_string());
+        return Ok(crate::emacs_core::print::LispPrinted::from_printer(
+            expanded.to_string(),
+        ));
     }
 
     if let Some(text) = pattern.as_str_owned() {
-        return Ok(expand_query_string(&text));
+        return Ok(crate::emacs_core::print::LispPrinted::from_printer(
+            expand_query_string(&text),
+        ));
     }
 
     if let Some(items) = pattern.as_vector_data() {
         let mut pieces = Vec::with_capacity(items.len());
         for item in items {
-            pieces.push(expand_pattern_value(item, mode)?);
+            pieces.push(expand_pattern_value(item, mode)?.into_lisp_text());
         }
-        return Ok(format!("[{}]", pieces.join(" ")));
+        return Ok(crate::emacs_core::print::LispPrinted::from_printer(
+            format!("[{}]", pieces.join(" ")),
+        ));
     }
 
     // GNU: only a VECTOR or a non-empty CONS takes the recursive arm —
@@ -1112,12 +1121,14 @@ fn expand_pattern_value(pattern: Value, mode: SymbolMode) -> Result<String, Flow
     {
         let mut pieces = Vec::with_capacity(items.len());
         for item in items {
-            pieces.push(expand_pattern_value(item, mode)?);
+            pieces.push(expand_pattern_value(item, mode)?.into_lisp_text());
         }
-        return Ok(format!("({})", pieces.join(" ")));
+        return Ok(crate::emacs_core::print::LispPrinted::from_printer(
+            format!("({})", pieces.join(" ")),
+        ));
     }
 
-    Ok(crate::emacs_core::print::print_value(&pattern).into_lisp_text())
+    Ok(crate::emacs_core::print::print_value(&pattern))
 }
 
 fn expand_query_value(
@@ -1131,7 +1142,7 @@ fn expand_query_value(
     if let Some(items) = neovm_value::value::list_to_vec(&query) {
         let mut pieces = Vec::with_capacity(items.len());
         for item in items {
-            pieces.push(expand_pattern_value(item, mode)?);
+            pieces.push(expand_pattern_value(item, mode)?.into_lisp_text());
         }
         return Ok(pieces.join(" "));
     }
@@ -3431,7 +3442,7 @@ pub fn builtin_treesit_pattern_expand_in_state(
 
 fn builtin_treesit_pattern_expand_with_symbols(args: Vec<Value>, mode: SymbolMode) -> EvalResult {
     expect_args("treesit-pattern-expand", &args, 1)?;
-    Ok(Value::string(expand_pattern_value(args[0], mode)?))
+    Ok(expand_pattern_value(args[0], mode)?.into_lisp_string())
 }
 
 #[derive(Clone, Copy)]

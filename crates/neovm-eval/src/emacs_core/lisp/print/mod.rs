@@ -3747,20 +3747,49 @@ pub fn diagnostic_repr(value: &Value) -> DiagnosticRepr<'_> {
     DiagnosticRepr(value)
 }
 
-fn render_diagnostic(value: &Value) -> String {
+fn diagnostic_abbreviation(value: &Value) -> Option<String> {
     match value.kind() {
-        ValueKind::Veclike(VecLikeType::Lambda) => return "#<closure>".to_owned(),
-        ValueKind::Subr(id) => return format!("#<subr {}>", resolve_sym(id)),
+        ValueKind::Veclike(VecLikeType::Lambda) => Some("#<closure>".to_owned()),
+        ValueKind::Subr(id) => Some(format!("#<subr {}>", resolve_sym(id))),
         ValueKind::Veclike(VecLikeType::Subr) => {
             let name = value.as_subr_id().map(resolve_sym).unwrap_or("?");
-            return format!("#<subr {name}>");
+            Some(format!("#<subr {name}>"))
         }
-        ValueKind::Veclike(VecLikeType::ByteCode) => return "#<bytecode>".to_owned(),
-        ValueKind::Veclike(VecLikeType::Macro) => return "#<macro>".to_owned(),
-        _ => {}
+        ValueKind::Veclike(VecLikeType::ByteCode) => Some("#<bytecode>".to_owned()),
+        ValueKind::Veclike(VecLikeType::Macro) => Some("#<macro>".to_owned()),
+        _ => None,
+    }
+}
+
+fn render_diagnostic(value: &Value) -> String {
+    if let Some(text) = diagnostic_abbreviation(value) {
+        return text;
     }
     let options = PrintOptions {
         print_escape_nonascii: true,
+        ..PrintOptions::new(
+            true,
+            true,
+            Some(DIAGNOSTIC_PRINT_LEVEL),
+            Some(DIAGNOSTIC_PRINT_LENGTH),
+        )
+    };
+    String::from_utf8_lossy(&diagnostic_print_bytes(value, options)).into_owned()
+}
+
+/// Bounded `Fprinc` for the command-loop log.
+///
+/// Same depth, length, circle, and byte budget as [`diagnostic_repr`], with
+/// `print-noescape` set so a string inside a list is not quoted. The log
+/// passes this into `print_error_message`; it does not re-decide princ versus
+/// prin1 after the walk.
+pub(crate) fn diagnostic_princ_text(value: &Value) -> String {
+    if let Some(text) = diagnostic_abbreviation(value) {
+        return text;
+    }
+    let options = PrintOptions {
+        print_escape_nonascii: true,
+        print_noescape: true,
         ..PrintOptions::new(
             true,
             true,
