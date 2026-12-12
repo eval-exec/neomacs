@@ -1,6 +1,50 @@
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use super::{WebViewFrameTransport, frame_transport_from_source, profile_root_from_sources};
+
+/// Absolute root of this host: `/` on Unix, the drive prefix of `temp_dir`
+/// (`C:\`, or a UNC share) on Windows. `profile_root_from_sources` drops any
+/// source that is not `is_absolute`, so a hardcoded `/explicit/webview` makes
+/// the function return `None` on Windows.
+fn platform_absolute_root() -> PathBuf {
+    fn prefix_of(path: &Path) -> PathBuf {
+        let mut root = PathBuf::new();
+        for component in path.components() {
+            match component {
+                Component::Prefix(_) | Component::RootDir => root.push(component),
+                _ => break,
+            }
+        }
+        root
+    }
+    let from_temp = prefix_of(&std::env::temp_dir());
+    if from_temp.is_absolute() {
+        return from_temp;
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        let from_cwd = prefix_of(&cwd);
+        if from_cwd.is_absolute() {
+            return from_cwd;
+        }
+    }
+    panic!(
+        "no platform-absolute root from temp_dir {} or the current directory",
+        std::env::temp_dir().display()
+    );
+}
+
+fn fixture(parts: &[&str]) -> PathBuf {
+    let mut path = platform_absolute_root();
+    for part in parts {
+        path.push(part);
+    }
+    assert!(
+        path.is_absolute(),
+        "fixture {} is not absolute",
+        path.display()
+    );
+    path
+}
 
 #[cfg(target_os = "linux")]
 struct TestDmaBufLease;
@@ -40,27 +84,30 @@ fn rejected_frame_requests_pixels_before_releasing_its_native_lease() {
 
 #[test]
 fn explicit_profile_root_wins_over_platform_directories() {
+    let explicit = fixture(&["explicit", "webview"]);
     assert_eq!(
         profile_root_from_sources(
-            Some(PathBuf::from("/explicit/webview")),
-            Some(PathBuf::from("/data")),
-            Some(PathBuf::from("/home/user")),
+            Some(explicit.clone()),
+            Some(fixture(&["data"])),
+            Some(fixture(&["home", "user"])),
             Path::new(".local/share/neomacs/webview"),
         ),
-        Some(PathBuf::from("/explicit/webview"))
+        Some(explicit)
     );
 }
 
 #[test]
 fn relative_environment_directories_cannot_make_profiles_cwd_dependent() {
+    let home = fixture(&["home", "user"]);
+    let home_relative = Path::new(".local/share/neomacs/webview");
     assert_eq!(
         profile_root_from_sources(
             None,
             Some(PathBuf::from("relative-data")),
-            Some(PathBuf::from("/home/user")),
-            Path::new(".local/share/neomacs/webview"),
+            Some(home.clone()),
+            home_relative,
         ),
-        Some(PathBuf::from("/home/user/.local/share/neomacs/webview"))
+        Some(home.join(home_relative))
     );
 }
 

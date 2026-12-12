@@ -1,8 +1,28 @@
 use super::*;
 
+/// Explicit shell for the portable PTY row. `/bin/sh` is not a Windows
+/// program. `cmd.exe` is: `echo` is a builtin, and `ping -n 2` holds the
+/// console open the way `sleep 1` does for `sh`.
+fn portable_explicit_shell() -> CommandBuilder {
+    #[cfg(windows)]
+    {
+        let mut cmd = CommandBuilder::new("cmd.exe");
+        cmd.args(["/d", "/c", "echo PORTABLE_PTY_OK& ping -n 2 127.0.0.1 >nul"]);
+        cmd
+    }
+    #[cfg(not(windows))]
+    {
+        let mut cmd = CommandBuilder::new("/bin/sh");
+        cmd.args(["-c", "echo PORTABLE_PTY_OK; sleep 1"]);
+        cmd
+    }
+}
+
 #[test]
 fn test_portable_pty_explicit_cmd() {
-    use std::io::Read;
+    use std::io::{Read, Write};
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
 
     let pty_system = native_pty_system();
     let pair = pty_system
@@ -13,21 +33,69 @@ fn test_portable_pty_explicit_cmd() {
             pixel_height: 0,
         })
         .expect("create pty");
-    let mut cmd = CommandBuilder::new("/bin/sh");
-    cmd.args(["-c", "echo PORTABLE_PTY_OK; sleep 1"]);
+    let cmd = portable_explicit_shell();
     let mut child = pair.slave.spawn_command(cmd).expect("spawn child");
     let mut reader = pair.master.try_clone_reader().expect("clone");
-    let mut buf = [0u8; 4096];
-    std::thread::sleep(std::time::Duration::from_millis(500));
+    let mut writer = pair.master.take_writer().expect("writer");
 
-    match reader.read(&mut buf) {
-        Ok(n) if n > 0 => {
-            let output = String::from_utf8_lossy(&buf[..n]);
-            assert!(output.contains("PORTABLE_PTY_OK"));
-        }
-        Ok(_) => panic!("EOF"),
-        Err(e) => panic!("Read error: {}", e),
-    }
+    // ConPTY's first bytes are a DSR cursor query (`ESC [ 6 n`). The product
+    // reader answers it before the child's output is delivered. This row does
+    // the same, and still requires the marker in the captured bytes.
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let marker = b"PORTABLE_PTY_OK";
+        let mut collected = Vec::new();
+        let mut answered_dsr = false;
+        let start = Instant::now();
+        let mut buf = [0u8; 4096];
+        let result = loop {
+            if start.elapsed() >= Duration::from_millis(2000) {
+                break Ok(collected);
+            }
+            match reader.read(&mut buf) {
+                Ok(0) => break Ok(collected),
+                Ok(n) => {
+                    collected.extend_from_slice(&buf[..n]);
+                    if !answered_dsr && collected.windows(4).any(|window| window == b"\x1b[6n") {
+                        answered_dsr = true;
+                        if let Err(err) =
+                            writer.write_all(b"\x1b[1;1R").and_then(|_| writer.flush())
+                        {
+                            break Err(err.to_string());
+                        }
+                    }
+                    if collected
+                        .windows(marker.len())
+                        .any(|window| window == marker)
+                    {
+                        break Ok(collected);
+                    }
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(err) => break Err(err.to_string()),
+            }
+        };
+        let _ = tx.send(result);
+    });
+
+    let collected = rx
+        .recv_timeout(Duration::from_secs(3))
+        .unwrap_or_else(|_| Err("timed out waiting for the portable pty marker".to_string()))
+        .unwrap_or_else(|err| panic!("{err}"));
+    let shown = collected.len().min(256);
+    let lossy = String::from_utf8_lossy(&collected[..shown]);
+    let hex = collected[..shown]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(
+        collected
+            .windows(b"PORTABLE_PTY_OK".len())
+            .any(|window| window == b"PORTABLE_PTY_OK"),
+        "portable pty read {} bytes, first {shown} lossy {lossy:?} hex {hex}",
+        collected.len()
+    );
 
     let _ = child.wait();
 }
