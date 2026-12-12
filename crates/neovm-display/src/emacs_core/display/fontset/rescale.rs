@@ -26,9 +26,11 @@
 //!
 //! The first matching entry wins, in alist order.
 
+use crate::face::{FontSlant, FontWeight, FontWidth};
 use neovm_eval::emacs_core::eval::Context;
-use neovm_eval::emacs_core::eval::data::fontset_state::StoredFontSpec;
+use neovm_eval::emacs_core::eval::data::fontset_state::StoredFontSize;
 use neovm_value::heap_types::LispString;
+use neovm_value::intern::SymId;
 use neovm_value::value::{Value, ValueKind};
 use std::sync::{Arc, OnceLock, RwLock};
 
@@ -40,13 +42,75 @@ pub enum FontRescaleMatcher {
     /// raw-byte pattern keeps its bytes.
     Pattern { bytes: Vec<u8>, multibyte: bool },
     /// GNU font-spec key: `font-match-p (spec, entity)`.
-    Spec(StoredFontSpec),
+    Spec(FontRescaleSpec),
+}
+
+/// Every slot GNU `font_match_p` reads from a font-spec key
+/// (`src/font.c:2433-2518`).
+///
+/// `font_rescale_ratio` matches a font-spec key with `font_match_p (spec,
+/// entity)`; the name slots compare with `eq`, the style and size slots must
+/// score zero, and the extras are answered only by an opened font object. The
+/// entity view is the one the layout engine resolves, so a key carrying an
+/// extra it cannot answer (`:lang`, `:script`, `:otf`) never matches.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FontRescaleSpec {
+    pub foundry: Option<SymId>,
+    pub family: Option<SymId>,
+    pub adstyle: Option<SymId>,
+    pub registry: Option<SymId>,
+    pub weight: Option<FontWeight>,
+    pub slant: Option<FontSlant>,
+    pub width: Option<FontWidth>,
+    pub size: Option<StoredFontSize>,
+    pub dpi: Option<i64>,
+    pub avgwidth: Option<i64>,
+    /// A non-nil `:lang` extra; an entity carries none.
+    pub lang: bool,
+    /// A non-nil `:script` extra; `font_match_p` needs `FONT_OBJECT_P (font)`.
+    pub script: bool,
+    /// A non-nil `:otf` extra; `font_open_for_lface` passes an entity.
+    pub otf: bool,
+}
+
+impl FontRescaleSpec {
+    fn from_font_vector(items: &[Value]) -> Self {
+        let name = |prop: &str| {
+            super::font_vector_get_flexible(items, prop)
+                .and_then(|value| super::intern_font_name_value(&value))
+        };
+        let present = |prop: &str| {
+            super::font_vector_get_flexible(items, prop).is_some_and(|value| !value.is_nil())
+        };
+        Self {
+            foundry: name("foundry"),
+            family: name("family"),
+            adstyle: name("adstyle"),
+            registry: name("registry"),
+            weight: super::font_vector_get_flexible(items, "weight")
+                .and_then(|value| super::value_text(&value))
+                .and_then(|weight| FontWeight::from_symbol(&weight)),
+            slant: super::font_vector_get_flexible(items, "slant")
+                .and_then(|value| super::value_text(&value))
+                .and_then(|slant| FontSlant::from_symbol(&slant)),
+            width: super::font_vector_get_flexible(items, "width")
+                .and_then(|value| super::value_text(&value))
+                .and_then(|width| FontWidth::from_symbol(&width)),
+            size: super::parse_stored_font_size(items),
+            dpi: super::font_vector_get_flexible(items, "dpi").and_then(|value| value.as_fixnum()),
+            avgwidth: super::font_vector_get_flexible(items, "avgwidth")
+                .and_then(|value| value.as_fixnum()),
+            lang: present("lang"),
+            script: present("script"),
+            otf: present("otf"),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct FontRescaleRule {
     pub matcher: FontRescaleMatcher,
-    pub ratio: f32,
+    pub ratio: f64,
 }
 
 /// The current rules and the generation that identifies them.
@@ -146,16 +210,15 @@ fn parse_rules(mut tail: Value) -> Vec<FontRescaleRule> {
                     }
                     ValueKind::Veclike(_) if crate::emacs_core::font::is_font_spec(&key) => {
                         key.as_vector_data().map(|items| {
-                            FontRescaleMatcher::Spec(super::parse_font_vector(&items.to_vec()))
+                            FontRescaleMatcher::Spec(FontRescaleSpec::from_font_vector(
+                                &items.to_vec(),
+                            ))
                         })
                     }
                     _ => None,
                 };
                 if let Some(matcher) = matcher {
-                    rules.push(FontRescaleRule {
-                        matcher,
-                        ratio: ratio as f32,
-                    });
+                    rules.push(FontRescaleRule { matcher, ratio });
                 }
             }
         }

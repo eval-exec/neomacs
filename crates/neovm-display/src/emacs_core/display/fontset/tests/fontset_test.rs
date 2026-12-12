@@ -1632,7 +1632,9 @@ fn face_font_rescale_alist_is_captured_as_typed_rules_without_moving_the_selecti
     eval.eval_str(
         r#"(setq face-font-rescale-alist
               (list (cons "Noto Sans CJK" 1.5)
-                    (cons (font-spec :family "DejaVu Sans Mono") 1.25)
+                    (cons (font-spec :family "DejaVu Sans Mono"
+                                     :foundry "PfEd" :script 'han)
+                          1.25)
                     (cons 42 3.0)))"#,
     )
     .expect("string, font-spec and ignored keys");
@@ -1648,10 +1650,16 @@ fn face_font_rescale_alist_is_captured_as_typed_rules_without_moving_the_selecti
         captured.rules()[0].matcher,
         FontRescaleMatcher::Pattern { .. }
     ));
-    assert!(matches!(
-        captured.rules()[1].matcher,
-        FontRescaleMatcher::Spec(_)
-    ));
+    let FontRescaleMatcher::Spec(spec) = &captured.rules()[1].matcher else {
+        panic!("the font-spec key is captured as a spec");
+    };
+    // Every slot `font_match_p` reads is captured: foundry is compared with
+    // `eq`, and `:script` needs an opened font object.
+    assert_eq!(spec.foundry, Some(neovm_value::intern::intern("PfEd")));
+    assert!(spec.script);
+    assert!(!spec.lang);
+    assert!(!spec.otf);
+    assert_eq!(spec.size, None);
     assert!(
         captured.generation() > before_rules,
         "a rule change advances the captured rules' own revision"

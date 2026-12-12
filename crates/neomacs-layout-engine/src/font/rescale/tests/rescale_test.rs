@@ -2,7 +2,9 @@
 use super::*;
 use crate::font_backend::PlatformFontSize;
 use neomacs_display_protocol::geometry::DeviceScale;
-use neovm_core::emacs_core::fontset::{FontRescaleMatcher, FontRescaleRule, FontRescaleRules};
+use neovm_core::emacs_core::fontset::{
+    FontRescaleMatcher, FontRescaleRule, FontRescaleRules, FontRescaleSpec,
+};
 use neovm_core::face::{FontSlant, FontWeight, FontWidth};
 
 fn dejavu<'a>() -> FontEntityView<'a> {
@@ -29,7 +31,7 @@ fn noto<'a>() -> FontEntityView<'a> {
     }
 }
 
-fn pattern(pattern: &str, ratio: f32) -> FontRescaleRule {
+fn pattern(pattern: &str, ratio: f64) -> FontRescaleRule {
     FontRescaleRule {
         matcher: FontRescaleMatcher::Pattern {
             bytes: pattern.as_bytes().to_vec(),
@@ -43,21 +45,25 @@ fn stored_spec(
     family: Option<&str>,
     weight: Option<FontWeight>,
     size: Option<StoredFontSize>,
-) -> StoredFontSpec {
-    StoredFontSpec {
+) -> FontRescaleSpec {
+    FontRescaleSpec {
+        foundry: None,
         family: family.map(neovm_core::emacs_core::intern::intern),
+        adstyle: None,
         registry: None,
-        lang: None,
         weight,
         slant: None,
         width: None,
         size,
-        otf: None,
-        definition: None,
+        dpi: None,
+        avgwidth: None,
+        lang: false,
+        script: false,
+        otf: false,
     }
 }
 
-fn spec(family: &str, ratio: f32) -> FontRescaleRule {
+fn spec(family: &str, ratio: f64) -> FontRescaleRule {
     FontRescaleRule {
         matcher: FontRescaleMatcher::Spec(stored_spec(Some(family), None, None)),
         ratio,
@@ -155,13 +161,42 @@ fn spec_rule_matches_like_font_match_p() {
     assert!(!entity_matches_spec(&fixed, &sized), "fixed 16 != spec 20");
 }
 
-fn spec_for(family: &str) -> StoredFontSpec {
+fn spec_for(family: &str) -> FontRescaleSpec {
     stored_spec(Some(family), None, None)
 }
 
 /// GNU multiplies the integer requested pixel size and truncates
 /// (`size *= font_rescale_ratio (entity)`); 19 px at 1.5 opens at 28, and a
 /// :size 20 entry at 1.5 at 30.
+/// GNU `font_match_p` (`src/font.c:2439-2518`) compares every name slot the
+/// spec carries and needs an opened font object for `:lang`, `:script` and
+/// `:otf`; `font_rescale_ratio` passes an entity, so those never match. A nil
+/// entity slot (`:adstyle` here) does not reject the spec.
+#[test]
+fn spec_keys_capture_every_name_and_extra_slot() {
+    let mut view = dejavu();
+    view.foundry = Some("PfEd");
+    let mut foundry = stored_spec(Some("DejaVu Sans Mono"), None, None);
+    foundry.foundry = Some(neovm_core::emacs_core::intern::intern("nosuchfoundry"));
+    assert!(!entity_matches_spec(&view, &foundry));
+    foundry.foundry = Some(neovm_core::emacs_core::intern::intern("PfEd"));
+    assert!(entity_matches_spec(&view, &foundry));
+
+    let mut script = stored_spec(Some("DejaVu Sans Mono"), None, None);
+    script.script = true;
+    assert!(!entity_matches_spec(&view, &script));
+    script.script = false;
+    script.lang = true;
+    assert!(!entity_matches_spec(&view, &script));
+    script.lang = false;
+    script.otf = true;
+    assert!(!entity_matches_spec(&view, &script));
+
+    let mut adstyle = stored_spec(Some("DejaVu Sans Mono"), None, None);
+    adstyle.adstyle = Some(neovm_core::emacs_core::intern::intern("nosuchstyle"));
+    assert!(entity_matches_spec(&view, &adstyle));
+}
+
 #[test]
 fn rescaled_sizes_use_gnu_truncation() {
     let rules = rules(vec![pattern("DejaVu Sans Mono", 1.5)]);
@@ -180,4 +215,22 @@ fn rescaled_sizes_use_gnu_truncation() {
         rescaled_layout_px(20.0, DeviceScale::ONE, &noto(), &rules),
         20.0
     );
+}
+
+/// GNU's ratio is a C `double`: `(size as double * 1.3) as int` truncates
+/// 13.000000000000002 to 13 and 26.000000000000004 to 26. An f32 ratio
+/// (1.29999995) would give 12 and 25 instead.
+#[test]
+fn rescaled_sizes_keep_the_lisp_float_precision() {
+    let rules = rules(vec![pattern("DejaVu Sans Mono", 1.3)]);
+    assert_eq!(
+        rescaled_layout_px(10.0, DeviceScale::ONE, &dejavu(), &rules),
+        13.0
+    );
+    assert_eq!(
+        rescaled_layout_px(20.0, DeviceScale::ONE, &dejavu(), &rules),
+        26.0
+    );
+    assert_eq!(rescaled_device_px_26_6(10 * 64, &dejavu(), &rules), 13 * 64);
+    assert_eq!(rescaled_device_px_26_6(20 * 64, &dejavu(), &rules), 26 * 64);
 }

@@ -22,7 +22,7 @@
 use crate::font_backend::{PlatformFontMetadata, PlatformFontSize};
 use neomacs_display_protocol::font::FontBackendKind;
 use neovm_core::emacs_core::fontset::{
-    FontRescaleMatcher, FontRescaleRules, StoredFontSize, StoredFontSpec, face_font_rescale_rules,
+    FontRescaleMatcher, FontRescaleRules, FontRescaleSpec, StoredFontSize, face_font_rescale_rules,
     rescale_pattern_string,
 };
 use neovm_core::emacs_core::intern::resolve_sym;
@@ -192,7 +192,7 @@ fn width_xlfd_name(numeric: u16) -> &'static str {
 }
 
 /// GNU `font_rescale_ratio`: the first matching alist entry, or 1.0.
-pub(crate) fn font_rescale_ratio(view: &FontEntityView<'_>, rules: &FontRescaleRules) -> f32 {
+pub(crate) fn font_rescale_ratio(view: &FontEntityView<'_>, rules: &FontRescaleRules) -> f64 {
     if rules.rules().is_empty() {
         return 1.0;
     }
@@ -223,8 +223,11 @@ pub(crate) fn font_rescale_ratio(view: &FontEntityView<'_>, rules: &FontRescaleR
 /// size slot the spec names must equal the entity's.  `:otf`, `:script` and
 /// `:lang` need an opened font object or entity extra this view does not
 /// carry, and GNU's `font_match_p` rejects an entity for them.
-fn entity_matches_spec(view: &FontEntityView<'_>, spec: &StoredFontSpec) -> bool {
-    if spec.otf.is_some() || spec.definition.is_some() || spec.lang.is_some() {
+fn entity_matches_spec(view: &FontEntityView<'_>, spec: &FontRescaleSpec) -> bool {
+    // GNU `font_match_p` (`src/font.c:2483-2518`): `:lang`, `:script` and
+    // `:otf` are answered by an opened font object. `font_rescale_ratio`
+    // passes an entity, so a key carrying one of them never matches.
+    if spec.lang || spec.script || spec.otf {
         return false;
     }
     let name_matches = |requested: Option<neovm_core::emacs_core::intern::SymId>,
@@ -237,7 +240,10 @@ fn entity_matches_spec(view: &FontEntityView<'_>, spec: &StoredFontSpec) -> bool
             _ => true,
         }
     };
-    if !name_matches(spec.family, Some(view.family)) || !name_matches(spec.registry, view.registry)
+    if !name_matches(spec.family, Some(view.family))
+        || !name_matches(spec.registry, view.registry)
+        || !name_matches(spec.foundry, view.foundry)
+        || !name_matches(spec.adstyle, view.adstyle)
     {
         return false;
     }
@@ -262,13 +268,26 @@ fn entity_matches_spec(view: &FontEntityView<'_>, spec: &StoredFontSpec) -> bool
         return false;
     }
     // `font_score` scores the size only for a fixed entity; a scalable entity
-    // accepts any requested size.
+    // accepts any requested size. The dpi/avgwidth diff bits live in the same
+    // block, so they matter only for a sized fixed entity.
     match &spec.size {
         Some(StoredFontSize::Pixels(pixels)) if *pixels > 0 => {
-            if let PlatformFontSize::Fixed { device_ppem_26_6 } = view.size
-                && i64::from(device_ppem_26_6 / 64) != *pixels
-            {
-                return false;
+            if let PlatformFontSize::Fixed { device_ppem_26_6 } = view.size {
+                if i64::from(device_ppem_26_6 / 64) != *pixels {
+                    return false;
+                }
+                if let Some(dpi) = spec.dpi
+                    && view.dpi.map(i64::from) != Some(dpi)
+                {
+                    return false;
+                }
+                if let Some(avgwidth) = spec.avgwidth
+                    && view
+                        .avgwidth
+                        .is_some_and(|entity| i64::from(entity) != avgwidth)
+                {
+                    return false;
+                }
             }
         }
         Some(StoredFontSize::Points { dpi: Some(dpi), .. }) => {
@@ -300,7 +319,7 @@ pub(crate) fn rescaled_layout_px(
     let device_px = (f64::from(requested_px) * factor).round() as i64;
     // `font_open_entity` increments until the font is usable; the first
     // usable size is at least one pixel.
-    let scaled = ((device_px as f64 * f64::from(ratio)) as i64).max(1);
+    let scaled = ((device_px as f64 * ratio) as i64).max(1);
     (scaled as f32) / scale.get()
 }
 
@@ -316,7 +335,7 @@ pub(crate) fn rescaled_device_px_26_6(
         return requested_26_6;
     }
     let requested_px = requested_26_6 / 64;
-    ((requested_px as f64 * f64::from(ratio)) as u32) * 64
+    ((requested_px as f64 * ratio) as u32) * 64
 }
 
 /// The process snapshot captured at the last evaluator-side boundary.
