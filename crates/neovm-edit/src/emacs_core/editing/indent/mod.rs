@@ -1190,9 +1190,18 @@ pub fn vertical_motion<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult 
             (-lines) as usize,
         )?;
     } else {
-        // lines == 0 but cols is Some: stay on current screen line.
-        pos = current_screen_line_start_with_truncation(host, current_id, pt, screen_width, wrap)?
-            .unwrap_or(begv);
+        // lines == 0 but cols is Some. GNU reseats at the start of the current
+        // screen line only when CUR-COL is absent or past the goal; a start at
+        // or before the goal walks forward FROM point (src/indent.c:2468-2473).
+        let forward_from_point = start_x_goal
+            .zip(goal_x)
+            .is_some_and(|(start_x, goal_x)| start_x.px() <= goal_x.px());
+        pos = if forward_from_point {
+            pt
+        } else {
+            current_screen_line_start_with_truncation(host, current_id, pt, screen_width, wrap)?
+                .unwrap_or(begv)
+        };
     }
 
     // Now pos is at beginning of target line.

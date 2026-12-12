@@ -74,10 +74,9 @@ impl RowMotion {
     }
 }
 
-fn motion_window(
+fn motion_frame_window(
     eval: &Context,
     window: Option<WindowId>,
-    current_buffer: BufferId,
 ) -> Option<(FrameId, WindowId)> {
     let (frame_id, window_id) = if let Some(window_id) = window {
         let frame_id = eval.frame_manager().find_window_frame_id(window_id)?;
@@ -86,6 +85,16 @@ fn motion_window(
         let frame = eval.frame_manager().selected_frame()?;
         (frame.id, frame.selected_window)
     };
+    eval.frame_manager().get(frame_id)?.find_window(window_id)?;
+    Some((frame_id, window_id))
+}
+
+fn motion_window(
+    eval: &Context,
+    window: Option<WindowId>,
+    current_buffer: BufferId,
+) -> Option<(FrameId, WindowId)> {
+    let (frame_id, window_id) = motion_frame_window(eval, window)?;
     let leaf = eval.frame_manager().get(frame_id)?.find_window(window_id)?;
     (leaf.buffer_id() == Some(current_buffer)).then_some((frame_id, window_id))
 }
@@ -834,13 +843,27 @@ pub(crate) fn resolve_with_snapshot_min_rows(
     if !engine_for_context(eval).uses_display_rows() {
         return Ok(None);
     }
-    let Some((frame_id, window_id)) = motion_window(eval, request.window, request.buffer) else {
+    let Some((frame_id, window_id)) = motion_frame_window(eval, request.window) else {
         return Ok(None);
     };
     let request = MotionRequest {
         window: Some(window_id),
         ..request
     };
+    let window_shows_buffer = eval
+        .frame_manager()
+        .get(frame_id)
+        .and_then(|frame| frame.find_window(window_id))
+        .and_then(|leaf| leaf.buffer_id())
+        == Some(request.buffer);
+    if !window_shows_buffer {
+        // GNU runs the display iterator of the selected window even for a
+        // buffer the window does not display (indent.c:2337-2346). The
+        // canonical row producer answers exactly that walk through its inert
+        // source projection: the same display properties, faces and wrapping
+        // width, without installing a window or a presentation.
+        return resolve_with_source_projection(eval, frame_id, window_id, request);
+    }
     let Some((accessible, wrap)) = motion_parameters_opt_wrap(eval, request) else {
         return Ok(None);
     };
@@ -930,6 +953,90 @@ pub(crate) fn resolve_with_snapshot_min_rows(
         measurement::resolve_with_snapshot_min_rows(eval, frame_id, window_id, request, min_rows)?
             .map(|(motion, snapshot)| (motion, Some(snapshot))),
     )
+}
+
+
+/// GNU's display iterator for a buffer WINDOW does not display: lay the
+/// buffer out at the window's body width with the inert `TextExtent`
+/// projection and run the same retained-row motion. This replaces the
+/// canonical-column scanner for non-displayed buffers (GNU never uses one).
+fn resolve_with_source_projection(
+    eval: &mut Context,
+    frame_id: FrameId,
+    window_id: WindowId,
+    request: MotionRequest,
+) -> Result<Option<(MeasuredMotion, Option<WindowDisplaySnapshot>)>, Flow> {
+    use std::num::NonZeroUsize;
+    let Some((accessible, wrap)) = motion_parameters_opt_wrap(eval, request) else {
+        return Ok(None);
+    };
+    let Some(body_px) = eval
+        .frame_manager()
+        .get(frame_id)
+        .and_then(|frame| frame.find_window(window_id))
+        .map(|window| {
+            crate::emacs_core::window_cmds::window_body_width_pixels(
+                &eval.frame_manager(),
+                frame_id,
+                window,
+            )
+        })
+    else {
+        return Ok(None);
+    };
+    let line_start = {
+        let Some(buffer) = eval.edit.buffers.get(request.buffer) else {
+            return Ok(None);
+        };
+        let mut byte = buffer.lisp_pos_to_emacs_byte_pos(request.origin);
+        let begv = buffer.accessible_emacs_byte_region().start();
+        while byte > begv {
+            let previous = byte.saturating_sub_len(neovm_edit::buffer::EmacsByteLen::new(1));
+            if buffer.emacs_byte_at_pos(previous) == Some(b'\n') {
+                break;
+            }
+            byte = previous;
+        }
+        buffer.emacs_byte_pos_to_char_pos_clamped(byte).to_lisp()
+    };
+    let point_max = eval
+        .edit
+        .buffers
+        .get(request.buffer)
+        .map(|buffer| buffer.accessible_emacs_byte_region().end())
+        .and_then(|end| {
+            eval.edit
+                .buffers
+                .get(request.buffer)
+                .map(|buffer| buffer.emacs_byte_pos_to_char_pos_clamped(end).to_lisp())
+        });
+    let Some(point_max) = point_max else {
+        return Ok(None);
+    };
+    let rows = request.rows.unsigned_abs() as usize;
+    let Some(count) = NonZeroUsize::new(rows.saturating_add(3)) else {
+        return Ok(None);
+    };
+    let scope = crate::window::WindowLayoutQueryScope::TextExtent {
+        buffer: request.buffer,
+        start: line_start,
+        end: point_max.max(line_start),
+        width: Some(body_px.max(1) as usize),
+        height: Some(count),
+    };
+    let outcome = eval.query_window_layout_scope(frame_id, window_id, scope)?;
+    let snapshot = match outcome {
+        crate::window::WindowLayoutQueryOutcome::Ready(query) => match query.into_geometry() {
+            Some(snapshot) => snapshot,
+            None => return Ok(None),
+        },
+        crate::window::WindowLayoutQueryOutcome::Unavailable
+        | crate::window::WindowLayoutQueryOutcome::LayoutBusy
+        | crate::window::WindowLayoutQueryOutcome::Failed(_) => return Ok(None),
+    };
+    let (motion, _) =
+        vertical_motion_on_rows_with_lazy_wrap(eval, &snapshot, request, accessible, wrap);
+    Ok(motion.settled().map(|motion| (motion, None)))
 }
 
 /// Answer `window_scroll_line_based`'s backward viewport end (`visible_height`
@@ -1233,6 +1340,27 @@ fn vertical_motion_on_rows_opt_wrap(
     use crate::window::DisplayRowEndSource;
 
     let wrap = wrap_opt.unwrap_or(LineWrap::Truncate);
+    // GNU indent.c:2468-2473 with LINES = 0 and CUR-COL at/before the goal:
+    // the walk stays at point and moves to the goal ON POINT'S DISPLAY LINE.
+    // The target row is therefore the row that displays point -- a line-start
+    // position already belongs to the following row, not to the newline row
+    // that precedes it.
+    if request.rows == 0
+        && let (Some(start_x), Some(goal_x)) = (request.start_x, request.goal_x)
+        && start_x.px() <= goal_x.px()
+        && let Some(target) =
+            forward_goal_from_point(snapshot, request, start_x, goal_x, wrap)
+    {
+        // GNU indent.c:2372-2378: with CUR-COL given the iterator stays at
+        // point and its pen x is OVERRIDDEN with start_x; the LINES = 0
+        // reseat at the line start is skipped when start_x <= to_x
+        // (indent.c:2468-2473). The goal therefore advances from point by
+        // the glyphs that fit between start_x and to_x.
+        return RowMotion::Complete(MeasuredMotion {
+            target: target.clamp(accessible.start_lisp(), accessible.end_lisp()),
+            moved: 0,
+        });
+    }
     let mut rows = snapshot_text_rows(snapshot);
     // Further EOB overlay rows carry the same anchor, so they are not distinct
     // source landings. Keep their physical distance in the producer's extent
@@ -1478,12 +1606,55 @@ fn vertical_motion_on_rows_opt_wrap(
         // replacement after the vertical walk has left it.
         target = target.max(source_pos);
     }
+    if request.rows == 0
+        && let (Some(start_x), Some(goal_x)) = (request.start_x, request.goal_x)
+        && start_x.px() <= goal_x.px()
+    {
+        // GNU indent.c:2468-2473: with LINES = 0 the walk reseats at the
+        // start of the current screen line only when CUR-COL is absent or
+        // past the goal. Otherwise it walks forward from point, so the goal
+        // can never move point backwards on the row.
+        target = target.max(request.origin);
+    }
     let motion = MeasuredMotion { target, moved };
     if before_first_row {
         RowMotion::AccessibleBoundary(motion)
     } else {
         RowMotion::Complete(motion)
     }
+}
+
+
+/// The stop GNU's display iterator reaches from POINT when the caller
+/// supplied CUR-COL at or before the goal: the iterator remains at point,
+/// its pen x is set to `start_x`, and it advances glyph by glyph until the
+/// next glyph's x would pass `to_x` (src/indent.c:2372-2378, 2468-2473).
+fn forward_goal_from_point(
+    snapshot: &WindowDisplaySnapshot,
+    request: MotionRequest,
+    start_x: GoalX,
+    goal_x: GoalX,
+    wrap: LineWrap,
+) -> Option<LispCharPos1> {
+    let point = snapshot.point_for_buffer_pos(request.origin)?;
+    let row = snapshot.rows.iter().find(|row| row.row == point.row)?;
+    let mut stops = row_goal_stops(snapshot, row, wrap)
+        .filter(|stop| stop.pos >= request.origin)
+        .collect::<Vec<_>>()
+        .into_iter();
+    let mut target = stops.next()?.pos;
+    let mut current = start_x.px();
+    let mut previous_x = point.x;
+    for stop in stops {
+        let advance = stop.x.saturating_sub(previous_x).max(0);
+        if current.saturating_add(advance) > goal_x.px() {
+            break;
+        }
+        current = current.saturating_add(advance);
+        previous_x = stop.x;
+        target = stop.pos;
+    }
+    Some(target)
 }
 
 /// Resolve per-character goal-column stops for a single target row already
@@ -1529,6 +1700,14 @@ fn resolve_goal_column_on_target_row(
             snapshot_target_pos_on_row(snap, row, request.goal_x, request.column_width_px, wrap)?;
         if let Some(floor) = source_floor {
             pos = pos.max(floor);
+        }
+        if request.rows == 0
+            && let (Some(start_x), Some(goal_x)) = (request.start_x, request.goal_x)
+            && start_x.px() <= goal_x.px()
+        {
+            // Same forward-from-point rule as the retained-row walk
+            // (GNU indent.c:2468-2473).
+            pos = pos.max(request.origin);
         }
         Some(MeasuredMotion { target: pos, moved })
     };
