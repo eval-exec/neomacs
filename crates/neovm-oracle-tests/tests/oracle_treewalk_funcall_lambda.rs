@@ -116,6 +116,33 @@ fn lexenv_fassq_quit_cadence_oracle() {
     common::assert_oracle_parity_expect(form, expected);
 }
 
+/// A quit from the deferred Fassq poll inside a dynamic `let` is dispatched
+/// at the poll. `z` is the third cell, so GNU polls after the second step
+/// (`src/lisp.h` `FOR_EACH_TAIL`) and `signal-hook-function` sees the let's
+/// binding (`t`), not the binding left after the `let` unwinds (`outer`).
+/// The argument and `if` rows quit at cons-form entry (`src/eval.c:2600`),
+/// which dispatches at that poll for the same reason.
+#[test]
+fn let_body_fassq_quit_dispatches_inside_the_binding_oracle() {
+    common::return_if_neovm_enable_oracle_proptest_not_set!();
+    let form = r#"(progn
+  (defvar rv-dyn 'outer)
+  (mapcar
+   (lambda (form)
+     (let ((seen nil))
+       (let ((signal-hook-function (lambda (s _d) (push (list s rv-dyn) seen))))
+         (condition-case e
+             (eval form '((x . 1) (y . 2) (z . 3)))
+           ((debug quit) (list 'quit (car e)))))
+       (setq quit-flag nil)
+       seen))
+   '((let ((rv-dyn (set 'quit-flag t))) z)
+     (let ((rv-dyn (set 'quit-flag t))) (list z))
+     (let ((rv-dyn (set 'quit-flag t))) (if z 1 2)))))"#;
+    let expected = expect_test::expect![[r#""OK (((quit t)) ((quit t)) ((quit t)))""#]];
+    common::assert_oracle_parity_expect(form, expected);
+}
+
 /// GNU polls quit at the head of every formal (`src/eval.c:3399`), before a
 /// dynamic lambda's formal is bound. With a watcher on the formal, the quit
 /// fires before `specbind`, so the watcher records nothing.
