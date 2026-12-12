@@ -292,17 +292,9 @@ fn ensure_role_binary(editor: &Path, role_binary: &Path) -> Result<(), String> {
     if freshness(role_binary, editor) == Freshness::Fresh {
         return Ok(());
     }
-    match fs::remove_file(role_binary) {
-        Ok(()) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => {
-            return Err(format!(
-                "failed to remove the stale role copy {}: {error}",
-                role_binary.display()
-            ));
-        }
-    }
-    fs::copy(editor, role_binary).map_err(|error| {
+    // The role binary is a published artifact: stage the copy and replace the
+    // destination through the shared seam (which preserves permissions).
+    neomacs_atomic_publish::copy_atomically(editor, role_binary).map_err(|error| {
         format!(
             "failed to copy {} to its role name {}: {error}",
             editor.display(),

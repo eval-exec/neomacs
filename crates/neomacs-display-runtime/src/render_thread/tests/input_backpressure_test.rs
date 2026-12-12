@@ -198,9 +198,8 @@ impl Drop for OwnedFixture {
 }
 
 fn write_json(path: &Path, value: &Value) {
-    let temporary = path.with_extension("tmp");
-    fs::write(&temporary, serde_json::to_vec_pretty(value).unwrap()).unwrap();
-    fs::rename(temporary, path).unwrap();
+    neomacs_atomic_publish::write_atomically(path, &serde_json::to_vec_pretty(value).unwrap())
+        .unwrap();
 }
 
 fn key(sequence: usize) -> InputEvent {

@@ -790,7 +790,7 @@ fn inventory(raw: &Path) -> Result<Vec<Value>> {
 fn write_json(path: &Path, value: &Value) -> Result<()> {
     let temporary = path.with_extension("json.new");
     fs::write(&temporary, serde_json::to_vec_pretty(value)?)?;
-    fs::rename(temporary, path)?;
+    neomacs_atomic_publish::publish_staged_path(&temporary, path)?;
     Ok(())
 }
 fn git_value(root: &Path, args: &[&str]) -> Option<String> {
