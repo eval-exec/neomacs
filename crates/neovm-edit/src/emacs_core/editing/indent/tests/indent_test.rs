@@ -21,18 +21,32 @@ fn a_goal_column_is_window_relative_and_the_walk_is_line_relative() {
     };
     // A terminal cell is one pixel, so the measured GNU column table is the
     // same table in pixels.
-    for goal in [0, 10, 40, 79] {
-        assert_eq!(unscrolled.goal_px_in_line_space(goal, 1), goal);
-        assert_eq!(scrolled.goal_px_in_line_space(goal, 1), goal + 5);
+    let cell = FrameColumnWidth::new(1);
+    let goal = |col: f64| cell.goal_x(col).expect("in range");
+    for col in [0.0, 10.0, 40.0, 79.0] {
+        assert_eq!(
+            unscrolled.goal_px_in_line_space(goal(col), cell).px(),
+            col as i64
+        );
+        assert_eq!(
+            scrolled.goal_px_in_line_space(goal(col), cell).px(),
+            col as i64 + 5
+        );
     }
     // GNU clamps a negative COLS to the row start, not to a negative column.
-    assert_eq!(scrolled.goal_px_in_line_space(-3, 1), 5);
+    assert_eq!(scrolled.goal_px_in_line_space(goal(-3.0), cell).px(), 5);
     // The edge is the OTHER term and is not the goal's business: a goal past
     // it stays past it, and the walk clamps.
-    assert_eq!(scrolled.goal_px_in_line_space(200, 1), 205);
+    assert_eq!(scrolled.goal_px_in_line_space(goal(200.0), cell).px(), 205);
     // On a GUI frame the hscroll origin is `first_visible_x` in PIXELS
     // (src/xdisp.c:3500-3501), never a column count folded back into the goal.
-    assert_eq!(scrolled.goal_px_in_line_space(240, 24), 5 * 24 + 240);
+    let gui_cell = FrameColumnWidth::new(24);
+    // Column 10 on a 24-pixel grid is a 240-pixel goal.
+    let gui_goal = gui_cell.goal_x(10.0).expect("in range");
+    assert_eq!(
+        scrolled.goal_px_in_line_space(gui_goal, gui_cell).px(),
+        5 * 24 + 240
+    );
 }
 
 /// `window_column_x` (src/indent.c:2176-2186) keeps the column fraction until
@@ -42,20 +56,21 @@ fn a_goal_column_is_window_relative_and_the_walk_is_line_relative() {
 /// and stays one glyph left for 9.0 and 9.1.
 #[test]
 fn goal_x_is_pixels_with_one_rounding_not_a_truncated_column() {
-    let w = 24;
-    let px = |col: f64| GoalX::from_canonical_column(col, w).expect("in range").px();
+    let w = FrameColumnWidth::new(24);
+    let px = |col: f64| w.goal_x(col).expect("in range").px();
     assert_eq!(px(9.0), 216);
     assert_eq!(px(9.1), 218); // 9.1*24+0.5 = 218.9 -> 218
     assert_eq!(px(9.3333), 224); // 224.4992 -> 224
     assert_eq!(px(9.5), 228);
     assert_eq!(px(9.9), 238); // 238.1 -> 238
     // A TTY cell is 1 px: 9.9 rounds to 10, not 9.
-    assert_eq!(GoalX::from_canonical_column(9.9, 1).unwrap().px(), 10);
-    assert_eq!(GoalX::from_canonical_column(9.5, 1).unwrap().px(), 10);
-    assert_eq!(GoalX::from_canonical_column(9.4, 1).unwrap().px(), 9);
+    let tty = FrameColumnWidth::new(1);
+    assert_eq!(tty.goal_x(9.9).unwrap().px(), 10);
+    assert_eq!(tty.goal_x(9.5).unwrap().px(), 10);
+    assert_eq!(tty.goal_x(9.4).unwrap().px(), 9);
     // Outside the C int range GNU signals args-out-of-range.
-    assert_eq!(GoalX::from_canonical_column(f64::NAN, 24), None);
-    assert_eq!(GoalX::from_canonical_column(1e12, 24), None);
+    assert_eq!(w.goal_x(f64::NAN), None);
+    assert_eq!(w.goal_x(1e12), None);
 }
 
 /// GNU's WORD_WRAP goal backtrack lives in `move_it_in_display_line`

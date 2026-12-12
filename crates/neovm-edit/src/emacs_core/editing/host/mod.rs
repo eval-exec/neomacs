@@ -22,8 +22,8 @@
 use crate::buffer::{Buffer, BufferId, EditRuntime, EmacsBytePos, EmacsByteRange, LispCharPos1};
 use crate::emacs_core::bookmark::BookmarkManager;
 use crate::emacs_core::display_metrics::{
-    GoalX, InvisibleRunContext, LineNumberDisplayTarget, LineWrap, MeasuredMotion, MotionEngine,
-    WindowGeometry,
+    FrameColumnWidth, GoalX, InvisibleRunContext, LineNumberDisplayTarget, LineWrap,
+    MeasuredMotion, MotionEngine, WindowGeometry,
 };
 use crate::emacs_core::word_wrap::{WordWrapMode, WordWrapPolicy};
 use neovm_value::error::{EvalResult, Flow};
@@ -481,13 +481,13 @@ pub trait EditHost {
         rows: i64,
         goal_x: Option<GoalX>,
         start_x: Option<GoalX>,
-        column_width_px: i64,
+        column_width: FrameColumnWidth,
     ) -> Result<Option<MeasuredMotion>, Flow>;
 
     /// `FRAME_COLUMN_WIDTH` of WINDOW's frame in pixels (GNU
     /// `window_column_x`, `src/indent.c:2176-2186`), 1 on a text terminal.
     /// `None` only when no live frame can be resolved.
-    fn frame_column_width(&mut self, window: Option<Value>) -> Option<i64>;
+    fn frame_column_width(&mut self, window: Option<Value>) -> Option<FrameColumnWidth>;
 
     /// The line-wrap method of BUFFER in WINDOW under ENGINE (GNU
     /// `init_iterator`'s TRUNCATE/WINDOW_WRAP/WORD_WRAP choice). C5.

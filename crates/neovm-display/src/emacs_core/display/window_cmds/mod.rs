@@ -27,7 +27,7 @@ use crate::window::{
 };
 use neomacs_display_protocol::TransitionDirection;
 use neovm_edit::buffer::{BufferId, BufferManager, EmacsBytePos, LispCharPos1};
-use neovm_edit::emacs_core::display_metrics::{GoalX, LineWrap, MotionEngine};
+use neovm_edit::emacs_core::display_metrics::{LineWrap, MotionEngine};
 use neovm_eval::emacs_core::eval::VariableView;
 use neovm_eval::emacs_core::eval::data::minibuffer::MinibufferManager;
 use neovm_eval::emacs_core::eval::data::minibuffer_entry::MinibufferManagerExt;
@@ -7599,8 +7599,8 @@ fn screen_line_motion_with_goal_column_and_viewport(
     // column through `Fvertical_motion` (`src/window.c:6870-6874`), which
     // converts it with `window_column_x` (src/indent.c:2176-2186) exactly as
     // it converts a Lisp COLS argument.
-    let column_width_px = crate::emacs_core::xdisp::motion::frame_column_width(eval, wid);
-    let goal_x = GoalX::from_canonical_column(hpos as f64, column_width_px).ok_or_else(|| {
+    let column_width = crate::emacs_core::xdisp::motion::frame_column_width(eval, wid);
+    let goal_x = column_width.goal_x(hpos as f64).ok_or_else(|| {
         signal(
             LispCondition::ArgsOutOfRange,
             vec![Value::make_window(wid.0), Value::fixnum(hpos)],
@@ -7613,7 +7613,7 @@ fn screen_line_motion_with_goal_column_and_viewport(
         rows: vpos,
         goal_x: Some(goal_x),
         start_x: None,
-        column_width_px,
+        column_width_px: column_width,
     };
     if let Some(snap) = plan_snapshot
         && let Some(motion) =

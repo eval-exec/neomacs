@@ -17,7 +17,7 @@ use crate::window::display::WindowDisplayContextExt;
 use crate::window::{DisplayRowSnapshot, FrameId, WindowDisplaySnapshot, WindowId};
 use neovm_edit::buffer::{AccessibleCharRange, BufferId, LispCharPos1};
 use neovm_edit::emacs_core::display_metrics::{
-    GoalX, LineWrap, MeasuredMotion, MotionEngine, MotionRequest,
+    FrameColumnWidth, GoalX, LineWrap, MeasuredMotion, MotionEngine, MotionRequest, WindowX,
 };
 use neovm_eval::emacs_core::eval::Context;
 use neovm_value::error::{Flow, LispCondition, signal};
@@ -74,10 +74,7 @@ impl RowMotion {
     }
 }
 
-fn motion_frame_window(
-    eval: &Context,
-    window: Option<WindowId>,
-) -> Option<(FrameId, WindowId)> {
+fn motion_frame_window(eval: &Context, window: Option<WindowId>) -> Option<(FrameId, WindowId)> {
     let (frame_id, window_id) = if let Some(window_id) = window {
         let frame_id = eval.frame_manager().find_window_frame_id(window_id)?;
         (frame_id, window_id)
@@ -101,13 +98,13 @@ fn motion_window(
 
 /// `FRAME_COLUMN_WIDTH` of WINDOW's frame in pixels (GNU
 /// `window_column_x`, `src/indent.c:2176-2186`), 1 on a text terminal.
-pub(crate) fn frame_column_width(eval: &Context, window: WindowId) -> i64 {
+pub(crate) fn frame_column_width(eval: &Context, window: WindowId) -> FrameColumnWidth {
     let frames = eval.frame_manager();
     frames
         .find_window_frame_id(window)
         .and_then(|frame_id| frames.get(frame_id))
-        .map(|frame| frame.char_width.max(1.0).round() as i64)
-        .unwrap_or(1)
+        .map(|frame| FrameColumnWidth::from_char_width(frame.char_width))
+        .unwrap_or_else(|| FrameColumnWidth::new(1))
 }
 
 /// Text rows extracted from a [`WindowDisplaySnapshot`], ordered by `row`.
@@ -698,7 +695,7 @@ fn stop_after_source_anchor(
 #[derive(Clone, Copy)]
 struct RowGoalStop {
     /// Window-relative pixel x of the stop (`DisplayPointSnapshot::x`).
-    x: i64,
+    x: WindowX,
     pos: LispCharPos1,
 }
 
@@ -717,11 +714,12 @@ impl RowGoalStop {
     /// Measured under GNU Emacs 31.0.90 on a 24-column window whose row
     /// starts with a TAB: goal columns 1 through 7 all answer the TAB's own
     /// position at column 0, and only goal 8 reaches the glyph after it.
-    fn reach_key(self, target_px: i64) -> (i64, i64, i64) {
-        let reached = self.x <= target_px;
+    fn reach_key(self, target_px: WindowX) -> (i64, i64, i64) {
+        let x = self.x.px();
+        let reached = x <= target_px.px();
         // Among reachable stops take the greatest x; among unreachable ones
         // (a goal before the row's first stop) take the smallest.
-        let order = if reached { self.x } else { -self.x };
+        let order = if reached { x } else { -x };
         (i64::from(reached), order, self.pos.as_i64())
     }
 }
@@ -741,12 +739,13 @@ fn row_goal_stops(
         // anchor position (GNU `move_it_in_display_line_to`, src/xdisp.c:10385).
         .filter(move |point| point.role.is_goal_stop(admit_edge))
         .map(|point| RowGoalStop {
-            x: point.x,
+            x: WindowX::new(point.x),
             pos: point.buffer_pos,
         });
-    let row_end = row
-        .end_buffer_pos
-        .map(|pos| RowGoalStop { x: row.end_x, pos });
+    let row_end = row.end_buffer_pos.map(|pos| RowGoalStop {
+        x: WindowX::new(row.end_x),
+        pos,
+    });
     glyphs.chain(row_end)
 }
 
@@ -764,23 +763,21 @@ fn snapshot_target_pos_on_row(
     snapshot: &WindowDisplaySnapshot,
     row: &DisplayRowSnapshot,
     goal_x: Option<GoalX>,
-    column_width_px: i64,
+    column_width: FrameColumnWidth,
     wrap: LineWrap,
 ) -> Option<LispCharPos1> {
     // GNU `vertical-motion` (`src/indent.c:2463-2466`) adds `lnum_pixel_width`
     // to `to_x` so Lisp column 0 targets the first text column after the
     // line-number gutter. The published point x includes the gutter, so the
     // target must too; `line_number_cols` is the published gutter width in
-    // columns and the frame's canonical cell is `column_width_px` pixels.
+    // columns and the frame's canonical cell is `column_width` pixels.
     let Some(target_px) = goal_x.map(|goal| {
         let gutter_px = if snapshot.line_number_pixel_width > 0 {
             snapshot.line_number_pixel_width
         } else {
-            snapshot
-                .line_number_cols
-                .saturating_mul(column_width_px.max(1))
+            snapshot.line_number_cols.saturating_mul(column_width.px())
         };
-        goal.px().max(0).saturating_add(gutter_px)
+        WindowX::new(goal.px().max(0).saturating_add(gutter_px))
     }) else {
         return row.start_buffer_pos;
     };
@@ -794,7 +791,7 @@ fn snapshot_target_pos_on_row(
     // `target_px` do not jump back to the hscrolled-off line start.
     if row.leading_skip == crate::window::DisplayRowLeadingSkip::Invisible
         && let Some(best) = best
-        && best.x > target_px
+        && best.x.px() > target_px.px()
         && let Some(row_start) = row.start_buffer_pos
     {
         return Some(row_start);
@@ -958,7 +955,6 @@ pub(crate) fn resolve_with_snapshot_min_rows(
     )
 }
 
-
 /// GNU's display iterator for a buffer WINDOW does not display: lay the
 /// buffer out at the window's body width with the inert `TextExtent`
 /// projection and run the same retained-row motion. This replaces the
@@ -1020,12 +1016,21 @@ fn resolve_with_source_projection(
     let Some(count) = NonZeroUsize::new(rows.saturating_add(3)) else {
         return Ok(None);
     };
+    // `TextExtent.height` is a PIXEL bound, not a row count
+    // (`window-text-pixel-size` passes its y limit straight through). A
+    // terminal cell is one pixel, a GUI line is its realized height.
+    let row_height_px = eval
+        .frame_manager()
+        .get(frame_id)
+        .map(|frame| frame.char_height.max(1.0).ceil() as usize)
+        .unwrap_or(1);
+    let height_px = count.get().saturating_mul(row_height_px.max(1));
     let scope = crate::window::WindowLayoutQueryScope::TextExtent {
         buffer: request.buffer,
         start: line_start,
         end: point_max.max(line_start),
         width: Some(body_px.max(1) as usize),
-        height: Some(count),
+        height: NonZeroUsize::new(height_px),
     };
     let outcome = eval.query_window_layout_scope(frame_id, window_id, scope)?;
     let snapshot = match outcome {
@@ -1351,8 +1356,7 @@ fn vertical_motion_on_rows_opt_wrap(
     if request.rows == 0
         && let (Some(start_x), Some(goal_x)) = (request.start_x, request.goal_x)
         && start_x.px() <= goal_x.px()
-        && let Some(target) =
-            forward_goal_from_point(snapshot, request, start_x, goal_x, wrap)
+        && let Some(target) = forward_goal_from_point(snapshot, request, start_x, goal_x, wrap)
     {
         // GNU indent.c:2372-2378: with CUR-COL given the iterator stays at
         // point and its pen x is OVERRIDDEN with start_x; the LINES = 0
@@ -1627,7 +1631,6 @@ fn vertical_motion_on_rows_opt_wrap(
     }
 }
 
-
 /// The stop GNU's display iterator reaches from POINT when the caller
 /// supplied CUR-COL at or before the goal: the iterator remains at point,
 /// its pen x is set to `start_x`, and it advances glyph by glyph until the
@@ -1649,12 +1652,12 @@ fn forward_goal_from_point(
     let mut current = start_x.px();
     let mut previous_x = point.x;
     for stop in stops {
-        let advance = stop.x.saturating_sub(previous_x).max(0);
+        let advance = stop.x.px().saturating_sub(previous_x).max(0);
         if current.saturating_add(advance) > goal_x.px() {
             break;
         }
         current = current.saturating_add(advance);
-        previous_x = stop.x;
+        previous_x = stop.x.px();
         target = stop.pos;
     }
     Some(target)

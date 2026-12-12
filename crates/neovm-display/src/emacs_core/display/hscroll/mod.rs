@@ -1,33 +1,32 @@
 //! Automatic horizontal scrolling (GNU `hscroll_window_tree`, src/xdisp.c).
 //!
-//! When a window's buffer line is *truncated* (does not wrap) and point moves
-//! off the visible right edge — the classic `C-e` on a long line with
-//! `truncate-lines` non-nil — GNU recomputes `w->hscroll` so the cursor stays
-//! visible.  neomacs renders with whatever `hscroll` it is given but, before
-//! this module existed, never *computed* one to follow the cursor, so the
-//! cursor dropped off-screen (issue #140).
+//! GNU decides auto-hscroll in PIXELS after building the desired matrix
+//! (src/xdisp.c:16745-16862): the TRIGGER compares `w->cursor.x` with
+//! `hscroll-margin * FRAME_COLUMN_WIDTH`; the AMOUNT re-walks the cursor row
+//! to an infinite width and computes `(it.current_x - wanted_x) / colw`.
+//! Neomacs now follows that shape exactly:
 //!
-//! GNU's real algorithm walks the laid-out display matrix in pixels.  neomacs
-//! splits text layout into a separate engine that runs *after* this point, so
-//! we reproduce GNU's decision in the equivalent **column form** (LTR), using
-//! `current-column` (tab/char-width aware) for point's true column even when it
-//! is off-screen.  The pixel form and the column form agree because every term
-//! in GNU's comparison is a multiple of the frame column width `colw`:
-//! dividing GNU's `>=`/`<=` pixel comparisons through by `colw` yields the
-//! column comparisons below, and GNU's `hscroll = max(0, X - wanted_px) / colw`
-//! becomes `max(0, point_col - wanted_col)`.
+//! * STEP 4 (`update_auto_hscroll_before_redisplay`) runs before layout: it
+//!   un-suspends a window whose point moved and records `old_point`.
+//! * STEP 5/7/8 (`update_auto_hscroll_after_layout`) runs on the produced
+//!   rows. The trigger reads the produced cursor: a point in a truncated
+//!   row's tail is seated at the row edge (GNU `set_cursor_from_row`), every
+//!   other point uses the published logical cursor. The amount comes from an
+//!   inert unbounded-width `TextExtent` walk from the LOGICAL line start
+//!   (continuation widths included), the equivalent of GNU's infinite-width
+//!   iterator.
+//! * A frontend re-lays out its frame (BTree up to `MAX_HSCROLL_RETRIES`
+//!   retries, xdisp.c:17344) when any window's hscroll changed, mirroring
+//!   GNU's cleared desired matrices plus redisplay retry.
 //!
-//! See `tmp/hscroll_gnu_spec.txt` for the full pixel-form spec this mirrors.
-//!
-//! This module is the **pure** core (`compute_auto_hscroll`) plus a thin
-//! per-window redisplay pass (`update_auto_hscroll_before_redisplay`) that
-//! feeds it the live window/buffer geometry and writes the result back to
-//! `Window::Leaf.hscroll`.  Writing that single field makes BOTH the cursor
-//! visible (the layout engine renders with the new hscroll) AND
-//! `(window-hscroll)` correct (GNU parity) — no separate write-back is needed.
+//! The pure decision core (`compute_auto_hscroll`) keeps the trigger and the
+//! pixel-to-column division testable without a frame. `AutoHscrollInput`
+//! carries distinct `cursor_x` (produced, clamped matrix x) and `point_x`
+//! (unbounded line x).
 
 use crate::window::DisplayFrameExt;
 use crate::window::DisplayFrameManagerExt;
+use neovm_edit::emacs_core::display_metrics::{FrameColumnWidth, LineX, WindowX};
 use neovm_value::value::Value;
 
 /// Decoded form of the `hscroll-step` variable (GNU STEP 0 in the spec).
@@ -88,11 +87,13 @@ impl HscrollStep {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct AutoHscrollInput {
     /// GNU `w->cursor.x`: point's window-relative x, line-number gutter
-    /// included (it is drawn inside the text area).
-    pub(crate) cursor_x: i64,
+    /// included (it is drawn inside the text area). CLAMPED: the desired
+    /// matrix never produces a cursor x past the row's truncation column.
+    pub(crate) cursor_x: WindowX,
     /// GNU `it.current_x`: point's LINE-relative x with the line-number
     /// gutter excluded (the infinite-width walk does not produce it).
-    pub(crate) point_x: i64,
+    /// UNCLAMPED: this is the value STEP 7 subtracts from.
+    pub(crate) point_x: LineX,
     /// GNU `text_area_width`: the text area in pixels (gutter included).
     pub(crate) body_px: i64,
     /// The line-number gutter's pixel width (GNU `x_offset`).
@@ -100,7 +101,7 @@ pub(crate) struct AutoHscrollInput {
     /// GNU `h_margin`: `hscroll-margin` in pixels.
     pub(crate) h_margin_px: i64,
     /// `FRAME_COLUMN_WIDTH`: pixels per canonical column.
-    pub(crate) column_width: i64,
+    pub(crate) column_width: FrameColumnWidth,
     /// The window's current `hscroll` (columns).
     pub(crate) cur_hscroll: i64,
     /// Lower bound on auto hscroll (`w->min_hscroll`); usually 0.
@@ -138,14 +139,15 @@ pub(crate) fn auto_hscroll_triggered(input: &AutoHscrollInput) -> bool {
         return false;
     }
     let h_margin = input.h_margin_px;
+    let cursor_x = input.cursor_x.px();
     // (A) Point inside the LEFT margin while already hscrolled -> scroll back
     //     toward column 0.  GNU: `w->hscroll && cursor.x <= h_margin +
     //     x_offset` (src/xdisp.c:16745).
-    let in_left_margin = input.cur_hscroll != 0 && input.cursor_x <= h_margin + input.gutter_px;
+    let in_left_margin = input.cur_hscroll != 0 && cursor_x <= h_margin + input.gutter_px;
     // (B) Point inside the RIGHT margin on a right-truncated line -> scroll
     //     right (the `C-e` case).  GNU: `truncated_on_right_p &&
     //     cursor.x >= text_area_width - h_margin`.
-    let in_right_margin = input.truncated_right && input.cursor_x >= input.body_px - h_margin;
+    let in_right_margin = input.truncated_right && cursor_x >= input.body_px - h_margin;
     // (C) Moved onto a short line that needs no hscroll while still hscrolled
     //     -> reset.  GNU: `hscl && w->hscroll != w->min_hscroll &&
     //     !truncated_on_left_p`. `hscl` is load-bearing: with the default
@@ -168,13 +170,15 @@ pub(crate) fn compute_auto_hscroll(input: &AutoHscrollInput) -> Option<i64> {
         return None;
     }
 
-    let width = input.column_width.max(1);
+    let width = input.column_width.px();
     let h_margin = input.h_margin_px;
-    let in_right_margin = input.truncated_right && input.cursor_x >= input.body_px - h_margin;
+    let cursor_x = input.cursor_x.px();
+    let point_x = input.point_x.px();
+    let in_right_margin = input.truncated_right && cursor_x >= input.body_px - h_margin;
 
     // STEP 7 compute (pixel form).  `point_x` is point's line x without the
     // line-number gutter (`it.current_x`); the wanted positions are pixels.
-    let wanted_headroom = |wanted_px: i64| input.point_x - wanted_px;
+    let wanted_headroom = |wanted_px: i64| point_x - wanted_px;
     let new_px = match input.step {
         HscrollStep::Center => {
             // Default centering target (GNU STEP 7):
@@ -222,9 +226,7 @@ pub(crate) fn compute_auto_hscroll(input: &AutoHscrollInput) -> Option<i64> {
 // ---------------------------------------------------------------------------
 
 use crate::window::display::WindowDisplayContextExt;
-use crate::window::{
-    FrameId, Window, WindowId, WindowLayoutQueryOutcome, WindowLayoutQueryScope,
-};
+use crate::window::{FrameId, Window, WindowId, WindowLayoutQueryOutcome, WindowLayoutQueryScope};
 use neovm_eval::emacs_core::eval::Context;
 use neovm_value::intern::WellKnown;
 
@@ -456,12 +458,18 @@ pub fn update_auto_hscroll_after_layout(ctx: &mut Context, frame_id: FrameId) ->
                 Some(buf) => buf.emacs_byte_pos_to_char_pos_clamped(point_byte).to_lisp(),
                 None => continue,
             };
-            let point_at_eol = ctx
-                .edit
-                .buffers
-                .get(buffer_id)
-                .is_some_and(|buf| buf.emacs_byte_at_pos(point_byte) == Some(b'\n'));
-            let column_width = frame.char_width.max(1.0).round() as i64;
+            // GNU's `ITERATOR_AT_END_OF_LINE_P` is also true at a `^M` when
+            // selective display folds the line (src/xdisp.c:11158-11163).
+            let point_at_eol = ctx.edit.buffers.get(buffer_id).is_some_and(|buf| {
+                let byte = buf.emacs_byte_at_pos(point_byte);
+                byte == Some(b'\n')
+                    || (byte == Some(b'\r')
+                        && ctx
+                            .variables()
+                            .value_in_buffer_by_name(Some(buf), "selective-display")
+                            .is_some_and(|value| !value.is_nil() && value.as_fixnum() != Some(0)))
+            });
+            let column_width = FrameColumnWidth::from_char_width(frame.char_width);
             let body_px = crate::emacs_core::window_cmds::window_body_width_pixels(
                 &ctx.frame_manager(),
                 frame_id,
@@ -511,7 +519,7 @@ pub fn update_auto_hscroll_after_layout(ctx: &mut Context, frame_id: FrameId) ->
             crate::window::WindowDisplaySnapshot::pos_in_truncated_tail(row, point_lisp)
         });
         let (cursor_x, row) = if let Some(row) = tail_row {
-            (row.end_x, row)
+            (WindowX::new(row.end_x), row)
         } else {
             let Some(cursor) = snapshot.logical_cursor else {
                 continue;
@@ -519,12 +527,12 @@ pub fn update_auto_hscroll_after_layout(ctx: &mut Context, frame_id: FrameId) ->
             let Some(row) = snapshot.rows.iter().find(|row| row.row == cursor.row) else {
                 continue;
             };
-            (cursor.x, row)
+            (WindowX::new(cursor.x), row)
         };
         let gutter_px = if snapshot.line_number_pixel_width > 0 {
             snapshot.line_number_pixel_width
         } else {
-            snapshot.line_number_cols.saturating_mul(column_width)
+            snapshot.line_number_cols.saturating_mul(column_width.px())
         };
         let truncated_right = row.truncated_end_buffer_pos.is_some();
         let truncated_left = row.leading_skip == crate::window::DisplayRowLeadingSkip::Hscroll;
@@ -537,18 +545,20 @@ pub fn update_auto_hscroll_after_layout(ctx: &mut Context, frame_id: FrameId) ->
         // without it).
         let x_offset = (gutter_px
             - if is_tty && truncated_left {
-                column_width
+                column_width.px()
             } else {
                 0
             })
         .max(0);
-        let point_x = cursor_x.saturating_add(cur_hscroll.saturating_mul(column_width));
+        // The STEP 7 walk normally replaces this with the unbounded line x;
+        // this is the explicit degraded form when the walk cannot run.
+        let point_x = LineX::from_window_x(cursor_x, cur_hscroll, column_width);
         let mut input = AutoHscrollInput {
             cursor_x,
             point_x,
             body_px,
             gutter_px: x_offset,
-            h_margin_px: h_margin_cols.saturating_mul(column_width),
+            h_margin_px: h_margin_cols.saturating_mul(column_width.px()),
             column_width,
             cur_hscroll,
             min_hscroll,
@@ -560,8 +570,7 @@ pub fn update_auto_hscroll_after_layout(ctx: &mut Context, frame_id: FrameId) ->
             step: step_kind,
         };
         if auto_hscroll_triggered(&input)
-            && let Some(measured) =
-                infinite_line_x(ctx, frame_id, win_id, buffer_id, point_lisp)
+            && let Some(measured) = infinite_line_x(ctx, frame_id, win_id, buffer_id, point_lisp)
         {
             // GNU STEP 7 walks the row with `last_visible_x = DISP_INFINITY`
             // (xdisp.c:16790-16824): `it.current_x` is point's x on the whole
@@ -581,8 +590,8 @@ pub fn update_auto_hscroll_after_layout(ctx: &mut Context, frame_id: FrameId) ->
             tracing::debug!(
                 "auto-hscroll: win={:?} cursor_x={} point_x={} body_px={} {} -> {}",
                 win_id,
-                cursor_x,
-                point_x,
+                cursor_x.px(),
+                input.point_x.px(),
                 body_px,
                 *hscroll,
                 new_hscroll,
@@ -636,7 +645,7 @@ fn infinite_line_x(
     window_id: WindowId,
     buffer_id: neovm_edit::buffer::BufferId,
     point: neovm_edit::buffer::LispCharPos1,
-) -> Option<i64> {
+) -> Option<LineX> {
     // GNU's iterator accumulates `continuation_lines_width` across the rows of
     // a wrapped line, so `it.current_x` is measured from the LOGICAL line
     // start, not from the cursor row's start.
@@ -654,7 +663,7 @@ fn infinite_line_x(
         buffer.emacs_byte_pos_to_char_pos_clamped(byte).to_lisp()
     };
     if point <= line_start {
-        return Some(0);
+        return Some(LineX::new(0));
     }
     let outcome = ctx
         .query_window_layout_scope(
@@ -670,9 +679,11 @@ fn infinite_line_x(
         )
         .ok()?;
     match outcome {
-        WindowLayoutQueryOutcome::Ready(query) => {
-            query.into_geometry()?.rows.first().map(|row| row.end_x)
-        }
+        WindowLayoutQueryOutcome::Ready(query) => query
+            .into_geometry()?
+            .rows
+            .first()
+            .map(|row| LineX::new(row.end_x)),
         WindowLayoutQueryOutcome::Unavailable
         | WindowLayoutQueryOutcome::LayoutBusy
         | WindowLayoutQueryOutcome::Failed(_) => None,

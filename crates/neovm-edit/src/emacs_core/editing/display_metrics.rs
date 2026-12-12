@@ -563,6 +563,44 @@ pub struct GuiFrameGeometryHints {
     pub height_inc: u32,
 }
 
+/// GNU `FRAME_COLUMN_WIDTH` of a frame: its canonical cell width in whole
+/// device pixels, 1 on a text terminal.
+///
+/// This type is the single source of the column-to-pixel conversion the
+/// motion, auto-hscroll and line-number-gutter code share. GNU derives the
+/// value once per frame; a bare `i64` allowed F1 and F2 (the clamped cursor x
+/// used as an amount, and a gutter multiplied as columns) to type-check while
+/// being pixels and columns at the same time. The value is non-zero by
+/// construction, so no downstream division or multiplication can collapse the
+/// grid.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FrameColumnWidth(std::num::NonZeroI64);
+
+impl FrameColumnWidth {
+    /// A whole-pixel cell width; zero and negative values clamp to one, GNU's
+    /// floor for a terminal's single-column cell.
+    pub fn new(px: i64) -> Self {
+        Self(std::num::NonZeroI64::new(px.max(1)).expect("clamped to at least one pixel"))
+    }
+
+    /// The one place the frame's floating-point `char_width` becomes
+    /// `FRAME_COLUMN_WIDTH`: GNU's `max(1.0).round()` in whole pixels.
+    pub fn from_char_width(char_width: f32) -> Self {
+        Self::new(char_width.max(1.0).round() as i64)
+    }
+
+    /// Pixels per canonical column.
+    pub const fn px(self) -> i64 {
+        self.0.get()
+    }
+
+    /// GNU `window_column_x` (`src/indent.c:2176-2186`): `col *
+    /// FRAME_COLUMN_WIDTH + 0.5`, truncated toward zero by the `int` return.
+    pub fn goal_x(self, col: f64) -> Option<GoalX> {
+        GoalX::from_canonical_column(col, self)
+    }
+}
+
 /// A `vertical-motion` goal already converted to window-relative pixels.
 ///
 /// GNU never carries the goal as a column through the motion walk:
@@ -581,20 +619,22 @@ pub struct GuiFrameGeometryHints {
 ///
 /// The fraction survives until that single `+ 0.5` rounding, so
 /// `(vertical-motion (cons 12 1))` and `(vertical-motion (cons 12.11 1))` are
-/// different goals. The field is private and [`Self::from_canonical_column`]
-/// is the only constructor, so an integer-column goal cannot reappear on the
-/// motion path.
+/// different goals. The field is private and
+/// [`FrameColumnWidth::goal_x`] is the only constructor, so neither an
+/// integer-column goal nor a bare pixel value can reappear on the motion path.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GoalX(i64);
 
 impl GoalX {
-    /// GNU `window_column_x` (`src/indent.c:2176-2186`): `col *
-    /// FRAME_COLUMN_WIDTH + 0.5`, truncated toward zero by the `int` return.
+    /// GNU `window_column_x`: `col * FRAME_COLUMN_WIDTH + 0.5`, truncated
+    /// toward zero by the `int` return.
     ///
     /// `None` when the result is outside the C `int` range (GNU signals
-    /// `args-out-of-range`) or not finite.
-    pub fn from_canonical_column(col: f64, frame_column_width: i64) -> Option<Self> {
-        let x = col * frame_column_width as f64 + 0.5;
+    /// `args-out-of-range`) or not finite. Private: a caller that already has
+    /// pixels must pass a typed [`WindowX`] or [`LineX`], not re-enter through
+    /// a fake width of one.
+    fn from_canonical_column(col: f64, frame_column_width: FrameColumnWidth) -> Option<Self> {
+        let x = col * frame_column_width.px() as f64 + 0.5;
         if !(f64::from(i32::MIN) <= x && x <= f64::from(i32::MAX)) {
             return None;
         }
@@ -604,6 +644,57 @@ impl GoalX {
     /// The goal's window-relative pixel x.
     pub const fn px(self) -> i64 {
         self.0
+    }
+}
+
+/// A WINDOW-relative x: pixels from the text area's left edge, as the desired
+/// matrix produces it. This is the space of GNU `w->cursor.x` and of the
+/// published `DisplayPointSnapshot::x` (line-number gutter included), and it
+/// is CLAMPED to the window: a cursor past a truncated row's right edge sits
+/// at that row's edge.
+///
+/// The trigger of `hscroll_window_tree` reads this coordinate
+/// (src/xdisp.c:16745). The AMOUNT does not: it needs the unbounded
+/// [`LineX`]. Keeping the two distinct is what makes that mistake a type
+/// error instead of a wrong hscroll.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WindowX(i64);
+
+impl WindowX {
+    pub const fn new(px: i64) -> Self {
+        Self(px)
+    }
+
+    pub const fn px(self) -> i64 {
+        self.0
+    }
+}
+
+/// A LINE-relative x: pixels from the LOGICAL line start with no window
+/// clamp. GNU's `it.current_x` under the infinite-width walk of STEP 7
+/// (src/xdisp.c:16790-16824), with continuation widths accumulated and the
+/// line-number gutter counted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LineX(i64);
+
+impl LineX {
+    pub const fn new(px: i64) -> Self {
+        Self(px)
+    }
+
+    pub const fn px(self) -> i64 {
+        self.0
+    }
+
+    /// The line x implied by the produced matrix cursor when the unbounded
+    /// walk cannot run: `cursor.x + hscroll * FRAME_COLUMN_WIDTH`. Explicit
+    /// and named because it is the degraded path, not the STEP 7 answer.
+    pub fn from_window_x(window_x: WindowX, hscroll: i64, column_width: FrameColumnWidth) -> Self {
+        Self(
+            window_x
+                .px()
+                .saturating_add(hscroll.saturating_mul(column_width.px())),
+        )
     }
 }
 
@@ -618,7 +709,7 @@ pub struct MotionRequest {
     pub origin: LispCharPos1,
     pub rows: i64,
     /// GNU `to_x`'s canonical-column term, already converted by
-    /// [`GoalX::from_canonical_column`].
+    /// [`FrameColumnWidth::goal_x`].
     pub goal_x: Option<GoalX>,
     /// GNU `start_x`: the optional CUR-COL argument, converted by the same
     /// `window_column_x` rule (src/indent.c:2300-2304). With LINES = 0 a
@@ -628,5 +719,5 @@ pub struct MotionRequest {
     /// `FRAME_COLUMN_WIDTH` of the window's frame in pixels, 1 on a text
     /// terminal. The goal walk needs it to place the line-number gutter
     /// (`it.lnum_pixel_width`) in the same pixel space as the row stops.
-    pub column_width_px: i64,
+    pub column_width_px: FrameColumnWidth,
 }

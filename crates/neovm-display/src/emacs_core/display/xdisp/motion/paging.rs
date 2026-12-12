@@ -2300,11 +2300,8 @@ fn pick_stop_for_goal_x(
 ) -> LispCharPos1 {
     row_goal_stops(snapshot, row, LineWrap::Truncate)
         .max_by_key(|stop| {
-            (
-                stop.x <= goal_x,
-                if stop.x <= goal_x { stop.x } else { -stop.x },
-                stop.pos,
-            )
+            let x = stop.x.px();
+            (x <= goal_x, if x <= goal_x { x } else { -x }, stop.pos)
         })
         .map_or_else(
             || row.start_buffer_pos.expect("source row"),

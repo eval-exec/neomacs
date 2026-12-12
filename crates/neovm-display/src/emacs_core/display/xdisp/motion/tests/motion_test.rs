@@ -3,6 +3,7 @@
 use super::*;
 
 use crate::test_utils::motion_test_upper_layer_helpers::{eob_overlay_snapshot, row};
+use neovm_edit::emacs_core::display_metrics::FrameColumnWidth;
 
 const BUFFER_END: i64 = 302;
 
@@ -117,7 +118,7 @@ fn overlay_motion(
             rows: lines,
             goal_x: None,
             start_x: None,
-            column_width_px: 1,
+            column_width_px: FrameColumnWidth::new(1),
         },
         AccessibleCharRange::new(CharRange::from_start_len(
             CharPos0::new(0),
@@ -398,10 +399,12 @@ fn vertical_motion_covers_leading_zero_glyph_rows_matching_gnu_952() {
                 origin: LispCharPos1::new(origin),
                 rows,
                 goal_x: goal_column.map(|col| {
-                start_x: None,
-                    GoalX::from_canonical_column(col as f64, 1).expect("in-range test goal")
+                    FrameColumnWidth::new(1)
+                        .goal_x(col as f64)
+                        .expect("in-range test goal")
                 }),
-                column_width_px: 1,
+                start_x: None,
+                column_width_px: FrameColumnWidth::new(1),
             },
             accessible,
             LineWrap::WordWrap,
@@ -444,7 +447,7 @@ fn wrap_boundary_zero_glyph_gap_resolves_to_continuation_row_while_truncated_sta
         rows,
         goal_x: None,
         start_x: None,
-        column_width_px: 1,
+        column_width_px: FrameColumnWidth::new(1),
     };
 
     // Under WindowWrap / WordWrap (non-truncated): GNU `src/indent.c:2439` does
@@ -552,9 +555,13 @@ fn snapshot_target_pos_on_row_hscroll_does_not_jump_back_to_row_start() {
         window: None,
         origin: LispCharPos1::new(12),
         rows: -1,
-        goal_x: Some(GoalX::from_canonical_column(0.0, 1).expect("in-range test goal")),
+        goal_x: Some(
+            FrameColumnWidth::new(1)
+                .goal_x(0.0)
+                .expect("in-range test goal"),
+        ),
         start_x: None,
-        column_width_px: 1,
+        column_width_px: FrameColumnWidth::new(1),
     };
     let make_snapshot = |leading_skip: DisplayRowLeadingSkip| {
         let mut row0 = row(0, 1, 10);
@@ -659,9 +666,9 @@ fn goal_x_selects_the_stop_by_pixels_not_by_columns() {
             rows: 0,
             // GNU window_column_x (src/indent.c:2176-2186): 15 canonical
             // columns at an 18-px cell is to_x = 270.
-            goal_x: GoalX::from_canonical_column(15.0, 18),
+            goal_x: FrameColumnWidth::new(18).goal_x(15.0),
             start_x: None,
-            column_width_px: 18,
+            column_width_px: FrameColumnWidth::new(18),
         },
         accessible,
         LineWrap::Truncate,

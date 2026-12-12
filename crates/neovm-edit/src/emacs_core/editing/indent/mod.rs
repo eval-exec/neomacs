@@ -14,7 +14,8 @@ use crate::buffer::{
 };
 use crate::buffer::{BufferId, LispCharPos1};
 use crate::emacs_core::display_metrics::{
-    GoalX, InvisibleRunContext, LineWrap, MotionEngine, WindowGeometry, line_number_digit_width,
+    FrameColumnWidth, GoalX, InvisibleRunContext, LineWrap, LineX, MotionEngine, WindowGeometry,
+    line_number_digit_width,
 };
 use crate::emacs_core::edit_host::{EditHost, EditVariableRead};
 use crate::emacs_core::word_wrap::{WordWrapDirection, WordWrapOpportunity, WordWrapPolicy};
@@ -417,11 +418,13 @@ impl ScreenLineExtent {
     /// the goals 0, 10, 40 and 79 answer 207, 217, 247 and 286 -- every one
     /// `line-start + hscroll + goal` -- and goals past the edge saturate at
     /// 286, which is `line-start + hscroll + 79`, the OTHER term.
-    fn goal_px_in_line_space(self, goal_px: i64, column_width_px: i64) -> i64 {
-        i64::try_from(self.first_visible_col)
-            .unwrap_or(i64::MAX)
-            .saturating_mul(column_width_px)
-            .saturating_add(goal_px.max(0))
+    fn goal_px_in_line_space(self, goal: GoalX, column_width: FrameColumnWidth) -> LineX {
+        LineX::new(
+            i64::try_from(self.first_visible_col)
+                .unwrap_or(i64::MAX)
+                .saturating_mul(column_width.px())
+                .saturating_add(goal.px().max(0)),
+        )
     }
 }
 
@@ -1019,9 +1022,9 @@ pub fn vertical_motion<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult 
     expect_args_range("vertical-motion", &args, 1, 3)?;
     // First arg can be LINES (integer) or (COLS . LINES) cons pair.
     // When (COLS . LINES), move LINES then position at column COLS.
-    // The car stays a double until `GoalX::from_canonical_column` performs
-    // GNU's single `+ 0.5` rounding: a float COLS carries a sub-column pixel
-    // target that an integer column cannot represent.
+    // The car stays a double until `FrameColumnWidth::goal_x` performs GNU's
+    // single `+ 0.5` rounding: a float COLS carries a sub-column pixel target
+    // that an integer column cannot represent.
     let (goal_cols, lines): (Option<f64>, i64) = match args[0].kind() {
         ValueKind::Fixnum(n) => (None, n),
         ValueKind::Cons => {
@@ -1064,16 +1067,15 @@ pub fn vertical_motion<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult 
     // `window_column_x` (src/indent.c:2176-2186), and only inside the
     // interactive (display iterator) arm; `--batch` ignores COLS entirely
     // (src/indent.c:2280-2284).
-    let column_width_px = host
+    let column_width = host
         .frame_column_width(args.get(1).copied())
-        .unwrap_or(1)
-        .max(1);
+        .unwrap_or_else(|| FrameColumnWidth::new(1));
     let goal_x = match goal_cols {
         Some(col) if engine.honors_goal_column() => Some(canonical_goal_x(
             args.get(1).copied(),
             args[0].cons_car(),
             col,
-            column_width_px,
+            column_width,
         )?),
         _ => None,
     };
@@ -1089,7 +1091,7 @@ pub fn vertical_motion<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult 
                 args.get(1).copied(),
                 *cur_col,
                 col,
-                column_width_px,
+                column_width,
             )?)
         }
         _ => None,
@@ -1129,7 +1131,7 @@ pub fn vertical_motion<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult 
         lines,
         goal_x,
         start_x_goal,
-        column_width_px,
+        column_width,
     )? {
         let target = host
             .edit_and_vars()
@@ -1228,8 +1230,8 @@ pub fn vertical_motion<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult 
             pos,
             screen_width,
             wrap,
-            extent.goal_px_in_line_space(goal.px(), column_width_px),
-            column_width_px,
+            extent.goal_px_in_line_space(goal, column_width),
+            column_width,
         )?;
         let _ = host
             .edit_and_vars()
@@ -1266,8 +1268,8 @@ fn goal_target_on_screen_line<H: EditHost>(
     row_start: EmacsBytePos,
     screen_width: usize,
     wrap: LineWrap,
-    goal_px: i64,
-    column_width_px: i64,
+    goal: LineX,
+    column_width: FrameColumnWidth,
 ) -> Result<EmacsBytePos, Flow> {
     let point_max = match host.edit_and_vars().0.buffers.get(buffer_id) {
         Some(buf) => buf.accessible_emacs_byte_region().end(),
@@ -1276,7 +1278,7 @@ fn goal_target_on_screen_line<H: EditHost>(
     // Where this row ends, and WHY -- the reason decides whether the boundary
     // is itself a stop on this row.
     let row_end = next_screen_line_start_from(host, buffer_id, row_start, screen_width, wrap)?;
-    let goal_px = goal_px.max(0);
+    let goal_px = goal.px().max(0);
     let stop_cache = DisplayStopCache::new();
     let mut scan = row_start;
     let mut column = 0usize;
@@ -1325,7 +1327,7 @@ fn goal_target_on_screen_line<H: EditHost>(
         }
         scan = EmacsBytePos::new(advance.next_byte);
         column = column.saturating_add(advance.width);
-        x_px = x_px.saturating_add((advance.width as i64).saturating_mul(column_width_px.max(1)));
+        x_px = x_px.saturating_add((advance.width as i64).saturating_mul(column_width.px()));
     }
     // The row has one more stop than it has glyphs when the BUFFER is what
     // ended it.  GNU's walk tests `get_next_display_element` -- "Stop when ZV
@@ -1384,9 +1386,9 @@ fn canonical_goal_x(
     window: Option<Value>,
     column: Value,
     col: f64,
-    column_width_px: i64,
+    column_width: FrameColumnWidth,
 ) -> Result<GoalX, Flow> {
-    GoalX::from_canonical_column(col, column_width_px).ok_or_else(|| {
+    column_width.goal_x(col).ok_or_else(|| {
         signal(
             LispCondition::ArgsOutOfRange,
             vec![window.unwrap_or(Value::NIL), column],
@@ -1431,7 +1433,9 @@ pub fn screen_line_motion_target<H: EditHost>(
 
     // No goal column here, so the frame's canonical cell width is only carried
     // through; the resolver never reads it without a goal.
-    let column_width_px = host.frame_column_width(window).unwrap_or(1).max(1);
+    let column_width = host
+        .frame_column_width(window)
+        .unwrap_or_else(|| FrameColumnWidth::new(1));
     if let Some(snapshot_motion) = host.resolve_motion(
         current_buffer,
         window,
@@ -1439,7 +1443,7 @@ pub fn screen_line_motion_target<H: EditHost>(
         lines,
         None,
         None,
-        column_width_px,
+        column_width,
     )? {
         let target = host
             .edit_and_vars()

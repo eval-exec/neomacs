@@ -15,12 +15,12 @@ fn centered(point_col: i64, text_cols: i64, h_margin: i64, cur_hscroll: i64) -> 
     let right_edge = text_cols - h_margin;
     let screen_col = point_col - cur_hscroll;
     AutoHscrollInput {
-        cursor_x: screen_col,
-        point_x: point_col,
+        cursor_x: WindowX::new(screen_col),
+        point_x: LineX::new(point_col),
         body_px: text_cols,
         gutter_px: 0,
         h_margin_px: h_margin,
-        column_width: 1,
+        column_width: FrameColumnWidth::new(1),
         cur_hscroll,
         min_hscroll: 0,
         truncated_right: screen_col >= right_edge,
