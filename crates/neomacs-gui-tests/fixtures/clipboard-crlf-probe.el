@@ -72,6 +72,51 @@
             lines))
     lines))
 
+(defun neomacs-clipboard-crlf-probe--run-own-then-foreign (lines selection tag)
+  "Store SELECTION from Neomacs, let an external owner replace it, and read.
+TAG names the two records.  The external owner starts after Neomacs writes
+NEOMACS_CLIPBOARD_PUBLISH_READY and signals NEOMACS_CLIPBOARD_PUBLISH_DONE
+after it has published its own selection."
+  (let ((ready (or (getenv "NEOMACS_CLIPBOARD_PUBLISH_READY")
+                   (error "NEOMACS_CLIPBOARD_PUBLISH_READY is unset")))
+        (go (or (getenv "NEOMACS_CLIPBOARD_PUBLISH_DONE")
+                (error "NEOMACS_CLIPBOARD_PUBLISH_DONE is unset"))))
+    (neomacs-clipboard-crlf-probe--wait-for-focus 15.0)
+    (gui-set-selection selection "neomacs-own-kill")
+    (let ((own (gui-get-selection selection 'UTF8_STRING)))
+      (push (format "CLIPBOARD-951 %s-OWN %S"
+                    tag
+                    (if (stringp own) (append own nil) own))
+            lines))
+    (with-temp-file ready
+      (insert "ready\n"))
+    (neomacs-clipboard-crlf-probe--wait-for-file go 15.0)
+    (neomacs-clipboard-crlf-probe--wait-for-focus 15.0)
+    ;; Yield to the display loop so Winit receives the foreign selection
+    ;; offer.  The read itself must answer from the source's `cancelled`
+    ;; ownership, not from the cached own kill.
+    (sit-for 0.5)
+    (let ((after (let ((inhibit-eol-conversion t))
+                   (gui-get-selection selection 'UTF8_STRING))))
+      (push (format "CLIPBOARD-951 %s-AFTER-FOREIGN %S"
+                    tag
+                    (if (stringp after) (append after nil) after))
+            lines))
+    lines))
+
+(defun neomacs-clipboard-crlf-probe--run-primary-own (lines)
+  "Store and read PRIMARY in one process, with no external owner."
+  (neomacs-clipboard-crlf-probe--wait-for-focus 15.0)
+  (gui-set-selection 'PRIMARY "neomacs-own-primary")
+  (let ((own (gui-get-selection 'PRIMARY 'UTF8_STRING)))
+    (push (format "CLIPBOARD-951 REVIEW-PRIMARY-OWN %S"
+                  (if (stringp own) (append own nil) own))
+          lines))
+  (push (format "CLIPBOARD-951 REVIEW-PRIMARY-OWNER %S"
+                (and (gui-backend-selection-owner-p 'PRIMARY) t))
+        lines)
+  lines)
+
 (defun neomacs-clipboard-crlf-probe--run-foreign-eol (lines)
   (let* ((u8 (gui-get-selection 'CLIPBOARD 'UTF8_STRING))
          (sv (gui-selection-value))
@@ -174,6 +219,14 @@
                 (cond
                  ((equal mode "foreign-eol")
                   (neomacs-clipboard-crlf-probe--run-foreign-eol lines))
+                 ((equal mode "review-own-then-foreign")
+                  (neomacs-clipboard-crlf-probe--run-own-then-foreign
+                   lines 'CLIPBOARD "REVIEW"))
+                 ((equal mode "review-primary-own-then-foreign")
+                  (neomacs-clipboard-crlf-probe--run-own-then-foreign
+                   lines 'PRIMARY "REVIEW-PRIMARY"))
+                 ((equal mode "review-primary-own")
+                  (neomacs-clipboard-crlf-probe--run-primary-own lines))
                  ((equal mode "weston-two-reads")
                   (neomacs-clipboard-crlf-probe--run-weston-two-reads lines))
                  (t

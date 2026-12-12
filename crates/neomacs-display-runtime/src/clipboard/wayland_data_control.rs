@@ -1,17 +1,16 @@
 //! CLIPBOARD reads through the `ext-data-control-v1` protocol.
 //!
-//! Neomacs has two `wl_data_device` objects on its single Wayland
-//! connection: winit's (drag and drop) and smithay-clipboard's.  Wayland
-//! lets a client create several devices, and wlroots sends the selection to
-//! all of the focused client's devices.  Hyprland sends it only to the first
-//! device the client created, which is winit's, so smithay-clipboard's device
-//! never receives a selection offer and every read reports an empty
-//! clipboard, even while Neomacs has keyboard focus.
+//! Winit owns the only per-seat `wl_data_device`, so the native read path is
+//! the offer it snapshots on the focused seat.  That device cannot observe a
+//! selection without seat focus (#889), and some compositors route offers only
+//! to the first device a client created.  Hyprland is one: with Winit's device
+//! first, a second device would never receive an offer even while Neomacs has
+//! keyboard focus.
 //!
 //! A data-control device is not a `wl_data_device` and is not tied to
 //! keyboard focus, so it observes the selection regardless of how the
-//! compositor routes data-device offers.  The reader is used only when
-//! smithay-clipboard reports no offer; it creates one short-lived device per
+//! compositor routes data-device offers.  The reader is used only when the
+//! Winit offer is absent or retired; it creates one short-lived device per
 //! read, takes the selection the compositor sends on creation, transfers it
 //! and destroys every object it was given.
 
@@ -107,44 +106,23 @@ impl Dispatch<ext_data_control_offer_v1::ExtDataControlOfferV1, OfferMimes> for 
     }
 }
 
-/// Wayland primary-selection manager interface bound by `smithay-clipboard`
+/// Wayland primary-selection manager interface Winit binds for native PRIMARY
 /// (`smithay-client-toolkit::primary_selection::PrimarySelectionManagerState`).
+///
+/// Production routing asks Winit's `selection_supported`; this predicate
+/// documents and tests which compositors advertise the protocol.
+#[cfg(test)]
 pub(super) const PRIMARY_SELECTION_MANAGER_INTERFACE: &str =
     "zwp_primary_selection_device_manager_v1";
 
 /// Pure registry-global predicate for primary-selection support.
+#[cfg(test)]
 pub(super) fn globals_advertise_primary_selection<'a>(
     interfaces: impl IntoIterator<Item = &'a str>,
 ) -> bool {
     interfaces
         .into_iter()
         .any(|interface| interface == PRIMARY_SELECTION_MANAGER_INTERFACE)
-}
-
-/// Report whether the Wayland compositor advertises the primary-selection
-/// manager (`zwp_primary_selection_device_manager_v1`) that `smithay-clipboard`
-/// binds for native PRIMARY operations.
-///
-/// Compositors without it (such as Weston) cannot store or serve PRIMARY over
-/// Wayland; in that case `WaylandClipboard` keeps PRIMARY in process-local
-/// `PrivateSelection` state (matching GTK3 / GNU `pgtkselect.c` on the same
-/// compositor).
-///
-/// # Safety
-///
-/// `display` must be a live `wl_display` for the duration of this call.
-pub(super) unsafe fn compositor_supports_primary_selection(
-    display: NonNull<c_void>,
-) -> Result<bool, String> {
-    // SAFETY: guaranteed by the caller. A foreign backend never disconnects
-    // the display it borrows.
-    let backend = unsafe { Backend::from_foreign_display(display.as_ptr().cast()) };
-    let connection = Connection::from_backend(backend);
-    let (globals, _queue) = registry_queue_init::<ReaderState>(&connection)
-        .map_err(|err| format!("primary-selection registry probe: {err}"))?;
-    Ok(globals.contents().with_list(|list| {
-        globals_advertise_primary_selection(list.iter().map(|global| global.interface.as_str()))
-    }))
 }
 
 /// A private event queue on the shared display, bound to data-control.
@@ -176,8 +154,8 @@ impl DataControlReader {
                 Err(BindError::NotPresent | BindError::UnsupportedVersion) => return Ok(None),
             };
         // Read the first advertised seat.  Desktop compositors expose one;
-        // on a multi-seat wlroots setup this may differ from the seat
-        // smithay-clipboard last saw active.
+        // on a multi-seat wlroots setup this may differ from the seat Winit's
+        // selection devices belong to.
         let seat = globals.contents().with_list(|list| {
             list.iter()
                 .find(|global| global.interface == wl_seat::WlSeat::interface().name)

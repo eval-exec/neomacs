@@ -50,191 +50,211 @@ impl RenderApp {
         event_loop: Option<&dyn ActiveEventLoop>,
     ) {
         #[cfg(target_os = "linux")]
-        if self.handle_winit_wayland_clipboard(&command, event_loop) {
+        if let Some(reader) = self
+            .clipboard
+            .as_ref()
+            .ok()
+            .and_then(|c| c.wayland_reader())
+        {
+            self.handle_wayland_selection(command, event_loop, &reader);
             return;
         }
         match &self.clipboard {
-            Ok(clipboard) => clipboard.submit_from_event_loop(command, event_loop),
+            Ok(clipboard) => clipboard.submit(command),
             Err(err) => crate::clipboard::reject_command(command, err.clone()),
         }
     }
 
-    /// CLIPBOARD on Wayland is owned by Winit's single `wl_data_device`.
+    /// Serve one selection command on Winit's single per-seat device.
     ///
-    /// The clipboard worker cannot bind a second device, so stores, disowns,
-    /// ownership and the local-text fast path run here on the event-loop
-    /// thread. `set_clipboard` serves foreign `wl_data_source.send` requests
-    /// from Winit's non-blocking calloop writer, and `clipboard_offer()`
-    /// rounds the queue trip before snapshotting, so a foreign read forwarded
-    /// to the worker sees the current selection. PRIMARY and its worker-held
-    /// `zwp_primary_selection_device_v1` are untouched.
-    ///
-    /// Returns `true` when the command is answered here, `false` when it must
-    /// go to the worker.
+    /// Winit owns `wl_data_device` and `zwp_primary_selection_device_v1` for
+    /// the process. Stores, disowns and ownership queries must run here, on
+    /// the event-loop thread; only an incoming foreign transfer is handed to
+    /// the pipe reader.
     #[cfg(target_os = "linux")]
-    fn handle_winit_wayland_clipboard(
+    fn handle_wayland_selection(
         &mut self,
-        command: &ClipboardCommand,
+        command: ClipboardCommand,
         event_loop: Option<&dyn ActiveEventLoop>,
-    ) -> bool {
-        let Some(event_loop) = event_loop else {
-            return false;
-        };
-        match &self.clipboard {
-            Ok(clipboard) if clipboard.uses_winit_wayland_device() => {}
-            _ => return false,
+        reader: &crate::clipboard::WinitWaylandClient,
+    ) {
+        if command.is_expired() {
+            crate::clipboard::reject_command(
+                command,
+                "clipboard request expired before execution".to_owned(),
+            );
+            return;
         }
-
+        let Some(event_loop) = event_loop else {
+            crate::clipboard::reject_command(
+                command,
+                "Wayland selection command requires the event loop".to_owned(),
+            );
+            return;
+        };
         match command {
             ClipboardCommand::SetText {
-                selection: ClipboardSelection::Clipboard,
+                selection,
                 text,
                 reply,
                 ..
             } => {
-                let result = match text {
-                    Some(text) => match store_winit_clipboard(event_loop, text) {
-                        Ok(()) => {
-                            self.clipboard_local_text = Some(text.clone());
-                            Ok(())
-                        }
-                        Err(StoreOutcome::NoSeatInput) => {
-                            // Wayland forbids owning a selection without seat
-                            // input; background Lisp kills must not signal.
-                            tracing::debug!(
-                                "Wayland clipboard store skipped: no seat input serial yet"
-                            );
-                            Ok(())
-                        }
-                        Err(StoreOutcome::Failed(err)) => Err(err),
-                    },
-                    None => {
-                        self.clipboard_local_text = None;
-                        match clear_winit_clipboard(event_loop) {
-                            Ok(()) => Ok(()),
-                            Err(StoreOutcome::NoSeatInput) => {
-                                tracing::debug!(
-                                    "Wayland clipboard disown skipped: no seat input serial yet"
-                                );
-                                Ok(())
-                            }
-                            Err(StoreOutcome::Failed(err)) => Err(err),
-                        }
-                    }
-                };
+                let result = self.wayland_store_selection(event_loop, selection, text.as_deref());
                 let _ = reply.send(result);
-                true
             }
             ClipboardCommand::GetText {
-                selection: ClipboardSelection::Clipboard,
-                reply,
-                ..
+                selection, reply, ..
             } => {
-                let Some(local) = self.local_clipboard_text(event_loop) else {
-                    // Not ours (or no longer ours): read the compositor's
-                    // current offer through the worker.
-                    return false;
-                };
-                let _ = reply.send(Ok(Some(neomacs_display_protocol::SelectionValue::Decoded(
-                    local.to_owned(),
-                ))));
-                true
+                self.wayland_read_selection(event_loop, reader, selection, reply);
             }
             ClipboardCommand::GetOwnership {
-                selection: ClipboardSelection::Clipboard,
-                reply,
-                ..
+                selection, reply, ..
             } => {
-                let _ = reply.send(Ok(winit_clipboard_owner(event_loop)));
-                true
+                let _ = reply.send(Ok(self.wayland_owner(event_loop, selection)));
             }
-            _ => false,
         }
     }
 
-    /// The stored CLIPBOARD text while Winit still reports this process as the
-    /// owner. `clipboard_offer()` dispatches Winit's queue, so a foreign
-    /// takeover's `cancelled` event has cleared that ownership before it is
-    /// trusted here; a cached value cannot outlive the selection.
+    /// Store or disown `selection` through Winit. Ownership of the candidate
+    /// source comes back as a token; the text is served locally only while
+    /// that token is the reported owner.
     #[cfg(target_os = "linux")]
-    fn local_clipboard_text(&mut self, event_loop: &dyn ActiveEventLoop) -> Option<&str> {
-        if self.clipboard_local_text.is_none() {
-            return None;
+    fn wayland_store_selection(
+        &mut self,
+        event_loop: &dyn ActiveEventLoop,
+        selection: ClipboardSelection,
+        text: Option<&str>,
+    ) -> Result<(), String> {
+        use winit::data_transfer::{DataTransferSendBuilder, SendData, TypeHint};
+        use winit::platform::wayland::{ActiveEventLoopExtWayland, SelectionError};
+
+        if self.uses_private_primary(event_loop, selection) {
+            self.wayland_private_primary.store(text);
+            return Ok(());
         }
-        use winit::platform::wayland::ActiveEventLoopExtWayland;
-        // The snapshot is not used here; the call is the display sync that
-        // makes Winit's ownership state current.
-        let _ = event_loop.clipboard_offer();
-        if !matches!(event_loop.clipboard(), Ok(Some(_))) {
-            self.clipboard_local_text = None;
-            return None;
-        }
-        self.clipboard_local_text.as_deref()
-    }
-}
-
-/// Why a Winit clipboard store or disown produced no usable selection.
-#[cfg(target_os = "linux")]
-enum StoreOutcome {
-    /// The seat has no input serial yet, so Wayland forbids the request.
-    /// Background Lisp kills must not signal.
-    NoSeatInput,
-    Failed(String),
-}
-
-/// Store `text` on Winit's clipboard as the three text MIMEs Neomacs
-/// advertises. Raw UTF-8 bytes are served for every MIME, matching the
-/// previous worker source and GNU's verbatim wire bytes (#951).
-#[cfg(target_os = "linux")]
-fn store_winit_clipboard(event_loop: &dyn ActiveEventLoop, text: &str) -> Result<(), StoreOutcome> {
-    use winit::data_transfer::{DataTransferSendBuilder, TypeHint};
-
-    let bytes = text.as_bytes().to_vec();
-    let send_data = DataTransferSendBuilder::new(bytes)
-        .with_type(TypeHint::Plaintext, |bytes: &Vec<u8>, _| {
-            Some(bytes.clone())
-        })
-        .build();
-    match event_loop.set_clipboard(send_data) {
-        Ok(()) => Ok(()),
-        Err(winit::error::TransferError::NotSupported(_)) => Err(StoreOutcome::NoSeatInput),
-        Err(err) => Err(StoreOutcome::Failed(format!(
-            "Wayland clipboard store: {err}"
-        ))),
-    }
-}
-
-#[cfg(target_os = "linux")]
-fn clear_winit_clipboard(event_loop: &dyn ActiveEventLoop) -> Result<(), StoreOutcome> {
-    match event_loop.clear_clipboard() {
-        Ok(()) => Ok(()),
-        Err(winit::error::TransferError::NotSupported(_)) => Err(StoreOutcome::NoSeatInput),
-        Err(err) => Err(StoreOutcome::Failed(format!(
-            "Wayland clipboard disown: {err}"
-        ))),
-    }
-}
-
-#[cfg(target_os = "linux")]
-fn winit_clipboard_owner(
-    event_loop: &dyn ActiveEventLoop,
-) -> neomacs_display_protocol::SelectionOwner {
-    use neomacs_display_protocol::SelectionOwner;
-    use winit::platform::wayland::ActiveEventLoopExtWayland;
-
-    // Dispatch first: a foreign takeover's `cancelled` event must clear
-    // Winit's ownership before it is reported, and the same snapshot tells
-    // "another client" apart from "no selection".
-    let offer = event_loop.clipboard_offer();
-    match event_loop.clipboard() {
-        Ok(Some(_)) => SelectionOwner::ThisProcess,
-        Ok(None) => {
-            if offer.is_some() {
-                SelectionOwner::OtherProcess
-            } else {
-                SelectionOwner::None
+        let kind = wayland_selection(selection);
+        match text {
+            Some(text) => {
+                let bytes: std::sync::Arc<[u8]> = std::sync::Arc::from(text.as_bytes());
+                let send_data = DataTransferSendBuilder::new(bytes)
+                    .with_type(TypeHint::Plaintext, |bytes: &std::sync::Arc<[u8]>, _| {
+                        Some(SendData::SharedBytes(std::sync::Arc::clone(bytes)))
+                    })
+                    .build();
+                match event_loop.set_selection(kind, send_data) {
+                    Ok(token) => {
+                        self.wayland_owned_text.record(selection, token, text);
+                        Ok(())
+                    }
+                    Err(SelectionError::NoFocus) => {
+                        // Wayland forbids owning a selection without seat
+                        // input; background Lisp kills must not signal.
+                        tracing::debug!(
+                            "Wayland selection store skipped: no focused seat input serial yet"
+                        );
+                        Ok(())
+                    }
+                    Err(err) => Err(format!("Wayland selection store: {err}")),
+                }
             }
+            None => match event_loop.clear_selection(kind) {
+                Ok(_released) => {
+                    self.wayland_owned_text.clear(selection);
+                    Ok(())
+                }
+                Err(SelectionError::NoFocus) => {
+                    tracing::debug!(
+                        "Wayland selection disown skipped: no focused seat input serial yet"
+                    );
+                    Ok(())
+                }
+                Err(err) => Err(format!("Wayland selection disown: {err}")),
+            },
         }
-        Err(_) => SelectionOwner::Unknown,
+    }
+
+    /// Answer `selection` on `reply`: the stored text while this process owns
+    /// that exact source token, else the focused seat's current offer.
+    ///
+    /// Ownership is a property of this process's outgoing source, never of an
+    /// incoming offer. `selection_ownership` dispatches the events Winit
+    /// already received, so a foreign takeover's `cancelled` clears ownership
+    /// before it is trusted here. A foreign transfer completes on the reader
+    /// thread and replies to the evaluator directly; this thread never waits
+    /// for the selection owner.
+    #[cfg(target_os = "linux")]
+    fn wayland_read_selection(
+        &mut self,
+        event_loop: &dyn ActiveEventLoop,
+        reader: &crate::clipboard::WinitWaylandClient,
+        selection: ClipboardSelection,
+        reply: crossbeam_channel::Sender<
+            Result<Option<neomacs_display_protocol::SelectionValue>, String>,
+        >,
+    ) {
+        use neomacs_display_protocol::SelectionValue;
+        use winit::platform::wayland::{ActiveEventLoopExtWayland, SelectionOwnership};
+
+        if self.uses_private_primary(event_loop, selection) {
+            let _ = reply.send(Ok(self.wayland_private_primary.load_option()));
+            return;
+        }
+        let kind = wayland_selection(selection);
+        if let SelectionOwnership::Owned(token) = event_loop.selection_ownership(kind)
+            && let Some(text) = self.wayland_owned_text.text_for(selection, token)
+        {
+            let _ = reply.send(Ok(Some(SelectionValue::Decoded(text.to_owned()))));
+            return;
+        }
+        // A foreign owner, or this process's older source after a rejected
+        // candidate: read the offer the focused seat currently shows. The
+        // pipe reader owns the transfer and applies the data-control fallback
+        // for CLIPBOARD when no offer is observable.
+        let offer = event_loop.selection_offer(kind);
+        reader.start_read(selection, offer, reply);
+    }
+
+    #[cfg(target_os = "linux")]
+    fn wayland_owner(
+        &self,
+        event_loop: &dyn ActiveEventLoop,
+        selection: ClipboardSelection,
+    ) -> neomacs_display_protocol::SelectionOwner {
+        use neomacs_display_protocol::SelectionOwner;
+        use winit::platform::wayland::{ActiveEventLoopExtWayland, SelectionOwnership};
+
+        if self.uses_private_primary(event_loop, selection) {
+            return self.wayland_private_primary.owner();
+        }
+        match event_loop.selection_ownership(wayland_selection(selection)) {
+            SelectionOwnership::Owned(_) => SelectionOwner::ThisProcess,
+            SelectionOwnership::Foreign => SelectionOwner::OtherProcess,
+            SelectionOwnership::None => SelectionOwner::None,
+            SelectionOwnership::Unobservable => SelectionOwner::Unknown,
+        }
+    }
+
+    /// True when the compositor advertises no PRIMARY protocol, so PRIMARY is
+    /// process-local as in GTK3 / GNU `pgtkselect.c` on the same compositor.
+    #[cfg(target_os = "linux")]
+    fn uses_private_primary(
+        &self,
+        event_loop: &dyn ActiveEventLoop,
+        selection: ClipboardSelection,
+    ) -> bool {
+        use winit::platform::wayland::{ActiveEventLoopExtWayland, Selection};
+
+        selection == ClipboardSelection::Primary
+            && !event_loop.selection_supported(Selection::Primary)
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn wayland_selection(selection: ClipboardSelection) -> winit::platform::wayland::Selection {
+    use winit::platform::wayland::Selection;
+
+    match selection {
+        ClipboardSelection::Clipboard => Selection::Clipboard,
+        ClipboardSelection::Primary => Selection::Primary,
     }
 }

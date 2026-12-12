@@ -549,14 +549,16 @@ strip = "none"
 # exact Git revision and describe the fork branch and its patches beside it.
 # `neomacs-0.31.0-beta.5` branch (upstream v0.31.0-beta.5, b3ae1823).
 # Wayland retains inner surface size hints and owns the only per-seat
-# `wl_data_device`. It exposes the focused seat's clipboard offer via
-# `ActiveEventLoopExtWayland::clipboard_offer` (including keyboard-only
-# seats), keyed by `SeatKey` (the `wl_registry` global name); the snapshot
-# dispatches the queue first, so an offer the compositor has already sent is
-# current. `ClipboardOffer::start_receive` initiates non-blocking transfers
-# under the proxy lock so a retired offer is `ClipboardReceiveError::Retired`,
-# and `ActiveEventLoop::clear_clipboard` is the disown counterpart of
-# `set_clipboard`. X11 wakes for events buffered by concurrent XCB calls,
+# `wl_data_device` and `zwp_primary_selection_device_v1`. One typed
+# `Selection` API covers both: `selection_supported`, `selection_ownership`,
+# `selection_offer`, `set_selection` and `clear_selection` on
+# `ActiveEventLoopExtWayland`, with offers snapshotted through `SeatKey` (the
+# `wl_registry` global name). Ownership follows this process's outgoing source
+# and its `cancelled` event; a snapshot dispatches only events Winit already
+# received, so no query performs a compositor round trip.
+# `SelectionOffer::start_receive` initiates a non-blocking transfer under the
+# proxy lock, reporting a retired offer as `SelectionReceiveError::Retired`.
+# X11 wakes for events buffered by concurrent XCB calls,
 # preserves continuous XI2 units and device identity, routes connection loss
 # through the owned terminal policy, and preserves XDND source/timestamp,
 # error completion, and explicit flushes. Windows retains opt-in precision
@@ -564,7 +566,7 @@ strip = "none"
 # their backend timestamps. AppKit wakes the run loop after queuing a closure
 # and queries borderless maximize state without changing the style mask.
 # Android preserves named keys, modifier changes, and IME context transitions.
-winit = { git = "https://github.com/neomacs-deps/winit", rev = "d277356504c1637aded94ee9b9f7b9990837e092" }
+winit = { git = "https://github.com/neomacs-deps/winit", rev = "f43e80666e09f6596824238f8737304a364af860" }
 # `neomacs` branch (based on the 0.12.0 release, 1bddc226).
 # hide() pins the decoration buffer scale to 1 before detaching, so Weston does
 # not reject the coalesced state with wl_surface invalid_size at scale 2 (decorated fullscreen).

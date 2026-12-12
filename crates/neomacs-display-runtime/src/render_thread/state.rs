@@ -1069,13 +1069,17 @@ pub(super) struct RenderApp {
     /// Non-blocking handle to the clipboard worker that owns its display.
     pub(super) clipboard: Result<ClipboardService, String>,
 
-    /// Text this process last stored in Wayland CLIPBOARD. While Winit still
-    /// reports that this process owns the clipboard, a read is served from
-    /// here without a pipe round-trip, matching GNU
-    /// `pgtk_get_local_selection` (`src/pgtkselect.c:1606`). Cleared when
-    /// `clipboard()` reports another owner or on disown.
+    /// Text this process last stored on each Wayland selection, keyed by the
+    /// token Winit returned. A read is served from here only while Winit
+    /// reports that exact token as the owner, matching GNU
+    /// `pgtk_get_local_selection` (`src/pgtkselect.c:1606`).
     #[cfg(target_os = "linux")]
-    pub(super) clipboard_local_text: Option<String>,
+    pub(super) wayland_owned_text: crate::clipboard::WaylandOwnedText,
+    /// PRIMARY stand-in for compositors that advertise no primary-selection
+    /// protocol (for example Weston), matching GTK3 / GNU `pgtkselect.c` on
+    /// the same compositor.
+    #[cfg(target_os = "linux")]
+    pub(super) wayland_private_primary: crate::clipboard::PrivateSelection,
 
     pub(super) gpu: Option<RenderGpuContext>,
     pub(super) gpu_startup: Option<super::gpu_startup::PendingGpuAttempt>,
@@ -1338,7 +1342,9 @@ impl RenderApp {
             presentation_observer: crate::presentation_feedback::PresentationObserver::new(),
             clipboard: Err("clipboard is unavailable before display initialization".to_owned()),
             #[cfg(target_os = "linux")]
-            clipboard_local_text: None,
+            wayland_owned_text: Default::default(),
+            #[cfg(target_os = "linux")]
+            wayland_private_primary: Default::default(),
             gpu: None,
             gpu_startup: None,
             startup_input: None,

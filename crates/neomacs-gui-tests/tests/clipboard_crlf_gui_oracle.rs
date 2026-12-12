@@ -544,6 +544,13 @@ enum DataControlProtocol {
     WlrOnly,
 }
 
+/// Which selection an external data-control owner publishes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DataControlSelection {
+    Clipboard,
+    Primary,
+}
+
 #[derive(Default)]
 struct WlOfferMimes(Mutex<Vec<String>>);
 
@@ -551,8 +558,10 @@ struct WlExternalState {
     payload: &'static [u8],
     ext_offers: Vec<ext_data_control_offer_v1::ExtDataControlOfferV1>,
     ext_selection: Option<ext_data_control_offer_v1::ExtDataControlOfferV1>,
+    ext_primary: Option<ext_data_control_offer_v1::ExtDataControlOfferV1>,
     wlr_offers: Vec<zwlr_data_control_offer_v1::ZwlrDataControlOfferV1>,
     wlr_selection: Option<zwlr_data_control_offer_v1::ZwlrDataControlOfferV1>,
+    wlr_primary: Option<zwlr_data_control_offer_v1::ZwlrDataControlOfferV1>,
     cancelled: bool,
 }
 
@@ -584,6 +593,9 @@ impl Dispatch<ext_data_control_device_v1::ExtDataControlDeviceV1, ()> for WlExte
         match event {
             ext_data_control_device_v1::Event::DataOffer { id } => state.ext_offers.push(id),
             ext_data_control_device_v1::Event::Selection { id } => state.ext_selection = id,
+            ext_data_control_device_v1::Event::PrimarySelection { id } => {
+                state.ext_primary = id;
+            }
             _ => {}
         }
     }
@@ -593,6 +605,8 @@ impl Dispatch<ext_data_control_device_v1::ExtDataControlDeviceV1, ()> for WlExte
         ext_data_control_device_v1::ExtDataControlDeviceV1,
         [
             ext_data_control_device_v1::EVT_DATA_OFFER_OPCODE =>
+                (ext_data_control_offer_v1::ExtDataControlOfferV1, WlOfferMimes::default()),
+            ext_data_control_device_v1::EVT_PRIMARY_SELECTION_OPCODE =>
                 (ext_data_control_offer_v1::ExtDataControlOfferV1, WlOfferMimes::default()),
         ]
     );
@@ -647,6 +661,9 @@ impl Dispatch<zwlr_data_control_device_v1::ZwlrDataControlDeviceV1, ()> for WlEx
         match event {
             zwlr_data_control_device_v1::Event::DataOffer { id } => state.wlr_offers.push(id),
             zwlr_data_control_device_v1::Event::Selection { id } => state.wlr_selection = id,
+            zwlr_data_control_device_v1::Event::PrimarySelection { id } => {
+                state.wlr_primary = id;
+            }
             _ => {}
         }
     }
@@ -656,6 +673,8 @@ impl Dispatch<zwlr_data_control_device_v1::ZwlrDataControlDeviceV1, ()> for WlEx
         zwlr_data_control_device_v1::ZwlrDataControlDeviceV1,
         [
             zwlr_data_control_device_v1::EVT_DATA_OFFER_OPCODE =>
+                (zwlr_data_control_offer_v1::ZwlrDataControlOfferV1, WlOfferMimes::default()),
+            zwlr_data_control_device_v1::EVT_PRIMARY_SELECTION_OPCODE =>
                 (zwlr_data_control_offer_v1::ZwlrDataControlOfferV1, WlOfferMimes::default()),
         ]
     );
@@ -744,7 +763,12 @@ struct WaylandExternalOwner {
 }
 
 impl WaylandExternalOwner {
-    fn start(socket: PathBuf, payload: &'static [u8], protocol: DataControlProtocol) -> Self {
+    fn start(
+        socket: PathBuf,
+        payload: &'static [u8],
+        protocol: DataControlProtocol,
+        selection: DataControlSelection,
+    ) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
         let stop_thread = Arc::clone(&stop);
         let (ready_tx, ready_rx) = mpsc::channel::<Result<(), String>>();
@@ -779,7 +803,12 @@ impl WaylandExternalOwner {
                     // that previously triggered universal-newline CR stripping (#951).
                     source.offer("text/plain;charset=utf-8".to_owned());
                     source.offer("UTF8_STRING".to_owned());
-                    device.set_selection(Some(&source));
+                    match selection {
+                        DataControlSelection::Clipboard => device.set_selection(Some(&source)),
+                        DataControlSelection::Primary => {
+                            device.set_primary_selection(Some(&source));
+                        }
+                    }
                     BoundDataControlOwner::Ext {
                         manager,
                         device,
@@ -795,7 +824,12 @@ impl WaylandExternalOwner {
                     let source = manager.create_data_source(&qh, ());
                     source.offer("text/plain;charset=utf-8".to_owned());
                     source.offer("UTF8_STRING".to_owned());
-                    device.set_selection(Some(&source));
+                    match selection {
+                        DataControlSelection::Clipboard => device.set_selection(Some(&source)),
+                        DataControlSelection::Primary => {
+                            device.set_primary_selection(Some(&source));
+                        }
+                    }
                     BoundDataControlOwner::Wlr {
                         manager,
                         device,
@@ -808,8 +842,10 @@ impl WaylandExternalOwner {
                 payload,
                 ext_offers: Vec::new(),
                 ext_selection: None,
+                ext_primary: None,
                 wlr_offers: Vec::new(),
                 wlr_selection: None,
+                wlr_primary: None,
                 cancelled: false,
             };
             queue.roundtrip(&mut state).unwrap();
@@ -910,8 +946,10 @@ fn wayland_read_external_clipboard(socket: &Path, protocol: DataControlProtocol)
         payload: b"",
         ext_offers: Vec::new(),
         ext_selection: None,
+        ext_primary: None,
         wlr_offers: Vec::new(),
         wlr_selection: None,
+        wlr_primary: None,
         cancelled: false,
     };
 
@@ -1320,6 +1358,7 @@ fn clipboard_crlf_kill_ring_and_external_round_trip_on_wayland() {
         socket.clone(),
         EXTERNAL_MIXED_BYTES,
         DataControlProtocol::Auto,
+        DataControlSelection::Clipboard,
     );
     let reader_socket = socket.clone();
     let reader_ready = publish_ready.clone();
@@ -1389,7 +1428,12 @@ fn clipboard_crlf_kill_ring_and_external_round_trip_on_wayland() {
             .expect("create owned Wayland foreign-EOL scratch");
         fs::create_dir_all(&scratch).unwrap();
         let wl_records = {
-            let _ext_owner = WaylandExternalOwner::start(socket.clone(), payload, *protocol);
+            let _ext_owner = WaylandExternalOwner::start(
+                socket.clone(),
+                payload,
+                *protocol,
+                DataControlSelection::Clipboard,
+            );
             run_probe(
                 &root,
                 &scratch,
@@ -1895,5 +1939,421 @@ fn clipboard_weston_focused_offer_reads_external_selection_changes() {
         find_record(&records, "CLIPBOARD-951 WESTON-READ-2 "),
         want_2,
         "Neomacs must read the replaced external Weston selection via Winit's focused offer: {records:#?}"
+    );
+}
+
+/// B1: after this process stores CLIPBOARD and another client replaces it, a
+/// read must return the foreign selection. Ownership comes from this
+/// process's outgoing source (`cancelled`), never from an incoming offer.
+#[test]
+fn clipboard_sway_own_store_then_foreign_takeover_reads_foreign() {
+    const OWN: &str = "neomacs-own-kill";
+    const FOREIGN: &[u8] = b"sway-foreign-selection";
+
+    let root = neomacs_infra::workspace_root();
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-clip-own-sway")
+        .expect("create owned GUI scratch");
+    fs::create_dir_all(&artifacts).unwrap();
+    let (sway, socket, _keyboard) = start_own_takeover_sway(&artifacts);
+
+    let records = run_own_then_foreign_probe(
+        &root,
+        "gui-clip-own-sway-probe",
+        sway.env(),
+        &socket,
+        "review-own-then-foreign",
+        FOREIGN,
+        DataControlSelection::Clipboard,
+    );
+
+    assert_eq!(
+        find_record(&records, "CLIPBOARD-951 REVIEW-OWN "),
+        format!("CLIPBOARD-951 REVIEW-OWN {}", expected_elisp_char_list(OWN)),
+        "Neomacs must read back its own store before the takeover: {records:#?}"
+    );
+    assert_eq!(
+        find_record(&records, "CLIPBOARD-951 REVIEW-AFTER-FOREIGN "),
+        format!(
+            "CLIPBOARD-951 REVIEW-AFTER-FOREIGN {}",
+            expected_elisp_byte_list(FOREIGN)
+        ),
+        "after a foreign owner replaced CLIPBOARD, Neomacs must read the foreign text, not its stale own store: {records:#?}"
+    );
+}
+
+/// Start headless Sway with one idle virtual keyboard, which advertises
+/// `WL_SEAT_CAPABILITY_KEYBOARD` and delivers `wl_keyboard::enter` focus
+/// serials to Neomacs.
+fn start_own_takeover_sway(
+    artifacts: &Path,
+) -> (
+    neomacs_infra::display::DisplaySession,
+    PathBuf,
+    VirtualKeyboard,
+) {
+    let sway = neomacs_infra::display::start_sway(
+        &artifacts.join("sway"),
+        "output * resolution 1000x700\nxwayland disable\nseat seat0 fallback true\ndefault_border none\n",
+    )
+    .expect("start private headless sway");
+    let runtime_dir = sway
+        .env()
+        .iter()
+        .find(|(k, _)| k == "XDG_RUNTIME_DIR")
+        .map(|(_, v)| PathBuf::from(v))
+        .unwrap();
+    let wl_display = sway
+        .env()
+        .iter()
+        .find(|(k, _)| k == "WAYLAND_DISPLAY")
+        .map(|(_, v)| v.clone())
+        .unwrap();
+    let socket = runtime_dir.join(&wl_display);
+    let keyboard = VirtualKeyboard(
+        Command::new(std::env::var_os("NEOMACS_GUI_WTYPE").unwrap_or_else(|| "wtype".into()))
+            .args(["-s", "120000"])
+            .envs(sway.env().iter().map(|(k, v)| (k, v)))
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("install wtype"),
+    );
+    wait_for_seat_keyboard_capability(&socket);
+    (sway, socket, keyboard)
+}
+
+/// Run the `own store, then external takeover` probe against a Sway socket.
+fn run_own_then_foreign_probe(
+    root: &Path,
+    probe_name: &str,
+    session_env: &[(String, String)],
+    socket: &Path,
+    mode: &str,
+    foreign_payload: &'static [u8],
+    owner_selection: DataControlSelection,
+) -> Vec<String> {
+    let neo = neo_binary(root);
+    let neo_scratch =
+        neomacs_test_env::TestScratchDir::new(probe_name).expect("create owned GUI scratch");
+    fs::create_dir_all(&neo_scratch).unwrap();
+    let ready = neo_scratch.join("own.ready");
+    let go = neo_scratch.join("foreign.go");
+    let (ready_t, go_t, socket_t) = (ready.clone(), go.clone(), socket.to_path_buf());
+    let owner_thread = thread::spawn(move || {
+        wait_for_file(&ready_t, "waiting for Neomacs own store");
+        let owner = WaylandExternalOwner::start(
+            socket_t,
+            foreign_payload,
+            DataControlProtocol::Auto,
+            owner_selection,
+        );
+        fs::write(&go_t, b"go\n").expect("signal foreign takeover");
+        owner
+    });
+    let records = run_probe(
+        root,
+        &neo_scratch,
+        GuiBackend::LinuxWayland,
+        session_env,
+        neo,
+        &ProbeEnv {
+            mode,
+            probe_file: None,
+            expect_external_read: false,
+            publish_ready: Some(&ready),
+            publish_done: Some(&go),
+        },
+    );
+    let _owner = owner_thread.join().expect("foreign owner thread");
+    records
+}
+
+/// B1 for PRIMARY: the same source-ownership rule covers both selections.
+#[test]
+fn clipboard_sway_primary_own_store_then_foreign_takeover_reads_foreign() {
+    const OWN: &str = "neomacs-own-kill";
+    const FOREIGN: &[u8] = b"sway-primary-foreign";
+
+    let root = neomacs_infra::workspace_root();
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-clip-own-sway-primary")
+        .expect("create owned GUI scratch");
+    fs::create_dir_all(&artifacts).unwrap();
+    let (sway, socket, _keyboard) = start_own_takeover_sway(&artifacts);
+
+    let records = run_own_then_foreign_probe(
+        &root,
+        "gui-clip-own-sway-primary-probe",
+        sway.env(),
+        &socket,
+        "review-primary-own-then-foreign",
+        FOREIGN,
+        DataControlSelection::Primary,
+    );
+
+    assert_eq!(
+        find_record(&records, "CLIPBOARD-951 REVIEW-PRIMARY-OWN "),
+        format!(
+            "CLIPBOARD-951 REVIEW-PRIMARY-OWN {}",
+            expected_elisp_char_list(OWN)
+        ),
+        "Neomacs must read back its own PRIMARY store before the takeover: {records:#?}"
+    );
+    assert_eq!(
+        find_record(&records, "CLIPBOARD-951 REVIEW-PRIMARY-AFTER-FOREIGN "),
+        format!(
+            "CLIPBOARD-951 REVIEW-PRIMARY-AFTER-FOREIGN {}",
+            expected_elisp_byte_list(FOREIGN)
+        ),
+        "after a foreign owner replaced PRIMARY, Neomacs must read the foreign text, not its stale own store: {records:#?}"
+    );
+}
+
+/// B1 on nested Weston: the foreign owner publishes through `wl_data_device`,
+/// unmaps so Weston hands focus back to Neomacs, and Neomacs must read the
+/// foreign selection through Winit's focused offer.
+#[test]
+fn clipboard_weston_own_store_then_foreign_takeover_reads_foreign() {
+    const OWN: &str = "neomacs-own-kill";
+    const FOREIGN: &[u8] = b"weston-second-selection";
+
+    let root = neomacs_infra::workspace_root();
+    let artifacts = neomacs_test_env::TestScratchDir::bounded("gui-clip-own-weston")
+        .expect("create owned short-path GUI scratch");
+    fs::create_dir_all(&artifacts).unwrap();
+    fs::set_permissions(&artifacts, fs::Permissions::from_mode(0o700)).unwrap();
+    let runtime_dir = artifacts.to_string_lossy().into_owned();
+
+    let x11_display = neomacs_infra::display::start_local_xvfb_with_size(&artifacts, 1280, 800)
+        .expect("start private local Xvfb for nested Weston");
+    let weston_log_path = artifacts.join("weston.log");
+    let weston_log = fs::File::create(&weston_log_path).unwrap();
+    let mut weston = WestonChild(
+        Command::new(std::env::var_os("NEOMACS_GUI_WESTON").unwrap_or_else(|| "weston".into()))
+            .args([
+                "--backend=x11",
+                "--renderer=pixman",
+                "--shell=kiosk-shell.so",
+                "--no-config",
+                "--width=1000",
+                "--height=700",
+                "--socket=clipboard-weston",
+            ])
+            .envs(x11_display.env().iter().map(|(k, v)| (k, v)))
+            .env("XDG_RUNTIME_DIR", &runtime_dir)
+            .env_remove("WAYLAND_DISPLAY")
+            .stdout(weston_log.try_clone().unwrap())
+            .stderr(weston_log)
+            .spawn()
+            .expect("install Weston with X11 backend and kiosk shell"),
+    );
+
+    let socket = artifacts.join("clipboard-weston");
+    let cap = HangCap::new(Duration::from_secs(10));
+    while !socket.exists() {
+        if let Some(status) = weston.0.try_wait().unwrap() {
+            panic!(
+                "weston exited before creating socket ({status}): {}",
+                fs::read_to_string(&weston_log_path).unwrap_or_default()
+            );
+        }
+        cap.assert_not_expired("waiting for nested Weston socket");
+        thread::sleep(Duration::from_millis(25));
+    }
+
+    let window_id = {
+        let cap = HangCap::new(Duration::from_secs(10));
+        loop {
+            if let Some(id) = fs::read_to_string(&weston_log_path)
+                .unwrap_or_default()
+                .lines()
+                .find_map(|line| {
+                    line.split_once("window id ")
+                        .map(|(_, id)| id.trim().to_owned())
+                })
+            {
+                break id;
+            }
+            cap.assert_not_expired("waiting for Weston X11 window id");
+            thread::sleep(Duration::from_millis(25));
+        }
+    };
+
+    let focus_output = Command::new("xdotool")
+        .args(["windowfocus", &window_id])
+        .envs(x11_display.env().iter().map(|(k, v)| (k, v)))
+        .output()
+        .expect("install xdotool");
+    assert!(
+        focus_output.status.success(),
+        "xdotool windowfocus {window_id}: {}",
+        String::from_utf8_lossy(&focus_output.stderr)
+    );
+    wait_for_seat_keyboard_capability(&socket);
+
+    let neo_scratch = neomacs_test_env::TestScratchDir::new("gui-clip-own-weston-neo")
+        .expect("create owned GUI scratch");
+    fs::create_dir_all(&neo_scratch).unwrap();
+    let ready = neo_scratch.join("own.ready");
+    let go = neo_scratch.join("foreign.go");
+    let socket_for_owner = socket.clone();
+    let (ready_t, go_t) = (ready.clone(), go.clone());
+    let owner_thread = thread::spawn(move || {
+        wait_for_file(&ready_t, "waiting for Neomacs own Weston CLIPBOARD store");
+        let owner = WestonExternalOwner::start(socket_for_owner, FOREIGN);
+        owner.unmap_surface();
+        fs::write(&go_t, b"go\n").expect("signal foreign Weston takeover");
+        owner
+    });
+
+    let weston_env = vec![
+        ("XDG_RUNTIME_DIR".to_owned(), runtime_dir),
+        ("WAYLAND_DISPLAY".to_owned(), "clipboard-weston".to_owned()),
+    ];
+    let records = run_probe(
+        &root,
+        &neo_scratch,
+        GuiBackend::LinuxWayland,
+        &weston_env,
+        neo_binary(&root),
+        &ProbeEnv {
+            mode: "review-own-then-foreign",
+            probe_file: None,
+            expect_external_read: false,
+            publish_ready: Some(&ready),
+            publish_done: Some(&go),
+        },
+    );
+    let _owner = owner_thread.join().expect("foreign Weston owner thread");
+
+    assert_eq!(
+        find_record(&records, "CLIPBOARD-951 REVIEW-OWN "),
+        format!("CLIPBOARD-951 REVIEW-OWN {}", expected_elisp_char_list(OWN)),
+        "Neomacs must read back its own Weston store before the takeover: {records:#?}"
+    );
+    assert_eq!(
+        find_record(&records, "CLIPBOARD-951 REVIEW-AFTER-FOREIGN "),
+        format!(
+            "CLIPBOARD-951 REVIEW-AFTER-FOREIGN {}",
+            expected_elisp_byte_list(FOREIGN)
+        ),
+        "after a foreign owner replaced CLIPBOARD, Neomacs must read the foreign text, not its stale own store: {records:#?}"
+    );
+}
+
+/// Weston advertises no primary-selection protocol, so PRIMARY stays
+/// process-local as in GTK3 / GNU `pgtkselect.c` on the same compositor.
+#[test]
+fn clipboard_weston_primary_round_trips_process_locally() {
+    const OWN: &str = "neomacs-own-primary";
+
+    let root = neomacs_infra::workspace_root();
+    let artifacts = neomacs_test_env::TestScratchDir::bounded("gui-clip-own-weston-primary")
+        .expect("create owned short-path GUI scratch");
+    fs::create_dir_all(&artifacts).unwrap();
+    fs::set_permissions(&artifacts, fs::Permissions::from_mode(0o700)).unwrap();
+    let runtime_dir = artifacts.to_string_lossy().into_owned();
+
+    let x11_display = neomacs_infra::display::start_local_xvfb_with_size(&artifacts, 1280, 800)
+        .expect("start private local Xvfb for nested Weston");
+    let weston_log_path = artifacts.join("weston.log");
+    let weston_log = fs::File::create(&weston_log_path).unwrap();
+    let mut weston = WestonChild(
+        Command::new(std::env::var_os("NEOMACS_GUI_WESTON").unwrap_or_else(|| "weston".into()))
+            .args([
+                "--backend=x11",
+                "--renderer=pixman",
+                "--shell=kiosk-shell.so",
+                "--no-config",
+                "--width=1000",
+                "--height=700",
+                "--socket=clipboard-weston",
+            ])
+            .envs(x11_display.env().iter().map(|(k, v)| (k, v)))
+            .env("XDG_RUNTIME_DIR", &runtime_dir)
+            .env_remove("WAYLAND_DISPLAY")
+            .stdout(weston_log.try_clone().unwrap())
+            .stderr(weston_log)
+            .spawn()
+            .expect("install Weston with X11 backend and kiosk shell"),
+    );
+
+    let socket = artifacts.join("clipboard-weston");
+    let cap = HangCap::new(Duration::from_secs(10));
+    while !socket.exists() {
+        if let Some(status) = weston.0.try_wait().unwrap() {
+            panic!(
+                "weston exited before creating socket ({status}): {}",
+                fs::read_to_string(&weston_log_path).unwrap_or_default()
+            );
+        }
+        cap.assert_not_expired("waiting for nested Weston socket");
+        thread::sleep(Duration::from_millis(25));
+    }
+
+    let window_id = {
+        let cap = HangCap::new(Duration::from_secs(10));
+        loop {
+            if let Some(id) = fs::read_to_string(&weston_log_path)
+                .unwrap_or_default()
+                .lines()
+                .find_map(|line| {
+                    line.split_once("window id ")
+                        .map(|(_, id)| id.trim().to_owned())
+                })
+            {
+                break id;
+            }
+            cap.assert_not_expired("waiting for Weston X11 window id");
+            thread::sleep(Duration::from_millis(25));
+        }
+    };
+
+    let focus_output = Command::new("xdotool")
+        .args(["windowfocus", &window_id])
+        .envs(x11_display.env().iter().map(|(k, v)| (k, v)))
+        .output()
+        .expect("install xdotool");
+    assert!(
+        focus_output.status.success(),
+        "xdotool windowfocus {window_id}: {}",
+        String::from_utf8_lossy(&focus_output.stderr)
+    );
+    wait_for_seat_keyboard_capability(&socket);
+
+    let neo_scratch = neomacs_test_env::TestScratchDir::new("gui-clip-own-weston-primary-neo")
+        .expect("create owned GUI scratch");
+    fs::create_dir_all(&neo_scratch).unwrap();
+    let weston_env = vec![
+        ("XDG_RUNTIME_DIR".to_owned(), runtime_dir),
+        ("WAYLAND_DISPLAY".to_owned(), "clipboard-weston".to_owned()),
+    ];
+    let records = run_probe(
+        &root,
+        &neo_scratch,
+        GuiBackend::LinuxWayland,
+        &weston_env,
+        neo_binary(&root),
+        &ProbeEnv {
+            mode: "review-primary-own",
+            probe_file: None,
+            expect_external_read: false,
+            publish_ready: None,
+            publish_done: None,
+        },
+    );
+
+    assert_eq!(
+        find_record(&records, "CLIPBOARD-951 REVIEW-PRIMARY-OWN "),
+        format!(
+            "CLIPBOARD-951 REVIEW-PRIMARY-OWN {}",
+            expected_elisp_char_list(OWN)
+        ),
+        "process-local PRIMARY must round-trip its store: {records:#?}"
+    );
+    assert_eq!(
+        find_record(&records, "CLIPBOARD-951 REVIEW-PRIMARY-OWNER "),
+        "CLIPBOARD-951 REVIEW-PRIMARY-OWNER t",
+        "process-local PRIMARY must report this process as the owner: {records:#?}"
     );
 }
