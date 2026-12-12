@@ -1,11 +1,68 @@
+use std::path::{Component, Path, PathBuf};
+
 use super::*;
+
+/// Absolute root of this host: `/` on Unix, the drive prefix of `temp_dir`
+/// (`C:\`, or a UNC share) on Windows. Fixture paths are built from this root
+/// so `Path::is_absolute` holds on every host. A hardcoded `/tmp/...` is not
+/// absolute on Windows.
+fn platform_absolute_root() -> PathBuf {
+    fn prefix_of(path: &Path) -> PathBuf {
+        let mut root = PathBuf::new();
+        for component in path.components() {
+            match component {
+                Component::Prefix(_) | Component::RootDir => root.push(component),
+                _ => break,
+            }
+        }
+        root
+    }
+    let from_temp = prefix_of(&std::env::temp_dir());
+    if from_temp.is_absolute() {
+        return from_temp;
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        let from_cwd = prefix_of(&cwd);
+        if from_cwd.is_absolute() {
+            return from_cwd;
+        }
+    }
+    panic!(
+        "no platform-absolute root from temp_dir {} or the current directory",
+        std::env::temp_dir().display()
+    );
+}
+
+fn fixture(parts: &[&str]) -> PathBuf {
+    let mut path = platform_absolute_root();
+    for part in parts {
+        path.push(part);
+    }
+    assert!(
+        path.is_absolute(),
+        "fixture {} is not absolute",
+        path.display()
+    );
+    path
+}
+
+fn overlong_absolute_temp() -> PathBuf {
+    let mut path = platform_absolute_root();
+    path.push("x".repeat(80));
+    assert!(path.is_absolute(), "overlong temp root must stay absolute");
+    assert!(
+        path.as_os_str().len() > CanonicalEnvironment::MAX_TEMP_ROOT_BYTES,
+        "overlong temp root must exceed the socket budget"
+    );
+    path
+}
 
 fn oracle_env() -> CanonicalEnvironment {
     CanonicalEnvironment::new(
         CanonicalProfile::Oracle,
-        "/tmp/nv-home",
-        "/tmp/nv-tmp",
-        "/workspace/checkout",
+        fixture(&["nv-home"]),
+        fixture(&["nv-tmp"]),
+        fixture(&["workspace", "checkout"]),
     )
     .expect("oracle environment")
 }
@@ -29,23 +86,31 @@ fn oracle_profile_pins_every_host_keyed_input() {
         .map(|(name, value)| (name.to_string(), value.to_string_lossy().into_owned()))
         .collect();
     let want = [
-        ("LANG", "en_US.UTF-8"),
-        ("LC_ALL", "en_US.UTF-8"),
-        ("TZ", "America/New_York"),
-        ("HOME", "/tmp/nv-home"),
-        ("TMPDIR", "/tmp/nv-tmp"),
-        ("TMP", "/tmp/nv-tmp"),
-        ("TEMP", "/tmp/nv-tmp"),
-        ("USER", "exec"),
-        ("LOGNAME", "exec"),
-        ("NAME", ""),
-        ("HOSTNAME", "oracle-host"),
-        ("EMAIL", "exec@oracle-host"),
-        ("TERM", "dumb"),
-        ("NEOVM_ORACLE_SYSTEM_NAME", "oracle-host"),
-        ("GIT_CEILING_DIRECTORIES", "/workspace/checkout"),
+        ("LANG", "en_US.UTF-8".to_string()),
+        ("LC_ALL", "en_US.UTF-8".to_string()),
+        ("TZ", "America/New_York".to_string()),
+        ("HOME", fixture(&["nv-home"]).to_string_lossy().into_owned()),
+        (
+            "TMPDIR",
+            fixture(&["nv-tmp"]).to_string_lossy().into_owned(),
+        ),
+        ("TMP", fixture(&["nv-tmp"]).to_string_lossy().into_owned()),
+        ("TEMP", fixture(&["nv-tmp"]).to_string_lossy().into_owned()),
+        ("USER", "exec".to_string()),
+        ("LOGNAME", "exec".to_string()),
+        ("NAME", String::new()),
+        ("HOSTNAME", "oracle-host".to_string()),
+        ("EMAIL", "exec@oracle-host".to_string()),
+        ("TERM", "dumb".to_string()),
+        ("NEOVM_ORACLE_SYSTEM_NAME", "oracle-host".to_string()),
+        (
+            "GIT_CEILING_DIRECTORIES",
+            fixture(&["workspace", "checkout"])
+                .to_string_lossy()
+                .into_owned(),
+        ),
     ];
-    for (name, value) in want {
+    for (name, value) in &want {
         assert!(
             pairs
                 .iter()
@@ -75,9 +140,9 @@ fn oracle_profile_pins_every_host_keyed_input() {
 fn windows_oracle_command_removes_ambient_shell_and_eshell() {
     let environment = CanonicalEnvironment::new(
         CanonicalProfile::Oracle,
-        r"C:\tmp\nv-home",
-        r"C:\tmp\nv-tmp",
-        r"C:\workspace\checkout",
+        fixture(&["nv-home"]),
+        fixture(&["nv-tmp"]),
+        fixture(&["workspace", "checkout"]),
     )
     .expect("Windows oracle environment");
     assert_eq!(
@@ -113,14 +178,18 @@ fn windows_oracle_command_removes_ambient_shell_and_eshell() {
 
 #[test]
 fn package_and_tui_profiles_keep_their_recorded_values() {
+    let scratch = fixture(&["workspace", "case"]);
+    let workspace = fixture(&["workspace"]);
+    let runtime = fixture(&["workspace", "runtime"]);
+    let melpa = fixture(&["workspace", "target", "melpa"]);
     let package = CanonicalEnvironment::package(
-        "/tmp/mh",
-        "/long/package/case/tmp",
+        fixture(&["mh"]),
+        fixture(&["long", "package", "case", "tmp"]),
         PackagePaths {
-            scratch_root: "/workspace/case".into(),
-            workspace_root: "/workspace".into(),
-            runtime_dir: "/workspace/runtime".into(),
-            melpa_cache_root: "/workspace/target/melpa".into(),
+            scratch_root: scratch.clone(),
+            workspace_root: workspace.clone(),
+            runtime_dir: runtime.clone(),
+            melpa_cache_root: melpa.clone(),
         },
     )
     .expect("package environment");
@@ -143,27 +212,30 @@ fn package_and_tui_profiles_keep_their_recorded_values() {
             "package profile lost {name}={value:?}"
         );
     }
+    let mime = workspace.join("crates/neomacs-melpa-test-support/fixtures/mime.types");
     for (name, value) in [
-        ("XDG_RUNTIME_DIR", "/workspace/runtime"),
-        ("NEOMACS_TEST_SANDBOX_ROOT", "/workspace/case"),
-        ("NEOMACS_TEST_WORKSPACE_ROOT", "/workspace"),
-        ("NEOMACS_TEST_SCRATCH_ROOT", "/workspace/target/melpa"),
-        (
-            "MIMETYPES",
-            "/workspace/crates/neomacs-melpa-test-support/fixtures/mime.types",
-        ),
-        ("GIT_CEILING_DIRECTORIES", "/workspace"),
+        ("XDG_RUNTIME_DIR", runtime.as_os_str()),
+        ("NEOMACS_TEST_SANDBOX_ROOT", scratch.as_os_str()),
+        ("NEOMACS_TEST_WORKSPACE_ROOT", workspace.as_os_str()),
+        ("NEOMACS_TEST_SCRATCH_ROOT", melpa.as_os_str()),
+        ("MIMETYPES", mime.as_os_str()),
+        ("GIT_CEILING_DIRECTORIES", workspace.as_os_str()),
     ] {
         assert!(
             pairs
                 .iter()
-                .any(|(pinned, pinned_value)| *pinned == name
-                    && pinned_value.to_string_lossy() == value),
-            "package profile lost {name}={value:?}"
+                .any(|(pinned, pinned_value)| *pinned == name && pinned_value == value),
+            "package profile lost {name}={}",
+            Path::new(value).display()
         );
     }
-    let tui = CanonicalEnvironment::new(CanonicalProfile::Tui, "/tmp/th", "/tmp/tt", "/workspace")
-        .expect("tui environment");
+    let tui = CanonicalEnvironment::new(
+        CanonicalProfile::Tui,
+        fixture(&["th"]),
+        fixture(&["tt"]),
+        fixture(&["workspace"]),
+    )
+    .expect("tui environment");
     assert_eq!(tui.profile().locale(), "C.UTF-8");
     assert_eq!(tui.profile().full_name(), "");
 }
@@ -173,23 +245,23 @@ fn package_and_tui_profiles_keep_their_recorded_values() {
 /// its recorded (possibly deep) case root.
 #[test]
 fn temp_root_length_is_validated_only_where_sockets_bind_in_it() {
-    let long = format!("/tmp/{}", "x".repeat(80));
+    let long = overlong_absolute_temp();
     let error = CanonicalEnvironment::new(
         CanonicalProfile::Oracle,
-        "/tmp/nv-home",
-        long.as_str(),
-        "/workspace",
+        fixture(&["nv-home"]),
+        &long,
+        fixture(&["workspace"]),
     )
     .expect_err("oracle temp root must be bounded");
     assert!(matches!(error, CanonicalError::TempRootTooLong { .. }));
     CanonicalEnvironment::package(
-        "/tmp/mh",
-        long.as_str(),
+        fixture(&["mh"]),
+        &long,
         PackagePaths {
-            scratch_root: "/workspace/case".into(),
-            workspace_root: "/workspace".into(),
-            runtime_dir: "/workspace/runtime".into(),
-            melpa_cache_root: "/workspace/target/melpa".into(),
+            scratch_root: fixture(&["workspace", "case"]),
+            workspace_root: fixture(&["workspace"]),
+            runtime_dir: fixture(&["workspace", "runtime"]),
+            melpa_cache_root: fixture(&["workspace", "target", "melpa"]),
         },
     )
     .expect("package temp root is not socket-bearing");
@@ -198,9 +270,9 @@ fn temp_root_length_is_validated_only_where_sockets_bind_in_it() {
     assert!(matches!(
         CanonicalEnvironment::new(
             CanonicalProfile::Oracle,
-            "/tmp/nv-home",
+            fixture(&["nv-home"]),
             "relative/tmp",
-            "/workspace"
+            fixture(&["workspace"])
         ),
         Err(CanonicalError::NotAbsolute {
             field: "TMPDIR",
@@ -256,7 +328,7 @@ fn raw_env_refuses_a_pinned_name() {
     // The pinned value is untouched.
     assert_eq!(
         env_value(&command, "TMPDIR"),
-        Some(OsString::from("/tmp/nv-tmp"))
+        Some(fixture(&["nv-tmp"]).into_os_string())
     );
 }
 
@@ -342,18 +414,23 @@ fn raw_env_allows_unpinned_names() {
 #[test]
 fn every_profile_pair_is_a_typed_pin() {
     let package = CanonicalEnvironment::package(
-        "/tmp/mh",
-        "/tmp/mt",
+        fixture(&["mh"]),
+        fixture(&["mt"]),
         PackagePaths {
-            scratch_root: "/workspace/case".into(),
-            workspace_root: "/workspace".into(),
-            runtime_dir: "/workspace/runtime".into(),
-            melpa_cache_root: "/workspace/target/melpa".into(),
+            scratch_root: fixture(&["workspace", "case"]),
+            workspace_root: fixture(&["workspace"]),
+            runtime_dir: fixture(&["workspace", "runtime"]),
+            melpa_cache_root: fixture(&["workspace", "target", "melpa"]),
         },
     )
     .expect("package environment");
-    let tui = CanonicalEnvironment::new(CanonicalProfile::Tui, "/tmp/th", "/tmp/tt", "/workspace")
-        .expect("tui environment");
+    let tui = CanonicalEnvironment::new(
+        CanonicalProfile::Tui,
+        fixture(&["th"]),
+        fixture(&["tt"]),
+        fixture(&["workspace"]),
+    )
+    .expect("tui environment");
     for environment in [oracle_env(), package, tui] {
         for (name, _) in environment.env_pairs() {
             CanonicalPin::from_env_name(name)
@@ -522,9 +599,13 @@ fn bounded_temp_root_is_short() {
 #[cfg(unix)]
 #[test]
 fn tui_profile_pins_the_real_uid_login_so_gnu_keeps_home_init_discovery() {
-    let environment =
-        CanonicalEnvironment::new(CanonicalProfile::Tui, "/tmp/th", "/tmp/tt", "/workspace")
-            .expect("tui environment");
+    let environment = CanonicalEnvironment::new(
+        CanonicalProfile::Tui,
+        fixture(&["th"]),
+        fixture(&["tt"]),
+        fixture(&["workspace"]),
+    )
+    .expect("tui environment");
     let pairs: Vec<(String, String)> = environment
         .env_pairs()
         .into_iter()
