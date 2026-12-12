@@ -293,20 +293,14 @@ fn ensure_role_binary(editor: &Path, role_binary: &Path) -> Result<(), String> {
         return Ok(());
     }
     // The role binary is a published artifact: stage the copy and replace the
-    // destination through the shared seam (which preserves permissions).
+    // destination through the shared seam, which carries the editor's
+    // permissions onto the staged file before it is published. Mutating the
+    // destination after publication would race a reader that already opened
+    // it, so nothing is changed here afterwards.
     neomacs_atomic_publish::copy_atomically(editor, role_binary).map_err(|error| {
         format!(
             "failed to copy {} to its role name {}: {error}",
             editor.display(),
-            role_binary.display()
-        )
-    })?;
-    let permissions = fs::metadata(editor)
-        .map_err(|error| format!("failed to read {} metadata: {error}", editor.display()))?
-        .permissions();
-    fs::set_permissions(role_binary, permissions).map_err(|error| {
-        format!(
-            "failed to make the role copy {} executable: {error}",
             role_binary.display()
         )
     })?;

@@ -1318,12 +1318,10 @@ fn all_extracted_files_match(root: &Path) -> Result<bool, FixtureError> {
 }
 
 fn extract_verified_fonts(archive_path: &Path, root: &Path) -> Result<(), FixtureError> {
-    if root.exists() {
-        fs::remove_dir_all(root).map_err(|source| FixtureError::Io {
-            path: root.to_path_buf(),
-            source,
-        })?;
-    }
+    // Publish each verified font atomically into the shared cache instead of
+    // removing and re-extracting the tree in place. A lockless reader must
+    // never observe a missing or partially written font, even during a repair
+    // of a cache that failed verification.
     create_dir_all(root)?;
 
     let archive_file = File::open(archive_path).map_err(|source| FixtureError::Io {
@@ -1361,13 +1359,27 @@ fn extract_verified_fonts(archive_path: &Path, root: &Path) -> Result<(), Fixtur
             return Err(FixtureError::InvalidArchiveEntry(entry_path.into_owned()));
         }
         let destination = root.join(name);
-        let mut output = File::create(&destination).map_err(|source| FixtureError::Io {
-            path: destination.clone(),
+        let expected_sha = ARCHIVED_FONTS
+            .iter()
+            .find(|font| font.name == name)
+            .map(|font| font.sha256)
+            .expect("wanted entry names an archived font");
+        let partial = partial_download_path(&destination);
+        let mut output = File::create(&partial).map_err(|source| FixtureError::Io {
+            path: partial.clone(),
             source,
         })?;
         io::copy(&mut entry, &mut output).map_err(|source| FixtureError::Io {
-            path: destination,
+            path: partial.clone(),
             source,
+        })?;
+        drop(output);
+        verify_sha256(&partial, expected_sha)?;
+        neomacs_atomic_publish::publish_staged_path(&partial, &destination).map_err(|err| {
+            FixtureError::Io {
+                path: destination,
+                source: err.into_io_error(),
+            }
         })?;
     }
 
