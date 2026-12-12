@@ -4,13 +4,18 @@ use common::return_if_neovm_enable_oracle_proptest_not_set;
 
 include!("change_hook_contract.rs");
 
+/// The expectation's source position is the call site. `file!` inside this
+/// function is the helper itself, and `expect_test` refresh rewrites the
+/// expectation it finds at `position`.
+#[track_caller]
 fn attested(ok: &'static str) -> expect_test::Expect {
+    let caller = std::panic::Location::caller();
     // `assert_oracle_parity_expect` compares the Debug form of the transcript.
     expect_test::Expect {
         position: expect_test::Position {
-            file: file!(),
-            line: line!(),
-            column: column!(),
+            file: caller.file(),
+            line: caller.line(),
+            column: caller.column(),
         },
         data: Box::leak(format!("{ok:?}").into_boxed_str()),
         indent: false,
@@ -68,6 +73,60 @@ fn region_decode_into_read_only_buffer_keeps_previous_coding_system() {
     common::assert_oracle_parity_expect(
         REGION_DECODE_OTHER_READONLY,
         attested(REGION_DECODE_OTHER_READONLY_OK),
+    );
+}
+
+#[test]
+fn region_encode_into_read_only_buffer_restores_the_caller() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    common::assert_oracle_parity_expect(
+        REGION_ENCODE_OTHER_READONLY,
+        attested(REGION_ENCODE_OTHER_READONLY_OK),
+    );
+}
+
+#[test]
+fn string_decode_into_read_only_buffer_leaves_the_destination_current() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    common::assert_oracle_parity_expect(
+        STRING_DECODE_OTHER_READONLY,
+        attested(STRING_DECODE_OTHER_READONLY_OK),
+    );
+}
+
+#[test]
+fn mule_decode_into_read_only_buffer_leaves_the_destination_current() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    common::assert_oracle_parity_expect(
+        MULE_DECODE_OTHER_READONLY,
+        attested(MULE_DECODE_OTHER_READONLY_OK),
+    );
+}
+
+#[test]
+fn deactivate_mark_follows_the_buffer_an_after_change_hook_selects_on_decode() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    common::assert_oracle_parity_expect(
+        DEACTIVATE_MARK_SWITCH_DECODE,
+        attested(DEACTIVATE_MARK_SWITCH_DECODE_OK),
+    );
+}
+
+#[test]
+fn deactivate_mark_returns_to_the_destination_on_encode_after_a_switch() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    common::assert_oracle_parity_expect(
+        DEACTIVATE_MARK_SWITCH_ENCODE,
+        attested(DEACTIVATE_MARK_SWITCH_ENCODE_OK),
+    );
+}
+
+#[test]
+fn latin1_decode_into_other_buffer_keeps_charset_across_a_collecting_hook() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    common::assert_oracle_parity_expect(
+        GC_LATIN1_OTHER_BUFFER,
+        attested(GC_LATIN1_OTHER_BUFFER_OK),
     );
 }
 

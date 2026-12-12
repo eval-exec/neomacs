@@ -27,7 +27,10 @@ fn inserting_before_a_displayed_window_advances_its_position_caches() {
     let seed = Value::string("abcdef");
     eval.edit
         .buffers
-        .insert_lisp_string_into_buffer(buffer, seed.as_lisp_string().expect("heap string"))
+        .insert_lisp_string_into_buffer_for_fixture(
+            buffer,
+            seed.as_lisp_string().expect("heap string"),
+        )
         .expect("seed insert");
 
     let frame_id = eval

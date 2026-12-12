@@ -2066,6 +2066,17 @@ impl CodingDirection {
     fn is_encode(self) -> bool {
         matches!(self, Self::Encode)
     }
+
+    /// The edit-side role for a gap insert into another buffer.
+    ///
+    /// `CodingDirection` stays in this crate. The buffer lease only needs to
+    /// know which coding.c entry is inserting.
+    fn gap_role(self) -> neovm_edit::emacs_core::editfns::CodingGapRole {
+        match self {
+            Self::Encode => neovm_edit::emacs_core::editfns::CodingGapRole::Encode,
+            Self::Decode => neovm_edit::emacs_core::editfns::CodingGapRole::Decode,
+        }
+    }
 }
 
 /// Convert the text of a buffer region through the same context-aware codec
@@ -2123,6 +2134,7 @@ fn insert_coding_result<H: TextHost>(
     ctx: &mut H,
     buffer_id: neovm_edit::buffer::BufferId,
     text: Value,
+    role: neovm_edit::emacs_core::editfns::CodingGapRole,
 ) -> Result<(), neovm_value::error::Flow> {
     // GNU `decode_coding_object`/`encode_coding_object` set `coding->dst_multibyte`
     // from the destination buffer's `enable-multibyte-characters` (coding.c:8144-8145),
@@ -2155,6 +2167,7 @@ fn insert_coding_result<H: TextHost>(
         ctx,
         buffer_id,
         Value::heap_string(stored),
+        role,
     )
 }
 
@@ -6599,7 +6612,13 @@ fn decode_non_hook_bytes_core<H: TextHost>(
         };
         let state = &mut run.decoder_state(&mut scratch).emacs_mule;
         let (decoded, tail) = if let Some(destination) = destination {
-            let mut sink = mule_destination::Sink::begin(ctx, destination)?;
+            let leave_destination_current_on_error =
+                !matches!(destination, mule_destination::Request::FileGap { .. });
+            let mut sink = mule_destination::Sink::begin(
+                ctx,
+                destination,
+                leave_destination_current_on_error,
+            )?;
             if let Some(source) = sink.source() {
                 prepared_source = Some(source.clone());
             } else if let Some(object) = source_object {
@@ -7492,7 +7511,7 @@ fn builtin_coding_string_in_context_body<H: TextHost>(
         ));
     }
     let result_root = neovm_value::error::RetainedLispValue::from(result);
-    insert_coding_result(ctx, buffer_id, result)?;
+    insert_coding_result(ctx, buffer_id, result, direction.gap_role())?;
     // Hooks and a read-only barf must observe the previous value
     // (coding.c:9643-9644). Publish only after the insertion returns.
     if entry.reports_coding_result() {
@@ -8111,7 +8130,7 @@ pub fn decode_file_bytes_in_context<H: TextHost>(
         CodingEntry::FileGap,
         &mut run,
     )?;
-    if let Some(MuleDestination::Written(written)) = run.mule_destination.take() {
+    if let Some(MuleDestination::Written(mut written)) = run.mule_destination.take() {
         let produced_chars = run.produced_chars().unwrap_or(text.schars() as i64);
         if matches!(
             target,
@@ -8464,7 +8483,7 @@ fn builtin_coding_region<H: TextHost>(
                 ))
             } else {
                 let produced_chars = hook_produced_chars.unwrap_or(result_chars as i64);
-                insert_coding_result(ctx, buffer_id, result)?;
+                insert_coding_result(ctx, buffer_id, result, direction.gap_role())?;
                 Ok(Value::fixnum(produced_chars))
             };
             if inserted.is_ok() {

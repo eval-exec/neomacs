@@ -101,7 +101,17 @@ impl Buffer {
         self.insert_internal(text, InsertMarkerPlacement::BeforeMarkers)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn insert_lisp_string(&mut self, text: &LispString) -> TextInsertion {
+        self.insert_lisp_string_storage(text)
+    }
+
+    #[cfg(not(any(test, feature = "test-support")))]
+    pub(crate) fn insert_lisp_string(&mut self, text: &LispString) -> TextInsertion {
+        self.insert_lisp_string_storage(text)
+    }
+
+    fn insert_lisp_string_storage(&mut self, text: &LispString) -> TextInsertion {
         self.insert_lisp_string_full(
             text,
             InsertMarkerPlacement::AfterMarkers,
@@ -409,7 +419,11 @@ impl BufferManager {
             .map(|buf| buf.edit_range_for_char_range(char_range))
     }
 
-    pub fn insert_into_buffer(&mut self, id: BufferId, text: &str) -> Option<()> {
+    pub(in crate::buffer) fn insert_into_buffer_raw(
+        &mut self,
+        id: BufferId,
+        text: &str,
+    ) -> Option<()> {
         if text.is_empty() {
             return Some(());
         }
@@ -426,11 +440,17 @@ impl BufferManager {
         })
     }
 
-    /// Storage insert. Callers outside this crate go through
-    /// `ModificationLease`; the test-support widen exists so buffer-manager
-    /// tests can still reach the primitive.
-    #[cfg_attr(feature = "test-support", visibility::make(pub))]
+    /// Storage insert for `permit.buffer_id()`. The permit is the before-change
+    /// capability; callers outside this crate reach it through `ModificationLease`.
     pub(crate) fn insert_lisp_string_into_buffer(
+        &mut self,
+        permit: &crate::buffer::ModificationPermit,
+        text: &LispString,
+    ) -> Option<()> {
+        self.insert_lisp_string_into_buffer_raw(permit.buffer_id(), text)
+    }
+
+    pub(in crate::buffer) fn insert_lisp_string_into_buffer_raw(
         &mut self,
         id: BufferId,
         text: &LispString,
@@ -465,7 +485,11 @@ impl BufferManager {
         })
     }
 
-    pub fn insert_into_buffer_before_markers(&mut self, id: BufferId, text: &str) -> Option<()> {
+    pub(in crate::buffer) fn insert_into_buffer_before_markers_raw(
+        &mut self,
+        id: BufferId,
+        text: &str,
+    ) -> Option<()> {
         if text.is_empty() {
             return Some(());
         }
@@ -482,8 +506,15 @@ impl BufferManager {
         })
     }
 
-    #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn insert_lisp_string_into_buffer_before_markers(
+        &mut self,
+        permit: &crate::buffer::ModificationPermit,
+        text: &LispString,
+    ) -> Option<()> {
+        self.insert_lisp_string_into_buffer_before_markers_raw(permit.buffer_id(), text)
+    }
+
+    pub(in crate::buffer) fn insert_lisp_string_into_buffer_before_markers_raw(
         &mut self,
         id: BufferId,
         text: &LispString,
@@ -504,7 +535,7 @@ impl BufferManager {
         })
     }
 
-    pub fn delete_buffer_emacs_byte_range(
+    pub(in crate::buffer) fn delete_buffer_emacs_byte_range_raw(
         &mut self,
         id: BufferId,
         byte_range: EmacsByteRange,
@@ -513,7 +544,7 @@ impl BufferManager {
             return Some(());
         }
         let range = self.edit_range_for_buffer_emacs_byte_range(id, byte_range)?;
-        self.delete_buffer_measured_region(id, range)
+        self.delete_buffer_measured_region_raw(id, range)
     }
 
     #[cfg(test)]
@@ -526,10 +557,10 @@ impl BufferManager {
             return Some(());
         }
         let range = self.edit_range_for_buffer_char_range(id, char_range)?;
-        self.delete_buffer_measured_region(id, range)
+        self.delete_buffer_measured_region_raw(id, range)
     }
 
-    pub fn delete_buffer_measured_region(
+    pub(in crate::buffer) fn delete_buffer_measured_region_raw(
         &mut self,
         id: BufferId,
         range: TextEditRange,
@@ -569,7 +600,6 @@ impl BufferManager {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub fn replace_buffer_region_lisp_string(
         &mut self,
         id: BufferId,
@@ -580,7 +610,7 @@ impl BufferManager {
         if start > end {
             return None;
         }
-        self.replace_buffer_emacs_byte_range_lisp_string(
+        self.replace_buffer_emacs_byte_range_lisp_string_raw(
             id,
             EmacsByteRange::from_start_len(
                 EmacsBytePos::new(start),
@@ -590,7 +620,7 @@ impl BufferManager {
         )
     }
 
-    pub fn replace_buffer_emacs_byte_range_lisp_string(
+    pub(in crate::buffer) fn replace_buffer_emacs_byte_range_lisp_string_raw(
         &mut self,
         id: BufferId,
         byte_range: EmacsByteRange,
@@ -600,11 +630,11 @@ impl BufferManager {
             return None;
         }
         let range = self.edit_range_for_buffer_emacs_byte_range(id, byte_range)?;
-        self.replace_buffer_measured_region_lisp_string(id, range, text)
+        self.replace_buffer_measured_region_lisp_string_raw(id, range, text)
             .map(|_| ())
     }
 
-    pub fn replace_buffer_measured_region_lisp_string(
+    pub(in crate::buffer) fn replace_buffer_measured_region_lisp_string_raw(
         &mut self,
         id: BufferId,
         range: TextEditRange,
@@ -631,6 +661,136 @@ impl BufferManager {
                 SharedTextEditMetadata::Replace(edit),
             ))
         })
+    }
+
+    /// Insert `text` into the buffer the permit names.
+    pub fn insert_text(
+        &mut self,
+        permit: &crate::buffer::ModificationPermit,
+        text: &str,
+    ) -> Option<()> {
+        self.insert_into_buffer_raw(permit.buffer_id(), text)
+    }
+
+    /// Insert `text` before markers in the buffer the permit names.
+    pub fn insert_text_before_markers(
+        &mut self,
+        permit: &crate::buffer::ModificationPermit,
+        text: &str,
+    ) -> Option<()> {
+        self.insert_into_buffer_before_markers_raw(permit.buffer_id(), text)
+    }
+
+    /// Delete an Emacs byte range in the buffer the permit names.
+    pub fn delete_emacs_bytes(
+        &mut self,
+        permit: &crate::buffer::ModificationPermit,
+        byte_range: EmacsByteRange,
+    ) -> Option<()> {
+        self.delete_buffer_emacs_byte_range_raw(permit.buffer_id(), byte_range)
+    }
+
+    /// Delete a measured range in the buffer the permit names.
+    pub fn delete_measured(
+        &mut self,
+        permit: &crate::buffer::ModificationPermit,
+        range: TextEditRange,
+    ) -> Option<()> {
+        self.delete_buffer_measured_region_raw(permit.buffer_id(), range)
+    }
+
+    /// Replace an Emacs byte range in the buffer the permit names.
+    pub fn replace_emacs_bytes(
+        &mut self,
+        permit: &crate::buffer::ModificationPermit,
+        byte_range: EmacsByteRange,
+        text: &LispString,
+    ) -> Option<()> {
+        self.replace_buffer_emacs_byte_range_lisp_string_raw(permit.buffer_id(), byte_range, text)
+    }
+
+    /// Replace a measured range in the buffer the permit names.
+    pub fn replace_measured(
+        &mut self,
+        permit: &crate::buffer::ModificationPermit,
+        range: TextEditRange,
+        text: &LispString,
+    ) -> Option<TextExtent> {
+        self.replace_buffer_measured_region_lisp_string_raw(permit.buffer_id(), range, text)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn insert_into_buffer(&mut self, id: BufferId, text: &str) -> Option<()> {
+        let permit = crate::buffer::ModificationPermit::fixture(id);
+        self.insert_text(&permit, text)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn insert_lisp_string_into_buffer_for_fixture(
+        &mut self,
+        id: BufferId,
+        text: &LispString,
+    ) -> Option<()> {
+        let permit = crate::buffer::ModificationPermit::fixture(id);
+        self.insert_lisp_string_into_buffer(&permit, text)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn insert_into_buffer_before_markers(&mut self, id: BufferId, text: &str) -> Option<()> {
+        let permit = crate::buffer::ModificationPermit::fixture(id);
+        self.insert_text_before_markers(&permit, text)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn insert_lisp_string_into_buffer_before_markers_for_fixture(
+        &mut self,
+        id: BufferId,
+        text: &LispString,
+    ) -> Option<()> {
+        let permit = crate::buffer::ModificationPermit::fixture(id);
+        self.insert_lisp_string_into_buffer_before_markers(&permit, text)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn delete_buffer_emacs_byte_range(
+        &mut self,
+        id: BufferId,
+        byte_range: EmacsByteRange,
+    ) -> Option<()> {
+        let permit = crate::buffer::ModificationPermit::fixture(id);
+        self.delete_emacs_bytes(&permit, byte_range)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn delete_buffer_measured_region(
+        &mut self,
+        id: BufferId,
+        range: TextEditRange,
+    ) -> Option<()> {
+        let permit = crate::buffer::ModificationPermit::fixture(id);
+        self.delete_measured(&permit, range)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn replace_buffer_emacs_byte_range_lisp_string(
+        &mut self,
+        id: BufferId,
+        byte_range: EmacsByteRange,
+        text: &LispString,
+    ) -> Option<()> {
+        let permit = crate::buffer::ModificationPermit::fixture(id);
+        self.replace_emacs_bytes(&permit, byte_range, text)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn replace_buffer_measured_region_lisp_string(
+        &mut self,
+        id: BufferId,
+        range: TextEditRange,
+        text: &LispString,
+    ) -> Option<TextExtent> {
+        let permit = crate::buffer::ModificationPermit::fixture(id);
+        self.replace_measured(&permit, range, text)
     }
 
     /// Case replacement with the per-character growth retained by the casing

@@ -1366,10 +1366,12 @@ fn builtin_call_process_region_impl(
                         eval.edit.buffers.current_buffer_id().ok_or_else(|| {
                             signal("error", vec![Value::string("No current buffer")])
                         })?;
+                    let permit =
+                        neovm_edit::buffer::ModificationPermit::from_hook_decision(current_id);
                     let _ = eval
                         .edit
                         .buffers
-                        .delete_buffer_emacs_byte_range(current_id, maybe_delete_range);
+                        .delete_emacs_bytes(&permit, maybe_delete_range);
                 }
                 text
             }
@@ -1415,10 +1417,9 @@ fn builtin_call_process_region_impl(
                         eval.edit.buffers.current_buffer_id().ok_or_else(|| {
                             signal("error", vec![Value::string("No current buffer")])
                         })?;
-                    let _ = eval
-                        .edit
-                        .buffers
-                        .delete_buffer_emacs_byte_range(current_id, region);
+                    let permit =
+                        neovm_edit::buffer::ModificationPermit::from_hook_decision(current_id);
+                    let _ = eval.edit.buffers.delete_emacs_bytes(&permit, region);
                 }
 
                 text

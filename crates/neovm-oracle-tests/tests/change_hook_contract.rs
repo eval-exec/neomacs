@@ -95,20 +95,155 @@ pub const REGION_ENCODE_OTHER_CODING: &str = r#"(let ((seen nil)
 
 pub const REGION_ENCODE_OTHER_CODING_OK: &str = "OK (((b sentinel)) utf-8)";
 
-/// A read-only destination barfs after the conversion and must leave the
-/// previous `last-coding-system-used` (coding.c:9496 runs only on success).
+/// A read-only destination barfs inside `prepare_to_modify_buffer`, before
+/// `code_conversion_save` records the caller (coding.c:8147, then 8151).
+/// The error is `buffer-read-only`, the destination stays current, and
+/// `last-coding-system-used` is still the previous value (coding.c:9496
+/// runs only on success). Printed by the pinned oracle:
+/// `(buffer-read-only t sentinel)`.
 pub const REGION_DECODE_OTHER_READONLY: &str = r#"(progn
      (setq last-coding-system-used 'sentinel)
-     (let ((b (get-buffer-create " pr970-f2ro")))
-       (set-buffer b)
-       (setq buffer-read-only t)
-       (set-buffer (get-buffer-create " pr970-srcro"))
-       (erase-buffer)
-       (insert "ab")
-       (condition-case err
-           (decode-coding-region 1 3 'utf-8 b)
-         (error err))
-       (prog1 last-coding-system-used
-         (kill-buffer b))))"#;
+     (let ((b (generate-new-buffer " pr970-ro-decode")))
+       (with-current-buffer b
+         (insert "0123456789")
+         (goto-char 3)
+         (setq buffer-read-only t))
+       (with-temp-buffer
+         (insert "ab")
+         (let ((err (condition-case err
+                        (progn (decode-coding-region 1 3 'utf-8 b) 'no-error)
+                      (error (car err)))))
+           (prog1 (list err (eq (current-buffer) b) last-coding-system-used)
+             (kill-buffer b))))))"#;
 
-pub const REGION_DECODE_OTHER_READONLY_OK: &str = "OK sentinel";
+pub const REGION_DECODE_OTHER_READONLY_OK: &str = "OK (buffer-read-only t sentinel)";
+
+/// Encode records `code_conversion_save` before prepare (coding.c:8372,
+/// then 8420), so the same read-only barf restores the caller.
+/// Pinned oracle: `(buffer-read-only nil sentinel)`.
+pub const REGION_ENCODE_OTHER_READONLY: &str = r#"(progn
+     (setq last-coding-system-used 'sentinel)
+     (let ((b (generate-new-buffer " pr970-ro-encode")))
+       (with-current-buffer b
+         (insert "0123456789")
+         (goto-char 3)
+         (setq buffer-read-only t))
+       (with-temp-buffer
+         (insert "ab")
+         (let ((err (condition-case err
+                        (progn (encode-coding-region 1 3 'utf-8 b) 'no-error)
+                      (error (car err)))))
+           (prog1 (list err (eq (current-buffer) b) last-coding-system-used)
+             (kill-buffer b))))))"#;
+
+pub const REGION_ENCODE_OTHER_READONLY_OK: &str = "OK (buffer-read-only nil sentinel)";
+
+/// `decode-coding-string` into a read-only buffer uses the same decode
+/// prepare. Pinned oracle: `(buffer-read-only t sentinel)`.
+pub const STRING_DECODE_OTHER_READONLY: &str = r#"(progn
+     (setq last-coding-system-used 'sentinel)
+     (let ((b (generate-new-buffer " pr970-ro-string")))
+       (with-current-buffer b
+         (insert "0123456789")
+         (goto-char 3)
+         (setq buffer-read-only t))
+       (with-temp-buffer
+         (insert "ab")
+         (let ((err (condition-case err
+                        (progn (decode-coding-string "xy" 'utf-8 nil b) 'no-error)
+                      (error (car err)))))
+           (prog1 (list err (eq (current-buffer) b) last-coding-system-used)
+             (kill-buffer b))))))"#;
+
+pub const STRING_DECODE_OTHER_READONLY_OK: &str = "OK (buffer-read-only t sentinel)";
+
+/// emacs-mule decode uses the sink door and the same prepare-before-unwind
+/// order. Pinned oracle: `(buffer-read-only t sentinel)`.
+pub const MULE_DECODE_OTHER_READONLY: &str = r#"(progn
+     (setq last-coding-system-used 'sentinel)
+     (let ((b (generate-new-buffer " pr970-ro-mule")))
+       (with-current-buffer b
+         (insert "0123456789")
+         (goto-char 3)
+         (setq buffer-read-only t))
+       (with-temp-buffer
+         (insert "ab")
+         (let ((err (condition-case err
+                        (progn (decode-coding-region 1 3 'emacs-mule b) 'no-error)
+                      (error (car err)))))
+           (prog1 (list err (eq (current-buffer) b) last-coding-system-used)
+             (kill-buffer b))))))"#;
+
+pub const MULE_DECODE_OTHER_READONLY_OK: &str = "OK (buffer-read-only t sentinel)";
+
+/// After-change that switches buffers. Decode writes the caller's saved
+/// `deactivate-mark` into the buffer the hook left current (coding.c:8260):
+/// destination stays `t` from prepare, and the other buffer receives
+/// `callerval`. Pinned oracle: `(t callerval)`.
+pub const DEACTIVATE_MARK_SWITCH_DECODE: &str = r#"(let ((b (generate-new-buffer " pr970-d3d"))
+      (o (generate-new-buffer " pr970-d3o")))
+  (with-current-buffer o (setq deactivate-mark 'otherval))
+  (with-current-buffer b
+    (setq deactivate-mark 'dstval)
+    (add-hook 'after-change-functions (lambda (&rest _) (set-buffer o)) nil t))
+  (with-temp-buffer
+    (insert "abcd")
+    (setq deactivate-mark 'callerval)
+    (decode-coding-region 1 3 'utf-8 b)
+    (prog1 (list (buffer-local-value 'deactivate-mark b)
+                 (buffer-local-value 'deactivate-mark o))
+      (kill-buffer b)
+      (kill-buffer o))))"#;
+
+pub const DEACTIVATE_MARK_SWITCH_DECODE_OK: &str = "OK (t callerval)";
+
+/// Encode puts the destination back after after-change (coding.c:8464-8470)
+/// and then writes (8518). The hook's buffer keeps `otherval`; the
+/// destination receives `callerval`. Pinned oracle: `(callerval otherval)`.
+pub const DEACTIVATE_MARK_SWITCH_ENCODE: &str = r#"(let ((b (generate-new-buffer " pr970-d3e"))
+      (o (generate-new-buffer " pr970-d3eo")))
+  (with-current-buffer o (setq deactivate-mark 'otherval))
+  (with-current-buffer b
+    (setq deactivate-mark 'dstval)
+    (add-hook 'after-change-functions (lambda (&rest _) (set-buffer o)) nil t))
+  (with-temp-buffer
+    (insert "abcd")
+    (setq deactivate-mark 'callerval)
+    (encode-coding-region 1 3 'utf-8 b)
+    (prog1 (list (buffer-local-value 'deactivate-mark b)
+                 (buffer-local-value 'deactivate-mark o))
+      (kill-buffer b)
+      (kill-buffer o))))"#;
+
+pub const DEACTIVATE_MARK_SWITCH_ENCODE_OK: &str = "OK (callerval otherval)";
+
+/// Latin-1 decode into another buffer, with a before-change hook that
+/// forces a collection. The inserted text keeps `(charset iso-8859-1)`.
+/// The converted string is a heap object the hook can otherwise collect
+/// (precise GC, no stack scan). Pinned oracle, both the region door and
+/// the string door: `#("xéyé" 0 4 (charset iso-8859-1))`.
+pub const GC_LATIN1_OTHER_BUFFER: &str = r#"(let ((churn
+       (lambda ()
+         (let ((junk nil))
+           (dotimes (n 3) (garbage-collect))
+           (dotimes (i 200000) (push (list 'junk i) junk))
+           (garbage-collect)))))
+  (let ((run
+         (lambda (kind)
+           (let ((b (generate-new-buffer " pr970-gc")))
+             (with-current-buffer b
+               (add-hook 'before-change-functions
+                         (lambda (&rest _) (funcall churn))
+                         nil t))
+             (with-temp-buffer
+               (set-buffer-multibyte nil)
+               (insert "x\351y\351")
+               (if (eq kind 'region)
+                   (decode-coding-region 1 5 'latin-1 b)
+                 (decode-coding-string "x\351y\351" 'latin-1 nil b)))
+             (prog1 (with-current-buffer b (buffer-string))
+               (kill-buffer b))))))
+    (list (funcall run 'region) (funcall run 'string))))"#;
+
+pub const GC_LATIN1_OTHER_BUFFER_OK: &str =
+    "OK (#(\"xéyé\" 0 4 (charset iso-8859-1)) #(\"xéyé\" 0 4 (charset iso-8859-1)))";

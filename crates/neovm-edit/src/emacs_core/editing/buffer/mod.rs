@@ -3096,6 +3096,15 @@ impl PendingInsert {
         }
     }
 
+    /// Replace a string argument with the value the collector wrote back into
+    /// its root. A character is a fixnum and has no heap payload to re-read.
+    fn reread(self, rooted: Value) -> Self {
+        match self {
+            Self::Char(piece) => Self::Char(piece),
+            Self::Str(_) => Self::Str(rooted),
+        }
+    }
+
     /// The post-hook half: read the bytes and the intervals now, the way GNU's
     /// `copy_text` and `string_intervals (string)` do.
     fn materialize(self, target_multibyte: bool) -> Result<InsertPiece, Flow> {
@@ -3150,12 +3159,20 @@ fn insert_one_pending<H: EditHost>(
     // root replaces a per-property cons chain on every propertized insert.
     let piece_root_scope = host.save_specpdl_roots();
     let source_root = pending.source_root();
-    if source_root.is_heap_object() {
-        host.push_specpdl_root(source_root);
-    }
-    super::editfns::signal_before_insertion_at_emacs_byte_pos(host, insert_pos)?;
+    // Updatable slot: the collector writes the moved object back here, not
+    // into the `Value` copied onto this stack (gc visits `GcRoot` by copy).
+    let source_slot = if source_root.is_heap_object() {
+        Some(host.push_specpdl_root_slot(source_root))
+    } else {
+        None
+    };
+    let permit = super::editfns::signal_before_insertion_at_emacs_byte_pos(host, insert_pos)?;
 
-    // Past the safepoint: now read the bytes and the intervals.
+    // Past the safepoint: re-read the rooted object, then its bytes and intervals.
+    let pending = match source_slot.as_ref() {
+        Some(slot) => pending.reread(host.specpdl_root_value(slot)),
+        None => pending,
+    };
     let pieces = vec![pending.materialize(target_multibyte)?];
     let insert_extent = insert_pieces_extent(&pieces);
     if insert_extent.is_empty() {
@@ -3184,6 +3201,7 @@ fn insert_one_pending<H: EditHost>(
             vars,
             &[],
             &mut edit.buffers,
+            &permit,
             pieces,
             marker_placement,
             property_mode,
@@ -3242,6 +3260,7 @@ fn insert_pieces_in_state<'a, Vars: EditVariableRead<'a>>(
     vars: Vars,
     dynamic: &[OrderedRuntimeBindingMap],
     buffers: &mut BufferManager,
+    permit: &crate::buffer::ModificationPermit,
     pieces: Vec<InsertPiece>,
     marker_placement: InsertPieceMarkerPlacement,
     property_mode: InsertPiecePropertyMode,
@@ -3274,11 +3293,10 @@ fn insert_pieces_in_state<'a, Vars: EditVariableRead<'a>>(
             .unwrap_or((EmacsBytePos::ZERO, CharPos0::ZERO));
         match marker_placement {
             InsertPieceMarkerPlacement::AfterMarkers => {
-                let _ = buffers.insert_lisp_string_into_buffer(current_id, &piece.text);
+                let _ = buffers.insert_lisp_string_into_buffer(permit, &piece.text);
             }
             InsertPieceMarkerPlacement::BeforeMarkers => {
-                let _ =
-                    buffers.insert_lisp_string_into_buffer_before_markers(current_id, &piece.text);
+                let _ = buffers.insert_lisp_string_into_buffer_before_markers(permit, &piece.text);
             }
         }
         let inserted_end = insert_pos.add_len(EmacsByteLen::new(piece.text.sbytes()));
@@ -3324,6 +3342,7 @@ pub(crate) fn insert_string_value_in_current_buffer<'a, Vars: EditVariableRead<'
     vars: Vars,
     dynamic: &[OrderedRuntimeBindingMap],
     buffers: &mut BufferManager,
+    permit: &crate::buffer::ModificationPermit,
     value: Value,
     marker_placement: InsertPieceMarkerPlacement,
     property_mode: InsertPiecePropertyMode,
@@ -3335,6 +3354,7 @@ pub(crate) fn insert_string_value_in_current_buffer<'a, Vars: EditVariableRead<'
         vars,
         dynamic,
         buffers,
+        permit,
         vec![piece],
         marker_placement,
         property_mode,
@@ -3435,12 +3455,12 @@ pub fn builtin_insert_char<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalR
     };
     let text_extent = super::editfns::lisp_string_text_extent(&to_insert);
     let text_len = text_extent.emacs_bytes();
-    super::editfns::signal_before_text_change(host, change)?;
+    let permit = super::editfns::signal_before_text_change(host, change)?;
     {
         let (edit, _) = host.edit_and_vars();
         let _ = edit
             .buffers
-            .insert_lisp_string_into_buffer(current_id, &to_insert);
+            .insert_lisp_string_into_buffer(&permit, &to_insert);
     }
     if args.get(2).is_some_and(|value| value.is_truthy()) {
         let mode = host.symbol_mode();
@@ -3550,12 +3570,12 @@ pub fn builtin_insert_byte<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalR
     };
     let text_extent = super::editfns::lisp_string_text_extent(&to_insert);
     let text_len = text_extent.emacs_bytes();
-    super::editfns::signal_before_text_change(host, change)?;
+    let permit = super::editfns::signal_before_text_change(host, change)?;
     {
         let (edit, _) = host.edit_and_vars();
         let _ = edit
             .buffers
-            .insert_lisp_string_into_buffer(current_id, &to_insert);
+            .insert_lisp_string_into_buffer(&permit, &to_insert);
     }
     if args.get(2).is_some_and(|value| value.is_truthy()) {
         let mode = host.symbol_mode();

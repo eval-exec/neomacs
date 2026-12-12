@@ -237,19 +237,17 @@ pub(super) fn insert_default_process_buffer_payload(
                     insert_pos,
                     neovm_edit::emacs_core::editfns::lisp_string_text_extent(text),
                 )?;
-            neovm_edit::emacs_core::editfns::signal_before_text_change(eval, change)?;
+            let permit = neovm_edit::emacs_core::editfns::signal_before_text_change(eval, change)?;
             neovm_edit::emacs_core::editfns::ModificationLease::insert_storage_before_markers(
                 &mut eval.edit.buffers,
-                buffer_id,
+                &permit,
                 text,
             );
             neovm_edit::emacs_core::editfns::signal_after_text_change(eval, change)?;
         }
         DefaultProcessBufferInsertion::StatusMessage(text) => {
-            let _ = eval
-                .edit
-                .buffers
-                .insert_into_buffer_before_markers(buffer_id, text);
+            let permit = neovm_edit::buffer::ModificationPermit::from_hook_decision(buffer_id);
+            let _ = eval.edit.buffers.insert_text_before_markers(&permit, text);
         }
     }
 

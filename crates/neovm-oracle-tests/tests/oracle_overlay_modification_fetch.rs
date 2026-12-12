@@ -9,12 +9,15 @@ use common::return_if_neovm_enable_oracle_proptest_not_set;
 
 include!("change_hook_contract.rs");
 
+/// See `oracle_coding_change_hooks::attested`. Refresh must rewrite the call.
+#[track_caller]
 fn attested(ok: &'static str) -> expect_test::Expect {
+    let caller = std::panic::Location::caller();
     expect_test::Expect {
         position: expect_test::Position {
-            file: file!(),
-            line: line!(),
-            column: column!(),
+            file: caller.file(),
+            line: caller.line(),
+            column: caller.column(),
         },
         data: Box::leak(format!("{ok:?}").into_boxed_str()),
         indent: false,

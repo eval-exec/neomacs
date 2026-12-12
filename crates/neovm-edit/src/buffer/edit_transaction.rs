@@ -157,7 +157,7 @@ impl<'a> PreparedBufferEdit<'a> {
     #[inline]
     pub(crate) fn delete(self) -> Result<(), BufferEditError> {
         self.buffers
-            .delete_buffer_measured_region(self.buffer, self.range)
+            .delete_buffer_measured_region_raw(self.buffer, self.range)
             .ok_or(BufferEditError::BufferUnavailable)
     }
 
@@ -171,7 +171,7 @@ impl<'a> PreparedBufferEdit<'a> {
     #[doc(hidden)]
     pub fn replace(self, text: &LispString) -> Option<TextExtent> {
         self.buffers
-            .replace_buffer_measured_region_lisp_string(self.buffer, self.range, text)
+            .replace_buffer_measured_region_lisp_string_raw(self.buffer, self.range, text)
     }
 }
 

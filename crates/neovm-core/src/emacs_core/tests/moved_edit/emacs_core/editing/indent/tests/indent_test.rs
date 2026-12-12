@@ -206,7 +206,7 @@ fn current_column_and_indentation_handle_unibyte_raw_bytes() {
         .buffers
         .set_buffer_multibyte_flag(buffer_id, false)
         .expect("set-buffer-multibyte should accept current buffer");
-    ev.edit.buffers.insert_lisp_string_into_buffer(
+    ev.edit.buffers.insert_lisp_string_into_buffer_for_fixture(
         buffer_id,
         &neovm_value::heap_types::LispString::from_unibyte(vec![b' ', b'\t', 0xFF, b'a']),
     );
@@ -227,7 +227,7 @@ fn move_to_column_handles_unibyte_raw_byte_display_width() {
         .buffers
         .set_buffer_multibyte_flag(buffer_id, false)
         .expect("set-buffer-multibyte should accept current buffer");
-    ev.edit.buffers.insert_lisp_string_into_buffer(
+    ev.edit.buffers.insert_lisp_string_into_buffer_for_fixture(
         buffer_id,
         &neovm_value::heap_types::LispString::from_unibyte(vec![b' ', b'\t', 0xFF, b'a']),
     );

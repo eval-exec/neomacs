@@ -458,7 +458,10 @@ fn encode_coding_string_buffer_destination_inserts_without_moving_point() {
         .create_buffer("*encode-coding-string-dest*");
     eval.edit
         .buffers
-        .insert_lisp_string_into_buffer(dest, &neovm_value::heap_types::LispString::from_utf8("XY"))
+        .insert_lisp_string_into_buffer_for_fixture(
+            dest,
+            &neovm_value::heap_types::LispString::from_utf8("XY"),
+        )
         .expect("insert destination seed");
     eval.edit
         .buffers
@@ -696,7 +699,7 @@ fn encode_coding_region_destination_t_returns_encoded_string() {
         .expect("current buffer");
     eval.edit
         .buffers
-        .insert_lisp_string_into_buffer(
+        .insert_lisp_string_into_buffer_for_fixture(
             current,
             &neovm_value::heap_types::LispString::from_utf8("é"),
         )
@@ -740,7 +743,7 @@ fn decode_coding_region_replaces_current_region() {
         .expect("current buffer");
     eval.edit
         .buffers
-        .insert_lisp_string_into_buffer(
+        .insert_lisp_string_into_buffer_for_fixture(
             current,
             &neovm_value::heap_types::LispString::from_utf8("a\r\nb"),
         )
@@ -790,7 +793,7 @@ fn decode_coding_region_into_unibyte_buffer_stores_internal_bytes() {
     // Raw GB2312 bytes for 一 (U+4E00).
     eval.edit
         .buffers
-        .insert_lisp_string_into_buffer(
+        .insert_lisp_string_into_buffer_for_fixture(
             current,
             &neovm_value::heap_types::LispString::from_unibyte(vec![0xd2, 0xbb]),
         )

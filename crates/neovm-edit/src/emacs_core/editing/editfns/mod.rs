@@ -10,8 +10,8 @@
 
 use crate::buffer::overlay::OverlayModificationHook;
 use crate::buffer::{
-    Buffer, BufferManager, CharLen, EmacsByteLen, EmacsBytePos, EmacsByteRange, LispCharPos1,
-    TextChange, TextEditRange, TextExtent,
+    Buffer, BufferManager, CharLen, CharPos0, EmacsByteLen, EmacsBytePos, EmacsByteRange,
+    LispCharPos1, ModificationPermit, TextChange, TextEditRange, TextExtent,
 };
 use crate::emacs_core::edit_host::EditVariableRead;
 use neovm_value::error::LispCondition;
@@ -24,7 +24,9 @@ use strum::IntoStaticStr;
 
 mod text_edit;
 #[doc(hidden)]
-pub use text_edit::{DeletedText, PendingTextEdit, RemeasureRule, delete_text_range};
+pub use text_edit::{
+    DeletedText, PendingTextEdit, PreparedTextEditSession, RemeasureRule, delete_text_range,
+};
 
 // ---------------------------------------------------------------------------
 // Argument helpers
@@ -263,11 +265,14 @@ pub fn replace_buffer_emacs_byte_range_lisp_string_rooted<
     )?;
     let pending = PendingTextEdit::new(range, RemeasureRule::ReplaceRange);
     let roots = host.save_specpdl_roots();
-    host.push_specpdl_root(replacement);
+    // `Value` is `Copy`. The word we still hold is not the slot a moving
+    // collector updates, so the borrow is taken from the slot after prepare.
+    let replacement_slot = host.push_specpdl_root_slot(replacement);
     let result = (|| {
         let Some(prepared) = pending.prepare(host)? else {
             return Ok(());
         };
+        let replacement = host.specpdl_root_value(&replacement_slot);
         let replacement = replacement.as_lisp_string().ok_or_else(|| {
             signal(
                 LispCondition::WrongTypeArgument,
@@ -639,17 +644,36 @@ fn run_preserving_change_start<H: crate::emacs_core::edit_host::EditHost>(
         })
 }
 
+/// Start position after before-change, plus the permit for the buffer that
+/// was current when preparation returned. `permit` is `None` only when no
+/// buffer is current.
+pub(super) struct PreparedBufferChange {
+    pub(super) start: CharPos0,
+    pub(super) permit: Option<ModificationPermit>,
+}
+
+fn finish_prepare(
+    start: CharPos0,
+    buffer_id: Option<crate::buffer::BufferId>,
+) -> PreparedBufferChange {
+    PreparedBufferChange {
+        start,
+        permit: buffer_id.map(ModificationPermit::minted),
+    }
+}
+
 /// GNU buffer-modification preparation, with an explicit distinction between
 /// character input consumed by Tree-sitter and property-only modifications.
 /// `range` is measured in the current buffer; its 1-based character positions
 /// are what the Lisp hooks receive. Returns the change's start after the
-/// callbacks ran (moved only for `ChangeStartPolicy::Preserved`).
+/// callbacks ran (moved only for `ChangeStartPolicy::Preserved`), and the
+/// permit for the buffer that is still current.
 fn prepare_buffer_change<H: crate::emacs_core::edit_host::EditHost>(
     host: &mut H,
     range: TextEditRange,
     kind: BufferChangeKind,
     start_policy: ChangeStartPolicy,
-) -> Result<crate::buffer::CharPos0, Flow> {
+) -> Result<PreparedBufferChange, Flow> {
     // GNU `prepare_to_modify_buffer_1` (insdel.c): the *first* action is
     // `Fbarf_if_buffer_read_only`, which signals `buffer-read-only` when the
     // buffer's `read-only' flag is set (and `inhibit-read-only' is nil) BEFORE
@@ -686,7 +710,7 @@ fn prepare_buffer_change<H: crate::emacs_core::edit_host::EditHost>(
     }
 
     let Some(current_id) = host.edit_and_vars().0.buffers.current_buffer_id() else {
-        return Ok(start);
+        return Ok(finish_prepare(start, None));
     };
     // GNU insdel.c:2145 publishes after undoable-change and before any
     // interval callback, including the inhibited-modification-hooks arm.
@@ -698,7 +722,7 @@ fn prepare_buffer_change<H: crate::emacs_core::edit_host::EditHost>(
     }
 
     if inhibit_modification_hooks(host) {
-        return Ok(start);
+        return Ok(finish_prepare(start, Some(current_id)));
     }
 
     // GNU `prepare_to_modify_buffer_1` locks a clean file-visiting base buffer
@@ -715,7 +739,7 @@ fn prepare_buffer_change<H: crate::emacs_core::edit_host::EditHost>(
     }
     let range = live.refresh(&host.edit_and_vars().0.buffers);
     let Some(current_id) = host.edit_and_vars().0.buffers.current_buffer_id() else {
-        return Ok(start);
+        return Ok(finish_prepare(start, None));
     };
 
     // GNU preserves FROM around `verify_interval_modification` only when the
@@ -745,7 +769,7 @@ fn prepare_buffer_change<H: crate::emacs_core::edit_host::EditHost>(
     }
     let range = live.refresh(&host.edit_and_vars().0.buffers);
     let Some(current_id) = host.edit_and_vars().0.buffers.current_buffer_id() else {
-        return Ok(start);
+        return Ok(finish_prepare(start, None));
     };
     if before_change_hooks_quiet(host, current_id) {
         host.edit_and_vars().0.last_overlay_modification_hooks = Vec::new();
@@ -757,7 +781,7 @@ fn prepare_buffer_change<H: crate::emacs_core::edit_host::EditHost>(
         run_before_change_hooks(host, current_id, range)?;
     }
     deactivate_mark_after_preparing_change(host)?;
-    Ok(start)
+    Ok(finish_prepare(start, Some(current_id)))
 }
 
 /// True when no before-change callback can run: no first-change hook due,
@@ -872,14 +896,16 @@ fn run_before_change_hooks<H: crate::emacs_core::edit_host::EditHost>(
 pub fn signal_before_text_change<H: crate::emacs_core::edit_host::EditHost>(
     host: &mut H,
     change: TextChange,
-) -> Result<(), Flow> {
-    prepare_buffer_change(
+) -> Result<ModificationPermit, Flow> {
+    let prepared = prepare_buffer_change(
         host,
         change.old_range(),
         BufferChangeKind::Characters,
         ChangeStartPolicy::Fixed,
-    )
-    .map(|_| ())
+    )?;
+    prepared
+        .permit
+        .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))
 }
 
 /// The before-change signal for an insertion, which needs a POSITION and not a
@@ -900,7 +926,7 @@ pub fn signal_before_text_change<H: crate::emacs_core::edit_host::EditHost>(
 pub fn signal_before_insertion_at_emacs_byte_pos<H: crate::emacs_core::edit_host::EditHost>(
     host: &mut H,
     byte_pos: EmacsBytePos,
-) -> Result<(), Flow> {
+) -> Result<ModificationPermit, Flow> {
     // Insertions happen at point, whose character position the buffer keeps
     // beside its byte position, so this is not a text walk.
     let char_pos = host
@@ -908,16 +934,18 @@ pub fn signal_before_insertion_at_emacs_byte_pos<H: crate::emacs_core::edit_host
         .0
         .buffers
         .current_buffer()
-        .map_or(crate::buffer::CharPos0::ZERO, |buf| {
+        .map_or(CharPos0::ZERO, |buf| {
             buf.emacs_byte_pos_to_char_pos_clamped(byte_pos)
         });
-    prepare_buffer_change(
+    let prepared = prepare_buffer_change(
         host,
         TextEditRange::empty_at(byte_pos, char_pos),
         BufferChangeKind::Characters,
         ChangeStartPolicy::Fixed,
-    )
-    .map(|_| ())
+    )?;
+    prepared
+        .permit
+        .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))
 }
 
 /// The empty-read cleanup GNU records immediately before file insertion
@@ -978,13 +1006,13 @@ pub(crate) fn signal_before_property_change<H: crate::emacs_core::edit_host::Edi
     host: &mut H,
     change: TextChange,
 ) -> Result<(), Flow> {
-    prepare_buffer_change(
+    let _prepared = prepare_buffer_change(
         host,
         change.old_range(),
         BufferChangeKind::PropertiesOnly,
         ChangeStartPolicy::Fixed,
-    )
-    .map(|_| ())
+    )?;
+    Ok(())
 }
 
 #[inline(always)]
@@ -1348,6 +1376,20 @@ pub(crate) fn signal_after_property_change<H: crate::emacs_core::edit_host::Edit
     )
 }
 
+/// Which coding-object entry is inserting into another buffer.
+///
+/// Decode and encode disagree about two observable things: which buffer
+/// receives the caller's saved `deactivate-mark`, and whether a read-only
+/// error inside `prepare_to_modify_buffer` leaves the destination current.
+/// The text crate's `CodingDirection` stays there; this is the edit-side role.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CodingGapRole {
+    /// `decode_coding_object` (coding.c:8065).
+    Decode,
+    /// `encode_coding_object` (coding.c:8298).
+    Encode,
+}
+
 /// One GNU buffer-text modification.
 ///
 /// The lease owns the change range for the before-change phase: the
@@ -1356,8 +1398,11 @@ pub(crate) fn signal_after_property_change<H: crate::emacs_core::edit_host::Edit
 /// (insdel.c:2310-2361). `insert_coding_gap` is `prepare_to_modify_buffer
 /// (PT, PT, NULL)`, then `insert_from_gap` (point stays on the post-callback
 /// insertion position), then `signal_after_change`. Coding reads
-/// `deactivate-mark` in the caller's buffer at entry and writes that value
-/// into the destination (coding.c:8081, 8260, 8314, 8518).
+/// `deactivate-mark` in the caller's buffer at entry. Decode writes that
+/// saved value into whatever buffer after-change left current
+/// (coding.c:8173, then 8260, with no `set_buffer` between them). Encode
+/// puts the destination back first (coding.c:8464-8470) and writes at
+/// :8518. [`CodingGapRole`] is that difference.
 pub struct ModificationLease {
     buffer_id: crate::buffer::BufferId,
     /// Marker at the change start. `None` until PRESERVE_VALUE runs.
@@ -1437,28 +1482,45 @@ impl ModificationLease {
     /// into a different buffer. An empty string still runs both hooks and
     /// still barfs when the buffer is read-only.
     ///
-    /// `payload` is the decoded heap string as a Lisp [`Value`], not a
+    /// `payload` is the converted heap string as a Lisp [`Value`], not a
     /// `&LispString`. The before-change step below runs arbitrary Lisp, and
     /// the collector is precise with no stack scan
     /// (`neovm-core/src/tagged/CONCURRENT_GC.md` §595), so a Rust-owned
     /// `LispString` and its interval plists would not survive a
-    /// `garbage-collect` in a hook. Rooting the `Value` for the whole lease and
-    /// taking the `&LispString` only after the hooks reproduces GNU, whose C
-    /// frame is scanned conservatively (`copy_text`, insdel.c:1053;
-    /// `string_intervals`, :1093).
+    /// `garbage-collect` in a hook. The value is an updatable specpdl root
+    /// for the whole lease. `Value` is `Copy`, so the word passed in is not
+    /// the slot the collector writes back; the `&LispString` is taken from
+    /// `specpdl_root_value` after the hooks, the way GNU re-reads
+    /// `XSTRING (string)` (`copy_text`, insdel.c:1053; `string_intervals`,
+    /// :1093).
+    ///
+    /// `role` selects the two coding.c differences this insert owns. Decode
+    /// writes `deactivate-mark` into the buffer after-change left current.
+    /// Encode re-selects the destination, which this function made current
+    /// immediately before after-change, and writes there (coding.c:8464-8470,
+    /// 8518). A decode `prepare_to_modify_buffer` error is raised before
+    /// `code_conversion_save` records the caller's buffer (coding.c:8147,
+    /// then 8151), so that error leaves the destination current. Encode
+    /// records the unwind before prepare (coding.c:8372-8402, then 8420), so
+    /// every encode exit restores the caller. A decode error after prepare
+    /// has returned restores the caller too: that is the `unbind_to` at
+    /// coding.c:8261.
     pub fn insert_coding_gap<H: crate::emacs_core::edit_host::EditHost>(
         host: &mut H,
         buffer_id: crate::buffer::BufferId,
         payload: Value,
+        role: CodingGapRole,
     ) -> Result<(), Flow> {
-        // GNU reads `Vdeactivate_mark` at entry, in the caller's buffer, and
-        // writes it back with the destination current (coding.c:8081/8260,
-        // 8314/8518). Reading after the switch would store the destination's
-        // own value.
+        // GNU reads `Vdeactivate_mark` at entry, in the caller's buffer
+        // (coding.c:8081, 8314). Reading after the switch would store the
+        // destination's own value.
         let saved_mark = host.visible_variable_value_or_nil(deactivate_mark_symbol());
         let saved_current = host.edit_and_vars().0.buffers.current_buffer_id();
         let roots = host.save_specpdl_roots();
-        host.push_specpdl_root(payload);
+        let payload_slot = host.push_specpdl_root_slot(payload);
+        // Set only once prepare has returned. Decode uses it as the stand-in
+        // for "code_conversion_save has recorded the caller".
+        let mut prepare_returned = false;
         let result = (|| {
             host.set_current_buffer_unrecorded(buffer_id)?;
             let byte_pos = host
@@ -1468,7 +1530,8 @@ impl ModificationLease {
                 .get(buffer_id)
                 .map(|buffer| buffer.point_emacs_byte_pos())
                 .ok_or_else(|| signal("error", vec![Value::string("Selecting deleted buffer")]))?;
-            signal_before_insertion_at_emacs_byte_pos(host, byte_pos)?;
+            let permit = signal_before_insertion_at_emacs_byte_pos(host, byte_pos)?;
+            prepare_returned = true;
             host.set_current_buffer_unrecorded(buffer_id)?;
             let at = host
                 .edit_and_vars()
@@ -1477,17 +1540,22 @@ impl ModificationLease {
                 .get(buffer_id)
                 .map(|buffer| buffer.point_anchor())
                 .ok_or_else(|| signal("error", vec![Value::string("Selecting deleted buffer")]))?;
-            // Take the borrow after the safepoint, use it only across native
-            // storage code, and drop it before the after-change hooks run.
+            // Take the borrow after the safepoint, from the slot the collector
+            // updates, use it only across native storage code, and drop it
+            // before the after-change hooks run.
             let inserted_chars = {
-                let text = payload.as_lisp_string().ok_or_else(|| {
-                    signal("error", vec![Value::string("Selecting deleted buffer")])
+                let rooted = host.specpdl_root_value(&payload_slot);
+                let text = rooted.as_lisp_string().ok_or_else(|| {
+                    signal(
+                        LispCondition::WrongTypeArgument,
+                        vec![Value::symbol("stringp"), rooted],
+                    )
                 })?;
                 if !text.is_empty() {
                     host.edit_and_vars()
                         .0
                         .buffers
-                        .insert_lisp_string_into_buffer(buffer_id, text)
+                        .insert_lisp_string_into_buffer(&permit, text)
                         .ok_or_else(|| {
                             signal("error", vec![Value::string("Selecting deleted buffer")])
                         })?;
@@ -1512,11 +1580,21 @@ impl ModificationLease {
                 CharLen::ZERO,
                 CharLen::new(inserted_chars),
             )?;
+            if matches!(role, CodingGapRole::Encode) {
+                // Undo a hook that switched buffers before the assignment.
+                // Decode deliberately does not: the hook's buffer is the one
+                // that receives the saved value (coding.c:8260).
+                host.set_current_buffer_unrecorded(buffer_id)?;
+            }
             host.set_variable(Value::from_sym_id(deactivate_mark_symbol()), saved_mark)?;
             Ok(())
         })();
         host.restore_specpdl_roots(roots);
-        if let Some(saved) = saved_current {
+        let restore_caller = match role {
+            CodingGapRole::Encode => true,
+            CodingGapRole::Decode => prepare_returned,
+        };
+        if restore_caller && let Some(saved) = saved_current {
             host.restore_current_buffer_if_live(saved);
         }
         result
@@ -1566,14 +1644,14 @@ pub fn insert_lisp_string_with_change_hooks_in_buffer<H: crate::emacs_core::edit
             lisp_string_text_extent(text),
         )?;
 
-        signal_before_text_change(host, change)?;
+        let permit = signal_before_text_change(host, change)?;
         // A before-change function may select another buffer. The mutation and
         // after-change notification still belong to the declared edit target.
         host.set_current_buffer_unrecorded(buffer_id)?;
         host.edit_and_vars()
             .0
             .buffers
-            .insert_lisp_string_into_buffer(buffer_id, text)
+            .insert_lisp_string_into_buffer(&permit, text)
             .ok_or_else(|| signal("error", vec![Value::string("Selecting deleted buffer")]))?;
         signal_after_text_change(host, change)
     })();
@@ -2421,13 +2499,15 @@ pub fn builtin_erase_buffer<H: crate::emacs_core::edit_host::EditHost>(
         byte_range,
     )?;
     let change = TextChange::deletion(delete_range);
-    if !byte_range.is_empty() {
-        signal_before_text_change(host, change)?;
-    }
+    let permit = if !byte_range.is_empty() {
+        signal_before_text_change(host, change)?
+    } else {
+        ModificationPermit::from_hook_decision(current_id)
+    };
     // Edit phase: the read view and the edit runtime come from the one
     // disjoint-borrow pair; while `edit`/`vars` live, no host call runs.
     let (edit, vars) = host.edit_and_vars();
-    erase_buffer_impl(vars, &[], &mut edit.buffers, vec![])?;
+    erase_buffer_impl(vars, &[], &mut edit.buffers, &permit, vec![])?;
     if !byte_range.is_empty() {
         signal_after_text_change(host, change)?;
     }
@@ -2439,6 +2519,7 @@ pub(crate) fn erase_buffer_impl<'a, Vars: EditVariableRead<'a>>(
     vars: Vars,
     dynamic: &[OrderedRuntimeBindingMap],
     buffers: &mut BufferManager,
+    permit: &ModificationPermit,
     args: Vec<Value>,
 ) -> EvalResult {
     expect_args("erase-buffer", &args, 0)?;
@@ -2464,7 +2545,7 @@ pub(crate) fn erase_buffer_impl<'a, Vars: EditVariableRead<'a>>(
     if !byte_range.is_empty() {
         let delete_range =
             buffer_edit_range_for_byte_range_in_manager(buffers, current_id, byte_range)?;
-        let _ = buffers.delete_buffer_measured_region(current_id, delete_range);
+        let _ = buffers.delete_measured(permit, delete_range);
     }
     // GNU `buffer.c:2486-2487`: "Use of erase-buffer implies that the
     // future text is not really related to the past text" -- `save_length'

@@ -1257,17 +1257,17 @@ fn insert_print_lisp_string_with_hooks(
         super::editfns::lisp_string_text_extent(text),
     )?;
 
-    super::editfns::signal_before_text_change(ctx, change)?;
+    let permit = super::editfns::signal_before_text_change(ctx, change)?;
     let inserted = if before_markers {
         neovm_edit::emacs_core::editfns::ModificationLease::insert_storage_before_markers(
             &mut ctx.edit.buffers,
-            buffer_id,
+            &permit,
             text,
         )
     } else {
         neovm_edit::emacs_core::editfns::ModificationLease::insert_storage(
             &mut ctx.edit.buffers,
-            buffer_id,
+            &permit,
             text,
         )
     };
@@ -1628,7 +1628,8 @@ fn write_terpri_output(eval: &mut super::eval::Context, target: Value) -> Result
                     vec![Value::string("Output buffer no longer exists")],
                 ));
             }
-            let _ = eval.edit.buffers.insert_into_buffer(id, "\n");
+            let permit = neovm_edit::buffer::ModificationPermit::from_hook_decision(id);
+            let _ = eval.edit.buffers.insert_text(&permit, "\n");
             Ok(())
         }
         _other => {
@@ -2586,9 +2587,10 @@ pub(crate) fn finish_write_char_in_eval(
                     ));
                 }
                 let ls = neovm_value::heap_types::LispString::from_emacs_bytes(bytes);
+                let permit = neovm_edit::buffer::ModificationPermit::from_hook_decision(id);
                 let _ = neovm_edit::emacs_core::editfns::ModificationLease::insert_storage(
                     &mut eval.edit.buffers,
-                    id,
+                    &permit,
                     &ls,
                 );
             }

@@ -244,10 +244,30 @@ impl<'a> BufferManagerMut<'a> {
     }
 
     #[inline]
+    pub fn replace_contents(
+        &mut self,
+        permit: &super::ModificationPermit,
+        text: &str,
+    ) -> Option<()> {
+        self.manager.replace_contents(permit, text)
+    }
+
+    #[inline]
+    pub fn replace_contents_lisp(
+        &mut self,
+        permit: &super::ModificationPermit,
+        text: &LispString,
+    ) -> Option<()> {
+        self.manager.replace_contents_lisp(permit, text)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    #[inline]
     pub fn replace_buffer_contents(&mut self, id: BufferId, text: &str) -> Option<()> {
         self.manager.replace_buffer_contents(id, text)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     #[inline]
     pub fn replace_buffer_contents_lisp_string(
         &mut self,
@@ -534,34 +554,111 @@ impl<'a> BufferManagerMut<'a> {
     }
 
     #[inline]
-    pub fn insert_into_buffer(&mut self, id: BufferId, text: &str) -> Option<()> {
-        self.manager.insert_into_buffer(id, text)
+    pub fn insert_text(&mut self, permit: &super::ModificationPermit, text: &str) -> Option<()> {
+        self.manager.insert_text(permit, text)
     }
 
     #[inline]
     pub(crate) fn insert_lisp_string_into_buffer(
         &mut self,
-        id: BufferId,
+        permit: &super::ModificationPermit,
         text: &LispString,
     ) -> Option<()> {
-        self.manager.insert_lisp_string_into_buffer(id, text)
+        self.manager.insert_lisp_string_into_buffer(permit, text)
     }
 
     #[inline]
-    pub fn insert_into_buffer_before_markers(&mut self, id: BufferId, text: &str) -> Option<()> {
-        self.manager.insert_into_buffer_before_markers(id, text)
+    pub fn insert_text_before_markers(
+        &mut self,
+        permit: &super::ModificationPermit,
+        text: &str,
+    ) -> Option<()> {
+        self.manager.insert_text_before_markers(permit, text)
     }
 
     #[inline]
     pub(crate) fn insert_lisp_string_into_buffer_before_markers(
         &mut self,
+        permit: &super::ModificationPermit,
+        text: &LispString,
+    ) -> Option<()> {
+        self.manager
+            .insert_lisp_string_into_buffer_before_markers(permit, text)
+    }
+
+    #[inline]
+    pub fn delete_emacs_bytes(
+        &mut self,
+        permit: &super::ModificationPermit,
+        byte_range: EmacsByteRange,
+    ) -> Option<()> {
+        self.manager.delete_emacs_bytes(permit, byte_range)
+    }
+
+    #[inline]
+    pub fn delete_measured(
+        &mut self,
+        permit: &super::ModificationPermit,
+        range: TextEditRange,
+    ) -> Option<()> {
+        self.manager.delete_measured(permit, range)
+    }
+
+    #[inline]
+    pub fn replace_emacs_bytes(
+        &mut self,
+        permit: &super::ModificationPermit,
+        byte_range: EmacsByteRange,
+        text: &LispString,
+    ) -> Option<()> {
+        self.manager.replace_emacs_bytes(permit, byte_range, text)
+    }
+
+    #[inline]
+    pub fn replace_measured(
+        &mut self,
+        permit: &super::ModificationPermit,
+        range: TextEditRange,
+        text: &LispString,
+    ) -> Option<TextExtent> {
+        self.manager.replace_measured(permit, range, text)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    #[inline]
+    pub fn insert_into_buffer(&mut self, id: BufferId, text: &str) -> Option<()> {
+        self.manager.insert_into_buffer(id, text)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    #[inline]
+    pub fn insert_lisp_string_into_buffer_for_fixture(
+        &mut self,
         id: BufferId,
         text: &LispString,
     ) -> Option<()> {
         self.manager
-            .insert_lisp_string_into_buffer_before_markers(id, text)
+            .insert_lisp_string_into_buffer_for_fixture(id, text)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    #[inline]
+    pub fn insert_into_buffer_before_markers(&mut self, id: BufferId, text: &str) -> Option<()> {
+        self.manager.insert_into_buffer_before_markers(id, text)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    #[inline]
+    pub fn insert_lisp_string_into_buffer_before_markers_for_fixture(
+        &mut self,
+        id: BufferId,
+        text: &LispString,
+    ) -> Option<()> {
+        self.manager
+            .insert_lisp_string_into_buffer_before_markers_for_fixture(id, text)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
     #[inline]
     pub fn delete_buffer_emacs_byte_range(
         &mut self,
@@ -571,6 +668,7 @@ impl<'a> BufferManagerMut<'a> {
         self.manager.delete_buffer_emacs_byte_range(id, byte_range)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     #[inline]
     pub fn delete_buffer_measured_region(
         &mut self,
@@ -580,6 +678,7 @@ impl<'a> BufferManagerMut<'a> {
         self.manager.delete_buffer_measured_region(id, range)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     #[inline]
     pub fn replace_buffer_emacs_byte_range_lisp_string(
         &mut self,
@@ -591,6 +690,7 @@ impl<'a> BufferManagerMut<'a> {
             .replace_buffer_emacs_byte_range_lisp_string(id, byte_range, text)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     #[inline]
     pub fn replace_buffer_measured_region_lisp_string(
         &mut self,

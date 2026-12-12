@@ -4471,6 +4471,7 @@ pub(crate) fn builtin_replace_match_with_state_and_flags(
     args: &[Value],
     _case_symbols_as_words: bool,
     mode: neovm_value::tagged::value::SymbolMode,
+    prepared_permit: Option<&neovm_edit::buffer::ModificationPermit>,
 ) -> EvalResult {
     expect_min_args("replace-match", args, 1)?;
     if args.len() > 5 {
@@ -4659,9 +4660,20 @@ pub(crate) fn builtin_replace_match_with_state_and_flags(
         .edit_range_for_buffer_emacs_byte_range(current_id, old_byte_range)
         .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
 
+    let minted;
+    let permit = match prepared_permit {
+        Some(permit) => permit,
+        None => {
+            // The string-argument arm returned above. A buffer arm that did
+            // not come from `PendingTextEdit::prepare` is the continuation of
+            // a path that already decided not to signal before-change.
+            minted = neovm_edit::buffer::ModificationPermit::from_hook_decision(current_id);
+            &minted
+        }
+    };
     super::super::fns::replace_buffer_region_lisp_string_in_manager(
         buffers,
-        current_id,
+        permit,
         old_range,
         &replacement,
     )?;
@@ -4803,6 +4815,7 @@ pub fn builtin_replace_match(eval: &mut super::eval::Context, args: Vec<Value>) 
                         &args,
                         case_symbols_as_words,
                         symbol_mode,
+                        None,
                     );
                 }
             }
@@ -4908,6 +4921,7 @@ pub fn builtin_replace_match(eval: &mut super::eval::Context, args: Vec<Value>) 
                 &args,
                 case_symbols_as_words,
                 symbol_mode,
+                Some(prepared.permit()),
             )?;
             if let Some(mut registers) = registers_before_rebase {
                 // GNU never moves the registers for the callbacks' edits; it
@@ -4946,6 +4960,7 @@ pub fn builtin_replace_match(eval: &mut super::eval::Context, args: Vec<Value>) 
         &args,
         case_symbols_as_words,
         symbol_mode,
+        None,
     )
 }
 

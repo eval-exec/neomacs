@@ -1566,7 +1566,7 @@ pub fn builtin_json_insert<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalR
         let current_id = json_insert_target(&edit.buffers)?;
         json_insertion_at_point(&edit.buffers, current_id, &json)?.0
     };
-    signal_before_text_change(host, before_change)?;
+    let permit = signal_before_text_change(host, before_change)?;
     // GNU `Fjson_insert` works on the current buffer, point and multibyte flag
     // left by `prepare_to_modify_buffer`, so a hook may have changed any of
     // them. The serialized UTF-8 goes in unchanged: as characters in a
@@ -1576,12 +1576,12 @@ pub fn builtin_json_insert<H: EditHost>(host: &mut H, args: Vec<Value>) -> EvalR
         let current_id = json_insert_target(&edit.buffers)?;
         let (change, multibyte) = json_insertion_at_point(&edit.buffers, current_id, &json)?;
         if multibyte {
-            let _ = edit.buffers.insert_into_buffer(current_id, &json);
+            let _ = edit.buffers.insert_text(&permit, &json);
         } else {
             let bytes = neovm_value::heap_types::LispString::from_unibyte_slice(json.as_bytes());
             let _ = neovm_edit::emacs_core::editfns::ModificationLease::insert_storage(
                 &mut edit.buffers,
-                current_id,
+                &permit,
                 &bytes,
             );
         }
