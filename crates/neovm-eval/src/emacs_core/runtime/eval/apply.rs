@@ -6158,7 +6158,11 @@ impl Context {
         arglist: Value,
         args: &[Value],
     ) -> Result<(), Flow> {
-        walk_lambda_formals(fun, arglist, args, &mut DynamicFormalBindings(self))
+        let mut bindings = DynamicFormalBindings {
+            context: self,
+            args: FormalArgs::Slice(args),
+        };
+        walk_lambda_formals(fun, arglist, &mut bindings)
     }
 
     /// Retire the call's specpdl root, if it has one. The witnessed root
@@ -6259,7 +6263,13 @@ impl Context {
         // installed with one `LexicalEnv` entry (GNU's one `specbind` of
         // `internal-interpreter-environment`) and retired inline.
         if !raw_cons_lambda && let Some(env) = env {
-            let new_env = match bind_lexical_formals(env, func_value, arglist, &args, self) {
+            let new_env = match bind_lexical_formals(
+                env,
+                func_value,
+                arglist,
+                FormalArgs::Slice(&args),
+                self,
+            ) {
                 Ok(new_env) => new_env,
                 Err(flow) => return self.unwind_call_root(root, root_count, Err(flow)),
             };
@@ -6339,7 +6349,7 @@ impl Context {
             env,
             func,
             arglist,
-            &self.bc_buf[first_arg..first_arg + nargs],
+            FormalArgs::BcStack { first_arg, nargs },
             self,
         )?;
         self.run_lexical_closure_body(new_env, body)
@@ -6417,11 +6427,29 @@ impl Context {
     }
 }
 
+/// Where a lambda call's already-evaluated arguments live.
+///
+/// The walk reads them on demand instead of holding a slice across it: the
+/// per-formal quit poll takes `&mut Context`, and a `&[Value]` borrowed from
+/// that same Context (the operand stack) cannot coexist with it.
+pub(super) enum FormalArgs<'a> {
+    Slice(&'a [Value]),
+    BcStack { first_arg: usize, nargs: usize },
+}
+
 /// Formal binding owns its policy source so dynamic binding and the next
 /// formal's projection cannot borrow the same Context independently.
 trait FormalBindings {
     fn symbol_mode(&self) -> neovm_value::tagged::SymbolMode;
     fn bind(&mut self, symbol: SymId, argument: Value) -> Result<(), Flow>;
+    /// GNU polls quit at the head of every formal (`src/eval.c:3399`). A
+    /// lexical binder must root its partially built environment across the
+    /// poll; a dynamic binder owns specpdl state already.
+    fn maybe_quit(&mut self) -> Result<(), Flow>;
+    fn nargs(&self) -> usize;
+    /// The already-evaluated argument at INDEX; the caller bounds it by
+    /// [`Self::nargs`].
+    fn arg(&self, index: usize) -> Value;
 
     fn symbol_id(&self, value: Value) -> Option<SymId> {
         // Canonical formals need neither a flag read nor a policy enum.
@@ -6434,28 +6462,63 @@ trait FormalBindings {
     }
 }
 
-struct DynamicFormalBindings<'a>(&'a mut Context);
+struct DynamicFormalBindings<'a> {
+    context: &'a mut Context,
+    args: FormalArgs<'a>,
+}
 
 impl std::fmt::Debug for DynamicFormalBindings<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("DynamicFormalBindings")
+            .field("nargs", &self.nargs())
             .finish_non_exhaustive()
     }
 }
 
 impl FormalBindings for DynamicFormalBindings<'_> {
     fn symbol_mode(&self) -> neovm_value::tagged::SymbolMode {
-        self.0.symbol_mode()
+        self.context.symbol_mode()
     }
 
     fn bind(&mut self, symbol: SymId, argument: Value) -> Result<(), Flow> {
-        self.0.try_specbind(symbol, argument)
+        self.context.try_specbind(symbol, argument)
+    }
+
+    fn maybe_quit(&mut self) -> Result<(), Flow> {
+        self.context.maybe_quit()
+    }
+
+    fn nargs(&self) -> usize {
+        formal_args_len(&self.args)
+    }
+
+    fn arg(&self, index: usize) -> Value {
+        formal_arg(&self.args, self.context, index)
     }
 }
 
 struct LexicalFormalBindings<'a> {
-    context: &'a Context,
+    context: &'a mut Context,
     lexenv: Value,
+    args: FormalArgs<'a>,
+}
+
+#[inline(always)]
+fn formal_args_len(args: &FormalArgs<'_>) -> usize {
+    match args {
+        FormalArgs::Slice(args) => args.len(),
+        FormalArgs::BcStack { nargs, .. } => *nargs,
+    }
+}
+
+#[inline(always)]
+fn formal_arg(args: &FormalArgs<'_>, context: &Context, index: usize) -> Value {
+    match args {
+        FormalArgs::Slice(args) => args[index],
+        // Read through the Context: the per-formal poll may have run
+        // reentrant Lisp, so a slice held across the walk could dangle.
+        FormalArgs::BcStack { first_arg, .. } => context.bc_buf[first_arg + index],
+    }
 }
 
 impl std::fmt::Debug for LexicalFormalBindings<'_> {
@@ -6478,17 +6541,40 @@ impl FormalBindings for LexicalFormalBindings<'_> {
         );
         Ok(())
     }
+
+    fn maybe_quit(&mut self) -> Result<(), Flow> {
+        // GNU's formal loop polls at its head (src/eval.c:3399). The
+        // partially built environment is a Rust local here, unlike GNU's C
+        // local that the conservative scan sees, so root it across the poll
+        // before the slow path can run Lisp or collect.
+        let base = self.context.specpdl.len();
+        let lexenv = self.lexenv;
+        self.context
+            .push_specpdl_with(|| SpecBinding::GcRoot { value: lexenv });
+        let result = self.context.maybe_quit();
+        // The root is storage-only, so the pop runs no Lisp; the poll's
+        // result is the one that matters.
+        self.context.unbind_to_result(base)?;
+        result
+    }
+
+    fn nargs(&self) -> usize {
+        formal_args_len(&self.args)
+    }
+
+    fn arg(&self, index: usize) -> Value {
+        formal_arg(&self.args, self.context, index)
+    }
 }
 
-/// GNU `funcall_lambda`'s arglist walk: validate FUN's ARGLIST against ARGS
-/// and hand each formal its value -- the next argument, nil for a missing
-/// `&optional` one, the list of the rest for `&rest`. `invalid-function`
-/// and `wrong-number-of-arguments` carry FUN, as GNU's do.
+/// GNU `funcall_lambda`'s arglist walk: validate FUN's ARGLIST against the
+/// bindings' arguments and hand each formal its value -- the next argument,
+/// nil for a missing `&optional` one, the list of the rest for `&rest`.
+/// `invalid-function` and `wrong-number-of-arguments` carry FUN, as GNU's do.
 #[inline(always)]
 fn walk_lambda_formals(
     fun: Value,
     arglist: Value,
-    args: &[Value],
     bindings: &mut impl FormalBindings,
 ) -> Result<(), Flow> {
     // GNU's formal loop is `for (; CONSP (syms_left); ...)` (`src/eval.c:3397`).
@@ -6497,13 +6583,7 @@ fn walk_lambda_formals(
     // extra arguments are `wrong-number-of-arguments`. A dotted tail is not
     // nil, so it stays on the walk and becomes `invalid-function`.
     if arglist.is_nil() {
-        if args.is_empty() {
-            return Ok(());
-        }
-        return Err(signal(
-            LispCondition::WrongNumberOfArguments,
-            vec![fun, Value::fixnum(args.len() as i64)],
-        ));
+        return check_extra_args(fun, bindings.nargs(), 0);
     }
     // Two string interns per interpreted lambda application: 423,456 of
     // them on one rust-lsp-typing capture, for two symbols whose ids are
@@ -6518,6 +6598,9 @@ fn walk_lambda_formals(
     let mut previous_rest = false;
 
     while syms_left.is_cons() {
+        // GNU checks quit at the head of every formal iteration
+        // (src/eval.c:3399), before the formal is read or bound.
+        bindings.maybe_quit()?;
         let next = syms_left.cons_car();
         syms_left = syms_left.cons_cdr();
         let Some(next_id) = bindings.symbol_id(next) else {
@@ -6536,18 +6619,22 @@ fn walk_lambda_formals(
             }
             optional = true;
         } else {
+            let nargs = bindings.nargs();
             let arg = if rest {
-                let rest_value = Value::list_from_slice(&args[arg_index..]);
-                arg_index = args.len();
+                let mut rest_value = Value::NIL;
+                for index in (arg_index..nargs).rev() {
+                    rest_value = Value::make_cons(bindings.arg(index), rest_value);
+                }
+                arg_index = nargs;
                 rest_value
-            } else if arg_index < args.len() {
-                let arg = args[arg_index];
+            } else if arg_index < nargs {
+                let arg = bindings.arg(arg_index);
                 arg_index += 1;
                 arg
             } else if !optional {
                 return Err(signal(
                     LispCondition::WrongNumberOfArguments,
-                    vec![fun, Value::fixnum(args.len() as i64)],
+                    vec![fun, Value::fixnum(nargs as i64)],
                 ));
             } else {
                 Value::NIL
@@ -6560,10 +6647,18 @@ fn walk_lambda_formals(
     if !syms_left.is_nil() || previous_rest {
         return Err(signal(LispCondition::InvalidFunction, vec![fun]));
     }
-    if arg_index < args.len() {
+    check_extra_args(fun, bindings.nargs(), arg_index)
+}
+
+/// GNU's post-loop extra-argument check (`src/eval.c:3406-3410`): every
+/// unconsumed argument is `wrong-number-of-arguments(fun, nargs)`. Shared by
+/// the walk and the nil-arglist prefix so the datum has one constructor.
+#[inline]
+fn check_extra_args(fun: Value, nargs: usize, consumed: usize) -> Result<(), Flow> {
+    if consumed < nargs {
         return Err(signal(
             LispCondition::WrongNumberOfArguments,
-            vec![fun, Value::fixnum(args.len() as i64)],
+            vec![fun, Value::fixnum(nargs as i64)],
         ));
     }
     Ok(())
@@ -6571,24 +6666,28 @@ fn walk_lambda_formals(
 
 /// A lexical closure's formals consed onto its environment ENV, GNU
 /// `funcall_lambda`'s `lexenv = Fcons (Fcons (next, arg), lexenv)`, into a
-/// Rust local like GNU's C local. That is sound only because nothing here can
-/// collect or run Lisp: `alloc_cons` and `list_from_slice` never collect
-/// (`tagged/gc/allocation.rs`) and `signal` only builds data. Do not add
-/// `maybe_quit` or anything else that can run Lisp without rooting the
-/// environment first.
+/// Rust local like GNU's C local.
+///
+/// `alloc_cons` never collects (`tagged/gc/allocation.rs`) and `signal` only
+/// builds data, so the walk itself is safe unrooted. The one exception is
+/// GNU's per-formal quit poll (`src/eval.c:3399`): the lexical binder roots
+/// the partial environment across each poll, because the poll's slow path can
+/// run Lisp. Anything else added to the walk that can run Lisp needs the same
+/// rooting first.
 #[inline(always)]
 pub(super) fn bind_lexical_formals(
     env: Value,
     fun: Value,
     arglist: Value,
-    args: &[Value],
-    context: &Context,
+    args: FormalArgs<'_>,
+    context: &mut Context,
 ) -> Result<Value, Flow> {
     let mut bindings = LexicalFormalBindings {
         context,
         lexenv: env,
+        args,
     };
-    walk_lambda_formals(fun, arglist, args, &mut bindings)?;
+    walk_lambda_formals(fun, arglist, &mut bindings)?;
     Ok(bindings.lexenv)
 }
 

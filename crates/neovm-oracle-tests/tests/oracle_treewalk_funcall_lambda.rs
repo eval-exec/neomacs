@@ -49,22 +49,117 @@ fn one_atom_lambda_body_oracle() {
     common::assert_oracle_parity_expect(form, expected);
 }
 
-/// The debugger arms `quit-flag` on the `funcall` entry; GNU checks quit
-/// before the body (`src/eval.c:3194`), so the atom body does not run.
+/// The same rv-aq probe as [`lexenv_fassq_quit_cadence_oracle`], with a
+/// fixnum atom body: the quit armed at the `Ffuncall` entry cannot fire
+/// inside the body (a non-cons `eval_sub` returns before `maybe_quit`,
+/// `src/eval.c:2597-2598`), so the body returns 7 and the quit is caught
+/// afterwards. This row does reach the atom body.
 #[test]
 fn quit_at_a_one_atom_lambda_body_oracle() {
     common::return_if_neovm_enable_oracle_proptest_not_set!();
-    let form = r#"(let ((rec nil))
-  (let ((debugger (lambda (&rest args)
-                    (setq rec (cons args rec))
-                    (setq quit-flag t)
-                    nil)))
-    (list (condition-case e
-              (list (progn (setq debug-on-next-call t)
-                           (funcall (lambda () 31)))
-                    (identity 'after))
-            (quit (list 'inner-quit (car e))))
-          rec)))"#;
-    let expected = expect_test::expect![[r#""OK ((inner-quit quit) ((t)))""#]];
+    let form = r#"(progn
+  (defmacro rv-aq-once (tag mkfn)
+    `(let ((box (list 'unset)) (n 0))
+       (let* ((fn ,mkfn)
+              (res
+               (condition-case nil
+                   (let ((debugger (lambda (&rest _)
+                                     (setq n (1+ n))
+                                     (backtrace-debug 0 nil (cond ((= n 1) 'setcar) ((= n 2) 'funcall) (t fn)))
+                                     (if (< n 3) (setq debug-on-next-call t) (setq quit-flag t)))))
+                     (setq debug-on-next-call t)
+                     (setcar box (funcall fn))
+                     (identity 'after))
+                 (quit 'q))))
+         (setq quit-flag nil debug-on-next-call nil)
+         (list ',tag res (car box) n))))
+  (rv-aq-once aq-fixnum (lambda () 7)))"#;
+    let expected = expect_test::expect![[r#""OK (aq-fixnum q 7 3)""#]];
+    common::assert_oracle_parity_expect(form, expected);
+}
+
+/// `Fassq` (`src/fns.c:1966-1974`) walks with `FOR_EACH_TAIL`, whose stepper
+/// polls quit after the second cell and every `2^(k+1)-2` cells
+/// (`src/lisp.h:5886-5889`). A symbol bound in the third cell, or missing
+/// from a three-cell environment, therefore quits before the atom returns;
+/// a first-cell binding does not.
+#[test]
+fn lexenv_fassq_quit_cadence_oracle() {
+    common::return_if_neovm_enable_oracle_proptest_not_set!();
+    let form = r#"(progn
+  (defvar rv-sv 'global)
+  (defmacro rv-aq (tag mkfn)
+    `(let ((a 1) (b 2) (c 3) (box (list 'unset)) (n 0))
+       (ignore a b c)
+       (let* ((fn ,mkfn)
+              (res
+               (condition-case nil
+                   (let ((debugger (lambda (&rest _)
+                                     (setq n (1+ n))
+                                     (backtrace-debug 0 nil (cond ((= n 1) 'setcar) ((= n 2) 'funcall) (t fn)))
+                                     (if (< n 3) (setq debug-on-next-call t) (setq quit-flag t)))))
+                     (setq debug-on-next-call t)
+                     (setcar box (funcall fn))
+                     (identity 'after))
+                 (quit 'q))))
+         (setq quit-flag nil debug-on-next-call nil)
+         (list ',tag res (car box) n))))
+  (list
+   (rv-aq aq-mic-third (make-interpreted-closure nil '(z) '((x . 1) (y . 2) (z . 3))))
+   (rv-aq aq-mic-first (make-interpreted-closure nil '(x) '((x . 1) (y . 2) (z . 3))))
+   (rv-aq aq-mic-special (make-interpreted-closure nil '(rv-sv) '((x . 1) (y . 2) (z . 3) t)))
+   (rv-aq aq-fixnum (lambda () 7))
+   (rv-aq aq-first (lambda () n))))"#;
+    let expected = expect_test::expect![[
+        r#""OK ((aq-mic-third q unset 3) (aq-mic-first q 1 3) (aq-mic-special q unset 3) (aq-fixnum q 7 3) (aq-first q 3 3))""#
+    ]];
+    common::assert_oracle_parity_expect(form, expected);
+}
+
+/// GNU polls quit at the head of every formal (`src/eval.c:3399`), before a
+/// dynamic lambda's formal is bound. With a watcher on the formal, the quit
+/// fires before `specbind`, so the watcher records nothing.
+#[test]
+fn formal_quit_cadence_oracle() {
+    common::return_if_neovm_enable_oracle_proptest_not_set!();
+    let form = r#"(progn
+  (defmacro rv-qf (tag f &rest args)
+    `(let ((fn ,f) (n 0) (rec nil) (out nil))
+       (setq out
+             (condition-case e
+                 (let ((debugger (lambda (&rest dargs)
+                                   (setq n (1+ n))
+                                   (push dargs rec)
+                                   (if (= n 1) (setq debug-on-next-call t) (setq quit-flag t)))))
+                   (list 'returned (progn (setq debug-on-next-call t) (funcall fn ,@args))))
+               (quit (list 'quit (car e)))))
+       (setq quit-flag nil debug-on-next-call nil)
+       (list ',tag out (reverse rec))))
+  (defvar rv-w 0)
+  (defvar rv-wlog nil)
+  (add-variable-watcher 'rv-w (lambda (_s nv op _w) (push (list op nv) rv-wlog)))
+  (let ((row (rv-qf qf-dyn-watch (eval '(lambda (rv-w) rv-w) nil) 5)))
+    (list row (reverse rv-wlog))))"#;
+    let expected =
+        expect_test::expect![[r#""OK ((qf-dyn-watch (quit quit) ((t) (lambda))) nil)""#]];
+    common::assert_oracle_parity_expect(form, expected);
+}
+
+/// A void-variable atom body must dispatch the computed error, not return it
+/// undispatched: `signal-hook-function` sees it, and `debug-on-error`
+/// selects its `(debug error)` handler.
+#[test]
+fn atom_error_signal_dispatch_oracle() {
+    common::return_if_neovm_enable_oracle_proptest_not_set!();
+    let form = r#"(list
+  (let ((log nil))
+    (let ((signal-hook-function (lambda (s d) (push (list s d) log))))
+      (condition-case nil (funcall (lambda () rv-void2)) (error nil)))
+    (list log))
+  (let ((log nil))
+    (let ((debug-on-error t) (debugger (lambda (&rest a) (push (car a) log) nil)))
+      (condition-case nil (funcall (lambda () rv-void3)) ((debug error) 'handled)))
+    (list log)))"#;
+    let expected = expect_test::expect![[r#""OK ((((void-variable (rv-void2)))) ((error)))""#]];
     common::assert_oracle_parity_expect(form, expected);
 }
