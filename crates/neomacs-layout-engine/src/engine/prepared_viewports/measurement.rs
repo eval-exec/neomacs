@@ -2,8 +2,6 @@
 //! History alone grants no authority: source identity and captured Lisp reads
 //! must still match. Partial, ambiguous or unsupported coverage falls back.
 use super::*;
-use neovm_core::window::DisplayFrameExt;
-use neovm_core::window::DisplayFrameManagerExt;
 use neovm_core::window::display::{WindowDisplayContextExt, layout_query_plists_are_current};
 use neovm_core::{
     buffer::LispCharPos1,

@@ -1,6 +1,5 @@
 use super::*;
 use crate::string_property_snapshot::StringSourceRootScope;
-use neovm_core::emacs_core::Context;
 use neovm_core::emacs_core::emacs_char::MAX_5_BYTE_CHAR;
 use neovm_core::emacs_core::value::StringTextPropertyRun;
 use neovm_core::heap_types::LispString;

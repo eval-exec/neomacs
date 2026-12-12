@@ -1,5 +1,4 @@
 //! Request-local buffer capture reuse preserves owned freshness inputs.
-use crate::window::DisplayFrameManagerExt;
 use crate::window::display::WindowDisplayContextExt;
 use neovm_eval::emacs_core::eval::Context;
 

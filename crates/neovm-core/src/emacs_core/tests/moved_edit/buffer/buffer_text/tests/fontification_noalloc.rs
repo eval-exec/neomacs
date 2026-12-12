@@ -1,12 +1,5 @@
 use super::*;
 
-use neovm_edit::buffer::buffer_text::line_index::LineIndexRole;
-use neovm_value::gc_trace::GcTrace;
-use std::cell::{Cell, OnceCell, RefCell};
-use std::collections::{HashMap, HashSet};
-use std::fmt;
-use std::rc::Rc;
-
 use crate::emacs_core::eval::Context;
 use crate::emacs_core::textprop_entries;
 use neovm_edit::buffer::text::edit::TextExtent;

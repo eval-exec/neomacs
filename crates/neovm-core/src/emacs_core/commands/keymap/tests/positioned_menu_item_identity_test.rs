@@ -1,5 +1,4 @@
 use super::*;
-use crate::emacs_core::eval::Context;
 
 #[test]
 fn positioned_menu_keys_deduplicate_and_reorder_by_eq_policy() {

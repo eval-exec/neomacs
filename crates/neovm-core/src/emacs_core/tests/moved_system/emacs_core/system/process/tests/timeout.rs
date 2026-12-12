@@ -1,6 +1,5 @@
 //! GNU lib/dtotimespec.c saturation, tested without entering a wait.
 
-use neovm_eval::emacs_core::eval::Context;
 use neovm_system::emacs_core::process::*;
 use neovm_value::value::Value;
 use std::time::Duration;

@@ -1,4 +1,4 @@
-use neovm_core::emacs_core::{Context, LambdaData, LambdaParams, Value};
+use neovm_core::emacs_core::{LambdaData, LambdaParams, Value};
 
 #[test]
 fn compat_macro_cache_keeps_opaque_values_alive_across_gc() {

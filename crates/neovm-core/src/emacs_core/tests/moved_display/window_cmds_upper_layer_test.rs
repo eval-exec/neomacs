@@ -2,30 +2,16 @@
 //!
 //! Re-homed from neovm-display (display upper-layer re-home): these tests
 //! need the core upper layers that the display unit runtime refuses.
-use crate::emacs_core::window_cmds::{FrameDomain, SplitWindowSide};
-use crate::face::{FontSlant, FontWeight, FontWidth};
 use crate::window::display::WindowDisplayContextExt;
 use crate::window::{DisplayFrameExt, DisplayFrameManagerExt};
-use crate::window::{FrameFullscreen, FrameParam};
-use neovm_display::test_utils::window_cmds_host::{
-    RecordingDisplayHost, due_gnu_timer, remapped_mono_font_metrics, resolved_frame_font,
-};
+use neovm_display::test_utils::window_cmds_host::{RecordingDisplayHost, resolved_frame_font};
 use neovm_edit::buffer::{EmacsBytePos, LispCharPos1};
 use neovm_eval::emacs_core::eval::Context;
-use neovm_eval::emacs_core::eval::DisplayHost;
-use neovm_eval::emacs_core::eval::GuiFrameHostRequest;
 use neovm_eval::emacs_core::eval::data::minibuffer_entry::MinibufferManagerExt;
 use neovm_eval::emacs_core::eval::{FontPxProbeResult, GuiFrameHostSize, ResolvedFrameFont};
 use neovm_eval::emacs_core::print::format_eval_result;
-use neovm_value::display_vocab::WindowSystemKind;
 use neovm_value::error::FlowResultExt as _;
-use neovm_value::heap_types::LispString;
 use neovm_value::value::Value;
-use std::cell::Cell;
-use std::cell::RefCell;
-use std::fs;
-use std::rc::Rc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use neovm_display::test_support::authority::{
     window_cmds_eval_one_with_frame_for_test as eval_one_with_frame,

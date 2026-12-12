@@ -1,7 +1,7 @@
 use super::super::source_entry::install_inactive_source_module_probe_for_test;
 use super::{
-    Effect, HasKeeper, Keeper, OwnedSourceHeapDrained, OwnedSourceRegistries, SourceEntryRefusal,
-    SourceFrame, SourceWithdrawalFailure, SourceWithdrawalStep,
+    Effect, HasKeeper, Keeper, OwnedSourceHeapDrained, OwnedSourceRegistries, SourceFrame,
+    SourceWithdrawalFailure, SourceWithdrawalStep,
 };
 use neovm_value::value::Value;
 use std::mem::ManuallyDrop;

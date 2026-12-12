@@ -1,7 +1,6 @@
 use super::super::source_entry::install_inactive_source_module_probe_for_test;
 use super::{
-    OwnedSourceRegistries, OwnedSourceTextRetired, SourceEntryRefusal, SourceWithdrawalFailure,
-    SourceWithdrawalStep,
+    OwnedSourceRegistries, OwnedSourceTextRetired, SourceWithdrawalFailure, SourceWithdrawalStep,
 };
 use neovm_value::heap_registry::text_retirement::{
     TextCacheRetireError, TextCacheRetirement, TextCacheSlot, heap_identity_word,

@@ -24,7 +24,7 @@
 //!   change, never on `ResizeRequestCompleted` or a same-size no-op `Resize`.
 
 use crate::emacs_core::eval::*;
-use crate::window::{DisplayFrameExt, DisplayFrameManagerExt, FrameId, FrameVisibility};
+use crate::window::{DisplayFrameManagerExt, FrameId, FrameVisibility};
 use neovm_value::value::Value;
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
