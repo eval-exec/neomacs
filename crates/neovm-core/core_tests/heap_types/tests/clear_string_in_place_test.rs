@@ -17,9 +17,9 @@ use crate::tagged::gc::{TaggedHeap, set_tagged_heap};
 use crate::tagged::header::StringObj;
 use neovm_value::heap_types::{LispString, SIZE_BYTE_UNIBYTE_IMMOVABLE};
 use neovm_value::test_support::authority::{
-    heap_types__LispString__from_borrowed_bytes, mark_collection_observed,
+    heap_types_lisp_string_from_borrowed_bytes, mark_collection_observed,
 };
-use neovm_value::test_support::heap_types__LispString__has_owned_storage;
+use neovm_value::test_support::heap_types_lisp_string_has_owned_storage;
 
 #[test]
 fn clear_string_preserves_owner_and_invalidates_observed_reads() {
@@ -99,14 +99,14 @@ fn clear_string_materializes_borrowed_bytes_without_changing_the_source() {
     // SAFETY: static storage remains mapped, has six payload bytes and a NUL,
     // and contains three GNU multibyte characters.
     let multibyte =
-        unsafe { heap_types__LispString__from_borrowed_bytes(MULTIBYTE.as_ptr(), 6, 3, 6, false) };
+        unsafe { heap_types_lisp_string_from_borrowed_bytes(MULTIBYTE.as_ptr(), 6, 3, 6, false) };
     for payload in [
         LispString::from_rodata_unibyte(UNIBYTE),
         multibyte,
         // SAFETY: the static bytes are live and NUL-terminated. A dump can
         // hydrate the immovable marker over borrowed storage; it is not writable.
         unsafe {
-            heap_types__LispString__from_borrowed_bytes(
+            heap_types_lisp_string_from_borrowed_bytes(
                 UNIBYTE.as_ptr(),
                 6,
                 6,
@@ -124,7 +124,7 @@ fn clear_string_materializes_borrowed_bytes_without_changing_the_source() {
         assert!(builtin_clear_string(vec![owner]).unwrap().is_nil());
 
         let cleared = owner.as_lisp_string().unwrap();
-        assert_eq!(heap_types__LispString__has_owned_storage(cleared), len != 0);
+        assert_eq!(heap_types_lisp_string_has_owned_storage(cleared), len != 0);
         assert_eq!(cleared.as_bytes(), vec![0; len]);
         assert_eq!(cleared.schars(), len);
         if len == 0 {

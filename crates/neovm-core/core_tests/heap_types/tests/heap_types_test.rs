@@ -104,7 +104,7 @@ fn replacing_string_contents_updates_cached_lengths() {
     rodata.set_from_str("longer");
     assert_eq!(rodata.as_bytes(), b"longer");
     assert_eq!(rodata.size_byte(), -1);
-    assert!(neovm_value::test_support::heap_types__LispString__has_owned_storage(&rodata));
+    assert!(neovm_value::test_support::heap_types_lisp_string_has_owned_storage(&rodata));
     assert!(rodata.has_trailing_nul());
 }
 
