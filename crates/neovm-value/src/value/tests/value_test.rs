@@ -1006,3 +1006,45 @@ mod hash_probe;
 
 #[path = "bounded_equal_key_test.rs"]
 mod bounded_equal_key;
+
+#[test]
+fn gnu_assq_quit_polls_follows_for_each_tail_steps() {
+    crate::test_utils::init_test_tracing();
+    // GNU lisp.h:5886-5889: a match at cell k counts poll steps p < k and a
+    // miss of length n counts p <= n, with p = 2, 6, 14, 30, ...
+    assert_eq!(gnu_assq_quit_polls(1, 1), 0);
+    assert_eq!(gnu_assq_quit_polls(2, 2), 0);
+    assert_eq!(gnu_assq_quit_polls(3, 3), 1);
+    assert_eq!(gnu_assq_quit_polls(6, 6), 1);
+    assert_eq!(gnu_assq_quit_polls(7, 7), 2);
+    assert_eq!(gnu_assq_quit_polls(14, 14), 2);
+    assert_eq!(gnu_assq_quit_polls(15, 15), 3);
+    assert_eq!(gnu_assq_quit_polls(0, 1), 0);
+    assert_eq!(gnu_assq_quit_polls(0, 2), 1);
+    assert_eq!(gnu_assq_quit_polls(0, 6), 2);
+    assert_eq!(gnu_assq_quit_polls(0, 7), 2);
+    assert_eq!(gnu_assq_quit_polls(0, 30), 4);
+}
+
+#[test]
+fn lexenv_assq_indexed_reports_match_cell_and_walk_length() {
+    crate::test_utils::init_test_tracing();
+    with_test_heap(|| {
+        let target = intern("rv-assq-target");
+        let other = intern("rv-assq-other");
+        let first = Value::make_cons(Value::from_sym_id(other), Value::fixnum(1));
+        let second = Value::make_cons(Value::from_sym_id(target), Value::fixnum(2));
+        let third = Value::make_cons(Value::from_sym_id(other), Value::fixnum(3));
+        let env = Value::make_cons(
+            first,
+            Value::make_cons(second, Value::make_cons(third, Value::NIL)),
+        );
+        let (cell, examined) = lexenv_assq_indexed(env, target);
+        let cell = cell.expect("the second cell binds the target");
+        assert_eq!(cell.bits(), second.bits());
+        assert_eq!(examined, 2, "the match is the second cell");
+        let (none, examined) = lexenv_assq_indexed(env, intern("rv-assq-missing"));
+        assert!(none.is_none());
+        assert_eq!(examined, 3);
+    });
+}
