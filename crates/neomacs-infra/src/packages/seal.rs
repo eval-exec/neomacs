@@ -20,12 +20,14 @@ pub fn seal_provisioned(package: &super::ProvisionedPackage) -> Result<(), Strin
     let walked = package.package_dir();
     let inventory = Inventory::build(walked)?;
     let record = seal_record(package);
-    std::fs::write(&record, inventory.to_jsonl()).map_err(|error| {
-        format!(
-            "failed to write package inventory {}: {error}",
-            record.display()
-        )
-    })
+    neomacs_atomic_publish::write_atomically(&record, inventory.to_jsonl().as_bytes()).map_err(
+        |error| {
+            format!(
+                "failed to write package inventory {}: {error}",
+                record.display()
+            )
+        },
+    )
 }
 
 /// Deep-verify a provisioned package against its recorded inventory.

@@ -534,7 +534,7 @@ fn publish_verified(
         &staged_file,
         &target_dir,
         &destination,
-        |from, to| fs::rename(from, to),
+        |from, to| neomacs_atomic_publish::publish_staged_path(from, to).map_err(Into::into),
     )?;
     Ok(destination)
 }

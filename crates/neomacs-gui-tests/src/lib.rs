@@ -775,7 +775,11 @@ impl GuiTestPlan {
         if let Some(parent) = artifacts.json.parent() {
             fs::create_dir_all(parent)?;
         }
-        fs::write(&artifacts.json, format!("{}\n", manifest))
+        neomacs_atomic_publish::write_atomically(
+            &artifacts.json,
+            format!("{}\n", manifest).as_bytes(),
+        )
+        .map_err(std::io::Error::from)
     }
 }
 

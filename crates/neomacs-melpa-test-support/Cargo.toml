@@ -9,6 +9,7 @@ publish = false
 [features]
 
 [dependencies]
+neomacs-atomic-publish.workspace = true
 command-group.workspace = true
 fs4.workspace = true
 neomacs-infra.workspace = true

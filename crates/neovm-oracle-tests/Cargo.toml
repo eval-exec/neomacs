@@ -29,6 +29,7 @@ coding-known-divergences = []
 colored.workspace = true
 expect-test.workspace = true
 libc.workspace = true
+neomacs-atomic-publish.workspace = true
 neomacs-infra.workspace = true
 neomacs-parity-reference.workspace = true
 neomacs-test-oracle.workspace = true

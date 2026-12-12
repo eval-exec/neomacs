@@ -7,6 +7,7 @@ license.workspace = true
 publish = false
 
 [dependencies]
+neomacs-atomic-publish.workspace = true
 base64.workspace = true
 # Both frozen and live packages are installed through the editor's own
 # `package-install`; Rust only orchestrates isolated processes and verifies

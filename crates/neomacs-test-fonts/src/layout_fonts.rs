@@ -112,9 +112,11 @@ fn prepare_zip_font_result_in(
             }
         })?;
         verify_sha256(&partial, font.sha256)?;
-        fs::rename(&partial, &destination).map_err(|source| FixtureError::Io {
-            path: destination.clone(),
-            source,
+        neomacs_atomic_publish::publish_staged_path(&partial, &destination).map_err(|err| {
+            FixtureError::Io {
+                path: destination.clone(),
+                source: err.into_io_error(),
+            }
         })?;
         Ok(destination)
     })();
