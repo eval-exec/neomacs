@@ -31,6 +31,8 @@ mod oracle_circular_lists;
 #[path = "oracle_coding_detection.rs"]
 mod oracle_coding_detection;
 
+#[path = "oracle_coding_change_hooks.rs"]
+mod oracle_coding_change_hooks;
 #[path = "oracle_coding_save.rs"]
 mod oracle_coding_save;
 
