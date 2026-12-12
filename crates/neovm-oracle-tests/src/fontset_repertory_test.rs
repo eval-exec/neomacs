@@ -2,6 +2,25 @@
 
 use crate::common::{assert_oracle_parity_expect, return_if_neovm_enable_oracle_proptest_not_set};
 
+/// GNU `check_fontset_name` (`src/fontset.c:1364-1391`): a nil fontset on a
+/// non-GUI frame and an unknown fontset name both signal. In batch, `t` is the
+/// default fontset and is the only way to name one.
+#[test]
+fn oracle_fontset_name_resolution_matches_check_fontset_name() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    let form = r#"
+(list
+ (condition-case e (set-fontset-font nil 'han "DejaVu Serif")
+   (error (error-message-string e)))
+ (condition-case e (set-fontset-font "Nonexistent Font-12" 'han "DejaVu Serif")
+   (error (error-message-string e))))
+"#;
+    let expected = expect_test::expect![[
+        r#""OK (\"Can’t use fontsets in non-GUI frames\" \"Fontset ‘Nonexistent Font-12’ does not exist\")""#
+    ]];
+    assert_oracle_parity_expect(form, expected);
+}
+
 #[test]
 fn oracle_fontset_family_only_registry_preserves_query_encoding() {
     return_if_neovm_enable_oracle_proptest_not_set!();

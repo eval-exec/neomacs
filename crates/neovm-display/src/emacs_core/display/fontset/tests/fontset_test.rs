@@ -33,6 +33,27 @@ fn registry_spec(name: &str) -> FontSpecEntry {
     })
 }
 
+/// GNU `check_fontset_name` (`src/fontset.c:1364-1391`): a string that is
+/// neither a literal nor a pattern is an error, and a non-string (other than
+/// `t`) is a `stringp` error.
+#[test]
+fn unknown_fontset_names_and_non_strings_signal() {
+    crate::test_utils::init_test_tracing();
+    reset_fontset_registry();
+    assert!(
+        resolve_fontset_name_arg(&Value::string("Nonexistent Font-12")).is_err(),
+        "an unknown fontset name signals"
+    );
+    assert!(
+        resolve_fontset_name_arg(&Value::symbol("fontset-default")).is_err(),
+        "a symbol is not a fontset name, as GNU CHECK_STRING"
+    );
+    assert_eq!(
+        resolve_fontset_name_arg(&Value::T).expect("t is the default fontset"),
+        DEFAULT_FONTSET_NAME
+    );
+}
+
 #[test]
 fn font_spec_vector_keeps_pixel_and_point_sizes() {
     crate::test_utils::init_test_tracing();
@@ -1090,30 +1111,29 @@ fn fontset_registry_pdump_uses_symbol_identity_for_charset_repertories() {
 }
 
 #[test]
-fn resolve_fontset_name_maps_a_font_name_to_the_default_fontset() {
+fn resolve_fontset_name_follows_check_fontset_name() {
     crate::test_utils::init_test_tracing();
-    // t / nil resolve to the default fontset.
+    reset_fontset_registry();
+    // `t` is the default fontset (GNU `check_fontset_name`).
     assert_eq!(
         resolve_fontset_name_arg(&Value::T).unwrap(),
         DEFAULT_FONTSET_NAME
     );
+    // `nil` reaches the resolver only from a direct Rust call; the Lisp path
+    // rewrites it to the frame fontset first and a non-GUI frame signals.
     assert_eq!(
         resolve_fontset_name_arg(&Value::NIL).unwrap(),
         DEFAULT_FONTSET_NAME
     );
-    // A plain font name (the `(frame-parameter nil 'font)` idiom, issue #177)
-    // resolves to the default fontset -- the one neomacs renders from -- rather
-    // than a phantom fontset nothing consults.
+    // A plain font name is not a fontset. Without the alias
+    // `fontset_from_font` records for the frame font's XLFD, GNU's
+    // `check_fontset_name` signals; the issue #177 idiom resolves through
+    // that alias (the startup alias rows cover it).
     let font_name = Value::string("-*-hack-regular-normal-*-*-27-*-*-*-*-*-*-*");
-    assert_eq!(
-        resolve_fontset_name_arg(&font_name).unwrap(),
-        DEFAULT_FONTSET_NAME
-    );
-    // A genuine `-...-fontset-NAME` XLFD keeps its own name.
-    let fontset_name = "-*-*-*-*-*-*-*-*-*-*-*-*-fontset-mine";
-    assert_eq!(
-        resolve_fontset_name_arg(&Value::string(fontset_name)).unwrap(),
-        fontset_name
+    assert!(resolve_fontset_name_arg(&font_name).is_err());
+    // A `-...-fontset-NAME` spelling is not special either.
+    assert!(
+        resolve_fontset_name_arg(&Value::string("-*-*-*-*-*-*-*-*-*-*-*-*-fontset-mine")).is_err()
     );
 }
 

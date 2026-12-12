@@ -1082,29 +1082,26 @@ pub(crate) fn resolve_fontset_name_arg(value: &Value) -> Result<String, Flow> {
         // mapping so batch tests do not require a GUI frame fontset.
         ValueKind::Nil | ValueKind::T => Ok(DEFAULT_FONTSET_NAME.to_string()),
         ValueKind::String => {
-            let requested =
-                normalize_fontset_name(&fontset_string_text(value).expect("checked string"));
-            if let Some(found) = query_fontset_registry(&requested, false) {
-                return Ok(found);
-            }
-            // A plain font name is not a fontset name. The classic idiom
-            // `(set-fontset-font (frame-parameter nil 'font) CHARSET FONT-SPEC)`
-            // passes the frame's font; GNU's `check_fontset_name` resolves it
-            // through the alias `fontset_from_font` records for that XLFD.
-            // Once that alias exists, the query above returns the frame
-            // fontset. A name that is not an alias still maps to the default
-            // fontset so an unknown font does not start erroring (issue #177).
-            // A real `-...-fontset-NAME` XLFD keeps its own name.
-            if requested.contains("fontset") {
-                Ok(requested)
-            } else {
-                Ok(DEFAULT_FONTSET_NAME.to_string())
-            }
+            let original = fontset_string_text(value).expect("checked string");
+            let requested = normalize_fontset_name(&original);
+            // GNU `check_fontset_name` (`src/fontset.c:1364-1391`) tries the
+            // name as a literal and then as a pattern; both miss is an error.
+            // The classic `(set-fontset-font (frame-parameter nil 'font) ...)`
+            // idiom is served by the alias `fontset_from_font` records for
+            // that XLFD, which the query above resolves.
+            query_fontset_registry(&requested, false).ok_or_else(|| {
+                signal(
+                    "error",
+                    vec![Value::string(format!(
+                        "Fontset `{original}' does not exist"
+                    ))],
+                )
+            })
         }
-        ValueKind::Symbol(id) => {
-            let requested = normalize_fontset_name(resolve_sym(id));
-            Ok(query_fontset_registry(&requested, false).unwrap_or(requested))
-        }
+        ValueKind::Symbol(_) => Err(signal(
+            LispCondition::WrongTypeArgument,
+            vec![Value::symbol("stringp"), *value],
+        )),
         _ => Err(signal(
             LispCondition::WrongTypeArgument,
             vec![Value::symbol("stringp"), *value],
@@ -2062,6 +2059,19 @@ pub fn fontset_arg_for_set_fontset_font(
         frame,
         crate::emacs_core::window_cmds::FrameDomain::Live,
     )?;
+    // GNU `check_fontset_name` (`src/fontset.c:1372-1376`): nil means the
+    // frame's own fontset, and a frame without a window system has none.
+    let graphical = eval
+        .frame_manager()
+        .get(frame_id)
+        .and_then(|frame| frame.effective_window_system())
+        .is_some();
+    if !graphical {
+        return Err(signal(
+            "error",
+            vec![Value::string("Can't use fontsets in non-GUI frames")],
+        ));
+    }
     Ok(match ensure_frame_fontset(eval, frame_id) {
         Some(name) => Value::string(name),
         None => Value::NIL,
