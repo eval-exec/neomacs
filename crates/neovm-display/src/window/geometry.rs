@@ -32,9 +32,9 @@ pub enum PresentationPrepareError {
 
 pub use neovm_eval::emacs_core::eval::data::window_state::PresentationActivateError;
 pub use neovm_eval::emacs_core::eval::data::window_state::{
-    CellOrigin, FrameLogicalSpace, GeometryError, LogicalPx, PixelPoint, PixelRect,
-    PresentationFrame, PresentationGeometry, PresentationWindow, WindowBodySpace, WindowLocalSpace,
-    WindowRegions,
+    CellOrigin, FrameLogicalSpace, FramePx, GeometryError, LogicalPx, PixelPoint, PixelRect,
+    PosnAnchor, PosnCoordinate, PosnOrigins, PresentationFrame, PresentationGeometry,
+    PresentationWindow, TextAreaPx, WindowBodySpace, WindowLocalSpace, WindowPx, WindowRegions,
 };
 pub(crate) use neovm_eval::emacs_core::eval::data::window_state::{
     PresentationPosition, PresentedBufferPositionMatch,
@@ -538,19 +538,19 @@ impl GeometryQuery for WindowCoordinateQuery {
     ) -> Result<Self::Output<'a>, GeometryQueryError> {
         let window = geometry.resolve(WindowGeometryQuery::new(self.presentation, self.window))?;
         let body_origin = window.text_body_origin_in_window();
-        let outer_origin = window.outer_in_frame().origin();
         let (source_x, source_y, body_x, window_y) = match self.input {
             CoordinateInput::TextBody { x, y } => (x, y, x, y),
             CoordinateInput::WholeWindow { x, y } => (x, y, x - body_origin.x().get() as i64, y),
             CoordinateInput::Frame(point) => {
                 let x = point.x() as i64;
                 let y = point.y() as i64;
-                (
-                    x,
-                    y,
-                    x - outer_origin.x().get() as i64 - body_origin.x().get() as i64,
-                    y - outer_origin.y().get() as i64,
-                )
+                // The inverse of `PosnOrigins::in_frame`, read off the same
+                // two corners so a frame point and its posn cannot drift apart.
+                // The inverse of `PosnCoordinate::in_frame`, read off the
+                // same two corners.
+                let ((_, outer_y), (body_x, _)) =
+                    (window.posn_origins().outer, window.posn_origins().text_body);
+                (x, y, x - body_x.0, y - outer_y.0)
             }
         };
         window
@@ -572,9 +572,23 @@ pub struct FramePoint {
     point: PixelPoint<FrameLogicalSpace>,
 }
 
+/// Integer frame pixels as the typed logical point the presentation
+/// queries return.
+fn frame_point((x, y): (FramePx, FramePx)) -> PixelPoint<FrameLogicalSpace> {
+    PixelPoint::new(x.0 as f32, y.0 as f32).expect("integer frame pixels are finite")
+}
+
 impl FramePoint {
+    pub const fn new(frame: FrameId, point: PixelPoint<FrameLogicalSpace>) -> Self {
+        Self { frame, point }
+    }
+
     pub const fn frame(self) -> FrameId {
         self.frame
+    }
+
+    pub const fn point(self) -> PixelPoint<FrameLogicalSpace> {
+        self.point
     }
 
     pub const fn x(self) -> LogicalPx {
@@ -599,6 +613,47 @@ impl<Space> WindowPoint<Space> {
 
     pub const fn y(self) -> LogicalPx {
         self.point.y()
+    }
+}
+
+/// A window's posn converted to frame pixels against the presentation that
+/// published the window.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PosnAnchorQuery {
+    presentation: PresentationId,
+    anchor: PosnAnchor,
+}
+
+impl PosnAnchorQuery {
+    pub const fn new(presentation: PresentationId, anchor: PosnAnchor) -> Self {
+        Self {
+            presentation,
+            anchor,
+        }
+    }
+}
+
+impl query_seal::Sealed for PosnAnchorQuery {}
+
+impl GeometryQuery for PosnAnchorQuery {
+    type Output<'a> = FramePoint;
+
+    fn presentation(&self) -> PresentationId {
+        self.presentation
+    }
+
+    fn resolve_presented<'a>(
+        self,
+        geometry: &'a PresentationGeometry,
+    ) -> Result<Self::Output<'a>, GeometryQueryError> {
+        let window = geometry.resolve(WindowGeometryQuery::new(
+            self.presentation,
+            self.anchor.window(),
+        ))?;
+        Ok(FramePoint::new(
+            window.frame(),
+            frame_point(self.anchor.coordinate().in_frame(window.posn_origins())),
+        ))
     }
 }
 
@@ -714,6 +769,12 @@ impl<'a> SnapshotWindowGeometry<'a> {
         self.outer
     }
 
+    /// The corners this window's posn payloads count from.  The publication
+    /// already validated its rectangles, so this cannot fail.
+    pub(crate) const fn posn_origins(&self) -> PosnOrigins {
+        PosnOrigins::from_regions(self.regions)
+    }
+
     pub const fn regions(&self) -> WindowRegions {
         *self.regions
     }
@@ -737,14 +798,10 @@ impl<'a> SnapshotWindowGeometry<'a> {
     }
 
     pub(crate) fn text_body_origin_in_frame(&self) -> Result<FramePoint, GeometryError> {
-        let local = self.text_body_origin_in_window();
-        Ok(FramePoint {
-            frame: self.frame,
-            point: PixelPoint::new(
-                self.outer.origin().x().get() + local.x().get(),
-                self.outer.origin().y().get() + local.y().get(),
-            )?,
-        })
+        Ok(FramePoint::new(
+            self.frame,
+            frame_point(self.posn_origins().text_body),
+        ))
     }
 
     pub(crate) fn point_for_buffer_pos(
@@ -886,14 +943,16 @@ impl<'a> SnapshotWindowGeometry<'a> {
                 LogicalPx::from_i64(point.body_y).get(),
             )?,
         };
-        let body_origin = self.text_body_origin_in_frame()?;
-        let frame_point = FramePoint {
-            frame: self.frame,
-            point: PixelPoint::new(
-                body_origin.x().get() + body_point.x().get(),
-                body_origin.y().get() + body_point.y().get(),
-            )?,
-        };
+        let frame_point = FramePoint::new(
+            self.frame,
+            frame_point(
+                PosnCoordinate::TextBody {
+                    x: TextAreaPx(point.x),
+                    y: TextAreaPx(point.body_y),
+                }
+                .in_frame(self.posn_origins()),
+            ),
+        );
         Ok(SnapshotPointGeometry {
             role: point.role,
             buffer_pos: point.buffer_pos,

@@ -2059,6 +2059,112 @@ pub struct TextAreaCoordinate {
     pub(crate) text_area_y: i64,
 }
 
+/// Pixels from a window's outer corner: where a chrome line, divider, scroll
+/// bar, margin or fringe posn reports its X.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WindowPx(pub i64);
+
+/// Pixels from a window's text body corner: where a text posn reports both
+/// coordinates, and a margin or fringe posn reports its Y.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TextAreaPx(pub i64);
+
+/// Pixels from the frame's corner: the space of popup placement.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FramePx(pub i64);
+
+/// The payload of a window posn, in the space GNU's `make_lispy_position`
+/// wrote it (src/keyboard.c:5878-5975). A bare pair cannot say which space it
+/// is in, which is how a window-relative posn once reached a popup as a frame
+/// coordinate (GH #986).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PosnCoordinate {
+    /// POSN_POSN is a buffer position: the click was in the text area.
+    TextBody { x: TextAreaPx, y: TextAreaPx },
+    /// POSN_POSN names a margin or a fringe. GNU reports these from the
+    /// window's left edge but the text body's top (src/keyboard.c:5918-5959).
+    MarginOrFringe { x: WindowPx, y: TextAreaPx },
+    /// POSN_POSN names a mode, tab or header line, a divider or a scroll bar.
+    Window { x: WindowPx, y: WindowPx },
+}
+
+/// The two frame-space corners a window's posn payloads count from. Both
+/// directions of a posn go through them: [`WindowPart::posn_coordinate`]
+/// subtracts one, and [`PosnCoordinate::in_frame`] adds one back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PosnOrigins {
+    /// `WINDOW_LEFT_EDGE_X` / `WINDOW_TOP_EDGE_Y`.
+    pub outer: (FramePx, FramePx),
+    /// `window_box_left (w, TEXT_AREA)`, and `WINDOW_TOP_EDGE_Y` below the
+    /// tab and header lines.
+    pub text_body: (FramePx, FramePx),
+}
+
+impl PosnOrigins {
+    /// The corners of a window as a publication published it.
+    pub const fn from_regions(regions: &WindowRegions) -> Self {
+        Self {
+            outer: (
+                FramePx(regions.outer.origin.x.get().round() as i64),
+                FramePx(regions.outer.origin.y.get().round() as i64),
+            ),
+            text_body: (
+                FramePx(regions.text_body.origin.x.get().round() as i64),
+                FramePx(regions.text_body.origin.y.get().round() as i64),
+            ),
+        }
+    }
+}
+
+impl PosnCoordinate {
+    /// Raw `(X, Y)` payload written into a Lisp posn cell.
+    pub const fn xy(self) -> (i64, i64) {
+        match self {
+            Self::TextBody { x, y } => (x.0, y.0),
+            Self::MarginOrFringe { x, y } => (x.0, y.0),
+            Self::Window { x, y } => (x.0, y.0),
+        }
+    }
+
+    /// GNU `x_popup_menu_1` (src/menu.c:1239-1268): a text-area posn adds the
+    /// text body's corner, every other window posn the window's own. This is
+    /// the one conversion from a posn payload to frame pixels.
+    pub fn in_frame(self, origins: PosnOrigins) -> (FramePx, FramePx) {
+        let (origin, x, y) = match self {
+            Self::TextBody { x, y } => (origins.text_body, x.0, y.0),
+            // GNU does not tell these two apart (src/menu.c:1256-1259). A
+            // margin or fringe payload adds the window's own corner to both of
+            // its coordinates, so its Y, written from the text body's top,
+            // lands that far above the click.
+            Self::MarginOrFringe { x, y } => (origins.outer, x.0, y.0),
+            Self::Window { x, y } => (origins.outer, x.0, y.0),
+        };
+        (FramePx(origin.0.0 + x), FramePx(origin.1.0 + y))
+    }
+}
+
+/// A window and a posn payload in one of its pixel spaces: what an event's
+/// posn and `((X Y) WINDOW)` both decode to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PosnAnchor {
+    window: WindowId,
+    coordinate: PosnCoordinate,
+}
+
+impl PosnAnchor {
+    pub const fn new(window: WindowId, coordinate: PosnCoordinate) -> Self {
+        Self { window, coordinate }
+    }
+
+    pub const fn window(self) -> WindowId {
+        self.window
+    }
+
+    pub const fn coordinate(self) -> PosnCoordinate {
+        self.coordinate
+    }
+}
+
 /// What `make_lispy_position` does with a coordinate once it is classified.
 ///
 /// The two arms are GNU's own and they are exclusive there: the chrome branch
@@ -6417,6 +6523,31 @@ impl WindowChromeLine {
 }
 
 impl WindowPart {
+    /// The posn payload `make_lispy_position` writes for a click on this part
+    /// at frame point `(x, y)` (src/keyboard.c:5878-5975).
+    pub const fn posn_coordinate(
+        self,
+        x: FramePx,
+        y: FramePx,
+        origins: PosnOrigins,
+    ) -> PosnCoordinate {
+        match self {
+            Self::Text => PosnCoordinate::TextBody {
+                x: TextAreaPx(x.0 - origins.text_body.0.0),
+                y: TextAreaPx(y.0 - origins.text_body.1.0),
+            },
+            Self::LeftMargin | Self::RightMargin | Self::LeftFringe | Self::RightFringe => {
+                PosnCoordinate::MarginOrFringe {
+                    x: WindowPx(x.0 - origins.outer.0.0),
+                    y: TextAreaPx(y.0 - origins.text_body.1.0),
+                }
+            }
+            _ => PosnCoordinate::Window {
+                x: WindowPx(x.0 - origins.outer.0.0),
+                y: WindowPx(y.0 - origins.outer.1.0),
+            },
+        }
+    }
     /// The chrome line this part is, if it is one.
     pub(crate) const fn chrome_line(self) -> Option<WindowChromeLine> {
         match self {
@@ -6574,6 +6705,18 @@ impl WindowPartGeometry {
     /// window-relative Y and a text-area-relative one.
     pub const fn top_chrome_height(self) -> i64 {
         self.tab_line_height + self.header_line_height
+    }
+
+    /// The corners a posn payload counts from, as `coordinates_in_window`
+    /// reads them (src/window.c:1348-1489).
+    pub const fn posn_origins(self) -> PosnOrigins {
+        PosnOrigins {
+            outer: (FramePx(self.left_x), FramePx(self.top_y)),
+            text_body: (
+                FramePx(self.left_x + self.text_area_left_offset),
+                FramePx(self.top_y + self.top_chrome_height()),
+            ),
+        }
     }
 
     /// GNU `coordinates_in_window` (src/window.c:1348-1489). X and Y are
