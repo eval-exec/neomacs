@@ -402,7 +402,9 @@ always	emacs_core/runtime/eval/apply.rs	Context::execute_bytecode_call_dispatche
 always	emacs_core/runtime/eval/apply.rs	Context::finish_traced_call	apply1,MapCallee::call,inline
 always	emacs_core/runtime/eval/apply.rs	Context::push_backtrace_frame	apply1,MapCallee::call,inline
 always	emacs_core/runtime/eval/apply.rs	Context::try_unbind_trivial_to	apply1,MapCallee::call,inline
+always	emacs_core/runtime/eval/command_loop.rs	Context::gc_hot_collect_is_idle	apply1,MapCallee::call,inline
 always	emacs_core/runtime/eval/command_loop.rs	Context::gc_safe_point_exact_should_collect	apply1,MapCallee::call,inline
+always	emacs_core/runtime/eval/tree_walk.rs	Context::cached_lisp_depth_allows	apply1,MapCallee::call,inline
 always	emacs_core/runtime/eval/tree_walk.rs	Context::enter_interpreted_eval_depth	apply1,MapCallee::call,inline
 always	emacs_core/runtime/jit/cache.rs	leaf_slot_epoch	apply1,inline
 always	emacs_core/runtime/jit/compile/leaf.rs	CompiledLeaf::accepts	apply1,inline

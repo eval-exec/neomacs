@@ -3216,17 +3216,37 @@ impl Context {
         // exact path below. These short-circuit fact reads preserve the hot
         // guard's sweep-before-mark loads; the slow path decides what the
         // complete phase means through its exhaustive MarkPhase match.
-        if self.gc_inhibit_depth == 0
+        if self.gc_hot_collect_is_idle() {
+            return false;
+        }
+        self.gc_safe_point_exact_should_collect_slow()
+    }
+
+    /// The hot arm of [`Self::gc_safe_point_exact_should_collect`].
+    ///
+    /// Sweep is read before mark, matching the loads this guard had inline.
+    /// [`Self::cons_entry_is_idle`] treats an inhibited safe point as unable
+    /// to collect as well: the slow path returns before it refreshes settings
+    /// or runs a hook.
+    #[inline(always)]
+    pub(super) fn gc_hot_collect_is_idle(&self) -> bool {
+        self.gc_inhibit_depth == 0
             && !self.tagged_heap.sweep_in_progress()
             && !self.tagged_heap.mark_in_progress()
             && !self.gc_pending
             && !self.gc_stress
             && !self.tagged_heap.gc_threshold_is_overridden()
             && !self.tagged_heap.should_collect()
-        {
-            return false;
-        }
-        self.gc_safe_point_exact_should_collect_slow()
+    }
+
+    /// Read-only: this safe point cannot collect.
+    ///
+    /// Inhibited GC returns before a hook (`gc_safe_point_exact_should_collect_slow`).
+    /// Otherwise the answer is [`Self::gc_hot_collect_is_idle`]. A mark or sweep
+    /// in progress is not idle, so the fast path stays on `eval_sub`.
+    #[inline(always)]
+    pub(super) fn cons_gc_entry_cannot_collect(&self) -> bool {
+        self.gc_inhibit_depth > 0 || self.gc_hot_collect_is_idle()
     }
 
     #[inline(never)]

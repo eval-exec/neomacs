@@ -9040,6 +9040,9 @@ mod apply1_bytecode_tests;
 #[path = "tests/apply2_bytecode_test.rs"]
 mod apply2_bytecode_tests;
 #[cfg(test)]
+#[path = "tests/catch_quote_fast_path_test.rs"]
+mod catch_quote_fast_path_tests;
+#[cfg(test)]
 #[path = "tests/funcall_closure_test.rs"]
 mod funcall_closure_tests;
 #[cfg(test)]

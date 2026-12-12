@@ -1274,26 +1274,42 @@ impl Context {
         if !tail.is_cons() {
             return Err(self.listp_error(tail));
         }
-        let tag = self.eval_sub(tail.cons_car())?;
+        // `Fcatch` evaluates its tag with `eval_sub` and its body with `Fprogn`
+        // (`src/eval.c:1362-1363`). When the tag is a primitive `(quote ARG)`
+        // and cons entry is idle, `try_eval_idle_primitive_quote` skips the
+        // unevalled quote frame (popped before `Fprogn` in GNU). An `fset`
+        // quote, pending quit, armed debugger, depth signal, or GC stays on
+        // `eval_sub`. A one-fixnum body returns the fixnum here; every other
+        // body stays on `sf_progn_value`.
+        let tag_form = tail.cons_car();
+        let tag = match self.try_eval_idle_primitive_quote(tag_form) {
+            Some(quoted) => quoted,
+            None => self.eval_sub(tag_form)?,
+        };
         self.push_condition_frame(ConditionFrame::Catch {
             tag,
             resume: ResumeTarget::InterpreterCatch,
         });
         let specpdl_count = self.specpdl.len();
-        let result = match self.sf_progn_value(tail.cons_cdr()).kinded() {
-            Ok(value) => Ok(value),
-            Err(FlowKind::Signal(sig)) => match self.dispatch_signal_if_needed(sig) {
-                Ok(dispatched) => Err(Flow::signal_boxed(dispatched)),
-                Err(ref flow)
-                    if let Some(thrown) = flow.as_throw()
-                        && thrown.matches_tag(tag) =>
-                {
-                    Ok(thrown.value)
-                }
-                Err(flow) => Err(flow),
-            },
-            Err(FlowKind::Throw(ref thrown)) if thrown.matches_tag(tag) => Ok(thrown.value),
-            Err(flow) => Err(Flow::from_kind(flow)),
+        let body = tail.cons_cdr();
+        let result = if body.is_cons() && body.cons_cdr().is_nil() && body.cons_car().is_fixnum() {
+            Ok(body.cons_car())
+        } else {
+            match self.sf_progn_value(body).kinded() {
+                Ok(value) => Ok(value),
+                Err(FlowKind::Signal(sig)) => match self.dispatch_signal_if_needed(sig) {
+                    Ok(dispatched) => Err(Flow::signal_boxed(dispatched)),
+                    Err(ref flow)
+                        if let Some(thrown) = flow.as_throw()
+                            && thrown.matches_tag(tag) =>
+                    {
+                        Ok(thrown.value)
+                    }
+                    Err(flow) => Err(flow),
+                },
+                Err(FlowKind::Throw(ref thrown)) if thrown.matches_tag(tag) => Ok(thrown.value),
+                Err(flow) => Err(Flow::from_kind(flow)),
+            }
         };
         self.pop_condition_frame();
         // Catching moves the value out of pinned ThrowData. Carry it through

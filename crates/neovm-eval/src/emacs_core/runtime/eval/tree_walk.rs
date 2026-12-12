@@ -26,6 +26,19 @@ impl SubrArgEvaluation {
     }
 }
 
+/// Witness that entering one cons form via `eval_sub` has no observable
+/// pre-dispatch side effects: no quit, no depth overflow or floor raise, no
+/// stack probe, no armed `debug-on-next-call`, and no GC collection.
+///
+/// Only [`Context::cons_entry_is_idle`] can mint this token. Every fast path
+/// that bypasses `eval_sub` for a cons form must obtain it (directly or via
+/// [`Context::try_eval_idle_primitive_quote`]), sharing the same entry checks
+/// as [`Context::eval_cons_dispatch`], [`Context::maybe_quit`], and
+/// [`Context::gc_safe_point_exact_should_collect`].
+#[must_use]
+#[derive(Clone, Copy)]
+pub(super) struct IdleConsEntry(());
+
 /// Owns one source cons call's backtrace entry and operand stack segment.
 /// A frame stays on the thread which entered it, including when operand
 /// evaluation parks that thread.
@@ -390,12 +403,10 @@ impl Context {
         // enters measures the remaining stack and adapts its reserve to the
         // stack consumed since the previous sample.
         let depth = self.depth;
-        let result = if depth < STACK_GROWTH_PROBE_START_DEPTH
-            || !depth.is_multiple_of(STACK_GROWTH_PROBE_INTERVAL)
-        {
-            self.eval_cons_form(form)
-        } else {
+        let result = if self.depth_is_stack_probe_sample(depth) {
             self.eval_cons_form_probing(form)
+        } else {
+            self.eval_cons_form(form)
         };
         self.depth -= 1;
         result
@@ -460,10 +471,47 @@ impl Context {
         self.depth += 1;
         // `max_lisp_eval_depth_localized` stands in for the per-call symbol
         // lookup: it is set the one time the variable is made buffer-local.
-        if self.depth <= self.max_depth && !self.obarray.max_lisp_eval_depth_localized() {
+        if self.cached_lisp_depth_allows(self.depth) {
             return Ok(());
         }
         self.enter_interpreted_eval_depth_slow()
+    }
+
+    /// `lisp_eval_depth` against the cached limit. A localized
+    /// `max-lisp-eval-depth` is never this arm (`src/eval.c:2604`).
+    #[inline(always)]
+    fn cached_lisp_depth_allows(&self, depth: usize) -> bool {
+        depth <= self.max_depth && !self.obarray.max_lisp_eval_depth_localized()
+    }
+
+    /// The depth-sampled native-stack probe (`eval_cons_dispatch`).
+    #[inline(always)]
+    fn depth_is_stack_probe_sample(&self, depth: usize) -> bool {
+        depth >= STACK_GROWTH_PROBE_START_DEPTH && depth.is_multiple_of(STACK_GROWTH_PROBE_INTERVAL)
+    }
+
+    /// Mint an [`IdleConsEntry`] witness when a cons entry would not quit,
+    /// signal on depth, probe the native stack, enter the debugger, or collect.
+    ///
+    /// [`Self::eval_cons_dispatch`] uses [`Self::depth_is_stack_probe_sample`]
+    /// and [`Self::cached_lisp_depth_allows`]. [`Self::maybe_quit`] uses
+    /// [`Self::maybe_quit_hot_ok`]. The GC safe point uses
+    /// [`Self::gc_hot_collect_is_idle`]. Fast paths that skip `eval_sub` for a
+    /// quoted form go through [`Self::try_eval_idle_primitive_quote`]. Nothing
+    /// here is catch-specific.
+    #[inline(always)]
+    pub(super) fn cons_entry_is_idle(&self) -> Option<IdleConsEntry> {
+        let next_depth = self.depth.checked_add(1)?;
+        if self.cached_lisp_depth_allows(next_depth)
+            && !self.depth_is_stack_probe_sample(next_depth)
+            && self.maybe_quit_hot_ok()
+            && !self.debug_on_next_call_is_armed()
+            && self.cons_gc_entry_cannot_collect()
+        {
+            Some(IdleConsEntry(()))
+        } else {
+            None
+        }
     }
 
     /// The three `eval_sub` prologue asserts, shared with the sequence walk.
@@ -626,6 +674,50 @@ impl Context {
         let head = FormHead::classify(sym_id, func);
         self.form_head_cache.push(sym_id, epoch, head);
         head
+    }
+
+    /// Evaluate a primitive `(quote ARG)` without recording a cons frame when
+    /// cons entry is idle.
+    ///
+    /// Couples [`Self::primitive_quote_argument`] with [`Self::cons_entry_is_idle`]
+    /// so no fast path outside `tree_walk.rs` can read a quoted argument without
+    /// holding an [`IdleConsEntry`] witness.
+    #[inline(always)]
+    pub(super) fn try_eval_idle_primitive_quote(&mut self, form: Value) -> Option<Value> {
+        let quoted = self.primitive_quote_argument(form)?;
+        let _idle: IdleConsEntry = self.cons_entry_is_idle()?;
+        Some(quoted)
+    }
+
+    /// The single argument of a primitive `(quote ARG)`, or `None` when the
+    /// form must go through `eval_sub`.
+    ///
+    /// GNU evaluates `(quote ARG)` by quitting, maybe collecting, counting
+    /// `lisp_eval_depth`, recording an UNEVALLED frame and calling `Fquote`,
+    /// which returns `XCAR` (`src/eval.c:2600-2652`, `src/eval.c:520-522`).
+    /// An `fset` or `defalias` of `quote` is not this shape:
+    /// [`FormHead::classify`] yields `Special` only when the function cell is
+    /// still that symbol's own special form. A bare symbol-id check would
+    /// ignore the cell. Zero arguments, extra arguments and a dotted tail
+    /// stay off this path so the error name and the `listp` signal stay on
+    /// `Fquote` and `list_length`.
+    #[inline(always)]
+    fn primitive_quote_argument(&mut self, form: Value) -> Option<Value> {
+        if !form.is_cons() {
+            return None;
+        }
+        let args = form.cons_cdr();
+        // One proper argument. `(quote)`, `(quote a b)` and `(quote a . b)`
+        // are not this shape.
+        if !args.is_cons() || !args.cons_cdr().is_nil() {
+            return None;
+        }
+        let fun = self.unwrap_symbol(form.cons_car());
+        let sym_id = fun.as_symbol_id(self.symbol_mode())?;
+        match self.source_form_head(sym_id) {
+            FormHead::Special(SpecialFormHandler::Quote) => Some(args.cons_car()),
+            _ => None,
+        }
     }
 
     #[cold]
