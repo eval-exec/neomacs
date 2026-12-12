@@ -111,6 +111,16 @@ impl WaylandIconBackend {
     }
 }
 
+/// Whether an icon submitted over `xdg-toplevel-icon-v1` is the default
+/// application icon (which also advertises the desktop theme name) or a
+/// user-specified custom icon (where `set_name` must be omitted because the
+/// protocol prefers the theme icon over attached buffers, F4).
+#[derive(Clone, Copy)]
+pub(crate) enum WaylandIconSource<'a> {
+    Default(&'a RasterizedWindowIcon),
+    Custom(&'a RasterizedWindowIcon),
+}
+
 impl WaylandIconProtocol {
     fn connect(display_owner: OwnedDisplayHandle) -> Result<WaylandIconBackend, ToplevelIconError> {
         // `display_owner` is bound ahead of every Wayland guest object below so
@@ -168,8 +178,26 @@ impl WaylandIconProtocol {
     unsafe fn set_icon(
         &mut self,
         raw_toplevel: NonNull<c_void>,
-        icon_pixels: &RasterizedWindowIcon,
+        source: WaylandIconSource<'_>,
     ) -> Result<(), ToplevelIconError> {
+        // SAFETY: winit returned this pointer as the live xdg_toplevel for the
+        // same Window and display. We only borrow it to send set_icon; winit
+        // retains ownership and remains the sole event dispatcher.
+        let toplevel_id = unsafe {
+            ObjectId::from_ptr(
+                xdg_toplevel::XdgToplevel::interface(),
+                raw_toplevel.as_ptr().cast(),
+            )
+        }
+        .map_err(|error| ToplevelIconError::Protocol(error.to_string()))?;
+        let toplevel = xdg_toplevel::XdgToplevel::from_id(&self.connection, toplevel_id)
+            .map_err(|error| ToplevelIconError::Protocol(error.to_string()))?;
+
+        let (icon_pixels, include_theme_name) = match source {
+            WaylandIconSource::Default(pixels) => (pixels, true),
+            WaylandIconSource::Custom(pixels) => (pixels, false),
+        };
+
         let width =
             i32::try_from(icon_pixels.width()).map_err(|_| ToplevelIconError::InvalidDimensions)?;
         let height = i32::try_from(icon_pixels.height())
@@ -200,22 +228,10 @@ impl WaylandIconProtocol {
             (),
         );
         let protocol_icon = self.manager.create_icon(&queue_handle, ());
-        protocol_icon.set_name(NEOMACS_APPLICATION.icon_name().as_str().to_owned());
-        protocol_icon.add_buffer(&buffer, 1);
-
-        // SAFETY: winit returned this pointer as the live xdg_toplevel for the
-        // same Window and display. We only borrow it to send set_icon; winit
-        // retains ownership and remains the sole event dispatcher.
-        let toplevel_id = unsafe {
-            ObjectId::from_ptr(
-                xdg_toplevel::XdgToplevel::interface(),
-                raw_toplevel.as_ptr().cast(),
-            )
+        if include_theme_name {
+            protocol_icon.set_name(NEOMACS_APPLICATION.icon_name().as_str().to_owned());
         }
-        .map_err(|error| ToplevelIconError::Protocol(error.to_string()))?;
-        let toplevel = xdg_toplevel::XdgToplevel::from_id(&self.connection, toplevel_id)
-            .map_err(|error| ToplevelIconError::Protocol(error.to_string()))?;
-
+        protocol_icon.add_buffer(&buffer, 1);
         self.manager.set_icon(&toplevel, Some(&protocol_icon));
 
         // set_icon snapshots the immutable icon. Destroying these temporary
@@ -223,6 +239,10 @@ impl WaylandIconProtocol {
         protocol_icon.destroy();
         buffer.destroy();
         pool.destroy();
+        self.flush()
+    }
+
+    fn flush(&mut self) -> Result<(), ToplevelIconError> {
         self.connection
             .flush()
             .map_err(|error| ToplevelIconError::Protocol(error.to_string()))?;
@@ -260,7 +280,7 @@ impl WaylandToplevelIconService {
         &mut self,
         window: &dyn Window,
         display_owner: OwnedDisplayHandle,
-        icon_pixels: &RasterizedWindowIcon,
+        source: WaylandIconSource<'_>,
     ) -> Result<(), ToplevelIconError> {
         let Some(raw_toplevel) = window.xdg_toplevel() else {
             return Ok(());
@@ -292,9 +312,30 @@ impl WaylandToplevelIconService {
                 // SAFETY: `raw_toplevel` comes from `window.xdg_toplevel()`,
                 // verified above to belong to the same `wl_display` owned by
                 // `session._display_owner`.
-                unsafe { session.inner.set_icon(raw_toplevel, icon_pixels) }
+                unsafe { session.inner.set_icon(raw_toplevel, source) }
             }
             WaylandIconBackend::DesktopEntryOnly { .. } => Ok(()),
+        }
+    }
+
+    /// Update an already-connected toplevel. A session that never connected
+    /// leaves the compositor's desktop-entry icon alone.
+    pub(crate) fn apply_current(
+        &mut self,
+        window: &dyn Window,
+        source: WaylandIconSource<'_>,
+    ) -> Result<(), ToplevelIconError> {
+        let Some(raw_toplevel) = window.xdg_toplevel() else {
+            return Ok(());
+        };
+        match self.backend.as_mut() {
+            Some(WaylandIconBackend::Protocol(session)) => {
+                // SAFETY: `raw_toplevel` comes from `window.xdg_toplevel()` on
+                // the display this session connected to, when that connection
+                // is still the one `apply` stored.
+                unsafe { session.inner.set_icon(raw_toplevel, source) }
+            }
+            Some(WaylandIconBackend::DesktopEntryOnly { .. }) | None => Ok(()),
         }
     }
 
