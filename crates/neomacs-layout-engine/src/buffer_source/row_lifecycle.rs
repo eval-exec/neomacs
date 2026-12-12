@@ -1179,9 +1179,10 @@ pub(crate) fn long_line_hscroll_jump<B: LayoutBufferView + ?Sized>(
 }
 
 /// The column width a `(space …)` display spec occupies at the shared pen
-/// `consumed_columns`, when it can be resolved from bare numeric operands.
-/// `None` leaves the char to the ordinary per-char width (everything that is
-/// not a bare-number space spec — Lisp expressions, other spec kinds).
+/// `consumed_columns`, resolved by the renderer's own
+/// [`DisplaySpaceWidthPolicy`] rather than a second parser.
+/// `None` leaves the char to the ordinary per-char width (a non-space
+/// `display` value or a spec that computes no width).
 ///
 /// The lookup resolves the SAME effective `display` value the renderer uses
 /// (overlay properties win in priority order, then text properties, with
@@ -1189,6 +1190,12 @@ pub(crate) fn long_line_hscroll_jump<B: LayoutBufferView + ?Sized>(
 /// stretch invisible to the skip, so the boundary clipped the whole stretch
 /// instead of leaving its visible padding columns (GNU overwrites the first
 /// cell with `$` and keeps the rest, `insert_left_trunc_glyphs`).
+///
+/// The skip works in terminal canonical cells, so the resolver context is a
+/// one-column frame: a display-spec pixel is a cell, the text area starts at
+/// 0, and the pen is the columns consumed so far. Numeric operands and
+/// `(+ …)` / `(- …)` expressions therefore resolve exactly as on a terminal
+/// (`(space :align-to (11))`, `(+ 6 5)`, `:width (8)`).
 fn hscroll_display_spec_columns<B: LayoutBufferView + ?Sized>(
     buffer: &B,
     byte_pos: usize,
@@ -1198,26 +1205,35 @@ fn hscroll_display_spec_columns<B: LayoutBufferView + ?Sized>(
     let spec = LayoutCharPropertyLookup::new(buffer, Value::symbol(&crate::fixed_symbols::DISPLAY))
         .overlay_or_text_value_at(buffer, EmacsBytePos::new(byte_pos), window_id)?;
     let items = list_to_vec(&spec)?;
-    let bare_columns = |prop: &Value| -> Option<i32> {
-        if let Some(n) = prop.as_fixnum() {
-            return Some(n as i32);
-        }
-        if prop.is_float() {
-            return Some(prop.xfloat() as i32);
-        }
-        None
-    };
-    match DisplaySpaceWidthPolicy::from_items(&items) {
-        DisplaySpaceWidthPolicy::AlignTo(prop) => {
-            // The stretch ends at column N in the shared coordinate space the
-            // skip is counting (`width = max(0, tem + align_to - x)`,
-            // xdisp.c:32876-32884, with the pen x at the columns consumed so
-            // far).
-            bare_columns(&prop).map(|n| (n - consumed_columns).max(0))
-        }
-        DisplaySpaceWidthPolicy::Explicit(prop) => bare_columns(&prop).map(|n| n.max(0)),
-        _ => None,
+    let width_policy = DisplaySpaceWidthPolicy::from_items(&items);
+    if matches!(width_policy, DisplaySpaceWidthPolicy::Default) {
+        return None;
     }
+    let pctx = crate::display_pixel_calc::PixelCalcContext {
+        frame_column_width: 1.0,
+        frame_line_height: 1.0,
+        frame_res_x: 96.0,
+        frame_res_y: 96.0,
+        face_font_height: 1.0,
+        face_font_width: 1.0,
+        text_area_left: 0.0,
+        text_area_right: f64::from(i32::MAX),
+        text_area_width: f64::from(i32::MAX),
+        left_margin_left: 0.0,
+        left_margin_width: 0.0,
+        right_margin_left: f64::from(i32::MAX),
+        right_margin_width: 0.0,
+        left_fringe_width: 0.0,
+        right_fringe_width: 0.0,
+        fringes_outside_margins: false,
+        scroll_bar_width: 0.0,
+        scroll_bar_on_left: false,
+        line_number_pixel_width: 0.0,
+        symbol_values: std::collections::HashMap::new(),
+        image_sizes: crate::display_pixel_calc::PixelCalcImageSizes::default(),
+    };
+    let width = width_policy.resolve(&pctx, consumed_columns as f32, 1.0, 1.0);
+    Some(width.max(0.0).trunc() as i32)
 }
 
 fn consume_source_char_for_hscroll(
