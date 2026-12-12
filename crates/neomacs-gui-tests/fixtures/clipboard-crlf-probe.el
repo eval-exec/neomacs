@@ -1,6 +1,6 @@
 ;;; clipboard-crlf-probe.el --- #951 CRLF kill-ring and foreign EOL parity probe -*- lexical-binding: t -*-
 
-;; Supports two modes selected by `NEOMACS_CLIPBOARD_PROBE_MODE':
+;; Supports three modes selected by `NEOMACS_CLIPBOARD_PROBE_MODE':
 ;;
 ;; 1. `kill-ring' (default):
 ;;    - Optionally reads an externally seeded CLIPBOARD selection before any kill.
@@ -22,12 +22,55 @@
 ;;      * `selection-coding-system' = 'utf-8-unix
 ;;    - Then sets our OWN `"a\r\nb\r\n"` and verifies `(gui-get-selection
 ;;      'CLIPBOARD 'UTF8_STRING)' stays verbatim `(97 13 10 98 13 10)'.
+;;
+;; 3. `weston-two-reads':
+;;    - Waits for keyboard focus, then reads CLIPBOARD immediately (no
+;;      settle delay) after signaling NEOMACS_CLIPBOARD_PUBLISH_READY, waits
+;;      for NEOMACS_CLIPBOARD_PUBLISH_DONE, and reads again after the owner
+;;      replaced the selection. Exercises the nested-Weston focused-offer
+;;      row.
 
 (defun neomacs-clipboard-crlf-probe--wait-for-file (path timeout-secs)
   (let ((deadline (+ (float-time) timeout-secs)))
     (while (and (not (file-exists-p path))
                 (< (float-time) deadline))
       (sit-for 0.05))))
+
+(defun neomacs-clipboard-crlf-probe--wait-for-focus (timeout-secs)
+  (let ((deadline (+ (float-time) timeout-secs)))
+    (while (and (not (eq (frame-focus-state) t))
+                (< (float-time) deadline))
+      (sit-for 0.05))
+    (unless (eq (frame-focus-state) t)
+      (error "Frame did not acquire keyboard focus: %S" (frame-focus-state)))))
+
+(defun neomacs-clipboard-crlf-probe--run-weston-two-reads (lines)
+  (let ((read1-done (or (getenv "NEOMACS_CLIPBOARD_PUBLISH_READY")
+                        (error "NEOMACS_CLIPBOARD_PUBLISH_READY is unset")))
+        (read2-go (or (getenv "NEOMACS_CLIPBOARD_PUBLISH_DONE")
+                      (error "NEOMACS_CLIPBOARD_PUBLISH_DONE is unset"))))
+    (neomacs-clipboard-crlf-probe--wait-for-focus 15.0)
+    ;; No settle delay: Winit dispatches the selection offer before it answers
+    ;; the clipboard snapshot, so a read right after focus must already see
+    ;; the selection Weston sent alongside wl_keyboard::enter.
+    (let ((first (let ((inhibit-eol-conversion t))
+                   (gui-get-selection 'CLIPBOARD 'UTF8_STRING))))
+      (push (format "CLIPBOARD-951 WESTON-READ-1 %S"
+                    (if (stringp first) (append first nil) first))
+            lines))
+    (with-temp-file read1-done
+      (insert "done\n"))
+    (neomacs-clipboard-crlf-probe--wait-for-file read2-go 15.0)
+    (neomacs-clipboard-crlf-probe--wait-for-focus 15.0)
+    ;; The replacement owner published its selection before signaling
+    ;; `read2-go`; the read below is the "selection set right before a read"
+    ;; case and must not rely on a sleep.
+    (let ((second (let ((inhibit-eol-conversion t))
+                    (gui-get-selection 'CLIPBOARD 'UTF8_STRING))))
+      (push (format "CLIPBOARD-951 WESTON-READ-2 %S"
+                    (if (stringp second) (append second nil) second))
+            lines))
+    lines))
 
 (defun neomacs-clipboard-crlf-probe--run-foreign-eol (lines)
   (let* ((u8 (gui-get-selection 'CLIPBOARD 'UTF8_STRING))
@@ -128,9 +171,13 @@
     (condition-case err
         (progn
           (setq lines
-                (if (equal mode "foreign-eol")
-                    (neomacs-clipboard-crlf-probe--run-foreign-eol lines)
-                  (neomacs-clipboard-crlf-probe--run-kill-ring lines)))
+                (cond
+                 ((equal mode "foreign-eol")
+                  (neomacs-clipboard-crlf-probe--run-foreign-eol lines))
+                 ((equal mode "weston-two-reads")
+                  (neomacs-clipboard-crlf-probe--run-weston-two-reads lines))
+                 (t
+                  (neomacs-clipboard-crlf-probe--run-kill-ring lines))))
           (push "CLIPBOARD-CRLF-PASS" lines))
       (error
        (push (format "CLIPBOARD-951 ERROR %S" err) lines)))
