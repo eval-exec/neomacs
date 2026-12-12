@@ -34,6 +34,16 @@ pub(crate) struct MacPlatform {
 }
 
 impl MacPlatform {
+    /// WKWebView is an AppKit subview above the wgpu surface, and AppKit owns
+    /// input routing and the responder chain.
+    pub(crate) const fn capabilities() -> crate::WebViewCapabilities {
+        crate::WebViewCapabilities::available(
+            crate::WebViewEngineId::WkWebView,
+            crate::WebViewPresentationModel::NativeView,
+            crate::WebViewInputRouting::Native,
+        )
+    }
+
     pub(crate) fn new(config: WebViewSystemConfig, wake: WebViewWake) -> Self {
         Self {
             mtm: MainThreadMarker::new(),

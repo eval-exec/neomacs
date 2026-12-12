@@ -626,6 +626,17 @@ pub(crate) struct WindowsPlatform {
 }
 
 impl WindowsPlatform {
+    /// The WebView2 visual lives in a topmost DirectComposition tree above the
+    /// wgpu surface. Pointer input is forwarded; keyboard reaches the focused
+    /// WebView2 through its host HWND.
+    pub(crate) const fn capabilities() -> crate::WebViewCapabilities {
+        crate::WebViewCapabilities::available(
+            crate::WebViewEngineId::WebView2,
+            crate::WebViewPresentationModel::CompositionVisual,
+            crate::WebViewInputRouting::Mixed,
+        )
+    }
+
     pub(crate) fn new(config: WebViewSystemConfig, wake: WebViewWake) -> Self {
         match ComApartment::initialize() {
             Ok(apartment) => {

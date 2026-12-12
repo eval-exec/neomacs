@@ -102,3 +102,55 @@ fn every_event_reports_its_view_and_generation() {
         (id, generation)
     );
 }
+
+/// The compiled backend names itself before any view exists. A build with no
+/// backend must answer `NotBuilt` rather than pretending a platform default.
+#[test]
+fn compiled_backend_names_its_engine() {
+    let capabilities = crate::WebViewSystem::capabilities();
+
+    #[cfg(all(feature = "webview", target_os = "linux"))]
+    assert_eq!(capabilities.engine(), Some(crate::WebViewEngineId::Wpe));
+    #[cfg(all(feature = "webview", target_os = "macos"))]
+    assert_eq!(
+        capabilities.engine(),
+        Some(crate::WebViewEngineId::WkWebView)
+    );
+    #[cfg(all(feature = "webview", target_os = "windows"))]
+    assert_eq!(
+        capabilities.engine(),
+        Some(crate::WebViewEngineId::WebView2)
+    );
+    #[cfg(not(any(
+        all(feature = "webview", target_os = "linux"),
+        all(feature = "webview", target_os = "macos"),
+        all(feature = "webview", target_os = "windows")
+    )))]
+    assert_eq!(capabilities, crate::WebViewCapabilities::not_built());
+}
+
+/// A native view or composition visual is drawn above the host's GPU surface;
+/// only a sampled buffer may claim to participate in the host scene. This is
+/// the invariant popup and child-frame routing depends on.
+#[test]
+fn compiled_backend_reports_a_consistent_stacking_slot() {
+    use crate::{WebViewPresentationModel, WebViewStackingSlot};
+
+    let capabilities = crate::WebViewSystem::capabilities();
+    let Some(presentation) = capabilities.presentation() else {
+        assert!(!capabilities.is_available());
+        return;
+    };
+    let stacking = capabilities
+        .stacking()
+        .expect("an available backend names a stacking slot");
+    match presentation {
+        WebViewPresentationModel::SampledBuffer => {
+            assert_eq!(stacking, WebViewStackingSlot::Inline);
+        }
+        WebViewPresentationModel::NativeView | WebViewPresentationModel::CompositionVisual => {
+            assert_eq!(stacking, WebViewStackingSlot::AboveGpuContent);
+        }
+        WebViewPresentationModel::CpuSnapshot => {}
+    }
+}

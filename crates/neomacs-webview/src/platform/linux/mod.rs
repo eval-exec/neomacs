@@ -127,6 +127,16 @@ pub(crate) struct LinuxPlatform {
 }
 
 impl LinuxPlatform {
+    /// WPE hands the renderer a leased GPU buffer, which the host draws as an
+    /// ordinary scene layer.
+    pub(crate) const fn capabilities() -> crate::WebViewCapabilities {
+        crate::WebViewCapabilities::available(
+            crate::WebViewEngineId::Wpe,
+            crate::WebViewPresentationModel::SampledBuffer,
+            crate::WebViewInputRouting::HostForwarded,
+        )
+    }
+
     pub(crate) fn new(config: WebViewSystemConfig, wake: WebViewWake) -> Self {
         Self {
             reactor: WpeReactorHandle::spawn(config, wake),
