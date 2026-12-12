@@ -1028,74 +1028,7 @@ impl Context {
     #[inline(never)]
     #[doc(hidden)]
     pub fn sf_progn_value(&mut self, forms: Value) -> EvalResult {
-        // `(progn 1 2)` is the progn microbenchmark. `eval_sub` of a
-        // non-cons returns it and does not quit (`src/eval.c:2597-2598`),
-        // so a body of only fixnums never runs Lisp, collects, or enters
-        // the debugger. Publishing the continuation is unobservable there.
-        // Any other form, including one that mutates the list, takes the
-        // full walk below, which still reads each cdr first.
-        if let Some(value) = Self::progn_only_fixnums(forms) {
-            return Ok(value);
-        }
-        let temp_scope = self.save_sequence_temp_roots();
-        // GNU Fprogn's `body` local lives in the C frame and stays scanned
-        // for the whole iteration; the traced slot is that visibility for a
-        // precise GC, updated before every evaluation that may run Lisp,
-        // collect, or enter the debugger.
-        let continuation = self.push_saved_continuation(forms);
-        let result = (|| {
-            let mut cursor = forms;
-            let mut last = Value::NIL;
-            while cursor.is_cons() {
-                // GNU Fprogn (eval.c:433-446) reads the rest of the list
-                // BEFORE evaluating the form: a form that mutates its own
-                // containing list cannot skip its later siblings.  An
-                // improper final tail just ends the loop; GNU does not
-                // validate it.
-                let form = cursor.cons_car();
-                let rest = cursor.cons_cdr();
-                cursor = rest;
-                // A successful atom lookup does not run Lisp, collect, or
-                // park. Publish before a cons or a signal: either can run
-                // Lisp. The cons arm enters `eval_cons_dispatch` directly so
-                // the one tag test replaces `eval_sub`'s test.
-                match self
-                    .eval_sequence_owner_form(form, continuation, rest)
-                    .kinded()
-                {
-                    Ok(value) => last = value,
-                    Err(FlowKind::ThreadBlocked(blocked)) => {
-                        let remaining_forms = crate::emacs_core::threads::chain_sim_blocked_forms(
-                            blocked.remaining_forms,
-                            rest,
-                        );
-                        return Err(Flow::thread_blocked(blocked.blocker, remaining_forms));
-                    }
-                    Err(flow) => return Err(Flow::from_kind(flow)),
-                }
-            }
-            Ok(last)
-        })();
-        self.restore_sequence_temp_roots(temp_scope);
-        result
-    }
-
-    /// The value of a progn body whose every form is a fixnum.
-    ///
-    /// An improper tail ends the walk, matching `Fprogn`. `None` means some
-    /// form can run Lisp, so the caller must take the publishing walk.
-    fn progn_only_fixnums(forms: Value) -> Option<Value> {
-        let mut cursor = forms;
-        let mut last = Value::NIL;
-        while cursor.is_cons() {
-            let form = cursor.cons_car();
-            if !form.is_fixnum() {
-                return None;
-            }
-            last = form;
-            cursor = cursor.cons_cdr();
-        }
-        Some(last)
+        self.eval_body_sequence(forms)
     }
 
     #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
