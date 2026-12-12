@@ -4213,10 +4213,25 @@ pub fn line_number_display_width<H: EditHost>(host: &mut H, args: &[Value]) -> E
 
             match args.first() {
                 Some(value) if value == &Value::symbol(neovm_value::intern::WellKnown::Columns) => {
-                    Ok(Value::make_float(displayed_columns as f64))
+                    // GNU divides the realized field width by
+                    // FRAME_COLUMN_WIDTH (indent.c:2160-2165), so a scaled
+                    // line-number face reports more canonical columns than
+                    // the digit count.
+                    let columns = target
+                        .displayed_pixel_width
+                        .map(|pixels| pixels as f64 / target.char_width.max(1) as f64)
+                        .unwrap_or(displayed_columns as f64);
+                    Ok(Value::make_float(columns))
                 }
                 Some(value) if value.is_truthy() => {
-                    Ok(Value::fixnum(displayed_columns * target.char_width))
+                    // GNU returns the REALIZED field width in pixels
+                    // (`it.lnum_pixel_width`), which a scaled line-number face
+                    // makes wider than columns * FRAME_COLUMN_WIDTH.
+                    Ok(Value::fixnum(
+                        target
+                            .displayed_pixel_width
+                            .unwrap_or(displayed_columns * target.char_width),
+                    ))
                 }
                 _ => Ok(Value::fixnum(digit_width)),
             }

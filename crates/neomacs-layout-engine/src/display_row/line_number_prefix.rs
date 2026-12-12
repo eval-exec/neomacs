@@ -100,6 +100,22 @@ impl BufferLineNumberTextPrefixRenderRequest {
         );
         let extent = line_number_request.pixel_extent();
         source_render.fit_current_row_area_padding_to_extent(GlyphArea::Text, extent.get());
+        // The realized field width, not the nominal `columns * cell`: a
+        // scaled line-number face shapes wider glyphs and GNU's
+        // `lnum_pixel_width` is their pixel sum (`it.lnum_pixel_width`,
+        // src/xdisp.c:16665-16699).
+        let realized_pixels = source_render
+            .current_row_snapshot()
+            .map(|row| {
+                row.glyphs[GlyphArea::Text.index()]
+                    .iter()
+                    .map(|glyph| glyph.pixel_width)
+                    .sum::<f32>()
+            })
+            .unwrap_or(extent.get());
+        source_render
+            .output_emitter()
+            .note_window_line_number_pixels(realized_pixels);
         source_render
             .output_emitter()
             .note_current_row_line_number_cols(text.chars().count());

@@ -3587,6 +3587,11 @@ pub struct WindowDisplaySnapshot {
     /// GNU `it.hpos`, while body-relative queries (`vertical-motion`,
     /// display-vector rewalk) subtract it.
     pub line_number_cols: i64,
+    /// Realized pixel width of the line-number field on this window's rows
+    /// (GNU `it.lnum_pixel_width`, the leading glyphs' pixel widths at
+    /// src/xdisp.c:16665-16699). 0 means the producer published none; use
+    /// `line_number_cols * FRAME_COLUMN_WIDTH` then.
+    pub line_number_pixel_width: i64,
     pub line_number_row_capacity: i64,
     /// The displayed buffer's `modified_tick` when this snapshot was produced.
     /// The snapshot is a redisplay cache; a display primitive that reads it
@@ -5661,6 +5666,7 @@ impl Default for WindowDisplaySnapshot {
             eob_overlay_motion: EobOverlayMotionCoverage::NotObserved,
             trailing_newline_ascent: None,
             line_number_cols: 0,
+            line_number_pixel_width: 0,
             line_number_row_capacity: 0,
             buffer_modiff: None,
             layout_freshness: None,

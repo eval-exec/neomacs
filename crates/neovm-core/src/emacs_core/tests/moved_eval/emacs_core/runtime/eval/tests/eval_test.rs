@@ -5328,6 +5328,7 @@ fn read_char_mouse_press_uses_clicked_window_geometry() {
             eob_overlay_motion: neovm_display::window::EobOverlayMotionCoverage::NotObserved,
             trailing_newline_ascent: None,
             line_number_cols: 0,
+            line_number_pixel_width: 0,
             line_number_row_capacity: 0,
             test_posn_object_extent_mode: None,
             points: vec![neovm_display::window::DisplayPointSnapshot {
@@ -5477,6 +5478,7 @@ fn read_key_sequence_uses_clicked_window_local_map_for_mouse_event() {
             eob_overlay_motion: neovm_display::window::EobOverlayMotionCoverage::NotObserved,
             trailing_newline_ascent: None,
             line_number_cols: 0,
+            line_number_pixel_width: 0,
             line_number_row_capacity: 0,
             test_posn_object_extent_mode: None,
             points: vec![neovm_display::window::DisplayPointSnapshot {
@@ -5626,6 +5628,7 @@ fn read_key_sequence_drops_unbound_down_mouse_before_bound_click() {
             eob_overlay_motion: neovm_display::window::EobOverlayMotionCoverage::NotObserved,
             trailing_newline_ascent: None,
             line_number_cols: 0,
+            line_number_pixel_width: 0,
             line_number_row_capacity: 0,
             test_posn_object_extent_mode: None,
             points: vec![neovm_display::window::DisplayPointSnapshot {
@@ -6338,6 +6341,7 @@ fn read_key_sequence_uses_clicked_window_buffer_local_minor_mode_maps() {
             eob_overlay_motion: neovm_display::window::EobOverlayMotionCoverage::NotObserved,
             trailing_newline_ascent: None,
             line_number_cols: 0,
+            line_number_pixel_width: 0,
             line_number_row_capacity: 0,
             test_posn_object_extent_mode: None,
             points: vec![neovm_display::window::DisplayPointSnapshot {
@@ -6483,6 +6487,7 @@ fn read_key_sequence_prefixes_mode_line_mouse_click_for_lookup() {
             eob_overlay_motion: neovm_display::window::EobOverlayMotionCoverage::NotObserved,
             trailing_newline_ascent: None,
             line_number_cols: 0,
+            line_number_pixel_width: 0,
             line_number_row_capacity: 0,
             test_posn_object_extent_mode: None,
             points: Vec::new(),

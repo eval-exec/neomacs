@@ -663,11 +663,16 @@ impl EditHost for Context {
                 crate::emacs_core::eval::data::window_state::Window::Internal { .. } => 1,
             }
         };
+        let displayed_pixel_width = frame
+            .redisplay_snapshot(frame.selected_window)
+            .map(|snapshot| snapshot.line_number_pixel_width)
+            .filter(|width| *width > 0);
         Some(LineNumberDisplayTarget {
             buffer,
             char_width,
             visible_lines,
             window_start: window.window_start()?,
+            displayed_pixel_width,
         })
     }
     fn force_mode_line_update(&mut self) -> EvalResult {

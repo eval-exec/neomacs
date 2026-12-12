@@ -521,7 +521,11 @@ pub fn update_auto_hscroll_after_layout(ctx: &mut Context, frame_id: FrameId) ->
             };
             (cursor.x, row)
         };
-        let gutter_px = snapshot.line_number_cols.saturating_mul(column_width);
+        let gutter_px = if snapshot.line_number_pixel_width > 0 {
+            snapshot.line_number_pixel_width
+        } else {
+            snapshot.line_number_cols.saturating_mul(column_width)
+        };
         let truncated_right = row.truncated_end_buffer_pos.is_some();
         let truncated_left = row.leading_skip == crate::window::DisplayRowLeadingSkip::Hscroll;
         // GNU's `x_offset` is the width of the leading line-number glyphs, and

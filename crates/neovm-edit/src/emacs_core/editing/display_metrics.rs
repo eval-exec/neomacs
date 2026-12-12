@@ -317,6 +317,10 @@ pub struct LineNumberDisplayTarget {
     pub char_width: i64,
     pub visible_lines: i64,
     pub window_start: LispCharPos1,
+    /// Realized pixel width of the line-number field in the window's produced
+    /// rows (GNU `it.lnum_pixel_width`); `None` when no redisplay has
+    /// published one, in which case the nominal column width is used.
+    pub displayed_pixel_width: Option<i64>,
 }
 
 // ---------------------------------------------------------------------------

@@ -773,11 +773,14 @@ fn snapshot_target_pos_on_row(
     // target must too; `line_number_cols` is the published gutter width in
     // columns and the frame's canonical cell is `column_width_px` pixels.
     let Some(target_px) = goal_x.map(|goal| {
-        goal.px().max(0).saturating_add(
+        let gutter_px = if snapshot.line_number_pixel_width > 0 {
+            snapshot.line_number_pixel_width
+        } else {
             snapshot
                 .line_number_cols
-                .saturating_mul(column_width_px.max(1)),
-        )
+                .saturating_mul(column_width_px.max(1))
+        };
+        goal.px().max(0).saturating_add(gutter_px)
     }) else {
         return row.start_buffer_pos;
     };
