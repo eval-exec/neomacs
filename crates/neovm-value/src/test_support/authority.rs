@@ -1100,7 +1100,7 @@ pub unsafe fn publish_barrier_window_for_test(heap: &mut crate::tagged::gc::Tagg
 /// exactly (`len == payload_len_for(size, size_byte)`; `size_byte` is
 /// negative for unibyte storage and otherwise the byte count, with `size` the
 /// decoded character count for a multibyte payload).
-pub unsafe fn heap_types__LispString__from_borrowed_bytes(
+pub unsafe fn heap_types_lisp_string_from_borrowed_bytes(
     ptr: *const u8,
     len: usize,
     size: usize,

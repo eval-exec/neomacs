@@ -23,7 +23,7 @@ fn assert_owned_string(owner: TaggedValue) {
     // SAFETY: the retained heap owns this object; no allocation or safepoint intervenes.
     let object = unsafe { &*owner.as_string_ptr().unwrap().cast::<StringObj>() };
     assert!(object.header.collection_observed());
-    assert!(neovm_value::test_support::heap_types__LispString__has_owned_storage(&object.data));
+    assert!(neovm_value::test_support::heap_types_lisp_string_has_owned_storage(&object.data));
     assert_eq!(object.data.storage_capacity(), object.data.owned_capacity());
     assert!(object.data.owned_capacity() >= object.data.sbytes() + 1);
     assert!(object.data.has_trailing_nul());
