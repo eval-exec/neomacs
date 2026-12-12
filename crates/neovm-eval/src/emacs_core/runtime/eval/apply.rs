@@ -6350,9 +6350,23 @@ impl Context {
     /// value that is already a closure keeps the env captured when its `let`
     /// frame popped; wrapping that closure as a body is `wrong-type-argument
     /// consp`.
-    #[inline]
+    ///
+    /// A successful value is what GNU `unbind_to` returns unchanged
+    /// (`src/eval.c:3473`). The rewrite is only a `ThreadBlocked` flow, so
+    /// that match stays out of line: the combined function reserved its
+    /// frame on every idle `funcall` return.
+    #[inline(always)]
     #[doc(hidden)]
     pub fn rewrap_thread_blocked_in_lexenv(&mut self, result: EvalResult) -> EvalResult {
+        if result.is_ok() {
+            return result;
+        }
+        self.rewrap_thread_blocked_in_lexenv_cold(result)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn rewrap_thread_blocked_in_lexenv_cold(&mut self, result: EvalResult) -> EvalResult {
         match result.kinded() {
             Err(FlowKind::ThreadBlocked(blocked))
                 if !blocked.remaining_forms.is_nil()
