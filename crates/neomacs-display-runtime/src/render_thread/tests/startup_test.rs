@@ -79,3 +79,38 @@ fn pending_gpu_evaluator_shutdown_finishes_gracefully() {
         Ok(RenderLoopExit::Finished)
     ));
 }
+
+#[test]
+fn ready_publication_follows_xg_frame_resized() {
+    let requested = RequestedContentSize::new(672, 663);
+    let publish = ReadySizePublication::Publish;
+    let superseded = ReadySizePublication::SupersededByQueuedResize;
+    let queued = QueuedPrimaryResize::Queued;
+    let absent = QueuedPrimaryResize::Absent;
+
+    // Nothing queued: the configured size is published, including one Emacs asked for.
+    assert_eq!(requested.ready_publication(absent, (672, 663)), publish);
+    // A queued resize supersedes a size Emacs already assumes.
+    assert_eq!(requested.ready_publication(queued, (672, 663)), superseded);
+    // A configured size that differs from what Emacs assumes is published.
+    assert_eq!(requested.ready_publication(queued, (1280, 800)), publish);
+    // A zero dimension is not a usable configure, so a queued resize does not publish it.
+    assert_eq!(requested.ready_publication(queued, (0, 0)), superseded);
+    assert_eq!(requested.ready_publication(queued, (0, 800)), superseded);
+    assert_eq!(requested.ready_publication(queued, (1280, 0)), superseded);
+    // With no queued resize the older path still publishes 0x0.
+    assert_eq!(requested.ready_publication(absent, (0, 0)), publish);
+
+    // Device-loss rebuild: the request was consumed at the first ready.
+    // A queued resize keeps the pre-publish suppression; no queue still publishes.
+    assert_eq!(
+        ready_size_publication(None, queued, (1280, 800)),
+        superseded
+    );
+    assert_eq!(ready_size_publication(None, queued, (0, 0)), superseded);
+    assert_eq!(ready_size_publication(None, absent, (1280, 800)), publish);
+    assert_eq!(
+        ready_size_publication(Some(requested), queued, (1280, 800)),
+        publish
+    );
+}

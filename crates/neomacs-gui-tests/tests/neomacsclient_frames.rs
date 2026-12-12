@@ -37,7 +37,20 @@ struct OwnedChild(Child);
 impl OwnedChild {
     /// Bound child completion while retaining ownership for panic cleanup.
     fn wait(&mut self, description: &str, artifacts: &Path) -> ExitStatus {
-        let deadline = neomacs_gui_tests::HangCap::new(DEADLINE);
+        self.wait_until(
+            description,
+            artifacts,
+            &neomacs_gui_tests::HangCap::new(DEADLINE),
+        )
+    }
+
+    /// Same bound as [`Self::wait`], on a deadline the caller already owns.
+    fn wait_until(
+        &mut self,
+        description: &str,
+        artifacts: &Path,
+        deadline: &neomacs_gui_tests::HangCap,
+    ) -> ExitStatus {
         loop {
             if let Some(status) = self.0.try_wait().expect("observe owned child") {
                 return status;
@@ -509,6 +522,12 @@ impl<'a> Fixture<'a> {
     /// Evaluate through the real server protocol, preserving diagnostics on
     /// failure and bounding both the protocol reply and child lifetime.
     fn evaluate(&self, form: &str) -> String {
+        self.evaluate_within(form, &neomacs_gui_tests::HangCap::new(DEADLINE))
+    }
+
+    /// [`Self::evaluate`] on a deadline the caller already owns, so a polling
+    /// loop cannot outlast its hang cap inside this helper.
+    fn evaluate_within(&self, form: &str, deadline: &neomacs_gui_tests::HangCap) -> String {
         let ordinal = EVALUATE_ORDINAL.fetch_add(1, Ordering::Relaxed);
         let wall_ns = || Some(neomacs_gui_tests::diagnostic_unix_ns_label());
         let started_unix_ns = wall_ns();
@@ -529,7 +548,7 @@ impl<'a> Fixture<'a> {
             "started_unix_ns": started_unix_ns,
             "client_path_display": self.client_binary.to_string_lossy(),
             "client_path_unix_bytes": self.client_binary.as_os_str().as_bytes(),
-            "argv_source": "Fixture::client_command + Fixture::evaluate literals",
+            "argv_source": "Fixture::client_command + Fixture::evaluate_within literals",
             "argv": [
                 self.client_binary.to_string_lossy(),
                 "-s", "gui-client-test", "-w", "10", "-e", form
@@ -565,7 +584,7 @@ impl<'a> Fixture<'a> {
                 stat.rsplit_once(')')
                     .and_then(|(_, fields)| fields.split_whitespace().nth(19)?.parse::<u64>().ok())
             });
-        let status = child.wait("client eval", &self.artifacts);
+        let status = child.wait_until("client eval", &self.artifacts, deadline);
         let completed_unix_ns = wall_ns();
         // Preserve complete bytes before the unchanged success assertion, even
         // when the client failed. Legacy output paths and readers stay intact.
@@ -1512,5 +1531,66 @@ fn daemon_invalid_wayland_descriptor_does_not_use_an_owned_wayland_name() {
         Some(&display),
         artifacts.clone(),
         Some(name),
+    );
+}
+
+#[test]
+// Prerequisites: fresh-built editor/client, Weston and Vulkan.
+//
+// GNU `xg_frame_resized` (`src/gtkutil.c` 1144-1171) publishes a configured
+// size that differs from the size Emacs assumes. PGTK `size_allocate`
+// (`src/pgtkterm.c` 5118-5131) uses the same rule. Weston's kiosk shell
+// configures the first toplevel at the 1280x800 output. The resize below is
+// queued because this is the first GPU startup: `make-frame` and
+// `set-frame-size` run before the renderer is ready, and the compositor keeps
+// the output size when that resize arrives.
+fn daemon_frame_publishes_a_configured_size_emacs_does_not_assume() {
+    let artifacts = identity_artifacts("configured-size-emacs-does-not-assume");
+    let isolation = neomacs_test_env::TestScratchDir::bounded("gui-configured-size-").unwrap();
+    let display = neomacs_infra::display::start_weston_with_desktop(
+        &artifacts.join("wayland"),
+        neomacs_infra::display::WaylandOutput::Standard,
+        neomacs_infra::display::WestonDesktop::Kiosk,
+    )
+    .expect("start owned kiosk Wayland display");
+    let (environment, _) = named_wayland_environment(&display);
+    let mut fixture = Fixture::with_display_environment(
+        &display,
+        isolation.path(),
+        artifacts.clone(),
+        environment,
+        DisplaySelection::FromEnvironment,
+        None,
+    );
+    fixture.wait_for_socket();
+    // The resize is queued before the renderer is ready.
+    assert_eq!(
+        fixture.evaluate(
+            "(progn (setq chosen-size-frame (make-frame '((visibility . t) \
+                                                          (window-system . neo)))) \
+                    (set-frame-size chosen-size-frame 80 24) t)"
+        ),
+        "t"
+    );
+    // WaylandOutput::Standard is a 1280x800 output, which kiosk-shell fills.
+    // The poll shares this cap with each client eval, so a hung eval cannot
+    // run out the 45s helper after the cap has expired.
+    let mut observed = String::new();
+    let deadline = neomacs_gui_tests::HangCap::new(Duration::from_secs(10));
+    while !deadline.is_expired() {
+        observed = fixture.evaluate_within(
+            "(list (frame-outer-width chosen-size-frame) \
+                   (frame-outer-height chosen-size-frame))",
+            &deadline,
+        );
+        if observed == "(1280 800)" {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    panic!(
+        "the frame must take the 1280x800 its window was created at; \
+         Emacs reports {observed}; artifacts: {}",
+        fixture.artifacts.display()
     );
 }
