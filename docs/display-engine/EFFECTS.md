@@ -1,14 +1,15 @@
 # Renderer effects
 
-Neomacs exposes renderer effects through one name-based Elisp interface.  An
-effect has its own typed property set; unrelated effects do not pretend to
-share one universal options struct.
+Every renderer effect is an ordinary Emacs customization option from
+`neomacs-effects.el`.  An effect has its own typed property set; unrelated
+effects do not pretend to share one universal options struct.
+
+Decorative gallery effects have one option per effect, holding that effect's
+property plist:
 
 ```elisp
-(neomacs-effect-set 'cursor-glow
-                    :enabled t
-                    :color "#66CCFF"
-                    :radius 48)
+(setopt neomacs-effect-cursor-glow
+        '(:enabled t :color "#66CCFF" :radius 48))
 
 (neomacs-effect-get 'cursor-glow)
 (neomacs-effect-names)
@@ -17,42 +18,64 @@ share one universal options struct.
 `neomacs-effect-names` accepts an optional discovery scope: `shader` lists
 renderer shader configs, `cursor` lists configs valid in a buffer-local cursor
 profile, and `behavior` lists cursor/window animation policy.  With no scope it
-returns the complete `VisualConfig` registry.
+returns the complete `VisualConfig` registry.  `neomacs-effect-get` and
+`neomacs-effect-schema` remain available for inspection.
 
-The same interface owns animation behavior that used to be split across
-positional setters:
+Animation behavior has one option per property.  The example below opts into
+the animations that are off by default; cursor motion and the cursor color
+cycle are already on and are tuned in place:
 
 ```elisp
-(neomacs-effect-set 'cursor-motion
-                    :enabled t :speed 2.4
-                    :style 'critically-damped-spring
-                    :duration 0.15 :trail-size 0.7)
-(neomacs-effect-set 'cursor-blink :enabled t :interval 0.5)
-(neomacs-effect-set 'cursor-size-transition :enabled t :duration 0.15)
-(neomacs-effect-set 'buffer-transition
-                    :enabled t :duration 0.2
-                    :effect 'slide :easing 'ease-out-quad
-                    :axis 'auto :direction 'forward)
-(neomacs-effect-set 'scroll-transition
-                    :enabled t :duration 0.15
-                    :effect 'page-curl :easing 'spring)
+(setopt neomacs-window-animations-off nil
+        neomacs-child-frame-animations-off nil
+        neomacs-cursor-size-transition-enabled t
+        neomacs-buffer-transition-enabled t
+        neomacs-scroll-transition-enabled t)
+
+(setopt neomacs-cursor-motion-enabled t
+        neomacs-cursor-motion-speed 2.4
+        neomacs-cursor-motion-style 'critically-damped-spring
+        neomacs-cursor-motion-duration 0.15
+        neomacs-cursor-motion-trail-size 0.7)
+(setopt neomacs-cursor-blink-enabled t
+        neomacs-cursor-blink-interval 0.5)
+(setopt neomacs-buffer-transition-duration 0.2
+        neomacs-buffer-transition-effect 'slide
+        neomacs-buffer-transition-easing 'ease-out-quad
+        neomacs-buffer-transition-axis 'auto
+        neomacs-buffer-transition-direction 'forward)
+(setopt neomacs-scroll-transition-duration 0.15
+        neomacs-scroll-transition-effect 'page-curl
+        neomacs-scroll-transition-easing 'spring)
 ```
 
-Unknown effects, unknown properties, invalid colors, wrong value types, and
-non-integral values for integer properties signal an Elisp error.  Property
-names use Lisp kebab-case and map to the Rust config field with the same name
-in snake_case.  Colors use sRGB `#RRGGBB` or `#RRGGBBAA` strings and are
-converted to and from the renderer's linear color storage at the protocol
-boundary.  Time fields whose names end in `-ms` are milliseconds, while Rust
-`Duration` fields are exposed as seconds.  Opacity, saturation/lightness,
-cursor trail size, flicker, and normalized thumb radius are constrained to
-0–1; dimensions, speeds, and other unsigned quantities reject negative values
-before reaching the renderer.  Frame rates are positive integers, so `:fps 0`
-is rejected rather than silently coerced by the scheduler.
+Each option has a Custom type, so `M-x customize-group RET neomacs RET` shows
+the accepted values.  The customization group is `neomacs`.  There is no group
+named `neomacs-effects`.  The groups under it are `neomacs-window-animation`,
+`neomacs-child-frame`, `neomacs-cursor`, `neomacs-transitions`, and
+`neomacs-effects-gallery`.  Gallery plists use the kebab-case property names
+reported by `neomacs-effect-schema`; colors are sRGB `#RRGGBB` or
+`#RRGGBBAA` strings, and durations are seconds except fields named `-ms`.
+`neomacs--effect-set` rejects a bad value (wrong type, invalid color, out of
+range).  The option setter wraps that call in `ignore-errors`, so the
+rejection is dropped and `setopt` does not signal.  Time fields are converted
+to and from the renderer's `Duration` at the protocol boundary.  The window
+and child-frame slowdown multipliers are separate: the renderer clamps those
+sampled values to 0.05–20.
 
-## Profiles
+## Defaults
 
-### Cursor color cycling
+Only cursor motion, cursor blink and the cursor color cycle animate by
+default.  Window and child-frame animations, buffer and scroll transitions,
+cursor-size transitions and the decorative gallery all start off, so an
+ordinary configuration gets GNU's instant layout changes.  Cursor blink
+follows GNU's `blink-cursor-mode` rather than an effect default.  Setting
+`neomacs-cursor-blink-enabled` directly overrides that mirror until
+`blink-cursor-mode` or `blink-cursor-interval` next changes.
+`(blink-cursor-mode -1)` turns blinking off.  `neomacs-window-animations-off`
+also frees the offscreen texture ring; clearing one window slot does not.
+
+## Cursor color cycling
 
 Cursor color cycling is enabled by default. A focused, visible cursor keeps a
 standing compositor-only animation demand at 24 Hz (capped to the display
@@ -92,25 +115,17 @@ Other motion styles remain available: `exponential`, `critically-damped-spring`,
 `ease-in-out-cubic`. The plain `ease-out-expo` style moves one rectangle;
 `neovide` independently animates its corners.
 
-### Applying profiles
+### Applying settings
 
-`neomacs-effects-apply` replaces the complete profile, starting from the
-Rust-defined defaults and applying every entry before publishing anything:
-
-```elisp
-(neomacs-effects-apply
- '((cursor-glow :enabled t :color "#66CCFF" :radius 48)
-   (rain-effect :enabled t :drop-count 30 :speed 120.0)))
-```
-
-If any entry is invalid, neither evaluator state nor renderer state changes.
-An empty profile restores every Rust default.  `neomacs-effects`, the Custom
-option in `term/neo-win.el`, has the same format.
+Set options directly with `setopt`, `customize-set-variable`, or `M-x
+customize-group RET neomacs RET`; each option's `:set` function pushes its
+value to the renderer.  There is no whole-profile function: the former
+`neomacs-effects-apply` and `neomacs-effect-set` entry points no longer exist.
 
 `neomacs-cursor-effect` accepts one cursor-effect entry or a list of entries
-in this format as a buffer-local variable or window parameter.  The layout
-engine validates it through the same protocol registry used by global
-configuration.
+in the effect/plist format as a buffer-local variable or window parameter.
+The layout engine validates it through the same protocol registry used by
+global configuration.
 
 ## Ownership and update flow
 

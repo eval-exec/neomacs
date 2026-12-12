@@ -5,6 +5,11 @@ frame scheduler drives interactive animation up to the display rate while allowi
 effects to declare a lower cadence; cursor color cycling defaults to 24 Hz when enabled.
 Everything is configurable from Elisp — see [Configuration](#configuration).
 
+By default only cursor motion, cursor blink and the cursor color cycle animate.
+Window and child-frame animations, buffer and scroll transitions, cursor size
+transitions and the decorative gallery all start off, so a stock configuration
+gets GNU's instant layout changes.
+
 ## Cursor
 
 **8 particle/visual modes** (Neovide-inspired):
@@ -37,7 +42,8 @@ ahead and trailing corners stretch behind, controlled by a `trail-size` paramete
 
 ## Buffer Switch
 
-Buffer switches use the shared transition catalog described below. Effect,
+Buffer switches are not animated by default; set
+`neomacs-buffer-transition-enabled` to use the catalog below.  Effect,
 orientation, and direction are independent typed settings:
 
 - `crossfade` and `scale-zoom` have no direction.
@@ -51,7 +57,8 @@ orientation, and direction are independent typed settings:
 
 ## Scroll
 
-**21 scroll animation effects** organized into categories:
+Scroll transitions are off by default; set `neomacs-scroll-transition-enabled`
+to use one.  **21 scroll animation effects** organized into categories:
 
 | # | Effect | Category | Description |
 |---|--------|----------|-------------|
@@ -89,24 +96,64 @@ orientation, and direction are independent typed settings:
 
 ## Configuration
 
-```elisp
-;; One typed, name-based profile configures effects and animation policy.
-(neomacs-effects-apply
- '((cursor-motion :enabled t :speed 15.0
-                  :style critically-damped-spring :duration 0.15
-                  :trail-size 0.7)
-   (buffer-transition :enabled t :duration 0.2
-                      :effect slide :easing ease-out-quad
-                      :axis auto :direction forward)
-   (scroll-transition :enabled t :duration 0.15
-                      :effect page-curl :easing spring)))
+Every option below is an ordinary `defcustom` in `neomacs-effects.el`; there is
+no profile function to call.  `M-x customize-group RET neomacs RET` exposes the
+same options with typed widgets.  The customization group is `neomacs`.  There
+is no group named `neomacs-effects`.  The groups under it are
+`neomacs-window-animation`, `neomacs-child-frame`, `neomacs-cursor`,
+`neomacs-transitions`, and `neomacs-effects-gallery`.
 
-;; Incremental changes use the same names and properties.
-(neomacs-effect-set 'cursor-motion
-                    :speed 20.0 :style 'linear :duration 0.1)
-(neomacs-effect-set 'buffer-transition
-                    :effect 'page-curl
-                    :axis 'vertical :direction 'backward)
-(neomacs-effect-set 'scroll-transition
-                    :effect 'wobbly :easing 'ease-out-quad)
+`neomacs-window-animations-off` also drops the offscreen texture ring (two
+full-frame textures and one extra blit per frame).  Clearing one slot's
+enabled flag does not, because the other slots still need the previous
+picture.  `neomacs-child-frame-animations-off` is the same kind of switch for
+popups.
+
+`neomacs-window-animations-slowdown` and
+`neomacs-child-frame-animations-slowdown` multiply every animation in that
+family.  `1.0` is normal speed.  The renderer clamps the value to 0.05–20.
+
+Cursor blink follows `blink-cursor-mode`.  `(blink-cursor-mode -1)` turns it
+off.  `neomacs-cursor-blink-enabled` overrides that mirror until
+`blink-cursor-mode` or `blink-cursor-interval` next changes.
+
+Each option's setter calls `neomacs--effect-set` inside `ignore-errors`.  The
+renderer rejects a bad value, and the setter drops that error, so `setopt`
+does not signal.
+
+```elisp
+;; Window animations are off by default.  Clearing the master switch enables
+;; the four slots at their own defaults (open, resize and movement on; close
+;; off).
+(setopt neomacs-window-animations-off nil)
+
+;; Child-frame (popup) animations are off by default too.
+(setopt neomacs-child-frame-animations-off nil)
+
+;; Cursor motion is on by default; tune it here.
+(setopt neomacs-cursor-motion-speed 15.0
+        neomacs-cursor-motion-style 'critically-damped-spring
+        neomacs-cursor-motion-duration 0.15
+        neomacs-cursor-motion-trail-size 0.7)
+
+;; Cursor color cycling is on by default; turn it off with:
+(customize-set-variable 'neomacs-effect-cursor-color-cycle '(:enabled nil))
+
+;; Buffer and scroll transitions are off by default; opt in here.
+(setopt neomacs-buffer-transition-enabled t
+        neomacs-buffer-transition-effect 'slide
+        neomacs-buffer-transition-duration 0.2)
+(setopt neomacs-scroll-transition-enabled t
+        neomacs-scroll-transition-effect 'page-curl
+        neomacs-scroll-transition-easing 'spring
+        neomacs-scroll-transition-duration 0.15)
+
+;; The decorative gallery is off by default.  Each effect is one option
+;; holding that effect's property plist.
+(setopt neomacs-effect-cursor-glow '(:enabled t :color "#66CCFF" :radius 48))
 ```
+
+The old `neomacs-effects-apply` and `neomacs-effect-set` profile functions no
+longer exist.  `neomacs-effect-get`, `neomacs-effect-names` and
+`neomacs-effect-schema` remain available for inspecting the renderer's
+registry.

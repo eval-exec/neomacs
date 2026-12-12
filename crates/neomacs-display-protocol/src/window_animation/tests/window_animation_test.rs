@@ -2,7 +2,30 @@ use super::*;
 use crate::motion_spec::MotionSpec;
 
 fn globals() -> WindowAnimationsConfig {
-    WindowAnimationsConfig::default()
+    // The curve tests are about a slot's own behaviour; the product master
+    // ships off, so opt it back in here rather than letting the default hide
+    // every tween and spring under `MotionSpec::Instant`.
+    WindowAnimationsConfig {
+        off: false,
+        slowdown: 1.0,
+    }
+}
+
+#[test]
+fn the_window_animation_master_ships_off() {
+    let defaults = WindowAnimationsConfig::default();
+    assert!(defaults.off, "window animations are opt-in");
+    for (label, motion) in [
+        ("window-open", default_window_open().motion(defaults)),
+        ("window-close", default_window_close().motion(defaults)),
+        ("window-resize", default_window_resize().motion(defaults)),
+        (
+            "window-movement",
+            default_window_movement().motion(defaults),
+        ),
+    ] {
+        assert_eq!(motion, MotionSpec::Instant, "{label} ships instant");
+    }
 }
 
 #[test]
