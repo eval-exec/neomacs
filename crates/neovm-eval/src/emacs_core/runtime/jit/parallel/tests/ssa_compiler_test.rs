@@ -21,11 +21,13 @@
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 use super::runtime_v2::{
-    DeoptReason, DeoptValueLoc, LeafDirectCallEntry, MAIN_NONLEAF_DIRECT_FILLS,
-    MainNonLeafDirectCallEntry, NONLEAF_HOT_CLIF_INSTS, NmjitDeoptOut, NmjitDirectCallEntry,
-    NmjitPollContext, NmjitPollStatus, NmjitRunOutcome, OwnerRuntimeV2, WorldBases,
-    bump_itu_invalidation_seq, count_native_roots, itu_invalidation_seq, push_native_roots,
-    resolve_deopt_frames, resolve_deopt_frames_with_float_box, visit_native_root_slots_mut,
+    CallTableSnapshot, DeoptReason, DeoptValueLoc, LeafDirectCallEntry, LeafDispatch,
+    MAIN_NONLEAF_DIRECT_FILLS, MainNonLeafDirectCallEntry, MainTurn, NONLEAF_HOT_CLIF_INSTS,
+    NativeCallFrame, NativeCallFrameScope, NativeCallKind, NmjitDeoptOut, NmjitDirectCallEntry,
+    NmjitPollContext, NmjitPollStatus, NmjitRunOutcome, OwnerAdmissionStamp, OwnerRuntimeV2,
+    SnapshotFillWitness, WorldBases, bump_itu_invalidation_seq, count_native_roots,
+    itu_invalidation_seq, push_native_roots, resolve_deopt_frames,
+    resolve_deopt_frames_with_float_box, visit_native_root_slots_mut,
 };
 use super::ssa_compiler::{SsaCompileOptions, compile_bytecode_ssa, compile_opt_ssa};
 use crate::emacs_core::bytecode::chunk::ByteCodeFunctionExt;
@@ -6757,7 +6759,9 @@ fn nmjit_ssa_direct_call_only_caller_never_reruns_after_post_call_deopt() {
     );
     rt.native_depth = 1;
     unsafe {
-        rt.set_direct_calls(std::slice::from_ref(&direct_entry));
+        rt.set_direct_calls(LeafDispatch::from_entries(std::slice::from_ref(
+            &direct_entry,
+        )));
         rt.set_world_heap(std::ptr::from_mut(&mut *ctx.tagged_heap));
     }
     let v_c = Value::vector(vec![Value::fixnum(5)]);
@@ -6965,8 +6969,8 @@ fn nmjit_ssa_candidate_quick_admits_call_bearing_bodies() {
         6,
     );
     assert!(
-        bytecode_ssa_candidate_quick_for_test(data_arg_loop.get_bytecode_data().unwrap()),
-        "12a: a call loop that passes 'sqrt as a data arg is a candidate"
+        !bytecode_ssa_candidate_quick_for_test(data_arg_loop.get_bytecode_data().unwrap()),
+        "S4: a call loop with no * / % aref aset or call-position sqrt stays interpreted"
     );
 
     // 2. `'sqrt` appears before another `Op::Call(1)`. Still a call.
@@ -6997,8 +7001,8 @@ fn nmjit_ssa_candidate_quick_admits_call_bearing_bodies() {
         6,
     );
     assert!(
-        bytecode_ssa_candidate_quick_for_test(earlier_const_loop.get_bytecode_data().unwrap()),
-        "12a: a call loop with a non-callee 'sqrt is a candidate"
+        !bytecode_ssa_candidate_quick_for_test(earlier_const_loop.get_bytecode_data().unwrap()),
+        "S4: 'sqrt as a discarded constant does not make a call loop profitable"
     );
 
     // 3. `(sqrt x)` in call position.
@@ -7208,10 +7212,13 @@ fn main_nonleaf_direct_call_checks_epoch_poll_and_depth() {
             nested_nonleaf_len: 0,
         };
         unsafe {
-            rt.set_direct_calls(std::slice::from_ref(&leaf_slot));
+            rt.set_direct_calls(LeafDispatch::from_entries(std::slice::from_ref(&leaf_slot)));
             rt.set_world_heap(std::ptr::from_mut(&mut *ctx.tagged_heap));
         }
-        rt.set_main_nonleaf_calls(std::slice::from_ref(&nonleaf_slot));
+        rt.set_main_nonleaf_calls(
+            SnapshotFillWitness::Main(MainTurn::for_test()),
+            std::slice::from_ref(&nonleaf_slot),
+        );
         let v = Value::vector(vec![Value::fixnum(v0)]);
         let outcome = unsafe {
             registry.run_loop_dispatch_outcome(
@@ -7280,18 +7287,27 @@ fn main_nonleaf_redefine_between_direct_calls_runs_the_new_body() {
     let (id_val, _) = make_bc_fn(1, 0, vec![Op::StackRef(0), Op::Return], vec![], 2);
     ctx.obarray.set_symbol_function("s12a-id", id_val);
 
+    // Restored S4 admits this only with a profitable op and 32 ops. The
+    // value stays `(1+ (id arg))`. The pad sits after `Return`.
+    let mut nine_ops = vec![
+        Op::Constant(0),
+        Op::StackRef(1),
+        Op::Call(1),
+        Op::Add1,
+        Op::Constant(1),
+        Op::Mul,
+        Op::Return,
+    ];
+    while nine_ops.len() < 32 {
+        nine_ops.push(Op::Constant(1));
+        nine_ops.push(Op::Pop);
+    }
     let (nine_val, _) = make_bc_fn(
         1,
         0,
-        vec![
-            Op::Constant(0),
-            Op::StackRef(1),
-            Op::Call(1),
-            Op::Add1,
-            Op::Return,
-        ],
-        vec![Value::symbol("s12a-id")],
-        4,
+        nine_ops,
+        vec![Value::symbol("s12a-id"), Value::fixnum(1)],
+        6,
     );
     ctx.obarray.set_symbol_function("s12a-nine", nine_val);
     nine_val
@@ -7335,12 +7351,14 @@ fn main_nonleaf_redefine_between_direct_calls_runs_the_new_body() {
             Op::StackRef(0),
             Op::StackRef(3),
             Op::Lss,
-            Op::GotoIfNil(14),
+            Op::GotoIfNil(16),
             Op::Constant(1),
             Op::Constant(2),
             Op::Call(1),
             Op::StackSet(2),
             Op::StackRef(0),
+            Op::Constant(3),
+            Op::Mul,
             Op::Add1,
             Op::StackSet(1),
             Op::Goto(2),
@@ -7351,6 +7369,7 @@ fn main_nonleaf_redefine_between_direct_calls_runs_the_new_body() {
             Value::fixnum(0),
             Value::symbol("s12a-mid"),
             Value::fixnum(8),
+            Value::fixnum(1),
         ],
         8,
     );
@@ -7398,10 +7417,36 @@ fn main_nonleaf_direct_recursion_hits_max_lisp_eval_depth() {
             Op::StackRef(1),
             Op::Sub1,
             Op::Call(1),
+            Op::Constant(2),
+            Op::Mul,
             Op::Add1,
             Op::Return,
+            // Pad past the 32-op eligibility floor. These ops sit after
+            // `Return`, so the result is unchanged.
+            Op::Constant(0),
+            Op::Pop,
+            Op::Constant(0),
+            Op::Pop,
+            Op::Constant(0),
+            Op::Pop,
+            Op::Constant(0),
+            Op::Pop,
+            Op::Constant(0),
+            Op::Pop,
+            Op::Constant(0),
+            Op::Pop,
+            Op::Constant(0),
+            Op::Pop,
+            Op::Constant(0),
+            Op::Pop,
+            Op::Constant(0),
+            Op::Pop,
         ],
-        vec![Value::fixnum(0), Value::symbol("s12a-rec")],
+        vec![
+            Value::fixnum(0),
+            Value::symbol("s12a-rec"),
+            Value::fixnum(1),
+        ],
         6,
     );
     let feedback = vec![crate::emacs_core::jit::NumericFeedback::Float; rec_bc.ops().len()];
@@ -8322,5 +8367,487 @@ fn nmjit_cons_read_order_separates_main_plain_and_owner_atomic_ir_and_registry()
     assert_eq!(probed_main.cons_read_order(), ConsReadOrder::MainPlain);
     assert_eq!(probed_main.id(), main_dispatch.id());
 
+    ctx.green_teardown();
+}
+
+/// A pushed direct-call frame is what `active_*` returns. The header keeps
+/// the outermost callee, which a transition reloads.
+#[test]
+fn native_call_frame_hides_header_constants_until_pop() {
+    let mut ctx = green_context();
+    ctx.ensure_live_parallel_era().unwrap();
+    let registry = ctx.live_era_nmjit_registry().unwrap();
+    let poll_word = AtomicU64::new(0);
+    let func_epoch = AtomicU64::new(1);
+    let world_bases = WorldBases::new(
+        std::ptr::from_ref(&func_epoch).cast::<u64>(),
+        itu_invalidation_seq(),
+    );
+    let mut deopt_out = NmjitDeoptOut::empty();
+    let mut rt = OwnerRuntimeV2::new(
+        std::ptr::from_ref(&poll_word).cast::<u64>(),
+        &world_bases,
+        &registry,
+        &mut deopt_out,
+        100,
+    );
+    let header_consts = [Value::fixnum(1)];
+    let frame_consts = [Value::fixnum(2)];
+    rt.set_callee(Value::fixnum(11), &header_consts);
+    assert_eq!(rt.active_func_bits(), Value::fixnum(11).bits() as u64);
+    assert_eq!(
+        rt.active_constants_ptr(),
+        header_consts.as_ptr().cast::<u64>()
+    );
+
+    let frame = NativeCallFrame::main_nonleaf(
+        std::ptr::null(),
+        Value::fixnum(22).bits() as u64,
+        frame_consts.as_ptr().cast::<u64>(),
+        CallTableSnapshot::EMPTY,
+        0x1000,
+        0x2000,
+    );
+    let scope = unsafe { NativeCallFrameScope::push(&rt, &frame) };
+    assert_eq!(rt.active_func_bits(), Value::fixnum(22).bits() as u64);
+    assert_eq!(
+        rt.active_constants_ptr(),
+        frame_consts.as_ptr().cast::<u64>()
+    );
+    assert_eq!(rt.callee_func, Value::fixnum(11).bits() as u64);
+    drop(scope);
+    assert!(rt.current_call_frame().is_null());
+    assert_eq!(
+        rt.active_constants_ptr(),
+        header_consts.as_ptr().cast::<u64>()
+    );
+
+    let owner = NativeCallFrame::owner_for_test(
+        std::ptr::null(),
+        0,
+        std::ptr::null(),
+        CallTableSnapshot::EMPTY,
+        OwnerAdmissionStamp {
+            generation: 7,
+            epoch: 9,
+        },
+    );
+    assert_eq!(owner.kind(), NativeCallKind::Owner);
+    assert_eq!(
+        owner.admission(),
+        Some(OwnerAdmissionStamp {
+            generation: 7,
+            epoch: 9,
+        })
+    );
+    let leaf = NativeCallFrame::leaf(
+        std::ptr::null(),
+        0,
+        std::ptr::null(),
+        CallTableSnapshot::EMPTY,
+        0,
+        0,
+    );
+    assert_eq!(leaf.kind(), NativeCallKind::Leaf);
+    assert!(leaf.admission().is_none());
+    ctx.green_teardown();
+}
+
+// Reviewer probes from 12a (C1, C3, H1, H2, H3). Each body has a back edge
+// or 32 ops, and a result-preserving `*`, so restored S4 still publishes it.
+// `r12a_publish` refuses a body the filter leaves interpreted.
+
+fn r12a_publish(ctx: &mut Context, name: &str, val: Value, warm_args: Vec<Value>) {
+    use crate::emacs_core::jit::RuntimeStateTieringExt as _;
+    ctx.obarray.set_symbol_function(name, val);
+    let bc = val.get_bytecode_data().unwrap();
+    bc.jit_runtime().set_hot_for_test();
+    let registry = ctx.live_era_nmjit_registry().expect("open era");
+    registry
+        .lookup_or_compile_loop_fast_on_main(bc, None)
+        .expect("lookup")
+        .unwrap_or_else(|| panic!("{name} must publish an nmjit dispatch"));
+    ctx.funcall_general_untraced(val, warm_args)
+        .unwrap_or_else(|err| panic!("warm {name}: {err:?}"));
+}
+
+/// `(lambda (n) (let ((acc 0) (i 0)) (while (< i n) (setq acc (callee arg)) (setq i (1+ i))) acc))`
+/// with a discarded `(* 1 1)` so the call loop stays profitable.
+fn r12a_loop(callee: &'static str, arg: Value) -> Value {
+    make_bc_fn(
+        1,
+        0,
+        vec![
+            Op::Constant(0),
+            Op::Constant(0),
+            Op::StackRef(0),
+            Op::StackRef(3),
+            Op::Lss,
+            Op::GotoIfNil(18),
+            Op::Constant(3),
+            Op::Constant(3),
+            Op::Mul,
+            Op::Pop,
+            Op::Constant(1),
+            Op::Constant(2),
+            Op::Call(1),
+            Op::StackSet(2),
+            Op::StackRef(0),
+            Op::Add1,
+            Op::StackSet(1),
+            Op::Goto(2),
+            Op::StackRef(1),
+            Op::Return,
+        ],
+        vec![
+            Value::fixnum(0),
+            Value::symbol(callee),
+            arg,
+            Value::fixnum(1),
+        ],
+        8,
+    )
+    .0
+}
+
+/// One-trip loop: call `callee` on `(* x 1)`, return that result.
+/// Stack: `[x, acc, i]`.
+fn r12a_one_trip_call(callee: &'static str) -> Value {
+    make_bc_fn(
+        1,
+        0,
+        vec![
+            Op::Nil,         // 0 acc
+            Op::Constant(0), // 1 i = 0
+            Op::StackRef(0), // 2 i
+            Op::Constant(1), // 3 1
+            Op::Lss,         // 4
+            Op::GotoIfNil(16),
+            Op::Constant(2), // 6 callee
+            Op::StackRef(3), // 7 x
+            Op::Constant(1), // 8 1
+            Op::Mul,         // 9 (* x 1)
+            Op::Call(1),     // 10
+            Op::StackSet(2), // 11 acc = result
+            Op::StackRef(0), // 12 i
+            Op::Add1,
+            Op::StackSet(1),
+            Op::Goto(2),
+            Op::StackRef(1), // 16 acc
+            Op::Return,
+        ],
+        vec![Value::fixnum(0), Value::fixnum(1), Value::symbol(callee)],
+        8,
+    )
+    .0
+}
+
+/// C1: after a general call the callee loads its own constant, not the caller's.
+#[test]
+fn r12a_review_nonleaf_callee_constant_after_general_call() {
+    let mut ctx = green_context();
+    ctx.ensure_live_parallel_era().unwrap();
+    let fills0 = MAIN_NONLEAF_DIRECT_FILLS.load(Ordering::Relaxed);
+    // (lambda (x) (let ((acc nil) (i 0)) (while (< i 1) (identity (* x 1)) (setq acc 'r12a-marker) (setq i (1+ i))) acc))
+    let (g, _) = make_bc_fn(
+        1,
+        0,
+        vec![
+            Op::Nil,
+            Op::Constant(0),
+            Op::StackRef(0),
+            Op::Constant(1),
+            Op::Lss,
+            Op::GotoIfNil(18),
+            Op::Constant(2),
+            Op::StackRef(3),
+            Op::Constant(1),
+            Op::Mul,
+            Op::Call(1),
+            Op::Pop,
+            Op::Constant(3),
+            Op::StackSet(2),
+            Op::StackRef(0),
+            Op::Add1,
+            Op::StackSet(1),
+            Op::Goto(2),
+            Op::StackRef(1),
+            Op::Return,
+        ],
+        vec![
+            Value::fixnum(0),
+            Value::fixnum(1),
+            Value::symbol("identity"),
+            Value::symbol("r12a-marker"),
+        ],
+        8,
+    );
+    r12a_publish(&mut ctx, "r12a-g", g, vec![Value::fixnum(1)]);
+    let f = r12a_loop("r12a-g", Value::fixnum(7));
+    r12a_publish(&mut ctx, "r12a-f", f, vec![Value::fixnum(1)]);
+    let out = eval_printed(&mut ctx, "(list (r12a-f 3) (r12a-f 3))");
+    let fills1 = MAIN_NONLEAF_DIRECT_FILLS.load(Ordering::Relaxed);
+    assert!(
+        fills1 > fills0,
+        "the direct non-leaf path must fill (fills {fills0}->{fills1})"
+    );
+    assert_eq!(out, "(r12a-marker r12a-marker)");
+    ctx.green_teardown();
+}
+
+/// C3: a quit armed by a general call inside a direct callee surfaces as `quit`.
+#[test]
+fn r12a_review_nonleaf_callee_loop_poll_quit() {
+    let mut ctx = green_context();
+    ctx.ensure_live_parallel_era().unwrap();
+    eval_printed(
+        &mut ctx,
+        "(progn (setq r12a-arm nil) (fset 'r12a-h (lambda () (if r12a-arm (setq quit-flag t)))) t)",
+    );
+    let (g, _) = make_bc_fn(
+        1,
+        0,
+        vec![
+            Op::Constant(0),
+            Op::StackRef(0),
+            Op::StackRef(2),
+            Op::Lss,
+            Op::GotoIfNil(16),
+            Op::Constant(2),
+            Op::Constant(2),
+            Op::Mul,
+            Op::Pop,
+            Op::Constant(1),
+            Op::Call(0),
+            Op::Pop,
+            Op::StackRef(0),
+            Op::Add1,
+            Op::StackSet(1),
+            Op::Goto(1),
+            Op::StackRef(0),
+            Op::Return,
+        ],
+        vec![Value::fixnum(0), Value::symbol("r12a-h"), Value::fixnum(1)],
+        6,
+    );
+    r12a_publish(&mut ctx, "r12a-g3", g, vec![Value::fixnum(3)]);
+    let f = r12a_loop("r12a-g3", Value::fixnum(5));
+    r12a_publish(&mut ctx, "r12a-f3", f, vec![Value::fixnum(1)]);
+    let warm = eval_printed(&mut ctx, "(r12a-f3 3)");
+    let out = eval_printed(
+        &mut ctx,
+        "(progn (setq r12a-arm t) (prog1 (condition-case e (r12a-f3 3) (quit (list 'got-quit e)) (error (list 'got-error e))) (setq r12a-arm nil quit-flag nil)))",
+    );
+    assert_eq!(warm, "5");
+    assert!(
+        out.starts_with("(got-quit"),
+        "quit must surface as quit, not a wrong call: {out}"
+    );
+    ctx.green_teardown();
+}
+
+/// H1: `backtrace-frame` one step out from the interpreted callee names the
+/// direct callee, which is the symbol GNU prints.
+#[test]
+fn r12a_review_nonleaf_callee_backtrace_frame() {
+    let mut ctx = green_context();
+    ctx.ensure_live_parallel_era().unwrap();
+    eval_printed(
+        &mut ctx,
+        "(progn (setq r12a-bt nil) (fset 'r12a-h4 (lambda (x) (setq r12a-bt (backtrace-frame--internal (lambda (_e f _a _fl) f) 1 'r12a-h4)) x)) t)",
+    );
+    let g = r12a_one_trip_call("r12a-h4");
+    r12a_publish(&mut ctx, "r12a-g4", g, vec![Value::fixnum(1)]);
+    let f = r12a_loop("r12a-g4", Value::fixnum(7));
+    r12a_publish(&mut ctx, "r12a-f4", f, vec![Value::fixnum(1)]);
+    let out = eval_printed(&mut ctx, "(progn (setq r12a-bt nil) (r12a-f4 3) r12a-bt)");
+    assert_eq!(
+        out, "r12a-g4",
+        "the frame outside r12a-h4 must be the direct callee"
+    );
+    ctx.green_teardown();
+}
+
+fn r12a_pad_past_eligibility(ops: &mut Vec<Op>) {
+    while ops.len() < 32 {
+        ops.push(Op::Constant(0));
+        ops.push(Op::Pop);
+    }
+}
+
+/// H3: a compiled leaf at the bottom costs one `max-lisp-eval-depth` level.
+#[test]
+fn r12a_review_leaf_call_at_native_depth_boundary() {
+    let mut ctx = green_context();
+    ctx.ensure_live_parallel_era().unwrap();
+    // Call-free, but a back edge so S4's eligibility floor admits it as a leaf.
+    let (leaf, _) = make_bc_fn(
+        1,
+        0,
+        vec![
+            Op::Constant(0),
+            Op::StackRef(0),
+            Op::Constant(0),
+            Op::Lss,
+            Op::GotoIfNil(9),
+            Op::StackRef(0),
+            Op::Add1,
+            Op::StackSet(1),
+            Op::Goto(1),
+            Op::StackRef(1),
+            Op::Add1,
+            Op::Return,
+        ],
+        vec![Value::fixnum(0)],
+        4,
+    );
+    r12a_publish(&mut ctx, "r12a-leaf", leaf, vec![Value::fixnum(1)]);
+
+    let mut rec_a_ops = vec![
+        Op::StackRef(0),
+        Op::Constant(0),
+        Op::Eqlsign,
+        Op::GotoIfNil(8),
+        Op::Constant(2),
+        Op::Constant(0),
+        Op::Call(1),
+        Op::Return,
+        Op::Constant(1),
+        Op::StackRef(1),
+        Op::Sub1,
+        Op::Call(1),
+        Op::Constant(0),
+        Op::Mul,
+        Op::Add1,
+        Op::Return,
+    ];
+    r12a_pad_past_eligibility(&mut rec_a_ops);
+    let (rec_a, _) = make_bc_fn(
+        1,
+        0,
+        rec_a_ops,
+        vec![
+            Value::fixnum(0),
+            Value::symbol("r12a-rec-a"),
+            Value::symbol("r12a-leaf"),
+        ],
+        6,
+    );
+    r12a_publish(&mut ctx, "r12a-rec-a", rec_a, vec![Value::fixnum(4)]);
+
+    let mut rec_b_ops = vec![
+        Op::StackRef(0),
+        Op::Constant(0),
+        Op::Eqlsign,
+        Op::GotoIfNil(6),
+        Op::Constant(0),
+        Op::Return,
+        Op::Constant(1),
+        Op::StackRef(1),
+        Op::Sub1,
+        Op::Call(1),
+        Op::Constant(0),
+        Op::Mul,
+        Op::Add1,
+        Op::Return,
+    ];
+    r12a_pad_past_eligibility(&mut rec_b_ops);
+    let (rec_b, _) = make_bc_fn(
+        1,
+        0,
+        rec_b_ops,
+        vec![Value::fixnum(0), Value::symbol("r12a-rec-b")],
+        6,
+    );
+    r12a_publish(&mut ctx, "r12a-rec-b", rec_b, vec![Value::fixnum(4)]);
+
+    eval_printed(&mut ctx, "(setq max-lisp-eval-depth 200)");
+    let entered = Context::main_nmjit_entered_for_test();
+    let first_fail = |ctx: &mut Context, name: &str| -> i64 {
+        for n in 150..250 {
+            let out = eval_printed(
+                ctx,
+                &format!("(condition-case nil (progn ({name} {n}) 'ok) (error 'err))"),
+            );
+            if out == "err" {
+                return n;
+            }
+        }
+        -1
+    };
+    let a = first_fail(&mut ctx, "r12a-rec-a");
+    let b = first_fail(&mut ctx, "r12a-rec-b");
+    assert!(
+        Context::main_nmjit_entered_for_test() > entered,
+        "the depth scan must enter native code"
+    );
+    assert_eq!(
+        a + 1,
+        b,
+        "leaf-at-bottom first fail {a}, plain first fail {b}"
+    );
+    ctx.green_teardown();
+}
+
+/// H2: direct recursion under a raised `max-lisp-eval-depth` signals GNU's
+/// bytecode stack overflow instead of running off the native stack.
+#[test]
+fn r12a_review_deep_direct_recursion_signals_bytecode_stack_overflow() {
+    let mut ctx = green_context();
+    ctx.ensure_live_parallel_era().unwrap();
+    assert!(
+        ctx.jit_stack_limit_for_test() != 0,
+        "the native stack floor is armed for this thread"
+    );
+    let mut ops = vec![
+        Op::StackRef(0),
+        Op::Constant(0),
+        Op::Eqlsign,
+        Op::GotoIfNil(6),
+        Op::Constant(0),
+        Op::Return,
+        Op::Constant(1),
+        Op::StackRef(1),
+        Op::Sub1,
+        Op::Call(1),
+        Op::Constant(2),
+        Op::Mul,
+        Op::Add1,
+        Op::Return,
+    ];
+    r12a_pad_past_eligibility(&mut ops);
+    let (rec, _) = make_bc_fn(
+        1,
+        0,
+        ops,
+        vec![
+            Value::fixnum(0),
+            Value::symbol("r12a-deep"),
+            Value::fixnum(1),
+        ],
+        6,
+    );
+    r12a_publish(&mut ctx, "r12a-deep", rec, vec![Value::fixnum(4)]);
+    // GNU's bytecode stack is 512K words. This body declares `max_stack` 6,
+    // so the overflow is the frame budget, not an 8000-deep native walk.
+    // A depth under that budget returns. A depth past it must signal.
+    let frame_bytes = crate::emacs_core::bytecode::vm::bytecode_frame_bytes(6);
+    let fits = crate::emacs_core::bytecode::vm::BC_STACK_POSITION_LIMIT / frame_bytes;
+    let shallow = eval_printed(
+        &mut ctx,
+        "(progn (setq max-lisp-eval-depth 1000000) (r12a-deep 64))",
+    );
+    assert_eq!(shallow, "64", "a shallow direct recursion returns");
+    let deep = fits + 8;
+    let printed = eval_printed(
+        &mut ctx,
+        &format!(
+            "(progn (setq max-lisp-eval-depth 1000000) (condition-case e (r12a-deep {deep}) (error e)))"
+        ),
+    );
+    assert!(
+        printed.contains("Bytecode stack overflow"),
+        "deep direct recursion printed {printed}"
+    );
     ctx.green_teardown();
 }

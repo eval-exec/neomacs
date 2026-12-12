@@ -127,12 +127,13 @@ pub(crate) use registry::{
 };
 pub(crate) use runtime_v2::{
     DeoptDesc, DeoptFrameDesc, DeoptFuncSource, DeoptReason, DeoptValueLoc, DirectCallSpec,
-    InterleavedDepthGuard, LeafCallGuard, LeafDirectCallEntry, MAX_DEOPT_SPILL_WORDS,
-    MAX_DIRECT_CALL_SLOTS, MainNonLeafDirectCallEntry, MaterializedDeoptFrame, NativeAnchorScope,
-    NativeFrameAnchor, NmjitCallKind, NmjitCallStatus, NmjitDeoptOut, NmjitDirectCallEntry,
-    NmjitExecutionWitness, NmjitLoopExit, NmjitPollContext, NmjitPollStatus, NmjitRunOutcome,
-    OwnerRuntimeV2, SafepointEntry, WorldBases, assert_not_in_nmjit_leaf_call,
-    bump_itu_invalidation_seq, count_native_roots, itu_invalidation_seq,
+    InterleavedDepthGuard, LeafCallGuard, LeafDirectCallEntry, LeafDispatch, MAX_DEOPT_SPILL_WORDS,
+    MAX_DIRECT_CALL_SLOTS, MainNonLeafDirectCallEntry, MainTurn, MaterializedDeoptFrame,
+    NativeAnchorScope, NativeCallFrame, NativeCallFrameScope, NativeCallKind, NativeFrameAnchor,
+    NmjitCallKind, NmjitCallStatus, NmjitDeoptOut, NmjitDirectCallEntry, NmjitExecutionWitness,
+    NmjitLoopExit, NmjitPollContext, NmjitPollStatus, NmjitRunOutcome, OwnerAdmissionStamp,
+    OwnerRuntimeV2, SafepointEntry, SnapshotFillWitness, WorldBases, assert_not_in_nmjit_leaf_call,
+    bump_itu_invalidation_seq, count_native_roots, itu_invalidation_seq, push_call_chain_roots,
     push_deopt_frames_to_context, push_native_roots, resolve_deopt_frames,
     resolve_deopt_frames_with_float_box, visit_native_root_slots_mut,
 };

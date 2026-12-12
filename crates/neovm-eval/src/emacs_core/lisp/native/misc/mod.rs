@@ -693,7 +693,9 @@ pub fn builtin_backtrace_locals(eval: &mut super::eval::Context, args: Vec<Value
         ));
     }
     match frame_locs[nframes] {
-        BacktraceFrameLoc::ItuInlinedFault { .. } => return Ok(Value::NIL),
+        BacktraceFrameLoc::NativeCall { .. } | BacktraceFrameLoc::ItuInlinedFault { .. } => {
+            return Ok(Value::NIL);
+        }
         BacktraceFrameLoc::ItuEnclosing {
             active_idx,
             enc_idx,
@@ -741,6 +743,20 @@ pub fn builtin_backtrace_locals(eval: &mut super::eval::Context, args: Vec<Value
                     .active_frames
                     .get(active_idx)
                     .map_or(frame, |f| f.owner_specpdl_index),
+                BacktraceFrameLoc::NativeCall { .. } => frame_locs[..nframes - 1]
+                    .iter()
+                    .rev()
+                    .find_map(|loc| match *loc {
+                        BacktraceFrameLoc::Physical(idx) => Some(idx),
+                        BacktraceFrameLoc::ItuEnclosing { active_idx, .. }
+                        | BacktraceFrameLoc::ItuInlinedFault { active_idx } => eval
+                            .itu
+                            .active_frames
+                            .get(active_idx)
+                            .map(|f| f.owner_specpdl_index),
+                        BacktraceFrameLoc::NativeCall { .. } => None,
+                    })
+                    .unwrap_or(eval.specpdl.len()),
             };
             let count = eval.specpdl.len();
             let distance = count - frame;
@@ -845,7 +861,7 @@ pub fn builtin_backtrace_debug(eval: &mut super::eval::Context, args: Vec<Value>
                     frame.virtual_debug_on_exit[enc_idx] = flag;
                 }
             }
-            BacktraceFrameLoc::ItuInlinedFault { .. } => {}
+            BacktraceFrameLoc::ItuInlinedFault { .. } | BacktraceFrameLoc::NativeCall { .. } => {}
         }
     }
     // eval.c:4028 -- the FLAG is returned, unexamined and uncoerced.
@@ -873,7 +889,24 @@ pub fn builtin_backtrace_eval(eval: &mut super::eval::Context, args: Vec<Value>)
             vec![Value::string("Activation frame not found!")],
         ));
     };
+    let older_physical = frame_locs[nframes + 1..].iter().find_map(|loc| match *loc {
+        BacktraceFrameLoc::Physical(idx) => Some(idx),
+        _ => None,
+    });
     match target_loc {
+        BacktraceFrameLoc::NativeCall { .. } => {
+            let Some(frame_index) = older_physical else {
+                return eval.eval_value(&args[0]);
+            };
+            let count = eval.specpdl.len();
+            let distance = count - frame_index;
+            eval.specpdl_swap_suffix_for_backtrace_eval(distance, true)?;
+            eval.push_specpdl_with(|| super::eval::SpecBinding::NativeUnwind {
+                action: super::eval::NativeUnwindAction::BacktraceEvalRewind { distance },
+            });
+            let result = eval.eval_value(&args[0]);
+            eval.unbind_to_with_result(count, result)
+        }
         BacktraceFrameLoc::Physical(frame_index) => {
             // The target frame's own specpdl entry is the last one unbound, exactly
             // as GNU's `distance = specpdl_ptr - pdl` counts it (eval.c:4249).
@@ -1006,8 +1039,19 @@ fn runtime_backtrace_indirect_function(
 #[derive(Clone, Copy, Debug)]
 enum BacktraceFrameLoc {
     Physical(usize),
-    ItuEnclosing { active_idx: usize, enc_idx: usize },
-    ItuInlinedFault { active_idx: usize },
+    ItuEnclosing {
+        active_idx: usize,
+        enc_idx: usize,
+    },
+    ItuInlinedFault {
+        active_idx: usize,
+    },
+    /// A direct call still on the native call chain. `func_bits` is the
+    /// symbol the caller named when that word is non-zero, otherwise the
+    /// callee function. Arguments are not recovered from the spill slots.
+    NativeCall {
+        func_bits: u64,
+    },
 }
 
 /// Snapshot of a single backtrace frame extracted from the specpdl or an active
@@ -1066,6 +1110,13 @@ fn backtrace_frame_snapshot_at_loc(
                 unevalled: false,
             })
         }
+        BacktraceFrameLoc::NativeCall { func_bits } => Some(BacktraceFrameSnapshot {
+            // SAFETY: the chain stores a live symbol or function word.
+            function: unsafe { Value::from_bits(func_bits as usize) },
+            args: Vec::new(),
+            debug_on_exit: false,
+            unevalled: false,
+        }),
     }
 }
 
@@ -1107,7 +1158,93 @@ fn collect_backtrace_frame_locs(eval: &mut super::eval::Context) -> Vec<Backtrac
             }
         }
     }
+    splice_native_call_frames(eval, &mut locs);
     locs
+}
+
+/// Direct-call callees are not specpdl frames. Insert the chain, outermost
+/// first, immediately before the physical frame of the native-to-Lisp
+/// reentry. A base on that callee then sees the native caller one step out.
+/// Later frames that callee pushes (the backtrace subr itself) stay inside.
+fn splice_native_call_frames(eval: &super::eval::Context, locs: &mut Vec<BacktraceFrameLoc>) {
+    let (frames, reentry) = native_call_chain(eval);
+    if frames.is_empty() {
+        return;
+    }
+    let native: Vec<BacktraceFrameLoc> = frames
+        .into_iter()
+        .map(|func_bits| BacktraceFrameLoc::NativeCall { func_bits })
+        .collect();
+    let reentry_pos = reentry.and_then(|floor| {
+        locs.iter().position(|loc| match loc {
+            BacktraceFrameLoc::Physical(idx) => *idx >= floor,
+            _ => false,
+        })
+    });
+    let pos = reentry_pos.or_else(|| {
+        locs.iter()
+            .rposition(|loc| matches!(loc, BacktraceFrameLoc::Physical(_)))
+    });
+    if let Some(pos) = pos {
+        for (i, loc) in native.into_iter().enumerate() {
+            locs.insert(pos + i, loc);
+        }
+    } else {
+        let mut merged = native;
+        merged.append(locs);
+        *locs = merged;
+    }
+}
+
+/// `(function bits outermost-first, specpdl index of the Lisp reentry)`.
+fn native_call_chain(eval: &super::eval::Context) -> (Vec<u64>, Option<usize>) {
+    #[cfg(feature = "jit")]
+    {
+        let Some(cache) = eval.cached_nmjit_era.as_deref() else {
+            return (Vec::new(), None);
+        };
+        let addr = cache
+            .active_runtime
+            .load(std::sync::atomic::Ordering::Acquire);
+        if addr == 0 {
+            return (Vec::new(), None);
+        }
+        let rt = addr as *const crate::emacs_core::jit::parallel::OwnerRuntimeV2;
+        let mut bits = Vec::new();
+        // SAFETY: the word is published only while that runtime is pinned on
+        // this thread, which is the thread reading the backtrace. `on_call`
+        // wrote `lisp_reentry_specpdl` before entering the interpreted callee.
+        let (mut frame, reentry) = unsafe {
+            let runtime = &*rt;
+            let reentry = runtime.lisp_reentry_specpdl;
+            let reentry =
+                if reentry == crate::emacs_core::jit::parallel::OwnerRuntimeV2::NO_LISP_REENTRY {
+                    None
+                } else {
+                    Some(reentry)
+                };
+            (runtime.current_call_frame(), reentry)
+        };
+        while !frame.is_null() {
+            let f = unsafe { &*frame };
+            let word = if f.callee_sym_bits != 0 {
+                f.callee_sym_bits
+            } else {
+                f.func_bits
+            };
+            if word != 0 {
+                bits.push(word);
+            }
+            frame = f.prev;
+        }
+        bits.reverse();
+        (bits, reentry)
+    }
+    #[cfg(not(feature = "jit"))]
+    {
+        let _ = eval;
+        (Vec::new(), None)
+    }
 }
 
 fn runtime_backtrace_frame_locs_from_base(

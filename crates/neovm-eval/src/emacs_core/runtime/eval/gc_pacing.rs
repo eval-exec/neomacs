@@ -258,7 +258,10 @@ impl Context {
                 .active_native_anchors
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
-            if !anchors.is_empty() {
+            let rt_addr = era_cache
+                .active_runtime
+                .load(std::sync::atomic::Ordering::Acquire);
+            if !anchors.is_empty() || rt_addr != 0 {
                 group("nmjit_native");
                 let mut live_ids = Vec::new();
                 for &anchor_addr in anchors.iter() {
@@ -278,6 +281,26 @@ impl Context {
                     } {
                         eprintln!(
                             "neomacs fatal: nmjit native root tracing failed during GC ({err:?}); aborting fail-closed"
+                        );
+                        std::process::abort();
+                    }
+                }
+                if rt_addr != 0 {
+                    let rt = rt_addr as *const crate::emacs_core::jit::parallel::OwnerRuntimeV2;
+                    // SAFETY: `active_runtime` is published only while that
+                    // runtime is pinned on Main's stack, and cleared before
+                    // the runtime drops. The direct-call chain uses the same
+                    // stack-map contract as an anchor.
+                    if let Err(err) = unsafe {
+                        crate::emacs_core::jit::parallel::push_call_chain_roots(
+                            rt,
+                            &era_cache.registry,
+                            &mut live_ids,
+                            &mut |val| visit(val),
+                        )
+                    } {
+                        eprintln!(
+                            "neomacs fatal: nmjit call-chain root tracing failed during GC ({err:?}); aborting fail-closed"
                         );
                         std::process::abort();
                     }

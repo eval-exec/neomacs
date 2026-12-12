@@ -2000,6 +2000,7 @@ impl Context {
                 ring_waiter: control.era_ring_waiter_handle(),
                 turn_stats: Arc::clone(&live_era.turn_stats),
                 active_native_anchors: Arc::new(std::sync::Mutex::new(Vec::new())),
+                active_runtime: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             }));
         }
 

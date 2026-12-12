@@ -10,6 +10,84 @@ use crate::emacs_core::bytecode::value_api::TaggedValueBytecodeExt;
 use crate::emacs_core::eval::subr_abi::SubrValueExt;
 use crate::emacs_core::jit::RuntimeStateTieringExt;
 
+/// Roots the direct-call chain in `bc_buf` across one transition.
+///
+/// Drop writes the moved function words back onto the frames, refreshes
+/// their constants, and truncates `bc_buf` to the pin base.
+#[cfg(feature = "jit")]
+struct CallChainPinGuard {
+    ctx: *mut Context,
+    rt: *const crate::emacs_core::jit::parallel::OwnerRuntimeV2,
+    base: usize,
+    cell: *const std::cell::RefCell<Option<usize>>,
+    armed: bool,
+}
+
+#[cfg(feature = "jit")]
+impl CallChainPinGuard {
+    /// # Safety
+    /// `ctx` and `rt` stay pinned until this guard drops. The chain `rt`
+    /// publishes is on this thread.
+    unsafe fn arm(
+        ctx: &mut Context,
+        rt: &crate::emacs_core::jit::parallel::OwnerRuntimeV2,
+        cell: &std::cell::RefCell<Option<usize>>,
+    ) -> Self {
+        let base = rt.pin_call_chain_funcs(&mut ctx.bc_buf);
+        *cell.borrow_mut() = Some(base);
+        Self {
+            ctx: std::ptr::from_mut(ctx),
+            rt: std::ptr::from_ref(rt),
+            base,
+            cell: std::ptr::from_ref(cell),
+            armed: true,
+        }
+    }
+}
+
+#[cfg(feature = "jit")]
+impl Drop for CallChainPinGuard {
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
+        self.armed = false;
+        unsafe {
+            let ctx = &mut *self.ctx;
+            let rt = &*self.rt;
+            if ctx.bc_buf.len() >= self.base {
+                rt.write_back_call_chain_funcs(&ctx.bc_buf, self.base);
+                rt.refresh_call_chain_constants();
+                ctx.bc_buf.truncate(self.base);
+            }
+            *(*self.cell).borrow_mut() = None;
+        }
+    }
+}
+
+/// Clears `NmjitMainEraCache::active_runtime` when the native call returns.
+#[cfg(feature = "jit")]
+struct ActiveRuntimePublish {
+    slot: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+}
+
+#[cfg(feature = "jit")]
+impl ActiveRuntimePublish {
+    fn publish(slot: &std::sync::Arc<std::sync::atomic::AtomicUsize>, rt_addr: usize) -> Self {
+        slot.store(rt_addr, std::sync::atomic::Ordering::Release);
+        Self {
+            slot: std::sync::Arc::clone(slot),
+        }
+    }
+}
+
+#[cfg(feature = "jit")]
+impl Drop for ActiveRuntimePublish {
+    fn drop(&mut self) {
+        self.slot.store(0, std::sync::atomic::Ordering::Release);
+    }
+}
+
 /// GNU `safe_funcall` (`eval.c:3229-3242`) vs `dsafe__call` (`xdisp.c:3113-3142`).
 #[derive(Clone, Copy)]
 enum SafeCallPolicy {
@@ -3069,11 +3147,12 @@ impl Context {
     ) -> NmjitMainRunResult {
         use super::parallel_entry::driver_core::RingWaiter;
         use crate::emacs_core::jit::parallel::{
-            DeoptReason, DirectCallResolve, DirectCallSpec, LeafDirectCallEntry,
-            MAX_DIRECT_CALL_SLOTS, MainNonLeafDirectCallEntry, NativeFrameAnchor, NmjitCallStatus,
-            NmjitCodeRegistry, NmjitDeoptOut, NmjitDirectCallEntry, NmjitExecutionWitness,
-            NmjitLeafId, NmjitLoopDispatch, NmjitPollContext, NmjitPollStatus, NmjitRunOutcome,
-            OwnerRuntimeV2, WorldBases, itu_invalidation_seq, resolve_deopt_frames_with_float_box,
+            DeoptReason, DirectCallResolve, DirectCallSpec, LeafDirectCallEntry, LeafDispatch,
+            MAX_DIRECT_CALL_SLOTS, MainNonLeafDirectCallEntry, MainTurn, NativeFrameAnchor,
+            NmjitCallStatus, NmjitCodeRegistry, NmjitDeoptOut, NmjitDirectCallEntry,
+            NmjitExecutionWitness, NmjitLeafId, NmjitLoopDispatch, NmjitPollContext,
+            NmjitPollStatus, NmjitRunOutcome, OwnerRuntimeV2, SnapshotFillWitness, WorldBases,
+            itu_invalidation_seq, resolve_deopt_frames_with_float_box,
         };
         /// RAII root guard pushing Main's active [`NativeFrameAnchor`] into
         /// `NmjitMainEraCache::active_native_anchors` for the duration of
@@ -3144,13 +3223,14 @@ impl Context {
             return NmjitMainRunResult::EntryFallback;
         }
         // Read all open-era handles in one cache access BEFORE `maybe_quit()` (`N2`).
-        let Some((registry, waiter, turn_stats, active_native_anchors)) =
+        let Some((registry, waiter, turn_stats, active_native_anchors, active_runtime)) =
             self.cached_nmjit_era.as_deref().map(|era_cache| {
                 (
                     std::sync::Arc::clone(&era_cache.registry),
                     era_cache.ring_waiter.as_ref().map(std::sync::Arc::clone),
                     std::sync::Arc::clone(&era_cache.turn_stats),
                     std::sync::Arc::clone(&era_cache.active_native_anchors),
+                    std::sync::Arc::clone(&era_cache.active_runtime),
                 )
             })
         else {
@@ -3206,6 +3286,9 @@ impl Context {
             depth_limit,
         );
         rt.native_depth = 1;
+        rt.direct_calls_epoch = self.obarray.canonical_function_epoch();
+        rt.jit_stack_limit = self.jit_stack_limit;
+        rt.bytecode_stack_position = self.bytecode_stack_position;
 
         // Root `func_value`, `args`, and any `DirectCall` callee functions in
         // `Context::bc_buf` for the duration of the native call so any GC
@@ -3240,6 +3323,11 @@ impl Context {
             [[NmjitDirectCallEntry::EMPTY; MAX_DIRECT_CALL_SLOTS]; MAX_DIRECT_CALL_SLOTS];
         let mut nested_nonleaf =
             [[MainNonLeafDirectCallEntry::EMPTY; MAX_DIRECT_CALL_SLOTS]; MAX_DIRECT_CALL_SLOTS];
+        let mut leaf_frame_bytes = [0usize; MAX_DIRECT_CALL_SLOTS];
+        let mut nonleaf_frame_bytes = [0usize; MAX_DIRECT_CALL_SLOTS];
+        let mut nested_leaf_frame_bytes = [[0usize; MAX_DIRECT_CALL_SLOTS]; MAX_DIRECT_CALL_SLOTS];
+        let mut nested_nonleaf_frame_bytes =
+            [[0usize; MAX_DIRECT_CALL_SLOTS]; MAX_DIRECT_CALL_SLOTS];
 
         // `resolve` (#45 step 1): at a native entry a bound callee that is not
         // compiled yet may be compiled (or queued) once as a `DirectCall`-only
@@ -3256,6 +3344,12 @@ impl Context {
              nested_leaf: &mut [[NmjitDirectCallEntry; MAX_DIRECT_CALL_SLOTS];
                       MAX_DIRECT_CALL_SLOTS],
              nested_nonleaf: &mut [[MainNonLeafDirectCallEntry; MAX_DIRECT_CALL_SLOTS];
+                      MAX_DIRECT_CALL_SLOTS],
+             leaf_frame_bytes: &mut [usize; MAX_DIRECT_CALL_SLOTS],
+             nonleaf_frame_bytes: &mut [usize; MAX_DIRECT_CALL_SLOTS],
+             nested_leaf_frame_bytes: &mut [[usize; MAX_DIRECT_CALL_SLOTS];
+                      MAX_DIRECT_CALL_SLOTS],
+             nested_nonleaf_frame_bytes: &mut [[usize; MAX_DIRECT_CALL_SLOTS];
                       MAX_DIRECT_CALL_SLOTS],
              resolve: DirectCallResolve| {
                 if specs.is_empty() {
@@ -3293,10 +3387,16 @@ impl Context {
                             nested_leaf,
                             nested_nonleaf,
                         );
+                        leaf_frame_bytes[i] = 0;
+                        nonleaf_frame_bytes[i] = 0;
+                        nested_leaf_frame_bytes[i] = [0; MAX_DIRECT_CALL_SLOTS];
+                        nested_nonleaf_frame_bytes[i] = [0; MAX_DIRECT_CALL_SLOTS];
                     }
                     return;
                 }
                 let fill_epoch = ctx.obarray.canonical_function_epoch();
+                let frame_cost =
+                    |max_stack: usize| super::super::bytecode::vm::bytecode_frame_bytes(max_stack);
                 let admits = |ctx: &Context,
                               cd: NmjitLoopDispatch,
                               callee_bc: &super::super::bytecode::ByteCodeFunction,
@@ -3314,6 +3414,10 @@ impl Context {
                 for (i, spec) in specs.iter().enumerate() {
                     nested_leaf[i] = [NmjitDirectCallEntry::EMPTY; MAX_DIRECT_CALL_SLOTS];
                     nested_nonleaf[i] = [MainNonLeafDirectCallEntry::EMPTY; MAX_DIRECT_CALL_SLOTS];
+                    leaf_frame_bytes[i] = 0;
+                    nonleaf_frame_bytes[i] = 0;
+                    nested_leaf_frame_bytes[i] = [0; MAX_DIRECT_CALL_SLOTS];
+                    nested_nonleaf_frame_bytes[i] = [0; MAX_DIRECT_CALL_SLOTS];
                     let mut rooted = Value::NIL;
                     let mut leaf_resolved = NmjitDirectCallEntry::EMPTY;
                     let mut nonleaf_resolved = MainNonLeafDirectCallEntry::EMPTY;
@@ -3337,6 +3441,7 @@ impl Context {
                                 consts_ptr: callee_bc.constants().as_ptr().cast::<u64>(),
                                 leaf_id: cd.id().get(),
                             };
+                            leaf_frame_bytes[i] = frame_cost(callee_bc.max_stack().get());
                         } else if let Some(cd) = reg
                             .probe_compiled_dispatch_lockfree(callee_bc)
                             .filter(|cd| {
@@ -3378,6 +3483,8 @@ impl Context {
                                         nested_nonleaf_ptr,
                                         nested_nonleaf_len: nlen,
                                     };
+                                    nested_nonleaf_frame_bytes[i][j] =
+                                        frame_cost(callee_bc.max_stack().get());
                                     #[cfg(test)]
                                     {
                                         crate::emacs_core::jit::parallel::runtime_v2::MAIN_NONLEAF_DIRECT_FILLS
@@ -3400,6 +3507,8 @@ impl Context {
                                         consts_ptr: nested_bc.constants().as_ptr().cast::<u64>(),
                                         leaf_id: d.id().get(),
                                     };
+                                    nested_leaf_frame_bytes[i][j] =
+                                        frame_cost(nested_bc.max_stack().get());
                                     continue;
                                 }
                                 if let Some(d) =
@@ -3421,6 +3530,8 @@ impl Context {
                                         nested_nonleaf_ptr: std::ptr::null(),
                                         nested_nonleaf_len: 0,
                                     };
+                                    nested_nonleaf_frame_bytes[i][j] =
+                                        frame_cost(nested_bc.max_stack().get());
                                     #[cfg(test)]
                                     {
                                         crate::emacs_core::jit::parallel::runtime_v2::MAIN_NONLEAF_DIRECT_FILLS
@@ -3447,6 +3558,7 @@ impl Context {
                                 },
                                 nested_nonleaf_len: nlen,
                             };
+                            nonleaf_frame_bytes[i] = frame_cost(callee_bc.max_stack().get());
                             #[cfg(test)]
                             {
                                 crate::emacs_core::jit::parallel::runtime_v2::MAIN_NONLEAF_DIRECT_FILLS
@@ -3485,6 +3597,10 @@ impl Context {
                 nonleaf_uninit,
                 &mut nested_leaf,
                 &mut nested_nonleaf,
+                &mut leaf_frame_bytes,
+                &mut nonleaf_frame_bytes,
+                &mut nested_leaf_frame_bytes,
+                &mut nested_nonleaf_frame_bytes,
                 DirectCallResolve::CompileAtEntry,
             );
             // SAFETY: both prefixes were just initialized and stay pinned on
@@ -3503,8 +3619,17 @@ impl Context {
                     direct_specs.len(),
                 )
             };
-            unsafe { rt.set_direct_calls(leaf_init) };
-            rt.set_main_nonleaf_calls(nonleaf_init);
+            unsafe { rt.set_direct_calls(LeafDispatch::from_entries(leaf_init)) };
+            rt.set_main_nonleaf_calls(
+                SnapshotFillWitness::Main(MainTurn::for_dispatch()),
+                nonleaf_init,
+            );
+            rt.set_frame_byte_tables(
+                leaf_frame_bytes.as_ptr(),
+                nonleaf_frame_bytes.as_ptr(),
+                nested_leaf_frame_bytes.as_ptr().cast(),
+                nested_nonleaf_frame_bytes.as_ptr().cast(),
+            );
         }
 
         // Copy the addresses so `refresh_after_transition` stays `Fn`.
@@ -3515,11 +3640,22 @@ impl Context {
             MAX_DIRECT_CALL_SLOTS] = std::ptr::from_mut(&mut nested_leaf);
         let nested_nonleaf_ptr: *mut [[MainNonLeafDirectCallEntry; MAX_DIRECT_CALL_SLOTS];
             MAX_DIRECT_CALL_SLOTS] = std::ptr::from_mut(&mut nested_nonleaf);
+        let leaf_frame_bytes_ptr = std::ptr::from_mut(&mut leaf_frame_bytes);
+        let nonleaf_frame_bytes_ptr = std::ptr::from_mut(&mut nonleaf_frame_bytes);
+        let nested_leaf_frame_bytes_ptr = std::ptr::from_mut(&mut nested_leaf_frame_bytes);
+        let nested_nonleaf_frame_bytes_ptr = std::ptr::from_mut(&mut nested_nonleaf_frame_bytes);
 
+        let call_chain_pin: std::cell::RefCell<Option<usize>> = std::cell::RefCell::new(None);
         let refresh_after_transition =
             |ctx: &mut Context, reg: &NmjitCodeRegistry, rt_ref: &mut OwnerRuntimeV2| {
-                // Refresh caller's constants pointer from GC-rooted `bc_buf[saved_bc_buf]`
-                // so moving GC never leaves a stale `callee_constants_ptr` in native code.
+                // Write moved function words back onto the chain before any
+                // constants reload. The header's tables stay the outermost
+                // activation. The frame snapshot is not refilled.
+                if let Some(base) = *call_chain_pin.borrow() {
+                    unsafe { rt_ref.write_back_call_chain_funcs(&ctx.bc_buf, base) };
+                }
+                unsafe { rt_ref.refresh_call_chain_constants() };
+                // Outermost constants come from the rooted header callee.
                 if let Some(cur_bc) = ctx.bc_buf[saved_bc_buf].get_bytecode_data() {
                     rt_ref.callee_constants_ptr = cur_bc.constants().as_ptr().cast::<u64>();
                 }
@@ -3534,11 +3670,9 @@ impl Context {
                 };
                 if !direct_specs.is_empty() {
                     // SAFETY: native code is suspended inside this synchronous
-                    // callback on Main, so the caller's stack tables have
-                    // exclusive access. Refresh writes those arrays, not the
-                    // pointers currently installed in `rt` (a non-leaf call
-                    // may have swapped them to the callee's nested row). The
-                    // caller's restore after return makes the refill visible.
+                    // callback on Main, so the outermost source arrays have
+                    // exclusive access. Refresh refills those arrays. A pushed
+                    // frame keeps the snapshot it copied at the call.
                     let leaf_entries = unsafe {
                         std::slice::from_raw_parts_mut(
                             direct_entries_uninit_ptr,
@@ -3556,6 +3690,14 @@ impl Context {
                     // on Main. No other borrow of the arrays is live here.
                     let nested_leaf = unsafe { &mut *nested_leaf_ptr };
                     let nested_nonleaf = unsafe { &mut *nested_nonleaf_ptr };
+                    // SAFETY: same exclusive Main callback as the row arrays.
+                    // Refresh rewrites the cost words in place. The header
+                    // pointers installed at entry stay valid.
+                    let leaf_frame_bytes = unsafe { &mut *leaf_frame_bytes_ptr };
+                    let nonleaf_frame_bytes = unsafe { &mut *nonleaf_frame_bytes_ptr };
+                    let nested_leaf_frame_bytes = unsafe { &mut *nested_leaf_frame_bytes_ptr };
+                    let nested_nonleaf_frame_bytes =
+                        unsafe { &mut *nested_nonleaf_frame_bytes_ptr };
                     populate_direct_calls(
                         ctx,
                         reg,
@@ -3564,9 +3706,16 @@ impl Context {
                         nonleaf_entries,
                         nested_leaf,
                         nested_nonleaf,
+                        leaf_frame_bytes,
+                        nonleaf_frame_bytes,
+                        nested_leaf_frame_bytes,
+                        nested_nonleaf_frame_bytes,
                         DirectCallResolve::BindOnly,
                     );
                 }
+                rt_ref.direct_calls_epoch = ctx.obarray.canonical_function_epoch();
+                rt_ref.jit_stack_limit = ctx.jit_stack_limit;
+                rt_ref.bytecode_stack_position = ctx.bytecode_stack_position;
                 // SAFETY: Main exclusively holds `BatonWorldTurn`.
                 unsafe { rt_ref.set_world_heap(std::ptr::from_mut(&mut *ctx.tagged_heap)) };
             };
@@ -3600,7 +3749,9 @@ impl Context {
             // SAFETY: `anchor` was linked by `nmjit_poll_slow_rust` on Main and
             // remains pinned on the stack until after `on_poll` returns (before
             // `NativeAnchorScope::drop` unlinks it).
-            let Ok(_code_pin) = (unsafe { registry_ref.pin_native_anchor(anchor) }) else {
+            let Ok(_code_pin) =
+                (unsafe { registry_ref.pin_native_anchor(anchor, rt_ref.current_call_frame()) })
+            else {
                 return NmjitPollStatus::Deopt;
             };
             // SAFETY: `anchor` remains pinned until after `_root_pin` drops.
@@ -3612,6 +3763,9 @@ impl Context {
             // other reference to `Context` exists during the native call.
             let ctx = unsafe { &mut *ctx_ptr };
             rt_ref.clear_world_heap();
+            ctx.bytecode_stack_position = rt_ref.bytecode_stack_position;
+            // SAFETY: this callback runs on the thread that owns the chain.
+            let _call_pin = unsafe { CallChainPinGuard::arm(ctx, rt_ref, &call_chain_pin) };
             // 1. Honor C-g / triple-C-g / `ProfilerTick` / handled `OsSignal` /
             //    `SIGTERM` (`kill-emacs`) / `throw-on-input` via canonical
             //    `maybe_quit()` (GNU `src/bytecode.c:864`). Continues natively
@@ -3721,7 +3875,9 @@ impl Context {
             }
             let anchor = rt_ref.last_anchor();
             // SAFETY: `anchor` was linked by `nmjit_call_general_rust` on Main.
-            let Ok(_code_pin) = (unsafe { registry_ref.pin_native_anchor(anchor) }) else {
+            let Ok(_code_pin) =
+                (unsafe { registry_ref.pin_native_anchor(anchor, rt_ref.current_call_frame()) })
+            else {
                 transition_state.borrow_mut().0 = Some(signal(
                     "error",
                     vec![Value::string("nmjit: failed to pin native anchor for call")],
@@ -3734,6 +3890,9 @@ impl Context {
             // SAFETY: synchronous Main callback; exclusive `&mut Context`.
             let ctx = unsafe { &mut *ctx_ptr };
             rt_ref.clear_world_heap();
+            ctx.bytecode_stack_position = rt_ref.bytecode_stack_position;
+            // SAFETY: this callback runs on the thread that owns the chain.
+            let _call_pin = unsafe { CallChainPinGuard::arm(ctx, rt_ref, &call_chain_pin) };
             // Charge the site's bound leaf for its `Fallback`: only a
             // `DirectCall`-only leaf (#45 step 1) retires this way; a loop
             // leaf bound as a `DirectCall` keeps the interpreter-entry rule,
@@ -3741,15 +3900,31 @@ impl Context {
             if let Some(slot_idx) = usize::try_from(fallback_slot)
                 .ok()
                 .and_then(|slot| slot.checked_sub(1))
-                && slot_idx < direct_specs.len()
             {
-                // SAFETY: native code is suspended inside this synchronous
-                // callback; `direct_entries[..direct_specs.len()]` is
-                // initialized and `slot_idx` is in range.
-                let entry = unsafe { *direct_entries_ptr.add(slot_idx) };
-                if let Some(nz) = std::num::NonZeroU64::new(entry.leaf_id)
-                    && let Some(callee_bc) =
-                        ctx.bc_buf[direct_roots_base + slot_idx].get_bytecode_data()
+                // Outermost fallback reads the header leaf table. A pushed
+                // frame resolves the slot in its own snapshot.
+                let resolved = if rt_ref.current_call_frame().is_null() {
+                    if slot_idx < direct_specs.len() {
+                        // SAFETY: the outermost leaf prefix is initialized.
+                        Some((
+                            unsafe { *direct_entries_ptr.add(slot_idx) },
+                            ctx.bc_buf[direct_roots_base + slot_idx],
+                        ))
+                    } else {
+                        None
+                    }
+                } else {
+                    rt_ref.active_resolved_entry(slot_idx).map(|entry| {
+                        (
+                            entry,
+                            // SAFETY: the row stored a live function word.
+                            unsafe { Value::from_bits(entry.func_bits as usize) },
+                        )
+                    })
+                };
+                if let Some((entry, callee_func_val)) = resolved
+                    && let Some(nz) = std::num::NonZeroU64::new(entry.leaf_id)
+                    && let Some(callee_bc) = callee_func_val.get_bytecode_data()
                 {
                     let _ = registry_ref
                         .record_direct_call_fallback(NmjitLeafId::from_non_zero(nz), callee_bc);
@@ -3826,7 +4001,13 @@ impl Context {
             // and arguments from `ctx.bc_buf`.
             let rooted_callee = ctx.bc_buf[call_roots_base];
             let call_args = LispArgVec::from_slice(&ctx.bc_buf[call_roots_base + 1..]);
+            // The interpreted callee's backtrace frame is the first physical
+            // frame at or after this index. Frames it pushes later stay inside
+            // it, so the native chain splices in front of this callee.
+            let saved_reentry = rt_ref.lisp_reentry_specpdl;
+            rt_ref.lisp_reentry_specpdl = ctx.specpdl.len();
             let res = ctx.apply(rooted_callee, call_args);
+            rt_ref.lisp_reentry_specpdl = saved_reentry;
             ctx.bc_buf.truncate(call_roots_base);
             refresh_after_transition(ctx, registry_ref, rt_ref);
             match res {
@@ -3850,7 +4031,9 @@ impl Context {
             transition_state.borrow_mut().2 = true;
             let anchor = rt_ref.last_anchor();
             // SAFETY: `anchor` was linked by `nmjit_resume_callee_deopt_rust` on Main.
-            let Ok(_code_pin) = (unsafe { registry_ref.pin_native_anchor(anchor) }) else {
+            let Ok(_code_pin) =
+                (unsafe { registry_ref.pin_native_anchor(anchor, rt_ref.current_call_frame()) })
+            else {
                 transition_state.borrow_mut().0 = Some(signal(
                     "error",
                     vec![Value::string(
@@ -3865,7 +4048,16 @@ impl Context {
             // SAFETY: synchronous Main callback; exclusive `&mut Context`.
             let ctx = unsafe { &mut *ctx_ptr };
             rt_ref.clear_world_heap();
-            if slot_idx >= direct_specs.len() {
+            ctx.bytecode_stack_position = rt_ref.bytecode_stack_position;
+            // SAFETY: this callback runs on the thread that owns the chain.
+            let _call_pin = unsafe { CallChainPinGuard::arm(ctx, rt_ref, &call_chain_pin) };
+            let nested = !rt_ref.current_call_frame().is_null();
+            let in_bounds = if nested {
+                rt_ref.active_resolved_entry(slot_idx).is_some()
+            } else {
+                slot_idx < direct_specs.len()
+            };
+            if !in_bounds {
                 transition_state.borrow_mut().0 = Some(signal(
                     "error",
                     vec![Value::string(
@@ -3879,9 +4071,36 @@ impl Context {
             // `resolve_deopt_frames_with_float_box` (which may allocate/GC).
             let resume_roots_base = ctx.bc_buf.len();
             ctx.bc_buf.extend_from_slice(call_args_slice);
-            // SAFETY: native code is suspended, reading `direct_entries[slot_idx]`.
-            let leaf_id_raw = unsafe { (*direct_entries_ptr.add(slot_idx)).leaf_id };
-            let callee_func_val = ctx.bc_buf[direct_roots_base + slot_idx];
+            let (leaf_id_raw, mut callee_func_val, callee_sym) = if nested {
+                let Some(entry) = rt_ref.active_resolved_entry(slot_idx) else {
+                    transition_state.borrow_mut().0 = Some(signal(
+                        "error",
+                        vec![Value::string(
+                            "nmjit: direct-call slot out of bounds on callee deopt resume",
+                        )],
+                    ));
+                    refresh_after_transition(ctx, registry_ref, rt_ref);
+                    return NmjitCallStatus::Error;
+                };
+                // SAFETY: the snapshot stored a live function word.
+                let func = unsafe { Value::from_bits(entry.func_bits as usize) };
+                let sym_bits = unsafe { (*rt_ref.current_call_frame()).callee_sym_bits };
+                let sym = if sym_bits == 0 {
+                    func
+                } else {
+                    // SAFETY: symbol bits are an immediate sym-id word.
+                    unsafe { Value::from_bits(sym_bits as usize) }
+                };
+                (entry.leaf_id, func, sym)
+            } else {
+                // SAFETY: outermost leaf prefix is initialized and in range.
+                let entry = unsafe { *direct_entries_ptr.add(slot_idx) };
+                (
+                    entry.leaf_id,
+                    ctx.bc_buf[direct_roots_base + slot_idx],
+                    Value::from_sym_id(direct_specs[slot_idx].sym_id),
+                )
+            };
             let res = if let Some(nz) = std::num::NonZeroU64::new(leaf_id_raw)
                 && let Some(callee_bc) = callee_func_val.get_bytecode_data()
                 && let Some(desc) = registry_ref
@@ -3899,14 +4118,24 @@ impl Context {
                 }
                 && frames.len() == 1
             {
-                // Re-read post-GC rooted callee + args after float boxing.
-                let callee_func_val = ctx.bc_buf[direct_roots_base + slot_idx];
+                // Re-read post-GC. A nested frame's function lives in the pin,
+                // which the collector updates. Write it back before the reload.
+                if nested {
+                    if let Some(base) = *call_chain_pin.borrow() {
+                        unsafe { rt_ref.write_back_call_chain_funcs(&ctx.bc_buf, base) };
+                    }
+                    if let Some(entry) = rt_ref.active_resolved_entry(slot_idx) {
+                        // SAFETY: write-back stored the moved function word.
+                        callee_func_val = unsafe { Value::from_bits(entry.func_bits as usize) };
+                    }
+                } else {
+                    callee_func_val = ctx.bc_buf[direct_roots_base + slot_idx];
+                }
                 let callee_bc = callee_func_val.get_bytecode_data().unwrap_or(callee_bc);
                 let _ = registry_ref
                     .record_deopt_and_maybe_retire(NmjitLeafId::from_non_zero(nz), callee_bc);
                 let frame = &frames[0];
                 let bt_count = ctx.specpdl.len();
-                let callee_sym = Value::from_sym_id(direct_specs[slot_idx].sym_id);
                 let rooted_args = LispArgVec::from_slice(&ctx.bc_buf[resume_roots_base..]);
                 ctx.push_backtrace_frame(callee_sym, &rooted_args);
                 ctx.depth += 1;
@@ -3981,7 +4210,9 @@ impl Context {
         // SAFETY: `dispatch` came from `registry` in the live open era, Main
         // holds `BatonWorldTurn`, `rt` + `poll_ctx` + `world_bases` + `waiter`
         // stay pinned for the entire call, and `func_value`/`args` are rooted
-        // in `bc_buf`.
+        // in `bc_buf`. The publication is cleared before `rt` drops.
+        let _active_rt =
+            ActiveRuntimePublish::publish(&active_runtime, std::ptr::from_ref(&rt) as usize);
         let outcome = unsafe {
             registry.run_loop_dispatch_outcome(
                 dispatch,
@@ -3991,6 +4222,7 @@ impl Context {
                 args,
             )
         };
+        drop(_active_rt);
         rt.clear_world_heap();
         let direct_call_executed = rt.direct_call_executed != 0;
         let osr_progress = rt.osr_progress != 0;

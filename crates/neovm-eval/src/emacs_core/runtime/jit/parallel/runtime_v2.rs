@@ -13,6 +13,7 @@ use std::mem::offset_of;
 use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
 use super::registry::{NmjitCodeRegistry, NmjitLeafId};
+use crate::emacs_core::bytecode::value_api::TaggedValueBytecodeExt;
 use crate::emacs_core::eval::Context;
 use crate::emacs_core::eval::parallel_exec::frames::RootGroup;
 use neovm_value::tagged::gc::RendezvousError;
@@ -317,6 +318,21 @@ impl LeafDirectCallEntry {
     pub(crate) const EMPTY: Self = Self(NmjitDirectCallEntry::EMPTY);
 }
 
+/// Proof that a leaf-table pointer was minted for [`OwnerRuntimeV2::set_direct_calls`].
+///
+/// The slice is private. Callers cannot store a raw table pointer; the fill
+/// method is the only writer of the header's leaf table words.
+pub(crate) struct LeafDispatch<'a> {
+    entries: &'a [LeafDirectCallEntry],
+}
+
+impl<'a> LeafDispatch<'a> {
+    #[inline]
+    pub(crate) fn from_entries(entries: &'a [LeafDirectCallEntry]) -> Self {
+        Self { entries }
+    }
+}
+
 /// Main-only direct call to an entry-compiled function that itself calls.
 ///
 /// The first 32 bytes match [`NmjitDirectCallEntry`] so the shared direct-call
@@ -371,13 +387,263 @@ impl MainNonLeafDirectCallEntry {
     pub(crate) const OFF_NESTED_NONLEAF_LEN: i32 = offset_of!(Self, nested_nonleaf_len) as i32;
 }
 
+/// Proof that the caller is Main's dispatch, the only production path that
+/// may install a direct-call snapshot in this revision.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct MainTurn(());
+
+impl MainTurn {
+    #[inline]
+    pub(crate) const fn for_dispatch() -> Self {
+        Self(())
+    }
+
+    #[cfg(test)]
+    #[inline]
+    pub(crate) const fn for_test() -> Self {
+        Self(())
+    }
+}
+
+/// Publish proof for an owner-compiled body. r2 has no constructor: owners
+/// never fill. Part B mints this at `OwnerCompiled` publish time.
+#[allow(dead_code)]
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct OwnerCompiledProof {
+    _private: (),
+}
+
+/// Who is allowed to mint an immutable call-table snapshot.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum SnapshotFillWitness {
+    Main(MainTurn),
+    /// Unconstructable in r2. The variant is the part-B plug point.
+    #[allow(dead_code)]
+    OwnerCompiled(OwnerCompiledProof),
+}
+
+/// Which direct call this frame records. The owner kind is constructible in
+/// tests only; r2 does not fill owner snapshots.
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NativeCallKind {
+    Leaf = 0,
+    MainNonLeaf = 1,
+    Owner = 2,
+}
+
+/// (G, E) admission stamp. Only an [`NativeCallKind::Owner`] frame carries one.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct OwnerAdmissionStamp {
+    pub(crate) generation: u64,
+    pub(crate) epoch: u64,
+}
+
+/// Immutable tables for one direct call. Walkers read this record. They do
+/// not read the top-level header's installed tables.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct CallTableSnapshot {
+    pub(crate) leaf_ptr: *const NmjitDirectCallEntry,
+    pub(crate) leaf_len: usize,
+    pub(crate) nonleaf_ptr: *const MainNonLeafDirectCallEntry,
+    pub(crate) nonleaf_len: usize,
+    pub(crate) fill_epoch: u64,
+    /// Parallel to `leaf_ptr`: `bytecode_frame_bytes` of each live callee.
+    /// Zero words belong to empty slots. Frozen with the rows.
+    pub(crate) leaf_frame_bytes: *const usize,
+    /// Parallel to `nonleaf_ptr`. Same rule as `leaf_frame_bytes`.
+    pub(crate) nonleaf_frame_bytes: *const usize,
+}
+
+impl CallTableSnapshot {
+    pub(crate) const EMPTY: Self = Self {
+        leaf_ptr: std::ptr::null(),
+        leaf_len: 0,
+        nonleaf_ptr: std::ptr::null(),
+        nonleaf_len: 0,
+        fill_epoch: 0,
+        leaf_frame_bytes: std::ptr::null(),
+        nonleaf_frame_bytes: std::ptr::null(),
+    };
+}
+
+/// One direct call on the calling thread's chain, linked like a
+/// [`NativeFrameAnchor`]. Leaf and non-leaf calls both push one.
+///
+/// Machine code publishes the record at [`OwnerRuntimeV2::OFF_CALL_FRAME`]
+/// and reads [`Self::OFF_FUNC_BITS`] / [`Self::OFF_CONSTS_PTR`] /
+/// [`Self::OFF_SNAP_LEAF_PTR`] instead of the top-level header. The snapshot
+/// rows live in the same stack allocation, immediately after this header
+/// ([`Self::LEAF_COPY_OFF`], [`Self::NONLEAF_COPY_OFF`]). Refresh never
+/// writes those rows.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct NativeCallFrame {
+    pub(crate) prev: *const NativeCallFrame,
+    kind: NativeCallKind,
+    _pad: [u8; 7],
+    pub(crate) func_bits: u64,
+    pub(crate) consts_ptr: *const u64,
+    pub(crate) snapshot: CallTableSnapshot,
+    /// Return PC of the caller, the key for its stack map.
+    pub(crate) caller_ret_pc: usize,
+    /// Stack pointer of the caller at the call, for spill-slot roots.
+    pub(crate) caller_sp: usize,
+    /// Zero unless `kind` is [`NativeCallKind::Owner`].
+    admission_g: u64,
+    admission_e: u64,
+    /// This call's deopt buffer. The header's `deopt_out` stays the outermost.
+    pub(crate) deopt_out: *mut NmjitDeoptOut,
+    /// Symbol the caller named, as immediate `Value::from_sym_id` bits.
+    /// Zero when the call site had no bare-symbol spec. Not a heap pointer,
+    /// so a moving GC does not relocate it.
+    pub(crate) callee_sym_bits: u64,
+}
+
+impl NativeCallFrame {
+    pub(crate) fn leaf(
+        prev: *const NativeCallFrame,
+        func_bits: u64,
+        consts_ptr: *const u64,
+        snapshot: CallTableSnapshot,
+        caller_ret_pc: usize,
+        caller_sp: usize,
+    ) -> Self {
+        Self {
+            prev,
+            kind: NativeCallKind::Leaf,
+            _pad: [0; 7],
+            func_bits,
+            consts_ptr,
+            snapshot,
+            caller_ret_pc,
+            caller_sp,
+            admission_g: 0,
+            admission_e: 0,
+            deopt_out: std::ptr::null_mut(),
+            callee_sym_bits: 0,
+        }
+    }
+
+    pub(crate) fn main_nonleaf(
+        prev: *const NativeCallFrame,
+        func_bits: u64,
+        consts_ptr: *const u64,
+        snapshot: CallTableSnapshot,
+        caller_ret_pc: usize,
+        caller_sp: usize,
+    ) -> Self {
+        Self {
+            prev,
+            kind: NativeCallKind::MainNonLeaf,
+            _pad: [0; 7],
+            func_bits,
+            consts_ptr,
+            snapshot,
+            caller_ret_pc,
+            caller_sp,
+            admission_g: 0,
+            admission_e: 0,
+            deopt_out: std::ptr::null_mut(),
+            callee_sym_bits: 0,
+        }
+    }
+
+    /// Test-only owner frame. r2 has no owner fill path.
+    #[cfg(test)]
+    pub(crate) fn owner_for_test(
+        prev: *const NativeCallFrame,
+        func_bits: u64,
+        consts_ptr: *const u64,
+        snapshot: CallTableSnapshot,
+        stamp: OwnerAdmissionStamp,
+    ) -> Self {
+        Self {
+            prev,
+            kind: NativeCallKind::Owner,
+            _pad: [0; 7],
+            func_bits,
+            consts_ptr,
+            snapshot,
+            caller_ret_pc: 0,
+            caller_sp: 0,
+            admission_g: stamp.generation,
+            admission_e: stamp.epoch,
+            deopt_out: std::ptr::null_mut(),
+            callee_sym_bits: 0,
+        }
+    }
+
+    pub(crate) const SIZE: usize = std::mem::size_of::<Self>();
+    pub(crate) const OFF_PREV: i32 = offset_of!(Self, prev) as i32;
+    pub(crate) const OFF_KIND: i32 = offset_of!(Self, kind) as i32;
+    pub(crate) const OFF_FUNC_BITS: i32 = offset_of!(Self, func_bits) as i32;
+    pub(crate) const OFF_CONSTS_PTR: i32 = offset_of!(Self, consts_ptr) as i32;
+    pub(crate) const OFF_SNAP_LEAF_PTR: i32 =
+        offset_of!(Self, snapshot) as i32 + offset_of!(CallTableSnapshot, leaf_ptr) as i32;
+    pub(crate) const OFF_SNAP_LEAF_LEN: i32 =
+        offset_of!(Self, snapshot) as i32 + offset_of!(CallTableSnapshot, leaf_len) as i32;
+    pub(crate) const OFF_SNAP_NONLEAF_PTR: i32 =
+        offset_of!(Self, snapshot) as i32 + offset_of!(CallTableSnapshot, nonleaf_ptr) as i32;
+    pub(crate) const OFF_SNAP_NONLEAF_LEN: i32 =
+        offset_of!(Self, snapshot) as i32 + offset_of!(CallTableSnapshot, nonleaf_len) as i32;
+    pub(crate) const OFF_SNAP_FILL_EPOCH: i32 =
+        offset_of!(Self, snapshot) as i32 + offset_of!(CallTableSnapshot, fill_epoch) as i32;
+    pub(crate) const OFF_SNAP_LEAF_FRAME_BYTES: i32 =
+        offset_of!(Self, snapshot) as i32 + offset_of!(CallTableSnapshot, leaf_frame_bytes) as i32;
+    pub(crate) const OFF_SNAP_NONLEAF_FRAME_BYTES: i32 = offset_of!(Self, snapshot) as i32
+        + offset_of!(CallTableSnapshot, nonleaf_frame_bytes) as i32;
+    pub(crate) const OFF_CALLER_RET_PC: i32 = offset_of!(Self, caller_ret_pc) as i32;
+    pub(crate) const OFF_CALLER_SP: i32 = offset_of!(Self, caller_sp) as i32;
+    pub(crate) const OFF_ADMISSION_G: i32 = offset_of!(Self, admission_g) as i32;
+    pub(crate) const OFF_ADMISSION_E: i32 = offset_of!(Self, admission_e) as i32;
+    pub(crate) const OFF_DEOPT_OUT: i32 = offset_of!(Self, deopt_out) as i32;
+    pub(crate) const OFF_CALLEE_SYM: i32 = offset_of!(Self, callee_sym_bits) as i32;
+    /// Copied leaf rows sit immediately after the frame header.
+    pub(crate) const LEAF_COPY_OFF: i32 = Self::SIZE as i32;
+    /// Copied non-leaf rows sit after the leaf copy.
+    pub(crate) const NONLEAF_COPY_OFF: i32 =
+        Self::LEAF_COPY_OFF + (MAX_DIRECT_CALL_SLOTS * NmjitDirectCallEntry::SIZE) as i32;
+    /// Frozen leaf-callee frame costs, `MAX_DIRECT_CALL_SLOTS` words.
+    /// Parallel to the copied leaf rows. Not part of the 32-byte row.
+    pub(crate) const FRAME_BYTES_LEAF_OFF: i32 =
+        Self::NONLEAF_COPY_OFF + (MAX_DIRECT_CALL_SLOTS * MainNonLeafDirectCallEntry::SIZE) as i32;
+    /// Frozen non-leaf-callee frame costs, after the leaf costs.
+    pub(crate) const FRAME_BYTES_NONLEAF_OFF: i32 =
+        Self::FRAME_BYTES_LEAF_OFF + (MAX_DIRECT_CALL_SLOTS * std::mem::size_of::<usize>()) as i32;
+    /// Bytes of the stack allocation that holds one frame, its frozen rows,
+    /// and the frozen frame-cost words.
+    pub(crate) const SLOT_BYTES: u32 = (Self::FRAME_BYTES_NONLEAF_OFF as usize
+        + MAX_DIRECT_CALL_SLOTS * std::mem::size_of::<usize>())
+        as u32;
+
+    #[inline]
+    pub(crate) fn kind(self) -> NativeCallKind {
+        self.kind
+    }
+
+    #[inline]
+    pub(crate) fn admission(self) -> Option<OwnerAdmissionStamp> {
+        match self.kind {
+            NativeCallKind::Owner => Some(OwnerAdmissionStamp {
+                generation: self.admission_g,
+                epoch: self.admission_e,
+            }),
+            NativeCallKind::Leaf | NativeCallKind::MainNonLeaf => None,
+        }
+    }
+}
+
 /// Non-empty Main non-leaf slots installed by [`OwnerRuntimeV2::set_main_nonleaf_calls`].
 #[cfg(test)]
 pub(crate) static MAIN_NONLEAF_DIRECT_FILLS: AtomicU32 = AtomicU32::new(0);
 
 /// Cranelift instruction count of one non-leaf direct-call hot path
-/// (poll, epoch, depth, nested-table swap, the shared call, and the
-/// immediate depth/table restore). `0` until a non-leaf site is lowered.
+/// (poll, epoch, owner stamp, depth, stack floor, the frozen snapshot
+/// copy, the shared call, and the immediate pop). `0` until a non-leaf
+/// site is lowered.
 #[cfg(test)]
 pub(crate) static NONLEAF_HOT_CLIF_INSTS: AtomicU32 = AtomicU32::new(0);
 
@@ -622,10 +888,10 @@ pub(crate) struct OwnerRuntimeV2 {
     pub(crate) world_heap: *mut neovm_value::tagged::gc::TaggedHeap,
     /// Offset 96: pointer to the per-activation resolved [`NmjitDirectCallEntry`]
     /// table (`Slice 3.2c`; null when this function has no direct-call slots or
-    /// runs on a parallel owner).
-    pub(crate) direct_calls_ptr: *const NmjitDirectCallEntry,
+    /// runs on a parallel owner). Written only by [`Self::set_direct_calls`].
+    direct_calls_ptr: *const NmjitDirectCallEntry,
     /// Offset 104: number of entries in `direct_calls_ptr`.
-    pub(crate) direct_calls_len: usize,
+    direct_calls_len: usize,
     /// Offset 112: set to `1` by native code before every `DirectCall`
     /// indirect call (`S3'`). Read on exit so a caller whose only calls were
     /// native `DirectCall`s never silently falls back to pc 0 after a
@@ -640,9 +906,51 @@ pub(crate) struct OwnerRuntimeV2 {
     pub(crate) direct_fallback_slot: u64,
     /// Offset 128: Main-only non-leaf direct-call table. Null on owners and
     /// on any activation that did not call [`Self::set_main_nonleaf_calls`].
-    pub(crate) main_nonleaf_calls_ptr: *const MainNonLeafDirectCallEntry,
+    /// Written only by that fill.
+    main_nonleaf_calls_ptr: *const MainNonLeafDirectCallEntry,
     /// Offset 136: number of entries in `main_nonleaf_calls_ptr`.
-    pub(crate) main_nonleaf_calls_len: usize,
+    main_nonleaf_calls_len: usize,
+    /// Offset 144: head of this thread's [`NativeCallFrame`] chain.
+    /// Null when the activation has not pushed a direct-call frame.
+    /// Published with `Release` before the callee runs; walked with `Acquire`.
+    pub(crate) call_frame: AtomicUsize,
+    /// Offset 152: native stack floor copied from `Context::jit_stack_limit`.
+    /// Zero means the direct-call guard does not fire.
+    pub(crate) jit_stack_limit: usize,
+    /// Offset 160: `function_epoch` of the outermost leaf table. A pushed
+    /// frame carries its own epoch in the snapshot; this word is only the
+    /// outermost activation.
+    pub(crate) direct_calls_epoch: u64,
+    /// Offset 168: owner admission generation. r2 never writes a non-zero
+    /// value. The owner arm of the guard compares these words and misses.
+    pub(crate) owner_admission_g: u64,
+    /// Offset 176: owner admission epoch. Same rule as `owner_admission_g`.
+    pub(crate) owner_admission_e: u64,
+    /// Offset 184: specpdl index at the native-to-Lisp reentry, or
+    /// [`Self::NO_LISP_REENTRY`] when this activation is not inside `on_call`.
+    /// Backtrace splicing inserts the call chain immediately before the
+    /// physical frame pushed at this index. Later interpreter frames stay
+    /// inside that callee.
+    pub(crate) lisp_reentry_specpdl: usize,
+    /// Offset 192: GNU bytecode-stack position for this activation.
+    /// Copied from `Context` at native entry and after every transition.
+    /// Flushed back before interpreter work. Direct calls add the live
+    /// callee's frame cost here and restore the previous word on return.
+    pub(crate) bytecode_stack_position: usize,
+    /// Offset 200: parallel to the outermost leaf table. One
+    /// `bytecode_frame_bytes` word per slot. Null when this activation has
+    /// no direct-call specs.
+    leaf_frame_bytes: *const usize,
+    /// Offset 208: parallel to the outermost non-leaf table.
+    nonleaf_frame_bytes: *const usize,
+    /// Offset 216: row-major `[MAX_DIRECT_CALL_SLOTS][MAX_DIRECT_CALL_SLOTS]`
+    /// costs of each non-leaf slot's nested leaf callees. The outermost call
+    /// copies row `slot` into the new frame. A nested frame copies from its
+    /// own snapshot instead, so a refresh cannot change a live chain.
+    nested_leaf_frame_bytes: *const usize,
+    /// Offset 224: same layout as `nested_leaf_frame_bytes`, for nested
+    /// non-leaf callees.
+    nested_nonleaf_frame_bytes: *const usize,
 }
 
 impl OwnerRuntimeV2 {
@@ -665,6 +973,21 @@ impl OwnerRuntimeV2 {
         offset_of!(Self, main_nonleaf_calls_ptr) as i32;
     pub(crate) const OFF_MAIN_NONLEAF_CALLS_LEN: i32 =
         offset_of!(Self, main_nonleaf_calls_len) as i32;
+    pub(crate) const OFF_CALL_FRAME: i32 = offset_of!(Self, call_frame) as i32;
+    pub(crate) const OFF_JIT_STACK_LIMIT: i32 = offset_of!(Self, jit_stack_limit) as i32;
+    pub(crate) const OFF_DIRECT_CALLS_EPOCH: i32 = offset_of!(Self, direct_calls_epoch) as i32;
+    pub(crate) const OFF_OWNER_ADMISSION_G: i32 = offset_of!(Self, owner_admission_g) as i32;
+    pub(crate) const OFF_OWNER_ADMISSION_E: i32 = offset_of!(Self, owner_admission_e) as i32;
+    pub(crate) const OFF_BYTECODE_STACK_POSITION: i32 =
+        offset_of!(Self, bytecode_stack_position) as i32;
+    pub(crate) const OFF_LEAF_FRAME_BYTES: i32 = offset_of!(Self, leaf_frame_bytes) as i32;
+    pub(crate) const OFF_NONLEAF_FRAME_BYTES: i32 = offset_of!(Self, nonleaf_frame_bytes) as i32;
+    pub(crate) const OFF_NESTED_LEAF_FRAME_BYTES: i32 =
+        offset_of!(Self, nested_leaf_frame_bytes) as i32;
+    pub(crate) const OFF_NESTED_NONLEAF_FRAME_BYTES: i32 =
+        offset_of!(Self, nested_nonleaf_frame_bytes) as i32;
+    /// Sentinel for [`Self::lisp_reentry_specpdl`]. Zero is a valid specpdl index.
+    pub(crate) const NO_LISP_REENTRY: usize = usize::MAX;
 
     /// Construct a pinned runtime header for one `nmjit` activation.
     ///
@@ -700,7 +1023,36 @@ impl OwnerRuntimeV2 {
             direct_fallback_slot: 0,
             main_nonleaf_calls_ptr: std::ptr::null(),
             main_nonleaf_calls_len: 0,
+            call_frame: AtomicUsize::new(0),
+            jit_stack_limit: 0,
+            direct_calls_epoch: 0,
+            owner_admission_g: 0,
+            owner_admission_e: 0,
+            lisp_reentry_specpdl: Self::NO_LISP_REENTRY,
+            bytecode_stack_position: 0,
+            leaf_frame_bytes: std::ptr::null(),
+            nonleaf_frame_bytes: std::ptr::null(),
+            nested_leaf_frame_bytes: std::ptr::null(),
+            nested_nonleaf_frame_bytes: std::ptr::null(),
         }
+    }
+
+    /// Install the populate-time frame costs that sit beside the call tables.
+    ///
+    /// The arrays stay pinned for the activation. Refresh rewrites the words
+    /// in place and does not call this again. A pushed frame has already
+    /// copied the words it needs.
+    pub(crate) fn set_frame_byte_tables(
+        &mut self,
+        leaf: *const usize,
+        nonleaf: *const usize,
+        nested_leaf: *const usize,
+        nested_nonleaf: *const usize,
+    ) {
+        self.leaf_frame_bytes = leaf;
+        self.nonleaf_frame_bytes = nonleaf;
+        self.nested_leaf_frame_bytes = nested_leaf;
+        self.nested_nonleaf_frame_bytes = nested_nonleaf;
     }
 
     /// Install the per-activation leaf direct-call table (`Slice 3.2c`).
@@ -711,9 +1063,9 @@ impl OwnerRuntimeV2 {
     /// # Safety
     /// `entries` must stay valid and pinned for the duration of the native call.
     #[inline(always)]
-    pub(crate) unsafe fn set_direct_calls(&mut self, entries: &[LeafDirectCallEntry]) {
-        self.direct_calls_ptr = entries.as_ptr().cast::<NmjitDirectCallEntry>();
-        self.direct_calls_len = entries.len();
+    pub(crate) unsafe fn set_direct_calls(&mut self, dispatch: LeafDispatch<'_>) {
+        self.direct_calls_ptr = dispatch.entries.as_ptr().cast::<NmjitDirectCallEntry>();
+        self.direct_calls_len = dispatch.entries.len();
     }
 
     /// Install the Main-only non-leaf direct-call table (12a).
@@ -722,7 +1074,11 @@ impl OwnerRuntimeV2 {
     /// a self-recursive callee that keeps the same pointer as its nested
     /// table. The store is an ordinary pointer write. Owners do not call this.
     #[inline(always)]
-    pub(crate) fn set_main_nonleaf_calls(&mut self, entries: &[MainNonLeafDirectCallEntry]) {
+    pub(crate) fn set_main_nonleaf_calls(
+        &mut self,
+        _witness: SnapshotFillWitness,
+        entries: &[MainNonLeafDirectCallEntry],
+    ) {
         self.main_nonleaf_calls_ptr = entries.as_ptr();
         self.main_nonleaf_calls_len = entries.len();
         #[cfg(test)]
@@ -766,6 +1122,276 @@ impl OwnerRuntimeV2 {
     pub(crate) fn last_anchor(&self) -> *const NativeFrameAnchor {
         self.last_native_frame.load(Ordering::Acquire) as *const NativeFrameAnchor
     }
+
+    /// Head of this thread's direct-call chain. Null when no frame is pushed.
+    #[inline]
+    pub(crate) fn current_call_frame(&self) -> *const NativeCallFrame {
+        self.call_frame.load(Ordering::Acquire) as *const NativeCallFrame
+    }
+
+    /// Constants the active frame runs on. A pushed frame wins over the
+    /// top-level header, which a transition reloads for the outermost callee.
+    #[inline]
+    pub(crate) fn active_constants_ptr(&self) -> *const u64 {
+        let frame = self.current_call_frame();
+        if frame.is_null() {
+            self.callee_constants_ptr
+        } else {
+            // SAFETY: `call_frame` is published only while that frame is pinned
+            // on this thread's stack, and this load is on that same thread.
+            unsafe { (*frame).consts_ptr }
+        }
+    }
+
+    /// Function value the active frame runs on. Same rule as
+    /// [`Self::active_constants_ptr`].
+    #[inline]
+    pub(crate) fn active_func_bits(&self) -> u64 {
+        let frame = self.current_call_frame();
+        if frame.is_null() {
+            self.callee_func
+        } else {
+            unsafe { (*frame).func_bits }
+        }
+    }
+
+    /// Leaf table the active frame runs on. The header table is only the
+    /// outermost activation.
+    #[inline]
+    pub(crate) fn active_leaf_table(&self) -> (*const NmjitDirectCallEntry, usize) {
+        let frame = self.current_call_frame();
+        if frame.is_null() {
+            (self.direct_calls_ptr, self.direct_calls_len)
+        } else {
+            // SAFETY: `call_frame` is published only while that frame is pinned
+            // on this thread's stack.
+            unsafe { ((*frame).snapshot.leaf_ptr, (*frame).snapshot.leaf_len) }
+        }
+    }
+
+    /// Non-leaf table the active frame runs on. Same rule as
+    /// [`Self::active_leaf_table`].
+    #[inline]
+    pub(crate) fn active_nonleaf_table(&self) -> (*const MainNonLeafDirectCallEntry, usize) {
+        let frame = self.current_call_frame();
+        if frame.is_null() {
+            (self.main_nonleaf_calls_ptr, self.main_nonleaf_calls_len)
+        } else {
+            unsafe { ((*frame).snapshot.nonleaf_ptr, (*frame).snapshot.nonleaf_len) }
+        }
+    }
+
+    /// Epoch the active leaf table was filled at.
+    #[inline]
+    pub(crate) fn active_fill_epoch(&self) -> u64 {
+        let frame = self.current_call_frame();
+        if frame.is_null() {
+            self.direct_calls_epoch
+        } else {
+            unsafe { (*frame).snapshot.fill_epoch }
+        }
+    }
+
+    /// The direct-call row `slot` in the active table. A leaf row wins when
+    /// its entry is non-zero; otherwise the non-leaf row at the same index.
+    ///
+    /// # Safety
+    /// The table pointers must still address the pinned rows.
+    pub(crate) fn active_resolved_entry(&self, slot: usize) -> Option<NmjitDirectCallEntry> {
+        let (leaf_ptr, leaf_len) = self.active_leaf_table();
+        if slot < leaf_len && !leaf_ptr.is_null() {
+            // SAFETY: `slot < leaf_len` and the pointer addresses that many rows.
+            let entry = unsafe { *leaf_ptr.add(slot) };
+            if entry.entry != 0 {
+                return Some(entry);
+            }
+        }
+        let (nonleaf_ptr, nonleaf_len) = self.active_nonleaf_table();
+        if slot < nonleaf_len && !nonleaf_ptr.is_null() {
+            // SAFETY: same bound as the leaf load. The first 32 bytes of a
+            // non-leaf row are an [`NmjitDirectCallEntry`].
+            let entry = unsafe { *nonleaf_ptr.cast::<NmjitDirectCallEntry>().add(slot) };
+            if entry.entry != 0 {
+                return Some(entry);
+            }
+        }
+        None
+    }
+
+    /// Recompute constants pointers from each frame's function value.
+    /// Does not rewrite entry addresses, leaf ids, or fill epochs.
+    ///
+    /// # Safety
+    /// Every frame on the chain is pinned on this thread, and `func_bits`
+    /// is a live tagged value or zero.
+    pub(crate) unsafe fn refresh_call_chain_constants(&self) {
+        let mut frame = self.current_call_frame();
+        while !frame.is_null() {
+            // SAFETY: caller guarantees the chain is pinned on this thread.
+            let f = unsafe { &mut *(frame as *mut NativeCallFrame) };
+            if f.func_bits != 0 {
+                let func = unsafe { Value::from_bits(f.func_bits as usize) };
+                if let Some(bc) = func.get_bytecode_data() {
+                    f.consts_ptr = bc.constants().as_ptr().cast::<u64>();
+                }
+            }
+            refresh_row_constants(f.snapshot.leaf_ptr, f.snapshot.leaf_len, false);
+            refresh_row_constants(
+                f.snapshot.nonleaf_ptr.cast::<NmjitDirectCallEntry>(),
+                f.snapshot.nonleaf_len,
+                true,
+            );
+            frame = f.prev;
+        }
+    }
+
+    /// Push every non-zero function value on the call chain onto `roots`,
+    /// in walk order, so a moving GC can update them. Returns the index of
+    /// the first pushed value.
+    pub(crate) fn pin_call_chain_funcs(&self, roots: &mut Vec<Value>) -> usize {
+        let base = roots.len();
+        let mut frame = self.current_call_frame();
+        while !frame.is_null() {
+            // SAFETY: the chain is pinned on this thread for the transition.
+            let f = unsafe { &*frame };
+            push_func(roots, f.func_bits);
+            push_row_funcs(roots, f.snapshot.leaf_ptr, f.snapshot.leaf_len, false);
+            push_row_funcs(
+                roots,
+                f.snapshot.nonleaf_ptr.cast::<NmjitDirectCallEntry>(),
+                f.snapshot.nonleaf_len,
+                true,
+            );
+            frame = f.prev;
+        }
+        base
+    }
+
+    /// Write `roots[base..]` back onto the chain in the same order as
+    /// [`Self::pin_call_chain_funcs`], then refresh constants. Does not
+    /// truncate `roots`.
+    ///
+    /// # Safety
+    /// `roots[base..]` is the sequence [`Self::pin_call_chain_funcs`] pushed
+    /// for this same chain, and the chain is still pinned.
+    pub(crate) unsafe fn write_back_call_chain_funcs(&self, roots: &[Value], mut base: usize) {
+        let mut frame = self.current_call_frame();
+        while !frame.is_null() {
+            let f = unsafe { &mut *(frame as *mut NativeCallFrame) };
+            base = write_func(roots, base, &mut f.func_bits);
+            base = write_row_funcs(roots, base, f.snapshot.leaf_ptr, f.snapshot.leaf_len, false);
+            base = write_row_funcs(
+                roots,
+                base,
+                f.snapshot.nonleaf_ptr.cast::<NmjitDirectCallEntry>(),
+                f.snapshot.nonleaf_len,
+                true,
+            );
+            if f.func_bits != 0 {
+                let func = unsafe { Value::from_bits(f.func_bits as usize) };
+                if let Some(bc) = func.get_bytecode_data() {
+                    f.consts_ptr = bc.constants().as_ptr().cast::<u64>();
+                }
+            }
+            frame = f.prev;
+        }
+    }
+}
+
+fn push_func(roots: &mut Vec<Value>, bits: u64) {
+    if bits != 0 {
+        // SAFETY: `bits` was stored from a live bytecode function value.
+        roots.push(unsafe { Value::from_bits(bits as usize) });
+    }
+}
+
+fn push_row_funcs(
+    roots: &mut Vec<Value>,
+    ptr: *const NmjitDirectCallEntry,
+    len: usize,
+    nonleaf: bool,
+) {
+    if ptr.is_null() || len == 0 {
+        return;
+    }
+    let stride = if nonleaf {
+        MainNonLeafDirectCallEntry::SIZE
+    } else {
+        NmjitDirectCallEntry::SIZE
+    };
+    for i in 0..len {
+        // SAFETY: `i < len` and `ptr` addresses `len` rows of `stride` bytes.
+        // `func_bits` is at offset 8 in both row types.
+        let bits = unsafe {
+            std::ptr::read_unaligned((ptr as *const u8).add(i * stride).add(8).cast::<u64>())
+        };
+        push_func(roots, bits);
+    }
+}
+
+fn write_func(roots: &[Value], index: usize, slot: &mut u64) -> usize {
+    if *slot == 0 {
+        return index;
+    }
+    if let Some(val) = roots.get(index) {
+        *slot = val.bits() as u64;
+    }
+    index + 1
+}
+
+fn write_row_funcs(
+    roots: &[Value],
+    mut index: usize,
+    ptr: *const NmjitDirectCallEntry,
+    len: usize,
+    nonleaf: bool,
+) -> usize {
+    if ptr.is_null() || len == 0 {
+        return index;
+    }
+    let stride = if nonleaf {
+        MainNonLeafDirectCallEntry::SIZE
+    } else {
+        NmjitDirectCallEntry::SIZE
+    };
+    for i in 0..len {
+        let slot = unsafe { (ptr as *mut u8).add(i * stride).add(8).cast::<u64>() };
+        // SAFETY: the slot is the `func_bits` word of a pinned row.
+        let bits = unsafe { *slot };
+        if bits != 0 {
+            if let Some(val) = roots.get(index) {
+                unsafe { *slot = val.bits() as u64 };
+            }
+            index += 1;
+        }
+    }
+    index
+}
+
+/// Update `consts_ptr` (offset 16) of each row from that row's function.
+/// Leaves `entry`, `leaf_id`, and `fill_epoch` alone.
+fn refresh_row_constants(ptr: *const NmjitDirectCallEntry, len: usize, nonleaf: bool) {
+    if ptr.is_null() || len == 0 {
+        return;
+    }
+    let stride = if nonleaf {
+        MainNonLeafDirectCallEntry::SIZE
+    } else {
+        NmjitDirectCallEntry::SIZE
+    };
+    for i in 0..len {
+        // SAFETY: `i < len` and the row is pinned for this transition.
+        let base = unsafe { (ptr as *mut u8).add(i * stride) };
+        let bits = unsafe { std::ptr::read_unaligned(base.add(8).cast::<u64>()) };
+        if bits == 0 {
+            continue;
+        }
+        let func = unsafe { Value::from_bits(bits as usize) };
+        if let Some(bc) = func.get_bytecode_data() {
+            let consts = bc.constants().as_ptr().cast::<u64>();
+            unsafe { std::ptr::write_unaligned(base.add(16).cast::<*const u64>(), consts) };
+        }
+    }
 }
 
 const _: () = {
@@ -782,6 +1408,18 @@ const _: () = {
     assert!(OwnerRuntimeV2::OFF_DIRECT_FALLBACK_SLOT == 120);
     assert!(OwnerRuntimeV2::OFF_MAIN_NONLEAF_CALLS_PTR == 128);
     assert!(OwnerRuntimeV2::OFF_MAIN_NONLEAF_CALLS_LEN == 136);
+    assert!(OwnerRuntimeV2::OFF_CALL_FRAME == 144);
+    assert!(OwnerRuntimeV2::OFF_JIT_STACK_LIMIT == 152);
+    assert!(OwnerRuntimeV2::OFF_DIRECT_CALLS_EPOCH == 160);
+    assert!(OwnerRuntimeV2::OFF_OWNER_ADMISSION_G == 168);
+    assert!(OwnerRuntimeV2::OFF_OWNER_ADMISSION_E == 176);
+    assert!(offset_of!(OwnerRuntimeV2, lisp_reentry_specpdl) == 184);
+    assert!(offset_of!(OwnerRuntimeV2, bytecode_stack_position) == 192);
+    assert!(offset_of!(OwnerRuntimeV2, leaf_frame_bytes) == 200);
+    assert!(offset_of!(OwnerRuntimeV2, nonleaf_frame_bytes) == 208);
+    assert!(offset_of!(OwnerRuntimeV2, nested_leaf_frame_bytes) == 216);
+    assert!(offset_of!(OwnerRuntimeV2, nested_nonleaf_frame_bytes) == 224);
+    assert!(usize::BITS == 64);
     assert!(NmjitDirectCallEntry::SIZE == 32);
     assert!(MainNonLeafDirectCallEntry::SIZE == 72);
     assert!(MainNonLeafDirectCallEntry::OFF_FILL_EPOCH == 32);
@@ -888,6 +1526,37 @@ impl Drop for NativeAnchorScope {
     }
 }
 
+/// Pushes a [`NativeCallFrame`] for one direct call and pops it on drop,
+/// including on a cold exit from the callee.
+pub(crate) struct NativeCallFrameScope {
+    slot: *const AtomicUsize,
+    prev: usize,
+}
+
+impl NativeCallFrameScope {
+    /// Link `frame` at the head of `rt.call_frame`.
+    ///
+    /// # Safety
+    ///
+    /// `rt` and `frame` stay pinned for the scope. `frame.prev` is the chain
+    /// head observed before this push.
+    #[inline]
+    pub(crate) unsafe fn push(rt: &OwnerRuntimeV2, frame: &NativeCallFrame) -> Self {
+        let slot = std::ptr::from_ref(&rt.call_frame);
+        let prev = frame.prev as usize;
+        rt.call_frame
+            .store(std::ptr::from_ref(frame) as usize, Ordering::Release);
+        Self { slot, prev }
+    }
+}
+
+impl Drop for NativeCallFrameScope {
+    #[inline]
+    fn drop(&mut self) {
+        unsafe { (*self.slot).store(self.prev, Ordering::Release) };
+    }
+}
+
 /// Return the **exact** number of live GC roots across every anchored native
 /// frame in `last_anchor -> prev` (`peer #17985 #3`: exact count, never an
 /// upper bound, for `ArenaScan::try_reserve_counts`).
@@ -951,6 +1620,91 @@ pub(crate) unsafe fn push_native_roots(
         anchor = frame.prev;
     }
     Ok(())
+}
+
+/// Trace one direct-call chain the way [`push_native_roots`] traces anchors.
+///
+/// Each frame contributes its callee function, the function word of every
+/// frozen row, and the caller's spill slots when `caller_ret_pc` is a
+/// registered safepoint. A non-zero return PC that is not a safepoint is
+/// skipped. The function words are still traced. `caller_ret_pc == 0` means
+/// the callee prologue has not stored the return address yet. GC is
+/// cooperative and cannot land in that window.
+///
+/// # Safety
+///
+/// `rt` is null or points at an [`OwnerRuntimeV2`] whose `call_frame` chain
+/// is pinned on the owning thread. Every non-zero `caller_sp + offset` for a
+/// matched safepoint is an initialized tagged [`Value`].
+pub(crate) unsafe fn push_call_chain_roots(
+    rt: *const OwnerRuntimeV2,
+    registry: &NmjitCodeRegistry,
+    live_code_ids: &mut Vec<NmjitLeafId>,
+    visit: &mut dyn FnMut(Value),
+) -> Result<(), RendezvousError> {
+    if rt.is_null() {
+        return Ok(());
+    }
+    // SAFETY: caller guarantees `rt` is live. The load is Acquire.
+    let mut frame = unsafe { (*rt).current_call_frame() };
+    while !frame.is_null() {
+        // SAFETY: the chain is pinned on the owning thread for this walk.
+        let f = unsafe { &*frame };
+        if f.func_bits != 0 {
+            visit(unsafe { Value::from_bits(f.func_bits as usize) });
+        }
+        visit_row_func_values(f.snapshot.leaf_ptr, f.snapshot.leaf_len, false, visit);
+        visit_row_func_values(
+            f.snapshot.nonleaf_ptr.cast::<NmjitDirectCallEntry>(),
+            f.snapshot.nonleaf_len,
+            true,
+            visit,
+        );
+        if f.caller_ret_pc != 0
+            && let Ok((code_id, offsets)) = registry.safepoint_offsets_for_pc(f.caller_ret_pc)
+        {
+            if !live_code_ids.contains(&code_id) {
+                live_code_ids
+                    .try_reserve(1)
+                    .map_err(|_| RendezvousError::Capacity)?;
+                live_code_ids.push(code_id);
+            }
+            for offset in offsets {
+                let slot_ptr = f.caller_sp.wrapping_add(offset as usize) as *const usize;
+                // SAFETY: the matched `UserStackMap` offset names an 8-byte
+                // slot the caller spilled before `call_indirect`.
+                let bits = unsafe { std::ptr::read(slot_ptr) };
+                visit(unsafe { Value::from_bits(bits) });
+            }
+        }
+        frame = f.prev;
+    }
+    Ok(())
+}
+
+fn visit_row_func_values(
+    ptr: *const NmjitDirectCallEntry,
+    len: usize,
+    nonleaf: bool,
+    visit: &mut dyn FnMut(Value),
+) {
+    if ptr.is_null() || len == 0 {
+        return;
+    }
+    let stride = if nonleaf {
+        MainNonLeafDirectCallEntry::SIZE
+    } else {
+        NmjitDirectCallEntry::SIZE
+    };
+    for i in 0..len {
+        // SAFETY: `i < len` and `func_bits` sits at offset 8 in both row types.
+        let bits = unsafe {
+            std::ptr::read_unaligned((ptr as *const u8).add(i * stride).add(8).cast::<u64>())
+        };
+        if bits != 0 {
+            visit(unsafe { Value::from_bits(bits as usize) });
+        }
+    }
 }
 
 /// Write-back capable variant of [`push_native_roots`] (`JIT-MODERN-r1` D1):

@@ -4455,6 +4455,12 @@ pub(crate) struct NmjitMainEraCache {
     /// parks across arbitrary keeper stops). Walked by `Context::trace_roots`
     /// using the exact same `push_native_roots` scanner parallel owners use (`F1`).
     pub(crate) active_native_anchors: std::sync::Arc<std::sync::Mutex<Vec<usize>>>,
+    /// Address of the `OwnerRuntimeV2` live on Main's stack during
+    /// `run_loop_dispatch_outcome`. Zero outside that call. GC walks this
+    /// runtime's direct-call chain in addition to the anchor list. `Arc` so a
+    /// clone taken before the call still names the same word if the cache
+    /// pointer is read from another stop.
+    pub(crate) active_runtime: std::sync::Arc<std::sync::atomic::AtomicUsize>,
 }
 #[cfg(feature = "jit")]
 static_assertions::assert_impl_all!(NmjitMainEraCache: Send, Sync);

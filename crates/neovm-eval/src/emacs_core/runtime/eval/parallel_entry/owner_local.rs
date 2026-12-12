@@ -1703,7 +1703,9 @@ impl OwnerNmjitDispatch for ParallelOwnerNmjitRunner {
             // owner is parked inside `poll.safepoint` walks `anchor` and keeps
             // its compiled frames mapped (matching Main's `on_poll` in
             // `apply.rs`).
-            let Ok(_code_pin) = (unsafe { registry_ref.pin_native_anchor(anchor) }) else {
+            let call_frame = rt_ref.current_call_frame();
+            let Ok(_code_pin) = (unsafe { registry_ref.pin_native_anchor(anchor, call_frame) })
+            else {
                 poll_error = Some(RendezvousError::Poisoned);
                 return NmjitPollStatus::Error;
             };
@@ -1711,8 +1713,26 @@ impl OwnerNmjitDispatch for ParallelOwnerNmjitRunner {
                 let mut out = Vec::new();
                 // SAFETY: `anchor` was just linked by `nmjit_poll_slow_rust`
                 // on the current owner thread and stays pinned across the poll.
+                let rt_ptr = std::ptr::from_ref(rt_ref);
                 unsafe {
                     roots.publish_with_native(heap, anchor, registry_ref, &mut out)?;
+                    let mut call_ids = Vec::new();
+                    let mut call_values = Vec::new();
+                    crate::emacs_core::jit::parallel::push_call_chain_roots(
+                        rt_ptr,
+                        registry_ref,
+                        &mut call_ids,
+                        &mut |value| call_values.push(value),
+                    )?;
+                    registry_ref.record_live_code_ids(&call_ids)?;
+                    out.try_reserve(call_values.len())
+                        .map_err(|_| RendezvousError::Capacity)?;
+                    for value in call_values {
+                        // SAFETY: this owner is the mutator of `heap`, and
+                        // every value is held by a direct-call frame pinned
+                        // for the publication.
+                        out.push(unsafe { SharedRoot::in_heap_identity(heap, value) });
+                    }
                 }
                 Ok(out)
             };

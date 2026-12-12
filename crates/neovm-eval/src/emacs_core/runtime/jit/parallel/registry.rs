@@ -605,7 +605,10 @@ struct NmjitRegistryCore {
     /// Dedicated lock for live pinned native anchors (`(next_token, entries)`)
     /// so `CallGeneral` / `on_poll` transitions never contend with `state`
     /// (`S4`). Walked at `AllStopped` by `reclaim_with_grace` (`F1`).
-    pinned_anchors: Mutex<(u64, Vec<(u64, usize)>)>,
+    /// `(token, anchor addr, call-frame head)`. The third word is the
+    /// [`super::runtime_v2::NativeCallFrame`] chain live at the same safepoint.
+    /// Reclamation walks both. A null call-frame head means no direct call.
+    pinned_anchors: Mutex<(u64, Vec<(u64, usize, usize)>)>,
     retired_count: AtomicUsize,
     /// Globally unique monotonic `u32` generation word gating lock-free
     /// per-function `RuntimeState::nmjit_loop_slot` dispatch (`S2` / `F3`).
@@ -3704,8 +3707,9 @@ impl NmjitCodeRegistry {
     pub(crate) unsafe fn pin_native_anchor(
         &self,
         anchor: *const super::runtime_v2::NativeFrameAnchor,
+        call_frame: *const super::runtime_v2::NativeCallFrame,
     ) -> Result<PinnedNativeAnchorGuard<'_>, NmjitRegistryError> {
-        if anchor.is_null() {
+        if anchor.is_null() && call_frame.is_null() {
             return Ok(PinnedNativeAnchorGuard {
                 registry: self,
                 token: 0,
@@ -3719,7 +3723,7 @@ impl NmjitCodeRegistry {
             .map_err(|_| NmjitRegistryError::Poisoned)?;
         let token = guard.0;
         guard.0 = token.wrapping_add(1).max(1);
-        guard.1.push((token, anchor as usize));
+        guard.1.push((token, anchor as usize, call_frame as usize));
         Ok(PinnedNativeAnchorGuard {
             registry: self,
             token,
@@ -3755,7 +3759,7 @@ impl NmjitCodeRegistry {
                 .lock()
                 .map_err(|_| NmjitRegistryError::Poisoned)?;
             let mut pinned_live = Vec::new();
-            for &(_, anchor_addr) in &pinned_guard.1 {
+            for &(_, anchor_addr, call_frame_addr) in &pinned_guard.1 {
                 let mut cur = anchor_addr as *const super::runtime_v2::NativeFrameAnchor;
                 let mut depth = 0usize;
                 while !cur.is_null() && depth < 1024 {
@@ -3770,6 +3774,20 @@ impl NmjitCodeRegistry {
                         pinned_live.push(leaf_id);
                     }
                     cur = frame.prev;
+                }
+                let mut call = call_frame_addr as *const super::runtime_v2::NativeCallFrame;
+                depth = 0;
+                while !call.is_null() && depth < 1024 {
+                    depth += 1;
+                    // SAFETY: the same pin holds the direct-call chain. The
+                    // caller's code is the safepoint at `caller_ret_pc`.
+                    let frame = unsafe { &*call };
+                    if frame.caller_ret_pc != 0
+                        && let Some((leaf_id, _)) = state.find_loop_by_pc(frame.caller_ret_pc)
+                    {
+                        pinned_live.push(leaf_id);
+                    }
+                    call = frame.prev;
                 }
             }
             for id in pinned_live {
@@ -3907,7 +3925,7 @@ impl Drop for PinnedNativeAnchorGuard<'_> {
             return;
         }
         if let Ok(mut guard) = self.registry.core.pinned_anchors.lock()
-            && let Some(pos) = guard.1.iter().rposition(|&(tok, _)| tok == self.token)
+            && let Some(pos) = guard.1.iter().rposition(|&(tok, _, _)| tok == self.token)
         {
             guard.1.swap_remove(pos);
         }
@@ -3950,13 +3968,13 @@ fn bytecode_ssa_eligible(bc: &ByteCodeFunction) -> bool {
 /// Fast one-pass static eligibility filter for open-era Bcall tiering (`S4`).
 ///
 /// Returns `true` when `bc` has not yet decoded its ops (so lazy `.elc`
-/// functions are not prematurely rejected), when every decoded opcode is in
-/// the Slice 3.2b supported subset and the body contains an `Op::Call` (12a:
-/// a call-bearing body, including a small straight-line recursion, is a heat
-/// candidate), or when a call-free body is [`bytecode_ssa_eligible`] (a back
-/// edge, or at least 32 ops). Call-free tiny straight-line helpers stay out.
-/// Dynamic bindings and other unsupported opcodes are marked `Ineligible` on
-/// Call 1. Cold candidates stay interpreted until `hot_threshold`.
+/// functions are not prematurely rejected). A decoded body must be
+/// [`bytecode_ssa_eligible`] (a back edge, or at least 32 ops) and, when it
+/// contains `Op::Call`, also a profitable op: `*`, `/`, `%`, `aref`, `aset`,
+/// or `'sqrt` in call position. A call-only loop stays interpreted. Call-free
+/// tiny straight-line helpers stay out. Dynamic bindings and other
+/// unsupported opcodes are marked `Ineligible` on Call 1. Cold candidates
+/// stay interpreted until `hot_threshold`.
 ///
 /// The legacy Fast pin (`body_is_call_heavy`) is a different gate and stays.
 #[cfg(feature = "jit")]
@@ -3965,24 +3983,91 @@ fn bytecode_ssa_candidate_quick(bc: &ByteCodeFunction) -> bool {
     let Some(ops) = crate::emacs_core::eval::parallel_exec::dispatch::ready_bytecode_ops(bc) else {
         return true;
     };
+    if !bytecode_ssa_eligible(bc) {
+        return false;
+    }
     let mut has_call = false;
+    let mut has_heavy_compute = false;
+    let mut has_sqrt_call = false;
+    let consts = bc.constants();
+    // Exact zero-allocation basic-block stack simulation (`true` iff that slot
+    // holds literal `'sqrt`) to detect `'sqrt` strictly in `Op::Call(1)` callee
+    // position without false positives when `'sqrt` merely appears in constants
+    // or as a non-callee argument (`S4`).
+    let mut sqrt_stack = [false; 64];
+    let mut sp: usize = 0;
+    let push = |stack: &mut [bool; 64], sp: &mut usize, val: bool| {
+        if *sp < stack.len() {
+            stack[*sp] = val;
+        }
+        *sp += 1;
+    };
+    let pop = |stack: &[bool; 64], sp: &mut usize| -> bool {
+        if *sp == 0 {
+            return false;
+        }
+        *sp -= 1;
+        if *sp < stack.len() { stack[*sp] } else { false }
+    };
     for op in ops {
         match *op {
-            Op::Constant(_)
-            | Op::Nil
-            | Op::True
-            | Op::Dup
-            | Op::StackRef(_)
-            | Op::Pop
-            | Op::StackSet(_)
-            | Op::DiscardN(_)
-            | Op::Goto(_)
+            Op::Constant(idx) => {
+                let is_sqrt = consts.get(idx as usize).is_some_and(|c| {
+                    c.as_symbol_id(neovm_value::tagged::SymbolMode::Bare)
+                        .is_some_and(|id| neovm_value::intern::resolve_sym(id) == "sqrt")
+                });
+                push(&mut sqrt_stack, &mut sp, is_sqrt);
+            }
+            Op::Nil | Op::True => push(&mut sqrt_stack, &mut sp, false),
+            Op::Dup => {
+                let top = if sp > 0 && sp - 1 < sqrt_stack.len() {
+                    sqrt_stack[sp - 1]
+                } else {
+                    false
+                };
+                push(&mut sqrt_stack, &mut sp, top);
+            }
+            Op::StackRef(n) => {
+                let depth = usize::from(n);
+                let val = if depth < sp && sp - 1 - depth < sqrt_stack.len() {
+                    sqrt_stack[sp - 1 - depth]
+                } else {
+                    false
+                };
+                push(&mut sqrt_stack, &mut sp, val);
+            }
+            Op::Pop => {
+                let _ = pop(&sqrt_stack, &mut sp);
+            }
+            Op::StackSet(n) => {
+                let val = pop(&sqrt_stack, &mut sp);
+                let depth = usize::from(n);
+                if depth > 0 && depth <= sp && sp - depth < sqrt_stack.len() {
+                    sqrt_stack[sp - depth] = val;
+                }
+            }
+            Op::DiscardN(n) => {
+                let keep_tos = (n & 0x80) != 0;
+                let count = usize::from(n & 0x7f);
+                let tos = if keep_tos {
+                    pop(&sqrt_stack, &mut sp)
+                } else {
+                    false
+                };
+                sp = sp.saturating_sub(count);
+                if keep_tos {
+                    push(&mut sqrt_stack, &mut sp, tos);
+                }
+            }
+            Op::Goto(_)
             | Op::GotoIfNil(_)
             | Op::GotoIfNotNil(_)
             | Op::GotoIfNilElsePop(_)
             | Op::GotoIfNotNilElsePop(_)
-            | Op::Return
-            | Op::Null
+            | Op::Return => {
+                sp = 0;
+            }
+            Op::Null
             | Op::Not
             | Op::Consp
             | Op::Listp
@@ -3996,8 +4081,11 @@ fn bytecode_ssa_candidate_quick(bc: &ByteCodeFunction) -> bool {
             | Op::CdrSafe
             | Op::Add1
             | Op::Sub1
-            | Op::Negate
-            | Op::Eq
+            | Op::Negate => {
+                let _ = pop(&sqrt_stack, &mut sp);
+                push(&mut sqrt_stack, &mut sp, false);
+            }
+            Op::Eq
             | Op::Add
             | Op::Sub
             | Op::Eqlsign
@@ -4006,20 +4094,41 @@ fn bytecode_ssa_candidate_quick(bc: &ByteCodeFunction) -> bool {
             | Op::Leq
             | Op::Geq
             | Op::Max
-            | Op::Min
-            | Op::Mul
-            | Op::Div
-            | Op::Rem
-            | Op::Aref
-            | Op::Aset => {}
-            Op::Call(n) if n <= 8 => has_call = true,
+            | Op::Min => {
+                let _ = pop(&sqrt_stack, &mut sp);
+                let _ = pop(&sqrt_stack, &mut sp);
+                push(&mut sqrt_stack, &mut sp, false);
+            }
+            Op::Mul | Op::Div | Op::Rem | Op::Aref => {
+                has_heavy_compute = true;
+                let _ = pop(&sqrt_stack, &mut sp);
+                let _ = pop(&sqrt_stack, &mut sp);
+                push(&mut sqrt_stack, &mut sp, false);
+            }
+            Op::Aset => {
+                has_heavy_compute = true;
+                let _ = pop(&sqrt_stack, &mut sp);
+                let _ = pop(&sqrt_stack, &mut sp);
+                let _ = pop(&sqrt_stack, &mut sp);
+                push(&mut sqrt_stack, &mut sp, false);
+            }
+            Op::Call(n) if n <= 8 => {
+                has_call = true;
+                for _ in 0..n {
+                    let _ = pop(&sqrt_stack, &mut sp);
+                }
+                let callee_is_sqrt = pop(&sqrt_stack, &mut sp);
+                if n == 1 && callee_is_sqrt {
+                    has_sqrt_call = true;
+                }
+                push(&mut sqrt_stack, &mut sp, false);
+            }
             _ => return false,
         }
     }
-    if has_call {
-        return true;
-    }
-    bytecode_ssa_eligible(bc)
+    // A call-only body cannot amortize `CallGeneral` against the iterative
+    // `Bcall`. Require `*`, `/`, `%`, `aref`, `aset`, or call-position `sqrt`.
+    !has_call || has_heavy_compute || has_sqrt_call
 }
 
 #[cfg(all(test, feature = "jit"))]

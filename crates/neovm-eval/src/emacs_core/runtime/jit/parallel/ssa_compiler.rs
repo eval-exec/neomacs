@@ -40,13 +40,15 @@ use cranelift_module::{FuncId, Linkage, Module, default_libcall_names};
 
 use super::ParallelCompileError;
 use super::loop_compiler::{
-    CompiledLoopCode, FinalizedLoopEntry, LoopExecutableMemory, emit_deopt_return, emit_tag_fixnum,
+    CompiledLoopCode, FinalizedLoopEntry, LoopExecutableMemory, emit_active_word,
+    emit_deopt_return, emit_note_caller_return, emit_tag_fixnum,
 };
 use super::runtime_v2::{
     DeoptDesc, DeoptFrameDesc, DeoptFuncSource, DeoptReason, DeoptValueLoc, DirectCallSpec,
     MAX_DEOPT_SPILL_WORDS, MAX_DIRECT_CALL_SLOTS, MAX_NMJIT_CALL_ARGS, MainNonLeafDirectCallEntry,
-    NmjitCallStatus, NmjitDeoptOut, NmjitDirectCallEntry, NmjitLoopExit, OwnerRuntimeV2,
-    SafepointEntry, WorldBases, itu_invalidation_seq, nmjit_alloc_float, nmjit_aset_vector,
+    NativeCallFrame, NativeCallKind, NmjitCallStatus, NmjitDeoptOut, NmjitDirectCallEntry,
+    NmjitLoopExit, OwnerRuntimeV2, SafepointEntry, WorldBases, itu_invalidation_seq,
+    nmjit_alloc_float, nmjit_aset_vector,
 };
 use super::trampoline::{append_perf_map_entry, call_transition_trampolines, poll_trampoline};
 use crate::emacs_core::bytecode::function_slots::FunctionParamsExt as _;
@@ -619,6 +621,7 @@ fn compile_opt_ssa_with_direct_calls(
             resume_callee_deopt_ref,
             direct_call_sig_ref,
             direct_call_by_pc,
+            &direct_call_specs,
             needs_world_heap,
             has_calls,
             entry_kind,
@@ -626,6 +629,7 @@ fn compile_opt_ssa_with_direct_calls(
             max_poll_roots,
             compile_itu_seq,
             &mut deopt_descs,
+            module.isa().name() != "x64",
         )?;
         lower.emit_all()?;
         let emitted_cons_reads = lower.emitted_cons_reads;
@@ -1285,6 +1289,7 @@ struct SsaLowerer<'a, 'b> {
     resume_callee_deopt_ref: Option<cranelift_codegen::ir::FuncRef>,
     direct_call_sig_ref: Option<cranelift_codegen::ir::SigRef>,
     direct_call_by_pc: &'a HashMap<u32, usize>,
+    direct_call_specs: &'a [DirectCallSpec],
     needs_world_heap: bool,
     poll_roots: &'a HashMap<ir::Inst, Vec<ir::Value>>,
     /// Pre-allocated `ExplicitSlot`s: slot 0 = `callee_func`, slots `1..=max_poll_roots`
@@ -1293,10 +1298,12 @@ struct SsaLowerer<'a, 'b> {
     call_args_slot: Option<StackSlot>,
     call_result_slot: Option<StackSlot>,
     callee_deopt_slot: Option<StackSlot>,
-    /// Four saved `rt` table words (leaf ptr/len, non-leaf ptr/len) across a
-    /// Main non-leaf direct call. Absent when this function has no direct-call
-    /// sites, so the leaf path never allocates it.
-    nested_table_slot: Option<StackSlot>,
+    /// One [`NativeCallFrame`] plus its frozen call-table copy. Absent when
+    /// this function has no direct-call sites.
+    call_frame_slot: Option<StackSlot>,
+    /// x64 publishes the frame with a plain store (TSO is Release). Every
+    /// other ISA uses Cranelift's `atomic_store`, which is SeqCst.
+    release_atomic: bool,
     vars: Vec<Option<Variable>>,
     clif_blocks: Vec<ClifBlock>,
     deopt_descs: &'a mut Vec<DeoptDesc>,
@@ -1338,6 +1345,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
         resume_callee_deopt_ref: Option<cranelift_codegen::ir::FuncRef>,
         direct_call_sig_ref: Option<cranelift_codegen::ir::SigRef>,
         direct_call_by_pc: &'a HashMap<u32, usize>,
+        direct_call_specs: &'a [DirectCallSpec],
         needs_world_heap: bool,
         has_calls: bool,
         entry_kind: CompiledEntryKind,
@@ -1345,6 +1353,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
         max_poll_roots: usize,
         compile_itu_seq: Option<u64>,
         deopt_descs: &'a mut Vec<DeoptDesc>,
+        release_atomic: bool,
     ) -> Result<Self, ParallelCompileError> {
         let total_root_slots = 1 + max_poll_roots;
         let root_slots = (0..total_root_slots)
@@ -1370,8 +1379,12 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                 3,
             ))
         });
-        let nested_table_slot = direct_sites.then(|| {
-            fb.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, 32, 3))
+        let call_frame_slot = direct_sites.then(|| {
+            fb.create_sized_stack_slot(StackSlotData::new(
+                StackSlotKind::ExplicitSlot,
+                NativeCallFrame::SLOT_BYTES,
+                3,
+            ))
         });
 
         let mut vars = vec![None; func.values.len()];
@@ -1424,13 +1437,15 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             resume_callee_deopt_ref,
             direct_call_sig_ref,
             direct_call_by_pc,
+            direct_call_specs,
             needs_world_heap,
             poll_roots,
             root_slots,
             call_args_slot,
             call_result_slot,
             callee_deopt_slot,
-            nested_table_slot,
+            call_frame_slot,
+            release_atomic,
             vars,
             clif_blocks,
             deopt_descs,
@@ -1502,6 +1517,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
         self.fb.def_var(self.v_args_ptr, args_ptr);
         self.fb.def_var(self.v_nargs, nargs);
         self.fb.def_var(self.v_out_result, out_result);
+        emit_note_caller_return(self.fb, rt);
 
         // Prologue entry check:
         // - `FunctionEntry`: `required <= nargs <= required + optional`
@@ -1551,17 +1567,17 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                 .brif(no_heap, self.arity_deopt_blk, &[], after_heap, &[]);
             self.fb.switch_to_block(after_heap);
         }
-        let callee = self.fb.ins().load(
-            types::I64,
-            MemFlagsData::trusted(),
+        let callee = emit_active_word(
+            self.fb,
             rt,
+            NativeCallFrame::OFF_FUNC_BITS,
             OwnerRuntimeV2::OFF_CALLEE_FUNC,
         );
         self.fb.def_var(self.v_callee, callee);
-        let consts_ptr = self.fb.ins().load(
-            types::I64,
-            MemFlagsData::trusted(),
+        let consts_ptr = emit_active_word(
+            self.fb,
             rt,
+            NativeCallFrame::OFF_CONSTS_PTR,
             OwnerRuntimeV2::OFF_CALLEE_CONSTANTS_PTR,
         );
         self.fb.def_var(self.v_consts_ptr, consts_ptr);
@@ -2944,10 +2960,10 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                 .ins()
                 .stack_load(types::I64, types::I64, self.root_slots[0], 0);
         self.fb.def_var(self.v_callee, reloaded_callee);
-        let reloaded_consts = self.fb.ins().load(
-            types::I64,
-            MemFlagsData::trusted(),
+        let reloaded_consts = emit_active_word(
+            self.fb,
             rt,
+            NativeCallFrame::OFF_CONSTS_PTR,
             OwnerRuntimeV2::OFF_CALLEE_CONSTANTS_PTR,
         );
         self.fb.def_var(self.v_consts_ptr, reloaded_consts);
@@ -3221,14 +3237,393 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
         }
     }
 
-    /// Shared direct-call body. `nonleaf` is a Rust flag: the depth adjustment
-    /// and the nested-table swap are not emitted on the leaf path, so that
-    /// path stays the straight-line leaf sequence.
+    fn active_word(&mut self, rt: ClifValue, frame_off: i32, header_off: i32) -> ClifValue {
+        emit_active_word(self.fb, rt, frame_off, header_off)
+    }
+
+    /// Publish `frame` at `rt.call_frame`. x64's plain store is Release under
+    /// TSO; other ISAs use the SeqCst `atomic_store`. Same-thread walkers and
+    /// the safepoint stop both observe the word after this store.
+    fn publish_call_frame(&mut self, rt: ClifValue, frame: ClifValue) {
+        if self.release_atomic {
+            let addr = self
+                .fb
+                .ins()
+                .iadd_imm(rt, i64::from(OwnerRuntimeV2::OFF_CALL_FRAME));
+            self.fb
+                .ins()
+                .atomic_store(MemFlagsData::trusted(), frame, addr);
+        } else {
+            self.fb.ins().store(
+                MemFlagsData::trusted(),
+                frame,
+                rt,
+                OwnerRuntimeV2::OFF_CALL_FRAME,
+            );
+        }
+    }
+
+    fn store_frame(&mut self, val: ClifValue, frame: ClifValue, off: i32) {
+        self.fb
+            .ins()
+            .store(MemFlagsData::trusted(), val, frame, off);
+    }
+
+    /// Copy up to [`MAX_DIRECT_CALL_SLOTS`] rows. `skip` jumps to the
+    /// continuation without writing. A copied non-leaf row whose nested table
+    /// pointer is the source table is retargeted at `to` so self-recursion
+    /// reads the frozen copy.
+    fn emit_frozen_row_copy(
+        &mut self,
+        src: ClifValue,
+        dst: ClifValue,
+        capped_len: ClifValue,
+        skip: ClifValue,
+        words: usize,
+        stride: i64,
+        rewrites: &[(i32, ClifValue, ClifValue)],
+    ) {
+        let header = self.fb.create_block();
+        self.fb.append_block_param(header, types::I64);
+        let done = self.fb.create_block();
+        let zero = self.fb.ins().iconst(types::I64, 0);
+        self.fb
+            .ins()
+            .brif(skip, done, &[], header, &[BlockArg::Value(zero)]);
+
+        self.fb.switch_to_block(header);
+        let index = self.fb.block_params(header)[0];
+        let more = self
+            .fb
+            .ins()
+            .icmp(IntCC::UnsignedLessThan, index, capped_len);
+        let body = self.fb.create_block();
+        self.fb.ins().brif(more, body, &[], done, &[]);
+
+        self.fb.switch_to_block(body);
+        let byte_off = self.fb.ins().imul_imm(index, stride);
+        let src_row = self.fb.ins().iadd(src, byte_off);
+        let dst_row = self.fb.ins().iadd(dst, byte_off);
+        for word in 0..words {
+            let off = (word * 8) as i32;
+            let loaded = self
+                .fb
+                .ins()
+                .load(types::I64, MemFlagsData::trusted(), src_row, off);
+            self.fb
+                .ins()
+                .store(MemFlagsData::trusted(), loaded, dst_row, off);
+        }
+        for &(field_off, from, to) in rewrites {
+            let nested =
+                self.fb
+                    .ins()
+                    .load(types::I64, MemFlagsData::trusted(), dst_row, field_off);
+            let same = self.fb.ins().icmp(IntCC::Equal, nested, from);
+            let live = self.fb.ins().icmp_imm(IntCC::NotEqual, from, 0);
+            let rewrite = self.fb.ins().band(same, live);
+            let chosen = self.fb.ins().select(rewrite, to, nested);
+            self.fb
+                .ins()
+                .store(MemFlagsData::trusted(), chosen, dst_row, field_off);
+        }
+        let next = self.fb.ins().iadd_imm(index, 1);
+        self.fb.ins().jump(header, &[BlockArg::Value(next)]);
+        self.fb.seal_block(header);
+        self.fb.seal_block(body);
+        self.fb.switch_to_block(done);
+    }
+
+    /// Cap `len` at [`MAX_DIRECT_CALL_SLOTS`]. `skip` is true when `src` is
+    /// null or `len` is zero. The snapshot pointer is the frozen `dst` only
+    /// when the copy runs.
+    fn capped_snapshot(
+        &mut self,
+        src: ClifValue,
+        len: ClifValue,
+        dst: ClifValue,
+    ) -> (ClifValue, ClifValue, ClifValue, ClifValue) {
+        let max_rows = self
+            .fb
+            .ins()
+            .iconst(types::I64, MAX_DIRECT_CALL_SLOTS as i64);
+        let too_many = self
+            .fb
+            .ins()
+            .icmp(IntCC::UnsignedGreaterThan, len, max_rows);
+        let capped = self.fb.ins().select(too_many, max_rows, len);
+        let src_dead = self.fb.ins().icmp_imm(IntCC::Equal, src, 0);
+        let len_zero = self.fb.ins().icmp_imm(IntCC::Equal, len, 0);
+        let skip = self.fb.ins().bor(src_dead, len_zero);
+        let zero = self.fb.ins().iconst(types::I64, 0);
+        let snap_ptr = self.fb.ins().select(skip, zero, dst);
+        let snap_len = self.fb.ins().select(skip, zero, capped);
+        (capped, skip, snap_ptr, snap_len)
+    }
+
+    /// One guard for leaf and non-leaf: poll, function epoch, owner (G, E),
+    /// Lisp depth, then the native stack floor. A miss jumps to `general_blk`
+    /// without incrementing depth. Leaves the builder in the body block.
     ///
-    /// On the non-leaf path the caller has already checked poll, epoch, and
-    /// depth. This body increments `native_depth` and installs the callee's
-    /// tables, and puts both back immediately after `call_indirect` so a cold
-    /// exit cannot leak them.
+    /// Both admission words zero means this activation is Main. r2 never
+    /// stores a non-zero stamp, so the compare arm stays cold and production
+    /// direct calls are not refused.
+    fn emit_direct_guard(&mut self, rt: ClifValue, fill_epoch: ClifValue, general_blk: ClifBlock) {
+        let trusted = MemFlagsData::trusted();
+        let poll_ptr =
+            self.fb
+                .ins()
+                .load(types::I64, trusted, rt, OwnerRuntimeV2::OFF_POLL_WORD_PTR);
+        let poll = self.fb.ins().load(types::I64, trusted, poll_ptr, 0);
+        let poll_clear = self.fb.ins().icmp_imm(IntCC::Equal, poll, 0);
+        let epoch_blk = self.fb.create_block();
+        self.fb
+            .ins()
+            .brif(poll_clear, epoch_blk, &[], general_blk, &[]);
+
+        self.fb.switch_to_block(epoch_blk);
+        let bases = self
+            .fb
+            .ins()
+            .load(types::I64, trusted, rt, OwnerRuntimeV2::OFF_WORLD_BASES);
+        let epoch_ptr = self.fb.ins().load(
+            types::I64,
+            trusted,
+            bases,
+            WorldBases::OFF_FUNCTION_EPOCH_PTR,
+        );
+        let epoch = self.fb.ins().load(types::I64, trusted, epoch_ptr, 0);
+        let epoch_ok = self.fb.ins().icmp(IntCC::Equal, epoch, fill_epoch);
+        let owner_blk = self.fb.create_block();
+        self.fb
+            .ins()
+            .brif(epoch_ok, owner_blk, &[], general_blk, &[]);
+
+        self.fb.switch_to_block(owner_blk);
+        let adm_g = self.fb.ins().load(
+            types::I64,
+            trusted,
+            rt,
+            OwnerRuntimeV2::OFF_OWNER_ADMISSION_G,
+        );
+        let adm_e = self.fb.ins().load(
+            types::I64,
+            trusted,
+            rt,
+            OwnerRuntimeV2::OFF_OWNER_ADMISSION_E,
+        );
+        let g_zero = self.fb.ins().icmp_imm(IntCC::Equal, adm_g, 0);
+        let e_zero = self.fb.ins().icmp_imm(IntCC::Equal, adm_e, 0);
+        let both_zero = self.fb.ins().band(g_zero, e_zero);
+        let match_blk = self.fb.create_block();
+        self.fb.set_cold_block(match_blk);
+        let depth_blk = self.fb.create_block();
+        self.fb
+            .ins()
+            .brif(both_zero, depth_blk, &[], match_blk, &[]);
+
+        self.fb.switch_to_block(match_blk);
+        let frame = self
+            .fb
+            .ins()
+            .load(types::I64, trusted, rt, OwnerRuntimeV2::OFF_CALL_FRAME);
+        let frame_live = self.fb.ins().icmp_imm(IntCC::NotEqual, frame, 0);
+        let cmp_blk = self.fb.create_block();
+        self.fb.set_cold_block(cmp_blk);
+        self.fb
+            .ins()
+            .brif(frame_live, cmp_blk, &[], general_blk, &[]);
+
+        self.fb.switch_to_block(cmp_blk);
+        let frame_g =
+            self.fb
+                .ins()
+                .load(types::I64, trusted, frame, NativeCallFrame::OFF_ADMISSION_G);
+        let frame_e =
+            self.fb
+                .ins()
+                .load(types::I64, trusted, frame, NativeCallFrame::OFF_ADMISSION_E);
+        let g_ok = self.fb.ins().icmp(IntCC::Equal, frame_g, adm_g);
+        let e_ok = self.fb.ins().icmp(IntCC::Equal, frame_e, adm_e);
+        let stamp_ok = self.fb.ins().band(g_ok, e_ok);
+        self.fb
+            .ins()
+            .brif(stamp_ok, depth_blk, &[], general_blk, &[]);
+
+        self.fb.switch_to_block(depth_blk);
+        let native_depth =
+            self.fb
+                .ins()
+                .load(types::I32, trusted, rt, OwnerRuntimeV2::OFF_NATIVE_DEPTH);
+        let depth_limit =
+            self.fb
+                .ins()
+                .load(types::I32, trusted, rt, OwnerRuntimeV2::OFF_DEPTH_LIMIT);
+        let over = self
+            .fb
+            .ins()
+            .icmp(IntCC::UnsignedGreaterThan, native_depth, depth_limit);
+        let stack_blk = self.fb.create_block();
+        self.fb.ins().brif(over, general_blk, &[], stack_blk, &[]);
+
+        self.fb.switch_to_block(stack_blk);
+        let limit =
+            self.fb
+                .ins()
+                .load(types::I64, trusted, rt, OwnerRuntimeV2::OFF_JIT_STACK_LIMIT);
+        let limit_off = self.fb.ins().icmp_imm(IntCC::Equal, limit, 0);
+        let body = self.fb.create_block();
+        let probe_blk = self.fb.create_block();
+        self.fb.ins().brif(limit_off, body, &[], probe_blk, &[]);
+
+        self.fb.switch_to_block(probe_blk);
+        let sp = self.fb.ins().get_stack_pointer(types::I64);
+        let low = self.fb.ins().icmp(IntCC::UnsignedLessThan, sp, limit);
+        self.fb.ins().brif(low, general_blk, &[], body, &[]);
+
+        self.fb.switch_to_block(body);
+    }
+
+    /// GNU's bytecode-stack charge for one direct call (`charge_frame_of_bytes`).
+    ///
+    /// The cost is the live callee's populated word, not a compile-time
+    /// constant. A frame that does not fit misses to `general_blk` without
+    /// storing and without incrementing depth, so the interpreter raises
+    /// `Bytecode stack overflow`. Returns the position to restore after the
+    /// call. The builder is left in the block that published the new position.
+    fn emit_bytecode_stack_charge(
+        &mut self,
+        rt: ClifValue,
+        general_blk: ClifBlock,
+        slot_idx: usize,
+        kind: NativeCallKind,
+    ) -> ClifValue {
+        let trusted = MemFlagsData::trusted();
+        let (frame_off, header_off) = match kind {
+            NativeCallKind::Leaf => (
+                NativeCallFrame::OFF_SNAP_LEAF_FRAME_BYTES,
+                OwnerRuntimeV2::OFF_LEAF_FRAME_BYTES,
+            ),
+            NativeCallKind::MainNonLeaf => (
+                NativeCallFrame::OFF_SNAP_NONLEAF_FRAME_BYTES,
+                OwnerRuntimeV2::OFF_NONLEAF_FRAME_BYTES,
+            ),
+            NativeCallKind::Owner => {
+                unreachable!("r2 does not emit an owner direct-call frame");
+            }
+        };
+        let ptr = self.active_word(rt, frame_off, header_off);
+        let ptr_live = self.fb.ins().icmp_imm(IntCC::NotEqual, ptr, 0);
+        let load_blk = self.fb.create_block();
+        self.fb
+            .ins()
+            .brif(ptr_live, load_blk, &[], general_blk, &[]);
+
+        self.fb.switch_to_block(load_blk);
+        let cost = self.fb.ins().load(
+            types::I64,
+            trusted,
+            ptr,
+            (slot_idx * std::mem::size_of::<usize>()) as i32,
+        );
+        let saved = self.fb.ins().load(
+            types::I64,
+            trusted,
+            rt,
+            OwnerRuntimeV2::OFF_BYTECODE_STACK_POSITION,
+        );
+        let limit = self.fb.ins().iconst(
+            types::I64,
+            crate::emacs_core::bytecode::vm::BC_STACK_POSITION_LIMIT as i64,
+        );
+        let after = self.fb.ins().iadd(saved, cost);
+        let over = self.fb.ins().icmp(IntCC::UnsignedGreaterThan, after, limit);
+        let too_big = self.fb.ins().icmp(IntCC::UnsignedGreaterThan, cost, limit);
+        let reject = self.fb.ins().bor(over, too_big);
+        let charged = self.fb.create_block();
+        self.fb.ins().brif(reject, general_blk, &[], charged, &[]);
+
+        self.fb.switch_to_block(charged);
+        self.fb.ins().store(
+            trusted,
+            after,
+            rt,
+            OwnerRuntimeV2::OFF_BYTECODE_STACK_POSITION,
+        );
+        saved
+    }
+
+    fn restore_bytecode_stack(&mut self, rt: ClifValue, saved: ClifValue) {
+        self.fb.ins().store(
+            MemFlagsData::trusted(),
+            saved,
+            rt,
+            OwnerRuntimeV2::OFF_BYTECODE_STACK_POSITION,
+        );
+    }
+
+    /// Frame-cost row the callee will use for its own direct calls.
+    ///
+    /// The outermost activation copies `nested_*[slot]` from the header. A
+    /// nested activation copies the costs frozen into its snapshot, which
+    /// for a self-recursive slot are that function's own costs.
+    fn nested_frame_bytes_src(
+        &mut self,
+        rt: ClifValue,
+        caller_frame: ClifValue,
+        slot_idx: usize,
+        leaf: bool,
+    ) -> ClifValue {
+        let trusted = MemFlagsData::trusted();
+        let outer = self.fb.create_block();
+        let nested = self.fb.create_block();
+        let join = self.fb.create_block();
+        self.fb.append_block_param(join, types::I64);
+        let is_outer = self.fb.ins().icmp_imm(IntCC::Equal, caller_frame, 0);
+        self.fb.ins().brif(is_outer, outer, &[], nested, &[]);
+
+        self.fb.switch_to_block(outer);
+        let header_off = if leaf {
+            OwnerRuntimeV2::OFF_NESTED_LEAF_FRAME_BYTES
+        } else {
+            OwnerRuntimeV2::OFF_NESTED_NONLEAF_FRAME_BYTES
+        };
+        let base = self.fb.ins().load(types::I64, trusted, rt, header_off);
+        let base_live = self.fb.ins().icmp_imm(IntCC::NotEqual, base, 0);
+        let zero = self.fb.ins().iconst(types::I64, 0);
+        let row = self.fb.ins().iadd_imm(
+            base,
+            (slot_idx * MAX_DIRECT_CALL_SLOTS * std::mem::size_of::<usize>()) as i64,
+        );
+        let src = self.fb.ins().select(base_live, row, zero);
+        self.fb.ins().jump(join, &[BlockArg::Value(src)]);
+        self.fb.seal_block(outer);
+
+        self.fb.switch_to_block(nested);
+        let frame_off = if leaf {
+            NativeCallFrame::OFF_SNAP_LEAF_FRAME_BYTES
+        } else {
+            NativeCallFrame::OFF_SNAP_NONLEAF_FRAME_BYTES
+        };
+        let src = self
+            .fb
+            .ins()
+            .load(types::I64, trusted, caller_frame, frame_off);
+        self.fb.ins().jump(join, &[BlockArg::Value(src)]);
+        self.fb.seal_block(nested);
+
+        self.fb.switch_to_block(join);
+        self.fb.block_params(join)[0]
+    }
+
+    /// Shared direct-call body. Leaf and non-leaf both push one
+    /// [`NativeCallFrame`], run the same guard before this body, and increment
+    /// `native_depth`. The header's callee, constants, deopt buffer, and call
+    /// tables stay the outermost activation.
+    ///
+    /// The frame is popped, and depth decremented, immediately after
+    /// `call_indirect` returns and before exit classification. `slot_idx` is
+    /// the caller's slot in the caller's table.
     #[allow(clippy::too_many_arguments)]
     fn emit_direct_call_body(
         &mut self,
@@ -3245,139 +3640,213 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
         resume_ref: cranelift_codegen::ir::FuncRef,
         after_call: ClifBlock,
         general_blk: ClifBlock,
-        nonleaf: bool,
+        kind: NativeCallKind,
+        checked_epoch: ClifValue,
         #[cfg(test)] hot_base: Option<usize>,
     ) {
-        if nonleaf {
-            let depth = self.fb.ins().load(
-                types::I32,
-                MemFlagsData::trusted(),
-                rt,
-                OwnerRuntimeV2::OFF_NATIVE_DEPTH,
-            );
-            let deeper = self.fb.ins().iadd_imm(depth, 1);
-            self.fb.ins().store(
-                MemFlagsData::trusted(),
-                deeper,
-                rt,
-                OwnerRuntimeV2::OFF_NATIVE_DEPTH,
-            );
-            let saved = self
-                .nested_table_slot
-                .expect("nested_table_slot allocated when a direct-call site exists");
-            let saved_leaf_ptr = self.fb.ins().load(
-                types::I64,
-                MemFlagsData::trusted(),
-                rt,
-                OwnerRuntimeV2::OFF_DIRECT_CALLS_PTR,
-            );
-            let saved_leaf_len = self.fb.ins().load(
-                types::I64,
-                MemFlagsData::trusted(),
-                rt,
-                OwnerRuntimeV2::OFF_DIRECT_CALLS_LEN,
-            );
-            let saved_nonleaf_ptr = self.fb.ins().load(
-                types::I64,
-                MemFlagsData::trusted(),
-                rt,
-                OwnerRuntimeV2::OFF_MAIN_NONLEAF_CALLS_PTR,
-            );
-            let saved_nonleaf_len = self.fb.ins().load(
-                types::I64,
-                MemFlagsData::trusted(),
-                rt,
-                OwnerRuntimeV2::OFF_MAIN_NONLEAF_CALLS_LEN,
-            );
-            self.fb
-                .ins()
-                .stack_store(types::I64, saved_leaf_ptr, saved, 0);
-            self.fb
-                .ins()
-                .stack_store(types::I64, saved_leaf_len, saved, 8);
-            self.fb
-                .ins()
-                .stack_store(types::I64, saved_nonleaf_ptr, saved, 16);
-            self.fb
-                .ins()
-                .stack_store(types::I64, saved_nonleaf_len, saved, 24);
-            let nested_leaf_ptr = self.fb.ins().load(
-                types::I64,
-                MemFlagsData::trusted(),
-                entry_base,
-                MainNonLeafDirectCallEntry::OFF_NESTED_LEAF_PTR,
-            );
-            let nested_leaf_len = self.fb.ins().load(
-                types::I64,
-                MemFlagsData::trusted(),
-                entry_base,
-                MainNonLeafDirectCallEntry::OFF_NESTED_LEAF_LEN,
-            );
-            let nested_nonleaf_ptr = self.fb.ins().load(
-                types::I64,
-                MemFlagsData::trusted(),
-                entry_base,
-                MainNonLeafDirectCallEntry::OFF_NESTED_NONLEAF_PTR,
-            );
-            let nested_nonleaf_len = self.fb.ins().load(
-                types::I64,
-                MemFlagsData::trusted(),
-                entry_base,
-                MainNonLeafDirectCallEntry::OFF_NESTED_NONLEAF_LEN,
-            );
-            self.fb.ins().store(
-                MemFlagsData::trusted(),
-                nested_leaf_ptr,
-                rt,
-                OwnerRuntimeV2::OFF_DIRECT_CALLS_PTR,
-            );
-            self.fb.ins().store(
-                MemFlagsData::trusted(),
-                nested_leaf_len,
-                rt,
-                OwnerRuntimeV2::OFF_DIRECT_CALLS_LEN,
-            );
-            self.fb.ins().store(
-                MemFlagsData::trusted(),
-                nested_nonleaf_ptr,
-                rt,
-                OwnerRuntimeV2::OFF_MAIN_NONLEAF_CALLS_PTR,
-            );
-            self.fb.ins().store(
-                MemFlagsData::trusted(),
-                nested_nonleaf_len,
-                rt,
-                OwnerRuntimeV2::OFF_MAIN_NONLEAF_CALLS_LEN,
-            );
-        }
+        let trusted = MemFlagsData::trusted();
+        let saved_position = self.emit_bytecode_stack_charge(rt, general_blk, slot_idx, kind);
+        let depth = self
+            .fb
+            .ins()
+            .load(types::I32, trusted, rt, OwnerRuntimeV2::OFF_NATIVE_DEPTH);
+        let deeper = self.fb.ins().iadd_imm(depth, 1);
+        self.fb
+            .ins()
+            .store(trusted, deeper, rt, OwnerRuntimeV2::OFF_NATIVE_DEPTH);
 
-        let one_i64 = self.fb.ins().iconst(types::I64, 1);
-        self.fb.ins().store(
-            MemFlagsData::trusted(),
-            one_i64,
-            rt,
-            OwnerRuntimeV2::OFF_DIRECT_CALL_EXECUTED,
-        );
+        let frame_slot = self
+            .call_frame_slot
+            .expect("call_frame_slot allocated when a direct-call site exists");
+        let frame_ptr = self.fb.ins().stack_addr(types::I64, frame_slot, 0);
+        let prev = self
+            .fb
+            .ins()
+            .load(types::I64, trusted, rt, OwnerRuntimeV2::OFF_CALL_FRAME);
+        self.store_frame(prev, frame_ptr, NativeCallFrame::OFF_PREV);
+        // i64 store covers the u8 discriminant and the 7-byte pad. func_bits
+        // begins at offset 16, so the pad write does not reach it.
+        let kind_bits = self.fb.ins().iconst(types::I64, i64::from(kind as u8));
+        self.store_frame(kind_bits, frame_ptr, NativeCallFrame::OFF_KIND);
+
         let callee_func_bits = self.fb.ins().load(
             types::I64,
-            MemFlagsData::trusted(),
+            trusted,
             entry_base,
             NmjitDirectCallEntry::OFF_FUNC_BITS,
         );
         let callee_consts_ptr = self.fb.ins().load(
             types::I64,
-            MemFlagsData::trusted(),
+            trusted,
             entry_base,
             NmjitDirectCallEntry::OFF_CONSTS_PTR,
         );
-        let orig_callee = self.fb.use_var(self.v_callee);
-        let orig_consts = self.fb.use_var(self.v_consts_ptr);
-        let orig_deopt_out = self.fb.ins().load(
-            types::I64,
-            MemFlagsData::trusted(),
-            rt,
-            OwnerRuntimeV2::OFF_DEOPT_OUT,
+        self.store_frame(callee_func_bits, frame_ptr, NativeCallFrame::OFF_FUNC_BITS);
+        self.store_frame(
+            callee_consts_ptr,
+            frame_ptr,
+            NativeCallFrame::OFF_CONSTS_PTR,
         );
+        let sym_bits = self
+            .direct_call_specs
+            .get(slot_idx)
+            .map(|spec| Value::from_sym_id(spec.sym_id).bits() as i64)
+            .unwrap_or(0);
+        let sym = self.fb.ins().iconst(types::I64, sym_bits);
+        self.store_frame(sym, frame_ptr, NativeCallFrame::OFF_CALLEE_SYM);
+
+        let zero = self.fb.ins().iconst(types::I64, 0);
+        match kind {
+            NativeCallKind::Leaf => {
+                self.store_frame(zero, frame_ptr, NativeCallFrame::OFF_SNAP_LEAF_PTR);
+                self.store_frame(zero, frame_ptr, NativeCallFrame::OFF_SNAP_LEAF_LEN);
+                self.store_frame(zero, frame_ptr, NativeCallFrame::OFF_SNAP_NONLEAF_PTR);
+                self.store_frame(zero, frame_ptr, NativeCallFrame::OFF_SNAP_NONLEAF_LEN);
+                self.store_frame(zero, frame_ptr, NativeCallFrame::OFF_SNAP_LEAF_FRAME_BYTES);
+                self.store_frame(
+                    zero,
+                    frame_ptr,
+                    NativeCallFrame::OFF_SNAP_NONLEAF_FRAME_BYTES,
+                );
+            }
+            NativeCallKind::MainNonLeaf => {
+                let leaf_src = self.fb.ins().load(
+                    types::I64,
+                    trusted,
+                    entry_base,
+                    MainNonLeafDirectCallEntry::OFF_NESTED_LEAF_PTR,
+                );
+                let leaf_len = self.fb.ins().load(
+                    types::I64,
+                    trusted,
+                    entry_base,
+                    MainNonLeafDirectCallEntry::OFF_NESTED_LEAF_LEN,
+                );
+                let nonleaf_src = self.fb.ins().load(
+                    types::I64,
+                    trusted,
+                    entry_base,
+                    MainNonLeafDirectCallEntry::OFF_NESTED_NONLEAF_PTR,
+                );
+                let nonleaf_len = self.fb.ins().load(
+                    types::I64,
+                    trusted,
+                    entry_base,
+                    MainNonLeafDirectCallEntry::OFF_NESTED_NONLEAF_LEN,
+                );
+                let leaf_dst = self
+                    .fb
+                    .ins()
+                    .iadd_imm(frame_ptr, i64::from(NativeCallFrame::LEAF_COPY_OFF));
+                let nonleaf_dst = self
+                    .fb
+                    .ins()
+                    .iadd_imm(frame_ptr, i64::from(NativeCallFrame::NONLEAF_COPY_OFF));
+                let (leaf_capped, leaf_skip, leaf_snap_ptr, leaf_snap_len) =
+                    self.capped_snapshot(leaf_src, leaf_len, leaf_dst);
+                self.emit_frozen_row_copy(
+                    leaf_src,
+                    leaf_dst,
+                    leaf_capped,
+                    leaf_skip,
+                    NmjitDirectCallEntry::SIZE / 8,
+                    NmjitDirectCallEntry::SIZE as i64,
+                    &[],
+                );
+                let (nl_capped, nl_skip, nl_snap_ptr, nl_snap_len) =
+                    self.capped_snapshot(nonleaf_src, nonleaf_len, nonleaf_dst);
+                self.emit_frozen_row_copy(
+                    nonleaf_src,
+                    nonleaf_dst,
+                    nl_capped,
+                    nl_skip,
+                    MainNonLeafDirectCallEntry::SIZE / 8,
+                    MainNonLeafDirectCallEntry::SIZE as i64,
+                    &[
+                        (
+                            MainNonLeafDirectCallEntry::OFF_NESTED_LEAF_PTR,
+                            leaf_src,
+                            leaf_dst,
+                        ),
+                        (
+                            MainNonLeafDirectCallEntry::OFF_NESTED_NONLEAF_PTR,
+                            nonleaf_src,
+                            nonleaf_dst,
+                        ),
+                    ],
+                );
+                self.store_frame(leaf_snap_ptr, frame_ptr, NativeCallFrame::OFF_SNAP_LEAF_PTR);
+                self.store_frame(leaf_snap_len, frame_ptr, NativeCallFrame::OFF_SNAP_LEAF_LEN);
+                self.store_frame(
+                    nl_snap_ptr,
+                    frame_ptr,
+                    NativeCallFrame::OFF_SNAP_NONLEAF_PTR,
+                );
+                self.store_frame(
+                    nl_snap_len,
+                    frame_ptr,
+                    NativeCallFrame::OFF_SNAP_NONLEAF_LEN,
+                );
+                let leaf_bytes_src = self.nested_frame_bytes_src(rt, prev, slot_idx, true);
+                let nonleaf_bytes_src = self.nested_frame_bytes_src(rt, prev, slot_idx, false);
+                let leaf_bytes_dst = self
+                    .fb
+                    .ins()
+                    .iadd_imm(frame_ptr, i64::from(NativeCallFrame::FRAME_BYTES_LEAF_OFF));
+                let nonleaf_bytes_dst = self.fb.ins().iadd_imm(
+                    frame_ptr,
+                    i64::from(NativeCallFrame::FRAME_BYTES_NONLEAF_OFF),
+                );
+                let max_rows = self
+                    .fb
+                    .ins()
+                    .iconst(types::I64, MAX_DIRECT_CALL_SLOTS as i64);
+                let (leaf_n, leaf_skip, leaf_bytes_ptr, _) =
+                    self.capped_snapshot(leaf_bytes_src, max_rows, leaf_bytes_dst);
+                self.emit_frozen_row_copy(
+                    leaf_bytes_src,
+                    leaf_bytes_dst,
+                    leaf_n,
+                    leaf_skip,
+                    1,
+                    std::mem::size_of::<usize>() as i64,
+                    &[],
+                );
+                let (nl_n, nl_skip, nl_bytes_ptr, _) =
+                    self.capped_snapshot(nonleaf_bytes_src, max_rows, nonleaf_bytes_dst);
+                self.emit_frozen_row_copy(
+                    nonleaf_bytes_src,
+                    nonleaf_bytes_dst,
+                    nl_n,
+                    nl_skip,
+                    1,
+                    std::mem::size_of::<usize>() as i64,
+                    &[],
+                );
+                self.store_frame(
+                    leaf_bytes_ptr,
+                    frame_ptr,
+                    NativeCallFrame::OFF_SNAP_LEAF_FRAME_BYTES,
+                );
+                self.store_frame(
+                    nl_bytes_ptr,
+                    frame_ptr,
+                    NativeCallFrame::OFF_SNAP_NONLEAF_FRAME_BYTES,
+                );
+            }
+            NativeCallKind::Owner => {
+                unreachable!("r2 does not emit an owner direct-call frame");
+            }
+        }
+        self.store_frame(
+            checked_epoch,
+            frame_ptr,
+            NativeCallFrame::OFF_SNAP_FILL_EPOCH,
+        );
+        self.store_frame(zero, frame_ptr, NativeCallFrame::OFF_CALLER_RET_PC);
+        self.store_frame(zero, frame_ptr, NativeCallFrame::OFF_ADMISSION_G);
+        self.store_frame(zero, frame_ptr, NativeCallFrame::OFF_ADMISSION_E);
+
         let callee_deopt_ptr = self.fb.ins().stack_addr(types::I64, callee_deopt_slot, 0);
         let zero_i32 = self.fb.ins().iconst(types::I32, 0);
         let fallback_i32 = self
@@ -3390,94 +3859,85 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
         self.fb
             .ins()
             .stack_store(types::I64, fallback_i32, callee_deopt_slot, 4);
+        self.store_frame(callee_deopt_ptr, frame_ptr, NativeCallFrame::OFF_DEOPT_OUT);
+
+        let one_i64 = self.fb.ins().iconst(types::I64, 1);
         self.fb.ins().store(
-            MemFlagsData::trusted(),
-            callee_func_bits,
+            trusted,
+            one_i64,
             rt,
-            OwnerRuntimeV2::OFF_CALLEE_FUNC,
+            OwnerRuntimeV2::OFF_DIRECT_CALL_EXECUTED,
         );
-        self.fb.ins().store(
-            MemFlagsData::trusted(),
-            callee_consts_ptr,
-            rt,
-            OwnerRuntimeV2::OFF_CALLEE_CONSTANTS_PTR,
-        );
-        self.fb.ins().store(
-            MemFlagsData::trusted(),
-            callee_deopt_ptr,
-            rt,
-            OwnerRuntimeV2::OFF_DEOPT_OUT,
-        );
+
+        let spilled_callee = self.fb.use_var(self.v_callee);
+        self.fb
+            .ins()
+            .stack_store(types::I64, spilled_callee, self.root_slots[0], 0);
+        for (i, &rv) in roots.iter().enumerate() {
+            let cv = self.use_val(rv);
+            self.fb
+                .ins()
+                .stack_store(types::I64, cv, self.root_slots[1 + i], 0);
+        }
+        let caller_sp = self.fb.ins().get_stack_pointer(types::I64);
+        self.store_frame(caller_sp, frame_ptr, NativeCallFrame::OFF_CALLER_SP);
+        self.publish_call_frame(rt, frame_ptr);
+
         let call = self.fb.ins().call_indirect(
             sig_ref,
             callee_entry,
             &[rt, call_args_ptr, nargs_val, call_result_ptr],
         );
-        let exit_code = self.fb.inst_results(call)[0];
-        if nonleaf {
-            let depth = self.fb.ins().load(
-                types::I32,
-                MemFlagsData::trusted(),
-                rt,
-                OwnerRuntimeV2::OFF_NATIVE_DEPTH,
-            );
-            let shallower = self.fb.ins().iadd_imm(depth, -1);
-            self.fb.ins().store(
-                MemFlagsData::trusted(),
-                shallower,
-                rt,
-                OwnerRuntimeV2::OFF_NATIVE_DEPTH,
-            );
-            let saved = self
-                .nested_table_slot
-                .expect("nested_table_slot allocated when a direct-call site exists");
-            let saved_leaf_ptr = self.fb.ins().stack_load(types::I64, types::I64, saved, 0);
-            let saved_leaf_len = self.fb.ins().stack_load(types::I64, types::I64, saved, 8);
-            let saved_nonleaf_ptr = self.fb.ins().stack_load(types::I64, types::I64, saved, 16);
-            let saved_nonleaf_len = self.fb.ins().stack_load(types::I64, types::I64, saved, 24);
-            self.fb.ins().store(
-                MemFlagsData::trusted(),
-                saved_leaf_ptr,
-                rt,
-                OwnerRuntimeV2::OFF_DIRECT_CALLS_PTR,
-            );
-            self.fb.ins().store(
-                MemFlagsData::trusted(),
-                saved_leaf_len,
-                rt,
-                OwnerRuntimeV2::OFF_DIRECT_CALLS_LEN,
-            );
-            self.fb.ins().store(
-                MemFlagsData::trusted(),
-                saved_nonleaf_ptr,
-                rt,
-                OwnerRuntimeV2::OFF_MAIN_NONLEAF_CALLS_PTR,
-            );
-            self.fb.ins().store(
-                MemFlagsData::trusted(),
-                saved_nonleaf_len,
-                rt,
-                OwnerRuntimeV2::OFF_MAIN_NONLEAF_CALLS_LEN,
+        for slot_i in 0..=roots.len() {
+            self.fb.func.dfg.append_user_stack_map_entry(
+                call,
+                UserStackMapEntry {
+                    ty: types::I64,
+                    slot: self.root_slots[slot_i],
+                    offset: 0,
+                },
             );
         }
-        self.fb.ins().store(
-            MemFlagsData::trusted(),
-            orig_callee,
+        let exit_code = self.fb.inst_results(call)[0];
+        // Pop before classification. slot_idx indexes the caller's table.
+        self.publish_call_frame(rt, prev);
+        let depth_now =
+            self.fb
+                .ins()
+                .load(types::I32, trusted, rt, OwnerRuntimeV2::OFF_NATIVE_DEPTH);
+        let shallower = self.fb.ins().iadd_imm(depth_now, -1);
+        self.fb
+            .ins()
+            .store(trusted, shallower, rt, OwnerRuntimeV2::OFF_NATIVE_DEPTH);
+        let reloaded_callee =
+            self.fb
+                .ins()
+                .stack_load(types::I64, types::I64, self.root_slots[0], 0);
+        self.fb.def_var(self.v_callee, reloaded_callee);
+        for (i, &rv) in roots.iter().enumerate() {
+            let reloaded =
+                self.fb
+                    .ins()
+                    .stack_load(types::I64, types::I64, self.root_slots[1 + i], 0);
+            self.def_val(rv, reloaded);
+        }
+        let active_func = self.active_word(
             rt,
+            NativeCallFrame::OFF_FUNC_BITS,
             OwnerRuntimeV2::OFF_CALLEE_FUNC,
         );
-        self.fb.ins().store(
-            MemFlagsData::trusted(),
-            orig_consts,
+        self.fb.def_var(self.v_callee, active_func);
+        let active_consts = self.active_word(
             rt,
+            NativeCallFrame::OFF_CONSTS_PTR,
             OwnerRuntimeV2::OFF_CALLEE_CONSTANTS_PTR,
         );
-        self.fb.ins().store(
-            MemFlagsData::trusted(),
-            orig_deopt_out,
-            rt,
-            OwnerRuntimeV2::OFF_DEOPT_OUT,
-        );
+        self.fb.def_var(self.v_consts_ptr, active_consts);
+        let reloaded_poll =
+            self.fb
+                .ins()
+                .load(types::I64, trusted, rt, OwnerRuntimeV2::OFF_POLL_WORD_PTR);
+        self.fb.def_var(self.v_poll_ptr, reloaded_poll);
         #[cfg(test)]
         if let Some(base) = hot_base {
             let n = self.fb.func.dfg.num_insts().saturating_sub(base);
@@ -3499,6 +3959,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             .brif(is_ret, direct_ok_blk, &[], direct_cold_blk, &[]);
 
         self.fb.switch_to_block(direct_ok_blk);
+        self.restore_bytecode_stack(rt, saved_position);
         let result_slot = self
             .call_result_slot
             .expect("call_result_slot allocated when has_calls");
@@ -3524,6 +3985,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             .brif(is_f64, box_f64_blk, &[], check_deopt_blk, &[]);
 
         self.fb.switch_to_block(box_f64_blk);
+        self.restore_bytecode_stack(rt, saved_position);
         let raw_f64 = self
             .fb
             .ins()
@@ -3549,9 +4011,14 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             .icmp_imm(IntCC::Equal, exit_code, NmjitLoopExit::Deopt as i64);
         let classify_deopt_blk = self.fb.create_block();
         self.fb.set_cold_block(classify_deopt_blk);
+        let direct_err_blk = self.fb.create_block();
+        self.fb.set_cold_block(direct_err_blk);
         self.fb
             .ins()
-            .brif(is_deopt, classify_deopt_blk, &[], self.err_blk, &[]);
+            .brif(is_deopt, classify_deopt_blk, &[], direct_err_blk, &[]);
+        self.fb.switch_to_block(direct_err_blk);
+        self.restore_bytecode_stack(rt, saved_position);
+        self.fb.ins().jump(self.err_blk, &[]);
 
         self.fb.switch_to_block(classify_deopt_blk);
         let c_deopt_id = self
@@ -3562,6 +4029,27 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             .fb
             .ins()
             .stack_load(types::I64, types::I32, callee_deopt_slot, 4);
+        // A poll quit is `InterruptOrClosing` with a real id. Resuming it
+        // as a mid-body deopt drops the quit. The frame is already popped
+        // and depth already decremented, so returning `Deopt` with id 0
+        // propagates the quit. The outermost handler returns `poll_flow`
+        // before it reads `deopt_out`.
+        let is_quit = self.fb.ins().icmp_imm(
+            IntCC::Equal,
+            c_reason,
+            DeoptReason::InterruptOrClosing as i64,
+        );
+        let propagate_quit_blk = self.fb.create_block();
+        self.fb.set_cold_block(propagate_quit_blk);
+        let classify_resume_blk = self.fb.create_block();
+        self.fb.set_cold_block(classify_resume_blk);
+        self.fb
+            .ins()
+            .brif(is_quit, propagate_quit_blk, &[], classify_resume_blk, &[]);
+        self.fb.switch_to_block(propagate_quit_blk);
+        self.restore_bytecode_stack(rt, saved_position);
+        emit_deopt_return(self.fb, rt, 0, DeoptReason::InterruptOrClosing, &[]);
+        self.fb.switch_to_block(classify_resume_blk);
         let id_zero = self.fb.ins().icmp_imm(IntCC::Equal, c_deopt_id, 0);
         let is_fallback =
             self.fb
@@ -3577,6 +4065,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             .brif(pre_mutation, note_fallback_blk, &[], resume_callee_blk, &[]);
 
         self.fb.switch_to_block(note_fallback_blk);
+        self.restore_bytecode_stack(rt, saved_position);
         let fallback_slot = self.fb.ins().iconst(types::I64, (slot_idx + 1) as i64);
         self.fb.ins().store(
             MemFlagsData::trusted(),
@@ -3627,10 +4116,15 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                 .ins()
                 .stack_load(types::I64, types::I64, self.root_slots[0], 0);
         self.fb.def_var(self.v_callee, rc_reloaded_callee);
-        let rc_reloaded_consts = self.fb.ins().load(
-            types::I64,
-            MemFlagsData::trusted(),
+        let rc_active_func = self.active_word(
             rt,
+            NativeCallFrame::OFF_FUNC_BITS,
+            OwnerRuntimeV2::OFF_CALLEE_FUNC,
+        );
+        self.fb.def_var(self.v_callee, rc_active_func);
+        let rc_reloaded_consts = self.active_word(
+            rt,
+            NativeCallFrame::OFF_CONSTS_PTR,
             OwnerRuntimeV2::OFF_CALLEE_CONSTANTS_PTR,
         );
         self.fb.def_var(self.v_consts_ptr, rc_reloaded_consts);
@@ -3648,6 +4142,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                     .stack_load(types::I64, types::I64, self.root_slots[1 + i], 0);
             self.def_val(rv, reloaded);
         }
+        self.restore_bytecode_stack(rt, saved_position);
         let rc_ok = self
             .fb
             .ins()
@@ -3676,10 +4171,9 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
 
     /// Main-only non-leaf direct call, taken when the leaf slot's entry is 0.
     ///
-    /// GNU `Bcall` order: quit/GC poll, then function-epoch validity, then
-    /// `native_depth` against `depth_limit`. A miss goes to `CallGeneral`
-    /// without incrementing depth. There is no owner test in the machine
-    /// code; a null Main table is a miss.
+    /// Main non-leaf direct call. The active frame's snapshot is the table;
+    /// the header table is only the outermost activation. The shared guard
+    /// is poll, epoch, owner stamp, depth, then stack floor.
     #[allow(clippy::too_many_arguments)]
     fn emit_nonleaf_direct_call(
         &mut self,
@@ -3697,16 +4191,14 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
     ) {
         #[cfg(test)]
         let hot_base = self.fb.func.dfg.num_insts();
-        let nl_ptr = self.fb.ins().load(
-            types::I64,
-            MemFlagsData::trusted(),
+        let nl_ptr = self.active_word(
             rt,
+            NativeCallFrame::OFF_SNAP_NONLEAF_PTR,
             OwnerRuntimeV2::OFF_MAIN_NONLEAF_CALLS_PTR,
         );
-        let nl_len = self.fb.ins().load(
-            types::I64,
-            MemFlagsData::trusted(),
+        let nl_len = self.active_word(
             rt,
+            NativeCallFrame::OFF_SNAP_NONLEAF_LEN,
             OwnerRuntimeV2::OFF_MAIN_NONLEAF_CALLS_LEN,
         );
         let slot_ok = self
@@ -3736,72 +4228,13 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             .brif(has_entry, guard_blk, &[], general_blk, &[]);
 
         self.fb.switch_to_block(guard_blk);
-        let poll_ptr = self.fb.ins().load(
-            types::I64,
-            MemFlagsData::trusted(),
-            rt,
-            OwnerRuntimeV2::OFF_POLL_WORD_PTR,
-        );
-        let poll = self
-            .fb
-            .ins()
-            .load(types::I64, MemFlagsData::trusted(), poll_ptr, 0);
-        let poll_clear = self.fb.ins().icmp_imm(IntCC::Equal, poll, 0);
-        let epoch_blk = self.fb.create_block();
-        self.fb
-            .ins()
-            .brif(poll_clear, epoch_blk, &[], general_blk, &[]);
-
-        self.fb.switch_to_block(epoch_blk);
-        let bases = self.fb.ins().load(
-            types::I64,
-            MemFlagsData::trusted(),
-            rt,
-            OwnerRuntimeV2::OFF_WORLD_BASES,
-        );
-        let epoch_ptr = self.fb.ins().load(
-            types::I64,
-            MemFlagsData::trusted(),
-            bases,
-            WorldBases::OFF_FUNCTION_EPOCH_PTR,
-        );
-        let epoch = self
-            .fb
-            .ins()
-            .load(types::I64, MemFlagsData::trusted(), epoch_ptr, 0);
         let fill_epoch = self.fb.ins().load(
             types::I64,
             MemFlagsData::trusted(),
             entry_base,
             MainNonLeafDirectCallEntry::OFF_FILL_EPOCH,
         );
-        let epoch_ok = self.fb.ins().icmp(IntCC::Equal, epoch, fill_epoch);
-        let depth_blk = self.fb.create_block();
-        self.fb
-            .ins()
-            .brif(epoch_ok, depth_blk, &[], general_blk, &[]);
-
-        self.fb.switch_to_block(depth_blk);
-        let native_depth = self.fb.ins().load(
-            types::I32,
-            MemFlagsData::trusted(),
-            rt,
-            OwnerRuntimeV2::OFF_NATIVE_DEPTH,
-        );
-        let depth_limit = self.fb.ins().load(
-            types::I32,
-            MemFlagsData::trusted(),
-            rt,
-            OwnerRuntimeV2::OFF_DEPTH_LIMIT,
-        );
-        let over = self
-            .fb
-            .ins()
-            .icmp(IntCC::UnsignedGreaterThan, native_depth, depth_limit);
-        let body_blk = self.fb.create_block();
-        self.fb.ins().brif(over, general_blk, &[], body_blk, &[]);
-
-        self.fb.switch_to_block(body_blk);
+        self.emit_direct_guard(rt, fill_epoch, general_blk);
         self.emit_direct_call_body(
             rt,
             entry_base,
@@ -3816,21 +4249,19 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             resume_ref,
             after_call,
             general_blk,
-            true,
+            NativeCallKind::MainNonLeaf,
+            fill_epoch,
             #[cfg(test)]
             Some(hot_base),
         );
     }
 
     /// Lower `Op::Call(nargs)` with:
-    /// - Leaf fast path (`DirectCall`): when `direct_call_by_pc` assigned a slot
-    ///   and `rt.direct_calls_ptr[slot].entry != 0`, invokes the call-free,
-    ///   non-polling compiled leaf directly via `call_indirect` with ZERO
-    ///   `UserStackMap` spills and ZERO VM/backtrace transitions.
-    /// - Main non-leaf fast path: when that leaf entry is 0 and
-    ///   `rt.main_nonleaf_calls_ptr[slot]` is filled, checks the quit word,
-    ///   function epoch, and `native_depth` against `depth_limit`, then uses
-    ///   the same direct body. Owners leave the non-leaf table null.
+    /// - Leaf fast path: the active frame's leaf table (the header table when
+    ///   no frame is pushed). The same guard as a non-leaf runs before the
+    ///   call, and the call carries the caller's stack map.
+    /// - Main non-leaf fast path: the active frame's non-leaf snapshot. A null
+    ///   table misses to `CallGeneral`. Owners never fill that table.
     /// - Cold / general path (`CallGeneral` & `ResumeCalleeDeopt`): spills live
     ///   heap roots into `root_slots`, invokes the Cranelift transition
     ///   trampoline with a `UserStackMap` covering `root_slots[0..=roots.len()]`,
@@ -3884,16 +4315,14 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             self.resume_callee_deopt_ref,
         ) {
             self.fb.set_cold_block(general_blk);
-            let dc_ptr = self.fb.ins().load(
-                types::I64,
-                MemFlagsData::trusted(),
+            let dc_ptr = self.active_word(
                 rt,
+                NativeCallFrame::OFF_SNAP_LEAF_PTR,
                 OwnerRuntimeV2::OFF_DIRECT_CALLS_PTR,
             );
-            let dc_len = self.fb.ins().load(
-                types::I64,
-                MemFlagsData::trusted(),
+            let dc_len = self.active_word(
                 rt,
+                NativeCallFrame::OFF_SNAP_LEAF_LEN,
                 OwnerRuntimeV2::OFF_DIRECT_CALLS_LEN,
             );
             let slot_ok =
@@ -3923,14 +4352,18 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                 .ins()
                 .brif(has_entry, direct_blk, &[], nonleaf_blk, &[]);
 
-            // Leaf path: call-free, non-polling. `nonleaf = false` emits none
-            // of the epoch, poll, depth, or nested-table operations.
-            //
-            // Async-`C-g` granularity: a leaf is a bounded straight-line body
-            // and `populate_direct_calls` clears leaf entries whenever
-            // `!ctx.maybe_quit_hot_ok()`, so a quit mid-leaf runs at most one
-            // straight-line leaf before the caller's next poll or transition.
+            // Leaf and non-leaf share one guard. A leaf is still a bounded
+            // straight-line body: `populate_direct_calls` clears leaf entries
+            // whenever `!ctx.maybe_quit_hot_ok()`, so a quit runs at most one
+            // such body before the next poll. The guard's poll check is what
+            // refuses the direct path once that word is set.
             self.fb.switch_to_block(direct_blk);
+            let fill_epoch = self.active_word(
+                rt,
+                NativeCallFrame::OFF_SNAP_FILL_EPOCH,
+                OwnerRuntimeV2::OFF_DIRECT_CALLS_EPOCH,
+            );
+            self.emit_direct_guard(rt, fill_epoch, general_blk);
             self.emit_direct_call_body(
                 rt,
                 entry_base,
@@ -3945,7 +4378,8 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                 resume_ref,
                 after_call,
                 general_blk,
-                false,
+                NativeCallKind::Leaf,
+                fill_epoch,
                 #[cfg(test)]
                 None,
             );
@@ -4011,10 +4445,15 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                 .ins()
                 .stack_load(types::I64, types::I64, self.root_slots[0], 0);
         self.fb.def_var(self.v_callee, cg_reloaded_callee);
-        let cg_reloaded_consts = self.fb.ins().load(
-            types::I64,
-            MemFlagsData::trusted(),
+        let cg_active_func = self.active_word(
             rt,
+            NativeCallFrame::OFF_FUNC_BITS,
+            OwnerRuntimeV2::OFF_CALLEE_FUNC,
+        );
+        self.fb.def_var(self.v_callee, cg_active_func);
+        let cg_reloaded_consts = self.active_word(
+            rt,
+            NativeCallFrame::OFF_CONSTS_PTR,
             OwnerRuntimeV2::OFF_CALLEE_CONSTANTS_PTR,
         );
         self.fb.def_var(self.v_consts_ptr, cg_reloaded_consts);

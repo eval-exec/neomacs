@@ -53,7 +53,7 @@ pub(crate) enum ConsReadOrder {
 use super::ParallelCompileError;
 use super::runtime_v2::{
     DeoptDesc, DeoptFrameDesc, DeoptFuncSource, DeoptReason, DeoptValueLoc, DirectCallSpec,
-    NmjitDeoptOut, NmjitLoopExit, OwnerRuntimeV2, SafepointEntry, WorldBases,
+    NativeCallFrame, NmjitDeoptOut, NmjitLoopExit, OwnerRuntimeV2, SafepointEntry, WorldBases,
 };
 use super::trampoline::{append_perf_map_entry, poll_trampoline};
 use crate::emacs_core::bytecode::function_slots::FunctionParamsExt as _;
@@ -653,6 +653,83 @@ impl CompiledLoopCode {
     }
 }
 
+/// Load one word from the current [`NativeCallFrame`] when a direct call has
+/// pushed one, and from the top-level header otherwise.
+///
+/// The continuation block is left unsealed: the caller emits into it, and
+/// `finalize` seals it. The two arms are sealed here.
+pub(super) fn emit_active_word(
+    b: &mut FunctionBuilder<'_>,
+    rt: cranelift_codegen::ir::Value,
+    frame_off: i32,
+    header_off: i32,
+) -> cranelift_codegen::ir::Value {
+    let frame = b.ins().load(
+        types::I64,
+        MemFlagsData::trusted(),
+        rt,
+        OwnerRuntimeV2::OFF_CALL_FRAME,
+    );
+    let has_frame = b.ins().icmp_imm(IntCC::NotEqual, frame, 0);
+    let from_frame = b.create_block();
+    let from_header = b.create_block();
+    let cont = b.create_block();
+    b.append_block_param(cont, types::I64);
+    b.ins().brif(has_frame, from_frame, &[], from_header, &[]);
+
+    b.switch_to_block(from_frame);
+    let frame_word = b
+        .ins()
+        .load(types::I64, MemFlagsData::trusted(), frame, frame_off);
+    b.ins().jump(cont, &[frame_word.into()]);
+    b.seal_block(from_frame);
+
+    b.switch_to_block(from_header);
+    let header_word = b
+        .ins()
+        .load(types::I64, MemFlagsData::trusted(), rt, header_off);
+    b.ins().jump(cont, &[header_word.into()]);
+    b.seal_block(from_header);
+
+    b.switch_to_block(cont);
+    b.block_params(cont)[0]
+}
+
+/// Record this activation's return address on the current direct-call frame.
+///
+/// The caller stored `caller_sp` and published the frame before `call_indirect`.
+/// The return address is only known in the callee, and it is the safepoint key
+/// for the caller's stack map. A null frame is the outermost entry, which
+/// already has a [`super::runtime_v2::NativeFrameAnchor`].
+pub(super) fn emit_note_caller_return(
+    b: &mut FunctionBuilder<'_>,
+    rt: cranelift_codegen::ir::Value,
+) {
+    let frame = b.ins().load(
+        types::I64,
+        MemFlagsData::trusted(),
+        rt,
+        OwnerRuntimeV2::OFF_CALL_FRAME,
+    );
+    let has_frame = b.ins().icmp_imm(IntCC::NotEqual, frame, 0);
+    let note = b.create_block();
+    let cont = b.create_block();
+    b.ins().brif(has_frame, note, &[], cont, &[]);
+
+    b.switch_to_block(note);
+    let ret_pc = b.ins().get_return_address(types::I64);
+    b.ins().store(
+        MemFlagsData::trusted(),
+        ret_pc,
+        frame,
+        NativeCallFrame::OFF_CALLER_RET_PC,
+    );
+    b.ins().jump(cont, &[]);
+    b.seal_block(note);
+
+    b.switch_to_block(cont);
+}
+
 /// Emit fixnum tagging: `((raw as i64) << FIXNUM_SHIFT) | FIXNUM_CHECK_VALUE`.
 pub(super) fn emit_tag_fixnum(
     b: &mut FunctionBuilder<'_>,
@@ -670,10 +747,10 @@ pub(super) fn emit_deopt_return(
     reason: DeoptReason,
     spills: &[cranelift_codegen::ir::Value],
 ) {
-    let out_ptr = b.ins().load(
-        types::I64,
-        MemFlagsData::trusted(),
+    let out_ptr = emit_active_word(
+        b,
         rt,
+        NativeCallFrame::OFF_DEOPT_OUT,
         OwnerRuntimeV2::OFF_DEOPT_OUT,
     );
     let id_val = b.ins().iconst(types::I32, i64::from(deopt_id));
@@ -873,6 +950,7 @@ fn emit_counted_fixnum_acc(
     let args_ptr = b.block_params(entry)[1];
     let nargs = b.block_params(entry)[2];
     let out_result = b.block_params(entry)[3];
+    emit_note_caller_return(&mut b, rt);
 
     // Initialize `v_n_tagged` to `nil` so `cold_deopt_type` always sees a
     // well-defined Value even if the arity check fails.
@@ -903,11 +981,12 @@ fn emit_counted_fixnum_acc(
     let n_raw = b.ins().sshr_imm(arg0, i64::from(FIXNUM_SHIFT));
     b.def_var(v_n, n_raw);
 
-    // Load live per-callee constants vector pointer once in the prologue.
-    let consts_ptr = b.ins().load(
-        types::I64,
-        MemFlagsData::trusted(),
+    // Constants of the frame this kernel was entered on. The header word is
+    // the outermost callee; a direct caller leaves it alone.
+    let consts_ptr = emit_active_word(
+        &mut b,
         rt,
+        NativeCallFrame::OFF_CONSTS_PTR,
         OwnerRuntimeV2::OFF_CALLEE_CONSTANTS_PTR,
     );
     let acc0 = emit_load_const_fixnum(&mut b, consts_ptr, acc_init, cold_deopt_type);
@@ -947,11 +1026,11 @@ fn emit_counted_fixnum_acc(
         }
     }
 
-    // Load live `callee_func` from `rt.callee_func` (zero baked heap pointers!).
-    let live_fn = b.ins().load(
-        types::I64,
-        MemFlagsData::trusted(),
+    // Live function value of this frame (zero baked heap pointers).
+    let live_fn = emit_active_word(
+        &mut b,
         rt,
+        NativeCallFrame::OFF_FUNC_BITS,
         OwnerRuntimeV2::OFF_CALLEE_FUNC,
     );
     b.def_var(root_vars[0], live_fn);
@@ -1355,6 +1434,7 @@ fn emit_uncounted_cons_listlen(
     let args_ptr = b.block_params(entry)[1];
     let nargs = b.block_params(entry)[2];
     let out_result = b.block_params(entry)[3];
+    emit_note_caller_return(&mut b, rt);
 
     let arity_ok = b.ins().icmp_imm(IntCC::Equal, nargs, 1);
     let init_blk = b.create_block();
@@ -1364,10 +1444,10 @@ fn emit_uncounted_cons_listlen(
     b.seal_block(init_blk);
     // Load live `acc_init` from `callee_constants_ptr` and verify it is fixnum 0
     // (guards against both closure captures and `aset` mutations on `consts[0]`).
-    let consts_ptr = b.ins().load(
-        types::I64,
-        MemFlagsData::trusted(),
+    let consts_ptr = emit_active_word(
+        &mut b,
         rt,
+        NativeCallFrame::OFF_CONSTS_PTR,
         OwnerRuntimeV2::OFF_CALLEE_CONSTANTS_PTR,
     );
     let cnt0 = emit_load_const_fixnum(&mut b, consts_ptr, acc_init, cold_deopt_arity);
@@ -1381,10 +1461,10 @@ fn emit_uncounted_cons_listlen(
     let p0 = b
         .ins()
         .load(types::I64, MemFlagsData::trusted(), args_ptr, 0);
-    let fn0 = b.ins().load(
-        types::I64,
-        MemFlagsData::trusted(),
+    let fn0 = emit_active_word(
+        &mut b,
         rt,
+        NativeCallFrame::OFF_FUNC_BITS,
         OwnerRuntimeV2::OFF_CALLEE_FUNC,
     );
     let pp = b.ins().load(
