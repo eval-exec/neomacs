@@ -665,7 +665,11 @@ fn treesit_induce_sparse_tree_negative_depth_returns_nil() {
         vec![root, Value::string("pair"), Value::NIL, Value::fixnum(-1)],
     )
     .expect("no signal");
-    assert!(tree.is_nil(), "negative DEPTH must return nil, got {tree}");
+    assert!(
+        tree.is_nil(),
+        "negative DEPTH must return nil, got {}",
+        crate::emacs_core::print::print_value(&tree).into_lisp_text()
+    );
 }
 
 /// Attested on Emacs 31.1 `a360712c9d`: `treesit-parser-set-included-ranges`

@@ -673,7 +673,7 @@ fn f2_synchronous_position_query_cold_image_evaluates_lisp_callbacks_once() {
         let counts = eval
             .eval_str("(list g6-ml-n g6-hl-n g6-tl-n g6-when-n)")
             .expect("read callback counters");
-        let counts_str = neovm_core::emacs_core::print::print_value(&counts);
+        let counts_str = neovm_core::emacs_core::print::print_value(&counts).into_lisp_text();
         assert_eq!(
             counts_str, "(1 1 1 1)",
             "GNU parity: mode-line, header-line, tab-line :eval and (when ...) must run once per query across cold-image retry (got {counts_str})"
@@ -1008,7 +1008,7 @@ fn f2_synchronous_query_cold_tall_image_does_not_over_fontify_or_refontify() {
         let calls = eval
             .eval_str("(nreverse g6-p2-calls)")
             .expect("read g6-p2-calls");
-        let calls_str = neovm_core::emacs_core::print::print_value(&calls);
+        let calls_str = neovm_core::emacs_core::print::print_value(&calls).into_lisp_text();
         assert_eq!(
             calls_str,
             "(1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21)",
@@ -1092,7 +1092,7 @@ fn f2_synchronous_query_cold_tall_image_does_not_over_fontify_or_refontify() {
         let calls = eval
             .eval_str("(nreverse g6-p3-calls)")
             .expect("read g6-p3-calls");
-        let calls_str = neovm_core::emacs_core::print::print_value(&calls);
+        let calls_str = neovm_core::emacs_core::print::print_value(&calls).into_lisp_text();
         assert_eq!(
             calls_str, "(1 2 3 4 5 6 7 8)",
             "P3: put-image before-string overlay must fontify only row 0 (1..=8) once, got calls={calls_str}"

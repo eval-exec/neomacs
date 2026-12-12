@@ -59,7 +59,7 @@ fn recovery_retains_owned_and_flagged_indexed_args_until_unbind() {
                     "({})",
                     values
                         .iter()
-                        .map(crate::emacs_core::print::print_value)
+                        .map(|value| crate::emacs_core::print::print_value(value).into_lisp_text())
                         .collect::<Vec<_>>()
                         .join(" ")
                 )
@@ -192,7 +192,7 @@ fn held_pending_callee_keeps_cleanup_backtrace_args_after_recovery() {
             );
             let seen = ev.eval_str("neo-detach-seen").expect("cleanup witness");
             assert_eq!(
-                crate::emacs_core::print::print_value(&seen),
+                crate::emacs_core::print::print_value(&seen).into_lisp_text(),
                 expected,
                 "pending fallback keeps all {nargs} arguments through cleanup GC"
             );

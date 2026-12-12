@@ -91,7 +91,7 @@ fn fast_path_visits(ev: &mut Context, engine: Engine, sym: Value, value: Value) 
 
 fn eval(ev: &mut Context, src: &str) -> String {
     match ev.eval_str(src) {
-        Ok(v) => print_value(&v),
+        Ok(v) => print_value(&v).into_lisp_text(),
         Err(e) => format!("ERR {e:?}"),
     }
 }

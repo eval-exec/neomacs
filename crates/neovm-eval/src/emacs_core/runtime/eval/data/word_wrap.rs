@@ -239,7 +239,7 @@ mod tests {
                      (integerp (cdr (assq 'total-overflows cr)))))",
         );
         assert_eq!(
-            crate::emacs_core::print::print_value(&entry),
+            crate::emacs_core::print::print_value(&entry).as_lisp_text(),
             "(t t t t t t)",
             "neomacs--heap-layout-stats must expose integer collection-reads rejection counters"
         );

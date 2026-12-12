@@ -58,7 +58,9 @@ fn observe_ensure(mode: FontificationBoundaryMode, setup: &str) -> (String, Stri
         );
     let outcome = match result {
         Ok(outcome) => format!("{outcome:?}"),
-        Err(flow) => neovm_eval::emacs_core::print::format_flow_with_eval(&mut ctx, &flow),
+        Err(flow) => {
+            neovm_eval::emacs_core::print::format_flow_with_eval(&mut ctx, &flow).into_lisp_text()
+        }
     };
     let current = ctx
         .buffer_manager()
@@ -81,7 +83,7 @@ fn observe_ensure(mode: FontificationBoundaryMode, setup: &str) -> (String, Stri
     (
         outcome,
         current,
-        neovm_eval::emacs_core::print::print_value(&value),
+        neovm_eval::emacs_core::print::print_value(&value).into_lisp_text(),
     )
 }
 

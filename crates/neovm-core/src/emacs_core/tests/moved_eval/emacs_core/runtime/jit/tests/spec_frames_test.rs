@@ -36,7 +36,10 @@ fn observe(ev: &mut Context, call: &str) -> (String, String) {
     let seen = ev
         .eval_str("(seq-take neovm--fr-seen 3)")
         .expect("frames recorded");
-    (print_value(&seen), print_value(&frames))
+    (
+        print_value(&seen).into_lisp_text(),
+        print_value(&frames).into_lisp_text(),
+    )
 }
 
 #[test]
@@ -106,10 +109,14 @@ fn a_running_function_outlives_its_redefinition_and_a_collection() {
         neovm_eval::test_support::spec_call_count_for_test() > spec_calls,
         "the recursion ran through speculated calls"
     );
-    assert_eq!(print_value(&result), "3", "the old definition finished");
+    assert_eq!(
+        print_value(&result).into_lisp_text(),
+        "3",
+        "the old definition finished"
+    );
     let during = ev.eval_str("neovm--pin-during").expect("recorded");
     assert_eq!(
-        print_value(&during),
+        print_value(&during).into_lisp_text(),
         "1",
         "the running definition survived the collection under it"
     );
@@ -121,7 +128,7 @@ fn a_running_function_outlives_its_redefinition_and_a_collection() {
         .eval_str("(progn (garbage-collect) (hash-table-count neovm--pin-tab))")
         .expect("collects");
     assert_eq!(
-        print_value(&after),
+        print_value(&after).into_lisp_text(),
         "0",
         "with no frame left, the old definition is collectable"
     );
@@ -175,10 +182,13 @@ fn an_armed_call_the_leaf_declines_records_the_symbol_in_its_frame() {
         neovm_eval::test_support::spec_call_count_for_test() > spec_calls,
         "the call ran through the speculated site"
     );
-    assert_eq!(print_value(&result), "wrong-number-of-arguments");
+    assert_eq!(
+        print_value(&result).into_lisp_text(),
+        "wrong-number-of-arguments"
+    );
     let seen = ev.eval_str("neovm--decl-seen").expect("recorded");
     assert_eq!(
-        print_value(&seen),
+        print_value(&seen).into_lisp_text(),
         "((neovm--decl-one (1 2)) (neovm--decl-caller (1 2)))"
     );
 }

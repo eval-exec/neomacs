@@ -93,6 +93,7 @@ fn list_snapshot(split: usize, mutation: Mutation, collect: bool, stress: bool) 
         print_value(&Value::list_from_slice(
             eval.vm_frame_root_slots(base, mapped),
         ))
+        .into_lisp_text()
     } else {
         String::new()
     };
@@ -146,11 +147,14 @@ fn map_resume_roots_completed_results_and_disconnected_cursor_under_gc_stress() 
 fn outcome(result: Result<Value, Flow>) -> String {
     let result = result.kinded();
     match result {
-        Ok(value) => print_value(&value),
+        Ok(value) => print_value(&value).into_lisp_text(),
         Err(FlowKind::Signal(sig)) => format!(
             "{} {:?}",
             sig.symbol_name(),
-            sig.data.iter().map(print_value).collect::<Vec<_>>()
+            sig.data
+                .iter()
+                .map(|value| print_value(value).into_lisp_text())
+                .collect::<Vec<_>>()
         ),
         Err(flow) => format!("{flow:?}"),
     }
@@ -211,7 +215,8 @@ fn map_resume_at_every_indexed_sequence_index_preserves_result_prefix() {
         .unwrap();
         let expected = print_value(&Value::list_from_slice(
             eval.vm_frame_root_slots(base, mapped),
-        ));
+        ))
+        .into_lisp_text();
         for split in 0..=len {
             let resumed_base = eval.reserve_vm_frame_root_slots(len);
             for index in 0..split {
@@ -232,7 +237,8 @@ fn map_resume_at_every_indexed_sequence_index_preserves_result_prefix() {
             assert_eq!(
                 print_value(&Value::list_from_slice(
                     eval.vm_frame_root_slots(resumed_base, mapped)
-                )),
+                ))
+                .into_lisp_text(),
                 expected,
                 "{source}, split={split}"
             );

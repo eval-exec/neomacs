@@ -2,6 +2,7 @@ use crate::emacs_core::keyboard::input_entries::{builtin_read_char_exclusive, bu
 use crate::emacs_core::minibuffer::read_entries::{
     builtin_read_coding_system, builtin_read_non_nil_coding_system,
 };
+use crate::test_utils::LispValuePrint as _;
 use neovm_eval::emacs_core::lread::test_support::*;
 use neovm_eval::emacs_core::lread::*;
 use neovm_value::value::{Value, list_to_vec};
@@ -2357,21 +2358,23 @@ fn eval_buffer_reads_each_form_through_load_read_function() {
     assert_eq!(
         eval.eval_str("lrf-eb-calls")
             .expect("call count")
-            .to_string(),
+            .print_value(),
         "2",
         "`eval-buffer' must read each top-level form through `load-read-function'"
     );
     assert_eq!(
         eval.eval_str("lrf-eb-stream-is-current-buffer")
             .expect("recorded streams")
-            .to_string(),
+            .print_value(),
         "(t t)",
         "the hook must be handed the buffer being evaluated, and that buffer \
          must be current -- Edebug instruments on exactly that identity"
     );
     for (var, want) in [("lrf-eb-one", "1"), ("lrf-eb-two", "2")] {
         assert_eq!(
-            eval.eval_str(var).expect("evaluated variable").to_string(),
+            eval.eval_str(var)
+                .expect("evaluated variable")
+                .print_value(),
             want,
             "the forms the hook returned must still be evaluated"
         );
@@ -2411,14 +2414,14 @@ fn eval_buffer_of_a_named_file_during_a_load_still_uses_load_read_function() {
     assert_eq!(
         eval.eval_str("lrf-eb-calls")
             .expect("call count")
-            .to_string(),
+            .print_value(),
         "1",
         "a file-visiting `eval-buffer' during a load must still consult the hook"
     );
     assert_eq!(
         eval.eval_str("lrf-eb-three")
             .expect("evaluated variable")
-            .to_string(),
+            .print_value(),
         "3"
     );
 }
@@ -2444,13 +2447,15 @@ fn eval_region_reads_through_load_read_function_when_no_read_function_is_passed(
     assert_eq!(
         eval.eval_str("lrf-eb-calls")
             .expect("call count")
-            .to_string(),
+            .print_value(),
         "2",
         "`eval-region' must fall back to `load-read-function'"
     );
     for (var, want) in [("lrf-er-one", "1"), ("lrf-er-two", "2")] {
         assert_eq!(
-            eval.eval_str(var).expect("evaluated variable").to_string(),
+            eval.eval_str(var)
+                .expect("evaluated variable")
+                .print_value(),
             want
         );
     }

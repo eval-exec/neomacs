@@ -67,7 +67,10 @@ fn deletion_with_extraction_preserves_return_and_undo_text_properties() {
                          (cdr entry))))"#,
         )
         .unwrap();
-    assert_eq!(print_value(&result), r#"("acd" "é中b" bold "é中b" bold 2)"#);
+    assert_eq!(
+        print_value(&result).into_lisp_text(),
+        r#"("acd" "é中b" bold "é中b" bold 2)"#
+    );
 }
 
 #[test]
@@ -173,7 +176,7 @@ fn assert_live_delete(prepared: UndoRecording, committed: UndoRecording) {
         UndoRecording::Enabled => include_str!("delete-enabled.expect"),
         UndoRecording::Disabled => include_str!("delete-disabled.expect"),
     };
-    assert_eq!(print_value(&result), expected.trim_end());
+    assert_eq!(print_value(&result).into_lisp_text(), expected.trim_end());
 }
 
 fn anchor(buffer: &Buffer, position: usize) -> TextPositionAnchor {

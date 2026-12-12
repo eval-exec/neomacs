@@ -259,7 +259,7 @@ fn both_ways(ev: &mut Context, form: &str) -> (String, String) {
             let value = ev
                 .eval_str(form)
                 .unwrap_or_else(|err| panic!("{form}: {err:?}"));
-            crate::emacs_core::print_value(&value)
+            crate::emacs_core::print_value(&value).into_lisp_text()
         })
     };
     let off = run(ev, TextLineIndexMode::Off);

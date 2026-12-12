@@ -1571,7 +1571,7 @@ fn lisp_searches_follow_syntax_table_changes_with_the_filter_on() {
         with_dfa_mode(mode, || {
             let mut ev = crate::test_utils::new_context();
             let value = ev.eval_str(program).expect("program evaluates");
-            crate::emacs_core::print::print_value(&value)
+            crate::emacs_core::print::print_value(&value).into_lisp_text()
         })
     };
     reset_dfa_stats();
@@ -1639,7 +1639,7 @@ fn lisp_searches_over_syntax_table_properties_with_the_filter_on() {
         with_dfa_mode(mode, || {
             let mut ev = crate::test_utils::new_context();
             let value = ev.eval_str(program).expect("program evaluates");
-            crate::emacs_core::print::print_value(&value)
+            crate::emacs_core::print::print_value(&value).into_lisp_text()
         })
     };
     let off = run(DfaMode::Off);

@@ -168,7 +168,7 @@ fn assert_gnu_oracle(
     eval.redisplay_fn = Some(crate::emacs_core::eval::redisplay_painting(|_| {}));
     let neovm = eval.eval_str(form).expect("evaluate read-timer Lisp");
     assert_eq!(
-        crate::emacs_core::print_value(&neovm),
+        crate::emacs_core::print_value(&neovm).into_lisp_text(),
         expected.trim_end(),
         "NeoVM timer/preliminary redisplay order"
     );

@@ -186,7 +186,7 @@ fn overlay_put_prepends_new_properties_and_updates_in_place() {
         .unwrap();
     let plist = list.overlay_plist(overlay).unwrap();
     assert_eq!(
-        crate::emacs_core::print::print_value(&plist),
+        crate::emacs_core::print::print_value(&plist).into_lisp_text(),
         "(help-echo \"tip\" face italic)"
     );
 }

@@ -368,7 +368,7 @@ impl Evaluator<'_, '_> {
             .collect::<Result<Vec<_>, _>>()?;
         let items = stack
             .iter()
-            .map(|word| crate::emacs_core::print::print_value(&word.to_value()))
+            .map(|word| crate::emacs_core::print::print_value(&word.to_value()).into_lisp_text())
             .collect::<Vec<_>>();
         let printed_stack = if items.is_empty() {
             "nil".into()
@@ -427,16 +427,17 @@ impl Evaluator<'_, '_> {
             return Ok(crate::emacs_core::print::format_float(f64::from_bits(bits)));
         }
         if !matches!(self.read(value)?, Cell::Recipe(_)) {
-            return Ok(crate::emacs_core::print::print_value(&self.lisp(value)?));
+            return Ok(crate::emacs_core::print::print_value(&self.lisp(value)?).into_lisp_text());
         }
         match self.recipe_version(value)?.fields {
             RecipeFields::Number(_) => {
                 let number = self.recipe_number(value)?;
                 if !number.ready || number.word != marker() || !number.real_box.to_value().is_nil()
                 {
-                    Ok(crate::emacs_core::print::print_value(
-                        &number.real_box.to_value(),
-                    ))
+                    Ok(
+                        crate::emacs_core::print::print_value(&number.real_box.to_value())
+                            .into_lisp_text(),
+                    )
                 } else {
                     Ok(crate::emacs_core::print::format_float(f64::from_bits(
                         number.payload,
@@ -448,7 +449,9 @@ impl Evaluator<'_, '_> {
                     return Err(invalid("trace Cons cache"));
                 };
                 if !boxed.to_value().is_nil() {
-                    return Ok(crate::emacs_core::print::print_value(&boxed.to_value()));
+                    return Ok(
+                        crate::emacs_core::print::print_value(&boxed.to_value()).into_lisp_text()
+                    );
                 }
                 let car = self.recipe_print(fields.car, depth + 1)?;
                 let cdr = self.recipe_print(fields.cdr, depth + 1)?;

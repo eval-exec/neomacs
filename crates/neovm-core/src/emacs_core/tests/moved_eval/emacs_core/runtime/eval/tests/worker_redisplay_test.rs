@@ -77,14 +77,14 @@ fn a_worker_redisplay_runs_its_hooks_and_the_frontend_on_the_worker() {
     main.install_frontend_redisplay_painting(|_| record_frontend_pass());
     let value = main.eval_str(WORKER_REDISPLAY).unwrap();
     assert_eq!(
-        print_value(&value),
+        print_value(&value).into_lisp_text(),
         "t",
         "a worker's (redisplay t) returns t"
     );
     // The hook saw the worker's let-binding and current thread (GNU: the
     // worker's dynamic context), not main's.
     let seen = main.eval_str("r4-seen").unwrap();
-    assert_eq!(print_value(&seen), "((worker nil))");
+    assert_eq!(print_value(&seen).into_lisp_text(), "((worker nil))");
     // The frontend pass ran once, on the worker's OS thread.
     let runs = frontend_runs();
     assert_eq!(runs.len(), 1, "one frontend pass");
@@ -99,12 +99,12 @@ fn a_worker_redisplay_returns_before_its_hooks_while_main_redisplays() {
     main.install_frontend_redisplay_painting(|eval| {
         record_frontend_pass();
         let value = eval.eval_str(WORKER_REDISPLAY).unwrap();
-        assert_eq!(print_value(&value), "t");
+        assert_eq!(print_value(&value).into_lisp_text(), "t");
     });
     main.eval_str("(redisplay t)").unwrap();
     let seen = main.eval_str("r4-seen").unwrap();
     assert_eq!(
-        print_value(&seen),
+        print_value(&seen).into_lisp_text(),
         "((main t))",
         "only main's own redisplay ran the hook"
     );
@@ -115,7 +115,7 @@ fn a_worker_redisplay_returns_before_its_hooks_while_main_redisplays() {
     main.install_frontend_redisplay_painting(|_| record_frontend_pass());
     main.eval_str(WORKER_REDISPLAY).unwrap();
     let seen = main.eval_str("(car r4-seen)").unwrap();
-    assert_eq!(print_value(&seen), "(worker nil)");
+    assert_eq!(print_value(&seen).into_lisp_text(), "(worker nil)");
 }
 
 #[test]
@@ -141,7 +141,11 @@ fn a_worker_redisplay_returns_before_its_hooks_while_main_prepares() {
     prepare(&mut main, request).unwrap();
     main.redisplay_prepare_fn = Some(prepare);
     let seen = main.eval_str("r4-seen").unwrap();
-    assert_eq!(print_value(&seen), "nil", "the worker ran no hook");
+    assert_eq!(
+        print_value(&seen).into_lisp_text(),
+        "nil",
+        "the worker ran no hook"
+    );
     assert!(frontend_runs().is_empty(), "the worker drew nothing");
 }
 
@@ -251,7 +255,7 @@ fn main_returns_early_while_a_worker_is_parked_in_its_pre_redisplay_hook() {
     (reverse r5-log)))"#;
     let value = main.eval_str(form).unwrap();
     assert_eq!(
-        print_value(&value),
+        print_value(&value).into_lisp_text(),
         "(worker-pre (worker-parked t) (main-redisplay t) (worker-redisplay t))"
     );
 }
@@ -271,11 +275,11 @@ fn a_redisplay_left_by_a_throw_releases_the_marker() {
                  (redisplay t)))",
         )
         .unwrap();
-    assert_eq!(print_value(&thrown), "thrown");
+    assert_eq!(print_value(&thrown).into_lisp_text(), "thrown");
     main.eval_str(WORKER_REDISPLAY).unwrap();
     let seen = main.eval_str("(car r4-seen)").unwrap();
     assert_eq!(
-        print_value(&seen),
+        print_value(&seen).into_lisp_text(),
         "(worker nil)",
         "the marker was released"
     );
@@ -295,9 +299,9 @@ fn a_worker_redisplay_runs_its_hooks_under_the_gnu_policy() {
     )
     .unwrap();
     let value = main.eval_str(WORKER_REDISPLAY).unwrap();
-    assert_eq!(print_value(&value), "t");
+    assert_eq!(print_value(&value).into_lisp_text(), "t");
     let seen = main.eval_str("r4-args").unwrap();
-    assert_eq!(print_value(&seen), "((worker nil))");
+    assert_eq!(print_value(&seen).into_lisp_text(), "((worker nil))");
 }
 
 /// GNU `call_debugger` clears `redisplaying_p` (eval.c:301-305): a debugger
@@ -337,22 +341,25 @@ fn the_debugger_releases_the_redisplay_marker() {
         .eval_str("(catch 'top-level (redisplay t) 'finished)")
         .unwrap();
     assert_eq!(
-        print_value(&outcome),
+        print_value(&outcome).into_lisp_text(),
         "nil",
         "continuing after a nested redisplay must abort the outer pass to top-level"
     );
     assert_eq!(
-        print_value(&main.eval_str("r4-may-continue").unwrap()),
+        print_value(&main.eval_str("r4-may-continue").unwrap()).into_lisp_text(),
         "nil",
         "debugger-may-continue is nil when entered during redisplay"
     );
     let seen = main.eval_str("(reverse r4-seen)").unwrap();
     assert_eq!(
-        print_value(&seen),
+        print_value(&seen).into_lisp_text(),
         "((main t) (worker nil))",
         "the worker's redisplay ran its hook inside main's debugger"
     );
-    assert_eq!(print_value(&main.eval_str("r4-debugged").unwrap()), "t");
+    assert_eq!(
+        print_value(&main.eval_str("r4-debugged").unwrap()).into_lisp_text(),
+        "t"
+    );
 }
 
 fn enter_debugger(
@@ -432,7 +439,7 @@ fn main_debugger_abort_does_not_clear_parked_workers_active_transaction() {
               :active-after-join (r4-tx-active-p))))"#;
     let value = main.eval_str(form).unwrap();
     assert_eq!(
-        print_value(&value),
+        print_value(&value).into_lisp_text(),
         "(:outer nil :w-pre-calls 1 :w-active-after-drop t :active-after-join nil)",
         "main's unwound transaction must not clear the parked worker's active owner"
     );
@@ -470,13 +477,13 @@ fn a_recursive_edit_inside_main_redisplay_releases_the_marker() {
         .eval_str("(catch 'top-level (redisplay t) 'finished)")
         .unwrap();
     assert_eq!(
-        print_value(&outcome),
+        print_value(&outcome).into_lisp_text(),
         "nil",
         "dsafe__call must abort the interrupted outer pass to top-level after nested redisplay"
     );
     let seen = main.eval_str("(reverse r4-seen)").unwrap();
     assert_eq!(
-        print_value(&seen),
+        print_value(&seen).into_lisp_text(),
         "((main t) (worker nil))",
         "inside main's recursive edit the worker's redisplay ran its hook"
     );

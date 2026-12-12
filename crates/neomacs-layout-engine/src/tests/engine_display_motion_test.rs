@@ -1509,7 +1509,7 @@ fn small_vertical_motion_measures_only_the_needed_rows() {
     .expect("install the layout-query handler");
     let result = eval.eval_str("(progn (goto-char 2001) (let ((noninteractive nil)) (list (vertical-motion 1) (point) (vertical-motion -1) (point))))").unwrap();
     assert_eq!(
-        neovm_core::emacs_core::print::print_value(&result),
+        neovm_core::emacs_core::print::print_value(&result).into_lisp_text(),
         "(1 2005 -1 2001)"
     );
     let counts = counts.borrow();
@@ -1559,7 +1559,7 @@ fn small_backward_pixel_measurement_starts_with_bounded_rows() {
     .expect("install the layout-query handler");
     let result = eval.eval_str("(progn (goto-char 2001) (cdr (window-text-pixel-size nil '(2001 . -1) 2001 nil nil nil t)))").unwrap();
     assert_eq!(
-        neovm_core::emacs_core::print::print_value(&result),
+        neovm_core::emacs_core::print::print_value(&result).into_lisp_text(),
         "(16 1997)"
     );
     assert!(!counts.borrow().is_empty());
@@ -1596,12 +1596,12 @@ fn backward_pixel_measurement_uses_the_offscreen_rows_actual_height() {
     .expect("install the layout-query handler");
     let result = eval.eval_str("(list (mapcar (lambda (offset) (cdr (window-text-pixel-size nil (cons 5 offset) 5 nil nil nil t))) '(-1 -63 -64 -65)) (window-start) (point))").unwrap();
     assert_eq!(
-        neovm_core::emacs_core::print::print_value(&result),
+        neovm_core::emacs_core::print::print_value(&result).into_lisp_text(),
         "(((64 1) (64 1) (64 1) (64 1)) 5 5)"
     );
     let result = eval.eval_str("(progn (put-text-property 1 2 'display '(space :height 2)) (cdr (window-text-pixel-size nil '(5 . -1) 5 nil nil nil t)))").unwrap();
     assert_eq!(
-        neovm_core::emacs_core::print::print_value(&result),
+        neovm_core::emacs_core::print::print_value(&result).into_lisp_text(),
         "(32 1)"
     );
 }
@@ -1668,7 +1668,7 @@ fn backward_pixel_measurement_expands_past_wrapped_source_lines() {
         .eval_str("(cdr (window-text-pixel-size nil '(2002 . -1) 2002 nil nil nil t))")
         .unwrap();
     assert_eq!(
-        neovm_core::emacs_core::print::print_value(&result),
+        neovm_core::emacs_core::print::print_value(&result).into_lisp_text(),
         expected
     );
     // The same ambiguity occurs at a continuation boundary shared with the
@@ -1681,7 +1681,7 @@ fn backward_pixel_measurement_expands_past_wrapped_source_lines() {
         ))
         .unwrap();
     assert_eq!(
-        neovm_core::emacs_core::print::print_value(&result),
+        neovm_core::emacs_core::print::print_value(&result).into_lisp_text(),
         format!(
             "({} {})",
             preceding.y - earlier.y,
@@ -1739,7 +1739,7 @@ fn consecutive_scroll_commands_preserve_the_original_goal_past_short_rows() {
         )
         .expect("retain the original pixel goal across scroll commands");
     assert_eq!(
-        neovm_core::emacs_core::print::print_value(&result),
+        neovm_core::emacs_core::print::print_value(&result).into_lisp_text(),
         "((12 13) (14 19) (12 13) (1 6) (25 27))"
     );
 }
@@ -1779,7 +1779,7 @@ fn graphical_scrolling_honors_screen_position_and_scroll_margin() {
         )
         .expect("scroll policy");
     assert_eq!(
-        neovm_core::emacs_core::print::print_value(&result),
+        neovm_core::emacs_core::print::print_value(&result).into_lisp_text(),
         "((5 14) (5 13))"
     );
 }
@@ -1810,7 +1810,10 @@ fn motion_backtracking_does_not_reseat_inside_a_multiline_replacement() {
         (let ((noninteractive nil)) (list (vertical-motion 0) (point))))"#,
         )
         .expect("backtrack over replacement owner");
-    assert_eq!(neovm_core::emacs_core::print::print_value(&result), "(0 1)");
+    assert_eq!(
+        neovm_core::emacs_core::print::print_value(&result).into_lisp_text(),
+        "(0 1)"
+    );
 }
 
 #[test]
@@ -1915,7 +1918,7 @@ fn scrolling_restarts_after_fontification_moves_source_positions() {
             )
             .expect("scroll survives fontification");
         assert_eq!(
-            neovm_core::emacs_core::print::print_value(&result),
+            neovm_core::emacs_core::print::print_value(&result).into_lisp_text(),
             "(t 9 9)"
         );
     }
@@ -1945,7 +1948,7 @@ fn vertical_motion_resumes_after_a_preview_after_string_at_its_anchor() {
         )
         .unwrap();
     assert_eq!(
-        neovm_core::emacs_core::print::print_value(&result),
+        neovm_core::emacs_core::print::print_value(&result).into_lisp_text(),
         "(1 8 0 8 1 9 -1 1)"
     );
 }
@@ -1978,7 +1981,7 @@ fn measured_motion_distinguishes_overlay_insertions_from_replacements() {
                 (mapcar (lambda (n) (goto-char 10) (list (vertical-motion n) (point))) '(-1 -2 -3 -4 -5)))
               (delete-overlay overlay)))) '(before-string after-string)))"#).expect("motion through overlay insertions");
     assert_eq!(
-        neovm_core::emacs_core::print::print_value(&result),
+        neovm_core::emacs_core::print::print_value(&result).into_lisp_text(),
         "((((0 1) (1 5) (2 6) (3 10) (3 10) (3 10)) ((-1 6) (-2 5) (-3 1) (-4 1) (-5 1))) (((0 1) (2 2) (3 5) (4 6) (5 10) (5 10)) ((-1 6) (-2 5) (-3 2) (-4 2) (-5 1))))"
     );
 }
@@ -2013,7 +2016,7 @@ fn measured_motion_reaches_an_invisible_accessible_beginning() {
         )
         .expect("back past beginning");
     assert_eq!(
-        neovm_core::emacs_core::print::print_value(&result),
+        neovm_core::emacs_core::print::print_value(&result).into_lisp_text(),
         "(-25 1)"
     );
 }
@@ -2059,7 +2062,7 @@ fn page_scrolling_back_to_a_tall_row_keeps_point_in_the_new_viewport() {
         )
         .expect("back over tall row");
     assert_eq!(
-        neovm_core::emacs_core::print::print_value(&result),
+        neovm_core::emacs_core::print::print_value(&result).into_lisp_text(),
         "(1 1 0)"
     );
     display.layout_frame_rust(&mut eval, frame);
@@ -2072,7 +2075,7 @@ fn page_scrolling_back_to_a_tall_row_keeps_point_in_the_new_viewport() {
         )
         .expect("stay at beginning after redisplay");
     assert_eq!(
-        neovm_core::emacs_core::print::print_value(&result),
+        neovm_core::emacs_core::print::print_value(&result).into_lisp_text(),
         "(at-start 1 1)"
     );
 }
@@ -2119,7 +2122,7 @@ fn scrolling_promotes_a_bottom_clipped_point_row_before_pixel_scrolling() {
     // GNU window_scroll_pixel_based first moves start to the clipped point
     // row, keeping point; only the next scroll changes its pixel offset.
     assert_eq!(
-        neovm_core::emacs_core::print::print_value(&result),
+        neovm_core::emacs_core::print::print_value(&result).into_lisp_text(),
         "((9 9 0) 9 9 t)"
     );
 }
@@ -2167,7 +2170,7 @@ fn page_scrolling_a_tall_first_row_uses_pixels_and_returns_to_the_same_viewport(
         )
         .expect("page inside a tall row and back");
     assert_eq!(
-        neovm_core::emacs_core::print::print_value(&result),
+        neovm_core::emacs_core::print::print_value(&result).into_lisp_text(),
         "((1 t) 1 0 1)"
     );
 }
@@ -2245,7 +2248,7 @@ fn page_scroll_reaching_zv_without_final_newline_signals_end_of_buffer() {
         )
         .expect("page scrolls towards ZV");
     assert_eq!(
-        neovm_core::emacs_core::print::print_value(&result),
+        neovm_core::emacs_core::print::print_value(&result).into_lisp_text(),
         "((end-of-buffer end-of-buffer 5 5) (end-of-buffer 1 1) (end-of-buffer 1 1) \
          (end-of-buffer 1 1) (end-of-buffer 5 5) (moved 161 165))"
     );
@@ -2284,7 +2287,7 @@ fn page_scroll_reaching_a_partially_visible_final_row_keeps_gnu_vscroll() {
     // vscroll disabled, then :6634-6674 moves point to the EOF iterator.
     // Once the bottom is visible, another forward page signals instead.
     assert_eq!(
-        neovm_core::emacs_core::print::print_value(&result),
+        neovm_core::emacs_core::print::print_value(&result).into_lisp_text(),
         "(moved 5 6 t end-of-buffer)"
     );
 }
@@ -2321,7 +2324,7 @@ fn page_scroll_final_row_accounts_for_an_existing_pixel_offset() {
     // GNU assigns the current clipped excess to vscroll, rather than
     // adding it to the old offset (window.c:6549-6550).
     assert_eq!(
-        neovm_core::emacs_core::print::print_value(&result),
+        neovm_core::emacs_core::print::print_value(&result).into_lisp_text(),
         "((5 6 t) 5 6 32)"
     );
 }
@@ -2364,7 +2367,7 @@ fn vertical_motion_measures_replacements_outside_the_presented_viewport() {
         )
         .expect("offscreen motion");
     assert_eq!(
-        neovm_core::emacs_core::print::print_value(&result),
+        neovm_core::emacs_core::print::print_value(&result).into_lisp_text(),
         "(3 211 1)"
     );
     assert_eq!(
@@ -2380,7 +2383,10 @@ fn vertical_motion_measures_replacements_outside_the_presented_viewport() {
         (let ((noninteractive nil)) (list (vertical-motion 0) (point))))"#,
         )
         .expect("zero motion at a replacement following a buffer newline");
-    assert_eq!(neovm_core::emacs_core::print::print_value(&zero), "(0 201)");
+    assert_eq!(
+        neovm_core::emacs_core::print::print_value(&zero).into_lisp_text(),
+        "(0 201)"
+    );
 }
 
 #[test]
@@ -2415,7 +2421,7 @@ fn vertical_motion_leaves_a_wrapped_replacement_before_taking_another_step() {
         )
         .expect("motion leaves a wrapped replacement");
     assert_eq!(
-        neovm_core::emacs_core::print::print_value(&result),
+        neovm_core::emacs_core::print::print_value(&result).into_lisp_text(),
         "((0 5) (2 2) (3 5))"
     );
 }
@@ -2460,7 +2466,7 @@ fn vertical_motion_remeasures_display_rows_after_a_display_property_change() {
     // The column-only scanner swallows the display-string newline and lands
     // at 10 instead. Changing point must not publish a speculative viewport.
     assert_eq!(
-        neovm_core::emacs_core::print::print_value(&result),
+        neovm_core::emacs_core::print::print_value(&result).into_lisp_text(),
         "(2 6 1)"
     );
     assert_eq!(
@@ -2484,7 +2490,10 @@ fn vertical_motion_remeasures_display_rows_after_a_display_property_change() {
             "(progn (goto-char 1) (let ((noninteractive nil)) (list (vertical-motion 0) (point))))",
         )
         .expect("start of a row occupied by a replacement");
-    assert_eq!(neovm_core::emacs_core::print::print_value(&zero), "(0 5)");
+    assert_eq!(
+        neovm_core::emacs_core::print::print_value(&zero).into_lisp_text(),
+        "(0 5)"
+    );
     let multi_line = eval
         .eval_str(
             r#"(progn
@@ -2497,7 +2506,7 @@ fn vertical_motion_remeasures_display_rows_after_a_display_property_change() {
         )
         .expect("motion across multiple display-string newlines");
     assert_eq!(
-        neovm_core::emacs_core::print::print_value(&multi_line),
+        neovm_core::emacs_core::print::print_value(&multi_line).into_lisp_text(),
         "((0 5) (2 5) (3 6) (4 10) (4 10))"
     );
     let backward = eval
@@ -2510,7 +2519,7 @@ fn vertical_motion_remeasures_display_rows_after_a_display_property_change() {
         )
         .expect("backward motion keeps physical display-row distances");
     assert_eq!(
-        neovm_core::emacs_core::print::print_value(&backward),
+        neovm_core::emacs_core::print::print_value(&backward).into_lisp_text(),
         "((-1 6) (-2 5) (-3 1) (-4 1) (-4 1))"
     );
     let mixed_row_goals = eval
@@ -2525,7 +2534,7 @@ fn vertical_motion_remeasures_display_rows_after_a_display_property_change() {
         )
         .expect("goal column cannot return inside a replacement just left");
     assert_eq!(
-        neovm_core::emacs_core::print::print_value(&mixed_row_goals),
+        neovm_core::emacs_core::print::print_value(&mixed_row_goals).into_lisp_text(),
         "((1 5) (1 5) (1 5) (1 5))"
     );
     let mixed_row_zero = eval
@@ -2538,7 +2547,7 @@ fn vertical_motion_remeasures_display_rows_after_a_display_property_change() {
         )
         .expect("zero motion at the buffer text following a replacement");
     assert_eq!(
-        neovm_core::emacs_core::print::print_value(&mixed_row_zero),
+        neovm_core::emacs_core::print::print_value(&mixed_row_zero).into_lisp_text(),
         "((0 5) (0 5) (0 5) (0 5))"
     );
 }
@@ -2577,7 +2586,7 @@ fn vertical_motion_counts_measured_rows_at_accessible_boundaries() {
     // GNU counts the rendered replacement newline in both directions, even
     // when fewer rows remain than were requested.
     assert_eq!(
-        neovm_core::emacs_core::print::print_value(&result),
+        neovm_core::emacs_core::print::print_value(&result).into_lisp_text(),
         "((3 10) (-3 1))"
     );
     let goal = eval
@@ -2589,7 +2598,10 @@ fn vertical_motion_counts_measured_rows_at_accessible_boundaries() {
                    (list (vertical-motion '(2 . -4)) (point))))"#,
         )
         .expect("goal column at the accessible beginning");
-    assert_eq!(neovm_core::emacs_core::print::print_value(&goal), "(-3 3)");
+    assert_eq!(
+        neovm_core::emacs_core::print::print_value(&goal).into_lisp_text(),
+        "(-3 3)"
+    );
 }
 
 #[test]
@@ -2619,7 +2631,7 @@ fn vertical_motion_does_not_treat_measured_viewport_edges_as_buffer_boundaries()
         )
         .expect("motion beyond measured rows");
     assert_eq!(
-        neovm_core::emacs_core::print::print_value(&result),
+        neovm_core::emacs_core::print::print_value(&result).into_lisp_text(),
         "((-20 101) (20 301) 201)"
     );
 }
@@ -2652,7 +2664,7 @@ fn vertical_motion_preserves_a_labeled_accessible_region_during_measurement() {
         )
         .expect("motion within a labeled restriction");
     assert_eq!(
-        neovm_core::emacs_core::print::print_value(&result),
+        neovm_core::emacs_core::print::print_value(&result).into_lisp_text(),
         "(5 7 1 7)"
     );
 }
@@ -2710,7 +2722,7 @@ fn scrolling_places_a_point_past_the_right_margin_on_the_truncated_row() {
         )
         .expect("scroll with a point past the right margin of a truncated line");
     assert_eq!(
-        neovm_core::emacs_core::print::print_value(&result),
+        neovm_core::emacs_core::print::print_value(&result).into_lisp_text(),
         "(1 2500)"
     );
 }
@@ -2766,7 +2778,7 @@ fn vertical_motion_reaches_the_end_of_a_truncated_line() {
     // reaches that empty line.  Before the row lookup learned the overflow rule,
     // the zero-line probe signalled instead of answering.
     assert_eq!(
-        neovm_core::emacs_core::print::print_value(&result),
+        neovm_core::emacs_core::print::print_value(&result).into_lisp_text(),
         "((1 302) (0 1) (1 302))"
     );
 }
@@ -2808,7 +2820,7 @@ fn graphical_posn_queries_follow_live_scroll_before_presentation() {
         let value = eval.eval_str(
             "(let ((noninteractive nil)) (list (nth 1 (posn-at-x-y 0 100 (selected-window))) (nth 2 (posn-at-point 881))))",
         ).unwrap();
-        neovm_core::emacs_core::print::print_value(&value)
+        neovm_core::emacs_core::print::print_value(&value).into_lisp_text()
     };
     let old = observe(&mut eval);
     eval.eval_str("(progn (set-window-start nil 721 t) (set-window-vscroll nil 14 t))")
@@ -2818,7 +2830,7 @@ fn graphical_posn_queries_follow_live_scroll_before_presentation() {
         .eval_str("(list (window-start) (window-vscroll nil t) (point))")
         .unwrap();
     assert_eq!(
-        neovm_core::emacs_core::print::print_value(&positions),
+        neovm_core::emacs_core::print::print_value(&positions).into_lisp_text(),
         "(721 14 881)"
     );
     display.layout_frame_rust(&mut eval, frame);
@@ -3633,7 +3645,7 @@ fn bounded_gui_rows_preserve_lisp_vertical_motion() {
         )
         .unwrap();
     assert_eq!(
-        neovm_core::emacs_core::print::print_value(&result),
+        neovm_core::emacs_core::print::print_value(&result).into_lisp_text(),
         "(1 44 -1 31)"
     );
     let requests = requests.borrow();
@@ -4897,7 +4909,7 @@ fn centered_cursor_samples(maximum_scroll_margin: f64) -> Vec<(i64, i64)> {
         let sample = eval
             .eval_str("(list (line-number-at-pos (point)) (line-number-at-pos (window-start)))")
             .unwrap();
-        let printed = neovm_core::emacs_core::print::print_value(&sample);
+        let printed = neovm_core::emacs_core::print::print_value(&sample).into_lisp_text();
         let inner = printed
             .strip_prefix('(')
             .and_then(|rest| rest.strip_suffix(')'))
@@ -5977,7 +5989,7 @@ fn display_line_numbers_inline_overlay_and_prefix_match_painted_glyph_x() {
                     painted_semi_x,
                 ))
                 .expect("posn check");
-            let printed = neovm_core::emacs_core::print::print_value(&check);
+            let printed = neovm_core::emacs_core::print::print_value(&check).into_lisp_text();
             assert!(
                 printed.starts_with("(t t t t t t "),
                 "line {ln} (point_on_target={point_on_target}) mismatch vs painted semi_x={painted_semi_x}: {printed}"
@@ -7246,7 +7258,7 @@ fn hscroll_retains_hidden_control_character_cursor_authority() {
             )
             .unwrap();
         assert_eq!(
-            neovm_core::emacs_core::print::print_value(&result),
+            neovm_core::emacs_core::print::print_value(&result).into_lisp_text(),
             format!("(t {})", -3 * column_width),
         );
     }
@@ -7320,7 +7332,7 @@ fn hscroll_keeps_a_split_control_characters_first_owned_query_position() {
                 )
                 .unwrap();
             assert_eq!(
-                neovm_core::emacs_core::print::print_value(&actual),
+                neovm_core::emacs_core::print::print_value(&actual).into_lisp_text(),
                 format!("(t {})", expected_columns * column_width),
                 "retained geometry must use the first owned primitive, lnum={line_numbers}",
             );
@@ -8934,7 +8946,7 @@ fn vertical_motion_after_point_move_reuses_fresh_viewport_snapshot_zero_queries(
                      (list n (line-number-at-pos))))",
             )
             .expect("vertical-motion after point move");
-        visited_lines.push(neovm_core::emacs_core::print::print_value(&moved));
+        visited_lines.push(neovm_core::emacs_core::print::print_value(&moved).into_lisp_text());
     }
     assert_eq!(
         visited_lines,

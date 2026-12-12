@@ -6220,7 +6220,10 @@ fn find_file_ascii_without_newline_keeps_gnu_default_utf8_unix_eol() {
         ))
         .expect("visit no-newline ASCII file");
 
-    assert_eq!(format!("{result}"), "(utf-8-unix utf-8-unix 0)");
+    assert_eq!(
+        crate::emacs_core::print::print_value(&result).into_lisp_text(),
+        "(utf-8-unix utf-8-unix 0)"
+    );
 }
 
 /// An ASCII `.el` file with LF evidence is decoded as `utf-8-unix`, then GNU's
@@ -6256,7 +6259,10 @@ fn find_file_ascii_elisp_with_newline_publishes_prefer_utf8_unix_coding() {
         ))
         .expect("visit newline-terminated ASCII file");
 
-    assert_eq!(format!("{result}"), "(prefer-utf-8-unix prefer-utf-8-unix)");
+    assert_eq!(
+        crate::emacs_core::print::print_value(&result).into_lisp_text(),
+        "(prefer-utf-8-unix prefer-utf-8-unix)"
+    );
 }
 
 #[cfg(unix)]

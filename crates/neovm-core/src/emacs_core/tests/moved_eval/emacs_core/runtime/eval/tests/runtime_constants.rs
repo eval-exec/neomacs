@@ -5,7 +5,7 @@ use crate::emacs_core::print::print_value;
 fn p6_make_byte_code_keeps_hash_literal_shaped_constant_verbatim() {
     let mut context = crate::test_utils::new_context();
     let result = context.eval_str(r#"(let* ((constant '(make-hash-table-from-literal '(hash-table))) (constants (vector constant)) (function (make-byte-code 0 "\300\207" constants 1))) (list (eq (funcall function) constant) (equal (aref function 2) constants)))"#).unwrap();
-    assert_eq!(print_value(&result), "(t t)");
+    assert_eq!(print_value(&result).into_lisp_text(), "(t t)");
 }
 
 #[test]

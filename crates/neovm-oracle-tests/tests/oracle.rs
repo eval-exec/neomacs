@@ -166,6 +166,9 @@ mod oracle_mode_line_flow;
 #[path = "oracle_mode_line_live_spine.rs"]
 mod oracle_mode_line_live_spine;
 
+#[path = "oracle_redisplay_messages_nw.rs"]
+mod oracle_redisplay_messages_nw;
+
 #[path = "oracle_network_interface_info.rs"]
 mod oracle_network_interface_info;
 

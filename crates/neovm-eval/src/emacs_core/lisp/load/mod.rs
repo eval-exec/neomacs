@@ -43,6 +43,16 @@ impl BootstrapError {
         Self { message }
     }
 
+    /// Own the full printed diagnostic; this is the fatal-error sink.
+    ///
+    /// The only conversion from `LispPrinted` to the stored host text happens
+    /// here, at the named sink, not at the call sites.
+    pub(crate) fn from_printed(printed: crate::emacs_core::print::LispPrinted) -> Self {
+        Self {
+            message: printed.into_lisp_text(),
+        }
+    }
+
     /// The diagnostic rendered while the failing evaluator's heap was alive.
     pub fn message(&self) -> &str {
         &self.message
@@ -59,7 +69,7 @@ impl std::error::Error for BootstrapError {}
 
 /// Render an evaluator error while its heap is alive and own the result.
 fn bootstrap_error_in_state(eval: &super::eval::Context, err: &EvalError) -> BootstrapError {
-    BootstrapError::rendered(format_eval_error_in_state(eval, err))
+    BootstrapError::from_printed(format_eval_error_in_state(eval, err))
 }
 
 fn load_string_text(value: &Value) -> Option<String> {
@@ -335,8 +345,11 @@ pub(crate) fn format_value_for_error(v: &Value) -> String {
 }
 
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn format_eval_error_in_state(eval: &super::eval::Context, err: &EvalError) -> String {
-    match err {
+pub(crate) fn format_eval_error_in_state(
+    eval: &super::eval::Context,
+    err: &EvalError,
+) -> crate::emacs_core::print::LispPrinted {
+    let text = match err {
         EvalError::Signal {
             symbol,
             data,
@@ -344,11 +357,12 @@ pub(crate) fn format_eval_error_in_state(eval: &super::eval::Context, err: &Eval
             ..
         } => {
             let payload = if let Some(raw) = raw_data {
-                crate::emacs_core::print::print_value_in_state(eval, raw)
+                crate::emacs_core::print::print_value_in_state(eval, raw).into_lisp_text()
             } else if data.is_empty() {
                 "nil".to_string()
             } else {
                 crate::emacs_core::print::print_value_in_state(eval, &Value::list(data.clone()))
+                    .into_lisp_text()
             };
             format!(
                 "({} {})",
@@ -358,11 +372,12 @@ pub(crate) fn format_eval_error_in_state(eval: &super::eval::Context, err: &Eval
         }
         EvalError::UncaughtThrow { tag, value, .. } => format!(
             "(throw {} {})",
-            crate::emacs_core::print::print_value_in_state(eval, tag),
-            crate::emacs_core::print::print_value_in_state(eval, value),
+            crate::emacs_core::print::print_value_in_state(eval, tag).as_lisp_text(),
+            crate::emacs_core::print::print_value_in_state(eval, value).as_lisp_text(),
         ),
         EvalError::Shutdown(request) => format!("(kill-emacs {})", request.exit_code),
-    }
+    };
+    crate::emacs_core::print::LispPrinted::from_printer(text)
 }
 
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
@@ -431,45 +446,37 @@ fn log_streaming_load_form_error(
         })
         .collect();
     if !bt_frames.is_empty() {
-        // Bounds that keep the logged backtrace readable.
-        const MAX_BACKTRACE_FRAMES: usize = 20; // frames before the rest is summarized
-        const MAX_ARGS_PER_FRAME: usize = 4; // args shown per frame
-        const MAX_ARG_CHARS: usize = 40; // chars per arg before truncation
-        const ELLIPSIS: &str = "...";
+        use super::print::backtrace_budget::{
+            BacktraceByteBudget, FRAME_ELLIPSIS, MAX_ARGS, MAX_FRAMES, cap_backtrace_text,
+        };
         tracing::error!("  Lisp backtrace:");
+        let mut budget = BacktraceByteBudget::new();
         for (j, (function, frame_args)) in bt_frames.iter().enumerate() {
-            let func_name = super::print::print_value(function);
+            if j >= MAX_FRAMES {
+                let more = format!("    ... ({} more frames)", bt_frames.len() - j);
+                if budget.try_line(&more) {
+                    tracing::error!("{more}");
+                }
+                break;
+            }
+            let func_name =
+                cap_backtrace_text(&super::print::diagnostic_repr(function).to_string());
             let args = eval.backtrace_args_values(frame_args);
             let args_str = args
                 .iter()
-                .take(MAX_ARGS_PER_FRAME)
-                .map(|a| {
-                    // A longer arg is shown as its first (MAX_ARG_CHARS - ELLIPSIS) chars
-                    // plus ELLIPSIS, so the displayed width never exceeds MAX_ARG_CHARS.
-                    // Count and truncate by CHARACTERS, never bytes: a printed arg can
-                    // contain multi-byte UTF-8 (e.g. a bytecode/raw-byte string prints
-                    // with `�`), so a byte slice would panic ("not a char boundary")
-                    // when the cut lands inside a multi-byte char.
-                    let s = super::print::print_value(a);
-                    if s.chars().count() > MAX_ARG_CHARS {
-                        let kept: String = s.chars().take(MAX_ARG_CHARS - ELLIPSIS.len()).collect();
-                        format!("{kept}{ELLIPSIS}")
-                    } else {
-                        s
-                    }
-                })
+                .take(MAX_ARGS)
+                .map(|a| cap_backtrace_text(&super::print::diagnostic_repr(a).to_string()))
                 .collect::<Vec<_>>()
                 .join(" ");
-            let ellipsis = if args.len() > MAX_ARGS_PER_FRAME {
-                " ..."
-            } else {
-                ""
-            };
-            tracing::error!("    {j}: ({func_name} {args_str}{ellipsis})");
-            if j >= MAX_BACKTRACE_FRAMES {
-                tracing::error!("    ... ({} more frames)", bt_frames.len() - j - 1);
+            let ellipsis = if args.len() > MAX_ARGS { " ..." } else { "" };
+            let line = format!("    {j}: ({func_name} {args_str}{ellipsis})");
+            if !budget.try_line(&line) {
+                if budget.try_line(FRAME_ELLIPSIS) {
+                    tracing::error!("{FRAME_ELLIPSIS}");
+                }
                 break;
             }
+            tracing::error!("{line}");
         }
     }
 }
@@ -1828,7 +1835,7 @@ pub(crate) fn eager_expand_toplevel_forms(
         }
         Err(e) => {
             // Building an image: use the one-level-expanded form.
-            let form_str = super::print::print_value(&val);
+            let form_str = super::print::diagnostic_repr(&val).to_string();
             let form_preview: String = form_str.chars().take(200).collect();
             tracing::debug!("eager_expand step3 failed: {e:?} form={form_preview}");
             val
@@ -1844,7 +1851,7 @@ pub(crate) fn eager_expand_toplevel_forms(
         } else {
             "<atom>"
         };
-        let form_str = super::print::print_value(&val);
+        let form_str = super::print::diagnostic_repr(&val).to_string();
         let form_preview: String = form_str.chars().take(200).collect();
         tracing::warn!(
             "eager_expand step3 (full-expand) took {d3:.2?} head={head} form={form_preview}"
@@ -6849,12 +6856,16 @@ pub fn bootstrap_evaluator_for_loadup(
                 if matches!(e, EvalError::Shutdown(_)) {
                     tracing::info!("loadup.el completed (kill-emacs after dump)");
                 } else {
+                    tracing::error!(
+                        "loadup.el failed: {}",
+                        crate::emacs_core::print::diagnostic_eval_error(&e)
+                    );
                     let rendered = format_eval_error_in_state(&eval, &e);
-                    tracing::error!("loadup.el failed: {rendered}");
                     maybe_trace_bootstrap_step(format!(
-                        "create_bootstrap_evaluator_with_features: loadup-failed={rendered}"
+                        "create_bootstrap_evaluator_with_features: loadup-failed={}",
+                        crate::emacs_core::print::diagnostic_eval_error(&e)
                     ));
-                    return Err(BootstrapError::rendered(rendered));
+                    return Err(BootstrapError::from_printed(rendered));
                 }
             }
         }
@@ -6945,9 +6956,12 @@ pub fn runtime_startup_evaluator_at_path(
     if let Err(err) = apply_runtime_startup_state(&mut eval) {
         // Render while the evaluator heap is still alive: the caller's
         // cleanup purges the heap, leaving the signal payload unprintable.
+        tracing::error!(
+            "runtime startup after bootstrap failed: {}",
+            crate::emacs_core::print::diagnostic_eval_error(&err)
+        );
         let rendered = format_eval_error_in_state(&eval, &err);
-        tracing::error!("runtime startup after bootstrap failed: {rendered}");
-        return Err(BootstrapError::rendered(rendered));
+        return Err(BootstrapError::from_printed(rendered));
     }
     maybe_run_after_pdump_load_hook(&mut eval);
 
@@ -7254,9 +7268,12 @@ pub fn bootstrap_evaluator_cached_at_path(
         match finalize_cached_bootstrap_eval(eval, project_root, RuntimeImageRole::Bootstrap) {
             Ok(()) => Ok(()),
             Err(err) => {
+                tracing::error!(
+                    "{context}: {}",
+                    crate::emacs_core::print::diagnostic_eval_error(&err)
+                );
                 let rendered = format_eval_error_in_state(eval, &err);
-                tracing::error!("{context}: {rendered}");
-                Err(BootstrapError::rendered(rendered))
+                Err(BootstrapError::from_printed(rendered))
             }
         }
     }

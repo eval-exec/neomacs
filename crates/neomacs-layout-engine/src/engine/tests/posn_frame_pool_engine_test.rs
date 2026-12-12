@@ -108,7 +108,7 @@ fn accepted_terminal_frame_pool_answers_a_split_child_before_redisplay() {
         assert_eq!(fields.len(), 10);
         assert_eq!(fields[0].as_window_id(), Some(child.0));
         assert_eq!(
-            neovm_core::emacs_core::print::print_value(&fields[9]),
+            neovm_core::emacs_core::print::print_value(&fields[9]).into_lisp_text(),
             expected,
             "GNU accepted frame-pool numeric cells at ({x}, {y})"
         );
@@ -243,11 +243,11 @@ fn accepted_terminal_frame_pool_fallback_reads_eob_iterator_cell_before_reported
         assert_eq!(fields.len(), 10);
         assert_eq!(fields[0].as_window_id(), Some(child.0));
         assert_eq!(
-            neovm_core::emacs_core::print::print_value(&fields[5]),
+            neovm_core::emacs_core::print::print_value(&fields[5]).into_lisp_text(),
             expected_point
         );
         assert_eq!(
-            neovm_core::emacs_core::print::print_value(&fields[9]),
+            neovm_core::emacs_core::print::print_value(&fields[9]).into_lisp_text(),
             expected_extent,
             "GNU fallback current-matrix extent at ({x}, {y})"
         );

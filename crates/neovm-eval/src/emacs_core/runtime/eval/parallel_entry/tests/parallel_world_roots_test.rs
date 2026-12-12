@@ -31,7 +31,7 @@ fn eval_printed(ctx: &mut Context, code: &str) -> String {
     let val = ctx
         .eval_str(code)
         .unwrap_or_else(|err| panic!("eval failed for `{code}`: {err:?}"));
-    print_value(&val)
+    print_value(&val).into_lisp_text()
 }
 
 /// Focused UAF regression row:
@@ -282,7 +282,7 @@ fn parallel_era_gc_roots_all_six_shared_registries_and_global_dispatch_tables() 
             reg.terminals.clear();
             reg.creation_order.clear();
         }
-        assert_eq!(print_value(&out_val), "(charset-ok . 202)");
+        assert_eq!(print_value(&out_val).into_lisp_text(), "(charset-ok . 202)");
 
         // Verify 1 (ccl_registry): stored vector survived intact.
         {
@@ -294,7 +294,7 @@ fn parallel_era_gc_roots_all_six_shared_registries_and_global_dispatch_tables() 
             assert_eq!(roots.len(), ccl_before.len());
             let mut saw_probe = false;
             for v in roots {
-                if print_value(&v) == "[1 2 3 4]" {
+                if print_value(&v).into_lisp_text() == "[1 2 3 4]" {
                     saw_probe = true;
                 }
             }
@@ -314,14 +314,17 @@ fn parallel_era_gc_roots_all_six_shared_registries_and_global_dispatch_tables() 
                 .and_then(|m| m.get(&LFaceAttr::Foreground))
                 .copied()
                 .expect("font_registry override present");
-            assert_eq!(print_value(&stored), "(font-ok . 404)");
+            assert_eq!(print_value(&stored).into_lisp_text(), "(font-ok . 404)");
         }
 
         // Verify 5 (file_notify_registry): stored callback cons and path string survived intact.
         {
             let mut roots = Vec::new();
             collect_file_notify_registry_gc_roots(&ctx.file_notify_registry, &mut roots);
-            let printed: Vec<String> = roots.iter().map(print_value).collect();
+            let printed: Vec<String> = roots
+                .iter()
+                .map(|value| print_value(value).into_lisp_text())
+                .collect();
             assert!(
                 printed.iter().any(|s| s == "(fn-cb-ok . 606)"),
                 "file_notify callback cons must survive parallel-era GC (got {printed:?})"
@@ -339,7 +342,7 @@ fn parallel_era_gc_roots_all_six_shared_registries_and_global_dispatch_tables() 
                 .as_ref()
                 .expect("dynamic_module entry present")
                 .value();
-            assert_eq!(print_value(&stored), "(dynmod-ok . 707)");
+            assert_eq!(print_value(&stored).into_lisp_text(), "(dynmod-ok . 707)");
         }
         ctx.dynamic_module_registry.borrow_mut()[dynmod_slot] = None;
         drop(dynmod_tag);
@@ -359,7 +362,7 @@ fn parallel_era_gc_roots_all_six_shared_registries_and_global_dispatch_tables() 
             assert!(
                 dead_got.is_nil(),
                 "unrooted negative-control symbol must be swept from weak-key table during parallel-era GC (got {})",
-                print_value(&dead_got)
+                print_value(&dead_got).into_lisp_text()
             );
             let menu_got = ctx
                 .apply(
@@ -368,7 +371,7 @@ fn parallel_era_gc_roots_all_six_shared_registries_and_global_dispatch_tables() 
                 )
                 .expect("gethash menu_sym");
             assert_eq!(
-                print_value(&menu_got),
+                print_value(&menu_got).into_lisp_text(),
                 "(88 . menu-bar-live)",
                 "native_menu_bar_dispatch uninterned symbol must stay marked in weak-key table across parallel-era GC"
             );
@@ -379,7 +382,7 @@ fn parallel_era_gc_roots_all_six_shared_registries_and_global_dispatch_tables() 
                 )
                 .expect("gethash tool_sym");
             assert_eq!(
-                print_value(&tool_got),
+                print_value(&tool_got).into_lisp_text(),
                 "(99 . tool-bar-live)",
                 "native_tool_bar_dispatch uninterned symbol must stay marked in weak-key table across parallel-era GC"
             );

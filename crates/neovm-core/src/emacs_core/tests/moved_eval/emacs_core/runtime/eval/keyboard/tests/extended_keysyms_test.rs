@@ -73,20 +73,20 @@ fn extended_keysym_transport_reaches_the_bound_command() {
             .eval_str("(setq issue398-sequence (read-key-sequence nil))")
             .unwrap_or_else(|error| panic!("{name}: {error:?}"));
         assert_eq!(
-            crate::emacs_core::print_value(&read),
+            crate::emacs_core::print_value(&read).into_lisp_text(),
             format!("[{name}]"),
             "{name}: frontend channel must deliver the symbolic sequence"
         );
         let binding = eval.eval_str("(key-binding issue398-sequence)").unwrap();
         assert_eq!(
-            crate::emacs_core::print_value(&binding),
+            crate::emacs_core::print_value(&binding).into_lisp_text(),
             "issue398-record-key"
         );
         eval.eval_str("(execute-kbd-macro issue398-sequence)")
             .unwrap_or_else(|error| panic!("{name}: {error:?}"));
         let recorded = eval.eval_str("(car issue398-recorded)").unwrap();
         assert_eq!(
-            crate::emacs_core::print_value(&recorded),
+            crate::emacs_core::print_value(&recorded).into_lisp_text(),
             format!("({name} [{name}])"),
             "{name}: transport must invoke the independently named binding"
         );
@@ -124,14 +124,20 @@ fn extended_keysym_transport_retains_command_modifiers() {
     let read = eval
         .eval_str("(setq issue398-sequence (read-key-sequence nil))")
         .unwrap();
-    assert_eq!(crate::emacs_core::print_value(&read), "[C-S-f13]");
+    assert_eq!(
+        crate::emacs_core::print_value(&read).into_lisp_text(),
+        "[C-S-f13]"
+    );
     let binding = eval.eval_str("(key-binding issue398-sequence)").unwrap();
     assert_eq!(
-        crate::emacs_core::print_value(&binding),
+        crate::emacs_core::print_value(&binding).into_lisp_text(),
         "issue398-modified-command"
     );
     eval.eval_str("(execute-kbd-macro issue398-sequence)")
         .unwrap();
     let recorded = eval.eval_str("issue398-modified").unwrap();
-    assert_eq!(crate::emacs_core::print_value(&recorded), "C-S-f13");
+    assert_eq!(
+        crate::emacs_core::print_value(&recorded).into_lisp_text(),
+        "C-S-f13"
+    );
 }

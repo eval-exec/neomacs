@@ -9,6 +9,7 @@ fn answer(source: &str) -> String {
             .eval_str(source)
             .expect("GNU-backed form must succeed"),
     )
+    .into_lisp_text()
 }
 
 #[test]
@@ -113,6 +114,6 @@ fn p6_dynamic_formals_root_detached_cursor_through_watcher_gc() {
     // that suffix through the callback. Binding after the callback must read
     // the mutated third name. Bvarref2/Breturn (bytecode.c:84,209,627-645,892)
     // return that argument through its new formal name.
-    assert_eq!(print_value(&result), "(33 (p6-watcher-a))");
+    assert_eq!(print_value(&result).into_lisp_text(), "(33 (p6-watcher-a))");
     assert!(context.gc_count_for_test() > collections_before);
 }

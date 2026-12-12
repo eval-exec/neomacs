@@ -63,7 +63,7 @@ fn p6_pdump_round_trip_preserves_mapped_and_descriptor_parameter_modes() {
         )
         .unwrap();
     assert_eq!(
-        print_value(&result),
+        print_value(&result).into_lisp_text(),
         "(65537 42 -1 (0 . 4294967296) 7 22 33)"
     );
 }

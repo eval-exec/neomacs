@@ -3533,9 +3533,9 @@ fn a_resumed_parse_pairs_a_comment_opener_split_at_its_start_like_gnu() {
         .expect("resumed parse");
         let got = format!(
             "({} {} {})",
-            crate::emacs_core::print::print_value(&s1),
+            crate::emacs_core::print::print_value(&s1).as_lisp_text(),
             current_point_lisp_pos(&eval),
-            crate::emacs_core::print::print_value(&s2)
+            crate::emacs_core::print::print_value(&s2).as_lisp_text()
         );
         assert_eq!(
             got, gnu,

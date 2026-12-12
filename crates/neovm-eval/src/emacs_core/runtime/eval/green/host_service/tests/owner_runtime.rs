@@ -308,7 +308,7 @@ fn bridge_request_history(context: &mut Context, history: RequestHistory) -> Eva
                         };
                         assert_eq!(frame.interruption().unwrap(), expected_intent);
                         assert_eq!(
-                            print_value(&frame.arguments().unwrap()[0]),
+                            print_value(&frame.arguments().unwrap()[0]).into_lisp_text(),
                             "(\"two owner hops\" 73)"
                         );
                         frame.execute(|owner| {
@@ -412,7 +412,7 @@ fn run_owner_history(history: RequestHistory) {
         .unwrap();
     main.start_green_threads().unwrap();
     let result = main.eval_str("(list (thread-join (make-thread (lambda () (let ((s2-owner-binding 37)) (unwind-protect (s2-owner-bridge-request) (setq s2-owner-cleanup (1+ s2-owner-cleanup))))))) s2-owner-binding s2-owner-cleanup)").unwrap();
-    assert_eq!(print_value(&result), "((37 t 2) 10 1)");
+    assert_eq!(print_value(&result).into_lisp_text(), "((37 t 2) 10 1)");
     main.with_green_runtime(|runtime| {
         assert!(
             runtime.parked.borrow().is_empty(),
@@ -481,7 +481,7 @@ fn requester_ends_with_owned_step(context: &mut Context) -> EvalResult {
         .with_owner_execution_frame(step, |frame, _claim, _access| {
             assert_eq!(std::thread::current().id(), requester_os);
             assert_eq!(
-                print_value(&frame.arguments().unwrap()[0]),
+                print_value(&frame.arguments().unwrap()[0]).into_lisp_text(),
                 "(\"ended worker graph\" 37)"
             );
             frame.execute(|owner| {
@@ -514,7 +514,7 @@ fn real_requester_exit_drives_native_cleanup_before_join_and_quiescent_root_drai
         .unwrap();
     main.start_green_threads().unwrap();
     let result = main.eval_str("(list (thread-join (make-thread (lambda () (let ((s2-ended-binding 37)) (unwind-protect (s2-ended-owner-request) (setq s2-ended-cleanup (1+ s2-ended-cleanup))))))) s2-ended-binding s2-ended-cleanup)").unwrap();
-    assert_eq!(print_value(&result), "(37 10 1)");
+    assert_eq!(print_value(&result).into_lisp_text(), "(37 10 1)");
     main.gc_collect_exact();
     main.with_green_runtime(|runtime| {
         let mut roots = runtime.parked.borrow_mut();
@@ -539,7 +539,7 @@ fn real_requester_exit_drives_native_cleanup_before_join_and_quiescent_root_drai
         assert!(
             retained
                 .iter()
-                .any(|value| print_value(value) == "(\"ended worker graph\" 37)")
+                .any(|value| print_value(value).into_lisp_text() == "(\"ended worker graph\" 37)")
         );
         assert!(roots.services.owner_continuation_keys().is_empty());
     });
@@ -691,7 +691,7 @@ fn run_unused_initial_history(history: UnusedInitialHistory) {
         UnusedInitialHistory::SchedulerClosedBeforeAdmission => main.eval_str("(list (let ((s2-initial-binding 37)) (s2-unused-initial-request)) s2-initial-binding)"),
         UnusedInitialHistory::ActorClosedBeforePublication | UnusedInitialHistory::ReceiverClosedBeforePublication | UnusedInitialHistory::NativeCompletesWithoutOwner => main.eval_str("(list (thread-join (make-thread (lambda () (let ((s2-initial-binding 37)) (s2-unused-initial-request))))) s2-initial-binding)"),
     }.unwrap();
-    assert_eq!(print_value(&result), "(t 10)");
+    assert_eq!(print_value(&result).into_lisp_text(), "(t 10)");
     main.gc_collect_exact();
     main.with_green_runtime(|runtime| assert!(runtime.parked.borrow().is_empty()));
 }

@@ -46,7 +46,7 @@ fn eval_printed(ctx: &mut Context, src: &str) -> String {
     let val = ctx
         .eval_str(src)
         .unwrap_or_else(|err| panic!("eval failed for `{src}`: {err:?}"));
-    print_value(&val)
+    print_value(&val).into_lisp_text()
 }
 
 /// Atomically bind GNU's two outer `recursive_edit_1` baseline symbols and

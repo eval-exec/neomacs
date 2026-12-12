@@ -3549,6 +3549,7 @@ fn x_popup_menu_accepts_keymap_menus_like_gnu() {
         neovm_eval::emacs_core::print::print_value(
             &eval.eval_str(&form).expect("probe should evaluate"),
         )
+        .into_lisp_text()
     };
     let at_frame = "(list (list 0 0) (selected-frame))";
 
@@ -3624,7 +3625,7 @@ fn x_popup_menu_old_fashioned_list_decodes_panes_and_values() {
         neomacs_display_protocol::menu::MenuItemKind::Separator
     ));
     assert_eq!(rows[5].0, "Other Item");
-    let print = neovm_eval::emacs_core::print::print_value;
+    let print = |value: &Value| neovm_eval::emacs_core::print::print_value(value).into_lisp_text();
     assert_eq!(print(&resolved.events()[0]), "nil");
     assert_eq!(print(&resolved.events()[1]), "nil");
     assert_eq!(print(&resolved.events()[2]), "nil");
@@ -3673,7 +3674,7 @@ fn x_popup_menu_keymap_list_decodes_one_pane_per_keymap() {
             "Other Action"
         ]
     );
-    let print = neovm_eval::emacs_core::print::print_value;
+    let print = |value: &Value| neovm_eval::emacs_core::print::print_value(value).into_lisp_text();
     assert_eq!(print(&resolved.events()[1]), "(choose)");
     assert_eq!(print(&resolved.events()[2]), "(choose action)");
     assert_eq!(print(&resolved.events()[4]), "(other)");
@@ -5252,7 +5253,7 @@ fn display_queries_signal_for_a_deleted_terminal_like_gnu() {
                 let message = sig
                     .data
                     .first()
-                    .map(neovm_eval::emacs_core::print::print_value)
+                    .map(|value| neovm_eval::emacs_core::print::print_value(value).into_lisp_text())
                     .unwrap_or_default();
                 assert!(
                     message.contains("Invalid argument ")

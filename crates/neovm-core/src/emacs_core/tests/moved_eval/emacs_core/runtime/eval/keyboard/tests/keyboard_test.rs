@@ -46,7 +46,10 @@ fn prefix_help_key_reader_finalizes_shifted_prefix() {
         (list (append (read-key-sequence nil) nil) this-command-keys-shift-translated))"#,
         )
         .unwrap();
-    assert_eq!(crate::emacs_core::print_value(&result), "((f5 8) t)");
+    assert_eq!(
+        crate::emacs_core::print_value(&result).into_lisp_text(),
+        "((f5 8) t)"
+    );
 }
 
 /// Reading prefix help returns its full sequence and defers command execution.
@@ -66,7 +69,10 @@ fn prefix_help_key_reader_preserves_events_without_running_the_command() {
         (list (append (read-key-sequence nil) nil) issue576-help-ran)))"#,
         )
         .unwrap();
-    assert_eq!(crate::emacs_core::print_value(&result), "((3 8) nil)");
+    assert_eq!(
+        crate::emacs_core::print_value(&result).into_lisp_text(),
+        "((3 8) nil)"
+    );
 }
 
 #[test]
@@ -115,7 +121,7 @@ fn gc_preserves_parked_keyboard_prompt_interval_plists() {
         .get_property_at_char_pos(neovm_edit::buffer::CharPos0::ZERO, Value::symbol("face"))
         .unwrap();
     assert_eq!(
-        crate::emacs_core::print::print_value(&face),
+        crate::emacs_core::print::print_value(&face).into_lisp_text(),
         "(prompt-face)"
     );
 }
@@ -2056,7 +2062,7 @@ fn read_key_sequence_with_timeout_returns_nil_like_gnu() {
     assert!(
         result.is_nil(),
         "expected nil from timed-out read-key-sequence, got {}",
-        crate::emacs_core::print::print_value(&result)
+        crate::emacs_core::print::print_value(&result).as_lisp_text()
     );
 }
 
@@ -3083,7 +3089,7 @@ fn a_mouse_movement_event_is_not_area_prefixed_like_gnu() {
         )
         .unwrap();
     assert_eq!(
-        crate::emacs_core::print_value(&result),
+        crate::emacs_core::print_value(&result).into_lisp_text(),
         "((mouse-movement posn))",
         "a movement event over a fringe keeps its area inside the posn"
     );
@@ -3117,7 +3123,7 @@ fn chrome_area_events_are_prefixed_without_event_kind_like_gnu() {
         )
         .unwrap();
     assert_eq!(
-        crate::emacs_core::print_value(&result),
+        crate::emacs_core::print_value(&result).into_lisp_text(),
         "((menu-bar (mouse-1 posn)) (tool-bar (tool-bar-item posn)))",
         "chrome events keep the area prefix even when their head has no event-kind"
     );
@@ -3132,12 +3138,21 @@ fn real_mouse_events_mark_their_heads_as_mouse_click_like_gnu() {
     let (mut eval, frame_id, _window) = frame_with_a_divider();
     mouse_left_press(&mut eval, frame_id, 22.0, 12.0);
     let mouse = eval.eval_str("(get 'mouse-1 'event-kind)").unwrap();
-    assert_eq!(crate::emacs_core::print_value(&mouse), "mouse-click");
+    assert_eq!(
+        crate::emacs_core::print_value(&mouse).into_lisp_text(),
+        "mouse-click"
+    );
     let down = eval.eval_str("(get 'down-mouse-1 'event-kind)").unwrap();
-    assert_eq!(crate::emacs_core::print_value(&down), "mouse-click");
+    assert_eq!(
+        crate::emacs_core::print_value(&down).into_lisp_text(),
+        "mouse-click"
+    );
     mouse_left_release(&mut eval, frame_id, 100.0, 12.0);
     let drag = eval.eval_str("(get 'drag-mouse-1 'event-kind)").unwrap();
-    assert_eq!(crate::emacs_core::print_value(&drag), "mouse-click");
+    assert_eq!(
+        crate::emacs_core::print_value(&drag).into_lisp_text(),
+        "mouse-click"
+    );
 
     eval.handle_read_char_input_event(
         InputEvent::MouseScroll {
@@ -3153,7 +3168,10 @@ fn real_mouse_events_mark_their_heads_as_mouse_click_like_gnu() {
     .unwrap()
     .expect("a wheel event");
     let wheel = eval.eval_str("(get 'wheel-up 'event-kind)").unwrap();
-    assert_eq!(crate::emacs_core::print_value(&wheel), "mouse-click");
+    assert_eq!(
+        crate::emacs_core::print_value(&wheel).into_lisp_text(),
+        "mouse-click"
+    );
 }
 
 #[test]
@@ -3276,7 +3294,7 @@ fn double_down_mouse_fallback_preserves_unstripped_command_keys_for_interactive_
         )
         .expect("double-down-mouse-1 fallback eval");
     assert_eq!(
-        crate::emacs_core::print::print_value(&result),
+        crate::emacs_core::print::print_value(&result).into_lisp_text(),
         "(double-down-mouse-1 (double down) (double-down-mouse-1) (double-down-mouse-1) (double-down-mouse-1) down-mouse-1 double-down-mouse-1 down-mouse-1)"
     );
 }
@@ -3311,7 +3329,7 @@ fn read_event_inside_execute_kbd_macro_updates_last_input_event() {
         )
         .expect("read-event inside execute-kbd-macro eval");
     assert_eq!(
-        crate::emacs_core::print::print_value(&result),
+        crate::emacs_core::print::print_value(&result).into_lisp_text(),
         "((mouse-1 down-mouse-1 mouse-1 0) (down-mouse-1 mouse-1))"
     );
 }
@@ -3383,7 +3401,7 @@ fn mouse_movement_on_child_frame_internal_border_returns_gnu_frame_posn() {
         posn.len(),
         4,
         "GNU make_lispy_position frame branch returns 4-element posn: {}",
-        crate::emacs_core::print::print_value(&mv_parts[1])
+        crate::emacs_core::print::print_value(&mv_parts[1]).as_lisp_text()
     );
     assert_eq!(posn[0], Value::make_frame(child_id.0));
     assert!(posn[1].is_nil());

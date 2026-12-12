@@ -108,7 +108,7 @@ fn mir_call_retains_native_callee_slots_and_revalidates_redefinition() {
             s.symbol,
             s.data
                 .iter()
-                .map(crate::emacs_core::print::print_value)
+                .map(|value| crate::emacs_core::print::print_value(value).into_lisp_text())
                 .collect::<Vec<_>>(),
         ),
         other => panic!("expected a signal: {other:?}"),
@@ -345,13 +345,16 @@ fn mir_call_observability_matches_the_interpreter() {
                 Vm::from_context(&mut ev).execute(&f, vec![])
             };
             let outcome = match outcome.kinded() {
-                Ok(v) => format!("ok:{}", crate::emacs_core::print::print_value(&v)),
+                Ok(v) => format!(
+                    "ok:{}",
+                    crate::emacs_core::print::print_value(&v).as_lisp_text()
+                ),
                 Err(FlowKind::Signal(s)) => format!(
                     "{}:{:?}",
                     s.symbol_name(),
                     s.data
                         .iter()
-                        .map(crate::emacs_core::print::print_value)
+                        .map(|value| crate::emacs_core::print::print_value(value).into_lisp_text())
                         .collect::<Vec<_>>()
                 ),
                 Err(other) => panic!("{variable}: {other:?}"),

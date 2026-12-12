@@ -440,7 +440,7 @@ fn table_mut_bracketed_boxed_table_clears_remembered_across_stopped_minors() {
     assert_eq!(
         context
             .eval_str("(list (aref (gethash 1 b876-bracketed-table) 0) (aref (gethash 2 b876-bracketed-table) 0))")
-            .map(|v| crate::emacs_core::print::print_value(&v))
+            .map(|v| crate::emacs_core::print::print_value(&v).into_lisp_text())
             .expect("read surviving entries"),
         "(111 222)"
     );

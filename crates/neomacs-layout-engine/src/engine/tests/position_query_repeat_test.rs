@@ -17,7 +17,7 @@ fn position_query_text(eval: &mut Context) -> String {
         .eval_str(POSITION_QUERY)
         .expect("the real Lisp position query succeeds");
     assert!(!position.is_nil(), "the target is inside the GUI viewport");
-    neovm_core::emacs_core::print::print_value(&position)
+    neovm_core::emacs_core::print::print_value(&position).into_lisp_text()
 }
 
 #[inline(never)]
@@ -87,7 +87,7 @@ fn repeated_posn_at_point_uses_the_real_adapter_with_stable_output() {
     assert_eq!(fields.len(), 10);
     assert_eq!(fields[0].as_window_id(), Some(window.0));
     assert_eq!(fields[1].as_int(), Some(target.as_i64()));
-    let expected_position = neovm_core::emacs_core::print::print_value(&position);
+    let expected_position = neovm_core::emacs_core::print::print_value(&position).into_lisp_text();
     assert_eq!(adapter_calls.get(), 1, "the real adapter answered");
 
     for _ in 0..100 {

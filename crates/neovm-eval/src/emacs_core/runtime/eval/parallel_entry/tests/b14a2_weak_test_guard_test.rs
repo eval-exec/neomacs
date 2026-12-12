@@ -19,7 +19,7 @@ fn eval_printed(ctx: &mut Context, form: &str) -> String {
     let value = ctx
         .eval_str(form)
         .unwrap_or_else(|err| panic!("eval failed for `{form}`: {err:?}"));
-    print_value(&value)
+    print_value(&value).into_lisp_text()
 }
 
 /// Row 1: A parallel opt-in owner inside a weak hash table's custom `:test`

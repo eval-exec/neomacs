@@ -3288,7 +3288,10 @@ mod unit_runtime {
         );
         let result = actual_fn(&mut context, vec![Value::string("abc"), Value::T])
             .expect("unit base64 body");
-        assert_eq!(crate::emacs_core::print::print_value(&result), r#""YWJj""#);
+        assert_eq!(
+            crate::emacs_core::print::print_value(&result).into_lisp_text(),
+            r#""YWJj""#
+        );
     }
 
     /// Symbol and closure subrs whose bodies live in this crate. The unit
@@ -3461,7 +3464,10 @@ mod unit_runtime {
             .expect("statistics fixture");
         for args in [vec![], vec![Value::NIL]] {
             let result = actual_fn(&mut context, args).expect("unit statistics body");
-            assert_eq!(crate::emacs_core::print::print_value(&result), "(2 2 1.5)");
+            assert_eq!(
+                crate::emacs_core::print::print_value(&result).into_lisp_text(),
+                "(2 2 1.5)"
+            );
         }
     }
 
@@ -4654,7 +4660,8 @@ mod unit_runtime_construction_census {
             gc.is_empty(),
             "gc_collect_exact reached PANIC/Refused absent-layer slot(s): {gc:?}"
         );
-        let printed = crate::emacs_core::print::print_value(&neovm_value::value::Value::fixnum(1));
+        let printed = crate::emacs_core::print::print_value(&neovm_value::value::Value::fixnum(1))
+            .into_lisp_text();
         assert_eq!(printed, "1");
         let print = refused_markers(
             super::unit_runtime::absent_layer_slots::take_absent_layer_hits_for_test(),

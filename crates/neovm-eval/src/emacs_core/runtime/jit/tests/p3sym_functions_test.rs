@@ -87,9 +87,11 @@ fn printed(bits: usize) -> String {
         /* SAFETY: native() returns the compiled-call Ok word, a real Value's tagged bits. */
         Value::from_bits(bits)
     })
+    .into_lisp_text()
 }
 fn direct(ctx: &mut Context, function: Value) -> String {
     crate::emacs_core::print_value(&ctx.apply0(function).expect("serial GNU twin call"))
+        .into_lisp_text()
 }
 fn oracle() -> Vec<&'static str> {
     let rows: Vec<_> = include_str!(
@@ -144,7 +146,8 @@ fn p3sym_c4_jit_calls_across_owned_era() {
                 "({} {} {})",
                 crate::emacs_core::print_value(&Value::bool_val(
                     receipt.writer_answer() == targets[0].bits()
-                )),
+                ))
+                .into_lisp_text(),
                 printed(first.unwrap()),
                 direct(&mut ctx, Value::from_sym_id(ids[0]))
             ),
@@ -275,7 +278,8 @@ fn p3sym_c4_jit_inline_dependents_reconcile_at_stop() {
                 "({} {} {})",
                 crate::emacs_core::print_value(&Value::bool_val(
                     receipt.writer_answer() == targets[0].bits()
-                )),
+                ))
+                .into_lisp_text(),
                 printed(first),
                 direct(&mut ctx, Value::from_sym_id(symbols[0]))
             ),

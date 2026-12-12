@@ -88,7 +88,7 @@ fn monitor_attributes_geometry_uses_frame_pixel_units() {
     } else {
         "(geometry 3024 0 3024 1964)"
     };
-    let printed = neovm_eval::emacs_core::print::print_value(&list);
+    let printed = neovm_eval::emacs_core::print::print_value(&list).into_lisp_text();
     assert!(printed.contains(expected), "{printed}");
 }
 
@@ -114,7 +114,7 @@ fn monitor_attributes_report_scale_factor_only_for_wayland_frames() {
     let printed = |eval: &mut neovm_eval::emacs_core::eval::Context, args: &str| {
         let src = format!("(neomacs-display-monitor-attributes-list{args})");
         let list = eval.eval_str(&src).expect("monitor attributes");
-        neovm_eval::emacs_core::print::print_value(&list)
+        neovm_eval::emacs_core::print::print_value(&list).into_lisp_text()
     };
     // GNU's NS and X builds omit it; only PGTK reports it.
     let without = printed(&mut eval, "");

@@ -634,7 +634,7 @@ fn answer(
     let value = eval
         .eval_str(&source)
         .expect("scanner result or caught error");
-    let printed = print_value(&value);
+    let printed = print_value(&value).into_lisp_text();
     let point = eval
         .edit
         .buffers
@@ -705,7 +705,7 @@ fn partial_parse_answer(
         .point_char_pos()
         .get()
         + 1;
-    (print_value(&value), point)
+    (print_value(&value).into_lisp_text(), point)
 }
 
 fn canonical_snapshots(eval: &Context) -> Vec<(LoopState, i64)> {

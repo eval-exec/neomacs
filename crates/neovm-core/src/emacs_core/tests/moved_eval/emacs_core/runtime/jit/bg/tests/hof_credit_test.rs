@@ -105,7 +105,7 @@ fn run(stress: bool) {
     let mut ctx = runtime_startup_context();
     ctx.eval_str(DEFINITIONS).expect("defined");
     let drive = format!("(hbg-drive {ITERATIONS} {LEN})");
-    let reference = print_value(&ctx.eval_str(&drive).expect("interpreted run"));
+    let reference = print_value(&ctx.eval_str(&drive).expect("interpreted run")).into_lisp_text();
 
     let _production = Production::enter(stress);
     ctx.eval_str(DEFINITIONS).expect("redefined");
@@ -116,7 +116,7 @@ fn run(stress: bool) {
     let before = bg_stats_for_test();
     let specpdl = ctx.specpdl().len();
     let depth = ctx.depth_for_test();
-    let compiled = print_value(&ctx.eval_str(&drive).expect("compiled run"));
+    let compiled = print_value(&ctx.eval_str(&drive).expect("compiled run")).into_lisp_text();
     assert_eq!(ctx.specpdl().len(), specpdl, "specpdl balanced");
     assert_eq!(ctx.depth_for_test(), depth, "depth balanced");
     assert_eq!(
@@ -151,7 +151,8 @@ fn run(stress: bool) {
     let again = print_value(
         &ctx.eval_str(&format!("(hbg-step (number-sequence 1 {LEN}))"))
             .expect("warm run"),
-    );
+    )
+    .into_lisp_text();
     assert_eq!(again, format!("(2 {} {LEN} {LEN})", LEN + 1));
     assert_eq!(ctx.specpdl().len(), specpdl, "specpdl balanced");
     assert!(
@@ -205,10 +206,10 @@ fn jit_bg_installed_mapping_caller_unwinds_a_mid_callback_error() {
         .eval_str("(hbg-outer '((1) (2) 3 (4)))")
         .expect("caught");
     assert_eq!(
-        print_value(&caught),
+        print_value(&caught).into_lisp_text(),
         "(caught (wrong-type-argument listp 3))"
     );
     assert_eq!(ctx.specpdl().len(), specpdl, "specpdl balanced");
     let after = ctx.eval_str("(hbg-cars '((5) (6)))").expect("native again");
-    assert_eq!(print_value(&after), "(5 6)");
+    assert_eq!(print_value(&after).into_lisp_text(), "(5 6)");
 }

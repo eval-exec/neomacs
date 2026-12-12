@@ -245,7 +245,7 @@ fn assert_case_in(
     let value = ctx
         .eval_str(&observe)
         .expect("debugger throws to outer catch");
-    assert_eq!(print_value(&value), expected, "{name}");
+    assert_eq!(print_value(&value).into_lisp_text(), expected, "{name}");
     #[cfg(feature = "jit")]
     if let Some(witness) = native_witness {
         assert_eq!(
@@ -405,7 +405,7 @@ fn gnu_bytecode_error_condition_case_pops_frame() {
         let value = ctx
             .eval_str(observe)
             .expect("condition-case catches error without debugger");
-        assert_eq!(print_value(&value), expected);
+        assert_eq!(print_value(&value).into_lisp_text(), expected);
         assert_eq!(
             (
                 ctx.specpdl().len(),
@@ -451,7 +451,7 @@ fn gnu_bytecode_error_unwind_protect_pops_primitive_before_cleanup() {
         ctx.depth_for_test(),
     );
     let value = ctx.eval_str(&observe).expect("debugger throw runs cleanup");
-    assert_eq!(print_value(&value), expected);
+    assert_eq!(print_value(&value).into_lisp_text(), expected);
     assert_eq!(
         (
             ctx.specpdl().len(),

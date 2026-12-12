@@ -1,6 +1,7 @@
 //! resources_test tests re-homed to the core upper-layer harness.
 //!
 //! Re-homed from neovm-display (display upper-layer re-home).
+use crate::test_utils::LispValuePrint as _;
 use neovm_value::value::Value;
 
 #[test]
@@ -20,7 +21,7 @@ fn resource_name_normalization_updates_the_visible_buffer_local_binding() {
     "#
         )
         .unwrap()
-        .to_string(),
+        .print_value(),
         r#"("local_name" "global")"#
     );
 }

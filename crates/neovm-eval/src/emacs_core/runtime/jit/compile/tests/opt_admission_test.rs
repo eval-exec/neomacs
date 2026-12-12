@@ -122,9 +122,13 @@ fn opt_admits_optional_and_rest_with_gnu_argument_seeding() {
     assert!(leaf.has_rest);
     for count in [1, 2, 5] {
         let args: Vec<_> = (1..=count).map(Value::make_int).collect();
-        let expected = crate::emacs_core::print::print_value(&tier0(&mut ctx, &f, &args));
+        let expected =
+            crate::emacs_core::print::print_value(&tier0(&mut ctx, &f, &args)).into_lisp_text();
         let actual = native(&mut ctx, &leaf, &f, &args);
-        assert_eq!(crate::emacs_core::print::print_value(&actual), expected);
+        assert_eq!(
+            crate::emacs_core::print::print_value(&actual).into_lisp_text(),
+            expected
+        );
     }
 }
 
@@ -343,11 +347,15 @@ fn opt_admits_loop_heap_writes_varrefs_and_generic_calls() {
         };
         let before = args();
         let _before_roots = Roots::new(&before);
-        let expected = crate::emacs_core::print::print_value(&tier0(&mut ctx, &f, &before));
+        let expected =
+            crate::emacs_core::print::print_value(&tier0(&mut ctx, &f, &before)).into_lisp_text();
         let after = args();
         let _after_roots = Roots::new(&after);
         let actual = native(&mut ctx, &leaf, &f, &after);
-        assert_eq!(crate::emacs_core::print::print_value(&actual), expected);
+        assert_eq!(
+            crate::emacs_core::print::print_value(&actual).into_lisp_text(),
+            expected
+        );
         assert_eq!(ctx.jit_root_stack_top, 0);
     }
 }
@@ -374,11 +382,15 @@ fn opt_admits_generic_gc_call_with_a_live_new_heap_value() {
         0,
     );
     let leaf = compile(&ctx, &f);
-    let expected = crate::emacs_core::print::print_value(&tier0(&mut ctx, &f, &[]));
+    let expected =
+        crate::emacs_core::print::print_value(&tier0(&mut ctx, &f, &[])).into_lisp_text();
     for _ in 0..3 {
         let before = ctx.tagged_heap.gc_collections();
         let actual = native(&mut ctx, &leaf, &f, &[]);
-        assert_eq!(crate::emacs_core::print::print_value(&actual), expected);
+        assert_eq!(
+            crate::emacs_core::print::print_value(&actual).into_lisp_text(),
+            expected
+        );
         assert!(ctx.tagged_heap.gc_collections() > before);
         assert_eq!(ctx.jit_root_stack_top, 0);
     }

@@ -42,7 +42,7 @@ fn install_frame_probe(eval: &mut Context, target: &str) {
 /// What the probe saw: `frame`, `no-frame`, or `no-signal`.
 fn probe(eval: &mut Context) -> String {
     let seen = eval.eval_str("brr-seen").expect("probe state");
-    print_value(&seen)
+    print_value(&seen).into_lisp_text()
 }
 
 /// Keep a Rust-local heap value alive across later evaluations: the
@@ -154,7 +154,10 @@ fn bcall_builtin_results_arity_and_signal_frame() {
     let plus2 = bcall_fn("+", 2);
     let big = rooted(eval.eval_str("(expt 2 80)").unwrap());
     let got = run(&mut eval, &plus2, vec![big, Value::fixnum(1)]).unwrap();
-    assert_eq!(print_value(&got), "1208925819614629174706177");
+    assert_eq!(
+        print_value(&got).into_lisp_text(),
+        "1208925819614629174706177"
+    );
     let r = run(&mut eval, &plus2, vec![big, Value::symbol("x")]);
     assert_eq!(signal_name(&r), "wrong-type-argument");
     assert_eq!(probe(&mut eval), "frame", "Bcall records a frame for +");
@@ -204,10 +207,16 @@ fn arithmetic_opcode_slow_arm_results_and_frameless_signal() {
     let mul = arith_fn(Op::Mul, 2);
     let got = run(&mut eval, &mul, vec![big, Value::fixnum(-7)]).unwrap();
     let want = rooted(eval.eval_str("(* (expt 3 90) -7)").unwrap());
-    assert_eq!(print_value(&got), print_value(&want));
+    assert_eq!(
+        print_value(&got).into_lisp_text(),
+        print_value(&want).into_lisp_text()
+    );
     let got = run(&mut eval, &mul, vec![big, big]).unwrap();
     let want = rooted(eval.eval_str("(expt 3 180)").unwrap());
-    assert_eq!(print_value(&got), print_value(&want));
+    assert_eq!(
+        print_value(&got).into_lisp_text(),
+        print_value(&want).into_lisp_text()
+    );
     let r = run(&mut eval, &mul, vec![Value::symbol("a"), Value::fixnum(2)]);
     assert_eq!(signal_name(&r), "wrong-type-argument");
     assert_eq!(probe(&mut eval), "no-frame", "Bmult records no frame for *");
@@ -216,7 +225,10 @@ fn arithmetic_opcode_slow_arm_results_and_frameless_signal() {
     let add1 = arith_fn(Op::Add1, 1);
     let got = run(&mut eval, &add1, vec![big]).unwrap();
     let want = rooted(eval.eval_str("(1+ (expt 3 90))").unwrap());
-    assert_eq!(print_value(&got), print_value(&want));
+    assert_eq!(
+        print_value(&got).into_lisp_text(),
+        print_value(&want).into_lisp_text()
+    );
     let r = run(&mut eval, &add1, vec![Value::string("s")]);
     assert_eq!(signal_name(&r), "wrong-type-argument");
     assert_eq!(
@@ -340,8 +352,9 @@ fn jit_arith_generic_results_and_frameless_signal() {
                 print_value(&unsafe {
                     /* SAFETY: NativeRun::Ok is a real Value's tagged bits */
                     Value::from_bits(bits)
-                }),
-                print_value(&want)
+                })
+                .into_lisp_text(),
+                print_value(&want).into_lisp_text()
             )
         }
         other => panic!("the generic site must answer natively: {other:?}"),

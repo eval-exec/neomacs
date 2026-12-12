@@ -66,7 +66,10 @@ fn host_only_roots_are_visible_to_collection_and_world_drop() {
         key
     });
     owner.eval_str("(garbage-collect)").unwrap();
-    assert_eq!(print_value(&value), "\"host record is its only root\"");
+    assert_eq!(
+        print_value(&value).into_lisp_text(),
+        "\"host record is its only root\""
+    );
     owner.with_green_runtime(|runtime| {
         assert!(
             runtime
@@ -278,7 +281,7 @@ fn terminal_root_case<K: RegisteredRecord>(
     });
     owner.eval_str("(garbage-collect)").unwrap();
     assert_eq!(
-        print_value(&result),
+        print_value(&result).into_lisp_text(),
         "\"terminal result/error/signal roots stay live\""
     );
     owner.with_green_runtime(|runtime| {

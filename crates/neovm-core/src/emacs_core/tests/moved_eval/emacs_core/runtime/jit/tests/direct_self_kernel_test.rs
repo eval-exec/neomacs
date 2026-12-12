@@ -80,7 +80,10 @@ fn self_kernel_recursion_executes_directly_and_declined_lookup_keeps_its_result(
         let result = ev
             .eval_str("(neovm--self-rec 20)")
             .expect("direct recursion");
-        assert_eq!(crate::emacs_core::print::print_value(&result), "20");
+        assert_eq!(
+            crate::emacs_core::print::print_value(&result).into_lisp_text(),
+            "20"
+        );
         assert_eq!(
             neovm_eval::test_support::spec_call_count_for_test(),
             calls,
@@ -102,7 +105,10 @@ fn self_kernel_recursion_executes_directly_and_declined_lookup_keeps_its_result(
              (neovm--self-lookup-run 'key table)))",
         )
         .expect("declined lookup executes");
-        assert_eq!(crate::emacs_core::print::print_value(&result), "7");
+        assert_eq!(
+            crate::emacs_core::print::print_value(&result).into_lisp_text(),
+            "7"
+        );
         with_cached_leaf_for_test(cached(&ev, "neovm--self-lookup-run"), |lookup| {
             assert_eq!(leaf_abi_for_test(lookup), TestLeafAbi::Memory);
             assert!(bytecode_spec_slots_all_direct_entries_null_for_test(lookup));

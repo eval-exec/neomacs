@@ -7,6 +7,11 @@ use crate::emacs_core::builtins::{
 use crate::emacs_core::intern::{intern, lookup_interned, make_uninterned_symbol};
 use crate::heap_types::LispString;
 
+/// Bucket order key. The value-layer helper wants a `String`.
+fn bucket_sort_key(value: &Value) -> String {
+    crate::emacs_core::print::print_value(value).into_lisp_text()
+}
+
 #[test]
 fn hash_table_keys_values_basics() {
     crate::test_utils::init_test_tracing();
@@ -477,9 +482,8 @@ fn hash_table_nan_payloads_remain_distinct_for_eql_and_equal() {
             Value::symbol("b")
         );
 
-        let buckets =
-            builtin_internal_hash_table_buckets(vec![table], crate::emacs_core::print::print_value)
-                .expect("bucket diagnostics");
+        let buckets = builtin_internal_hash_table_buckets(vec![table], bucket_sort_key)
+            .expect("bucket diagnostics");
         let outer = list_to_vec(&buckets).expect("outer list");
         let mut hashes = Vec::new();
         for bucket in outer {
@@ -504,8 +508,7 @@ fn internal_hash_table_introspection_empty_defaults() {
     crate::test_utils::init_test_tracing();
     let table = builtin_make_hash_table(vec![]).unwrap();
     assert_eq!(
-        builtin_internal_hash_table_buckets(vec![table], crate::emacs_core::print::print_value)
-            .unwrap(),
+        builtin_internal_hash_table_buckets(vec![table], bucket_sort_key).unwrap(),
         Value::NIL
     );
     assert_eq!(
@@ -677,8 +680,7 @@ fn internal_hash_table_buckets_report_hash_diagnostics() {
     }
 
     let buckets =
-        builtin_internal_hash_table_buckets(vec![table], crate::emacs_core::print::print_value)
-            .expect("bucket alists");
+        builtin_internal_hash_table_buckets(vec![table], bucket_sort_key).expect("bucket alists");
     let outer = list_to_vec(&buckets).expect("outer list");
     let mut seen = std::collections::BTreeMap::new();
     for bucket in outer {
@@ -714,8 +716,7 @@ fn internal_hash_table_buckets_match_oracle_small_string_hashes() {
     let _ = builtin_puthash(vec![Value::string("b"), Value::fixnum(2), table]).expect("puthash b");
 
     assert_eq!(
-        builtin_internal_hash_table_buckets(vec![table], crate::emacs_core::print::print_value)
-            .expect("bucket alists"),
+        builtin_internal_hash_table_buckets(vec![table], bucket_sort_key).expect("bucket alists"),
         Value::list(vec![
             Value::list(vec![Value::cons(Value::string("b"), Value::fixnum(114))]),
             Value::list(vec![Value::cons(Value::string("a"), Value::fixnum(113))]),
@@ -747,7 +748,7 @@ fn internal_hash_table_buckets_match_oracle_eq_eql_fixnum_hashes() {
             Value::symbol("char")
         );
         assert_eq!(
-            builtin_internal_hash_table_buckets(vec![table], crate::emacs_core::print::print_value)
+            builtin_internal_hash_table_buckets(vec![table], bucket_sort_key)
                 .expect("bucket alists"),
             Value::list(vec![Value::list(vec![Value::cons(
                 Value::fixnum(65),
@@ -766,8 +767,7 @@ fn internal_hash_table_buckets_match_oracle_eq_eql_fixnum_hashes() {
     let _ = builtin_puthash(vec![Value::char('A'), Value::symbol("char"), table])
         .expect("puthash char");
     assert_eq!(
-        builtin_internal_hash_table_buckets(vec![table], crate::emacs_core::print::print_value)
-            .expect("bucket alists"),
+        builtin_internal_hash_table_buckets(vec![table], bucket_sort_key).expect("bucket alists"),
         Value::list(vec![Value::list(vec![Value::cons(
             Value::fixnum(65),
             Value::fixnum(65)
@@ -803,8 +803,7 @@ fn internal_hash_table_buckets_eq_pointer_keys_keep_distinct_hashes() {
     );
 
     let buckets =
-        builtin_internal_hash_table_buckets(vec![table], crate::emacs_core::print::print_value)
-            .expect("bucket alists");
+        builtin_internal_hash_table_buckets(vec![table], bucket_sort_key).expect("bucket alists");
     let outer = list_to_vec(&buckets).expect("outer list");
     let mut hashes = Vec::new();
     let mut keys = Vec::new();
@@ -852,8 +851,7 @@ fn internal_hash_table_buckets_equal_preserve_first_key_identity_on_overwrite() 
     );
 
     let buckets =
-        builtin_internal_hash_table_buckets(vec![table], crate::emacs_core::print::print_value)
-            .expect("bucket alists");
+        builtin_internal_hash_table_buckets(vec![table], bucket_sort_key).expect("bucket alists");
     let outer = list_to_vec(&buckets).expect("outer list");
     assert_eq!(outer.len(), 1);
     let entries = list_to_vec(&outer[0]).expect("bucket alist");
@@ -871,9 +869,8 @@ fn internal_hash_table_buckets_equal_preserve_first_key_identity_on_overwrite() 
 fn internal_hash_table_buckets_match_oracle_small_float_hashes() {
     crate::test_utils::init_test_tracing();
     fn collect_float_hashes(table: Value) -> std::collections::BTreeMap<u64, i64> {
-        let buckets =
-            builtin_internal_hash_table_buckets(vec![table], crate::emacs_core::print::print_value)
-                .expect("bucket alists");
+        let buckets = builtin_internal_hash_table_buckets(vec![table], bucket_sort_key)
+            .expect("bucket alists");
         let outer = list_to_vec(&buckets).expect("outer list");
         let mut seen = std::collections::BTreeMap::new();
         for bucket in outer {
@@ -918,9 +915,8 @@ fn internal_hash_table_buckets_match_oracle_small_float_hashes() {
 fn internal_hash_table_buckets_match_oracle_float_special_hashes() {
     crate::test_utils::init_test_tracing();
     fn collect_hashes(table: Value) -> Vec<i64> {
-        let buckets =
-            builtin_internal_hash_table_buckets(vec![table], crate::emacs_core::print::print_value)
-                .expect("bucket alists");
+        let buckets = builtin_internal_hash_table_buckets(vec![table], bucket_sort_key)
+            .expect("bucket alists");
         let outer = list_to_vec(&buckets).expect("outer list");
         let mut seen = Vec::new();
         for bucket in outer {
@@ -965,13 +961,7 @@ fn internal_hash_table_buckets_match_oracle_float_special_hashes() {
 #[test]
 fn internal_hash_table_introspection_type_errors() {
     crate::test_utils::init_test_tracing();
-    assert!(
-        builtin_internal_hash_table_buckets(
-            vec![Value::NIL],
-            crate::emacs_core::print::print_value
-        )
-        .is_err()
-    );
+    assert!(builtin_internal_hash_table_buckets(vec![Value::NIL], bucket_sort_key).is_err());
     assert!(builtin_internal_hash_table_histogram(vec![Value::NIL]).is_err());
     assert!(builtin_internal_hash_table_index_size(vec![Value::NIL]).is_err());
 }

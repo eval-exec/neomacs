@@ -26,7 +26,7 @@ fn sxhash_positioned_context_modes_cover_code_constants_and_properties() {
 "#,
         )
         .unwrap();
-    assert_eq!(print_value(&result), "((t t) nil t)");
+    assert_eq!(print_value(&result).into_lisp_text(), "((t t) nil t)");
 }
 
 #[test]

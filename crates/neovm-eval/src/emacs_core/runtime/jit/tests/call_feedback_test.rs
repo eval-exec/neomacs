@@ -171,7 +171,7 @@ fn a_mapping_builtin_records_its_callback() {
     let l = Value::list(vec![Value::make_int(1), Value::make_int(2)]);
     let out = run(&mut ev, &leaf, &[f, l]);
     assert_eq!(
-        crate::emacs_core::print::print_value(&out),
+        crate::emacs_core::print::print_value(&out).into_lisp_text(),
         "(2 3)",
         "mapcar ran"
     );

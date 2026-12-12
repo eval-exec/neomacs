@@ -6,6 +6,7 @@ fn answer(form: &str) -> String {
             .eval_str(form)
             .expect("positioned final boundary"),
     )
+    .into_lisp_text()
 }
 
 #[test]

@@ -147,7 +147,7 @@ fn documentation_rejects_symbol_with_pos_when_disabled_like_gnu() {
             assert_eq!(neovm_value::intern::resolve_sym(symbol), "invalid-function");
             assert_eq!(data.len(), 1);
             assert_eq!(
-                crate::emacs_core::print::print_value(&data[0]),
+                crate::emacs_core::print::print_value(&data[0]).into_lisp_text(),
                 "#<symbol file-exists-p at 406>"
             );
         }

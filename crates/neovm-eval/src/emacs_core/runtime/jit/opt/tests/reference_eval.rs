@@ -367,7 +367,7 @@ impl Evaluator<'_, '_> {
             .collect::<Result<Vec<_>, _>>()?;
         let printed = stack
             .iter()
-            .map(|bits| crate::emacs_core::print::print_value(&bits.to_value()))
+            .map(|bits| crate::emacs_core::print::print_value(&bits.to_value()).into_lisp_text())
             .collect::<Vec<_>>();
         let printed_stack = if printed.is_empty() {
             "nil".to_owned()

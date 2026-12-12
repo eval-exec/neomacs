@@ -12,7 +12,7 @@ fn p6_uninterned_parameter_marker_names_bind_as_required_variables() {
           (list (func-arity function) (funcall function 42)
                 (condition-case error (funcall function) (error (car error)))))"#
         );
-        answers.push(print_value(&context.eval_str(&source).unwrap()));
+        answers.push(print_value(&context.eval_str(&source).unwrap()).into_lisp_text());
     }
     assert_eq!(
         answers,

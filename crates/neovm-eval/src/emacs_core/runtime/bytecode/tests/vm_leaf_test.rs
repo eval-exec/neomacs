@@ -36,11 +36,14 @@ fn bcall_fn(callee: &'static str, nargs: usize) -> ByteCodeFunction {
 
 fn run(ev: &mut Context, f: &ByteCodeFunction, args: &[Value]) -> String {
     match Vm::from_context(ev).execute(f, args.to_vec()).kinded() {
-        Ok(v) => print_value(&v),
+        Ok(v) => print_value(&v).into_lisp_text(),
         Err(FlowKind::Signal(sig)) => format!(
             "signal {} {:?}",
             sig.symbol_name(),
-            sig.data.iter().map(print_value).collect::<Vec<_>>()
+            sig.data
+                .iter()
+                .map(|value| print_value(value).into_lisp_text())
+                .collect::<Vec<_>>()
         ),
         Err(other) => format!("{other:?}"),
     }
@@ -257,7 +260,7 @@ fn a_leaf_signal_runs_under_the_builtins_frame() {
             super::vm_leaf::vm_leaf_calls_for_test() - runs0,
             u64::from(knob.bcall)
         );
-        seen.push(print_value(&ev.eval_str("vm-leaf-seen").expect("probe")));
+        seen.push(print_value(&ev.eval_str("vm-leaf-seen").expect("probe")).into_lisp_text());
     }
     assert_eq!(seen[0], seen[1], "the hook saw the same frame");
     assert!(seen[1].starts_with("(frame 1 5"), "{}", seen[1]);

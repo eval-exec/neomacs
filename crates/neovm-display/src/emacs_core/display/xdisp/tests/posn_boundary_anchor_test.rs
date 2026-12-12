@@ -92,11 +92,11 @@ fn tty_extent_on_retains_canonical_eol_and_synthetic_tail_offsets() {
         // `(dx . dy)` offsets (`src/dispnew.c:6347-6348`): EOL x=6 -> click 39
         // gives `(33 . 0)`, empty EOB x=0 -> click 1 gives `(1 . 0)`.
         assert_eq!(
-            neovm_eval::emacs_core::print::print_value(&query(&mut eval, 39, 0)),
+            neovm_eval::emacs_core::print::print_value(&query(&mut eval, 39, 0)).into_lisp_text(),
             "(#<window 1> 7 (39 . 0) 0 nil 7 (39 . 0) nil (33 . 0) (1 . 1))"
         );
         assert_eq!(
-            neovm_eval::emacs_core::print::print_value(&query(&mut eval, 1, 1)),
+            neovm_eval::emacs_core::print::print_value(&query(&mut eval, 1, 1)).into_lisp_text(),
             "(#<window 1> 8 (1 . 1) 0 nil 8 (1 . 1) nil (1 . 0) (1 . 1))"
         );
     }
@@ -104,15 +104,15 @@ fn tty_extent_on_retains_canonical_eol_and_synthetic_tail_offsets() {
     // Exact baseline-red anchors from live GNU31.1 after common menu0 setup:
     // EOLx6 -> click39 gives dx33; empty EOBx0 -> click1 gives dx1.
     assert_eq!(
-        neovm_eval::emacs_core::print::print_value(&query(&mut eval, 39, 0)),
+        neovm_eval::emacs_core::print::print_value(&query(&mut eval, 39, 0)).into_lisp_text(),
         "(#<window 1> 7 (39 . 0) 0 nil 7 (39 . 0) nil (33 . 0) (1 . 0))"
     );
     assert_eq!(
-        neovm_eval::emacs_core::print::print_value(&query(&mut eval, 1, 1)),
+        neovm_eval::emacs_core::print::print_value(&query(&mut eval, 1, 1)).into_lisp_text(),
         "(#<window 1> 8 (1 . 1) 0 nil 8 (1 . 1) nil (1 . 0) (1 . 0))"
     );
     assert_eq!(
-        neovm_eval::emacs_core::print::print_value(&query(&mut eval, 1, 0)),
+        neovm_eval::emacs_core::print::print_value(&query(&mut eval, 1, 0)).into_lisp_text(),
         "(#<window 1> 2 (1 . 0) 0 nil 2 (1 . 0) nil (0 . 0) (1 . 0))"
     );
     // No materialized point on row1: the canonical row walker creates a
@@ -126,7 +126,7 @@ fn tty_extent_on_retains_canonical_eol_and_synthetic_tail_offsets() {
         .expect("frame")
         .replace_redisplay_cache_for_test(vec![synthetic]);
     assert_eq!(
-        neovm_eval::emacs_core::print::print_value(&query(&mut eval, 3, 5)),
+        neovm_eval::emacs_core::print::print_value(&query(&mut eval, 3, 5)).into_lisp_text(),
         "(#<window 1> 8 (3 . 5) 0 nil 8 (3 . 1) nil (3 . 4) (1 . 0))"
     );
     // Raw output rows include top chrome; offset Y uses the body origin.
@@ -156,7 +156,7 @@ fn tty_extent_on_retains_canonical_eol_and_synthetic_tail_offsets() {
         .expect("frame")
         .replace_redisplay_cache_for_test(vec![below_chrome]);
     assert_eq!(
-        neovm_eval::emacs_core::print::print_value(&query(&mut eval, 3, 7)),
+        neovm_eval::emacs_core::print::print_value(&query(&mut eval, 3, 7)).into_lisp_text(),
         "(#<window 1> 8 (3 . 5) 0 nil 8 (3 . 1) nil (3 . 4) (1 . 0))"
     );
 }
@@ -287,16 +287,16 @@ fn tty_extent_on_empty_hscrolled_eob_offsets_preserve_off_geometry() {
         // Legacy source/XY/column/visibility is outside this sidecar change.
         for cell in [0, 1, 2, 3, 4, 5, 6, 7] {
             assert_eq!(
-                neovm_eval::emacs_core::print::print_value(&current[cell]),
-                neovm_eval::emacs_core::print::print_value(&baseline[cell])
+                neovm_eval::emacs_core::print::print_value(&current[cell]).into_lisp_text(),
+                neovm_eval::emacs_core::print::print_value(&baseline[cell]).into_lisp_text()
             );
         }
         assert_eq!(
-            neovm_eval::emacs_core::print::print_value(&current[8]),
+            neovm_eval::emacs_core::print::print_value(&current[8]).into_lisp_text(),
             format!("({dx} . {dy})")
         );
         assert_eq!(
-            neovm_eval::emacs_core::print::print_value(&current[9]),
+            neovm_eval::emacs_core::print::print_value(&current[9]).into_lisp_text(),
             "(1 . 0)"
         );
     }
@@ -304,12 +304,12 @@ fn tty_extent_on_empty_hscrolled_eob_offsets_preserve_off_geometry() {
         let _on = PosnExtentFixtureGuard::set(PosnObjectExtentMode::On);
         let ordinary_tab = query(&mut eval, 1, 0);
         assert_eq!(
-            neovm_eval::emacs_core::print::print_value(&ordinary_tab[8]),
+            neovm_eval::emacs_core::print::print_value(&ordinary_tab[8]).into_lisp_text(),
             "(0 . 0)"
         );
         let ordinary_newline = query(&mut eval, 7, 0);
         assert_eq!(
-            neovm_eval::emacs_core::print::print_value(&ordinary_newline[8]),
+            neovm_eval::emacs_core::print::print_value(&ordinary_newline[8]).into_lisp_text(),
             "(3 . 0)"
         );
     }

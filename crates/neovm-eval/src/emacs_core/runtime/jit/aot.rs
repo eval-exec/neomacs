@@ -3573,7 +3573,10 @@ pub fn testkit_baseline_op_symbol_reloc_selftest(
             let restored = ev
                 .eval_str("(list aot-dynvar aot-varref-offset-target)")
                 .map_err(|e| format!("relocated variable restoration: {e:?}"))?;
-            assert_eq!(crate::emacs_core::print::print_value(&restored), "(41 17)");
+            assert_eq!(
+                crate::emacs_core::print::diagnostic_repr(&restored).to_string(),
+                "(41 17)"
+            );
         }
         super::cache::clear_with_serial_receipt().expect("serial jit grace");
     }

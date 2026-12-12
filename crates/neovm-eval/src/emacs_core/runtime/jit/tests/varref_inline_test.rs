@@ -34,7 +34,10 @@ fn flow_text(flow: neovm_value::error::Flow) -> String {
         neovm_value::error::FlowKind::Signal(sig) => format!(
             "signal {} {:?}",
             sig.symbol_name(),
-            sig.data.iter().map(print_value).collect::<Vec<_>>()
+            sig.data
+                .iter()
+                .map(|value| print_value(value).into_lisp_text())
+                .collect::<Vec<_>>()
         ),
         other => format!("{other:?}"),
     }
@@ -43,7 +46,7 @@ fn flow_text(flow: neovm_value::error::Flow) -> String {
 fn interpret(eval: &mut Context, f: &ByteCodeFunction) -> String {
     let mut vm = Vm::from_context(eval);
     match vm.execute(f, vec![]) {
-        Ok(v) => print_value(&v),
+        Ok(v) => print_value(&v).into_lisp_text(),
         Err(flow) => flow_text(flow),
     }
 }
@@ -56,7 +59,8 @@ fn native(ctx_ptr: *mut u8, f: &ByteCodeFunction) -> (String, usize) {
         NativeRun::Ok(bits) => print_value(&unsafe {
             /* SAFETY: NativeRun::Ok is a real Value's tagged bits */
             Value::from_bits(bits)
-        }),
+        })
+        .into_lisp_text(),
         NativeRun::Signal => flow_text(take_pending_flow().expect("flow stashed")),
         other => panic!("must not leave native code: {other:?}"),
     };
@@ -173,7 +177,8 @@ fn reads_survive_obarray_growth_and_absent_symbols() {
             print_value(&unsafe {
                 /* SAFETY: NativeRun::Ok is a real Value's tagged bits */
                 Value::from_bits(bits)
-            }),
+            })
+            .into_lisp_text(),
             "after"
         ),
         other => panic!("{other:?}"),
@@ -206,7 +211,8 @@ fn a_void_variable_reaches_a_leaf_local_handler() {
             print_value(&unsafe {
                 /* SAFETY: NativeRun::Ok is a real Value's tagged bits */
                 Value::from_bits(bits)
-            }),
+            })
+            .into_lisp_text(),
             "(caught (void-variable vri-void))"
         ),
         other => panic!("{other:?}"),
@@ -217,7 +223,8 @@ fn a_void_variable_reaches_a_leaf_local_handler() {
             print_value(&unsafe {
                 /* SAFETY: NativeRun::Ok is a real Value's tagged bits */
                 Value::from_bits(bits)
-            }),
+            })
+            .into_lisp_text(),
             "5"
         ),
         other => panic!("{other:?}"),
@@ -314,7 +321,7 @@ fn raw_varref_preserves_integer_values_across_inline_and_fallback_reads() {
             let want = Vm::from_context(&mut eval)
                 .execute(&f, vec![arg])
                 .expect("interpreter");
-            let want = print_value(&want);
+            let want = print_value(&want).into_lisp_text();
             VARREF_SHIM_CALLS.with(|c| c.set(0));
             let result = unsafe { leaf.call(&mut eval as *mut Context as *mut u8, &[arg]) };
             let NativeRun::Ok(bits) = result else {
@@ -324,7 +331,8 @@ fn raw_varref_preserves_integer_values_across_inline_and_fallback_reads() {
                 print_value(&unsafe {
                     /* SAFETY: NativeRun::Ok is a real Value's tagged bits */
                     Value::from_bits(bits)
-                }),
+                })
+                .into_lisp_text(),
                 want,
                 "{name} {n}"
             );
@@ -367,7 +375,8 @@ fn raw_varref_signal_handler_receives_tagged_residual_values() {
         print_value(&unsafe {
             /* SAFETY: NativeRun::Ok is a real Value's tagged bits */
             Value::from_bits(bits)
-        }),
+        })
+        .into_lisp_text(),
         "(0 (void-variable raw-vri-void))"
     );
     assert_eq!(eval.jit_root_stack_top, 0);
@@ -380,7 +389,8 @@ fn raw_varref_signal_handler_receives_tagged_residual_values() {
         print_value(&unsafe {
             /* SAFETY: NativeRun::Ok is a real Value's tagged bits */
             Value::from_bits(bits)
-        }),
+        })
+        .into_lisp_text(),
         "(0 5)"
     );
     assert_eq!(eval.jit_root_stack_top, 0);
@@ -439,7 +449,8 @@ fn raw_varref_keeps_heap_roots_live_at_a_later_collecting_call() {
                 print_value(&unsafe {
                     /* SAFETY: NativeRun::Ok is a real Value's tagged bits */
                     Value::from_bits(bits)
-                }),
+                })
+                .into_lisp_text(),
                 "(42 (1 . 2))"
             );
             assert_eq!(eval.jit_root_stack_top, 0);
@@ -467,7 +478,8 @@ fn reused_alias_reader_observes_retargeting_and_contextual_values() {
             NativeRun::Ok(bits) => print_value(&unsafe {
                 /* SAFETY: NativeRun::Ok is a real Value's tagged bits */
                 Value::from_bits(bits)
-            }),
+            })
+            .into_lisp_text(),
             NativeRun::Signal => flow_text(take_pending_flow().expect("flow stashed")),
             other => panic!("alias read left native code: {other:?}"),
         };
@@ -570,7 +582,8 @@ fn aliases_of_buffer_identities_keep_original_name_context() {
                 print_value(&unsafe {
                     /* SAFETY: NativeRun::Ok is a real Value's tagged bits */
                     Value::from_bits(bits)
-                }),
+                })
+                .into_lisp_text(),
                 expected
             ),
             other => panic!("contextual alias read: {other:?}"),
@@ -597,7 +610,8 @@ fn reused_local_reader_observes_cache_misses_writes_and_unbinding() {
             NativeRun::Ok(bits) => print_value(&unsafe {
                 /* SAFETY: NativeRun::Ok is a real Value's tagged bits */
                 Value::from_bits(bits)
-            }),
+            })
+            .into_lisp_text(),
             NativeRun::Signal => flow_text(take_pending_flow().expect("flow stashed")),
             other => panic!("localized read left native code: {other:?}"),
         };
@@ -712,7 +726,8 @@ fn uninterned_symbol_varref_never_bakes_inline_var_cell_and_roots_in_reloc_data(
         NativeRun::Ok(bits) => print_value(&unsafe {
             /* SAFETY: NativeRun::Ok is a real Value's tagged bits */
             Value::from_bits(bits)
-        }),
+        })
+        .into_lisp_text(),
         other => panic!("unexpected native run: {other:?}"),
     };
     assert_eq!(got, "99");

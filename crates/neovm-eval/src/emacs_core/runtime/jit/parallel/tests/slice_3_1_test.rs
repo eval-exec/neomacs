@@ -106,7 +106,7 @@ fn eval_printed(ctx: &mut Context, src: &str) -> String {
     let val = ctx
         .eval_str(src)
         .unwrap_or_else(|err| panic!("eval failed for `{src}`: {err:?}"));
-    print_value(&val)
+    print_value(&val).into_lisp_text()
 }
 
 const R1_PRELUDE: &str = r#"(progn
@@ -2642,7 +2642,7 @@ fn nmjit_s4_stackmap_cursor_only_root_survives_list_cut_gc_and_slot_reuse() {
     let main_val = ctx
         .funcall_general_untraced(listlen_fn, vec![head_val])
         .expect("s31-listlen call");
-    let main_res = crate::emacs_core::print::print_value(&main_val);
+    let main_res = crate::emacs_core::print::print_value(&main_val).into_lisp_text();
     waiter.set_for_test(false);
     let after = ctx.parallel_turn_stats_snapshot().unwrap();
     let driver_res = eval_printed(

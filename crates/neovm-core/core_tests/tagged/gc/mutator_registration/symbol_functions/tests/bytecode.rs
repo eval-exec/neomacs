@@ -184,7 +184,8 @@ fn p3sym_c4_initial_bytecode_rooted_read_replace_and_restricted_call_refusal() {
                 assert_eq!(
                     crate::emacs_core::print_value(&value_from_raw_bits(
                         homes.dst.word_for_test(run)
-                    )),
+                    ))
+                    .into_lisp_text(),
                     expected
                 );
             },

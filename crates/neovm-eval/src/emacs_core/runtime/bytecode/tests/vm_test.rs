@@ -210,7 +210,7 @@ fn vm_unverified_listn_signals_without_popping_caller_slots() {
         keep_tail.cons_car(),
         Value::fixnum(4242),
         "caller slot must survive the underflow, got {}",
-        crate::emacs_core::print::print_value(&value)
+        crate::emacs_core::print::print_value(&value).into_lisp_text()
     );
     assert!(keep_tail.cons_cdr().is_nil());
     assert_eq!(err.cons_car(), Value::symbol("error"));
@@ -300,13 +300,13 @@ fn vm_fused_dup_stackref_does_not_read_caller_slots() {
     assert!(
         value.is_cons(),
         "fused StackRef past the frame must be a caught error, got {}",
-        crate::emacs_core::print::print_value(&value)
+        crate::emacs_core::print::print_value(&value).into_lisp_text()
     );
     assert_eq!(
         value.cons_cdr().cons_car(),
         Value::fixnum(4242),
         "caller slot must survive, got {}",
-        crate::emacs_core::print::print_value(&value)
+        crate::emacs_core::print::print_value(&value).into_lisp_text()
     );
     assert_eq!(
         value.cons_car().cons_cdr().cons_car().as_utf8_str(),
@@ -387,13 +387,13 @@ fn vm_lazy_stackref_after_set_params_does_not_read_caller_slots() {
     assert!(
         value.is_cons(),
         "stale entry depth must be a caught error, got {}",
-        crate::emacs_core::print::print_value(&value)
+        crate::emacs_core::print::print_value(&value).into_lisp_text()
     );
     assert_eq!(
         value.cons_cdr().cons_car(),
         Value::fixnum(4242),
         "caller slot must survive, got {}",
-        crate::emacs_core::print::print_value(&value)
+        crate::emacs_core::print::print_value(&value).into_lisp_text()
     );
     assert_eq!(
         value.cons_car().cons_cdr().cons_car().as_utf8_str(),
@@ -451,7 +451,7 @@ fn assert_sealed_underflow_preserves_caller(op: Op) {
         value.cons_cdr().cons_car(),
         Value::fixnum(4242),
         "caller slot must survive {op:?}, got {}",
-        crate::emacs_core::print::print_value(&value)
+        crate::emacs_core::print::print_value(&value).into_lisp_text()
     );
     assert_eq!(
         value.cons_car().cons_cdr().cons_car().as_utf8_str(),
@@ -621,7 +621,7 @@ fn vm_unverified_cons_stack_set_does_not_write_caller_slots() {
         value.cons_cdr().cons_car(),
         Value::fixnum(4242),
         "caller slot must survive cons/stack-set, got {}",
-        crate::emacs_core::print::print_value(&value)
+        crate::emacs_core::print::print_value(&value).into_lisp_text()
     );
     assert_eq!(
         value.cons_car().cons_cdr().cons_car().as_utf8_str(),

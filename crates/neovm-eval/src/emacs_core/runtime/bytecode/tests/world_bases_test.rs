@@ -103,7 +103,10 @@ fn world_bases_cursor_reacquires_after_publication_gc_and_manager_replacement() 
         vm.ctx.obarray.symbol_value_id_copied(global),
         Some(Value::fixnum(22))
     );
-    assert_eq!(print_value(&cursor.operands[0]), "(\"operand-only\")");
+    assert_eq!(
+        print_value(&cursor.operands[0]).into_lisp_text(),
+        "(\"operand-only\")"
+    );
     assert_eq!(
         vm.ctx
             .edit
@@ -157,7 +160,7 @@ fn world_bases_varref_keeps_plain_forwarded_alias_and_localized_reads() {
         ],
     );
     assert_eq!(
-        print_value(&execute(&mut context, &code)),
+        print_value(&execute(&mut context, &code)).into_lisp_text(),
         "(11 12345678 11 44)"
     );
 }
@@ -208,7 +211,7 @@ fn world_bases_varset_keeps_plain_alias_forwarded_local_and_watcher_channels() {
     let code = function(ops, constants);
     let gc_before = context.gc_count;
     assert_eq!(
-        print_value(&execute(&mut context, &code)),
+        print_value(&execute(&mut context, &code)).into_lisp_text(),
         "(12345678 12345678 12345678 12345678 12345678)"
     );
     assert!(
@@ -220,7 +223,8 @@ fn world_bases_varset_keeps_plain_alias_forwarded_local_and_watcher_channels() {
             &context
                 .eval_str("world-bases-store-events")
                 .expect("watcher events")
-        ),
+        )
+        .into_lisp_text(),
         "((12345678 set))"
     );
 }
@@ -251,7 +255,10 @@ fn world_bases_varset_plain_cell_is_a_canonical_root_after_collection() {
     // The newly allocated cons is absent from constants and the stack when
     // GC runs; only the canonical symbol-cell store retains it.
     let gc_before = context.gc_count;
-    assert_eq!(print_value(&execute(&mut context, &code)), "(73)");
+    assert_eq!(
+        print_value(&execute(&mut context, &code)).into_lisp_text(),
+        "(73)"
+    );
     assert!(context.gc_count > gc_before);
 }
 
@@ -321,7 +328,10 @@ fn world_bases_bytecode_callback_publishes_new_value_and_function_epoch() {
     );
     let gc_before = context.gc_count;
     let epoch_before = context.dispatch_projection().function_epoch();
-    assert_eq!(print_value(&execute(&mut context, &caller)), "(2 22)");
+    assert_eq!(
+        print_value(&execute(&mut context, &caller)).into_lisp_text(),
+        "(2 22)"
+    );
     assert!(context.gc_count > gc_before);
     assert!(context.dispatch_projection().function_epoch() > epoch_before);
 }
@@ -526,7 +536,7 @@ fn world_bases_varref_reads_nil_undo_and_all_object_forwarders_after_gc() {
     );
     neovm_edit::test_support::authority::reset_buffer_local_value_lookup_probes();
     assert_eq!(
-        print_value(&execute(&mut context, &nil_and_undo)),
+        print_value(&execute(&mut context, &nil_and_undo)).into_lisp_text(),
         "(nil (\"undo-only\"))"
     );
     assert_eq!(
@@ -554,7 +564,7 @@ fn world_bases_varref_reads_nil_undo_and_all_object_forwarders_after_gc() {
     );
     let gc_before = context.gc_count;
     assert_eq!(
-        print_value(&execute(&mut context, &code)),
+        print_value(&execute(&mut context, &code)).into_lisp_text(),
         "(nil (\"undo-only\") t \"object-only\" \"keyboard-only\" 91)"
     );
     assert!(context.gc_count > gc_before);
@@ -634,7 +644,7 @@ fn world_bases_varref_preserves_missing_keyword_and_void_channel_errors() {
             }
             Ok(value) => panic!(
                 "{channel:?} returned {} instead of signaling",
-                print_value(&value)
+                print_value(&value).into_lisp_text()
             ),
         }
         assert_eq!(context.specpdl.len(), specpdl_base, "{channel:?}");

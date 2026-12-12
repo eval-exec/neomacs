@@ -19,7 +19,7 @@ fn check(form: &str, line: usize, what: &str) {
     let value = context
         .eval_str(form)
         .unwrap_or_else(|error| panic!("{what}: {error:?}"));
-    assert_eq!(print_value(&value), oracle_lines()[line]);
+    assert_eq!(print_value(&value).into_lisp_text(), oracle_lines()[line]);
 }
 
 // Includes the aliases and rooted-GC cases from the existing strict

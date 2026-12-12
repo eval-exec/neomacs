@@ -347,7 +347,7 @@ fn prin1_to_string_roots_value_and_overrides_across_watcher_gc() {
         )
         .unwrap();
     assert_eq!(
-        crate::emacs_core::print::print_value(&lisp_res),
+        crate::emacs_core::print::print_value(&lisp_res).into_lisp_text(),
         r#"("\"fresh-lisp-needle\"" "fresh-prin1-needle" "fresh-princ-needle" "fresh-print-needle")"#
     );
 }

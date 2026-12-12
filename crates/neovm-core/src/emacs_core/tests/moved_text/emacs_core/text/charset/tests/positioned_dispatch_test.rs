@@ -82,6 +82,7 @@ fn answer(source: &str) -> String {
             .eval_str(source)
             .expect("positioned charset dispatch"),
     )
+    .into_lisp_text()
 }
 
 fn pair_form(call: &str, name: &str, positioned: bool, nonsymbol: bool) -> String {

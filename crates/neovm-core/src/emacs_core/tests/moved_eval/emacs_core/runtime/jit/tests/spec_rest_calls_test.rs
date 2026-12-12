@@ -57,7 +57,7 @@ fn fast_call(ev: &mut Context, call: &str) -> String {
         shim_fast() > before,
         "{call}: the spec fast path ran the call"
     );
-    print_value(&value)
+    print_value(&value).into_lisp_text()
 }
 
 #[test]
@@ -74,7 +74,8 @@ fn rest_callees_take_the_spec_fast_path_with_interpreter_frames() {
         print_value(
             &ev.eval_str("(eq (nth 2 (neovm--rest-5 1)) (nth 2 (neovm--rest-5 1)))")
                 .expect("runs")
-        ),
+        )
+        .into_lisp_text(),
         "nil"
     );
 }
@@ -87,7 +88,10 @@ fn a_rest_callee_frame_records_the_symbol_and_the_calls_arguments() {
     ev.eval_str("(setq neovm--rest-seen nil)").expect("reset");
     fast_call(&mut ev, "(neovm--rest-5 'show)");
     let seen = ev.eval_str("neovm--rest-seen").expect("recorded");
-    assert_eq!(print_value(&seen), "(neovm--rest-f (show 2 3 4 5))");
+    assert_eq!(
+        print_value(&seen).into_lisp_text(),
+        "(neovm--rest-f (show 2 3 4 5))"
+    );
 }
 
 /// The consed tail is the callee's argument and survives a collection

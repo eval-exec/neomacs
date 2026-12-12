@@ -163,7 +163,11 @@ fn check_eq_matrix(eval: &mut Context, f: &ByteCodeFunction, leaf: &CompiledLeaf
                 let want = interpret(eval, f, &[a, b]);
                 let (got, eq_calls, _) = native(ctx_ptr, leaf, &[a, b]);
                 let label = format!("{what}: (eq {an} {bn}), symbols-with-pos-enabled={on}");
-                assert_eq!(print_value(&got), print_value(&want), "{label}");
+                assert_eq!(
+                    print_value(&got).into_lisp_text(),
+                    print_value(&want).into_lisp_text(),
+                    "{label}"
+                );
                 if a.bits() == b.bits() || !(a.is_veclike() || b.is_veclike()) {
                     assert_eq!(eq_calls, 0, "{label}: must answer inline");
                 } else {
@@ -232,7 +236,11 @@ fn symbolp_prefilter_matches_the_interpreter() {
                 let want = interpret(&mut eval, &f, &[v]);
                 let (got, _, calls) = native(ctx_ptr, &leaf, &[v]);
                 let label = format!("(symbolp {name}), enabled={on}, deopt={deopt}");
-                assert_eq!(print_value(&got), print_value(&want), "{label}");
+                assert_eq!(
+                    print_value(&got).into_lisp_text(),
+                    print_value(&want).into_lisp_text(),
+                    "{label}"
+                );
                 let expected_calls = usize::from(v.is_veclike());
                 assert_eq!(calls, expected_calls, "{label}: shim calls");
                 if name.starts_with("swp") {
@@ -259,8 +267,8 @@ fn eq_prefilter_feeds_branches() {
                 let want = interpret(&mut eval, &f, &[a, b]);
                 let (got, _, _) = native(ctx_ptr, &leaf, &[a, b]);
                 assert_eq!(
-                    print_value(&got),
-                    print_value(&want),
+                    print_value(&got).into_lisp_text(),
+                    print_value(&want).into_lisp_text(),
                     "(if (eq {an} {bn}) 'yes 'no), enabled={on}"
                 );
             }
@@ -288,12 +296,20 @@ fn eq_prefilter_off_calls_the_shim_for_every_mismatch() {
             for &(bn, b) in &values {
                 let want = interpret(&mut eval, &eq, &[a, b]);
                 let (got, calls, _) = native(ctx_ptr, &eq_leaf, &[a, b]);
-                assert_eq!(print_value(&got), print_value(&want), "(eq {an} {bn})");
+                assert_eq!(
+                    print_value(&got).into_lisp_text(),
+                    print_value(&want).into_lisp_text(),
+                    "(eq {an} {bn})"
+                );
                 assert_eq!(calls, usize::from(a.bits() != b.bits()), "(eq {an} {bn})");
             }
             let want = interpret(&mut eval, &symbolp, &[a]);
             let (got, _, calls) = native(ctx_ptr, &symbolp_leaf, &[a]);
-            assert_eq!(print_value(&got), print_value(&want), "(symbolp {an})");
+            assert_eq!(
+                print_value(&got).into_lisp_text(),
+                print_value(&want).into_lisp_text(),
+                "(symbolp {an})"
+            );
             assert_eq!(calls, usize::from(!a.is_bare_symbol()), "(symbolp {an})");
         }
     }

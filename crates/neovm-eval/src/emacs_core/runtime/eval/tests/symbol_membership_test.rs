@@ -26,7 +26,7 @@ fn features_and_coding_systems_are_all_obarray_members() {
     assert!(
         non_member_features.is_nil(),
         "features contains non-obarray members: {}",
-        crate::emacs_core::print::print_value(&non_member_features)
+        crate::emacs_core::print::print_value(&non_member_features).into_lisp_text()
     );
 
     let coding_names = context.coding_systems().lisp_visible_names();

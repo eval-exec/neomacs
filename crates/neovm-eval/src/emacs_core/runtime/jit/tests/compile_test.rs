@@ -3356,7 +3356,7 @@ fn jit_builtin2_pure_matches_the_table() {
     ];
     let outcome = |r: Result<Value, Flow>| -> String {
         match r.kinded() {
-            Ok(v) => crate::emacs_core::print::print_value(&v),
+            Ok(v) => crate::emacs_core::print::print_value(&v).into_lisp_text(),
             Err(FlowKind::Signal(sig)) => format!("signal {}", sig.symbol_name()),
             Err(other) => format!("{other:?}"),
         }
@@ -3418,13 +3418,13 @@ fn jit_builtin1_pure_matches_the_table() {
     ];
     let outcome = |r: Result<Value, Flow>| -> String {
         match r.kinded() {
-            Ok(v) => crate::emacs_core::print::print_value(&v),
+            Ok(v) => crate::emacs_core::print::print_value(&v).into_lisp_text(),
             Err(FlowKind::Signal(sig)) => format!(
                 "signal {} {:?}",
                 sig.symbol_name(),
                 sig.data
                     .iter()
-                    .map(crate::emacs_core::print::print_value)
+                    .map(|value| crate::emacs_core::print::print_value(value).into_lisp_text())
                     .collect::<Vec<_>>()
             ),
             Err(other) => format!("{other:?}"),
@@ -3512,7 +3512,8 @@ fn gc_free_builtin_sites_root_no_residual() {
         crate::emacs_core::print::print_value(&unsafe {
             /* SAFETY: NativeRun::Ok is a real Value's tagged bits */
             Value::from_bits(bits)
-        }),
+        })
+        .into_lisp_text(),
         "(2 3)"
     );
 }
@@ -3554,8 +3555,12 @@ fn compiled_aset_matches_the_builtin() {
     ];
     let show = |r: Result<Value, String>, arr: Value| -> String {
         match r {
-            Ok(v) => format!("{} / {}", print_value(&v), print_value(&arr)),
-            Err(e) => format!("{e} / {}", print_value(&arr)),
+            Ok(v) => format!(
+                "{} / {}",
+                print_value(&v).as_lisp_text(),
+                print_value(&arr).as_lisp_text()
+            ),
+            Err(e) => format!("{e} / {}", print_value(&arr).as_lisp_text()),
         }
     };
     for case in cases {
@@ -3636,7 +3641,10 @@ fn redefined_aset_cannot_reenter_through_an_opcode() {
         Value::from_bits(bits)
     };
     assert_eq!(h.cons_car(), Value::make_int(1));
-    assert_eq!(crate::emacs_core::print::print_value(&v), "[9 0]");
+    assert_eq!(
+        crate::emacs_core::print::print_value(&v).into_lisp_text(),
+        "[9 0]"
+    );
     // The collecting replacement must never run from this opcode.
     ev.eval_str("(progn (defvar opcode-aset-calls 0) (fset 'aset (lambda (a i x) (setq opcode-aset-calls (1+ opcode-aset-calls)) (garbage-collect) (make-list 4096 0) 'redefined)))")
         .expect("fset");
@@ -3656,7 +3664,7 @@ fn redefined_aset_cannot_reenter_through_an_opcode() {
         assert_eq!(h.cons_car(), Value::make_int(1), "car intact");
         assert_eq!(h.cons_cdr(), Value::make_int(2), "cdr intact");
         assert_eq!(
-            crate::emacs_core::print::print_value(&v),
+            crate::emacs_core::print::print_value(&v).into_lisp_text(),
             "[9 0]",
             "the opcode ran the primitive"
         );
@@ -4181,7 +4189,8 @@ fn list_and_slice_builtins_run_natively() {
         print_value(&unsafe {
             /* SAFETY: NativeRun::Ok is a real Value's tagged bits */
             Value::from_bits(bits)
-        }),
+        })
+        .into_lisp_text(),
         "(1 2 3)"
     );
 
@@ -4198,7 +4207,8 @@ fn list_and_slice_builtins_run_natively() {
         print_value(&unsafe {
             /* SAFETY: NativeRun::Ok is a real Value's tagged bits */
             Value::from_bits(bits)
-        }),
+        })
+        .into_lisp_text(),
         "\"foobar\""
     );
 
@@ -4225,7 +4235,8 @@ fn list_and_slice_builtins_run_natively() {
         print_value(&unsafe {
             /* SAFETY: NativeRun::Ok is a real Value's tagged bits */
             Value::from_bits(bits)
-        }),
+        })
+        .into_lisp_text(),
         "\"el\""
     );
 
@@ -4250,7 +4261,8 @@ fn list_and_slice_builtins_run_natively() {
         print_value(&unsafe {
             /* SAFETY: NativeRun::Ok is a real Value's tagged bits */
             Value::from_bits(bits)
-        }),
+        })
+        .into_lisp_text(),
         "(1 2 3)"
     );
 
@@ -4301,7 +4313,7 @@ fn named_builtin_ops_run_natively() {
         unsafe { leaf.call(ctx_ptr, &[]) },
         NativeRun::Ok(Value::make_int(99).bits())
     );
-    assert_eq!(print_value(&vec), "[0 99]");
+    assert_eq!(print_value(&vec).into_lisp_text(), "[0 99]");
 
     // Signal path: (aset 5 0 1) is a wrong-type-argument.
     let leaf = lower_nullary_leaf(
@@ -5319,7 +5331,7 @@ fn a_compiled_let_reads_the_symbol_shape_again_when_it_pops() {
     assert_eq!(ev.specpdl.len(), base, "the binding popped");
     assert_eq!(
         ev.eval_str("(list jit-fastlet-var jit-fastlet-log)")
-            .map(|v| crate::emacs_core::print::print_value(&v))
+            .map(|v| crate::emacs_core::print::print_value(&v).into_lisp_text())
             .expect("read"),
         "(1 ((unlet 1)))",
         "the watcher added inside the body saw the restore, once, with the old value"
@@ -5332,7 +5344,7 @@ fn a_compiled_let_reads_the_symbol_shape_again_when_it_pops() {
     );
     assert_eq!(
         ev.eval_str("(list jit-fastlet-var jit-fastlet-log)")
-            .map(|v| crate::emacs_core::print::print_value(&v))
+            .map(|v| crate::emacs_core::print::print_value(&v).into_lisp_text())
             .expect("read"),
         "(1 ((unlet 1) (let 2) (unlet 1)))"
     );
@@ -5883,8 +5895,8 @@ fn guard_after_call_deopts_without_replaying_the_call() {
         vm.execute(&f, vec![]).expect("interpreter computes")
     };
     assert_eq!(
-        crate::emacs_core::print::print_value(&native),
-        crate::emacs_core::print::print_value(&interp),
+        crate::emacs_core::print::print_value(&native).into_lisp_text(),
+        crate::emacs_core::print::print_value(&interp).into_lisp_text(),
         "resume result must equal the interpreter's"
     );
     assert_eq!(cell.cons_car(), Value::make_int(1));
@@ -6777,8 +6789,8 @@ fn fuzz_straightline_bodies_match_interpreter() {
                     (Ok(got), Ok(want)) => assert!(
                         same(*got, *want),
                         "seed {seed}: resume/interpreter mismatch on {ops:?}: {} vs {}",
-                        crate::emacs_core::print::print_value(got),
-                        crate::emacs_core::print::print_value(want),
+                        crate::emacs_core::print::print_value(got).into_lisp_text(),
+                        crate::emacs_core::print::print_value(want).into_lisp_text(),
                     ),
                     (Err(_), Err(_)) => {}
                     other => panic!(
@@ -8782,7 +8794,7 @@ fn outcome_of_flow(flow: neovm_value::error::Flow) -> String {
             sig.symbol_name(),
             sig.data
                 .iter()
-                .map(crate::emacs_core::print::print_value)
+                .map(|value| crate::emacs_core::print::print_value(value).into_lisp_text())
                 .collect::<Vec<_>>()
         ),
         other => format!("{other:?}"),
@@ -8837,7 +8849,7 @@ fn generic_arith_sites_match_the_interpreter_without_deopting() {
         let f = generic_arith_fn(op.clone(), nargs, NF::FixnumOnly);
         let mut vm = Vm::from_context(eval);
         match vm.execute(&f, args) {
-            Ok(v) => print_value(&v),
+            Ok(v) => print_value(&v).into_lisp_text(),
             Err(flow) => outcome_of_flow(flow),
         }
     };
@@ -8872,7 +8884,8 @@ fn generic_arith_sites_match_the_interpreter_without_deopting() {
                             NativeRun::Ok(bits) => print_value(&unsafe {
                                 /* SAFETY: NativeRun::Ok is a real Value's tagged bits */
                                 Value::from_bits(bits)
-                            }),
+                            })
+                            .into_lisp_text(),
                             NativeRun::Signal => {
                                 outcome_of_flow(take_pending_flow().expect("flow stashed"))
                             }
@@ -8939,6 +8952,7 @@ fn a_generic_site_result_is_not_a_known_fixnum_across_a_block_edge() {
                     /* SAFETY: NativeRun::Ok is a real Value's tagged bits */
                     Value::from_bits(bits)
                 })
+                .into_lisp_text()
             ),
             NativeRun::Deopt | NativeRun::DeoptAt(_) => {}
             other => panic!("unexpected {other:?}"),
@@ -9034,7 +9048,8 @@ fn a_generic_arith_signal_is_caught_by_a_leaf_local_handler() {
             crate::emacs_core::print::print_value(&unsafe {
                 /* SAFETY: NativeRun::Ok is a real Value's tagged bits */
                 Value::from_bits(bits)
-            }),
+            })
+            .into_lisp_text(),
             "(caught (wrong-type-argument number-or-marker-p oops))"
         ),
         other => panic!("the handler must catch natively, got {other:?}"),
@@ -9044,7 +9059,8 @@ fn a_generic_arith_signal_is_caught_by_a_leaf_local_handler() {
             crate::emacs_core::print::print_value(&unsafe {
                 /* SAFETY: NativeRun::Ok is a real Value's tagged bits */
                 Value::from_bits(bits)
-            }),
+            })
+            .into_lisp_text(),
             "1180591620717411303425"
         ),
         other => panic!("bignum + fixnum must run natively, got {other:?}"),
@@ -9311,7 +9327,8 @@ fn a_record_type_of_site_answers_inline() {
             NativeRun::Ok(bits) => crate::emacs_core::print::print_value(&unsafe {
                 /* SAFETY: NativeRun::Ok is a real Value's tagged bits */
                 Value::from_bits(bits)
-            }),
+            })
+            .into_lisp_text(),
             other => format!("{other:?}"),
         };
         for &item in &items {
@@ -9330,10 +9347,10 @@ fn a_record_type_of_site_answers_inline() {
                 run(item),
                 format!(
                     "(\"zzz\" . {})",
-                    crate::emacs_core::print::print_value(&want)
+                    crate::emacs_core::print::print_value(&want).into_lisp_text()
                 ),
                 "({name} {})",
-                crate::emacs_core::print::print_value(&item)
+                crate::emacs_core::print::print_value(&item).into_lisp_text()
             );
             // Two subr sites: symbol-name's always, type-of's for a non-record.
             #[cfg(debug_assertions)]
@@ -9341,7 +9358,7 @@ fn a_record_type_of_site_answers_inline() {
                 SUBR_SPEC_COUNT.load(Ordering::Relaxed) - shim0,
                 if item.is_record() { 1 } else { 2 },
                 "({name} {}) inline only for a record",
-                crate::emacs_core::print::print_value(&item)
+                crate::emacs_core::print::print_value(&item).into_lisp_text()
             );
         }
         let record = items[0];
@@ -9493,13 +9510,13 @@ fn fboundp_call_sites_answer_as_the_builtin_on_the_fast_path() {
     let items = neovm_value::value::list_to_vec(&pool).expect("list");
     let outcome = |r: Result<Value, neovm_value::error::Flow>| -> String {
         match r.kinded() {
-            Ok(v) => crate::emacs_core::print::print_value(&v),
+            Ok(v) => crate::emacs_core::print::print_value(&v).into_lisp_text(),
             Err(neovm_value::error::FlowKind::Signal(sig)) => format!(
                 "signal {} {:?}",
                 sig.symbol_name(),
                 sig.data
                     .iter()
-                    .map(crate::emacs_core::print::print_value)
+                    .map(|value| crate::emacs_core::print::print_value(value).into_lisp_text())
                     .collect::<Vec<_>>()
             ),
             Err(other) => format!("{other:?}"),
@@ -9516,18 +9533,19 @@ fn fboundp_call_sites_answer_as_the_builtin_on_the_fast_path() {
             NativeRun::Ok(bits) => crate::emacs_core::print::print_value(&unsafe {
                 /* SAFETY: NativeRun::Ok is a real Value's tagged bits */
                 Value::from_bits(bits)
-            }),
+            })
+            .into_lisp_text(),
             NativeRun::Signal => outcome(Err(take_pending_flow().expect("stashed flow"))),
             other => panic!(
                 "(fboundp {}) : {other:?}",
-                crate::emacs_core::print::print_value(item)
+                crate::emacs_core::print::print_value(item).into_lisp_text()
             ),
         };
         assert_eq!(
             got,
             want,
             "(fboundp {})",
-            crate::emacs_core::print::print_value(item)
+            crate::emacs_core::print::print_value(item).into_lisp_text()
         );
         if item.as_bare_symbol_id().is_some() || item.is_nil() || item.is_t() {
             symbols += 1;
@@ -9562,7 +9580,8 @@ fn fboundp_call_sites_answer_as_the_builtin_on_the_fast_path() {
             crate::emacs_core::print::print_value(&unsafe {
                 /* SAFETY: NativeRun::Ok is a real Value's tagged bits */
                 Value::from_bits(bits)
-            }),
+            })
+            .into_lisp_text(),
             "t",
             "one below the limit"
         ),
@@ -9583,7 +9602,8 @@ fn fboundp_call_sites_answer_as_the_builtin_on_the_fast_path() {
             crate::emacs_core::print::print_value(&unsafe {
                 /* SAFETY: NativeRun::Ok is a real Value's tagged bits */
                 Value::from_bits(bits)
-            }),
+            })
+            .into_lisp_text(),
             "redefined"
         ),
         other => panic!("redefined fboundp: {other:?}"),
@@ -9595,7 +9615,8 @@ fn fboundp_call_sites_answer_as_the_builtin_on_the_fast_path() {
             crate::emacs_core::print::print_value(&unsafe {
                 /* SAFETY: NativeRun::Ok is a real Value's tagged bits */
                 Value::from_bits(bits)
-            }),
+            })
+            .into_lisp_text(),
             "t"
         ),
         other => panic!("restored fboundp: {other:?}"),
@@ -9649,7 +9670,7 @@ fn fboundp_sites_use_the_dedicated_shim() {
             }
             other => panic!(
                 "(fboundp {}) : {other:?}",
-                crate::emacs_core::print::print_value(&arg)
+                crate::emacs_core::print::print_value(&arg).into_lisp_text()
             ),
         }
         #[cfg(debug_assertions)]
@@ -9657,7 +9678,7 @@ fn fboundp_sites_use_the_dedicated_shim() {
             FBOUNDP_SPEC_COUNT.load(Ordering::Relaxed) - count0,
             1,
             "an fboundp site must reach the dedicated shim: ({})",
-            crate::emacs_core::print::print_value(&arg)
+            crate::emacs_core::print::print_value(&arg).into_lisp_text()
         );
     }
     // An epoch move must RE-ARM the site through `subr_spec_armed` (the
@@ -9678,7 +9699,8 @@ fn fboundp_sites_use_the_dedicated_shim() {
             crate::emacs_core::print::print_value(&unsafe {
                 /* SAFETY: NativeRun::Ok is a real Value's tagged bits */
                 Value::from_bits(bits)
-            }),
+            })
+            .into_lisp_text(),
             "t"
         ),
         other => panic!("after an unrelated epoch bump: {other:?}"),
@@ -9753,13 +9775,13 @@ fn autoload_do_load_call_sites_answer_as_the_builtin_on_the_fast_path() {
                           (list 'autoload \"jit-adl-missing-file\" \"doc\" t 'macro))";
     let outcome = |r: Result<Value, neovm_value::error::Flow>| -> String {
         match r.kinded() {
-            Ok(v) => crate::emacs_core::print::print_value(&v),
+            Ok(v) => crate::emacs_core::print::print_value(&v).into_lisp_text(),
             Err(neovm_value::error::FlowKind::Signal(sig)) => format!(
                 "signal {} {:?}",
                 sig.symbol_name(),
                 sig.data
                     .iter()
-                    .map(crate::emacs_core::print::print_value)
+                    .map(|value| crate::emacs_core::print::print_value(value).into_lisp_text())
                     .collect::<Vec<_>>()
             ),
             Err(other) => format!("{other:?}"),
@@ -9821,18 +9843,19 @@ fn autoload_do_load_call_sites_answer_as_the_builtin_on_the_fast_path() {
                         /* SAFETY: NativeRun::Ok is a real Value's tagged bits */
                         Value::from_bits(bits)
                     })
+                    .into_lisp_text()
                 }
                 NativeRun::Signal => outcome(Err(take_pending_flow().expect("stashed flow"))),
                 other => panic!(
                     "(autoload-do-load {} ...) with {nargs} args: {other:?}",
-                    crate::emacs_core::print::print_value(item)
+                    crate::emacs_core::print::print_value(item).into_lisp_text()
                 ),
             };
             assert_eq!(
                 got,
                 want,
                 "(autoload-do-load {} ...) with {nargs} args",
-                crate::emacs_core::print::print_value(item)
+                crate::emacs_core::print::print_value(item).into_lisp_text()
             );
             if !crate::emacs_core::autoload::is_autoload_value(
                 item,
@@ -9877,7 +9900,8 @@ fn autoload_do_load_call_sites_answer_as_the_builtin_on_the_fast_path() {
             crate::emacs_core::print::print_value(&unsafe {
                 /* SAFETY: NativeRun::Ok is a real Value's tagged bits */
                 Value::from_bits(bits)
-            }),
+            })
+            .into_lisp_text(),
             "redefined"
         ),
         other => panic!("redefined autoload-do-load: {other:?}"),
@@ -9889,7 +9913,8 @@ fn autoload_do_load_call_sites_answer_as_the_builtin_on_the_fast_path() {
             crate::emacs_core::print::print_value(&unsafe {
                 /* SAFETY: NativeRun::Ok is a real Value's tagged bits */
                 Value::from_bits(bits)
-            }),
+            })
+            .into_lisp_text(),
             "1"
         ),
         other => panic!("restored autoload-do-load: {other:?}"),
@@ -9963,14 +9988,14 @@ fn type_tag_predicate_sites_answer_inline() {
                     },
                     other => panic!(
                         "({name} {}) inline={inline}: {other:?}",
-                        crate::emacs_core::print::print_value(&item)
+                        crate::emacs_core::print::print_value(&item).into_lisp_text()
                     ),
                 };
                 assert_eq!(
                     got,
                     Value::bool_val(want(name, &item)),
                     "({name} {}) inline={inline}",
-                    crate::emacs_core::print::print_value(&item)
+                    crate::emacs_core::print::print_value(&item).into_lisp_text()
                 );
             }
             #[cfg(debug_assertions)]
@@ -10030,7 +10055,8 @@ fn type_tag_predicate_sites_answer_inline() {
                         sig.symbol_name(),
                         sig.data
                             .iter()
-                            .map(crate::emacs_core::print::print_value)
+                            .map(|value| crate::emacs_core::print::print_value(value)
+                                .into_lisp_text())
                             .collect::<Vec<_>>()
                     ),
                     other => format!("{other:?}"),
@@ -10068,7 +10094,8 @@ fn type_tag_predicate_sites_answer_inline() {
                 crate::emacs_core::print::print_value(&unsafe {
                     /* SAFETY: NativeRun::Ok is a real Value's tagged bits */
                     Value::from_bits(bits)
-                }),
+                })
+                .into_lisp_text(),
                 "redefined",
                 "{name} redefined"
             ),
@@ -10121,13 +10148,13 @@ fn autoload_do_load_sites_answer_non_autoload_inline() {
     f.set_max_stack(crate::emacs_core::bytecode::StackDepth::for_test(8));
     let outcome = |r: Result<Value, neovm_value::error::Flow>| -> String {
         match r.kinded() {
-            Ok(v) => crate::emacs_core::print::print_value(&v),
+            Ok(v) => crate::emacs_core::print::print_value(&v).into_lisp_text(),
             Err(FlowKind::Signal(sig)) => format!(
                 "signal {} {:?}",
                 sig.symbol_name(),
                 sig.data
                     .iter()
-                    .map(crate::emacs_core::print::print_value)
+                    .map(|value| crate::emacs_core::print::print_value(value).into_lisp_text())
                     .collect::<Vec<_>>()
             ),
             Err(other) => format!("{other:?}"),
@@ -10163,18 +10190,19 @@ fn autoload_do_load_sites_answer_non_autoload_inline() {
                         /* SAFETY: NativeRun::Ok is a real Value's tagged bits */
                         Value::from_bits(bits)
                     })
+                    .into_lisp_text()
                 }
                 NativeRun::Signal => outcome(Err(take_pending_flow().expect("stashed flow"))),
                 other => panic!(
                     "(autoload-do-load {}) inline={inline}: {other:?}",
-                    crate::emacs_core::print::print_value(&item)
+                    crate::emacs_core::print::print_value(&item).into_lisp_text()
                 ),
             };
             assert_eq!(
                 got,
                 want,
                 "(autoload-do-load {}) inline={inline}",
-                crate::emacs_core::print::print_value(&item)
+                crate::emacs_core::print::print_value(&item).into_lisp_text()
             );
             if crate::emacs_core::autoload::is_autoload_value(&item, ev.symbol_mode()) {
                 autoloads += 1;
@@ -10224,7 +10252,8 @@ fn autoload_do_load_sites_answer_non_autoload_inline() {
             NativeRun::Ok(bits) => crate::emacs_core::print::print_value(&unsafe {
                 /* SAFETY: NativeRun::Ok is a real Value's tagged bits */
                 Value::from_bits(bits)
-            }),
+            })
+            .into_lisp_text(),
             NativeRun::Signal => outcome(Err(take_pending_flow().expect("stashed flow"))),
             other => panic!("(autoload-do-load swp): {other:?}"),
         };
@@ -10253,7 +10282,8 @@ fn autoload_do_load_sites_answer_non_autoload_inline() {
             crate::emacs_core::print::print_value(&unsafe {
                 /* SAFETY: NativeRun::Ok is a real Value's tagged bits */
                 Value::from_bits(bits)
-            }),
+            })
+            .into_lisp_text(),
             "redefined"
         ),
         other => panic!("redefined autoload-do-load: {other:?}"),
@@ -10265,7 +10295,8 @@ fn autoload_do_load_sites_answer_non_autoload_inline() {
             crate::emacs_core::print::print_value(&unsafe {
                 /* SAFETY: NativeRun::Ok is a real Value's tagged bits */
                 Value::from_bits(bits)
-            }),
+            })
+            .into_lisp_text(),
             "1"
         ),
         other => panic!("restored autoload-do-load: {other:?}"),
@@ -10336,10 +10367,11 @@ fn type_of_call_sites_answer_as_the_builtin_on_the_fast_path() {
                     crate::emacs_core::print::print_value(&unsafe {
                         /* SAFETY: NativeRun::Ok is a real Value's tagged bits */
                         Value::from_bits(bits)
-                    }),
-                    crate::emacs_core::print::print_value(&want),
+                    })
+                    .into_lisp_text(),
+                    crate::emacs_core::print::print_value(&want).into_lisp_text(),
                     "({name} {})",
-                    crate::emacs_core::print::print_value(item)
+                    crate::emacs_core::print::print_value(item).into_lisp_text()
                 ),
                 other => panic!("({name} ...) must run natively: {other:?}"),
             }
@@ -10362,7 +10394,8 @@ fn type_of_call_sites_answer_as_the_builtin_on_the_fast_path() {
                 crate::emacs_core::print::print_value(&unsafe {
                     /* SAFETY: NativeRun::Ok is a real Value's tagged bits */
                     Value::from_bits(bits)
-                }),
+                })
+                .into_lisp_text(),
                 "redefined",
                 "{name} redefined"
             ),

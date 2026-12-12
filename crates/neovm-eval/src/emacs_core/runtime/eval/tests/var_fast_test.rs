@@ -163,7 +163,7 @@ fn flow_text(flow: Flow) -> String {
             sig.symbol_name(),
             sig.data
                 .iter()
-                .map(print_value)
+                .map(|value| print_value(value).into_lisp_text())
                 .collect::<Vec<_>>()
                 .join(" ")
         ),
@@ -190,7 +190,7 @@ fn run(ev: &mut Context, engine: Engine, prog: &Prog, var: &str, args: &[Value])
             f.set_max_stack(crate::emacs_core::bytecode::StackDepth::for_test(8));
             let mut vm = Vm::from_context(ev);
             match vm.execute(&f, args.to_vec()) {
-                Ok(v) => print_value(&v),
+                Ok(v) => print_value(&v).into_lisp_text(),
                 Err(flow) => flow_text(flow),
             }
         }
@@ -217,7 +217,8 @@ fn run(ev: &mut Context, engine: Engine, prog: &Prog, var: &str, args: &[Value])
                 NativeRun::Ok(bits) => print_value(&unsafe {
                     /* SAFETY: NativeRun::Ok is a real Value's tagged bits */
                     Value::from_bits(bits)
-                }),
+                })
+                .into_lisp_text(),
                 NativeRun::Signal => flow_text(take_pending_flow().expect("flow stashed")),
                 other => format!("ERR unexpected {other:?}"),
             }
@@ -227,7 +228,7 @@ fn run(ev: &mut Context, engine: Engine, prog: &Prog, var: &str, args: &[Value])
 
 fn eval(ev: &mut Context, src: &str) -> String {
     match ev.eval_str(src) {
-        Ok(v) => print_value(&v),
+        Ok(v) => print_value(&v).into_lisp_text(),
         Err(e) => format!("ERR {e:?}"),
     }
 }
@@ -879,8 +880,10 @@ fn read_tier_answers_cached_shapes_and_refuses_the_rest() {
         })
         .collect();
     reset_var_cache_events();
-    let cached =
-        |ev: &Context, name: &str| ev.read_var_cached(intern(name)).map(|v| print_value(&v));
+    let cached = |ev: &Context, name: &str| {
+        ev.read_var_cached(intern(name))
+            .map(|v| print_value(&v).into_lisp_text())
+    };
     for (var, want) in &general {
         match *var {
             "vft-plain" | "vft-alias" | "buffer-undo-list" => {

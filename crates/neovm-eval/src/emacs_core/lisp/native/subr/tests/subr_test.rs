@@ -110,7 +110,7 @@ fn fixed_seven_and_eight_slot_entries_preserve_nil_defaults_and_original_arity()
         )
         .expect("fixed7/8 should use the ordinary Lisp call boundary");
     assert_eq!(
-        format!("{result}"),
+        crate::emacs_core::print::print_value(&result).into_lisp_text(),
         "((6 . 7) (7 . 8) (1 2 3 4 5 6 nil) (1 2 3 4 5 6 nil) (1 2 3 4 5 6 7 nil) (1 2 3 4 5 6 7 8) (1 2 3 4 5 6 nil) (1 2 3 4 5 6 7 nil) 5 9)"
     );
 }
@@ -124,7 +124,10 @@ fn registering_a_spec_installs_its_declared_metadata_and_function() {
         .eval_str("(list (subr-arity (symbol-function 'test-zero)) (test-zero))")
         .expect("registered subr should be callable from Lisp");
 
-    assert_eq!(format!("{value}"), "((0 . 0) nil)");
+    assert_eq!(
+        crate::emacs_core::print::print_value(&value).into_lisp_text(),
+        "((0 . 0) nil)"
+    );
 }
 
 #[test]
@@ -136,7 +139,10 @@ fn registered_spec_is_authoritative_even_for_a_known_compatibility_name() {
         .eval_str("(subr-arity (symbol-function 'message))")
         .expect("subr-arity should observe the descriptor");
 
-    assert_eq!(format!("{arity}"), "(0 . 0)");
+    assert_eq!(
+        crate::emacs_core::print::print_value(&arity).into_lisp_text(),
+        "(0 . 0)"
+    );
 }
 
 #[test]

@@ -47,6 +47,7 @@ impl Frames {
 
     fn run(&mut self, source: &str) -> String {
         neovm_eval::emacs_core::print::print_value(&self.eval.eval_str(source).unwrap())
+            .into_lisp_text()
     }
 
     fn exclude(&mut self, id: FrameId) {

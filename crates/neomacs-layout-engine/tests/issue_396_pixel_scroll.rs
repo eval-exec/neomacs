@@ -63,7 +63,7 @@ fn lisp_precision_scroll_survives_redisplay_in_both_directions() {
                 ))
                 .expect("invoke GNU precision scroll command");
             assert_eq!(
-                neovm_core::emacs_core::print::print_value(&result),
+                neovm_core::emacs_core::print::print_value(&result).into_lisp_text(),
                 "ok",
                 "{form} step {step}"
             );

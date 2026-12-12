@@ -154,7 +154,7 @@ fn prin1_unibyte_string_into_unibyte_buffer_prints_raw_bytes() {
     for (form, expected) in escaped_cases {
         let result = ev.eval_str(form).expect("eval");
         assert_eq!(
-            crate::emacs_core::print::print_value(&result),
+            crate::emacs_core::print::print_value(&result).into_lisp_text(),
             *expected,
             "form: {form}"
         );

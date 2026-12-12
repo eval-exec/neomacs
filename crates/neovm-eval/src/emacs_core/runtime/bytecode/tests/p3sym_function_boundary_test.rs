@@ -46,7 +46,7 @@ fn call(ctx: &mut Context, caller: Value) -> EvalResult {
     vm.execute(f, vec![])
 }
 fn printed(result: EvalResult) -> String {
-    crate::emacs_core::print_value(&result.expect("serial constant call"))
+    crate::emacs_core::print_value(&result.expect("serial constant call")).into_lisp_text()
 }
 fn root(ctx: &mut Context, value: Value) -> SharedRoot {
     // SAFETY: the sole serial Context owns this actual heap, before admission.
@@ -191,7 +191,8 @@ fn p3sym_c4_vm_and_named_cache_across_owned_era() {
                 "({} {} {})",
                 crate::emacs_core::print_value(&Value::bool_val(
                     receipt.writer_answer() == old.bits()
-                )),
+                ))
+                .into_lisp_text(),
                 printed(first),
                 printed(ctx.apply0(Value::from_sym_id(ids[0])))
             ),

@@ -199,7 +199,7 @@ fn run_case(name: &str, ops: Vec<Op>, constants: Vec<Datum>, args: Vec<Datum>, m
     #[cfg(feature = "jit")]
     vm.force_interpreter_only_for_test();
     let actual = match vm.execute(&code, arguments) {
-        Ok(value) => Ok(print_value(&value)),
+        Ok(value) => Ok(print_value(&value).into_lisp_text()),
         Err(flow) => match flow.into_kind() {
             neovm_value::error::FlowKind::Signal(signal) => Err(format!(
                 "{} {}",
@@ -207,7 +207,7 @@ fn run_case(name: &str, ops: Vec<Op>, constants: Vec<Datum>, args: Vec<Datum>, m
                 signal
                     .data
                     .iter()
-                    .map(print_value)
+                    .map(|value| print_value(value).into_lisp_text())
                     .collect::<Vec<_>>()
                     .join(" "),
             )),

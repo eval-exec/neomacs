@@ -16,6 +16,7 @@ fn x_popup_menu_position_window_slot_accepts_a_frame_like_gnu() {
         neovm_eval::emacs_core::print::print_value(
             &eval.eval_str(&form).expect("probe should evaluate"),
         )
+        .into_lisp_text()
     };
 
     // A frame in the window slot: GNU puts the menu at the frame origin.

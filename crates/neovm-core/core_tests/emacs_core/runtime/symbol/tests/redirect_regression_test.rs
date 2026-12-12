@@ -65,7 +65,7 @@ fn cross_buffer_localized_isolation_matches_gnu() {
                          (default-value 'vm-mlv-preserve-global)))
                  (kill-buffer test-buf))))"#,
     );
-    let printed = crate::emacs_core::print::print_value(&result);
+    let printed = crate::emacs_core::print::print_value(&result).into_lisp_text();
     assert_eq!(printed, "(9 1)");
 }
 
@@ -104,7 +104,7 @@ fn forwarded_conditional_slot_fill_column_works() {
             test_buf_name
         ),
     );
-    let printed = crate::emacs_core::print::print_value(&v);
+    let printed = crate::emacs_core::print::print_value(&v).into_lisp_text();
     assert_eq!(printed, "(40 70)");
 }
 

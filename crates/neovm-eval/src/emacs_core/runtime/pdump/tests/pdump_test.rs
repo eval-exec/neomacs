@@ -236,7 +236,7 @@ fn test_pdump_round_trip_restores_flags_with_fresh_special_var_epoch() {
         let result = ctx
             .eval_str(form)
             .expect("evaluate pdump declaration fixture");
-        print_value(&result)
+        print_value(&result).into_lisp_text()
     }
     fn call(ctx: &mut Context) -> Call {
         let result = eval(ctx, CALL);
@@ -914,7 +914,8 @@ fn test_restore_snapshot_preserves_core_subr_callable_surface() {
         .eval_sub(forms[0])
         .expect("restored runtime subrs should be callable");
     assert_eq!(
-        crate::emacs_core::print_value_with_buffers(&result, &restored.edit.buffers),
+        crate::emacs_core::print_value_with_buffers(&result, &restored.edit.buffers)
+            .into_lisp_text(),
         "((1 . 2) (1 2 3) compat-pdump-subr-probe \"pdump-ok\")"
     );
 }

@@ -81,7 +81,7 @@ fn issue554_positioned_coding_runtime_conversion_and_destination_policy() {
         )
         .expect("coding runtime policy form");
     assert_eq!(
-        print_value(&result),
+        print_value(&result).into_lisp_text(),
         "((wrong-type-argument wrong-type-argument wrong-type-argument) (t t t))"
     );
 }

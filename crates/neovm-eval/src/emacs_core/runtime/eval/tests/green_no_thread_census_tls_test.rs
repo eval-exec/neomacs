@@ -82,7 +82,7 @@ fn new_context(mode: ThreadingMode) -> Context {
 }
 
 fn eval_printed(ctx: &mut Context, src: &str) -> String {
-    print_value(&ctx.eval_str(src).expect("S3 census/TLS fixture eval"))
+    print_value(&ctx.eval_str(src).expect("S3 census/TLS fixture eval")).into_lisp_text()
 }
 
 #[cfg(debug_assertions)]

@@ -131,7 +131,13 @@ fn split_and_probe(
         // Convert every observation to owned text before Context lifetime ends.
         // This retains source/geometry separately from the object extent.
         let print = neovm_core::emacs_core::print::print_value;
-        captures.push((print(&fields[9]), fields[1..9].iter().map(print).collect()));
+        captures.push((
+            print(&fields[9]).into_lisp_text(),
+            fields[1..9]
+                .iter()
+                .map(|field| print(field).into_lisp_text())
+                .collect(),
+        ));
     }
     assert!(
         eval.frame_manager()

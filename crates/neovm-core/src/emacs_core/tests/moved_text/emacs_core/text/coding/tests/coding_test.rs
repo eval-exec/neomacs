@@ -793,7 +793,7 @@ fn an_undefined_charset_list_entry_signals_and_a_defined_one_computes_ascii_comp
     let mut ev = crate::test_utils::new_context();
     let read = |ev: &mut crate::emacs_core::eval::Context| {
         ev.eval_str("(plist-get (coding-system-plist 'memo-test-cs) :ascii-compatible-p)")
-            .map(|v| crate::emacs_core::print::print_value(&v))
+            .map(|v| crate::emacs_core::print::print_value(&v).into_lisp_text())
             .expect("plist")
     };
     let define_cs = "(define-coding-system-internal 'memo-test-cs ?x 'charset '(memo-test-charset)

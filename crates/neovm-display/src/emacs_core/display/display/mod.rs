@@ -143,7 +143,9 @@ fn invalid_get_device_terminal_error(value: &Value) -> Flow {
         "error",
         vec![Value::string(format!(
             "Invalid argument {} in ‘get-device-terminal’",
-            neovm_eval::emacs_core::print::print_value(value)
+            String::from_utf8_lossy(
+                &neovm_eval::emacs_core::print::print_value(value).into_lisp_bytes(),
+            )
         ))],
     )
 }
@@ -165,7 +167,10 @@ fn format_get_device_terminal_arg_eval(
             &eval.frame_manager(),
             WindowId(window),
         ),
-        None => neovm_eval::emacs_core::print::print_value(value),
+        None => String::from_utf8_lossy(
+            &neovm_eval::emacs_core::print::print_value(value).into_lisp_bytes(),
+        )
+        .into_owned(),
     }
 }
 

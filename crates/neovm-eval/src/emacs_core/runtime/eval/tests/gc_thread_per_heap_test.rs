@@ -18,7 +18,7 @@ const CHURN: &str = "(let ((i 0)) (while (< i 2000) (make-list 8 i) (setq i (1+ 
 fn eval(ev: &mut Context, src: &str) -> String {
     ev.setup_thread_locals();
     match ev.eval_str(src) {
-        Ok(value) => print_value(&value),
+        Ok(value) => print_value(&value).into_lisp_text(),
         Err(error) => format!("ERR {error:?}"),
     }
 }

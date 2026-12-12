@@ -670,7 +670,10 @@ fn opt_reps_native_overflow_retags_aliases_and_replays_after_store() {
                 }
                 assert_eq!(ctx.jit_root_stack_top, 0);
                 let actual = resumed(&mut ctx, &source, &frame).unwrap();
-                assert_eq!(print_value(&actual), print_value(&expected));
+                assert_eq!(
+                    print_value(&actual).into_lisp_text(),
+                    print_value(&expected).into_lisp_text()
+                );
                 assert_eq!(
                     ctx.eval_str("t34-o33-effects").unwrap(),
                     expected_effect,
@@ -686,8 +689,15 @@ fn signal_summary(flow: &Flow) -> (SymId, Vec<String>, Option<String>) {
     let signal = flow.as_signal().expect("arithmetic failure is a signal");
     (
         signal.symbol,
-        signal.data.iter().map(print_value).collect(),
-        signal.raw_data.as_ref().map(print_value),
+        signal
+            .data
+            .iter()
+            .map(|value| print_value(value).into_lisp_text())
+            .collect(),
+        signal
+            .raw_data
+            .as_ref()
+            .map(|value| print_value(value).into_lisp_text()),
     )
 }
 
@@ -878,7 +888,7 @@ fn opt_reps_native_raw_phi_transport_survives_gc_polls() {
     let eval::Outcome::Returned(expected) = reference.outcome else {
         panic!("reference typed IR returns");
     };
-    let expected = print_value(&expected.to_value());
+    let expected = print_value(&expected.to_value()).into_lisp_text();
     let leaf = lower(&source, &changed);
     for n in [255, 510] {
         let collections = ctx.tagged_heap.gc_collections();
@@ -886,7 +896,7 @@ fn opt_reps_native_raw_phi_transport_survives_gc_polls() {
         reset_bytecode_branch_poll_count();
         let result = native_ok(&mut ctx, &leaf, &[Value::fixnum(n)]);
         ctx.gc_stress = false;
-        assert_eq!(print_value(&result), expected);
+        assert_eq!(print_value(&result).into_lisp_text(), expected);
         assert!(ctx.tagged_heap.gc_collections() > collections);
         assert_eq!(bytecode_branch_poll_count(), (n / 255) as usize);
         assert_eq!(ctx.jit_root_stack_top, 0);

@@ -2741,9 +2741,6 @@ impl Context {
         // The value layer owns EvalError's Display table; the printer installs
         // its one formatting algorithm here, at the same one-time hooks.
         crate::emacs_core::print::install_eval_error_format_hook();
-        // The value layer also owns TaggedValue's Display table; the printer
-        // installs its one formatting algorithm at the same seam.
-        crate::emacs_core::print::install_value_display_format_hook();
         // The sqlite object-finalizer table is process-global; the boot
         // install entry publishes it with the rest of the hook set.
         // The `call-interactively`, case-table, buffer-kill, keyboard-macro

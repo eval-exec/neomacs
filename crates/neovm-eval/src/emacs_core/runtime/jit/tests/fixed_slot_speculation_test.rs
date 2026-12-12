@@ -331,7 +331,7 @@ fn fixed_slot_spec_signal_preserves_heap_data_through_collecting_hook() {
                 .eval_symbol_by_id(intern("fixed-slot-spec-hook-seen"))
                 .unwrap();
             assert_eq!(
-                crate::emacs_core::print::print_value(&seen),
+                crate::emacs_core::print::print_value(&seen).into_lisp_text(),
                 "(error ((71 . 72)))"
             );
             let frame = ctx
@@ -344,7 +344,7 @@ fn fixed_slot_spec_signal_preserves_heap_data_through_collecting_hook() {
                 &[Value::T, Value::symbol("signal"), Value::symbol("error")]
             );
             assert_eq!(
-                crate::emacs_core::print::print_value(&values[3]),
+                crate::emacs_core::print::print_value(&values[3]).into_lisp_text(),
                 "((71 . 72))"
             );
         }

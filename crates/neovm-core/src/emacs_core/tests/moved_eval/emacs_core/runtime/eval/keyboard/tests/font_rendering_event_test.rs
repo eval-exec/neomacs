@@ -52,7 +52,7 @@ fn wayland_font_render_wait_service_runs_real_lisp_handler_and_invalidates_redis
     assert!(eval.last_redisplay_signature_is_none_for_test());
     let events = eval.eval_str("raster-test-events").unwrap();
     assert_eq!(
-        crate::emacs_core::print_value(&events),
+        crate::emacs_core::print_value(&events).into_lisp_text(),
         "((config-changed-event font-render \"wayland-raster-test\"))"
     );
     assert_key_retained(&mut eval);

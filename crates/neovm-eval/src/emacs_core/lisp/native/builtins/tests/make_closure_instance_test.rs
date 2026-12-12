@@ -410,7 +410,7 @@ fn make_closure_by_clone_and_in_place_build_the_same_instance() {
                 sig.symbol_name(),
                 sig.data
                     .iter()
-                    .map(crate::emacs_core::print::print_value)
+                    .map(|value| crate::emacs_core::print::print_value(value).into_lisp_text())
                     .collect::<Vec<_>>()
                     .join(" ")
             ),

@@ -938,8 +938,8 @@ fn canonical_exact_memo_rejects_property_syntax_tables() {
             .expect("mutate property table entry in place");
         let after = check_l2(&mut eval, query, oldstate, "changed property table");
         assert_ne!(
-            print_value(&before),
-            print_value(&after),
+            print_value(&before).into_lisp_text(),
+            print_value(&after).into_lisp_text(),
             "mutation must matter; adopted={adopted}"
         );
         let stats = parse_cache_stats();
@@ -997,8 +997,8 @@ fn canonical_exact_memo_rejects_descriptor_log_overflow() {
         .expect("mutate first unlogged descriptor");
         let after = check_l2(&mut eval, query, Value::NIL, "changed unlogged descriptor");
         assert_ne!(
-            print_value(&before),
-            print_value(&after),
+            print_value(&before).into_lisp_text(),
+            print_value(&after).into_lisp_text(),
             "mutation must matter; existing_capacity={existing_capacity}"
         );
         let stats = parse_cache_stats();
@@ -1198,8 +1198,8 @@ fn canonical_verify_mode_recomputes_absolute_and_adopted_answers() {
         );
         eval.push_specpdl_root(plain);
         assert_eq!(
-            (print_value(&verified), verified_point),
-            (print_value(&plain), plain_point),
+            (print_value(&verified).into_lisp_text(), verified_point),
+            (print_value(&plain).into_lisp_text(), plain_point),
             "verify: {query:?}",
         );
     }
@@ -1282,7 +1282,10 @@ fn live_sync_waits_for_full_state_then_skips_with_verify() {
             assert!(stats.verified_for_test() > 0, "{stats:?}");
             assert_eq!(stats.mismatches_for_test(), 0, "{stats:?}");
             let again = check_live_verified(&mut eval, query, oldstate, "live exact repeat");
-            assert_eq!(print_value(&first), print_value(&again));
+            assert_eq!(
+                print_value(&first).into_lisp_text(),
+                print_value(&again).into_lisp_text()
+            );
             assert!(
                 parse_cache_stats().exact_for_test() > 0,
                 "chunk={chunk}, {boundary:?}"
@@ -1417,7 +1420,10 @@ fn live_sync_rejects_exact_memos_for_prefix_and_union_descriptor_overflow() {
                     oldstate,
                     "mutated skipped descriptor after union overflow",
                 );
-                assert_ne!(print_value(&first), print_value(&changed));
+                assert_ne!(
+                    print_value(&first).into_lisp_text(),
+                    print_value(&changed).into_lisp_text()
+                );
                 assert_eq!(parse_cache_stats().exact_for_test(), 0);
                 assert!(parse_cache_stats().descriptor_changes_for_test() > 0);
             } else {
@@ -1434,7 +1440,10 @@ fn live_sync_rejects_exact_memos_for_prefix_and_union_descriptor_overflow() {
                 .expect("mutate unlogged actual dependency");
                 let after =
                     check_live_verified(&mut eval, short, oldstate, "prefix after mutation");
-                assert_ne!(print_value(&before), print_value(&after));
+                assert_ne!(
+                    print_value(&before).into_lisp_text(),
+                    print_value(&after).into_lisp_text()
+                );
                 check_live_verified(
                     &mut eval,
                     query,
@@ -1500,7 +1509,10 @@ fn live_sync_exact_memo_validates_actual_and_skipped_dependencies() {
             );
             assert!(parse_cache_stats().descriptor_changes_for_test() > 0);
             if !mutate_prefix {
-                assert_ne!(print_value(&before), print_value(&after));
+                assert_ne!(
+                    print_value(&before).into_lisp_text(),
+                    print_value(&after).into_lisp_text()
+                );
             } else {
                 // A full answer can converge again; this shorter answer pins
                 // the actual-only descriptor's observable effect explicitly.
@@ -1665,7 +1677,7 @@ fn answer(
         .point_char_pos()
         .get()
         + 1;
-    (print_value(&result), point)
+    (print_value(&result).into_lisp_text(), point)
 }
 
 /// Check one query: the cached answer equals the plain one.
@@ -2013,10 +2025,10 @@ fn check_l2(
     );
     eval.push_specpdl_root(plain);
     assert_eq!(
-        (print_value(&cached), cached_point),
-        (print_value(&plain), plain_point),
+        (print_value(&cached).into_lisp_text(), cached_point),
+        (print_value(&plain).into_lisp_text(), plain_point),
         "{what}: {query:?} oldstate {}",
-        print_value(&oldstate)
+        print_value(&oldstate).as_lisp_text()
     );
     plain
 }
@@ -2061,10 +2073,10 @@ fn check_live_verified(
     );
     eval.push_specpdl_root(plain);
     assert_eq!(
-        (print_value(&cached), cached_point),
-        (print_value(&plain), plain_point),
+        (print_value(&cached).into_lisp_text(), cached_point),
+        (print_value(&plain).into_lisp_text(), plain_point),
         "{what}: {query:?}, OLDSTATE {}",
-        print_value(&oldstate),
+        print_value(&oldstate).as_lisp_text(),
     );
     plain
 }

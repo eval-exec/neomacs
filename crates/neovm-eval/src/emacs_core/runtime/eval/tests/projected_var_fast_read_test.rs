@@ -14,7 +14,7 @@ fn eval_printed(ctx: &mut Context, form: &str) -> String {
     let val = ctx.eval_str(form).unwrap_or_else(|e| {
         panic!("eval failed for `{form}`: {e:?}");
     });
-    print_value(&val)
+    print_value(&val).into_lisp_text()
 }
 
 fn vm_varref(ctx: &mut Context, name: &'static str) -> String {
@@ -29,7 +29,7 @@ fn vm_varref(ctx: &mut Context, name: &'static str) -> String {
     f.set_max_stack(crate::emacs_core::bytecode::StackDepth::for_test(4));
     let mut vm = Vm::from_context(ctx);
     match vm.execute(&f, vec![]) {
-        Ok(val) => print_value(&val),
+        Ok(val) => print_value(&val).into_lisp_text(),
         Err(flow) => match flow.into_kind() {
             neovm_value::error::FlowKind::Signal(sig) => sig.symbol_name().to_string(),
             other => format!("{other:?}"),
@@ -111,14 +111,14 @@ fn projected_var_fast_read_all_canonical_arms_through_all_four_pillars() {
         assert_eq!(vm_varref(&mut ctx, name), expected, "{name}: Op::VarRef");
         assert_eq!(
             ctx.builtin_var_value(id)
-                .map(|v| print_value(&v))
+                .map(|v| print_value(&v).into_lisp_text())
                 .as_deref(),
             Some(expected),
             "{name}: builtin_var_value"
         );
         assert_eq!(
             match ctx.find_symbol_value_by_id(id).unwrap() {
-                SymbolValueLookup::Bound(v) => Some(print_value(&v)),
+                SymbolValueLookup::Bound(v) => Some(print_value(&v).into_lisp_text()),
                 SymbolValueLookup::Unbound => None,
             }
             .as_deref(),
@@ -128,19 +128,19 @@ fn projected_var_fast_read_all_canonical_arms_through_all_four_pillars() {
         assert_eq!(
             ctx.variables()
                 .value(id)
-                .map(|v| print_value(&v))
+                .map(|v| print_value(&v).into_lisp_text())
                 .as_deref(),
             Some(expected),
             "{name}: VariableView::value"
         );
         assert_eq!(
-            print_value(&ctx.variables().value_or_nil(id)),
+            print_value(&ctx.variables().value_or_nil(id)).into_lisp_text(),
             expected,
             "{name}: VariableView::value_or_nil"
         );
         assert_eq!(
             ctx.variable_value_in_current_buffer(id)
-                .map(|v| print_value(&v))
+                .map(|v| print_value(&v).into_lisp_text())
                 .as_deref(),
             Some(expected),
             "{name}: variable_value_in_current_buffer"
@@ -157,7 +157,10 @@ fn projected_var_fast_read_all_canonical_arms_through_all_four_pillars() {
         SymbolValueLookup::Unbound
     ));
     assert_eq!(ctx.variables().value(void_id), None);
-    assert_eq!(print_value(&ctx.variables().value_or_nil(void_id)), "nil");
+    assert_eq!(
+        print_value(&ctx.variables().value_or_nil(void_id)).into_lisp_text(),
+        "nil"
+    );
 
     // Derived live `*-consed` Int forwarder (`cons-cells-consed`) must stay live
     // when projected and still be shadowable by `let`.
@@ -170,6 +173,7 @@ fn projected_var_fast_read_all_canonical_arms_through_all_four_pillars() {
         .parse::<i64>()
         .expect("cons-cells-consed fixnum");
     let after_builtin = print_value(&ctx.builtin_var_value(cons_id).unwrap())
+        .into_lisp_text()
         .parse::<i64>()
         .expect("builtin cons-cells-consed fixnum");
     assert!(
@@ -229,7 +233,7 @@ fn projected_var_fast_read_localized_blv_cache_hit_and_invalidation_across_buffe
         assert_eq!(vm_varref(&mut ctx, "pvfr-blv"), "111");
         assert_eq!(
             ctx.builtin_var_value(sym)
-                .map(|v| print_value(&v))
+                .map(|v| print_value(&v).into_lisp_text())
                 .as_deref(),
             Some("111")
         );
@@ -245,7 +249,7 @@ fn projected_var_fast_read_localized_blv_cache_hit_and_invalidation_across_buffe
         assert_eq!(vm_varref(&mut ctx, "pvfr-blv"), "10");
         assert_eq!(
             ctx.builtin_var_value(sym)
-                .map(|v| print_value(&v))
+                .map(|v| print_value(&v).into_lisp_text())
                 .as_deref(),
             Some("10")
         );
@@ -261,7 +265,12 @@ fn projected_var_fast_read_localized_blv_cache_hit_and_invalidation_across_buffe
         let buf_a = ctx.edit.buffers.get(buf_a_id);
         ctx.variables().value_in_buffer(buf_a, sym)
     };
-    assert_eq!(buf_a_val.map(|v| print_value(&v)).as_deref(), Some("112"));
+    assert_eq!(
+        buf_a_val
+            .map(|v| print_value(&v).into_lisp_text())
+            .as_deref(),
+        Some("112")
+    );
 
     // Make local in Buffer B (bumps `blv_alist_epoch`), verify miss -> `is_local == true`.
     ctx.eval_str("(progn (make-local-variable 'pvfr-blv) (setq pvfr-blv 222))")

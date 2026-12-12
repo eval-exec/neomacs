@@ -2022,6 +2022,21 @@ pub fn char_table_external_slots(table: &Value) -> Option<Vec<Value>> {
     table.char_table_external_slots()
 }
 
+/// The first `cap` external slots. The diagnostic printer uses this so a
+/// char-table is not copied past the render budget.
+pub fn char_table_external_slots_prefix(table: &Value, cap: usize) -> Option<Vec<Value>> {
+    if !is_char_table(table) {
+        return None;
+    }
+    table.char_table_external_slots_prefix(cap)
+}
+
+/// The first `cap` sub-char-table contents, without copying the tail.
+pub fn sub_char_table_contents_prefix(table: &Value, cap: usize) -> Option<Vec<Value>> {
+    let obj = table.as_sub_char_table_obj()?;
+    Some(obj.contents.as_slice().iter().copied().take(cap).collect())
+}
+
 /// Read one Lisp field using GNU's pseudovector word indexing. The two
 /// sub-char-table C ints occupy one word on the pinned 64-bit profile;
 /// that metadata word is not itself a Lisp field.

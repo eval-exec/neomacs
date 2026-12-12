@@ -12,7 +12,7 @@ use neovm_value::value::Value;
 
 fn eval(ev: &mut Context, src: &str) -> String {
     match ev.eval_str(src) {
-        Ok(value) => print_value(&value),
+        Ok(value) => print_value(&value).into_lisp_text(),
         Err(error) => format!("ERR {error:?}"),
     }
 }
@@ -34,11 +34,14 @@ fn context(projected: bool) -> Context {
 }
 
 fn show(value: Option<Value>) -> String {
-    value.map_or_else(|| "void".to_owned(), |value| print_value(&value))
+    value.map_or_else(
+        || "void".to_owned(),
+        |value| print_value(&value).into_lisp_text(),
+    )
 }
 
 fn canonical(ev: &mut Context, name: &str) -> String {
-    print_value(&ev.owner_canonical_value(intern(name), Channel::Default))
+    print_value(&ev.owner_canonical_value(intern(name), Channel::Default)).into_lisp_text()
 }
 
 #[test]
@@ -63,7 +66,10 @@ fn reads_answer_the_owner_binding() {
     ev.try_specbind(intern("tva-v"), Value::fixnum(7))
         .expect("bind");
     assert_eq!(show(ev.default_value_only_by_name("tva-v")), "7");
-    assert_eq!(print_value(&ev.variable_value_or_nil(intern("tva-v"))), "7");
+    assert_eq!(
+        print_value(&ev.variable_value_or_nil(intern("tva-v"))).into_lisp_text(),
+        "7"
+    );
     assert_eq!(show(ev.variables().default_value(intern("tva-v"))), "7");
     assert!(ev.variables().boundp(intern("tva-v")));
     let canonical_view = VariableView::canonical(CanonicalAccess::TEST, &ev.obarray);
@@ -145,6 +151,7 @@ fn the_reader_shorthand_cell_read_falls_through_to_the_owner() {
         .expect("read-symbol-shorthands projects");
     let shorthands = |ev: &Context| {
         print_value(&crate::emacs_core::builtins::symbols::read_symbol_shorthands_value(ev))
+            .into_lisp_text()
     };
     assert_eq!(shorthands(&ev), "nil");
     let count = ev.specpdl.len();

@@ -32,7 +32,7 @@ fn issue554_positioned_feature_membership_and_original_storage() {
         )
         .expect("positioned feature membership");
     assert_eq!(
-        crate::emacs_core::print::print_value(&result),
+        crate::emacs_core::print::print_value(&result).into_lisp_text(),
         "((t t) nil t)"
     );
 }
@@ -52,7 +52,7 @@ fn issue554_intern_soft_preserves_position_and_exact_symbol_identity() {
         )
         .expect("intern-soft exact identity");
     assert_eq!(
-        crate::emacs_core::print::print_value(&result),
+        crate::emacs_core::print::print_value(&result).into_lisp_text(),
         "(t nil t nil)"
     );
 }
@@ -68,5 +68,8 @@ fn issue554_functionp_rejects_non_nil_autoload_type_in_both_modes() {
                  (let ((symbols-with-pos-enabled t)) (functionp 'issue554-autoload-function))))",
         )
         .expect("autoload functionp classification");
-    assert_eq!(crate::emacs_core::print::print_value(&result), "(nil nil)");
+    assert_eq!(
+        crate::emacs_core::print::print_value(&result).into_lisp_text(),
+        "(nil nil)"
+    );
 }

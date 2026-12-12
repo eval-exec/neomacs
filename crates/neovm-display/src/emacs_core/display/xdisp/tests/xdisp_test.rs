@@ -4409,7 +4409,7 @@ fn test_pos_visible_in_window_p_eval_returns_partial_geometry_for_live_window() 
     )
     .unwrap();
     assert_eq!(
-        neovm_eval::emacs_core::print::print_value(&result),
+        neovm_eval::emacs_core::print::print_value(&result).into_lisp_text(),
         "(0 16)"
     );
 }
@@ -4615,7 +4615,10 @@ fn pos_visible_in_new_live_window_falls_back_when_active_presentation_predates_i
     )
     .expect("a live window must not expose presentation-lag as a Lisp error");
 
-    assert_eq!(neovm_eval::emacs_core::print::print_value(&result), "(0 0)");
+    assert_eq!(
+        neovm_eval::emacs_core::print::print_value(&result).into_lisp_text(),
+        "(0 0)"
+    );
 }
 
 #[test]
@@ -4753,15 +4756,15 @@ fn test_window_line_height_eval_returns_live_gui_row_metrics() {
     )
     .unwrap();
     assert_eq!(
-        neovm_eval::emacs_core::print::print_value(&first),
+        neovm_eval::emacs_core::print::print_value(&first).into_lisp_text(),
         "(16 0 0 0)"
     );
     assert_eq!(
-        neovm_eval::emacs_core::print::print_value(&third),
+        neovm_eval::emacs_core::print::print_value(&third).into_lisp_text(),
         "(16 2 32 0)"
     );
     assert_eq!(
-        neovm_eval::emacs_core::print::print_value(&last),
+        neovm_eval::emacs_core::print::print_value(&last).into_lisp_text(),
         "(16 3 48 0)"
     );
 }
@@ -4893,15 +4896,15 @@ fn test_window_line_height_eval_uses_exact_chrome_rows() {
     .unwrap();
 
     assert_eq!(
-        neovm_eval::emacs_core::print::print_value(&tab),
+        neovm_eval::emacs_core::print::print_value(&tab).into_lisp_text(),
         "(5 0 0 0)"
     );
     assert_eq!(
-        neovm_eval::emacs_core::print::print_value(&header),
+        neovm_eval::emacs_core::print::print_value(&header).into_lisp_text(),
         "(7 0 0 0)"
     );
     assert_eq!(
-        neovm_eval::emacs_core::print::print_value(&mode),
+        neovm_eval::emacs_core::print::print_value(&mode).into_lisp_text(),
         "(9 0 23 0)"
     );
 }
@@ -5019,11 +5022,11 @@ fn test_window_line_height_eval_reports_text_rows_from_the_window_top_like_gnu()
     .unwrap();
 
     assert_eq!(
-        neovm_eval::emacs_core::print::print_value(&first),
+        neovm_eval::emacs_core::print::print_value(&first).into_lisp_text(),
         "(11 0 12 0)"
     );
     assert_eq!(
-        neovm_eval::emacs_core::print::print_value(&last),
+        neovm_eval::emacs_core::print::print_value(&last).into_lisp_text(),
         "(13 1 23 0)"
     );
 }
@@ -5140,7 +5143,7 @@ fn test_posn_at_point_eval_uses_exact_redisplay_snapshot() {
         "exact position queries must not copy an approximate buffer-text context"
     );
     assert_eq!(
-        neovm_eval::emacs_core::print::print_value(&result),
+        neovm_eval::emacs_core::print::print_value(&result).into_lisp_text(),
         "(#<window 1> 5 (72 . 34) 0 nil 5 (9 . 2) nil (0 . 0) (7 . 17))"
     );
 
@@ -5155,7 +5158,7 @@ fn test_posn_at_point_eval_uses_exact_redisplay_snapshot() {
     )
     .expect("TTY accepted extent");
     assert_eq!(
-        neovm_eval::emacs_core::print::print_value(&tty),
+        neovm_eval::emacs_core::print::print_value(&tty).into_lisp_text(),
         "(#<window 1> 5 (72 . 34) 0 nil 5 (9 . 2) nil (0 . 0) (1 . 0))"
     );
 }
@@ -5230,7 +5233,7 @@ fn test_posn_at_point_reports_text_area_relative_y_below_window_chrome() {
     .expect("posn-at-point");
 
     assert_eq!(
-        neovm_eval::emacs_core::print::print_value(&result),
+        neovm_eval::emacs_core::print::print_value(&result).into_lisp_text(),
         "(#<window 1> 1 (54 . 291) 0 nil 1 (0 . 15) nil (0 . 0) (7 . 17))"
     );
 
@@ -5242,7 +5245,7 @@ fn test_posn_at_point_reports_text_area_relative_y_below_window_chrome() {
     )
     .expect("TTY accepted extent below chrome");
     assert_eq!(
-        neovm_eval::emacs_core::print::print_value(&tty),
+        neovm_eval::emacs_core::print::print_value(&tty).into_lisp_text(),
         "(#<window 1> 1 (54 . 291) 0 nil 1 (0 . 15) nil (0 . 0) (1 . 0))"
     );
 }
@@ -5361,7 +5364,7 @@ fn posn_at_point_recomputes_a_terminal_window_redisplay_has_not_drawn_yet() {
         "exact position queries must not copy an approximate buffer-text context"
     );
     assert_eq!(
-        neovm_eval::emacs_core::print::print_value(&result),
+        neovm_eval::emacs_core::print::print_value(&result).into_lisp_text(),
         "(#<window 1> 1 (54 . 17) 0 nil 1 (0 . 1) nil (0 . 0) (7 . 17))",
         "a window redisplay has not drawn is recomputed, not reported as invisible"
     );
@@ -5379,7 +5382,7 @@ fn posn_at_point_recomputes_a_terminal_window_redisplay_has_not_drawn_yet() {
     )
     .expect("cold TTY exact geometry");
     assert_eq!(
-        neovm_eval::emacs_core::print::print_value(&tty),
+        neovm_eval::emacs_core::print::print_value(&tty).into_lisp_text(),
         "(#<window 1> 1 (54 . 17) 0 nil 1 (0 . 1) nil (0 . 0) (0 . 0))"
     );
     assert_eq!(
@@ -5494,7 +5497,7 @@ fn gui_posn_at_point_uses_next_presented_glyph_only_within_the_same_body_row() {
     .expect("between-row position query");
 
     assert_eq!(
-        neovm_eval::emacs_core::print::print_value(&hidden_on_row),
+        neovm_eval::emacs_core::print::print_value(&hidden_on_row).into_lisp_text(),
         format!(
             "(#<window {}> 14 (56 . 18) 0 nil 14 (7 . 0) nil (0 . 0) (8 . 16))",
             window_id.0
@@ -5540,7 +5543,7 @@ fn tty_posn_at_x_y_uses_the_named_live_grid_approximation() {
     .expect("posn-at-x-y");
 
     assert_eq!(
-        neovm_eval::emacs_core::print::print_value(&result),
+        neovm_eval::emacs_core::print::print_value(&result).into_lisp_text(),
         "(#<window 1> 8 (30 . 40) 0 nil 8 (3 . 2) nil (30 . 8) (0 . 0))"
     );
 }
@@ -5623,7 +5626,7 @@ fn posn_at_x_y_uses_one_presented_transform_for_text_window_and_frame_coordinate
         let result =
             builtin_posn_at_x_y(&mut eval, args.clone()).expect("presented coordinate query");
         assert_eq!(
-            neovm_eval::emacs_core::print::print_value(&result),
+            neovm_eval::emacs_core::print::print_value(&result).into_lisp_text(),
             format!(
                 "(#<window {}> 1 (72 . 34) 0 nil 1 (9 . 2) nil (0 . 0) (7 . 17))",
                 window_id.0
@@ -5651,7 +5654,7 @@ fn posn_at_x_y_uses_one_presented_transform_for_text_window_and_frame_coordinate
         let result = builtin_posn_at_x_y(&mut eval, args)
             .expect("completed coordinate query after renderer retirement");
         assert_eq!(
-            neovm_eval::emacs_core::print::print_value(&result),
+            neovm_eval::emacs_core::print::print_value(&result).into_lisp_text(),
             format!(
                 "(#<window {}> 1 (72 . 34) 0 nil 1 (9 . 2) nil (0 . 0) (7 . 17))",
                 window_id.0
@@ -5831,7 +5834,7 @@ fn test_posn_at_x_y_eval_uses_exact_redisplay_snapshot() {
     // `*dx = to_x - it.current_x` and `*dy = *y - it.current_y`, so clicking
     // `(30, 20)` inside a glyph rooted at `(24, 18)` reports `(6 . 2)`.
     assert_eq!(
-        neovm_eval::emacs_core::print::print_value(&text_relative),
+        neovm_eval::emacs_core::print::print_value(&text_relative).into_lisp_text(),
         "(#<window 1> 5 (30 . 20) 0 nil 5 (3 . 1) nil (6 . 2) (21 . 30))"
     );
 
@@ -5851,7 +5854,7 @@ fn test_posn_at_x_y_eval_uses_exact_redisplay_snapshot() {
     // WHOLE is nil, src/keyboard.c:13041-13046) -- so both forms answer the
     // same click.
     assert_eq!(
-        neovm_eval::emacs_core::print::print_value(&whole_window),
+        neovm_eval::emacs_core::print::print_value(&whole_window).into_lisp_text(),
         "(#<window 1> 5 (30 . 20) 0 nil 5 (3 . 1) nil (6 . 2) (21 . 30))"
     );
 
@@ -5869,7 +5872,7 @@ fn test_posn_at_x_y_eval_uses_exact_redisplay_snapshot() {
         )
         .expect("TTY accepted click extent");
         assert_eq!(
-            neovm_eval::emacs_core::print::print_value(&tty),
+            neovm_eval::emacs_core::print::print_value(&tty).into_lisp_text(),
             "(#<window 1> 5 (30 . 20) 0 nil 5 (3 . 1) nil (6 . 2) (1 . 0))"
         );
     }
@@ -5998,7 +6001,7 @@ fn posn_at_x_y_on_the_mode_line_answers_the_mode_line() {
     )
     .expect("posn-at-x-y");
     assert_eq!(
-        neovm_eval::emacs_core::print::print_value(&on_mode_line),
+        neovm_eval::emacs_core::print::print_value(&on_mode_line).into_lisp_text(),
         "(#<window 1> mode-line (0 . 352) 0 nil nil (0 . 22) nil (0 . 0) (8 . 16))",
         "a mode-line coordinate answers the mode line, not nothing"
     );
@@ -6015,7 +6018,7 @@ fn posn_at_x_y_on_the_mode_line_answers_the_mode_line() {
     )
     .expect("posn-at-x-y");
     assert_eq!(
-        neovm_eval::emacs_core::print::print_value(&five_columns_in),
+        neovm_eval::emacs_core::print::print_value(&five_columns_in).into_lisp_text(),
         "(#<window 1> mode-line (40 . 352) 0 nil nil (5 . 22) nil (0 . 0) (8 . 16))"
     );
 
@@ -6031,7 +6034,7 @@ fn posn_at_x_y_on_the_mode_line_answers_the_mode_line() {
     )
     .expect("posn-at-x-y");
     assert_eq!(
-        neovm_eval::emacs_core::print::print_value(&above_it),
+        neovm_eval::emacs_core::print::print_value(&above_it).into_lisp_text(),
         "(#<window 1> 1 (0 . 0) 0 nil 1 (0 . 0) nil (0 . 0) (8 . 16))"
     );
 
@@ -6047,7 +6050,7 @@ fn posn_at_x_y_on_the_mode_line_answers_the_mode_line() {
     )
     .expect("TTY body beside mode line");
     assert_eq!(
-        neovm_eval::emacs_core::print::print_value(&tty),
+        neovm_eval::emacs_core::print::print_value(&tty).into_lisp_text(),
         "(#<window 1> 1 (0 . 0) 0 nil 1 (0 . 0) nil (0 . 0) (1 . 0))"
     );
     let chrome = builtin_posn_at_x_y(
@@ -6060,7 +6063,7 @@ fn posn_at_x_y_on_the_mode_line_answers_the_mode_line() {
     )
     .expect("named mode-line contract");
     assert_eq!(
-        neovm_eval::emacs_core::print::print_value(&chrome),
+        neovm_eval::emacs_core::print::print_value(&chrome).into_lisp_text(),
         "(#<window 1> mode-line (40 . 352) 0 nil nil (5 . 22) nil (0 . 0) (8 . 16))"
     );
 }
@@ -6127,7 +6130,7 @@ fn posn_at_x_y_at_y_zero_of_a_window_with_a_header_line_answers_row_minus_one() 
     )
     .expect("posn-at-x-y");
     assert_eq!(
-        neovm_eval::emacs_core::print::print_value(&on_header_line),
+        neovm_eval::emacs_core::print::print_value(&on_header_line).into_lisp_text(),
         "(#<window 1> header-line (0 . 0) 0 nil nil (0 . -1) nil (0 . 0) (8 . 16))"
     );
 
@@ -6150,7 +6153,7 @@ fn posn_at_x_y_at_y_zero_of_a_window_with_a_header_line_answers_row_minus_one() 
     )
     .expect("posn-at-x-y");
     assert_eq!(
-        neovm_eval::emacs_core::print::print_value(&first_text_row),
+        neovm_eval::emacs_core::print::print_value(&first_text_row).into_lisp_text(),
         "(#<window 1> 1 (0 . 0) 0 nil 1 (0 . 0) nil (0 . 0) (8 . 16))"
     );
 
@@ -6166,7 +6169,7 @@ fn posn_at_x_y_at_y_zero_of_a_window_with_a_header_line_answers_row_minus_one() 
     )
     .expect("TTY first text row below header");
     assert_eq!(
-        neovm_eval::emacs_core::print::print_value(&tty),
+        neovm_eval::emacs_core::print::print_value(&tty).into_lisp_text(),
         "(#<window 1> 1 (0 . 0) 0 nil 1 (0 . 0) nil (0 . 0) (1 . 0))"
     );
     let header = builtin_posn_at_x_y(
@@ -6179,7 +6182,7 @@ fn posn_at_x_y_at_y_zero_of_a_window_with_a_header_line_answers_row_minus_one() 
     )
     .expect("named header-line contract");
     assert_eq!(
-        neovm_eval::emacs_core::print::print_value(&header),
+        neovm_eval::emacs_core::print::print_value(&header).into_lisp_text(),
         "(#<window 1> header-line (0 . 0) 0 nil nil (0 . -1) nil (0 . 0) (8 . 16))"
     );
 }
@@ -6258,7 +6261,7 @@ fn posn_at_x_y_past_a_window_with_no_mode_line_resolves_the_window_below_it() {
     )
     .expect("posn-at-x-y");
     assert_eq!(
-        neovm_eval::emacs_core::print::print_value(&past_the_body),
+        neovm_eval::emacs_core::print::print_value(&past_the_body).into_lisp_text(),
         "(#<window 2> 1 (0 . 0) 0 nil 1 (0 . 0) nil (0 . 0) (8 . 16))",
         "the window the caller named is the origin of the conversion, not the answer"
     );
@@ -6278,7 +6281,7 @@ fn posn_at_x_y_past_a_window_with_no_mode_line_resolves_the_window_below_it() {
     // `*dy = *y - it.current_y`, so clicking `y = 352` below row 0 (`y = 0`)
     // reports `(0 . 352)`.
     assert_eq!(
-        neovm_eval::emacs_core::print::print_value(&inside_the_body),
+        neovm_eval::emacs_core::print::print_value(&inside_the_body).into_lisp_text(),
         "(#<window 1> 1 (0 . 352) 0 nil 1 (0 . 0) nil (0 . 352) (8 . 16))"
     );
 
@@ -6298,7 +6301,7 @@ fn posn_at_x_y_past_a_window_with_no_mode_line_resolves_the_window_below_it() {
     )
     .expect("TTY re-resolved minibuffer extent");
     assert_eq!(
-        neovm_eval::emacs_core::print::print_value(&tty),
+        neovm_eval::emacs_core::print::print_value(&tty).into_lisp_text(),
         "(#<window 2> 1 (0 . 0) 0 nil 1 (0 . 0) nil (0 . 0) (1 . 0))"
     );
     let inside = builtin_posn_at_x_y(
@@ -6311,7 +6314,7 @@ fn posn_at_x_y_past_a_window_with_no_mode_line_resolves_the_window_below_it() {
     )
     .expect("TTY origin window extent");
     assert_eq!(
-        neovm_eval::emacs_core::print::print_value(&inside),
+        neovm_eval::emacs_core::print::print_value(&inside).into_lisp_text(),
         "(#<window 1> 1 (0 . 352) 0 nil 1 (0 . 0) nil (0 . 352) (1 . 0))"
     );
 }
@@ -6372,16 +6375,16 @@ fn posn_at_x_y_outside_every_window_answers_the_frame() {
         elements.len(),
         4,
         "the frame branch stops after the timestamp: {}",
-        neovm_eval::emacs_core::print::print_value(&below_the_frame)
+        neovm_eval::emacs_core::print::print_value(&below_the_frame).as_lisp_text()
     );
     assert!(
         elements[0].as_frame_id().is_some(),
         "the posn names the frame: {}",
-        neovm_eval::emacs_core::print::print_value(&below_the_frame)
+        neovm_eval::emacs_core::print::print_value(&below_the_frame).as_lisp_text()
     );
     assert!(elements[1].is_nil(), "no area, and no buffer position");
     assert_eq!(
-        neovm_eval::emacs_core::print::print_value(&elements[2]),
+        neovm_eval::emacs_core::print::print_value(&elements[2]).into_lisp_text(),
         "(0 . 400)",
         "the click reaches the posn in frame pixels"
     );
@@ -6607,7 +6610,7 @@ fn pos_visible_reports_window_relative_y_and_posn_at_point_matches_posn_at_x_y_b
     )
     .expect("pos-visible-in-window-p");
     assert_eq!(
-        neovm_eval::emacs_core::print::print_value(&pv),
+        neovm_eval::emacs_core::print::print_value(&pv).into_lisp_text(),
         "(0 51)",
         "pos-visible-in-window-p reports window-relative Y including tab + header lines"
     );
@@ -6628,12 +6631,12 @@ fn pos_visible_reports_window_relative_y_and_posn_at_point_matches_posn_at_x_y_b
     )
     .expect("posn-at-x-y");
     assert_eq!(
-        neovm_eval::emacs_core::print::print_value(&pap),
-        neovm_eval::emacs_core::print::print_value(&pxy),
+        neovm_eval::emacs_core::print::print_value(&pap).into_lisp_text(),
+        neovm_eval::emacs_core::print::print_value(&pxy).into_lisp_text(),
         "posn-at-point must equal posn-at-x-y at pos-visible-in-window-p's coordinates"
     );
     assert_eq!(
-        neovm_eval::emacs_core::print::print_value(&pap),
+        neovm_eval::emacs_core::print::print_value(&pap).into_lisp_text(),
         format!(
             "(#<window {}> 7 (0 . 17) 0 nil 7 (0 . 1) nil (0 . 0) (8 . 17))",
             window_id.0
@@ -6653,7 +6656,7 @@ fn pos_visible_reports_window_relative_y_and_posn_at_point_matches_posn_at_x_y_b
     let header_elems =
         neovm_value::value::list_to_vec(&on_header).expect("header-line posn is a list");
     assert_eq!(
-        neovm_eval::emacs_core::print::print_value(&header_elems[1]),
+        neovm_eval::emacs_core::print::print_value(&header_elems[1]).into_lisp_text(),
         "header-line",
         "GUI presented posn-at-x-y must classify header-line clicks like GNU"
     );
@@ -6766,8 +6769,8 @@ fn posn_at_point_on_display_vector_rewalk_hits_previous_glyph_and_keeps_rewalk_x
         ],
     )
     .expect("posn-at-x-y");
-    let pap_str = neovm_eval::emacs_core::print::print_value(&pap);
-    let pxy_str = neovm_eval::emacs_core::print::print_value(&pxy);
+    let pap_str = neovm_eval::emacs_core::print::print_value(&pap).into_lisp_text();
+    let pxy_str = neovm_eval::emacs_core::print::print_value(&pxy).into_lisp_text();
     assert_eq!(pap_str, pxy_str);
     let elems = neovm_value::value::list_to_vec(&pap).expect("posn list");
     assert_eq!(
@@ -6776,17 +6779,17 @@ fn posn_at_point_on_display_vector_rewalk_hits_previous_glyph_and_keeps_rewalk_x
         "hit-test lands on '{{' at pos 7"
     );
     assert_eq!(
-        neovm_eval::emacs_core::print::print_value(&elems[2]),
+        neovm_eval::emacs_core::print::print_value(&elems[2]).into_lisp_text(),
         "(8 . 17)",
         "posn-x-y preserves the re-walk coordinate verbatim"
     );
     assert_eq!(
-        neovm_eval::emacs_core::print::print_value(&elems[8]),
+        neovm_eval::emacs_core::print::print_value(&elems[8]).into_lisp_text(),
         "(-24 . 0)",
         "dx = 8 - 32 = -24 matches GNU 31.1 buffer_posn_from_coords on gui-cr-lnum"
     );
     assert_eq!(
-        neovm_eval::emacs_core::print::print_value(&elems[9]),
+        neovm_eval::emacs_core::print::print_value(&elems[9]).into_lisp_text(),
         "(8 . 17)",
         "object width/height comes from the hit glyph '{{' (width 8), not ^M (width 16)"
     );
@@ -6921,15 +6924,15 @@ fn gui_posn_at_x_y_preserves_click_xy_after_eol_col_wide_glyph_col_and_below_eob
     let tab_elems = neovm_value::value::list_to_vec(&in_tab).expect("tab posn");
     assert_eq!(tab_elems[1].as_int(), Some(1));
     assert_eq!(
-        neovm_eval::emacs_core::print::print_value(&tab_elems[2]),
+        neovm_eval::emacs_core::print::print_value(&tab_elems[2]).into_lisp_text(),
         "(32 . 4)"
     );
     assert_eq!(
-        neovm_eval::emacs_core::print::print_value(&tab_elems[6]),
+        neovm_eval::emacs_core::print::print_value(&tab_elems[6]).into_lisp_text(),
         "(0 . 0)"
     );
     assert_eq!(
-        neovm_eval::emacs_core::print::print_value(&tab_elems[8]),
+        neovm_eval::emacs_core::print::print_value(&tab_elems[8]).into_lisp_text(),
         "(32 . 4)"
     );
 
@@ -6947,15 +6950,15 @@ fn gui_posn_at_x_y_preserves_click_xy_after_eol_col_wide_glyph_col_and_below_eob
     let eol_elems = neovm_value::value::list_to_vec(&after_eol).expect("eol posn");
     assert_eq!(eol_elems[1].as_int(), Some(3));
     assert_eq!(
-        neovm_eval::emacs_core::print::print_value(&eol_elems[2]),
+        neovm_eval::emacs_core::print::print_value(&eol_elems[2]).into_lisp_text(),
         "(128 . 0)"
     );
     assert_eq!(
-        neovm_eval::emacs_core::print::print_value(&eol_elems[6]),
+        neovm_eval::emacs_core::print::print_value(&eol_elems[6]).into_lisp_text(),
         "(16 . 0)"
     );
     assert_eq!(
-        neovm_eval::emacs_core::print::print_value(&eol_elems[8]),
+        neovm_eval::emacs_core::print::print_value(&eol_elems[8]).into_lisp_text(),
         "(56 . 0)"
     );
 
@@ -6973,15 +6976,15 @@ fn gui_posn_at_x_y_preserves_click_xy_after_eol_col_wide_glyph_col_and_below_eob
     let eob_elems = neovm_value::value::list_to_vec(&below_eob).expect("eob posn");
     assert_eq!(eob_elems[1].as_int(), Some(4));
     assert_eq!(
-        neovm_eval::emacs_core::print::print_value(&eob_elems[2]),
+        neovm_eval::emacs_core::print::print_value(&eob_elems[2]).into_lisp_text(),
         "(16 . 120)"
     );
     assert_eq!(
-        neovm_eval::emacs_core::print::print_value(&eob_elems[6]),
+        neovm_eval::emacs_core::print::print_value(&eob_elems[6]).into_lisp_text(),
         "(2 . 1)"
     );
     assert_eq!(
-        neovm_eval::emacs_core::print::print_value(&eob_elems[8]),
+        neovm_eval::emacs_core::print::print_value(&eob_elems[8]).into_lisp_text(),
         "(16 . 103)"
     );
 }
@@ -7559,7 +7562,7 @@ fn test_posn_at_x_y_batch_uses_selected_window_without_snapshot() {
 
     assert!(at_point.is_nil());
     assert_eq!(
-        neovm_eval::emacs_core::print::print_value(&at_xy),
+        neovm_eval::emacs_core::print::print_value(&at_xy).into_lisp_text(),
         "(#<window 1> 1 (0 . 0) 0 nil 1 (0 . 0) nil (0 . 0) (0 . 0))"
     );
 }
@@ -7599,7 +7602,7 @@ fn test_posn_at_x_y_batch_wraps_long_visual_lines_like_gnu_tty() {
     .unwrap();
 
     assert_eq!(
-        neovm_eval::emacs_core::print::print_value(&at_xy),
+        neovm_eval::emacs_core::print::print_value(&at_xy).into_lisp_text(),
         format!(
             "(#<window 1> 162 ({} . {}) 0 nil 162 (3 . 2) nil (0 . 0) (0 . 0))",
             3 * char_width,
@@ -7708,7 +7711,7 @@ fn test_posn_at_point_eval_returns_nil_outside_visible_snapshot_span() {
         "expected offscreen position after span to be nil, got {after:?}"
     );
     assert_eq!(
-        neovm_eval::emacs_core::print::print_value(&hidden_gap),
+        neovm_eval::emacs_core::print::print_value(&hidden_gap).into_lisp_text(),
         "(#<window 1> 14 (56 . 18) 0 nil 14 (6 . 0) nil (0 . 0) (8 . 16))"
     );
 
@@ -7732,7 +7735,7 @@ fn test_posn_at_point_eval_returns_nil_outside_visible_snapshot_span() {
     assert!(before.is_nil());
     assert!(after.is_nil());
     assert_eq!(
-        neovm_eval::emacs_core::print::print_value(&tty),
+        neovm_eval::emacs_core::print::print_value(&tty).into_lisp_text(),
         "(#<window 1> 14 (56 . 18) 0 nil 14 (6 . 0) nil (0 . 0) (1 . 0))"
     );
 }
@@ -9053,11 +9056,11 @@ fn window_line_height_refuses_every_line_form_without_a_current_matrix_like_gnu(
         )
         .unwrap();
         assert_eq!(
-            neovm_eval::emacs_core::print::print_value(&got),
+            neovm_eval::emacs_core::print::print_value(&got).into_lisp_text(),
             "nil",
             "window-line-height must refuse LINE {} when the window has no \
              current matrix (GNU src/window.c:2082-2089)",
-            neovm_eval::emacs_core::print::print_value(&line)
+            neovm_eval::emacs_core::print::print_value(&line).as_lisp_text()
         );
     }
 }

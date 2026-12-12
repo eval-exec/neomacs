@@ -24,6 +24,7 @@ fn context() -> Context {
 
 fn printed(ctx: &mut Context, source: &str) -> String {
     crate::emacs_core::print::print_value(&ctx.eval_str(source).expect("command-symbol test form"))
+        .into_lisp_text()
 }
 
 #[test]
@@ -129,7 +130,7 @@ fn fixed_command_identity_keeps_redefined_function_cell_live() {
         .dispatch_command_in_loop(Value::NIL)
         .expect("first dispatch");
     assert_eq!(
-        crate::emacs_core::print::print_value(&old),
+        crate::emacs_core::print::print_value(&old).into_lisp_text(),
         "(old ttykey-k4-live-command)"
     );
     printed(
@@ -140,7 +141,7 @@ fn fixed_command_identity_keeps_redefined_function_cell_live() {
         .dispatch_command_in_loop(Value::NIL)
         .expect("redefined dispatch");
     assert_eq!(
-        crate::emacs_core::print::print_value(&new),
+        crate::emacs_core::print::print_value(&new).into_lisp_text(),
         "(new ttykey-k4-live-command)"
     );
 }

@@ -755,7 +755,10 @@ pub fn load_traced(eval: &mut super::eval::Context, args: Vec<Value>) -> EvalRes
     if !tracing::enabled!(tracing::Level::DEBUG) {
         return builtin_load(eval, args);
     }
-    let file_name = args.first().map(|a| format!("{}", a)).unwrap_or_default();
+    let file_name = args
+        .first()
+        .map(|a| crate::emacs_core::print::diagnostic_repr(a).to_string())
+        .unwrap_or_default();
     tracing::debug!(file = %file_name, "load called");
     let result = builtin_load(eval, args);
     tracing::debug!(file = %file_name, ok = result.is_ok(), "load returned");
@@ -770,9 +773,10 @@ pub fn message_traced(eval: &mut super::eval::Context, args: &[Value]) -> EvalRe
     let msg_preview: String = args
         .first()
         .map(|a| {
-            let s = format!("{}", a);
+            let s = crate::emacs_core::print::diagnostic_repr(a).to_string();
             if s.len() > 120 {
-                format!("{}...", &s[..120])
+                let end = s.floor_char_boundary(120);
+                format!("{}...", &s[..end])
             } else {
                 s
             }

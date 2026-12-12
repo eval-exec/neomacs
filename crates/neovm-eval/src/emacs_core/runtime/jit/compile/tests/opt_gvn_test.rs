@@ -204,13 +204,19 @@ fn check<F: FnMut(&mut Context) -> Vec<Value>>(
 ) {
     let a = args(ctx);
     let _roots = Roots::new(&a);
-    let expected = print_value(&tier0(ctx, source, &a).unwrap());
+    let expected = print_value(&tier0(ctx, source, &a).unwrap()).into_lisp_text();
     let b = args(ctx);
     let _roots = Roots::new(&b);
-    assert_eq!(print_value(&reference(ctx, plan, &b)), expected);
+    assert_eq!(
+        print_value(&reference(ctx, plan, &b)).into_lisp_text(),
+        expected
+    );
     let c = args(ctx);
     let _roots = Roots::new(&c);
-    assert_eq!(print_value(&native(ctx, leaf, &c)), expected);
+    assert_eq!(
+        print_value(&native(ctx, leaf, &c)).into_lisp_text(),
+        expected
+    );
     assert_eq!(ctx.jit_root_stack_top, 0);
 }
 fn count(plan: &ir::Func, wanted: &ir::Opcode) -> usize {
@@ -599,19 +605,22 @@ fn opt_gvn_native_call_gc_and_poll_invalidate_mutable_fields() {
             let args = setup(&mut ctx);
             let _roots = Roots::new(&args);
             reset_bytecode_branch_poll_count();
-            let expected = print_value(&tier0(&mut ctx, &source, &args).unwrap());
+            let expected = print_value(&tier0(&mut ctx, &source, &args).unwrap()).into_lisp_text();
             assert_eq!(bytecode_branch_poll_count(), (n / 255) as usize);
             let args = setup(&mut ctx);
             let _roots = Roots::new(&args);
             reset_bytecode_branch_poll_count();
-            assert_eq!(print_value(&reference(&mut ctx, plan, &args)), expected);
+            assert_eq!(
+                print_value(&reference(&mut ctx, plan, &args)).into_lisp_text(),
+                expected
+            );
             assert_eq!(bytecode_branch_poll_count(), (n / 255) as usize);
             let args = setup(&mut ctx);
             let _roots = Roots::new(&args);
             reset_bytecode_branch_poll_count();
             let actual = native(&mut ctx, leaf, &args);
             ctx.gc_stress = false;
-            assert_eq!(print_value(&actual), expected);
+            assert_eq!(print_value(&actual).into_lisp_text(), expected);
             assert_eq!(bytecode_branch_poll_count(), (n / 255) as usize);
             assert_eq!(
                 ctx.obarray.symbol_value_copied("t34-o34-gc-count"),
@@ -689,18 +698,30 @@ fn opt_gvn_native_eliminated_load_alias_roots_heap_only_across_gc() {
         source.constants().to_vec(),
         0,
     );
-    let expected = print_value(&tier0(&mut ctx, &oracle, &[]).unwrap());
-    assert_eq!(print_value(&reference(&mut ctx, &before, &[])), expected);
+    let expected = print_value(&tier0(&mut ctx, &oracle, &[]).unwrap()).into_lisp_text();
+    assert_eq!(
+        print_value(&reference(&mut ctx, &before, &[])).into_lisp_text(),
+        expected
+    );
     let baseline = lower(&source, &before);
     let collections = ctx.tagged_heap.gc_collections();
-    assert_eq!(print_value(&native(&mut ctx, &baseline, &[])), expected);
+    assert_eq!(
+        print_value(&native(&mut ctx, &baseline, &[])).into_lisp_text(),
+        expected
+    );
     assert!(ctx.tagged_heap.gc_collections() > collections);
     let mut after = before.clone();
     let stats = gvn::run(&mut after).unwrap();
     let candidate = lower(&source, &after);
     let collections = ctx.tagged_heap.gc_collections();
-    assert_eq!(print_value(&reference(&mut ctx, &after, &[])), expected);
-    assert_eq!(print_value(&native(&mut ctx, &candidate, &[])), expected);
+    assert_eq!(
+        print_value(&reference(&mut ctx, &after, &[])).into_lisp_text(),
+        expected
+    );
+    assert_eq!(
+        print_value(&native(&mut ctx, &candidate, &[])).into_lisp_text(),
+        expected
+    );
     assert!(ctx.tagged_heap.gc_collections() > collections);
     assert_eq!(ctx.jit_root_stack_top, 0);
     assert!(
@@ -750,7 +771,7 @@ fn signal_text(flow: &Flow) -> (String, String) {
     let signal = flow.as_signal().expect("GNU wrong-type signal");
     (
         signal.symbol_name().to_string(),
-        print_value(&Value::list(signal.data.clone())),
+        print_value(&Value::list(signal.data.clone())).into_lisp_text(),
     )
 }
 

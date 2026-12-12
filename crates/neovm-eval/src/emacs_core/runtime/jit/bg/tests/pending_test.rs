@@ -280,7 +280,7 @@ fn jit_bg_pending_leaf_roots_its_constants_across_gc() {
         Value::from_bits(bits)
     };
     assert_eq!(
-        crate::emacs_core::print::print_value(&got),
+        crate::emacs_core::print::print_value(&got).into_lisp_text(),
         "(jit-bg-a \"xxx\" (1 . 2))",
         "its contents intact"
     );

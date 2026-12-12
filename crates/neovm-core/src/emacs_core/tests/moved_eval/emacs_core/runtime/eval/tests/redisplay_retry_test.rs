@@ -61,7 +61,7 @@ fn split_selected_window(eval: &mut Context) -> Value {
 
 fn pre_args(eval: &mut Context) -> String {
     let v = eval.eval_str("(reverse retry-pre-args)").expect("args");
-    crate::emacs_core::print::print_value(&v)
+    crate::emacs_core::print::print_value(&v).into_lisp_text()
 }
 
 fn pre_count(eval: &mut Context) -> usize {

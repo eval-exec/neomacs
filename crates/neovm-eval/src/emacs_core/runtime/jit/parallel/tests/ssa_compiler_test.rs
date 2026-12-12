@@ -62,7 +62,7 @@ fn eval_printed(ctx: &mut Context, src: &str) -> String {
     let val = ctx
         .eval_str(src)
         .unwrap_or_else(|err| panic!("eval failed for `{src}`: {err:?}"));
-    print_value(&val)
+    print_value(&val).into_lisp_text()
 }
 
 fn make_bc_fn(
@@ -1369,16 +1369,24 @@ fn nmjit_ssa_main_open_era_auto_compiles_general_loop_and_resumes_mid_body_deopt
         let jit_out = ctx.funcall_general_untraced(fn_val, vec![arg_vec, Value::fixnum(n)]);
         match (jit_out, vm_out) {
             (Ok(jv), Ok(vv)) => assert_eq!(
-                print_value(&jv),
-                print_value(&vv),
+                print_value(&jv).into_lisp_text(),
+                print_value(&vv).into_lisp_text(),
                 "auto-path value mismatch for {vec_src} n={n}"
             ),
             (Err(jf), Err(vf)) => {
                 let js = jf.as_signal().expect("JIT signal");
                 let vs = vf.as_signal().expect("VM signal");
                 assert_eq!(js.symbol_name(), vs.symbol_name());
-                let jdata: Vec<String> = js.data.iter().map(print_value).collect();
-                let vdata: Vec<String> = vs.data.iter().map(print_value).collect();
+                let jdata: Vec<String> = js
+                    .data
+                    .iter()
+                    .map(|value| print_value(value).into_lisp_text())
+                    .collect();
+                let vdata: Vec<String> = vs
+                    .data
+                    .iter()
+                    .map(|value| print_value(value).into_lisp_text())
+                    .collect();
                 assert_eq!(
                     jdata, vdata,
                     "auto-path full error data mismatch for {vec_src} n={n}"
@@ -1753,8 +1761,8 @@ fn nmjit_ssa_r1_frameless_deopt_fallback_and_symbols_with_pos_end_to_end() {
             .funcall_general_untraced(fn_val, vec![swp, sym])
             .expect("JIT swp");
         assert_eq!(
-            print_value(&jit_res),
-            print_value(&vm_res),
+            print_value(&jit_res).into_lisp_text(),
+            print_value(&vm_res).into_lisp_text(),
             "symbols-with-pos-enabled={enabled} mismatch"
         );
     }
@@ -2179,7 +2187,7 @@ fn nmjit_ssa_r5_gc_during_poll_then_pc0_fallback_preserves_live_args() {
     ctx.bc_buf.truncate(args_start);
     let _ = eval_printed(&mut ctx, "(setq throw-on-input nil)");
     assert_eq!(
-        print_value(&r5_entry4),
+        print_value(&r5_entry4).into_lisp_text(),
         "1088",
         "Entry 4 pc-0 Fallback after poll GC MUST use written-back func_value (+1000) AND arg0 (88)"
     );
@@ -2194,7 +2202,10 @@ fn nmjit_ssa_r5_gc_during_poll_then_pc0_fallback_preserves_live_args() {
     let jsig = js.as_signal().expect("JIT arity signal");
     let vsig = vs.as_signal().expect("VM arity signal");
     assert_eq!(jsig.symbol_name(), vsig.symbol_name());
-    assert_eq!(print_value(&jsig.data[1]), print_value(&vsig.data[1]));
+    assert_eq!(
+        print_value(&jsig.data[1]).into_lisp_text(),
+        print_value(&vsig.data[1]).into_lisp_text()
+    );
     ctx.green_teardown();
 }
 
@@ -2329,7 +2340,10 @@ fn nmjit_ssa_r7_stack_charge_prefix_evict_parity_rejections_and_owner_exec() {
             let sig = flow.as_signal().expect("Bytecode stack overflow signal");
             assert_eq!(sig.symbol_name(), "error");
             assert_eq!(sig.data.len(), 1);
-            assert_eq!(print_value(&sig.data[0]), "\"Bytecode stack overflow\"");
+            assert_eq!(
+                print_value(&sig.data[0]).into_lisp_text(),
+                "\"Bytecode stack overflow\""
+            );
         }
         other => panic!("expected Bytecode stack overflow, got {other:?}"),
     }
@@ -2390,7 +2404,10 @@ fn nmjit_ssa_r7_stack_charge_prefix_evict_parity_rejections_and_owner_exec() {
     let mnf_vm = Vm::from_context(&mut ctx)
         .execute_with_func_value(&div_bc, vec![mnf, Value::fixnum(-1)], div_ref)
         .expect("VM MNF / -1");
-    assert_eq!(print_value(&mnf_jit), print_value(&mnf_vm));
+    assert_eq!(
+        print_value(&mnf_jit).into_lisp_text(),
+        print_value(&mnf_vm).into_lisp_text()
+    );
 
     let (cmp_val, cmp_bc) = make_bc_fn(
         2,
@@ -2430,7 +2447,10 @@ fn nmjit_ssa_r7_stack_charge_prefix_evict_parity_rejections_and_owner_exec() {
         let v = Vm::from_context(&mut ctx)
             .execute_with_func_value(&cmp_bc, vec![a, b], cmp_ref)
             .expect("VM mixed cmp");
-        assert_eq!(print_value(&j), print_value(&v));
+        assert_eq!(
+            print_value(&j).into_lisp_text(),
+            print_value(&v).into_lisp_text()
+        );
     }
 
     // (c) Auto-path rejection rows: `&rest`, dynamic `varbind`, `condition-case`
@@ -4672,7 +4692,10 @@ fn nmjit_ssa_float_ieee_edge_cases_aliased_aset_and_deopt_signals() {
             .funcall_general_untraced(div_val, vec![a, b])
             .expect("JIT div");
         let v = run_vm_only(&mut ctx, &div_bc, div_ref, vec![a, b]).expect("VM div");
-        assert_eq!(print_value(&j), print_value(&v));
+        assert_eq!(
+            print_value(&j).into_lisp_text(),
+            print_value(&v).into_lisp_text()
+        );
         assert_eq!(j.is_float(), v.is_float());
     }
 
@@ -4728,7 +4751,10 @@ fn nmjit_ssa_float_ieee_edge_cases_aliased_aset_and_deopt_signals() {
         vec![Value::fixnum(1), Value::fixnum(2)],
     )
     .expect("VM add");
-    assert_eq!(print_value(&fix_sum), print_value(&vm_fix_sum));
+    assert_eq!(
+        print_value(&fix_sum).into_lisp_text(),
+        print_value(&vm_fix_sum).into_lisp_text()
+    );
 
     // Bignum and marker operands to float-warmed `(+ a b)` deopt cleanly and
     // match the JIT-disabled VM:
@@ -4744,7 +4770,10 @@ fn nmjit_ssa_float_ieee_edge_cases_aliased_aset_and_deopt_signals() {
             .funcall_general_untraced(add_val, vec![a, b])
             .expect("JIT bignum/marker add");
         let v = run_vm_only(&mut ctx, &add_bc, add_ref, vec![a, b]).expect("VM bignum/marker add");
-        assert_eq!(print_value(&j), print_value(&v));
+        assert_eq!(
+            print_value(&j).into_lisp_text(),
+            print_value(&v).into_lisp_text()
+        );
         assert_eq!(j.is_float(), v.is_float());
     }
 
@@ -4843,7 +4872,10 @@ fn nmjit_ssa_float_ieee_edge_cases_aliased_aset_and_deopt_signals() {
             .expect("JIT sqrt");
         root_test_values(&mut ctx, &[j]);
         let v = run_vm_only(&mut ctx, &sqrt_bc, sqrt_ref, vec![x]).expect("VM sqrt");
-        assert_eq!(print_value(&j), print_value(&v));
+        assert_eq!(
+            print_value(&j).into_lisp_text(),
+            print_value(&v).into_lisp_text()
+        );
         assert_eq!(j.xfloat().is_nan(), v.xfloat().is_nan());
         if !j.xfloat().is_nan() {
             assert_eq!(j.xfloat().to_bits(), v.xfloat().to_bits());
@@ -5003,7 +5035,10 @@ fn nmjit_ssa_float_ieee_edge_cases_aliased_aset_and_deopt_signals() {
     )
     .expect("VM record aset");
     assert_eq!(rj, rv);
-    assert_eq!(print_value(&rec_j), print_value(&rec_v));
+    assert_eq!(
+        print_value(&rec_j).into_lisp_text(),
+        print_value(&rec_v).into_lisp_text()
+    );
 
     for (target, idx, item) in [
         (good_v, Value::fixnum(99), Value::fixnum(1)),

@@ -91,7 +91,7 @@ fn check_like_lookup(
                 got,
                 NativeRun::Ok(Value::fixnum(want).bits()),
                 "{what}: {} under symbols-with-pos-enabled {swp}",
-                crate::emacs_core::print::print_value(&probe)
+                crate::emacs_core::print::print_value(&probe).into_lisp_text()
             );
             checked += 1;
         }

@@ -12,7 +12,11 @@ fn check(source: &str, expected: &str) {
         let result = context
             .eval_str(source)
             .expect("positioned function policy");
-        assert_eq!(print_value(&result), expected, "itu {mode:?}");
+        assert_eq!(
+            print_value(&result).into_lisp_text(),
+            expected,
+            "itu {mode:?}"
+        );
     }
 }
 

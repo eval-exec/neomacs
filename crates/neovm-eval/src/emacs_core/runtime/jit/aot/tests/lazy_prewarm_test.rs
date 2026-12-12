@@ -220,8 +220,8 @@ fn lazy_prewarm_battery_matches_the_interpreter_and_serves_every_member() {
             let got = ev.apply1(served, arg).expect("served call");
             let want = ev.apply1(reference, arg).expect("interpreted call");
             assert_eq!(
-                crate::emacs_core::print::print_value(&got),
-                crate::emacs_core::print::print_value(&want),
+                crate::emacs_core::print::print_value(&got).into_lisp_text(),
+                crate::emacs_core::print::print_value(&want).into_lisp_text(),
                 "{} {arg:?}",
                 member.name
             );

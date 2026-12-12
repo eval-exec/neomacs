@@ -577,7 +577,7 @@ fn inhibit_quit_preserves_quit_requested_while_all_lisp_readers_see_t() {
         .eval_str("(let ((quit-flag nil)) (list quit-flag (qtest-read-qf-bc)))")
         .expect("let-bind quit-flag nil");
     assert_eq!(
-        crate::emacs_core::print::print_value_with_eval(&ctx, &inner),
+        crate::emacs_core::print::print_value_with_eval(&ctx, &inner).into_lisp_text(),
         "(nil nil)"
     );
     assert_eq!(
@@ -638,7 +638,7 @@ fn f1_unwind_protect_cleanup_suspends_pending_quit_request_like_gnu() {
         )
         .expect("F1: unwind-protect cleanup must NOT quit partway");
     assert_eq!(
-        crate::emacs_core::print::print_value_with_eval(&ctx, &result),
+        crate::emacs_core::print::print_value_with_eval(&ctx, &result).into_lisp_text(),
         "((a b e) t)",
         "F1: GNU returns ((a b e) t)"
     );
@@ -737,7 +737,7 @@ fn f4_default_value_toplevel_and_buffer_local_value_and_watchers_see_projected_q
         )
         .expect("F4 readers");
     assert_eq!(
-        crate::emacs_core::print::print_value_with_eval(&ctx, &vals),
+        crate::emacs_core::print::print_value_with_eval(&ctx, &vals).into_lisp_text(),
         "(t t t)",
         "F4: default-value, default-toplevel-value, and buffer-local-value must see pending C-g"
     );
@@ -761,7 +761,7 @@ fn f4_default_value_toplevel_and_buffer_local_value_and_watchers_see_projected_q
         )
         .expect("watcher on quit-flag");
     assert_eq!(
-        crate::emacs_core::print::print_value_with_eval(&ctx, &watcher_out),
+        crate::emacs_core::print::print_value_with_eval(&ctx, &watcher_out).into_lisp_text(),
         "((quit-flag nil set nil t))",
         "watcher must observe projected t before setq nil clears it"
     );
@@ -812,7 +812,7 @@ fn f1_f2_f4_f8_hold_on_admitted_thread_projected_world() {
         )
         .expect("F4 projected readers");
     assert_eq!(
-        crate::emacs_core::print::print_value_with_eval(&ctx, &vals),
+        crate::emacs_core::print::print_value_with_eval(&ctx, &vals).into_lisp_text(),
         "(t t t)"
     );
     assert!(ctx.quit_requested.is_requested());
@@ -832,7 +832,7 @@ fn f1_f2_f4_f8_hold_on_admitted_thread_projected_world() {
         )
         .expect("F1 projected unwind-protect");
     assert_eq!(
-        crate::emacs_core::print::print_value_with_eval(&ctx, &f1),
+        crate::emacs_core::print::print_value_with_eval(&ctx, &f1).into_lisp_text(),
         "((a b e) t)"
     );
     assert!(
@@ -848,7 +848,7 @@ fn f1_f2_f4_f8_hold_on_admitted_thread_projected_world() {
         .eval_str("(let ((quit-flag nil)) (list quit-flag (default-value 'quit-flag)))")
         .expect("projected let quit-flag nil");
     assert_eq!(
-        crate::emacs_core::print::print_value_with_eval(&ctx, &inner),
+        crate::emacs_core::print::print_value_with_eval(&ctx, &inner).into_lisp_text(),
         "(nil nil)"
     );
     assert_eq!(ctx.eval_str("quit-flag").unwrap(), Value::T);
@@ -1045,7 +1045,7 @@ fn s2_new_cg_during_unwind_cleanup_counts_as_one_not_two() {
         )
         .expect("S2 caught quit in cleanup");
     assert_eq!(
-        crate::emacs_core::print::print_value_with_eval(&ctx, &res),
+        crate::emacs_core::print::print_value_with_eval(&ctx, &res).into_lisp_text(),
         "((nil t caught) t)",
         "S2: cleanup sees nil before 2nd C-g, t after, catches quit, and restores outer C-g"
     );
@@ -1074,7 +1074,7 @@ fn s2_new_cg_during_unwind_cleanup_counts_as_one_not_two() {
         )
         .expect("S2 2 presses under inhibit-quit = t during cleanup must not force-quit");
     assert_eq!(
-        crate::emacs_core::print::print_value_with_eval(&ctx, &res2),
+        crate::emacs_core::print::print_value_with_eval(&ctx, &res2).into_lisp_text(),
         "(t t)",
         "S2: 2 new presses during suspended cleanup must keep inhibit-quit = t"
     );
@@ -1161,7 +1161,7 @@ fn n2_owner_slab_default_and_make_local_variable_quit_flag_project_and_respect_u
         )
         .expect("N2 unwind-suspend owner-slab reads");
     assert_eq!(
-        crate::emacs_core::print::print_value_with_eval(&ctx, &res),
+        crate::emacs_core::print::print_value_with_eval(&ctx, &res).into_lisp_text(),
         "((nil nil) t t)",
         "N2: owner-slab default-value and buffer-local-value must respect unwind suspension"
     );
@@ -1197,7 +1197,7 @@ fn n2_owner_slab_default_and_make_local_variable_quit_flag_project_and_respect_u
         )
         .expect("N2 localized quit-flag reads");
     assert_eq!(
-        crate::emacs_core::print::print_value_with_eval(&ctx, &localized),
+        crate::emacs_core::print::print_value_with_eval(&ctx, &localized).into_lisp_text(),
         "(t t nil)",
         "N2: localized quit-flag must project t in current buffer and nil in inactive buffer"
     );
@@ -2801,7 +2801,8 @@ fn r8_n1_unwind_quit_scope_suspends_owned_press_even_when_raw_quit_flag_non_nil(
             .eval_str(r#"(list quit-flag (let ((inhibit-quit nil)) (eval '(+ 1 1))))"#)
             .expect("N1: direct UnwindQuitScope cleanup must NOT signal quit");
         assert_eq!(
-            crate::emacs_core::print::print_value_with_eval(scope.context(), &inside),
+            crate::emacs_core::print::print_value_with_eval(scope.context(), &inside)
+                .into_lisp_text(),
             "(nil 2)"
         );
         scope.restore();
@@ -2822,7 +2823,7 @@ fn r8_n1_unwind_quit_scope_suspends_owned_press_even_when_raw_quit_flag_non_nil(
         )
         .expect("N1: unwind-protect cleanup must NOT signal quit when raw quit-flag + pending C-g were both set");
     assert_eq!(
-        crate::emacs_core::print::print_value_with_eval(&ctx, &res),
+        crate::emacs_core::print::print_value_with_eval(&ctx, &res).into_lisp_text(),
         "(nil 2 t)",
         "N1: cleanup must see quit-flag=nil, evaluate (+ 1 1)=>2, and restore quit-flag=t afterward"
     );
@@ -4094,7 +4095,7 @@ fn p2a_f1_force_quit_let_over_buffer_local_inhibit_quit_quits_and_restores_local
         .expect("join p2a-f1-worker");
     sender.join().unwrap();
     assert_eq!(
-        crate::emacs_core::print::print_value(&out),
+        crate::emacs_core::print::print_value(&out).into_lisp_text(),
         "(quitted t orig)",
         "F1: 3x C-g inside (let ((inhibit-quit t))) over buffer-local 'orig must quit and restore 'orig"
     );
@@ -4225,7 +4226,7 @@ fn p2a_f6_main_buffer_local_inhibit_quit_force_quit_keeps_local_and_sets_nil() {
         )
         .expect("inspect post-ForceQuit state");
     assert_eq!(
-        crate::emacs_core::print::print_value(&post),
+        crate::emacs_core::print::print_value(&post).into_lisp_text(),
         "(t nil default-kept)",
         "F6: ForceQuit on buffer-local inhibit-quit must keep local-variable-p == t, set local to nil, leave default untouched"
     );

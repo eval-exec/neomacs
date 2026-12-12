@@ -114,7 +114,7 @@ fn the_ascii_char_before_is_the_general_answer() {
 fn an_overlapping_syntax_table_put_keeps_the_earlier_property_visible() {
     let mut eval = crate::test_utils::new_context();
     let answer = |eval: &mut crate::emacs_core::eval::Context, src: &str| {
-        crate::emacs_core::print::print_value(&eval_ok(eval, src))
+        crate::emacs_core::print::print_value(&eval_ok(eval, src)).into_lisp_text()
     };
     eval_ok(
         &mut eval,
@@ -162,7 +162,7 @@ fn an_overlapping_syntax_table_put_keeps_the_earlier_property_visible() {
 fn a_syntax_table_removal_inside_a_put_splits_the_run() {
     let mut eval = crate::test_utils::new_context();
     let answer = |eval: &mut crate::emacs_core::eval::Context, src: &str| {
-        crate::emacs_core::print::print_value(&eval_ok(eval, src))
+        crate::emacs_core::print::print_value(&eval_ok(eval, src)).into_lisp_text()
     };
     eval_ok(
         &mut eval,
@@ -217,7 +217,10 @@ fn category_syntax_table_plist_update_and_gc_do_not_read_stale_memo() {
                (let ((d2 (nth 0 (parse-partial-sexp 1 2))))
                  (list w1 w2 d1 d2)))))",
     );
-    assert_eq!(crate::emacs_core::print::print_value(&result), "(9 0 0 1)");
+    assert_eq!(
+        crate::emacs_core::print::print_value(&result).into_lisp_text(),
+        "(9 0 0 1)"
+    );
 
     // Exercise the byte-addressed `SyntaxPropByteRun` directly across a
     // `category` plist replacement + GC as well.
@@ -275,7 +278,7 @@ fn random_buffer(eval: &mut crate::emacs_core::eval::Context, rng: &mut Rng, mul
     for _ in 0..(20 + rng.below(80)) {
         text.push_str(PIECES[rng.below(PIECES.len())]);
     }
-    let quoted = crate::emacs_core::print::print_value(&Value::string(&text));
+    let quoted = crate::emacs_core::print::print_value(&Value::string(&text)).into_lisp_text();
     eval_ok(
         eval,
         &format!(

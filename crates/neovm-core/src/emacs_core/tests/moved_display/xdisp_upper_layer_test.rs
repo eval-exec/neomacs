@@ -333,7 +333,7 @@ fn redisplay_fontification_walks_successive_unfontified_chunks() {
         )
         .expect("inspect fontification result");
     assert_eq!(
-        neovm_eval::emacs_core::print::print_value(&result),
+        neovm_eval::emacs_core::print::print_value(&result).into_lisp_text(),
         "((10 7 4 1) nil bold)"
     );
 }
@@ -1337,7 +1337,7 @@ fn posn_at_x_y_decodes_frame_or_window_the_way_gnu_dispatches_it() {
         )
         .iter()
         .map(|result| match result {
-            Ok(value) => format!("OK {}", neovm_eval::emacs_core::print::print_value(value)),
+            Ok(value) => format!("OK {}", neovm_eval::emacs_core::print::print_value(value).as_lisp_text()),
             Err(err) => format!("ERR {err:?}"),
         })
         .collect::<Vec<_>>();
@@ -1456,7 +1456,7 @@ fn test_vertical_motion_eval_uses_live_redisplay_rows() {
         .eval_str("(progn (goto-char 1) (list (vertical-motion 2) (point)))")
         .unwrap();
     assert_eq!(
-        neovm_eval::emacs_core::print::print_value(&result),
+        neovm_eval::emacs_core::print::print_value(&result).into_lisp_text(),
         "(2 80)"
     );
 }
@@ -1566,7 +1566,7 @@ fn test_vertical_motion_eval_uses_live_redisplay_goal_column() {
         .eval_str("(progn (goto-char 1) (list (vertical-motion (cons 3 1)) (point)))")
         .unwrap();
     assert_eq!(
-        neovm_eval::emacs_core::print::print_value(&result),
+        neovm_eval::emacs_core::print::print_value(&result).into_lisp_text(),
         "(1 43)"
     );
 }
@@ -1642,7 +1642,7 @@ fn test_vertical_motion_goal_column_past_row_end_lands_on_the_row_end_like_gnu()
         .eval_str("(progn (goto-char 3) (list (vertical-motion (cons 40 0)) (point)))")
         .unwrap();
     assert_eq!(
-        neovm_eval::emacs_core::print::print_value(&past_end),
+        neovm_eval::emacs_core::print::print_value(&past_end).into_lisp_text(),
         "(0 12)"
     );
 
@@ -1650,7 +1650,10 @@ fn test_vertical_motion_goal_column_past_row_end_lands_on_the_row_end_like_gnu()
     let inside = eval
         .eval_str("(progn (goto-char 3) (list (vertical-motion (cons 6 0)) (point)))")
         .unwrap();
-    assert_eq!(neovm_eval::emacs_core::print::print_value(&inside), "(0 7)");
+    assert_eq!(
+        neovm_eval::emacs_core::print::print_value(&inside).into_lisp_text(),
+        "(0 7)"
+    );
 }
 
 #[test]

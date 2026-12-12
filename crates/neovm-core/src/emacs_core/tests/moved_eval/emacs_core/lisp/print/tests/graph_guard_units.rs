@@ -153,7 +153,8 @@ fn repeated_obarray_is_not_labelled_like_gnu() {
         crate::emacs_core::print::print_value_with_options(
             &neovm_value::value::Value::list(vec![obarray, obarray]),
             crate::emacs_core::print::PrintOptions::new(false, true, None, None),
-        ),
+        )
+        .into_lisp_text(),
         "(#<obarray n=0> #<obarray n=0>)"
     );
 }
@@ -190,7 +191,8 @@ fn repeated_font_object_is_labelled_like_gnu() {
         crate::emacs_core::print::print_value_with_options(
             &Value::list(vec![font, font]),
             crate::emacs_core::print::PrintOptions::new(false, true, None, None),
-        ),
+        )
+        .into_lisp_text(),
         "(#1=#<font-object> #1#)"
     );
 }

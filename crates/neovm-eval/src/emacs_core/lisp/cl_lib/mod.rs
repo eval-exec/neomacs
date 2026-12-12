@@ -374,7 +374,7 @@ fn seq_collect_concat_arg(arg: &Value) -> Result<Vec<Value>, Flow> {
             "error",
             vec![Value::string(format!(
                 "Cannot convert {} into a sequence",
-                super::print::print_value(arg)
+                super::print::print_value(arg).as_lisp_text()
             ))],
         )),
     }
@@ -587,7 +587,7 @@ pub(crate) fn builtin_seq_subseq(args: Vec<Value>) -> EvalResult {
             "error",
             vec![Value::string(format!(
                 "Unsupported sequence: {}",
-                super::print::print_value(&args[0])
+                super::print::print_value(&args[0]).as_lisp_text()
             ))],
         )),
     }
@@ -604,7 +604,7 @@ pub(crate) fn builtin_seq_concatenate(args: Vec<Value>) -> EvalResult {
                 "error",
                 vec![Value::string(format!(
                     "Not a sequence type name: {}",
-                    super::print::print_value(&args[0])
+                    super::print::print_value(&args[0]).as_lisp_text()
                 ))],
             ));
         }
@@ -1107,7 +1107,7 @@ pub(crate) fn builtin_cl_map(eval: &mut super::eval::Context, args: Vec<Value>) 
             "error",
             vec![Value::string(format!(
                 "Unsupported cl-map result type: {}",
-                super::print::print_value(&result_type)
+                super::print::print_value(&result_type).as_lisp_text()
             ))],
         )),
     }

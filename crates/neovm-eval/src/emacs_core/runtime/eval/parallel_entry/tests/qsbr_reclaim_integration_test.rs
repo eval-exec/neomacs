@@ -52,7 +52,7 @@ fn eval_printed(ctx: &mut Context, src: &str) -> String {
     let val = ctx
         .eval_str(src)
         .unwrap_or_else(|err| panic!("eval failed for `{src}`: {err:?}"));
-    print_value(&val)
+    print_value(&val).into_lisp_text()
 }
 
 /// R1a / F5: Main registers its `ReclaimParticipant` from G6 at `Context`
@@ -750,7 +750,10 @@ fn real_tagged_heap_concurrent_mark_discharges_trace_descriptor_and_respects_exp
     let mut visited = Vec::new();
     assert_eq!(reg.drain_trace_descriptors(|v| visited.push(v)), 1);
     assert_eq!(visited.len(), 1);
-    assert_eq!(print_value(&visited[0]), "(g6-traced . 777)");
+    assert_eq!(
+        print_value(&visited[0]).into_lisp_text(),
+        "(g6-traced . 777)"
+    );
 
     let mut sp = unsafe { QsbrSafepointScope::assume_no_live_backing_ptrs() };
     reg.finish_concurrent_mark(cycle);

@@ -131,5 +131,5 @@ fn a_compiled_tail_recursion_survives_a_collection_at_its_bottom() {
                      (neovm--tc-len nil 7)))",
         )
         .expect("runs");
-    assert_eq!(print_value(&v), "(3000 7)");
+    assert_eq!(print_value(&v).into_lisp_text(), "(3000 7)");
 }

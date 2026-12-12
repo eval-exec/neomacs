@@ -160,7 +160,10 @@ fn self_policy_recursion_bypasses_the_shim_and_rearms_after_unlink() {
         let result = ev
             .eval_str("(neovm--self-rec 20)")
             .expect("direct recursion");
-        assert_eq!(crate::emacs_core::print::print_value(&result), "20");
+        assert_eq!(
+            crate::emacs_core::print::print_value(&result).into_lisp_text(),
+            "20"
+        );
         assert_eq!(
             neovm_eval::test_support::spec_call_count_for_test(),
             calls,
@@ -175,7 +178,10 @@ fn self_policy_recursion_bypasses_the_shim_and_rearms_after_unlink() {
         let result = ev
             .eval_str("(neovm--self-rec 20)")
             .expect("rearmed recursion");
-        assert_eq!(crate::emacs_core::print::print_value(&result), "20");
+        assert_eq!(
+            crate::emacs_core::print::print_value(&result).into_lisp_text(),
+            "20"
+        );
         assert_eq!(
             bytecode_slot_direct_entry_identity_for_test(leaf, slot),
             leaf_entry_identity_for_test(leaf)

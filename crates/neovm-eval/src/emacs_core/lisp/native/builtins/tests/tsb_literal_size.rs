@@ -44,8 +44,8 @@ fn converted_literal(context: &mut Context, size: Value, data: Value) -> Value {
     // list constants stay data in Fmake_byte_code (alloc.c:3557–3571).
     let text = format!(
         "#s(hash-table size {} test eq data {})",
-        crate::emacs_core::print::print_value(&size),
-        crate::emacs_core::print::print_value(&data),
+        crate::emacs_core::print::print_value(&size).into_lisp_text(),
+        crate::emacs_core::print::print_value(&data).into_lisp_text(),
     );
     let constant =
         crate::emacs_core::reader::builtin_read_from_string(context, vec![Value::string(text)])
@@ -84,6 +84,7 @@ fn summary(value: Value) -> String {
         Value::symbol("eq"),
         Value::make_int(table.size),
     ]))
+    .into_lisp_text()
 }
 
 fn two_pairs() -> Value {

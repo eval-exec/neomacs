@@ -63,7 +63,7 @@ fn signal_text(flow: &neovm_value::error::Flow) -> String {
     let data = sig
         .data
         .iter()
-        .map(crate::emacs_core::print::print_value)
+        .map(|value| crate::emacs_core::print::print_value(value).into_lisp_text())
         .collect::<Vec<_>>()
         .join(" ");
     format!("({} {data})", sig.symbol_name())
@@ -155,7 +155,10 @@ fn debug_on_error_backtrace(slow: bool) -> (String, u64) {
     assert_eq!(signal_text(&refused), "(error \"shim-boom\")");
     let delta = shim_fast() - before;
     let logged = ev.eval_str("neo-eieio-log").unwrap();
-    (crate::emacs_core::print::print_value(&logged), delta)
+    (
+        crate::emacs_core::print::print_value(&logged).into_lisp_text(),
+        delta,
+    )
 }
 
 #[test]

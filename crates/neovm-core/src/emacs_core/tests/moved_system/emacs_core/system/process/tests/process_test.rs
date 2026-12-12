@@ -6346,7 +6346,7 @@ fn accept_process_output_drains_ready_output_before_yielding_to_command_input() 
         .eval_symbol("neo-apo-drain-output")
         .expect("drain output var should be readable");
     assert_eq!(
-        format!("{}", drained),
+        crate::emacs_core::print::print_value(&drained).into_lisp_text(),
         r#""READY""#,
         "ready process output must be drained before yielding to command input"
     );
@@ -7294,7 +7294,7 @@ fn check_timer_before_filter_and_sentinel(child_head_start: Duration) {
         .eval_symbol("apio-order-events")
         .expect("ordering event list after first wait");
     assert_eq!(first, Value::T);
-    let after_first = format!("{}", events_after_first);
+    let after_first = crate::emacs_core::print::print_value(&events_after_first).into_lisp_text();
     let after_filter = r#"(timer (filter "out
 "))"#;
     let after_sentinel = r#"(timer (filter "out
@@ -7315,7 +7315,10 @@ fn check_timer_before_filter_and_sentinel(child_head_start: Duration) {
         .expect("ordering event list");
 
     assert_eq!(second, Value::NIL);
-    assert_eq!(format!("{}", events_after_second), after_sentinel);
+    assert_eq!(
+        crate::emacs_core::print::print_value(&events_after_second).into_lisp_text(),
+        after_sentinel
+    );
 }
 
 #[test]
@@ -7400,7 +7403,7 @@ fn accept_process_output_runs_gnu_timer_then_internal_timer_before_process_callb
         .expect("mixed ordering event list");
 
     assert_eq!(first, Value::T);
-    let after_first = format!("{}", events_after_first);
+    let after_first = crate::emacs_core::print::print_value(&events_after_first).into_lisp_text();
     let after_filter = r#"(gnu rust (filter "out
 "))"#;
     let after_sentinel = r#"(gnu rust (filter "out
@@ -7421,7 +7424,10 @@ fn accept_process_output_runs_gnu_timer_then_internal_timer_before_process_callb
         .expect("mixed ordering event list after second wait");
 
     assert_eq!(second, Value::NIL);
-    assert_eq!(format!("{}", events_after_second), after_sentinel);
+    assert_eq!(
+        crate::emacs_core::print::print_value(&events_after_second).into_lisp_text(),
+        after_sentinel
+    );
 }
 
 #[test]
@@ -11177,7 +11183,7 @@ fn network_interface_info_loopback_matches_gnu_linux_ioctl_metadata() {
     // string.  The full Lisp printer is required here: Value's Display is a
     // re-home placeholder that prints "<Value>" for a list.
     assert_eq!(
-        crate::emacs_core::print::print_value(&info),
+        crate::emacs_core::print::print_value(&info).into_lisp_text(),
         "([127 0 0 1 0] [0 0 0 0 0] [255 0 0 0 0] (772 . [0 0 0 0 0 0]) (running loopback up))"
     );
 }
@@ -12917,7 +12923,10 @@ fn accept_process_output_inside_a_kbd_macro_waits_like_gnu() {
         )
         .expect("keyboard macro should execute");
 
-    assert_eq!(format!("{result}"), "(t t)");
+    assert_eq!(
+        crate::emacs_core::print::print_value(&result).into_lisp_text(),
+        "(t t)"
+    );
 }
 
 /// Split the printed `OK (...)` list of one exit-drain test into subcases.
@@ -21661,14 +21670,17 @@ fn gnutls_deinit_unwraps_and_registers_plaintext_socket_and_ignores_second_deini
         ))
         .expect("boot + ping1");
     assert_eq!(
-        crate::emacs_core::print::print_value(&boot_res),
+        crate::emacs_core::print::print_value(&boot_res).into_lisp_text(),
         "(t 9 \"PONG1\n\")"
     );
 
     let d1 = eval
         .eval_str(r#"(list (gnutls-deinit test-tls-p) (gnutls-get-initstage test-tls-p) (process-status test-tls-p))"#)
         .expect("first gnutls-deinit");
-    assert_eq!(crate::emacs_core::print::print_value(&d1), "(t 3 open)");
+    assert_eq!(
+        crate::emacs_core::print::print_value(&d1).into_lisp_text(),
+        "(t 3 open)"
+    );
 
     {
         let proc = eval.processes().get(id).expect("proc after deinit");
@@ -21699,7 +21711,10 @@ fn gnutls_deinit_unwraps_and_registers_plaintext_socket_and_ignores_second_deini
                  (prog1 (buffer-string) (erase-buffer)))"#,
         )
         .expect("read ECHO1");
-    assert_eq!(crate::emacs_core::print::print_value(&r1), "\"ECHO1\n\"");
+    assert_eq!(
+        crate::emacs_core::print::print_value(&r1).into_lisp_text(),
+        "\"ECHO1\n\""
+    );
 
     let d2 = eval
         .eval_str(
@@ -21716,7 +21731,7 @@ fn gnutls_deinit_unwraps_and_registers_plaintext_socket_and_ignores_second_deini
         )
         .expect("second gnutls-deinit + PLAIN2");
     assert_eq!(
-        crate::emacs_core::print::print_value(&d2),
+        crate::emacs_core::print::print_value(&d2).into_lisp_text(),
         "(nil 3 open \"ECHO2\n\")"
     );
 
@@ -21725,7 +21740,10 @@ fn gnutls_deinit_unwraps_and_registers_plaintext_socket_and_ignores_second_deini
     let st_after_delete = eval
         .eval_str("(gnutls-get-initstage test-tls-p)")
         .expect("gnutls-get-initstage after delete-process");
-    assert_eq!(crate::emacs_core::print::print_value(&st_after_delete), "3");
+    assert_eq!(
+        crate::emacs_core::print::print_value(&st_after_delete).into_lisp_text(),
+        "3"
+    );
     events.clear();
     poller
         .wait(&mut events, Some(Duration::ZERO))
@@ -22036,7 +22054,7 @@ fn gnutls_boot_nonblocking_advances_in_accept_process_output_and_delivers_data()
         )
         .expect("complete boot1 + PING/PONG");
     assert_eq!(
-        crate::emacs_core::print::print_value(&res1),
+        crate::emacs_core::print::print_value(&res1).into_lisp_text(),
         "(9 (\"open\n\") \"PONG\n\")"
     );
 
@@ -22080,7 +22098,7 @@ fn gnutls_boot_nonblocking_advances_in_accept_process_output_and_delivers_data()
         )
         .expect("complete boot2 + EARLY/EARLY_OK");
     assert_eq!(
-        crate::emacs_core::print::print_value(&res2),
+        crate::emacs_core::print::print_value(&res2).into_lisp_text(),
         "(9 (\"open\n\") \"EARLY_OK\n\")"
     );
 
@@ -22163,7 +22181,7 @@ fn gnutls_boot_direct_reboot_from_nonblocking_stage_8() {
         ))
         .expect("initial non-blocking gnutls-boot");
     assert_eq!(
-        crate::emacs_core::print::print_value(&stage1),
+        crate::emacs_core::print::print_value(&stage1).into_lisp_text(),
         "(gnutls-e-again 8)"
     );
 
@@ -22189,7 +22207,7 @@ fn gnutls_boot_direct_reboot_from_nonblocking_stage_8() {
         ))
         .expect("direct reboot gnutls-boot");
     assert_eq!(
-        crate::emacs_core::print::print_value(&stage2),
+        crate::emacs_core::print::print_value(&stage2).into_lisp_text(),
         "(t 9 \"REBOOT_OK\n\")"
     );
 
@@ -22259,7 +22277,7 @@ fn gnutls_nonblocking_send_during_failing_handshake_signals_not_drops() {
         )
         .expect("send on failing p1");
     assert_eq!(
-        crate::emacs_core::print::print_value(&r1),
+        crate::emacs_core::print::print_value(&r1).into_lisp_text(),
         "((error \"Process fail-send not running: failed with code TLS negotiation failed\n\") failed \"TLS negotiation failed\")"
     );
 
@@ -22292,7 +22310,7 @@ fn gnutls_nonblocking_send_during_failing_handshake_signals_not_drops() {
         )
         .expect("send-region on failing p2");
     assert_eq!(
-        crate::emacs_core::print::print_value(&r2),
+        crate::emacs_core::print::print_value(&r2).into_lisp_text(),
         "((error \"Process fail-region not running: failed with code TLS negotiation failed\n\") failed \"TLS negotiation failed\")"
     );
 
@@ -22380,7 +22398,7 @@ fn gnutls_nonblocking_handshake_failure_deactivates_without_deleting_and_preserv
         )
         .expect("observe failure and delete-process");
     assert_eq!(
-        crate::emacs_core::print::print_value(&result),
+        crate::emacs_core::print::print_value(&result).into_lisp_text(),
         "(t t 3 failed \"TLS negotiation failed\" nil closed (\"deleted\n\") nil)"
     );
     server.finish();
@@ -22464,7 +22482,7 @@ fn gnutls_nonblocking_open_sentinel_propagates_throw_and_quit() {
         )
         .expect("run accept-process-output for throw sentinel");
     assert_eq!(
-        crate::emacs_core::print::print_value(&caught_throw),
+        crate::emacs_core::print::print_value(&caught_throw).into_lisp_text(),
         "(open \"open\n\" 9)"
     );
 
@@ -22518,7 +22536,7 @@ fn gnutls_nonblocking_open_sentinel_propagates_throw_and_quit() {
         .eval_str("test-quit-event")
         .expect("read test-quit-event");
     assert_eq!(
-        crate::emacs_core::print::print_value(&quit_event),
+        crate::emacs_core::print::print_value(&quit_event).into_lisp_text(),
         "(open \"open\n\" 9)"
     );
 
@@ -22811,7 +22829,7 @@ fn gnutls_boot_nonblocking_handshake_failure_returns_protocol_error_and_send_doe
         .expect("run failing gnutls-boot + send");
     server.finish();
     assert_eq!(
-        crate::emacs_core::print::print_value(&result),
+        crate::emacs_core::print::print_value(&result).into_lisp_text(),
         "(-15 t t \"An unexpected TLS packet was received.\" 8 open (error \"Process fail-boot-send not running: failed with code TLS negotiation failed\n\") failed \"TLS negotiation failed\" 3)"
     );
 }

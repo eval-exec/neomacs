@@ -161,7 +161,7 @@ fn assert_gnu(
         .expect("observe");
     assert_eq!(ctx.specpdl().len(), specpdl, "{name}: specpdl balanced");
     assert_eq!(ctx.depth_for_test(), depth, "{name}: depth balanced");
-    assert_eq!(print_value(&value), expected, "GNU {name}");
+    assert_eq!(print_value(&value).into_lisp_text(), expected, "GNU {name}");
 }
 
 #[test]

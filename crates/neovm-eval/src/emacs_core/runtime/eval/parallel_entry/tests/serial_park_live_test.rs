@@ -37,7 +37,7 @@ const BOUND: Duration = Duration::from_secs(30);
 
 fn eval(ev: &mut Context, src: &str) -> String {
     match ev.eval_str(src) {
-        Ok(value) => print_value(&value),
+        Ok(value) => print_value(&value).into_lisp_text(),
         Err(error) => format!("ERR {error:?}"),
     }
 }
@@ -4009,7 +4009,7 @@ fn l67c_c_serial_turn_garbage_collect_subr_and_bytecode_run_first_and_resume_at_
                         assert!(!buckets1.is_empty());
                         let conses1 = neovm_value::value::list_to_vec(&buckets1[0])
                             .expect("first bucket (conses SIZE USED FREE)");
-                        assert_eq!(print_value(&conses1[0]), "conses");
+                        assert_eq!(print_value(&conses1[0]).into_lisp_text(), "conses");
                         assert!(conses1[2].as_int().expect("conses USED") > 0);
                         assert_eq!(ev.tagged_heap.gc_collections(), before + 1);
                         assert_eq!(

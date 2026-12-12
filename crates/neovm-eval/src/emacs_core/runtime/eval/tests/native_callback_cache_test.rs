@@ -103,7 +103,7 @@ fn native_callback_cache_nil_pads_optional_native_slots() {
         let value = ctx
             .apply1_checked_subr(designator, subr, epoch, proof, Value::fixnum(11))
             .expect("one native argument");
-        assert_eq!(print_value(&value), expected1);
+        assert_eq!(print_value(&value).into_lisp_text(), expected1);
         let (_, _, epoch, proof) = prepared(&mut ctx, name, 2);
         let value = ctx
             .apply2_checked_subr(
@@ -115,7 +115,7 @@ fn native_callback_cache_nil_pads_optional_native_slots() {
                 Value::fixnum(22),
             )
             .expect("two native arguments");
-        assert_eq!(print_value(&value), expected2);
+        assert_eq!(print_value(&value).into_lisp_text(), expected2);
     }
 }
 
@@ -232,7 +232,8 @@ fn native_callback_cache_validates_after_debugger_redefines_designator() {
             &ctx.obarray()
                 .symbol_value_copied("native-callback-debug-log")
                 .expect("debug log")
-        ),
+        )
+        .into_lisp_text(),
         "(lambda)"
     );
     assert_eq!((ctx.depth, ctx.specpdl.len()), (depth, specpdl));
@@ -399,12 +400,14 @@ fn native_callback_cache_preserves_signal_throw_and_debug_exit_unwind() {
                 &ctx.obarray()
                     .symbol_value_copied("native-callback-signal-log")
                     .expect("signal log"),
-            );
+            )
+            .into_lisp_text();
             let exit_log = print_value(
                 &ctx.obarray()
                     .symbol_value_copied("native-callback-exit-log")
                     .expect("exit log"),
-            );
+            )
+            .into_lisp_text();
             results.push((outcome, signal_log, exit_log));
         }
         assert_eq!(

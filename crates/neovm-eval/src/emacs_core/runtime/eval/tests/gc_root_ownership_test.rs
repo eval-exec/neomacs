@@ -118,7 +118,10 @@ fn gc_preserves_echo_message_interval_plists_without_the_source_string() {
         .intervals()
         .get_property_at_char_pos(neovm_edit::buffer::CharPos0::ZERO, Value::symbol("face"))
         .unwrap();
-    assert_eq!(crate::emacs_core::print::print_value(&face), "(echo-face)");
+    assert_eq!(
+        crate::emacs_core::print::print_value(&face).into_lisp_text(),
+        "(echo-face)"
+    );
 }
 
 #[test]
@@ -327,7 +330,7 @@ fn popped_specbinding_unwind_scope_roots_bound_uninterned_symbol() {
         )
         .unwrap();
     assert_eq!(
-        crate::emacs_core::print::print_value(&result),
+        crate::emacs_core::print::print_value(&result).into_lisp_text(),
         "(1 1)",
         "uninterned symbol bound by `let` was dropped from weak-key table during body or unlet GC"
     );

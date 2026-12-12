@@ -39,7 +39,11 @@ const CHAIN: &str = r#"(progn
 fn frames(ev: &mut Context) -> String {
     let frame = ev.eval_str("(neovm--bgf-outer 'show 7)").expect("runs");
     let seen = ev.eval_str("neovm--bgf-seen").expect("recorded");
-    format!("{} {}", print_value(&seen), print_value(&frame))
+    format!(
+        "{} {}",
+        print_value(&seen).as_lisp_text(),
+        print_value(&frame).as_lisp_text()
+    )
 }
 
 fn kind_of(ev: &Context, name: &str) -> &'static str {

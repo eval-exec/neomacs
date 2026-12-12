@@ -61,7 +61,7 @@ fn sleep_for_fine_elapsed_matches_gnu() {
     let mut context = crate::emacs_core::eval_hook_installers::new_context();
     let result = context.eval_str(FORM).expect("measure sleep-for");
     assert_eq!(
-        neovm_eval::emacs_core::print::print_value(&result),
+        neovm_eval::emacs_core::print::print_value(&result).into_lisp_text(),
         expected
     );
 }
@@ -231,7 +231,7 @@ fn s3b3_row8_main_job_and_due_main_timer_both_run_in_order() {
         )
         .expect("Row 8 ordering evaluation");
     assert_eq!(
-        neovm_eval::emacs_core::print::print_value(&result),
+        neovm_eval::emacs_core::print::print_value(&result).into_lisp_text(),
         "(t (\"job\" \"timer\"))"
     );
 }
@@ -302,7 +302,7 @@ fn s3b3_n5_main_job_captured_during_main_native_wait_runs_after_reacquire() {
         )
         .expect("MainNative wait MainJob capture");
     assert_eq!(
-        neovm_eval::emacs_core::print::print_value(&result),
+        neovm_eval::emacs_core::print::print_value(&result).into_lisp_text(),
         "(t (\"captured-during-main-native\"))",
         "MainJob captured during MainNative wait did not run before thread-join (events={events:?})"
     );

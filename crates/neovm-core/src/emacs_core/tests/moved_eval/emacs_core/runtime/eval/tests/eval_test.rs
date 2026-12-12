@@ -1,4 +1,5 @@
 use crate::emacs_core::eval::*;
+use crate::test_utils::LispValuePrint as _;
 mod moved_eval_prelude {
     #![allow(unused_imports, ambiguous_glob_reexports)]
     pub use crate::emacs_core::advice::VariableWatcherList;
@@ -115,7 +116,7 @@ fn progn_reads_the_body_tail_before_evaluating_a_form() {
         )
         .unwrap();
     assert_eq!(
-        crate::emacs_core::print::print_value(&value),
+        crate::emacs_core::print::print_value(&value).into_lisp_text(),
         "(1)",
         "progn skipped a sibling after the body list was mutated"
     );
@@ -928,7 +929,7 @@ fn neomacs_effect_api_sets_and_queries_named_properties() {
                          (plist-get config :radius))))"##,
         )
         .expect("named effect update should evaluate");
-    assert_eq!(value.to_string(), r##"(t "#66CCFF" 48.0)"##);
+    assert_eq!(value.print_value(), r##"(t "#66CCFF" 48.0)"##);
     assert_eq!(effect_calls.borrow().len(), 1);
     assert!(effect_calls.borrow()[0].effects.cursor_glow.enabled);
 
@@ -982,7 +983,7 @@ fn neomacs_effect_profiles_validate_atomically() {
                        (and (memq 'rain-effect (neomacs-effect-names)) t)))"#,
         )
         .unwrap();
-    assert_eq!(replaced.to_string(), "(nil t t)");
+    assert_eq!(replaced.print_value(), "(nil t t)");
     assert_eq!(visual_calls.borrow().len(), 2);
 }
 
@@ -1010,7 +1011,7 @@ fn named_visual_behavior_configs_replace_positional_animation_setters() {
         .expect("named visual behavior settings should evaluate");
 
     assert_eq!(
-        value.to_string(),
+        value.print_value(),
         "(linear page-curl horizontal backward nil nil)"
     );
 }
@@ -1263,7 +1264,8 @@ fn clear_top_level_eval_state_discards_stale_named_call_cache_entries() {
                     &function,
                     neovm_value::tagged::value::SymbolMode::Bare
                 ),
-                "expected autoload function cell, got {function}"
+                "expected autoload function cell, got {}",
+                crate::emacs_core::print::print_value(&function).as_lisp_text()
             );
         }
         other => panic!("expected autoload-backed named call target, got {other:?}"),
@@ -3371,11 +3373,17 @@ fn read_char_window_close_keeps_public_frame_deletion_hook_liveness() {
     assert!(ev.frame_manager().get(closing).is_none());
     assert!(ev.frame_manager().get(primary).is_some());
     let public_hooks = ev.eval_str("(reverse close-log)").expect("public hook log");
-    assert_eq!(format!("{public_hooks}"), "((before t) (after nil))");
+    assert_eq!(
+        crate::emacs_core::print::print_value(&public_hooks).into_lisp_text(),
+        "((before t) (after nil))"
+    );
     let live_primary = ev
         .eval_str("(list (frame-live-p close-primary) (if (terminal-live-p (frame-terminal close-primary)) t nil))")
         .expect("the other frame and shared terminal survive");
-    assert_eq!(format!("{live_primary}"), "(t t)");
+    assert_eq!(
+        crate::emacs_core::print::print_value(&live_primary).into_lisp_text(),
+        "(t t)"
+    );
     ev.flush_pending_safe_funcalls();
     assert_eq!(
         ev.eval_str("(reverse close-log)")
@@ -3527,7 +3535,10 @@ fn presentation_retirement_does_not_interrupt_while_no_input() {
         .eval_str("(list 1 2)")
         .expect("renderer lifecycle acknowledgement must not interrupt evaluation");
 
-    assert_eq!(format!("{result}"), "(1 2)");
+    assert_eq!(
+        crate::emacs_core::print::print_value(&result).into_lisp_text(),
+        "(1 2)"
+    );
 }
 
 #[test]
@@ -6744,7 +6755,7 @@ fn update_active_region_selection_after_command_calls_gnu_owned_selection_surfac
         .eval_str("(list selection-capture post-select-capture saved-region-selection)")
         .expect("selection result");
     assert_eq!(
-        format!("{}", result),
+        crate::emacs_core::print::print_value(&result).into_lisp_text(),
         "((PRIMARY \"bcd\") \"bcd\" nil)",
         "active-region update should set PRIMARY and run post-select-region-hook"
     );
@@ -7336,7 +7347,8 @@ fn read_key_sequence_clears_stale_this_command_keys_at_entry_for_idle_probe() {
         "idle timer must have fired and captured a vector (got {snapshot:?})"
     );
     assert_eq!(
-        crate::emacs_core::print::print_value_with_buffers(&snapshot, &ev.edit.buffers),
+        crate::emacs_core::print::print_value_with_buffers(&snapshot, &ev.edit.buffers)
+            .into_lisp_text(),
         "[]",
         "while the nested read (continue-echo=nil) is waiting, \
          (this-command-keys-vector) must be EMPTY — the stale invoking \
@@ -9086,7 +9098,11 @@ fn byte_code_literal_value_path_produces_bytecode() {
     let value = ev
         .eval_str(r#"#[(x) "\bT\207" [x] 1 (#$ . 83)]"#)
         .expect("eval");
-    assert!(value.is_bytecode(), "expected bytecode object, got {value}");
+    assert!(
+        value.is_bytecode(),
+        "expected bytecode object, got {}",
+        crate::emacs_core::print::print_value(&value).as_lisp_text()
+    );
 }
 
 #[test]
@@ -12907,7 +12923,10 @@ fn safe_run_hook_removes_failing_local_hook_and_continues_to_global_hook() {
     let result = ev
         .eval_str("(list safe-hook-log safe-local-hook (default-value 'safe-local-hook))")
         .expect("inspect safe hook result");
-    assert_eq!(format!("{}", result), "((good bad) (t) (safe-hook-good))");
+    assert_eq!(
+        crate::emacs_core::print::print_value(&result).into_lisp_text(),
+        "((good bad) (t) (safe-hook-good))"
+    );
 
     let messages_id = ev
         .edit
@@ -15273,7 +15292,10 @@ fn set_window_configuration_honors_dont_set_frame() {
         )
         .expect("set-window-configuration should honor DONT-SET-FRAME");
 
-    assert_eq!(format!("{result}"), "(t t)");
+    assert_eq!(
+        crate::emacs_core::print::print_value(&result).into_lisp_text(),
+        "(t t)"
+    );
 }
 
 #[test]
@@ -15304,7 +15326,10 @@ fn set_window_configuration_honors_dont_set_miniwindow() {
         )
         .expect("set-window-configuration should honor DONT-SET-MINIWINDOW");
 
-    assert_eq!(format!("{result}"), "(t t)");
+    assert_eq!(
+        crate::emacs_core::print::print_value(&result).into_lisp_text(),
+        "(t t)"
+    );
 }
 
 #[test]
@@ -17295,7 +17320,7 @@ fn direct_closure_call_uses_specpdl_for_rooting() {
     };
 
     assert_eq!(
-        crate::emacs_core::print::print_value(&result),
+        crate::emacs_core::print::print_value(&result).into_lisp_text(),
         "(71 1 2 (3 4))"
     );
     assert_eq!(
@@ -17531,8 +17556,8 @@ fn jit_call_through_funcall_seam() {
         "context stays healthy after deopt"
     );
     assert_eq!(
-        crate::emacs_core::print::print_value(&big_native),
-        crate::emacs_core::print::print_value(&big_interp),
+        crate::emacs_core::print::print_value(&big_native).into_lisp_text(),
+        crate::emacs_core::print::print_value(&big_interp).into_lisp_text(),
         "deopt fallback must match the interpreter exactly"
     );
 
@@ -18016,8 +18041,11 @@ fn jit_named_builtins_through_funcall_seam() {
         .funcall_general_untraced(aset(false), vec![interp_vec])
         .expect("interpreted aset runs");
     use crate::emacs_core::print::print_value;
-    assert_eq!(print_value(&r1), "[7]");
-    assert_eq!(print_value(&r1), print_value(&r2));
+    assert_eq!(print_value(&r1).into_lisp_text(), "[7]");
+    assert_eq!(
+        print_value(&r1).into_lisp_text(),
+        print_value(&r2).into_lisp_text()
+    );
 }
 
 /// End-to-end: `Op::SaveWindowExcursion` compiles — the body list evaluates
@@ -18291,13 +18319,13 @@ fn jit_direct_call_speculation_mid_execution_redefinition() {
     let r = ev
         .funcall_general_untraced(mk_caller(true), vec![])
         .expect("native caller runs");
-    assert_eq!(print_value(&r), "(1 2)");
+    assert_eq!(print_value(&r).into_lisp_text(), "(1 2)");
     // Second invocation: both sites see h2.
     let hot2 = mk_caller(true);
     let r = ev
         .funcall_general_untraced(hot2, vec![])
         .expect("native caller runs");
-    assert_eq!(print_value(&r), "(2 2)");
+    assert_eq!(print_value(&r).into_lisp_text(), "(2 2)");
     // Interpreter differential on a fresh pair: reinstall h1 and compare.
     // (Rebuild h1 since the previous one's constants still hold h2.)
     let mut h1b = ByteCodeFunction::new(LambdaParams {
@@ -18322,7 +18350,11 @@ fn jit_direct_call_speculation_mid_execution_redefinition() {
     let r = ev
         .funcall_general_untraced(mk_caller(false), vec![])
         .expect("interpreted caller runs");
-    assert_eq!(print_value(&r), "(1 2)", "interpreter agrees on strictness");
+    assert_eq!(
+        print_value(&r).into_lisp_text(),
+        "(1 2)",
+        "interpreter agrees on strictness"
+    );
 }
 
 /// Build `(lambda (a1..aK) (NAME a1..aK))` as hand-rolled bytecode — the exact
@@ -19146,7 +19178,7 @@ fn jit_subr_spec_fixed_return_preserves_unwind_protocol() {
             let state = ev
                 .eval_str("(list neo-return-binding neo-return-debug neo-return-hook)")
                 .expect("return protocol state");
-            let state = crate::emacs_core::print::print_value(&state);
+            let state = crate::emacs_core::print::print_value(&state).into_lisp_text();
             let expected = match mode {
                 2 => "(7 (exit \"native-result\") nil)",
                 3 => "(7 nil (error (\"native-result\") 42))",
@@ -19368,8 +19400,8 @@ fn jit_subr_spec_many_side_effect_goldens_match_interp() {
         .funcall_general_untraced(pp_cold, vec![Value::make_int(1), Value::make_int(12)])
         .expect("pp interp");
     assert_eq!(
-        crate::emacs_core::print::print_value(&a),
-        crate::emacs_core::print::print_value(&i),
+        crate::emacs_core::print::print_value(&a).into_lisp_text(),
+        crate::emacs_core::print::print_value(&i).into_lisp_text(),
         "parse-partial-sexp state list golden armed==interp"
     );
 }
@@ -19952,7 +19984,7 @@ fn jit_cbsym_spec_insert_pushes_no_backtrace_frame_like_gnu() {
         ev.funcall_general_untraced(f, vec![Value::string("X")])
             .expect("insert runs");
         let cap = ev.eval_str("cbsym-cap").unwrap();
-        crate::emacs_core::print::print_value(&cap)
+        crate::emacs_core::print::print_value(&cap).into_lisp_text()
     };
     let cap_hot = run(&mut ev, true);
     let cap_cold = run(&mut ev, false);
@@ -20839,7 +20871,10 @@ fn spec_call_fast_path_keeps_the_reference_protocol_on_its_exits() {
     let fast = || compile::spec_shim_fast_count_for_test();
     let signal_name = |r: Result<Value, neovm_value::error::Flow>| -> String {
         match r.kinded() {
-            Ok(v) => format!("value {}", crate::emacs_core::print::print_value(&v)),
+            Ok(v) => format!(
+                "value {}",
+                crate::emacs_core::print::print_value(&v).as_lisp_text()
+            ),
             Err(neovm_value::error::FlowKind::Signal(sig)) => sig.symbol_name().to_string(),
             Err(other) => format!("{other:?}"),
         }
@@ -21190,7 +21225,7 @@ fn optional_arity_callees_take_the_spec_fast_path() {
     crate::emacs_core::eval::push_scratch_gc_root(a);
     let fast = || compile::spec_shim_fast_count_for_test();
     let text = |r: Result<Value, neovm_value::error::Flow>| -> String {
-        crate::emacs_core::print::print_value(&r.expect("call succeeds"))
+        crate::emacs_core::print::print_value(&r.expect("call succeeds")).into_lisp_text()
     };
     for (caller, want) in [(call_short, "\"a\""), (call_full, "\"ay\"")] {
         assert_eq!(
@@ -27641,6 +27676,49 @@ fn render_uncaught_signal_backtrace_lists_live_frames_innermost_first() {
     assert!(truncated.contains("..."), "truncation marker: {truncated}");
 }
 
+/// DEBUG command-loop gate (`signal_dispatch`) calls this renderer. A wide
+/// argument must stay inside the per-backtrace budget instead of walking the
+/// whole list.
+#[test]
+fn render_uncaught_signal_backtrace_bounds_wide_arguments_at_debug() {
+    crate::test_utils::init_test_tracing();
+    let mut ev = crate::test_utils::new_context();
+    let wide = Value::list((0i64..3000).map(Value::fixnum).collect());
+    let long_fn_name = "f".repeat(100);
+    let long_fn = Value::from_sym_id(intern(long_fn_name.as_str()));
+    for index in 0..80 {
+        ev.push_backtrace_frame(long_fn, &[wide, Value::fixnum(index)]);
+    }
+    let started = std::time::Instant::now();
+    let rendered = ev.render_uncaught_signal_backtrace(64);
+    let elapsed = started.elapsed();
+    assert!(
+        rendered.len() <= 4096,
+        "backtrace len {} exceeds the debug budget:\n{rendered}",
+        rendered.len()
+    );
+    assert!(
+        rendered.contains(&format!("({}...", "f".repeat(37))),
+        "{rendered}"
+    );
+    assert!(
+        !rendered.contains(&"f".repeat(41)),
+        "a wide function name must stay within the 40-char cap:\n{rendered}"
+    );
+    assert!(
+        rendered.contains("..."),
+        "budget must cut the text: {rendered}"
+    );
+    assert!(
+        !rendered.contains("2999"),
+        "the tail of a wide argument leaked into the backtrace: {rendered}"
+    );
+    assert!(
+        elapsed.as_secs() < 2,
+        "wide backtrace took {elapsed:?}, which is the unbounded printer"
+    );
+}
+
 #[test]
 fn bytecode_backtraces_reference_the_live_caller_stack_for_every_arity() {
     let mut ev = crate::test_utils::new_context();
@@ -29641,7 +29719,7 @@ fn native_calls_marshal_optional_and_rest_arguments() {
             .eval_str(&format!("(list {})", elements.join(" ")))
             .expect("list");
         match ev.funcall_general_untraced(caller, vec![f, list]).kinded() {
-            Ok(v) => print_value(&v),
+            Ok(v) => print_value(&v).into_lisp_text(),
             Err(neovm_value::error::FlowKind::Signal(sig)) => {
                 format!("signal {}", sig.symbol_name())
             }
@@ -29779,11 +29857,14 @@ fn jit_apply_enters_a_compiled_callee_natively() {
     let run = |ev: &mut Context, f: Value, list: &str| {
         let list = ev.eval_str(list).expect("list");
         match ev.funcall_general_untraced(caller, vec![f, list]).kinded() {
-            Ok(v) => print_value(&v),
+            Ok(v) => print_value(&v).into_lisp_text(),
             Err(neovm_value::error::FlowKind::Signal(sig)) => format!(
                 "signal {} {:?}",
                 sig.symbol_name(),
-                sig.data.iter().map(print_value).collect::<Vec<_>>()
+                sig.data
+                    .iter()
+                    .map(|value| print_value(value).into_lisp_text())
+                    .collect::<Vec<_>>()
             ),
             Err(other) => format!("{other:?}"),
         }
@@ -29844,7 +29925,7 @@ fn an_interpreted_call_with_an_oversized_argument_span_evaluates_and_releases_it
         )
         .expect("an oversized call should evaluate");
     assert_eq!(
-        crate::emacs_core::print::print_value(&value),
+        crate::emacs_core::print::print_value(&value).into_lisp_text(),
         "(70000 70000)"
     );
     assert_eq!(
@@ -29880,7 +29961,7 @@ fn a_begbuf_anchored_search_matches_only_at_the_start_like_gnu() {
         )
         .expect("the searches should evaluate");
     assert_eq!(
-        crate::emacs_core::print::print_value(&value),
+        crate::emacs_core::print::print_value(&value).into_lisp_text(),
         "(0 nil nil 0 8 nil 2 5 1)"
     );
 }
@@ -29918,7 +29999,7 @@ fn a_lexical_closure_call_binds_its_formals_like_gnu_funcall_lambda() {
         )
         .expect("the closure calls should evaluate");
     assert_eq!(
-        crate::emacs_core::print::print_value(&value),
+        crate::emacs_core::print::print_value(&value).into_lisp_text(),
         r#"((1 2 (3 4)) (1 nil nil) (wrong-number-of-arguments t 1) (wrong-number-of-arguments t 2) 1 (5 1) (1 "xx") (5 6))"#
     );
 }
@@ -29947,7 +30028,7 @@ fn let_roots_its_init_values_on_the_operand_stack_like_gnu() {
         )
         .expect("the lets should evaluate");
     assert_eq!(
-        crate::emacs_core::print::print_value(&value),
+        crate::emacs_core::print::print_value(&value).into_lisp_text(),
         "(2 ok ((1 2) 0) (1 2) (2 1) 5)"
     );
     assert_eq!(
@@ -29975,7 +30056,7 @@ fn a_let_init_value_survives_a_collection_in_a_later_init_form() {
         )
         .expect("the let should evaluate");
     assert_eq!(
-        crate::emacs_core::print::print_value(&value),
+        crate::emacs_core::print::print_value(&value).into_lisp_text(),
         r#"("xxx" "zzz")"#
     );
 }
@@ -30005,7 +30086,7 @@ fn interpreted_calls_of_rest_builtins_dispatch_like_gnu() {
         )
         .expect("the calls should evaluate");
     assert_eq!(
-        crate::emacs_core::print::print_value(&value),
+        crate::emacs_core::print::print_value(&value).into_lisp_text(),
         r#"(55 nil "abc" [1 2] (wrong-number-of-arguments max 0) (wrong-type-argument listp 2) 6 (1 2 3 4 5 6 7 8 9) 24)"#
     );
 }
@@ -30036,7 +30117,7 @@ fn deep_interpreted_recursion_through_builtins_reaches_gnus_nesting_limit() {
         )
         .expect("the recursion should evaluate");
     assert_eq!(
-        crate::emacs_core::print::print_value(&value),
+        crate::emacs_core::print::print_value(&value).into_lisp_text(),
         "(300 150 (excessive-lisp-nesting 1601))"
     );
 }
@@ -30063,7 +30144,10 @@ fn a_signal_enters_the_debugger_once_with_the_innermost_binding_live() {
                        mb-v))"#,
         )
         .expect("the case should evaluate");
-    assert_eq!(crate::emacs_core::print::print_value(&value), "((2) 0)");
+    assert_eq!(
+        crate::emacs_core::print::print_value(&value).into_lisp_text(),
+        "((2) 0)"
+    );
 }
 
 /// `buffer-read-only` is an always-local buffer slot, so every buffer carries

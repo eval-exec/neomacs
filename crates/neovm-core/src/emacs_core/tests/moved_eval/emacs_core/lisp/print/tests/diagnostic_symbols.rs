@@ -73,7 +73,7 @@ fn diagnostic_symbol_string_preserves_general_renderer_domains_and_extent() {
         let id = value.as_bare_symbol_id().expect("bare symbol");
         reset_print_number_index();
         next_print_number_index();
-        let rendered = print_value(&value);
+        let rendered = print_value(&value).into_lisp_text();
         let expected = if value.is_unbound() {
             // GNU backtrace--locals exposes Qunbound as a normal symbol.
             // Diagnostics deliberately retain a distinct sentinel spelling.

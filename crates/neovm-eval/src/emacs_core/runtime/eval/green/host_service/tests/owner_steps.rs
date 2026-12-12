@@ -1029,7 +1029,7 @@ fn owner_frame_roots_survive_collection_and_nested_real_wait() {
                 OwnerInterruption::Uninterrupted
             );
             assert_eq!(
-                print_value(&frame.arguments().unwrap()[0]),
+                print_value(&frame.arguments().unwrap()[0]).into_lisp_text(),
                 "(\"step-root-only\" 73)"
             );
             let input = frame.arguments().unwrap()[0];
@@ -1057,7 +1057,7 @@ fn owner_frame_roots_survive_collection_and_nested_real_wait() {
                 OwnerInterruption::Uninterrupted
             );
             assert_eq!(
-                print_value(&frame.arguments().unwrap()[0]),
+                print_value(&frame.arguments().unwrap()[0]).into_lisp_text(),
                 "(\"step-root-only\" 73)"
             );
             let input = frame.arguments().unwrap()[0];
@@ -1161,7 +1161,7 @@ fn retained_flow_keeps_selected_handler_and_private_backtrace_on_requester() {
     ));
     assert!(signal.bytecode_error_backtrace().is_some());
     assert_eq!(
-        print_value(&signal.data[1]),
+        print_value(&signal.data[1]).into_lisp_text(),
         "\"owned deferred backtrace operand\""
     );
     assert!(

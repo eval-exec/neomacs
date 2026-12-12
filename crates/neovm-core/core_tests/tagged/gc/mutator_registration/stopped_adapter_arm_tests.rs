@@ -505,7 +505,7 @@ fn stopped_major_admits_and_sweeps_permanent_and_mapped_weak_tables_post_partiti
                        (hash-table-count b6-post-mapped-weak)
                        (if (eq (gethash b6-post-mapped-live b6-post-mapped-weak) 'mapped-kept) 1 0))",
             )
-            .map(|v| crate::emacs_core::print::print_value(&v))
+            .map(|v| crate::emacs_core::print::print_value(&v).into_lisp_text())
             .expect("post-major check"),
         "(1 1 1 1)",
         "stopped major must drop dead entries and keep live entries in both permanent and mapped weak tables"
@@ -656,7 +656,7 @@ fn stopped_minor_after_parallel_table_mut_edit_on_permanent_and_mapped_tables() 
                        (car (gethash b6-min-mapped-live-key b6-min-mapped-weak))
                        (car (gethash 7 b6-min-mapped-strong)))",
             )
-            .map(|v| crate::emacs_core::print::print_value(&v))
+            .map(|v| crate::emacs_core::print::print_value(&v).into_lisp_text())
             .expect("post-minor check"),
         "(1 111 1 222 333)",
         "stopped minor must sweep dead young keys and retain live young values written via TableMut::edit"
@@ -675,7 +675,7 @@ fn stopped_minor_after_parallel_table_mut_edit_on_permanent_and_mapped_tables() 
                        (car (gethash b6-min-mapped-live-key b6-min-mapped-weak))
                        (car (gethash 7 b6-min-mapped-strong)))",
             )
-            .map(|v| crate::emacs_core::print::print_value(&v))
+            .map(|v| crate::emacs_core::print::print_value(&v).into_lisp_text())
             .expect("post-subsequent-major check"),
         "(1 111 1 222 333)",
         "subsequent major GC must still see r_mapped_seen-remembered permanent/mapped tables"

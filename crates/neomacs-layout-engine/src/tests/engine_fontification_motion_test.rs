@@ -66,7 +66,7 @@ fn installing_fontification_hook_remeasures_retained_motion_before_redisplay() {
         )
         .expect("motion after hook installation");
     assert_eq!(
-        neovm_core::emacs_core::print::print_value(&actual),
+        neovm_core::emacs_core::print::print_value(&actual).into_lisp_text(),
         "(1 2 1 t)"
     );
 }

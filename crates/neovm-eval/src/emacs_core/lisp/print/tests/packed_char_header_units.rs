@@ -15,7 +15,13 @@ fn packed_subchar_header_uses_storage_slots_for_child_budget() {
     assert_eq!(SUB_CHAR_TABLE_HEADER_SLOTS, header_budget);
     let mut options = PrintOptions::default();
     options.print_length = Some(header_budget as i64);
-    assert_eq!(print_value_with_options(&value, options), "#^^[3 0 ...]");
+    assert_eq!(
+        print_value_with_options(&value, options).into_lisp_text(),
+        "#^^[3 0 ...]"
+    );
     options.print_length = Some(header_budget as i64 + 1);
-    assert_eq!(print_value_with_options(&value, options), "#^^[3 0 42 ...]");
+    assert_eq!(
+        print_value_with_options(&value, options).into_lisp_text(),
+        "#^^[3 0 42 ...]"
+    );
 }

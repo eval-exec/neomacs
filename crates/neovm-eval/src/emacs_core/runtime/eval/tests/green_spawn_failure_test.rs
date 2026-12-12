@@ -99,7 +99,7 @@ fn child_probe() -> ! {
                       (error (format "CAUGHT %S" probe-error)))"#;
     match context.eval_str(source) {
         Ok(value) => {
-            let text = crate::emacs_core::print::print_value(&value);
+            let text = crate::emacs_core::print::print_value(&value).into_lisp_text();
             println!("{text}");
             if text.contains("CAUGHT") {
                 std::process::exit(0);

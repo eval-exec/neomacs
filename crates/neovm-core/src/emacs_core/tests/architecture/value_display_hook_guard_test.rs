@@ -1,16 +1,14 @@
-//! Architecture guard: the value Display hook installs only at its two seams.
+//! Architecture guard: the eval-error formatter installs only at its two seams.
 //!
-//! `Display for TaggedValue` lives in the value layer and delegates through a
+//! `EvalError`'s `Display` lives in the value layer and delegates through a
 //! typed table the upper printer installs. The unsafe installer's contract
 //! allows exactly one upper construction site (the printer's wrapper, which
 //! supplies the algorithm), and the wrapper may run only at the two one-time
 //! install seams: `Context::new_inner` and `Context::from_dump`. Reinstalling
 //! the same table is idempotent; a different table is a typed refusal.
 //!
-//! This guard keeps that call graph exact in production code. The seal's
-//! compile half lives in the thin contract target
-//! (`thread_safety_ui/value_display_hook_safe_call.rs` and
-//! `..._forged.rs`).
+//! `TaggedValue` has no `Display` and no install table. This guard keeps the
+//! eval-error call graph exact in production code.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -42,28 +40,6 @@ const INSTALLERS: &[Installer] = &[
         definition: (
             "emacs_core/lisp/print/error_format.rs",
             "install_eval_error_format_hook",
-        ),
-        callers: &[
-            ("emacs_core/runtime/eval/construct.rs", "new_inner"),
-            ("emacs_core/runtime/eval/pdump_reconstruct.rs", "from_dump"),
-        ],
-    },
-    Installer {
-        name: "install_value_display_formatter",
-        definition: (
-            "emacs_core/runtime/value/mod.rs",
-            "install_value_display_formatter",
-        ),
-        callers: &[(
-            "emacs_core/lisp/print/mod.rs",
-            "install_value_display_format_hook",
-        )],
-    },
-    Installer {
-        name: "install_value_display_format_hook",
-        definition: (
-            "emacs_core/lisp/print/mod.rs",
-            "install_value_display_format_hook",
         ),
         callers: &[
             ("emacs_core/runtime/eval/construct.rs", "new_inner"),
@@ -233,7 +209,7 @@ fn installer_calls(path: &Path) -> Vec<CallSite> {
 }
 
 #[test]
-fn the_value_display_hook_installs_only_at_its_two_seams() {
+fn the_eval_error_format_hook_installs_only_at_its_two_seams() {
     let mut actual: BTreeMap<&str, Vec<(String, Option<String>, usize)>> = BTreeMap::new();
     for file in production_source_files() {
         if file.relative.split('/').any(|part| part == "tests") {
@@ -294,12 +270,11 @@ fn the_value_display_hook_installs_only_at_its_two_seams() {
 fn the_scan_flags_a_planted_installer_call() {
     let directory = tempfile::tempdir().expect("create source fixture");
     let path = directory.path().join("planted.rs");
-    std::fs::write(&path, "fn f() { install_value_display_format_hook(); }\n")
-        .expect("write fixture");
+    std::fs::write(&path, "fn f() { install_eval_error_format_hook(); }\n").expect("write fixture");
     let hits = installer_calls(&path);
     assert_eq!(hits.len(), 1, "{hits:?}");
     assert_eq!(hits[0].line, 1);
-    assert_eq!(hits[0].installer, "install_value_display_format_hook");
+    assert_eq!(hits[0].installer, "install_eval_error_format_hook");
     assert_eq!(hits[0].enclosing.as_deref(), Some("f"));
 }
 
@@ -309,7 +284,7 @@ fn the_scan_records_the_enclosing_impl_method() {
     let path = directory.path().join("impl_method.rs");
     std::fs::write(
         &path,
-        "impl T { fn allowed(&self) { install_value_display_formatter(t); } }\n",
+        "impl T { fn allowed(&self) { install_eval_error_formatter(t); } }\n",
     )
     .expect("write fixture");
     let hits = installer_calls(&path);
@@ -323,7 +298,7 @@ fn a_test_only_call_is_not_a_production_site() {
     let path = directory.path().join("test_call.rs");
     std::fs::write(
         &path,
-        "#[cfg(test)]\nmod tests { #[test] fn t() { install_value_display_formatter(t); } }\n",
+        "#[cfg(test)]\nmod tests { #[test] fn t() { install_eval_error_formatter(t); } }\n",
     )
     .expect("write fixture");
     assert!(installer_calls(&path).is_empty());

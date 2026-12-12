@@ -94,7 +94,8 @@ fn run(name: &str) {
     let mut switch_flow = || None;
 
     #[cfg(feature = "jit")]
-    let mut switch_print = |value: &TaggedValue| crate::emacs_core::print::print_value(value);
+    let mut switch_print =
+        |value: &TaggedValue| crate::emacs_core::print::print_value(value).into_lisp_text();
     #[cfg(not(feature = "jit"))]
     let mut switch_print = |_value: &TaggedValue| String::new();
 

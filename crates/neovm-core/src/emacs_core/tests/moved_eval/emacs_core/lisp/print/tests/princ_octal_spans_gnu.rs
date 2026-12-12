@@ -102,7 +102,7 @@ fn princ_octal_spans_preserve_gnu_all_byte_domains_and_boundaries() {
     let mut context = crate::test_utils::runtime_startup_context();
     context.set_lexical_binding(false);
     let actual = context.eval_str(&program()).expect("public printer oracle");
-    assert_eq!(print_value(&actual), expected.trim_end());
+    assert_eq!(print_value(&actual).into_lisp_text(), expected.trim_end());
 
     let fixture = context
         .eval_str(&format!("(quote {expected})"))

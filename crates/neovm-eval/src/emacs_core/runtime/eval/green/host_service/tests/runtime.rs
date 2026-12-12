@@ -48,7 +48,7 @@ fn request_from_worker(context: &mut Context) -> EvalResult {
         |restored, settlement| {
             assert_eq!(std::thread::current().id(), worker, "request-induced work resumes on its requester OS thread");
             assert_eq!(binding(restored.context), before, "the requester's dynamic bindings are restored before decoding");
-            assert_eq!(print_value(&graph), "(\"host-record-only-leaf\" (17 . 29))");
+            assert_eq!(print_value(&graph).into_lisp_text(), "(\"host-record-only-leaf\" (17 . 29))");
             restored.with_registry(|registry, _| {
                 assert!(registry.records.contains_key(&key), "decoding precedes owner acknowledgement/root retirement");
             });
@@ -126,14 +126,17 @@ fn collect_after_immediate(context: &mut Context) -> EvalResult {
 fn refused_request(context: &mut Context) -> EvalResult {
     let worker = std::thread::current().id();
     let retained = binding(context);
-    let expected_binding = print_value(&retained);
+    let expected_binding = print_value(&retained).into_lisp_text();
     // SAFETY: this original owner's binding is retained before any callback,
     // collection or handoff. Its graph is traced while native settlement waits.
     let prepared = unsafe { context.green_prepare_host_call(&[retained]) }.map_err(host_error)?;
     let key = prepared.key();
     context.green_host_call(prepared, OwnedNativeData::None, |restored, settlement| {
         assert_eq!(std::thread::current().id(), worker);
-        assert_eq!(print_value(&binding(restored.context)), expected_binding);
+        assert_eq!(
+            print_value(&binding(restored.context)).into_lisp_text(),
+            expected_binding
+        );
         restored.with_registry(|registry, _| {
             assert!(
                 registry.records.contains_key(&key),
@@ -274,7 +277,10 @@ fn owned_pending_a_is_unblocked_by_native_b_and_both_requesters_restore() {
             }));
     });
     let value = main.eval_str("(let ((a (make-thread (lambda () (let ((s2-service-binding 20)) (s2-service-request))))) (b (make-thread (lambda () (let ((s2-service-binding 20)) (s2-service-request)))))) (list (thread-join a) (thread-join b) s2-service-binding))").unwrap();
-    assert_eq!(print_value(&value), "((20 20 t) (20 20 t) 10)");
+    assert_eq!(
+        print_value(&value).into_lisp_text(),
+        "((20 20 t) (20 20 t) 10)"
+    );
     assert_eq!(calls.load(Ordering::SeqCst), 2);
     main.with_green_runtime(|runtime| {
         assert!(
@@ -359,7 +365,10 @@ fn owned_pending_b_survives_a_owner_collection_and_completes_in_native_order() {
         .expect("B installed its native-only completion helper")
         .join()
         .unwrap();
-    assert_eq!(print_value(&value), "(((20 20 t) t) (20 20 t) 10)");
+    assert_eq!(
+        print_value(&value).into_lisp_text(),
+        "(((20 20 t) t) (20 20 t) 10)"
+    );
     assert_eq!(calls.load(Ordering::SeqCst), 2);
     assert_eq!(collections.load(Ordering::SeqCst), 1);
     main.with_green_runtime(|runtime| {
@@ -446,7 +455,10 @@ fn owned_native_deadline_cancellation_waits_for_b_to_settle_a() {
             }));
     });
     let value = main.eval_str("(let ((a (make-thread (lambda () (let ((s2-service-binding 20)) (list (s2-service-refusal) s2-service-binding))))) (b (make-thread (lambda () (let ((s2-service-binding 20)) (s2-service-request)))))) (list (thread-join a) (thread-join b) s2-service-binding))").unwrap();
-    assert_eq!(print_value(&value), "((t 20) (20 20 t) 10)");
+    assert_eq!(
+        print_value(&value).into_lisp_text(),
+        "((t 20) (20 20 t) 10)"
+    );
     assert_eq!(calls.load(Ordering::SeqCst), 2);
     main.with_green_runtime(|runtime| {
         assert!(
@@ -481,7 +493,7 @@ fn artificial_service_hop_preserves_requester_slice_and_restores_its_owner() {
         result()
     });
     let value = main.eval_str("(let ((a (make-thread (lambda () (let ((s2-service-binding 20)) (s2-service-request))))) (b (make-thread (lambda () (s2-service-after-immediate))))) (list (thread-join a) (thread-join b) s2-service-binding))").unwrap();
-    assert_eq!(print_value(&value), "((20 20 t) t 10)");
+    assert_eq!(print_value(&value).into_lisp_text(), "((20 20 t) t 10)");
     assert_eq!(peer_turns.load(Ordering::SeqCst), 1);
     main.with_green_runtime(|runtime| {
         assert!(
@@ -510,7 +522,7 @@ fn real_native_wait_releases_to_peer_collection_and_keeps_host_graph_alive() {
         result()
     });
     let value = main.eval_str("(let ((a (make-thread (lambda () (let ((s2-service-binding 20)) (s2-service-request))))) (b (make-thread (lambda () (s2-service-gc-complete))))) (list (thread-join a) (thread-join b) s2-service-binding))").unwrap();
-    assert_eq!(print_value(&value), "((20 20 t) t 10)");
+    assert_eq!(print_value(&value).into_lisp_text(), "((20 20 t) t 10)");
     assert_eq!(peer_turns.load(Ordering::SeqCst), 1);
     main.with_green_runtime(|runtime| assert!(runtime.parked.borrow().is_empty()));
 }
@@ -531,7 +543,10 @@ fn native_acquire_precedes_second_queued_service_and_both_owners_restore() {
         result()
     });
     let value = main.eval_str("(let ((a (make-thread (lambda () (let ((s2-service-binding 20)) (s2-service-request))))) (b (make-thread (lambda () (let ((s2-service-binding 20)) (s2-service-complete-and-request)))))) (list (thread-join a) (thread-join b) s2-service-binding))").unwrap();
-    assert_eq!(print_value(&value), "((20 20 t) (20 20 t) 10)");
+    assert_eq!(
+        print_value(&value).into_lisp_text(),
+        "((20 20 t) (20 20 t) 10)"
+    );
     assert_eq!(peer_turns.load(Ordering::SeqCst), 1);
     main.with_green_runtime(|runtime| {
         assert!(
@@ -564,7 +579,7 @@ fn main_request_refusal_restores_owner_and_retains_no_publication() {
     let value = main
         .eval_str("(let ((s2-service-binding 30)) (list (s2-service-refusal) s2-service-binding))")
         .unwrap();
-    assert_eq!(print_value(&value), "(t 30)");
+    assert_eq!(print_value(&value).into_lisp_text(), "(t 30)");
     assert_eq!(
         main.eval_str("s2-service-binding").unwrap(),
         Value::fixnum(10)
@@ -669,7 +684,7 @@ fn primary_native_wake_failure_retains_two_requests_until_real_cancellation_ackn
     coordinator.join().unwrap();
     let value = result.unwrap();
     assert_eq!(
-        print_value(&value),
+        print_value(&value).into_lisp_text(),
         "((t (\"A retained through failure\")) (t (\"B retained through failure\")) t 10)"
     );
     assert_eq!(calls.load(Ordering::SeqCst), 2);
@@ -727,7 +742,7 @@ fn pending_only_teardown_after_main_resume_waits_for_the_real_native_acknowledge
     // that poll and lets main resume its original Runnable slice while A's
     // native operation remains outstanding. No elapsed-time gate supplies it.
     let value = main.eval_str("(progn (setq s2-teardown-pending (make-thread (lambda () (let ((s2-service-binding (list (copy-sequence \"retained until teardown ack\")))) (s2-service-refusal))))) (setq s2-teardown-companion (make-thread (lambda () 'companion-ended))) (thread-yield) 'main-resumed)").unwrap();
-    assert_eq!(print_value(&value), "main-resumed");
+    assert_eq!(print_value(&value).into_lisp_text(), "main-resumed");
     let key = admission
         .try_recv()
         .expect("one native request was admitted before main resumed");
@@ -821,7 +836,7 @@ fn main_native_service_runs_with_the_host_service_marker_set() {
             "(thread-join (make-thread (lambda () (let ((s2-service-binding 20)) (s2-service-request)))))",
         )
         .unwrap();
-    assert_eq!(print_value(&value), "(20 20 t)");
+    assert_eq!(print_value(&value).into_lisp_text(), "(20 20 t)");
     assert_eq!(
         seen_inside.load(Ordering::SeqCst),
         1,

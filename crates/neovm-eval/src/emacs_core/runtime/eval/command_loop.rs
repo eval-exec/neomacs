@@ -832,7 +832,7 @@ impl Context {
             Value::NIL
         };
         if let Err(flow) = super::auto_save_hooks::do_auto_save(self, no_message, Value::NIL) {
-            let rendered = crate::emacs_core::print::format_flow_with_eval(self, &flow);
+            let rendered = crate::emacs_core::print::diagnostic_flow(&flow);
             tracing::warn!("auto-save from {trigger} failed: {rendered}");
         }
     }

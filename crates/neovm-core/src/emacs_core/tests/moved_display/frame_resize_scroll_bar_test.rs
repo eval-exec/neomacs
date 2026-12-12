@@ -6,6 +6,7 @@
 //! display originals; the constructor line is the signed API drift
 //! (`crate::test_utils::new_context()` for `Context::new(unit_runtime())`).
 
+use crate::test_utils::LispValuePrint as _;
 use crate::window::DisplayFrameManagerExt;
 use neovm_value::value::Value;
 
@@ -29,7 +30,7 @@ fn frame_scroll_bar_width_reports_only_the_allocated_scroll_bar_area() {
         (list shown (frame-scroll-bar-width))))"#,
         )
         .unwrap();
-    assert_eq!(result.to_string(), "(17 0)");
+    assert_eq!(result.print_value(), "(17 0)");
 }
 
 #[test]
@@ -64,7 +65,7 @@ fn gui_frames_take_gnu_toolkit_scroll_bar_defaults_and_report_realized_parameter
         )
         .unwrap();
     assert_eq!(
-        result.to_string(),
+        result.print_value(),
         "(16 0 (nil 2 t nil 0 t nil) 16 16 right nil)"
     );
 
@@ -79,7 +80,7 @@ fn gui_frames_take_gnu_toolkit_scroll_bar_defaults_and_report_realized_parameter
             (window-scroll-bars)))"#,
         )
         .unwrap();
-    assert_eq!(result.to_string(), "(16 t (nil 2 t nil 1 t nil))");
+    assert_eq!(result.print_value(), "(16 t (nil 2 t nil 1 t nil))");
 
     // An explicit height is honored by both the accessor and the parameter.
     let result = eval
@@ -90,5 +91,5 @@ fn gui_frames_take_gnu_toolkit_scroll_bar_defaults_and_report_realized_parameter
             (frame-parameter nil 'scroll-bar-height)))"#,
         )
         .unwrap();
-    assert_eq!(result.to_string(), "(7 7)");
+    assert_eq!(result.print_value(), "(7 7)");
 }

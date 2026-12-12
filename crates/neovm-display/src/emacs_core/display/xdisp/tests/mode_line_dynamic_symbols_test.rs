@@ -146,7 +146,7 @@ fn p3sym_c5_mode_line_held_identity_survives_fresh_intern_growth_child() {
             .map(|&code| char::from_u32(code).unwrap())
             .collect();
         assert_eq!(
-            neovm_eval::emacs_core::print::print_value(&Value::string(&rendered)),
+            neovm_eval::emacs_core::print::print_value(&Value::string(&rendered)).into_lisp_text(),
             oracle[0]
         );
         assert_eq!(
@@ -159,7 +159,8 @@ fn p3sym_c5_mode_line_held_identity_survives_fresh_intern_growth_child() {
                 Value::T
             } else {
                 Value::NIL
-            }),
+            })
+            .into_lisp_text(),
             oracle[1]
         );
         assert_eq!(ctx.variables().boundp(receipt.winner()), oracle[2] == "t");

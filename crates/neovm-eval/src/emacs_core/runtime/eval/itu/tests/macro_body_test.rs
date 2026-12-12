@@ -36,19 +36,25 @@ fn assert_expander_tiers_up(ctx: &mut Context, expander: Value) {
     let before = ctx.itu_stats_for_test();
 
     let first = eval_value(ctx, "(itu-macro-body-probe (itu-macro-body-unevaluated 1))");
-    assert_eq!(print_value(&first), "(itu-macro-body-unevaluated 1)");
+    assert_eq!(
+        print_value(&first).into_lisp_text(),
+        "(itu-macro-body-unevaluated 1)"
+    );
     let compiled = ctx.itu_stats_for_test();
     assert_eq!(compiled.compiled, before.compiled + 1);
 
     let second = eval_value(ctx, "(itu-macro-body-probe (itu-macro-body-unevaluated 2))");
-    assert_eq!(print_value(&second), "(itu-macro-body-unevaluated 2)");
+    assert_eq!(
+        print_value(&second).into_lisp_text(),
+        "(itu-macro-body-unevaluated 2)"
+    );
     let reused = ctx.itu_stats_for_test();
     assert_eq!(reused.compiled, compiled.compiled);
     assert_eq!(reused.cache_hits, compiled.cache_hits + 1);
 
     let seen = eval_value(ctx, "itu-macro-body-seen");
     assert_eq!(
-        print_value(&seen),
+        print_value(&seen).into_lisp_text(),
         "((itu-macro-body-unevaluated 2) (itu-macro-body-unevaluated 1))"
     );
 }
@@ -73,13 +79,13 @@ fn cons_macro_expander_tiers_up_and_uses_replacement() {
         "(itu-macro-body-probe (itu-macro-body-unevaluated 3))",
     );
     assert_eq!(
-        print_value(&result),
+        print_value(&result).into_lisp_text(),
         "(redefined itu-macro-body-unevaluated 3)"
     );
     assert_eq!(ctx.itu_stats_for_test().compiled, before + 1);
     let seen = eval_value(&mut ctx, "itu-macro-body-seen");
     assert_eq!(
-        print_value(&seen),
+        print_value(&seen).into_lisp_text(),
         "((itu-macro-body-unevaluated 3) (itu-macro-body-unevaluated 2) (itu-macro-body-unevaluated 1))"
     );
 }

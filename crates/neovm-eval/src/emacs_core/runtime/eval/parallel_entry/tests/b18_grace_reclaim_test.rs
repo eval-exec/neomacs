@@ -34,7 +34,7 @@ fn green_b18_context() -> Context {
 
 fn eval_printed(ctx: &mut Context, code: &str) -> String {
     let val = ctx.eval_str(code).expect("eval_str must succeed");
-    print_value(&val)
+    print_value(&val).into_lisp_text()
 }
 
 fn advance_next_symbol_chunk_gap() {

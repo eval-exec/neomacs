@@ -468,7 +468,7 @@ fn load_changed_events_reach_lisp_as_gnu_xwidget_events() {
     assert!(
         neovm_value::value::equal_value(&result, &expected, 0),
         "GNU event shape, in order: {}",
-        neovm_eval::emacs_core::print::print_value(&result)
+        neovm_eval::emacs_core::print::print_value(&result).as_lisp_text()
     );
     assert_eq!(
         eval(

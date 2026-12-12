@@ -18,6 +18,19 @@ use crate::emacs_core::load::{
 };
 use crate::emacs_core::load_boot::create_runtime_startup_evaluator_cached;
 use crate::emacs_core::value::Value;
+
+/// Full prin1 for a test assertion. `TaggedValue` has no `Display`, so a
+/// `{}` or `to_string()` on a Lisp value does not compile. A test that wants
+/// the Lisp printer calls this method; a log calls `diagnostic_repr`.
+pub trait LispValuePrint {
+    fn print_value(&self) -> String;
+}
+
+impl LispValuePrint for Value {
+    fn print_value(&self) -> String {
+        crate::emacs_core::print::print_value(self).into_lisp_text()
+    }
+}
 use crate::emacs_core::{Context, format_eval_result};
 use crate::heap_types::LispString;
 use std::path::PathBuf;
@@ -221,7 +234,7 @@ pub fn load_gnu_undo_auto_runtime(eval: &mut Context) {
         eval.eval_sub(form).map_err(map_flow).unwrap_or_else(|err| {
             panic!(
                 "eval simple.el undo auto section form #{index} {}: {err}",
-                crate::emacs_core::print::print_value(&form)
+                crate::emacs_core::print::print_value(&form).as_lisp_text()
             )
         });
     }
@@ -264,7 +277,7 @@ pub fn load_gnu_special_mode_runtime(eval: &mut Context) {
         eval.eval_sub(form).map_err(map_flow).unwrap_or_else(|err| {
             panic!(
                 "eval simple.el special-mode section form #{index} {}: {err}",
-                crate::emacs_core::print::print_value(&form)
+                crate::emacs_core::print::print_value(&form).as_lisp_text()
             )
         });
     }
@@ -317,7 +330,7 @@ pub fn load_gnu_display_graphic_runtime(eval: &mut Context) {
         eval.eval_sub(form).map_err(map_flow).unwrap_or_else(|err| {
             panic!(
                 "eval frame.el display predicate form #{index} {}: {err}",
-                crate::emacs_core::print::print_value(&form)
+                crate::emacs_core::print::print_value(&form).as_lisp_text()
             )
         });
     }
@@ -355,7 +368,7 @@ pub fn load_gnu_window_alias_runtime(eval: &mut Context) {
         eval.eval_sub(form).map_err(map_flow).unwrap_or_else(|err| {
             panic!(
                 "eval window.el primitive alias form #{index} {}: {err}",
-                crate::emacs_core::print::print_value(&form)
+                crate::emacs_core::print::print_value(&form).as_lisp_text()
             )
         });
     }
@@ -397,7 +410,7 @@ pub fn load_gnu_separator_line_runtime(eval: &mut Context) {
         eval.eval_sub(form).map_err(map_flow).unwrap_or_else(|err| {
             panic!(
                 "eval simple.el make-separator-line section form #{index} {}: {err}",
-                crate::emacs_core::print::print_value(&form)
+                crate::emacs_core::print::print_value(&form).as_lisp_text()
             )
         });
     }
@@ -435,7 +448,7 @@ pub fn load_gnu_elisp_syntax_table_runtime(eval: &mut Context) {
     eval.eval_sub(form).map_err(map_flow).unwrap_or_else(|err| {
         panic!(
             "eval elisp-mode.el emacs-lisp-mode-syntax-table {}: {err}",
-            crate::emacs_core::print::print_value(&form)
+            crate::emacs_core::print::print_value(&form).as_lisp_text()
         )
     });
     eval.restore_specpdl_roots(roots);

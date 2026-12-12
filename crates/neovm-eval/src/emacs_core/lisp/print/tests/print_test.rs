@@ -13,71 +13,92 @@ use neovm_value::value::{
 #[test]
 fn print_basic_values() {
     let _harness = crate::test_utils::unit_harness();
-    assert_eq!(print_value(&Value::NIL), "nil");
-    assert_eq!(print_value(&Value::T), "t");
-    assert_eq!(print_value(&Value::fixnum(42)), "42");
-    assert_eq!(print_value(&Value::make_float(3.125)), "3.125");
-    assert_eq!(print_value(&Value::make_float(1.0)), "1.0");
-    assert_eq!(print_value(&Value::symbol("foo")), "foo");
-    assert_eq!(print_value(&Value::symbol(".foo")), ".foo");
-    assert_eq!(print_value(&Value::symbol("")), "##");
-    assert_eq!(print_value(&Value::keyword(":bar")), ":bar");
+    assert_eq!(print_value(&Value::NIL).into_lisp_text(), "nil");
+    assert_eq!(print_value(&Value::T).into_lisp_text(), "t");
+    assert_eq!(print_value(&Value::fixnum(42)).into_lisp_text(), "42");
+    assert_eq!(
+        print_value(&Value::make_float(3.125)).into_lisp_text(),
+        "3.125"
+    );
+    assert_eq!(print_value(&Value::make_float(1.0)).into_lisp_text(), "1.0");
+    assert_eq!(print_value(&Value::symbol("foo")).into_lisp_text(), "foo");
+    assert_eq!(print_value(&Value::symbol(".foo")).into_lisp_text(), ".foo");
+    assert_eq!(print_value(&Value::symbol("")).into_lisp_text(), "##");
+    assert_eq!(
+        print_value(&Value::keyword(":bar")).into_lisp_text(),
+        ":bar"
+    );
 }
 
 #[test]
 fn print_symbol_escapes_reader_sensitive_chars() {
     let _harness = crate::test_utils::unit_harness();
-    assert_eq!(print_value(&Value::symbol("a b")), "a\\ b");
-    assert_eq!(print_value(&Value::symbol("a,b")), "a\\,b");
-    assert_eq!(print_value(&Value::symbol("a,@b")), "a\\,@b");
-    assert_eq!(print_value(&Value::symbol("a#b")), "a\\#b");
-    assert_eq!(print_value(&Value::symbol("a'b")), "a\\'b");
-    assert_eq!(print_value(&Value::symbol("a`b")), "a\\`b");
-    assert_eq!(print_value(&Value::symbol("a\\b")), "a\\\\b");
-    assert_eq!(print_value(&Value::symbol("a\"b")), "a\\\"b");
-    assert_eq!(print_value(&Value::symbol("a(b")), "a\\(b");
-    assert_eq!(print_value(&Value::symbol("a)b")), "a\\)b");
-    assert_eq!(print_value(&Value::symbol("a[b")), "a\\[b");
-    assert_eq!(print_value(&Value::symbol("a]b")), "a\\]b");
-    assert_eq!(print_value(&Value::symbol("##")), "\\#\\#");
-    assert_eq!(print_value(&Value::symbol("?a")), "\\?a");
-    assert_eq!(print_value(&Value::symbol("a?b")), "a?b");
+    assert_eq!(print_value(&Value::symbol("a b")).into_lisp_text(), "a\\ b");
+    assert_eq!(print_value(&Value::symbol("a,b")).into_lisp_text(), "a\\,b");
+    assert_eq!(
+        print_value(&Value::symbol("a,@b")).into_lisp_text(),
+        "a\\,@b"
+    );
+    assert_eq!(print_value(&Value::symbol("a#b")).into_lisp_text(), "a\\#b");
+    assert_eq!(print_value(&Value::symbol("a'b")).into_lisp_text(), "a\\'b");
+    assert_eq!(print_value(&Value::symbol("a`b")).into_lisp_text(), "a\\`b");
+    assert_eq!(
+        print_value(&Value::symbol("a\\b")).into_lisp_text(),
+        "a\\\\b"
+    );
+    assert_eq!(
+        print_value(&Value::symbol("a\"b")).into_lisp_text(),
+        "a\\\"b"
+    );
+    assert_eq!(print_value(&Value::symbol("a(b")).into_lisp_text(), "a\\(b");
+    assert_eq!(print_value(&Value::symbol("a)b")).into_lisp_text(), "a\\)b");
+    assert_eq!(print_value(&Value::symbol("a[b")).into_lisp_text(), "a\\[b");
+    assert_eq!(print_value(&Value::symbol("a]b")).into_lisp_text(), "a\\]b");
+    assert_eq!(print_value(&Value::symbol("##")).into_lisp_text(), "\\#\\#");
+    assert_eq!(print_value(&Value::symbol("?a")).into_lisp_text(), "\\?a");
+    assert_eq!(print_value(&Value::symbol("a?b")).into_lisp_text(), "a?b");
 }
 
 #[test]
 fn print_symbol_escapes_numeric_looking_names_like_gnu() {
     let _harness = crate::test_utils::unit_harness();
-    assert_eq!(print_value(&Value::symbol("2")), "\\2");
-    assert_eq!(print_value(&Value::symbol("+1")), "\\+1");
-    assert_eq!(print_value(&Value::symbol("-1")), "\\-1");
-    assert_eq!(print_value(&Value::symbol("1e2")), "\\1e2");
-    assert_eq!(print_value(&Value::symbol("1.")), "\\1.");
-    assert_eq!(print_value(&Value::symbol(".5")), "\\.5");
-    assert_eq!(print_value(&Value::symbol("+.5")), "\\+.5");
-    assert_eq!(print_value(&Value::symbol("1e+INF")), "\\1e+INF");
-    assert_eq!(print_value(&Value::symbol("0.0e+NaN")), "\\0.0e+NaN");
+    assert_eq!(print_value(&Value::symbol("2")).into_lisp_text(), "\\2");
+    assert_eq!(print_value(&Value::symbol("+1")).into_lisp_text(), "\\+1");
+    assert_eq!(print_value(&Value::symbol("-1")).into_lisp_text(), "\\-1");
+    assert_eq!(print_value(&Value::symbol("1e2")).into_lisp_text(), "\\1e2");
+    assert_eq!(print_value(&Value::symbol("1.")).into_lisp_text(), "\\1.");
+    assert_eq!(print_value(&Value::symbol(".5")).into_lisp_text(), "\\.5");
+    assert_eq!(print_value(&Value::symbol("+.5")).into_lisp_text(), "\\+.5");
+    assert_eq!(
+        print_value(&Value::symbol("1e+INF")).into_lisp_text(),
+        "\\1e+INF"
+    );
+    assert_eq!(
+        print_value(&Value::symbol("0.0e+NaN")).into_lisp_text(),
+        "\\0.0e+NaN"
+    );
 
-    assert_eq!(print_value(&Value::symbol("1+")), "1+");
-    assert_eq!(print_value(&Value::symbol("0x10")), "0x10");
-    assert_eq!(print_value(&Value::symbol("+.")), "+.");
-    assert_eq!(print_value(&Value::symbol("-.")), "-.");
-    assert_eq!(print_value(&Value::symbol("+")), "+");
-    assert_eq!(print_value(&Value::symbol("-")), "-");
+    assert_eq!(print_value(&Value::symbol("1+")).into_lisp_text(), "1+");
+    assert_eq!(print_value(&Value::symbol("0x10")).into_lisp_text(), "0x10");
+    assert_eq!(print_value(&Value::symbol("+.")).into_lisp_text(), "+.");
+    assert_eq!(print_value(&Value::symbol("-.")).into_lisp_text(), "-.");
+    assert_eq!(print_value(&Value::symbol("+")).into_lisp_text(), "+");
+    assert_eq!(print_value(&Value::symbol("-")).into_lisp_text(), "-");
 }
 
 #[test]
 fn print_uninterned_symbols_follow_gnu_default_print_gensym_nil() {
     let _harness = crate::test_utils::unit_harness();
     assert_eq!(
-        print_value(&Value::symbol(make_uninterned_symbol("foo"))),
+        print_value(&Value::symbol(make_uninterned_symbol("foo"))).into_lisp_text(),
         "foo"
     );
     assert_eq!(
-        print_value(&Value::symbol(make_uninterned_symbol(":foo"))),
+        print_value(&Value::symbol(make_uninterned_symbol(":foo"))).into_lisp_text(),
         ":foo"
     );
     assert_eq!(
-        print_value(&Value::symbol(make_uninterned_symbol(""))),
+        print_value(&Value::symbol(make_uninterned_symbol(""))).into_lisp_text(),
         "##"
     );
 }
@@ -95,15 +116,18 @@ fn print_uninterned_symbols_support_print_gensym_round_trip_syntax() {
     let _harness = crate::test_utils::unit_harness();
     let options = PrintOptions::with_print_gensym(true);
     assert_eq!(
-        print_value_with_options(&Value::symbol(make_uninterned_symbol("foo")), options),
+        print_value_with_options(&Value::symbol(make_uninterned_symbol("foo")), options)
+            .into_lisp_text(),
         "#:foo"
     );
     assert_eq!(
-        print_value_with_options(&Value::symbol(make_uninterned_symbol(":foo")), options),
+        print_value_with_options(&Value::symbol(make_uninterned_symbol(":foo")), options)
+            .into_lisp_text(),
         "#::foo"
     );
     assert_eq!(
-        print_value_with_options(&Value::symbol(make_uninterned_symbol("")), options),
+        print_value_with_options(&Value::symbol(make_uninterned_symbol("")), options)
+            .into_lisp_text(),
         "#:"
     );
 }
@@ -123,19 +147,31 @@ fn print_gensym_raw_unibyte_symbol_bytes_match_gnu_encoding() {
 #[test]
 fn print_float_nan_preserves_sign() {
     let _harness = crate::test_utils::unit_harness();
-    assert_eq!(print_value(&Value::make_float(f64::NAN)), "0.0e+NaN");
+    assert_eq!(
+        print_value(&Value::make_float(f64::NAN)).into_lisp_text(),
+        "0.0e+NaN"
+    );
     let neg_nan = f64::from_bits(f64::NAN.to_bits() | (1_u64 << 63));
-    assert_eq!(print_value(&Value::make_float(neg_nan)), "-0.0e+NaN");
+    assert_eq!(
+        print_value(&Value::make_float(neg_nan)).into_lisp_text(),
+        "-0.0e+NaN"
+    );
 }
 
 #[test]
 fn print_float_nan_payload_tag_round_trip_shape() {
     let _harness = crate::test_utils::unit_harness();
     let tagged = f64::from_bits((0x7ffu64 << 52) | (1u64 << 51) | 1u64);
-    assert_eq!(print_value(&Value::make_float(tagged)), "1.0e+NaN");
+    assert_eq!(
+        print_value(&Value::make_float(tagged)).into_lisp_text(),
+        "1.0e+NaN"
+    );
 
     let neg_tagged = f64::from_bits((1u64 << 63) | (0x7ffu64 << 52) | (1u64 << 51) | 2u64);
-    assert_eq!(print_value(&Value::make_float(neg_tagged)), "-2.0e+NaN");
+    assert_eq!(
+        print_value(&Value::make_float(neg_tagged)).into_lisp_text(),
+        "-2.0e+NaN"
+    );
 }
 
 #[test]
@@ -162,7 +198,10 @@ fn float_output_format_zero_precision_matches_gnu_print_c() {
 #[test]
 fn print_string() {
     let _harness = crate::test_utils::unit_harness();
-    assert_eq!(print_value(&Value::string("hello")), "\"hello\"");
+    assert_eq!(
+        print_value(&Value::string("hello")).into_lisp_text(),
+        "\"hello\""
+    );
 }
 
 #[test]
@@ -173,7 +212,7 @@ fn print_empty_char_table_uses_gnu_vector_shape() {
         Value::NIL,
         0,
     );
-    let rendered = print_value(&table);
+    let rendered = print_value(&table).into_lisp_text();
     assert!(rendered.starts_with("#^[nil nil syntax-table"));
 }
 
@@ -200,7 +239,7 @@ fn print_propertized_string_literal_shape() {
         }],
     );
     assert_eq!(
-        print_value(&value),
+        print_value(&value).into_lisp_text(),
         r##"#(" " 0 1 (display (space :align-to (+ header-line-indent-width 0))))"##
     );
     assert_eq!(
@@ -228,7 +267,7 @@ fn print_propertized_string_properties_keep_buffer_context() {
     buffers.kill_buffer(buffer_id);
 
     assert_eq!(
-        print_value_with_buffers(&value, &buffers),
+        print_value_with_buffers(&value, &buffers).into_lisp_text(),
         r#"#("x" 0 1 (owner #<killed buffer>))"#
     );
 }
@@ -248,7 +287,7 @@ fn print_propertized_string_parent_cycle_matches_gnu_default_cycle_path() {
     );
 
     assert_eq!(
-        print_value(&Value::list(vec![text])),
+        print_value(&Value::list(vec![text])).into_lisp_text(),
         r#"(#("body" 0 4 (:parent (section nil #1))))"#
     );
     assert_eq!(
@@ -273,7 +312,7 @@ fn print_circle_preprocess_traverses_string_text_property_plists_like_gnu() {
 
     let options = PrintOptions::new(false, true, None, None);
     assert_eq!(
-        print_value_with_options(&Value::list(vec![text]), options),
+        print_value_with_options(&Value::list(vec![text]), options).into_lisp_text(),
         r#"(#1=#("body" 0 4 (:parent (section nil #1#))))"#
     );
 }
@@ -281,7 +320,10 @@ fn print_circle_preprocess_traverses_string_text_property_plists_like_gnu() {
 #[test]
 fn print_string_keeps_non_bmp_visible() {
     let _harness = crate::test_utils::unit_harness();
-    assert_eq!(print_value(&Value::string("\u{10ffff}")), "\"\u{10ffff}\"");
+    assert_eq!(
+        print_value(&Value::string("\u{10ffff}")).into_lisp_text(),
+        "\"\u{10ffff}\""
+    );
 }
 
 #[test]
@@ -330,7 +372,7 @@ fn private_use_chars_survive_char_extraction_issue_131() {
         );
         assert_eq!(lisp_string_char_codes(ls), vec![cp]);
         // The printer must emit the real glyph, not a masked low byte.
-        assert_eq!(print_value(&value), format!("\"{ch}\""));
+        assert_eq!(print_value(&value).into_lisp_text(), format!("\"{ch}\""));
     }
 }
 
@@ -338,7 +380,7 @@ fn private_use_chars_survive_char_extraction_issue_131() {
 fn print_list() {
     let _harness = crate::test_utils::unit_harness();
     let lst = Value::list(vec![Value::fixnum(1), Value::fixnum(2), Value::fixnum(3)]);
-    assert_eq!(print_value(&lst), "(1 2 3)");
+    assert_eq!(print_value(&lst).into_lisp_text(), "(1 2 3)");
 }
 
 #[test]
@@ -360,7 +402,7 @@ fn print_hash_s_literal_shorthand() {
             Value::list(vec![Value::symbol("x")]),
         ]),
     ]);
-    assert_eq!(print_value(&literal), "#s(x)");
+    assert_eq!(print_value(&literal).into_lisp_text(), "#s(x)");
     assert_eq!(print_value_bytes(&literal), b"#s(x)");
 }
 
@@ -369,7 +411,10 @@ fn print_hash_table_object_uses_readable_hash_s_shape() {
     let _harness = crate::test_utils::unit_harness();
     let table = Value::hash_table(HashTableTest::Equal);
     // GNU Emacs prints "test equal" for non-default test (default is eql).
-    assert_eq!(print_value(&table), "#s(hash-table test equal)");
+    assert_eq!(
+        print_value(&table).into_lisp_text(),
+        "#s(hash-table test equal)"
+    );
     assert_eq!(print_value_bytes(&table), b"#s(hash-table test equal)");
 }
 
@@ -383,7 +428,7 @@ fn print_hash_table_uses_live_slots_after_remhash_reinsert() {
     builtin_remhash(vec![Value::fixnum(1), table]).unwrap();
     builtin_puthash(vec![Value::fixnum(1), Value::fixnum(10), table]).unwrap();
 
-    let rendered = print_value(&table);
+    let rendered = print_value(&table).into_lisp_text();
     assert_eq!(rendered.matches("1 10").count(), 1);
     assert_eq!(rendered.matches("2 20").count(), 1);
     assert_eq!(print_value_bytes(&table), rendered.as_bytes());
@@ -401,11 +446,11 @@ fn print_quote_shorthand_lists() {
     let unquoted = Value::list(vec![Value::symbol(","), Value::symbol("x")]);
     let unquote_splice = Value::list(vec![Value::symbol(",@"), Value::symbol("xs")]);
 
-    assert_eq!(print_value(&quoted), "'foo");
-    assert_eq!(print_value(&function), "#'car");
-    assert_eq!(print_value(&quasiquoted), "`(a b)");
-    assert_eq!(print_value(&unquoted), "(\\, x)");
-    assert_eq!(print_value(&unquote_splice), "(\\,@ xs)");
+    assert_eq!(print_value(&quoted).into_lisp_text(), "'foo");
+    assert_eq!(print_value(&function).into_lisp_text(), "#'car");
+    assert_eq!(print_value(&quasiquoted).into_lisp_text(), "`(a b)");
+    assert_eq!(print_value(&unquoted).into_lisp_text(), "(\\, x)");
+    assert_eq!(print_value(&unquote_splice).into_lisp_text(), "(\\,@ xs)");
 }
 
 #[test]
@@ -419,21 +464,21 @@ fn print_backquote_preserves_nested_unquote_shorthand_only_in_context() {
         ]),
     ]);
 
-    assert_eq!(print_value(&nested), "`(a ,x)");
+    assert_eq!(print_value(&nested).into_lisp_text(), "`(a ,x)");
 }
 
 #[test]
 fn print_dotted_pair() {
     let _harness = crate::test_utils::unit_harness();
     let pair = Value::cons(Value::fixnum(1), Value::fixnum(2));
-    assert_eq!(print_value(&pair), "(1 . 2)");
+    assert_eq!(print_value(&pair).into_lisp_text(), "(1 . 2)");
 }
 
 #[test]
 fn print_vector() {
     let _harness = crate::test_utils::unit_harness();
     let v = Value::vector(vec![Value::fixnum(1), Value::fixnum(2)]);
-    assert_eq!(print_value(&v), "[1 2]");
+    assert_eq!(print_value(&v).into_lisp_text(), "[1 2]");
 }
 
 #[test]
@@ -442,7 +487,7 @@ fn print_default_handles_circular_vector_like_gnu() {
     let vector = Value::vector(vec![Value::NIL]);
     assert!(vector.set_vector_slot(0, vector));
 
-    assert_eq!(print_value(&vector), "[#0]");
+    assert_eq!(print_value(&vector).into_lisp_text(), "[#0]");
     assert_eq!(print_value_bytes(&vector), b"[#0]");
 }
 
@@ -452,7 +497,7 @@ fn print_default_handles_circular_cons_like_gnu() {
     let cell = Value::cons(Value::NIL, Value::NIL);
     cell.set_cdr(cell);
 
-    assert_eq!(print_value(&cell), "(nil . #0)");
+    assert_eq!(print_value(&cell).into_lisp_text(), "(nil . #0)");
     assert_eq!(print_value_bytes(&cell), b"(nil . #0)");
 }
 
@@ -556,7 +601,7 @@ fn print_default_handles_self_referential_records_like_gnu() {
     let record = Value::make_record(vec![Value::symbol("foo"), Value::NIL]);
     record.with_record_data_mut(|slots| slots[1] = record);
 
-    assert_eq!(print_value(&record), "#s(foo #0)");
+    assert_eq!(print_value(&record).into_lisp_text(), "#s(foo #0)");
     assert_eq!(print_value_bytes(&record), b"#s(foo #0)");
 }
 
@@ -571,12 +616,12 @@ fn print_default_handles_self_referential_bytecode_constants() {
         data.constants_mut()[0] = bytecode
     });
 
-    assert_eq!(print_value(&bytecode), "#[nil nil [#0] 0]");
+    assert_eq!(print_value(&bytecode).into_lisp_text(), "#[nil nil [#0] 0]");
     assert_eq!(print_value_bytes(&bytecode), b"#[nil nil [#0] 0]");
 
     let options = PrintOptions::new(false, true, None, None);
     assert_eq!(
-        print_value_with_options(&bytecode, options),
+        print_value_with_options(&bytecode, options).into_lisp_text(),
         "#1=#[nil nil [#1#] 0]"
     );
 }
@@ -592,7 +637,10 @@ fn print_default_uses_gnu_depth_for_nested_bytecode_backrefs() {
     record.with_record_data_mut(|slots| slots[1] = bytecode);
 
     let wrapped = Value::list(vec![Value::T, record, Value::NIL]);
-    assert_eq!(print_value(&wrapped), "(t #s(foo #[nil nil [#1] 0]) nil)");
+    assert_eq!(
+        print_value(&wrapped).into_lisp_text(),
+        "(t #s(foo #[nil nil [#1] 0]) nil)"
+    );
 }
 
 #[test]
@@ -610,7 +658,7 @@ fn print_lambda() {
         doc_form: None,
         interactive: None,
     });
-    assert_eq!(print_value(&lam), "#[(x y) ((+ x y)) nil]");
+    assert_eq!(print_value(&lam).into_lisp_text(), "#[(x y) ((+ x y)) nil]");
 }
 
 #[test]
@@ -633,7 +681,10 @@ fn print_lexical_closure_uses_gnu_vector_syntax() {
         interactive: None,
     });
 
-    assert_eq!(print_value(&closure), "#[(a b) ((+ a b x)) ((x . 42))]");
+    assert_eq!(
+        print_value(&closure).into_lisp_text(),
+        "#[(a b) ((+ a b x)) ((x . 42))]"
+    );
     assert_eq!(
         String::from_utf8(print_value_bytes(&closure)).expect("utf8"),
         "#[(a b) ((+ a b x)) ((x . 42))]"
@@ -655,7 +706,10 @@ fn print_recursive_closure_uses_backreference() {
     });
     binding.set_cdr(closure);
 
-    assert_eq!(print_value(&closure), "#[nil (f) ((f . #0))]");
+    assert_eq!(
+        print_value(&closure).into_lisp_text(),
+        "#[nil (f) ((f . #0))]"
+    );
     assert_eq!(
         String::from_utf8(print_value_bytes(&closure)).expect("utf8"),
         "#[nil (f) ((f . #0))]"
@@ -669,18 +723,21 @@ fn print_frame_handles_use_oracle_style_f_prefix() {
     let f2 = Value::mint_frame(neovm_value::display_vocab::FRAME_ID_BASE + 1);
     let legacy = Value::mint_frame(7);
 
-    assert_eq!(print_value(&f1), "#<frame F1 0x100000000>");
+    assert_eq!(print_value(&f1).into_lisp_text(), "#<frame F1 0x100000000>");
     assert_eq!(print_value_bytes(&f1), b"#<frame F1 0x100000000>");
-    assert_eq!(print_value(&f2), "#<frame F2 0x100000001>");
+    assert_eq!(print_value(&f2).into_lisp_text(), "#<frame F2 0x100000001>");
     assert_eq!(print_value_bytes(&f2), b"#<frame F2 0x100000001>");
-    assert_eq!(print_value(&legacy), "#<frame 7>");
+    assert_eq!(print_value(&legacy).into_lisp_text(), "#<frame 7>");
 }
 
 #[test]
 fn print_markers_use_gnu_style_handles() {
     let _harness = crate::test_utils::unit_harness();
     let marker = make_marker_value(None, None, false);
-    assert_eq!(print_value(&marker), "#<marker in no buffer>");
+    assert_eq!(
+        print_value(&marker).into_lisp_text(),
+        "#<marker in no buffer>"
+    );
 
     let mut buffers = neovm_edit::buffer::BufferManager::new();
     let buffer_id = buffers
@@ -688,13 +745,13 @@ fn print_markers_use_gnu_style_handles() {
         .expect("scratch buffer");
     let marker = make_marker_value(Some(buffer_id), Some(LispCharPos1::new(3)), false);
     assert_eq!(
-        print_value_with_buffers(&marker, &buffers),
+        print_value_with_buffers(&marker, &buffers).into_lisp_text(),
         "#<marker at 3 in *scratch*>"
     );
 
     buffers.kill_buffer(buffer_id);
     assert_eq!(
-        print_value_with_buffers(&marker, &buffers),
+        print_value_with_buffers(&marker, &buffers).into_lisp_text(),
         "#<marker in no buffer>"
     );
 }
@@ -773,7 +830,10 @@ fn print_integers_as_characters_uses_char_syntax_like_gnu() {
         Value::fixnum(9),
         Value::fixnum(';' as i64),
     ]);
-    assert_eq!(print_value_with_options(&list, princ_opts), "(?A ?\\t ?;)",);
+    assert_eq!(
+        print_value_with_options(&list, princ_opts).into_lisp_text(),
+        "(?A ?\\t ?;)",
+    );
     // When the variable is nil, integers print as integers.
     assert_eq!(
         print_eval_one("(prin1-to-string (list 65 9))"),

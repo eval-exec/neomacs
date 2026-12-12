@@ -69,7 +69,7 @@ fn function(name: &str) -> ByteCodeFunction {
 
 fn answer(result: Result<Value, neovm_value::error::Flow>) -> String {
     match result {
-        Ok(value) => print_value(&value),
+        Ok(value) => print_value(&value).into_lisp_text(),
         Err(flow) => match flow.into_kind() {
             neovm_value::error::FlowKind::Signal(sig) => sig.symbol_name().to_string(),
             other => format!("{other:?}"),
@@ -100,7 +100,8 @@ fn run(ev: &mut Context, leaf: &CompiledLeaf) -> (String, usize) {
         NativeRun::Ok(bits) => print_value(&unsafe {
             /* SAFETY: NativeRun::Ok is a real Value's tagged bits */
             Value::from_bits(bits)
-        }),
+        })
+        .into_lisp_text(),
         NativeRun::Signal => answer(Err(take_pending_flow().expect("flow stashed"))),
         other => panic!("must not leave native code: {other:?}"),
     };

@@ -58,7 +58,7 @@ impl FontDriver for YieldingDriver {
             .eval_str("(thread-join (make-thread (lambda () (r3-worker-shape))))")
             .unwrap();
         assert_eq!(
-            print_value(&worker),
+            print_value(&worker).into_lisp_text(),
             "not-shapable",
             "the lent driver is busy"
         );
@@ -292,7 +292,10 @@ fn frontend_seams_registered_on_main_are_reachable_from_a_second_owner() {
         .unwrap();
     // One redisplay, the real preparation's `t`, the first shape, the
     // driver's fontset, and the real query's own answer (not `busy`).
-    assert_eq!(print_value(&value), "(1 t 1 7 unavailable)");
+    assert_eq!(
+        print_value(&value).into_lisp_text(),
+        "(1 t 1 7 unavailable)"
+    );
     assert_eq!(REDISPLAYS.load(Ordering::SeqCst), 1);
     assert_eq!(PREPARES.load(Ordering::SeqCst), 1);
     assert_eq!(SHAPES.load(Ordering::SeqCst), 1);
@@ -320,7 +323,11 @@ fn a_lent_seam_is_busy_to_another_owner_and_runs_once() {
         let worker = eval
             .eval_str("(thread-join (make-thread (lambda () (r3-worker-redisplay))))")
             .unwrap();
-        assert_eq!(print_value(&worker), "0", "the lent seam is busy");
+        assert_eq!(
+            print_value(&worker).into_lisp_text(),
+            "0",
+            "the lent seam is busy"
+        );
     });
     redisplay_once(&mut main);
     assert_eq!(REDISPLAYS.load(Ordering::SeqCst), 1);
@@ -337,7 +344,11 @@ fn a_lent_seam_is_busy_to_another_owner_and_runs_once() {
         let worker = eval
             .eval_str("(thread-join (make-thread (lambda () (r3-worker-query))))")
             .unwrap();
-        assert_eq!(print_value(&worker), "busy", "the lent query is busy");
+        assert_eq!(
+            print_value(&worker).into_lisp_text(),
+            "busy",
+            "the lent query is busy"
+        );
         WindowLayoutQueryOutcome::Unavailable
     })
     .unwrap();
@@ -413,7 +424,7 @@ fn a_worker_in_a_world_without_a_frontend_has_no_display() {
     let value = main
         .eval_str("(thread-join (make-thread (lambda () (r3-worker-without-frontend))))")
         .unwrap();
-    assert_eq!(print_value(&value), "t");
+    assert_eq!(print_value(&value).into_lisp_text(), "t");
     assert!(main.redisplay_fn.is_none());
 }
 

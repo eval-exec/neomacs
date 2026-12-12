@@ -1378,7 +1378,20 @@ enum QueryBodyCacheState {
 
 fn log_invalid_face_references(evaluator: &mut neovm_core::emacs_core::Context, names: &[String]) {
     for name in names {
-        evaluator.add_to_log(&format!("Invalid face reference: {name}"));
+        // GNU xfaces.c:3022: add_to_log ("Invalid face reference: %s", ...).
+        // Build the line with the Lisp formatter into a Lisp string sink.
+        let Ok(formatted) = neovm_core::emacs_core::builtins::strings::builtin_format_message_slice(
+            evaluator,
+            &[
+                neovm_core::emacs_core::Value::string("Invalid face reference: %s"),
+                neovm_core::emacs_core::Value::string(name),
+            ],
+        ) else {
+            continue;
+        };
+        if let Some(text) = evaluator.lisp_string(formatted).cloned() {
+            evaluator.add_to_log_lisp_string(&text);
+        }
     }
 }
 

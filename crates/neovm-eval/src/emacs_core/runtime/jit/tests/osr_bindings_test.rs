@@ -88,9 +88,10 @@ fn osr_binding_transfer_preserves_nested_binds_and_outer_native_segment() {
             assert_eq!(ctx.specpdl.len(), spec_depth);
             assert_eq!(ctx.jit_bind_stack, [outer_base]);
             assert_eq!(
-                ctx.eval_str("(list osr-bound osr-outer)")
-                    .unwrap()
-                    .to_string(),
+                crate::emacs_core::print::print_value(
+                    &ctx.eval_str("(list osr-bound osr-outer)").unwrap()
+                )
+                .into_lisp_text(),
                 "(17 29)"
             );
         }
@@ -339,7 +340,8 @@ fn osr_binding_unlet_watchers_collect_and_preserve_cleanup_exit_semantics() {
                 Value::make_int(if mode == "collect" { 17 } else { 3 })
             );
             assert_eq!(
-                crate::emacs_core::print::print_value(&ctx.eval_str("osr-watch-log").unwrap()),
+                crate::emacs_core::print::print_value(&ctx.eval_str("osr-watch-log").unwrap())
+                    .into_lisp_text(),
                 "((unlet 17) (let 3))"
             );
         }

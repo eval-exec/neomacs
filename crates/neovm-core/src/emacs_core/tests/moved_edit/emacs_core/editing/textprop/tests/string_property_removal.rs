@@ -12,7 +12,10 @@ fn absent_plist_removal_preserves_string_intervals() {
                        (next-property-change 1 s 4)))"#,
         )
         .expect("remove-text-properties");
-    assert_eq!(format!("{result}"), "(nil ((0 6 (keep t))) 6 4)");
+    assert_eq!(
+        crate::emacs_core::print::print_value(&result).into_lisp_text(),
+        "(nil ((0 6 (keep t))) 6 4)"
+    );
 }
 
 #[test]
@@ -28,7 +31,10 @@ fn absent_name_list_removal_preserves_string_intervals() {
                          (equal before (object-intervals s)))))"#,
         )
         .expect("remove-list-of-text-properties");
-    assert_eq!(format!("{result}"), "(nil t)");
+    assert_eq!(
+        crate::emacs_core::print::print_value(&result).into_lisp_text(),
+        "(nil t)"
+    );
 }
 
 #[test]
@@ -45,7 +51,7 @@ fn removal_keeps_absent_endpoint_intervals_unsplit() {
         )
         .expect("remove-text-properties with absent endpoints");
     assert_eq!(
-        format!("{result}"),
+        crate::emacs_core::print::print_value(&result).into_lisp_text(),
         "(t ((0 2 (keep t)) (2 4 (keep t)) (4 6 (keep t))))"
     );
 }
@@ -89,7 +95,7 @@ fn buffer_removal_keeps_absent_endpoint_intervals_unsplit() {
         )
         .expect("buffer remove-list-of-text-properties");
     assert_eq!(
-        format!("{result}"),
+        crate::emacs_core::print::print_value(&result).into_lisp_text(),
         "(t ((0 2 (keep t)) (2 4 (keep t)) (4 6 (keep t))))"
     );
 }
@@ -107,7 +113,7 @@ fn removal_checks_property_names_added_through_the_live_plist() {
         )
         .expect("remove-text-properties through a mutated plist");
     assert_eq!(
-        format!("{result}"),
+        crate::emacs_core::print::print_value(&result).into_lisp_text(),
         "(t ((0 1 (keep t added t)) (1 5 (keep t)) (5 6 (keep t added t))))"
     );
 }

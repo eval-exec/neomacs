@@ -188,7 +188,7 @@ fn a_leaf_call_admits_a_loop_into_the_mir_tier() {
                     s.symbol,
                     s.data
                         .iter()
-                        .map(crate::emacs_core::print::print_value)
+                        .map(|value| crate::emacs_core::print::print_value(value).into_lisp_text())
                         .collect::<Vec<_>>(),
                 ),
                 other => panic!("expected a signal: {other:?}"),

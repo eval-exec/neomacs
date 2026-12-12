@@ -43,7 +43,10 @@ fn flow_text(flow: neovm_value::error::Flow) -> String {
         neovm_value::error::FlowKind::Signal(sig) => format!(
             "signal {} {:?}",
             sig.symbol_name(),
-            sig.data.iter().map(print_value).collect::<Vec<_>>()
+            sig.data
+                .iter()
+                .map(|value| print_value(value).into_lisp_text())
+                .collect::<Vec<_>>()
         ),
         other => format!("{other:?}"),
     }
@@ -52,7 +55,7 @@ fn flow_text(flow: neovm_value::error::Flow) -> String {
 fn interpret(eval: &mut Context, f: &ByteCodeFunction, args: Vec<Value>) -> String {
     let mut vm = Vm::from_context(eval);
     match vm.execute(f, args) {
-        Ok(v) => print_value(&v),
+        Ok(v) => print_value(&v).into_lisp_text(),
         Err(flow) => flow_text(flow),
     }
 }
@@ -62,7 +65,8 @@ fn native(ctx_ptr: *mut u8, leaf: &CompiledLeaf, args: &[Value], what: &str) -> 
         NativeRun::Ok(bits) => print_value(&unsafe {
             /* SAFETY: NativeRun::Ok is a real Value's tagged bits */
             Value::from_bits(bits)
-        }),
+        })
+        .into_lisp_text(),
         NativeRun::Signal => flow_text(take_pending_flow().expect("flow stashed")),
         other => panic!("{what} must not leave native code: {other:?}"),
     }
@@ -151,13 +155,17 @@ fn cons_stores_match_the_interpreter_natively() {
                 let args = fresh(&mut eval);
                 let cell = args[0];
                 let want = interpret(&mut eval, &f, args);
-                let want_cell = print_value(&cell);
+                let want_cell = print_value(&cell).into_lisp_text();
                 let args = fresh(&mut eval);
                 let cell = args[0];
                 let before = shim_calls();
                 let got = native(ctx_ptr, &leaf, &args, &what);
                 assert_eq!(got, want, "{what}");
-                assert_eq!(print_value(&cell), want_cell, "{what}: the cell afterwards");
+                assert_eq!(
+                    print_value(&cell).into_lisp_text(),
+                    want_cell,
+                    "{what}: the cell afterwards"
+                );
                 assert_eq!(
                     shim_calls() - before,
                     usize::from(!cell.is_cons()),
@@ -199,7 +207,7 @@ fn a_covering_window_sends_every_store_to_the_barrier() {
         0,
         "untracked cons store runs inline with card mark"
     );
-    assert_eq!(print_value(&cell), "(t . 2)");
+    assert_eq!(print_value(&cell).into_lisp_text(), "(t . 2)");
 }
 
 /// Builds CLIF only: no unchecked proof is ever executed. Compiler state and
@@ -450,7 +458,7 @@ fn opt_cons_store_proofs_keep_deopt_and_barrier_paths() {
         let forced = lower(&f);
         force_deopt_for_test(false);
         let args = keep(&mut eval, &["(cons 'old 'old)", "(list 'new)"]);
-        let old_cell = print_value(&args[0]);
+        let old_cell = print_value(&args[0]).into_lisp_text();
         let before = shim_calls();
         let NativeRun::DeoptAt(frame) = (unsafe { forced.call(ctx_ptr, &args) }) else {
             panic!("{op:?}: forced guard must deopt before the store")
@@ -460,7 +468,7 @@ fn opt_cons_store_proofs_keep_deopt_and_barrier_paths() {
             frame.stack.as_slice(),
             &[args[0], args[1], args[0], args[1]]
         );
-        assert_eq!(print_value(&args[0]), old_cell);
+        assert_eq!(print_value(&args[0]).into_lisp_text(), old_cell);
         assert_eq!(shim_calls(), before);
     }
 }
@@ -821,14 +829,14 @@ fn plain_vector_and_record_stores_stay_inline() {
         let args = fresh(&mut eval);
         let array = args[0];
         let want = interpret(&mut eval, &f, args);
-        let want_array = print_value(&array);
+        let want_array = print_value(&array).into_lisp_text();
         let args = fresh(&mut eval);
         let array = args[0];
         let before = aset_shim_calls();
         let got = native(ctx_ptr, &leaf, &args, &what);
         assert_eq!(got, want, "{what}");
         assert_eq!(
-            print_value(&array),
+            print_value(&array).into_lisp_text(),
             want_array,
             "{what}: the array afterwards"
         );
@@ -906,14 +914,14 @@ fn a_string_store_still_reaches_the_string_inline_behind_the_vector_store() {
         let args = fresh(&mut eval);
         let array = args[0];
         let want = interpret(&mut eval, &f, args);
-        let want_array = print_value(&array);
+        let want_array = print_value(&array).into_lisp_text();
         let args = fresh(&mut eval);
         let array = args[0];
         let before = aset_shim_calls();
         let got = native(ctx_ptr, &leaf, &args, &what);
         assert_eq!(got, want, "{what}");
         assert_eq!(
-            print_value(&array),
+            print_value(&array).into_lisp_text(),
             want_array,
             "{what}: the array afterwards"
         );
@@ -961,7 +969,7 @@ fn function_cell_writes_do_not_regate_inline_aset() {
     let before = aset_shim_calls();
     store(&mut eval, 4);
     assert_eq!(aset_shim_calls(), before, "still inline");
-    assert_eq!(print_value(&v), "[0 4]");
+    assert_eq!(print_value(&v).into_lisp_text(), "[0 4]");
 
     eval.eval_str(
         "(progn (defvar aset-orig (symbol-function 'aset))
@@ -977,7 +985,7 @@ fn function_cell_writes_do_not_regate_inline_aset() {
             "Baset remains inline when aset is redefined"
         );
     }
-    assert_eq!(print_value(&v), "[0 7]");
+    assert_eq!(print_value(&v).into_lisp_text(), "[0 7]");
     eval.eval_str("(fset 'aset aset-orig)").expect("restore");
 }
 
@@ -1067,8 +1075,14 @@ fn tenured_owners_store_inline_once_remembered() {
     // The young children stored into the old owners survive a collection
     // (the remembered set re-seeds them).
     eval.eval_str("(garbage-collect)").expect("second cycle");
-    assert_eq!(print_value(&a), "[1 (young-child) (another)]");
-    assert_eq!(print_value(&b), "#s(r (young-child) (another))");
+    assert_eq!(
+        print_value(&a).into_lisp_text(),
+        "[1 (young-child) (another)]"
+    );
+    assert_eq!(
+        print_value(&b).into_lisp_text(),
+        "#s(r (young-child) (another))"
+    );
 
     let before = aset_shim_calls();
     assert_eq!(
@@ -1085,7 +1099,7 @@ fn tenured_owners_store_inline_once_remembered() {
         1,
         "an image vector takes the shim"
     );
-    assert_eq!(print_value(&image_vector), "[t 9 9]");
+    assert_eq!(print_value(&image_vector).into_lisp_text(), "[t 9 9]");
 }
 
 /// GEN0 has no old generation for runtime allocations, so the only tenured
@@ -1163,8 +1177,14 @@ fn gen0_image_residents_are_tenured_and_store_inline_once_remembered() {
     // The young children stored into the permanent owners survive a collection
     // (the persistent remembered set re-seeds them).
     eval.eval_str("(garbage-collect)").expect("second cycle");
-    assert_eq!(print_value(&a), "[1 (young-child) (another)]");
-    assert_eq!(print_value(&b), "#s(r (young-child) (another))");
+    assert_eq!(
+        print_value(&a).into_lisp_text(),
+        "[1 (young-child) (another)]"
+    );
+    assert_eq!(
+        print_value(&b).into_lisp_text(),
+        "#s(r (young-child) (another))"
+    );
 
     let before = aset_shim_calls();
     assert_eq!(
@@ -1181,7 +1201,7 @@ fn gen0_image_residents_are_tenured_and_store_inline_once_remembered() {
         1,
         "mapped image storage takes the shim"
     );
-    assert_eq!(print_value(&image_vector), "[t 9 9]");
+    assert_eq!(print_value(&image_vector).into_lisp_text(), "[t 9 9]");
 }
 
 // ---- inline allocation: conses and float boxes ----
@@ -1276,7 +1296,7 @@ fn a_cons_loop_allocates_inline_and_counts_exactly() {
         };
         let native_delta = conses_counted() - before;
         check_counted_list(got, N, what);
-        assert_eq!(print_value(&got), want, "{what}");
+        assert_eq!(print_value(&got).into_lisp_text(), want, "{what}");
         assert_eq!(
             native_delta, interpreted,
             "{what}: native and interpreted count alike"
@@ -1531,7 +1551,7 @@ fn inline_aref_and_aset_have_no_slot0_test() {
     );
     assert_eq!(aref_shim_calls(), reads, "every read stayed inline");
     assert_eq!(aset_shim_calls(), stores, "the store stayed inline");
-    assert_eq!(print_value(&record), "#s(r 9 8)");
+    assert_eq!(print_value(&record).into_lisp_text(), "#s(r 9 8)");
 
     super::force_aref_slot0_for_test(Some(true));
     let checked = compile_bytecode_function(&f).expect("aref compiles");

@@ -69,7 +69,10 @@ fn memory_direct_calls_keep_the_memory_abi_and_bypass_the_shim() {
     .expect("warm exact caller");
     let calls = neovm_eval::test_support::spec_call_count_for_test();
     let value = ev.eval_str("(neovm--memory-caller 8)").expect("run");
-    assert_eq!(crate::emacs_core::print::print_value(&value), "7");
+    assert_eq!(
+        crate::emacs_core::print::print_value(&value).into_lisp_text(),
+        "7"
+    );
     assert_eq!(neovm_eval::test_support::spec_call_count_for_test(), calls);
     restore();
 }

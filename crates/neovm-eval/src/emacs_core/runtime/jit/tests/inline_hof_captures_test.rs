@@ -192,7 +192,10 @@ fn inline_hof_captures_noncons_declines_without_an_early_branch_error() {
         let result =
             compile::resumed_chain::resume_deopt(&mut ctx, &source, Value::NIL, &leaf, *resume);
         match (result.kinded(), reference.kinded()) {
-            (Ok(value), Ok(reference)) => assert_eq!(print_value(&value), print_value(&reference)),
+            (Ok(value), Ok(reference)) => assert_eq!(
+                print_value(&value).into_lisp_text(),
+                print_value(&reference).into_lisp_text()
+            ),
             (Err(FlowKind::Signal(signal)), Err(FlowKind::Signal(reference))) => {
                 assert_eq!(signal.symbol, reference.symbol);
                 assert_eq!(signal.data, reference.data);
@@ -362,8 +365,9 @@ fn inline_hof_flags_keep_conditional_captured_count_and_boundaries() {
         print_value(&unsafe {
             /* SAFETY: NativeRun::Ok is a real Value's tagged bits */
             Value::from_bits(bits)
-        }),
-        print_value(&reference)
+        })
+        .into_lisp_text(),
+        print_value(&reference).into_lisp_text()
     );
     assert_eq!(cell.cons_car().as_int(), Some(4));
     assert_eq!(ctx.depth, 0);
@@ -431,8 +435,9 @@ fn inline_hof_flags_keep_all_four_branch_stack_effects() {
             print_value(&unsafe {
                 /* SAFETY: NativeRun::Ok is a real Value's tagged bits */
                 Value::from_bits(bits)
-            }),
-            print_value(&reference),
+            })
+            .into_lisp_text(),
+            print_value(&reference).into_lisp_text(),
             "{branch:?}",
         );
         assert_eq!(ctx.depth, 0);
@@ -468,7 +473,11 @@ fn inline_hof_flags_resume_nan_then_error_without_repeating_capture() {
     {
         Err(FlowKind::Signal(signal)) => (
             signal.symbol,
-            signal.data.iter().map(print_value).collect::<Vec<_>>(),
+            signal
+                .data
+                .iter()
+                .map(|value| print_value(value).into_lisp_text())
+                .collect::<Vec<_>>(),
         ),
         other => panic!("reference must reject the final operand: {other:?}"),
     };
@@ -490,7 +499,11 @@ fn inline_hof_flags_resume_nan_then_error_without_repeating_capture() {
             assert_eq!(
                 (
                     signal.symbol,
-                    signal.data.iter().map(print_value).collect::<Vec<_>>()
+                    signal
+                        .data
+                        .iter()
+                        .map(|value| print_value(value).into_lisp_text())
+                        .collect::<Vec<_>>()
                 ),
                 reference
             );
@@ -1019,7 +1032,7 @@ fn inline_hof_flags_producer_deopt_keeps_resume_frontier() {
     let result =
         compile::resumed_chain::resume_deopt(&mut ctx, &source, Value::NIL, &leaf, *resume)
             .unwrap();
-    assert_eq!(print_value(&result), "(777 777 111)");
+    assert_eq!(print_value(&result).into_lisp_text(), "(777 777 111)");
     assert_eq!(
         cell.cons_car().as_int(),
         Some(3),
@@ -1089,7 +1102,8 @@ fn inline_hof_flags_signal_cleanup_allows_next_mapping() {
         print_value(&unsafe {
             /* SAFETY: NativeRun::Ok is a real Value's tagged bits */
             Value::from_bits(bits)
-        }),
+        })
+        .into_lisp_text(),
         "(777)"
     );
     assert_eq!(cell.cons_car().as_int(), Some(3));

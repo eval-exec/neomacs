@@ -124,11 +124,11 @@ fn eval_lexical(context: &mut Context, form: &str) -> String {
            (eval '{form} t))"
     );
     match context.eval_str(&source) {
-        Ok(value) => print_value(&value),
+        Ok(value) => print_value(&value).into_lisp_text(),
         Err(neovm_value::error::EvalError::Signal { symbol, data, .. }) => format!(
             "ERR {} {}",
             neovm_value::intern::resolve_sym(symbol),
-            print_value(&Value::list(data))
+            print_value(&Value::list(data)).into_lisp_text()
         ),
         Err(error) => format!("ERR {error:?}"),
     }

@@ -50,7 +50,7 @@ fn float_output_gnu_oracle() {
     let expected = expectation(&test_spawn);
     let mut context = crate::test_utils::runtime_startup_context();
     let value = context.eval_str(PROGRAM).expect("oracle evaluation");
-    assert_eq!(print_value(&value), expected.trim_end());
+    assert_eq!(print_value(&value).into_lisp_text(), expected.trim_end());
 }
 
 #[test]

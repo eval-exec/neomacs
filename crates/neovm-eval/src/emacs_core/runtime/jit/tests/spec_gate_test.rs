@@ -529,7 +529,8 @@ fn a_subr_spec_site_under_compiler_overrides_takes_the_generic_call() {
         NativeRun::Ok(bits) => crate::emacs_core::print::print_value(&unsafe {
             /* SAFETY: NativeRun::Ok is a real Value's tagged bits */
             Value::from_bits(bits)
-        }),
+        })
+        .into_lisp_text(),
         other => format!("{other:?}"),
     };
     let counts = || {
@@ -623,7 +624,8 @@ fn debug_on_next_call_set_by_compiled_code_enters_the_debugger_at_the_next_spec_
         crate::emacs_core::print::print_value(
             &ev.eval_str("(list (reverse neo-debug-log) debug-on-next-call)")
                 .unwrap()
-        ),
+        )
+        .into_lisp_text(),
         "(((lambda) (exit 3)) nil)"
     );
     assert!(!ev.debug_on_next_call_is_armed());
@@ -697,7 +699,7 @@ fn signal_text(flow: &neovm_value::error::Flow) -> String {
     let data = sig
         .data
         .iter()
-        .map(crate::emacs_core::print::print_value)
+        .map(|value| crate::emacs_core::print::print_value(value).into_lisp_text())
         .collect::<Vec<_>>()
         .join(" ");
     format!("({} {data})", sig.symbol_name())

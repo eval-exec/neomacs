@@ -129,15 +129,18 @@ fn answer(result: EvalResult) -> String {
             } else if value.is_t() {
                 "t"
             } else {
-                panic!("unexpected arithmetic result {}", print_value(&value));
+                panic!(
+                    "unexpected arithmetic result {}",
+                    print_value(&value).as_lisp_text()
+                );
             };
-            format!("ok:{kind}:{}", print_value(&value))
+            format!("ok:{kind}:{}", print_value(&value).as_lisp_text())
         }
         Err(flow) => match flow.into_kind() {
             FlowKind::Signal(signal) => format!(
                 "error:{}:{}",
                 signal.symbol_name(),
-                print_value(signal.data.first().expect("wrong-type predicate")),
+                print_value(signal.data.first().expect("wrong-type predicate")).into_lisp_text(),
             ),
             other => panic!("unexpected arithmetic flow {other:?}"),
         },

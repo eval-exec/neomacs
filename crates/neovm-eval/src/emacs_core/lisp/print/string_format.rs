@@ -239,6 +239,29 @@ pub(crate) fn format_lisp_string_bytes_emacs(
     format_lisp_string_bytes_inner_emacs(ls.as_bytes(), ls.is_multibyte(), options)
 }
 
+/// Escape only a prefix of `ls`. Diagnostic logs cut the rendered line, so
+/// walking a multi-megabyte string before that cut is wasted work.
+pub(crate) fn format_lisp_string_bytes_diagnostic_prefix(
+    ls: &neovm_value::heap_types::LispString,
+    options: &PrintOptions,
+    max_raw_bytes: usize,
+) -> Vec<u8> {
+    let raw = ls.as_bytes();
+    let end = if ls.is_multibyte() {
+        super::floor_utf8_boundary(raw, max_raw_bytes.min(raw.len()))
+    } else {
+        max_raw_bytes.min(raw.len())
+    };
+    let mut bytes = format_lisp_string_bytes_inner_emacs(&raw[..end], ls.is_multibyte(), options);
+    if end < raw.len() {
+        if bytes.last() == Some(&b'"') {
+            bytes.pop();
+        }
+        bytes.extend_from_slice(b"...\"");
+    }
+    bytes
+}
+
 fn is_hex_digit(b: u8) -> bool {
     b.is_ascii_hexdigit()
 }

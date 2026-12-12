@@ -141,7 +141,8 @@ fn mutator(role: usize, commands: Receiver<Command>, reports: Sender<Report>) {
             let value = crate::emacs_core::print::print_value(&unsafe {
                 /* SAFETY: the compiled-call Ok word is a real Value's tagged bits */
                 Value::from_bits(bits)
-            });
+            })
+            .into_lisp_text();
             reports
                 .send(Report::Installed {
                     role,

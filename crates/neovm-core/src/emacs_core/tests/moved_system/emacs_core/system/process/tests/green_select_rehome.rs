@@ -19,11 +19,11 @@ use std::time::{Duration, Instant};
 
 fn eval_print(context: &mut Context, source: &str) -> String {
     match context.eval_str(source) {
-        Ok(value) => print_value(&value),
+        Ok(value) => print_value(&value).into_lisp_text(),
         Err(neovm_value::error::EvalError::Signal { symbol, data, .. }) => format!(
             "ERR {} {}",
             neovm_value::intern::resolve_sym(symbol),
-            print_value(&Value::list(data))
+            print_value(&Value::list(data)).into_lisp_text()
         ),
         Err(error) => format!("ERR {error:?}"),
     }
@@ -390,14 +390,14 @@ fn green_jit_switch_native_select_keeps_its_fine_timeout_while_idle() {
             "(list (thread-live-p f5-native-select-thread)
                    (thread-last-error f5-native-select-thread) f5-jit-witness-count)",
         )
-        .map(|value| print_value(&value));
+        .map(|value| print_value(&value).into_lisp_text());
     let joined = context.eval_str("(thread-join f5-native-select-thread)");
     let health_after_join = context
         .eval_str(
             "(list (thread-live-p f5-native-select-thread)
                    (thread-last-error f5-native-select-thread) f5-jit-witness-count)",
         )
-        .map(|value| print_value(&value));
+        .map(|value| print_value(&value).into_lisp_text());
     // Assert only after joining: a self-signalled worker must fail via its
     // last-error, not look like a successful nil-valued sleep. No upper
     // timing bound is imposed; scheduling delays may make the wait late.

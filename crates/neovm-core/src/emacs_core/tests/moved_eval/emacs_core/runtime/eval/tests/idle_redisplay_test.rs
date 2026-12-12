@@ -50,7 +50,7 @@ fn acknowledge_current_buffer(eval: &Context) {
 
 fn prered_args(eval: &mut Context) -> String {
     let value = eval.eval_str("(reverse idle-prered-args)").expect("args");
-    crate::emacs_core::print::print_value(&value)
+    crate::emacs_core::print::print_value(&value).into_lisp_text()
 }
 
 #[test]

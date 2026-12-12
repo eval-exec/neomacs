@@ -38,7 +38,7 @@ fn gui_frame_context() -> (Context, neovm_value::display_vocab::FrameId) {
 }
 
 fn answer(ctx: &mut Context, form: &str) -> String {
-    print_value(&ctx.eval_str(form).expect("frame geometry form"))
+    print_value(&ctx.eval_str(form).expect("frame geometry form")).into_lisp_text()
 }
 
 #[test]
@@ -197,8 +197,8 @@ fn frame_geometry_counts_the_external_bar_band_without_moving_it() {
     let neomacs_geometry =
         builtin_neomacs_frame_geometry(&mut ctx, vec![]).expect("neomacs-frame-geometry");
     assert_eq!(
-        print_value(&x_geometry),
-        print_value(&neomacs_geometry),
+        print_value(&x_geometry).into_lisp_text(),
+        print_value(&neomacs_geometry).into_lisp_text(),
         "x-frame-geometry must report the same geometry as frame-geometry"
     );
 }
@@ -251,7 +251,7 @@ fn x_frame_geometry_is_nil_without_a_window_system() {
 fn x_frame_edges_share_the_gui_edges_builder() {
     let (mut ctx, _frame_id) = gui_frame_context();
     let edges = |ctx: &mut Context, args: Vec<Value>| {
-        print_value(&builtin_x_frame_edges(ctx, args).expect("x-frame-edges"))
+        print_value(&builtin_x_frame_edges(ctx, args).expect("x-frame-edges")).into_lisp_text()
     };
     assert_eq!(
         edges(&mut ctx, vec![]),
@@ -378,12 +378,17 @@ fn frame_geometry_and_edges_include_native_titlebar_insets() {
         vec![child_val, Value::symbol("outer-edges")],
     )
     .expect("child outer-edges");
-    assert_eq!(print_value(&child_outer), "(200 273 400 393)");
+    assert_eq!(
+        print_value(&child_outer).into_lisp_text(),
+        "(200 273 400 393)"
+    );
     let child_geom = builtin_neomacs_frame_geometry(&mut ctx, vec![child_val]).expect("child geom");
     assert!(
-        print_value(&child_geom).contains("(title-bar-size 0 . 0)"),
-        "child frame must report 0 titlebar: {}",
         print_value(&child_geom)
+            .into_lisp_text()
+            .contains("(title-bar-size 0 . 0)"),
+        "child frame must report 0 titlebar: {}",
+        print_value(&child_geom).as_lisp_text()
     );
 }
 
@@ -642,7 +647,7 @@ fn macos_child_frame_tool_bar_lines_reports_external_and_zero_gpu_bar() {
     let geom =
         neovm_eval::emacs_core::builtins::neomacs_frame_geometry_value(&ctx, Some(&child_val))
             .expect("child geometry");
-    let printed = neovm_eval::emacs_core::print::print_value(&geom);
+    let printed = neovm_eval::emacs_core::print::print_value(&geom).into_lisp_text();
     assert!(
         printed.contains("(tool-bar-external . t)"),
         "macOS child frame with tool-bar-lines 1 must report tool-bar-external t: {printed}"

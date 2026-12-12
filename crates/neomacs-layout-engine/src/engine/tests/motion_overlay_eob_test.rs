@@ -42,7 +42,7 @@ fn overlay_eob_fixture(
         eval.eval_str(&format!("(narrow-to-region {start} {end})"))
             .expect("interior accessible region");
     }
-    let tail = print_value(&Value::string(tail));
+    let tail = print_value(&Value::string(tail)).into_lisp_text();
     eval.eval_str(&format!(
         r#"(progn
           (setq mode-line-format nil header-line-format nil tab-line-format nil
@@ -123,7 +123,7 @@ fn positive_motion_from_eol_settles_at_eob_with_a_virtual_overlay_tail() {
     let result = eval
         .eval_str("(let ((noninteractive nil)) (list (vertical-motion 1) (point)))")
         .expect("covered EOB must not signal an out-of-coverage motion origin");
-    assert_eq!(print_value(&result), "(0 4)");
+    assert_eq!(print_value(&result).into_lisp_text(), "(0 4)");
     assert!(
         calls.load(Ordering::Relaxed) > 0,
         "motion uses the real row query"
@@ -182,7 +182,7 @@ fn assert_two_line_motion(eval: &mut Context, start: i64, following_rows: i64, c
                     panic!("{case}, origin={origin}, lines={lines}: {error:?}")
                 });
             assert_eq!(
-                print_value(&result),
+                print_value(&result).into_lisp_text(),
                 format!("({moved} {target} {start} {end})"),
                 "{case}, origin={origin}, lines={lines}"
             );
@@ -333,7 +333,11 @@ fn positive_motion_through_a_large_eob_overlay_expands_measured_coverage() {
                 "(let ((noninteractive nil)) (goto-char 1) (list (vertical-motion 1) (point)))",
             )
             .expect("the complete tail is measured beyond the initial row budget");
-        assert_eq!(print_value(&result), "(70 4)", "{property}");
+        assert_eq!(
+            print_value(&result).into_lisp_text(),
+            "(70 4)",
+            "{property}"
+        );
         assert!(
             calls.load(Ordering::Relaxed) > 1,
             "{property}: partial coverage must grow"
@@ -410,6 +414,6 @@ fn eob_overlay_completion_waits_for_every_ordered_string() {
     let result = eval
         .eval_str("(let ((noninteractive nil)) (goto-char 1) (list (vertical-motion 1) (point)))")
         .unwrap();
-    assert_eq!(print_value(&result), "(71 4)");
+    assert_eq!(print_value(&result).into_lisp_text(), "(71 4)");
     assert!(calls.load(Ordering::Relaxed) > 1);
 }

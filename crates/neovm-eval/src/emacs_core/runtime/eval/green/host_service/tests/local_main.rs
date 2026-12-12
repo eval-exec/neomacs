@@ -200,7 +200,7 @@ fn nested_child_host_request(owner: &mut Context) -> EvalResult {
     let binding = owner
         .special_variable_value_by_id(intern("s2-local-binding"))
         .unwrap();
-    assert_eq!(print_value(&binding), "child");
+    assert_eq!(print_value(&binding).into_lisp_text(), "child");
     let graph = Value::list(vec![Value::string("nested child host graph"), binding]);
     // SAFETY: this original child owner holds its live graph under its Baton,
     // with no collection, callback or ownership handoff before publication.
@@ -395,7 +395,7 @@ fn local_two_hops(owner: &mut Context) -> EvalResult {
                 assert_eq!(step.owner(), ThreadKey::Main);
                 owner.with_owner_execution_frame(step, |frame, claim, access| {
                     assert_eq!(std::thread::current().id(), main_os);
-                    assert_eq!(print_value(&frame.arguments().unwrap()[0]),
+                    assert_eq!(print_value(&frame.arguments().unwrap()[0]).into_lisp_text(),
                         "(\"local graph survives nested waits\" 61)");
                     frame.execute(|owner| {
                         assert_eq!(owner.green_key(), Some(ThreadKey::Main));
@@ -406,10 +406,10 @@ fn local_two_hops(owner: &mut Context) -> EvalResult {
                             // frame after another Lisp owner collects. The bare
                             // Context has no subr.el macros; use the core `if`
                             // so the nested host request actually executes.
-                            assert_eq!(print_value(&owner.eval_str("(thread-last-error t)").unwrap()), "nil");
+                            assert_eq!(print_value(&owner.eval_str("(thread-last-error t)").unwrap()).into_lisp_text(), "nil");
                             let child = owner.eval_str("(thread-join (make-thread (lambda () (let ((s2-local-binding 'child)) (garbage-collect) (if (eq (s2-local-child-request) t) nil (signal 'error nil)) 'nested-done))))").unwrap();
-                            assert_eq!(print_value(&child), "nested-done");
-                            assert_eq!(print_value(&owner.eval_str("(thread-last-error)").unwrap()), "nil", "the nested owner must finish without a hidden Lisp error");
+                            assert_eq!(print_value(&child).into_lisp_text(), "nested-done");
+                            assert_eq!(print_value(&owner.eval_str("(thread-last-error)").unwrap()).into_lisp_text(), "nil", "the nested owner must finish without a hidden Lisp error");
                             owner.gc_collect_exact();
                         } else {
                             assert_eq!(hops, 2);
@@ -449,7 +449,7 @@ fn local_two_hops(owner: &mut Context) -> EvalResult {
     let joined = owner
         .eval_str("(thread-join s2-local-pending-peer)")
         .unwrap();
-    assert_eq!(print_value(&joined), "t");
+    assert_eq!(print_value(&joined).into_lisp_text(), "t");
     assert_eq!(hops, 2);
     assert_eq!(decodes.load(Ordering::SeqCst), 1);
     assert_eq!(collections.load(Ordering::SeqCst), 1);
@@ -499,12 +499,12 @@ fn actual_local_main_immediate_dispatch_restores_binding_and_decodes_once() {
     let result = owner
         .eval_str("(list (let ((s2-local-binding 43)) (s2-local-immediate)) s2-local-binding)")
         .unwrap();
-    assert_eq!(print_value(&result), "((43 t) 10)");
+    assert_eq!(print_value(&result).into_lisp_text(), "((43 t) 10)");
 }
 
 #[test]
 fn actual_local_main_two_hops_survive_nested_join_gc_and_real_native_pending() {
     let mut owner = main_owner();
     let result = owner.eval_str("(list (let ((s2-local-binding 61)) (unwind-protect (s2-local-two-hops) (setq s2-local-cleanup (1+ s2-local-cleanup)))) s2-local-binding s2-local-cleanup)").unwrap();
-    assert_eq!(print_value(&result), "((61 t 2) 10 1)");
+    assert_eq!(print_value(&result).into_lisp_text(), "((61 t 2) 10 1)");
 }

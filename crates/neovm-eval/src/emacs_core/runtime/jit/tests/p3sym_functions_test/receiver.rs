@@ -44,7 +44,7 @@ fn current_receiver(
     let value = compile::resumed_chain::resume_deopt(ctx, source, Value::NIL, leaf, *resume)
         .expect("current receiver resumes the original GNU call");
     coherent(ctx, ctx.obarray().function_epoch());
-    crate::emacs_core::print_value(&value)
+    crate::emacs_core::print_value(&value).into_lisp_text()
 }
 
 #[test]

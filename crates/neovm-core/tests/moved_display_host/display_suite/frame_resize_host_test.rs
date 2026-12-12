@@ -2973,10 +2973,11 @@ fn p1_row1_frame_after_make_frame_and_display_images_p_on_parallel_owner() {
         )
         .expect("parallel frame-after-make-frame + display-images-p");
     assert_eq!(
-        neovm_eval::emacs_core::print::print_value(&par_out),
+        neovm_eval::emacs_core::print::print_value(&par_out).into_lisp_text(),
         format!(
             "(t (t {}))",
             neovm_eval::emacs_core::print::print_value(&main_preds)
+                .into_lisp_text()
                 .trim_start_matches('(')
                 .trim_end_matches(')')
         ),

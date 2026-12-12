@@ -19,7 +19,7 @@ fn eval(ctx: &mut Context, src: &str) -> Value {
 }
 
 fn print_val(value: &Value) -> String {
-    crate::emacs_core::print::print_value(value)
+    crate::emacs_core::print::print_value(value).into_lisp_text()
 }
 
 #[test]

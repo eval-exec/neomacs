@@ -431,7 +431,7 @@ fn hosted() -> (Context, Rc<Catalog>) {
 
 fn eval(ev: &mut Context, form: &str) -> String {
     match ev.eval_str(form) {
-        Ok(value) => print_value(&value),
+        Ok(value) => print_value(&value).into_lisp_text(),
         Err(error) => format!("ERR {error:?}"),
     }
 }

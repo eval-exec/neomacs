@@ -162,13 +162,15 @@ fn after_store() -> ByteCodeFunction {
 }
 fn outcome(value: Result<Value, Flow>) -> (String, String, Option<String>) {
     match value {
-        Ok(value) => ("ok".to_owned(), print_value(&value), None),
+        Ok(value) => ("ok".to_owned(), print_value(&value).into_lisp_text(), None),
         Err(flow) => {
             let signal = flow.as_signal().expect("numeric Call signals");
             (
                 signal.symbol_name().to_owned(),
-                print_value(&Value::list(signal.data.clone())),
-                signal.raw_data.map(|value| print_value(&value)),
+                print_value(&Value::list(signal.data.clone())).into_lisp_text(),
+                signal
+                    .raw_data
+                    .map(|value| print_value(&value).into_lisp_text()),
             )
         }
     }
@@ -297,8 +299,8 @@ fn opt_sink_sqrt_native_call_controls_and_rebinding_use_complete_original_frame(
     let _changed_root = Roots::new(&[changed]);
     let exit = cold(&mut ctx, &f, &selected, cell, x);
     assert_eq!(
-        print_value(&resume(&mut ctx, &f, &exit).unwrap()),
-        print_value(&changed)
+        print_value(&resume(&mut ctx, &f, &exit).unwrap()).into_lisp_text(),
+        print_value(&changed).into_lisp_text()
     );
     assert_eq!(cell.cons_car(), Value::fixnum(1));
     ctx.obarray.set_symbol_function_id(sym, original);
@@ -333,7 +335,10 @@ fn opt_sink_sqrt_native_call_controls_and_rebinding_use_complete_original_frame(
     let _ = resume(&mut ctx, &f, &exit);
     debug.set(false);
     let actual_debug = ctx.eval_str("t34-sqrt-debug-seen").unwrap();
-    assert_eq!(print_value(&actual_debug), print_value(&expected_debug));
+    assert_eq!(
+        print_value(&actual_debug).into_lisp_text(),
+        print_value(&expected_debug).into_lisp_text()
+    );
 
     cell.set_car(Value::fixnum(0));
     ctx.set_quit_flag_value(Value::T);
@@ -412,8 +417,8 @@ fn opt_sink_sqrt_native_epoch_guard_is_fresh_after_an_earlier_callback() {
     let (baseline, _) = compile(&ctx, &f, false);
     cell.set_car(Value::fixnum(0));
     assert_eq!(
-        print_value(&native_ok(&mut ctx, &f, &baseline, &args)),
-        print_value(&expected)
+        print_value(&native_ok(&mut ctx, &f, &baseline, &args)).into_lisp_text(),
+        print_value(&expected).into_lisp_text()
     );
     assert_eq!(cell.cons_car(), Value::fixnum(1));
     ctx.obarray.set_symbol_function_id(sym, original);
@@ -439,8 +444,8 @@ fn opt_sink_sqrt_native_epoch_guard_is_fresh_after_an_earlier_callback() {
     assert_eq!(exit.stack, vec![cell, x, callback, f.constants()[0], x]);
     assert_eq!(cell.cons_car(), Value::fixnum(1));
     assert_eq!(
-        print_value(&resume(&mut ctx, &f, &exit).unwrap()),
-        print_value(&expected)
+        print_value(&resume(&mut ctx, &f, &exit).unwrap()).into_lisp_text(),
+        print_value(&expected).into_lisp_text()
     );
     assert_eq!(
         cell.cons_car(),
@@ -534,14 +539,14 @@ fn opt_sink_sqrt_native_equal_epoch_context_and_same_pointer_rewrite_replay_curr
         let (baseline, _) = compile(&other, &f, false);
         cell.set_car(Value::fixnum(0));
         assert_eq!(
-            print_value(&native_ok(&mut other, &f, &baseline, &[cell, x])),
-            print_value(&expected)
+            print_value(&native_ok(&mut other, &f, &baseline, &[cell, x])).into_lisp_text(),
+            print_value(&expected).into_lisp_text()
         );
         assert_eq!(other.obarray.function_epoch(), epoch);
         let exit = cold(&mut other, &f, &selected, cell, x);
         assert_eq!(
-            print_value(&resume(&mut other, &f, &exit).unwrap()),
-            print_value(&expected)
+            print_value(&resume(&mut other, &f, &exit).unwrap()).into_lisp_text(),
+            print_value(&expected).into_lisp_text()
         );
         assert_eq!(cell.cons_car(), Value::fixnum(1));
     }

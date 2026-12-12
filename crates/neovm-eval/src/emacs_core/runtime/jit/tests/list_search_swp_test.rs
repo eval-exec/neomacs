@@ -128,7 +128,7 @@ fn index_answer(op: bool, list: Value, result: Result<Value, Flow>) -> String {
                 tail = tail.cons_cdr();
                 i += 1;
             }
-            format!("no cell matches {}", print_value(&value))
+            format!("no cell matches {}", print_value(&value).as_lisp_text())
         }
         Err(flow) => format!("signal {}", flow_symbol(flow)),
     }
@@ -612,11 +612,14 @@ fn memq_continuation_answers_like_the_full_scan() {
 /// so the tail object is part of what must match).
 fn outcome(result: Result<Value, Flow>) -> (String, Vec<String>) {
     match result {
-        Ok(value) => ("ok".to_string(), vec![print_value(&value)]),
+        Ok(value) => ("ok".to_string(), vec![print_value(&value).into_lisp_text()]),
         Err(flow) => match flow.into_kind() {
             neovm_value::error::FlowKind::Signal(sig) => (
                 format!("signal {}", sig.symbol_name()),
-                sig.data.iter().map(print_value).collect(),
+                sig.data
+                    .iter()
+                    .map(|value| print_value(value).into_lisp_text())
+                    .collect(),
             ),
             other => (format!("{other:?}"), Vec::new()),
         },

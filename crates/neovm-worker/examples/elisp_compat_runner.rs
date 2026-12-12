@@ -114,7 +114,7 @@ fn main() {
     };
 
     for (index, form) in forms.iter().enumerate() {
-        let rendered_form = print_value(form);
+        let rendered_form = print_value(form).into_lisp_text();
         let task = match rt.spawn(
             LispValue {
                 bytes: rendered_form.clone().into_bytes(),

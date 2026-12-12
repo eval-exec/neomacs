@@ -571,7 +571,7 @@ fn test_pdump_round_trip_bootstrap() {
     .unwrap();
     let result = loaded.eval_sub(forms[0]).expect("eval should succeed");
     assert_eq!(
-        crate::emacs_core::print::print_value(&result),
+        crate::emacs_core::print::print_value(&result).into_lisp_text(),
         "\"hello world\""
     );
 
@@ -637,7 +637,8 @@ fn test_pdump_round_trip_preserves_runtime_derived_mode_syntax() {
         .eval_sub(probe[0])
         .expect("full bootstrap probe should run");
     assert_eq!(
-        crate::emacs_core::print::print_value_with_buffers(&full_result, &eval.edit.buffers),
+        crate::emacs_core::print::print_value_with_buffers(&full_result, &eval.edit.buffers)
+            .into_lisp_text(),
         "(t t t t t t t t 62 60 95 39)"
     );
 
@@ -663,7 +664,8 @@ fn test_pdump_round_trip_preserves_runtime_derived_mode_syntax() {
         .eval_sub(probe[0])
         .expect("loaded bootstrap probe should run");
     assert_eq!(
-        crate::emacs_core::print::print_value_with_buffers(&loaded_result, &loaded.edit.buffers),
+        crate::emacs_core::print::print_value_with_buffers(&loaded_result, &loaded.edit.buffers)
+            .into_lisp_text(),
         "(t t t t t t t t 62 60 95 39)"
     );
 }
@@ -708,7 +710,8 @@ fn test_pdump_round_trip_preserves_pre_runtime_standard_syntax_identity() {
         .eval_sub(probe[0])
         .expect("loaded pre-runtime probe should run");
     assert_eq!(
-        crate::emacs_core::print::print_value_with_buffers(&result, &loaded.edit.buffers),
+        crate::emacs_core::print::print_value_with_buffers(&result, &loaded.edit.buffers)
+            .into_lisp_text(),
         "(t t t t 62 60 95 39)"
     );
 }
@@ -756,7 +759,8 @@ fn test_pdump_round_trip_preserves_default_fontset_han_order() {
         .eval_sub(probe[0])
         .expect("pdump fontset probe should run");
     let rendered =
-        crate::emacs_core::print::print_value_with_buffers(&result, &loaded.edit.buffers);
+        crate::emacs_core::print::print_value_with_buffers(&result, &loaded.edit.buffers)
+            .into_lisp_text();
 
     assert!(
         rendered.starts_with(
@@ -796,7 +800,8 @@ fn test_restore_snapshot_isolated_between_clones() {
         .eval_sub(setup[0])
         .expect("first clone evaluation should succeed");
     assert_eq!(
-        crate::emacs_core::print::print_value_with_buffers(&first_result, &first.edit.buffers),
+        crate::emacs_core::print::print_value_with_buffers(&first_result, &first.edit.buffers)
+            .into_lisp_text(),
         "first"
     );
     let _parked_first = first.park_for_test();
@@ -815,7 +820,8 @@ fn test_restore_snapshot_isolated_between_clones() {
         .eval_sub(probe[0])
         .expect("second clone evaluation should succeed");
     assert_eq!(
-        crate::emacs_core::print::print_value_with_buffers(&second_result, &second.edit.buffers),
+        crate::emacs_core::print::print_value_with_buffers(&second_result, &second.edit.buffers)
+            .into_lisp_text(),
         "nil"
     );
 }

@@ -83,3 +83,64 @@ fn mode_line_split_signal_is_demoted_like_gnu() {
     // Active GNU oracle: format-signal-outer-condition-case in results.el.
     assert_eq!(result.as_utf8_str(), Some("beforeafter"));
 }
+
+fn messages_text(eval: &Context) -> String {
+    let id = eval
+        .edit
+        .buffers
+        .find_buffer_by_name("*Messages*")
+        .expect("*Messages*");
+    eval.edit
+        .buffers
+        .get(id)
+        .expect("*Messages* live")
+        .buffer_string()
+}
+
+/// GNU `dsafe_eval_handler` logs unbounded `%S` into `*Messages*`.
+/// A 30-element list is not cut at print-length 8, and a 6-level shared
+/// vector is expanded (64 leaves), not printed with `#6=`.
+#[test]
+fn mode_line_redisplay_error_reaches_messages_unbounded() {
+    let mut eval = context();
+    // The bare context has no `subr.el`, so the list and the tree are built
+    // from primitives. `number-sequence` and `dotimes` are not defined here.
+    let numbers = (1..=30)
+        .map(|number| number.to_string())
+        .collect::<Vec<_>>()
+        .join(" ");
+    eval.eval_str(&format!(
+        "(format-mode-line '(:eval (signal 'error (list {numbers}))))"
+    ))
+    .expect("format-mode-line of a signaled list");
+    let messages = messages_text(&eval);
+    assert!(messages.contains("Error during redisplay:"), "{messages}");
+    assert!(
+        messages.contains("signaled (error 1 2 3 4 5 6 7 8 9 "),
+        "{messages}"
+    );
+    assert!(messages.contains("29 30)"), "{messages}");
+    assert!(
+        !messages.contains("#6=") && !messages.contains("1 2 3 4 5 6 7 8 ..."),
+        "{messages}"
+    );
+
+    eval.eval_str(
+        r#"(let ((dag (vector 'leaf)))
+             (setq dag (vector dag dag))
+             (setq dag (vector dag dag))
+             (setq dag (vector dag dag))
+             (setq dag (vector dag dag))
+             (setq dag (vector dag dag))
+             (setq dag (vector dag dag))
+             (format-mode-line '(:eval (signal 'error (list dag)))))"#,
+    )
+    .expect("format-mode-line of a shared vector");
+    let messages = messages_text(&eval);
+    assert_eq!(
+        messages.matches("leaf").count(),
+        64,
+        "the 6-level vector must be fully expanded:\n{messages}"
+    );
+    assert!(!messages.contains("#6="), "{messages}");
+}

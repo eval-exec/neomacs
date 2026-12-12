@@ -89,7 +89,11 @@ fn jit_bg_worker_installs_under_a_collection_per_allocation() {
                     .apply(Value::from_sym_id(intern((symbol).as_ref())), vec![])
                     .expect("interpreted"),
             };
-            assert_eq!(&print_value(&value), expected, "round {round}");
+            assert_eq!(
+                &print_value(&value).into_lisp_text(),
+                expected,
+                "round {round}"
+            );
             ev.eval_str("(make-list 64 (cons 1 2))").expect("churn");
         }
         if round == 5 {

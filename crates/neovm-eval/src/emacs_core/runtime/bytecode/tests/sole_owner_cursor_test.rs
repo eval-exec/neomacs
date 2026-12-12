@@ -24,7 +24,7 @@ fn sole_owner_cursor_nested_published_phases_keep_operand_roots() {
     // SAFETY: `vm` is the same VM whose phase was published above.
     let cursor = unsafe { published.rejoin(&mut vm) };
     assert_eq!(
-        crate::emacs_core::print::print_value(&cursor.operands[0]),
+        crate::emacs_core::print::print_value(&cursor.operands[0]).into_lisp_text(),
         "(\"outer-only\")"
     );
     // SAFETY: `cursor` was rejoined from `vm` without reallocating `bc_buf`.
@@ -32,7 +32,7 @@ fn sole_owner_cursor_nested_published_phases_keep_operand_roots() {
     // SAFETY: `vm` is the same VM whose outer phase was published above.
     let cursor = unsafe { parked.rejoin(&mut vm) };
     assert_eq!(
-        crate::emacs_core::print::print_value(&cursor.operands[0]),
+        crate::emacs_core::print::print_value(&cursor.operands[0]).into_lisp_text(),
         "(\"outer-only\")"
     );
     // SAFETY: `cursor` was rejoined from `vm` without reallocating `bc_buf`.
@@ -61,7 +61,7 @@ fn sole_owner_cursor_published_panic_retires_without_drop_work() {
     debug_assert_no_live_stack_cursor();
     vm.ctx.gc_collect_exact();
     assert_eq!(
-        crate::emacs_core::print::print_value(&vm.ctx.bc_buf[0]),
+        crate::emacs_core::print::print_value(&vm.ctx.bc_buf[0]).into_lisp_text(),
         "(\"panic-only\")"
     );
     let phase = vm.sole_owner.driver();

@@ -8419,34 +8419,27 @@ fn window_text_pixel_size_to_pos(
 /// with diagnostics enabled.  Neomacs performs a headless monospace scan in
 /// this primitive, so make that otherwise-observable part of face resolution
 /// explicit at the same measurement boundary.
-fn invalid_named_face_diagnostics_in_buffer_region(
+fn invalid_named_face_references_in_buffer_region(
     eval: &neovm_eval::emacs_core::eval::Context,
     frame_id: FrameId,
     buffer_id: BufferId,
     from: EmacsBytePos,
     to: EmacsBytePos,
-) -> Vec<String> {
+) -> Vec<Value> {
     let Some(buf) = eval.edit.buffers.get(buffer_id) else {
         return Vec::new();
     };
     let face = Value::symbol("face");
     let mut pos = buf.emacs_byte_pos_to_char_pos_clamped(from);
     let end = buf.emacs_byte_pos_to_char_pos_clamped(to);
-    let mut diagnostics = Vec::new();
+    let mut invalid_refs = Vec::new();
 
     while pos < end {
         let (face_ref, _, run_end) = buf.get_property_run_at_char_pos(pos, face);
         if let Some(face_ref) = face_ref {
-            diagnostics.extend(
-                super::xfaces::invalid_display_face_references(eval, frame_id, face_ref)
-                    .into_iter()
-                    .map(|invalid| {
-                        format!(
-                            "Invalid face reference: {}",
-                            neovm_eval::emacs_core::print::print_value(&invalid)
-                        )
-                    }),
-            );
+            invalid_refs.extend(super::xfaces::invalid_display_face_references(
+                eval, frame_id, face_ref,
+            ));
         }
 
         pos = if run_end > pos {
@@ -8456,7 +8449,39 @@ fn invalid_named_face_diagnostics_in_buffer_region(
         };
     }
 
-    diagnostics
+    invalid_refs
+}
+
+/// Log `Invalid face reference: %s` for each unresolved face ref.
+///
+/// GNU xfaces.c:3022 passes the face ref to `add_to_log`'s `%s`, i.e. through
+/// `Fformat_message` into `message_dolog`. Building the line with the Lisp
+/// formatter keeps a raw-byte or multibyte face ref intact; a Rust `String`
+/// round trip would drop it.
+fn log_invalid_face_references(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    face_refs: Vec<Value>,
+) {
+    if face_refs.is_empty() {
+        return;
+    }
+    let roots = eval.save_specpdl_roots();
+    for face_ref in &face_refs {
+        eval.push_specpdl_root(*face_ref);
+    }
+    for face_ref in face_refs {
+        if let Ok(formatted) =
+            neovm_eval::emacs_core::builtins::strings::builtin_format_message_slice(
+                eval,
+                &[Value::string("Invalid face reference: %s"), face_ref],
+            )
+        {
+            if let Some(text) = eval.lisp_string(formatted).cloned() {
+                eval.add_to_log_lisp_string(&text);
+            }
+        }
+    }
+    eval.restore_specpdl_roots(roots);
 }
 
 /// Resolve a vertical pixel offset from the last live layout.
@@ -8784,13 +8809,11 @@ pub fn builtin_window_text_pixel_size_ctx(
         .get(2)
         .is_some_and(|v| v.is_t() || v.is_symbol_named("t", symbol_mode));
 
-    // Collect first so the immutable buffer borrow ends before `add_to_log`
+    // Collect first so the immutable buffer borrow ends before the log sink
     // mutates the buffer manager to append to *Messages*.
-    let face_diagnostics =
-        invalid_named_face_diagnostics_in_buffer_region(eval, fid, buf_id, from_pos, to_pos);
-    for diagnostic in face_diagnostics {
-        eval.add_to_log(&diagnostic);
-    }
+    let face_refs =
+        invalid_named_face_references_in_buffer_region(eval, fid, buf_id, from_pos, to_pos);
+    log_invalid_face_references(eval, face_refs);
 
     // GNU measures from the beginning of FROM's DISPLAY line, not from FROM:
     // `window_text_pixel_size` rewinds the iterator (`move_it_by_lines (&it,
@@ -13784,7 +13807,10 @@ fn snapshot_request_from_args(
                 return Err(signal(
                     "error",
                     vec![Value::string(format!(
-                        "Invalid frame snapshot format: {value} (use text, text-faces, json, json-geometry or display-debug)"
+                        "Invalid frame snapshot format: {} (use text, text-faces, json, json-geometry or display-debug)",
+                        String::from_utf8_lossy(
+                            &neovm_eval::emacs_core::print::print_value(value).into_lisp_bytes(),
+                        )
                     ))],
                 ));
             }

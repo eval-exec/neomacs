@@ -425,10 +425,6 @@ impl Context {
         Ok(sig)
     }
 
-    /// Render a compact snapshot of the live Lisp backtrace (innermost frame
-    /// first), like GNU `backtrace`, for the command-loop error log. Bounded to
-    /// `max_frames`. Only invoked under a debug-tracing gate — it prints every
-    /// live frame's function and arguments.
     /// Render the current Lisp backtrace for diagnostics (public alias of the
     /// uncaught-signal renderer, used by env-gated observability hooks).
     #[doc(hidden)]
@@ -436,27 +432,51 @@ impl Context {
         self.render_uncaught_signal_backtrace(max_frames)
     }
 
+    /// Compact live Lisp backtrace, innermost frame first.
+    ///
+    /// The DEBUG command-loop gate calls this. Each argument goes through
+    /// `diagnostic_repr` (no Lisp printer), then the same per-frame caps as
+    /// the load-error backtrace: four arguments, 40 characters each, 20
+    /// frames. The whole text also stops at 4096 bytes.
     #[doc(hidden)]
     pub fn render_uncaught_signal_backtrace(&self, max_frames: usize) -> String {
+        use crate::emacs_core::print::backtrace_budget::{
+            BacktraceByteBudget, FRAME_ELLIPSIS, MAX_ARGS, MAX_FRAMES, cap_backtrace_text,
+        };
+        let frame_limit = max_frames.min(MAX_FRAMES);
         let mut lines: Vec<String> = Vec::new();
+        let mut budget = BacktraceByteBudget::new();
         for entry in self.specpdl.iter().rev() {
             let Some((function, args, _, _)) = self.backtrace_entry_values(entry) else {
                 continue;
             };
-            if lines.len() >= max_frames {
-                lines.push("    ...".to_string());
+            if lines.len() >= frame_limit {
+                if budget.try_line(FRAME_ELLIPSIS) {
+                    lines.push(FRAME_ELLIPSIS.to_string());
+                }
                 break;
             }
-            let fn_str = crate::emacs_core::print_value_with_eval(self, &function);
-            let arg_strs: Vec<String> = args
-                .iter()
-                .map(|v| crate::emacs_core::print_value_with_eval(self, v))
-                .collect();
-            lines.push(if arg_strs.is_empty() {
-                format!("    ({fn_str})")
-            } else {
-                format!("    ({fn_str} {})", arg_strs.join(" "))
-            });
+            let mut parts = Vec::with_capacity(MAX_ARGS + 2);
+            parts.push(cap_backtrace_text(
+                &crate::emacs_core::print::diagnostic_repr(&function).to_string(),
+            ));
+            let extra_args = args.len() > MAX_ARGS;
+            for arg in args.iter().take(MAX_ARGS) {
+                parts.push(cap_backtrace_text(
+                    &crate::emacs_core::print::diagnostic_repr(arg).to_string(),
+                ));
+            }
+            if extra_args {
+                parts.push("...".to_string());
+            }
+            let line = format!("    ({})", parts.join(" "));
+            if !budget.try_line(&line) {
+                if budget.try_line(FRAME_ELLIPSIS) {
+                    lines.push(FRAME_ELLIPSIS.to_string());
+                }
+                break;
+            }
+            lines.push(line);
         }
         lines.join("\n")
     }
@@ -619,6 +639,29 @@ impl Context {
 
     #[doc(hidden)]
     pub fn skip_debugger(&mut self, sig: &SignalData, conditions: &Value) -> Result<bool, Flow> {
+        let error_data = make_signal_binding_value(sig);
+        self.skip_debugger_with_message(conditions, |ctx| {
+            crate::emacs_core::print::builtin_error_message_string(ctx, vec![error_data])
+        })
+    }
+
+    fn skip_debugger_for_diagnostic(
+        &mut self,
+        sig: &SignalData,
+        conditions: &Value,
+    ) -> Result<bool, Flow> {
+        self.skip_debugger_with_message(conditions, |ctx| {
+            Ok(Value::string(
+                crate::emacs_core::print::diagnostic_command_message(ctx.obarray(), sig),
+            ))
+        })
+    }
+
+    fn skip_debugger_with_message(
+        &mut self,
+        conditions: &Value,
+        render_message: impl Fn(&mut Self) -> Result<Value, Flow>,
+    ) -> Result<bool, Flow> {
         let ignored = self
             .builtin_var_value(debug_ignored_errors_symbol())
             .unwrap_or(Value::NIL);
@@ -630,7 +673,6 @@ impl Context {
         }
 
         let mut error_message = None;
-        let error_data = make_signal_binding_value(sig);
         let signal_conditions = list_to_vec(conditions).unwrap_or_else(|| vec![*conditions]);
 
         for entry in entries {
@@ -638,10 +680,7 @@ impl Context {
                 let message = if let Some(message) = error_message {
                     message
                 } else {
-                    let rendered = crate::emacs_core::print::builtin_error_message_string(
-                        self,
-                        vec![error_data],
-                    )?;
+                    let rendered = render_message(self)?;
                     error_message = Some(rendered);
                     rendered
                 };
@@ -702,23 +741,26 @@ impl Context {
     /// log follows the same ranking, so `C-g` and "End of line" are not
     /// errors in the log while a void function still is.
     ///
-    /// Two departures from GNU, both deliberate.  GNU consults
+    /// Three departures from GNU, all deliberate.  GNU consults
     /// `skip_debugger' only when the debugger is otherwise wanted
     /// (`maybe_call_debugger', src/eval.c:2206-2213); the log has no such
-    /// gate, so the ignore list is evaluated on every uncaught command
-    /// signal.  And this runs inside `command_loop_2', GNU's sole recovery
+    /// gate, so the ignore list is evaluated when command-loop tracing is
+    /// enabled.  And this runs inside `command_loop_2', GNU's sole recovery
     /// owner (`internal_condition_case (command_loop_1, ..., cmd_error)'),
     /// where nothing may signal: a string entry in `debug-ignored-errors'
     /// that is not a valid regexp makes the matcher signal `invalid-regexp',
     /// and that must classify the original error, not unwind the command
-    /// loop.  So this is infallible: a matcher failure is a `Diagnostic'.
+    /// loop.  Finally, regexp entries match against the bounded diagnostic
+    /// message rather than unbounded `error-message-string`, so a signal
+    /// carrying a shared vector DAG cannot hang command-loop logging even
+    /// when `debug-ignored-errors` contains regexp strings.
     #[doc(hidden)]
     pub fn command_error_severity(&mut self, sig: &SignalData) -> CommandErrorSeverity {
         if self.signal_is_quit(sig) {
             return CommandErrorSeverity::Routine;
         }
         let conditions = self.signal_conditions_value(sig);
-        match self.skip_debugger(sig, &conditions) {
+        match self.skip_debugger_for_diagnostic(sig, &conditions) {
             Ok(true) => CommandErrorSeverity::Routine,
             Ok(false) => CommandErrorSeverity::Diagnostic,
             Err(flow) => {
@@ -746,7 +788,7 @@ impl Context {
         tracing::error!(
             "entering Lisp debugger for signal: symbol={} data={}",
             format_symbol_name_for_diagnostic(sig.symbol),
-            crate::emacs_core::print::format_signal_data_with_eval(self, sig)
+            crate::emacs_core::print::diagnostic_signal_data(sig)
         );
         // GNU `call_debugger (list2 (Qdebug, ...))` from `maybe_call_debugger`:
         // one shared entry point with the `debug-on-next-call` and

@@ -337,7 +337,7 @@ mod tests {
                    (neomacs-thread-parallel-p th))",
             )
             .unwrap();
-        assert_eq!(print_value(&value), "nil");
+        assert_eq!(print_value(&value).as_lisp_text(), "nil");
     }
 
     #[test]

@@ -138,7 +138,7 @@ fn gd_b_safe_call_its_own_binding_is_outside_the_qt_handler() {
             .safe_funcall(callback, vec![])
             .expect_err("binding signal must escape");
         assert_eq!(
-            crate::emacs_core::print::format_flow_with_eval(&ctx, &flow),
+            crate::emacs_core::print::format_flow_with_eval(&ctx, &flow).into_lisp_text(),
             "(error (\"safe binding\"))"
         );
         assert!(ctx.condition_stack_for_test().is_empty());
@@ -333,7 +333,7 @@ fn clear_message_binds_inhibit_quit_outside_inhibit_eval_during_redisplay() {
         .clear_current_message()
         .expect_err("signal from outer inhibit-quit specbind must escape clear_message");
     assert_eq!(
-        crate::emacs_core::print::format_flow_with_eval(&ctx, &flow),
+        crate::emacs_core::print::format_flow_with_eval(&ctx, &flow).into_lisp_text(),
         "(error (\"inhibit-quit-bind-boom\"))"
     );
     assert!(ctx.message_buf_print());

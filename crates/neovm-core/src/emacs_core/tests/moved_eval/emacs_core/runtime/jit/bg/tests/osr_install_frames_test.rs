@@ -45,7 +45,7 @@ fn jit_bg_osr_install_keeps_the_frames() {
     );
     let seen = ev.eval_str("(reverse neovm--bgo-seen)").expect("seen");
     assert_eq!(
-        print_value(&seen),
+        print_value(&seen).into_lisp_text(),
         "((3 (t neovm--bgo-loop 2000000)) (1999997 (t neovm--bgo-loop 2000000)))",
         "the same caller frame interpreted and native"
     );

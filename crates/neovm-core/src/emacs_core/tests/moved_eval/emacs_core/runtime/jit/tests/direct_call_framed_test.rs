@@ -675,7 +675,7 @@ fn a_contained_framed_panic_detaches_three_args_before_gc_and_caller_healing() {
             assert_eq!(crate::emacs_core::eval::save_scratch_gc_roots(), roots0);
             ev.eval_str("(setq neovm--fp-arm nil)").expect("disarm");
             let value = ev.eval_str("(neovm--fp-target 'recovered 1 2)").expect("caller recovers");
-            assert_eq!(crate::emacs_core::print::print_value(&value), "(recovered 1 2)");
+            assert_eq!(crate::emacs_core::print::print_value(&value).into_lisp_text(), "(recovered 1 2)");
         }).expect("native leaf");
         force_direct_shapes_token_for_test(None);
         force_direct_call_for_test(None);

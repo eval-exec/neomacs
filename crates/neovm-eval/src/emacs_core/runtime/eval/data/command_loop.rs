@@ -569,7 +569,11 @@ impl KBoard {
             let _ = file.flush();
             return;
         }
-        let _ = write!(file, " {}", event);
+        let _ = write!(
+            file,
+            " {}",
+            crate::emacs_core::print::print_value(&event).as_lisp_text()
+        );
         let _ = file.flush();
     }
 

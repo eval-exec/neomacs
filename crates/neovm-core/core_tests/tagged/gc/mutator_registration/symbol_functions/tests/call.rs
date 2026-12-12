@@ -27,7 +27,8 @@ fn finish<'era>(
         );
         if run.sym_call_step(activation, dst, NonZeroU32::MIN).unwrap() == FunctionStep::Returned {
             assert_eq!(run.symbol_word_for_test(), 0);
-            return crate::emacs_core::print_value(&value_from_raw_bits(dst.word_for_test(run)));
+            return crate::emacs_core::print_value(&value_from_raw_bits(dst.word_for_test(run)))
+                .into_lisp_text();
         }
     }
     panic!("constant call exceeded its finite instruction count")
@@ -165,6 +166,7 @@ fn p3sym_c4_call_unbind_retains_active_selection_and_void_preserves_answer() {
                     crate::emacs_core::print_value(&value_from_raw_bits(
                         homes.dst.word_for_test(run)
                     ))
+                    .as_lisp_text()
                 ),
                 oracle()[13]
             );
@@ -211,7 +213,8 @@ fn p3sym_c4_call_fuel_terminal_state_and_explicit_clear() {
                 Ok(FunctionStep::Returned)
             );
             assert_eq!(
-                crate::emacs_core::print_value(&value_from_raw_bits(homes.dst.word_for_test(run))),
+                crate::emacs_core::print_value(&value_from_raw_bits(homes.dst.word_for_test(run)))
+                    .into_lisp_text(),
                 oracle()[3]
             );
             let answer = homes.dst.word_for_test(run);
