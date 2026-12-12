@@ -26,3 +26,15 @@ fn stalled_selection_owner_times_out() {
     assert!(started.elapsed() < Duration::from_secs(2));
     drop(writer);
 }
+
+#[test]
+fn stalled_registry_handshake_times_out_at_deadline() {
+    use std::os::unix::net::UnixStream;
+    let (client, _server) = UnixStream::pair().expect("socketpair");
+    let connection = Connection::from_socket(client).expect("connection");
+    let started = Instant::now();
+    let result =
+        DataControlReader::connect_connection(connection, started + Duration::from_millis(50));
+    assert!(matches!(result, Err(ConnectError::TimedOut)));
+    assert!(started.elapsed() < Duration::from_secs(2));
+}

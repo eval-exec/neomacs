@@ -25,7 +25,6 @@ use std::time::{Duration, Instant};
 
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use wayland_backend::client::{Backend, WaylandError};
-use wayland_client::globals::{BindError, GlobalListContents, registry_queue_init};
 use wayland_client::protocol::wl_callback::{self, WlCallback};
 use wayland_client::protocol::{wl_registry, wl_seat};
 use wayland_client::{
@@ -41,6 +40,8 @@ const TRANSFER_TIMEOUT: Duration = Duration::from_secs(3);
 
 #[derive(Default)]
 struct ReaderState {
+    /// Globals advertised during the initial registry handshake.
+    globals: Vec<(u32, String, u32)>,
     /// Every offer introduced while the per-read device existed.
     offers: Vec<ext_data_control_offer_v1::ExtDataControlOfferV1>,
     selection: Option<ext_data_control_offer_v1::ExtDataControlOfferV1>,
@@ -67,15 +68,23 @@ impl Dispatch<WlCallback, ()> for ReaderState {
 #[derive(Default)]
 struct OfferMimes(Mutex<Vec<String>>);
 
-impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for ReaderState {
+impl Dispatch<wl_registry::WlRegistry, ()> for ReaderState {
     fn event(
-        _: &mut Self,
+        state: &mut Self,
         _: &wl_registry::WlRegistry,
-        _: wl_registry::Event,
-        _: &GlobalListContents,
+        event: wl_registry::Event,
+        _: &(),
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
+        if let wl_registry::Event::Global {
+            name,
+            interface,
+            version,
+        } = event
+        {
+            state.globals.push((name, interface, version));
+        }
     }
 }
 
@@ -192,41 +201,118 @@ enum DcStep {
     Finish(Result<TextRead, String>),
 }
 
+/// Outcome of the bounded registry handshake in [`DataControlReader::connect`].
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum ConnectError {
+    TimedOut,
+    Failed(String),
+}
+
 impl DataControlReader {
-    /// Bind data-control on `display`, or `Ok(None)` when the compositor
-    /// does not offer it (or offers no seat).
+    /// Bind data-control on `display` before `deadline`, or `Ok(None)` when
+    /// the compositor does not offer it (or offers no seat).
     ///
     /// # Safety
     ///
     /// `display` must be a live `wl_display` that outlives the reader.
-    pub(super) unsafe fn connect(display: NonNull<c_void>) -> Result<Option<Self>, String> {
+    pub(super) unsafe fn connect(
+        display: NonNull<c_void>,
+        deadline: Instant,
+    ) -> Result<Option<Self>, ConnectError> {
         // SAFETY: guaranteed by the caller.  A foreign backend never
         // disconnects the display it borrows.
         let backend = unsafe { Backend::from_foreign_display(display.as_ptr().cast()) };
         let connection = Connection::from_backend(backend);
-        let (globals, queue) = registry_queue_init::<ReaderState>(&connection)
-            .map_err(|err| format!("data-control registry: {err}"))?;
+        Self::connect_connection(connection, deadline)
+    }
+
+    fn connect_connection(
+        connection: Connection,
+        deadline: Instant,
+    ) -> Result<Option<Self>, ConnectError> {
+        let mut queue = connection.new_event_queue::<ReaderState>();
         let handle = queue.handle();
-        let manager: ext_data_control_manager_v1::ExtDataControlManagerV1 =
-            match globals.bind(&handle, 1..=1, ()) {
-                Ok(manager) => manager,
-                Err(BindError::NotPresent | BindError::UnsupportedVersion) => return Ok(None),
+        let mut state = ReaderState::default();
+        let registry = connection.display().get_registry(&handle, ());
+        let _sync = connection.display().sync(&handle, ());
+        match connection.flush() {
+            Ok(()) => {}
+            Err(WaylandError::Io(err)) if err.kind() == ErrorKind::WouldBlock => {}
+            Err(err) => {
+                return Err(ConnectError::Failed(format!(
+                    "data-control registry flush: {err}"
+                )));
+            }
+        }
+        while !state.sync_done {
+            queue.dispatch_pending(&mut state).map_err(|err| {
+                ConnectError::Failed(format!("data-control registry dispatch: {err}"))
+            })?;
+            if state.sync_done {
+                break;
+            }
+            let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+                return Err(ConnectError::TimedOut);
             };
+            if let Some(guard) = queue.prepare_read() {
+                let fd = guard.connection_fd();
+                let mut fds = [PollFd::new(&fd, PollFlags::IN)];
+                let timeout = Timespec::try_from(remaining).unwrap_or(Timespec {
+                    tv_sec: 0,
+                    tv_nsec: 0,
+                });
+                match poll(&mut fds, Some(&timeout)) {
+                    Ok(0) => return Err(ConnectError::TimedOut),
+                    Ok(_) => match guard.read() {
+                        Ok(_) => {}
+                        Err(WaylandError::Io(err)) if err.kind() == ErrorKind::WouldBlock => {}
+                        Err(err) => {
+                            return Err(ConnectError::Failed(format!(
+                                "data-control registry read: {err}"
+                            )));
+                        }
+                    },
+                    Err(rustix::io::Errno::INTR) => continue,
+                    Err(err) => {
+                        return Err(ConnectError::Failed(format!(
+                            "data-control registry poll: {err}"
+                        )));
+                    }
+                }
+            }
+        }
+
+        let manager_name = state
+            .globals
+            .iter()
+            .find(|(_, interface, version)| {
+                interface == ext_data_control_manager_v1::ExtDataControlManagerV1::interface().name
+                    && *version >= 1
+            })
+            .map(|(name, _, _)| *name);
+        let Some(manager_name) = manager_name else {
+            return Ok(None);
+        };
         // Read the first advertised seat.  Desktop compositors expose one;
         // on a multi-seat wlroots setup this may differ from the seat Winit's
         // selection devices belong to.
-        let seat = globals.contents().with_list(|list| {
-            list.iter()
-                .find(|global| global.interface == wl_seat::WlSeat::interface().name)
-                .map(|global| global.name)
-        });
-        let Some(seat) = seat else {
-            manager.destroy();
+        let seat_name = state
+            .globals
+            .iter()
+            .find(|(_, interface, version)| {
+                interface == wl_seat::WlSeat::interface().name && *version >= 1
+            })
+            .map(|(name, _, _)| *name);
+        let Some(seat_name) = seat_name else {
             return Ok(None);
         };
-        let seat = globals
-            .registry()
-            .bind::<wl_seat::WlSeat, _, _>(seat, 1, &handle, ());
+        let manager = registry.bind::<ext_data_control_manager_v1::ExtDataControlManagerV1, _, _>(
+            manager_name,
+            1,
+            &handle,
+            (),
+        );
+        let seat = registry.bind::<wl_seat::WlSeat, _, _>(seat_name, 1, &handle, ());
         let backend = connection.backend();
         Ok(Some(Self {
             connection,

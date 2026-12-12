@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 use winit::event_loop::OwnedDisplayHandle;
 use winit::platform::wayland::{SelectionOffer, SelectionReceiveError};
 
-use super::wayland_data_control::{DataControlReader, DcProgress};
+use super::wayland_data_control::{ConnectError, DataControlReader, DcProgress};
 
 /// Inactivity timeout for a selection transfer (reset whenever bytes flow) and
 /// hard wall-clock cap slightly under the Lisp side's 5 s reply timeout.
@@ -93,10 +93,11 @@ struct FallbackRequest {
 
 enum DataControl {
     Unbound,
-    /// The one-time registry handshake is running. Its blocking round trip
-    /// must not hold the fallback queue forever, so it has a deadline.
+    /// The one-time registry handshake is running with a bounded poll
+    /// deadline so the connector thread always exits and can be reaped.
     Connecting {
-        receiver: Receiver<Result<Option<DataControlReader>, String>>,
+        receiver: Receiver<Result<Option<DataControlReader>, ConnectError>>,
+        handle: JoinHandle<()>,
         deadline: Instant,
         backoff: Duration,
     },
@@ -132,6 +133,9 @@ struct ReaderState {
     active_reads: Vec<ReadTransfer>,
     active_fallback: Option<FallbackRequest>,
     deferred_fallbacks: VecDeque<FallbackRequest>,
+    /// Connector threads whose deadline elapsed and are exiting; reaped once
+    /// finished so retries never accumulate leaked threads.
+    exiting_connectors: Vec<JoinHandle<()>>,
     /// Shared with the one-shot connector thread so the display outlives any
     /// connection still being built.
     display: Arc<OwnedDisplayHandle>,
@@ -233,11 +237,13 @@ impl ReaderState {
                     );
                 } else {
                     let backoff = *backoff;
+                    let deadline = now + DATA_CONTROL_CONNECT_TIMEOUT;
                     self.data_control =
-                        match spawn_data_control_connector(Arc::clone(&self.display)) {
-                            Ok(receiver) => DataControl::Connecting {
+                        match spawn_data_control_connector(Arc::clone(&self.display), deadline) {
+                            Ok((receiver, handle)) => DataControl::Connecting {
                                 receiver,
-                                deadline: now + DATA_CONTROL_CONNECT_TIMEOUT,
+                                handle,
+                                deadline,
                                 backoff,
                             },
                             Err(err) => {
@@ -251,17 +257,20 @@ impl ReaderState {
                 }
             }
             DataControl::Unbound => {
-                self.data_control = match spawn_data_control_connector(Arc::clone(&self.display)) {
-                    Ok(receiver) => DataControl::Connecting {
-                        receiver,
-                        deadline: Instant::now() + DATA_CONTROL_CONNECT_TIMEOUT,
-                        backoff: Duration::ZERO,
-                    },
-                    Err(err) => {
-                        tracing::warn!("clipboard data-control fallback unavailable: {err}");
-                        DataControl::Unavailable
-                    }
-                };
+                let deadline = Instant::now() + DATA_CONTROL_CONNECT_TIMEOUT;
+                self.data_control =
+                    match spawn_data_control_connector(Arc::clone(&self.display), deadline) {
+                        Ok((receiver, handle)) => DataControl::Connecting {
+                            receiver,
+                            handle,
+                            deadline,
+                            backoff: Duration::ZERO,
+                        },
+                        Err(err) => {
+                            tracing::warn!("clipboard data-control fallback unavailable: {err}");
+                            DataControl::Unavailable
+                        }
+                    };
                 self.deferred_fallbacks.push_back(request);
             }
             DataControl::Connecting { .. } => self.deferred_fallbacks.push_back(request),
@@ -330,49 +339,93 @@ impl ReaderState {
         let _ = reply.send(result.map(TextRead::into_option));
     }
 
-    /// Poll the connector thread and advance one data-control request.
-    fn advance_data_control(&mut self, now: Instant) {
-        let mut connector_result = None;
-        let mut connector_timed_out_backoff = None;
-        if let DataControl::Connecting {
-            receiver,
-            deadline,
-            backoff,
-        } = &self.data_control
-        {
-            if now >= *deadline {
-                connector_timed_out_backoff = Some(*backoff);
+    fn reap_finished_connectors(&mut self) {
+        let mut index = 0;
+        while index < self.exiting_connectors.len() {
+            if self.exiting_connectors[index].is_finished() {
+                let handle = self.exiting_connectors.swap_remove(index);
+                let _ = handle.join();
             } else {
-                match receiver.try_recv() {
-                    Ok(result) => connector_result = Some(result),
-                    Err(TryRecvError::Empty) => {}
-                    Err(TryRecvError::Disconnected) => {
-                        tracing::warn!("clipboard data-control connector stopped");
-                        connector_result = Some(Err("connector stopped".to_owned()));
-                    }
-                }
+                index += 1;
             }
         }
-        if let Some(prev_backoff) = connector_timed_out_backoff {
-            let next_backoff = next_retry_backoff(prev_backoff);
-            tracing::warn!(
-                retry_in_ms = next_backoff.as_millis(),
-                "clipboard data-control connector timed out; scheduling backoff retry"
-            );
-            self.data_control = DataControl::RetryAfter {
-                retry_at: now + next_backoff,
-                backoff: next_backoff,
+    }
+
+    fn retire_connector(&mut self, handle: JoinHandle<()>) {
+        if handle.is_finished() {
+            let _ = handle.join();
+        } else {
+            self.exiting_connectors.push(handle);
+        }
+    }
+
+    /// Poll the connector thread and advance one data-control request.
+    fn advance_data_control(&mut self, now: Instant) {
+        self.reap_finished_connectors();
+        let next_state = if matches!(self.data_control, DataControl::Connecting { .. }) {
+            let DataControl::Connecting {
+                receiver,
+                handle,
+                deadline,
+                backoff,
+            } = std::mem::replace(&mut self.data_control, DataControl::Unbound)
+            else {
+                unreachable!();
             };
-        } else if let Some(result) = connector_result {
-            self.data_control = match result {
-                Ok(Some(reader)) => DataControl::Bound(reader),
-                Ok(None) => DataControl::Unavailable,
-                Err(err) => {
+            match receiver.try_recv() {
+                Ok(Ok(Some(reader))) => {
+                    self.retire_connector(handle);
+                    DataControl::Bound(reader)
+                }
+                Ok(Ok(None)) => {
+                    self.retire_connector(handle);
+                    DataControl::Unavailable
+                }
+                Ok(Err(ConnectError::TimedOut)) => {
+                    self.retire_connector(handle);
+                    let next_backoff = next_retry_backoff(backoff);
+                    tracing::warn!(
+                        retry_in_ms = next_backoff.as_millis(),
+                        "clipboard data-control connector timed out; scheduling backoff retry"
+                    );
+                    DataControl::RetryAfter {
+                        retry_at: now + next_backoff,
+                        backoff: next_backoff,
+                    }
+                }
+                Ok(Err(ConnectError::Failed(err))) => {
+                    self.retire_connector(handle);
                     tracing::warn!("clipboard data-control fallback unavailable: {err}");
                     DataControl::Unavailable
                 }
-            };
-        }
+                Err(TryRecvError::Disconnected) => {
+                    self.retire_connector(handle);
+                    tracing::warn!("clipboard data-control connector stopped");
+                    DataControl::Unavailable
+                }
+                Err(TryRecvError::Empty) if now >= deadline => {
+                    self.retire_connector(handle);
+                    let next_backoff = next_retry_backoff(backoff);
+                    tracing::warn!(
+                        retry_in_ms = next_backoff.as_millis(),
+                        "clipboard data-control connector timed out; scheduling backoff retry"
+                    );
+                    DataControl::RetryAfter {
+                        retry_at: now + next_backoff,
+                        backoff: next_backoff,
+                    }
+                }
+                Err(TryRecvError::Empty) => DataControl::Connecting {
+                    receiver,
+                    handle,
+                    deadline,
+                    backoff,
+                },
+            }
+        } else {
+            std::mem::replace(&mut self.data_control, DataControl::Unbound)
+        };
+        self.data_control = next_state;
 
         // A read deferred while the fallback cannot help keeps its own
         // deadline; it must be answered even if the handshake never resolves.
@@ -463,32 +516,47 @@ impl ReaderState {
         for request in self.deferred_fallbacks.drain(..) {
             let _ = request.reply.send(Err(reason.to_owned()));
         }
+        if let DataControl::Connecting { handle, .. } =
+            std::mem::replace(&mut self.data_control, DataControl::Unavailable)
+        {
+            self.retire_connector(handle);
+        }
+        self.reap_finished_connectors();
     }
 }
 
 fn spawn_data_control_connector(
     display: Arc<OwnedDisplayHandle>,
-) -> Result<Receiver<Result<Option<DataControlReader>, String>>, String> {
+    deadline: Instant,
+) -> Result<
+    (
+        Receiver<Result<Option<DataControlReader>, ConnectError>>,
+        JoinHandle<()>,
+    ),
+    String,
+> {
     let (sender, receiver) = crossbeam_channel::bounded(1);
-    std::thread::Builder::new()
+    let handle = std::thread::Builder::new()
         .name("neomacs-dc-connect".to_owned())
         .spawn(move || {
             let result = (|| {
                 let RawDisplayHandle::Wayland(raw_display) = display
                     .display_handle()
-                    .map_err(|err| format!("failed to access the native display: {err}"))?
+                    .map_err(|err| {
+                        ConnectError::Failed(format!("failed to access the native display: {err}"))
+                    })?
                     .as_raw()
                 else {
                     return Ok(None);
                 };
                 // SAFETY: `display` keeps the wl_display alive for the whole
                 // connect; the shared Arc covers a detached worker too.
-                unsafe { DataControlReader::connect(raw_display.display) }
+                unsafe { DataControlReader::connect(raw_display.display, deadline) }
             })();
             let _ = sender.send(result);
         })
         .map_err(|err| format!("failed to start the data-control connector: {err}"))?;
-    Ok(receiver)
+    Ok((receiver, handle))
 }
 
 fn pump_read(transfer: &mut ReadTransfer, now: Instant) -> PumpStep {
@@ -564,6 +632,7 @@ fn run_worker(
         active_reads: Vec::new(),
         active_fallback: None,
         deferred_fallbacks: VecDeque::new(),
+        exiting_connectors: Vec::new(),
         display,
     };
 
@@ -801,7 +870,8 @@ mod shutdown_tests {
         // Also verify `ReaderState` keeps `data_control` declared ahead of `display`.
         let src = include_str!("wayland_clipboard.rs");
         let start = src.find("struct ReaderState {").expect("ReaderState");
-        let body = &src[start..start + 500];
+        let end = src[start..].find('}').expect("ReaderState closing brace");
+        let body = &src[start..start + end];
         let dc_pos = body.find("data_control:").expect("data_control field");
         let disp_pos = body.find("display:").expect("display field");
         assert!(
