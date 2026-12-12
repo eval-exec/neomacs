@@ -30,7 +30,7 @@ use std::cell::Cell;
 
 use super::{Context, lexical_symbols};
 use neovm_value::intern::{NIL_SYM_ID, SymId, T_SYM_ID};
-use neovm_value::value::{Value, lexenv_assq};
+use neovm_value::value::{Value, lexenv_assq, lexenv_assq_indexed};
 
 /// Fourteen dynamic slots followed by the two constant slots.  The table is
 /// still sixteen entries, so the field keeps its place in `Context`; a
@@ -42,6 +42,11 @@ const LEXENV_ASSQ_CACHE_DYNAMIC_SLOTS: usize = LEXENV_ASSQ_CACHE_CAPACITY - Lexe
 struct LexenvAssqCacheEntry {
     lexenv_bits: usize,
     symbol: SymId,
+    /// How many `maybe_quit` calls GNU `Fassq`'s `FOR_EACH_TAIL` stepper
+    /// makes before answering this lookup (src/lisp.h:5886-5889).
+    /// `gnu_assq_quit_polls` derives it from the walk the fill performed, so
+    /// a cache hit replays the same quit cadence without walking.
+    quit_polls: u8,
     /// The `(symbol . value)` cell this environment binds the symbol to, or
     /// `nil` for "this environment binds it nowhere".  A binding cell is
     /// always a cons, so `nil` cannot be confused for one.
@@ -153,9 +158,10 @@ impl Default for LexenvAssqCache {
 impl LexenvAssqCache {
     #[inline]
     #[doc(hidden)]
-    pub fn find_at(&self, index: usize, lexenv_bits: usize, sym_id: SymId) -> Option<Value> {
+    pub fn find_at(&self, index: usize, lexenv_bits: usize, sym_id: SymId) -> Option<(Value, u8)> {
         let entry = self.entries[index].get()?;
-        (entry.lexenv_bits == lexenv_bits && entry.symbol == sym_id).then_some(entry.cell)
+        (entry.lexenv_bits == lexenv_bits && entry.symbol == sym_id)
+            .then_some((entry.cell, entry.quit_polls))
     }
 
     #[inline]
@@ -176,9 +182,20 @@ impl LexenvAssqCache {
 impl Context {
     #[doc(hidden)]
     pub fn lexenv_assq_cached_in(&self, lexenv: Value, sym_id: SymId) -> Option<Value> {
+        self.lexenv_assq_cached_with_polls(lexenv, sym_id).0
+    }
+
+    /// [`Self::lexenv_assq_cached_in`] with the binding cell and GNU
+    /// `FOR_EACH_TAIL`'s poll count for this lookup.
+    #[doc(hidden)]
+    pub fn lexenv_assq_cached_with_polls(
+        &self,
+        lexenv: Value,
+        sym_id: SymId,
+    ) -> (Option<Value>, u8) {
         let lexenv_bits = lexenv.bits();
         let index = lexenv_assq_slot(lexenv_bits, sym_id);
-        if let Some(cell) = self.lexenv_assq_cache.find_at(index, lexenv_bits, sym_id) {
+        if let Some((cell, polls)) = self.lexenv_assq_cache.find_at(index, lexenv_bits, sym_id) {
             // `nil` is not a binding cell -- `lexenv_assq` only ever returns a
             // cons -- so it is free to record the other answer: this
             // environment has no binding for this symbol.  Absence is the
@@ -188,14 +205,15 @@ impl Context {
             // the next reference to the same variable walks it again; that
             // walk was 130M of the 208M a magit-status run spent resolving
             // symbols.
-            return (!cell.is_nil()).then_some(cell);
+            return ((!cell.is_nil()).then_some(cell), polls);
         }
         self.lexenv_assq_cached_fill(lexenv, lexenv_bits, sym_id, index)
     }
 
     /// Walk the environment once and record the answer in the slot the caller
     /// already computed.  Kept out of line: the walk is the long tail, and
-    /// neither lookup entry point should carry it.
+    /// neither lookup entry point should carry it. The walk also records the
+    /// GNU quit-poll count, so a later hit replays the cadence without it.
     #[inline(never)]
     #[doc(hidden)]
     pub fn lexenv_assq_cached_fill(
@@ -204,21 +222,25 @@ impl Context {
         lexenv_bits: usize,
         sym_id: SymId,
         index: usize,
-    ) -> Option<Value> {
-        let cell = if self.symbols_with_pos_enabled {
-            lexical_symbols::assq(lexenv, sym_id)
+    ) -> (Option<Value>, u8) {
+        let (cell, examined) = if self.symbols_with_pos_enabled {
+            lexical_symbols::assq_indexed(lexenv, sym_id)
         } else {
-            lexenv_assq(lexenv, sym_id)
+            lexenv_assq_indexed(lexenv, sym_id)
         };
+        let matched = if cell.is_some() { examined } else { 0 };
+        let polls = u8::try_from(neovm_value::value::gnu_assq_quit_polls(matched, examined))
+            .unwrap_or(u8::MAX);
         self.lexenv_assq_cache.push_at(
             index,
             LexenvAssqCacheEntry {
                 lexenv_bits,
                 symbol: sym_id,
+                quit_polls: polls,
                 cell: cell.unwrap_or(Value::NIL),
             },
         );
-        cell
+        (cell, polls)
     }
 
     /// Fast evaluation of the bare `nil` atom (GNU `eval_sub(Qnil)`).
@@ -236,23 +258,44 @@ impl Context {
     ///   the cell is non-plain or unbound.
     #[inline(always)]
     pub(crate) fn eval_nil_constant_fast(&self) -> Value {
+        self.eval_nil_constant_fast_with_polls().0
+    }
+
+    /// [`Self::eval_nil_constant_fast`] with GNU `eval_sub(Qnil)`'s
+    /// `FOR_EACH_TAIL` poll count. `nil` is a symbol, so GNU walks the lexical
+    /// environment for it exactly as for any other symbol.
+    #[inline(always)]
+    pub(crate) fn eval_nil_constant_fast_with_polls(&self) -> (Value, u8) {
         if self.lexical_binding() {
             let lexenv_bits = self.lexenv.bits();
             const NIL_SLOT: usize = LexenvConstant::Nil.slot();
-            if let Some(cell) = self
-                .lexenv_assq_cache
-                .find_at(NIL_SLOT, lexenv_bits, NIL_SYM_ID)
+            if let Some((cell, polls)) =
+                self.lexenv_assq_cache
+                    .find_at(NIL_SLOT, lexenv_bits, NIL_SYM_ID)
             {
-                if !cell.is_nil() {
+                let value = if cell.is_nil() {
+                    self.eval_nil_constant_without_lexenv()
+                } else {
                     // SAFETY: `LexenvAssqCache` stores `Value::NIL` on miss or
                     // a binding cons returned by `lexenv_assq` /
                     // `lexical_symbols::assq`.
-                    return unsafe { cell.cons_cdr_unchecked() };
-                }
-            } else if let Some(val) = self.eval_nil_constant_lexenv_miss(lexenv_bits) {
-                return val;
+                    unsafe { cell.cons_cdr_unchecked() }
+                };
+                return (value, polls);
             }
+            let (cell, polls) = self.eval_nil_constant_lexenv_miss(lexenv_bits);
+            let value = match cell {
+                // SAFETY: the fill's `Some` is that same binding cons.
+                Some(cell) => unsafe { cell.cons_cdr_unchecked() },
+                None => self.eval_nil_constant_without_lexenv(),
+            };
+            return (value, polls);
         }
+        (self.eval_nil_constant_without_lexenv(), 0)
+    }
+
+    #[inline(always)]
+    fn eval_nil_constant_without_lexenv(&self) -> Value {
         if let Some(sym) = self.obarray.get_by_id(NIL_SYM_ID)
             && let Some(val) = sym.plain_value()
             && !val.is_unbound()
@@ -264,13 +307,9 @@ impl Context {
 
     #[cold]
     #[inline(never)]
-    fn eval_nil_constant_lexenv_miss(&self, lexenv_bits: usize) -> Option<Value> {
+    fn eval_nil_constant_lexenv_miss(&self, lexenv_bits: usize) -> (Option<Value>, u8) {
         const NIL_SLOT: usize = LexenvConstant::Nil.slot();
         self.lexenv_assq_cached_fill(self.lexenv, lexenv_bits, NIL_SYM_ID, NIL_SLOT)
-            .map(|cell| {
-                // SAFETY: `Some` from `lexenv_assq_cached_fill` is a binding cons.
-                unsafe { cell.cons_cdr_unchecked() }
-            })
     }
 
     #[cold]
@@ -291,10 +330,22 @@ impl Context {
     #[inline(never)]
     #[doc(hidden)]
     pub fn lexenv_lookup_cached_in(&self, lexenv: Value, sym_id: SymId) -> Option<Value> {
+        self.lexenv_lookup_cached_with_polls(lexenv, sym_id).0
+    }
+
+    /// [`Self::lexenv_lookup_cached_in`] with GNU `FOR_EACH_TAIL`'s poll
+    /// count for this lookup.
+    #[inline(never)]
+    #[doc(hidden)]
+    pub fn lexenv_lookup_cached_with_polls(
+        &self,
+        lexenv: Value,
+        sym_id: SymId,
+    ) -> (Option<Value>, u8) {
         let lexenv_bits = lexenv.bits();
         let index = lexenv_assq_slot(lexenv_bits, sym_id);
-        if let Some(cell) = self.lexenv_assq_cache.find_at(index, lexenv_bits, sym_id) {
-            return if cell.is_nil() {
+        if let Some((cell, polls)) = self.lexenv_assq_cache.find_at(index, lexenv_bits, sym_id) {
+            let value = if cell.is_nil() {
                 None
             } else {
                 // SAFETY: the slot stores NIL or a binding cons. `lexenv_assq`
@@ -302,12 +353,14 @@ impl Context {
                 // is stored as NIL. This arm is the non-nil case.
                 Some(unsafe { cell.cons_cdr_unchecked() })
             };
+            return (value, polls);
         }
-        self.lexenv_assq_cached_fill(lexenv, lexenv_bits, sym_id, index)
-            .map(|cell| {
-                // SAFETY: `Some` from the fill is that same binding cons.
-                unsafe { cell.cons_cdr_unchecked() }
-            })
+        let (cell, polls) = self.lexenv_assq_cached_fill(lexenv, lexenv_bits, sym_id, index);
+        let value = cell.map(|cell| {
+            // SAFETY: `Some` from the fill is that same binding cons.
+            unsafe { cell.cons_cdr_unchecked() }
+        });
+        (value, polls)
     }
 }
 
