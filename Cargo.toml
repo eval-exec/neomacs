@@ -548,9 +548,17 @@ strip = "none"
 # `neomacs-deps` organization (https://github.com/neomacs-deps). Reference an
 # exact Git revision and describe the fork branch and its patches beside it.
 # `neomacs-0.31.0-beta.5` branch (upstream v0.31.0-beta.5, b3ae1823).
-# Wayland retains inner surface size hints and exposes the focused seat's raw
-# clipboard offer via `ActiveEventLoopExtWayland::clipboard_offer`, including
-# keyboard-only seats. X11 wakes for events buffered by concurrent XCB calls,
+# Wayland retains inner surface size hints and owns the only per-seat
+# `wl_data_device` and `zwp_primary_selection_device_v1`. One typed
+# `Selection` API covers both: `selection_supported`, `selection_ownership`,
+# `selection_offer`, `set_selection` and `clear_selection` on
+# `ActiveEventLoopExtWayland`, with offers snapshotted through `SeatKey` (the
+# `wl_registry` global name). Ownership follows this process's outgoing source
+# and its `cancelled` event; a snapshot dispatches only events Winit already
+# received, so no query performs a compositor round trip.
+# `SelectionOffer::start_receive` initiates a non-blocking transfer under the
+# proxy lock, reporting a retired offer as `SelectionReceiveError::Retired`.
+# X11 wakes for events buffered by concurrent XCB calls,
 # preserves continuous XI2 units and device identity, routes connection loss
 # through the owned terminal policy, and preserves XDND source/timestamp,
 # error completion, and explicit flushes. Windows retains opt-in precision
@@ -558,7 +566,7 @@ strip = "none"
 # their backend timestamps. AppKit wakes the run loop after queuing a closure
 # and queries borderless maximize state without changing the style mask.
 # Android preserves named keys, modifier changes, and IME context transitions.
-winit = { git = "https://github.com/neomacs-deps/winit", rev = "1910639dd69bb4d434a53a3dcfe6fe5919ecf79c" }
+winit = { git = "https://github.com/neomacs-deps/winit", rev = "cb524a4ef00de5697e022f4db1789afc66ee927c" }
 # `neomacs` branch (based on the 0.12.0 release, 1bddc226).
 # hide() pins the decoration buffer scale to 1 before detaching, so Weston does
 # not reject the coalesced state with wl_surface invalid_size at scale 2 (decorated fullscreen).

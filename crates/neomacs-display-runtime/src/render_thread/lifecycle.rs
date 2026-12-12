@@ -690,7 +690,7 @@ impl RenderApp {
                     .map(|native| (&native.surface, native.surface_generation))
             },
         );
-        if self.process_commands() {
+        if self.process_commands(event_loop) {
             self.handle_exiting();
             event_loop.exit();
             return;

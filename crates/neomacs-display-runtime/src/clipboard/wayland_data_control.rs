@@ -1,17 +1,16 @@
 //! CLIPBOARD reads through the `ext-data-control-v1` protocol.
 //!
-//! Neomacs has two `wl_data_device` objects on its single Wayland
-//! connection: winit's (drag and drop) and smithay-clipboard's.  Wayland
-//! lets a client create several devices, and wlroots sends the selection to
-//! all of the focused client's devices.  Hyprland sends it only to the first
-//! device the client created, which is winit's, so smithay-clipboard's device
-//! never receives a selection offer and every read reports an empty
-//! clipboard, even while Neomacs has keyboard focus.
+//! Winit owns the only per-seat `wl_data_device`, so the native read path is
+//! the offer it snapshots on the focused seat.  That device cannot observe a
+//! selection without seat focus (#889), and some compositors route offers only
+//! to the first device a client created.  Hyprland is one: with Winit's device
+//! first, a second device would never receive an offer even while Neomacs has
+//! keyboard focus.
 //!
 //! A data-control device is not a `wl_data_device` and is not tied to
 //! keyboard focus, so it observes the selection regardless of how the
-//! compositor routes data-device offers.  The reader is used only when
-//! smithay-clipboard reports no offer; it creates one short-lived device per
+//! compositor routes data-device offers.  The reader is used only when the
+//! Winit offer is absent or retired; it creates one short-lived device per
 //! read, takes the selection the compositor sends on creation, transfers it
 //! and destroys every object it was given.
 
@@ -19,7 +18,7 @@ use super::text_policy::{TextMime, TextRead};
 
 use std::ffi::c_void;
 use std::io::{ErrorKind, Read};
-use std::os::fd::AsFd;
+use std::os::fd::{AsFd, BorrowedFd};
 use std::ptr::NonNull;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -27,6 +26,7 @@ use std::time::{Duration, Instant};
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use wayland_backend::client::{Backend, WaylandError};
 use wayland_client::globals::{BindError, GlobalListContents, registry_queue_init};
+use wayland_client::protocol::wl_callback::{self, WlCallback};
 use wayland_client::protocol::{wl_registry, wl_seat};
 use wayland_client::{
     Connection, Dispatch, EventQueue, Proxy, QueueHandle, delegate_noop, event_created_child,
@@ -44,6 +44,24 @@ struct ReaderState {
     /// Every offer introduced while the per-read device existed.
     offers: Vec<ext_data_control_offer_v1::ExtDataControlOfferV1>,
     selection: Option<ext_data_control_offer_v1::ExtDataControlOfferV1>,
+    /// The per-request sync completed, so the creation-time selection event
+    /// has already been delivered.
+    sync_done: bool,
+}
+
+impl Dispatch<WlCallback, ()> for ReaderState {
+    fn event(
+        state: &mut Self,
+        _: &WlCallback,
+        event: <WlCallback as Proxy>::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wl_callback::Event::Done { .. } = event {
+            state.sync_done = true;
+        }
+    }
 }
 
 #[derive(Default)]
@@ -107,12 +125,17 @@ impl Dispatch<ext_data_control_offer_v1::ExtDataControlOfferV1, OfferMimes> for 
     }
 }
 
-/// Wayland primary-selection manager interface bound by `smithay-clipboard`
+/// Wayland primary-selection manager interface Winit binds for native PRIMARY
 /// (`smithay-client-toolkit::primary_selection::PrimarySelectionManagerState`).
+///
+/// Production routing asks Winit's `selection_supported`; this predicate
+/// documents and tests which compositors advertise the protocol.
+#[cfg(test)]
 pub(super) const PRIMARY_SELECTION_MANAGER_INTERFACE: &str =
     "zwp_primary_selection_device_manager_v1";
 
 /// Pure registry-global predicate for primary-selection support.
+#[cfg(test)]
 pub(super) fn globals_advertise_primary_selection<'a>(
     interfaces: impl IntoIterator<Item = &'a str>,
 ) -> bool {
@@ -121,38 +144,52 @@ pub(super) fn globals_advertise_primary_selection<'a>(
         .any(|interface| interface == PRIMARY_SELECTION_MANAGER_INTERFACE)
 }
 
-/// Report whether the Wayland compositor advertises the primary-selection
-/// manager (`zwp_primary_selection_device_manager_v1`) that `smithay-clipboard`
-/// binds for native PRIMARY operations.
-///
-/// Compositors without it (such as Weston) cannot store or serve PRIMARY over
-/// Wayland; in that case `WaylandClipboard` keeps PRIMARY in process-local
-/// `PrivateSelection` state (matching GTK3 / GNU `pgtkselect.c` on the same
-/// compositor).
-///
-/// # Safety
-///
-/// `display` must be a live `wl_display` for the duration of this call.
-pub(super) unsafe fn compositor_supports_primary_selection(
-    display: NonNull<c_void>,
-) -> Result<bool, String> {
-    // SAFETY: guaranteed by the caller. A foreign backend never disconnects
-    // the display it borrows.
-    let backend = unsafe { Backend::from_foreign_display(display.as_ptr().cast()) };
-    let connection = Connection::from_backend(backend);
-    let (globals, _queue) = registry_queue_init::<ReaderState>(&connection)
-        .map_err(|err| format!("primary-selection registry probe: {err}"))?;
-    Ok(globals.contents().with_list(|list| {
-        globals_advertise_primary_selection(list.iter().map(|global| global.interface.as_str()))
-    }))
-}
-
 /// A private event queue on the shared display, bound to data-control.
+///
+/// One request is active at a time. `begin` queues the device creation and a
+/// `wl_display.sync`; the worker's poll loop then includes the connection and
+/// transfer fds and calls `advance` on readiness. Nothing here blocks: the
+/// registry handshake happens once, on the thread that constructs the reader,
+/// and every per-request step is a callback or a non-blocking pipe read.
 pub(super) struct DataControlReader {
     connection: Connection,
+    /// A clone of the connection's backend, kept so `poll_fd` can borrow it.
+    backend: Backend,
     queue: EventQueue<ReaderState>,
+    state: ReaderState,
     manager: ext_data_control_manager_v1::ExtDataControlManagerV1,
     seat: wl_seat::WlSeat,
+    request: Option<DcRequest>,
+}
+
+struct DcRequest {
+    device: ext_data_control_device_v1::ExtDataControlDeviceV1,
+    /// Done callback of the sync queued after the device was created, so the
+    /// selection event the compositor sends on creation is already delivered.
+    _sync: WlCallback,
+    deadline: Instant,
+    phase: DcPhase,
+}
+
+enum DcPhase {
+    AwaitingSelection,
+    Transfer {
+        mime: TextMime,
+        reader: std::io::PipeReader,
+        bytes: Vec<u8>,
+        last_progress: Instant,
+    },
+}
+
+/// What one `advance` call produced.
+pub(super) enum DcProgress {
+    Pending,
+    Finished(Result<TextRead, String>),
+}
+
+enum DcStep {
+    Pending,
+    Finish(Result<TextRead, String>),
 }
 
 impl DataControlReader {
@@ -176,8 +213,8 @@ impl DataControlReader {
                 Err(BindError::NotPresent | BindError::UnsupportedVersion) => return Ok(None),
             };
         // Read the first advertised seat.  Desktop compositors expose one;
-        // on a multi-seat wlroots setup this may differ from the seat
-        // smithay-clipboard last saw active.
+        // on a multi-seat wlroots setup this may differ from the seat Winit's
+        // selection devices belong to.
         let seat = globals.contents().with_list(|list| {
             list.iter()
                 .find(|global| global.interface == wl_seat::WlSeat::interface().name)
@@ -190,68 +227,197 @@ impl DataControlReader {
         let seat = globals
             .registry()
             .bind::<wl_seat::WlSeat, _, _>(seat, 1, &handle, ());
+        let backend = connection.backend();
         Ok(Some(Self {
             connection,
+            backend,
             queue,
+            state: ReaderState::default(),
             manager,
             seat,
+            request: None,
         }))
     }
 
-    /// The current CLIPBOARD selection as text, keeping "no owner" distinct
-    /// from "an owner with no readable text type".
-    pub(super) fn read_text(&mut self) -> Result<TextRead, String> {
-        let mut state = ReaderState::default();
-        let device = self
-            .manager
-            .get_data_device(&self.seat, &self.queue.handle(), ());
-        // The compositor sends the current selection when the device binds.
-        let result = self
-            .queue
-            .roundtrip(&mut state)
-            .map_err(|err| format!("data-control roundtrip: {err}"))
-            .and_then(|_| self.transfer(state.selection.as_ref()));
-        // Collect offers announced during the transfer so they are destroyed
-        // too; anything still in flight is ignored once the device is gone.
-        let _ = self.queue.dispatch_pending(&mut state);
-        for offer in state.offers.drain(..) {
-            offer.destroy();
-        }
-        device.destroy();
-        let _ = self.connection.flush();
-        result
+    /// The connection fd for the reader's poll set while a request is active.
+    pub(super) fn connection_fd(&self) -> BorrowedFd<'_> {
+        self.backend.poll_fd()
     }
 
-    fn transfer(
-        &self,
-        selection: Option<&ext_data_control_offer_v1::ExtDataControlOfferV1>,
-    ) -> Result<TextRead, String> {
-        let Some(offer) = selection else {
-            return Ok(TextRead::NoSelection);
+    /// The transfer pipe fd, once the receive request was sent.
+    pub(super) fn transfer_fd(&self) -> Option<BorrowedFd<'_>> {
+        match &self.request.as_ref()?.phase {
+            DcPhase::Transfer { reader, .. } => Some(reader.as_fd()),
+            DcPhase::AwaitingSelection => None,
+        }
+    }
+
+    pub(super) fn is_busy(&self) -> bool {
+        self.request.is_some()
+    }
+
+    /// Queue one read: create a device and a sync. The compositor sends the
+    /// current selection when the device is created, before the sync's done.
+    pub(super) fn begin(&mut self, now: Instant) -> Result<(), String> {
+        if self.request.is_some() {
+            return Err("data-control reader already has a request".to_owned());
+        }
+        self.state = ReaderState::default();
+        let handle = self.queue.handle();
+        let device = self.manager.get_data_device(&self.seat, &handle, ());
+        let sync = self.connection.display().sync(&handle, ());
+        match self.connection.flush() {
+            Ok(()) => {}
+            Err(WaylandError::Io(err)) if err.kind() == ErrorKind::WouldBlock => {}
+            Err(err) => {
+                device.destroy();
+                return Err(format!("data-control flush: {err}"));
+            }
+        }
+        self.request = Some(DcRequest {
+            device,
+            _sync: sync,
+            deadline: now + TRANSFER_TIMEOUT,
+            phase: DcPhase::AwaitingSelection,
+        });
+        Ok(())
+    }
+
+    /// Dispatch what already arrived and advance the request.
+    pub(super) fn advance(&mut self, now: Instant) -> DcProgress {
+        let Some(mut request) = self.request.take() else {
+            return DcProgress::Finished(Err("data-control reader is idle".to_owned()));
         };
-        let mime = {
-            let mimes = offer
-                .data::<OfferMimes>()
-                .map(|mimes| mimes.0.lock().unwrap_or_else(|p| p.into_inner()).clone())
-                .unwrap_or_default();
-            TextMime::choose(&mimes)
+        if now >= request.deadline {
+            return self.finish(request, Err("data-control transfer timed out".to_owned()));
+        }
+        if let Err(err) = self.queue.dispatch_pending(&mut self.state) {
+            return self.finish(request, Err(format!("data-control dispatch: {err}")));
+        }
+        if let Some(guard) = self.queue.prepare_read() {
+            let fd = guard.connection_fd();
+            let mut fds = [PollFd::new(&fd, PollFlags::IN)];
+            let timeout = Timespec {
+                tv_sec: 0,
+                tv_nsec: 0,
+            };
+            if poll(&mut fds, Some(&timeout)).is_ok_and(|ready| ready > 0) {
+                let _ = guard.read();
+                if let Err(err) = self.queue.dispatch_pending(&mut self.state) {
+                    return self.finish(request, Err(format!("data-control dispatch: {err}")));
+                }
+            }
+        }
+
+        let step = match &mut request.phase {
+            DcPhase::AwaitingSelection => {
+                if !self.state.sync_done {
+                    DcStep::Pending
+                } else if let Some(offer) = self.state.selection.clone() {
+                    let mimes = offer
+                        .data::<OfferMimes>()
+                        .map(|mimes| {
+                            mimes
+                                .0
+                                .lock()
+                                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                                .clone()
+                        })
+                        .unwrap_or_default();
+                    match TextMime::choose(&mimes) {
+                        None => DcStep::Finish(Ok(TextRead::TargetUnavailable)),
+                        Some(mime) => match self.start_transfer(&offer, mime, now) {
+                            Ok(phase) => {
+                                request.phase = phase;
+                                DcStep::Pending
+                            }
+                            Err(err) => DcStep::Finish(Err(err)),
+                        },
+                    }
+                } else {
+                    DcStep::Finish(Ok(TextRead::NoSelection))
+                }
+            }
+            DcPhase::Transfer {
+                mime,
+                reader,
+                bytes,
+                last_progress,
+            } => {
+                let mut chunk = [0_u8; 8192];
+                loop {
+                    if now.saturating_duration_since(*last_progress) >= TRANSFER_TIMEOUT {
+                        break DcStep::Finish(Err("data-control transfer timed out".to_owned()));
+                    }
+                    match reader.read(&mut chunk) {
+                        Ok(0) => {
+                            let value = mime.into_foreign_value(std::mem::take(bytes));
+                            break DcStep::Finish(Ok(TextRead::Text(value)));
+                        }
+                        Ok(n) => {
+                            bytes.extend_from_slice(&chunk[..n]);
+                            *last_progress = now;
+                        }
+                        Err(err) if err.kind() == ErrorKind::WouldBlock => break DcStep::Pending,
+                        Err(err) if err.kind() == ErrorKind::Interrupted => {}
+                        Err(err) => {
+                            break DcStep::Finish(Err(format!("data-control read: {err}")));
+                        }
+                    }
+                }
+            }
         };
-        let Some(mime) = mime else {
-            return Ok(TextRead::TargetUnavailable);
-        };
-        let (mut reader, writer) =
+
+        match step {
+            DcStep::Pending => {
+                self.request = Some(request);
+                DcProgress::Pending
+            }
+            DcStep::Finish(result) => self.finish(request, result),
+        }
+    }
+
+    fn start_transfer(
+        &mut self,
+        offer: &ext_data_control_offer_v1::ExtDataControlOfferV1,
+        mime: TextMime,
+        now: Instant,
+    ) -> Result<DcPhase, String> {
+        let (reader, writer) =
             std::io::pipe().map_err(|err| format!("data-control pipe: {err}"))?;
+        Self::set_non_blocking(reader.as_fd())?;
         offer.receive(mime.as_str().to_owned(), writer.as_fd());
         // Only the selection owner may hold the write end, or EOF never comes.
         drop(writer);
         match self.connection.flush() {
-            // A full socket sends the request later; the deadline still holds.
             Ok(()) => {}
             Err(WaylandError::Io(err)) if err.kind() == ErrorKind::WouldBlock => {}
             Err(err) => return Err(format!("data-control flush: {err}")),
         }
-        let bytes = read_to_end_before(&mut reader, Instant::now() + TRANSFER_TIMEOUT)?;
-        Ok(TextRead::Text(mime.into_foreign_value(bytes)))
+        Ok(DcPhase::Transfer {
+            mime,
+            reader,
+            bytes: Vec::new(),
+            last_progress: now,
+        })
+    }
+
+    fn set_non_blocking(fd: BorrowedFd<'_>) -> Result<(), String> {
+        let flags = rustix::fs::fcntl_getfl(fd).map_err(|err| err.to_string())?;
+        rustix::fs::fcntl_setfl(fd, flags | rustix::fs::OFlags::NONBLOCK)
+            .map_err(|err| err.to_string())
+    }
+
+    fn finish(&mut self, request: DcRequest, result: Result<TextRead, String>) -> DcProgress {
+        for offer in self.state.offers.drain(..) {
+            offer.destroy();
+        }
+        // `selection` is one of the offers; destroy each object once.
+        self.state.selection = None;
+        self.state.sync_done = false;
+        request.device.destroy();
+        let _ = self.connection.flush();
+        DcProgress::Finished(result)
     }
 }
 
@@ -262,6 +428,8 @@ impl Drop for DataControlReader {
     }
 }
 
+/// Synchronous pipe read used by the transfer-mechanics unit tests.
+#[cfg(test)]
 fn read_to_end_before(
     reader: &mut std::io::PipeReader,
     deadline: Instant,
@@ -289,7 +457,6 @@ fn read_to_end_before(
         }
     }
 }
-
 #[cfg(test)]
 #[path = "tests/wayland_data_control_test.rs"]
 mod tests;

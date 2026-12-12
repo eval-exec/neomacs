@@ -17,6 +17,8 @@ mod text_policy;
 #[cfg(target_os = "linux")]
 mod wayland_clipboard;
 #[cfg(target_os = "linux")]
+pub(crate) use wayland_clipboard::WinitWaylandClient;
+#[cfg(target_os = "linux")]
 mod wayland_data_control;
 
 const WORKER_SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(250);
@@ -36,47 +38,29 @@ enum ServiceCommand {
     Shutdown { acknowledged: Sender<()> },
 }
 
-/// A non-blocking handle to the serialized, display-owned clipboard worker.
+/// Which component owns the platform selection devices.
 ///
-/// Native clipboard calls never run on Winit's event-loop thread.  In
-/// particular, reading from a Wayland selection may wait on another client;
-/// isolating that wait keeps rendering and input responsive.
-pub(crate) struct ClipboardService {
+/// On Wayland exactly one component may bind a seat's `wl_data_device` and
+/// `zwp_primary_selection_device_v1`; a second owner never receives the
+/// compositor's selection events. Winit owns both devices for the whole
+/// process, so the clipboard service must not run a second one. It keeps only
+/// a foreign-pipe reader, and the render thread performs every store, disown
+/// and ownership query on the event loop. The other platforms have no
+/// single-owner rule, so their serialized worker stays.
+enum ClipboardRoute {
+    #[cfg(target_os = "linux")]
+    WinitWayland(std::sync::Arc<wayland_clipboard::WinitWaylandClient>),
+    Backend(BackendWorker),
+}
+
+/// The serialized native worker used on platforms without a single-owner
+/// selection device.
+struct BackendWorker {
     commands: Sender<ServiceCommand>,
     worker: Option<JoinHandle<()>>,
 }
 
-impl ClipboardService {
-    pub(crate) fn for_display(display: OwnedDisplayHandle) -> Result<Self, String> {
-        std::cfg_select! {
-            target_os = "linux" => {
-                let raw_display = display
-                    .display_handle()
-                    .map_err(|err| format!("failed to access the native display: {err}"))?
-                    .as_raw();
-                if let RawDisplayHandle::Wayland(raw_display) = raw_display {
-                    tracing::info!(
-                        "Clipboard service using the native Wayland data-device backend"
-                    );
-                    // SAFETY: WaylandClipboard owns `display`, which keeps this
-                    // wl_display alive until after `clipboard` is dropped.
-                    let clipboard = unsafe {
-                        wayland_clipboard::WaylandClipboardClient::new(
-                            raw_display.display.as_ptr(),
-                        )?
-                    };
-                    return Self::start(WaylandClipboard::new(clipboard, display));
-                }
-            }
-            _ => {
-                let _ = display;
-            }
-        }
-
-        tracing::info!("Clipboard service using the arboard platform backend");
-        Self::start(ArboardClipboard::new()?)
-    }
-
+impl BackendWorker {
     fn start(backend: impl ClipboardBackend + 'static) -> Result<Self, String> {
         let (commands, receiver) = crossbeam_channel::bounded(REQUEST_QUEUE_CAPACITY);
         let worker = std::thread::Builder::new()
@@ -89,12 +73,7 @@ impl ClipboardService {
         })
     }
 
-    #[cfg(test)]
-    fn with_backend(backend: impl ClipboardBackend + 'static) -> Self {
-        Self::start(backend).expect("clipboard worker should start")
-    }
-
-    pub(crate) fn submit(&self, command: ClipboardCommand) {
+    fn submit(&self, command: ClipboardCommand) {
         match self.commands.try_send(ServiceCommand::Request(command)) {
             Ok(()) => {}
             Err(crossbeam_channel::TrySendError::Full(ServiceCommand::Request(command))) => {
@@ -110,7 +89,7 @@ impl ClipboardService {
     }
 }
 
-impl Drop for ClipboardService {
+impl Drop for BackendWorker {
     fn drop(&mut self) {
         let Some(worker) = self.worker.take() else {
             return;
@@ -123,7 +102,7 @@ impl Drop for ClipboardService {
             Ok(()) => {}
             Err(crossbeam_channel::TrySendError::Full(_)) => {
                 // Dropping `commands` disconnects the worker after queued
-                // requests finish.  It owns the display lifetime until then.
+                // requests finish.
                 tracing::warn!("clipboard worker queue is full during shutdown; detaching it");
                 return;
             }
@@ -139,14 +118,87 @@ impl Drop for ClipboardService {
             .recv_timeout(WORKER_SHUTDOWN_TIMEOUT)
             .is_err()
         {
-            // A foreign Wayland selection owner can stall a transfer forever.
-            // Detaching is safe: the worker owns its OwnedDisplayHandle, so the
-            // native display outlives every clipboard object it may still use.
+            // A native clipboard call can stall on another process. Detaching
+            // is safe: the worker owns its platform handles.
             tracing::warn!("clipboard worker did not stop promptly; detaching it");
             return;
         }
         if worker.join().is_err() {
             tracing::warn!("clipboard worker panicked");
+        }
+    }
+}
+
+/// The display's clipboard service.
+pub(crate) struct ClipboardService {
+    route: ClipboardRoute,
+}
+
+impl ClipboardService {
+    pub(crate) fn for_display(display: OwnedDisplayHandle) -> Result<Self, String> {
+        std::cfg_select! {
+            target_os = "linux" => {
+                let raw_display = display
+                    .display_handle()
+                    .map_err(|err| format!("failed to access the native display: {err}"))?
+                    .as_raw();
+                if matches!(raw_display, RawDisplayHandle::Wayland(_)) {
+                    tracing::info!(
+                        "Clipboard service delegating Wayland selections to Winit"
+                    );
+                    let reader = wayland_clipboard::WinitWaylandClient::new(display)?;
+                    return Ok(Self {
+                        route: ClipboardRoute::WinitWayland(std::sync::Arc::new(reader)),
+                    });
+                }
+            }
+            _ => {
+                let _ = display;
+            }
+        }
+
+        tracing::info!("Clipboard service using the arboard platform backend");
+        Ok(Self {
+            route: ClipboardRoute::Backend(BackendWorker::start(ArboardClipboard::new()?)?),
+        })
+    }
+
+    /// The foreign-selection reader when Winit owns the devices.
+    ///
+    /// The reader is shared so the render thread can hold it across a command
+    /// without borrowing the service itself.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn wayland_reader(
+        &self,
+    ) -> Option<std::sync::Arc<wayland_clipboard::WinitWaylandClient>> {
+        match &self.route {
+            ClipboardRoute::WinitWayland(reader) => Some(std::sync::Arc::clone(reader)),
+            ClipboardRoute::Backend(_) => None,
+        }
+    }
+
+    /// Submit a request to the serialized worker.
+    ///
+    /// The Wayland route has no worker: its commands run on the event loop
+    /// (`render_thread::command_processing`), so reaching this method with it
+    /// is a caller bug and is rejected rather than routed to a second device.
+    pub(crate) fn submit(&self, command: ClipboardCommand) {
+        match &self.route {
+            ClipboardRoute::Backend(worker) => worker.submit(command),
+            #[cfg(target_os = "linux")]
+            ClipboardRoute::WinitWayland(_) => reject_command(
+                command,
+                "Wayland selection commands belong to the event loop".to_owned(),
+            ),
+        }
+    }
+
+    #[cfg(test)]
+    fn with_backend(backend: impl ClipboardBackend + 'static) -> Self {
+        Self {
+            route: ClipboardRoute::Backend(
+                BackendWorker::start(backend).expect("clipboard worker should start"),
+            ),
         }
     }
 }
@@ -162,10 +214,9 @@ fn run_worker(mut backend: Box<dyn ClipboardBackend>, commands: Receiver<Service
             }
             ServiceCommand::Request(command) => execute_command(backend.as_mut(), command),
             ServiceCommand::Shutdown { acknowledged } => {
-                // Acknowledgement means the native backend (including the
-                // Wayland clipboard worker) has fully stopped.
-                // If that drop stalls, ClipboardService's bounded wait will
-                // detach this thread while its OwnedDisplayHandle stays live.
+                // Acknowledgement means the native backend has fully stopped.
+                // If that drop stalls, BackendWorker's bounded wait will
+                // detach this thread.
                 drop(backend);
                 let _ = acknowledged.send(());
                 return;
@@ -248,7 +299,7 @@ pub(crate) fn reject_command(command: ClipboardCommand, error: String) {
 /// than aliasing PRIMARY to CLIPBOARD.  Consequently `OtherProcess` cannot
 /// arise for this state.  `ns-sent-selection-hooks` is also not run.
 #[derive(Debug, Default, PartialEq, Eq)]
-enum PrivateSelection {
+pub(crate) enum PrivateSelection {
     /// Nobody owns the selection: `ns-get-selection` returns nil.
     #[default]
     Vacant,
@@ -258,7 +309,7 @@ enum PrivateSelection {
 
 impl PrivateSelection {
     /// Own the selection with `text`, or disown it with `None`.
-    fn store(&mut self, text: Option<&str>) {
+    pub(crate) fn store(&mut self, text: Option<&str>) {
         *self = match text {
             Some(text) => Self::Owned(text.to_owned()),
             None => Self::Vacant,
@@ -274,12 +325,92 @@ impl PrivateSelection {
         }
     }
 
-    fn owner(&self) -> SelectionOwner {
+    pub(crate) fn owner(&self) -> SelectionOwner {
         match self {
             Self::Owned(_) => SelectionOwner::ThisProcess,
             Self::Vacant => SelectionOwner::None,
         }
     }
+
+    /// The evaluator-facing answer: the stored text, or `None` for absence.
+    pub(crate) fn load_option(&self) -> Option<SelectionValue> {
+        self.load().into_option()
+    }
+}
+
+/// The text this process stored on a Wayland selection, keyed by source token.
+///
+/// Winit owns the outgoing source and reports ownership as a
+/// [`SelectionToken`](winit::platform::wayland::SelectionToken). Text is kept
+/// per token, so a settled store that was silently rejected falls back to the
+/// accepted source's text instead of serving the rejected value. A token is
+/// served only while Winit names it as the owner, so a foreign takeover can
+/// never read a stale value; a miss falls through to the compositor's offer.
+#[cfg(target_os = "linux")]
+#[derive(Debug, Default)]
+pub(crate) struct WaylandOwnedText {
+    clipboard: OwnedSelectionText,
+    primary: OwnedSelectionText,
+}
+
+#[cfg(target_os = "linux")]
+impl WaylandOwnedText {
+    fn slot_mut(&mut self, selection: ClipboardSelection) -> &mut OwnedSelectionText {
+        match selection {
+            ClipboardSelection::Clipboard => &mut self.clipboard,
+            ClipboardSelection::Primary => &mut self.primary,
+        }
+    }
+
+    /// Remember the text stored under `token`.
+    pub(crate) fn record(
+        &mut self,
+        selection: ClipboardSelection,
+        token: winit::platform::wayland::SelectionToken,
+        text: &str,
+    ) {
+        let slot = self.slot_mut(selection);
+        slot.entries.retain(|(stored, _)| *stored != token);
+        slot.entries.push((token, text.to_owned()));
+        if slot.entries.len() > MAX_OWNED_TEXTS {
+            slot.entries.remove(0);
+        }
+    }
+
+    /// Forget every stored text after a disown.
+    pub(crate) fn clear(&mut self, selection: ClipboardSelection) {
+        self.slot_mut(selection).entries.clear();
+    }
+
+    /// The stored text for `token`, touched as most recently used.
+    pub(crate) fn text_for(
+        &mut self,
+        selection: ClipboardSelection,
+        token: winit::platform::wayland::SelectionToken,
+    ) -> Option<&str> {
+        let slot = self.slot_mut(selection);
+        let index = slot
+            .entries
+            .iter()
+            .position(|(stored, _)| *stored == token)?;
+        let entry = slot.entries.remove(index);
+        slot.entries.push(entry);
+        slot.entries.last().map(|(_, text)| text.as_str())
+    }
+}
+
+/// Bound on cached own-selection texts per selection.
+///
+/// Winit settles every store, so an owner is either the accepted source or an
+/// unresolved candidate; an LRU of eight keeps both across a burst of
+/// silently rejected stores.
+#[cfg(target_os = "linux")]
+const MAX_OWNED_TEXTS: usize = 8;
+
+#[cfg(target_os = "linux")]
+#[derive(Debug, Default)]
+struct OwnedSelectionText {
+    entries: Vec<(winit::platform::wayland::SelectionToken, String)>,
 }
 
 struct ArboardClipboard {
@@ -440,163 +571,6 @@ impl ClipboardBackend for ArboardClipboard {
                 })
             }
         }
-    }
-}
-
-#[cfg(target_os = "linux")]
-enum WaylandPrimarySelection {
-    /// The compositor advertises `zwp_primary_selection_device_manager_v1`;
-    /// delegate PRIMARY to the native Wayland primary-selection protocol.
-    Protocol,
-    /// The compositor does not advertise a Wayland primary-selection protocol
-    /// (for example Weston); keep PRIMARY in process-local state, matching
-    /// GTK3 / GNU `pgtkselect.c` on the same compositor.
-    ProcessLocal(PrivateSelection),
-}
-
-#[cfg(target_os = "linux")]
-impl WaylandPrimarySelection {
-    fn from_protocol_support(supported: bool) -> Self {
-        if supported {
-            Self::Protocol
-        } else {
-            Self::ProcessLocal(PrivateSelection::default())
-        }
-    }
-}
-
-#[cfg(target_os = "linux")]
-struct WaylandClipboard {
-    // Field order is significant: drop the protocol objects before their display.
-    clipboard: wayland_clipboard::WaylandClipboardClient,
-    primary: WaylandPrimarySelection,
-    data_control: DataControl,
-    _display_owner: OwnedDisplayHandle,
-}
-
-/// Lazily bound fallback for CLIPBOARD reads; see `wayland_data_control`.
-#[cfg(target_os = "linux")]
-enum DataControl {
-    Unbound,
-    Unavailable,
-    Bound(wayland_data_control::DataControlReader),
-}
-
-#[cfg(target_os = "linux")]
-impl WaylandClipboard {
-    fn new(
-        clipboard: wayland_clipboard::WaylandClipboardClient,
-        display: OwnedDisplayHandle,
-    ) -> Self {
-        let primary = match Self::probe_primary_selection_support(&display) {
-            Ok(true) => WaylandPrimarySelection::from_protocol_support(true),
-            Ok(false) => {
-                tracing::info!(
-                    "Wayland compositor does not advertise zwp_primary_selection_device_manager_v1; \
-                     using process-local PRIMARY selection"
-                );
-                WaylandPrimarySelection::from_protocol_support(false)
-            }
-            Err(err) => {
-                tracing::warn!(
-                    "failed to probe Wayland primary-selection support ({err}); \
-                     defaulting to protocol PRIMARY selection"
-                );
-                WaylandPrimarySelection::from_protocol_support(true)
-            }
-        };
-        Self {
-            clipboard,
-            primary,
-            data_control: DataControl::Unbound,
-            _display_owner: display,
-        }
-    }
-
-    fn probe_primary_selection_support(display: &OwnedDisplayHandle) -> Result<bool, String> {
-        let RawDisplayHandle::Wayland(raw_display) = display
-            .display_handle()
-            .map_err(|err| format!("failed to access the native display: {err}"))?
-            .as_raw()
-        else {
-            return Ok(true);
-        };
-        // SAFETY: `display` is alive for the duration of this call.
-        unsafe { wayland_data_control::compositor_supports_primary_selection(raw_display.display) }
-    }
-
-    /// The fallback's answer, or `None` when this compositor has no
-    /// data-control (or the reader could not be bound); the caller keeps
-    /// smithay's classification in that case.
-    fn data_control_text(&mut self) -> Result<Option<text_policy::TextRead>, String> {
-        if let DataControl::Unbound = self.data_control {
-            self.data_control = match self.bind_data_control() {
-                Ok(Some(reader)) => DataControl::Bound(reader),
-                Ok(None) => DataControl::Unavailable,
-                Err(err) => {
-                    tracing::warn!("clipboard data-control fallback unavailable: {err}");
-                    DataControl::Unavailable
-                }
-            };
-        }
-        match &mut self.data_control {
-            DataControl::Bound(reader) => Ok(Some(reader.read_text()?)),
-            DataControl::Unbound | DataControl::Unavailable => Ok(None),
-        }
-    }
-
-    fn bind_data_control(&self) -> Result<Option<wayland_data_control::DataControlReader>, String> {
-        let RawDisplayHandle::Wayland(raw_display) = self
-            ._display_owner
-            .display_handle()
-            .map_err(|err| format!("failed to access the native display: {err}"))?
-            .as_raw()
-        else {
-            return Ok(None);
-        };
-        // SAFETY: `_display_owner` keeps the display alive and is dropped
-        // after `data_control` (field order above).
-        unsafe { wayland_data_control::DataControlReader::connect(raw_display.display) }
-    }
-}
-
-#[cfg(target_os = "linux")]
-impl ClipboardBackend for WaylandClipboard {
-    fn set_text(
-        &mut self,
-        selection: ClipboardSelection,
-        text: Option<&str>,
-    ) -> Result<(), String> {
-        if selection == ClipboardSelection::Primary
-            && let WaylandPrimarySelection::ProcessLocal(primary) = &mut self.primary
-        {
-            primary.store(text);
-            return Ok(());
-        }
-        self.clipboard.set_text(selection, text)
-    }
-
-    fn text(&mut self, selection: ClipboardSelection) -> Result<text_policy::TextRead, String> {
-        if selection == ClipboardSelection::Primary
-            && let WaylandPrimarySelection::ProcessLocal(primary) = &self.primary
-        {
-            return Ok(primary.load());
-        }
-        // Hyprland delivers the selection only to winit's data device, so our
-        // secondary data device can report an absence while the compositor
-        // holds a selection.  Which selections may then consult the
-        // data-control fallback is `text_policy::wayland_read`'s business.
-        let native = self.clipboard.text(selection);
-        text_policy::wayland_read(selection, native, || self.data_control_text())
-    }
-
-    fn owner(&mut self, selection: ClipboardSelection) -> Result<SelectionOwner, String> {
-        if selection == ClipboardSelection::Primary
-            && let WaylandPrimarySelection::ProcessLocal(primary) = &self.primary
-        {
-            return Ok(primary.owner());
-        }
-        self.clipboard.owner(selection)
     }
 }
 

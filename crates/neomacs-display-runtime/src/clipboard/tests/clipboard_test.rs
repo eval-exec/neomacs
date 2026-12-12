@@ -329,9 +329,13 @@ fn private_selection_round_trips_owned_and_vacant_states() {
     assert_eq!(selection.owner(), SelectionOwner::None);
 }
 
+/// The render thread routes PRIMARY to [`PrivateSelection`] exactly when the
+/// compositor advertises no primary-selection protocol, as Weston does. The
+/// live Weston row exercises that routing; this row pins the registry
+/// predicate and the process-local contract.
 #[cfg(target_os = "linux")]
 #[test]
-fn wayland_primary_selection_falls_back_to_process_local_only_when_protocol_absent() {
+fn process_local_primary_contract_when_the_protocol_is_absent() {
     let weston_globals = [
         "wl_compositor",
         "wl_data_device_manager",
@@ -352,19 +356,9 @@ fn wayland_primary_selection_falls_back_to_process_local_only_when_protocol_abse
         sway_globals
     ));
 
-    assert!(matches!(
-        WaylandPrimarySelection::from_protocol_support(
-            wayland_data_control::globals_advertise_primary_selection(sway_globals)
-        ),
-        WaylandPrimarySelection::Protocol
-    ));
-    let mut primary = WaylandPrimarySelection::from_protocol_support(
-        wayland_data_control::globals_advertise_primary_selection(weston_globals),
-    );
-    let WaylandPrimarySelection::ProcessLocal(selection) = &mut primary else {
-        panic!("expected process-local fallback when primary-selection protocol is absent");
-    };
+    let mut selection = PrivateSelection::default();
     assert_eq!(selection.owner(), SelectionOwner::None);
+    assert_eq!(selection.load(), text_policy::TextRead::NoSelection);
     selection.store(Some("old"));
     assert_eq!(
         selection.load(),

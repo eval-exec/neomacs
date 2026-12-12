@@ -1,168 +1,62 @@
-//! Native Wayland `wl_data_device` + `zwp_primary_selection_device_v1`
-//! clipboard backend.
+//! Foreign Wayland selection pipe reader.
 //!
-//! Replaces `smithay-clipboard` so Neomacs matches GNU Emacs's selection
-//! semantics (`src/pgtkselect.c` + `lisp/select.el`):
-//!
-//! * when this process owns the selection (an uncancelled source is live),
-//!   reads are served locally as plain verbatim text (`SelectionValue::Decoded`)
-//!   without a pipe round-trip (`lisp/term/neo-win.el` pairs that with the
-//!   stored Lisp string to preserve text properties and `eq` identity);
-//! * foreign selections transfer raw wire bytes (`SelectionValue::ForeignBytes`)
-//!   with no Rust-side universal-newline rewriting so Lisp decodes them with
-//!   `selection-coding-system`, `next-selection-coding-system`,
-//!   `inhibit-eol-conversion`, and GNU's `decode_eol` rules (#951);
-//! * `wl_keyboard::enter` records the active seat alongside `has_focus` and
-//!   `latest_serial`, so clipboard stores work as soon as a window is focused;
-//! * both `CLIPBOARD` and `PRIMARY` support disowning (`set_selection(None)`)
-//!   and report `SelectionOwner::ThisProcess` while our source is live;
-//! * reads and writes are multiplexed non-blockingly in one poll loop with
-//!   bounded per-turn budgets, size caps, and inactivity/total timeouts, so
-//!   self-paste never deadlocks and stalled or streaming foreign owners cannot
-//!   wedge the worker or display shutdown.
+//! Winit owns the only per-seat selection devices for both
+//! `Selection::Clipboard` and `Selection::Primary`. This worker owns no
+//! Winit selection object and no event queue of its own; it starts one
+//! transfer on a [`SelectionOffer`] that the display thread snapshotted and
+//! pumps the pipe non-blockingly. When CLIPBOARD has no observable offer it
+//! falls back to the data-control protocol, driven as one more pollable source
+//! with a deadline, so no request blocks this thread.
 
-use super::text_policy::{TextMime, TextRead};
+use super::text_policy::{self, TextMime, TextRead};
 use crate::thread_comm::ClipboardSelection;
-
 use crossbeam_channel::{Receiver, Sender, TryRecvError};
-use neomacs_display_protocol::{SelectionOwner, SelectionValue};
+use neomacs_display_protocol::SelectionValue;
+use raw_window_handle::{HasDisplayHandle, RawDisplayHandle};
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
-use std::collections::HashMap;
-use std::ffi::c_void;
-use std::fs::File;
+use std::collections::VecDeque;
 use std::io::{ErrorKind, PipeReader, PipeWriter, Read, Write};
 use std::os::fd::{AsFd, BorrowedFd};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
+use winit::event_loop::OwnedDisplayHandle;
+use winit::platform::wayland::{SelectionOffer, SelectionReceiveError};
 
-use wayland_backend::client::{Backend, ObjectId, WaylandError};
-use wayland_client::protocol::{
-    wl_callback, wl_data_device, wl_data_device_manager, wl_data_offer, wl_data_source,
-    wl_keyboard, wl_pointer, wl_registry, wl_seat,
-};
-use wayland_client::{
-    Connection, Dispatch, DispatchError, EventQueue, Proxy, QueueHandle, WEnum, delegate_noop,
-    event_created_child,
-};
-use wayland_protocols::wp::primary_selection::zv1::client::{
-    zwp_primary_selection_device_manager_v1, zwp_primary_selection_device_v1,
-    zwp_primary_selection_offer_v1, zwp_primary_selection_source_v1,
-};
+use super::wayland_data_control::{DataControlReader, DcProgress};
 
 /// Inactivity timeout for a selection transfer (reset whenever bytes flow) and
-/// timeout for a single compositor `wl_display.sync` round-trip.
+/// hard wall-clock cap slightly under the Lisp side's 5 s reply timeout.
 const TRANSFER_IDLE_TIMEOUT: Duration = Duration::from_secs(3);
-
-/// Hard wall-clock cap on a single selection transfer, slightly under the Lisp
-/// side's 5 s `CLIPBOARD_REPLY_TIMEOUT` (`crates/neomacs/src/main.rs:1229`) so
-/// a trickling foreign owner returns a deterministic worker error before the
-/// caller times out.
 const MAX_TRANSFER_DURATION: Duration = Duration::from_millis(4_500);
 
-/// Maximum bytes drained from one read pipe per event-loop turn so a fast
-/// streaming foreign owner cannot starve `Command::Exit` or concurrent writes.
+/// Maximum bytes drained from one read pipe per turn so a streaming owner
+/// cannot starve command handling.
 const MAX_PUMP_BYTES_PER_TURN: usize = 256 * 1024;
 
-/// Hard size cap on a single incoming foreign selection (64 MiB).
+/// Hard size cap on one incoming foreign selection (64 MiB).
 const MAX_SELECTION_BYTES: usize = 64 * 1024 * 1024;
-
-/// Cap on concurrently retained uncancelled sources per selection so silently
-/// rejected compositor serials cannot accumulate unboundedly in memory.
-const MAX_LIVE_SOURCES: usize = 4;
 
 /// Wakeup byte written to the worker's self-pipe when a command is queued.
 const WAKE_BYTE: [u8; 1] = [1];
 
-#[derive(Default)]
-struct OfferMimes(Mutex<Vec<String>>);
+/// Bounded wait for a reader shutdown before detaching it.
+const WORKER_SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(250);
 
-impl OfferMimes {
-    fn push(&self, mime: String) {
-        self.0
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .push(mime);
-    }
+/// How often the loop wakes while a data-control request or connect is live.
+const DATA_CONTROL_TICK: Duration = Duration::from_millis(100);
 
-    fn snapshot(&self) -> Vec<String> {
-        self.0
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .clone()
-    }
-}
-
-struct SourceText {
-    text: Arc<str>,
-    /// Private per-source MIME offered alongside `TextMime::ALL` so we can
-    /// prove whether the compositor's current `selection` offer belongs to
-    /// this exact source (ruling out silently rejected `set_selection` calls,
-    /// including a rejected first store when no earlier source existed).
-    marker_mime: String,
-}
-
-struct SyncToken(u64);
-
-enum WorkerCommand {
-    Store {
+/// One request to read a selection the display thread could not serve by an
+/// offer. The worker replies with the evaluator-facing value or absence.
+pub(super) enum ReadCommand {
+    Read {
         selection: ClipboardSelection,
-        text: Option<String>,
-        reply: Sender<Result<(), String>>,
-    },
-    Load {
-        selection: ClipboardSelection,
-        reply: Sender<Result<TextRead, String>>,
-    },
-    Owner {
-        selection: ClipboardSelection,
-        reply: Sender<Result<SelectionOwner, String>>,
+        offer: Option<SelectionOffer>,
+        expires_at: Instant,
+        reply: Sender<Result<Option<SelectionValue>, String>>,
     },
     Exit,
-}
-
-enum PendingSync {
-    Store {
-        selection: ClipboardSelection,
-        candidate_id: Option<ObjectId>,
-        reply: Sender<Result<(), String>>,
-        deadline: Instant,
-    },
-    Load {
-        selection: ClipboardSelection,
-        reply: Sender<Result<TextRead, String>>,
-        deadline: Instant,
-    },
-    Owner {
-        selection: ClipboardSelection,
-        reply: Sender<Result<SelectionOwner, String>>,
-        deadline: Instant,
-    },
-}
-
-impl PendingSync {
-    fn deadline(&self) -> Instant {
-        match self {
-            Self::Store { deadline, .. }
-            | Self::Load { deadline, .. }
-            | Self::Owner { deadline, .. } => *deadline,
-        }
-    }
-
-    fn fail(self, message: &str) {
-        match self {
-            Self::Store { reply, .. } => {
-                let _ = reply.send(Err(message.to_owned()));
-            }
-            Self::Load { reply, .. } => {
-                let _ = reply.send(Err(message.to_owned()));
-            }
-            Self::Owner { reply, .. } => {
-                let _ = reply.send(Err(message.to_owned()));
-            }
-        }
-    }
 }
 
 struct ReadTransfer {
@@ -171,7 +65,7 @@ struct ReadTransfer {
     bytes: Vec<u8>,
     idle_deadline: Instant,
     hard_deadline: Instant,
-    reply: Option<Sender<Result<TextRead, String>>>,
+    reply: Option<Sender<Result<Option<SelectionValue>, String>>>,
 }
 
 impl ReadTransfer {
@@ -180,1169 +74,356 @@ impl ReadTransfer {
     }
 }
 
-struct WriteTransfer {
-    writer: File,
-    bytes: Arc<str>,
-    written: usize,
-    idle_deadline: Instant,
-    hard_deadline: Instant,
-}
-
-impl WriteTransfer {
-    fn effective_deadline(&self) -> Instant {
-        self.idle_deadline.min(self.hard_deadline)
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum TransferStep {
+enum PumpStep {
     Pending,
-    Finished,
+    Done(PumpOutcome),
 }
 
-/// Pure seat-focus tracker separated so seat serial/focus transitions are
-/// directly unit-testable without a live Wayland compositor.
-#[derive(Debug, Default)]
-struct FocusTracker {
-    has_focus: bool,
-    latest_serial: u32,
+enum PumpOutcome {
+    Complete(Vec<u8>),
+    Error(String),
 }
 
-impl FocusTracker {
-    fn on_keyboard_enter(&mut self, serial: u32) {
-        self.has_focus = true;
-        self.latest_serial = serial;
-    }
-
-    fn on_keyboard_leave(&mut self) {
-        self.has_focus = false;
-        self.latest_serial = 0;
-    }
-
-    fn on_input_serial(&mut self, serial: u32) {
-        self.latest_serial = serial;
-    }
+/// A CLIPBOARD absence waiting for the data-control fallback.
+struct FallbackRequest {
+    absence: TextRead,
+    expires_at: Instant,
+    reply: Sender<Result<Option<SelectionValue>, String>>,
 }
 
-struct SeatEntry {
-    global_name: u32,
-    seat: wl_seat::WlSeat,
-    has_keyboard_capability: bool,
-    keyboard: Option<wl_keyboard::WlKeyboard>,
-    pointer: Option<wl_pointer::WlPointer>,
-    data_device: Option<wl_data_device::WlDataDevice>,
-    primary_device: Option<zwp_primary_selection_device_v1::ZwpPrimarySelectionDeviceV1>,
-    focus: FocusTracker,
-    pending_data_offers: Vec<wl_data_offer::WlDataOffer>,
-    selection_offer: Option<wl_data_offer::WlDataOffer>,
-    drag_offer: Option<wl_data_offer::WlDataOffer>,
-    pending_primary_offers: Vec<zwp_primary_selection_offer_v1::ZwpPrimarySelectionOfferV1>,
-    primary_offer: Option<zwp_primary_selection_offer_v1::ZwpPrimarySelectionOfferV1>,
+enum DataControl {
+    Unbound,
+    Connecting(Receiver<Result<Option<DataControlReader>, String>>),
+    Unavailable,
+    Bound(DataControlReader),
 }
 
-impl SeatEntry {
-    fn new(global_name: u32, seat: wl_seat::WlSeat) -> Self {
-        Self {
-            global_name,
-            seat,
-            has_keyboard_capability: false,
-            keyboard: None,
-            pointer: None,
-            data_device: None,
-            primary_device: None,
-            focus: FocusTracker::default(),
-            pending_data_offers: Vec::new(),
-            selection_offer: None,
-            drag_offer: None,
-            pending_primary_offers: Vec::new(),
-            primary_offer: None,
-        }
-    }
-
-    fn clear_data_offers(&mut self) {
-        if let Some(offer) = self.selection_offer.take() {
-            offer.destroy();
-        }
-        if let Some(offer) = self.drag_offer.take() {
-            offer.destroy();
-        }
-        for offer in self.pending_data_offers.drain(..) {
-            offer.destroy();
-        }
-    }
-
-    fn clear_primary_offers(&mut self) {
-        if let Some(offer) = self.primary_offer.take() {
-            offer.destroy();
-        }
-        for offer in self.pending_primary_offers.drain(..) {
-            offer.destroy();
-        }
-    }
-
-    fn release_keyboard_resources(&mut self) {
-        self.has_keyboard_capability = false;
-        self.focus.on_keyboard_leave();
-        self.clear_data_offers();
-        self.clear_primary_offers();
-        if let Some(device) = self.data_device.take()
-            && device.version() >= 2
-        {
-            device.release();
-        }
-        if let Some(device) = self.primary_device.take() {
-            device.destroy();
-        }
-        if let Some(keyboard) = self.keyboard.take()
-            && keyboard.version() >= 3
-        {
-            keyboard.release();
-        }
-    }
-
-    fn release_pointer(&mut self) {
-        if let Some(pointer) = self.pointer.take()
-            && pointer.version() >= 3
-        {
-            pointer.release();
-        }
-    }
-
-    fn destroy_all(&mut self) {
-        self.release_keyboard_resources();
-        self.release_pointer();
-        if self.seat.version() >= 5 {
-            self.seat.release();
-        }
-    }
-}
-
-/// One retained Wayland selection source plus whether it survived its
-/// `wl_display.sync` round-trip as the sole active owner.
-#[derive(Debug)]
-struct LiveSource<T> {
-    source: T,
-    confirmed: bool,
-}
-
-/// Bounded list of live selection sources for one Wayland selection.
-///
-/// Invariants:
-/// * a confirmed active owner at index 0 is never evicted by unconfirmed stores;
-/// * a candidate that still sits behind an existing source after its
-///   `wl_display.sync` round-trip was silently rejected by the compositor (e.g.
-///   bad/superseded serial) and is pruned immediately so it can never shadow a
-///   future foreign paste once the live owner is cancelled.
-#[derive(Debug)]
-struct LiveSourceList<T> {
-    entries: Vec<LiveSource<T>>,
-}
-
-impl<T> Default for LiveSourceList<T> {
-    fn default() -> Self {
-        Self {
-            entries: Vec::new(),
-        }
-    }
-}
-
-impl<T: PartialEq> LiveSourceList<T> {
-    fn is_empty(&self) -> bool {
-        self.entries.is_empty()
-    }
-
-    fn push(&mut self, source: T, mut destroy: impl FnMut(T)) {
-        while self.entries.len() >= MAX_LIVE_SOURCES {
-            // Never evict a confirmed active owner at index 0; drop the oldest
-            // unconfirmed candidate instead.
-            let evict_idx = self
-                .entries
-                .iter()
-                .position(|entry| !entry.confirmed)
-                .unwrap_or(self.entries.len() - 1);
-            let evicted = self.entries.remove(evict_idx);
-            destroy(evicted.source);
-        }
-        self.entries.push(LiveSource {
-            source,
-            confirmed: false,
-        });
-    }
-
-    fn reconcile_store_sync(
-        &mut self,
-        mut matches_candidate: impl FnMut(&T) -> bool,
-        focused_offer_mimes: Option<Option<&[String]>>,
-        marker_of: impl Fn(&T) -> Option<&str>,
-        mut destroy: impl FnMut(T),
-    ) {
-        let Some(idx) = self
-            .entries
-            .iter()
-            .position(|entry| matches_candidate(&entry.source))
-        else {
-            return;
-        };
-        if let Some(offer_mimes) = focused_offer_mimes {
-            let accepted = offer_mimes.is_some_and(|mimes| {
-                marker_of(&self.entries[idx].source)
-                    .is_some_and(|marker| mimes.iter().any(|mime| mime == marker))
-            });
-            if accepted {
-                self.entries[idx].confirmed = true;
-            } else {
-                // While focused, the compositor's current selection offer does
-                // not carry this source's private marker MIME (either a foreign
-                // owner or an older own source remains active, or the selection
-                // is empty).  Prune the silently rejected candidate immediately.
-                let rejected = self.entries.remove(idx);
-                destroy(rejected.source);
-            }
-            return;
-        }
-        if idx == 0 {
-            self.entries[0].confirmed = true;
-        } else {
-            let rejected = self.entries.remove(idx);
-            destroy(rejected.source);
-        }
-    }
-
-    fn find_by_marker<'a>(
-        &'a self,
-        offer_mimes: &[String],
-        marker_of: impl Fn(&T) -> Option<&str>,
-    ) -> Option<&'a T> {
-        self.entries.iter().rev().find_map(|entry| {
-            let marker = marker_of(&entry.source)?;
-            offer_mimes
-                .iter()
-                .any(|mime| mime == marker)
-                .then_some(&entry.source)
-        })
-    }
-
-    fn on_cancelled(&mut self, cancelled: &T) -> bool {
-        if let Some(idx) = self
-            .entries
-            .iter()
-            .position(|entry| &entry.source == cancelled)
-        {
-            self.entries.remove(idx);
-            true
-        } else {
-            false
-        }
-    }
-
-    fn drain_all(&mut self, mut destroy: impl FnMut(T)) {
-        for entry in self.entries.drain(..) {
-            destroy(entry.source);
-        }
-    }
-}
-
-struct WorkerState {
-    connection: Connection,
-    qh: QueueHandle<Self>,
-    data_device_manager: Option<wl_data_device_manager::WlDataDeviceManager>,
-    primary_manager:
-        Option<zwp_primary_selection_device_manager_v1::ZwpPrimarySelectionDeviceManagerV1>,
-    seats: HashMap<ObjectId, SeatEntry>,
-    latest_seat: Option<ObjectId>,
-    clipboard_sources: LiveSourceList<wl_data_source::WlDataSource>,
-    primary_sources: LiveSourceList<zwp_primary_selection_source_v1::ZwpPrimarySelectionSourceV1>,
-    next_source_token: u64,
-    next_sync_id: u64,
-    pending_syncs: HashMap<u64, PendingSync>,
+struct ReaderState {
+    /// Bound reader before the display handle: the reader's connection borrows
+    /// the display and must be dropped first.
+    data_control: DataControl,
     active_reads: Vec<ReadTransfer>,
-    active_writes: Vec<WriteTransfer>,
-    exit: bool,
+    active_fallback: Option<FallbackRequest>,
+    deferred_fallbacks: VecDeque<FallbackRequest>,
+    /// Shared with the one-shot connector thread so the display outlives any
+    /// connection still being built.
+    display: Arc<OwnedDisplayHandle>,
 }
 
-impl WorkerState {
-    fn new(connection: Connection, qh: QueueHandle<Self>) -> Self {
-        Self {
-            connection,
-            qh,
-            data_device_manager: None,
-            primary_manager: None,
-            seats: HashMap::new(),
-            latest_seat: None,
-            clipboard_sources: LiveSourceList::default(),
-            primary_sources: LiveSourceList::default(),
-            next_source_token: 1,
-            next_sync_id: 1,
-            pending_syncs: HashMap::new(),
-            active_reads: Vec::new(),
-            active_writes: Vec::new(),
-            exit: false,
-        }
-    }
-
-    fn next_marker_mime(&mut self) -> String {
-        let token = self.next_source_token;
-        self.next_source_token = self.next_source_token.wrapping_add(1).max(1);
-        format!(
-            "application/x-neomacs-selection-owner-{}-{token}",
-            std::process::id()
-        )
-    }
-
-    /// Snapshot the current selection offer's MIME list on the active focused
-    /// seat: `None` means unfocused / unobservable; `Some(None)` means focused
-    /// with no selection owner; `Some(Some(mimes))` means focused with a live
-    /// selection offer advertising `mimes`.
-    fn focused_offer_mimes(&self, selection: ClipboardSelection) -> Option<Option<Vec<String>>> {
-        let seat = self.active_seat().ok()?;
-        let mimes = match selection {
-            ClipboardSelection::Clipboard => seat.selection_offer.as_ref().map(|offer| {
-                offer
-                    .data::<OfferMimes>()
-                    .map(OfferMimes::snapshot)
-                    .unwrap_or_default()
-            }),
-            ClipboardSelection::Primary => seat.primary_offer.as_ref().map(|offer| {
-                offer
-                    .data::<OfferMimes>()
-                    .map(OfferMimes::snapshot)
-                    .unwrap_or_default()
-            }),
-        };
-        Some(mimes)
-    }
-
-    fn ensure_seat_devices(&mut self, seat_id: &ObjectId) {
-        let Some(entry) = self.seats.get_mut(seat_id) else {
-            return;
-        };
-        if !entry.has_keyboard_capability {
-            return;
-        }
-        if entry.data_device.is_none()
-            && let Some(mgr) = &self.data_device_manager
-        {
-            entry.data_device = Some(mgr.get_data_device(&entry.seat, &self.qh, seat_id.clone()));
-        }
-        if entry.primary_device.is_none()
-            && let Some(mgr) = &self.primary_manager
-        {
-            entry.primary_device = Some(mgr.get_device(&entry.seat, &self.qh, seat_id.clone()));
-        }
-    }
-
-    fn active_seat(&self) -> Result<&SeatEntry, TextRead> {
-        if let Some(latest) = &self.latest_seat
-            && let Some(seat) = self.seats.get(latest)
-            && seat.focus.has_focus
-        {
-            return Ok(seat);
-        }
-        if let Some(seat) = self.seats.values().find(|seat| seat.focus.has_focus) {
-            return Ok(seat);
-        }
-        Err(TextRead::NotObservable)
-    }
-
-    fn queue_sync(&mut self, pending: PendingSync) {
-        let id = self.next_sync_id;
-        self.next_sync_id = self.next_sync_id.wrapping_add(1).max(1);
-        self.pending_syncs.insert(id, pending);
-        let _callback = self.connection.display().sync(&self.qh, SyncToken(id));
-    }
-
-    fn push_clipboard_source(&mut self, source: wl_data_source::WlDataSource) {
-        self.clipboard_sources.push(source, |evicted| {
-            evicted.destroy();
-        });
-    }
-
-    fn push_primary_source(
-        &mut self,
-        source: zwp_primary_selection_source_v1::ZwpPrimarySelectionSourceV1,
-    ) {
-        self.primary_sources.push(source, |evicted| {
-            evicted.destroy();
-        });
-    }
-
-    fn reconcile_store_sync(&mut self, selection: ClipboardSelection, candidate_id: &ObjectId) {
-        let offer_mimes = self.focused_offer_mimes(selection);
-        let offer_slice = offer_mimes.as_ref().map(|opt| opt.as_deref());
-        match selection {
-            ClipboardSelection::Clipboard => {
-                self.clipboard_sources.reconcile_store_sync(
-                    |source| source.id() == *candidate_id,
-                    offer_slice,
-                    |source| source.data::<SourceText>().map(|d| d.marker_mime.as_str()),
-                    |rejected| rejected.destroy(),
-                );
-            }
-            ClipboardSelection::Primary => {
-                self.primary_sources.reconcile_store_sync(
-                    |source| source.id() == *candidate_id,
-                    offer_slice,
-                    |source| source.data::<SourceText>().map(|d| d.marker_mime.as_str()),
-                    |rejected| rejected.destroy(),
-                );
-            }
-        }
-    }
-
-    /// Return our own plain text when the compositor's live selection offer on
-    /// the focused seat advertises one of our sources' private marker MIMEs
-    /// (`lisp/term/neo-win.el` pairs this with the stored Lisp string to
-    /// preserve text properties and `eq` identity).
-    ///
-    /// Checking the compositor's live offer marker proves this source is the
-    /// active selection rather than a silently rejected `set_selection`.
-    fn owned_local_text(&self, selection: ClipboardSelection) -> Option<String> {
-        let offer_mimes = self.focused_offer_mimes(selection)??;
-        match selection {
-            ClipboardSelection::Clipboard => self
-                .clipboard_sources
-                .find_by_marker(&offer_mimes, |source| {
-                    source.data::<SourceText>().map(|d| d.marker_mime.as_str())
-                })
-                .and_then(|source| source.data::<SourceText>())
-                .map(|data| data.text.as_ref().to_owned()),
-            ClipboardSelection::Primary => self
-                .primary_sources
-                .find_by_marker(&offer_mimes, |source| {
-                    source.data::<SourceText>().map(|d| d.marker_mime.as_str())
-                })
-                .and_then(|source| source.data::<SourceText>())
-                .map(|data| data.text.as_ref().to_owned()),
-        }
-    }
-
-    fn handle_store(
+impl ReaderState {
+    fn handle_read(
         &mut self,
         selection: ClipboardSelection,
-        text: Option<String>,
-        reply: Sender<Result<(), String>>,
+        offer: Option<SelectionOffer>,
+        expires_at: Instant,
+        reply: Sender<Result<Option<SelectionValue>, String>>,
     ) {
-        let Ok(seat) = self.active_seat() else {
-            if text.is_none() {
-                self.destroy_sources(selection);
-            }
-            // Wayland forbids claiming a selection without seat focus. Match
-            // previous non-erroring behaviour when unfocused so startup or
-            // background Lisp kills do not signal.
-            let _ = reply.send(Ok(()));
+        if Instant::now() >= expires_at {
+            let _ = reply.send(Err("clipboard request expired before execution".to_owned()));
+            return;
+        }
+        let absence = match &offer {
+            None => Some(TextRead::NotObservable),
+            Some(offer) if !offer.is_alive() => Some(TextRead::NotObservable),
+            Some(_) => None,
+        };
+        if let Some(absence) = absence {
+            self.queue_fallback(selection, absence, expires_at, reply);
+            return;
+        }
+        let offer = offer.expect("offer checked above");
+        let Some(mime) = TextMime::choose(offer.mime_types()) else {
+            self.queue_fallback(selection, TextRead::TargetUnavailable, expires_at, reply);
             return;
         };
-        let serial = seat.focus.latest_serial;
-        let seat_id = seat.seat.id();
-
-        match (selection, text) {
-            (ClipboardSelection::Clipboard, Some(text)) => {
-                let Some(mgr) = self.data_device_manager.clone() else {
-                    let _ = reply.send(Err(
-                        "Wayland compositor does not advertise wl_data_device_manager".to_owned(),
-                    ));
-                    return;
-                };
-                let Some(device) = self
-                    .seats
-                    .get(&seat_id)
-                    .and_then(|seat| seat.data_device.clone())
-                else {
-                    let _ = reply.send(Err("Wayland seat has no wl_data_device".to_owned()));
-                    return;
-                };
-                let text: Arc<str> = Arc::from(text);
-                let marker_mime = self.next_marker_mime();
-                let source = mgr.create_data_source(
-                    &self.qh,
-                    SourceText {
-                        text,
-                        marker_mime: marker_mime.clone(),
-                    },
-                );
-                for mime in TextMime::ALL {
-                    source.offer(mime.as_str().to_owned());
-                }
-                source.offer(marker_mime);
-                let candidate_id = source.id();
-                device.set_selection(Some(&source), serial);
-                self.push_clipboard_source(source);
-                self.queue_sync(PendingSync::Store {
-                    selection: ClipboardSelection::Clipboard,
-                    candidate_id: Some(candidate_id),
-                    reply,
-                    deadline: Instant::now() + TRANSFER_IDLE_TIMEOUT,
-                });
-            }
-            (ClipboardSelection::Clipboard, None) => {
-                if let Some(device) = self
-                    .seats
-                    .get(&seat_id)
-                    .and_then(|seat| seat.data_device.as_ref())
-                {
-                    device.set_selection(None, serial);
-                }
-                self.destroy_sources(ClipboardSelection::Clipboard);
-                self.queue_sync(PendingSync::Store {
-                    selection: ClipboardSelection::Clipboard,
-                    candidate_id: None,
-                    reply,
-                    deadline: Instant::now() + TRANSFER_IDLE_TIMEOUT,
-                });
-            }
-            (ClipboardSelection::Primary, Some(text)) => {
-                let Some(mgr) = self.primary_manager.clone() else {
-                    let _ = reply.send(Err(
-                        "Wayland compositor does not advertise zwp_primary_selection_device_manager_v1"
-                            .to_owned(),
-                    ));
-                    return;
-                };
-                let Some(device) = self
-                    .seats
-                    .get(&seat_id)
-                    .and_then(|seat| seat.primary_device.clone())
-                else {
-                    let _ = reply.send(Err(
-                        "Wayland seat has no primary-selection device".to_owned()
-                    ));
-                    return;
-                };
-                let text: Arc<str> = Arc::from(text);
-                let marker_mime = self.next_marker_mime();
-                let source = mgr.create_source(
-                    &self.qh,
-                    SourceText {
-                        text,
-                        marker_mime: marker_mime.clone(),
-                    },
-                );
-                for mime in TextMime::ALL {
-                    source.offer(mime.as_str().to_owned());
-                }
-                source.offer(marker_mime);
-                let candidate_id = source.id();
-                device.set_selection(Some(&source), serial);
-                self.push_primary_source(source);
-                self.queue_sync(PendingSync::Store {
-                    selection: ClipboardSelection::Primary,
-                    candidate_id: Some(candidate_id),
-                    reply,
-                    deadline: Instant::now() + TRANSFER_IDLE_TIMEOUT,
-                });
-            }
-            (ClipboardSelection::Primary, None) => {
-                if let Some(device) = self
-                    .seats
-                    .get(&seat_id)
-                    .and_then(|seat| seat.primary_device.as_ref())
-                {
-                    device.set_selection(None, serial);
-                }
-                self.destroy_sources(ClipboardSelection::Primary);
-                self.queue_sync(PendingSync::Store {
-                    selection: ClipboardSelection::Primary,
-                    candidate_id: None,
-                    reply,
-                    deadline: Instant::now() + TRANSFER_IDLE_TIMEOUT,
-                });
-            }
-        }
-    }
-
-    fn destroy_sources(&mut self, selection: ClipboardSelection) {
-        match selection {
-            ClipboardSelection::Clipboard => {
-                self.clipboard_sources.drain_all(|source| source.destroy());
-            }
-            ClipboardSelection::Primary => {
-                self.primary_sources.drain_all(|source| source.destroy());
-            }
-        }
-    }
-
-    fn start_load(
-        &mut self,
-        selection: ClipboardSelection,
-        reply: Sender<Result<TextRead, String>>,
-    ) {
-        // Because `Load` ran a `wl_display.sync` round-trip first, any
-        // compositor `cancelled` event for a selection taken by another client
-        // has already been dispatched.  If our own source is still live, serve
-        // its verbatim text locally without a pipe transfer.
-        if let Some(local) = self.owned_local_text(selection) {
-            let _ = reply.send(Ok(TextRead::Text(SelectionValue::Decoded(local))));
-            return;
-        }
-
-        let seat = match self.active_seat() {
-            Ok(seat) => seat,
-            Err(absence) => {
-                let _ = reply.send(Ok(absence));
+        let (reader, writer) = match std::io::pipe() {
+            Ok(pair) => pair,
+            Err(err) => {
+                let _ = reply.send(Err(format!("Wayland selection pipe: {err}")));
                 return;
             }
         };
-
-        let (reader, mime) = match selection {
-            ClipboardSelection::Clipboard => {
-                if self.data_device_manager.is_none() || seat.data_device.is_none() {
-                    let _ = reply.send(Err("Wayland CLIPBOARD is not supported".to_owned()));
-                    return;
-                }
-                let Some(offer) = &seat.selection_offer else {
-                    let _ = reply.send(Ok(TextRead::NoSelection));
-                    return;
-                };
-                let mimes = offer
-                    .data::<OfferMimes>()
-                    .map(OfferMimes::snapshot)
-                    .unwrap_or_default();
-                let Some(mime) = TextMime::choose(&mimes) else {
-                    let _ = reply.send(Ok(TextRead::TargetUnavailable));
-                    return;
-                };
-                let (reader, writer) = match std::io::pipe() {
-                    Ok(pair) => pair,
-                    Err(err) => {
-                        let _ = reply.send(Err(format!("Wayland clipboard pipe: {err}")));
-                        return;
-                    }
-                };
-                offer.receive(mime.as_str().to_owned(), writer.as_fd());
-                // Only the selection owner may hold the write end, or EOF never arrives.
-                drop(writer);
-                (reader, mime)
-            }
-            ClipboardSelection::Primary => {
-                if self.primary_manager.is_none() || seat.primary_device.is_none() {
-                    let _ = reply.send(Err("Wayland PRIMARY is not supported".to_owned()));
-                    return;
-                }
-                let Some(offer) = &seat.primary_offer else {
-                    let _ = reply.send(Ok(TextRead::NoSelection));
-                    return;
-                };
-                let mimes = offer
-                    .data::<OfferMimes>()
-                    .map(OfferMimes::snapshot)
-                    .unwrap_or_default();
-                let Some(mime) = TextMime::choose(&mimes) else {
-                    let _ = reply.send(Ok(TextRead::TargetUnavailable));
-                    return;
-                };
-                let (reader, writer) = match std::io::pipe() {
-                    Ok(pair) => pair,
-                    Err(err) => {
-                        let _ = reply.send(Err(format!("Wayland primary-selection pipe: {err}")));
-                        return;
-                    }
-                };
-                offer.receive(mime.as_str().to_owned(), writer.as_fd());
-                drop(writer);
-                (reader, mime)
-            }
-        };
-
         if let Err(err) = set_non_blocking(reader.as_fd()) {
-            let _ = reply.send(Err(format!("Wayland clipboard nonblocking read: {err}")));
+            let _ = reply.send(Err(format!("Wayland selection reader: {err}")));
             return;
         }
-        let now = Instant::now();
-        self.active_reads.push(ReadTransfer {
-            reader,
-            mime,
-            bytes: Vec::new(),
-            idle_deadline: now + TRANSFER_IDLE_TIMEOUT,
-            hard_deadline: now + MAX_TRANSFER_DURATION,
-            reply: Some(reply),
-        });
+        let writer: std::os::fd::OwnedFd = writer.into();
+        match offer.start_receive(mime.as_str(), writer) {
+            Ok(()) => {
+                let now = Instant::now();
+                self.active_reads.push(ReadTransfer {
+                    reader,
+                    mime,
+                    bytes: Vec::new(),
+                    idle_deadline: now + TRANSFER_IDLE_TIMEOUT,
+                    hard_deadline: now + MAX_TRANSFER_DURATION,
+                    reply: Some(reply),
+                });
+            }
+            Err(SelectionReceiveError::Retired) => {
+                self.queue_fallback(selection, TextRead::NotObservable, expires_at, reply);
+            }
+            Err(err) => {
+                let _ = reply.send(Err(format!("Wayland selection receive: {err}")));
+            }
+        }
     }
 
-    /// Wayland selection ownership classification.
-    ///
-    /// When a focused seat has a live selection offer, match its advertised
-    /// MIMEs against our sources' private per-source marker MIMEs so a silently
-    /// rejected `set_selection` (even a first store with no earlier source) can
-    /// never be mistaken for `ThisProcess`.  When unfocused, fall back to
-    /// `Unknown` unless a live uncancelled source exists.
-    fn current_owner(&self, selection: ClipboardSelection) -> SelectionOwner {
-        if let Some(offer_opt) = self.focused_offer_mimes(selection) {
-            return match offer_opt {
-                None => SelectionOwner::None,
-                Some(mimes) => {
-                    let is_ours = match selection {
-                        ClipboardSelection::Clipboard => self
-                            .clipboard_sources
-                            .find_by_marker(&mimes, |source| {
-                                source.data::<SourceText>().map(|d| d.marker_mime.as_str())
-                            })
-                            .is_some(),
-                        ClipboardSelection::Primary => self
-                            .primary_sources
-                            .find_by_marker(&mimes, |source| {
-                                source.data::<SourceText>().map(|d| d.marker_mime.as_str())
-                            })
-                            .is_some(),
-                    };
-                    if is_ours {
-                        SelectionOwner::ThisProcess
-                    } else {
-                        SelectionOwner::OtherProcess
-                    }
-                }
-            };
+    /// Hand the absence to the data-control fallback, or answer it when the
+    /// fallback cannot help.
+    fn queue_fallback(
+        &mut self,
+        selection: ClipboardSelection,
+        absence: TextRead,
+        expires_at: Instant,
+        reply: Sender<Result<Option<SelectionValue>, String>>,
+    ) {
+        if selection == ClipboardSelection::Primary {
+            // Data-control speaks CLIPBOARD only.
+            self.reply_absence(selection, absence, reply, Ok(None));
+            return;
         }
-        let owns_source = match selection {
-            ClipboardSelection::Clipboard => !self.clipboard_sources.is_empty(),
-            ClipboardSelection::Primary => !self.primary_sources.is_empty(),
+        let request = FallbackRequest {
+            absence,
+            expires_at,
+            reply,
         };
-        if owns_source {
-            SelectionOwner::ThisProcess
-        } else {
-            SelectionOwner::Unknown
+        match &self.data_control {
+            DataControl::Unavailable => self.reply_absence(
+                selection,
+                request.absence,
+                request.reply,
+                Err("data-control is unavailable".to_owned()),
+            ),
+            DataControl::Unbound => {
+                self.data_control = match spawn_data_control_connector(Arc::clone(&self.display)) {
+                    Ok(receiver) => DataControl::Connecting(receiver),
+                    Err(err) => {
+                        tracing::warn!("clipboard data-control fallback unavailable: {err}");
+                        DataControl::Unavailable
+                    }
+                };
+                self.deferred_fallbacks.push_back(request);
+            }
+            DataControl::Connecting(_) => self.deferred_fallbacks.push_back(request),
+            DataControl::Bound(reader) => {
+                if reader.is_busy() {
+                    self.deferred_fallbacks.push_back(request);
+                } else {
+                    self.start_fallback(request);
+                }
+            }
         }
     }
 
-    fn start_write(&mut self, bytes: Arc<str>, fd: std::os::fd::OwnedFd, mime: &str) {
-        if mime.parse::<TextMime>().is_err() {
+    fn start_fallback(&mut self, request: FallbackRequest) {
+        let DataControl::Bound(reader) = &mut self.data_control else {
+            self.deferred_fallbacks.push_back(request);
+            return;
+        };
+        if Instant::now() >= request.expires_at {
+            self.reply_absence(
+                ClipboardSelection::Clipboard,
+                request.absence,
+                request.reply,
+                Err("clipboard request expired before execution".to_owned()),
+            );
             return;
         }
-        if bytes.is_empty() {
-            // Drop `fd` immediately so the requestor receives EOF for "".
-            return;
+        match reader.begin(Instant::now()) {
+            Ok(()) => self.active_fallback = Some(request),
+            Err(err) => self.reply_absence(
+                ClipboardSelection::Clipboard,
+                request.absence,
+                request.reply,
+                Err(err),
+            ),
         }
-        let writer = File::from(fd);
-        if set_non_blocking(writer.as_fd()).is_err() {
-            return;
+    }
+
+    fn reply_absence(
+        &self,
+        selection: ClipboardSelection,
+        absence: TextRead,
+        reply: Sender<Result<Option<SelectionValue>, String>>,
+        data_control: Result<Option<TextRead>, String>,
+    ) {
+        let result = text_policy::wayland_read(selection, Ok(absence), || data_control);
+        let _ = reply.send(result.map(TextRead::into_option));
+    }
+
+    /// Poll the connector thread and advance one data-control request.
+    fn advance_data_control(&mut self, now: Instant) {
+        if let DataControl::Connecting(receiver) = &self.data_control {
+            match receiver.try_recv() {
+                Ok(result) => {
+                    self.data_control = match result {
+                        Ok(Some(reader)) => DataControl::Bound(reader),
+                        Ok(None) => DataControl::Unavailable,
+                        Err(err) => {
+                            tracing::warn!("clipboard data-control fallback unavailable: {err}");
+                            DataControl::Unavailable
+                        }
+                    };
+                }
+                Err(TryRecvError::Empty) => {}
+                Err(TryRecvError::Disconnected) => {
+                    tracing::warn!("clipboard data-control connector stopped");
+                    self.data_control = DataControl::Unavailable;
+                }
+            }
         }
-        let now = Instant::now();
-        self.active_writes.push(WriteTransfer {
-            writer,
-            bytes,
-            written: 0,
-            idle_deadline: now + TRANSFER_IDLE_TIMEOUT,
-            hard_deadline: now + MAX_TRANSFER_DURATION,
-        });
+
+        if matches!(self.data_control, DataControl::Unavailable) {
+            while let Some(request) = self.deferred_fallbacks.pop_front() {
+                self.reply_absence(
+                    ClipboardSelection::Clipboard,
+                    request.absence,
+                    request.reply,
+                    Err("data-control is unavailable".to_owned()),
+                );
+            }
+        }
+
+        let finished = match (&mut self.data_control, self.active_fallback.is_some()) {
+            (DataControl::Bound(reader), true) => match reader.advance(now) {
+                DcProgress::Pending => None,
+                DcProgress::Finished(result) => Some(result),
+            },
+            _ => None,
+        };
+        if let Some(result) = finished
+            && let Some(request) = self.active_fallback.take()
+        {
+            self.reply_absence(
+                ClipboardSelection::Clipboard,
+                request.absence,
+                request.reply,
+                result.map(Some),
+            );
+        }
+
+        if self.active_fallback.is_none()
+            && let Some(request) = self.deferred_fallbacks.pop_front()
+        {
+            self.start_fallback(request);
+        }
+    }
+
+    fn pump(&mut self, now: Instant) {
+        let mut finished = Vec::new();
+        let mut index = 0;
+        while index < self.active_reads.len() {
+            match pump_read(&mut self.active_reads[index], now) {
+                PumpStep::Pending => index += 1,
+                PumpStep::Done(outcome) => {
+                    finished.push((self.active_reads.swap_remove(index), outcome));
+                }
+            }
+        }
+        for (transfer, outcome) in finished {
+            let Some(reply) = transfer.reply else {
+                continue;
+            };
+            match outcome {
+                PumpOutcome::Complete(bytes) => {
+                    let value = transfer.mime.into_foreign_value(bytes);
+                    let _ = reply.send(Ok(Some(value)));
+                }
+                PumpOutcome::Error(err) => {
+                    let _ = reply.send(Err(err));
+                }
+            }
+        }
     }
 
     fn earliest_deadline(&self) -> Option<Instant> {
         self.active_reads
             .iter()
             .map(ReadTransfer::effective_deadline)
-            .chain(
-                self.active_writes
-                    .iter()
-                    .map(WriteTransfer::effective_deadline),
-            )
-            .chain(self.pending_syncs.values().map(PendingSync::deadline))
             .min()
     }
 
-    fn expire_timed_out_syncs(&mut self, now: Instant) {
-        let expired_ids: Vec<u64> = self
-            .pending_syncs
-            .iter()
-            .filter_map(|(id, sync)| (sync.deadline() <= now).then_some(*id))
-            .collect();
-        for id in expired_ids {
-            if let Some(sync) = self.pending_syncs.remove(&id) {
-                sync.fail("Wayland clipboard sync timed out");
-            }
-        }
-    }
-
-    fn shutdown_cleanup(&mut self, reason: &str) {
-        for (_, sync) in self.pending_syncs.drain() {
-            sync.fail(reason);
-        }
+    fn shutdown(&mut self, reason: &str) {
         for mut read in self.active_reads.drain(..) {
             if let Some(reply) = read.reply.take() {
                 let _ = reply.send(Err(reason.to_owned()));
             }
         }
-        self.active_writes.clear();
-        self.destroy_sources(ClipboardSelection::Clipboard);
-        self.destroy_sources(ClipboardSelection::Primary);
-        for (_, mut seat) in self.seats.drain() {
-            seat.destroy_all();
+        if let Some(request) = self.active_fallback.take() {
+            let _ = request.reply.send(Err(reason.to_owned()));
         }
-        if let Some(mgr) = self.primary_manager.take() {
-            mgr.destroy();
-        }
-        self.data_device_manager = None;
-        let _ = self.connection.flush();
-    }
-}
-
-impl Dispatch<wl_registry::WlRegistry, ()> for WorkerState {
-    fn event(
-        state: &mut Self,
-        registry: &wl_registry::WlRegistry,
-        event: wl_registry::Event,
-        _: &(),
-        _: &Connection,
-        qh: &QueueHandle<Self>,
-    ) {
-        match event {
-            wl_registry::Event::Global {
-                name,
-                interface,
-                version,
-            } => {
-                if interface == wl_data_device_manager::WlDataDeviceManager::interface().name
-                    && state.data_device_manager.is_none()
-                {
-                    let mgr = registry.bind::<wl_data_device_manager::WlDataDeviceManager, _, _>(
-                        name,
-                        version.min(3),
-                        qh,
-                        (),
-                    );
-                    state.data_device_manager = Some(mgr);
-                    let seat_ids: Vec<ObjectId> = state.seats.keys().cloned().collect();
-                    for seat_id in seat_ids {
-                        state.ensure_seat_devices(&seat_id);
-                    }
-                } else if interface
-                    == zwp_primary_selection_device_manager_v1::ZwpPrimarySelectionDeviceManagerV1::interface()
-                        .name
-                    && state.primary_manager.is_none()
-                {
-                    let mgr = registry.bind::<
-                        zwp_primary_selection_device_manager_v1::ZwpPrimarySelectionDeviceManagerV1,
-                        _,
-                        _,
-                    >(name, version.min(1), qh, ());
-                    state.primary_manager = Some(mgr);
-                    let seat_ids: Vec<ObjectId> = state.seats.keys().cloned().collect();
-                    for seat_id in seat_ids {
-                        state.ensure_seat_devices(&seat_id);
-                    }
-                } else if interface == wl_seat::WlSeat::interface().name {
-                    let seat = registry.bind::<wl_seat::WlSeat, _, _>(name, version.min(5), qh, ());
-                    let seat_id = seat.id();
-                    state.seats.insert(seat_id, SeatEntry::new(name, seat));
-                }
-            }
-            wl_registry::Event::GlobalRemove { name } => {
-                let removed_id = state
-                    .seats
-                    .iter()
-                    .find_map(|(id, entry)| (entry.global_name == name).then(|| id.clone()));
-                if let Some(seat_id) = removed_id {
-                    if let Some(mut seat) = state.seats.remove(&seat_id) {
-                        seat.destroy_all();
-                    }
-                    if state.latest_seat.as_ref() == Some(&seat_id) {
-                        state.latest_seat = None;
-                    }
-                }
-            }
-            _ => {}
+        for request in self.deferred_fallbacks.drain(..) {
+            let _ = request.reply.send(Err(reason.to_owned()));
         }
     }
 }
 
-delegate_noop!(WorkerState: ignore wl_data_device_manager::WlDataDeviceManager);
-delegate_noop!(
-    WorkerState: ignore zwp_primary_selection_device_manager_v1::ZwpPrimarySelectionDeviceManagerV1
-);
-
-impl Dispatch<wl_callback::WlCallback, SyncToken> for WorkerState {
-    fn event(
-        state: &mut Self,
-        _: &wl_callback::WlCallback,
-        event: wl_callback::Event,
-        token: &SyncToken,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-        if let wl_callback::Event::Done { .. } = event
-            && let Some(pending) = state.pending_syncs.remove(&token.0)
-        {
-            match pending {
-                PendingSync::Store {
-                    selection,
-                    candidate_id,
-                    reply,
-                    ..
-                } => {
-                    if let Some(candidate_id) = candidate_id {
-                        state.reconcile_store_sync(selection, &candidate_id);
-                    }
-                    let _ = reply.send(Ok(()));
-                }
-                PendingSync::Load {
-                    selection, reply, ..
-                } => {
-                    state.start_load(selection, reply);
-                }
-                PendingSync::Owner {
-                    selection, reply, ..
-                } => {
-                    let _ = reply.send(Ok(state.current_owner(selection)));
-                }
-            }
-        }
-    }
+fn spawn_data_control_connector(
+    display: Arc<OwnedDisplayHandle>,
+) -> Result<Receiver<Result<Option<DataControlReader>, String>>, String> {
+    let (sender, receiver) = crossbeam_channel::bounded(1);
+    std::thread::Builder::new()
+        .name("neomacs-dc-connect".to_owned())
+        .spawn(move || {
+            let result = (|| {
+                let RawDisplayHandle::Wayland(raw_display) = display
+                    .display_handle()
+                    .map_err(|err| format!("failed to access the native display: {err}"))?
+                    .as_raw()
+                else {
+                    return Ok(None);
+                };
+                // SAFETY: `display` keeps the wl_display alive for the whole
+                // connect; the shared Arc covers a detached worker too.
+                unsafe { DataControlReader::connect(raw_display.display) }
+            })();
+            let _ = sender.send(result);
+        })
+        .map_err(|err| format!("failed to start the data-control connector: {err}"))?;
+    Ok(receiver)
 }
 
-impl Dispatch<wl_seat::WlSeat, ()> for WorkerState {
-    fn event(
-        state: &mut Self,
-        seat: &wl_seat::WlSeat,
-        event: wl_seat::Event,
-        _: &(),
-        _: &Connection,
-        qh: &QueueHandle<Self>,
-    ) {
-        let wl_seat::Event::Capabilities {
-            capabilities: WEnum::Value(caps),
-        } = event
-        else {
-            return;
-        };
-        let seat_id = seat.id();
-        let Some(entry) = state.seats.get_mut(&seat_id) else {
-            return;
-        };
-        if caps.contains(wl_seat::Capability::Keyboard) {
-            entry.has_keyboard_capability = true;
-            if entry.keyboard.is_none() {
-                entry.keyboard = Some(entry.seat.get_keyboard(qh, seat_id.clone()));
-            }
-            state.ensure_seat_devices(&seat_id);
-        } else {
-            entry.release_keyboard_resources();
+fn pump_read(transfer: &mut ReadTransfer, now: Instant) -> PumpStep {
+    let mut chunk = [0_u8; 8192];
+    let mut read_this_turn = 0usize;
+    loop {
+        if now >= transfer.hard_deadline {
+            return PumpStep::Done(PumpOutcome::Error(
+                "Wayland selection transfer timed out".to_owned(),
+            ));
         }
-        if let Some(entry) = state.seats.get_mut(&seat_id) {
-            if caps.contains(wl_seat::Capability::Pointer) {
-                if entry.pointer.is_none() {
-                    entry.pointer = Some(entry.seat.get_pointer(qh, seat_id.clone()));
+        if read_this_turn >= MAX_PUMP_BYTES_PER_TURN {
+            return PumpStep::Pending;
+        }
+        match transfer.reader.read(&mut chunk) {
+            Ok(0) => {
+                return PumpStep::Done(PumpOutcome::Complete(std::mem::take(&mut transfer.bytes)));
+            }
+            Ok(n) => {
+                if transfer.bytes.len().saturating_add(n) > MAX_SELECTION_BYTES {
+                    return PumpStep::Done(PumpOutcome::Error(
+                        "Wayland selection transfer exceeded size limit".to_owned(),
+                    ));
                 }
-            } else {
-                entry.release_pointer();
+                transfer.bytes.extend_from_slice(&chunk[..n]);
+                read_this_turn += n;
+                transfer.idle_deadline = now + TRANSFER_IDLE_TIMEOUT;
             }
-        }
-    }
-}
-
-impl Dispatch<wl_keyboard::WlKeyboard, ObjectId> for WorkerState {
-    fn event(
-        state: &mut Self,
-        _: &wl_keyboard::WlKeyboard,
-        event: wl_keyboard::Event,
-        seat_id: &ObjectId,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-        let Some(seat) = state.seats.get_mut(seat_id) else {
-            return;
-        };
-        match event {
-            wl_keyboard::Event::Enter { serial, .. } => {
-                seat.focus.on_keyboard_enter(serial);
-                state.latest_seat = Some(seat_id.clone());
-            }
-            wl_keyboard::Event::Leave { .. } => {
-                seat.focus.on_keyboard_leave();
-            }
-            wl_keyboard::Event::Key { serial, .. }
-            | wl_keyboard::Event::Modifiers { serial, .. } => {
-                seat.focus.on_input_serial(serial);
-                state.latest_seat = Some(seat_id.clone());
-            }
-            _ => {}
-        }
-    }
-}
-
-impl Dispatch<wl_pointer::WlPointer, ObjectId> for WorkerState {
-    fn event(
-        state: &mut Self,
-        _: &wl_pointer::WlPointer,
-        event: wl_pointer::Event,
-        seat_id: &ObjectId,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-        let Some(seat) = state.seats.get_mut(seat_id) else {
-            return;
-        };
-        match event {
-            wl_pointer::Event::Button { serial, .. } | wl_pointer::Event::Enter { serial, .. } => {
-                seat.focus.on_input_serial(serial);
-                state.latest_seat = Some(seat_id.clone());
-            }
-            _ => {}
-        }
-    }
-}
-
-impl Dispatch<wl_data_device::WlDataDevice, ObjectId> for WorkerState {
-    fn event(
-        state: &mut Self,
-        _: &wl_data_device::WlDataDevice,
-        event: wl_data_device::Event,
-        seat_id: &ObjectId,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-        let Some(seat) = state.seats.get_mut(seat_id) else {
-            return;
-        };
-        match event {
-            wl_data_device::Event::DataOffer { id } => {
-                seat.pending_data_offers.push(id);
-            }
-            wl_data_device::Event::Enter { id, .. } => {
-                if let Some(old) = seat.drag_offer.take() {
-                    old.destroy();
+            Err(err) if err.kind() == ErrorKind::Interrupted => continue,
+            Err(err) if err.kind() == ErrorKind::WouldBlock => {
+                if now >= transfer.effective_deadline() {
+                    return PumpStep::Done(PumpOutcome::Error(
+                        "Wayland selection transfer timed out".to_owned(),
+                    ));
                 }
-                if let Some(offer) = id {
-                    seat.pending_data_offers.retain(|pending| pending != &offer);
-                    seat.drag_offer = Some(offer);
-                }
+                return PumpStep::Pending;
             }
-            wl_data_device::Event::Leave => {
-                if let Some(old) = seat.drag_offer.take() {
-                    old.destroy();
-                }
+            Err(err) => {
+                return PumpStep::Done(PumpOutcome::Error(format!(
+                    "Wayland selection read: {err}"
+                )));
             }
-            wl_data_device::Event::Selection { id } => {
-                if let Some(old) = seat.selection_offer.take() {
-                    old.destroy();
-                }
-                if let Some(offer) = id {
-                    seat.pending_data_offers.retain(|pending| pending != &offer);
-                    seat.selection_offer = Some(offer);
-                }
-            }
-            _ => {}
-        }
-    }
-
-    event_created_child!(WorkerState, wl_data_device::WlDataDevice, [
-        wl_data_device::EVT_DATA_OFFER_OPCODE => (wl_data_offer::WlDataOffer, OfferMimes::default()),
-    ]);
-}
-
-impl Dispatch<wl_data_offer::WlDataOffer, OfferMimes> for WorkerState {
-    fn event(
-        _: &mut Self,
-        _: &wl_data_offer::WlDataOffer,
-        event: wl_data_offer::Event,
-        mimes: &OfferMimes,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-        if let wl_data_offer::Event::Offer { mime_type } = event {
-            mimes.push(mime_type);
-        }
-    }
-}
-
-impl Dispatch<wl_data_source::WlDataSource, SourceText> for WorkerState {
-    fn event(
-        state: &mut Self,
-        source: &wl_data_source::WlDataSource,
-        event: wl_data_source::Event,
-        data: &SourceText,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-        match event {
-            wl_data_source::Event::Send { mime_type, fd } => {
-                state.start_write(Arc::clone(&data.text), fd, &mime_type);
-            }
-            wl_data_source::Event::Cancelled => {
-                state.clipboard_sources.on_cancelled(source);
-                source.destroy();
-            }
-            _ => {}
-        }
-    }
-}
-
-impl Dispatch<zwp_primary_selection_device_v1::ZwpPrimarySelectionDeviceV1, ObjectId>
-    for WorkerState
-{
-    fn event(
-        state: &mut Self,
-        _: &zwp_primary_selection_device_v1::ZwpPrimarySelectionDeviceV1,
-        event: zwp_primary_selection_device_v1::Event,
-        seat_id: &ObjectId,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-        let Some(seat) = state.seats.get_mut(seat_id) else {
-            return;
-        };
-        match event {
-            zwp_primary_selection_device_v1::Event::DataOffer { offer } => {
-                seat.pending_primary_offers.push(offer);
-            }
-            zwp_primary_selection_device_v1::Event::Selection { id } => {
-                if let Some(old) = seat.primary_offer.take() {
-                    old.destroy();
-                }
-                if let Some(offer) = id {
-                    seat.pending_primary_offers
-                        .retain(|pending| pending != &offer);
-                    seat.primary_offer = Some(offer);
-                }
-            }
-            _ => {}
-        }
-    }
-
-    event_created_child!(
-        WorkerState,
-        zwp_primary_selection_device_v1::ZwpPrimarySelectionDeviceV1,
-        [
-            zwp_primary_selection_device_v1::EVT_DATA_OFFER_OPCODE =>
-                (zwp_primary_selection_offer_v1::ZwpPrimarySelectionOfferV1, OfferMimes::default()),
-        ]
-    );
-}
-
-impl Dispatch<zwp_primary_selection_offer_v1::ZwpPrimarySelectionOfferV1, OfferMimes>
-    for WorkerState
-{
-    fn event(
-        _: &mut Self,
-        _: &zwp_primary_selection_offer_v1::ZwpPrimarySelectionOfferV1,
-        event: zwp_primary_selection_offer_v1::Event,
-        mimes: &OfferMimes,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-        if let zwp_primary_selection_offer_v1::Event::Offer { mime_type } = event {
-            mimes.push(mime_type);
-        }
-    }
-}
-
-impl Dispatch<zwp_primary_selection_source_v1::ZwpPrimarySelectionSourceV1, SourceText>
-    for WorkerState
-{
-    fn event(
-        state: &mut Self,
-        source: &zwp_primary_selection_source_v1::ZwpPrimarySelectionSourceV1,
-        event: zwp_primary_selection_source_v1::Event,
-        data: &SourceText,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-        match event {
-            zwp_primary_selection_source_v1::Event::Send { mime_type, fd } => {
-                state.start_write(Arc::clone(&data.text), fd, &mime_type);
-            }
-            zwp_primary_selection_source_v1::Event::Cancelled => {
-                state.primary_sources.on_cancelled(source);
-                source.destroy();
-            }
-            _ => {}
         }
     }
 }
@@ -1353,301 +434,133 @@ fn set_non_blocking(fd: BorrowedFd<'_>) -> Result<(), String> {
 }
 
 fn drain_wake_pipe(wake_rx: &mut PipeReader) {
-    let mut buf = [0_u8; 64];
+    let mut buffer = [0_u8; 256];
     loop {
-        match wake_rx.read(&mut buf) {
-            Ok(0) => break,
+        match wake_rx.read(&mut buffer) {
+            Ok(0) => return,
             Ok(_) => continue,
-            Err(err) if err.kind() == ErrorKind::WouldBlock => break,
+            Err(err) if err.kind() == ErrorKind::WouldBlock => return,
             Err(err) if err.kind() == ErrorKind::Interrupted => continue,
-            Err(_) => break,
+            Err(_) => return,
         }
     }
 }
 
-fn pump_read(transfer: &mut ReadTransfer, now: Instant) -> TransferStep {
-    let mut chunk = [0_u8; 8192];
-    let mut read_this_turn = 0usize;
-    loop {
-        if now >= transfer.hard_deadline {
-            if let Some(reply) = transfer.reply.take() {
-                let _ = reply.send(Err("Wayland clipboard transfer timed out".to_owned()));
-            }
-            return TransferStep::Finished;
-        }
-        if read_this_turn >= MAX_PUMP_BYTES_PER_TURN {
-            // Yield back to the poll loop so `Command::Exit`, concurrent
-            // writes, and other requests are not starved by a streaming owner.
-            return TransferStep::Pending;
-        }
-        match transfer.reader.read(&mut chunk) {
-            Ok(0) => {
-                let bytes = std::mem::take(&mut transfer.bytes);
-                let value = transfer.mime.into_foreign_value(bytes);
-                if let Some(reply) = transfer.reply.take() {
-                    let _ = reply.send(Ok(TextRead::Text(value)));
-                }
-                return TransferStep::Finished;
-            }
-            Ok(n) => {
-                if transfer.bytes.len().saturating_add(n) > MAX_SELECTION_BYTES {
-                    if let Some(reply) = transfer.reply.take() {
-                        let _ = reply.send(Err(
-                            "Wayland clipboard transfer exceeded size limit".to_owned()
-                        ));
-                    }
-                    return TransferStep::Finished;
-                }
-                transfer.bytes.extend_from_slice(&chunk[..n]);
-                read_this_turn += n;
-                transfer.idle_deadline = now + TRANSFER_IDLE_TIMEOUT;
-            }
-            Err(err) if err.kind() == ErrorKind::Interrupted => continue,
-            Err(err) if err.kind() == ErrorKind::WouldBlock => {
-                if now >= transfer.effective_deadline() {
-                    if let Some(reply) = transfer.reply.take() {
-                        let _ = reply.send(Err("Wayland clipboard transfer timed out".to_owned()));
-                    }
-                    return TransferStep::Finished;
-                }
-                return TransferStep::Pending;
-            }
-            Err(err) => {
-                if let Some(reply) = transfer.reply.take() {
-                    let _ = reply.send(Err(format!("Wayland clipboard read: {err}")));
-                }
-                return TransferStep::Finished;
-            }
-        }
-    }
-}
-
-/// Write queued selection bytes to a Wayland requestor pipe.
-///
-/// Process invariant: `SIGPIPE` is `SIG_IGN` process-wide (both Rust's runtime
-/// default and `crates/neomacs/src/zygote.rs:421, 434`), so a peer closing its
-/// read end surfaces cleanly as `ErrorKind::BrokenPipe` rather than terminating
-/// Neomacs.  Pipes cannot use `MSG_NOSIGNAL`.
-fn pump_write(transfer: &mut WriteTransfer, now: Instant) -> TransferStep {
-    let bytes = transfer.bytes.as_bytes();
-    let mut written_this_turn = 0usize;
-    loop {
-        if transfer.written >= bytes.len() {
-            return TransferStep::Finished;
-        }
-        if now >= transfer.hard_deadline {
-            return TransferStep::Finished;
-        }
-        if written_this_turn >= MAX_PUMP_BYTES_PER_TURN {
-            return TransferStep::Pending;
-        }
-        match transfer.writer.write(&bytes[transfer.written..]) {
-            Ok(0) => return TransferStep::Finished,
-            Ok(n) => {
-                transfer.written += n;
-                written_this_turn += n;
-                transfer.idle_deadline = now + TRANSFER_IDLE_TIMEOUT;
-            }
-            Err(err) if err.kind() == ErrorKind::Interrupted => continue,
-            Err(err) if err.kind() == ErrorKind::WouldBlock => {
-                if now >= transfer.effective_deadline() {
-                    return TransferStep::Finished;
-                }
-                return TransferStep::Pending;
-            }
-            Err(_) => return TransferStep::Finished,
-        }
-    }
-}
-
-fn flush_queue(queue: &EventQueue<WorkerState>) -> Result<(), String> {
-    match queue.flush() {
-        Ok(()) => Ok(()),
-        Err(WaylandError::Io(err)) if err.kind() == ErrorKind::WouldBlock => Ok(()),
-        Err(err) => Err(format!("Wayland clipboard flush: {err}")),
-    }
-}
-
-fn dispatch_all_pending(
-    queue: &mut EventQueue<WorkerState>,
-    state: &mut WorkerState,
-) -> Result<(), String> {
-    loop {
-        match queue.dispatch_pending(state) {
-            Ok(0) => return Ok(()),
-            Ok(_) => continue,
-            Err(DispatchError::Backend(WaylandError::Io(err)))
-                if err.kind() == ErrorKind::WouldBlock =>
-            {
-                return Ok(());
-            }
-            Err(err) => return Err(format!("Wayland clipboard dispatch: {err}")),
-        }
-    }
-}
-
-fn run_worker(connection: Connection, commands: Receiver<WorkerCommand>, mut wake_rx: PipeReader) {
-    let mut queue: EventQueue<WorkerState> = connection.new_event_queue();
-    let qh = queue.handle();
-    let mut state = WorkerState::new(connection.clone(), qh.clone());
-
-    let _registry = connection.display().get_registry(&qh, ());
-    // Roundtrip twice so initial globals and initial wl_seat capabilities
-    // (keyboard + data_device + primary_device) are bound before handling
-    // requests.
-    if queue.roundtrip(&mut state).is_err() || queue.roundtrip(&mut state).is_err() {
-        state.shutdown_cleanup("Wayland clipboard initialization failed");
-        return;
-    }
-
-    let mut exit_reason = "Wayland clipboard worker stopped".to_owned();
+fn run_worker(
+    display: Arc<OwnedDisplayHandle>,
+    commands: Receiver<ReadCommand>,
+    mut wake_rx: PipeReader,
+    done: Sender<()>,
+) {
+    let mut state = ReaderState {
+        data_control: DataControl::Unbound,
+        active_reads: Vec::new(),
+        active_fallback: None,
+        deferred_fallbacks: VecDeque::new(),
+        display,
+    };
 
     loop {
         drain_wake_pipe(&mut wake_rx);
         loop {
             match commands.try_recv() {
-                Ok(WorkerCommand::Store {
+                Ok(ReadCommand::Read {
                     selection,
-                    text,
+                    offer,
+                    expires_at,
                     reply,
-                }) => state.handle_store(selection, text, reply),
-                Ok(WorkerCommand::Load { selection, reply }) => {
-                    state.queue_sync(PendingSync::Load {
-                        selection,
-                        reply,
-                        deadline: Instant::now() + TRANSFER_IDLE_TIMEOUT,
-                    });
-                }
-                Ok(WorkerCommand::Owner { selection, reply }) => {
-                    state.queue_sync(PendingSync::Owner {
-                        selection,
-                        reply,
-                        deadline: Instant::now() + TRANSFER_IDLE_TIMEOUT,
-                    });
-                }
-                Ok(WorkerCommand::Exit) => {
-                    state.exit = true;
-                    break;
+                }) => state.handle_read(selection, offer, expires_at, reply),
+                Ok(ReadCommand::Exit) => {
+                    state.shutdown("Wayland selection reader stopped");
+                    let _ = done.send(());
+                    return;
                 }
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => {
-                    state.exit = true;
-                    break;
+                    state.shutdown("Wayland selection reader stopped");
+                    let _ = done.send(());
+                    return;
                 }
             }
         }
-        if state.exit {
-            break;
-        }
-
-        if let Err(err) = dispatch_all_pending(&mut queue, &mut state) {
-            exit_reason = err;
-            break;
-        }
 
         let now = Instant::now();
-        state.expire_timed_out_syncs(now);
-        state
-            .active_reads
-            .retain_mut(|read| pump_read(read, now) == TransferStep::Pending);
-        state
-            .active_writes
-            .retain_mut(|write| pump_write(write, now) == TransferStep::Pending);
+        state.pump(now);
+        state.advance_data_control(now);
 
-        if let Err(err) = flush_queue(&queue) {
-            exit_reason = err;
-            break;
+        let mut timeout = state
+            .earliest_deadline()
+            .map(|deadline| deadline.saturating_duration_since(Instant::now()));
+        if matches!(state.data_control, DataControl::Connecting(_))
+            || state.active_fallback.is_some()
+            || !state.deferred_fallbacks.is_empty()
+        {
+            timeout =
+                Some(timeout.map_or(DATA_CONTROL_TICK, |current| current.min(DATA_CONTROL_TICK)));
         }
 
-        let Some(guard) = queue.prepare_read() else {
-            continue;
+        let mut pollfds = Vec::with_capacity(4 + state.active_reads.len());
+        pollfds.push(PollFd::new(&wake_rx, PollFlags::IN));
+        for read in &state.active_reads {
+            pollfds.push(PollFd::new(&read.reader, PollFlags::IN));
+        }
+        let data_control_fds = match &state.data_control {
+            DataControl::Bound(reader) => Some((reader.connection_fd(), reader.transfer_fd())),
+            _ => None,
         };
-
-        let timeout = state.earliest_deadline().map(|deadline| {
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            Timespec::try_from(remaining).unwrap_or(Timespec {
+        if let Some((connection_fd, transfer_fd)) = &data_control_fds {
+            pollfds.push(PollFd::new(connection_fd, PollFlags::IN));
+            if let Some(fd) = transfer_fd {
+                pollfds.push(PollFd::new(fd, PollFlags::IN));
+            }
+        }
+        let timespec = timeout.map(|timeout| {
+            Timespec::try_from(timeout).unwrap_or(Timespec {
                 tv_sec: 0,
                 tv_nsec: 0,
             })
         });
-
-        let conn_ready = {
-            let conn_fd = guard.connection_fd();
-            let mut pollfds =
-                Vec::with_capacity(2 + state.active_reads.len() + state.active_writes.len());
-            pollfds.push(PollFd::new(&conn_fd, PollFlags::IN));
-            pollfds.push(PollFd::new(&wake_rx, PollFlags::IN));
-            for read in &state.active_reads {
-                pollfds.push(PollFd::new(&read.reader, PollFlags::IN));
+        match poll(&mut pollfds, timespec.as_ref()) {
+            Ok(_) => {}
+            Err(rustix::io::Errno::INTR) => continue,
+            Err(err) => {
+                state.shutdown(&format!("Wayland selection reader poll: {err}"));
+                let _ = done.send(());
+                return;
             }
-            for write in &state.active_writes {
-                pollfds.push(PollFd::new(&write.writer, PollFlags::OUT));
-            }
-            match poll(&mut pollfds, timeout.as_ref()) {
-                Ok(_) => pollfds[0]
-                    .revents()
-                    .intersects(PollFlags::IN | PollFlags::ERR | PollFlags::HUP),
-                Err(rustix::io::Errno::INTR) => false,
-                Err(err) => {
-                    drop(guard);
-                    exit_reason = format!("Wayland clipboard poll: {err}");
-                    break;
-                }
-            }
-        };
-
-        if conn_ready {
-            match guard.read() {
-                Ok(_) => {}
-                Err(WaylandError::Io(err)) if err.kind() == ErrorKind::WouldBlock => {}
-                Err(err) => {
-                    exit_reason = format!("Wayland clipboard socket read: {err}");
-                    break;
-                }
-            }
-        } else {
-            drop(guard);
         }
     }
-
-    state.shutdown_cleanup(&exit_reason);
 }
 
-/// Handle to the dedicated native Wayland clipboard protocol worker.
-pub(super) struct WaylandClipboardClient {
-    commands: Sender<WorkerCommand>,
+/// Handle to the foreign-selection reader. It owns no selection object; offers
+/// carry the Winit connection needed to start a read.
+pub(crate) struct WinitWaylandClient {
+    commands: Sender<ReadCommand>,
     wake_tx: Mutex<PipeWriter>,
     worker: Option<JoinHandle<()>>,
+    done: Receiver<()>,
 }
 
-impl WaylandClipboardClient {
-    /// Start the Wayland clipboard worker on the shared foreign `wl_display`.
-    ///
-    /// # Safety
-    ///
-    /// `display` must be a valid `*mut wl_display` that remains alive until
-    /// after this client is dropped.
-    pub(super) unsafe fn new(display: *mut c_void) -> Result<Self, String> {
-        // SAFETY: guaranteed by caller. A foreign backend never disconnects the
-        // display it borrows.
-        let backend = unsafe { Backend::from_foreign_display(display.cast()) };
-        let connection = Connection::from_backend(backend);
-
+impl WinitWaylandClient {
+    /// Start the reader. It shares ownership of `display` for its lifetime.
+    pub(super) fn new(display: OwnedDisplayHandle) -> Result<Self, String> {
         let (wake_rx, wake_tx) =
-            std::io::pipe().map_err(|err| format!("Wayland clipboard wakeup pipe: {err}"))?;
+            std::io::pipe().map_err(|err| format!("Wayland selection wake pipe: {err}"))?;
         set_non_blocking(wake_rx.as_fd())?;
         set_non_blocking(wake_tx.as_fd())?;
 
-        let (commands, rx) = crossbeam_channel::unbounded();
+        let (commands, receiver) = crossbeam_channel::unbounded();
+        let (done_tx, done) = crossbeam_channel::bounded(1);
         let worker = std::thread::Builder::new()
-            .name("neomacs-wl-clipboard".to_owned())
-            .spawn(move || run_worker(connection, rx, wake_rx))
-            .map_err(|err| format!("failed to start Wayland clipboard worker: {err}"))?;
+            .name("neomacs-wl-selection-reader".to_owned())
+            .spawn(move || run_worker(Arc::new(display), receiver, wake_rx, done_tx))
+            .map_err(|err| format!("failed to start the Wayland selection reader: {err}"))?;
 
         Ok(Self {
             commands,
             wake_tx: Mutex::new(wake_tx),
             worker: Some(worker),
+            done,
         })
     }
 
@@ -1657,52 +570,81 @@ impl WaylandClipboardClient {
         }
     }
 
-    pub(super) fn set_text(
+    /// Start reading `selection` from `offer` (or the data-control fallback).
+    ///
+    /// The reply goes straight to the caller's evaluator channel when the
+    /// transfer finishes; the display thread never waits on it.
+    pub(crate) fn start_read(
         &self,
         selection: ClipboardSelection,
-        text: Option<&str>,
-    ) -> Result<(), String> {
-        let (reply, rx) = crossbeam_channel::bounded(1);
-        self.commands
-            .send(WorkerCommand::Store {
-                selection,
-                text: text.map(str::to_owned),
-                reply,
-            })
-            .map_err(|_| "Wayland clipboard worker is unavailable".to_owned())?;
-        self.wake();
-        rx.recv()
-            .map_err(|_| "Wayland clipboard worker stopped".to_owned())?
-    }
-
-    pub(super) fn text(&self, selection: ClipboardSelection) -> Result<TextRead, String> {
-        let (reply, rx) = crossbeam_channel::bounded(1);
-        self.commands
-            .send(WorkerCommand::Load { selection, reply })
-            .map_err(|_| "Wayland clipboard worker is unavailable".to_owned())?;
-        self.wake();
-        rx.recv()
-            .map_err(|_| "Wayland clipboard worker stopped".to_owned())?
-    }
-
-    pub(super) fn owner(&self, selection: ClipboardSelection) -> Result<SelectionOwner, String> {
-        let (reply, rx) = crossbeam_channel::bounded(1);
-        self.commands
-            .send(WorkerCommand::Owner { selection, reply })
-            .map_err(|_| "Wayland clipboard worker is unavailable".to_owned())?;
-        self.wake();
-        rx.recv()
-            .map_err(|_| "Wayland clipboard worker stopped".to_owned())?
+        offer: Option<SelectionOffer>,
+        expires_at: Instant,
+        reply: Sender<Result<Option<SelectionValue>, String>>,
+    ) {
+        match self.commands.send(ReadCommand::Read {
+            selection,
+            offer,
+            expires_at,
+            reply,
+        }) {
+            Ok(()) => self.wake(),
+            Err(crossbeam_channel::SendError(ReadCommand::Read { reply, .. })) => {
+                let _ = reply.send(Err("Wayland selection reader is unavailable".to_owned()));
+            }
+            Err(_) => unreachable!("start_read only sends read commands"),
+        }
     }
 }
 
-impl Drop for WaylandClipboardClient {
+/// Join `worker` only after it acknowledged shutdown within `timeout`.
+///
+/// A hung compositor can leave the worker blocked in a data-control step.
+/// The worker owns a display reference of its own, so detaching it is safe;
+/// this never waits longer than `timeout`.
+fn join_bounded(done: &Receiver<()>, worker: JoinHandle<()>, timeout: Duration) -> bool {
+    if done.recv_timeout(timeout).is_err() {
+        tracing::warn!("Wayland selection reader did not stop promptly; detaching it");
+        return false;
+    }
+    if worker.join().is_err() {
+        tracing::warn!("Wayland selection reader panicked");
+    }
+    true
+}
+
+impl Drop for WinitWaylandClient {
     fn drop(&mut self) {
-        let _ = self.commands.send(WorkerCommand::Exit);
+        let _ = self.commands.send(ReadCommand::Exit);
         self.wake();
         if let Some(worker) = self.worker.take() {
-            let _ = worker.join();
+            join_bounded(&self.done, worker, WORKER_SHUTDOWN_TIMEOUT);
         }
+    }
+}
+
+#[cfg(test)]
+mod shutdown_tests {
+    use super::join_bounded;
+    use crossbeam_channel::bounded;
+    use std::thread;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn a_worker_that_acknowledges_is_joined() {
+        let (done_tx, done) = bounded(1);
+        let worker = thread::spawn(move || {
+            let _ = done_tx.send(());
+        });
+        assert!(join_bounded(&done, worker, Duration::from_secs(5)));
+    }
+
+    #[test]
+    fn a_silent_worker_is_detached_within_the_deadline() {
+        let (_done_tx, done) = bounded(1);
+        let worker = thread::spawn(|| thread::sleep(Duration::from_secs(5)));
+        let started = Instant::now();
+        assert!(!join_bounded(&done, worker, Duration::from_millis(50)));
+        assert!(started.elapsed() < Duration::from_secs(1));
     }
 }
 
