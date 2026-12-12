@@ -9,20 +9,65 @@
 use std::num::NonZeroU32;
 
 use neovm_value::error::{EvalResult, Flow};
-use neovm_value::poll_due::{PollDue, PureSpan, PureSpanProof, QuitPoll};
+use neovm_value::poll_due::{PollDue, PureSpan, QuitPoll};
 
-use super::Context;
+use super::{Context, SpecBinding};
+
+/// A flow `dispatch_signal` has already searched.
+///
+/// The type is public because [`QuitPoll::quit_poll`] is. The field is
+/// private to this module, so only [`Context::poll_quit_dispatching`] (and
+/// the root-pop arm below, which dispatches before it wraps) can build one.
+/// A formal binder cannot hand the unsearched `maybe_quit` flow back as if
+/// it had been dispatched.
+pub struct DispatchedFlow(Flow);
+
+impl DispatchedFlow {
+    pub(crate) fn into_flow(self) -> Flow {
+        self.0
+    }
+}
 
 impl QuitPoll<EvalResult> for Context {
-    type Flow = Flow;
+    type Flow = DispatchedFlow;
 
     #[inline(always)]
-    fn quit_poll(&mut self, live: &EvalResult) -> Result<(), Flow> {
-        // Callers publish the lexenv and the symbol cell before `resume`.
-        // Those cells are the moving-GC roots. `live` is here so the poller
-        // can see the value; copying it would not receive a writeback.
-        let _live = live;
-        self.poll_quit_dispatching()
+    fn quit_poll(&mut self, live: &EvalResult) -> Result<(), DispatchedFlow> {
+        // The no-quit path is the same flag load as `maybe_quit`. Rooting
+        // waits for the slow path, which can run the hook or the debugger.
+        if self.maybe_quit_hot_ok() {
+            return Ok(());
+        }
+        self.quit_poll_rooted(live)
+    }
+}
+
+impl Context {
+    /// Root an `Ok` value across the slow poll.
+    ///
+    /// GNU reads the binding after `Fassq` returns. This token already holds
+    /// the value the producer read. Continuable quit, which can `setq` the
+    /// cell and then return, re-reads; until then the poll returns `Err` and
+    /// the value is discarded. The root keeps that value a real Lisp object
+    /// if the debugger rebinds the cell out from under it. An `Err` is
+    /// already pinned by flow creation.
+    #[cold]
+    #[inline(never)]
+    fn quit_poll_rooted(&mut self, live: &EvalResult) -> Result<(), DispatchedFlow> {
+        let Ok(value) = live else {
+            return self.poll_quit_dispatching();
+        };
+        let base = self.specpdl.len();
+        let rooted = *value;
+        self.push_specpdl_with(|| SpecBinding::GcRoot { value: rooted });
+        let polled = self.poll_quit_dispatching();
+        if let Err(flow) = self.unbind_to_result(base) {
+            return match self.dispatch_signal_flow_cold(flow) {
+                Ok(_) => polled,
+                Err(flow) => Err(DispatchedFlow(flow)),
+            };
+        }
+        polled
     }
 }
 
@@ -34,12 +79,12 @@ impl Context {
     /// caller's dynamic bindings are still on the stack. A later boundary
     /// sees `search_complete` and does not search again.
     #[inline(always)]
-    pub(crate) fn poll_quit_dispatching(&mut self) -> Result<(), Flow> {
+    pub(crate) fn poll_quit_dispatching(&mut self) -> Result<(), DispatchedFlow> {
         match self.maybe_quit() {
             Ok(()) => Ok(()),
             Err(flow) => match self.dispatch_signal_flow_cold(flow) {
                 Ok(_) => Ok(()),
-                Err(flow) => Err(flow),
+                Err(flow) => Err(DispatchedFlow(flow)),
             },
         }
     }
@@ -56,16 +101,12 @@ impl<T> AfterPureLookup<T> {
     /// Producer: the atom lookup (`eval_symbol_with_quit` and
     /// `try_eval_atom_undispatched`). `polls == 0` stays [`Self::Ready`].
     ///
-    /// The span is the Fassq replay: no Lisp, no store. [`PureSpanProof`]
-    /// is that statement, and it is the only way to mint the token.
+    /// The span is the Fassq replay: no Lisp, no store. The proof is minted
+    /// inside neovm-value; this function is the only caller of that mint.
     #[inline(always)]
     pub(crate) fn from_atom_lookup(next: T, polls: u8) -> Self {
         match NonZeroU32::new(u32::from(polls)) {
-            Some(due) => Self::Due(PollDue::pure_span(
-                next,
-                due,
-                PureSpanProof::span_ran_no_lisp_and_stored_nothing(),
-            )),
+            Some(due) => Self::Due(PollDue::after_pure_span(next, due)),
             None => Self::Ready(next),
         }
     }
@@ -74,8 +115,8 @@ impl<T> AfterPureLookup<T> {
 impl AfterPureLookup<EvalResult> {
     /// The caller has published every root the slow path must keep. Quit
     /// during the replay preempts the looked-up value, including a
-    /// void-variable error. The quit is dispatched at the poll, and again
-    /// here if a caller handed back a flow the poll had not searched.
+    /// void-variable error. The quit is dispatched at the poll. The `Err`
+    /// arm does not dispatch again: [`DispatchedFlow`] is already searched.
     #[inline(always)]
     pub(crate) fn finish_after_roots(self, ctx: &mut Context) -> EvalResult {
         match self {
@@ -83,7 +124,7 @@ impl AfterPureLookup<EvalResult> {
             Self::Ready(Err(flow)) => ctx.dispatch_signal_flow_cold(flow),
             Self::Due(due) => match due.resume(ctx) {
                 Ok(result) => ctx.dispatch_signal_result_if_needed(result),
-                Err(flow) => ctx.dispatch_signal_flow_cold(flow),
+                Err(flow) => Err(flow.into_flow()),
             },
         }
     }
@@ -104,14 +145,20 @@ mod tests {
     use syn::visit::{self, Visit};
 
     fn constructor_name(name: &str) -> bool {
-        matches!(name, "pure_span" | "each_point")
+        matches!(name, "pure_span" | "after_pure_span" | "each_point")
     }
 
     #[derive(Default)]
     struct ProducerScan {
         function: Vec<String>,
+        impl_self: Vec<String>,
         producers: Vec<String>,
         preempts: Vec<String>,
+        /// Functions that call the undispatched `maybe_quit`.
+        undispatched_callers: Vec<String>,
+        /// Those calls that sit in a poll site, which must dispatch instead.
+        undispatched_at_poll: Vec<String>,
+        in_poll_site: bool,
     }
 
     impl ProducerScan {
@@ -127,6 +174,51 @@ mod tests {
                 let here = self.here();
                 self.producers.push(here);
             }
+        }
+
+        fn note_undispatched(&mut self, name: &str) {
+            if name != "maybe_quit" {
+                return;
+            }
+            let here = self.here();
+            self.undispatched_callers.push(here.clone());
+            if self.in_poll_site {
+                self.undispatched_at_poll.push(here);
+            }
+        }
+
+        fn enter_fn(
+            &mut self,
+            name: &str,
+            _attrs: &[syn::Attribute],
+            visit: impl FnOnce(&mut Self),
+        ) {
+            let poll_site = name == "quit_poll"
+                || (name == "maybe_quit"
+                    && self.impl_self.last().is_some_and(|ty| {
+                        ty == "DynamicFormalBindings" || ty == "LexicalFormalBindings"
+                    }));
+            let saved = self.in_poll_site;
+            if poll_site {
+                self.in_poll_site = true;
+            }
+            self.function.push(name.to_owned());
+            visit(self);
+            self.function.pop();
+            self.in_poll_site = saved;
+        }
+    }
+
+    fn type_ident(ty: &syn::Type) -> String {
+        match ty {
+            syn::Type::Path(path) => path
+                .path
+                .segments
+                .last()
+                .map(|segment| segment.ident.to_string())
+                .unwrap_or_default(),
+            syn::Type::Reference(reference) => type_ident(&reference.elem),
+            _ => String::new(),
         }
     }
 
@@ -164,29 +256,38 @@ mod tests {
             if test_only(&item.attrs) {
                 return;
             }
-            self.function.push(item.sig.ident.to_string());
-            visit::visit_item_fn(self, item);
-            self.function.pop();
+            self.enter_fn(&item.sig.ident.to_string(), &item.attrs, |this| {
+                visit::visit_item_fn(this, item);
+            });
         }
 
         fn visit_impl_item_fn(&mut self, item: &'ast syn::ImplItemFn) {
             if test_only(&item.attrs) {
                 return;
             }
-            self.function.push(item.sig.ident.to_string());
-            visit::visit_impl_item_fn(self, item);
-            self.function.pop();
+            self.enter_fn(&item.sig.ident.to_string(), &item.attrs, |this| {
+                visit::visit_impl_item_fn(this, item);
+            });
         }
 
         fn visit_item_impl(&mut self, item: &'ast syn::ItemImpl) {
-            if !test_only(&item.attrs) {
-                visit::visit_item_impl(self, item);
+            if test_only(&item.attrs) {
+                return;
             }
+            self.impl_self.push(type_ident(&item.self_ty));
+            visit::visit_item_impl(self, item);
+            self.impl_self.pop();
         }
 
         fn visit_expr_path(&mut self, expr: &'ast syn::ExprPath) {
             if let Some(last) = expr.path.segments.last() {
-                self.note_constructor(&last.ident.to_string());
+                let name = last.ident.to_string();
+                self.note_constructor(&name);
+                // `PollDue::preempt(d, q)` is a function path, not a method.
+                if name == "preempt" {
+                    self.preempts.push(self.here());
+                }
+                self.note_undispatched(&name);
             }
             visit::visit_expr_path(self, expr);
         }
@@ -195,9 +296,9 @@ mod tests {
             let method = call.method.to_string();
             self.note_constructor(&method);
             if method == "preempt" {
-                let here = self.here();
-                self.preempts.push(here);
+                self.preempts.push(self.here());
             }
+            self.note_undispatched(&method);
             visit::visit_expr_method_call(self, call);
         }
 
@@ -342,6 +443,98 @@ mod tests {
         assert!(
             found.iter().any(|line| line.contains("probe_due")),
             "renamed constructor was not caught: {found:?}"
+        );
+    }
+
+    #[test]
+    fn poll_due_producer_guard_rejects_ufcs_preempt() {
+        let mut files = candidate_sources();
+        let entry = files
+            .iter_mut()
+            .find(|(crate_dir, relative, _)| {
+                crate_dir == "neovm-eval" && relative == "emacs_core/runtime/eval/poll_due.rs"
+            })
+            .expect("poll_due.rs is a candidate");
+        entry.2.push_str(
+            "\nfn probe_ufcs(d: u8, q: &mut u8) {\n    \
+             let _ = neovm_value::poll_due::PollDue::preempt(d, q);\n}\n",
+        );
+        let (found, _) = violations(&files);
+        assert!(
+            found.iter().any(|line| line.contains("probe_ufcs")),
+            "UFCS preempt was not caught: {found:?}"
+        );
+    }
+
+    fn poll_site_sources() -> Vec<(String, String, String)> {
+        let workspace = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .and_then(|path| path.parent())
+            .expect("workspace root");
+        [
+            "emacs_core/runtime/eval/apply.rs",
+            "emacs_core/runtime/eval/poll_due.rs",
+        ]
+        .into_iter()
+        .map(|relative| {
+            let path = workspace.join("crates/neovm-eval/src").join(relative);
+            let text = std::fs::read_to_string(&path).unwrap();
+            ("neovm-eval".to_owned(), relative.to_owned(), text)
+        })
+        .collect()
+    }
+
+    fn scan_poll_sites(files: &[(String, String, String)]) -> (Vec<String>, Vec<String>) {
+        let mut at_poll = Vec::new();
+        let mut callers = Vec::new();
+        for (crate_dir, relative, source) in files {
+            let Ok(ast) = syn::parse_file(source) else {
+                at_poll.push(format!("{crate_dir}/src/{relative} did not parse"));
+                continue;
+            };
+            let mut scan = ProducerScan::default();
+            scan.visit_file(&ast);
+            for function in scan.undispatched_at_poll {
+                at_poll.push(format!(
+                    "{crate_dir}/src/{relative}: `{function}` calls maybe_quit"
+                ));
+            }
+            for function in scan.undispatched_callers {
+                callers.push(format!("{crate_dir}/{relative}::{function}"));
+            }
+        }
+        (at_poll, callers)
+    }
+
+    #[test]
+    fn poll_sites_dispatch_instead_of_maybe_quit() {
+        let (at_poll, callers) = scan_poll_sites(&poll_site_sources());
+        assert!(at_poll.is_empty(), "{at_poll:#?}");
+        assert!(
+            callers
+                .iter()
+                .any(|site| site.ends_with("::poll_quit_dispatching")),
+            "poll_quit_dispatching no longer calls maybe_quit: {callers:?}"
+        );
+    }
+
+    #[test]
+    fn poll_site_guard_rejects_an_undispatched_formal_poll() {
+        let mut files = poll_site_sources();
+        let apply = files
+            .iter_mut()
+            .find(|(_, relative, _)| relative.ends_with("apply.rs"))
+            .expect("apply.rs");
+        apply.2.push_str(
+            "\nimpl DynamicFormalBindings<'static> {\n    \
+             fn maybe_quit(&mut self) -> u8 {\n        \
+             self.context.maybe_quit();\n        \
+             0\n    }\n}\n",
+        );
+        let (at_poll, _) = scan_poll_sites(&files);
+        assert!(
+            at_poll.iter().any(|line| line.contains("maybe_quit")),
+            "undispatched formal poll was not caught: {at_poll:?}"
         );
     }
 }
