@@ -247,7 +247,8 @@
         (setq state (fsr-row-g state))
         (setq state (fsr-row-h state))
         (with-temp-file (getenv "NEOMACS_GUI_STATE_JSON")
-          (insert (json-encode (cons (cons "passed" t) (nreverse state))))))
+          (insert (json-encode (cons (cons "passed" t) (nreverse state)))))
+        (kill-emacs 0))
     (error
      (with-temp-file (getenv "NEOMACS_GUI_STATE_JSON")
        (insert (json-encode `((passed . :json-false)

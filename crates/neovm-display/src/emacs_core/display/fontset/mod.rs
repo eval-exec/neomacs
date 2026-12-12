@@ -2286,10 +2286,16 @@ pub fn apply_fontset_ascii_change(
         .map(|(id, _)| *id)
         .collect();
     for frame_id in frame_ids {
-        let resolution = match super::font::try_resolve_live_frame_font_request(
+        // GNU `font_load_for_lface (f, face->lface, font_spec)` with the
+        // realized default face: the spec's nil slots and its absent size come
+        // from that lface (src/fontset.c:1676-1683).
+        let lface = super::xfaces::lookup_frame_lisp_face_vector(eval, frame_id, "default")
+            .map(|vector| super::xfaces::runtime_face_from_lisp_face_vector("default", vector));
+        let resolution = match super::font::try_resolve_live_frame_font_request_with_lface(
             eval,
             frame_id,
             &change.font_spec,
+            lface.as_ref(),
         )? {
             Ok(resolution) => resolution,
             // `font_load_for_lface` returned nil: this frame keeps its font.

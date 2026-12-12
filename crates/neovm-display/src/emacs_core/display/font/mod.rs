@@ -519,6 +519,17 @@ pub(crate) fn try_resolve_live_frame_font_request(
     frame_id: FrameId,
     requested: &Value,
 ) -> Result<Result<LiveFrameFontResolution, UnavailableFrameFont>, Flow> {
+    try_resolve_live_frame_font_request_with_lface(eval, frame_id, requested, None)
+}
+
+/// [`try_resolve_live_frame_font_request`] with the face whose attributes a
+/// font spec inherits, as GNU `font_load_for_lface` takes an LFACE.
+pub(crate) fn try_resolve_live_frame_font_request_with_lface(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    frame_id: FrameId,
+    requested: &Value,
+    lface: Option<&RuntimeFace>,
+) -> Result<Result<LiveFrameFontResolution, UnavailableFrameFont>, Flow> {
     if !eval.host_route_tier().is_routed() {
         // The state entry point has no evaluator, so capture the caller's
         // live binding here and carry it in the request (GNU reads
@@ -532,11 +543,12 @@ pub(crate) fn try_resolve_live_frame_font_request(
                 frame_id,
                 requested,
                 &rescale_rules,
+                lface,
             )
         }));
     }
     let facts = LiveFrameFontFacts::read(&eval.frame_manager(), frame_id, requested);
-    resolve_live_frame_font_with(facts, requested, |request, roots| {
+    resolve_live_frame_font_with(facts, requested, lface, |request, roots| {
         eval.routed_host_hop(roots, |eval| {
             Ok(frame_font_for_request(eval, frame_id, request)?
                 .ok()
@@ -551,6 +563,7 @@ fn resolve_live_frame_font_request_in_state(
     frame_id: FrameId,
     requested: &Value,
     rescale_rules: &std::sync::Arc<crate::emacs_core::fontset::FontRescaleRules>,
+    lface: Option<&RuntimeFace>,
 ) -> LiveFrameFontResolution {
     try_resolve_live_frame_font_request_in_state(
         frames,
@@ -558,6 +571,7 @@ fn resolve_live_frame_font_request_in_state(
         frame_id,
         requested,
         rescale_rules,
+        lface,
     )
     .unwrap_or(LiveFrameFontResolution {
         font_value: *requested,
@@ -570,6 +584,7 @@ fn try_resolve_live_frame_font_request_in_state(
     frame_id: FrameId,
     requested: &Value,
     rescale_rules: &std::sync::Arc<crate::emacs_core::fontset::FontRescaleRules>,
+    lface: Option<&RuntimeFace>,
 ) -> Result<LiveFrameFontResolution, UnavailableFrameFont> {
     let facts = LiveFrameFontFacts::read(frames, frame_id, requested);
     let Some(host) = display_host else {
@@ -580,7 +595,7 @@ fn try_resolve_live_frame_font_request_in_state(
             }),
         };
     };
-    match resolve_live_frame_font_with(facts, requested, |request, _| {
+    match resolve_live_frame_font_with(facts, requested, lface, |request, _| {
         Ok(host
             .resolve_frame_font(
                 frame_id,
@@ -639,6 +654,7 @@ impl LiveFrameFontFacts {
 fn resolve_live_frame_font_with(
     facts: LiveFrameFontFacts,
     requested: &Value,
+    lface: Option<&RuntimeFace>,
     mut resolve: impl FnMut(
         FrameFontRequest,
         &[Value],
@@ -668,6 +684,9 @@ fn resolve_live_frame_font_with(
         let Some(mut request) = frame_font_request_from_value(&spec) else {
             return Ok(Ok(retained()));
         };
+        if let Some(lface) = lface {
+            request = request.with_lface(lface);
+        }
         if let Some(size) = retry_size.take() {
             request =
                 FrameFontRequest::with_size(request.face().clone(), size).for_font_specification();
@@ -1256,7 +1275,7 @@ pub(crate) fn resolve_new_frame_font_where_hosted(
         retry_size: FrameFontSize::pixels(retry_pixels.round() as i64),
     };
     Ok(
-        resolve_live_frame_font_with(facts, requested, |request, roots| {
+        resolve_live_frame_font_with(facts, requested, None, |request, roots| {
             eval.routed_host_hop(roots, |eval| {
                 Ok(frame_font_for_request(eval, query_frame, request)?
                     .ok()
@@ -1282,6 +1301,7 @@ pub(crate) fn sync_live_frame_font_parameter_in_state(
         frame_id,
         &requested,
         rescale_rules,
+        None,
     );
     // This entry point is used while constructing a new GUI frame, before
     // it has a live allocation to preserve (GNU's after_make_frame gate).

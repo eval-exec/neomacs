@@ -1246,6 +1246,39 @@ impl FrameFontRequest {
         }
     }
 
+    /// GNU `font_load_for_lface (f, LFACE, spec)` (`src/font.c:3384-3427`):
+    /// every slot SPEC leaves unspecified comes from LFACE, and a spec
+    /// without a size uses LFACE's `:height`. The request is built from the
+    /// spec alone, so this fills the lface context the frame op
+    /// ([`FrameFontRequest::from_face`]) turns into `FrameFontSize`.
+    pub fn with_lface(mut self, lface: &Face) -> Self {
+        if self.face.family.is_none() {
+            self.face.family = lface.family;
+        }
+        if self.face.foundry.is_none() {
+            self.face.foundry = lface.foundry;
+        }
+        if self.face.weight.is_none() {
+            self.face.weight = lface.weight;
+        }
+        if self.face.slant.is_none() {
+            self.face.slant = lface.slant;
+        }
+        if self.face.width.is_none() {
+            self.face.width = lface.width;
+        }
+        if matches!(self.size, FrameFontSize::Default) {
+            if let Some(size) = lface
+                .height
+                .clone()
+                .and_then(FrameFontSize::from_face_height)
+            {
+                self.size = size;
+            }
+        }
+        self
+    }
+
     pub fn for_font_specification(mut self) -> Self {
         self.selection = FrameFontSelection::FontSpecification;
         self
