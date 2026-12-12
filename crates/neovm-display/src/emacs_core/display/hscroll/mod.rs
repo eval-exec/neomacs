@@ -556,9 +556,8 @@ pub fn update_auto_hscroll_after_layout(ctx: &mut Context, frame_id: FrameId) ->
             step: step_kind,
         };
         if auto_hscroll_triggered(&input)
-            && let Some(line_start) = row.start_buffer_pos
             && let Some(measured) =
-                infinite_line_x(ctx, frame_id, win_id, buffer_id, line_start, point_lisp)
+                infinite_line_x(ctx, frame_id, win_id, buffer_id, point_lisp)
         {
             // GNU STEP 7 walks the row with `last_visible_x = DISP_INFINITY`
             // (xdisp.c:16790-16824): `it.current_x` is point's x on the whole
@@ -632,9 +631,24 @@ fn infinite_line_x(
     frame_id: FrameId,
     window_id: WindowId,
     buffer_id: neovm_edit::buffer::BufferId,
-    line_start: neovm_edit::buffer::LispCharPos1,
     point: neovm_edit::buffer::LispCharPos1,
 ) -> Option<i64> {
+    // GNU's iterator accumulates `continuation_lines_width` across the rows of
+    // a wrapped line, so `it.current_x` is measured from the LOGICAL line
+    // start, not from the cursor row's start.
+    let line_start = {
+        let buffer = ctx.edit.buffers.get(buffer_id)?;
+        let mut byte = buffer.lisp_pos_to_emacs_byte_pos(point);
+        let begv = buffer.accessible_emacs_byte_region().start();
+        while byte > begv {
+            let previous = byte.saturating_sub_len(neovm_edit::buffer::EmacsByteLen::new(1));
+            if buffer.emacs_byte_at_pos(previous) == Some(b'\n') {
+                break;
+            }
+            byte = previous;
+        }
+        buffer.emacs_byte_pos_to_char_pos_clamped(byte).to_lisp()
+    };
     if point <= line_start {
         return Some(0);
     }
