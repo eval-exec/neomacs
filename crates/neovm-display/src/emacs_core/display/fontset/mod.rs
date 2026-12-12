@@ -218,8 +218,11 @@ impl FontsetRegistry {
             fontset_name_spelling(&xlfd),
             Some(fontset_name_spelling(&alias)),
         );
+        // GNU `fontset_from_font` pushes the downcased font name alias
+        // unconditionally (`src/fontset.c:1825-1829`); it is not filtered by
+        // whether the name looks like a fontset.
         let lowered_font = font_name.to_ascii_lowercase();
-        if !lowered_font.is_empty() && !lowered_font.contains("fontset") {
+        if !lowered_font.is_empty() {
             self.alias_to_name
                 .insert(fontset_name_spelling(&lowered_font), registered.clone());
         }

@@ -478,8 +478,9 @@ fn face_fontset_attribute_selection_and_metrics_match_gnu_on_x11() {
 
     // The default face's `:fontset` is the frame's automatic fontset.
     // GNU `realize_default_face` writes `fontset_name (FRAME_FONTSET (f))`,
-    // and the first `fontset_from_font` alias is `fontset-startup`. The full
-    // XLFD need not be identical; the suffix is the contract.
+    // and `fontset_from_font` names it `Ffont_xlfd_name` of the frame font's
+    // spec with the alias as its registry. Both engines see the same startup
+    // font, so the full XLFD is the contract, not just the suffix.
     let gnu_default_fs = gnu["default_fs_value"]
         .as_str()
         .expect("gnu default_fs_value string");
@@ -490,9 +491,9 @@ fn face_fontset_attribute_selection_and_metrics_match_gnu_on_x11() {
         gnu_default_fs.ends_with("-fontset-startup"),
         "expected GNU startup frame fontset, got {gnu_default_fs:?}"
     );
-    assert!(
-        neo_default_fs.ends_with("-fontset-startup"),
-        "expected Neomacs startup frame fontset, got {neo_default_fs:?}"
+    assert_eq!(
+        neo_default_fs, gnu_default_fs,
+        "the default face :fontset must be GNU's exact Ffont_xlfd_name"
     );
 
     // 2. Verify layout actually measured with the `:fontset` font (pixel width parity).
