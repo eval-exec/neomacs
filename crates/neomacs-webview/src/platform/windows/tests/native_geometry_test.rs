@@ -191,10 +191,9 @@ impl ApplicationHandler for Probe {
         let mut config = WebViewSystemConfig::default();
         config.profile_root = Some(self.profile.path().to_path_buf());
         let mut platform = WindowsPlatform::new(config, WebViewWake::noop());
-        assert_ne!(
-            platform.register_host(HostWindowId::new(1), WebViewHost::new(window.clone())),
-            HostRegistration::Unavailable
-        );
+        platform
+            .try_register_host(HostWindowId::new(1), WebViewHost::new(window.clone()))
+            .unwrap_or_else(|error| panic!("WebView2 host registration failed: {error}"));
         self.window = Some(window);
         self.platform = Some(platform);
     }
@@ -407,5 +406,264 @@ fn windows_webview2_presented_viewport_and_input_follow_logical_extent_at_scale_
     assert!(
         records.iter().all(|record| record["pass"] == true),
         "native WebView2 geometry/input mismatch: {records:?}"
+    );
+}
+
+enum CyclePhase {
+    NoViewWaitEnv,
+    WaitEnv,
+    WaitCreate,
+    DrainingShutdown,
+}
+
+struct TeardownCycleProbe {
+    window: Option<Arc<dyn Window>>,
+    platform: Option<WindowsPlatform>,
+    view: Option<WindowsWebView>,
+    pending: Option<PendingWindowsView>,
+    phase: CyclePhase,
+    scratch: TestScratchDir,
+    profile_dir: Option<std::path::PathBuf>,
+    run: usize,
+    total_view_runs: usize,
+    run_started: Instant,
+    no_view_done: Rc<Cell<bool>>,
+    completed_view_runs: Rc<Cell<usize>>,
+}
+
+impl TeardownCycleProbe {
+    fn start_cycle(&mut self, no_view: bool) {
+        let window = self.window.as_ref().expect("host window").clone();
+        let label = if no_view {
+            "profile-no-view".to_owned()
+        } else {
+            format!("profile-{}", self.run)
+        };
+        let profile_dir = self.scratch.path().join(label);
+        std::fs::create_dir_all(&profile_dir).expect("create profile dir");
+        let mut config = WebViewSystemConfig::default();
+        config.profile_root = Some(profile_dir.clone());
+        let mut platform = WindowsPlatform::new(config, WebViewWake::noop());
+        platform
+            .try_register_host(HostWindowId::new(1), WebViewHost::new(window))
+            .unwrap_or_else(|error| panic!("WebView2 host registration failed: {error}"));
+        self.pending = None;
+        self.view = None;
+        self.platform = Some(platform);
+        self.profile_dir = Some(profile_dir);
+        self.phase = if no_view {
+            CyclePhase::NoViewWaitEnv
+        } else {
+            CyclePhase::WaitEnv
+        };
+        self.run_started = Instant::now();
+    }
+}
+
+impl ApplicationHandler for TeardownCycleProbe {
+    fn can_create_surfaces(&mut self, event_loop: &dyn ActiveEventLoop) {
+        if self.window.is_some() {
+            return;
+        }
+        let window: Arc<dyn Window> = Arc::from(
+            event_loop
+                .create_window(
+                    winit::window::WindowAttributes::default()
+                        .with_title("Neomacs WebView2 teardown probe")
+                        .with_surface_size(winit::dpi::LogicalSize::new(320., 240.)),
+                )
+                .unwrap(),
+        );
+        self.window = Some(window);
+        self.start_cycle(true);
+    }
+
+    fn window_event(&mut self, event_loop: &dyn ActiveEventLoop, _: WindowId, event: WindowEvent) {
+        if matches!(event, WindowEvent::CloseRequested) {
+            event_loop.exit();
+        }
+    }
+
+    fn about_to_wait(&mut self, event_loop: &dyn ActiveEventLoop) {
+        assert!(
+            self.run_started.elapsed() < Duration::from_secs(30),
+            "run {}: timed out in WebView2 teardown cycle",
+            self.run
+        );
+        let Some(platform) = self.platform.as_mut() else {
+            return;
+        };
+        match self.phase {
+            CyclePhase::NoViewWaitEnv => {
+                let ready = match &*platform.scoped.resources.environment.borrow() {
+                    WindowsEnvironmentState::Failed(error) => {
+                        panic!("no-view cycle: WebView2 environment failed: {error}");
+                    }
+                    WindowsEnvironmentState::Creating => false,
+                    WindowsEnvironmentState::Ready(_) => true,
+                };
+                if ready {
+                    let t0 = Instant::now();
+                    let status = platform.request_shutdown();
+                    assert!(
+                        matches!(
+                            status,
+                            super::ShutdownStatus::Completed { graceful: true, .. }
+                        ),
+                        "no-view shutdown must complete immediately, got {status:?}"
+                    );
+                    assert!(
+                        t0.elapsed() < Duration::from_millis(500),
+                        "no-view shutdown took too long: {:?}",
+                        t0.elapsed()
+                    );
+                    drop(self.platform.take());
+                    let profile_dir = self.profile_dir.take().expect("no-view profile dir");
+                    std::fs::remove_dir_all(&profile_dir).unwrap_or_else(|err| {
+                        panic!(
+                            "no-view cycle: profile dir {} remained locked: {err}",
+                            profile_dir.display()
+                        )
+                    });
+                    self.no_view_done.set(true);
+                    self.start_cycle(false);
+                }
+            }
+            CyclePhase::WaitEnv => {
+                let ready = match &*platform.scoped.resources.environment.borrow() {
+                    WindowsEnvironmentState::Failed(error) => {
+                        panic!("run {}: WebView2 environment failed: {error}", self.run);
+                    }
+                    WindowsEnvironmentState::Creating => false,
+                    WindowsEnvironmentState::Ready(_) => true,
+                };
+                if ready {
+                    let request = PlatformCreateRequest::new(
+                        WebViewId::new(950),
+                        WebViewGeneration::new(1),
+                        StoragePartition::Ephemeral(WebProfileId::new(950)),
+                        BrowsingRelationship::Independent,
+                        WebContentSize::new(630, 574).unwrap(),
+                        crate::WebViewPolicy::default(),
+                        Some(NavigationTarget::Html {
+                            contents: "<!doctype html>ok".into(),
+                            base_uri: None,
+                        }),
+                    );
+                    let CreateOutcome::Pending(mut pending) =
+                        platform.begin_create(request).unwrap()
+                    else {
+                        panic!("run {}: WebView2 creation must be asynchronous", self.run);
+                    };
+                    let p = placement(0);
+                    platform
+                        .activate_pending(
+                            WebViewGeneration::new(1),
+                            &mut pending,
+                            PlatformPresentation::Visible {
+                                host: HostWindowId::new(1),
+                                placement: &p,
+                            },
+                        )
+                        .unwrap();
+                    self.pending = Some(pending);
+                    self.phase = CyclePhase::WaitCreate;
+                }
+            }
+            CyclePhase::WaitCreate => {
+                for event in platform.drain_events() {
+                    if let BackendEvent::CreateFinished { result, .. } = event {
+                        self.view = Some(result.unwrap_or_else(|error| {
+                            panic!(
+                                "run {}: WebView2 create completion failed: {error}",
+                                self.run
+                            )
+                        }));
+                    }
+                }
+                if self.view.is_some() {
+                    assert!(
+                        platform.tracked_handle_count() >= 1,
+                        "run {}: expected at least one tracked WebView2 process handle",
+                        self.run
+                    );
+                    // Drop the controller first, then begin event-loop-driven
+                    // graceful shutdown keeping the environment alive until
+                    // BrowserProcessExited fires.
+                    drop(self.view.take());
+                    let _ = platform.request_shutdown();
+                    self.phase = CyclePhase::DrainingShutdown;
+                }
+            }
+            CyclePhase::DrainingShutdown => {
+                if let super::ShutdownStatus::Completed { graceful, elapsed } =
+                    platform.poll_shutdown()
+                {
+                    assert!(
+                        graceful,
+                        "run {}: WebView2 BrowserProcessExited did not fire gracefully (elapsed={elapsed:?})",
+                        self.run
+                    );
+                    assert!(
+                        elapsed < Duration::from_secs(5),
+                        "run {}: graceful BrowserProcessExited exceeded 5s bound: {elapsed:?}",
+                        self.run
+                    );
+                    assert!(
+                        platform.all_tracked_handles_signaled(),
+                        "run {}: tracked WebView2 process handle still unsignaled after BrowserProcessExited",
+                        self.run
+                    );
+                    drop(self.platform.take());
+                    let profile_dir = self.profile_dir.take().expect("profile dir");
+                    std::fs::remove_dir_all(&profile_dir).unwrap_or_else(|err| {
+                        panic!(
+                            "run {}: profile dir {} remained locked after graceful WebView2 teardown: {err}",
+                            self.run,
+                            profile_dir.display()
+                        )
+                    });
+                    self.run += 1;
+                    self.completed_view_runs.set(self.run);
+                    if self.run >= self.total_view_runs {
+                        event_loop.exit();
+                        return;
+                    }
+                    self.start_cycle(false);
+                }
+            }
+        }
+        event_loop.set_control_flow(ControlFlow::WaitUntil(
+            Instant::now() + Duration::from_millis(10),
+        ));
+    }
+}
+
+#[test]
+fn windows_webview2_teardown_releases_profile_dir_and_processes_across_five_runs() {
+    let no_view_done = Rc::new(Cell::new(false));
+    let completed_view_runs = Rc::new(Cell::new(0usize));
+    let probe = TeardownCycleProbe {
+        window: None,
+        platform: None,
+        view: None,
+        pending: None,
+        phase: CyclePhase::NoViewWaitEnv,
+        scratch: TestScratchDir::new("webview2-teardown-5x").expect("scratch dir"),
+        profile_dir: None,
+        run: 0,
+        total_view_runs: 5,
+        run_started: Instant::now(),
+        no_view_done: no_view_done.clone(),
+        completed_view_runs: completed_view_runs.clone(),
+    };
+    let mut builder = EventLoop::builder();
+    builder.with_any_thread(true);
+    builder.build().unwrap().run_app(Box::new(probe)).unwrap();
+    assert!(no_view_done.get(), "no-view teardown cycle must complete");
+    assert_eq!(
+        completed_view_runs.get(),
+        5,
+        "all 5 real WebView2 teardown cycles must complete"
     );
 }

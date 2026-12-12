@@ -12,10 +12,11 @@ use std::rc::Rc;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
-    CoTaskMemPWSTR, CreateCoreWebView2CompositionControllerCompletedHandler,
+    BrowserProcessExitedEventHandler, CoTaskMemPWSTR,
+    CreateCoreWebView2CompositionControllerCompletedHandler,
     CreateCoreWebView2EnvironmentCompletedHandler, ExecuteScriptCompletedHandler,
     FocusChangedEventHandler, NavigationCompletedEventHandler, NavigationStartingEventHandler,
-    ProcessFailedEventHandler,
+    ProcessFailedEventHandler, ProcessInfosChangedEventHandler,
 };
 use windows::Win32::Foundation::{HWND, POINT, RECT};
 use windows::Win32::Graphics::DirectComposition::{
@@ -24,7 +25,7 @@ use windows::Win32::Graphics::DirectComposition::{
 };
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
 use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
-use windows::core::{HSTRING, IUnknown, Interface, PCWSTR, PWSTR};
+use windows::core::{HRESULT, HSTRING, IUnknown, Interface, PCWSTR, PWSTR};
 
 use crate::backend::{
     BackendEvent, CreateOutcome, HostRegistration, MissingPrerequisites, NavigationMilestone,
@@ -43,12 +44,12 @@ use geometry::{RawPixelPlacement, RawPixelScale};
 struct ComApartment;
 
 impl ComApartment {
-    fn initialize() -> Result<Self, String> {
+    fn initialize() -> Result<Self, HRESULT> {
         // SAFETY: WebViewSystem is thread-affine and this guard balances the
         // successful apartment initialization on that same thread.
         unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }
             .ok()
-            .map_err(|error| format!("failed to initialize the WebView2 STA: {error}"))?;
+            .map_err(|error| error.code())?;
         Ok(Self)
     }
 }
@@ -67,17 +68,52 @@ struct HostComposition {
     root: IDCompositionVisual,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub(super) enum CompositionTargetStage {
+    CreateTargetForHwnd,
+    CreateRootVisual,
+    InstallRootVisual,
+    CreateWebViewVisual,
+    CreateWebViewClip,
+    AttachWebViewVisual,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(super) struct CompositionTargetError {
+    pub(super) stage: CompositionTargetStage,
+    pub(super) hresult: HRESULT,
+}
+
+impl std::fmt::Display for CompositionTargetError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "DirectComposition {:?} failed (0x{:08x})",
+            self.stage, self.hresult.0 as u32
+        )
+    }
+}
+
 impl HostComposition {
-    fn new(hwnd: HWND, device: IDCompositionDevice) -> Result<Self, String> {
-        let target = unsafe { device.CreateTargetForHwnd(hwnd, true) }
-            .map_err(|error| format!("failed to create DirectComposition HWND target: {error}"))?;
-        let root = unsafe { device.CreateVisual() }
-            .map_err(|error| format!("failed to create DirectComposition root visual: {error}"))?;
+    fn new(hwnd: HWND, device: IDCompositionDevice) -> Result<Self, CompositionTargetError> {
+        let target = unsafe { device.CreateTargetForHwnd(hwnd, true) }.map_err(|error| {
+            CompositionTargetError {
+                stage: CompositionTargetStage::CreateTargetForHwnd,
+                hresult: error.code(),
+            }
+        })?;
+        let root = unsafe { device.CreateVisual() }.map_err(|error| CompositionTargetError {
+            stage: CompositionTargetStage::CreateRootVisual,
+            hresult: error.code(),
+        })?;
         unsafe {
             target
                 .SetRoot(&root)
                 .and_then(|()| device.Commit())
-                .map_err(|error| format!("failed to install DirectComposition root: {error}"))?;
+                .map_err(|error| CompositionTargetError {
+                    stage: CompositionTargetStage::InstallRootVisual,
+                    hresult: error.code(),
+                })?;
         }
         Ok(Self {
             hwnd,
@@ -89,11 +125,18 @@ impl HostComposition {
 
     fn add_webview_visual(
         &self,
-    ) -> Result<(IDCompositionVisual, IDCompositionRectangleClip), String> {
-        let visual = unsafe { self.device.CreateVisual() }
-            .map_err(|error| format!("failed to create WebView2 visual: {error}"))?;
-        let clip = unsafe { self.device.CreateRectangleClip() }
-            .map_err(|error| format!("failed to create WebView2 clip: {error}"))?;
+    ) -> Result<(IDCompositionVisual, IDCompositionRectangleClip), CompositionTargetError> {
+        let visual =
+            unsafe { self.device.CreateVisual() }.map_err(|error| CompositionTargetError {
+                stage: CompositionTargetStage::CreateWebViewVisual,
+                hresult: error.code(),
+            })?;
+        let clip = unsafe { self.device.CreateRectangleClip() }.map_err(|error| {
+            CompositionTargetError {
+                stage: CompositionTargetStage::CreateWebViewClip,
+                hresult: error.code(),
+            }
+        })?;
         unsafe {
             visual
                 .SetClip(&clip)
@@ -102,7 +145,10 @@ impl HostComposition {
                         .AddVisual(&visual, true, None::<&IDCompositionVisual>)
                 })
                 .and_then(|()| self.device.Commit())
-                .map_err(|error| format!("failed to attach WebView2 visual: {error}"))?;
+                .map_err(|error| CompositionTargetError {
+                    stage: CompositionTargetStage::AttachWebViewVisual,
+                    hresult: error.code(),
+                })?;
         }
         Ok((visual, clip))
     }
@@ -113,10 +159,43 @@ pub(crate) enum PendingWindowsView {
     CreatingController,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub(super) enum EnvironmentInitError {
+    ComInitFailed(HRESULT),
+    CreateEnvironmentFailed(HRESULT),
+    MissingEnvironment,
+    CallbackPanicked,
+}
+
+impl std::fmt::Display for EnvironmentInitError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::ComInitFailed(hr) => {
+                write!(
+                    f,
+                    "failed to initialize WebView2 STA (0x{:08x})",
+                    hr.0 as u32
+                )
+            }
+            Self::CreateEnvironmentFailed(hr) => {
+                write!(
+                    f,
+                    "failed to create WebView2 environment (0x{:08x})",
+                    hr.0 as u32
+                )
+            }
+            Self::MissingEnvironment => write!(f, "WebView2 returned no environment"),
+            Self::CallbackPanicked => {
+                write!(f, "WebView2 environment completion callback panicked")
+            }
+        }
+    }
+}
+
 enum WindowsEnvironmentState {
     Creating,
     Ready(ICoreWebView2Environment),
-    Failed(String),
+    Failed(EnvironmentInitError),
 }
 
 pub(crate) struct WindowsWebView {
@@ -608,15 +687,306 @@ impl<T, A> ApartmentScoped<T, A> {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+pub(super) enum HostRegistrationError {
+    MissingHwnd,
+    ComInitFailed(HRESULT),
+    CompositionDeviceUnavailable(HRESULT),
+    CompositionTargetFailed(CompositionTargetError),
+}
+
+impl std::fmt::Display for HostRegistrationError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::MissingHwnd => write!(f, "winit did not expose an HWND for WebView2 hosting"),
+            Self::ComInitFailed(hr) => {
+                write!(
+                    f,
+                    "failed to initialize WebView2 STA (0x{:08x})",
+                    hr.0 as u32
+                )
+            }
+            Self::CompositionDeviceUnavailable(hr) => {
+                write!(
+                    f,
+                    "DirectComposition is unavailable (0x{:08x})",
+                    hr.0 as u32
+                )
+            }
+            Self::CompositionTargetFailed(error) => write!(f, "{error}"),
+        }
+    }
+}
+
+/// Held `SYNCHRONIZE` (and optionally `TERMINATE`) handle to a WebView2 runtime
+/// process (browser, renderer, GPU, utility, or crashpad).
+///
+/// Chromium's sandboxed child processes refuse `AssignProcessToJobObject` with
+/// `E_ACCESSDENIED`, and crashpad is omitted from `GetProcessInfos`, so a Job
+/// Object cannot cover the WebView2 tree. Instead we open `SYNCHRONIZE` handles
+/// to every observed runtime PID (from `BrowserProcessId`, `GetProcessInfos`,
+/// `ProcessInfosChanged`, and `CreateToolhelp32Snapshot` child scan) so
+/// teardown can verify real handle signaling (`WAIT_OBJECT_0`) and fall back to
+/// terminating the browser handle + bounded handle wait if `BrowserProcessExited`
+/// does not arrive before the deadline.
+struct TrackedProcess {
+    pid: u32,
+    handle: windows::Win32::Foundation::HANDLE,
+    can_terminate: bool,
+}
+
+impl TrackedProcess {
+    fn open(pid: u32, can_terminate: bool) -> windows_core::Result<Self> {
+        use windows::Win32::System::Threading::{
+            OpenProcess, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE,
+        };
+
+        let access = if can_terminate {
+            PROCESS_SYNCHRONIZE | PROCESS_TERMINATE
+        } else {
+            PROCESS_SYNCHRONIZE
+        };
+        // SAFETY: `pid` is a process identifier; we open only the minimal
+        // synchronization (and browser termination) rights and close on Drop.
+        let handle = unsafe { OpenProcess(access, false, pid) }?;
+        Ok(Self {
+            pid,
+            handle,
+            can_terminate,
+        })
+    }
+
+    fn is_signaled(&self) -> bool {
+        use windows::Win32::Foundation::WAIT_OBJECT_0;
+        use windows::Win32::System::Threading::WaitForSingleObject;
+
+        // SAFETY: `self.handle` is a live process handle with `PROCESS_SYNCHRONIZE`.
+        unsafe { WaitForSingleObject(self.handle, 0) == WAIT_OBJECT_0 }
+    }
+
+    fn wait_bounded(&self, timeout_ms: u32) -> bool {
+        use windows::Win32::Foundation::WAIT_OBJECT_0;
+        use windows::Win32::System::Threading::WaitForSingleObject;
+
+        // SAFETY: `self.handle` is a live process handle with `PROCESS_SYNCHRONIZE`.
+        unsafe { WaitForSingleObject(self.handle, timeout_ms) == WAIT_OBJECT_0 }
+    }
+
+    fn terminate(&self) {
+        use windows::Win32::System::Threading::TerminateProcess;
+
+        if self.can_terminate {
+            // SAFETY: `self.handle` was opened with `PROCESS_TERMINATE`.
+            let _ = unsafe { TerminateProcess(self.handle, 0) };
+        }
+    }
+}
+
+impl Drop for TrackedProcess {
+    fn drop(&mut self) {
+        use windows::Win32::Foundation::CloseHandle;
+
+        // SAFETY: `self.handle` is owned by `self`.
+        let _ = unsafe { CloseHandle(self.handle) };
+    }
+}
+
+fn collect_child_pids(parent_pid: u32) -> Vec<u32> {
+    use std::mem::size_of;
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
+        TH32CS_SNAPPROCESS,
+    };
+
+    let mut out = Vec::new();
+    let Ok(snapshot) = (unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }) else {
+        return out;
+    };
+    let mut entry = PROCESSENTRY32W {
+        dwSize: size_of::<PROCESSENTRY32W>() as u32,
+        ..Default::default()
+    };
+    if unsafe { Process32FirstW(snapshot, &mut entry) }.is_ok() {
+        loop {
+            if entry.th32ParentProcessID == parent_pid && entry.th32ProcessID != 0 {
+                out.push(entry.th32ProcessID);
+            }
+            if unsafe { Process32NextW(snapshot, &mut entry) }.is_err() {
+                break;
+            }
+        }
+    }
+    let _ = unsafe { CloseHandle(snapshot) };
+    out
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ShutdownStatus {
+    Draining,
+    Completed {
+        graceful: bool,
+        elapsed: std::time::Duration,
+    },
+}
+
+#[derive(Default)]
+enum ShutdownState {
+    #[default]
+    Running,
+    Draining {
+        started: std::time::Instant,
+    },
+    Completed {
+        graceful: bool,
+        elapsed: std::time::Duration,
+    },
+}
+
+#[derive(Default)]
+struct WebViewLifecycle {
+    browser_pid: Option<u32>,
+    browser_exited: bool,
+    browser_exited_token: Option<i64>,
+    process_infos_token: Option<i64>,
+    tracked: Vec<TrackedProcess>,
+    shutdown: ShutdownState,
+}
+
+impl WebViewLifecycle {
+    fn track_pid(&mut self, pid: u32, is_browser: bool) {
+        if pid == 0 {
+            return;
+        }
+        if is_browser {
+            self.browser_pid = Some(pid);
+        }
+        if let Some(existing) = self.tracked.iter().find(|p| p.pid == pid)
+            && (!is_browser || existing.can_terminate)
+        {
+            return;
+        }
+        match TrackedProcess::open(pid, is_browser) {
+            Ok(proc) => {
+                self.tracked.retain(|p| p.pid != pid);
+                self.tracked.push(proc);
+            }
+            Err(error) => {
+                tracing::warn!(pid, is_browser, %error, "failed to open WebView2 process handle");
+            }
+        }
+    }
+
+    fn track_browser_and_children(&mut self, browser_pid: u32) {
+        self.track_pid(browser_pid, true);
+        for child_pid in collect_child_pids(browser_pid) {
+            self.track_pid(child_pid, false);
+        }
+    }
+
+    fn terminate_browser_and_wait_handles(&self, budget: std::time::Duration) {
+        use std::time::Instant;
+
+        if let Some(browser_pid) = self.browser_pid
+            && let Some(browser) = self.tracked.iter().find(|p| p.pid == browser_pid)
+        {
+            browser.terminate();
+        }
+        let deadline = Instant::now() + budget;
+        for proc in &self.tracked {
+            if proc.is_signaled() {
+                continue;
+            }
+            let remaining = deadline
+                .checked_duration_since(Instant::now())
+                .map(|d| d.as_millis().min(u32::MAX as u128) as u32)
+                .unwrap_or(0);
+            if remaining > 0 {
+                let _ = proc.wait_bounded(remaining);
+            }
+        }
+    }
+}
+
+fn sync_process_infos(env8: &ICoreWebView2Environment8, lifecycle: &Rc<RefCell<WebViewLifecycle>>) {
+    let collection = match unsafe { env8.GetProcessInfos() } {
+        Ok(collection) => collection,
+        Err(error) => {
+            tracing::warn!(%error, "ICoreWebView2Environment8::GetProcessInfos failed");
+            return;
+        }
+    };
+    let mut count = 0u32;
+    if let Err(error) = unsafe { collection.Count(&mut count) } {
+        tracing::warn!(%error, "ICoreWebView2ProcessInfoCollection::Count failed");
+        return;
+    }
+    let mut lc = lifecycle.borrow_mut();
+    for i in 0..count {
+        let Ok(info) = (unsafe { collection.GetValueAtIndex(i) }) else {
+            continue;
+        };
+        let mut pid = 0i32;
+        if unsafe { info.ProcessId(&mut pid) }.is_ok() && pid > 0 {
+            lc.track_pid(pid as u32, false);
+        }
+    }
+}
+
+fn detach_environment_handlers(
+    environment: &Rc<RefCell<WindowsEnvironmentState>>,
+    lifecycle: &Rc<RefCell<WebViewLifecycle>>,
+) {
+    let env_opt = match &*environment.borrow() {
+        WindowsEnvironmentState::Ready(env) => Some(env.clone()),
+        _ => None,
+    };
+    if let Some(env) = env_opt {
+        let mut lc = lifecycle.borrow_mut();
+        if let Some(token) = lc.browser_exited_token.take()
+            && let Ok(env5) = env.cast::<ICoreWebView2Environment5>()
+        {
+            let _ = unsafe { env5.remove_BrowserProcessExited(token) };
+        }
+        if let Some(token) = lc.process_infos_token.take()
+            && let Ok(env8) = env.cast::<ICoreWebView2Environment8>()
+        {
+            let _ = unsafe { env8.remove_ProcessInfosChanged(token) };
+        }
+    }
+}
+
 struct WindowsPlatformResources {
     // Field order is significant: queued WebView2 completions and host
     // DirectComposition trees drop before the shared composition device and
     // WebView2 environment.
     completions: Rc<RefCell<Vec<BackendEvent<WindowsWebView>>>>,
     hosts: HashMap<HostWindowId, HostComposition>,
-    composition_device: Result<IDCompositionDevice, String>,
+    composition_device: Result<IDCompositionDevice, HostRegistrationError>,
     environment: Rc<RefCell<WindowsEnvironmentState>>,
+    lifecycle: Rc<RefCell<WebViewLifecycle>>,
     wake: WebViewWake,
+}
+
+impl Drop for WindowsPlatformResources {
+    fn drop(&mut self) {
+        use std::time::Duration;
+
+        // No-pump backstop: never run a nested PeekMessageW loop in Drop.
+        // Event-loop callers drive `request_shutdown()` + `poll_shutdown()`.
+        detach_environment_handlers(&self.environment, &self.lifecycle);
+        self.completions.borrow_mut().clear();
+        self.hosts.clear();
+        *self.environment.borrow_mut() = WindowsEnvironmentState::Creating;
+
+        let lc = self.lifecycle.borrow();
+        let needs_backstop = !matches!(lc.shutdown, ShutdownState::Completed { .. })
+            && lc.browser_pid.is_some()
+            && !lc.browser_exited;
+        if needs_backstop {
+            lc.terminate_browser_and_wait_handles(Duration::from_secs(2));
+        }
+    }
 }
 
 pub(crate) struct WindowsPlatform {
@@ -627,12 +997,14 @@ pub(crate) struct WindowsPlatform {
 
 impl WindowsPlatform {
     pub(crate) fn new(config: WebViewSystemConfig, wake: WebViewWake) -> Self {
+        let lifecycle = Rc::new(RefCell::new(WebViewLifecycle::default()));
         match ComApartment::initialize() {
             Ok(apartment) => {
                 let environment = Rc::new(RefCell::new(WindowsEnvironmentState::Creating));
                 if let Err(error) = start_environment_creation(
                     config.profile_root.as_deref(),
                     environment.clone(),
+                    lifecycle.clone(),
                     wake.clone(),
                 ) {
                     *environment.borrow_mut() = WindowsEnvironmentState::Failed(error);
@@ -640,7 +1012,9 @@ impl WindowsPlatform {
                 // A software-independent DComp device is sufficient because
                 // WebView2 owns the content supplied to each child visual.
                 let composition_device = unsafe { DCompositionCreateDevice2(None::<&IUnknown>) }
-                    .map_err(|error| format!("failed to create DirectComposition device: {error}"));
+                    .map_err(|error| {
+                        HostRegistrationError::CompositionDeviceUnavailable(error.code())
+                    });
                 Self {
                     scoped: ApartmentScoped::new(
                         WindowsPlatformResources {
@@ -648,28 +1022,183 @@ impl WindowsPlatform {
                             hosts: HashMap::new(),
                             composition_device,
                             environment,
+                            lifecycle,
                             wake,
                         },
                         Some(apartment),
                     ),
                 }
             }
-            Err(error) => {
-                let environment =
-                    Rc::new(RefCell::new(WindowsEnvironmentState::Failed(error.clone())));
+            Err(hresult) => {
+                let environment = Rc::new(RefCell::new(WindowsEnvironmentState::Failed(
+                    EnvironmentInitError::ComInitFailed(hresult),
+                )));
                 Self {
                     scoped: ApartmentScoped::new(
                         WindowsPlatformResources {
                             completions: Rc::new(RefCell::new(Vec::new())),
                             hosts: HashMap::new(),
-                            composition_device: Err(error),
+                            composition_device: Err(HostRegistrationError::ComInitFailed(hresult)),
                             environment,
+                            lifecycle,
                             wake,
                         },
                         None,
                     ),
                 }
             }
+        }
+    }
+
+    /// Begin event-loop-driven graceful WebView2 shutdown.
+    ///
+    /// Releases all host composition trees and queued completions while keeping
+    /// `ICoreWebView2Environment` alive so `BrowserProcessExited` can fire.
+    /// If no view was ever created, completes immediately without waiting.
+    pub(super) fn request_shutdown(&mut self) -> ShutdownStatus {
+        use std::time::{Duration, Instant};
+
+        let resources = &mut self.scoped.resources;
+        resources.completions.borrow_mut().clear();
+        resources.hosts.clear();
+
+        let has_browser = {
+            let mut lc = resources.lifecycle.borrow_mut();
+            if let Some(pid) = lc.browser_pid {
+                lc.track_browser_and_children(pid);
+            }
+            lc.browser_pid.is_some()
+        };
+
+        if !has_browser {
+            detach_environment_handlers(&resources.environment, &resources.lifecycle);
+            *resources.environment.borrow_mut() = WindowsEnvironmentState::Creating;
+            let status = ShutdownStatus::Completed {
+                graceful: true,
+                elapsed: Duration::ZERO,
+            };
+            resources.lifecycle.borrow_mut().shutdown = ShutdownState::Completed {
+                graceful: true,
+                elapsed: Duration::ZERO,
+            };
+            return status;
+        }
+
+        let mut lc = resources.lifecycle.borrow_mut();
+        match lc.shutdown {
+            ShutdownState::Completed { graceful, elapsed } => {
+                ShutdownStatus::Completed { graceful, elapsed }
+            }
+            ShutdownState::Draining { .. } => ShutdownStatus::Draining,
+            ShutdownState::Running => {
+                lc.shutdown = ShutdownState::Draining {
+                    started: Instant::now(),
+                };
+                ShutdownStatus::Draining
+            }
+        }
+    }
+
+    /// Advance event-loop-driven shutdown without running a nested message pump.
+    pub(super) fn poll_shutdown(&mut self) -> ShutdownStatus {
+        use std::time::Duration;
+
+        let resources = &mut self.scoped.resources;
+        let (started, browser_exited) = {
+            let lc = resources.lifecycle.borrow();
+            match lc.shutdown {
+                ShutdownState::Completed { graceful, elapsed } => {
+                    return ShutdownStatus::Completed { graceful, elapsed };
+                }
+                ShutdownState::Running => {
+                    return ShutdownStatus::Completed {
+                        graceful: true,
+                        elapsed: Duration::ZERO,
+                    };
+                }
+                ShutdownState::Draining { started } => (started, lc.browser_exited),
+            }
+        };
+
+        let elapsed = started.elapsed();
+        if browser_exited {
+            detach_environment_handlers(&resources.environment, &resources.lifecycle);
+            *resources.environment.borrow_mut() = WindowsEnvironmentState::Creating;
+            resources.lifecycle.borrow_mut().shutdown = ShutdownState::Completed {
+                graceful: true,
+                elapsed,
+            };
+            return ShutdownStatus::Completed {
+                graceful: true,
+                elapsed,
+            };
+        }
+
+        if elapsed >= Duration::from_secs(5) {
+            tracing::warn!(
+                ?elapsed,
+                "WebView2 BrowserProcessExited did not fire within 5s; terminating browser and waiting on tracked handles"
+            );
+            detach_environment_handlers(&resources.environment, &resources.lifecycle);
+            *resources.environment.borrow_mut() = WindowsEnvironmentState::Creating;
+            let mut lc = resources.lifecycle.borrow_mut();
+            lc.terminate_browser_and_wait_handles(Duration::from_secs(2));
+            lc.shutdown = ShutdownState::Completed {
+                graceful: false,
+                elapsed,
+            };
+            return ShutdownStatus::Completed {
+                graceful: false,
+                elapsed,
+            };
+        }
+
+        ShutdownStatus::Draining
+    }
+
+    #[cfg(test)]
+    pub(super) fn tracked_handle_count(&self) -> usize {
+        self.scoped.resources.lifecycle.borrow().tracked.len()
+    }
+
+    #[cfg(test)]
+    pub(super) fn all_tracked_handles_signaled(&self) -> bool {
+        self.scoped
+            .resources
+            .lifecycle
+            .borrow()
+            .tracked
+            .iter()
+            .all(TrackedProcess::is_signaled)
+    }
+
+    fn try_register_host(
+        &mut self,
+        id: HostWindowId,
+        host: WebViewHost,
+    ) -> Result<HostRegistration, HostRegistrationError> {
+        let Some(hwnd) = Self::hwnd(&host) else {
+            return Err(HostRegistrationError::MissingHwnd);
+        };
+        let resources = &mut self.scoped.resources;
+        if resources
+            .hosts
+            .get(&id)
+            .is_some_and(|existing| existing.hwnd == hwnd)
+        {
+            return Ok(HostRegistration::Unchanged);
+        }
+        let device = resources
+            .composition_device
+            .as_ref()
+            .map_err(|error| *error)?
+            .clone();
+        let composition = HostComposition::new(hwnd, device)
+            .map_err(HostRegistrationError::CompositionTargetFailed)?;
+        if resources.hosts.insert(id, composition).is_some() {
+            Ok(HostRegistration::Replaced)
+        } else {
+            Ok(HostRegistration::Added)
         }
     }
 
@@ -685,13 +1214,13 @@ impl WindowsPlatform {
             WindowsEnvironmentState::Creating => {
                 return Err("WebView2 environment is still being created".to_owned());
             }
-            WindowsEnvironmentState::Failed(error) => return Err(error.clone()),
+            WindowsEnvironmentState::Failed(error) => return Err(error.to_string()),
         };
         let host = resources
             .hosts
             .get(&host_id)
             .ok_or_else(|| format!("host {host_id:?} has no registered HWND"))?;
-        let (visual, clip) = host.add_webview_visual()?;
+        let (visual, clip) = host.add_webview_visual().map_err(|e| e.to_string())?;
         let environment10: ICoreWebView2Environment10 = environment.cast().map_err(|error| {
             format!("installed WebView2 runtime lacks controller options: {error}")
         })?;
@@ -711,6 +1240,7 @@ impl WindowsPlatform {
         let completions = resources.completions.clone();
         let view_wake = resources.wake.clone();
         let completion_wake = resources.wake.clone();
+        let lifecycle = resources.lifecycle.clone();
         let id = request.id();
         let handler = CreateCoreWebView2CompositionControllerCompletedHandler::create(Box::new(
             move |status, composition| {
@@ -725,7 +1255,7 @@ impl WindowsPlatform {
                             })
                         })
                         .and_then(|composition| {
-                            WindowsWebView::from_composition_controller(
+                            let view = WindowsWebView::from_composition_controller(
                                 request,
                                 generation,
                                 host_id,
@@ -734,7 +1264,12 @@ impl WindowsPlatform {
                                 clip,
                                 composition,
                                 view_wake,
-                            )
+                            )?;
+                            let mut pid = 0u32;
+                            if unsafe { view.core.BrowserProcessId(&mut pid) }.is_ok() && pid > 0 {
+                                lifecycle.borrow_mut().track_browser_and_children(pid);
+                            }
+                            Ok(view)
                         })
                 }))
                 .unwrap_or_else(|_| {
@@ -774,35 +1309,10 @@ impl Platform for WindowsPlatform {
     type View = WindowsWebView;
 
     fn register_host(&mut self, id: HostWindowId, host: Self::Host) -> HostRegistration {
-        let Some(hwnd) = Self::hwnd(&host) else {
-            tracing::warn!(?id, "winit did not expose an HWND for WebView2 hosting");
-            return HostRegistration::Unavailable;
-        };
-        let resources = &mut self.scoped.resources;
-        if resources
-            .hosts
-            .get(&id)
-            .is_some_and(|host| host.hwnd == hwnd)
-        {
-            return HostRegistration::Unchanged;
-        }
-        let device = match resources.composition_device.as_ref() {
-            Ok(device) => device.clone(),
+        match self.try_register_host(id, host) {
+            Ok(registration) => registration,
             Err(error) => {
-                tracing::error!(?id, %error, "DirectComposition is unavailable");
-                return HostRegistration::Unavailable;
-            }
-        };
-        match HostComposition::new(hwnd, device) {
-            Ok(host) => {
-                if resources.hosts.insert(id, host).is_some() {
-                    HostRegistration::Replaced
-                } else {
-                    HostRegistration::Added
-                }
-            }
-            Err(error) => {
-                tracing::error!(?id, %error, "failed to register WebView2 host");
+                tracing::error!(?id, %error, "WebView2 host registration unavailable");
                 HostRegistration::Unavailable
             }
         }
@@ -830,7 +1340,7 @@ impl Platform for WindowsPlatform {
                 return Err("WebView2 environment is still being created".to_owned());
             }
             WindowsEnvironmentState::Ready(_) => {}
-            WindowsEnvironmentState::Failed(error) => return Err(error.clone()),
+            WindowsEnvironmentState::Failed(error) => return Err(error.to_string()),
         }
         match request.relationship() {
             BrowsingRelationship::Independent | BrowsingRelationship::Related(_) => {}
@@ -962,23 +1472,72 @@ impl Platform for WindowsPlatform {
 fn start_environment_creation(
     user_data_folder: Option<&std::path::Path>,
     state: Rc<RefCell<WindowsEnvironmentState>>,
+    lifecycle: Rc<RefCell<WebViewLifecycle>>,
     wake: WebViewWake,
-) -> Result<(), String> {
+) -> Result<(), EnvironmentInitError> {
     let user_data_folder = user_data_folder.map(std::path::Path::to_path_buf);
     let handler = CreateCoreWebView2EnvironmentCompletedHandler::create(Box::new(
         move |status, environment| {
             let next = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 status
-                    .map_err(|error| format!("failed to create WebView2 environment: {error}"))
-                    .and_then(|()| {
-                        environment.ok_or_else(|| "WebView2 returned no environment".to_owned())
-                    })
+                    .map_err(|error| EnvironmentInitError::CreateEnvironmentFailed(error.code()))
+                    .and_then(|()| environment.ok_or(EnvironmentInitError::MissingEnvironment))
             }))
-            .unwrap_or_else(|_| {
-                Err("WebView2 environment completion callback panicked".to_owned())
-            });
+            .unwrap_or(Err(EnvironmentInitError::CallbackPanicked));
             *state.borrow_mut() = match next {
-                Ok(environment) => WindowsEnvironmentState::Ready(environment),
+                Ok(environment) => {
+                    if let Ok(env5) = environment.cast::<ICoreWebView2Environment5>() {
+                        let exited_lc = lifecycle.clone();
+                        let exited_handler = BrowserProcessExitedEventHandler::create(Box::new(
+                            move |_sender, args| {
+                                let mut lc = exited_lc.borrow_mut();
+                                let matches_pid = args
+                                    .as_ref()
+                                    .and_then(|a| {
+                                        let mut pid = 0u32;
+                                        unsafe { a.BrowserProcessId(&mut pid) }.ok().map(|()| pid)
+                                    })
+                                    .is_none_or(|pid| {
+                                        lc.browser_pid.is_none_or(|expected| expected == pid)
+                                    });
+                                if matches_pid {
+                                    lc.browser_exited = true;
+                                }
+                                Ok(())
+                            },
+                        ));
+                        let mut token = 0i64;
+                        match unsafe { env5.add_BrowserProcessExited(&exited_handler, &mut token) }
+                        {
+                            Ok(()) => lifecycle.borrow_mut().browser_exited_token = Some(token),
+                            Err(error) => {
+                                tracing::warn!(%error, "failed to subscribe to WebView2 BrowserProcessExited");
+                            }
+                        }
+                    }
+                    if let Ok(env8) = environment.cast::<ICoreWebView2Environment8>() {
+                        sync_process_infos(&env8, &lifecycle);
+                        let infos_lc = lifecycle.clone();
+                        let infos_handler = ProcessInfosChangedEventHandler::create(Box::new(
+                            move |sender, _args| {
+                                if let Some(sender) = sender
+                                    && let Ok(env8) = sender.cast::<ICoreWebView2Environment8>()
+                                {
+                                    sync_process_infos(&env8, &infos_lc);
+                                }
+                                Ok(())
+                            },
+                        ));
+                        let mut token = 0i64;
+                        match unsafe { env8.add_ProcessInfosChanged(&infos_handler, &mut token) } {
+                            Ok(()) => lifecycle.borrow_mut().process_infos_token = Some(token),
+                            Err(error) => {
+                                tracing::warn!(%error, "failed to subscribe to WebView2 ProcessInfosChanged");
+                            }
+                        }
+                    }
+                    WindowsEnvironmentState::Ready(environment)
+                }
                 Err(error) => WindowsEnvironmentState::Failed(error),
             };
             wake.notify();
@@ -995,7 +1554,7 @@ fn start_environment_creation(
             ),
             None => CreateCoreWebView2Environment(&handler),
         }
-        .map_err(|error| format!("failed to start WebView2 environment creation: {error}"))?;
+        .map_err(|error| EnvironmentInitError::CreateEnvironmentFailed(error.code()))?;
     }
     Ok(())
 }

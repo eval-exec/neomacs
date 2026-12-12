@@ -98,11 +98,16 @@ jobs:
         if: ${{ !cancelled() && (runner.os == 'macOS' || matrix.label == 'windows-msvc-x86_64') }}
         uses: ./.github/actions/setup-font-fixtures
 
-      # Build all five Windows build-gate lib-test binaries once in a single
+      # Build the Windows build-gate lib-test binaries once in a single
       # unified Cargo graph so shared crates (neovm-core, neovm-eval,
       # neovm-display, neomacs-layout-engine) are not recompiled per step under
       # divergent dev-dependency feature sets. neomacs-webview/webview is
       # package-qualified so it enables webview only on neomacs-webview.
+      # neomacs-test-env is in this archive so the pinned-path and scratch
+      # rows run on Windows instead of only on the Linux leg.
+      # display-runtime is a separate nextest run below. Its default
+      # neo-term feature turns on layout-engine/neo-term, which this
+      # archive does not enable.
       - name: Build Windows build-gate test archive
         if: ${{ !cancelled() && matrix.label == 'windows-msvc-x86_64' }}
         shell: bash
@@ -115,8 +120,38 @@ jobs:
             -p neovm-core \
             -p neovm-system \
             -p neomacs-webview \
+            -p neomacs-test-env \
             --features neomacs-webview/webview \
             --lib
+
+      # Winwin 2026-12-11, c6d57aa22a: 49 lib tests, 49 passed. Unix hosts
+      # run additional cfg(unix) rows (Linux 59, macOS 57). The minimum is
+      # the Windows count.
+      - name: Test pinned environment and scratch roots
+        if: ${{ !cancelled() && matrix.label == 'windows-msvc-x86_64' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          export CARGO_TERM_COLOR=never
+          cargo nextest run --archive-file "$RUNNER_TEMP/win-tests.tar.zst" \
+            -E 'package(neomacs-test-env)' \
+            --no-tests=fail 2>&1 | tee nextest-test-env.txt
+          scripts/ci/assert-nextest-summary.sh nextest-test-env.txt 49
+
+      # Publication routes through neomacs-atomic-publish (clear
+      # FILE_ATTRIBUTE_TEMPORARY + std::fs::rename POSIX semantics on Windows)
+      # so a reader can hold the previous PNG. The input_backpressure fixture
+      # selects child mode via explicit token rather than #[ignore], so 0 tests
+      # are skipped. The minimum is 1360.
+      - name: Test display-runtime lib
+        if: ${{ !cancelled() && matrix.label == 'windows-msvc-x86_64' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          export CARGO_TERM_COLOR=never
+          cargo nextest run --locked -p neomacs-display-runtime --lib \
+            --no-tests=fail 2>&1 | tee nextest-display-runtime.txt
+          scripts/ci/assert-nextest-summary.sh nextest-display-runtime.txt 1360
 
       - name: Test DirectWrite native font replay
         if: ${{ !cancelled() && matrix.label == 'windows-msvc-x86_64' }}
@@ -258,6 +293,7 @@ jobs:
 
       # #950: WebView2 raw bounds, composition placement and mouse points
       # convert the logical presentation exactly once, including at scale two.
+      # Runs strictly without skipping; minimum is 3.
       - name: Test Windows WebView2 presentation geometry and input
         if: ${{ !cancelled() && matrix.label == 'windows-msvc-x86_64' }}
         shell: bash
@@ -268,6 +304,21 @@ jobs:
             -E 'test(windows_raw_pixel_) | test(windows_webview2_presented_viewport_and_input_follow_logical_extent_at_scale_two)' \
             --no-tests=fail --success-output final 2>&1 | tee nextest-webview2-geometry.txt
           scripts/ci/assert-nextest-summary.sh nextest-webview2-geometry.txt 3
+
+      # Featured neomacs-webview --lib is 37 tests, including
+      # windows_webview2_presented_viewport_and_input_follow_logical_extent_at_scale_two
+      # and windows_webview2_teardown_releases_profile_dir_and_processes_across_five_runs.
+      # Runs strictly without skipping; minimum is 37.
+      - name: Test webview lib
+        if: ${{ !cancelled() && matrix.label == 'windows-msvc-x86_64' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          export CARGO_TERM_COLOR=never
+          cargo nextest run --archive-file "$RUNNER_TEMP/win-tests.tar.zst" \
+            -E 'package(neomacs-webview)' \
+            --no-tests=fail --success-output final 2>&1 | tee nextest-webview-lib.txt
+          scripts/ci/assert-nextest-summary.sh nextest-webview-lib.txt 37
 
       - name: Test CoreText Thin-only font matching
         if: ${{ !cancelled() && runner.os == 'macOS' }}
