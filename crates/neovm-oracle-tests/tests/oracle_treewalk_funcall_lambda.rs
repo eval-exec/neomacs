@@ -172,6 +172,53 @@ fn formal_quit_cadence_oracle() {
     common::assert_oracle_parity_expect(form, expected);
 }
 
+/// GNU polls at formal 2's head with formal 1 still bound (`src/eval.c:3399`)
+/// and runs the hook there (`src/eval.c:1965`). The watcher sits on `rv-fdyn`,
+/// not on `rv-dyn`: a watcher on the variable whose new value is the quit
+/// fires inside `specbind`, before that value is stored.
+///
+/// The signal-hook row includes the return. With no debugger, quit is not
+/// continued (`src/eval.c:2059`), so both sides return `(quit quit)`. The
+/// debugger row prints only what the debugger saw. GNU then continues and
+/// the call returns `2`; that return is the continuable-quit gap, not this
+/// row.
+#[test]
+fn dyn_formal_quit_dispatches_while_formal_1_is_bound_oracle() {
+    common::return_if_neovm_enable_oracle_proptest_not_set!();
+    let form = r#"(progn
+  (defvar rv-dyn 'outer)
+  (defvar rv-fdyn 'outer)
+  (defvar rv-armed nil)
+  (add-variable-watcher
+   'rv-fdyn
+   (lambda (_s _nv op _w)
+     (when (and rv-armed (eq op 'let))
+       (setq quit-flag t))))
+  (let ((f (eval '(lambda (rv-fdyn b) b) nil)))
+    (setq rv-armed t)
+    (let ((hook nil) (ret nil) (dbg nil))
+      (let ((signal-hook-function
+             (lambda (s _d) (push (list s rv-dyn rv-fdyn) hook))))
+        (setq ret
+              (condition-case e
+                  (funcall f 'inner 2)
+                ((debug quit) (list 'quit (car e))))))
+      (setq quit-flag nil rv-armed nil)
+      (setq rv-fdyn 'outer)
+      (setq rv-armed t)
+      (let ((debug-on-quit t)
+            (debugger
+             (lambda (&rest a) (push (list (car a) rv-dyn rv-fdyn) dbg) nil)))
+        (condition-case e
+            (funcall f 'inner 2)
+          ((debug quit) (list 'quit (car e)))))
+      (list (list hook ret) dbg))))"#;
+    let expected = expect_test::expect![[
+        r#""OK ((((quit outer inner)) (quit quit)) ((error outer inner)))""#
+    ]];
+    common::assert_oracle_parity_expect(form, expected);
+}
+
 /// A void-variable atom body must dispatch the computed error, not return it
 /// undispatched: `signal-hook-function` sees it, and `debug-on-error`
 /// selects its `(debug error)` handler. The dynamic hook must see the
