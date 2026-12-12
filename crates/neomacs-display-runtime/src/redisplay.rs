@@ -698,7 +698,11 @@ impl RedisplayRuntime {
             400,
             false,
             pixel_size as f32,
-        );
+        )
+        // The font object was opened through `font_open_for_lface`, which
+        // already applied `face-font-rescale-alist`; this re-resolution must
+        // not scale the opened pixel size again.
+        .with_opened_size();
         let metrics = self
             .shaping_metrics
             .borrow_mut()

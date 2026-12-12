@@ -3255,7 +3255,7 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         let reported_size = request.reported_size.unwrap_or(i64::from(pixel_size));
         let Some(selected) = self
             .synchronized_font_metrics()
-            .open_platform_match_font(&matched, pixel_size)
+            .open_platform_match_font_opened(&matched, pixel_size)
         else {
             return Ok(None);
         };

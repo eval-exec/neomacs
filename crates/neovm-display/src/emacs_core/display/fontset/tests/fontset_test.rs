@@ -1422,3 +1422,257 @@ fn rendering_groups_for_fontset_char_matches_gnu_four_stage_order() {
         assert_eq!(family_names(&g.base_specific), vec!["DefaultBeta"]);
     }
 }
+
+/// An opened font as the display layer records it: the fields
+/// `fontset_from_font` reads (registry, name) and names the fontset by.
+fn opened_font(family: &str, foundry: &str, pixel_size: i64) -> Value {
+    let mut elems = vec![Value::keyword(crate::emacs_core::font::FONT_OBJECT_TAG)];
+    let mut field = |name: &str, value: Value| {
+        elems.push(Value::from_sym_id(intern(&format!(":{name}"))));
+        elems.push(value);
+    };
+    field("foundry", Value::from_sym_id(intern(foundry)));
+    field("family", Value::from_sym_id(intern(family)));
+    field("weight", Value::symbol("regular"));
+    field("slant", Value::symbol("normal"));
+    field("width", Value::symbol("normal"));
+    field("size", Value::fixnum(pixel_size));
+    field("registry", Value::symbol("iso10646-1"));
+    // A real opened font reports its driver spacing; the XLFD name renders
+    // `m` for mono. The synthetic entity must carry the same field.
+    field("spacing", Value::fixnum(100));
+    field("avg-width", Value::fixnum(0));
+    field(
+        "name",
+        Value::string(format!(
+            "-{foundry}-{family}-regular-normal-normal-*-{pixel_size}-*-*-*-m-0-iso10646-1"
+        )),
+    );
+    Value::vector(elems)
+}
+
+#[test]
+fn frame_fontset_installs_an_unsized_registry_on_latin_and_fallback() {
+    crate::test_utils::init_test_tracing();
+    reset_fontset_registry();
+    reset_charset_registry();
+    install_loadup_unicode_bmp();
+    let font = opened_font("DejaVu Sans Mono", "PfEd", 16);
+    let alist = Value::cons(
+        Value::cons(
+            Value::string("iso10646-1$"),
+            Value::cons(Value::symbol("unicode-bmp"), Value::NIL),
+        ),
+        Value::NIL,
+    );
+    // The cons CDR is nil, so the target is latin. Expanding latin needs
+    // `char-script-table`. A miss must not allocate `fontset-startup`.
+    assert!(install_frame_fontset_for_font(&font, None, None, Some(&alist)).is_none());
+    assert!(query_fontset_registry("fontset-startup", false).is_none());
+
+    let table = Value::make_char_table(Value::symbol("char-script-table"), Value::NIL, 0);
+    neovm_value::chartab::char_table_set_range_direct(
+        table,
+        0x00E0,
+        0x00FF,
+        Value::symbol("latin"),
+        neovm_value::tagged::SymbolMode::Bare,
+    );
+    let name = install_frame_fontset_for_font(&font, Some(&table), None, Some(&alist))
+        .expect("latin target expands");
+    // Issue #966 N2, GNU `fontset_from_font`: the name is `Ffont_xlfd_name`
+    // of the font's spec with the alias in place of its registry.
+    assert_eq!(
+        name,
+        "-PfEd-DejaVu Sans Mono-regular-normal-normal-*-16-*-*-*-m-0-fontset-startup"
+    );
+    // The downcased name of the font object is an alias of the fontset.
+    assert_eq!(
+        query_fontset_registry(
+            "-pfed-dejavu sans mono-regular-normal-normal-*-16-*-*-*-m-0-iso10646-1",
+            false
+        )
+        .as_deref(),
+        Some(name.as_str())
+    );
+
+    let is_frame_spec = |entry: &FontSpecEntry| {
+        matches!(
+            entry,
+            FontSpecEntry::Font(spec)
+                if spec.family.is_none()
+                    && spec.size.is_none()
+                    && spec.registry == Some(intern("iso10646-1"))
+        )
+    };
+    let latin = rendering_groups_for_fontset_char(Some(&name), 'à');
+    assert!(latin.has_separate_default);
+    assert!(
+        latin.base_specific.iter().any(is_frame_spec),
+        "à is latin, so the unsized frame font is stage 1: {latin:?}"
+    );
+    let omega = rendering_groups_for_fontset_char(Some(&name), 'Ω');
+    assert!(
+        omega.base_specific.is_empty(),
+        "Ω is not latin; iso10646-1's nil repertory must not take it: {omega:?}"
+    );
+    assert!(
+        omega.base_fallback.iter().any(is_frame_spec),
+        "the nil target is the frame fontset fallback: {omega:?}"
+    );
+
+    set_fontset_font(
+        &Value::string(&name),
+        &Value::fixnum(0x03A9),
+        &Value::vector(vec![
+            Value::keyword("font-spec"),
+            Value::keyword("family"),
+            Value::string("Probe Serif"),
+        ]),
+        None,
+        None,
+        None,
+        None,
+    )
+    .expect("user entry on the frame fontset");
+    let again = install_frame_fontset_for_font(&font, Some(&table), None, Some(&alist))
+        .expect("same font reuses the fontset");
+    assert_eq!(again, name);
+    let kept = rendering_groups_for_fontset_char(Some(&name), 'Ω');
+    assert!(
+        kept.base_specific.iter().any(|entry| {
+            matches!(entry, FontSpecEntry::Font(spec) if spec.family == Some(intern("Probe Serif")))
+        }),
+        "re-realizing the same font must not wipe set-fontset-font: {kept:?}"
+    );
+
+    let second = install_frame_fontset_for_font(
+        &opened_font("Nimbus Mono", "URW", 16),
+        Some(&table),
+        None,
+        Some(&alist),
+    )
+    .expect("a different font gets the next automatic fontset");
+    assert_eq!(
+        second,
+        "-URW-Nimbus Mono-regular-normal-normal-*-16-*-*-*-m-0-fontset-auto1"
+    );
+    assert_ne!(second, name);
+}
+
+/// Issue #966 F3, GNU `Fset_fontset_font`: a font name string becomes
+/// `Ffont_spec (:name FONTNAME)`, so the one font-name parser reads it.
+/// "Family-9" carries a nine-point size and ":pixelsize=13" a pixel size;
+/// neither is one family called "Family-9".
+#[test]
+fn parse_font_spec_entry_reads_string_names_with_the_font_name_parser() {
+    crate::test_utils::init_test_tracing();
+    let parse = |name: &str| parse_font_spec_entry(&Value::string(name), None);
+    let points = |points: f64| StoredFontSize::Points {
+        bits: points.to_bits(),
+        dpi: None,
+    };
+    let FontSpecEntry::Font(spec) = parse("Noto Sans CJK SC-9").expect("family-size name") else {
+        panic!("expected a font entry");
+    };
+    assert_eq!(spec.family, Some(intern("Noto Sans CJK SC")));
+    assert_eq!(spec.size, Some(points(9.0)));
+
+    let FontSpecEntry::Font(spec) = parse(":pixelsize=13").expect("pixel size name") else {
+        panic!("expected a font entry");
+    };
+    assert_eq!(spec.family, None);
+    assert_eq!(spec.size, Some(StoredFontSize::Pixels(13)));
+
+    let FontSpecEntry::Font(spec) = parse("DejaVu Sans Mono:pixelsize=13").expect("both") else {
+        panic!("expected a font entry");
+    };
+    assert_eq!(spec.family, Some(intern("DejaVu Sans Mono")));
+    assert_eq!(spec.size, Some(StoredFontSize::Pixels(13)));
+
+    // A plain family is still the whole name.
+    let FontSpecEntry::Font(spec) = parse("DejaVu Sans Mono").expect("plain family") else {
+        panic!("expected a font entry");
+    };
+    assert_eq!(spec.family, Some(intern("DejaVu Sans Mono")));
+    assert_eq!(spec.size, None);
+
+    // `Ffont_spec` signals for a name the parser rejects; the empty name is
+    // the one GNU's `font_parse_fcname` rejects outright.
+    assert!(parse("").is_err());
+}
+
+/// Issue #966 F3: GNU reads a font-spec argument's slots
+/// (`AREF (font_spec, FONT_FAMILY_INDEX)` and the like). A `:name` extra
+/// property is not re-read, because `font-spec` has already parsed it.
+#[test]
+fn parse_font_spec_entry_reads_a_font_spec_by_its_slots_not_its_name() {
+    crate::test_utils::init_test_tracing();
+    let spec = Value::vector(vec![
+        Value::symbol("font-spec"),
+        Value::keyword("name"),
+        Value::string("Noto Sans CJK SC-9"),
+    ]);
+    match parse_font_spec_entry(&spec, None).expect("named spec") {
+        FontSpecEntry::Font(spec) => {
+            assert_eq!(spec.family, None);
+            assert_eq!(spec.size, None);
+        }
+        FontSpecEntry::ExplicitNone => panic!("expected a font entry"),
+    }
+}
+
+#[test]
+fn face_font_rescale_alist_is_captured_as_typed_rules_without_moving_the_selection_revision() {
+    crate::test_utils::init_test_tracing();
+    reset_fontset_registry();
+    let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    let before_rules = face_font_rescale_rules().generation();
+    let before_selection = fontset_generation();
+    eval.eval_str(
+        r#"(setq face-font-rescale-alist
+              (list (cons "Noto Sans CJK" 1.5)
+                    (cons (font-spec :family "DejaVu Sans Mono") 1.25)
+                    (cons 42 3.0)))"#,
+    )
+    .expect("string, font-spec and ignored keys");
+    assert!(refresh_face_font_rescale_rules(&mut eval));
+    let captured = face_font_rescale_rules();
+    assert_eq!(
+        captured.rules().len(),
+        2,
+        "a key that is neither a string nor a font-spec is ignored"
+    );
+    assert_eq!(captured.rules()[0].ratio, 1.5);
+    assert!(matches!(
+        captured.rules()[0].matcher,
+        FontRescaleMatcher::Pattern { .. }
+    ));
+    assert!(matches!(
+        captured.rules()[1].matcher,
+        FontRescaleMatcher::Spec(_)
+    ));
+    assert!(
+        captured.generation() > before_rules,
+        "a rule change advances the captured rules' own revision"
+    );
+    // GNU `font_rescale_ratio` is read at open time (`src/font.c`); an
+    // already-open font keeps its size, so the selection authority (the
+    // fontset/face revision font answers are cached under) does not move.
+    assert_eq!(
+        fontset_generation(),
+        before_selection,
+        "a rule change must not invalidate realized faces or FRAME_FONT"
+    );
+    // The same alist is stable and does not move either revision again.
+    let rules_revision = captured.generation();
+    assert!(!refresh_face_font_rescale_rules(&mut eval));
+    assert_eq!(face_font_rescale_rules().generation(), rules_revision);
+    assert_eq!(fontset_generation(), before_selection);
+    // The capture is process-global; leave no rule behind for the parallel
+    // rows in this binary.
+    eval.eval_str("(setq face-font-rescale-alist nil)")
+        .expect("clear the rules");
+    assert!(refresh_face_font_rescale_rules(&mut eval));
+    assert!(face_font_rescale_rules().rules().is_empty());
+}
