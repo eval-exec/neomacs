@@ -1473,6 +1473,15 @@ struct WestonOwnerState {
     buffer: Option<wl_buffer::WlBuffer>,
     source: Option<wl_data_source::WlDataSource>,
     offers: Vec<wl_data_offer::WlDataOffer>,
+    /// MIME lists of every selection offer this client received, in arrival
+    /// order. Neomacs's own source carries its private marker MIME; a
+    /// focus-only owner can therefore observe whether Neomacs still owns the
+    /// seat selection after an unfocused disown.
+    offer_mimes: Arc<Mutex<Vec<Vec<String>>>>,
+    /// Whether taking focus also claims CLIPBOARD. A focus-only owner leaves
+    /// Neomacs's own selection untouched, which is what an unfocused-disown
+    /// row needs.
+    publish_selection: bool,
     published: bool,
     cancelled: bool,
     cancelled_flag: Arc<AtomicBool>,
@@ -1496,7 +1505,6 @@ delegate_noop!(WestonOwnerState: ignore wl_shm::WlShm);
 delegate_noop!(WestonOwnerState: ignore wl_shm_pool::WlShmPool);
 delegate_noop!(WestonOwnerState: ignore wl_buffer::WlBuffer);
 delegate_noop!(WestonOwnerState: ignore wl_data_device_manager::WlDataDeviceManager);
-delegate_noop!(WestonOwnerState: ignore wl_data_offer::WlDataOffer);
 delegate_noop!(WestonOwnerState: ignore xdg_toplevel::XdgToplevel);
 
 impl Dispatch<wl_data_device::WlDataDevice, ()> for WestonOwnerState {
@@ -1514,6 +1522,9 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for WestonOwnerState {
         // is about to read.
         if let wl_data_device::Event::DataOffer { id } = event {
             state.offers.push(id);
+            if let Ok(mut log) = state.offer_mimes.lock() {
+                log.push(Vec::new());
+            }
         }
     }
 
@@ -1554,12 +1565,34 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WestonOwnerState {
         if let wl_keyboard::Event::Enter { serial, .. } = event
             && !state.published
         {
-            let source = state.data_device_manager.create_data_source(qh, ());
-            source.offer("text/plain;charset=utf-8".to_owned());
-            source.offer("UTF8_STRING".to_owned());
-            state.data_device.set_selection(Some(&source), serial);
-            state.source = Some(source);
+            if state.publish_selection {
+                let source = state.data_device_manager.create_data_source(qh, ());
+                source.offer("text/plain;charset=utf-8".to_owned());
+                source.offer("UTF8_STRING".to_owned());
+                state.data_device.set_selection(Some(&source), serial);
+                state.source = Some(source);
+            }
             state.published = true;
+        }
+    }
+}
+
+impl Dispatch<wl_data_offer::WlDataOffer, ()> for WestonOwnerState {
+    fn event(
+        state: &mut Self,
+        offer: &wl_data_offer::WlDataOffer,
+        event: wl_data_offer::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wl_data_offer::Event::Offer { mime_type } = event {
+            let _ = offer;
+            if let Ok(mut log) = state.offer_mimes.lock()
+                && let Some(mimes) = log.last_mut()
+            {
+                mimes.push(mime_type);
+            }
         }
     }
 }
@@ -1634,11 +1667,21 @@ struct WestonExternalOwner {
     unmapped: Arc<AtomicBool>,
     cancelled: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
+    offer_mimes: Arc<Mutex<Vec<Vec<String>>>>,
     join: Option<thread::JoinHandle<()>>,
 }
 
 impl WestonExternalOwner {
     fn start(socket: PathBuf, payload: &'static [u8]) -> Self {
+        Self::start_with(socket, payload, true)
+    }
+
+    /// Map a focused window without claiming CLIPBOARD.
+    fn start_focus_only(socket: PathBuf) -> Self {
+        Self::start_with(socket, b"", false)
+    }
+
+    fn start_with(socket: PathBuf, payload: &'static [u8], publish_selection: bool) -> Self {
         let published = Arc::new(AtomicBool::new(false));
         let published_thread = Arc::clone(&published);
         let unmap_req = Arc::new(AtomicBool::new(false));
@@ -1649,6 +1692,8 @@ impl WestonExternalOwner {
         let cancelled_thread = Arc::clone(&cancelled);
         let stop = Arc::new(AtomicBool::new(false));
         let stop_thread = Arc::clone(&stop);
+        let offer_mimes = Arc::new(Mutex::new(Vec::new()));
+        let offer_mimes_thread = Arc::clone(&offer_mimes);
 
         let join = thread::spawn(move || {
             let stream = UnixStream::connect(&socket).expect("connect Weston socket");
@@ -1698,6 +1743,8 @@ impl WestonExternalOwner {
                 buffer: Some(buffer),
                 source: None,
                 offers: Vec::new(),
+                offer_mimes: offer_mimes_thread,
+                publish_selection,
                 published: false,
                 cancelled: false,
                 cancelled_flag: Arc::clone(&cancelled_thread),
@@ -1748,9 +1795,7 @@ impl WestonExternalOwner {
 
         let cap = HangCap::new(Duration::from_secs(15));
         while !published.load(Ordering::Acquire) {
-            cap.assert_not_expired(
-                "waiting for WestonExternalOwner to receive focus and publish CLIPBOARD",
-            );
+            cap.assert_not_expired("waiting for WestonExternalOwner to receive focus");
             thread::sleep(Duration::from_millis(20));
         }
         Self {
@@ -1758,8 +1803,17 @@ impl WestonExternalOwner {
             unmapped,
             cancelled,
             stop,
+            offer_mimes,
             join: Some(join),
         }
+    }
+
+    /// MIME lists of every selection offer this client saw, in arrival order.
+    fn offer_mimes(&self) -> Vec<Vec<String>> {
+        self.offer_mimes
+            .lock()
+            .map(|log| log.clone())
+            .unwrap_or_default()
     }
 
     fn unmap_surface(&self) {
@@ -2369,6 +2423,11 @@ fn clipboard_sway_stalled_external_reader_does_not_block_display() {
 
 /// F2: an owned disown while unfocused must release the source and clear the
 /// local value, as GNU `pgtk-disown-selection-internal` does without focus.
+///
+/// Weston 16 also runs a built-in clipboard manager (see the assertions for
+/// `libweston/clipboard.c`), so the compositor keeps serving what it cached
+/// while Neomacs owned the selection. The row therefore checks ownership and
+/// local state, not that the compositor selection becomes empty.
 #[test]
 fn clipboard_weston_disown_while_unfocused_clears_local_text() {
     let root = neomacs_infra::workspace_root();
@@ -2386,8 +2445,9 @@ fn clipboard_weston_disown_while_unfocused_clears_local_text() {
     let (ready_t, go_t, disowned_t) = (ready.clone(), go.clone(), disowned.clone());
     let owner_thread = thread::spawn(move || {
         wait_for_file(&ready_t, "waiting for Neomacs own store");
-        // Mapping the owner window takes keyboard focus away from Neomacs.
-        let owner = WestonExternalOwner::start(socket_for_owner, b"foreign");
+        // Mapping the owner window takes keyboard focus away from Neomacs
+        // without claiming CLIPBOARD, so Neomacs's own source stays live.
+        let owner = WestonExternalOwner::start_focus_only(socket_for_owner);
         fs::write(&go_t, b"go\n").expect("signal focus takeover");
         wait_for_file(&disowned_t, "waiting for Neomacs unfocused disown");
         owner.unmap_surface();
@@ -2408,7 +2468,7 @@ fn clipboard_weston_disown_while_unfocused_clears_local_text() {
             publish_done: Some(&go),
         },
     );
-    let _owner = owner_thread.join().expect("focus owner thread");
+    let owner = owner_thread.join().expect("focus owner thread");
 
     assert_eq!(
         find_record(&records, "CLIPBOARD-951 REVIEW-DISOWN-OWN "),
@@ -2416,8 +2476,61 @@ fn clipboard_weston_disown_while_unfocused_clears_local_text() {
         "the store before the focus change must be readable: {records:#?}"
     );
     assert_eq!(
+        find_record(&records, "CLIPBOARD-951 REVIEW-DISOWN-FOCUS "),
+        "CLIPBOARD-951 REVIEW-DISOWN-FOCUS nil",
+        "the disown must run while unfocused: {records:#?}"
+    );
+    assert_eq!(
+        find_record(&records, "CLIPBOARD-951 REVIEW-DISOWN-REPLY "),
+        "CLIPBOARD-951 REVIEW-DISOWN-REPLY nil",
+        "an unfocused disown must not signal: {records:#?}"
+    );
+    // F2 part 1: the local value is gone immediately. Before the fix the
+    // unfocused read still answered from this process's own source token.
+    assert_eq!(
+        find_record(&records, "CLIPBOARD-951 REVIEW-DISOWN-DURING "),
+        "CLIPBOARD-951 REVIEW-DISOWN-DURING nil",
+        "an unfocused disown must clear the local value immediately: {records:#?}"
+    );
+    // F2 part 2: our wl_data_source is destroyed, so a later read is a
+    // foreign transfer, not this process's own (untagged) value.
+    assert_eq!(
+        find_record(&records, "CLIPBOARD-951 REVIEW-DISOWN-AFTER-RAW "),
+        "CLIPBOARD-951 REVIEW-DISOWN-AFTER-RAW UTF8_STRING 16",
+        "a post-disown read must be a foreign transfer: {records:#?}"
+    );
+    // The focus-only owner still sees the seat selection. Weston 16's
+    // built-in clipboard manager (`libweston/clipboard.c`, created from
+    // `weston_seat_init`) caches every accepted source and, when the owner
+    // destroys it, re-publishes that cache with only the source's first
+    // MIME. Our private marker MIME is therefore the observable that proves
+    // Neomacs released its source: after the disown the compositor's current
+    // offer must no longer contain it.
+    let offers = owner.offer_mimes();
+    let is_own_source = |mimes: &[String]| {
+        mimes
+            .iter()
+            .any(|mime| mime.starts_with("application/x-neomacs-selection-owner-"))
+    };
+    assert!(
+        offers.iter().any(|mimes| is_own_source(mimes)),
+        "the focused owner must first see Neomacs's own source: {offers:#?}"
+    );
+    let current = offers
+        .last()
+        .expect("the focus owner saw a selection offer");
+    assert!(
+        !is_own_source(current),
+        "an unfocused disown must destroy Neomacs's wl_data_source; \
+         the compositor still offers it: {offers:#?}"
+    );
+    // Weston's manager re-serves the text it cached while Neomacs owned the
+    // selection, so the compositor-visible value survives the disown. That
+    // is compositor policy; GNU Emacs on the same compositor reads the same
+    // text. The row pins it so a manager change is noticed.
+    assert_eq!(
         find_record(&records, "CLIPBOARD-951 REVIEW-DISOWN-AFTER "),
-        "CLIPBOARD-951 REVIEW-DISOWN-AFTER \"foreign\"",
-        "after an unfocused disown the foreign owner's text must be read, not the stale own value: {records:#?}"
+        "CLIPBOARD-951 REVIEW-DISOWN-AFTER \"neomacs-own-kill\"",
+        "Weston's clipboard manager re-publishes its cached copy: {records:#?}"
     );
 }

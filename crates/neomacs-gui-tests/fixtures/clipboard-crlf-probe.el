@@ -39,6 +39,15 @@
     (unless (file-exists-p path)
       (error "Timed out after %ss waiting for %s" timeout-secs path))))
 
+(defun neomacs-clipboard-crlf-probe--wait-for-focus-loss (timeout-secs)
+  "Wait until the frame is not keyboard-focused, or signal on timeout."
+  (let ((deadline (+ (float-time) timeout-secs)))
+    (while (and (eq (frame-focus-state) t)
+                (< (float-time) deadline))
+      (sit-for 0.05))
+    (when (eq (frame-focus-state) t)
+      (error "Frame did not lose keyboard focus within %ss" timeout-secs))))
+
 (defun neomacs-clipboard-crlf-probe--wait-for-focus (timeout-secs)
   (let ((deadline (+ (float-time) timeout-secs)))
     (while (and (not (eq (frame-focus-state) t))
@@ -146,11 +155,30 @@ after it has published its own selection."
     (with-temp-file ready (insert "ready\n"))
     ;; The external window maps and takes keyboard focus before signaling GO.
     (neomacs-clipboard-crlf-probe--wait-for-file go 25.0)
-    (sit-for 1.0)
-    (gui-set-selection 'CLIPBOARD nil)
+    (neomacs-clipboard-crlf-probe--wait-for-focus-loss 10.0)
+    (push (format "CLIPBOARD-951 REVIEW-DISOWN-FOCUS %S"
+                  (frame-focus-state))
+          lines)
+    (let ((reply (condition-case err
+                     (gui-set-selection 'CLIPBOARD nil)
+                   (error (list 'error err)))))
+      (push (format "CLIPBOARD-951 REVIEW-DISOWN-REPLY %S" reply) lines))
+    (let ((during (let ((inhibit-eol-conversion t))
+                    (gui-get-selection 'CLIPBOARD 'UTF8_STRING))))
+      (push (format "CLIPBOARD-951 REVIEW-DISOWN-DURING %S"
+                    (if (stringp during) (substring-no-properties during) during))
+            lines))
     (with-temp-file disowned (insert "disowned\n"))
     (neomacs-clipboard-crlf-probe--wait-for-focus 20.0)
     (sit-for 0.3)
+    (let ((raw (condition-case err
+                   (and (fboundp 'neomacs-clipboard-get)
+                        (neomacs-clipboard-get))
+                 (error (list 'error err)))))
+      (push (format "CLIPBOARD-951 REVIEW-DISOWN-AFTER-RAW %S %S"
+                    (if (stringp raw) (get-text-property 0 'foreign-selection raw) raw)
+                    (if (stringp raw) (length raw) 'no-string))
+            lines))
     (let ((after (let ((inhibit-eol-conversion t))
                    (gui-get-selection 'CLIPBOARD 'UTF8_STRING))))
       (push (format "CLIPBOARD-951 REVIEW-DISOWN-AFTER %S"
