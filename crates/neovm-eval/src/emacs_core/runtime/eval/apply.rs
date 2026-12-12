@@ -6502,7 +6502,12 @@ impl FormalBindings for DynamicFormalBindings<'_> {
     }
 
     fn maybe_quit(&mut self) -> Result<(), Flow> {
-        self.context.maybe_quit()
+        // GNU polls at the next formal's head with this formal still bound
+        // (`src/eval.c:3399`) and runs the hook there (`src/eval.c:1965`).
+        // Dispatch before `begin_lambda_call` unwinds the formals.
+        self.context
+            .poll_quit_dispatching()
+            .map_err(super::poll_due::DispatchedFlow::into_flow)
     }
 
     fn nargs(&self) -> usize {
@@ -6573,11 +6578,12 @@ impl FormalBindings for LexicalFormalBindings<'_> {
         let lexenv = self.lexenv;
         self.context
             .push_specpdl_with(|| SpecBinding::GcRoot { value: lexenv });
-        let result = self.context.maybe_quit();
+        let result = self.context.poll_quit_dispatching();
         // The root is storage-only, so the pop runs no Lisp; the poll's
-        // result is the one that matters.
+        // result is the one that matters. Dispatch already ran, while this
+        // root and any formals bound so far were still on the stack.
         self.context.unbind_to_result(base)?;
-        result
+        result.map_err(super::poll_due::DispatchedFlow::into_flow)
     }
 
     fn nargs(&self) -> usize {

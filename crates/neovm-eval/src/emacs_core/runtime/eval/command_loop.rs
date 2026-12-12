@@ -4681,6 +4681,7 @@ impl Context {
     #[doc(hidden)]
     pub fn maybe_quit_before_gc(&mut self) -> Result<(), Flow> {
         self.poll_quit_dispatching()
+            .map_err(super::poll_due::DispatchedFlow::into_flow)
     }
 
     /// Match GNU `eval_sub` / `funcall_general`: quit check first, then GC.
