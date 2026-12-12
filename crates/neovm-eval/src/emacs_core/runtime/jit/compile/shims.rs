@@ -61,7 +61,7 @@ pub(crate) unsafe extern "C" fn neovm_jit_gc_push_many(ptr: *const i64, count: i
         // SAFETY: the generated code wrote `count` tagged words at `ptr`.
         let v = unsafe {
             /* SAFETY: JIT constant-pool word */
-            Value::from_bits(unsafe { *ptr.add(i as usize) } as usize)
+            Value::from_bits({ *ptr.add(i as usize) } as usize)
         };
         if super::value_needs_jit_gc_root(v) {
             push_scratch_gc_root(v);
@@ -1302,7 +1302,7 @@ pub(crate) unsafe extern "C" fn neovm_jit_apply(
             // `args_ptr` (its call-args stack slot) immediately before this call.
             let v = unsafe {
                 /* SAFETY: JIT constant-pool word */
-                Value::from_bits(unsafe { *args_ptr.add(i) } as usize)
+                Value::from_bits({ *args_ptr.add(i) } as usize)
             };
             push_scratch_gc_root(v);
             args.push(v);

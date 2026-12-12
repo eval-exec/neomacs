@@ -46,7 +46,7 @@ fn keeper_table_scope_guard_test_clears_on_unwind_and_refuses_nested_install() {
                             ));
                             // SAFETY: the rooted table survives the frozen
                             // World; the bits came from the rooted setup.
-                            let table = unsafe { TaggedValue::from_bits(table_bits) };
+                            let table = { TaggedValue::from_bits(table_bits) };
                             scope.enter(table).unwrap();
                             // Simulate a leaked reader then a leaked writer
                             // while all real owners are stopped. The installed
@@ -58,11 +58,13 @@ fn keeper_table_scope_guard_test_clears_on_unwind_and_refuses_nested_install() {
                             ] {
                                 // SAFETY: the guard restores the quiescent
                                 // word on drop; no other observer runs.
-                                let guard = unsafe { scope.hold_authority_word_for_test(state) };
+                                let guard = { scope.hold_authority_word_for_test(state) };
                                 let rejected =
                                     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                                         // SAFETY: rooted table and active real stop scope.
-                                        unsafe { scope.inspect(|_| ()) };
+                                        {
+                                            scope.inspect(|_| ())
+                                        };
                                     }));
                                 drop(guard);
                                 assert!(
@@ -71,7 +73,9 @@ fn keeper_table_scope_guard_test_clears_on_unwind_and_refuses_nested_install() {
                                 );
                             }
                             // SAFETY: same rooted table and still-active stop scope.
-                            unsafe { scope.inspect(|ht| assert!(ht.data.is_empty())) };
+                            {
+                                scope.inspect(|ht| assert!(ht.data.is_empty()))
+                            };
                             panic!("exercise scoped bridge cleanup");
                         })
                     };

@@ -548,7 +548,7 @@ fn check_concurrent_mark_store_shims() {
                     let ev = &mut *context;
                     let (got, called) = run(ev, &set_plain, &[Value::make_int(1)]);
                     assert_eq!((got.as_str(), called.varset), ("1", 1));
-                    let logged = unsafe {
+                    let logged = {
                         // SAFETY: serial unit fixture; no concurrent marker is running on this heap.
                         neovm_value::test_support::authority::take_satb_shared_for_test(
                             &mut **ev.tagged_heap_mut(),
@@ -970,14 +970,14 @@ fn atomic_forwarder_active_mark_routes_set_bind_and_unbind_through_satb() {
                 || {
                     let ev = &mut *context;
                     let (set_result, set_calls) = run(ev, &set, &[replacement]);
-                    let set_preimages = unsafe {
+                    let set_preimages = {
                         // SAFETY: serial unit fixture; no concurrent marker is running on this heap.
                         neovm_value::test_support::authority::take_satb_shared_for_test(
                             &mut **ev.tagged_heap_mut(),
                         )
                     };
                     let (let_result, let_calls) = run(ev, &bind_unbind, &[binding]);
-                    let let_preimages = unsafe {
+                    let let_preimages = {
                         // SAFETY: serial unit fixture; no concurrent marker is running on this heap.
                         neovm_value::test_support::authority::take_satb_shared_for_test(
                             &mut **ev.tagged_heap_mut(),

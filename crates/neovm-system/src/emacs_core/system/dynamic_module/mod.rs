@@ -1023,15 +1023,12 @@ unsafe extern "C" fn module_non_local_exit_get(
             if status != emacs_funcall_exit::Return {
                 if !symbol.is_null() {
                     // SAFETY: `env` was checked non-null above and owns initialized private handle storage.
-                    *symbol = unsafe {
-                        lisp_to_value_ignoring_pending_exit(env, priv_.non_local_exit_symbol)
-                    };
+                    *symbol =
+                        { lisp_to_value_ignoring_pending_exit(env, priv_.non_local_exit_symbol) };
                 }
                 if !data.is_null() {
                     // SAFETY: `env` was checked non-null above and owns initialized private handle storage.
-                    *data = unsafe {
-                        lisp_to_value_ignoring_pending_exit(env, priv_.non_local_exit_data)
-                    };
+                    *data = { lisp_to_value_ignoring_pending_exit(env, priv_.non_local_exit_data) };
                 }
             }
             status
@@ -1055,9 +1052,9 @@ unsafe extern "C" fn module_non_local_exit_signal(
             let priv_ = &mut *(*env).private_members;
             priv_.pending_non_local_exit = emacs_funcall_exit::Signal;
             // SAFETY: `value_to_lisp` handles null as `NIL` and dereferences only live module handles.
-            priv_.non_local_exit_symbol = unsafe { value_to_lisp(symbol) };
+            priv_.non_local_exit_symbol = { value_to_lisp(symbol) };
             // SAFETY: `value_to_lisp` handles null as `NIL` and dereferences only live module handles.
-            priv_.non_local_exit_data = unsafe { value_to_lisp(data) };
+            priv_.non_local_exit_data = { value_to_lisp(data) };
         }
     };
     // SAFETY: `env` is either null or the live `emacs_env` vtable pointer
@@ -1078,9 +1075,9 @@ unsafe extern "C" fn module_non_local_exit_throw(
             let priv_ = &mut *(*env).private_members;
             priv_.pending_non_local_exit = emacs_funcall_exit::Throw;
             // SAFETY: `value_to_lisp` handles null as `NIL` and dereferences only live module handles.
-            priv_.non_local_exit_symbol = unsafe { value_to_lisp(tag) };
+            priv_.non_local_exit_symbol = { value_to_lisp(tag) };
             // SAFETY: `value_to_lisp` handles null as `NIL` and dereferences only live module handles.
-            priv_.non_local_exit_data = unsafe { value_to_lisp(value) };
+            priv_.non_local_exit_data = { value_to_lisp(value) };
         }
     };
     // SAFETY: `env` is either null or the live `emacs_env` vtable pointer

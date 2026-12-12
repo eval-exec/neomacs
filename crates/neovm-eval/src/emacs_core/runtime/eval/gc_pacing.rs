@@ -384,7 +384,7 @@ impl Context {
                     for i in 0..*nargs as usize {
                         visit(unsafe {
                             /* SAFETY: real Value word */
-                            Value::from_bits(unsafe { *args_ptr.add(i) } as usize)
+                            Value::from_bits({ *args_ptr.add(i) } as usize)
                         });
                     }
                 }

@@ -1406,7 +1406,7 @@ pub(crate) unsafe extern "C" fn neovm_jit_named_builtin(
         for i in 0..nargs {
             let v = unsafe {
                 /* SAFETY: JIT constant-pool word */
-                Value::from_bits(unsafe { *args_ptr.add(i) } as usize)
+                Value::from_bits({ *args_ptr.add(i) } as usize)
             };
             push_scratch_gc_root(v);
             args.push(v);
@@ -1595,7 +1595,7 @@ unsafe fn stack_call_from_native(
     // `args_ptr` (its call-args slot) immediately before this call.
     ctx.bc_buf.extend((0..nargs).map(|i| unsafe {
         /* SAFETY: JIT constant-pool word */
-        Value::from_bits(unsafe { *args_ptr.add(i) } as usize)
+        Value::from_bits({ *args_ptr.add(i) } as usize)
     }));
     let res = call(&mut Vm::from_context(ctx), args_start);
     ctx.bc_buf.truncate(args_start);
@@ -1711,7 +1711,7 @@ macro_rules! spec_call_body {
             // frame (`cache::pin_redefined_function`).
             unsafe {
                 ctx_ref.push_backtrace_frame_from_native_args(
-                    unsafe {
+                    {
                         /* SAFETY: JIT constant-pool word */
                         Value::from_bits($sym_bits as usize)
                     },
@@ -2639,7 +2639,7 @@ pub(super) unsafe fn run_screened_fixed_builtin(
     // `args_ptr` (its call-args slot) immediately before this call.
     let arg = |i: usize| {
         if i < nargs {
-            unsafe {
+            {
                 unsafe {
                     /* SAFETY: JIT constant-pool word */
                     Value::from_bits(*args_ptr.add(i) as usize)
@@ -2787,7 +2787,7 @@ pub(crate) unsafe extern "C" fn neovm_jit_leaf_signal_frame(
         unsafe {
             ctx.push_backtrace_frame_from_native_args(
                 // SAFETY: round-trip of interned ids stored in dispatch descriptors (peer seal N8).
-                Value::from_sym_id(unsafe { SymId::from_raw(sym as u32) }),
+                Value::from_sym_id({ SymId::from_raw(sym as u32) }),
                 args_ptr,
                 nargs as usize,
             )
@@ -3032,7 +3032,7 @@ unsafe fn call_stack_builtin_from_native(
     // tagged words at `args_ptr`; that native slot outlives this call.
     ctx.bc_buf.extend((0..nargs).map(|i| unsafe {
         /* SAFETY: JIT constant-pool word */
-        Value::from_bits(unsafe { *args_ptr.add(i) } as usize)
+        Value::from_bits({ *args_ptr.add(i) } as usize)
     }));
     let res = unsafe { ctx.call_spec_subr_from_bc_stack(sym_id, target, args_start, nargs) };
     ctx.bc_buf.truncate(args_start);
@@ -3674,7 +3674,7 @@ pub(crate) unsafe extern "C" fn neovm_jit_cbsym_spec(
         for i in 0..nargs {
             let v = unsafe {
                 /* SAFETY: JIT constant-pool word */
-                Value::from_bits(unsafe { *args_ptr.add(i) } as usize)
+                Value::from_bits({ *args_ptr.add(i) } as usize)
             };
             ctx.bc_buf.push(v);
         }
@@ -3823,7 +3823,7 @@ pub(crate) unsafe extern "C" fn neovm_jit_cbsym_read(
             // `args_ptr` immediately before this call.
             let group = unsafe {
                 /* SAFETY: JIT constant-pool word */
-                Value::from_bits(unsafe { *args_ptr } as usize)
+                Value::from_bits({ *args_ptr } as usize)
             };
             match group.as_fixnum().filter(|group| *group >= 0) {
                 Some(index) => Some(

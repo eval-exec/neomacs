@@ -232,9 +232,7 @@ pub(crate) fn service_port(service: &str, protocol: &str) -> Option<u16> {
             |entry, buf, len, result| {
                 // SAFETY: `service` and `protocol` are valid NUL-terminated C
                 // strings; `entry`, `buf`, and `result` are valid out-parameters.
-                unsafe {
-                    getservbyname_r(service.as_ptr(), protocol.as_ptr(), entry, buf, len, result)
-                }
+                { getservbyname_r(service.as_ptr(), protocol.as_ptr(), entry, buf, len, result) }
             },
             |entry| Some(u16::from_be(entry.s_port as u16)),
         )
