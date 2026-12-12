@@ -26,7 +26,7 @@ const RUNTIME_MANAGERS_MAGIC: [u8; 16] = *b"NEORUNTIME\0\0\0\0\0\0";
 // Version 3 appends the font-spec :size tag after the definition flag.
 // Version 2 preserves font definition encoding independently of repertory.
 // Version 1 discarded encoding and cannot be reconstructed losslessly.
-const RUNTIME_MANAGERS_FORMAT_VERSION: u32 = 3;
+const RUNTIME_MANAGERS_FORMAT_VERSION: u32 = 4;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
@@ -616,6 +616,13 @@ fn write_fontset_data(out: &mut Vec<u8>, data: &DumpFontsetData) -> Result<(), D
         }
         None => write_bool(out, false),
     }
+    match &data.ascii {
+        Some(ascii) => {
+            write_bool(out, true);
+            write_lisp_string(out, ascii)?;
+        }
+        None => write_bool(out, false),
+    }
     Ok(())
 }
 
@@ -624,6 +631,11 @@ fn read_fontset_data(cursor: &mut Cursor<'_>) -> Result<DumpFontsetData, DumpErr
         ranges: read_vec(cursor, "fontset range count", read_fontset_range)?,
         fallback: if cursor.read_bool("fontset fallback present")? {
             Some(read_font_spec_entries(cursor)?)
+        } else {
+            None
+        },
+        ascii: if cursor.read_bool("fontset ASCII present")? {
+            Some(read_lisp_string(cursor)?)
         } else {
             None
         },

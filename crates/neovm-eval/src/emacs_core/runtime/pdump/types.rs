@@ -1376,6 +1376,9 @@ pub struct DumpFontsetRangeEntry {
 pub struct DumpFontsetData {
     pub ranges: Vec<DumpFontsetRangeEntry>,
     pub fallback: Option<Vec<DumpFontSpecEntry>>,
+    /// GNU `FONTSET_ASCII` (char-table extras[2]).
+    #[serde(default)]
+    pub ascii: Option<DumpLispString>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]

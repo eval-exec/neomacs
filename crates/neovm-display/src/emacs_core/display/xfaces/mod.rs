@@ -4467,6 +4467,20 @@ pub fn builtin_internal_set_lisp_face_attribute(
             // signals on a terminal in GNU despite the window-system guard.
             if canonical_attr == LFaceAttr::Font
                 && !is_reset_like_face_attr_value(&canonical_value, symbol_mode)
+                && canonical_value.is_string()
+            {
+                // GNU `src/xfaces.c:3656-3661`: a string naming a fontset is
+                // its ASCII font, so `(set-frame-font "fontset-foo")` opens
+                // that font rather than a family called `fontset-foo`.
+                let name = font_string_text(&canonical_value).unwrap_or_default();
+                if let Some(fontset) = super::fontset::query_fontset_ascii(&name)
+                    && let Some(ascii) = fontset.ascii
+                {
+                    canonical_value = Value::string(ascii);
+                }
+            }
+            if canonical_attr == LFaceAttr::Font
+                && !is_reset_like_face_attr_value(&canonical_value, symbol_mode)
             {
                 validate_font_face_attr_value(&canonical_value)?;
                 if defaults_frame {

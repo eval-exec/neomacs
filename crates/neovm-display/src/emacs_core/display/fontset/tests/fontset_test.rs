@@ -2,6 +2,10 @@ use super::*;
 use neovm_text::emacs_core::charset::{builtin_define_charset_internal, reset_charset_registry};
 use neovm_value::intern::intern;
 
+fn grave() -> neovm_text::emacs_core::coding::TextQuotingStyle {
+    neovm_text::emacs_core::coding::TextQuotingStyle::Grave
+}
+
 // GNU mule-conf.el:1013-1017 defines this during Lisp loadup, after the
 // five C charsets. Bare display fixtures must install that definition too;
 // the unit runtime does not provide the upper-layer Lisp define-charset.
@@ -41,15 +45,15 @@ fn unknown_fontset_names_and_non_strings_signal() {
     crate::test_utils::init_test_tracing();
     reset_fontset_registry();
     assert!(
-        resolve_fontset_name_arg(&Value::string("Nonexistent Font-12")).is_err(),
+        resolve_fontset_name_arg(&Value::string("Nonexistent Font-12"), grave()).is_err(),
         "an unknown fontset name signals"
     );
     assert!(
-        resolve_fontset_name_arg(&Value::symbol("fontset-default")).is_err(),
+        resolve_fontset_name_arg(&Value::symbol("fontset-default"), grave()).is_err(),
         "a symbol is not a fontset name, as GNU CHECK_STRING"
     );
     assert_eq!(
-        resolve_fontset_name_arg(&Value::T).expect("t is the default fontset"),
+        resolve_fontset_name_arg(&Value::T, grave()).expect("t is the default fontset"),
         DEFAULT_FONTSET_NAME
     );
 }
@@ -995,6 +999,7 @@ fn fontset_registry_pdump_uses_lisp_string_names_and_loads_legacy_strings() {
                 neovm_eval::emacs_core::pdump::types::DumpFontsetData {
                     ranges: Vec::new(),
                     fallback: None,
+                    ascii: None,
                 },
             ),
             (
@@ -1002,6 +1007,7 @@ fn fontset_registry_pdump_uses_lisp_string_names_and_loads_legacy_strings() {
                 neovm_eval::emacs_core::pdump::types::DumpFontsetData {
                     ranges: Vec::new(),
                     fallback: None,
+                    ascii: None,
                 },
             ),
         ],
@@ -1116,13 +1122,13 @@ fn resolve_fontset_name_follows_check_fontset_name() {
     reset_fontset_registry();
     // `t` is the default fontset (GNU `check_fontset_name`).
     assert_eq!(
-        resolve_fontset_name_arg(&Value::T).unwrap(),
+        resolve_fontset_name_arg(&Value::T, grave()).unwrap(),
         DEFAULT_FONTSET_NAME
     );
     // `nil` reaches the resolver only from a direct Rust call; the Lisp path
     // rewrites it to the frame fontset first and a non-GUI frame signals.
     assert_eq!(
-        resolve_fontset_name_arg(&Value::NIL).unwrap(),
+        resolve_fontset_name_arg(&Value::NIL, grave()).unwrap(),
         DEFAULT_FONTSET_NAME
     );
     // A plain font name is not a fontset. Without the alias
@@ -1130,10 +1136,14 @@ fn resolve_fontset_name_follows_check_fontset_name() {
     // `check_fontset_name` signals; the issue #177 idiom resolves through
     // that alias (the startup alias rows cover it).
     let font_name = Value::string("-*-hack-regular-normal-*-*-27-*-*-*-*-*-*-*");
-    assert!(resolve_fontset_name_arg(&font_name).is_err());
+    assert!(resolve_fontset_name_arg(&font_name, grave()).is_err());
     // A `-...-fontset-NAME` spelling is not special either.
     assert!(
-        resolve_fontset_name_arg(&Value::string("-*-*-*-*-*-*-*-*-*-*-*-*-fontset-mine")).is_err()
+        resolve_fontset_name_arg(
+            &Value::string("-*-*-*-*-*-*-*-*-*-*-*-*-fontset-mine"),
+            grave()
+        )
+        .is_err()
     );
 }
 
@@ -1692,4 +1702,102 @@ fn face_font_rescale_alist_is_captured_per_open_without_moving_the_selection_rev
         .expect("clear the rules");
     assert!(capture_face_font_rescale_rules(&eval).rules().is_empty());
     assert_eq!(captured.rules().len(), 2);
+}
+
+/// GNU `Fset_fontset_font`'s ASCII arm (`src/fontset.c:1607-1670`): the
+/// `latin` script and the full 0..0x7F range change the fontset's ASCII font,
+/// an `append` to an existing ASCII entry only adds a fallback font, and a nil
+/// font-spec cannot become the ASCII font.
+#[test]
+fn ascii_font_changes_are_reported_and_append_only_adds() {
+    crate::test_utils::init_test_tracing();
+    reset_fontset_registry();
+    reset_charset_registry();
+    let table = Value::make_char_table(Value::symbol("char-script-table"), Value::NIL, 0);
+    for (from, to, script) in [(0x0000, 0x007F, "latin"), (0x0370, 0x03FF, "greek")] {
+        neovm_value::chartab::char_table_set_range_direct(
+            table,
+            from,
+            to,
+            Value::symbol(script),
+            neovm_value::tagged::SymbolMode::Bare,
+        );
+    }
+    let latin = Value::symbol("latin");
+    let spec = Value::string("FreeSerif");
+    let change = set_fontset_font(&Value::T, &latin, &spec, None, Some(&table), None, None)
+        .expect("latin sets the ASCII font")
+        .expect("latin is an ASCII change");
+    assert_eq!(change.fontset, DEFAULT_FONTSET_NAME);
+    assert_eq!(change.font_spec, spec);
+    assert!(
+        set_fontset_font(
+            &Value::T,
+            &latin,
+            &Value::string("DejaVu Serif"),
+            Some(&Value::symbol("append")),
+            Some(&table),
+            None,
+            None,
+        )
+        .expect("append another latin font")
+        .is_none(),
+        "an append to an existing ASCII entry does not change the frame font"
+    );
+    assert!(
+        set_fontset_font(
+            &Value::T,
+            &latin,
+            &Value::NIL,
+            None,
+            Some(&table),
+            None,
+            None
+        )
+        .is_err(),
+        "a nil font-spec cannot be the ASCII font"
+    );
+    let full_range = Value::cons(Value::fixnum(0), Value::fixnum(0x7F));
+    assert!(
+        set_fontset_font(
+            &Value::T,
+            &full_range,
+            &spec,
+            None,
+            Some(&table),
+            None,
+            None
+        )
+        .expect("the full ASCII range is allowed")
+        .is_some(),
+        "0..0x7F is an ASCII change"
+    );
+    let partial_range = Value::cons(Value::fixnum(0), Value::fixnum(0x60));
+    assert!(
+        set_fontset_font(
+            &Value::T,
+            &partial_range,
+            &spec,
+            None,
+            Some(&table),
+            None,
+            None
+        )
+        .is_err(),
+        "a partial ASCII range signals"
+    );
+    assert!(
+        set_fontset_font(
+            &Value::T,
+            &Value::symbol("greek"),
+            &spec,
+            None,
+            Some(&table),
+            None,
+            None
+        )
+        .expect("greek is not an ASCII change")
+        .is_none(),
+        "a non-latin script leaves the ASCII font alone"
+    );
 }

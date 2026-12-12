@@ -122,6 +122,8 @@ pub struct FontsetRangeEntrySnapshot {
 pub struct FontsetDataSnapshot {
     pub ranges: Vec<FontsetRangeEntrySnapshot>,
     pub fallback: Option<Vec<FontSpecEntry>>,
+    /// GNU `FONTSET_ASCII` (char-table extras[2]), the ASCII font name.
+    pub ascii: Option<LispString>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

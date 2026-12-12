@@ -90,6 +90,7 @@ fn runtime_managers_section_round_trips_representative_state() {
             fontsets_lisp: vec![(
                 lisp_string(b"default"),
                 DumpFontsetData {
+                    ascii: Some(lisp_string(b"-fixed-default-16-iso8859-1")),
                     ranges: vec![DumpFontsetRangeEntry {
                         from: 0,
                         to: 127,
@@ -202,6 +203,10 @@ fn runtime_managers_section_round_trips_representative_state() {
     assert_eq!(loaded.custom.auto_buffer_local_syms.len(), 1);
     assert_eq!(loaded.modes.major_modes.len(), 1);
     assert_eq!(loaded.fontset_registry.fontsets_lisp.len(), 1);
+    assert_eq!(
+        loaded.fontset_registry.fontsets_lisp[0].1.ascii.as_deref(),
+        Some(&lisp_string(b"-fixed-default-16-iso8859-1"))
+    );
     let DumpFontSpecEntry::Font(spec) =
         &loaded.fontset_registry.fontsets_lisp[0].1.ranges[0].entries[0]
     else {

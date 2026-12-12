@@ -852,7 +852,30 @@ pub(crate) fn sync_live_frame_font_state(
     {
         neovm_eval::emacs_core::eval::push_scratch_gc_root(value);
     }
-    let result = sync_live_frame_font_state_rooted(eval, frame_id, resolution);
+    let result = sync_live_frame_font_state_rooted(eval, frame_id, resolution, None);
+    neovm_eval::emacs_core::eval::restore_scratch_gc_roots(saved);
+    result
+}
+
+/// GNU `gui_set_font`'s `(FONTSET . FONT-OBJECT)` arm: the existing fontset
+/// keeps its identity while the frame's font becomes FONT-OBJECT
+/// (`src/frame.c:5626-5636`; `x_new_font` skips `fontset_from_font` when the
+/// terminal hook receives a fontset id, `src/xterm.c:27138-27145`).
+pub(crate) fn sync_live_frame_font_state_keeping_fontset(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    frame_id: FrameId,
+    resolution: &LiveFrameFontResolution,
+    fontset_name: &str,
+) -> Result<(), Flow> {
+    let saved = neovm_eval::emacs_core::eval::save_scratch_gc_roots();
+    if let Some(value) = eval
+        .frame_manager()
+        .get(frame_id)
+        .and_then(|frame| frame.known_parameter(FrameParam::Font))
+    {
+        neovm_eval::emacs_core::eval::push_scratch_gc_root(value);
+    }
+    let result = sync_live_frame_font_state_rooted(eval, frame_id, resolution, Some(fontset_name));
     neovm_eval::emacs_core::eval::restore_scratch_gc_roots(saved);
     result
 }
@@ -861,6 +884,7 @@ fn sync_live_frame_font_state_rooted(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     frame_id: FrameId,
     resolution: &LiveFrameFontResolution,
+    keep_fontset: Option<&str>,
 ) -> Result<(), Flow> {
     let Some(frame) = eval.frame_manager().get(frame_id) else {
         return Ok(());
@@ -923,7 +947,23 @@ fn sync_live_frame_font_state_rooted(
     // src/xterm.c), and `gui_set_font` ends in `recompute_basic_faces`, which
     // writes that fontset's name on the default face (src/frame.c).
     if is_font_object(&resolution.font_value) {
-        super::fontset::sync_frame_fontset_after_font_change(eval, frame_id);
+        match keep_fontset {
+            Some(name) => {
+                // x_new_font received a fontset id, so FRAME_FONTSET stays;
+                // recompute_basic_faces still writes its name on the face.
+                let identity = super::fontset::fontset_identity_for_font(&resolution.font_value);
+                if let Some(frame) = eval.frame_manager_mut().get_mut(frame_id) {
+                    frame.frame_fontset = Some(
+                        neovm_eval::emacs_core::eval::data::window_state::FrameFontset {
+                            name: name.to_string(),
+                            font: identity.unwrap_or_default(),
+                        },
+                    );
+                }
+                super::fontset::set_default_face_fontset_name(eval, frame_id, name);
+            }
+            None => super::fontset::sync_frame_fontset_after_font_change(eval, frame_id),
+        }
     }
 
     let Some(frame) = eval.frame_manager().get(frame_id) else {
@@ -1137,7 +1177,9 @@ pub(crate) fn install_live_frame_font_in_state(
         || frame.font_ascent != new_font_ascent;
 
     frame.set_known_parameter(FrameParam::Font, public_font_name);
-    frame.set_parameter(Value::symbol("font-parameter"), resolution.font_value);
+    // GNU's `font-parameter` is not written by `gui_set_font` itself
+    // (`src/frame.c:5690`): only a user `(font . VALUE)` request saves it, and
+    // a face-provided font clears it (`src/xfaces.c:3976-3979`).
     frame.font_pixel_size = new_font_pixel_size;
     frame.char_width = new_char_width;
     frame.char_height = new_char_height;
@@ -1459,6 +1501,20 @@ pub fn seed_live_frame_default_face_from_font_parameter(
     else {
         return;
     };
+    seed_live_frame_default_face_from_font(eval, frame_id, font_value);
+}
+
+/// The same `set_lface_from_font` + `realize_default_face` write for an
+/// already-opened FONT-VALUE, for callers that are not the `font-parameter`
+/// frame property (GNU's `set-fontset-font` ASCII-font change).
+pub fn seed_live_frame_default_face_from_font(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    frame_id: FrameId,
+    font_value: Value,
+) {
+    if !is_font_object(&font_value) {
+        return;
+    }
 
     let Some(vector) =
         ensure_frame_lisp_face_vector(eval, frame_id, "default", FrameFaceInitial::SelectedBase)

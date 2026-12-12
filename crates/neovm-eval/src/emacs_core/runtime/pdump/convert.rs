@@ -4984,6 +4984,7 @@ pub(crate) fn dump_fontset_registry() -> DumpFontsetRegistry {
                         fallback: data.fallback.as_ref().map(|entries| {
                             entries.iter().cloned().map(dump_font_spec_entry).collect()
                         }),
+                        ascii: data.ascii.as_ref().map(dump_lisp_string),
                     },
                 )
             })
@@ -7709,6 +7710,7 @@ pub(crate) fn load_fontset_registry(dfr: &DumpFontsetRegistry) {
                                 .fallback
                                 .as_ref()
                                 .map(|entries| entries.iter().map(load_font_spec_entry).collect()),
+                            ascii: data.ascii.as_ref().map(load_lisp_string),
                         },
                     )
                 })
@@ -7737,6 +7739,7 @@ pub(crate) fn load_fontset_registry(dfr: &DumpFontsetRegistry) {
                                 .fallback
                                 .as_ref()
                                 .map(|entries| entries.iter().map(load_font_spec_entry).collect()),
+                            ascii: data.ascii.as_ref().map(load_lisp_string),
                         },
                     )
                 })
