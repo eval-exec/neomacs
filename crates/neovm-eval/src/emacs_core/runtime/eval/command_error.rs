@@ -79,7 +79,6 @@ impl super::Context {
     ) -> Result<(), Flow> {
         let symbol_mode = self.symbol_mode();
         let context_text = context.as_utf8_str().unwrap_or_default().to_string();
-        let rendered = self.error_data_message(data);
         // GNU guards this branch with `!is_minibuffer_quit` (keyboard.c:1064):
         // aborting a minibuffer reports like any other quit but must never take
         // the session down, not even before the first frame is displayed.
@@ -96,6 +95,7 @@ impl super::Context {
                     )
                 });
         if !is_minibuffer_quit && self.noninteractive() {
+            let rendered = self.error_data_message(data);
             eprintln!("{context_text}{rendered}");
             // GNU calls Fkill_emacs (-1) here, which runs kill-emacs-hook and
             // exits with status 255. Same path as the kill-emacs builtin: the
@@ -108,6 +108,20 @@ impl super::Context {
                 })
                 .map(|_| ());
         }
+        // GNU `Fcommand_error_default_function` (keyboard.c:1093-1103):
+        // clear the echo area without running `echo-area-clear-hook`, close
+        // any `*Messages*` fragment, then either ding for a minibuffer quit
+        // or discard queued input and ring the bell.  A key already waiting
+        // when the command signalled must never run after the report.
+        let _ = self.clear_echo_area_message_with_hook(false)?;
+        self.message_log_maybe_newline();
+        if is_minibuffer_quit {
+            self.ding(Value::T)?;
+        } else {
+            self.discard_input()?;
+            self.bitch_at_user()?;
+        }
+        let rendered = self.error_data_message(data);
         let text = format!("{context_text}{rendered}");
         crate::emacs_core::builtins::misc_pure::builtin_message(self, &[Value::string(text)])?;
         Ok(())

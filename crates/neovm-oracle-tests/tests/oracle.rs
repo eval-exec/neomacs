@@ -37,6 +37,9 @@ mod oracle_coding_save;
 #[path = "oracle_combination.rs"]
 mod oracle_combination;
 
+#[path = "oracle_command_error_discard.rs"]
+mod oracle_command_error_discard;
+
 #[path = "oracle_compute_motion_raw_bytes.rs"]
 mod oracle_compute_motion_raw_bytes;
 

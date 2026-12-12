@@ -167,6 +167,7 @@ pub(crate) use subr_abi::SubrValueExt;
 use subr_abi::SubrValueExt;
 use subr_abi::{SubrFn, SubrObj};
 
+mod bell;
 mod callback;
 mod command_error;
 mod context_api;

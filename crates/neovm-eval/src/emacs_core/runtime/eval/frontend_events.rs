@@ -85,6 +85,14 @@ impl FrontendEventQueue {
         self.events.push_front(event);
     }
 
+    /// Drop queued command input, keeping internal and wait-serviced events.
+    /// GNU `Fdiscard_input` (keyboard.c:12421) discards the whole
+    /// `kbd_buffer`; the transport events Neomacs queues outside the command
+    /// stream belong to redisplay's own contract and stay.
+    pub(crate) fn discard_input(&mut self) {
+        self.events.retain(|event| !is_discardable_input(event));
+    }
+
     /// Extract every queued event matching `predicate` in FIFO order while
     /// keeping all remaining events (including internal frontend events and
     /// ordinary input) in their exact original FIFO order.
@@ -400,6 +408,20 @@ fn semantics(event: &InputEvent) -> FrontendEventSemantics {
 
 pub(crate) fn is_internal(event: &InputEvent) -> bool {
     matches!(semantics(event), FrontendEventSemantics::Internal(_))
+}
+
+/// Whether `event` is queued user input that GNU's `kbd_buffer` would hold
+/// and `Fdiscard_input` therefore drops (`kbd_fetch_ptr = kbd_store_ptr`,
+/// keyboard.c:12421).  Internal frontend observations and wait-serviced host
+/// notifications are not command input: redisplay owns their delivery, and
+/// discarding them would lose protocol bookkeeping GNU never buffers.
+pub(crate) fn is_discardable_input(event: &InputEvent) -> bool {
+    matches!(
+        semantics(event),
+        FrontendEventSemantics::Command
+            | FrontendEventSemantics::MouseMotion
+            | FrontendEventSemantics::SpecialInput { .. }
+    )
 }
 
 fn is_matching_presented_region(event: &InputEvent, x: f32, y: f32, target_frame_id: u64) -> bool {
