@@ -23,7 +23,7 @@
 
 use super::text_policy::{TextMime, TextRead};
 use crate::thread_comm::ClipboardSelection;
-use winit::platform::wayland::ClipboardOffer;
+use winit::platform::wayland::{ClipboardOffer, ClipboardReceiveBound, ClipboardReceiveError};
 
 use crossbeam_channel::{Receiver, Sender, TryRecvError};
 use neomacs_display_protocol::{SelectionOwner, SelectionValue};
@@ -243,6 +243,18 @@ struct SeatEntry {
     primary_offer: Option<zwp_primary_selection_offer_v1::ZwpPrimarySelectionOfferV1>,
 }
 
+/// CLIPBOARD read source.
+///
+/// [`ClipboardRead::Focused`] is transferred with [`ClipboardOffer::receive`],
+/// which reports a destroyed proxy as [`ClipboardReceiveError::Retired`].
+/// [`ClipboardRead::Secondary`] is the one fallback, and the path used when
+/// the snapshot is missing, dead, or for another seat. That request goes
+/// through [`Proxy::send_request`] so a dead id is not a zero-byte read.
+enum ClipboardRead {
+    Focused(ClipboardOffer),
+    Secondary(wl_data_offer::WlDataOffer, Vec<String>),
+}
+
 impl SeatEntry {
     fn new(global_name: u32, seat: wl_seat::WlSeat) -> Self {
         Self {
@@ -266,53 +278,49 @@ impl SeatEntry {
     /// services the last offer. Reading the other can look like empty text.
     ///
     /// Winit snapshots the most recently focused seat before our display
-    /// sync. We assume both queues picked the same seat (the snapshot has
-    /// no seat identifier). A live proxy can still be superseded if Winit
-    /// has not dispatched a replacement yet. On compositors that notify both
-    /// devices the secondary offer may then be newer.
-    fn clipboard_offer(
-        &self,
-        focused: Option<ClipboardOffer>,
-    ) -> Option<(wl_data_offer::WlDataOffer, Vec<String>)> {
-        if let Some(focused) = focused.filter(|snapshot| snapshot.offer.is_alive()) {
-            return Some((focused.offer, focused.mime_types));
+    /// sync. The snapshot carries that seat, and a snapshot for a different
+    /// seat is ignored. A selection the compositor has already sent, but
+    /// Winit has not dispatched, is not in the snapshot. On compositors that
+    /// notify both devices the secondary offer may then be newer. Closing
+    /// that window means reading only Winit's device; this worker still binds
+    /// a second `wl_data_device` so a retired snapshot can fall back once.
+    fn clipboard_offer(&self, focused: Option<ClipboardOffer>) -> Option<ClipboardRead> {
+        if let Some(focused) =
+            focused.filter(|snapshot| snapshot.is_alive() && snapshot.seat() == &self.seat.id())
+        {
+            return Some(ClipboardRead::Focused(focused));
         }
         let offer = self.selection_offer.as_ref()?;
         let mimes = offer
             .data::<OfferMimes>()
             .map(OfferMimes::snapshot)
             .unwrap_or_default();
-        Some((offer.clone(), mimes))
+        Some(ClipboardRead::Secondary(offer.clone(), mimes))
     }
 
-    fn receive_clipboard(
+    /// Send `wl_data_offer.receive` on this worker's offer.
+    ///
+    /// One request. `InvalidId` is not an empty selection: the caller already
+    /// used this offer as the fallback, or the snapshot was never alive.
+    fn receive_secondary(
         &self,
         offer: &wl_data_offer::WlDataOffer,
         mime: TextMime,
         writer: BorrowedFd<'_>,
     ) -> Result<TextMime, TextRead> {
-        // Winit can retire the proxy after is_alive(). The generated receive()
-        // discards InvalidId, making that race look like a valid empty transfer.
-        let send = |offer: &wl_data_offer::WlDataOffer, mime: TextMime| {
-            offer.send_request(wl_data_offer::Request::Receive {
+        offer
+            .send_request(wl_data_offer::Request::Receive {
                 mime_type: mime.as_str().to_owned(),
                 fd: writer,
             })
-        };
-        match send(offer, mime) {
-            Ok(()) => return Ok(mime),
-            Err(InvalidId) => {}
-        }
-
-        // No request was queued. Retry once with the worker's own offer and
-        // its own encoding. Never retry based on the contents of the pipe.
-        let (secondary, types) = self.clipboard_offer(None).ok_or(TextRead::NoSelection)?;
-        if &secondary == offer {
-            return Err(TextRead::NotObservable);
-        }
-        let mime = TextMime::choose(&types).ok_or(TextRead::TargetUnavailable)?;
-        send(&secondary, mime).map_err(|InvalidId| TextRead::NotObservable)?;
-        Ok(mime)
+            .map(|()| mime)
+            .map_err(|InvalidId| {
+                if self.selection_offer.is_none() {
+                    TextRead::NoSelection
+                } else {
+                    TextRead::NotObservable
+                }
+            })
     }
 
     fn clear_data_offers(&mut self) {
@@ -846,9 +854,72 @@ impl WorkerState {
                     let _ = reply.send(Err("Wayland CLIPBOARD is not supported".to_owned()));
                     return;
                 }
-                let Some((offer, mimes)) = seat.clipboard_offer(focused) else {
-                    let _ = reply.send(Ok(TextRead::NoSelection));
-                    return;
+                // A focused snapshot is read with `ClipboardOffer::receive`.
+                // That call blocks this worker until the bound. It flushes
+                // Winit's connection and does not dispatch this queue.
+                // `Ok([])` is an empty selection. `TimedOut`, `Exceeded`, and
+                // `Io` are failures. Only `Retired` falls back, once, onto a
+                // different offer via `send_request`.
+                let (offer, mimes) = match seat.clipboard_offer(focused) {
+                    None => {
+                        let _ = reply.send(Ok(TextRead::NoSelection));
+                        return;
+                    }
+                    Some(ClipboardRead::Secondary(offer, mimes)) => (offer, mimes),
+                    Some(ClipboardRead::Focused(snapshot)) => {
+                        let Some(mime) = TextMime::choose(snapshot.mime_types()) else {
+                            let _ = reply.send(Ok(TextRead::TargetUnavailable));
+                            return;
+                        };
+                        let bound = ClipboardReceiveBound {
+                            max_bytes: MAX_SELECTION_BYTES,
+                            idle: TRANSFER_IDLE_TIMEOUT,
+                            total: MAX_TRANSFER_DURATION,
+                        };
+                        match snapshot.receive(mime.as_str(), bound) {
+                            Ok(bytes) => {
+                                let _ =
+                                    reply.send(Ok(TextRead::Text(mime.into_foreign_value(bytes))));
+                                return;
+                            }
+                            Err(ClipboardReceiveError::Retired) => {
+                                let Some(ClipboardRead::Secondary(offer, mimes)) =
+                                    seat.clipboard_offer(None)
+                                else {
+                                    let _ = reply.send(Ok(TextRead::NoSelection));
+                                    return;
+                                };
+                                // The same id is already dead. A second request
+                                // on it would not be a different device.
+                                if offer.id() == snapshot.offer_id() {
+                                    let _ = reply.send(Ok(TextRead::NotObservable));
+                                    return;
+                                }
+                                (offer, mimes)
+                            }
+                            Err(ClipboardReceiveError::TimedOut) => {
+                                let _ = reply
+                                    .send(Err("Wayland clipboard transfer timed out".to_owned()));
+                                return;
+                            }
+                            Err(ClipboardReceiveError::Exceeded) => {
+                                let _ = reply.send(Err(
+                                    "Wayland clipboard transfer exceeded size limit".to_owned(),
+                                ));
+                                return;
+                            }
+                            Err(ClipboardReceiveError::Io(err)) => {
+                                let _ =
+                                    reply.send(Err(format!("Wayland clipboard receive: {err}")));
+                                return;
+                            }
+                            Err(err) => {
+                                let _ =
+                                    reply.send(Err(format!("Wayland clipboard receive: {err}")));
+                                return;
+                            }
+                        }
+                    }
                 };
                 let Some(mime) = TextMime::choose(&mimes) else {
                     let _ = reply.send(Ok(TextRead::TargetUnavailable));
@@ -861,7 +932,7 @@ impl WorkerState {
                         return;
                     }
                 };
-                let mime = match seat.receive_clipboard(&offer, mime, writer.as_fd()) {
+                let mime = match seat.receive_secondary(&offer, mime, writer.as_fd()) {
                     Ok(mime) => mime,
                     Err(absence) => {
                         let _ = reply.send(Ok(absence));

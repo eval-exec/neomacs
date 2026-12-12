@@ -340,7 +340,14 @@ fn live_source_list_marker_reconcile_handles_first_store_rejection_and_never_evi
 
 // Two live client proxies with different text MIME types. Keep the peer
 // socket open so it can hold a file descriptor sent by the client.
-fn clipboard_offers() -> (SeatEntry, ClipboardOffer, std::os::unix::net::UnixStream) {
+fn clipboard_offers() -> (
+    SeatEntry,
+    Connection,
+    wl_data_offer::WlDataOffer,
+    wl_registry::WlRegistry,
+    EventQueue<WorkerState>,
+    std::os::unix::net::UnixStream,
+) {
     let (client, server) = std::os::unix::net::UnixStream::pair().unwrap();
     let connection = Connection::from_socket(client).unwrap();
     let queue = connection.new_event_queue::<WorkerState>();
@@ -353,49 +360,112 @@ fn clipboard_offers() -> (SeatEntry, ClipboardOffer, std::os::unix::net::UnixStr
     seat.selection_offer = Some(secondary);
     let focused =
         registry.bind::<wl_data_offer::WlDataOffer, _, _>(3, 1, &qh, OfferMimes::default());
-    let snapshot = ClipboardOffer {
-        connection,
-        offer: focused,
-        mime_types: vec!["text/plain;charset=utf-8".into()],
-    };
-    (seat, snapshot, server)
+    (seat, connection, focused, registry, queue, server)
+}
+
+fn focused_snapshot(
+    connection: &Connection,
+    offer: &wl_data_offer::WlDataOffer,
+    seat: &SeatEntry,
+) -> ClipboardOffer {
+    ClipboardOffer::from_live_offer(
+        connection.clone(),
+        offer.clone(),
+        vec!["text/plain;charset=utf-8".into()],
+        seat.seat.id(),
+    )
 }
 
 #[test]
 fn focused_clipboard_offer_takes_precedence_over_the_secondary_device() {
-    let (seat, focused, _server) = clipboard_offers();
-    let secondary = seat.selection_offer.as_ref().unwrap();
-    let snapshot = || ClipboardOffer {
-        connection: focused.connection.clone(),
-        offer: focused.offer.clone(),
-        mime_types: focused.mime_types.clone(),
-    };
+    let (seat, connection, raw, _registry, _queue, _server) = clipboard_offers();
+    let secondary = seat.selection_offer.as_ref().unwrap().clone();
 
-    let (offer, types) = seat.clipboard_offer(Some(snapshot())).unwrap();
-    assert_eq!(offer, focused.offer);
-    assert_eq!(TextMime::choose(&types), Some(TextMime::TextPlainUtf8));
+    let ClipboardRead::Focused(chosen) = seat
+        .clipboard_offer(Some(focused_snapshot(&connection, &raw, &seat)))
+        .unwrap()
+    else {
+        panic!("a live snapshot for this seat is the focused offer");
+    };
+    assert_eq!(chosen.offer_id(), raw.id());
+    assert_eq!(
+        TextMime::choose(chosen.mime_types()),
+        Some(TextMime::TextPlainUtf8)
+    );
 
     // A new selection can retire the snapshot while the request is queued.
-    focused.offer.destroy();
-    for stale_or_missing in [Some(snapshot()), None] {
-        let (offer, types) = seat.clipboard_offer(stale_or_missing).unwrap();
-        assert_eq!(&offer, secondary);
+    raw.destroy();
+    for stale_or_missing in [Some(focused_snapshot(&connection, &raw, &seat)), None] {
+        let ClipboardRead::Secondary(offer, types) =
+            seat.clipboard_offer(stale_or_missing).unwrap()
+        else {
+            panic!("a retired or missing snapshot uses the secondary device");
+        };
+        assert_eq!(offer.id(), secondary.id());
         assert_eq!(TextMime::choose(&types), Some(TextMime::TextPlain));
     }
 }
 
 #[test]
+fn focused_offer_for_another_seat_uses_the_secondary_device() {
+    let (seat, connection, raw, registry, queue, _server) = clipboard_offers();
+    let qh = queue.handle();
+    let other = registry.bind::<wl_seat::WlSeat, _, _>(4, 1, &qh, ());
+    let foreign = ClipboardOffer::from_live_offer(
+        connection,
+        raw,
+        vec!["text/plain;charset=utf-8".into()],
+        other.id(),
+    );
+    assert!(foreign.is_alive());
+
+    let ClipboardRead::Secondary(offer, types) = seat.clipboard_offer(Some(foreign)).unwrap()
+    else {
+        panic!("a snapshot for another seat is not this worker's focused offer");
+    };
+    assert_eq!(offer.id(), seat.selection_offer.unwrap().id());
+    assert_eq!(TextMime::choose(&types), Some(TextMime::TextPlain));
+}
+
+#[test]
 fn focused_offer_retired_after_selection_retries_the_secondary_receive() {
-    let (seat, focused, _server) = clipboard_offers();
-    let connection = focused.connection.clone();
-    let (offer, types) = seat.clipboard_offer(Some(focused)).unwrap();
+    let (seat, connection, raw, _registry, _queue, _server) = clipboard_offers();
+    let snapshot = focused_snapshot(&connection, &raw, &seat);
+    let ClipboardRead::Focused(chosen) = seat
+        .clipboard_offer(Some(focused_snapshot(&connection, &raw, &seat)))
+        .unwrap()
+    else {
+        panic!("the snapshot is alive when it is chosen");
+    };
+    assert_eq!(chosen.offer_id(), raw.id());
+    assert_eq!(
+        TextMime::choose(chosen.mime_types()),
+        Some(TextMime::TextPlainUtf8)
+    );
+    raw.destroy();
+
+    let error = snapshot
+        .receive(
+            "text/plain;charset=utf-8",
+            ClipboardReceiveBound {
+                max_bytes: 64,
+                idle: Duration::from_millis(200),
+                total: Duration::from_millis(500),
+            },
+        )
+        .expect_err("a destroyed offer is retired, not an empty selection");
+    assert!(matches!(error, ClipboardReceiveError::Retired), "{error}");
+
+    let ClipboardRead::Secondary(offer, types) = seat.clipboard_offer(None).unwrap() else {
+        panic!("the fallback is the secondary device");
+    };
+    assert_ne!(offer.id(), snapshot.offer_id());
     let mime = TextMime::choose(&types).unwrap();
-    assert_eq!(mime, TextMime::TextPlainUtf8);
-    offer.destroy();
+    assert_eq!(mime, TextMime::TextPlain);
 
     let (mut reader, writer) = std::io::pipe().unwrap();
     let received = seat
-        .receive_clipboard(&offer, mime, writer.as_fd())
+        .receive_secondary(&offer, mime, writer.as_fd())
         .unwrap();
     drop(writer);
     assert_eq!(received, TextMime::TextPlain);
@@ -412,22 +482,28 @@ fn focused_offer_retired_after_selection_retries_the_secondary_receive() {
 
 #[test]
 fn retired_clipboard_offers_do_not_synthesize_empty_text() {
-    let (mut seat, focused, _server) = clipboard_offers();
-    let _connection = focused.connection.clone();
-    let (offer, types) = seat.clipboard_offer(Some(focused)).unwrap();
-    let mime = TextMime::choose(&types).unwrap();
-    let (_reader, writer) = std::io::pipe().unwrap();
-    offer.destroy();
-    let secondary = seat.selection_offer.as_ref().unwrap();
+    let (mut seat, connection, raw, _registry, _queue, _server) = clipboard_offers();
+    let snapshot = focused_snapshot(&connection, &raw, &seat);
+    raw.destroy();
+    let secondary = seat.selection_offer.as_ref().unwrap().clone();
     assert!(secondary.is_alive());
     secondary.destroy();
+
+    // The dead snapshot is not the focused path. The secondary proxy is the
+    // one read, and a dead id is an absence, not empty text.
+    let ClipboardRead::Secondary(offer, types) = seat.clipboard_offer(Some(snapshot)).unwrap()
+    else {
+        panic!("a dead snapshot falls back to the secondary offer");
+    };
+    let mime = TextMime::choose(&types).unwrap();
+    let (_reader, writer) = std::io::pipe().unwrap();
     assert_eq!(
-        seat.receive_clipboard(&offer, mime, writer.as_fd()),
+        seat.receive_secondary(&offer, mime, writer.as_fd()),
         Err(TextRead::NotObservable)
     );
     seat.selection_offer = None;
     assert_eq!(
-        seat.receive_clipboard(&offer, mime, writer.as_fd()),
+        seat.receive_secondary(&offer, mime, writer.as_fd()),
         Err(TextRead::NoSelection)
     );
 }
