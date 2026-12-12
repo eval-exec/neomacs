@@ -581,6 +581,43 @@ fn canonical_id_survives_dump_style_reconstruction() {
 }
 
 #[test]
+fn restore_dump_publishes_all_slots_in_one_section() {
+    crate::test_utils::init_test_tracing();
+    // Hold the global registry write guard across the snapshot and the
+    // restore: every global publication section needs this guard, so the
+    // section-count delta is deterministic while test-local registries use
+    // `CanonicalPublication::Local` (unarmed, uncounted).
+    let mut registry = global_symbol_registry().write();
+    let before = super::canonical_index::publication_sections_opened_for_test();
+    let remap = registry
+        .restore_dump_symbol_table(
+            &[
+                unibyte_name(b"gc-one-section-restore-a"),
+                unibyte_name(b"gc-one-section-restore-b"),
+            ],
+            &[0, 1],
+            Some(&[true, false]),
+        )
+        .expect("dump symbol table should restore");
+    let sections = super::canonical_index::publication_sections_opened_for_test() - before;
+    assert_eq!(
+        sections, 1,
+        "the dump restore must publish its whole batch in one section"
+    );
+    assert_eq!(remap.symbols.len(), 2);
+    assert_eq!(
+        super::canonical_index::published(remap.symbols[0]),
+        Some(true),
+        "a canonical restored slot is published true"
+    );
+    assert_eq!(
+        super::canonical_index::published(remap.symbols[1]),
+        Some(false),
+        "an uninterned restored slot is published false, not left unpublished"
+    );
+}
+
+#[test]
 fn restore_dump_slots_remaps_reordered_layout() {
     crate::test_utils::init_test_tracing();
     let mut registry = SymbolRegistry::new();
@@ -1202,4 +1239,388 @@ fn symbol_name_id_invalidates_tls_cache_on_registry_epoch_bump() {
         tls_epoch, global_epoch,
         "symbol_name_id must refresh THREAD_CACHE_EPOCH before reading SYMBOL_CACHE"
     );
+}
+
+fn assert_published_matches_registry(label: &str) {
+    let registry = super::global_symbol_registry().read();
+    for index in 0..registry.symbol_span() {
+        let id = SymId(index as u32);
+        assert_eq!(
+            super::canonical_index::published(id),
+            Some(registry.is_canonical_id(id)),
+            "{label}: published bit disagrees for id {index}"
+        );
+    }
+}
+
+#[test]
+fn gc_canonical_flag_matches_registry_for_intern_unintern_and_make_symbol() {
+    crate::test_utils::init_test_tracing();
+    let interned = intern("gc-canonical-flag-interned-match");
+    assert!(super::is_canonical_id_for_gc(interned));
+    let made = make_collectable_uninterned_symbol_with_name_value(
+        crate::tagged::value::TaggedValue::string("gc-canonical-flag-collectable"),
+    );
+    assert!(!super::is_canonical_id_for_gc(made));
+    let permanent = make_uninterned_symbol("gc-canonical-flag-permanent");
+    assert!(!super::is_canonical_id_for_gc(permanent));
+    let permanent_lisp =
+        make_uninterned_symbol_lisp_string(&unibyte_name(b"gc-canonical-flag-permanent-lisp"));
+    assert!(!super::is_canonical_id_for_gc(permanent_lisp));
+    let permanent_value = make_uninterned_symbol_with_name_value(
+        crate::tagged::value::TaggedValue::string("gc-canonical-flag-permanent-value"),
+    );
+    assert!(!super::is_canonical_id_for_gc(permanent_value));
+    let reader = make_uninterned_reader_symbol(crate::heap_types::LispString::from_unibyte(
+        b"gc-canonical-flag-reader".to_vec(),
+    ));
+    assert!(!super::is_canonical_id_for_gc(reader));
+    let fresh = super::parallel::commit_fresh_canonical_for_test(
+        crate::tagged::value::TaggedValue::string("gc-canonical-flag-fresh-commit"),
+    );
+    assert!(super::is_canonical_id_for_gc(fresh));
+    let dumped = restore_runtime_interner(
+        &[unibyte_name(b"gc-canonical-flag-dump-restore")],
+        &[0],
+        Some(&[true]),
+    )
+    .expect("dump restore");
+    assert!(super::is_canonical_id_for_gc(dumped.symbols[0]));
+    assert_published_matches_registry("after intern, make-symbol, fresh commit, and dump restore");
+    assert!(unintern_canonical_id(interned));
+    assert!(!super::is_canonical_id_for_gc(interned));
+    assert_published_matches_registry("after unintern");
+}
+
+#[test]
+fn gc_canonical_check_does_not_wait_on_the_registry_write_lock() {
+    crate::test_utils::init_test_tracing();
+    let interned = intern("gc-canonical-flag-does-not-wait-on-registry-write");
+    let collectable = make_collectable_uninterned_symbol_with_name_value(
+        crate::tagged::value::TaggedValue::string("gc-canonical-flag-blocked-collectable"),
+    );
+    let cleared = intern("gc-canonical-flag-cleared-under-lock");
+    assert!(unintern_canonical_id(cleared));
+
+    let (locked_tx, locked_rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+    let holder = std::thread::spawn(move || {
+        let _guard = super::reclaim::hold_symbol_registry_write_for_test();
+        locked_tx.send(()).expect("write lock acquired");
+        let _ = release_rx.recv();
+    });
+    locked_rx.recv().expect("registry write holder");
+    let (done_tx, done_rx) = std::sync::mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        done_tx
+            .send((
+                super::is_canonical_id_for_gc(interned),
+                super::is_canonical_id_for_gc(NIL_SYM_ID),
+                super::is_canonical_id_for_gc(UNBOUND_SYM_ID),
+                super::is_canonical_id_for_gc(collectable),
+                super::is_canonical_id_for_gc(cleared),
+            ))
+            .expect("send canonical answers");
+    });
+    let result = done_rx.recv_timeout(std::time::Duration::from_secs(10));
+    let _ = release_tx.send(());
+    holder.join().expect("registry write holder");
+    worker.join().expect("canonical check");
+    assert_eq!(
+        result.expect("gc canonical check blocked on the registry write lock"),
+        (true, true, false, false, false)
+    );
+}
+
+/// Measurement switch. Unset, each row stays a small correctness check.
+/// `NEOMACS_CANONICAL_IR=1` runs the sizes reported to the lane.
+fn canonical_ir_heavy() -> bool {
+    std::env::var_os("NEOMACS_CANONICAL_IR").is_some()
+}
+
+#[test]
+fn canonical_ir_mark_scan() {
+    crate::test_utils::init_test_tracing();
+    let heavy = canonical_ir_heavy();
+    let count = if heavy { 4096 } else { 32 };
+    let scans = if heavy { 2000 } else { 2 };
+    let mut ids = Vec::with_capacity(count);
+    for index in 0..count {
+        ids.push(intern(&format!("gc-canonical-ir-mark-{index}")));
+    }
+    let mut hits = 0u64;
+    for _ in 0..scans {
+        for id in &ids {
+            if super::is_canonical_id_for_gc(*id) {
+                hits += 1;
+            }
+        }
+    }
+    assert_eq!(hits, (count as u64) * (scans as u64));
+    eprintln!("canonical_ir_mark_scan ids={count} scans={scans} hits={hits}");
+}
+
+#[test]
+fn canonical_ir_alloc_symbol() {
+    crate::test_utils::init_test_tracing();
+    let count = if canonical_ir_heavy() { 20_000 } else { 8 };
+    for index in 0..count {
+        let id = intern(&format!("gc-canonical-ir-alloc-{index}"));
+        assert!(super::is_canonical_id_for_gc(id));
+    }
+    eprintln!("canonical_ir_alloc_symbol count={count}");
+}
+
+#[test]
+fn canonical_ir_pdump_load() {
+    crate::test_utils::init_test_tracing();
+    let count = if canonical_ir_heavy() { 18_000 } else { 4 };
+    let names: Vec<_> = (0..count)
+        .map(|index| unibyte_name(format!("gc-canonical-ir-dump-{index}").as_bytes()))
+        .collect();
+    let symbol_names: Vec<u32> = (0..count as u32).collect();
+    let flags = vec![true; count];
+    let restored = restore_runtime_interner(&names, &symbol_names, Some(&flags))
+        .expect("pdump symbol table restores");
+    assert_eq!(restored.symbols.len(), count);
+    assert!(super::is_canonical_id_for_gc(restored.symbols[0]));
+    assert!(super::is_canonical_id_for_gc(restored.symbols[count - 1]));
+    eprintln!("canonical_ir_pdump_load symbols={count}");
+}
+
+/// Regression for the review's MEDIUM: a restore that fails after some
+/// symbols are registered must leave every registered id published, because
+/// registration and publication are one transition inside the batch's
+/// section.
+#[test]
+fn failed_restore_publishes_every_registered_id() {
+    crate::test_utils::init_test_tracing();
+    let names = [
+        unibyte_name(b"gc-v3-failed-restore-a"),
+        unibyte_name(b"gc-v3-failed-restore-b"),
+    ];
+    // Slots 0 and 2 both claim canonical status for `a`, so the restore fails
+    // after slots 0 and 1 were registered.
+    let error = restore_runtime_interner(&names, &[0, 1, 0], Some(&[true, true, true]))
+        .expect_err("the duplicate canonical slot must fail the restore");
+    assert!(
+        error.contains("canonical symbol slots"),
+        "unexpected restore error: {error}"
+    );
+    let registry = super::global_symbol_registry().read();
+    for name in ["gc-v3-failed-restore-a", "gc-v3-failed-restore-b"] {
+        let id = registry
+            .lookup(name)
+            .unwrap_or_else(|| panic!("{name} was registered before the error"));
+        assert_eq!(
+            super::canonical_index::published(id),
+            Some(true),
+            "a registered id must not stay published as false: {name}"
+        );
+        assert!(
+            super::is_canonical_id_for_gc(id),
+            "the collector read must agree with the registry: {name}"
+        );
+        assert!(
+            registry
+                .symbols
+                .get(id)
+                .expect("registered slot")
+                .canonical
+                .get(),
+            "the slot bit must agree with the registry: {name}"
+        );
+    }
+}
+
+/// The reviewer's concurrent-reader probe: collector reads on four threads
+/// stay correct while the main thread runs whole-table restores. The readers
+/// may fall back to the recursive registry answer while a section is open;
+/// their answers must never change.
+#[test]
+fn concurrent_collector_reads_stay_correct_across_restores() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+
+    crate::test_utils::init_test_tracing();
+    let stop = Arc::new(AtomicBool::new(false));
+    let reads = Arc::new(AtomicU64::new(0));
+    let mut readers = Vec::new();
+    for _ in 0..4 {
+        let stop = Arc::clone(&stop);
+        let reads = Arc::clone(&reads);
+        readers.push(std::thread::spawn(move || {
+            let well_known = [intern("nil"), intern("t"), intern("unbound")];
+            while !stop.load(Ordering::Relaxed) {
+                for &id in &well_known {
+                    assert!(
+                        super::is_canonical_id_for_gc(id),
+                        "a well-known id read non-canonical during a restore"
+                    );
+                    reads.fetch_add(1, Ordering::Relaxed);
+                }
+            }
+        }));
+    }
+    const RESTORES: usize = 4;
+    const NAMES: usize = 20_000;
+    for restore_index in 0..RESTORES {
+        let names: Vec<_> = (0..NAMES)
+            .map(|index| unibyte_name(format!("gc-v3-race-{restore_index}-{index}").as_bytes()))
+            .collect();
+        let symbol_names: Vec<u32> = (0..NAMES as u32).collect();
+        let flags: Vec<bool> = (0..NAMES).map(|index| index % 3 != 0).collect();
+        let restored = restore_runtime_interner(&names, &symbol_names, Some(&flags))
+            .expect("the race restore succeeds");
+        for (index, &id) in restored.symbols.iter().enumerate() {
+            assert_eq!(
+                super::canonical_index::published(id),
+                Some(flags[index]),
+                "restored id {index} must publish its canonical bit"
+            );
+            assert_eq!(
+                super::is_canonical_id_for_gc(id),
+                flags[index],
+                "the collector answer must match the restored bit for {index}"
+            );
+        }
+    }
+    stop.store(true, Ordering::Relaxed);
+    for reader in readers {
+        reader.join().expect("reader thread");
+    }
+    let total = reads.load(Ordering::Relaxed);
+    assert!(total > 0, "the readers ran");
+    eprintln!("gc_v3_concurrent_reads={total}");
+}
+
+#[test]
+fn canonical_ir_make_symbol() {
+    crate::test_utils::init_test_tracing();
+    let count = if canonical_ir_heavy() { 20_000 } else { 8 };
+    for index in 0..count {
+        let id = make_uninterned_symbol(&format!("gc-canonical-ir-make-{index}"));
+        assert!(!super::is_canonical_id_for_gc(id));
+    }
+    eprintln!("canonical_ir_make_symbol count={count}");
+}
+
+#[test]
+fn gc_canonical_flag_agrees_under_concurrent_intern_and_unintern() {
+    crate::test_utils::init_test_tracing();
+    use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+    use std::sync::{Arc, Barrier};
+
+    const WRITERS: usize = 4;
+    const READERS: usize = 4;
+    const INTERNS: usize = 3000;
+    const INTERNED: u32 = 1;
+    const UNINTERNING: u32 = 2;
+    const UNINTERNED: u32 = 3;
+
+    struct Row {
+        phase: AtomicU32,
+        id: AtomicU32,
+    }
+
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    let table: Arc<Vec<Vec<Arc<Row>>>> = Arc::new(
+        (0..WRITERS)
+            .map(|_| {
+                (0..INTERNS)
+                    .map(|_| {
+                        Arc::new(Row {
+                            phase: AtomicU32::new(0),
+                            id: AtomicU32::new(u32::MAX),
+                        })
+                    })
+                    .collect()
+            })
+            .collect(),
+    );
+    let start = Arc::new(Barrier::new(WRITERS + READERS));
+    let stop = Arc::new(AtomicBool::new(false));
+    let checks = Arc::new(AtomicU64::new(0));
+    let lockfree = Arc::new(AtomicU64::new(0));
+
+    let mut readers = Vec::with_capacity(READERS);
+    for _ in 0..READERS {
+        let table = Arc::clone(&table);
+        let start = Arc::clone(&start);
+        let stop = Arc::clone(&stop);
+        let checks = Arc::clone(&checks);
+        let lockfree = Arc::clone(&lockfree);
+        readers.push(std::thread::spawn(move || {
+            start.wait();
+            while !stop.load(Ordering::Acquire) {
+                for rows in table.iter() {
+                    for row in rows {
+                        let phase = row.phase.load(Ordering::Acquire);
+                        if phase != INTERNED && phase != UNINTERNED {
+                            continue;
+                        }
+                        let id = SymId(row.id.load(Ordering::Acquire));
+                        if super::canonical_index::published(id).is_some() {
+                            lockfree.fetch_add(1, Ordering::Relaxed);
+                        }
+                        let bit = super::is_canonical_id_for_gc(id);
+                        if row.phase.load(Ordering::Acquire) != phase {
+                            continue;
+                        }
+                        checks.fetch_add(1, Ordering::Relaxed);
+                        match phase {
+                            INTERNED => assert!(bit, "stale false while interned id {}", id.0),
+                            UNINTERNED => {
+                                assert!(!bit, "stale true after unintern of id {}", id.0)
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+        }));
+    }
+
+    let mut writers = Vec::with_capacity(WRITERS);
+    for (writer, rows) in table.iter().cloned().enumerate() {
+        let start = Arc::clone(&start);
+        writers.push(std::thread::spawn(move || {
+            start.wait();
+            for (index, row) in rows.iter().enumerate() {
+                let id = intern(&format!("gcfix-r2-{nonce}-w{writer}-{index}"));
+                row.id.store(id.0, Ordering::Release);
+                row.phase.store(INTERNED, Ordering::Release);
+                let made = make_uninterned_symbol(&format!("gcfix-r2-{nonce}-u{writer}-{index}"));
+                assert!(!super::is_canonical_id_for_gc(made));
+                if index % 2 == 0 {
+                    row.phase.store(UNINTERNING, Ordering::Release);
+                    assert!(unintern_canonical_id(id));
+                    row.phase.store(UNINTERNED, Ordering::Release);
+                }
+                if index % 500 == 0 {
+                    assert_published_matches_registry("stress sweep");
+                }
+            }
+        }));
+    }
+
+    for writer in writers {
+        writer.join().expect("canonical stress writer");
+    }
+    assert_published_matches_registry("after stress writers");
+    stop.store(true, Ordering::Release);
+    for reader in readers {
+        reader.join().expect("canonical stress reader");
+    }
+    let checks = checks.load(Ordering::Relaxed);
+    let lockfree = lockfree.load(Ordering::Relaxed);
+    eprintln!("canonical_stress checks={checks} lockfree={lockfree}");
+    assert!(
+        checks > 10_000,
+        "stress readers observed {checks} stable phases"
+    );
+    assert!(lockfree > 0, "stress readers never took the lock-free path");
 }

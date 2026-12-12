@@ -29,6 +29,12 @@ impl HeapIdentity {
         Self(NEXT_HEAP_IDENTITY.fetch_add(1, Ordering::Relaxed))
     }
 
+    /// A real identity for a registry publication test that has no tagged heap.
+    #[cfg(test)]
+    pub(crate) fn issue_for_test() -> Self {
+        Self::issue()
+    }
+
     /// Re-type a plain identity word from a legacy side table or the thread's
     /// installed-heap view; `None` for zero (no heap).
     #[inline]

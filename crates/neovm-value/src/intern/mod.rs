@@ -394,6 +394,7 @@ pub fn is_gnu_startup_uninterned_spelling(name: &str) -> bool {
         .binary_search(&name)
         .is_ok()
 }
+mod canonical_index;
 #[cfg(feature = "test-support")]
 pub mod parallel;
 #[cfg(not(feature = "test-support"))]
@@ -1354,34 +1355,9 @@ impl NewSymbolName {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
-struct SymbolSlot {
-    name: NameId,
-    canonical: bool,
-    name_origin: SymbolNameOrigin,
-    /// Lives in padding already present in the slot.
-    state: SymbolSlotState,
-    /// Lives in the final byte of 8-byte alignment padding.
-    /// `Collectable` symbols are never cached in thread-local `SymId` caches
-    /// (`SYMBOL_CACHE`, `VISIBLE_SYMBOL_NAME_CACHE`), so releasing and reusing
-    /// them never requires a process-wide epoch bump or canonical cache wipe.
-    lifetime: SymbolLifetime,
-}
+mod symbol_slots;
 
-static_assertions::assert_eq_size!(SymbolSlot, [u8; 8]);
-
-/// Whether a registry slot currently holds a symbol.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[repr(u8)]
-enum SymbolSlotState {
-    Live,
-    /// Condemned at STW mark finish (for `HeapOnly` symbols whose name object
-    /// is detached before sweep can free it), waiting for World cell reset.
-    Condemned,
-    /// The collector reclaimed the symbol; the id waits on the free list (or
-    /// G6 QSBR grace period before entering the free list).
-    Released,
-}
+pub(in crate::intern) use symbol_slots::{SymbolSlot, SymbolSlotState, SymbolSlots};
 
 /// Whether the collector may reclaim a symbol once nothing reaches it.
 ///
@@ -1439,8 +1415,8 @@ impl RestoredDumpSymbolTable {
 /// collectable uninterned symbol (see [`SymbolLifetime`] and `reclaim`).
 struct SymbolRegistry {
     names: StringInterner,
-    symbols: Vec<SymbolSlot>,
-    canonical_by_name: FxHashMap<NameId, SymId>,
+    symbols: SymbolSlots,
+    canonical: canonical_index::CanonicalIndex,
     /// Exact heap string objects used as symbol names when Lisp supplies one
     /// directly. GNU stores that object in the symbol, so `(symbol-name
     /// (make-symbol NAME))` is `eq` to NAME and sees later string mutation.
@@ -1476,12 +1452,46 @@ enum ReaderSymbolKind {
     Uninterned(SymbolLifetime),
 }
 
+/// The one seed-publication path for the process-global registry.
+///
+/// [`SeedPublication`] has a private field and lives in this child module, so
+/// no other module (test or production) can forge the capability that
+/// [`canonical_index::CanonicalIndex::publish_seeded`] requires. A test-local
+/// registry therefore cannot call `publish_seeded` at all: the type rejects
+/// it, and the runtime `debug_assert` is gone.
+mod global_publication {
+    use super::*;
+
+    pub(in crate::intern) struct SeedPublication(());
+
+    /// The process-wide registry and the only place a [`SeedPublication`] is
+    /// minted.
+    ///
+    /// The `OnceLock` lives here, with the constructor, so a second
+    /// `Global`-publication registry cannot be built elsewhere: the only way
+    /// to obtain one is this accessor, whose `get_or_init` runs the seed
+    /// publication once.
+    pub(in crate::intern) fn registry() -> &'static RwLock<SymbolRegistry> {
+        static GLOBAL_SYMBOL_REGISTRY: OnceLock<RwLock<SymbolRegistry>> = OnceLock::new();
+        GLOBAL_SYMBOL_REGISTRY.get_or_init(|| {
+            let mut registry = SymbolRegistry::seeded();
+            let token = SeedPublication(());
+            registry.canonical.publish_seeded(token, &registry.symbols);
+            RwLock::new(registry)
+        })
+    }
+}
+
 impl SymbolRegistry {
     fn new() -> Self {
+        Self::seeded()
+    }
+
+    fn seeded() -> Self {
         let mut registry = Self {
             names: StringInterner::new(),
-            symbols: Vec::new(),
-            canonical_by_name: FxHashMap::default(),
+            symbols: SymbolSlots::new(),
+            canonical: canonical_index::CanonicalIndex::local(),
             name_values: FxHashMap::default(),
             reader_name_atoms: FxHashMap::default(),
             reader_name_storage: NameAtomStorage::new(),
@@ -1530,6 +1540,36 @@ impl SymbolRegistry {
         name_value: NewSymbolName,
         lifetime: SymbolLifetime,
     ) -> SymId {
+        let id = self.alloc_symbol_slot(name, canonical, name_value, lifetime);
+        self.canonical
+            .insert_published(name, id, canonical, &mut self.symbols);
+        id
+    }
+
+    /// Dump-restore allocation: the slot and the name map are written with
+    /// publication off; [`canonical_index::RestoreBatch`] publishes every
+    /// restored bit once at the end of the restore.
+    fn alloc_symbol_restored(
+        &mut self,
+        name: NameId,
+        canonical: bool,
+        name_value: NewSymbolName,
+        batch: &mut canonical_index::RestoreBatch,
+    ) -> SymId {
+        let id = self.alloc_symbol_slot(name, canonical, name_value, SymbolLifetime::Permanent);
+        self.canonical
+            .insert_restored(batch, name, id, canonical, &mut self.symbols);
+        id
+    }
+
+    /// Shared slot allocation. The caller publishes the canonical bit.
+    fn alloc_symbol_slot(
+        &mut self,
+        name: NameId,
+        canonical: bool,
+        name_value: NewSymbolName,
+        lifetime: SymbolLifetime,
+    ) -> SymId {
         // GNU `syms_of_alloc` `symbols-consed` (`src/alloc.c:7429`) counts
         // every symbol object, interned or uninterned; this is the one place
         // a symbol id is handed out.
@@ -1551,25 +1591,24 @@ impl SymbolRegistry {
         } else {
             SymbolLifetime::Permanent
         };
-        let slot = SymbolSlot {
-            name,
-            canonical,
-            name_origin: name_value.origin(),
-            state: SymbolSlotState::Live,
-            lifetime: effective_lifetime,
-        };
+        let origin = name_value.origin();
         let id = match self.collectable.take_free_id() {
             Some(id) => {
-                let reused = &mut self.symbols[id.0 as usize];
-                debug_assert_eq!(reused.state, SymbolSlotState::Released);
-                *reused = slot;
+                self.symbols.reuse_unpublished(
+                    id,
+                    name,
+                    origin,
+                    SymbolSlotState::Live,
+                    effective_lifetime,
+                );
                 id
             }
-            None => {
-                let id = SymId(self.symbols.len() as u32);
-                self.symbols.push(slot);
-                id
-            }
+            None => self.symbols.push_unpublished(
+                name,
+                origin,
+                SymbolSlotState::Live,
+                effective_lifetime,
+            ),
         };
         let heap_only_name = match name_value {
             NewSymbolName::HeapOnly(nv) => Some(nv.word),
@@ -1593,15 +1632,12 @@ impl SymbolRegistry {
             }
             NewSymbolName::AtomOnly => {}
         }
-        if canonical {
-            self.canonical_by_name.insert(name, id);
-        }
         id
     }
 
     fn slot(&self, id: SymId) -> Option<&SymbolSlot> {
         self.symbols
-            .get(id.0 as usize)
+            .get(id)
             .filter(|slot| slot.state == SymbolSlotState::Live)
     }
 
@@ -1617,16 +1653,16 @@ impl SymbolRegistry {
 
     fn intern(&mut self, s: &str) -> SymId {
         let name = self.names.intern(s);
-        if let Some(existing) = self.canonical_by_name.get(&name) {
-            return *existing;
+        if let Some(existing) = self.canonical.get(name) {
+            return existing;
         }
         self.alloc_symbol(name, true, NewSymbolName::AtomOnly)
     }
 
     fn intern_lisp_string(&mut self, s: &LispString) -> SymId {
         let name = self.names.intern_lisp_string(s);
-        if let Some(existing) = self.canonical_by_name.get(&name) {
-            return *existing;
+        if let Some(existing) = self.canonical.get(name) {
+            return existing;
         }
         self.alloc_symbol(name, true, NewSymbolName::AtomOnly)
     }
@@ -1655,8 +1691,8 @@ impl SymbolRegistry {
         let name = self
             .names
             .intern_lisp_string(name_value.as_lisp_string().expect("string name"));
-        if let Some(existing) = self.canonical_by_name.get(&name) {
-            return *existing;
+        if let Some(existing) = self.canonical.get(name) {
+            return existing;
         }
         self.alloc_symbol(name, true, NewSymbolName::from_lisp_object(name_value))
     }
@@ -1735,8 +1771,8 @@ impl SymbolRegistry {
             ReaderSymbolKind::Canonical => (true, SymbolLifetime::Permanent),
             ReaderSymbolKind::Uninterned(lifetime) => (false, lifetime),
         };
-        if canonical && let Some(existing) = self.canonical_by_name.get(&identity) {
-            return *existing;
+        if canonical && let Some(existing) = self.canonical.get(identity) {
+            return existing;
         }
         let origin = self.reader_name_origin(name, identity);
         self.alloc_symbol_with_lifetime(identity, canonical, origin, lifetime)
@@ -1763,17 +1799,19 @@ impl SymbolRegistry {
 
     fn lookup(&self, s: &str) -> Option<SymId> {
         let name = self.names.lookup(s)?;
-        self.canonical_by_name.get(&name).copied()
+        self.canonical.get(name)
     }
 
     fn lookup_lisp_string(&self, s: &LispString) -> Option<SymId> {
         let name = self.names.lookup_lisp_string(s)?;
-        self.canonical_by_name.get(&name).copied()
+        self.canonical.get(name)
     }
 
     #[inline]
     fn is_canonical_id(&self, id: SymId) -> bool {
-        self.slot(id).map(|slot| slot.canonical).unwrap_or(false)
+        self.slot(id)
+            .map(|slot| slot.canonical.get())
+            .unwrap_or(false)
     }
 
     #[inline]
@@ -1842,7 +1880,7 @@ impl SymbolRegistry {
             );
             self.names.intern("")
         };
-        self.symbols[id.0 as usize].name = name_id;
+        self.symbols.set_name(id, name_id);
         name_id
     }
 
@@ -1943,7 +1981,7 @@ impl SymbolRegistry {
         let mut names: Vec<_> = self.names.strings.iter().map(LispString::clone).collect();
         let mut symbol_names = Vec::with_capacity(self.symbols.len());
         let mut canonical = Vec::with_capacity(self.symbols.len());
-        for (index, slot) in self.symbols.iter().enumerate() {
+        for (index, slot) in self.symbols.as_slice().iter().enumerate() {
             if slot.state != SymbolSlotState::Live {
                 // Image ids are positions in this table, so a reclaimed or
                 // condemned slot keeps its place. Nothing live names it; the
@@ -1971,7 +2009,7 @@ impl SymbolRegistry {
                 SymbolNameOrigin::AtomOnly | SymbolNameOrigin::LispObject => slot.name.0,
             };
             symbol_names.push(name_index);
-            canonical.push(slot.canonical);
+            canonical.push(slot.canonical.get());
         }
         DumpedSymbolTable {
             names,
@@ -2027,8 +2065,13 @@ impl SymbolRegistry {
             ));
         }
 
-        self.canonical_by_name
+        self.canonical
             .reserve(canonical.iter().filter(|&&flag| flag).count());
+
+        // One publication section for the whole restore. The slot bits and
+        // the name map are written below with publication off; the collector
+        // bits are published once, after every restored id is known.
+        let mut restore = self.canonical.begin_restore(self.symbols.len());
 
         // The dump slot already claiming each runtime name as canonical, as
         // slot + 1 (0 = none), indexed by the runtime `NameId`: every name
@@ -2060,9 +2103,10 @@ impl SymbolRegistry {
         // tables, legacy images) fall through per-slot to the ordinary path.
         let seed_prefix: Vec<(NameId, bool)> = self
             .symbols
+            .as_slice()
             .iter()
             .take(SEED_SYMBOL_COUNT)
-            .map(|live| (live.name, live.canonical))
+            .map(|live| (live.name, live.canonical.get()))
             .collect();
         let seed_position_map =
             |slot: usize, runtime_name: NameId, is_canonical: bool| -> Option<SymId> {
@@ -2114,22 +2158,41 @@ impl SymbolRegistry {
                         ));
                     }
                     Ok::<SymId, String>(
-                        self.canonical_by_name
-                            .get(&runtime_name)
-                            .copied()
+                        self.canonical
+                            .get(runtime_name)
                             .unwrap_or_else(|| {
                                 let exact = &names[dump_name_id as usize];
                                 let origin = self.restored_reader_name_origin(exact, runtime_name);
-                                self.alloc_symbol(runtime_name, true, origin)
+                                self.alloc_symbol_restored(
+                                    runtime_name,
+                                    true,
+                                    origin,
+                                    &mut restore,
+                                )
                             }),
                     )
                 } else {
                     let exact = &names[dump_name_id as usize];
                     let origin = self.restored_reader_name_origin(exact, runtime_name);
-                    Ok::<SymId, String>(self.alloc_symbol(runtime_name, false, origin))
+                    Ok::<SymId, String>(self.alloc_symbol_restored(
+                        runtime_name,
+                        false,
+                        origin,
+                        &mut restore,
+                    ))
                 }
             })
-            .collect::<Result<Vec<_>, _>>()?;
+            .collect::<Result<Vec<_>, _>>();
+
+        // Publish the restored span from the slots in ONE section on BOTH the
+        // success and the error path, then finish it. Binding the collect
+        // result first is what keeps a partially failed restore consistent:
+        // every id it registered is published before the error is returned.
+        // An exit that still skips this call poisons the table (RestoreBatch
+        // Drop), so the collector falls back to the registry instead of
+        // reading a wrong `false`.
+        self.canonical.publish_restored(restore, &self.symbols);
+        let symbol_remap = symbol_remap?;
 
         Ok(RestoredDumpSymbolTable {
             names: name_remap,
@@ -2139,21 +2202,23 @@ impl SymbolRegistry {
 
     #[inline]
     fn canonical_symbol_for_name(&self, name: NameId) -> Option<SymId> {
-        self.canonical_by_name.get(&name).copied()
+        self.canonical.get(name)
     }
 
     fn unintern_canonical_symbol(&mut self, id: SymId) -> bool {
-        let Some(slot) = self.symbols.get_mut(id.0 as usize) else {
-            return false;
+        let (canonical, name) = {
+            let Some(slot) = self.symbols.get(id) else {
+                return false;
+            };
+            (slot.canonical.get(), slot.name)
         };
-        if !slot.canonical {
+        if !canonical {
             return false;
         }
-        if self.canonical_by_name.get(&slot.name).copied() != Some(id) {
+        if self.canonical.get(name) != Some(id) {
             return false;
         }
-        self.canonical_by_name.remove(&slot.name);
-        slot.canonical = false;
+        self.canonical.remove_published(name, id, &mut self.symbols);
         true
     }
 
@@ -2221,8 +2286,7 @@ fn derive_legacy_canonical_flags_from_names(
 }
 
 fn global_symbol_registry() -> &'static RwLock<SymbolRegistry> {
-    static GLOBAL_SYMBOL_REGISTRY: OnceLock<RwLock<SymbolRegistry>> = OnceLock::new();
-    GLOBAL_SYMBOL_REGISTRY.get_or_init(|| RwLock::new(SymbolRegistry::new()))
+    global_publication::registry()
 }
 
 /// The epoch positive canonical-name caches validate against. Removing a
@@ -2396,7 +2460,7 @@ pub fn intern_lisp_string(s: &LispString) -> SymId {
 pub(crate) fn lookup_interned_name_query(query: SymbolNameQuery<'_>) -> Option<SymId> {
     let registry = global_symbol_registry().read();
     let name = registry.names.lookup_name_query(query)?;
-    registry.canonical_by_name.get(&name).copied()
+    registry.canonical.get(name)
 }
 
 /// Create an uninterned symbol using the global runtime symbol registry.
@@ -2530,10 +2594,7 @@ fn is_canonical_id_with_mode(id: SymId, mode: RegistryReadMode) -> bool {
     }
     let registry = match mode {
         RegistryReadMode::Shared => global_symbol_registry().read(),
-        RegistryReadMode::Recursive => {
-            reclaim::debug_assert_not_holding_reclaim_write_lock("is_canonical_id_for_gc");
-            global_symbol_registry().read_recursive()
-        }
+        RegistryReadMode::Recursive => global_symbol_registry().read_recursive(),
     };
     let is_canonical = registry.is_canonical_id(id);
     let cacheable = registry.is_tls_cacheable_id(id);
@@ -2549,11 +2610,41 @@ pub fn is_canonical_id(id: SymId) -> bool {
     is_canonical_id_with_mode(id, RegistryReadMode::Shared)
 }
 
-/// Collector-side [`is_canonical_id`] that acquires a recursive read lock on
-/// TLS cache miss so a stopped collector never blocks behind a parked writer
-/// waiting on a stopped mutator's read guard.
+/// Collector-side [`is_canonical_id`].
+///
+/// The published canonical bit answers without the registry lock. That is the
+/// permanent-owner scan: it visits symbol children on a thread whose TLS cache
+/// is cold, and a recursive read per child is what showed up on the mark path.
+/// An open publication, a torn read, or an id outside a published chunk falls
+/// back to the recursive read. Registration and publication are one
+/// transition, so the bit cannot disagree with the name map; a stopped
+/// collector also cannot block behind a parked writer.
+///
+/// One exception: a pdump restore holds one publication section for its whole
+/// duration, so a fallback during it waits on the registry write guard the
+/// restore holds. The restore runs straight-line registry code with no
+/// safepoint, so that wait is bounded by the restore itself.
 #[inline]
 pub(crate) fn is_canonical_id_for_gc(id: SymId) -> bool {
+    reclaim::debug_assert_not_holding_reclaim_write_lock("is_canonical_id_for_gc");
+    if let Some(is_canonical) = canonical_index::published(id) {
+        // Debug-only cross-check: a published `false` must mean the registry
+        // does not name this id. `try_read` keeps the check non-blocking; the
+        // restore's own write guard is never held on this path (it runs no
+        // collector check).
+        #[cfg(debug_assertions)]
+        if !is_canonical
+            && let Some(registry) = global_symbol_registry().try_read()
+            && let Some(slot) = registry.slot(id)
+        {
+            debug_assert_ne!(
+                registry.canonical.get(slot.name),
+                Some(id),
+                "registry membership and the published bit disagree for {id:?}"
+            );
+        }
+        return is_canonical;
+    }
     is_canonical_id_with_mode(id, RegistryReadMode::Recursive)
 }
 
@@ -2568,7 +2659,7 @@ pub fn is_keyword_id(id: SymId) -> bool {
     let (is_keyword, cacheable) = registry
         .slot(id)
         .map(|slot| {
-            let is_kw = slot.canonical
+            let is_kw = slot.canonical.get()
                 && registry
                     .names
                     .resolve_lisp_string(slot.name)
@@ -3430,6 +3521,10 @@ fn thread_local_record_keyword(id: SymId, is_keyword: bool) {
 #[cfg(test)]
 #[path = "tests/intern_test.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/canonical_publication_guard.rs"]
+mod canonical_publication_guard;
 
 #[cfg(test)]
 #[path = "tests/seed_prefix_test.rs"]

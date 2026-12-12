@@ -4,6 +4,8 @@ use crate::tagged::gc::SymbolWriteToken;
 use crate::tagged::gc::{RegistrationError, SymbolReadToken};
 mod fresh;
 pub(crate) use fresh::PreparedFreshCanonical;
+#[cfg(test)]
+pub(in crate::intern) use fresh::commit_fresh_canonical_for_test;
 mod retained_bytes;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use fresh::fresh_registry_facts_for_test;
@@ -46,6 +48,16 @@ impl<'authority> InitialRegistryWriter<'authority> {
         })
     }
 
+    /// Block for the process registry. Publication tests use this when they are
+    /// not inside a World writer.
+    #[cfg(test)]
+    pub(in crate::intern) fn enter_for_test() -> InitialRegistryWriter<'static> {
+        InitialRegistryWriter {
+            registry: global_symbol_registry().write(),
+            _authority: std::marker::PhantomData,
+        }
+    }
+
     pub(crate) fn existing(
         &self,
         name: &LispString,
@@ -57,7 +69,7 @@ impl<'authority> InitialRegistryWriter<'authority> {
             .registry
             .slot(id)
             .ok_or(RegistrationError::Publication)?;
-        if !slot.canonical {
+        if !slot.canonical.get() {
             return Err(RegistrationError::Publication);
         }
         Ok(Some(ExistingCanonicalSymbol {
