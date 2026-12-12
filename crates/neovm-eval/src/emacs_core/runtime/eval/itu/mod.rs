@@ -26,7 +26,7 @@ pub(crate) mod write_state;
 pub use write_state::WorldItuSinkStats;
 pub(crate) use write_state::WorldItuWriteState;
 
-use super::apply::bind_lexical_formals;
+use super::apply::{FormalArgs, bind_lexical_formals};
 use super::{Context, SpecBinding};
 use crate::emacs_core::bytecode::value_api::TaggedValueBytecodeExt;
 use cache::{CompiledEntry, CompiledInvalidation, ItuCache, ItuKey};
@@ -154,22 +154,31 @@ fn process_itu_mode_from_env() -> ItuMode {
     itu_mode_from_stored(parsed)
 }
 
-#[inline]
+#[inline(always)]
 pub(crate) fn process_itu_trigger() -> ItuTrigger {
     let raw = ITU_TRIGGER.load(Ordering::Relaxed);
-    let val = if raw == KNOB_UNREAD {
-        let parsed =
-            parse_itu_trigger_knob(std::env::var("NEOVM_ITU_TRIGGER").ok().as_deref()) as u8;
-        ITU_TRIGGER.store(parsed, Ordering::Relaxed);
-        parsed
-    } else {
-        raw
-    };
+    if raw == KNOB_UNREAD {
+        return process_itu_trigger_from_env();
+    }
+    itu_trigger_from_stored(raw)
+}
+
+/// Map a stored knob byte to a trigger. `0xff` is unread and never stored.
+#[inline(always)]
+fn itu_trigger_from_stored(val: u8) -> ItuTrigger {
     match val {
         1 => ItuTrigger::Call1,
         2 => ItuTrigger::Call2,
         _ => ItuTrigger::Hybrid,
     }
+}
+
+#[cold]
+#[inline(never)]
+fn process_itu_trigger_from_env() -> ItuTrigger {
+    let parsed = parse_itu_trigger_knob(std::env::var("NEOVM_ITU_TRIGGER").ok().as_deref()) as u8;
+    ITU_TRIGGER.store(parsed, Ordering::Relaxed);
+    itu_trigger_from_stored(parsed)
 }
 
 // ---------------------------------------------------------------------------
@@ -888,10 +897,11 @@ impl Context {
         let captured_env = if frame_map.binding_mode == ItuBindingMode::LexicalCaptured {
             let captured = captured.as_ref().expect("lexical closure environment");
             let args = match &call_args {
-                ItuCallArgs::Slice(args) => args,
-                ItuCallArgs::BcStack { first_arg, nargs } => {
-                    &self.bc_buf[*first_arg..*first_arg + *nargs]
-                }
+                ItuCallArgs::Slice(args) => FormalArgs::Slice(args),
+                ItuCallArgs::BcStack { first_arg, nargs } => FormalArgs::BcStack {
+                    first_arg: *first_arg,
+                    nargs: *nargs,
+                },
             };
             Some(bind_lexical_formals(
                 captured.env,
