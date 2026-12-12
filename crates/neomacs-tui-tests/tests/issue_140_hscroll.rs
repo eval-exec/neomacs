@@ -264,3 +264,172 @@ fn issue_140_ce_before_newline_targets_eol() {
     );
     assert_matches_gnu("before-newline/EOL", gh, nh, gc, nc);
 }
+
+// ── F4/F5/F6: pixel-emission oracles (#985 r2) ─────────────────────────────
+
+/// Read the integers out of a displayed `HSPX=<v>,<v>,...` results row.
+///
+/// The values live in a persistent buffer, not in the echo area: a message
+/// emitted while `eval-expression` runs is cleared by the next command loop,
+/// so an echo-area marker races the read.
+fn marker_ints(s: &mut TuiSession) -> Vec<i64> {
+    let rows = s.text_grid();
+    for row in &rows {
+        let Some(i) = row.find("HSPX=") else {
+            continue;
+        };
+        let rest = &row[i + 5..];
+        let end = rest.find(' ').unwrap_or(rest.len());
+        return rest[..end]
+            .split(',')
+            .filter_map(|v| v.trim().parse::<i64>().ok())
+            .collect();
+    }
+    Vec::new()
+}
+
+/// Evaluate EXPR on both editors, then read each one's `HSPX=` result row.
+/// EXPR must end by switching to a results buffer and printing that row.
+fn eval_marker_ints(
+    gnu: &mut TuiSession,
+    neo: &mut TuiSession,
+    expr: &str,
+) -> (Vec<i64>, Vec<i64>) {
+    eval_expression(gnu, neo, expr);
+    read_both(gnu, neo, Duration::from_millis(400));
+    (marker_ints(gnu), marker_ints(neo))
+}
+
+/// F4: a TTY frame's hscrolled row must resolve its `display` space spec with
+/// the SAME policy the renderer uses. GNU reads the spec's expression, not a
+/// bare integer: `(space :align-to (11))`, `(space :align-to (+ 6 5))` and
+/// `(space :width (8))` all produce pixel widths after `window_hscroll_limited`
+/// (xdisp.c:3500-3501) and the row's `first_visible_x`. Neomacs used to accept
+/// only a bare number here, so the row fell back to its column axis.
+#[test]
+fn issue_140_tty_hscroll_display_spec_resolves_pixels() {
+    let (mut gnu, mut neo) = boot_pair("");
+    resize_both(&mut gnu, &mut neo, 40, 160);
+    read_both(&mut gnu, &mut neo, Duration::from_millis(700));
+    // The lead's #24426 probe stimulus: a SHORT line whose third character
+    // is a display space spec, point at EOL, window hscroll 2. GNU answers
+    // x0=12 (unscrolled EOL), x=10 (hscrolled EOL) and posn-at-x-y 3 = 3;
+    // the base build answered x=2 / 5 by resolving the spec from the column
+    // axis. The four spec spellings must all agree with GNU.
+    for (label, spec) in [
+        ("list", "(space :align-to (11))"),
+        ("expr", "(space :align-to (+ 6 5))"),
+        ("width", "(space :width (8))"),
+        ("bare", "(space :align-to 11)"),
+    ] {
+        let expr = format!(
+            "(progn \
+             (switch-to-buffer (get-buffer-create \"*hspx4-{label}*\")) \
+             (erase-buffer) (fundamental-mode) (setq truncate-lines t) \
+             (insert \"aa b\\nccccd\\n\") \
+             (let ((o (make-overlay 3 4))) \
+               (overlay-put o 'evaporate t) \
+               (overlay-put o 'display '{spec})) \
+             (goto-char (point-min)) (end-of-line) \
+             (set-window-hscroll nil 0) \
+             (redisplay t) (sit-for 0.1) (redisplay t) \
+             (let ((x0 (car (posn-x-y (posn-at-point))))) \
+               (setq auto-hscroll-mode t) \
+               (set-window-hscroll nil 2) \
+               (goto-char (point-min)) (end-of-line) \
+               (redisplay t) (sit-for 0.1) (redisplay t) \
+               (let ((vals (list x0 (window-hscroll) \
+                                 (car (posn-x-y (posn-at-point))) \
+                                 (posn-point (posn-at-x-y 3 0))))) \
+                 (switch-to-buffer (get-buffer-create \"*hspx-out*\")) \
+                 (erase-buffer) \
+                 (insert (format \"HSPX=%s\" \
+                                 (mapconcat (lambda (v) (format \"%S\" v)) vals \",\"))) \
+                 (goto-char (point-min)) (redisplay t))) \
+             (set-window-hscroll nil 0))"
+        );
+        let (g, n) = eval_marker_ints(&mut gnu, &mut neo, &expr);
+        eprintln!("issue#140 [F4/{label}] GNU {g:?}  NEO {n:?}");
+        assert!(
+            !g.is_empty() && g.len() == n.len(),
+            "[F4/{label}] both editors must answer every query: GNU {g:?} NEO {n:?}"
+        );
+        assert_eq!(
+            n, g,
+            "[F4/{label}] a hscrolled TTY row's display space spec must equal GNU's"
+        );
+    }
+    eval_expression(
+        &mut gnu,
+        &mut neo,
+        "(progn (set-window-hscroll nil 0) (setq auto-hscroll-mode t) nil)",
+    );
+    read_both(&mut gnu, &mut neo, Duration::from_millis(300));
+}
+
+/// F5: a TUI frame's vertical-motion on a buffer no window displays must run
+/// the selected window's display iterator in PIXELS, exactly like GNU
+/// (indent.c:2337-2346). With `(space :align-to (+ 6 5))` the second line's
+/// stops are at pixels 0 and 11, so goals 9 and 10 answer the line start and
+/// goals 11 and 12 answer the glyph after the stretched space.
+#[test]
+fn issue_140_tty_non_displayed_buffer_pixel_goal() {
+    let (mut gnu, mut neo) = boot_pair("");
+    resize_both(&mut gnu, &mut neo, 40, 160);
+    read_both(&mut gnu, &mut neo, Duration::from_millis(700));
+    let expr = "(progn \
+        (let (res) \
+          (with-temp-buffer \
+            (insert \"aa b\\nccccd\\n\") \
+            (put-text-property 3 4 'display '(space :align-to (+ 6 5))) \
+            (put-text-property 6 10 'display '(space :align-to (+ 6 5))) \
+            (dolist (c '(9 10 11 12)) \
+              (goto-char 5) \
+              (vertical-motion (cons c 1)) \
+              (push (point) res))) \
+          (switch-to-buffer (get-buffer-create \"*hspx-out*\")) \
+          (erase-buffer) \
+          (insert (format \"HSPX=%s\" \
+                          (mapconcat #'number-to-string (nreverse res) \",\"))) \
+          (goto-char (point-min)) (redisplay t)))";
+    let (g, n) = eval_marker_ints(&mut gnu, &mut neo, expr);
+    eprintln!("issue#140 [F5] GNU {g:?}  NEO {n:?}");
+    assert!(!g.is_empty(), "[F5] GNU emitted no values");
+    assert_eq!(
+        n, g,
+        "[F5] non-displayed buffer vertical-motion must match GNU in pixels"
+    );
+    assert_eq!(g, vec![6, 6, 10, 11], "[F5] GNU's own table changed");
+}
+
+/// F6: CUR-COL is the walk's start x (indent.c:2300-2304, 2468-2473). With
+/// LINES = 0, a start at or before the goal keeps the iterator at point and
+/// walks FORWARD, so `(vertical-motion '(3 . 0) nil 0)` from position 7
+/// answers 10, not the line start.
+#[test]
+fn issue_140_tty_cur_col_starts_the_goal_walk() {
+    let (mut gnu, mut neo) = boot_pair("");
+    resize_both(&mut gnu, &mut neo, 40, 160);
+    read_both(&mut gnu, &mut neo, Duration::from_millis(700));
+    let expr = "(progn \
+        (let ((work (get-buffer-create \"*hspx6*\")) res) \
+          (switch-to-buffer work) \
+          (erase-buffer) (fundamental-mode) (setq truncate-lines nil) \
+          (insert \"abcdefghijklmnop\\nqrstuvwxyz\\n\") \
+          (dolist (c '((7 3 0) (7 3 6) (7 3 nil) (7 10 2) (7 2 5))) \
+            (goto-char (nth 0 c)) \
+            (vertical-motion (cons (nth 1 c) 0) nil (nth 2 c)) \
+            (push (point) res)) \
+          (switch-to-buffer (get-buffer-create \"*hspx-out*\")) \
+          (erase-buffer) \
+          (insert (format \"HSPX=%s\" \
+                          (mapconcat #'number-to-string (nreverse res) \",\"))) \
+          (goto-char (point-min)) (redisplay t)))";
+    let (g, n) = eval_marker_ints(&mut gnu, &mut neo, expr);
+    eprintln!("issue#140 [F6] GNU {g:?}  NEO {n:?}");
+    assert!(!g.is_empty(), "[F6] GNU emitted no values");
+    // The lead's probe (review #24426) measured the first case as GNU 10 /
+    // base 4; the remaining rows are compared against GNU directly.
+    assert_eq!(g[0], 10, "[F6] GNU's CUR-COL answer changed");
+    assert_eq!(n, g, "[F6] CUR-COL start-x semantics must match GNU");
+}

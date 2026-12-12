@@ -50,6 +50,107 @@ line numbers are off). COLS is `(row-end - lnum + F) / W' for each F."
       (vertical-motion (cons (/ (float (+ x f)) (float w)) 1))
       (vm985-emit (format "VM985 %s f=%s point=%d" label f (point))))))
 
+(defun vm985-fresh (name)
+  "A fresh truncated fundamental buffer, point at BOL, hscroll 0."
+  (switch-to-buffer (get-buffer-create name))
+  (erase-buffer)
+  (fundamental-mode)
+  (setq truncate-lines t)
+  (setq-local display-line-numbers nil)
+  (set-window-hscroll nil 0)
+  (goto-char (point-min)))
+
+(defun vm985-settle ()
+  (redisplay t)
+  (sit-for 0.15)
+  (redisplay t))
+
+(defun vm985-ce-scan ()
+  "F1: C-e auto-hscroll forms (GUI). GNU hscroll_window_tree is
+pixel-based; the C-e target is `text_area_width - 4 * colw' and the amount
+is the infinite-width walk of the line (xdisp.c:16745-16862)."
+  (dolist (cfg '((ce-nl t nil 0 5 t)
+                 (ce-eob nil nil 0 5 t)
+                 (ce-lnum t t 0 5 t)
+                 (ce-step10 t nil 10 5 t)
+                 (ce-frac t nil 0.25 5 t)
+                 (ce-current-line t nil 0 5 current-line)))
+    (let ((label (nth 0 cfg))
+          (nl (nth 1 cfg))
+          (lnums (nth 2 cfg))
+          (step (nth 3 cfg))
+          (margin (nth 4 cfg))
+          (mode (nth 5 cfg)))
+      (vm985-fresh "*vm985-ce*")
+      (when lnums (setq-local display-line-numbers t))
+      (insert (make-string 300 ?x))
+      (when nl (insert "\n"))
+      (goto-char (point-min))
+      (vm985-settle)
+      (let ((hscroll-step step)
+            (hscroll-margin margin))
+        (setq-local auto-hscroll-mode mode)
+        (call-interactively #'end-of-line)
+        (vm985-settle))
+      ;; `current-line' hscroll leaves GNU's `posn-at-point' without a posn
+      ;; on this row (it answers nil while `window-hscroll' is already
+      ;; correct), so that case asserts the AMOUNT only. The other cases
+      ;; assert both the amount and the produced cursor x.
+      (if (eq mode 'current-line)
+          (vm985-emit (format "VM985 %s hscroll=%S"
+                              label (window-hscroll)))
+        (vm985-emit (format "VM985 %s hscroll=%S x=%S"
+                            label (window-hscroll)
+                            (car (posn-x-y (posn-at-point)))))))))
+
+(defun vm985-lnum-scaled ()
+  "F2: the line-number field's REAL pixel width, not cols * colw.
+GNU adds `it.lnum_pixel_width' to `to_x' (indent.c:2463) and
+`line-number-display-width' reports the same realized width."
+  (vm985-fresh "*vm985-lnum2*")
+  (setq-local display-line-numbers t)
+  (face-remap-add-relative 'line-number :height 2.0)
+  (insert "abcdefghijklmnop\nqrstuvwxyzABCDEF\n")
+  (goto-char 5)
+  (vm985-settle)
+  (vm985-emit (format "VM985 lnum2 lndw-t=%S lndw-cols=%S posn-x=%S"
+                      (line-number-display-width t)
+                      (line-number-display-width 'columns)
+                      (car (posn-x-y (posn-at-point 1)))))
+  (dolist (c '(0 2 4 4.5 6))
+    (goto-char 5)
+    (vertical-motion (cons c 1))
+    (vm985-emit (format "VM985 lnum2-vm cols=%s point=%d" c (point)))))
+
+(defun vm985-curcol ()
+  "F6: CUR-COL is the walk's START x (indent.c:2300-2304, 2468-2473).
+With LINES = 0 a start at or before the goal walks FORWARD from point."
+  (vm985-fresh "*vm985-curcol*")
+  (setq truncate-lines nil)
+  (insert "abcdefghijklmnop\nqrstuvwxyz\n")
+  (vm985-settle)
+  (dolist (c '((7 3 0) (7 3 6) (7 3 nil) (7 10 2) (7 2 5)))
+    (goto-char (nth 0 c))
+    (vertical-motion (cons (nth 1 c) 0) nil (nth 2 c))
+    (vm985-emit (format "VM985 curcol pt=%s cols=%s curcol=%S point=%d"
+                        (nth 0 c) (nth 1 c) (nth 2 c) (point)))))
+
+(defun vm985-nodisp ()
+  "F5: a buffer displayed in no window still walks through the selected
+window's display iterator (indent.c:2337-2346), so `(space :align-to PX)'
+and float COLS resolve in PIXELS."
+  (let ((w (frame-char-width)))
+    (with-temp-buffer
+      (insert "aa b\nccccd\n")
+      (put-text-property 3 4 'display (list 'space :align-to (list 200)))
+      (put-text-property 6 10 'display (list 'space :align-to (list 200)))
+      (dolist (c (list (- (/ 200.0 w) 0.6) (- (/ 200.0 w) 0.1)
+                       (/ 200.0 w) (+ (/ 200.0 w) 0.5)
+                       (/ (+ 200.0 w) w) (+ (/ 200.0 w) 1.6)))
+        (goto-char 5)
+        (vertical-motion (cons c 1))
+        (vm985-emit (format "VM985 nodisp cols=%.4f point=%d" c (point)))))))
+
 (defun vm985-main ()
   (let* ((w (frame-char-width))
          (align-px (+ (* 10 w) 1)))
@@ -130,6 +231,10 @@ line numbers are off). COLS is `(row-end - lnum + F) / W' for each F."
     (vm985-emit (format "VM985 hscroll-keep hscroll=%d x=%d"
                         (window-hscroll) (car (posn-x-y (posn-at-point)))))
     (set-window-hscroll nil 0)
+    (vm985-ce-scan)
+    (vm985-lnum-scaled)
+    (vm985-curcol)
+    (vm985-nodisp)
     (vm985-emit "COMMIT-EDITING-PASS")
     (kill-emacs 0)))
 

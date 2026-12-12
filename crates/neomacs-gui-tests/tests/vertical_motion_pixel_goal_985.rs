@@ -17,7 +17,9 @@ use std::{
     time::Duration,
 };
 
-const CASES: usize = 23;
+/// 23 original motion/hscroll rows plus the F1 GUI C-e set (6), F2 scaled
+/// line-number field (6), F6 CUR-COL (5) and F5 non-displayed buffer (6).
+const CASES: usize = 46;
 
 fn observe(
     root: &Path,

@@ -187,13 +187,17 @@ struct CellAssertionPin {
 /// After adding the `#985` float-goal motion oracle in
 /// `vertical_motion_float_goal_985_oracle.rs` (`LispOracleOrProperty`):
 /// `min_total = 1218, min_text_and_cells = 1004, text_and_face = 2, text_only = 212, blocked_chrome_divergence = 0`.
+/// After adding the three `#985` r2 `issue_140_hscroll.rs` pixel-emission
+/// oracles (TTY hscroll display spec, non-displayed buffer goal, CUR-COL)
+/// (`LispOracleOrProperty`):
+/// `min_total = 1221, min_text_and_cells = 1004, text_and_face = 2, text_only = 215, blocked_chrome_divergence = 0`.
 const CELL_ASSERTION_PINS: &[(&str, CellAssertionPin)] = &[(
     "neomacs-tui-tests",
     CellAssertionPin {
-        min_total: 1218,
+        min_total: 1221,
         min_text_and_cells: 1004,
         text_and_face: 2,
-        text_only: 212,
+        text_only: 215,
         blocked_chrome_divergence: 0,
     },
 )];
@@ -242,6 +246,24 @@ const NON_CELL_ALLOWLIST: &[NonCellAllowance] = &[
         test: "vertical_motion_float_cols_rounds_like_gnu_on_a_terminal",
         kind: NonCellAssertionKind::LispOracleOrProperty,
         reason: "paired GNU 31.1 vertical-motion float-COLS / point oracle on a pty (#985)",
+    },
+    NonCellAllowance {
+        file: "tests/issue_140_hscroll.rs",
+        test: "issue_140_tty_hscroll_display_spec_resolves_pixels",
+        kind: NonCellAssertionKind::LispOracleOrProperty,
+        reason: "paired GNU 31.1 TTY hscroll display-space spec pixel oracle (#985 F4)",
+    },
+    NonCellAllowance {
+        file: "tests/issue_140_hscroll.rs",
+        test: "issue_140_tty_non_displayed_buffer_pixel_goal",
+        kind: NonCellAssertionKind::LispOracleOrProperty,
+        reason: "paired GNU 31.1 non-displayed buffer vertical-motion pixel-goal oracle (#985 F5)",
+    },
+    NonCellAllowance {
+        file: "tests/issue_140_hscroll.rs",
+        test: "issue_140_tty_cur_col_starts_the_goal_walk",
+        kind: NonCellAssertionKind::LispOracleOrProperty,
+        reason: "paired GNU 31.1 CUR-COL walk-start vertical-motion oracle (#985 F6)",
     },
     NonCellAllowance {
         file: "tests/after_string_motion_parity.rs",
