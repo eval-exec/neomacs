@@ -7971,10 +7971,24 @@ fn publish_gui_frame(
         // before `update_frame_tool_bar` (`xdisp.c:21535`), scroll bars, and
         // `gui_consider_frame_title` (`xdisp.c:21550`), and only checks
         // `FRAME_GARBAGED_P` afterwards (`xdisp.c:17971`).
-        let mut prepared = frame_layout::layout_frame_display_state(
+        // GNU `hscroll_window_tree` (src/xdisp.c:16603) runs on the desired
+        // matrix this layout just built and the frame is redisplayed (up to
+        // `MAX_HSCROLL_RETRIES`, xdisp.c:17344) while a window's hscroll
+        // changes.
+        let mut prepared = frame_layout::lay_out_with_hscroll_retry(
             evaluator,
-            node.frame_id,
-            frame_layout::FrameLayoutPurpose::Redisplay,
+            |evaluator| {
+                frame_layout::layout_frame_display_state(
+                    evaluator,
+                    node.frame_id,
+                    frame_layout::FrameLayoutPurpose::Redisplay,
+                )
+            },
+            |_| vec![node.frame_id],
+            |evaluator, prepared| {
+                let (ticket, _) = prepared.into_submission();
+                ticket.discard(evaluator);
+            },
         );
         if evaluator.has_mode_line_display_flow() {
             if let Some(prepared) = prepared {
@@ -7982,30 +7996,6 @@ fn publish_gui_frame(
                 ticket.discard(evaluator);
             }
             break;
-        }
-        // GNU `hscroll_window_tree` (src/xdisp.c:16603) runs on the desired
-        // matrix this layout just built, then redisplays the frame when a
-        // window's hscroll changed.
-        if neovm_core::emacs_core::hscroll::update_auto_hscroll_after_layout(
-            evaluator,
-            node.frame_id,
-        ) {
-            if let Some(prepared) = prepared.take() {
-                let (ticket, _) = prepared.into_submission();
-                ticket.discard(evaluator);
-            }
-            prepared = frame_layout::layout_frame_display_state(
-                evaluator,
-                node.frame_id,
-                frame_layout::FrameLayoutPurpose::Redisplay,
-            );
-            if evaluator.has_mode_line_display_flow() {
-                if let Some(prepared) = prepared {
-                    let (ticket, _) = prepared.into_submission();
-                    ticket.discard(evaluator);
-                }
-                break;
-            }
         }
         note_redisplayed_linux_tool_bar(evaluator, node.frame_id);
         note_redisplayed_macos_tool_bar(evaluator, node.frame_id);

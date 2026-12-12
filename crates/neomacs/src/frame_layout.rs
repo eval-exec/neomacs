@@ -814,28 +814,66 @@ pub(crate) fn tty_rows_host_authority()
 
 // ── TTY layout tree and redisplay ─────────────────────────────────────────
 
+/// GNU's bound on redisplay retries after an automatic horizontal scroll
+/// (`MAX_HSCROLL_RETRIES`, src/xdisp.c:17344).
+pub const MAX_HSCROLL_RETRIES: usize = 16;
+
+/// Lay out one frontend unit, apply GNU's post-layout automatic horizontal
+/// scroll (`hscroll_window_tree`, src/xdisp.c:16603) to every frame the unit
+/// produced, and re-lay it out after each change until the produced rows need
+/// no further change or [`MAX_HSCROLL_RETRIES`] is spent.
+///
+/// `layout` produces the unit, `frame_ids` names the frames it covers, and
+/// `discard` releases a prepared unit before the retry (a frontend that owns
+/// presentation tickets must discard them; a TTY tree's sealed presentations
+/// need no disposal).
+pub fn lay_out_with_hscroll_retry<T>(
+    evaluator: &mut Context,
+    mut layout: impl FnMut(&mut Context) -> Option<T>,
+    frame_ids: impl Fn(&T) -> Vec<FrameId>,
+    mut discard: impl FnMut(&mut Context, T),
+) -> Option<T> {
+    let mut unit = layout(evaluator)?;
+    for _ in 0..MAX_HSCROLL_RETRIES {
+        if evaluator.has_mode_line_display_flow() {
+            return Some(unit);
+        }
+        let mut changed = false;
+        for frame_id in frame_ids(&unit) {
+            changed |= neovm_core::emacs_core::hscroll::update_auto_hscroll_after_layout(
+                evaluator, frame_id,
+            );
+        }
+        if !changed {
+            break;
+        }
+        discard(evaluator, unit);
+        unit = layout(evaluator)?;
+    }
+    Some(unit)
+}
+
 /// Lay out a TTY frame tree and run GNU's post-layout automatic horizontal
 /// scroll (`hscroll_window_tree`, src/xdisp.c:16603), which reads the pixel
-/// cursor x from the rows the layout just produced. When any window's hscroll
-/// changed, lay the tree out once more before the caller paints it -- GNU's
-/// `prevent_redisplay_optimizations_p` plus redisplay retry.
+/// cursor x from the rows the layout just produced, then retries with GNU's
+/// bounded budget.
 pub fn run_tty_layout_tree_with_auto_hscroll(
     evaluator: &mut Context,
 ) -> Option<(SealedFramePresentation, Vec<SealedFramePresentation>)> {
-    let mut laid = run_tty_layout_tree(evaluator)?;
-    let mut changed = false;
-    let root_id = FrameId(laid.0.frame_placement.frame().get());
-    changed |=
-        neovm_core::emacs_core::hscroll::update_auto_hscroll_after_layout(evaluator, root_id);
-    for child in &laid.1 {
-        let frame_id = FrameId(child.frame_placement.frame().get());
-        changed |=
-            neovm_core::emacs_core::hscroll::update_auto_hscroll_after_layout(evaluator, frame_id);
-    }
-    if changed {
-        laid = run_tty_layout_tree(evaluator)?;
-    }
-    Some(laid)
+    lay_out_with_hscroll_retry(
+        evaluator,
+        run_tty_layout_tree,
+        |laid| {
+            std::iter::once(FrameId(laid.0.frame_placement.frame().get()))
+                .chain(
+                    laid.1
+                        .iter()
+                        .map(|child| FrameId(child.frame_placement.frame().get())),
+                )
+                .collect()
+        },
+        |_, _| {},
+    )
 }
 
 pub fn run_tty_layout_tree(
