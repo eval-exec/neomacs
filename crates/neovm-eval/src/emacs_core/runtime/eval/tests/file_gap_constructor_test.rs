@@ -32,6 +32,27 @@ fn file_gap_constructor_default_prefer_utf8_accepts_bound_complete_source() {
 }
 
 #[test]
+fn file_gap_constructor_declines_pure_ascii_because_nothing_rebases() {
+    // The untouched-bytes proof is the REBASED UTF-8 fact: select_for_file_gap
+    // attaches Complete evidence only when the undecided detector re-bases to a
+    // concrete coding (read_detection.rs, the Rebase arm). Pure ASCII leaves the
+    // detector Unchanged, so the evidence stays Unavailable and this proof
+    // declines by construction. The ASCII gap proof (GNU decode_coding_gap's
+    // shortcut, src/coding.c:7930-7999) is the proof that handles that source.
+    use neovm_text::encoding::file_gap_detector_evidence_is_complete_for_test;
+    let ctx = eligible_context();
+    let prefer_utf8 = RuntimeCodingSystem::from_symbol(intern("prefer-utf-8"));
+    assert!(
+        file_gap_detector_evidence_is_complete_for_test(&ctx, "λé".as_bytes(), prefer_utf8),
+        "a rebased UTF-8 source carries Complete evidence"
+    );
+    assert!(
+        !file_gap_detector_evidence_is_complete_for_test(&ctx, b"a\r\nb\n", prefer_utf8),
+        "pure ASCII re-bases nothing, so no Complete evidence exists"
+    );
+}
+
+#[test]
 fn file_gap_constructor_rejects_actual_decode_translation_table() {
     let mut ctx = eligible_context();
     let table = ctx

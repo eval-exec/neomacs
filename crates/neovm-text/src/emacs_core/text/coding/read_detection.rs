@@ -51,7 +51,10 @@ impl<'a> DetectedFileInput<'a> {
     pub(crate) fn bytes(&self) -> &'a [u8] {
         self.bytes
     }
-    #[cfg(any(test, feature = "test-support"))]
+    /// The detection evidence bound to this exact source. The fast-branch
+    /// constructors read it without consuming the source, so one
+    /// `DetectedFileInput` can feed both the unchanged-bytes proof and the
+    /// ASCII-gap proof.
     pub(crate) fn evidence(&self) -> FileUtf8Evidence {
         self.evidence
     }
