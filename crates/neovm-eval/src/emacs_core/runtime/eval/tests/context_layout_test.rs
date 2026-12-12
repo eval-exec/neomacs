@@ -204,6 +204,18 @@ fn every_context_offset_is_mains() {
     // G6 appends `reclaim_participant: Box<ReclaimParticipant>` (+8 bytes) at
     // the tail of Context without shifting any pinned offset.
     const RECLAIM_PARTICIPANT_EXTRA: usize = 8;
+    // Each of the 512 source-head slots shrinks from 64 bytes to 40.
+    // VM profiling retains the native subroutine's symbol in its payload.
+    const FORM_HEAD_CACHE_REDUCTION: usize = if cfg!(feature = "vm-profile") {
+        512 * (64 - 48)
+    } else {
+        512 * (64 - 40)
+    };
+    assert_eq!(
+        size_of::<super::FormHeadCache>(),
+        512 * 64 - FORM_HEAD_CACHE_REDUCTION,
+        "source-head cache size"
+    );
     #[cfg(debug_assertions)]
     assert_eq!(
         size_of::<Context>(),
@@ -212,7 +224,8 @@ fn every_context_offset_is_mains() {
             + NMJIT_ERA_CACHE_EXTRA
             + DISPLAY_VAR_MEMO_EXTRA
             + QUIT_SUSPENSIONS_EXTRA
-            + RECLAIM_PARTICIPANT_EXTRA,
+            + RECLAIM_PARTICIPANT_EXTRA
+            - FORM_HEAD_CACHE_REDUCTION,
         "Context size (debug with test instrumentation)"
     );
     #[cfg(not(debug_assertions))]
@@ -223,7 +236,8 @@ fn every_context_offset_is_mains() {
             + NMJIT_ERA_CACHE_EXTRA
             + DISPLAY_VAR_MEMO_EXTRA
             + QUIT_SUSPENSIONS_EXTRA
-            + RECLAIM_PARTICIPANT_EXTRA,
+            + RECLAIM_PARTICIPANT_EXTRA
+            - FORM_HEAD_CACHE_REDUCTION,
         "Context size (release with test instrumentation)"
     );
     let table: &[(usize, usize, &str)] = &[
@@ -871,6 +885,11 @@ fn every_context_offset_is_mains() {
     let debug_extra = size_of::<MatchData>() - 224;
     let adjusted = |pinned: usize| {
         pinned
+            - if pinned > 6592 {
+                FORM_HEAD_CACHE_REDUCTION
+            } else {
+                0
+            }
             + if pinned > 2800 { debug_extra } else { 0 }
             + if pinned > 3264 { INTERACTIVE_EXTRA } else { 0 }
             + if pinned > 3536 { MINIBUFFER_EXTRA } else { 0 }

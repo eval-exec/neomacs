@@ -388,6 +388,10 @@ pub fn eval_source(input: &str) -> Result<Value, EvalError> {
 }
 
 #[cfg(test)]
+#[path = "tests/architecture/hidden_include_scan.rs"]
+mod architecture_hidden_include_scan;
+
+#[cfg(test)]
 #[path = "tests/architecture/transmute_guard_test.rs"]
 mod architecture_transmute_guard_test;
 
@@ -410,6 +414,14 @@ mod architecture_workspace_dependency_features_guard_test;
 #[cfg(test)]
 #[path = "tests/architecture/host_cfg_agreement_guard_test.rs"]
 mod architecture_host_cfg_agreement_guard_test;
+
+#[cfg(test)]
+#[path = "tests/architecture/canonicalize_host_path_guard_test.rs"]
+mod architecture_canonicalize_host_path_guard_test;
+
+#[cfg(test)]
+#[path = "tests/architecture/canonicalize_bypass_test.rs"]
+mod architecture_canonicalize_bypass_test;
 
 #[cfg(test)]
 #[path = "tests/architecture/canonical_registration_trace_test.rs"]
@@ -602,6 +614,14 @@ mod architecture_parallel_poll_seam_guard_test;
 #[cfg(test)]
 #[path = "tests/architecture/parallel_cons_read_guard_test.rs"]
 mod architecture_parallel_cons_read_guard_test;
+
+#[cfg(test)]
+#[path = "tests/architecture/itu_source_call_guard_test.rs"]
+mod architecture_itu_source_call_guard_test;
+
+#[cfg(test)]
+#[path = "tests/architecture/source_frame_guard_test.rs"]
+mod architecture_source_frame_guard_test;
 
 #[cfg(test)]
 #[path = "tests/architecture/cons_write_seal_guard_test.rs"]

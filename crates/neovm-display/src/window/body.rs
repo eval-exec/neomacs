@@ -28,11 +28,20 @@ impl WindowBodyUnit {
         remapped: Option<WindowBodyCellSize>,
     ) -> i64 {
         let pixels = pixels.max(0);
-        let divisor = match self {
+        let cell = match self {
             Self::Pixels => return pixels,
-            Self::CanonicalChars => canonical.along(axis),
-            Self::RemappedChars => remapped.unwrap_or(canonical).along(axis),
+            Self::CanonicalChars => canonical,
+            Self::RemappedChars => remapped.unwrap_or(canonical),
         };
-        (pixels as f32 / divisor).floor() as i64
+        match axis {
+            // GNU `window_body_width` divides by the integer frame column
+            // width (`src/window.c:1133-1137`). A fractional cell is one
+            // column, not a float divisor.
+            WindowBodyAxis::Width => pixels / cell.along_whole_pixels(axis).max(1),
+            WindowBodyAxis::Height => {
+                let divisor = cell.along(axis);
+                (pixels as f32 / divisor).floor() as i64
+            }
+        }
     }
 }

@@ -216,10 +216,25 @@ pub(super) fn note_scene_commit(now: EventTime) {
     let _ = PENDING_COMMIT_TICK_US.compare_exchange(0, tick, Ordering::Relaxed, Ordering::Relaxed);
 }
 
+/// `NEOMACS_REPORT_FIRST_PRESENT=1` opts into the release-check probe line.
+pub(super) fn report_first_present(value: Option<&std::ffi::OsStr>) -> bool {
+    value.is_some_and(|value| value == "1")
+}
+
 /// Record a top-level submission; closes the commit-to-submission measurement when
 /// a commit is pending.
 pub(super) fn note_submission(now: EventTime) {
-    count(&SURFACE_SUBMISSIONS);
+    let previous = SURFACE_SUBMISSIONS.fetch_add(1, Ordering::Relaxed);
+    // CI probe, not a user diagnostic. `NEOMACS_REPORT_FIRST_PRESENT=1` is
+    // set by scripts/ci/check-deb-trixie.sh. This is the first queue
+    // submission after `queue().present`, not a native present receipt
+    // (`presentation_feedback` owns that). The counter prints at most once
+    // per process; a normal session stays quiet.
+    if previous == 0
+        && report_first_present(std::env::var_os("NEOMACS_REPORT_FIRST_PRESENT").as_deref())
+    {
+        eprintln!("neomacs-frame-presented");
+    }
     let pending = PENDING_COMMIT_TICK_US.swap(0, Ordering::Relaxed);
     if pending != 0 {
         let latency_us = tick_us(now).saturating_sub(pending);

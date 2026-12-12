@@ -416,8 +416,10 @@ fn same_font_path(left: &Path, right: &Path) -> bool {
     }
     // CreateFontFaceFromHdc and IDWriteFontFile::GetFiles can disagree on
     // the `\\?\` prefix, the 8.3 short name, and letter case. Canonicalizing
-    // both files catches those forms when the files exist.
-    match (std::fs::canonicalize(left), std::fs::canonicalize(right)) {
+    // both files through the host-path seam catches those forms when the
+    // files exist.
+    use neovm_value::system_vocab::host_path::canonicalize_host_path;
+    match (canonicalize_host_path(left), canonicalize_host_path(right)) {
         (Ok(left), Ok(right)) => normalize(&left) == normalize(&right),
         _ => false,
     }

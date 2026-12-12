@@ -1520,7 +1520,12 @@ pub enum SpecBinding {
     /// unwind-protect cleanup. Matches GNU SPECPDL_UNWIND.
     /// For interpreter: forms is a cons list, unbind_to calls sf_progn_value.
     /// For VM: forms is a callable (bytecode fn), unbind_to calls apply.
-    UnwindProtect { forms: Value, lexenv: Value },
+    /// Metered ITU bytecode records the owning source form's evaluation depth.
+    UnwindProtect {
+        forms: Value,
+        lexenv: Value,
+        eval_depth: Option<std::num::NonZeroUsize>,
+    },
     /// save-excursion state. Matches GNU SPECPDL_UNWIND_EXCURSION.
     /// The owning evaluator's mutator records the original buffer id for
     /// diagnostics and retains the payload slot GNU gives to
@@ -5450,24 +5455,35 @@ impl Drop for GcInhibitGuard<'_> {
 /// disable `throw-on-input` once panics become catchable. Same shape as
 /// [`GcInhibitGuard`].
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) struct UnwindCleanupGuard<'a>(&'a mut Context);
+pub(crate) struct UnwindCleanupGuard<'a> {
+    context: &'a mut Context,
+    incoming_eval_depth: Option<usize>,
+}
 
 impl<'a> UnwindCleanupGuard<'a> {
     #[doc(hidden)]
-    pub fn enter(cx: &'a mut Context) -> Self {
-        cx.unwind_cleanup_depth += 1;
-        Self(cx)
+    pub fn enter(context: &'a mut Context, eval_depth: Option<std::num::NonZeroUsize>) -> Self {
+        context.unwind_cleanup_depth += 1;
+        let incoming_eval_depth =
+            eval_depth.map(|depth| std::mem::replace(&mut context.depth, depth.get()));
+        Self {
+            context,
+            incoming_eval_depth,
+        }
     }
 
     #[doc(hidden)]
     pub fn context(&mut self) -> &mut Context {
-        self.0
+        self.context
     }
 }
 
 impl Drop for UnwindCleanupGuard<'_> {
     fn drop(&mut self) {
-        self.0.unwind_cleanup_depth -= 1;
+        if let Some(depth) = self.incoming_eval_depth {
+            self.context.depth = depth;
+        }
+        self.context.unwind_cleanup_depth -= 1;
     }
 }
 
@@ -8281,9 +8297,17 @@ impl Context {
 
     /// Stage 2 of [`Self::assign_setq_by_id`]: SYM_ID has no lexical binding
     /// cell, so the runtime variable model takes the write.
+    ///
+    /// GNU `set_internal` (`src/data.c`) with `SYMBOL_UNTRAPPED_WRITE` and
+    /// `SYMBOL_PLAINVAL` is one flag test and `SET_SYMBOL_VAL`. That shape is
+    /// [`Self::try_set_plain_variable`]: one plain store, no alias walk, no
+    /// watcher, no buffer-local lookup. Every other shape falls through.
     #[inline(always)]
     #[doc(hidden)]
     pub fn assign_setq_dynamic_by_id(&mut self, sym_id: SymId, value: Value) -> EvalResult {
+        if self.try_set_plain_variable(sym_id, value) {
+            return Ok(value);
+        }
         let resolved_id = super::builtins::resolve_variable_alias_id(self, sym_id)?;
         if self.obarray.is_constant_id(resolved_id)
             && !self.has_local_binding_by_id(sym_id)
@@ -8873,6 +8897,7 @@ pub(crate) use cconv_memo::{
 };
 #[cfg(all(test, feature = "test-support"))]
 pub(crate) use cconv_memo::{parse_cconv_fast_knob, parse_cconv_memo_knob};
+pub(crate) use itu::frame_map::ItuSourceDepth;
 #[cfg(any(test, feature = "test-support"))]
 pub use itu::{ItuMode, ItuStats, ItuTrigger, parse_itu_knob, parse_itu_trigger_knob};
 
@@ -8954,7 +8979,7 @@ mod dispatch_class;
 mod form_head_cache;
 mod ns_surface;
 mod tree_walk;
-use dispatch_class::{CallTarget, EvalDispatch, FormHead};
+use dispatch_class::FormHead;
 pub(crate) use form_head_cache::FormHeadCache;
 
 #[cfg(test)]
@@ -9014,6 +9039,18 @@ mod apply1_bytecode_tests;
 #[cfg(test)]
 #[path = "tests/apply2_bytecode_test.rs"]
 mod apply2_bytecode_tests;
+#[cfg(test)]
+#[path = "tests/catch_quote_fast_path_test.rs"]
+mod catch_quote_fast_path_tests;
+#[cfg(test)]
+#[path = "tests/funcall_closure_test.rs"]
+mod funcall_closure_tests;
+#[cfg(test)]
+#[path = "tests/progn_atom_test.rs"]
+mod progn_atom_tests;
+#[cfg(test)]
+#[path = "tests/quote_arity_test.rs"]
+mod quote_arity_tests;
 #[cfg(test)]
 #[path = "tests/varset_plain_fast_path_test.rs"]
 mod varset_plain_fast_path_tests;

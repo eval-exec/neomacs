@@ -566,7 +566,7 @@ impl Context {
         // GNU emacs.c: set from argv[0]. NeoVM uses current exe path.
         let exe_path = std::env::current_exe()
             .ok()
-            .and_then(|p| p.canonicalize().ok());
+            .and_then(|p| neovm_value::system_vocab::host_path::canonicalize_host_path(&p).ok());
         let invocation_name = exe_path
             .as_ref()
             .and_then(|p| p.file_name())

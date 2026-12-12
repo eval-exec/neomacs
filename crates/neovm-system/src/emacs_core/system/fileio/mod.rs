@@ -90,14 +90,16 @@ pub use neovm_value::system_vocab::file_names::{
 };
 
 fn canonicalize_with_missing_suffix(path: &Path) -> PathBuf {
-    if let Ok(canon) = fs::canonicalize(path) {
+    if let Ok(canon) = neovm_value::system_vocab::host_path::canonicalize_host_path(path) {
         return canon;
     }
 
     let mut prefix = path.to_path_buf();
     let mut suffix = VecDeque::new();
     loop {
-        if let Ok(canon_prefix) = fs::canonicalize(&prefix) {
+        if let Ok(canon_prefix) =
+            neovm_value::system_vocab::host_path::canonicalize_host_path(&prefix)
+        {
             let mut resolved = canon_prefix;
             for part in suffix {
                 resolved.push(part);

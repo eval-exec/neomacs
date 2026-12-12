@@ -6129,7 +6129,7 @@ fn file_gap_unchanged_eol(
 impl<'a> ValidatedFileGap<'a> {
     #[allow(clippy::too_many_arguments)]
     fn from_detected<H: TextHost>(
-        input: crate::emacs_core::coding::read_detection::DetectedFileInput<'a>,
+        input: &crate::emacs_core::coding::read_detection::DetectedFileInput<'a>,
         ctx: &H,
         entry: CodingEntry,
         coding: RuntimeCodingSystem,
@@ -6139,9 +6139,10 @@ impl<'a> ValidatedFileGap<'a> {
         configured_eol: crate::emacs_core::coding::EolType,
     ) -> Option<Self> {
         use crate::emacs_core::coding::read_detection::FileUtf8Evidence;
-        let (bytes, FileUtf8Evidence::Complete { chars, eol }) = input.into_parts() else {
+        let FileUtf8Evidence::Complete { chars, eol } = input.evidence() else {
             return None;
         };
+        let bytes = input.bytes();
         // Match GNU coding.c:7930 before considering any payload copy.
         if entry != CodingEntry::FileGap
             || !dst_multibyte
@@ -6233,7 +6234,7 @@ pub fn validated_file_gap_chars_for_test<H: TextHost>(
         .current_buffer()
         .map_or(true, |buffer| buffer.get_multibyte());
     ValidatedFileGap::from_detected(
-        input,
+        &input,
         ctx,
         entry,
         coding,
@@ -6243,6 +6244,222 @@ pub fn validated_file_gap_chars_for_test<H: TextHost>(
         runtime_coding_eol(ctx.coding_systems(), coding),
     )
     .map(|validated| validated.chars)
+}
+
+/// Whether the FileGap detector attached whole-source UTF-8 evidence to
+/// `bytes`. `select_with_evidence` carries evidence only when the undecided
+/// detector re-bases to a concrete coding, so a pure-ASCII source answers
+/// `false` and the untouched-bytes proof declines by construction. The ASCII
+/// gap proof (GNU `decode_coding_gap`'s shortcut) is the proof for that
+/// source.
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub fn file_gap_detector_evidence_is_complete_for_test<H: TextHost>(
+    ctx: &H,
+    bytes: &[u8],
+    coding: RuntimeCodingSystem,
+) -> bool {
+    use crate::emacs_core::coding::read_detection::{FileUtf8Evidence, select_for_file_gap};
+    let EntryDetection::Here(block) = CodingEntry::FileGap.detection() else {
+        panic!("file-gap test fixture must own detection");
+    };
+    let selected = select_for_file_gap(
+        ctx.coding_systems(),
+        coding,
+        bytes,
+        block,
+        ctx.symbol_mode(),
+        false,
+    );
+    matches!(
+        selected.into_input().evidence(),
+        FileUtf8Evidence::Complete { .. }
+    )
+}
+
+/// GNU `decode_coding_gap`'s pure-ASCII fast branch (`src/coding.c:7930-7999`),
+/// bound to the exact detector-scanned source.
+///
+/// The constructor is the ONE place the rest of GNU's guard is evaluated:
+/// `!disable-ascii-optimization`, an ASCII-compatible coding system with no
+/// `:post-read-conversion`, a nil translation table, and an actual file-gap
+/// destination. Its only consumer builds the text in ONE pass: the EOL
+/// rewrite is fused with the copy and the character count is the produced
+/// byte count (pure ASCII is one character per byte), so the payload is never
+/// walked again.
+struct AsciiFileGap<'a> {
+    bytes: &'a [u8],
+    eol: crate::emacs_core::coding::DecodeEolResolution,
+}
+
+impl<'a> AsciiFileGap<'a> {
+    #[allow(clippy::too_many_arguments)]
+    fn from_detected<H: TextHost>(
+        input: &crate::emacs_core::coding::read_detection::DetectedFileInput<'a>,
+        ctx: &H,
+        entry: CodingEntry,
+        coding: RuntimeCodingSystem,
+        configured_eol: crate::emacs_core::coding::EolType,
+        run: &CodingRun<'_>,
+    ) -> Option<Self> {
+        use crate::emacs_core::coding::{EolConversion, ResolvedTranslationTables};
+        // GNU evaluates this guard before any payload copy
+        // (`src/coding.c:7930-7935`), and only a requested gap destination
+        // runs `decode_coding_gap` at all. `disable-ascii-optimization` is
+        // read through the forwarded-then-visible chain the decoder uses.
+        if entry != CodingEntry::FileGap
+            || !matches!(
+                run.mule_destination,
+                Some(MuleDestination::Requested(
+                    mule_destination::Request::FileGap { .. }
+                ))
+            )
+            || !input.bytes().is_ascii()
+            || !ResolvedTranslationTables::registered_table_is_nil(ctx, coding, false)
+            || ctx
+                .forwarded_variable_value(intern("disable-ascii-optimization"))
+                .unwrap_or_else(|| {
+                    ctx.visible_variable_value_or_nil(intern("disable-ascii-optimization"))
+                })
+                .is_truthy()
+            || ctx
+                .coding_systems()
+                .registered_coding(coding)
+                .is_none_or(|view| {
+                    !view.ascii_compatible_p() || view.post_read_conversion().is_some()
+                })
+        {
+            return None;
+        }
+        // GNU's gap shortcut converts a fixed DOS/Mac EOL even when the live
+        // `inhibit-eol-conversion` variable is set (`src/coding.c:7967-7999`).
+        // Full non-ASCII decoding still consults the live variable.
+        let conversion = if configured_eol == crate::emacs_core::coding::EolType::Undecided {
+            ctx.eol_conversion()
+        } else {
+            EolConversion::Enabled
+        };
+        let eol = configured_eol.resolve_for_decode(input.bytes(), conversion);
+        Some(Self {
+            bytes: input.bytes(),
+            eol,
+        })
+    }
+
+    /// The produced text bytes: GNU `decode_eol` fused with the copy. Pure
+    /// ASCII keeps one character per produced byte, so the caller can take the
+    /// length as the character count.
+    fn materialize(self) -> Vec<u8> {
+        use crate::emacs_core::coding::ResolvedEol;
+        let bytes = self.bytes;
+        // One allocation for the whole payload, including the terminator
+        // `from_owned_payload` appends. `push_terminator` reallocates when
+        // `len == capacity`, so spare exactly that byte here.
+        let mut text = Vec::with_capacity(bytes.len() + 1);
+        match self.eol.eol() {
+            ResolvedEol::Unix => text.extend_from_slice(bytes),
+            ResolvedEol::Mac => {
+                for &byte in bytes {
+                    text.push(if byte == b'\r' { b'\n' } else { byte });
+                }
+            }
+            ResolvedEol::Dos => {
+                let mut pos = 0usize;
+                while pos < bytes.len() {
+                    if bytes[pos] == b'\r' && pos + 1 < bytes.len() && bytes[pos + 1] == b'\n' {
+                        text.push(b'\n');
+                        pos += 2;
+                    } else {
+                        text.push(bytes[pos]);
+                        pos += 1;
+                    }
+                }
+            }
+        }
+        debug_assert!(
+            text.is_ascii(),
+            "a proven ASCII gap stays ASCII through every EOL rewrite"
+        );
+        text
+    }
+
+    fn into_text(self, dst_multibyte: bool, run: &mut CodingRun<'_>) -> DecodedCoreText {
+        let text = self.materialize();
+        if dst_multibyte {
+            // Pure ASCII: character count == produced byte length, no rescan.
+            DecodedCoreText::Owned(neovm_value::heap_types::LispString::from_ascii_emacs_bytes(
+                text,
+            ))
+        } else {
+            run.record_produced_chars(text.len() as i64);
+            DecodedCoreText::Owned(neovm_value::heap_types::LispString::from_unibyte(text))
+        }
+    }
+}
+
+/// The two facts that let a file-gap source skip a decoder (GNU
+/// `decode_coding_gap`'s fast branch, `src/coding.c:7930-7999`). One proof per
+/// fact; the constructors are the only policy evaluation.
+enum ProvenFileGap<'a> {
+    /// The whole source decodes to itself: the detector's exact character
+    /// count, and an EOL resolution that rewrites no byte.
+    Unchanged(ValidatedFileGap<'a>),
+    /// Pure ASCII under the gap optimization: the character count is the
+    /// produced length and Mac/DOS EOL is rewritten while the text is built.
+    Ascii(AsciiFileGap<'a>),
+}
+
+impl<'a> ProvenFileGap<'a> {
+    #[allow(clippy::too_many_arguments)]
+    fn from_detected<H: TextHost>(
+        input: &DecodeInput<'a>,
+        ctx: &H,
+        entry: CodingEntry,
+        coding: RuntimeCodingSystem,
+        codecs: &ResolvedCodecs,
+        dst_multibyte: bool,
+        translation: &crate::emacs_core::coding::ResolvedTranslationTables,
+        configured_eol: crate::emacs_core::coding::EolType,
+        run: &CodingRun<'_>,
+    ) -> Option<Self> {
+        let DecodeInput::FileGap(gap) = input else {
+            return None;
+        };
+        if let Some(unchanged) = ValidatedFileGap::from_detected(
+            gap,
+            ctx,
+            entry,
+            coding,
+            codecs,
+            dst_multibyte,
+            translation,
+            configured_eol,
+        ) {
+            return Some(Self::Unchanged(unchanged));
+        }
+        AsciiFileGap::from_detected(gap, ctx, entry, coding, configured_eol, run).map(Self::Ascii)
+    }
+
+    fn bytes(&self) -> &'a [u8] {
+        match self {
+            Self::Unchanged(validated) => validated.bytes,
+            Self::Ascii(ascii) => ascii.bytes,
+        }
+    }
+
+    fn eol(&self) -> crate::emacs_core::coding::DecodeEolResolution {
+        match self {
+            Self::Unchanged(validated) => validated.eol,
+            Self::Ascii(ascii) => ascii.eol,
+        }
+    }
+
+    fn into_text(self, dst_multibyte: bool, run: &mut CodingRun<'_>) -> DecodedCoreText {
+        match self {
+            Self::Unchanged(validated) => DecodedCoreText::Owned(validated.into_text()),
+            Self::Ascii(ascii) => ascii.into_text(dst_multibyte, run),
+        }
+    }
 }
 
 /// Shared non-hook decode pipeline used by both
@@ -6304,73 +6521,26 @@ fn decode_non_hook_bytes_core<H: TextHost>(
         DecodeInput::Raw(_) | DecodeInput::FileGap(_) => None,
     };
     let decoded_eol = runtime_coding_eol(ctx.coding_systems(), coding);
-    if let DecodeInput::FileGap(input) = input
-        && let Some(validated) = ValidatedFileGap::from_detected(
-            input,
-            ctx,
-            entry,
-            coding,
-            codecs,
-            dst_multibyte,
-            &decode_translation,
-            decoded_eol,
-        )
-    {
-        // The proof came from the exact complete source used by detection.
-        // EOL has already been classified in that same scan and changes no
-        // bytes here; keep `NotSeen` distinct so the reported name stays put.
-        run.record(SourceConsumed::all(validated.bytes));
-        let reported = adjusted_coding_name(ctx.coding_systems(), reported_coding, validated.eol);
-        return Ok((DecodedCoreText::Owned(validated.into_text()), reported));
-    }
-
-    // GNU `decode_coding_gap` (`src/coding.c:7930-7995`) skips `decode_coding`
-    // and `produce_charset` for pure-ASCII files under ASCII-compatible codings,
-    // handling EOL in place with no `(charset ...)` text properties, ONLY when
-    // `get_translation_table(attrs, 0, NULL)` is nil (`:7934`).
-    // The entry also labels text-only REPLACE conversion. Only an actual
-    // requested gap destination uses GNU decode_coding_gap's ASCII shortcut.
-    let file_gap_ascii_opt = entry == CodingEntry::FileGap
-        && matches!(
-            run.mule_destination,
-            Some(MuleDestination::Requested(
-                mule_destination::Request::FileGap { .. }
-            ))
-        )
-        && bytes.is_ascii()
-        && crate::emacs_core::coding::ResolvedTranslationTables::registered_table_is_nil(
-            ctx, coding, false,
-        )
-        && !ctx
-            .forwarded_variable_value(intern("disable-ascii-optimization"))
-            .unwrap_or_else(|| {
-                ctx.visible_variable_value_or_nil(intern("disable-ascii-optimization"))
-            })
-            .is_truthy()
-        && ctx
-            .coding_systems()
-            .registered_coding(coding)
-            .is_some_and(|view| view.ascii_compatible_p() && view.post_read_conversion().is_none());
-    if file_gap_ascii_opt {
-        // GNU's gap shortcut converts a fixed DOS/Mac EOL even when the live
-        // inhibit-eol-conversion variable is set (coding.c:7967-7999). Full
-        // non-ASCII decoding still consults the live variable below.
-        let conversion = if decoded_eol == EolType::Undecided {
-            ctx.eol_conversion()
-        } else {
-            crate::emacs_core::coding::EolConversion::Enabled
-        };
-        let resolution = decoded_eol.resolve_for_decode(bytes, conversion);
-        run.record(SourceConsumed::all(bytes));
-        reported_coding = adjusted_coding_name(ctx.coding_systems(), reported_coding, resolution);
-        let text = decoded_core_text_for_destination(
-            bytes.to_vec(),
-            Vec::new(),
-            resolution.eol(),
-            dst_multibyte,
-            run,
-        );
-        return Ok((text, reported_coding));
+    // GNU `decode_coding_gap`'s fast branch (`src/coding.c:7930-7999`): one
+    // proof per file-gap fact, then ONE consumer that builds the text from the
+    // exact source the detector scanned. The unchanged-bytes proof (UTF-8
+    // rebase evidence) keeps its detector character count and rewrites no
+    // byte; the ASCII proof takes the produced byte length as the character
+    // count and fuses the EOL rewrite with the copy.
+    if let Some(proven) = ProvenFileGap::from_detected(
+        &input,
+        ctx,
+        entry,
+        coding,
+        codecs,
+        dst_multibyte,
+        &decode_translation,
+        decoded_eol,
+        run,
+    ) {
+        run.record(SourceConsumed::all(proven.bytes()));
+        let reported = adjusted_coding_name(ctx.coding_systems(), reported_coding, proven.eol());
+        return Ok((proven.into_text(dst_multibyte, run), reported));
     }
 
     // The decode-side mirror, and the same single-pass rule: GNU's

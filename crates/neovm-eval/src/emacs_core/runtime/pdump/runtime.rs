@@ -114,7 +114,8 @@ pub(crate) fn restore_loaded_dump_stats(saved: SavedLoadedDumpStats) {
 }
 
 pub(crate) fn record_loaded_dump(path: &Path, elapsed: Duration) {
-    let dump_file_name = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let dump_file_name = neovm_value::system_vocab::host_path::canonicalize_host_path(path)
+        .unwrap_or_else(|_| path.to_path_buf());
     PDUMP_RUNTIME_STATE.with(|state| {
         state.borrow_mut().loaded_dump = Some(LoadedDumpStats {
             dump_file_name,

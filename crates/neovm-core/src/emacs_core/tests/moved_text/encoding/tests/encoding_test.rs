@@ -2348,3 +2348,6 @@ fn emacs_mule_translation_full_carry_signals_bounded_decode_error() {
 
 #[path = "postread_panic_cleanup.rs"]
 mod postread_panic_cleanup;
+
+#[path = "file_gap_ascii_one_pass.rs"]
+mod file_gap_ascii_one_pass;

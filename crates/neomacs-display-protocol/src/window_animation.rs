@@ -211,6 +211,11 @@ pub(crate) const MIN_SLOWDOWN: f32 = 0.05;
 pub(crate) const MAX_SLOWDOWN: f32 = 20.0;
 
 /// Global controls over every slot, matching niri's `animations { }` block.
+///
+/// The master ships **off**: pane motion is opt-in in Neomacs, so an ordinary
+/// configuration gets GNU's instant layout changes. Clearing `off` (or
+/// `neomacs-window-animations-off` from Lisp) enables the four window slots at
+/// their own defaults.
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct WindowAnimationsConfig {
     /// Master off switch. Every slot resolves to `MotionSpec::Instant`.
@@ -222,13 +227,16 @@ pub struct WindowAnimationsConfig {
 impl Default for WindowAnimationsConfig {
     fn default() -> Self {
         Self {
-            off: false,
+            off: true,
             slowdown: 1.0,
         }
     }
 }
 
 /// Opening a window: niri's `window-open`, 150ms ease-out-expo.
+///
+/// The master switch ships off, so this slot's settings are dormant until the
+/// user clears `WindowAnimationsConfig::off`.
 #[must_use]
 pub fn default_window_open() -> WindowAnimation {
     WindowAnimation::easing(150, TransitionEasing::EaseOutExpo)

@@ -53,7 +53,11 @@ thread_local! {
     /// earlier strings and produced use-after-free panics in tests
     /// that compared results across multiple builtin calls.
     static LAST_TEST_CTX: std::cell::RefCell<
-        Vec<neovm_eval::emacs_core::eval::parked_context::ParkedContext>,
+        Vec<
+            neovm_value::thread_exit_leak::ThreadExitLeak<
+                neovm_eval::emacs_core::eval::parked_context::ParkedContext,
+            >,
+        >,
     > = const { std::cell::RefCell::new(Vec::new()) };
 }
 
@@ -64,7 +68,12 @@ macro_rules! call_fileio_builtin {
         // The heap must stay allocated so later assertions can read values
         // from earlier calls. Parking drops the TLS install without freeing
         // that heap, so the next constructor is not a second active Context.
-        LAST_TEST_CTX.with(|slot| slot.borrow_mut().push(eval.park_for_test()));
+        LAST_TEST_CTX.with(|slot| {
+            slot.borrow_mut()
+                .push(neovm_value::thread_exit_leak::ThreadExitLeak::new(
+                    eval.park_for_test(),
+                ))
+        });
         result
     }};
 }
@@ -8711,7 +8720,12 @@ fn directory_files_match_reads_current_buffer_syntax_table() {
         .iter()
         .map(|v| v.as_utf8_str().unwrap().to_string())
         .collect();
-    LAST_TEST_CTX.with(|slot| slot.borrow_mut().push(eval.park_for_test()));
+    LAST_TEST_CTX.with(|slot| {
+        slot.borrow_mut()
+            .push(neovm_value::thread_exit_leak::ThreadExitLeak::new(
+                eval.park_for_test(),
+            ))
+    });
     assert_eq!(
         names,
         vec!["abc"],
@@ -8752,7 +8766,12 @@ fn find_file_name_handler_reads_current_buffer_syntax_table() {
     )
     .unwrap();
     let hit_name = hit.as_bare_symbol_name().map(|name| name.to_string());
-    LAST_TEST_CTX.with(|slot| slot.borrow_mut().push(eval.park_for_test()));
+    LAST_TEST_CTX.with(|slot| {
+        slot.borrow_mut()
+            .push(neovm_value::thread_exit_leak::ThreadExitLeak::new(
+                eval.park_for_test(),
+            ))
+    });
     assert_eq!(
         hit_name.as_deref(),
         Some("my-handler"),

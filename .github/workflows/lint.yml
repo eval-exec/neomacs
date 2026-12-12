@@ -90,6 +90,9 @@ jobs:
             scripts/package-appimage.sh \
             scripts/package-deb.sh \
             scripts/package-rpm.sh \
+            scripts/lib/linux-dlopen-runtime.sh \
+            scripts/test-linux-dlopen-runtime.sh \
+            scripts/ci/check-deb-trixie.sh \
             scripts/test-linux-release-artifacts.sh \
             scripts/ci/build-main-cache.sh \
             scripts/test-main-cache.sh \
@@ -114,6 +117,9 @@ jobs:
 
       - name: Test Docker runtime context contract
         run: ./scripts/test-docker-runtime-context.sh
+
+      - name: Test Linux dlopen package inventory
+        run: ./scripts/test-linux-dlopen-runtime.sh
 
       - name: Test release dispatch contract
         run: ./scripts/test-dispatch-release-event.sh

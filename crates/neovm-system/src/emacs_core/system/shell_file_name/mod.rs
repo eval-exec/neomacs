@@ -9,6 +9,9 @@ use std::ffi::OsString;
 use std::path::Path;
 
 use neovm_eval::emacs_core::eval::Context;
+use neovm_value::system_vocab::file_names::{
+    strip_windows_verbatim_prefix_str, windows_emacs_dir_slashes_str,
+};
 use neovm_value::value::Value;
 
 const POSIX_SHELL: &str = "/bin/sh";
@@ -67,7 +70,13 @@ pub(crate) fn resolve_for(
         ShellPlatform::Windows => {
             let name = path_exec
                 .map(|directory| directory.join(WINDOWS_SHELL_PROXY))
-                .map(|path| path.to_string_lossy().replace('\\', "/"))
+                .map(|path| {
+                    let raw = path.to_string_lossy();
+                    // Unconditional string strip: GNU Lisp spellings never carry `//?/`.
+                    // `host_path` simplifies an OS `PathBuf` only when the plain form round-trips.
+                    let stripped = strip_windows_verbatim_prefix_str(&raw);
+                    windows_emacs_dir_slashes_str(&stripped)
+                })
                 .unwrap_or_else(|| WINDOWS_SHELL_PROXY.to_owned());
             ResolvedShellFileName::WindowsCmdProxy(name)
         }

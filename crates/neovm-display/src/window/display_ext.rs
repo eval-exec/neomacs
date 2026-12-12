@@ -14,6 +14,7 @@ use super::tty_posn_current::{
     TtyCurrentMatrixAuthority, TtyMatrixAllocation, TtyPosnCurrentOwner,
 };
 use super::*;
+use crate::emacs_core::window_cmds::live_geometry::ScrollBarFitChrome;
 use crate::window::geometry::DisplayGeometryExt;
 use neomacs_display_protocol::posn_frame_pool::PosnFramePool;
 use neovm_eval::emacs_core::eval::data::window_state::{
@@ -23,6 +24,7 @@ use neovm_eval::emacs_core::eval::data::window_state::{
     horizontal_scroll_bar_area_height, horizontal_scroll_bar_lines, vertical_scroll_bar_area_width,
 };
 use neovm_value::display_vocab::GuiResizeRequestId;
+use neovm_value::error::{Flow, LispCondition, signal};
 use neovm_value::intern::intern;
 use neovm_value::value::Value;
 use neovm_value::value::eq_value;
@@ -1091,10 +1093,9 @@ impl DisplayFrameExt for Frame {
             .filter(|publication| publication.live_window_snapshot().is_none())
             .map(WindowPresentationSnapshot::window_id)
             .collect();
-        self.redisplay_cache
-            .retain(|window_id, _| geometry_only_windows.contains(window_id));
-        self.scroll_carried_cache.clear();
-        self.redisplay_cache.extend(
+        self.retain_redisplay_cache(|window_id, _| geometry_only_windows.contains(window_id));
+        self.clear_scroll_carried_cache();
+        self.extend_redisplay_cache(
             prepared
                 .publications
                 .iter()
@@ -1287,8 +1288,8 @@ impl DisplayFrameExt for Frame {
     }
 
     fn remove_redisplay_snapshot(&mut self, id: WindowId) {
-        self.redisplay_cache.remove(&id);
-        self.scroll_carried_cache.remove(&id);
+        self.remove_redisplay_cache_entry(id);
+        self.set_scroll_carried_snapshot(id, None);
     }
 
     /// Resize the frame and window tree to new pixel dimensions.
@@ -1979,16 +1980,6 @@ pub trait DisplayFrameManagerExt {
     fn window_right_scroll_bar_area_width(&self, window_id: WindowId) -> i64;
 
     fn window_scroll_bar_area_height(&self, window_id: WindowId) -> i64;
-
-    fn set_window_scroll_bars(
-        &mut self,
-        window_id: WindowId,
-        width: Option<i32>,
-        vertical_type: Value,
-        height: Option<i32>,
-        horizontal_type: Value,
-        persistent: bool,
-    ) -> bool;
 
     fn live_window_parameters(&self, window_id: WindowId) -> Option<&[(Value, Value)]>;
 
@@ -3245,7 +3236,13 @@ impl DisplayFrameManagerExt for FrameManager {
         ))
     }
 
-    /// Set raw window fringe settings. Returns true when the visible fringe state changed.
+    /// Set raw window fringe settings.
+    ///
+    /// GNU `set_window_fringes` (`window.c:8533-8560`): widths are stored only
+    /// when they leave `MIN_SAFE_WINDOW_PIXEL_WIDTH`. `outside_margins` is
+    /// stored either way. `persistent` is stored only when the width fit
+    /// succeeded. The returned flag compares each requested raw width (`nil`
+    /// is -1) with the previous effective width.
     fn set_window_fringes(
         &mut self,
         window_id: WindowId,
@@ -3264,17 +3261,33 @@ impl DisplayFrameManagerExt for FrameManager {
         {
             return false;
         }
+        let (old_left, old_right, old_outside, _) = previous.unwrap_or((0, 0, false, false));
+        let fits = crate::emacs_core::window_cmds::live_geometry::fringe_widths_fit(
+            self,
+            window_id,
+            left_width,
+            right_width,
+        );
+        let new_left_raw = left_width.map(i64::from).unwrap_or(-1);
+        let new_right_raw = right_width.map(i64::from).unwrap_or(-1);
+        let mut changed = false;
         if let Some(display) = self
             .get_mut(frame_id)
             .and_then(|frame| frame.find_window_mut(window_id))
             .and_then(Window::display_mut)
         {
-            display.left_fringe_width = left_width.unwrap_or(-1);
-            display.right_fringe_width = right_width.unwrap_or(-1);
-            display.fringes_outside_margins = outside_margins;
-            display.fringes_persistent = persistent;
+            if fits {
+                display.left_fringe_width = left_width.unwrap_or(-1);
+                display.right_fringe_width = right_width.unwrap_or(-1);
+                display.fringes_persistent = persistent;
+                changed = new_left_raw != old_left || new_right_raw != old_right;
+            }
+            if outside_margins != old_outside {
+                display.fringes_outside_margins = outside_margins;
+                changed = true;
+            }
         }
-        self.window_fringes(window_id) != previous
+        changed
     }
 
     /// Return raw window scroll-bar settings plus effective area metrics.
@@ -3330,51 +3343,6 @@ impl DisplayFrameManagerExt for FrameManager {
                 horizontal_scroll_bar_area_height(frame, display, is_minibuffer)
             })
             .unwrap_or(0)
-    }
-
-    /// Set raw window scroll-bar settings. Returns true when the visible scroll-bar state changed.
-    fn set_window_scroll_bars(
-        &mut self,
-        window_id: WindowId,
-        width: Option<i32>,
-        vertical_type: Value,
-        height: Option<i32>,
-        horizontal_type: Value,
-        persistent: bool,
-    ) -> bool {
-        let previous = self.window_scroll_bars(window_id);
-        let Some((frame_id, is_minibuffer)) = self.window_display_location(window_id) else {
-            return false;
-        };
-        if self
-            .get(frame_id)
-            .is_none_or(|frame| frame.effective_window_system().is_none())
-        {
-            return false;
-        }
-        let mut next_vertical_type = vertical_type;
-        if width == Some(0) {
-            next_vertical_type = Value::NIL;
-        }
-        let mut next_horizontal_type = horizontal_type;
-        if height == Some(0)
-            || (is_minibuffer
-                && HorizontalScrollBarType::from_symbol_value(&next_horizontal_type).is_none())
-        {
-            next_horizontal_type = Value::NIL;
-        }
-        if let Some(display) = self
-            .get_mut(frame_id)
-            .and_then(|frame| frame.find_window_mut(window_id))
-            .and_then(Window::display_mut)
-        {
-            display.scroll_bar_width = width.unwrap_or(-1);
-            display.vertical_scroll_bar_type = next_vertical_type;
-            display.scroll_bar_height = height.unwrap_or(-1);
-            display.horizontal_scroll_bar_type = next_horizontal_type;
-            display.scroll_bars_persistent = persistent;
-        }
-        self.window_scroll_bars(window_id) != previous
     }
 
     fn live_window_parameters(&self, window_id: WindowId) -> Option<&[(Value, Value)]> {
@@ -3574,7 +3542,19 @@ pub(crate) trait DisplayFrameManagerCrateExt {
         point: LispCharPos1,
         preserve_display_state: bool,
         defaults: WindowBufferDisplayDefaults,
-    );
+        buffers: &BufferManager,
+    ) -> Result<(), Flow>;
+
+    fn set_window_scroll_bars(
+        &mut self,
+        window_id: WindowId,
+        width: Option<i32>,
+        vertical_type: Value,
+        height: &Value,
+        horizontal_type: Value,
+        persistent: bool,
+        chrome: ScrollBarFitChrome,
+    ) -> Result<bool, Flow>;
 }
 
 impl DisplayFrameManagerCrateExt for FrameManager {
@@ -3749,9 +3729,10 @@ impl DisplayFrameManagerCrateExt for FrameManager {
         point: LispCharPos1,
         preserve_display_state: bool,
         defaults: WindowBufferDisplayDefaults,
-    ) {
+        buffers: &BufferManager,
+    ) -> Result<(), Flow> {
         let Some(frame_id) = self.find_window_frame_id(window_id) else {
-            return;
+            return Ok(());
         };
         let (fringes_persistent, scroll_bars_persistent) = self
             .get(frame_id)
@@ -3826,15 +3807,151 @@ impl DisplayFrameManagerCrateExt for FrameManager {
         if let Some(next_scroll_bars) = defaults.scroll_bars
             && !scroll_bars_persistent
         {
+            // The buffer install above is GNU's `wset_buffer` before
+            // `set_window_scroll_bars`, so the chrome sum sees the buffer
+            // that is now shown.
+            let chrome = crate::emacs_core::window_cmds::live_geometry::scroll_bar_fit_chrome(
+                self, buffers, frame_id, window_id,
+            )?;
+            let height = match next_scroll_bars.horizontal_height {
+                Some(height) => Value::fixnum(i64::from(height)),
+                None => Value::NIL,
+            };
             let _ = self.set_window_scroll_bars(
                 window_id,
                 next_scroll_bars.vertical_width,
                 next_scroll_bars.vertical_type,
-                next_scroll_bars.horizontal_height,
+                &height,
                 next_scroll_bars.horizontal_type,
                 false,
-            );
+                chrome,
+            )?;
         }
+        Ok(())
+    }
+
+    /// Set raw window scroll-bar settings.
+    ///
+    /// GNU `set_window_scroll_bars` (`window.c:8740-8825`): width is already
+    /// a `extract_dimension` result. A zero width forces the vertical type to
+    /// nil before the type check, and that check signals before either axis
+    /// is stored. The vertical axis is then stored on its own. Height is
+    /// extracted only after that store, so a bad height leaves the vertical
+    /// axis in place. A zero height, or a non-bottom type on a minibuffer,
+    /// forces the horizontal type to nil before its type check. `persistent`
+    /// is stored only when both axes fit and neither type check signalled.
+    /// `chrome` is the live tab, header, and mode line total.
+    fn set_window_scroll_bars(
+        &mut self,
+        window_id: WindowId,
+        width: Option<i32>,
+        vertical_type: Value,
+        height: &Value,
+        horizontal_type: Value,
+        persistent: bool,
+        chrome: ScrollBarFitChrome,
+    ) -> Result<bool, Flow> {
+        let previous = self.window_scroll_bars(window_id);
+        let Some((frame_id, is_minibuffer)) = self.window_display_location(window_id) else {
+            return Ok(false);
+        };
+        if self
+            .get(frame_id)
+            .is_none_or(|frame| frame.effective_window_system().is_none())
+        {
+            return Ok(false);
+        }
+        if let Some(width) = width.filter(|width| *width < 0) {
+            return Err(signal(
+                LispCondition::ArgsOutOfRange,
+                vec![
+                    Value::fixnum(i64::from(width)),
+                    Value::fixnum(0),
+                    Value::fixnum(i64::from(i32::MAX)),
+                ],
+            ));
+        }
+        let mut next_vertical_type = vertical_type;
+        if width == Some(0) {
+            next_vertical_type = Value::NIL;
+        } else if !is_valid_vertical_scroll_bar_value(next_vertical_type) {
+            return Err(signal(
+                "error",
+                vec![Value::string("Invalid type of vertical scroll bar")],
+            ));
+        }
+        let old_vertical = previous
+            .as_ref()
+            .map(|(_, _, vertical, _, _, _, _)| *vertical)
+            .unwrap_or(Value::T);
+        let old_horizontal = previous
+            .as_ref()
+            .map(|(_, _, _, _, _, horizontal, _)| *horizontal)
+            .unwrap_or(Value::T);
+        let old_area_width = self.window_scroll_bar_area_width(window_id);
+        let old_area_height = self.window_scroll_bar_area_height(window_id);
+        let width_fits = crate::emacs_core::window_cmds::live_geometry::scroll_bar_width_fits(
+            self, window_id, width,
+        );
+        let new_width_raw = width.map(i64::from).unwrap_or(-1);
+        let mut changed = false;
+        let mut failed = false;
+        if let Some(display) = self
+            .get_mut(frame_id)
+            .and_then(|frame| frame.find_window_mut(window_id))
+            .and_then(Window::display_mut)
+        {
+            if width_fits {
+                changed = !eq_value(&next_vertical_type, &old_vertical)
+                    || new_width_raw != old_area_width;
+                display.scroll_bar_width = width.unwrap_or(-1);
+                display.vertical_scroll_bar_type = next_vertical_type;
+            } else {
+                failed = true;
+            }
+        }
+        // GNU extracts height only after the vertical axis has been stored
+        // (`window.c:8781`). A signal here keeps that store.
+        let height =
+            crate::emacs_core::window_cmds::live_geometry::extract_optional_dimension(height)?;
+        let mut next_horizontal_type = horizontal_type;
+        if height == Some(0)
+            || (is_minibuffer
+                && HorizontalScrollBarType::from_symbol_value(&next_horizontal_type).is_none())
+        {
+            next_horizontal_type = Value::NIL;
+        } else if !is_valid_horizontal_scroll_bar_value(next_horizontal_type) {
+            return Err(signal(
+                "error",
+                vec![Value::string("Invalid type of horizontal scroll bar")],
+            ));
+        }
+        let height_fits = crate::emacs_core::window_cmds::live_geometry::scroll_bar_height_fits(
+            self,
+            window_id,
+            height,
+            chrome.pixels(),
+        );
+        let new_height_raw = height.map(i64::from).unwrap_or(-1);
+        if let Some(display) = self
+            .get_mut(frame_id)
+            .and_then(|frame| frame.find_window_mut(window_id))
+            .and_then(Window::display_mut)
+        {
+            if height_fits {
+                changed = changed
+                    || !eq_value(&next_horizontal_type, &old_horizontal)
+                    || new_height_raw != old_area_height;
+                display.scroll_bar_height = height.unwrap_or(-1);
+                display.horizontal_scroll_bar_type = next_horizontal_type;
+            } else {
+                failed = true;
+            }
+            if !failed {
+                display.scroll_bars_persistent = persistent;
+            }
+        }
+        Ok(changed)
     }
 }
 
@@ -3898,12 +4015,12 @@ pub(crate) fn replace_redisplay_cache_for_test(
     frame: &mut Frame,
     snapshots: Vec<WindowDisplaySnapshot>,
 ) {
-    frame.redisplay_cache = snapshots
+    let entries: Vec<_> = snapshots
         .into_iter()
         .filter(|snapshot| frame.find_window(snapshot.window_id).is_some())
         .map(|snapshot| (snapshot.window_id, std::sync::Arc::new(snapshot)))
         .collect();
-    frame.scroll_carried_cache.clear();
+    frame.replace_redisplay_cache(entries);
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

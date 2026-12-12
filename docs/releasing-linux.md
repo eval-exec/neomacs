@@ -134,7 +134,87 @@ there -- the build system is meant to own them.
    that every member is owned by root and none is writable by group or others;
    see [File ownership](#file-ownership)). `build-linux` runs the same script
    with `--formats tar,appimage,deb`, which audits the `.deb` the same way and
-   checks its maintainer scripts.
+   checks its maintainer scripts. The same audit requires the dlopen
+   inventory below: the `.deb` control fields, the RPM soname dependencies,
+   and the AppImage bundle column. Libraries in the host column must be
+   absent from the image.
+4. **`scripts/ci/check-deb-trixie.sh`** installs the `.deb` `build-linux` just
+   built into a clean `debian:trixie` container pinned by index digest,
+   runs `apt-get install -f` with recommendations off, and requires
+   `neomacs` to reach a known state in `--batch`, in `-nw` on a pty, and
+   under Xvfb. The GUI log must contain `neomacs-gui-ok` and
+   `neomacs-frame-presented`. A missing marker, a missing frame, or the
+   panic "could not be loaded", fails the release. Xvfb and the DejaVu fonts
+   are the harness, not package dependencies.
+
+## Libraries the binary opens with dlopen
+
+`dpkg-shlibdeps` and rpm's ELF autoreq see `DT_NEEDED` only. winit, wgpu and
+the image-color subrs open further libraries by name. A package built from
+the linked list alone installs, then panics on the first X11 display
+("Library libxkbcommon-x11.so could not be loaded", issue #980).
+
+The inventory lives in `scripts/lib/linux-dlopen-runtime.sh`. The `.deb`,
+RPM and AppImage packagers all read it. Do not add a one-off dependency in
+one of those scripts.
+
+Hard dependencies are what an X11 display opens: `libxkbcommon.so.0`,
+`libxkbcommon-x11.so.0`, `libX11.so.6`, `libX11-xcb.so.1`, `libxcb.so.1`,
+`libXi.so.6`, `libXfixes.so.3`. On Debian those are `libxkbcommon0`,
+`libxkbcommon-x11-0`, `libx11-6`, `libx11-xcb1`, `libxcb1`, `libxi6`,
+`libxfixes3`. x11rb loads `libxcb.so.1` itself (`dl-libxcb`); it is not a
+`DT_NEEDED` entry. The RPM records the SONAME with a `()(64bit)` qualifier,
+because el9 and Fedora do not share Debian package names, and both release
+arches are 64-bit.
+
+One GPU loader is a hard dependency. Debian records
+`Depends: libegl1 | libvulkan1`: either package satisfies it, and a
+machine with neither does not keep a blank window open. The RPM records
+the same choice as
+`(libEGL.so.1()(64bit) or libvulkan.so.1()(64bit))`. The Nix closure has
+no alternative syntax, so `libGL` and `vulkan-loader` are both on the
+production rpath. When neither loader can be opened the process exits
+with a message that names the loaders, the packages, and `neomacs -nw`.
+
+Recommends, because the process still starts without them once a loader
+is present: `libwayland-client.so.0` and `libwayland-egl.so.1` (an
+X11-only machine never opens them), `libGLESv2.so.2` (a second GL entry
+point), `liblcms2.so.2` (the color subrs return None when it is missing),
+and `libXrender.so.1` (`display_scale` reads `XRenderQuerySubpixelOrder`
+and leaves the order UNKNOWN when the library is absent). The Mesa
+driver packages are Recommends too, and they are not sonames:
+`libgl1-mesa-dri` and `mesa-vulkan-drivers` on Debian,
+`mesa-dri-drivers` and `mesa-vulkan-drivers` on Fedora and el9. They
+provide llvmpipe and lavapipe so a VM with no GPU can paint. Debian's
+default apt installs Recommends. A minimal machine with recommendations
+off still has one loader.
+
+The AppImage copies only `libxkbcommon.so.0`, `libxkbcommon-x11.so.0`,
+`libXi.so.6`, `libXfixes.so.3` and `liblcms2.so.2`. `linuxdeploy --library`
+force-deploys and skips the excludelist, so `libX11`, `libxcb`, `libEGL`,
+`libGLESv2`, `libvulkan` and `libwayland-client` stay on the host. Bundling
+those is the host-Mesa `xcb_send_fd` failure. `libXrender.so.1` is in that
+host column too.
+
+`libXcursor` and `libXrandr` are not in the list. x11-dl can open them;
+this tree's winit does not. Cursors are parsed in-process, and RandR is
+XCB protocol on the connection it already holds. `libwayland-cursor` is
+not opened either: `wayland-cursor` 0.31 reimplements that library in
+Rust. `libwayland-server` is not opened by the client. Fontconfig is
+linked, so shlibdeps already records it.
+
+The Nix package puts the same libraries on the binary's rpath via
+`productionBuildInputs` (`nix/dependencies.nix`). nixpkgs `libxkbcommon`
+ships `libxkbcommon-x11.so` in that output. `lcms2` is in the Linux runtime
+list for the color subrs, and `libxrender` is there for the subpixel
+probe. `libGL`, `vulkan-loader`, and `mesa` are the loader and software
+driver closure. The runtime Docker image
+(`docker/Dockerfile.runtime`) installs the same Debian package names,
+including `libxfixes3`, `libegl1`, `libvulkan1`, `libgl1-mesa-dri`, and
+`mesa-vulkan-drivers`.
+
+This repository does not build the Arch or Gentoo packages. A downstream
+package that only copies `ldd` output has the same hole.
 
 When changing `scripts/package-rpm.sh`, run the command above and check
 `rpm -qp --requires dist/*.rpm`. What an el9 build records, and what to insist

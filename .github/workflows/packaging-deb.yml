@@ -1,0 +1,92 @@
+name: packaging deb
+
+# The trixie install check used to run only from a release tag. A packaging
+# change can break that install without touching the tag workflow, so pull
+# requests and pushes that edit the packagers, the dlopen inventory, the Nix
+# runtime closure, or the runtime image build the .deb and run the check.
+on:
+  pull_request:
+    paths:
+      - "scripts/package-*"
+      - "scripts/lib/linux-dlopen-runtime.sh"
+      - "scripts/lib/archlib.sh"
+      - "scripts/ci/check-deb-trixie.sh"
+      - "scripts/ci/setup-linux.sh"
+      - "crates/neomacs-display-runtime/src/render_thread/frame_stats.rs"
+      - "nix/dependencies.nix"
+      - "docker/Dockerfile.runtime"
+      - "docker/rootfs/**"
+      - ".github/workflows/packaging-deb.yml"
+  push:
+    paths:
+      - "scripts/package-*"
+      - "scripts/lib/linux-dlopen-runtime.sh"
+      - "scripts/lib/archlib.sh"
+      - "scripts/ci/check-deb-trixie.sh"
+      - "scripts/ci/setup-linux.sh"
+      - "crates/neomacs-display-runtime/src/render_thread/frame_stats.rs"
+      - "nix/dependencies.nix"
+      - "docker/Dockerfile.runtime"
+      - "docker/rootfs/**"
+      - ".github/workflows/packaging-deb.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: packaging-deb-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  check-deb-trixie:
+    name: deb on debian trixie
+    runs-on: ubuntu-22.04
+    timeout-minutes: 180
+    env:
+      CARGO_TERM_COLOR: always
+      RUST_BACKTRACE: 1
+      TMPDIR: ${{ github.workspace }}/tmp
+      # Ordinary release profile. The tag workflow's x86_64 PGO build is not
+      # what this job is checking.
+      RELEASE_FEATURES: video,neomacs-layout-engine/freetype-bundled
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Configure fast APT mirror
+        uses: ./.github/actions/configure-apt-mirror
+
+      - name: Install system dependencies (apt)
+        run: scripts/ci/setup-linux.sh release
+
+      - name: Prepare workspace temp directory
+        run: mkdir -p "$TMPDIR"
+
+      - name: Set up Rust tooling
+        uses: ./.github/actions/setup-rust
+        with:
+          cache-key: packaging-deb
+          target: x86_64-unknown-linux-gnu
+
+      - name: Build the release runtime and check the .deb
+        run: |
+          set -euo pipefail
+          host="$(rustc --print host-tuple)"
+          if [[ "$host" != "x86_64-unknown-linux-gnu" ]]; then
+            echo "this job builds the host triple, got $host" >&2
+            exit 1
+          fi
+          env -u RUST_LOG NEOMACS_BUILD_PROFILE=release cargo build -p neomacs \
+            --features "$RELEASE_FEATURES" --profile release
+          env -u RUST_LOG cargo xtask fresh-build --profile release \
+            --features "$RELEASE_FEATURES" --skip-build --bootstrap-clean
+          target_root="${CARGO_TARGET_DIR:-$GITHUB_WORKSPACE/target}"
+          if [[ "$target_root" != /* ]]; then
+            target_root="$GITHUB_WORKSPACE/$target_root"
+          fi
+          export NEOMACS_RELEASE_DIR="$target_root/release"
+          ./scripts/package-deb.sh \
+            --target x86_64-unknown-linux-gnu \
+            --skip-build --no-smoke
+          ./scripts/ci/check-deb-trixie.sh dist/neomacs_*_amd64.deb

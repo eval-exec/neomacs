@@ -44,6 +44,7 @@ const LIST: &str = include_str!("protected_inline_boundary.list");
 
 const ROOTS: &[(&str, &str)] = &[
     ("emacs_core/runtime/bytecode/vm.rs", "Vm::run_loop"),
+    ("emacs_core/runtime/bytecode/vm.rs", "Vm::run_loop_tracked"),
     ("emacs_core/runtime/eval/apply.rs", "Context::apply1"),
     (
         "emacs_core/runtime/eval/apply.rs",

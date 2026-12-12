@@ -19,21 +19,28 @@
 //! are Copy tagged words with no borrow of their heap, so a Value that escapes
 //! the scope (returned from a helper, parked in a fixture, or read by a later
 //! assertion) would otherwise dangle into freed memory. Drop retires the heap
-//! into a thread-local graveyard freed only at thread exit, preserving the
-//! pre-split thread-lifetime fallback semantics. Tests that own a Context use
+//! into a thread-local graveyard. Each entry is a `ThreadExitLeak`, so thread
+//! exit does not drop the heap. Tests that own a Context use
 //! the Context route instead. Direct `TAGGED_HEAP`/`set_tagged_heap`
 //! installation in test code is the pattern this route replaces (a guard arm
 //! flags it once landed).
 
 thread_local! {
-    /// Heaps retired by [`TestHeapScope`], freed only at thread exit
-    /// (LEAD 15:2xZ). Values are Copy tagged words and may outlive the scope
-    /// that allocated them, so no scope may free its heap while the thread
-    /// still runs; this is the pre-split thread-lifetime fallback semantics.
-    /// Each `TaggedHeap::drop` at thread teardown detaches the store protocol
-    /// and pointer-check-clears the slot if it still names that heap.
+    /// Heaps retired by [`TestHeapScope`] (LEAD 15:2xZ). Values are Copy
+    /// tagged words and may outlive the scope that allocated them, so no
+    /// scope may free its heap while the thread still runs.
+    ///
+    /// Each heap is wrapped in [`crate::thread_exit_leak::ThreadExitLeak`].
+    /// The thread-local destructor must not run `TaggedHeap::drop`: that
+    /// drop joins the collector, and on Windows the join takes the loader
+    /// lock inside `LdrShutdownThread` and hangs. The wrapper leaks the
+    /// heap instead. `nextest` bounds the leak to one process per test.
     static TEST_HEAP_GRAVEYARD: std::cell::RefCell<
-        Vec<crate::tagged::gc::AliasableBox<crate::tagged::gc::TaggedHeap>>,
+        Vec<
+            crate::thread_exit_leak::ThreadExitLeak<
+                crate::tagged::gc::AliasableBox<crate::tagged::gc::TaggedHeap>,
+            >,
+        >,
     > = const { std::cell::RefCell::new(Vec::new()) };
 }
 
@@ -45,8 +52,9 @@ thread_local! {
 /// (which calls the production root-owning installer). `Drop` restores the
 /// previous slot value in LIFO
 /// order (a panic inside the scope therefore restores it during unwinding)
-/// and RETIRES the scope heap into this thread's graveyard; the graveyard
-/// frees retired heaps only when the thread exits. Freeing at scope end would
+/// and RETIRES the scope heap into this thread's graveyard. The graveyard
+/// holds each heap in `ThreadExitLeak`, so thread exit does not drop it.
+/// Freeing at scope end would
 /// leave every Value allocated in the scope dangling, because a Value is a
 /// Copy tagged word that does not borrow its heap. Out-of-order drops are
 /// outside the contract (the LIFO chain is the documented use).
@@ -75,7 +83,7 @@ pub struct TestHeapScope {
     nest: crate::tagged::gc::NestedTaggedHeapInstall<'static>,
     /// The owned heap. `AliasableBox` gives the stable provenance root the
     /// TLS slot names. `ManuallyDrop` is load-bearing: `Drop` never frees the
-    /// heap, it retires it into [`TEST_HEAP_GRAVEYARD`].
+    /// heap, it retires it into [`TEST_HEAP_GRAVEYARD`] inside `ThreadExitLeak`.
     heap: std::mem::ManuallyDrop<crate::tagged::gc::AliasableBox<crate::tagged::gc::TaggedHeap>>,
     /// The TLS slot is thread-bound: moving the scope to another thread would
     /// restore the wrong thread's slot in `Drop`.
@@ -125,8 +133,8 @@ impl Drop for TestHeapScope {
     }
 }
 
-/// Park a retired scope heap until thread exit; never free it here
-/// (LEAD 15:2xZ).
+/// Park a retired scope heap in the graveyard (LEAD 15:2xZ).
+/// `ThreadExitLeak` keeps `TaggedHeap::drop` from running at thread exit.
 fn retire_to_graveyard(heap: crate::tagged::gc::AliasableBox<crate::tagged::gc::TaggedHeap>) {
     // `ManuallyDrop` guards the access-failure path: if the thread-local is
     // already destroyed (a scope dropped from another TLS destructor during
@@ -137,7 +145,9 @@ fn retire_to_graveyard(heap: crate::tagged::gc::AliasableBox<crate::tagged::gc::
     let _ = TEST_HEAP_GRAVEYARD.try_with(|graveyard| {
         if let Ok(mut graveyard) = graveyard.try_borrow_mut() {
             // SAFETY: `pending` is initialized and moved exactly once.
-            graveyard.push(unsafe { std::mem::ManuallyDrop::take(&mut pending) });
+            graveyard.push(crate::thread_exit_leak::ThreadExitLeak::new(unsafe {
+                std::mem::ManuallyDrop::take(&mut pending)
+            }));
         }
     });
 }

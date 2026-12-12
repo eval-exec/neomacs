@@ -9,7 +9,11 @@ Build and package the NEO Emacs Linux AppImage.
 
 The AppImage carries the same product as the tarball, so it links GStreamer
 and linuxdeploy bundles that closure into the image. Codec plugin families
-still come from the host.
+still come from the host. Of the libraries the binary dlopens, only the
+AppImage bundle column (xkbcommon, xkbcommon-x11, Xi, Xfixes, lcms2) is
+passed to linuxdeploy --library. The host column (X11, xcb, Xrender,
+Wayland, EGL, GLES, Vulkan) stays on the host: --library force-deploys
+and would skip linuxdeploy's excludelist (issue #980).
 
 Options:
   --target TRIPLE Rust target triple. Defaults to x86_64-unknown-linux-gnu.
@@ -76,6 +80,8 @@ cd "$repo_root"
 
 # shellcheck source=./scripts/lib/archlib.sh
 source "$repo_root/scripts/lib/archlib.sh"
+# shellcheck source=./scripts/lib/linux-dlopen-runtime.sh
+source "$repo_root/scripts/lib/linux-dlopen-runtime.sh"
 
 dist_dir="$repo_root/dist"
 version="$(get_version)"
@@ -140,11 +146,22 @@ exec "$HERE/usr/bin/neomacs" "$@"
 APPRUN
 chmod 0755 "$appdir/AppRun"
 
+# linuxdeploy follows DT_NEEDED from --executable. The bundle column is
+# invisible to that walk, so those SONAMEs are handed over as --library.
+# The host column is omitted on purpose: --library sets forceDeploy and
+# skips the excludelist.
+linux_dlopen_assert_appimage_partition
+dlopen_library_args=()
+for soname in "${linux_dlopen_appimage_bundle_sonames[@]}"; do
+  dlopen_library_args+=(--library "$(linux_dlopen_resolve_soname "$soname")")
+done
+
 "$linuxdeploy" \
   --appdir "$appdir" \
   --executable "$appdir/usr/bin/neomacs" \
   --desktop-file "$desktop_file" \
-  --icon-file "$icon_file"
+  --icon-file "$icon_file" \
+  "${dlopen_library_args[@]}"
 
 env -u SOURCE_DATE_EPOCH ARCH="$appimage_arch" "$appimagetool" "$appdir" "$appimage"
 chmod 0755 "$appimage"

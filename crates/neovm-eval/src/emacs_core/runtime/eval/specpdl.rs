@@ -266,7 +266,7 @@ impl<'a> PoppedBindingScope<'a> {
                 }
                 SpecBinding::LexicalEnv { old_lexenv } => context.push_vm_frame_root(*old_lexenv),
                 SpecBinding::GcRoot { value } => context.push_vm_frame_root(*value),
-                SpecBinding::UnwindProtect { forms, lexenv } => {
+                SpecBinding::UnwindProtect { forms, lexenv, .. } => {
                     context.push_vm_frame_root(*forms);
                     context.push_vm_frame_root(*lexenv);
                 }
@@ -2210,6 +2210,7 @@ impl Context {
             SpecBinding::UnwindProtect {
                 forms: cleanup,
                 lexenv,
+                eval_depth,
             } => match self.lisp_execution() {
                 // GNU's `Fkill_emacs` is `attributes: noreturn`
                 // (src/emacs.c:2974) and ends in `exit (exit_code)` (:3088)
@@ -2226,7 +2227,9 @@ impl Context {
                     let saved_lexenv = self.lexenv;
                     self.lexenv = lexenv;
                     let cleanup_result = {
-                        let mut guard = UnwindCleanupGuard::enter(self);
+                        // GNU record_unwind_protect saves the registration
+                        // depth and do_one_unbind reinstates it for the cleanup.
+                        let mut guard = UnwindCleanupGuard::enter(self, eval_depth);
                         if cleanup.is_cons() || cleanup.is_nil() {
                             // Interpreter path: list of forms
                             guard.context().sf_progn_value(cleanup)

@@ -83,7 +83,7 @@
 
 (defun child-frame-animation-test--slowdown ()
   "Stretch every child-frame animation to a watchable length."
-  (setq neomacs-child-frame-animations-slowdown 20.0)
+  (setopt neomacs-child-frame-animations-slowdown 20.0)
   (child-frame-animation-test--cleanup)
   (setq child-frame-animation-test--frames nil)
   (child-frame-animation-test--make-child "slow-appear" 60 120 40 8)
@@ -105,7 +105,7 @@
 
 (defun child-frame-animation-test--off ()
   "With the master switch off, popups must appear and vanish instantly."
-  (setq neomacs-child-frame-animations-off t)
+  (setopt neomacs-child-frame-animations-off t)
   (child-frame-animation-test--cleanup)
   (setq child-frame-animation-test--frames nil)
   (child-frame-animation-test--make-child "instant" 60 120 40 8)
@@ -116,7 +116,7 @@
           (remq doomed child-frame-animation-test--frames)))
   (message "Test 4: Off — popup appeared and vanished with no fade")
   ;; Restore.
-  (setq neomacs-child-frame-animations-off nil))
+  (setopt neomacs-child-frame-animations-off nil))
 
 ;; ============================================================================
 ;; Automated sequence
@@ -124,6 +124,9 @@
 
 (defun child-frame-animation-test--run-all ()
   "Run every step in sequence."
+  ;; Child-frame animations are off by default; this test exists to observe
+  ;; them, so opt in before the first popup appears.
+  (setopt neomacs-child-frame-animations-off nil)
   (child-frame-animation-test--appear)
   (run-at-time 3 nil #'child-frame-animation-test--disappear)
   (run-at-time 6 nil #'child-frame-animation-test--slowdown)

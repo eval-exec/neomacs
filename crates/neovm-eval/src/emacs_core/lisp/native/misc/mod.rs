@@ -698,7 +698,7 @@ pub fn builtin_backtrace_locals(eval: &mut super::eval::Context, args: Vec<Value
             active_idx,
             enc_idx,
         } => {
-            let Some(frame) = eval.itu.active_frames.get(active_idx) else {
+            let Some(frame) = eval.itu.active_frame(active_idx) else {
                 return Ok(Value::NIL);
             };
             let Some(site) = frame.current_site() else {
@@ -722,7 +722,7 @@ pub fn builtin_backtrace_locals(eval: &mut super::eval::Context, args: Vec<Value
             // and the next physical frame).
             if let Some(itu_frame) = eval
                 .itu
-                .active_frames
+                .active_frames()
                 .iter()
                 .rev()
                 .find(|f| f.owner_specpdl_index == frame && f.lexical)
@@ -738,8 +738,7 @@ pub fn builtin_backtrace_locals(eval: &mut super::eval::Context, args: Vec<Value
                 BacktraceFrameLoc::ItuEnclosing { active_idx, .. }
                 | BacktraceFrameLoc::ItuInlinedFault { active_idx } => eval
                     .itu
-                    .active_frames
-                    .get(active_idx)
+                    .active_frame(active_idx)
                     .map_or(frame, |f| f.owner_specpdl_index),
             };
             let count = eval.specpdl.len();
@@ -838,7 +837,7 @@ pub fn builtin_backtrace_debug(eval: &mut super::eval::Context, args: Vec<Value>
                 active_idx,
                 enc_idx,
             } => {
-                if let Some(frame) = eval.itu.active_frames.get_mut(active_idx) {
+                if let Some(frame) = eval.itu.active_frame_mut(active_idx) {
                     if frame.virtual_debug_on_exit.len() <= enc_idx {
                         frame.virtual_debug_on_exit.resize(enc_idx + 1, false);
                     }
@@ -891,7 +890,7 @@ pub fn builtin_backtrace_eval(eval: &mut super::eval::Context, args: Vec<Value>)
             enc_idx,
         } => {
             let (owner_idx, rebuilt_lexenv) = {
-                let Some(frame) = eval.itu.active_frames.get(active_idx) else {
+                let Some(frame) = eval.itu.active_frame(active_idx) else {
                     return Err(signal(
                         "error",
                         vec![Value::string("Activation frame not found!")],
@@ -939,7 +938,7 @@ pub fn builtin_backtrace_eval(eval: &mut super::eval::Context, args: Vec<Value>)
         }
         BacktraceFrameLoc::ItuInlinedFault { active_idx } => {
             let (owner_idx, rebuilt_lexenv) = {
-                let Some(frame) = eval.itu.active_frames.get(active_idx) else {
+                let Some(frame) = eval.itu.active_frame(active_idx) else {
                     return Err(signal(
                         "error",
                         vec![Value::string("Activation frame not found!")],
@@ -1041,7 +1040,7 @@ fn backtrace_frame_snapshot_at_loc(
             active_idx,
             enc_idx,
         } => {
-            let frame = eval.itu.active_frames.get(active_idx)?;
+            let frame = eval.itu.active_frame(active_idx)?;
             let site = frame.current_site()?;
             let enc = site.enclosing.get(enc_idx)?;
             let debug_on_exit = frame
@@ -1057,7 +1056,7 @@ fn backtrace_frame_snapshot_at_loc(
             })
         }
         BacktraceFrameLoc::ItuInlinedFault { active_idx } => {
-            let frame = eval.itu.active_frames.get(active_idx)?;
+            let frame = eval.itu.active_frame(active_idx)?;
             let fault = frame.inlined_fault.as_ref()?;
             Some(BacktraceFrameSnapshot {
                 function: Value::from_sym_id(fault.sym),
@@ -1090,7 +1089,7 @@ fn collect_backtrace_frame_locs(eval: &mut super::eval::Context) -> Vec<Backtrac
         }
         locs.push(BacktraceFrameLoc::Physical(index));
         if has_itu {
-            for (active_idx, frame) in eval.itu.active_frames.iter().enumerate() {
+            for (active_idx, frame) in eval.itu.active_frames().iter().enumerate() {
                 if frame.owner_specpdl_index == index {
                     if let Some(site) = frame.current_site() {
                         for enc_idx in 0..site.enclosing.len() {

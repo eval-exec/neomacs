@@ -712,7 +712,7 @@ impl Context {
     /// which stalls on the narrow stores every cons form pays.
     #[inline(always)]
     #[doc(hidden)]
-    pub fn push_unevalled_form_frame(&mut self, function: Value, original_args: Value) {
+    pub(super) fn push_unevalled_form_frame(&mut self, function: Value, original_args: Value) {
         let count = self.specpdl.len();
         self.specpdl.reserve(1);
         self.specpdl.spare_capacity_mut()[0].write(SpecBinding::Backtrace {
@@ -1290,7 +1290,7 @@ impl Context {
     /// every evaluated call.
     #[inline(always)]
     #[doc(hidden)]
-    pub fn set_backtrace_args_evalled_bc_span(
+    pub(super) fn set_backtrace_args_evalled_bc_span(
         &mut self,
         count: usize,
         args_start: usize,
@@ -1313,7 +1313,7 @@ impl Context {
     #[cold]
     #[inline(never)]
     #[doc(hidden)]
-    pub fn set_backtrace_args_evalled_bc_span_slow(
+    fn set_backtrace_args_evalled_bc_span_slow(
         &mut self,
         count: usize,
         args_start: usize,
@@ -1846,6 +1846,25 @@ impl Context {
             // the same way).
             unsafe { self.specpdl.set_len(count) };
             return result;
+        }
+        self.unbind_plain_suffix_or_full(count, result)
+    }
+
+    /// Unwind a `let` / `let*` whose suffix is only plain untrapped bindings
+    /// and the one saved lexical environment, with GNU `do_one_unbind`'s
+    /// `SET_SYMBOL_VAL` arm ([`Self::pop_simple_specpdl_suffix`]).
+    ///
+    /// A quit flag or a nonlocal exit stays on [`Self::unbind_to_with_result`],
+    /// which suspends quit and runs cleanup. The plain pop stops at the first
+    /// entry it cannot restore, and that remainder takes the same unwinder.
+    #[inline(never)]
+    #[doc(hidden)]
+    pub fn unbind_plain_suffix_or_full(&mut self, count: usize, result: EvalResult) -> EvalResult {
+        if result.is_ok() && self.quit_flag_value().is_nil() {
+            self.pop_simple_specpdl_suffix(count);
+            if self.specpdl.len() <= count {
+                return result;
+            }
         }
         self.unbind_to_with_result(count, result)
     }
@@ -2859,6 +2878,88 @@ impl Context {
         A: Into<LispArgVec>,
     {
         self.apply(function, args)
+    }
+
+    /// GNU `Ffuncall` (eval.c:3185-3217) for an interpreted closure.
+    ///
+    /// Quit, depth, the evaluated backtrace, `maybe_gc`, and debug-on-call
+    /// stay in that order. The exit matches [`Self::apply_internal`]: depth
+    /// drops, then `finish_traced_call` runs the signal hook and debug-on-exit
+    /// while the backtrace is still published, then the frame pops. The
+    /// closure and its evaluated arguments are a rooted operand-stack span,
+    /// so the call uses [`Self::apply_closure_from_bc_stack`] instead of
+    /// building a `LispArgVec` and entering `apply_lambda`. The caller owns
+    /// the slice: it is not the operand stack, and this function truncates
+    /// only the span it pushes, after the frame pops.
+    #[doc(hidden)]
+    pub fn apply_interpreted_closure_funcall(
+        &mut self,
+        function: Value,
+        args: &[Value],
+    ) -> EvalResult {
+        self.with_redisplay_lisp_reentry(|ctx| {
+            ctx.apply_interpreted_closure_funcall_reentered(function, args)
+        })
+    }
+
+    fn apply_interpreted_closure_funcall_reentered(
+        &mut self,
+        function: Value,
+        args: &[Value],
+    ) -> EvalResult {
+        debug_assert!(function.is_lambda());
+        debug_assert!(
+            args.is_empty()
+                || args.as_ptr_range().end.addr() <= self.bc_buf.as_ptr().addr()
+                || args.as_ptr().addr() >= self.bc_buf.as_ptr_range().end.addr(),
+            "funcall closure arguments must not alias the operand stack"
+        );
+        self.maybe_quit_before_gc()?;
+        self.enter_interpreted_eval_depth()?;
+        self.apply_interpreted_closure_funcall_entered(function, args)
+    }
+
+    fn apply_interpreted_closure_funcall_entered(
+        &mut self,
+        function: Value,
+        args: &[Value],
+    ) -> EvalResult {
+        let stack_base = self.bc_buf.len();
+        self.bc_buf.reserve(args.len() + 1);
+        self.bc_buf.push(function);
+        self.bc_buf.extend_from_slice(args);
+        let first_arg = stack_base + 1;
+        let nargs = args.len();
+        let bt_count = self.specpdl.len();
+        let _frame = self.push_backtrace_frame_from_bc_stack(function, first_arg, nargs);
+        let result = if self.gc_safe_point_exact_should_collect()
+            && let Err(flow) = self.gc_collect_from_current_roots_flow()
+        {
+            Err(flow)
+        } else {
+            let armed = self.take_debug_on_call_arm(DebugOnCallCode::Funcall);
+            let entered = match armed {
+                Some(arm) => self.do_debug_on_call(arm),
+                None => Ok(()),
+            };
+            match entered {
+                Err(flow) => Err(flow),
+                Ok(()) => self.maybe_grow_eval_stack(|ctx| {
+                    // Re-read after quit, GC, and the debugger. The span is
+                    // a root; the `function` argument may be a pre-collection
+                    // copy.
+                    let function = ctx.bc_buf[stack_base];
+                    ctx.apply_closure_from_bc_stack(function, first_arg, nargs)
+                }),
+            }
+        };
+        // Same exit as `apply_internal`: the signal hook and debug-on-exit
+        // observe the decremented depth, and the operand span stays until
+        // the backtrace frame that names it has popped.
+        self.depth -= 1;
+        let result = self.finish_traced_call(bt_count, result);
+        self.bc_buf.truncate(stack_base);
+        result
     }
 
     #[inline]
@@ -6192,6 +6293,10 @@ impl Context {
     /// inside the span the calling `eval_sub_cons` owns and truncates, so
     /// that slot roots it for the whole call and no GC root is pushed.  Not
     /// for VM or JIT callers, which truncate or overwrite the function slot.
+    ///
+    /// Inlined at both callers. A second caller outlined this body out of
+    /// `eval_cons_form` and left a call on every interpreted closure.
+    #[inline(always)]
     #[doc(hidden)]
     pub fn apply_closure_from_bc_stack(
         &mut self,
@@ -6444,7 +6549,7 @@ fn walk_lambda_formals(
 /// `maybe_quit` or anything else that can run Lisp without rooting the
 /// environment first.
 #[inline(always)]
-fn bind_lexical_formals(
+pub(super) fn bind_lexical_formals(
     env: Value,
     fun: Value,
     arglist: Value,

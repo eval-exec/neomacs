@@ -7,31 +7,101 @@
 //! that runs Lisp (expansion against the default directory, file-name handler
 //! dispatch, locking) stays in the system layer.
 
-#[cfg(any(windows, test))]
 use std::borrow::Cow;
 #[cfg(unix)]
 use std::ffi::{CStr, CString};
+#[cfg(windows)]
+use std::ffi::{OsStr, OsString};
 #[cfg(unix)]
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
 use crate::heap_types::LispString;
 
-/// GNU `dostounix_filename` -> `normalize_filename(fp, '/')`
-/// (`src/w32.c:2496-2526`): lower-case a leading ASCII drive letter `A:`..`Z:`
-/// and convert every `\` directory separator to `/`.
+/// GNU `normalize_filename(fp, sep)` (`src/w32.c:2496-2533`): lower-case a
+/// leading ASCII drive letter `A:`..`Z:` and convert directory separators
+/// (`/` or `\`) to `sep`.
 ///
 /// Safe on Emacs multibyte/UTF-8 bytes because ASCII bytes `0x00..=0x7F` never
 /// appear as continuation bytes of any multibyte sequence.
-pub fn dostounix_filename_bytes(bytes: &mut [u8]) {
+fn normalize_filename_bytes(bytes: &mut [u8], sep: u8) {
     if bytes.len() >= 2 && bytes[1] == b':' && bytes[0].is_ascii_uppercase() {
         bytes[0] = bytes[0].to_ascii_lowercase();
     }
+    let other = if sep == b'/' { b'\\' } else { b'/' };
     for byte in bytes {
-        if *byte == b'\\' {
-            *byte = b'/';
+        if *byte == other {
+            *byte = sep;
         }
     }
+}
+
+/// GNU `dostounix_filename` -> `normalize_filename(fp, '/')`
+/// (`src/w32.c:2496-2526`): lower-case a leading ASCII drive letter `A:`..`Z:`
+/// and convert every `\` directory separator to `/`.
+pub fn dostounix_filename_bytes(bytes: &mut [u8]) {
+    normalize_filename_bytes(bytes, b'/');
+}
+
+/// GNU `unixtodos_filename` -> `normalize_filename(fp, '\\')`
+/// (`src/w32.c:2496-2533`): lower-case a leading ASCII drive letter `A:`..`Z:`
+/// and convert every `/` directory separator to `\`.
+///
+/// Crate-visible byte twin of [`unixtodos_filename_units`]. Production spawn
+/// uses the UTF-16 form. This stays for a future `map_w32_filename` byte path.
+pub(crate) fn unixtodos_filename_bytes(bytes: &mut [u8]) {
+    normalize_filename_bytes(bytes, b'\\');
+}
+
+/// UTF-16 twin of [`unixtodos_filename_bytes`] (`src/w32.c:2496-2533`).
+///
+/// Operates directly on UTF-16 code units so WTF-8 unpaired surrogates pass
+/// through losslessly without `to_string_lossy()`. Does NOT strip `\\?\`
+/// verbatim prefixes (GNU `sys_spawnve` passes them through with separators
+/// converted).
+pub fn unixtodos_filename_units(units: &mut [u16]) {
+    if units.len() >= 2
+        && units[1] == b':' as u16
+        && (b'A' as u16..=b'Z' as u16).contains(&units[0])
+    {
+        units[0] += b'a' as u16 - b'A' as u16;
+    }
+    for unit in units {
+        if *unit == b'/' as u16 {
+            *unit = b'\\' as u16;
+        }
+    }
+}
+
+/// GNU `create_child` working-directory separator loop (`src/w32proc.c:2134-2141`):
+/// convert `/` to `\` in UTF-16 code units without altering drive letter case
+/// or stripping verbatim prefixes.
+pub fn swap_unix_slashes_to_dos_units(units: &mut [u16]) {
+    for unit in units {
+        if *unit == b'/' as u16 {
+            *unit = b'\\' as u16;
+        }
+    }
+}
+
+/// Lossless Windows `OsStr` wrapper around [`unixtodos_filename_units`] for
+/// GNU `sys_spawnve` (`src/w32proc.c:2746-2756`).
+#[cfg(windows)]
+pub fn unixtodos_filename_os(os: &OsStr) -> OsString {
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    let mut units: Vec<u16> = os.encode_wide().collect();
+    unixtodos_filename_units(&mut units);
+    OsString::from_wide(&units)
+}
+
+/// Lossless Windows `OsStr` wrapper around [`swap_unix_slashes_to_dos_units`]
+/// for GNU `create_child` `dir` (`src/w32proc.c:2134-2141`).
+#[cfg(windows)]
+pub fn swap_unix_slashes_to_dos_os(os: &OsStr) -> OsString {
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    let mut units: Vec<u16> = os.encode_wide().collect();
+    swap_unix_slashes_to_dos_units(&mut units);
+    OsString::from_wide(&units)
 }
 
 /// String twin of [`dostounix_filename_bytes`].
@@ -53,6 +123,14 @@ pub fn dostounix_filename_str(input: &str) -> String {
     out
 }
 
+/// GNU `init_environment` `emacs_dir` spelling (`src/w32.c:3048-3059`):
+/// convert `\` to `/` while preserving the drive letter case (used when
+/// synthesizing the default `SHELL` / `shell-file-name` `cmdproxy.exe` path
+/// from `path_exec`, unlike `dostounix_filename` which lower-cases the drive).
+pub fn windows_emacs_dir_slashes_str(input: &str) -> String {
+    input.replace('\\', "/")
+}
+
 /// Strip a Windows verbatim path prefix (`\\?\C:\...` -> `C:\...`,
 /// `\\?\UNC\server\share...` -> `\\server\share...`, plus the slash-converted
 /// `//?/` equivalents) before presenting a host path to Lisp.
@@ -60,8 +138,7 @@ pub fn dostounix_filename_str(input: &str) -> String {
 /// `std::fs::canonicalize` on Windows returns verbatim Win32 paths such as
 /// `\\?\C:\Users\...\etc`; GNU Emacs never exposes verbatim prefixes to Lisp
 /// (`//?/C:/...` breaks `locate-file`, `load-theme`, etc.).
-#[cfg(any(windows, test))]
-fn strip_windows_verbatim_prefix_str(raw: &str) -> Cow<'_, str> {
+pub fn strip_windows_verbatim_prefix_str(raw: &str) -> Cow<'_, str> {
     if let Some(rest) = raw
         .strip_prefix(r"\\?\UNC\")
         .or_else(|| raw.strip_prefix("//?/UNC/"))
@@ -429,6 +506,42 @@ mod tests {
         assert_eq!(
             windows_host_path_str_to_lisp_file_name(r"D:\a\neomacs\neomacs\lisp"),
             "d:/a/neomacs/neomacs/lisp"
+        );
+    }
+
+    #[test]
+    fn unixtodos_lowercases_drive_swaps_slashes_and_preserves_verbatim_and_surrogates() {
+        let mut bytes = b"C:/Windows/System32/cmd.exe".to_vec();
+        unixtodos_filename_bytes(&mut bytes);
+        assert_eq!(bytes, b"c:\\Windows\\System32\\cmd.exe");
+
+        // GNU sys_spawnve does NOT strip `//?/` / `\\?\`; slashes become `\`.
+        let mut verbatim: Vec<u16> = "//?/C:/Users/eval/cmd.exe".encode_utf16().collect();
+        unixtodos_filename_units(&mut verbatim);
+        assert_eq!(
+            String::from_utf16(&verbatim).unwrap(),
+            r"\\?\C:\Users\eval\cmd.exe"
+        );
+
+        // WTF-8 unpaired surrogates pass through losslessly.
+        let mut wtf8: Vec<u16> = "D:/dir/".encode_utf16().collect();
+        wtf8.push(0xD800);
+        wtf8.extend("/bin.exe".encode_utf16());
+        unixtodos_filename_units(&mut wtf8);
+        let mut expected: Vec<u16> = r"d:\dir\".encode_utf16().collect();
+        expected.push(0xD800);
+        expected.extend(r"\bin.exe".encode_utf16());
+        assert_eq!(wtf8, expected);
+
+        // GNU create_child dir loop swaps `/` -> `\` without altering drive case.
+        let mut cwd: Vec<u16> = "C:/Users/eval/work".encode_utf16().collect();
+        swap_unix_slashes_to_dos_units(&mut cwd);
+        assert_eq!(String::from_utf16(&cwd).unwrap(), r"C:\Users\eval\work");
+
+        // GNU emacs_dir slash helper preserves drive letter case.
+        assert_eq!(
+            windows_emacs_dir_slashes_str(r"C:\Users\eval\neomacs\cmdproxy.exe"),
+            "C:/Users/eval/neomacs/cmdproxy.exe"
         );
     }
 }

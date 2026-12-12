@@ -200,3 +200,30 @@ fn init_file_setopt_cursor_blink_enabled_survives_window_setup() {
         "(nil ((cursor-blink :enabled nil :interval 0.5)) ((cursor-blink :enabled t :interval 0.5)) ((cursor-blink :enabled nil)) nil)"
     );
 }
+
+/// Lisp master defaults after PR #977, plus the two dormant values the
+/// renderer stores. Window and child-frame animations ship off (`t`).
+/// `neomacs-buffer-transition-effect` is `crossfade` and
+/// `neomacs-cursor-size-transition-duration` is 0.1. Both stay disabled
+/// until the user enables them.
+#[test]
+fn batch_animation_masters_ship_off_and_dormant_defaults_match_lisp() {
+    let root = neomacs_infra::crate_root!().join("../..");
+    let binary = release_binary(&root);
+    let eval_form = r#"(progn
+      (load (expand-file-name "lisp/neomacs-effects.el") nil t)
+      (princ (format "%S"
+                     (list neomacs-window-animations-off
+                           neomacs-child-frame-animations-off
+                           neomacs-buffer-transition-effect
+                           neomacs-cursor-size-transition-duration))))"#;
+    let output = Command::new(binary)
+        .current_dir(&root)
+        .env("RUST_LOG", "off")
+        .args(["-Q", "--batch", "--eval", eval_form])
+        .output()
+        .expect("run animation-default batch probe");
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(stdout, "(t t crossfade 0.1)");
+}

@@ -208,6 +208,14 @@ pub fn path_exec_for_executable(exe: &Path) -> PathExec {
 /// (`src/emacs.c:1000-1006`).
 pub fn resolve() -> Option<PathExec> {
     let exe = std::env::current_exe().ok()?;
-    let resolved = exe.canonicalize().unwrap_or(exe);
+    // GNU on Windows resolves `emacs_dir` directly from `GetModuleFileName`
+    // without chasing symlinks (`src/w32.c:3036-3051`), avoiding `\\?\`
+    // verbatim paths from `fs::canonicalize`. Simplify any verbatim prefix
+    // that the OS supplied anyway; on Unix chase symlinks via the guarded
+    // `canonicalize_host_path` seam.
+    #[cfg(windows)]
+    let resolved = crate::system_vocab::host_path::simplify_windows_verbatim_path(exe);
+    #[cfg(not(windows))]
+    let resolved = crate::system_vocab::host_path::canonicalize_host_path(&exe).unwrap_or(exe);
     Some(path_exec_for_executable(&resolved))
 }

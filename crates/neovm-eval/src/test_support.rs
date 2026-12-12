@@ -1242,7 +1242,7 @@ pub mod authority {
     pub fn enter_unwind_cleanup_guard_for_test(
         ctx: &mut crate::emacs_core::eval::Context,
     ) -> crate::emacs_core::eval::UnwindCleanupGuard<'_> {
-        crate::emacs_core::eval::UnwindCleanupGuard::enter(ctx)
+        crate::emacs_core::eval::UnwindCleanupGuard::enter(ctx, None)
     }
 
     /// FENCE delegate: ITU test policy writes.

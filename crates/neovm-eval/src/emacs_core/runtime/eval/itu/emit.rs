@@ -7,8 +7,8 @@
 //! Guarantees:
 //! - Completely silent: never invokes `bytecomp.el`, never writes `*Compile-Log*`.
 //! - Every emitted chunk passes `seal_hand_assembled_ops()` + `is_stack_verified()`
-//!   so it executes on the unchecked-fetch Tier-0 VM driver and tiers seamlessly
-//!   into Cranelift JIT.
+//!   for the unchecked-fetch Tier-0 VM driver. Source-depth checkpoints
+//!   currently require that driver.
 //! - Records an [`ItuSiteMeta`] at every call and fallible instruction so lazy
 //!   frame reconstruction reproduces exact GNU 31.1 backtraces, locals, and
 //!   `backtrace-eval` environments without per-form specpdl pushes on the happy path.
@@ -17,7 +17,9 @@ use super::super::Context;
 use super::eligibility::{
     EligibilityPlan, ItuBindingMode, ItuRefusalReason, ItuSpecialForm, is_unshadowed_builtin_subr,
 };
-use super::frame_map::{ItuEnclosingForm, ItuFrameMap, ItuInlinedCall, ItuSiteMeta};
+use super::frame_map::{
+    ItuEnclosingForm, ItuFrameMap, ItuInlinedCall, ItuSiteMeta, ItuSourceConstant, ItuSourceDepth,
+};
 use crate::emacs_core::bytecode::ByteCodeFunctionExt as _;
 use crate::emacs_core::bytecode::chunk::ByteCodeFunction;
 use crate::emacs_core::bytecode::opcode::Op;
@@ -45,8 +47,17 @@ pub(crate) struct InlinedOpSpec {
     pub(crate) fallible: bool,
 }
 
+impl InlinedOpSpec {
+    pub(super) fn changes_source(&self) -> bool {
+        matches!(
+            self.op,
+            Op::Setcar | Op::Setcdr | Op::Aset | Op::Nreverse | Op::Put | Op::CallBuiltinSym(_, 1)
+        )
+    }
+}
+
 /// Return the VM opcode for an unshadowed built-in primitive call `(sym arg...)`
-/// with exact arity `nargs`, or `None` to emit generic `Op::Call`.
+/// with exact arity `nargs`.
 pub(crate) fn inlined_op_for(ctx: &Context, sym: SymId, nargs: usize) -> Option<InlinedOpSpec> {
     if !is_unshadowed_builtin_subr(ctx, sym) {
         return None;
@@ -318,6 +329,7 @@ pub(crate) fn inlined_op_for(ctx: &Context, sym: SymId, nargs: usize) -> Option<
 
 struct Emitter<'a> {
     ctx: &'a Context,
+    plan: &'a EligibilityPlan,
     mode: ItuBindingMode,
     bc: ByteCodeFunction,
     cur_depth: usize,
@@ -328,17 +340,22 @@ struct Emitter<'a> {
     enclosing: Vec<ItuEnclosingForm>,
     /// Recorded PC -> frame-map site entries.
     sites: Vec<(u32, ItuSiteMeta)>,
+    source_depth: usize,
+    source_depth_sites: Vec<(u32, ItuSourceDepth)>,
+    source_constants: Vec<(u32, ItuSourceConstant)>,
 }
 
 impl<'a> Emitter<'a> {
     fn new(
         ctx: &'a Context,
+        plan: &'a EligibilityPlan,
         mode: ItuBindingMode,
         bc: ByteCodeFunction,
         entry_depth: usize,
     ) -> Self {
         Self {
             ctx,
+            plan,
             mode,
             bc,
             cur_depth: entry_depth,
@@ -346,6 +363,9 @@ impl<'a> Emitter<'a> {
             lex_env: Vec::new(),
             enclosing: Vec::new(),
             sites: Vec::new(),
+            source_depth: 0,
+            source_depth_sites: Vec::new(),
+            source_constants: Vec::new(),
         }
     }
 
@@ -376,6 +396,14 @@ impl<'a> Emitter<'a> {
             inlined_call,
         };
         self.sites.push((pc, meta));
+    }
+
+    fn emit_source_depth(&mut self, event: ItuSourceDepth) {
+        // Give the event its own PC. A backedge can reenter the condition of
+        // a while without recharging the already active while form.
+        let next = self.bc.current_offset() + 1;
+        let pc = self.emit_op(Op::Goto(next), 0);
+        self.source_depth_sites.push((pc, event));
     }
 
     fn emit_const(&mut self, val: Value) {
@@ -425,6 +453,53 @@ impl<'a> Emitter<'a> {
         Ok(())
     }
 
+    /// The first hidden argument is the actual alist used by the tree walker.
+    /// Look it up at the access site so code running earlier in the body can
+    /// change which cell owns this name without changing the prototype.
+    fn emit_capture_lookup(&mut self, sym: SymId) -> Result<u32, ItuRefusalReason> {
+        self.emit_const(Value::from_sym_id(sym));
+        self.emit_stack_ref(super::CAPTURE_ENV_SLOT)?;
+        self.record_site(None);
+        self.emit_op(Op::Assq, -1);
+        self.emit_op(Op::Dup, 1);
+        Ok(self.emit_op(Op::GotoIfNil(0), -1))
+    }
+
+    fn emit_capture_ref(&mut self, sym: SymId) -> Result<(), ItuRefusalReason> {
+        let missing = self.emit_capture_lookup(sym)?;
+        self.emit_op(Op::Cdr, 0);
+        let done = self.emit_op(Op::Goto(0), 0);
+
+        self.bc.patch_jump(missing, self.bc.current_offset());
+        self.emit_op(Op::Pop, -1);
+        let idx = self.add_sym_const(sym);
+        self.record_site(None);
+        self.emit_op(Op::VarRef(idx), 1);
+        self.bc.patch_jump(done, self.bc.current_offset());
+        Ok(())
+    }
+
+    fn emit_capture_set(&mut self, sym: SymId) -> Result<(), ItuRefusalReason> {
+        let missing = self.emit_capture_lookup(sym)?;
+        let branch_depth = self.cur_depth;
+        // Keep the RHS below the binding until Setcdr has consumed both
+        // operands. The calling Setq already retains the final result.
+        self.emit_op(Op::StackRef(1), 1);
+        self.emit_op(Op::Setcdr, -1);
+        self.emit_op(Op::Pop, -1);
+        self.emit_op(Op::Pop, -1);
+        let done = self.emit_op(Op::Goto(0), 0);
+
+        self.bc.patch_jump(missing, self.bc.current_offset());
+        self.cur_depth = branch_depth;
+        self.emit_op(Op::Pop, -1);
+        let idx = self.add_sym_const(sym);
+        self.record_site(None);
+        self.emit_op(Op::VarSet(idx), -1);
+        self.bc.patch_jump(done, self.bc.current_offset());
+        Ok(())
+    }
+
     /// Discard `n` slots directly below TOS while keeping TOS.
     fn emit_discard_keep_tos(&mut self, mut n: usize) {
         while n > 0 {
@@ -465,6 +540,42 @@ impl<'a> Emitter<'a> {
         Ok(())
     }
 
+    fn emit_function_body(
+        &mut self,
+        mut body: Value,
+        resumable: bool,
+    ) -> Result<Vec<(u32, u16)>, ItuRefusalReason> {
+        if !resumable {
+            let forms = Self::collect_list(body);
+            if forms[..forms.len().saturating_sub(1)]
+                .iter()
+                .any(|form| self.plan.live_source_forms.contains(&form.bits()))
+            {
+                self.emit_source_constant(body, ItuSourceConstant::EvalBody)?;
+            } else {
+                self.emit_progn_slice(&forms)?;
+            }
+            return Ok(Vec::new());
+        }
+        let mut resumes = Vec::new();
+        if body.is_nil() {
+            self.emit_op(Op::Nil, 1);
+        }
+        while body.is_cons() {
+            let form = body.cons_car();
+            body = body.cons_cdr();
+            self.emit_form(form)?;
+            if body.is_cons() {
+                // Fprogn captures this pointer before executing the current
+                // form. The constant roots it if that form unlinks it.
+                let tail = self.bc.add_constant(body);
+                let boundary = self.emit_op(Op::Pop, -1);
+                resumes.push((boundary, tail));
+            }
+        }
+        Ok(resumes)
+    }
+
     fn collect_list(mut list: Value) -> Vec<Value> {
         let mut out = Vec::new();
         while list.is_cons() {
@@ -476,6 +587,13 @@ impl<'a> Emitter<'a> {
 
     fn emit_form(&mut self, form: Value) -> Result<(), ItuRefusalReason> {
         match form.kind() {
+            // GNU eval_sub checks lexical bindings even for t and nil.
+            ValueKind::Nil if self.mode == ItuBindingMode::LexicalCaptured => {
+                self.emit_capture_ref(super::super::nil_symbol())
+            }
+            ValueKind::T if self.mode == ItuBindingMode::LexicalCaptured => {
+                self.emit_capture_ref(super::super::t_symbol())
+            }
             ValueKind::Nil => {
                 self.emit_op(Op::Nil, 1);
                 Ok(())
@@ -485,6 +603,9 @@ impl<'a> Emitter<'a> {
                 Ok(())
             }
             ValueKind::Symbol(sym) => {
+                if self.mode == ItuBindingMode::LexicalCaptured {
+                    return self.emit_capture_ref(sym);
+                }
                 let name = resolve_sym(sym);
                 if name.starts_with(':') {
                     self.emit_const(form);
@@ -499,7 +620,52 @@ impl<'a> Emitter<'a> {
                     Ok(())
                 }
             }
-            ValueKind::Cons => self.emit_cons_form(form),
+            ValueKind::Cons => {
+                let ValueKind::Symbol(head) = form.cons_car().kind() else {
+                    return Err(ItuRefusalReason::NonSymbolHead);
+                };
+                let tail = form.cons_cdr();
+                let special = ItuSpecialForm::from_sym(head);
+                if self.plan.live_source_forms.contains(&form.bits())
+                    || self.mode == ItuBindingMode::LexicalCaptured
+                        && matches!(
+                            special,
+                            Some(
+                                ItuSpecialForm::Let
+                                    | ItuSpecialForm::LetStar
+                                    | ItuSpecialForm::ConditionCase
+                                    | ItuSpecialForm::UnwindProtect
+                            )
+                        )
+                {
+                    return self.emit_source_constant(form, ItuSourceConstant::EvalForm);
+                }
+                let inline = if special.is_none() {
+                    let args = Self::collect_list(tail);
+                    // Only atom operands can lower here. Successful atom
+                    // evaluation cannot enter Lisp between operands.
+                    let Some(spec) = inlined_op_for(self.ctx, head, args.len())
+                        .filter(|_| args.iter().all(|arg| !arg.is_cons()))
+                    else {
+                        return self.emit_source_constant(form, ItuSourceConstant::EvalForm);
+                    };
+                    Some((args, spec))
+                } else {
+                    None
+                };
+                let parent = self.source_depth;
+                self.record_site(None);
+                self.emit_source_depth(ItuSourceDepth::Enter { parent });
+                self.source_depth += 1;
+                if let Some(special) = special {
+                    self.emit_special_form(head, special, tail)?;
+                } else if let Some((args, spec)) = inline {
+                    self.emit_inline_call(head, tail, &args, spec)?;
+                }
+                self.source_depth = parent;
+                self.emit_source_depth(ItuSourceDepth::Restore { depth: parent });
+                Ok(())
+            }
             _ => {
                 self.emit_const(form);
                 Ok(())
@@ -507,67 +673,48 @@ impl<'a> Emitter<'a> {
         }
     }
 
-    fn emit_cons_form(&mut self, form: Value) -> Result<(), ItuRefusalReason> {
-        let head = form.cons_car();
-        let tail = form.cons_cdr();
-        let ValueKind::Symbol(head_sym) = head.kind() else {
-            return Err(ItuRefusalReason::NonSymbolHead);
-        };
-
-        if let Some(sf) = ItuSpecialForm::from_sym(head_sym) {
-            return self.emit_special_form(head_sym, sf, tail);
+    fn emit_source_constant(
+        &mut self,
+        source: Value,
+        operation: ItuSourceConstant,
+    ) -> Result<(), ItuRefusalReason> {
+        if !self.lex_env.is_empty() {
+            // A replacement operand may use setq or capture a binding. Retry
+            // with real interpreter cells, never a snapshot of VM locals.
+            return Err(ItuRefusalReason::LiveSourceNeedsLexicalEnvironment);
         }
+        self.record_site(None);
+        self.source_constants
+            .push((self.bc.current_offset(), operation));
+        self.emit_const(source);
+        Ok(())
+    }
 
-        // Regular function call or inlined primitive.
-        let args = Self::collect_list(tail);
-        let nargs = args.len();
-        let inline_spec = inlined_op_for(self.ctx, head_sym, nargs);
-
-        // While evaluating arguments, GNU `eval_sub` has an unevaluated frame
-        // `(nil head tail)` on the backtrace.
-        let lex_count = self.lex_env.len() as u16;
-        self.enclosing.push(ItuEnclosingForm {
-            head: head_sym,
-            raw_args_bits: tail.bits(),
-            binds_locals: false,
-            locals_before_count: lex_count,
-            locals_inside_count: lex_count,
-        });
-
-        if let Some(spec) = inline_spec {
-            for &arg in &args {
-                self.emit_form(arg)?;
-            }
-            // Pop unevaluated arg-eval frame before the primitive executes.
-            self.enclosing.pop();
-            if spec.fallible {
-                self.record_site(Some(ItuInlinedCall {
-                    sym: head_sym,
-                    arity: nargs as u8,
-                    vm_pushes_inline_error_bt: spec.vm_pushes_inline_error_bt,
-                }));
-            }
-            let delta = 1 - (nargs as isize);
-            self.emit_op(spec.op, delta);
-            Ok(())
-        } else {
-            // Generic Op::Call(nargs): push callee symbol, then evaluate args.
-            let callee_idx = self.add_sym_const(head_sym);
-            self.emit_op(Op::Constant(callee_idx), 1);
-            for &arg in &args {
-                self.emit_form(arg)?;
-            }
-            // Pop unevaluated arg-eval frame: Op::Call itself pushes the
-            // evaluated physical `(t head (argvals...))` frame!
-            self.enclosing.pop();
-            self.record_site(None);
-            let nargs_u16 = u16::try_from(nargs).map_err(|_| ItuRefusalReason::MalformedBody)?;
-            self.emit_op(Op::Call(nargs_u16), -(nargs as isize));
-            Ok(())
+    fn emit_inline_call(
+        &mut self,
+        head: SymId,
+        tail: Value,
+        args: &[Value],
+        spec: InlinedOpSpec,
+    ) -> Result<(), ItuRefusalReason> {
+        self.push_simple_enclosing(head, tail);
+        for &arg in args {
+            self.emit_form(arg)?;
         }
+        self.enclosing.pop();
+        if spec.fallible {
+            self.record_site(Some(ItuInlinedCall {
+                sym: head,
+                arity: args.len() as u8,
+                vm_pushes_inline_error_bt: spec.vm_pushes_inline_error_bt,
+            }));
+        }
+        self.emit_op(spec.op, 1 - args.len() as isize);
+        Ok(())
     }
 
     fn push_simple_enclosing(&mut self, head: SymId, tail: Value) {
+        self.bc.add_constant(tail);
         let count = self.lex_env.len() as u16;
         self.enclosing.push(ItuEnclosingForm {
             head,
@@ -592,8 +739,8 @@ impl<'a> Emitter<'a> {
             }
 
             ItuSpecialForm::Function => {
-                let target = tail.cons_car();
-                self.emit_const(target);
+                // Lambda-valued forms enter the live source evaluator.
+                self.emit_const(tail.cons_car());
                 Ok(())
             }
 
@@ -766,6 +913,8 @@ impl<'a> Emitter<'a> {
                     }
                     if let Some(slot) = self.lookup_lex(sym) {
                         self.emit_stack_set(slot)?;
+                    } else if self.mode == ItuBindingMode::LexicalCaptured {
+                        self.emit_capture_set(sym)?;
                     } else {
                         let idx = self.add_sym_const(sym);
                         self.record_site(None);
@@ -873,6 +1022,7 @@ impl<'a> Emitter<'a> {
         // evaluating inits; flipped to true with updated locals_inside_count
         // once the bindings are active for the body).
         let enc_idx = self.enclosing.len();
+        self.bc.add_constant(tail);
         self.enclosing.push(ItuEnclosingForm {
             head: head_sym,
             raw_args_bits: tail.bits(),
@@ -991,6 +1141,7 @@ impl<'a> Emitter<'a> {
 
         let locals_before = self.lex_env.len() as u16;
         let enc_idx = self.enclosing.len();
+        self.bc.add_constant(tail);
         self.enclosing.push(ItuEnclosingForm {
             head: head_sym,
             raw_args_bits: tail.bits(),
@@ -1031,6 +1182,9 @@ impl<'a> Emitter<'a> {
         for (i, &handler) in handlers.iter().enumerate() {
             let handler_pc = self.bc.current_offset();
             self.bc.patch_jump(patch_pcs[i], handler_pc);
+            self.emit_source_depth(ItuSourceDepth::Restore {
+                depth: self.source_depth,
+            });
             // Signal delivery leaves the error `(SYM . DATA)` on top of `base_depth`.
             self.cur_depth = base_depth + 1;
             if self.cur_depth > self.max_depth {
@@ -1108,6 +1262,15 @@ pub(crate) fn compile_interpreted_function(
             let entry = nonrest + usize::from(has_rest);
             (FunctionParams::Stack(ArgTemplate::from(raw)), entry, true)
         }
+        ItuBindingMode::LexicalCaptured => {
+            // A single required slot contains the interpreted lexical alist.
+            let one_argument = 1 | (1 << 8);
+            (
+                FunctionParams::Stack(ArgTemplate::from(one_argument)),
+                1,
+                true,
+            )
+        }
         ItuBindingMode::Dynamic => {
             let fp = FunctionParams::try_from(arglist)
                 .map_err(|_| ItuRefusalReason::MalformedArglist)?;
@@ -1118,33 +1281,42 @@ pub(crate) fn compile_interpreted_function(
     let mut bc = ByteCodeFunction::new(bc_params);
     bc.set_lexical(lexical);
 
-    let mut emitter = Emitter::new(ctx, mode, bc, entry_depth);
+    let mut emitter = Emitter::new(ctx, plan, mode, bc, entry_depth);
     let mut formal_lex_slots: SmallVec<[(SymId, u16); 4]> = SmallVec::new();
-    let mut special_formal_binds = 0usize;
 
     if mode == ItuBindingMode::LexicalEmptyEnv {
+        // GNU funcall_lambda adds every formal to a non-nil lexical environment.
         for (slot_idx, sym) in params.all_syms().enumerate() {
             let slot = u16::try_from(slot_idx).map_err(|_| ItuRefusalReason::StackVerifyFailed)?;
-            if ctx.obarray.is_special_id(sym) {
-                // Special parameter in a lexical function: Vm seeded the argument
-                // into stack slot `slot`, so dynamically bind it on specpdl.
-                emitter.emit_stack_ref(slot)?;
-                let idx = emitter.add_sym_const(sym);
-                emitter.emit_op(Op::VarBind(idx), -1);
-                special_formal_binds += 1;
-            } else {
-                emitter.lex_env.push((sym, slot));
-                formal_lex_slots.push((sym, slot));
-            }
+            emitter.lex_env.push((sym, slot));
+            formal_lex_slots.push((sym, slot));
         }
     }
 
-    let body_forms = Emitter::collect_list(body);
-    emitter.emit_progn_slice(&body_forms)?;
+    // Resume requires an interpreter environment with all the live formals.
+    // Captured calls already carry that environment in their hidden slot.
+    let resumable = !plan.uses_unwind_protect
+        && match mode {
+            ItuBindingMode::LexicalEmptyEnv => entry_depth == 0,
+            ItuBindingMode::LexicalCaptured => true,
+            ItuBindingMode::Dynamic => false,
+        };
+    let statement_resumes = match emitter.emit_function_body(body, resumable) {
+        Err(ItuRefusalReason::LiveSourceNeedsLexicalEnvironment)
+            if mode == ItuBindingMode::LexicalEmptyEnv =>
+        {
+            return compile_interpreted_function(
+                ctx,
+                arglist,
+                body,
+                ItuBindingMode::LexicalCaptured,
+                plan,
+                verify_strict,
+            );
+        }
+        result => result?,
+    };
 
-    if special_formal_binds > 0 {
-        emitter.emit_unbind(special_formal_binds);
-    }
     emitter.emit_op(Op::Return, -1);
 
     // Reserve at least 1 stack slot (plus max_depth) so `verify_stack_effects`
@@ -1163,7 +1335,20 @@ pub(crate) fn compile_interpreted_function(
         return Err(ItuRefusalReason::StackVerifyFailed);
     }
 
-    let frame_map = Arc::new(ItuFrameMap::new(formal_lex_slots, emitter.sites));
+    let dynamic_formals = if mode == ItuBindingMode::Dynamic {
+        params.all_syms().collect()
+    } else {
+        SmallVec::new()
+    };
+    let frame_map = Arc::new(ItuFrameMap::new(
+        formal_lex_slots,
+        emitter.sites,
+        statement_resumes,
+        emitter.source_depth_sites,
+        emitter.source_constants,
+        mode,
+        dynamic_formals,
+    ));
     if verify_strict {
         let ok = frame_map.verify_invariants(
             emitter.bc.executable_ops().len(),

@@ -10219,11 +10219,13 @@ fn native_unwind_scope_runs_lower_cleanups_after_a_cleanup_error() {
         unsafe { eval.specpdl_mut() }.push(SpecBinding::UnwindProtect {
             forms: lower_cleanup,
             lexenv: Value::NIL,
+            eval_depth: None,
         });
         // SAFETY: test-only push on the owner thread; every push is matched by the test's own truncate/pop on the same path and the Vec is never replaced or moved across Contexts.
         unsafe { eval.specpdl_mut() }.push(SpecBinding::UnwindProtect {
             forms: failing_cleanup,
             lexenv: Value::NIL,
+            eval_depth: None,
         });
         Ok(Value::NIL)
     });
@@ -11400,6 +11402,7 @@ fn fallible_cleanup_drops_pending_quit_flag_like_gnu() {
     unsafe { ctx.specpdl_mut() }.push(SpecBinding::UnwindProtect {
         forms: Value::list(vec![cleanup_form]),
         lexenv,
+        eval_depth: None,
     });
     ctx.set_quit_flag_value(Value::T);
 

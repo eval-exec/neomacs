@@ -298,7 +298,9 @@ impl Context {
     ) -> EvalResult {
         let saved_depth = self.depth;
         let result = match handler {
-            // Forms that report the surface name in their signals.
+            // Quote names the surface symbol only below its minimum of one
+            // argument. Extra arguments name `quote` (eval.c:520-521). The
+            // other forms in this group report the surface name.
             SpecialFormHandler::Quote => self.sf_quote_value_named(surface_id, tail),
             SpecialFormHandler::Function => self.sf_function_value_named(surface_id, tail),
             SpecialFormHandler::Let => self.sf_let_value_named(surface_id, tail),
@@ -386,7 +388,17 @@ impl Context {
     #[inline(never)]
     #[doc(hidden)]
     pub fn sf_quote_value_named(&mut self, call_name: SymId, tail: Value) -> EvalResult {
-        self.one_unevalled_arg(call_name, tail)
+        // eval.c:2645-2649 signals the surface symbol when the count is below
+        // the subr minimum. Quote's minimum is 1, so `(cf-qa)` names cf-qa.
+        // A longer list reaches Fquote, which signals Qquote (eval.c:520-521),
+        // so `(cf-qa a b)` names quote. A dotted tail stays on the listp path.
+        if tail.is_nil() {
+            return Err(signal(
+                LispCondition::WrongNumberOfArguments,
+                vec![Value::from_sym_id(call_name), Value::fixnum(0)],
+            ));
+        }
+        self.one_unevalled_arg(quote_symbol(), tail)
     }
 
     #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
@@ -519,16 +531,24 @@ impl Context {
                     ));
                 };
                 let value = context.bc_buf[temps_base + index];
+                // GNU `specbind` (`src/eval.c`) takes the PLAINVAL arm before
+                // `do_specbind` ever looks at `trapped_write`. A plain
+                // untrapped cell is not `SYMBOL_NOWRITE`, so the
+                // setting-constant check is unreachable for it. NoWrite
+                // (nil, t, a keyword) refuses the swap and still hits it.
+                let lexical = lexenv_is_active(new_lexenv)
+                    && !context.obarray.is_special_id(id)
+                    && !context.lexenv_declares_special_cached_in(context.lexenv, id);
+                if !lexical && context.specbind_plain_untrapped_fast(id, value) {
+                    continue;
+                }
                 if let Some(name) = let_constant_error_name(&context.obarray, id, value) {
                     return Err(signal(
                         LispCondition::SettingConstant,
                         vec![Value::from_sym_id(intern(name.as_ref()))],
                     ));
                 }
-                if lexenv_is_active(new_lexenv)
-                    && !context.obarray.is_special_id(id)
-                    && !context.lexenv_declares_special_cached_in(context.lexenv, id)
-                {
+                if lexical {
                     let pair = Value::make_cons(Value::from_sym_id(id), value);
                     new_lexenv = Value::make_cons(pair, new_lexenv);
                     // make_cons cannot collect or run Lisp, including region
@@ -678,16 +698,24 @@ impl Context {
                 };
                 context.set_eval_temp_root_slot(val_temp_slot, value);
 
+                // Same PLAINVAL shortcut as `let`: the swap refuses NoWrite,
+                // so a constant still reaches `let_constant_error_name`.
+                let lexical = use_lexical
+                    && !context.obarray.is_special_id(id)
+                    && !context.lexenv_declares_special_cached_in(context.lexenv, id);
+                if !lexical && context.specbind_plain_untrapped_fast(id, value) {
+                    bindings = bindings.cons_cdr();
+                    cycle.check(bindings)?;
+                    context.set_eval_temp_root_slot(tortoise_slot, cycle.tortoise());
+                    continue;
+                }
                 if let Some(name) = let_constant_error_name(&context.obarray, id, value) {
                     return Err(signal(
                         LispCondition::SettingConstant,
                         vec![Value::from_sym_id(intern((&name).as_ref()))],
                     ));
                 }
-                if use_lexical
-                    && !context.obarray.is_special_id(id)
-                    && !context.lexenv_declares_special_cached_in(context.lexenv, id)
-                {
+                if lexical {
                     // Matches GNU Flet_star (eval.c:1113-1120):
                     // Direct cons onto Vinternal_interpreter_environment.
                     // The first lexical binding saves the entry env;
@@ -727,7 +755,7 @@ impl Context {
 
         // GNU FletX (eval.c:1129) reads XCDR(args) only after bindings.
         let result = context.sf_progn_value(tail.cons_cdr());
-        let result = context.unbind_to_with_result(specpdl_count, result);
+        let result = context.unbind_plain_suffix_or_full(specpdl_count, result);
         context.set_eval_temp_root_slot(tail_slot, Value::NIL);
         result
     }
@@ -1000,6 +1028,15 @@ impl Context {
     #[inline(never)]
     #[doc(hidden)]
     pub fn sf_progn_value(&mut self, forms: Value) -> EvalResult {
+        // `(progn 1 2)` is the progn microbenchmark. `eval_sub` of a
+        // non-cons returns it and does not quit (`src/eval.c:2597-2598`),
+        // so a body of only fixnums never runs Lisp, collects, or enters
+        // the debugger. Publishing the continuation is unobservable there.
+        // Any other form, including one that mutates the list, takes the
+        // full walk below, which still reads each cdr first.
+        if let Some(value) = Self::progn_only_fixnums(forms) {
+            return Ok(value);
+        }
         let temp_scope = self.save_sequence_temp_roots();
         // GNU Fprogn's `body` local lives in the C frame and stays scanned
         // for the whole iteration; the traced slot is that visibility for a
@@ -1017,9 +1054,15 @@ impl Context {
                 // validate it.
                 let form = cursor.cons_car();
                 let rest = cursor.cons_cdr();
-                self.set_saved_continuation(continuation, rest);
                 cursor = rest;
-                match self.eval_sub(form).kinded() {
+                // A successful atom lookup does not run Lisp, collect, or
+                // park. Publish before a cons or a signal: either can run
+                // Lisp. The cons arm enters `eval_cons_dispatch` directly so
+                // the one tag test replaces `eval_sub`'s test.
+                match self
+                    .eval_sequence_owner_form(form, continuation, rest)
+                    .kinded()
+                {
                     Ok(value) => last = value,
                     Err(FlowKind::ThreadBlocked(blocked)) => {
                         let remaining_forms = crate::emacs_core::threads::chain_sim_blocked_forms(
@@ -1035,6 +1078,24 @@ impl Context {
         })();
         self.restore_sequence_temp_roots(temp_scope);
         result
+    }
+
+    /// The value of a progn body whose every form is a fixnum.
+    ///
+    /// An improper tail ends the walk, matching `Fprogn`. `None` means some
+    /// form can run Lisp, so the caller must take the publishing walk.
+    fn progn_only_fixnums(forms: Value) -> Option<Value> {
+        let mut cursor = forms;
+        let mut last = Value::NIL;
+        while cursor.is_cons() {
+            let form = cursor.cons_car();
+            if !form.is_fixnum() {
+                return None;
+            }
+            last = form;
+            cursor = cursor.cons_cdr();
+        }
+        Some(last)
     }
 
     #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
@@ -1240,7 +1301,17 @@ impl Context {
         if !tail.is_cons() {
             return Err(self.listp_error(tail));
         }
-        let tag = self.eval_sub(tail.cons_car())?;
+        // `Fcatch` evaluates its tag with `eval_sub` and its body with `Fprogn`
+        // (`src/eval.c:1362-1363`). When the tag is a primitive `(quote ARG)`
+        // and cons entry is idle, `try_eval_idle_primitive_quote` skips the
+        // unevalled quote frame (popped before `Fprogn` in GNU). An `fset`
+        // quote, pending quit, armed debugger, depth signal, or GC stays on
+        // `eval_sub`. Fixnum-only bodies stay fast in `sf_progn_value`.
+        let tag_form = tail.cons_car();
+        let tag = match self.try_eval_idle_primitive_quote(tag_form) {
+            Some(quoted) => quoted,
+            None => self.eval_sub(tag_form)?,
+        };
         self.push_condition_frame(ConditionFrame::Catch {
             tag,
             resume: ResumeTarget::InterpreterCatch,
@@ -1297,6 +1368,7 @@ impl Context {
         self.push_specpdl_with(|| SpecBinding::UnwindProtect {
             forms: cleanup_forms,
             lexenv,
+            eval_depth: None,
         });
         let result = self.eval_sub(body);
         self.unbind_to_with_result(specpdl_count, result)

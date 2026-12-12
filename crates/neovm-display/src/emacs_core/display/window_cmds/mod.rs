@@ -15,7 +15,7 @@ use crate::window::DisplayFrameManagerCrateExt;
 use crate::window::DisplayFrameManagerExt;
 use crate::window::WindowChromeLine;
 use crate::window::body::{WindowBodyAxis, WindowBodyCellSize, WindowBodyUnit};
-use crate::window::geometry::PublishedWindowRegions;
+
 use crate::window::{
     CombinationLimit, CursorTypeSymbol, DeleteResize, ForcedBodyRedisplay, FrameDeletion,
     FrameDeletionSelectionPolicy, FrameDivider, FrameFocusTracking, FrameFullscreen, FrameId,
@@ -41,8 +41,9 @@ use neovm_value::value::{Value, ValueKind, VecLikeType, list_to_vec};
 use std::collections::HashSet;
 use strum::{EnumString, IntoStaticStr};
 
-mod body_geometry;
-pub use body_geometry::window_scroll_bar_box_y_and_height;
+pub(crate) mod live_geometry;
+pub(crate) use live_geometry::window_body_width_pixels;
+pub use live_geometry::window_scroll_bar_box_y_and_height;
 mod redisplay_core_defaults;
 
 use crate::emacs_core::xfaces::realization::XfacesRealizationContextExt;
@@ -446,7 +447,7 @@ pub fn builtin_coordinates_in_window_p(
     }
 
     let chrome = |line| {
-        body_geometry::chrome_height_pixels(frames, &buffers, window.frame(), window.window(), line)
+        live_geometry::chrome_height_pixels(frames, &buffers, window.frame(), window.window(), line)
     };
     let mode_line = chrome(WindowChromeLine::ModeLine)? as f64;
     let tab_line = chrome(WindowChromeLine::TabLine)? as f64;
@@ -1904,70 +1905,6 @@ fn window_height_pixels(w: &Window) -> i64 {
 
 fn window_width_pixels(w: &Window) -> i64 {
     w.bounds().width.max(0.0) as i64
-}
-
-fn window_body_horizontal_offsets_pixels(
-    frames: &FrameManager,
-    fid: FrameId,
-    w: &Window,
-) -> (i64, i64) {
-    let Some(frame) = frames.get(fid) else {
-        return (0, 0);
-    };
-    match w {
-        Window::Leaf { margins, .. } => {
-            let char_width = frame.char_width.max(1.0);
-            let left_margin = (margins.left() as f32 * char_width).round().max(0.0) as i64;
-            let right_margin = (margins.right() as f32 * char_width).round().max(0.0) as i64;
-            let graphical = frame.effective_window_system().is_some();
-            let (left_fringe, right_fringe) = if graphical {
-                let (left, right, _, _) = frames
-                    .window_fringes(w.id())
-                    .unwrap_or((0, 0, false, false));
-                (left, right)
-            } else {
-                (0, 0)
-            };
-            let left_scroll_bar = frames.window_left_scroll_bar_area_width(w.id());
-            let right_scroll_bar = frames.window_right_scroll_bar_area_width(w.id());
-            // GNU `window_body_width` (`src/window.c`) removes the explicit
-            // right divider from every non-rightmost window.  On text
-            // terminals without such a divider it instead reserves one
-            // canonical column for the vertical separator.
-            let right_divider_or_tty_separator = if window_is_rightmost(frame, w.id()) {
-                0
-            } else {
-                let divider = frame.effective_divider_width(FrameDivider::Right);
-                if divider > 0 {
-                    divider
-                } else if graphical {
-                    0
-                } else {
-                    char_width.round().max(1.0) as i64
-                }
-            };
-            (
-                left_scroll_bar
-                    .saturating_add(left_fringe)
-                    .saturating_add(left_margin),
-                right_scroll_bar
-                    .saturating_add(right_fringe)
-                    .saturating_add(right_margin)
-                    .saturating_add(right_divider_or_tty_separator),
-            )
-        }
-        Window::Internal { .. } => (0, 0),
-    }
-}
-
-/// Text-area width of a leaf window in pixels (total minus scroll bars,
-/// fringes, margins, and the right divider or terminal separator).  Shared
-/// with auto-hscroll (`super::hscroll`) so the column geometry it follows
-/// matches what `window-body-width` reports and what the layout engine renders.
-pub(crate) fn window_body_width_pixels(frames: &FrameManager, fid: FrameId, w: &Window) -> i64 {
-    let total = window_width_pixels(w);
-    let (left, right) = window_body_horizontal_offsets_pixels(frames, fid, w);
-    total.saturating_sub(left.saturating_add(right))
 }
 
 fn is_minibuffer_window(frames: &FrameManager, fid: FrameId, wid: WindowId) -> bool {
@@ -3929,45 +3866,6 @@ pub fn builtin_window_top_line(
     Ok(Value::fixnum(w.top_line()))
 }
 
-fn geometry_invariant(message: impl Into<String>) -> Flow {
-    signal(
-        "error",
-        vec![Value::string(format!(
-            "GUI geometry invariant violated: {}",
-            message.into()
-        ))],
-    )
-}
-
-/// Return regions from the latest completed redisplay, independent of which
-/// presentation the renderer currently has active.
-///
-/// GNU `window-*` primitives query synchronous editor/current-matrix state;
-/// they do not wait for a compositor or renderer acknowledgement.
-fn published_window_regions<'a>(
-    frames: &'a FrameManager,
-    fid: FrameId,
-    wid: WindowId,
-) -> Result<Option<PublishedWindowRegions<'a>>, Flow> {
-    let frame = frames
-        .get(fid)
-        .ok_or_else(|| signal("error", vec![Value::string("Frame not found")]))?;
-    let Some(snapshot) = frame.redisplay_snapshot(wid) else {
-        return Ok(None);
-    };
-    Ok(snapshot
-        .regions_materialized
-        .then(|| PublishedWindowRegions::new(&snapshot.regions)))
-}
-
-/// Map a published-geometry validation failure to the same Lisp error the
-/// full `WindowRegions` conversion reported.
-fn published_geometry<T>(
-    result: Result<T, crate::window::geometry::GeometryError>,
-) -> Result<T, Flow> {
-    result.map_err(|error| geometry_invariant(format!("{error:?}")))
-}
-
 fn tty_batch_pixel_left(window: &Window, char_width: f32) -> i64 {
     if char_width > 0.0 {
         (window.bounds().x / char_width) as i64
@@ -4325,21 +4223,31 @@ pub fn builtin_set_window_margins(
         0
     };
 
+    let current = match frames.get(fid).and_then(|frame| frame.find_window(wid)) {
+        Some(Window::Leaf { margins, .. }) => *margins,
+        _ => return Ok(Value::NIL),
+    };
+    if current.left() == left && current.right() == right {
+        return Ok(Value::NIL);
+    }
+    // GNU `set_window_margins` (window.c:8448-8452) leaves the margins
+    // unchanged when the new pair would leave fewer than two columns.
+    if !live_geometry::margins_fit(frames, fid, wid, left, right) {
+        return Ok(Value::NIL);
+    }
+
     if let Some(Window::Leaf { margins, .. }) = frames
         .get_mut(fid)
         .and_then(|frame| frame.find_window_mut(wid))
     {
-        let next = WindowMargins::new(left, right);
-        if *margins != next {
-            *margins = next;
-            if let Some(frame) = frames.get_mut(fid) {
-                frame.tty_posn_apply_window_adjustment(wid);
-            }
-            // GNU apply_window_adjustment (window.c:8415-8421).
-            adjust_frame_glyph_matrices(eval, fid);
-            eval.gnu_mark_window_redisplay(wid);
-            return Ok(Value::T);
+        *margins = WindowMargins::new(left, right);
+        if let Some(frame) = frames.get_mut(fid) {
+            frame.tty_posn_apply_window_adjustment(wid);
         }
+        // GNU apply_window_adjustment (window.c:8415-8421).
+        adjust_frame_glyph_matrices(eval, fid);
+        eval.gnu_mark_window_redisplay(wid);
+        return Ok(Value::T);
     }
     Ok(Value::NIL)
 }
@@ -4420,37 +4328,15 @@ pub fn builtin_set_window_fringes(
     {
         return Ok(Value::NIL);
     }
-    let left = if args[1].is_nil() {
-        None
-    } else {
-        Some(i32::try_from(expect_int(&args[1])?).map_err(|_| {
-            signal(
-                LispCondition::ArgsOutOfRange,
-                vec![
-                    args[1],
-                    Value::fixnum(0),
-                    Value::fixnum(i64::from(i32::MAX)),
-                ],
-            )
-        })?)
-    };
+    // GNU `extract_dimension` (`window.c:8430`) runs after the TTY return
+    // and rejects a negative width before `set_window_fringes` stores anything.
+    // An omitted right width still copies the left width (`window.c:8592`).
+    let left = live_geometry::extract_optional_dimension(&args[1])?;
     let right = if let Some(arg) = args.get(2) {
-        if arg.is_nil() {
-            None
-        } else {
-            Some(i32::try_from(expect_int(arg)?).map_err(|_| {
-                signal(
-                    LispCondition::ArgsOutOfRange,
-                    vec![*arg, Value::fixnum(0), Value::fixnum(i64::from(i32::MAX))],
-                )
-            })?)
-        }
+        live_geometry::extract_optional_dimension(arg)?
     } else {
         left
     };
-    let before = frames
-        .window_fringes(wid)
-        .map(|(left, right, outside, _)| (left, right, outside));
     let changed = frames.set_window_fringes(
         wid,
         left,
@@ -4458,17 +4344,16 @@ pub fn builtin_set_window_fringes(
         args.get(3).is_some_and(|value| value.is_truthy()),
         args.get(4).is_some_and(|value| value.is_truthy()),
     );
-    let geometry_changed = frames
-        .window_fringes(wid)
-        .map(|(left, right, outside, _)| (left, right, outside))
-        != before;
     let is_gui = frames
         .find_window_frame_id(wid)
         .and_then(|frame| frames.get(frame))
         .is_some_and(|frame| frame.effective_window_system().is_some());
-    if geometry_changed && is_gui {
+    // GNU returns the window, and `Fset_window_fringes` adjusts, whenever
+    // `set_window_fringes` reports a change (window.c:8566-8606). That flag
+    // is not "the effective pixel widths differ": a nil width is the raw
+    // sentinel -1, compared with the previous effective width.
+    if changed && is_gui {
         adjust_frame_glyph_matrices(eval, fid);
-        // GNU set_window_fringes raises global ALL before apply_window_adjustment.
         eval.gnu_mark_windows_all();
         eval.gnu_mark_window_redisplay(wid);
     }
@@ -4523,71 +4408,36 @@ pub fn builtin_set_window_scroll_bars(
     {
         return Ok(Value::NIL);
     }
+    // Width is `extract_dimension` before any store (`window.c:8751`). Height
+    // stays a Lisp value: GNU extracts it only after the vertical axis is
+    // stored (`window.c:8781`). Type checks live in the setter so a zero
+    // width and a minibuffer can force nil before the type check.
     let width = if let Some(arg) = args.get(1) {
-        if arg.is_nil() {
-            None
-        } else {
-            Some(i32::try_from(expect_int(arg)?).map_err(|_| {
-                signal(
-                    LispCondition::ArgsOutOfRange,
-                    vec![*arg, Value::fixnum(0), Value::fixnum(i64::from(i32::MAX))],
-                )
-            })?)
-        }
+        live_geometry::extract_optional_dimension(arg)?
     } else {
         None
     };
     let vertical_type = args.get(2).copied().unwrap_or(Value::NIL);
-    if !valid_vertical_scroll_bar_type(vertical_type) {
-        return Err(signal(
-            "error",
-            vec![Value::string("Invalid type of vertical scroll bar")],
-        ));
-    }
-    let height = if let Some(arg) = args.get(3) {
-        if arg.is_nil() {
-            None
-        } else {
-            Some(i32::try_from(expect_int(arg)?).map_err(|_| {
-                signal(
-                    LispCondition::ArgsOutOfRange,
-                    vec![*arg, Value::fixnum(0), Value::fixnum(i64::from(i32::MAX))],
-                )
-            })?)
-        }
-    } else {
-        None
-    };
+    let height = args.get(3).copied().unwrap_or(Value::NIL);
     let horizontal_type = args.get(4).copied().unwrap_or(Value::NIL);
-    if !valid_horizontal_scroll_bar_type(horizontal_type) {
-        return Err(signal(
-            "error",
-            vec![Value::string("Invalid type of horizontal scroll bar")],
-        ));
-    }
-    let before = frames.window_scroll_bars(wid).map(
-        |(width, cols, vertical, height, lines, horizontal, _)| {
-            (width, cols, vertical, height, lines, horizontal)
-        },
-    );
+    let chrome = live_geometry::scroll_bar_fit_chrome(frames, &buffers, fid, wid)?;
     let changed = frames.set_window_scroll_bars(
         wid,
         width,
         vertical_type,
-        height,
+        &height,
         horizontal_type,
         args.get(5).is_some_and(|value| value.is_truthy()),
-    );
-    let geometry_changed = frames.window_scroll_bars(wid).map(
-        |(width, cols, vertical, height, lines, horizontal, _)| {
-            (width, cols, vertical, height, lines, horizontal)
-        },
-    ) != before;
+        chrome,
+    )?;
     let is_gui = frames
         .find_window_frame_id(wid)
         .and_then(|frame| frames.get(frame))
         .is_some_and(|frame| frame.effective_window_system().is_some());
-    if geometry_changed && is_gui {
+    // GNU `set_window_scroll_bars` (window.c:8821-8865) adjusts when its
+    // changed flag is set, including a raw -1 width compared with the
+    // current scroll-bar area.
+    if changed && is_gui {
         adjust_frame_glyph_matrices(eval, fid);
         eval.gnu_mark_window_redisplay(wid);
     }
@@ -4608,11 +4458,6 @@ pub fn builtin_window_scroll_bar_width(
         args.first(),
         WindowDomain::Live,
     )?;
-    if let Some(regions) = published_window_regions(frames, fid, wid)? {
-        return Ok(Value::fixnum(published_geometry(
-            regions.scroll_bar_width_pixels(),
-        )?));
-    }
     Ok(Value::fixnum(frames.window_scroll_bar_area_width(wid)))
 }
 
@@ -4630,11 +4475,6 @@ pub fn builtin_window_scroll_bar_height(
         args.first(),
         WindowDomain::Live,
     )?;
-    if let Some(regions) = published_window_regions(frames, fid, wid)? {
-        return Ok(Value::fixnum(published_geometry(
-            regions.horizontal_scroll_bar_height_pixels(),
-        )?));
-    }
     Ok(Value::fixnum(frames.window_scroll_bar_area_height(wid)))
 }
 /// `(window-mode-line-height &optional WINDOW)` -> integer.
@@ -4651,7 +4491,7 @@ pub fn builtin_window_mode_line_height(
         args.first(),
         WindowDomain::Live,
     )?;
-    let height = body_geometry::chrome_height_pixels(
+    let height = live_geometry::chrome_height_pixels(
         frames,
         &buffers,
         fid,
@@ -4674,7 +4514,7 @@ pub fn builtin_window_header_line_height(
         args.first(),
         WindowDomain::Live,
     )?;
-    Ok(Value::fixnum(body_geometry::chrome_height_pixels(
+    Ok(Value::fixnum(live_geometry::chrome_height_pixels(
         frames,
         &buffers,
         fid,
@@ -4696,7 +4536,7 @@ pub fn builtin_window_tab_line_height(
         args.first(),
         WindowDomain::Live,
     )?;
-    Ok(Value::fixnum(body_geometry::chrome_height_pixels(
+    Ok(Value::fixnum(live_geometry::chrome_height_pixels(
         frames,
         &buffers,
         fid,
@@ -4819,7 +4659,7 @@ pub fn hook_window_body_dimensions(
     let window = get_leaf(frames, fid, wid)?;
     Ok((
         window_body_width_pixels(frames, fid, window),
-        body_geometry::current_body_height_pixels(frames, buffers, fid, wid)?,
+        live_geometry::current_body_height_pixels(frames, buffers, fid, wid)?,
     ))
 }
 
@@ -4831,7 +4671,7 @@ fn window_body_height_for_window(
     unit: WindowBodyUnit,
     remapped: Option<WindowBodyCellSize>,
 ) -> EvalResult {
-    let pixels = body_geometry::body_height_pixels(frames, buffers, fid, wid)?;
+    let pixels = live_geometry::current_body_height_pixels(frames, buffers, fid, wid)?;
     Ok(Value::fixnum(unit.measure(
         WindowBodyAxis::Height,
         pixels,
@@ -4860,10 +4700,7 @@ pub fn builtin_window_body_width(
     )?;
     let remapped = remapped_window_body_cell_size(eval, fid, unit)?;
     let window = get_leaf(&eval.frame_manager(), fid, wid)?;
-    let pixels = match published_window_regions(&eval.frame_manager(), fid, wid)? {
-        Some(regions) => published_geometry(regions.text_body_width_pixels())?,
-        None => window_body_width_pixels(&eval.frame_manager(), fid, window),
-    };
+    let pixels = window_body_width_pixels(&eval.frame_manager(), fid, window);
     Ok(Value::fixnum(unit.measure(
         WindowBodyAxis::Width,
         pixels,
@@ -4888,7 +4725,7 @@ pub fn builtin_window_text_height(
         WindowDomain::Live,
     )?;
     let pixelwise = args.get(1).is_some_and(|v| v.is_truthy());
-    let body = body_geometry::body_height_pixels(frames, &buffers, fid, wid)?;
+    let body = live_geometry::current_body_height_pixels(frames, &buffers, fid, wid)?;
     if pixelwise {
         Ok(Value::fixnum(body))
     } else {
@@ -4918,22 +4755,16 @@ pub fn builtin_window_text_width(
     )?;
     let w = get_leaf(frames, fid, wid)?;
     let pixelwise = args.get(1).is_some_and(|v| v.is_truthy());
+    let width = live_geometry::window_text_width_pixels(frames, fid, w);
     if pixelwise {
-        let width = match published_window_regions(frames, fid, wid)? {
-            Some(regions) => published_geometry(regions.text_body_width_pixels())?,
-            None => window_body_width_pixels(frames, fid, w),
-        };
         Ok(Value::fixnum(width))
     } else {
-        let cw = frames
+        let columns = frames
             .get(fid)
-            .map(|f| f.char_width.max(1.0))
-            .unwrap_or(8.0);
-        let width = match published_window_regions(frames, fid, wid)? {
-            Some(regions) => published_geometry(regions.text_body_width_pixels())?,
-            None => window_body_width_pixels(frames, fid, w),
-        };
-        Ok(Value::fixnum((width as f32 / cw).floor() as i64))
+            .map(live_geometry::frame_column_width)
+            .unwrap_or(1)
+            .max(1);
+        Ok(Value::fixnum(width.max(0) / columns))
     }
 }
 /// `(window-total-height &optional WINDOW ROUND)` -> integer.
@@ -6456,7 +6287,8 @@ pub fn builtin_set_window_buffer(
                 fringes: next_fringes,
                 scroll_bars: next_scroll_bars,
             },
-        );
+            &buffers,
+        )?;
         // GNU clears current rows even for the same buffer when margins are
         // reset. Adjustment can then repopulate only a changed real allocation;
         // the entire operation precedes eager window-scroll-functions.
@@ -10840,6 +10672,14 @@ pub fn builtin_force_window_update(
 #[cfg(test)]
 #[path = "tests/window_cmds_test.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/live_geometry_fit_test.rs"]
+mod live_geometry_fit_tests;
+
+#[cfg(test)]
+#[path = "tests/architecture_publication_guard_test.rs"]
+mod architecture_publication_guard_tests;
 
 #[cfg(test)]
 #[path = "tests/deleted_frame_gc_test.rs"]

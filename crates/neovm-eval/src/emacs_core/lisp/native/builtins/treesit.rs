@@ -608,11 +608,11 @@ fn load_language_from_path(
         .map_err(|_| GrammarLoadError::IncompatibleLanguage {
             abi_version: language.abi_version(),
         })?;
-    let filename = PathBuf::from(path)
-        .canonicalize()
-        .ok()
-        .map(|resolved| resolved.to_string_lossy().into_owned())
-        .or_else(|| Some(path.to_owned()));
+    let filename =
+        neovm_value::system_vocab::host_path::canonicalize_host_path(std::path::Path::new(path))
+            .ok()
+            .map(|resolved| resolved.to_string_lossy().into_owned())
+            .or_else(|| Some(path.to_owned()));
     Ok(runtime::LoadedLanguage::from_loaded_parts(
         language,
         filename,

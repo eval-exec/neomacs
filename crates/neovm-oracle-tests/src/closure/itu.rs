@@ -41,6 +41,279 @@ fn check(form: &str, expect: expect_test::Expect) {
     crate::common::assert_oracle_parity_under_envs_expect(form, ITU_KNOB_MATRIX, expect);
 }
 
+#[test]
+fn oracle_itu_shared_captured_binding_cell() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    check(
+        r#"(let* ((pair (eval '(let ((captured 10))
+                                (list (lambda (delta) (setq captured (+ captured delta)))
+                                      (lambda () captured)))
+                             t))
+                  (writer (car pair))
+                  (reader (cadr pair))
+                  (binding (assq 'captured (aref writer 2))))
+             (list (funcall writer 2)
+                   (funcall reader)
+                   (cdr binding)
+                   (progn (setcdr binding 40) (funcall writer 3))
+                   (funcall reader)
+                   (eq binding (assq 'captured (aref reader 2)))))"#,
+        expect_test::expect![[r#""OK (12 12 12 43 43 t)""#]],
+    );
+}
+
+#[test]
+fn oracle_itu_captured_binding_lookup_observes_a_renamed_cell() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    check(
+        r#"(progn
+             (setq itu-capture-live-name 90)
+             (let* ((target
+                     (eval '(let ((itu-capture-live-name 10))
+                              (lambda (edit) (funcall edit) itu-capture-live-name))
+                           t))
+                    (binding (assq 'itu-capture-live-name (aref target 2))))
+               (list (funcall target 'ignore)
+                     (funcall target (lambda () (setcar binding 'itu-capture-renamed)))
+                     (cdr (assq 'itu-capture-renamed (aref target 2))))))"#,
+        expect_test::expect![[r#""OK (10 90 10)""#]],
+    );
+}
+
+#[test]
+fn oracle_itu_running_body_reads_the_pending_form_after_mutation() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    check(
+        r#"(progn
+             (defvar itu-running-mutation-active nil)
+             (defun itu-running-mutation-edit ()
+               (when itu-running-mutation-active
+                 (let ((form (nth 1 (aref (symbol-function 'itu-running-mutation-target) 1))))
+                   (setcar (cdr form) 9))))
+             (fset 'itu-running-mutation-target
+                   (eval '(lambda () (itu-running-mutation-edit) (list 1 2)) t))
+             (let ((i 0))
+               (while (< i 20)
+                 (itu-running-mutation-target)
+                 (setq i (1+ i))))
+             (setq itu-running-mutation-active t)
+             (list (itu-running-mutation-target) (itu-running-mutation-target)))"#,
+        expect_test::expect![[r#""OK ((9 2) (9 2))""#]],
+    );
+}
+
+#[test]
+fn oracle_itu_running_body_preserves_the_next_pointer_already_read() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    check(
+        r#"(progn
+             (defvar itu-running-splice-active nil)
+             (defvar itu-running-splice-log nil)
+             (defun itu-running-splice-edit ()
+               (when itu-running-splice-active
+                 (let ((body (aref (symbol-function 'itu-running-splice-target) 1)))
+                   (setcdr body
+                           (cons '(setq itu-running-splice-log
+                                        (cons 'spliced itu-running-splice-log))
+                                 (cdr body))))))
+             (fset 'itu-running-splice-target
+                   (eval '(lambda () (itu-running-splice-edit) 'end) t))
+             (let ((i 0))
+               (while (< i 20)
+                 (itu-running-splice-target)
+                 (setq i (1+ i))))
+             (setq itu-running-splice-active t)
+             (list (itu-running-splice-target) itu-running-splice-log))"#,
+        expect_test::expect![[r#""OK (end nil)""#]],
+    );
+}
+
+#[test]
+fn oracle_itu_running_captured_body_resumes_with_bound_formals_and_shared_cells() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    check(
+        r#"(progn
+          (defvar itu-active-capture-edits 0)
+          (defvar itu-active-capture-mutate nil)
+          (defun itu-active-capture-edit ()
+            (if itu-active-capture-mutate
+                (progn
+                  (setq itu-active-capture-mutate nil
+                        itu-active-capture-edits (1+ itu-active-capture-edits))
+                  (let ((form (nth 2 (aref (symbol-function 'itu-active-capture) 1))))
+                    (setcar (cdr (cdr (cdr (cdr (cdr form))))) '(quote after))))))
+          (let ((pair (eval '(let ((captured 10))
+                               (list (lambda (delta &optional bias &rest extra)
+                                       (setq captured (+ captured delta))
+                                       (itu-active-capture-edit)
+                                       (list captured delta bias extra 'before))
+                                     (lambda () captured)))
+                           t)))
+            (fset 'itu-active-capture (car pair))
+            (fset 'itu-active-capture-read (car (cdr pair))))
+          (list (itu-active-capture 2 7 8 9)
+                (progn
+                  (setq itu-active-capture-mutate t)
+                  (itu-active-capture 3))
+                (itu-active-capture-read)
+                (itu-active-capture -1 4 5)
+                itu-active-capture-edits))"#,
+        expect_test::expect![[
+            r#""OK ((12 2 7 (8 9) before) (15 3 nil nil after) 15 (14 -1 4 (5) after) 1)""#
+        ]],
+    );
+}
+
+#[test]
+fn oracle_itu_lexical_formal_of_a_special_symbol() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    check(
+        r#"(progn
+             (defvar itu-special-formal 99)
+             (let ((args '(itu-special-formal))
+                   (body '((setq itu-special-formal (1+ itu-special-formal))
+                           (list itu-special-formal (symbol-value 'itu-special-formal)))))
+               (fset 'itu-lexical-special (make-interpreted-closure args body '(t)))
+               (fset 'itu-dynamic-special (make-interpreted-closure args body nil)))
+             (list (itu-lexical-special 17) (itu-dynamic-special 17) itu-special-formal))"#,
+        expect_test::expect![[r#""OK ((18 99) (18 18) 99)""#]],
+    );
+}
+
+#[test]
+fn oracle_itu_depth_overflow_runs_unwind_cleanup_at_its_saved_depth() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    check(
+        r#"(progn
+             (defvar itu-depth-cleanup-ran nil)
+             (defun itu-depth-cleanup-wrap (n form)
+               (while (> n 0) (setq n (1- n) form (list '1+ form)))
+               form)
+             (fset 'itu-depth-cleanup-target
+                   (eval (list 'lambda nil
+                               (list 'condition-case 'error-data
+                                     (list 'unwind-protect (itu-depth-cleanup-wrap 110 0)
+                                           '(setq itu-depth-cleanup-ran t))
+                                     '(error error-data)))
+                         t))
+             (let ((max-lisp-eval-depth 100))
+               (list (itu-depth-cleanup-target) itu-depth-cleanup-ran)))"#,
+        expect_test::expect![[r#""OK ((excessive-lisp-nesting 101) t)""#]],
+    );
+}
+
+#[test]
+fn oracle_itu_counts_each_executed_interpreted_cons() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    check(
+        r#"
+(progn
+  (defvar itu-depth-seen 0)
+  (defun itu-depth-recur (n)
+    (if (<= n 0) 0 (1+ (itu-depth-recur (1- n)))))
+  (defun itu-depth-wrap (n form)
+    (while (> n 0) (setq n (1- n) form (list '1+ form)))
+    form)
+  (defalias 'itu-depth-branch
+    (eval (list 'lambda '(take) (list 'if 'take (itu-depth-wrap 110 0) 7)) t))
+  (defun itu-depth-lower ()
+    (setq max-lisp-eval-depth 100)
+    (setq itu-depth-seen (1+ itu-depth-seen)))
+  (defalias 'itu-depth-late
+    (eval (list 'lambda nil '(itu-depth-lower) (itu-depth-wrap 110 0)) t))
+  (list
+    (let ((max-lisp-eval-depth 100))
+      (list (condition-case e (itu-depth-recur 50) (error e))
+            (itu-depth-recur 2)))
+    (let ((max-lisp-eval-depth 100))
+      (list (itu-depth-branch nil)
+            (condition-case e (itu-depth-branch t) (error e))))
+    (let ((max-lisp-eval-depth 1000))
+      (list (condition-case e (itu-depth-late) (error e)) itu-depth-seen))))"#,
+        expect_test::expect![[
+            r#""OK (((excessive-lisp-nesting 101) 2) (7 (excessive-lisp-nesting 101)) ((excessive-lisp-nesting 101) 1))""#
+        ]],
+    );
+}
+
+#[test]
+fn oracle_itu_statement_resume_preserves_eval_debugger_entry() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    check(
+        r#"(progn
+             (defvar itu-resume-debug-log nil)
+             (defvar itu-resume-debug-stage 'before)
+             (fset 'itu-resume-debug-arm
+                   (eval '(lambda () (setq debug-on-next-call t)) t))
+             (fset 'itu-resume-debug-target
+                   (eval '(lambda ()
+                            (itu-resume-debug-arm)
+                            (setq itu-resume-debug-stage 'after)
+                            (list 'answer))
+                         t))
+             (let ((debugger
+                    (lambda (&rest args)
+                      (setq itu-resume-debug-log
+                            (cons (list (car args) itu-resume-debug-stage) itu-resume-debug-log))
+                      (if (eq (car args) 'exit) (car (cdr args)) nil))))
+               (let ((result (itu-resume-debug-target)))
+                 (setq debug-on-next-call nil)
+                 (list result (reverse itu-resume-debug-log)))))"#,
+        expect_test::expect![[r#""OK ((answer) ((t before) (exit after)))""#]],
+    );
+}
+
+#[test]
+fn oracle_itu_inner_function_literals_allocate_and_share_interpreter_cells() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    check(
+        r#"
+(progn
+(progn
+  (fset 'itu-inner-maker-dynamic
+        (eval '(lambda () (function (lambda () 1))) nil))
+  (fset 'itu-inner-maker-captured
+        (eval '(let ((captured 10))
+                 (lambda (delta)
+                   (list (function (lambda () (setq captured (+ captured delta))))
+                         (function (lambda () captured)))))
+              t)))
+(let* ((a (itu-inner-maker-dynamic))
+       (b (itu-inner-maker-dynamic))
+       (pair (itu-inner-maker-captured 2))
+       (writer (car pair))
+       (reader (car (cdr pair))))
+  (list (type-of a) (consp a) (eq a b) (funcall a)
+        (funcall writer) (funcall reader) (type-of writer)
+        (eq (assq 'captured (aref writer 2))
+            (assq 'captured (aref reader 2))))))"#,
+        expect_test::expect![[
+            r#""OK (interpreted-function nil nil 1 12 12 interpreted-function t)""#
+        ]],
+    );
+}
+
+#[test]
+fn oracle_itu_captured_t_nil_and_keywords_look_up_live_lexical_bindings() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    check(
+        r#"
+(progn
+(progn
+  (fset 'itu-read-captured-t
+        (make-interpreted-closure nil '((list t 't)) '((t . 7) t)))
+  (fset 'itu-read-captured-nil
+        (make-interpreted-closure nil '((list nil 'nil)) '((nil . 9) t)))
+  (fset 'itu-read-captured-keyword
+        (make-interpreted-closure nil '((list :itu-bound ':itu-bound :itu-unbound))
+                                  '((:itu-bound . 11) t)))
+  (fset 'itu-read-captured-defaults
+        (make-interpreted-closure nil '((list t nil)) '((other . 10) t))))
+(list (itu-read-captured-t) (itu-read-captured-nil) (itu-read-captured-keyword) (itu-read-captured-defaults)))"#,
+        expect_test::expect![[r#""OK ((7 t) (9 nil) (11 :itu-bound :itu-unbound) (t nil))""#]],
+    );
+}
+
 /// 1. Lexical `(t)` closures, dynamic `nil` closures, raw cons-lambdas,
 /// special vars, `&optional`/`&rest`, control flow, and `save-*` forms.
 #[test]
@@ -398,5 +671,190 @@ fn oracle_itu_8_jit_warmed_deopt_and_silent_hybrid() {
         expect_test::expect![[
             r#""OK (45750 1225 (wrong-type-argument (t + (11 bad)) (nil let (((y (+ x 1))) (+ y z))) (t itu-o8-jit-add (10 bad))) nil)""#
         ]],
+    );
+}
+
+#[test]
+fn oracle_itu_running_operand_next_argument() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    check(
+        r#"(progn
+  (defvar itu-a3-active nil)
+  (defvar itu-a3-log nil)
+  (defun itu-a3-edit () (if itu-a3-active (progn (let ((form (car (aref (symbol-function 'itu-a3-target) 1)))) (setcar (cddr form) 7))) 'last))
+  (fset 'itu-a3-target (eval '(lambda () (list (itu-a3-edit) 1 2)) t))
+  (let ((i 0)) (while (< i 20) (itu-a3-target) (setq i (1+ i))))
+  (setq itu-a3-active t itu-a3-log nil)
+  (list (itu-a3-target) (itu-a3-target)))"#,
+        expect_test::expect![[r#""OK ((7 7 2) (7 7 2))""#]],
+    );
+}
+
+#[test]
+fn oracle_itu_running_operand_previous_argument() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    check(
+        r#"(progn
+  (defvar itu-probe-active nil)
+  (defvar itu-probe-count 0)
+  (defun itu-probe-first () (setq itu-probe-count (1+ itu-probe-count)) 7)
+  (defun itu-probe-edit-previous ()
+    (when itu-probe-active
+      (let ((form (car (aref (symbol-function 'itu-probe-target) 1))))
+        (setcar (cdr form) 99)))
+    8)
+  (fset 'itu-probe-target
+        (eval '(lambda () (list (itu-probe-first) (itu-probe-edit-previous) 2)) t))
+  (dotimes (_ 20) (itu-probe-target))
+  (setq itu-probe-active t itu-probe-count 0)
+  (list (itu-probe-target) (itu-probe-target) itu-probe-count))"#,
+        expect_test::expect![[r#""OK ((7 8 2) (99 8 2) 1)""#]],
+    );
+}
+
+#[test]
+fn oracle_itu_running_operand_function_cell() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    check(
+        r#"(progn
+  (defvar itu-probe-active nil)
+  (fset 'itu-probe-callee (lambda (a b) (list 'old a b)))
+  (defun itu-probe-edit-function ()
+    (when itu-probe-active
+      (fset 'itu-probe-callee (lambda (a b) (list 'new a b))))
+    7)
+  (fset 'itu-probe-target
+        (eval '(lambda () (itu-probe-callee (itu-probe-edit-function) 2)) t))
+  (dotimes (_ 20) (itu-probe-target))
+  (setq itu-probe-active t)
+  (list (itu-probe-target) (itu-probe-target)))"#,
+        expect_test::expect![[r#""OK ((old 7 2) (new 7 2))""#]],
+    );
+}
+
+#[test]
+fn oracle_itu_running_operand_dynamic_variable() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    check(
+        r#"(progn
+  (defvar itu-probe-active nil)
+  (defvar itu-probe-value 3)
+  (defun itu-probe-edit-dynamic ()
+    (when itu-probe-active (setq itu-probe-value 9))
+    7)
+  (fset 'itu-probe-target
+        (eval '(lambda () (list (itu-probe-edit-dynamic) itu-probe-value)) t))
+  (dotimes (_ 20) (itu-probe-target))
+  (setq itu-probe-active t)
+  (list (let ((itu-probe-value 4)) (itu-probe-target)) itu-probe-value))"#,
+        expect_test::expect![[r#""OK ((7 9) 3)""#]],
+    );
+}
+
+#[test]
+fn oracle_itu_running_operand_replacement_writes_live_formal() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    check(
+        r#"(progn
+  (defvar itu-probe-active nil)
+  (defun itu-probe-edit-formal ()
+    (when itu-probe-active
+      (let ((form (car (aref (symbol-function 'itu-probe-target) 1))))
+        (setcar (cddr form) '(progn (setq slot 9) slot))))
+    7)
+  (fset 'itu-probe-target
+        (eval '(lambda (slot) (list (itu-probe-edit-formal) 1 slot)) t))
+  (dotimes (_ 20) (itu-probe-target 3))
+  (setq itu-probe-active t)
+  (itu-probe-target 3))"#,
+        expect_test::expect![[r#""OK (7 9 9)""#]],
+    );
+}
+
+#[test]
+fn oracle_itu_running_operand_nested_inline_argument() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    check(
+        r#"(progn
+  (defvar itu-nested-edit-enabled nil)
+  (defun itu-nested-edit ()
+    (when itu-nested-edit-enabled
+      (let ((form (car (aref (symbol-function 'itu-nested-target) 1))))
+        (setcar (cdr (nth 2 form)) 7)))
+    t)
+  (fset 'itu-nested-target
+        (eval '(lambda () (if (itu-nested-edit) (cons 1 2))) t))
+  (dotimes (_ 20) (itu-nested-target))
+  (setq itu-nested-edit-enabled t)
+  (list (itu-nested-target) (itu-nested-target)))"#,
+        expect_test::expect![[r#""OK ((7 . 2) (7 . 2))""#]],
+    );
+}
+
+#[test]
+fn oracle_itu_running_operand_mutated_by_closure_documentation() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    check(
+        r#"(progn
+   (defvar itu-doc-active nil)
+   (defun itu-doc-edit ()
+     (when itu-doc-active
+       (let* ((body (aref (symbol-function 'itu-doc-target) 1))
+              (progn-form (car body)))
+         (setcar (cdr (nth 2 progn-form)) 7)))
+     "Live documentation")
+   (fset 'itu-doc-target
+         (eval '(let ((captured 0))
+                  (lambda ()
+                    (progn
+                      (function (lambda () (:documentation (itu-doc-edit)) captured))
+                      (cons 1 2))))
+               t))
+   (dotimes (_ 20) (itu-doc-target))
+   (setq itu-doc-active t)
+   (list (itu-doc-target) (itu-doc-target)))"#,
+        expect_test::expect![[r#""OK ((7 . 2) (7 . 2))""#]],
+    );
+}
+
+#[test]
+fn oracle_itu_watched_dynamic_formal_changes_first_operand() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    check(
+        r#"(progn
+   (defvar itu-watched-formal 0)
+   (fset 'itu-watched-formal-target '(lambda (itu-watched-formal) (cons 1 2)))
+   (defun itu-watched-formal-edit (_ new operation where)
+     (when (eq operation 'let)
+       (setcar (cdr (car (cddr (symbol-function 'itu-watched-formal-target)))) 7)))
+   (dotimes (_ 20) (itu-watched-formal-target 3))
+   (add-variable-watcher 'itu-watched-formal 'itu-watched-formal-edit)
+   (list (itu-watched-formal-target 3) (itu-watched-formal-target 3)))"#,
+        expect_test::expect![[r#""OK ((7 . 2) (7 . 2))""#]],
+    );
+}
+
+#[test]
+fn oracle_itu_statement_resume_preserves_live_lexical_declaration() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    check(
+        r#"(progn
+   (setq itu-declare-v 1)
+   (defvar itu-declare-active nil)
+   (defun itu-declare-edit ()
+     (when itu-declare-active
+       (let ((form (car (aref (symbol-function 'itu-declare-target) 1))))
+         (setcar (cddr form) '(defvar itu-declare-v))))
+     t)
+   (fset 'itu-declare-target
+         (eval '(lambda ()
+                  (if (itu-declare-edit) nil)
+                  (let ((itu-declare-v 7))
+                    (symbol-value 'itu-declare-v)))
+               t))
+   (dotimes (_ 20) (itu-declare-target))
+   (setq itu-declare-active t)
+   (list (itu-declare-target) (itu-declare-target)))"#,
+        expect_test::expect![[r#""OK (7 7)""#]],
     );
 }

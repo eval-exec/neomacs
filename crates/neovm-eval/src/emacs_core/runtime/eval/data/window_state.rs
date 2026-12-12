@@ -4181,13 +4181,21 @@ pub struct Frame {
     pub presentation_state: FramePresentationState,
     /// Latest completed layout output used for incremental redisplay and GNU
     /// output bookkeeping. This cache is not renderer-active geometry.
-    pub redisplay_cache: HashMap<WindowId, std::sync::Arc<WindowDisplaySnapshot>>,
+    ///
+    /// Crate-private. Other crates update it through the methods below, so a
+    /// Lisp geometry reader cannot name the field. The publication guard
+    /// allowlists each remaining reader as an exact item.
+    pub(crate) redisplay_cache: HashMap<WindowId, std::sync::Arc<WindowDisplaySnapshot>>,
     /// Measured viewport snapshot carried forward across consecutive scrolls
     /// when no redisplay has run between them (burst / key-repeat scrolling).
     /// Never substitutes for `redisplay_cache` (retained presentation / matrix);
     /// invalidated automatically by `WindowDisplaySnapshotFreshness` and cleared
     /// whenever `redisplay_cache` is replaced or removed.
-    pub scroll_carried_cache: HashMap<WindowId, std::sync::Arc<WindowDisplaySnapshot>>,
+    ///
+    /// Crate-private, like `redisplay_cache`. Other crates go through
+    /// [`Frame::shared_scroll_carried_snapshot`], [`Frame::set_scroll_carried_snapshot`],
+    /// and [`Frame::clear_scroll_carried_cache`].
+    pub(crate) scroll_carried_cache: HashMap<WindowId, std::sync::Arc<WindowDisplaySnapshot>>,
     /// Exact accepted TTY frame-pool numeric cells, independent of a leaf's
     /// surviving redisplay cache. One frame mutator replaces a fully initialized
     /// Arc only at validated presentation prepare; concurrent readers retain
@@ -7010,6 +7018,53 @@ impl Frame {
         self.redisplay_cache.get(&id).cloned()
     }
 
+    /// Keep only the cache entries `keep` accepts. Does not touch the
+    /// scroll-carried cache; the caller clears that when the presentation
+    /// changes.
+    pub fn retain_redisplay_cache(
+        &mut self,
+        f: impl FnMut(&WindowId, &mut Arc<WindowDisplaySnapshot>) -> bool,
+    ) {
+        self.redisplay_cache.retain(f);
+    }
+
+    /// Append completed snapshots. Does not clear the scroll-carried cache.
+    pub fn extend_redisplay_cache(
+        &mut self,
+        entries: impl IntoIterator<Item = (WindowId, Arc<WindowDisplaySnapshot>)>,
+    ) {
+        self.redisplay_cache.extend(entries);
+    }
+
+    /// Drop one window's completed snapshot. The scroll-carried entry is
+    /// separate and stays until the caller removes it.
+    pub fn remove_redisplay_cache_entry(
+        &mut self,
+        id: WindowId,
+    ) -> Option<Arc<WindowDisplaySnapshot>> {
+        self.redisplay_cache.remove(&id)
+    }
+
+    /// Replace the completed-snapshot map and drop scroll-carried entries,
+    /// which are only valid for the map they were measured against.
+    pub fn replace_redisplay_cache(
+        &mut self,
+        entries: impl IntoIterator<Item = (WindowId, Arc<WindowDisplaySnapshot>)>,
+    ) {
+        self.redisplay_cache.clear();
+        self.redisplay_cache.extend(entries);
+        self.scroll_carried_cache.clear();
+    }
+
+    /// Insert one completed snapshot without clearing the rest of the map.
+    pub fn insert_redisplay_cache_entry(
+        &mut self,
+        id: WindowId,
+        snapshot: Arc<WindowDisplaySnapshot>,
+    ) {
+        self.redisplay_cache.insert(id, snapshot);
+    }
+
     /// Shared handle to the latest scroll-carried viewport snapshot for WINDOW-ID.
     pub fn shared_scroll_carried_snapshot(
         &self,
@@ -7032,6 +7087,11 @@ impl Frame {
                 self.scroll_carried_cache.remove(&id);
             }
         }
+    }
+
+    /// Drop every scroll-carried viewport snapshot on this frame.
+    pub fn clear_scroll_carried_cache(&mut self) {
+        self.scroll_carried_cache.clear();
     }
 
     /// GNU `window_from_coordinates` (src/window.c:1686-1750): the first window

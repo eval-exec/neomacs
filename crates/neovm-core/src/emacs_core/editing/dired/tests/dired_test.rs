@@ -12,7 +12,11 @@ use std::io::Write;
 use std::cell::RefCell;
 thread_local! {
     static DIRED_TEST_CTX: RefCell<
-        Vec<neovm_eval::emacs_core::eval::parked_context::ParkedContext>,
+        Vec<
+            neovm_value::thread_exit_leak::ThreadExitLeak<
+                neovm_eval::emacs_core::eval::parked_context::ParkedContext,
+            >,
+        >,
     > = const { RefCell::new(Vec::new()) };
 }
 
@@ -26,7 +30,12 @@ fn call_with_fresh_context(
 ) -> EvalResult {
     let mut ctx = crate::test_utils::new_context();
     let result = invoke(&mut ctx);
-    DIRED_TEST_CTX.with(|slot| slot.borrow_mut().push(ctx.park_for_test()));
+    DIRED_TEST_CTX.with(|slot| {
+        slot.borrow_mut()
+            .push(neovm_value::thread_exit_leak::ThreadExitLeak::new(
+                ctx.park_for_test(),
+            ))
+    });
     result
 }
 
