@@ -6857,7 +6857,20 @@ pub mod display_hook {
 /// Walk a cons-alist lexenv for a symbol. Returns the cons cell Value
 /// of the `(sym . val)` binding, or `None` if not found.
 pub fn lexenv_assq(lexenv: Value, sym_id: SymId) -> Option<Value> {
+    lexenv_assq_indexed(lexenv, sym_id).0
+}
+
+/// [`lexenv_assq`] with the number of cells the walk examined: the 1-based
+/// index of the matching cell, or the walk length when there is no match.
+///
+/// GNU `Fassq` (src/fns.c:1966-1974) walks with `FOR_EACH_TAIL`, whose
+/// stepper polls `maybe_quit` after step 2 and after each `2^(k+1) - 2`-th
+/// step (src/lisp.h:5886-5889). A caller that must reproduce that quit point
+/// derives the number of polls from this count with
+/// [`gnu_assq_quit_polls`].
+pub fn lexenv_assq_indexed(lexenv: Value, sym_id: SymId) -> (Option<Value>, usize) {
     let mut cursor = lexenv;
+    let mut examined = 0usize;
     while cursor.is_cons() {
         // Mirrors GNU `Fassq`: after CONSP succeeds, use direct XCAR/XCDR
         // style loads instead of re-running generic accessor checks.
@@ -6867,12 +6880,33 @@ pub fn lexenv_assq(lexenv: Value, sym_id: SymId) -> Option<Value> {
             let car_ptr = cons_ptr_unchecked(car);
             let binding_sym = unsafe { cons_car_unchecked(car_ptr) };
             if lexenv_binding_symbol_matches(binding_sym, sym_id) {
-                return Some(car);
+                return (Some(car), examined + 1);
             }
         }
         cursor = unsafe { cons_cdr_unchecked(cursor_ptr) };
+        examined += 1;
     }
-    None
+    (None, examined)
+}
+
+/// How many `maybe_quit` calls GNU's `FOR_EACH_TAIL` makes while examining
+/// the first `examined` cells, with a match at the 1-based `matched` cell
+/// (`0` when nothing matches).
+///
+/// The stepper runs after every examined cell except the one that returns the
+/// match, so a hit counts poll steps `p < matched` and a miss counts
+/// `p <= examined`. `p` starts at 2 and becomes `2 * p + 2` after each poll,
+/// matching the `q`/`max` reset in src/lisp.h:5886-5889 for any list shorter
+/// than 65534 cells (a lexical environment always is).
+pub fn gnu_assq_quit_polls(matched: usize, examined: usize) -> usize {
+    let steps = if matched == 0 { examined } else { matched - 1 };
+    let mut polls = 0usize;
+    let mut next = 2usize;
+    while next <= steps {
+        polls += 1;
+        next = next.saturating_mul(2).saturating_add(2);
+    }
+    polls
 }
 
 #[inline(always)]
