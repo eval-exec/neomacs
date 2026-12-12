@@ -754,7 +754,7 @@ impl WgpuRenderer {
 
         // Create the WebView texture cache.
         #[cfg(all(feature = "webview", target_os = "linux"))]
-        let webview_cache = WgpuWebViewCache::new(&device);
+        let webview_cache = WgpuWebViewCache::new(&device, &queue);
 
         // Create shader-surface cache
         let shader_surface_cache = crate::shader_surface_cache::ShaderSurfaceCache::new(&device);
