@@ -111,7 +111,11 @@ fn mapcar_activation_mapcar_preserves_all_callback_kinds_for_lists_and_vectors()
             let before = (ctx.depth, ctx.specpdl.len());
             for _ in 0..3 {
                 let output = builtin_mapcar_2(&mut ctx, function, input).unwrap();
-                assert_eq!(print_value(&output), "(11 22)", "{kind:?}, vector={vector}");
+                assert_eq!(
+                    print_value(&output).into_lisp_text(),
+                    "(11 22)",
+                    "{kind:?}, vector={vector}"
+                );
                 assert_eq!((ctx.depth, ctx.specpdl.len()), before);
             }
         }
@@ -149,7 +153,11 @@ fn mapcar_activation_mapcan_retains_generic_callback_and_nconc_semantics() {
             ctx.push_vm_frame_root(input);
             let output = builtin_mapcan(&mut ctx, vec![function, input]).unwrap();
             assert_eq!(output, first, "nconc reuses the first callback result");
-            assert_eq!(print_value(&output), "(11 22)", "{kind:?}, vector={vector}");
+            assert_eq!(
+                print_value(&output).into_lisp_text(),
+                "(11 22)",
+                "{kind:?}, vector={vector}"
+            );
         }
         ctx.restore_vm_roots(roots);
     }
@@ -201,7 +209,7 @@ fn mapcar_activation_copied_bytecode_uses_existing_entry_with_jit_disabled() {
         let input = sequence(vector, vec![Value::fixnum(11), Value::fixnum(22)]);
         ctx.push_vm_frame_root(input);
         assert_eq!(
-            print_value(&builtin_mapcar_2(&mut ctx, function, input).unwrap()),
+            print_value(&builtin_mapcar_2(&mut ctx, function, input).unwrap()).into_lisp_text(),
             "(11 22)"
         );
         assert_eq!(builtin_mapc_2(&mut ctx, function, input).unwrap(), input);
@@ -222,7 +230,7 @@ fn mapcar_activation_copied_bytecode_uses_existing_entry_with_jit_disabled() {
         );
         ctx.push_vm_frame_root(lists);
         assert_eq!(
-            print_value(&builtin_mapcan(&mut ctx, vec![function, lists]).unwrap()),
+            print_value(&builtin_mapcan(&mut ctx, vec![function, lists]).unwrap()).into_lisp_text(),
             "(11 22)"
         );
     }
@@ -249,7 +257,7 @@ fn mapcar_activation_nested_bytecode_and_interpreted_callbacks_keep_owner_frames
     let before = (ctx.depth, ctx.specpdl.len());
     for _ in 0..3 {
         let output = builtin_mapcar_2(&mut ctx, function, input).unwrap();
-        assert_eq!(print_value(&output), "((2 2) (3 3))");
+        assert_eq!(print_value(&output).into_lisp_text(), "((2 2) (3 3))");
         assert_eq!((ctx.depth, ctx.specpdl.len()), before);
     }
     ctx.restore_vm_roots(roots);
@@ -270,7 +278,7 @@ fn mapcar_activation_outer_observation_retains_bytecode_read_certificate() {
         ));
         builtin_mapcar_2(&mut ctx, function, input)
     });
-    assert_eq!(print_value(&result.unwrap()), "(1 2)");
+    assert_eq!(print_value(&result.unwrap()).into_lisp_text(), "(1 2)");
     let reads = reads.expect("observed mapping retains its read certificate");
     assert!(reads.unchanged());
     LispCollectionRevision::changed(function);
@@ -292,7 +300,7 @@ fn mapcar_activation_bytecode_redefinition_is_seen_by_the_next_element() {
     ctx.push_vm_frame_root(function);
     ctx.push_vm_frame_root(input);
     assert_eq!(
-        print_value(&builtin_mapcar_2(&mut ctx, function, input).unwrap()),
+        print_value(&builtin_mapcar_2(&mut ctx, function, input).unwrap()).into_lisp_text(),
         "(1 102 103)"
     );
     ctx.restore_vm_roots(roots);
@@ -316,7 +324,8 @@ fn mapcar_activation_redefinition_of_mapping_callback_symbol_takes_effect_next_e
         print_value(
             &builtin_mapcar_2(&mut ctx, Value::symbol("mapact-redefine-own-symbol"), input)
                 .unwrap()
-        ),
+        )
+        .into_lisp_text(),
         "(1 102 103)",
         "the mapping designator is reread; only a direct bytecode identity is copied"
     );
@@ -349,7 +358,8 @@ fn mapcar_activation_checked_native_cache_still_invalidates_next_element() {
     assert_eq!(
         print_value(
             &builtin_mapcar_2(&mut ctx, Value::symbol("mapact-redefining-native"), input).unwrap()
-        ),
+        )
+        .into_lisp_text(),
         "(1 102 103)"
     );
 }
@@ -376,7 +386,10 @@ fn mapcar_activation_checked_native_metadata_reads_stay_activation_bounded() {
         let result =
             builtin_mapcar_2(&mut ctx, Value::symbol("mapact-cache-floor"), input).unwrap();
         counts.push(global_subr_lookup_count());
-        assert_eq!(print_value(&result), print_value(&input));
+        assert_eq!(
+            print_value(&result).into_lisp_text(),
+            print_value(&input).into_lisp_text()
+        );
     }
     if native_callback_cache_enabled() {
         assert_eq!(
@@ -399,7 +412,7 @@ fn mapcar_activation_debugger_runs_before_bytecode_callback() {
     ctx.push_vm_frame_root(input);
     ctx.assign("debug-on-next-call", Value::T);
     assert_eq!(
-        print_value(&builtin_mapcar_2(&mut ctx, function, input).unwrap()),
+        print_value(&builtin_mapcar_2(&mut ctx, function, input).unwrap()).into_lisp_text(),
         "(11 22)"
     );
     assert_eq!(
@@ -407,7 +420,8 @@ fn mapcar_activation_debugger_runs_before_bytecode_callback() {
             &ctx.obarray()
                 .symbol_value_copied("mapact-debug-calls")
                 .unwrap()
-        ),
+        )
+        .into_lisp_text(),
         "((lambda))"
     );
     ctx.restore_vm_roots(roots);
@@ -438,7 +452,10 @@ fn mapcar_activation_forced_gc_keeps_bytecode_backtrace_and_result_roots() {
     ctx.push_vm_frame_root(input);
     let before = (ctx.depth, ctx.specpdl.len());
     let output = builtin_mapcar_2(&mut ctx, function, input).unwrap();
-    assert_eq!(print_value(&output), "(\"first\" \"second\")");
+    assert_eq!(
+        print_value(&output).into_lisp_text(),
+        "(\"first\" \"second\")"
+    );
     assert_eq!((ctx.depth, ctx.specpdl.len()), before);
     ctx.restore_vm_roots(roots);
 }
@@ -472,12 +489,12 @@ fn mapcar_activation_gc_preserves_independent_fresh_completed_results() {
     ctx.push_vm_frame_root(result);
     assert!(ctx.gc_count > collections);
     assert_eq!(
-        print_value(&result),
+        print_value(&result).into_lisp_text(),
         "(\"fresh-0\" \"fresh-1\" \"fresh-2\")"
     );
     ctx.gc_collect_exact();
     assert_eq!(
-        print_value(&result),
+        print_value(&result).into_lisp_text(),
         "(\"fresh-0\" \"fresh-1\" \"fresh-2\")"
     );
     // mapconcat uses the distinct Collect sink rather than mapcar's RootSlots.
@@ -536,7 +553,7 @@ fn mapcar_activation_reads_list_cdr_after_callback_mutation() {
     ctx.push_vm_frame_root(input);
     ctx.assign("mapact-sequence", input);
     assert_eq!(
-        print_value(&builtin_mapcar_2(&mut ctx, function, input).unwrap()),
+        print_value(&builtin_mapcar_2(&mut ctx, function, input).unwrap()).into_lisp_text(),
         "(1)"
     );
     ctx.restore_vm_roots(roots);
@@ -556,7 +573,7 @@ fn mapcar_activation_retier_and_cache_retirement_use_the_existing_entry() {
     ctx.push_vm_frame_root(function);
     ctx.push_vm_frame_root(input);
     assert_eq!(
-        print_value(&builtin_mapcar_2(&mut ctx, function, input).unwrap()),
+        print_value(&builtin_mapcar_2(&mut ctx, function, input).unwrap()).into_lisp_text(),
         "(11 22)"
     );
     let code = function.get_bytecode_data().unwrap();
@@ -611,7 +628,7 @@ fn mapcar_activation_retier_and_cache_retirement_use_the_existing_entry() {
         assert!(code.jit_runtime().armed_leaf_slot(epoch_before).is_some());
         code.jit_runtime().set_heat_for_test(at.saturating_sub(1));
         assert_eq!(
-            print_value(&builtin_mapcar_2(&mut ctx, function, input).unwrap()),
+            print_value(&builtin_mapcar_2(&mut ctx, function, input).unwrap()).into_lisp_text(),
             "(11 22)"
         );
         let epoch_after = cache::leaf_slot_epoch();
@@ -667,7 +684,7 @@ fn mapcar_activation_retier_and_cache_retirement_use_the_existing_entry() {
     }
     cache::clear_with_serial_receipt().expect("serial jit grace");
     assert_eq!(
-        print_value(&builtin_mapcar_2(&mut ctx, function, input).unwrap()),
+        print_value(&builtin_mapcar_2(&mut ctx, function, input).unwrap()).into_lisp_text(),
         "(11 22)"
     );
     ctx.restore_vm_roots(roots);
@@ -712,7 +729,7 @@ fn mapcar_activation_optional_and_rest_callbacks_keep_parameter_marshaling() {
         ctx.push_vm_frame_root(input);
         for _ in 0..3 {
             assert_eq!(
-                print_value(&builtin_mapcar_2(&mut ctx, function, input).unwrap()),
+                print_value(&builtin_mapcar_2(&mut ctx, function, input).unwrap()).into_lisp_text(),
                 expected
             );
         }
@@ -745,7 +762,7 @@ fn mapcar_activation_inner_observation_retires_before_the_next_callback() {
     ctx.push_vm_frame_root(function);
     ctx.push_vm_frame_root(input);
     assert_eq!(
-        print_value(&builtin_mapcar_2(&mut ctx, function, input).unwrap()),
+        print_value(&builtin_mapcar_2(&mut ctx, function, input).unwrap()).into_lisp_text(),
         "(11 22)"
     );
     assert!(!neovm_value::tagged::collection_reads::is_active());

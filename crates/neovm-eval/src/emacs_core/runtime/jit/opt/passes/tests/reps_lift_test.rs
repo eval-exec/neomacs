@@ -668,11 +668,12 @@ fn opt_reps_lift_overflow_and_unary_boundaries_keep_original_deopt_stack() {
         assert_eq!(run(&mut lifted, &[]).unwrap().lifted_arithmetic, 1);
         let argument = LispValue::fixnum(argument);
         let expected = returned(&mut ctx, &original, &[argument], &[]);
-        let expected_text = crate::emacs_core::print::print_value(&expected.to_value());
+        let expected_text =
+            crate::emacs_core::print::print_value(&expected.to_value()).into_lisp_text();
         let tier0_answer = tier0(&mut ctx, &function, &[argument]);
         assert_eq!(
             expected_text,
-            crate::emacs_core::print::print_value(&tier0_answer.to_value())
+            crate::emacs_core::print::print_value(&tier0_answer.to_value()).into_lisp_text()
         );
         let run = evaluate(
             &lifted,

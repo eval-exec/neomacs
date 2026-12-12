@@ -54,8 +54,8 @@ fn fixed_physical_width_legacy_entries_receive_all_slots() {
                 let mut expected = supplied;
                 expected.resize(width as usize, Value::NIL);
                 assert_eq!(
-                    crate::emacs_core::print::print_value(&actual),
-                    crate::emacs_core::print::print_value(&Value::list(expected)),
+                    crate::emacs_core::print::print_value(&actual).into_lisp_text(),
+                    crate::emacs_core::print::print_value(&Value::list(expected)).into_lisp_text(),
                     "fixed physical width {width} must be independent of omission",
                 );
             }
@@ -84,8 +84,8 @@ fn fixed_physical_width_many_entries_keep_exact_supplied_values() {
         ] {
             let actual = call_staged(&mut ctx, spec, &supplied);
             assert_eq!(
-                crate::emacs_core::print::print_value(&actual),
-                crate::emacs_core::print::print_value(&Value::list(supplied)),
+                crate::emacs_core::print::print_value(&actual).into_lisp_text(),
+                crate::emacs_core::print::print_value(&Value::list(supplied)).into_lisp_text(),
             );
         }
     }
@@ -128,7 +128,7 @@ fn fixed_physical_width_uses_resolved_entry_after_function_cell_replacement() {
     .unwrap();
     ctx.bc_buf.truncate(start);
     assert_eq!(
-        crate::emacs_core::print::print_value(&result),
+        crate::emacs_core::print::print_value(&result).into_lisp_text(),
         "(71 nil nil)"
     );
 }
@@ -149,7 +149,7 @@ fn fixed_physical_width_finite_slice_does_not_take_many_arithmetic_shortcut() {
         &[Value::fixnum(71)],
     );
     assert_eq!(
-        crate::emacs_core::print::print_value(&result),
+        crate::emacs_core::print::print_value(&result).into_lisp_text(),
         "(71 nil nil)"
     );
 }
@@ -187,7 +187,7 @@ fn fixed_physical_width_slice_survives_reentry_stack_growth_and_exact_gc() {
     );
     assert!(ctx.gc_count > before);
     assert_eq!(
-        crate::emacs_core::print::print_value(&result),
+        crate::emacs_core::print::print_value(&result).into_lisp_text(),
         "((71) nil nil)"
     );
 }
@@ -266,7 +266,7 @@ fn fixed_physical_width_armed_typed_spec_keeps_original_frame_count() {
         "the test must not bounce to generic"
     );
     assert_eq!(
-        crate::emacs_core::print::print_value(&value),
+        crate::emacs_core::print::print_value(&value).into_lisp_text(),
         "(71 nil nil)"
     );
 }

@@ -845,7 +845,7 @@ fn compose_region_internal_swaps_out_of_order_bounds() {
         items.len(),
         3,
         "got {:?}",
-        crate::emacs_core::print::print_value(&detail)
+        crate::emacs_core::print::print_value(&detail).as_lisp_text()
     );
     assert_eq!(items[0].as_fixnum(), Some(2));
     assert_eq!(items[1].as_fixnum(), Some(4));
@@ -886,7 +886,7 @@ fn find_composition_internal_rejects_even_length_components() {
         items.len(),
         2,
         "even-length composition must report only (FROM TO); got {}",
-        crate::emacs_core::print::print_value(&detail)
+        crate::emacs_core::print::print_value(&detail).as_lisp_text()
     );
     assert_eq!(items[0].as_fixnum(), Some(1));
     assert_eq!(items[1].as_fixnum(), Some(3));
@@ -932,7 +932,7 @@ fn find_composition_internal_rule_based_width_is_geometry() {
         items.len(),
         6,
         "got {}",
-        crate::emacs_core::print::print_value(&detail)
+        crate::emacs_core::print::print_value(&detail).as_lisp_text()
     );
     assert_eq!(items[0].as_fixnum(), Some(0));
     assert_eq!(items[1].as_fixnum(), Some(3));
@@ -946,7 +946,7 @@ fn find_composition_internal_rule_based_width_is_geometry() {
     assert!(
         equal_value(&items[2], &expected_comps, 0),
         "components mismatch: got {}",
-        crate::emacs_core::print::print_value(&items[2])
+        crate::emacs_core::print::print_value(&items[2]).as_lisp_text()
     );
     assert_eq!(items[3], Value::NIL, "relative-p must be nil (rule-based)");
     assert_eq!(items[4], Value::NIL, "mod-func");
@@ -1282,7 +1282,7 @@ fn compose_region_internal_roots_composition_property_across_before_change_gc() 
             .eval_str(&format!("(get-text-property {pos} 'composition)"))
             .expect("read composition property");
         assert_eq!(
-            crate::emacs_core::print::print_value(&prop),
+            crate::emacs_core::print::print_value(&prop).into_lisp_text(),
             "((2 . \"X\"))",
             "composition property at iteration {i} (pos {pos}) must survive GC during before-change hooks"
         );

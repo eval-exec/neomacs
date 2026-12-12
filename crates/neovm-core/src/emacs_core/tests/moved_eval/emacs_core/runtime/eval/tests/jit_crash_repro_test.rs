@@ -467,7 +467,7 @@ fn repro_baseline_bignum_residual_generic() {
         let b = ev
             .eval_str("(* most-positive-fixnum most-positive-fixnum)")
             .unwrap();
-        crate::emacs_core::print::print_value(&b)
+        crate::emacs_core::print::print_value(&b).into_lisp_text()
     };
     let big = Value::make_int(Value::MOST_POSITIVE_FIXNUM);
     let caller = Value::make_bytecode(bc(
@@ -502,7 +502,7 @@ fn repro_baseline_bignum_residual_generic() {
             "B must stay a bignum (got {r:?})"
         );
         assert_eq!(
-            crate::emacs_core::print::print_value(&r),
+            crate::emacs_core::print::print_value(&r).into_lisp_text(),
             expected_str,
             "bignum residual Vec intact across the allocating call"
         );

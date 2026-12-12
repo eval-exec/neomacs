@@ -66,7 +66,7 @@ fn depth_limit_signal_hook_has_reserved_evaluator_room() {
     let result = ev.call_debugger(vec![Value::symbol("error"), Value::NIL]);
     neovm_eval::test_support::authority::set_depth_for_test(&mut ev, 0);
     assert_eq!(
-        crate::emacs_core::print::print_value(&result.unwrap()),
+        crate::emacs_core::print::print_value(&result.unwrap()).into_lisp_text(),
         "(300 0)"
     );
     assert_eq!(ev.max_depth_for_test(), 100);
@@ -191,7 +191,7 @@ fn localized_signal_depth_reserve_updates_the_current_binding_without_watchers()
     assert_eq!(ev.depth_for_test(), 50);
     neovm_eval::test_support::authority::set_depth_for_test(&mut ev, 0);
     assert_eq!(
-        crate::emacs_core::print::print_value(&result.unwrap()),
+        crate::emacs_core::print::print_value(&result.unwrap()).into_lisp_text(),
         "(250 50 nil)"
     );
     assert_eq!(ev.max_depth_for_test(), 100);

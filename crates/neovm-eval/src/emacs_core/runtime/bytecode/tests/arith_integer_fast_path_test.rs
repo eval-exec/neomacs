@@ -82,7 +82,7 @@ fn integer_fast_path_matches_the_full_builtin_for_every_kind() {
             let fast = fast.unwrap_or_else(|| panic!("{what}: two integers answer directly"));
             let fast = rooted(&mut eval, fast);
             assert_eq!(
-                format!("OK {}", print_value(&fast)),
+                format!("OK {}", print_value(&fast).as_lisp_text()),
                 slow(&mut eval, kind, &args),
                 "{what}"
             );
@@ -130,7 +130,11 @@ fn integer_fast_path_never_reaches_the_debugger_or_signal_hook() {
         rooted(&mut eval, v);
     }
     let entered = eval.eval_str("afp-entered").unwrap();
-    assert!(entered.is_nil(), "entered {}", print_value(&entered));
+    assert!(
+        entered.is_nil(),
+        "entered {}",
+        print_value(&entered).as_lisp_text()
+    );
     eval.eval_str("(setq signal-hook-function nil debug-on-error nil)")
         .unwrap();
 }
@@ -195,7 +199,11 @@ fn arithmetic_opcodes_answer_integer_operands_directly() {
         let got = Vm::from_context(&mut eval)
             .execute(&f, vec![a, b])
             .expect("integer arithmetic");
-        assert_eq!(print_value(&got), print_value(&want), "{op:?}");
+        assert_eq!(
+            print_value(&got).into_lisp_text(),
+            print_value(&want).into_lisp_text(),
+            "{op:?}"
+        );
         assert_eq!(
             crate::emacs_core::bytecode::vm::arith_integer_fast_count() - direct0,
             1,

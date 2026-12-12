@@ -406,12 +406,17 @@ fn cold_exits_run_the_corpus_unchanged() {
                     /* SAFETY: NativeRun::Ok is a real Value's tagged bits */
                     Value::from_bits(bits)
                 })
+                .into_lisp_text()
             )
         }
         crate::emacs_core::jit::compile::NativeRun::DeoptAt(resume) => format!(
             "deopt-at {} {:?}",
             resume.pc,
-            resume.stack.iter().map(print_value).collect::<Vec<_>>()
+            resume
+                .stack
+                .iter()
+                .map(|value| print_value(value).into_lisp_text())
+                .collect::<Vec<_>>()
         ),
         other => format!("{other:?}"),
     };

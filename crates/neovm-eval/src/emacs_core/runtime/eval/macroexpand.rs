@@ -128,7 +128,7 @@ impl Context {
             } else {
                 "<atom>"
             };
-            let form_str = crate::emacs_core::print::print_value(&form);
+            let form_str = crate::emacs_core::print::diagnostic_repr(&form).to_string();
             let form_preview: String = form_str.chars().take(200).collect();
             tracing::warn!(
                 "runtime macro expansion head={macro_head} took {expand_elapsed:.2?} form={form_preview}"

@@ -171,7 +171,7 @@ impl Probe {
     /// to be inspected at once.
     #[doc(hidden)]
     pub fn call(&mut self, x: impl Fn() -> Value) -> Value {
-        let want = print_value(&interp_j4(&mut self.ev, x()));
+        let want = print_value(&interp_j4(&mut self.ev, x())).into_lisp_text();
         let ctx = self.ctx();
         let bits = crate::emacs_core::jit::test_support::run_compiled(
             ctx,
@@ -185,7 +185,7 @@ impl Probe {
             /* SAFETY: the compiled-call Ok word is a real Value's tagged bits */
             Value::from_bits(bits)
         };
-        assert_eq!(print_value(&got), want, "native vs interp");
+        assert_eq!(print_value(&got).into_lisp_text(), want, "native vs interp");
         let callee = self.callee();
         finish_pending(&mut self.ev, callee, got);
         got
@@ -832,12 +832,14 @@ fn mir_rerun_learns_or_escalates() {
                 &TestVm::from_context(&mut ev)
                     .execute(&plus(), vec![x(), Value::make_int(2)])
                     .expect("interp"),
-            );
+            )
+            .into_lisp_text();
             let got = print_value(
                 &TestVm::from_context(&mut ev)
                     .execute(&caller, vec![x(), Value::make_int(2)])
                     .expect("runs"),
-            );
+            )
+            .into_lisp_text();
             assert_eq!(got, want);
             finish_pending(&mut ev, callee, Value::NIL);
         };
@@ -1039,7 +1041,8 @@ fn backoff_climbs_to_generic_then_interpreter() {
             &TestVm::from_context(unsafe { &mut *ctx })
                 .execute(&f, args.to_vec())
                 .expect("interp"),
-        );
+        )
+        .into_lisp_text();
         if let Some(bits) = crate::emacs_core::jit::test_support::run_compiled(ctx, &f, v, &args)
             .expect("no signal")
         {
@@ -1047,7 +1050,8 @@ fn backoff_climbs_to_generic_then_interpreter() {
                 print_value(&unsafe {
                     /* SAFETY: the compiled-call Ok word is a real Value's tagged bits */
                     Value::from_bits(bits)
-                }),
+                })
+                .into_lisp_text(),
                 want
             );
         }
@@ -1143,12 +1147,13 @@ fn stress_with_force_deopt_climbs_and_matches_the_interpreter() {
     ];
     for _ in 0..40 {
         for x in inputs {
-            let want = print_value(&interp_j4(&mut ev, x()));
+            let want = print_value(&interp_j4(&mut ev, x())).into_lisp_text();
             let got = print_value(
                 &TestVm::from_context(&mut ev)
                     .execute(&caller, vec![x()])
                     .expect("runs"),
-            );
+            )
+            .into_lisp_text();
             assert_eq!(got, want);
             finish_pending(&mut ev, callee, Value::NIL);
         }

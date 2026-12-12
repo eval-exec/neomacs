@@ -28,6 +28,6 @@ fn hot_cadr_loop_keeps_gnu_results_for_cons_nil_and_non_list() {
     ] {
         let form = format!("(condition-case e (jit-car-cdr-split-cadrs {list}) (error e))");
         let got = ctx.eval_str(&form).expect("call");
-        assert_eq!(print_value(&got), want, "{list}");
+        assert_eq!(print_value(&got).into_lisp_text(), want, "{list}");
     }
 }

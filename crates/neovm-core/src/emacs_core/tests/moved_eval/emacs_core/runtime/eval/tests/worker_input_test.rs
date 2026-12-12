@@ -46,7 +46,7 @@ fn publish_after(
 
 fn eval_printed(main: &mut Context, form: &str) -> String {
     match main.eval_str(form) {
-        Ok(value) => print_value(&value),
+        Ok(value) => print_value(&value).into_lisp_text(),
         Err(error) => format!("ERR {error:?}"),
     }
 }
@@ -1505,7 +1505,7 @@ fn r6_f5_do_auto_save_hides_owned_quit_flag_inside_auto_save_hook() {
         )
         .expect("do-auto-save under inhibit-quit with owned C-g");
     assert_eq!(
-        print_value(&out),
+        print_value(&out).into_lisp_text(),
         "(nil t)",
         "F5: do-auto-save must present quit-flag == nil inside auto-save-hook and restore t on normal return"
     );
@@ -1532,7 +1532,7 @@ fn r6_f2d_input_pending_p_respects_unwind_suspension_and_main_deferral() {
         )
         .expect("input-pending-p in unwind-protect cleanup");
     assert_eq!(
-        print_value(&res),
+        print_value(&res).into_lisp_text(),
         "(nil t)",
         "F2d: input-pending-p must be nil inside unwind cleanup and t after"
     );

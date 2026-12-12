@@ -24,7 +24,9 @@ fn eval(context: &mut Context, form: &str) -> Value {
         Err(neovm_value::error::EvalError::Signal { symbol, data, .. }) => panic!(
             "condition-wait fixture {form}: {} {:?}",
             neovm_value::intern::resolve_sym(symbol),
-            data.iter().map(print_value).collect::<Vec<_>>()
+            data.iter()
+                .map(|value| print_value(value).into_lisp_text())
+                .collect::<Vec<_>>()
         ),
         Err(error) => panic!("condition-wait fixture {form}: {error:?}"),
     }
@@ -128,9 +130,15 @@ fn p15_condition_wait_signal_restores_exact_depth_before_inner_handler() {
                     (list 'returned (thread-join p15-wait-worker))
                   (error (list 'raised join-error))))",
     );
-    assert_eq!(print_value(&joined), "(raised (error p15-wait-signal))");
+    assert_eq!(
+        print_value(&joined).into_lisp_text(),
+        "(raised (error p15-wait-signal))"
+    );
     let result = eval(&mut context, "p15-wait-seen");
-    assert_eq!(print_value(&result), "(t nil nil nil released)");
+    assert_eq!(
+        print_value(&result).into_lisp_text(),
+        "(t nil nil nil released)"
+    );
     green_teardown_for_test(&mut context);
 }
 
@@ -209,9 +217,12 @@ fn p15_condition_wait_argument_is_the_only_reacquiring_condition_root() {
              (list 'returned (thread-join p15-sole-worker))
            (error (list 'raised join-error)))",
     );
-    assert_eq!(print_value(&joined), "(raised (error p15-sole-signal))");
     assert_eq!(
-        print_value(&context.threads().thread_result_for_value(worker)),
+        print_value(&joined).into_lisp_text(),
+        "(raised (error p15-sole-signal))"
+    );
+    assert_eq!(
+        print_value(&context.threads().thread_result_for_value(worker)).into_lisp_text(),
         "signalled"
     );
     context.gc_collect_exact();

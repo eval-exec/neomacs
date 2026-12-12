@@ -37,7 +37,7 @@ fn context(projected: bool) -> Context {
 
 fn eval(ev: &mut Context, src: &str) -> String {
     match ev.eval_str(src) {
-        Ok(value) => print_value(&value),
+        Ok(value) => print_value(&value).into_lisp_text(),
         Err(error) => format!("ERR {error:?}"),
     }
 }
@@ -53,7 +53,7 @@ fn records(ev: &Context) -> usize {
 }
 
 fn canonical_default(ev: &mut Context, id: SymId) -> String {
-    print_value(&ev.owner_canonical_value(id, Channel::Default))
+    print_value(&ev.owner_canonical_value(id, Channel::Default)).into_lisp_text()
 }
 
 #[test]

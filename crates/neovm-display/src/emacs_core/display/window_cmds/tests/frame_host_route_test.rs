@@ -40,7 +40,7 @@ fn on_worker(ev: &mut Context, form: &str) -> String {
            (condition-case e (progn {form} 'ok) (error (list 'err (car (cdr e))))))))"
     );
     match ev.eval_str(&wrapped) {
-        Ok(value) => print_value(&value),
+        Ok(value) => print_value(&value).into_lisp_text(),
         Err(error) => format!("ERR {error:?}"),
     }
 }
@@ -104,7 +104,7 @@ fn a_worker_sees_the_hosts_error_like_main() {
     let (mut ev, host, _root) = hosted();
     host.fail_focus_sync.set(true);
     let main = match ev.eval_str("(condition-case e (x-focus-frame nil) (error (car (cdr e))))") {
-        Ok(value) => print_value(&value),
+        Ok(value) => print_value(&value).into_lisp_text(),
         Err(error) => format!("ERR {error:?}"),
     };
     let worker = on_worker(&mut ev, "(x-focus-frame nil)");
@@ -191,7 +191,7 @@ fn a_refused_worker_resize_signals_and_restores_the_pending_resize() {
         .map(|frame| frame.pending_gui_resize);
     let main =
         match ev.eval_str("(condition-case e (set-frame-size nil 61 21) (error (car (cdr e))))") {
-            Ok(value) => print_value(&value),
+            Ok(value) => print_value(&value).into_lisp_text(),
             Err(error) => format!("ERR {error:?}"),
         };
     let worker = on_worker(&mut ev, "(set-frame-size nil 62 22)");
@@ -265,7 +265,7 @@ fn a_worker_setq_of_the_alpha_lower_limit_reaches_the_display() {
             "(thread-join (make-thread (lambda () \
                (setq frame-alpha-lower-limit 50) (r9-limit-now))))",
         )
-        .map(|value| print_value(&value))
+        .map(|value| print_value(&value).into_lisp_text())
         .unwrap_or_else(|error| format!("ERR {error:?}"));
     // Seen by the display while the worker still runs, and afterwards.
     assert_eq!(value, "50");
@@ -283,7 +283,7 @@ fn a_workers_let_bound_alpha_lower_limit_is_restored_on_unwind() {
             "(thread-join (make-thread (lambda () \
                (let ((frame-alpha-lower-limit 50)) (r9-limit-now)))))",
         )
-        .map(|value| print_value(&value))
+        .map(|value| print_value(&value).into_lisp_text())
         .unwrap_or_else(|error| format!("ERR {error:?}"));
     assert_eq!(value, "50");
     assert_eq!(host.alpha_limit(), Some(0.2));
@@ -319,7 +319,7 @@ fn hosted_with_connection() -> (Context, RecordingDisplayHost) {
 
 fn on_main(ev: &mut Context, form: &str) -> String {
     match ev.eval_str(form) {
-        Ok(value) => print_value(&value),
+        Ok(value) => print_value(&value).into_lisp_text(),
         Err(error) => format!("ERR {error:?}"),
     }
 }

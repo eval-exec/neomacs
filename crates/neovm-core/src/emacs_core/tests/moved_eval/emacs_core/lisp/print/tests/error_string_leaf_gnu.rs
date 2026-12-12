@@ -82,7 +82,7 @@ fn error_string_leaf_gnu_domains_settings_and_circle_fallback() {
         .eval_str(PROGRAM)
         .expect("error string leaf oracle evaluation");
     assert_eq!(
-        crate::emacs_core::print::print_value(&actual),
+        crate::emacs_core::print::print_value(&actual).into_lisp_text(),
         expected.trim_end()
     );
 }

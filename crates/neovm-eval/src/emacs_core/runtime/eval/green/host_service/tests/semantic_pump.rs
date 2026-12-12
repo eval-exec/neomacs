@@ -367,7 +367,7 @@ fn interruption_keeps_claimed_owner_roots(origin: InterruptionOrigin) {
         assert!(
             retained
                 .iter()
-                .any(|value| print_value(value) == "(\"closing-owner-root\")"),
+                .any(|value| print_value(value).into_lisp_text() == "(\"closing-owner-root\")"),
             "closing must preserve the rooted graph through collection"
         );
         // SAFETY: this admitted original-owner claim remains live under the
@@ -649,7 +649,7 @@ fn ended_owner_native_cleanup(history: CleanupHistory) {
         assert!(
             retained
                 .iter()
-                .any(|value| print_value(value) == "(\"step-root-only\" 73)")
+                .any(|value| print_value(value).into_lisp_text() == "(\"step-root-only\" 73)")
         );
     });
     let cleanup_route = route();

@@ -70,7 +70,7 @@ fn a_killed_buffer_a_global_holds_keeps_identity_and_last_name_across_garbage_co
         )
         .expect("queries should evaluate");
     assert_eq!(
-        crate::emacs_core::print::print_value(&result),
+        crate::emacs_core::print::print_value(&result).into_lisp_text(),
         r##"(nil nil "killed-roots-held" t "#<killed buffer>")"##
     );
     assert_eq!(retained(&ev, id), (true, true));

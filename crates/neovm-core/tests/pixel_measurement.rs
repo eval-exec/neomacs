@@ -13,5 +13,8 @@ fn pixel_measurement_preserves_absolute_stretch_units() {
         .unwrap()
         .set_window_system(Some(Value::symbol("x")));
     let result = eval.eval_str("(progn (erase-buffer) (insert (propertize \" \" 'display '(space :width (50)))) (list (car (window-text-pixel-size nil 1 2 t)) (car (buffer-text-pixel-size nil nil t))))").unwrap();
-    assert_eq!(format!("{result}"), "(50 50)");
+    assert_eq!(
+        neovm_core::emacs_core::print_value(&result).into_lisp_text(),
+        "(50 50)"
+    );
 }

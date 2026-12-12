@@ -57,7 +57,7 @@ fn eval_printed(ctx: &mut Context, src: &str) -> String {
     let val = ctx
         .eval_str(src)
         .unwrap_or_else(|err| panic!("eval failed for `{src}`: {err:?}"));
-    print_value(&val)
+    print_value(&val).into_lisp_text()
 }
 
 /// `(lambda (x) (1+ (1+ x)))` — pure arithmetic, JIT-profitable.
@@ -345,8 +345,14 @@ fn legacy_jit_withdraw_row1_tree_walk_apply_seams_zero_compile_and_zero_native_e
                 .apply2_bytecode(bc_b2, Value::fixnum(i), Value::fixnum(3))
                 .expect("apply2_bytecode succeeds");
         }
-        assert_eq!(print_value(&last1), format!("{}", warm_calls + 1));
-        assert_eq!(print_value(&last2), format!("{}", warm_calls + 3));
+        assert_eq!(
+            print_value(&last1).into_lisp_text(),
+            format!("{}", warm_calls + 1)
+        );
+        assert_eq!(
+            print_value(&last2).into_lisp_text(),
+            format!("{}", warm_calls + 3)
+        );
 
         let snap_after_post = jit::stats::compile_stats_snapshot();
         assert_eq!(

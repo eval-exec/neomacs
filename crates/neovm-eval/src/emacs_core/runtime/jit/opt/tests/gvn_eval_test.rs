@@ -779,7 +779,7 @@ fn opt_gvn_reference_gc_call_keeps_eliminated_child_alias_live() {
         }
         assert_eq!(items(answer), vec![old, old, new]);
         assert_eq!(
-            crate::emacs_core::print::print_value(&items(answer)[0]),
+            crate::emacs_core::print::print_value(&items(answer)[0]).into_lisp_text(),
             "(car-child)"
         );
     }
@@ -804,7 +804,7 @@ fn opt_gvn_reference_gc_call_keeps_eliminated_child_alias_live() {
     }
     assert_eq!(items(answer), vec![old, old, new]);
     assert_eq!(
-        crate::emacs_core::print::print_value(&items(answer)[0]),
+        crate::emacs_core::print::print_value(&items(answer)[0]).into_lisp_text(),
         "(car-child)"
     );
     observations(&original, &candidate);
@@ -1325,12 +1325,12 @@ fn list_guard_signal(
         signal
             .data
             .iter()
-            .map(crate::emacs_core::print::print_value)
+            .map(|value| crate::emacs_core::print::print_value(value).into_lisp_text())
             .collect(),
         signal
             .raw_data
             .as_ref()
-            .map(crate::emacs_core::print::print_value),
+            .map(|value| crate::emacs_core::print::print_value(value).into_lisp_text()),
     )
 }
 

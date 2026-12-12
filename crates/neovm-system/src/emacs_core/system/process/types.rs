@@ -8962,7 +8962,7 @@ impl ProcessContextExt for neovm_eval::emacs_core::eval::Context {
         match result {
             Ok(_) => Ok(()),
             Err(err) if err.is_signal() => {
-                let rendered = neovm_eval::emacs_core::print::format_flow_with_eval(self, &err);
+                let rendered = neovm_eval::emacs_core::print::diagnostic_flow(&err);
                 tracing::warn!("{} callback error: {}", kind.label(), rendered);
                 let Some(sig) = err.as_signal() else {
                     unreachable!("matched Flow::Signal above")

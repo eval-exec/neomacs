@@ -131,14 +131,23 @@ fn primitive_case(op: GlobalOp, kind: PlainSymbolBacking) {
         // SAFETY: the word comes from this heap's own census.
         let value = unsafe { Value::from_bits(dst.word_for_test(run)) };
         let (printed, expected) = match op {
-            GlobalOp::Value { .. } => (crate::emacs_core::print_value(&value), oracle()[0]),
-            GlobalOp::Set { .. } => (crate::emacs_core::print_value(&value), oracle()[1]),
-            GlobalOp::Boundp { .. } => (crate::emacs_core::print_value(&value), oracle()[2]),
+            GlobalOp::Value { .. } => (
+                crate::emacs_core::print_value(&value).into_lisp_text(),
+                oracle()[0],
+            ),
+            GlobalOp::Set { .. } => (
+                crate::emacs_core::print_value(&value).into_lisp_text(),
+                oracle()[1],
+            ),
+            GlobalOp::Boundp { .. } => (
+                crate::emacs_core::print_value(&value).into_lisp_text(),
+                oracle()[2],
+            ),
             GlobalOp::Makunbound { .. } => {
                 // The real symbol identity is rooted, not a borrowed cell.
                 let same = value.bits() == Value::from_sym_id(id).bits();
                 (
-                    crate::emacs_core::print_value(&Value::bool_val(same)),
+                    crate::emacs_core::print_value(&Value::bool_val(same)).into_lisp_text(),
                     oracle()[3],
                 )
             }
@@ -150,7 +159,8 @@ fn primitive_case(op: GlobalOp, kind: PlainSymbolBacking) {
                 // SAFETY: the word comes from this heap's own census.
                 crate::emacs_core::print_value(&unsafe {
                     Value::from_bits(dst.word_for_test(run))
-                }),
+                })
+                .into_lisp_text(),
                 oracle()[1]
             );
         }

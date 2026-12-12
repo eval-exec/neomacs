@@ -26,7 +26,7 @@ fn tty_right_divider_parameter_does_not_change_geometry_or_border_hit() {
         .expect("issue 299 terminal divider probe");
 
     assert_eq!(
-        neovm_eval::emacs_core::print::print_value(&result),
+        neovm_eval::emacs_core::print::print_value(&result).into_lisp_text(),
         "(39 39 8 0 0 vertical-line)"
     );
 }

@@ -108,7 +108,7 @@ fn nul_time_zone_matches_gnu() {
         builtin_current_time_string(vec![zero, Value::string("UTC\0junk")]).unwrap(),
     ];
     assert_eq!(
-        neovm_eval::emacs_core::print::print_value(&Value::list(values)),
+        neovm_eval::emacs_core::print::print_value(&Value::list(values)).into_lisp_text(),
         expected
     );
 }
@@ -186,7 +186,7 @@ fn encode_time_clamps_numeric_zone_like_gnu() {
         .unwrap()
     });
     assert_eq!(
-        neovm_eval::emacs_core::print::print_value(&Value::list(values.to_vec())),
+        neovm_eval::emacs_core::print::print_value(&Value::list(values.to_vec())).into_lisp_text(),
         expected
     );
 }

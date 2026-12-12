@@ -102,7 +102,7 @@ fn symbol_noescape_gnu_domains_gensym_live_names_and_streams() {
         .eval_str(PROGRAM)
         .expect("symbol noescape oracle evaluation");
     assert_eq!(
-        crate::emacs_core::print::print_value(&actual),
+        crate::emacs_core::print::print_value(&actual).into_lisp_text(),
         expected.trim_end()
     );
 }

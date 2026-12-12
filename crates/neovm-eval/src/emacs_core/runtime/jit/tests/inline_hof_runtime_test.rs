@@ -373,7 +373,10 @@ fn inline_hof_runtime_native_mapc_mapcar_preserve_allocation_deltas() {
                 (value, native_delta, reference, reference_delta)
             });
             assert_eq!(native_delta, reference_delta, "{kind:?}");
-            assert_eq!(print_value(&value), print_value(&reference));
+            assert_eq!(
+                print_value(&value).into_lisp_text(),
+                print_value(&reference).into_lisp_text()
+            );
             if kind == HofKind::Mapc {
                 assert_eq!(value, sequence);
             }
@@ -410,7 +413,7 @@ fn inline_hof_runtime_mid_callback_keeps_prefix_results_and_does_not_replay() {
     second.set_car(Value::make_int(123));
     state.callback_entered = true;
     let result = resume_mapping(&mut ctx, &state, &frame(callback, 4, vec![second]), 0).unwrap();
-    assert_eq!(print_value(&result), "(17 42)");
+    assert_eq!(print_value(&result).into_lisp_text(), "(17 42)");
     assert_eq!(second.cons_car().as_fixnum(), Some(123));
     assert_eq!(ctx.depth, 0);
     assert!(ctx.specpdl.is_empty());
@@ -444,7 +447,7 @@ fn inline_hof_runtime_callback_reads_cdr_after_mutation() {
         0,
     )
     .unwrap();
-    assert_eq!(print_value(&result), "(1)");
+    assert_eq!(print_value(&result).into_lisp_text(), "(1)");
     assert!(sequence.cons_cdr().is_nil());
     assert_eq!(ctx.depth, 0);
     assert!(ctx.specpdl.is_empty());
@@ -673,7 +676,7 @@ fn inline_hof_runtime_native_guard_resumes_lambda_and_parent_after_call() {
     );
     let result =
         compile::resumed_chain::resume_deopt(&mut ctx, &f, Value::NIL, &leaf, *resume).unwrap();
-    assert_eq!(print_value(&result), "(2 2.5 4)");
+    assert_eq!(print_value(&result).into_lisp_text(), "(2 2.5 4)");
     assert_eq!(
         Value::memory_use_counts_snapshot()[0] - before[0],
         3,
@@ -779,7 +782,10 @@ fn inline_hof_runtime_native_deopt_at_each_element_preserves_committed_capture_o
                     });
                     ctx.push_vm_frame_root(reference);
                     assert_eq!(cell.cons_car().as_fixnum(), Some(4));
-                    assert_eq!(print_value(&value), print_value(&reference));
+                    assert_eq!(
+                        print_value(&value).into_lisp_text(),
+                        print_value(&reference).into_lisp_text()
+                    );
                     if kind == HofKind::Mapc {
                         assert_eq!(value.bits(), sequence.bits());
                     }
@@ -834,7 +840,7 @@ fn inline_hof_runtime_native_mutation_shortens_mapping() {
         vec![sequence],
     ));
     let result = invoke(&mut ctx, &caller(HofKind::Mapcar, callback), sequence).unwrap();
-    assert_eq!(print_value(&result), "(1)");
+    assert_eq!(print_value(&result).into_lisp_text(), "(1)");
     assert!(sequence.cons_cdr().is_nil());
     assert_eq!(ctx.depth, 0);
     assert!(ctx.specpdl.is_empty());
@@ -866,7 +872,10 @@ fn inline_hof_runtime_nonlist_or_invalid_list_keeps_builtin_protocol() {
         let reference = ctx.apply2(f.constants()[0], callback, sequence);
         match (native.kinded(), reference.kinded()) {
             (Ok(native), Ok(reference)) => {
-                assert_eq!(print_value(&native), print_value(&reference))
+                assert_eq!(
+                    print_value(&native).into_lisp_text(),
+                    print_value(&reference).into_lisp_text()
+                )
             }
             (Err(FlowKind::Signal(native)), Err(FlowKind::Signal(reference))) => {
                 assert_eq!(native.symbol_name(), reference.symbol_name());
@@ -982,7 +991,9 @@ fn inline_hof_runtime_collection_capture_declines_native_loop_and_records_mappin
                 });
                 match kind {
                     HofKind::Mapc => assert_eq!(result.bits(), sequence.bits()),
-                    HofKind::Mapcar => assert_eq!(print_value(&result), "(1 2 3 4)"),
+                    HofKind::Mapcar => {
+                        assert_eq!(print_value(&result).into_lisp_text(), "(1 2 3 4)")
+                    }
                 }
                 assert_eq!(f.jit_runtime().reopt_count(), 0, "capture {attempt}");
                 assert!(
@@ -1094,7 +1105,7 @@ fn inline_hof_runtime_native_cache_call_preserves_mid_map_deopt_floor_and_prefix
         ),
         NativeCallOutcome::Fallback => panic!("the admitted callback must resume its native chain"),
     };
-    assert_eq!(print_value(&result), "(2 2.5 4)");
+    assert_eq!(print_value(&result).into_lisp_text(), "(2 2.5 4)");
     assert_eq!(cell.cons_car().as_fixnum(), Some(3), "no callback replay");
     let observations = leaf.obs.snapshot();
     assert_eq!(

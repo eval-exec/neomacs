@@ -57,7 +57,7 @@ fn child_probe() -> ! {
     bound_collector_address_space();
     match context.eval_str("(progn (garbage-collect) \"GC-COMPLETE\")") {
         Ok(value) => {
-            let text = crate::emacs_core::print::print_value(&value);
+            let text = crate::emacs_core::print::print_value(&value).into_lisp_text();
             println!("{text}");
             std::process::exit(if text.contains("GC-COMPLETE") { 0 } else { 3 });
         }

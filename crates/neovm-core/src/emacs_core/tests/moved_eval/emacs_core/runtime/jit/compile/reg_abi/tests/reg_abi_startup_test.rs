@@ -42,7 +42,8 @@ fn outcome(ev: &mut Context, run: NativeRun) -> String {
         NativeRun::Ok(bits) => crate::emacs_core::print::print_value(&unsafe {
             /* SAFETY: NativeRun::Ok is a real Value's tagged bits */
             Value::from_bits(bits)
-        }),
+        })
+        .into_lisp_text(),
         NativeRun::Deopt => "deopt".into(),
         NativeRun::DeoptAt(resume) => format!("deopt-at {}", resume.pc),
         NativeRun::Signal => {
@@ -180,10 +181,13 @@ fn a_body_answers_the_same_through_either_abi() {
                     )
                 };
                 if status == STATUS_OK {
-                    answers.push(crate::emacs_core::print::print_value(&unsafe {
-                        // SAFETY: the raw entry wrote a real Value's tagged bits.
-                        Value::from_bits(out as usize)
-                    }));
+                    answers.push(
+                        crate::emacs_core::print::print_value(&unsafe {
+                            // SAFETY: the raw entry wrote a real Value's tagged bits.
+                            Value::from_bits(out as usize)
+                        })
+                        .into_lisp_text(),
+                    );
                 } else if status == STATUS_SIGNAL {
                     let _ = take_pending_flow();
                     answers.push("raw signal".into());

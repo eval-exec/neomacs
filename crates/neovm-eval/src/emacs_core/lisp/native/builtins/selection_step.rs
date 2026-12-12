@@ -99,7 +99,7 @@ fn selection_text(name: &'static str, args: &[Value]) -> Result<Option<String>, 
         ValueKind::String => args[0]
             .as_lisp_string()
             .map(|ls| neovm_value::emacs_char::to_utf8_lossy(ls.as_bytes())),
-        _ => Some(format!("{}", args[0])),
+        _ => Some(crate::emacs_core::print::print_value(&args[0]).into_lisp_text()),
     })
 }
 
@@ -1066,7 +1066,7 @@ mod cut4b {
         let state = state.borrow();
         format!(
             "{}|{:?}|{:?}|{:?}",
-            print_value(&out),
+            print_value(&out).as_lisp_text(),
             state.clipboard,
             state.primary,
             state.owner.map(|owner| format!("{owner:?}")),
@@ -1136,7 +1136,10 @@ mod cut4b {
             r#"(condition-case e (neomacs-clipboard-set "x") (error (list 'caught (car e) (cdr e))))"#,
         );
         let out = ctx.eval_str(&form).expect("worker error");
-        assert_eq!(print_value(&out), "(caught error (\"boom\"))");
+        assert_eq!(
+            print_value(&out).as_lisp_text(),
+            "(caught error (\"boom\"))"
+        );
     }
 
     #[test]
@@ -1151,7 +1154,7 @@ mod cut4b {
         let got = builtin_neomacs_primary_selection_get(&mut ctx, vec![]).unwrap();
         assert_eq!(got, Value::string("pmain"));
         let owner = builtin_neomacs_primary_selection_owner(&mut ctx, vec![]).unwrap();
-        assert_eq!(print_value(&owner), "none");
+        assert_eq!(print_value(&owner).as_lisp_text(), "none");
     }
 
     #[test]

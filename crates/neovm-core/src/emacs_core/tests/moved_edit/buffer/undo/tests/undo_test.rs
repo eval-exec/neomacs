@@ -72,12 +72,15 @@ fn truncation_leaves_a_list_that_fits_alone() {
         undo_list_record_insert(&mut list, c(start * 5), clen(5));
         undo_list_boundary(&mut list);
     }
-    let before = crate::emacs_core::print::print_value(&list);
+    let before = crate::emacs_core::print::print_value(&list).into_lisp_text();
 
     let limits = UndoLimits::read(&TestUndoVariables::sizes(160_000, 240_000)).expect("limits");
     let after = truncate_undo_list(list, &limits);
 
-    assert_eq!(crate::emacs_core::print::print_value(&after), before);
+    assert_eq!(
+        crate::emacs_core::print::print_value(&after).into_lisp_text(),
+        before
+    );
 }
 
 fn c(pos: usize) -> CharPos0 {

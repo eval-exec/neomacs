@@ -279,11 +279,15 @@ fn opt_ir_lower_typed_cons_read_roots_compiler_only_result_through_gc() {
             .find(|b| matches!(b.term, ir::Term::Return(_)))
             .unwrap()
             .term = ir::Term::Return(loaded);
-        let expected = crate::emacs_core::print::print_value(&reference(&mut ctx, &changed, &[]));
+        let expected = crate::emacs_core::print::print_value(&reference(&mut ctx, &changed, &[]))
+            .into_lisp_text();
         let leaf = lower(&f, &changed);
         let collections = ctx.tagged_heap.gc_collections();
         let actual = native(&mut ctx, &leaf, &[]);
-        assert_eq!(crate::emacs_core::print::print_value(&actual), expected);
+        assert_eq!(
+            crate::emacs_core::print::print_value(&actual).into_lisp_text(),
+            expected
+        );
         assert!(ctx.tagged_heap.gc_collections() > collections);
         assert_eq!(ctx.jit_root_stack_top, 0);
     }
@@ -745,15 +749,19 @@ fn opt_ir_lower_return_keeps_a_fresh_cons_live_through_gc() {
         .find(|block| matches!(block.term, ir::Term::Return(_)))
         .unwrap();
     block.term = ir::Term::Return(cell);
-    let expected = crate::emacs_core::print::print_value(&reference(&mut ctx, &changed, &[]));
+    let expected =
+        crate::emacs_core::print::print_value(&reference(&mut ctx, &changed, &[])).into_lisp_text();
     assert_ne!(
         expected,
-        crate::emacs_core::print::print_value(&tier0(&mut ctx, &f, &[]))
+        crate::emacs_core::print::print_value(&tier0(&mut ctx, &f, &[])).into_lisp_text()
     );
     let leaf = lower(&f, &changed);
     let collections = ctx.tagged_heap.gc_collections();
     let actual = native(&mut ctx, &leaf, &[]);
-    assert_eq!(crate::emacs_core::print::print_value(&actual), expected);
+    assert_eq!(
+        crate::emacs_core::print::print_value(&actual).into_lisp_text(),
+        expected
+    );
     assert!(ctx.tagged_heap.gc_collections() > collections);
     assert_eq!(ctx.jit_root_stack_top, 0);
 }
@@ -938,10 +946,11 @@ fn opt_ir_lower_compiler_only_cons_survives_call_gc() {
         .find(|block| matches!(block.term, ir::Term::Return(_)))
         .unwrap()
         .term = ir::Term::Return(cell);
-    let expected = crate::emacs_core::print::print_value(&reference(&mut ctx, &changed, &[]));
+    let expected =
+        crate::emacs_core::print::print_value(&reference(&mut ctx, &changed, &[])).into_lisp_text();
     assert_ne!(
         expected,
-        crate::emacs_core::print::print_value(&tier0(&mut ctx, &f, &[]))
+        crate::emacs_core::print::print_value(&tier0(&mut ctx, &f, &[])).into_lisp_text()
     );
     lowering::TAIL_CALLS_UNROOTED.with(|count| count.set(0));
     let leaf = lower(&f, &changed);
@@ -952,7 +961,10 @@ fn opt_ir_lower_compiler_only_cons_survives_call_gc() {
     );
     let collections = ctx.tagged_heap.gc_collections();
     let actual = native(&mut ctx, &leaf, &[]);
-    assert_eq!(crate::emacs_core::print::print_value(&actual), expected);
+    assert_eq!(
+        crate::emacs_core::print::print_value(&actual).into_lisp_text(),
+        expected
+    );
     assert!(ctx.tagged_heap.gc_collections() > collections);
     assert_eq!(ctx.jit_root_stack_top, 0);
 }
@@ -1274,10 +1286,11 @@ fn opt_ir_lower_compiler_only_cons_survives_poll_gc() {
     let args = [Value::fixnum(255)];
     let original_result = tier0(&mut ctx, &f, &args);
     ctx.gc_stress = true;
-    let expected = crate::emacs_core::print::print_value(&reference(&mut ctx, &changed, &args));
+    let expected = crate::emacs_core::print::print_value(&reference(&mut ctx, &changed, &args))
+        .into_lisp_text();
     assert_ne!(
         expected,
-        crate::emacs_core::print::print_value(&original_result)
+        crate::emacs_core::print::print_value(&original_result).into_lisp_text()
     );
     let mut leaf = None;
     let clif = captured_clif(|| leaf = Some(lower(&f, &changed)));
@@ -1288,7 +1301,10 @@ fn opt_ir_lower_compiler_only_cons_survives_poll_gc() {
     reset_bytecode_branch_poll_count();
     let actual = native(&mut ctx, &leaf, &args);
     ctx.gc_stress = false;
-    assert_eq!(crate::emacs_core::print::print_value(&actual), expected);
+    assert_eq!(
+        crate::emacs_core::print::print_value(&actual).into_lisp_text(),
+        expected
+    );
     assert!(ctx.tagged_heap.gc_collections() > collections);
     assert_eq!(bytecode_branch_poll_count(), 1);
     assert_eq!(ctx.jit_root_stack_top, 0);

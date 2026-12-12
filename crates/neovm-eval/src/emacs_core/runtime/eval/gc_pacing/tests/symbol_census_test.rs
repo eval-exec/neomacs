@@ -217,7 +217,7 @@ fn hash_user_callback_suppresses_allocation_and_explicit_gc_even_under_in_flight
         .eval_str("gp-inhibit-inside")
         .expect("read gp-inhibit-inside");
     assert_eq!(
-        crate::emacs_core::print::print_value(&inside),
+        crate::emacs_core::print::print_value(&inside).into_lisp_text(),
         "(t nil t)",
         "inside user hash-test guard, explicit GC returns nil, inhibited garbage-collect-maybe 1 returns nil (GNU HI_THRESHOLD countdown), and gcs-done must not advance even under heavy allocation"
     );
@@ -369,7 +369,7 @@ fn make_symbol_and_reader_gensyms_leak_zero_name_atoms_and_survive_text_prop_cha
         )
         .expect("text-property chain across GC");
     assert_eq!(
-        crate::emacs_core::print::print_value(&res),
+        crate::emacs_core::print::print_value(&res).into_lisp_text(),
         r##"(#("chain-outer" 0 5 (ref chain-inner)) "chain-inner")"##
     );
 
@@ -386,7 +386,7 @@ fn make_symbol_and_reader_gensyms_leak_zero_name_atoms_and_survive_text_prop_cha
         .eval_str("(symbol-name reclaim-pdump-live-gensym)")
         .expect("read restored HeapOnly symbol name");
     assert_eq!(
-        crate::emacs_core::print::print_value(&restored_name),
+        crate::emacs_core::print::print_value(&restored_name).into_lisp_text(),
         r#""pdump-heap-only-live""#
     );
 }
@@ -547,7 +547,7 @@ fn weak_hash_table_reclaims_unreachable_uninterned_symbol_keys_and_values() {
         )
         .expect("check weak tables after GC");
     assert_eq!(
-        crate::emacs_core::print::print_value(&after),
+        crate::emacs_core::print::print_value(&after).into_lisp_text(),
         r#"(1 kept-v 1 "weak-held-val")"#
     );
     assert!(neovm_value::intern::is_collectable_for_test(held_key));
@@ -571,7 +571,7 @@ fn c3_read_print_circle_gensym_survives_gc() {
         )
         .expect("read/print circle gensym");
     assert_eq!(
-        crate::emacs_core::print::print_value(&res),
+        crate::emacs_core::print::print_value(&res).into_lisp_text(),
         r##"(t "(#1=#:g #1#)")"##
     );
 }
@@ -641,7 +641,7 @@ fn self_referencing_unreachable_gensym_cells_are_reclaimed_and_live_chains_survi
         )
         .expect("live transitive gensym chain");
     assert_eq!(
-        crate::emacs_core::print::print_value(&res),
+        crate::emacs_core::print::print_value(&res).into_lisp_text(),
         r#"("chain-s1" "chain-s2" "chain-s3" (42 . "ok"))"#
     );
 }

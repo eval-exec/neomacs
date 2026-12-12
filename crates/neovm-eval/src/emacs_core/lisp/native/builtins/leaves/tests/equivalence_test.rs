@@ -175,7 +175,7 @@ fn same_value(a: Value, b: Value) -> bool {
 fn describe(outcome: &Outcome) -> String {
     match outcome {
         Outcome::Value(v) if v.is_cons() => format!("value #x{:x}", v.bits()),
-        Outcome::Value(v) => format!("value {}", print_value(v)),
+        Outcome::Value(v) => format!("value {}", print_value(v).as_lisp_text()),
         Outcome::Signal(sym, data) => format!(
             "signal {} ({} data)",
             neovm_value::intern::resolve_sym(*sym),
@@ -676,7 +676,7 @@ fn delq_leaf_matches_the_builtin() {
     // A proper list prints; anything else is compared by its shape only.
     let show = |v: Value| {
         if !v.is_cons() || neovm_value::value::list_to_vec(&v).is_some() {
-            print_value(&v)
+            print_value(&v).into_lisp_text()
         } else {
             "#<improper or circular>".to_string()
         }
@@ -749,7 +749,7 @@ fn nth_fast_half_agrees_with_its_body() {
                 assert!(
                     matches!(body, Outcome::Value(b) if b.bits() == v.bits()),
                     "(nth {} ..): fast {} vs body {}",
-                    print_value(&n),
+                    print_value(&n).into_lisp_text(),
                     describe(&Outcome::Value(v)),
                     describe(&body)
                 );

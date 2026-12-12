@@ -39,7 +39,7 @@ fn chrome_context(name: &'static str) -> (Context, Rc<RefCell<Vec<String>>>) {
             .expect("buffer-local chrome format");
         observed
             .borrow_mut()
-            .push(crate::emacs_core::print::print_value(&format));
+            .push(crate::emacs_core::print::print_value(&format).into_lisp_text());
         // Match the renderer's acknowledgement so unchanged content cannot
         // mask the direct binding's responsibility to request redisplay.
         eval.edit
@@ -328,7 +328,7 @@ fn f2_uncacheable_wrap_prefix_preserves_idle_redisplay_skip() {
     );
     let pre_args = eval.eval_str("f2-pre-args").expect("read f2-pre-args");
     assert_eq!(
-        crate::emacs_core::print::print_value(&pre_args),
+        crate::emacs_core::print::print_value(&pre_args).into_lisp_text(),
         "(nil)",
         "F2: pre-redisplay-function must receive nil (unchanged) on idle redisplay"
     );
@@ -379,7 +379,8 @@ fn f4_global_chrome_write_scopes_to_current_buffer_like_gnu_set_buffer_redisplay
             &eval
                 .variable_value_in_buffer(eval.edit.buffers.get(b2), intern("header-line-format"))
                 .expect("b2 header-line-format")
-        ),
+        )
+        .into_lisp_text(),
         "\"GLOBAL-HL\""
     );
 

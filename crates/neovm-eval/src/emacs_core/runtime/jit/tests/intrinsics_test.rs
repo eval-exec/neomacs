@@ -51,7 +51,10 @@ fn flow_text(flow: neovm_value::error::Flow) -> String {
         neovm_value::error::FlowKind::Signal(sig) => format!(
             "signal {} {:?}",
             sig.symbol_name(),
-            sig.data.iter().map(print_value).collect::<Vec<_>>()
+            sig.data
+                .iter()
+                .map(|value| print_value(value).into_lisp_text())
+                .collect::<Vec<_>>()
         ),
         other => format!("{other:?}"),
     }
@@ -63,7 +66,7 @@ fn show(v: Value) -> String {
     if v.is_cons() {
         format!("#<cons {:x}>", v.bits())
     } else {
-        print_value(&v)
+        print_value(&v).into_lisp_text()
     }
 }
 

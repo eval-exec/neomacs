@@ -2,6 +2,7 @@ use super::pure::*;
 use crate::test_utils::terminal_test_upper_layer_helpers::RecordingTerminalHost;
 use crate::window::DisplayFrameManagerExt;
 use neovm_eval::emacs_core::eval::Context;
+use neovm_eval::emacs_core::print::print_value;
 use neovm_value::error::{FlowKind, FlowResultExt as _};
 use neovm_value::value::Value;
 use std::cell::{Cell, RefCell};
@@ -662,7 +663,7 @@ fn delete_terminal_force_defers_frame_hooks_until_pending_safe_funcalls_flush() 
         .eval_str("(nreverse hook-log)")
         .expect("hook-log after flush");
     assert_eq!(
-        format!("{}", post_flush),
+        print_value(&post_flush).into_lisp_text(),
         "((terminal t) (after nil) (before nil))"
     );
 }
@@ -741,7 +742,7 @@ fn delete_terminal_noelisp_bypasses_sole_terminal_check_and_defers_hooks() {
         .eval_str("(nreverse hook-log)")
         .expect("hook-log after flush");
     assert_eq!(
-        format!("{}", post_flush),
+        print_value(&post_flush).into_lisp_text(),
         "((after nil) (before nil) (terminal nil))"
     );
 }
@@ -2006,7 +2007,7 @@ fn suspend_emacs_rejects_bad_stuffstring_and_suspended_other_tty() {
         Value::NIL
     );
     assert_eq!(
-        format!("{}", eval.eval_str("(nreverse suspend-events)").unwrap()),
+        print_value(&eval.eval_str("(nreverse suspend-events)").unwrap()).into_lisp_text(),
         "(suspend resume)"
     );
 }
@@ -2082,12 +2083,12 @@ fn suspend_emacs_resizes_selected_frame_before_resume_hook_when_tty_resized() {
     let frame = eval.frame_manager().get(frame_id).expect("frame");
     assert_eq!((frame.width, frame.height), (100, 32));
     assert_eq!(
-        format!("{}", eval.eval_str("observed-resume-dims").unwrap()),
+        print_value(&eval.eval_str("observed-resume-dims").unwrap()).into_lisp_text(),
         "(100 32)",
         "suspend-resume-hook must observe the post-resume TTY dimensions (GNU src/keyboard.c:12470-12474)"
     );
     assert_eq!(
-        format!("{}", eval.eval_str("observed-resume-hook-count").unwrap()),
+        print_value(&eval.eval_str("observed-resume-hook-count").unwrap()).into_lisp_text(),
         "1",
         "suspend-resume-hook must run exactly once on post-resume resize"
     );
@@ -2168,12 +2169,12 @@ fn suspend_emacs_ignores_zero_or_missing_post_resume_winsize() {
             "post-resume size {post_resume_size:?} must leave frame size unchanged"
         );
         assert_eq!(
-            format!("{}", eval.eval_str("observed-resume-dims").unwrap()),
+            print_value(&eval.eval_str("observed-resume-dims").unwrap()).into_lisp_text(),
             "(80 24)",
             "suspend-resume-hook must still see original size for {post_resume_size:?}"
         );
         assert_eq!(
-            format!("{}", eval.eval_str("observed-resume-hook-count").unwrap()),
+            print_value(&eval.eval_str("observed-resume-hook-count").unwrap()).into_lisp_text(),
             "1",
             "suspend-resume-hook must run exactly once for {post_resume_size:?}"
         );

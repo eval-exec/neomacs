@@ -37,7 +37,7 @@ fn lexical_fn(required: u32, ops: Vec<Op>, constants: Vec<Value>) -> ByteCodeFun
 fn interp(ev: &mut Context, f: &ByteCodeFunction, args: Vec<Value>) -> String {
     let mut vm = Vm::from_context(ev);
     match vm.execute(f, args).kinded() {
-        Ok(v) => print_value(&v),
+        Ok(v) => print_value(&v).into_lisp_text(),
         Err(neovm_value::error::FlowKind::Signal(sig)) => {
             format!("signal {}", sig.symbol_name())
         }
@@ -127,7 +127,12 @@ fn a_fused_body_runs_as_the_call_did() {
         for arg in [Value::make_int(5), Value::make_int(40), Value::make_int(-7)] {
             let want = interp(&mut ev, &caller, vec![arg]);
             let got = interp(&mut ev, &fused_fn, vec![arg]);
-            assert_eq!(got, want, "{name} with {}", print_value(&arg));
+            assert_eq!(
+                got,
+                want,
+                "{name} with {}",
+                print_value(&arg).into_lisp_text()
+            );
         }
     }
 }
@@ -205,13 +210,13 @@ fn an_inlined_call_runs_and_deopts_as_the_interpreter_does() {
             .funcall_general_untraced(caller_value, vec![arg])
             .kinded()
         {
-            Ok(v) => print_value(&v),
+            Ok(v) => print_value(&v).into_lisp_text(),
             Err(neovm_value::error::FlowKind::Signal(sig)) => {
                 format!("signal {}", sig.symbol_name())
             }
             Err(other) => format!("{other:?}"),
         };
-        assert_eq!(got, want, "argument {}", print_value(&arg));
+        assert_eq!(got, want, "argument {}", print_value(&arg).into_lisp_text());
     }
     crate::emacs_core::jit::inline::force_inline_for_test(None);
 }
@@ -289,13 +294,13 @@ fn a_deopt_after_a_spliced_region_resumes_the_original_body() {
         let args = vec![Value::make_int(3), z];
         let want = interp(&mut ev, &interp_only, args.clone());
         let got = match ev.funcall_general_untraced(caller_value, args).kinded() {
-            Ok(v) => print_value(&v),
+            Ok(v) => print_value(&v).into_lisp_text(),
             Err(neovm_value::error::FlowKind::Signal(sig)) => {
                 format!("signal {}", sig.symbol_name())
             }
             Err(other) => format!("{other:?}"),
         };
-        assert_eq!(got, want, "z = {}", print_value(&z));
+        assert_eq!(got, want, "z = {}", print_value(&z).into_lisp_text());
     }
     crate::emacs_core::jit::inline::force_inline_for_test(None);
 }
@@ -542,7 +547,7 @@ fn a_caller_handler_catches_in_the_original_body_after_a_deopt() {
         let args = vec![y, z];
         let want = interp(&mut ev, &interp_only, args.clone());
         let got = match ev.funcall_general_untraced(caller_value, args).kinded() {
-            Ok(v) => print_value(&v),
+            Ok(v) => print_value(&v).into_lisp_text(),
             Err(neovm_value::error::FlowKind::Signal(sig)) => {
                 format!("signal {}", sig.symbol_name())
             }
@@ -552,8 +557,8 @@ fn a_caller_handler_catches_in_the_original_body_after_a_deopt() {
             got,
             want,
             "y = {}, z = {}",
-            print_value(&y),
-            print_value(&z)
+            print_value(&y).into_lisp_text(),
+            print_value(&z).into_lisp_text()
         );
     }
     crate::emacs_core::jit::inline::force_inline_for_test(None);

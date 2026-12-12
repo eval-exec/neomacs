@@ -103,7 +103,7 @@ fn plan(source: &ByteCodeFunction, prefix: usize, osr: Option<(usize, usize)>) -
 }
 
 fn text(value: LispValue) -> String {
-    crate::emacs_core::print::print_value(&value)
+    crate::emacs_core::print::print_value(&value).into_lisp_text()
 }
 
 #[derive(Debug, PartialEq, Eq)]

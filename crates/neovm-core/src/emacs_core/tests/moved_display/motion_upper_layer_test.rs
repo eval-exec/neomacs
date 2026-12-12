@@ -60,6 +60,9 @@ fn integer_motion_expands_a_query_that_covers_source_eob_but_not_its_overlay_tai
     let result = eval
         .eval_str("(let ((noninteractive nil)) (goto-char 1) (list (vertical-motion 1) (point)))")
         .expect("source EOB does not prematurely terminate an unfinished display walk");
-    assert_eq!(neovm_eval::emacs_core::print::print_value(&result), "(6 4)");
+    assert_eq!(
+        neovm_eval::emacs_core::print::print_value(&result).into_lisp_text(),
+        "(6 4)"
+    );
     assert_eq!(calls.load(Ordering::Relaxed), 2);
 }

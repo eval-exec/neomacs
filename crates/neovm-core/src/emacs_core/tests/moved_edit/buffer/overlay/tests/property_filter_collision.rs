@@ -123,7 +123,7 @@ fn colliding_property_names_keep_public_lisp_queries_exact() {
     // property lookup and eq value comparisons are textprop.c:649,843-845,
     // and 921-940 for the reverse scan.
     assert_eq!(
-        format!("{result}"),
+        crate::emacs_core::print::print_value(&result).into_lisp_text(),
         "((nil 11 99 99 4 10 10 4) (nil 11 99 22 4 10 10 4) (nil nil 99 22 13 13 1 1) (nil 33 99 99 4 10 10 4))"
     );
 }

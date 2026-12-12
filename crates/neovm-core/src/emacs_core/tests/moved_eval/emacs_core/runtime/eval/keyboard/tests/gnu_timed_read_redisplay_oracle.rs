@@ -120,7 +120,7 @@ fn gnu_timed_read_zero_timeout_preliminary_redisplay_matches_oracle() {
         .eval_str(TIMED_READ_REDISPLAY_FORM)
         .expect("evaluate the timed readers through their Lisp entry points");
     assert_eq!(
-        crate::emacs_core::print_value(&actual_neovm),
+        crate::emacs_core::print_value(&actual_neovm).into_lisp_text(),
         expected.trim_end(),
         "NeoVM timed-read redisplay ordering"
     );

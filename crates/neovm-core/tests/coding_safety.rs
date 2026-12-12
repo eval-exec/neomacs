@@ -11,7 +11,10 @@ fn shift_jis_internal_character_is_safe_without_becoming_unicode() {
                                      (and (memq 'japanese-shift-jis safe) t)
                                      (and (memq 'utf-8 safe) t)
                                      (and (memq 'utf-8-emacs safe) t)))"#).unwrap();
-    assert_eq!(format!("{result}"), "(t t t nil t)");
+    assert_eq!(
+        neovm_core::emacs_core::print_value(&result).into_lisp_text(),
+        "(t t t nil t)"
+    );
 }
 
 #[test]
@@ -30,7 +33,7 @@ fn safe_coding_lists_distinguish_raw_bytes_from_private_use_and_replacement_char
         )
         .unwrap();
     assert_eq!(
-        format!("{result}"),
+        neovm_core::emacs_core::print_value(&result).into_lisp_text(),
         "((nil nil 0 0) (t t nil nil) (t t nil nil))"
     );
 }

@@ -40,7 +40,7 @@ fn assert_gnu(test_spawn: &crate::test_utils::CanonicalTestSpawn, name: &str, fo
     let mut eval = runtime_startup_context();
     let result = eval.eval_str(form).expect("printer Lisp evaluation");
     assert_eq!(
-        crate::emacs_core::print::print_value(&result),
+        crate::emacs_core::print::print_value(&result).into_lisp_text(),
         expected.trim_end(),
         "GNU {name}"
     );

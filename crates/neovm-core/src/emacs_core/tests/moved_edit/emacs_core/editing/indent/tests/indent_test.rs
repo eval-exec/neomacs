@@ -59,7 +59,7 @@ fn current_column_and_move_to_column_treat_invisible_text_as_zero_width() {
         )
         .expect("invisible column scan");
     assert_eq!(
-        crate::emacs_core::print::print_value(&value),
+        crate::emacs_core::print::print_value(&value).into_lisp_text(),
         "((4 0 0 0 0 0 0) (10 0 10))"
     );
 }
@@ -139,7 +139,10 @@ fn backward_vertical_motion_reaches_buffer_start_with_hidden_prefix() {
         .expect("backward motion past a hidden buffer prefix");
     // GNU Emacs 31.1, src/indent.c:vmotion: reaching BEGV preserves
     // the position reached and the actual row count, even if BEGV is hidden.
-    assert_eq!(crate::emacs_core::print::print_value(&value), "(-50 1)");
+    assert_eq!(
+        crate::emacs_core::print::print_value(&value).into_lisp_text(),
+        "(-50 1)"
+    );
 }
 
 #[test]
@@ -170,7 +173,7 @@ fn backward_vertical_motion_counts_hidden_prefix_rows_with_narrowing() {
     // GNU Emacs 31.1: a partially hidden first line still occupies a row;
     // whole hidden lines do not. Narrowing changes the accessible boundary.
     assert_eq!(
-        crate::emacs_core::print::print_value(&value),
+        crate::emacs_core::print::print_value(&value).into_lisp_text(),
         "((-50 1) (-40 81) (-40 1) (-40 1) (-30 81))"
     );
 }
@@ -192,7 +195,7 @@ fn vertical_motion_skips_ellipsis_bearing_invisible_runs() {
         )
         .expect("ellipsis-bearing invisible vertical motion");
     assert_eq!(
-        crate::emacs_core::print::print_value(&value),
+        crate::emacs_core::print::print_value(&value).into_lisp_text(),
         "((1 22) (2 27))"
     );
 }
@@ -665,7 +668,10 @@ fn eval_indent_to_inserts_padding_and_returns_column() {
                    (current-column)))"#,
         )
         .expect("first indent-to");
-    assert_eq!(crate::emacs_core::print::print_value(&first), "(6 6 6)");
+    assert_eq!(
+        crate::emacs_core::print::print_value(&first).into_lisp_text(),
+        "(6 6 6)"
+    );
 
     let second = ev
         .eval_str(
@@ -675,7 +681,10 @@ fn eval_indent_to_inserts_padding_and_returns_column() {
                    (current-column)))"#,
         )
         .expect("second indent-to");
-    assert_eq!(crate::emacs_core::print::print_value(&second), "(0 5 5)");
+    assert_eq!(
+        crate::emacs_core::print::print_value(&second).into_lisp_text(),
+        "(0 5 5)"
+    );
 }
 
 #[test]
@@ -694,7 +703,7 @@ fn eval_indent_to_inherits_text_properties() {
         )
         .expect("eval");
     assert_eq!(
-        crate::emacs_core::print::print_value(&value),
+        crate::emacs_core::print::print_value(&value).into_lisp_text(),
         r#"#("abc       :tag:" 0 10 (p 1))"#
     );
 }
@@ -719,7 +728,7 @@ fn eval_move_to_column_force_inherits_text_properties_in_both_insertion_branches
         )
         .expect("move-to-column force property inheritance");
     assert_eq!(
-        crate::emacs_core::print::print_value(&value),
+        crate::emacs_core::print::print_value(&value).into_lisp_text(),
         r#"(#("x    " 0 5 (:time "STAMP")) #("x       z" 0 8 (:time "STAMP")))"#
     );
 }
@@ -742,7 +751,7 @@ fn eval_move_to_column_force_honors_category_rear_nonsticky() {
         )
         .expect("move-to-column category rear-nonsticky boundary");
     assert_eq!(
-        crate::emacs_core::print::print_value(&value),
+        crate::emacs_core::print::print_value(&value).into_lisp_text(),
         r#"("x  " t nil nil)"#
     );
 }
@@ -821,7 +830,7 @@ fn indent_for_tab_command_normalizes_leading_whitespace_at_point() {
              (list (indent-for-tab-command) (point) (append (buffer-string) nil)))"#,
         )
         .expect("eval");
-    let printed = crate::emacs_core::print::print_value(&value);
+    let printed = crate::emacs_core::print::print_value(&value).into_lisp_text();
     assert_eq!(printed, "(nil 2 (9 120))");
 }
 
@@ -840,7 +849,10 @@ fn save_restriction_restores_full_buffer_after_widen_insert() {
              (append (buffer-string) nil))"#,
         )
         .expect("eval");
-    assert_eq!(crate::emacs_core::print::print_value(&value), "(9 120)");
+    assert_eq!(
+        crate::emacs_core::print::print_value(&value).into_lisp_text(),
+        "(9 120)"
+    );
 }
 
 #[test]
@@ -856,7 +868,10 @@ fn current_column_counts_display_space_width() {
                  (list (current-column) (progn (goto-char 3) (current-column))))"#,
         )
         .expect("eval");
-    assert_eq!(crate::emacs_core::print::print_value(&v), "(7 6)");
+    assert_eq!(
+        crate::emacs_core::print::print_value(&v).into_lisp_text(),
+        "(7 6)"
+    );
 }
 
 #[test]
@@ -872,7 +887,10 @@ fn current_column_counts_display_space_align_to() {
                  (list (current-column) (progn (goto-char 2) (current-column))))"#,
         )
         .expect("eval");
-    assert_eq!(crate::emacs_core::print::print_value(&v), "(11 1)");
+    assert_eq!(
+        crate::emacs_core::print::print_value(&v).into_lisp_text(),
+        "(11 1)"
+    );
 }
 
 #[test]
@@ -888,7 +906,10 @@ fn current_column_counts_display_space_relative_width() {
                  (list (current-column) (progn (goto-char 2) (current-column))))"#,
         )
         .expect("eval");
-    assert_eq!(crate::emacs_core::print::print_value(&v), "(4 1)");
+    assert_eq!(
+        crate::emacs_core::print::print_value(&v).into_lisp_text(),
+        "(4 1)"
+    );
 }
 
 #[test]
@@ -905,7 +926,10 @@ fn current_column_counts_display_image_as_tty_placeholder() {
                  (current-column))"#,
         )
         .expect("eval");
-    assert_eq!(crate::emacs_core::print::print_value(&v), "5");
+    assert_eq!(
+        crate::emacs_core::print::print_value(&v).into_lisp_text(),
+        "5"
+    );
 }
 
 #[test]
@@ -921,7 +945,10 @@ fn current_column_counts_display_slice_as_tty_placeholder() {
                        (progn (goto-char 5) (current-column))))"#,
         )
         .expect("eval");
-    assert_eq!(crate::emacs_core::print::print_value(&v), "(4 2)");
+    assert_eq!(
+        crate::emacs_core::print::print_value(&v).into_lisp_text(),
+        "(4 2)"
+    );
 }
 
 #[test]
@@ -937,7 +964,10 @@ fn current_column_float_width_is_not_honored_but_float_align_is() {
                  (current-column))"#,
         )
         .expect("eval");
-    assert_eq!(crate::emacs_core::print::print_value(&v), "3");
+    assert_eq!(
+        crate::emacs_core::print::print_value(&v).into_lisp_text(),
+        "3"
+    );
     // GNU: a float `:align-to` IS honored -> round(7.6)=8, 8-1=7 -> col 8, c -> 9.
     let v = ev
         .eval_str(
@@ -947,7 +977,10 @@ fn current_column_float_width_is_not_honored_but_float_align_is() {
                  (current-column))"#,
         )
         .expect("eval");
-    assert_eq!(crate::emacs_core::print::print_value(&v), "9");
+    assert_eq!(
+        crate::emacs_core::print::print_value(&v).into_lisp_text(),
+        "9"
+    );
 }
 
 #[test]
@@ -965,7 +998,10 @@ fn move_to_column_stops_at_display_space_run_end() {
                  (point))"#,
         )
         .expect("eval");
-    assert_eq!(crate::emacs_core::print::print_value(&v), "3");
+    assert_eq!(
+        crate::emacs_core::print::print_value(&v).into_lisp_text(),
+        "3"
+    );
 }
 
 #[test]
@@ -981,7 +1017,10 @@ fn current_column_counts_overlay_display_string() {
                  (list (current-column) (progn (goto-char 2) (current-column))))"#,
         )
         .expect("eval");
-    assert_eq!(crate::emacs_core::print::print_value(&v), "(4 1)");
+    assert_eq!(
+        crate::emacs_core::print::print_value(&v).into_lisp_text(),
+        "(4 1)"
+    );
 }
 
 #[test]
@@ -999,7 +1038,10 @@ fn move_to_column_stops_at_overlay_display_run_end() {
                        (progn (move-to-column 5) (point))))"#,
         )
         .expect("eval");
-    assert_eq!(crate::emacs_core::print::print_value(&v), "(3 5)");
+    assert_eq!(
+        crate::emacs_core::print::print_value(&v).into_lisp_text(),
+        "(3 5)"
+    );
 }
 
 /// A per-character display scan must resolve its well-known symbol names once,

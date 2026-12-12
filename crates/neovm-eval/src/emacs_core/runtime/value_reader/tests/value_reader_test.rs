@@ -164,7 +164,7 @@ fn integer_trailing_dot_is_not_a_float() {
         "\"1000000000000000000000.\" must be a bignum integer, got {big:?}"
     );
     assert_eq!(
-        crate::emacs_core::print_value(&big),
+        crate::emacs_core::print_value(&big).into_lisp_text(),
         "1000000000000000000000"
     );
 

@@ -26,7 +26,7 @@ fn eval_printed(ctx: &mut Context, src: &str) -> String {
     let val = ctx
         .eval_str(src)
         .unwrap_or_else(|err| panic!("eval failed for `{src}`: {err:?}"));
-    print_value(&val)
+    print_value(&val).into_lisp_text()
 }
 
 /// Row 1: an opt-in parallel owner survives `(sleep-for 0.05)` while Main runs

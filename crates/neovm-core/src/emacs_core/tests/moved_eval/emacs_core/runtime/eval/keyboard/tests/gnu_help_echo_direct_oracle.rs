@@ -107,7 +107,7 @@ fn direct_help_echo_rows() -> String {
             rows.push(row);
         }
     }
-    let output = crate::emacs_core::print_value(&Value::list(rows));
+    let output = crate::emacs_core::print_value(&Value::list(rows)).into_lisp_text();
     eval.restore_specpdl_roots(roots);
     output
 }

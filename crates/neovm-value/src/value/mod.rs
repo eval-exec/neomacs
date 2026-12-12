@@ -14,7 +14,6 @@
 use malachite::integer::Integer;
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
-use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::str::FromStr;
 use std::sync::OnceLock;
@@ -610,6 +609,39 @@ fn string_text_prop_plist_put(plist: &mut Vec<(Value, Value)>, key: Value, value
     // order. Appending (not prepending) makes `text-properties-at` on a read
     // `#("..." S E (k1 v1 k2 v2 ...))` return `(k1 v1 k2 v2 ...)` like GNU.
     plist.push((key, value));
+}
+
+pub fn first_string_text_property_runs(
+    value: Value,
+    max_runs: usize,
+) -> Option<Vec<StringTextPropertyRun>> {
+    if max_runs == 0 {
+        return None;
+    }
+    let table = string_text_props(value)?;
+    if table.is_empty() {
+        return None;
+    }
+    let mut runs = Vec::new();
+    for interval in table.intervals_prefix(max_runs) {
+        if interval.properties.is_empty() {
+            continue;
+        }
+        let mut plist_items = Vec::new();
+        for (key, val) in interval.ordered_properties() {
+            plist_items.push(key);
+            plist_items.push(*val);
+        }
+        runs.push(StringTextPropertyRun {
+            start: interval.start,
+            end: interval.end,
+            plist: Value::list(plist_items),
+        });
+        if runs.len() == max_runs {
+            break;
+        }
+    }
+    if runs.is_empty() { None } else { Some(runs) }
 }
 
 pub fn get_string_text_properties_for_value(value: Value) -> Option<Vec<StringTextPropertyRun>> {
@@ -1730,6 +1762,26 @@ impl HashTableStorage {
             }
         }
         keyed.into_iter().flatten().collect()
+    }
+
+    /// The first `limit` live entries in slot order.
+    ///
+    /// Diagnostic rendering stops after a handful of children. Walking `slots`
+    /// avoids the full index allocation of [`Self::keyed_entries_in_slot_order`].
+    pub fn first_live_entries_in_slot_order(&self, limit: usize) -> Vec<&HashTableEntry> {
+        let mut out = Vec::new();
+        if limit == 0 {
+            return out;
+        }
+        for slot in &self.slots {
+            if let Some(entry) = slot.as_ref() {
+                out.push(entry);
+                if out.len() == limit {
+                    break;
+                }
+            }
+        }
+        out
     }
 
     /// Remove every entry `keep(key, value)` rejects, in index order (the
@@ -4391,6 +4443,40 @@ impl TaggedValue {
         Some(slots)
     }
 
+    /// The first `cap` GNU-readable char-table slots, in the same order as
+    /// [`Self::char_table_external_slots`]. Stops before copying the tail.
+    pub fn char_table_external_slots_prefix(self, cap: usize) -> Option<Vec<Value>> {
+        if cap == 0 {
+            return Some(Vec::new());
+        }
+        let table = self.as_char_table_obj()?;
+        let mut slots = Vec::with_capacity(cap);
+        for value in [
+            table.defalt.get(),
+            table.parent.get(),
+            table.purpose.get(),
+            table.ascii.get(),
+        ] {
+            slots.push(value);
+            if slots.len() == cap {
+                return Some(slots);
+            }
+        }
+        for cell in table.contents.iter() {
+            slots.push(cell.get());
+            if slots.len() == cap {
+                return Some(slots);
+            }
+        }
+        for extra in table.extras.iter() {
+            slots.push(*extra);
+            if slots.len() == cap {
+                return Some(slots);
+            }
+        }
+        Some(slots)
+    }
+
     /// Get record elements.
     ///
     /// Tied to this `Value` place. A later collection does not conflict with
@@ -6608,247 +6694,13 @@ fn list_length_checked(value: Value) -> Option<usize> {
 const LIST_LENGTH_SHORT_LIMIT: usize = 16;
 
 // ---------------------------------------------------------------------------
-// Display
+// No Display
 // ---------------------------------------------------------------------------
-
-impl fmt::Display for TaggedValue {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        display_hook::format_value(self, f)
-    }
-}
-
-/// One-time formatting table for `Display for TaggedValue`.
-///
-/// `TaggedValue` moves to the value crate while the Lisp printer (and the
-/// symbol names and signal payloads it reads) stays in `neovm-core`. The
-/// upper crate installs its one formatting algorithm through this typed
-/// table at the two install seams, evaluator construction and image restore;
-/// until then `Display` renders the distinguishable placeholder `<Value>`
-/// and never panics. No print logic crosses the boundary, only this function
-/// pointer.
-///
-/// Seal (PC2): the table field is private and the only constructor is
-/// [`ValueDisplayFormatter::new`]; installing is `unsafe` with the seam
-/// contract; re-installing the same table is idempotent, while a different
-/// table is refused with [`DisplayFormatterInstallError`] instead of being
-/// ignored. Exactly two production sites install it, `Context::new_inner`
-/// and `Context::from_dump`, enforced by
-/// `architecture_value_display_hook_guard_test`.
-pub mod display_hook {
-    use super::TaggedValue;
-    use std::fmt::{self, Formatter};
-    use std::ptr::fn_addr_eq;
-    use std::sync::OnceLock;
-
-    /// The evaluator's `TaggedValue` formatting algorithm.
-    ///
-    /// The field is private so a table can only be built through
-    /// [`ValueDisplayFormatter::new`]; forging one around an arbitrary
-    /// function is a compile error.
-    #[derive(Clone, Copy)]
-    pub struct ValueDisplayFormatter {
-        fmt: fn(&TaggedValue, &mut Formatter<'_>) -> fmt::Result,
-    }
-
-    impl ValueDisplayFormatter {
-        /// Build the table around the upper printer's algorithm.
-        pub const fn new(fmt: fn(&TaggedValue, &mut Formatter<'_>) -> fmt::Result) -> Self {
-            Self { fmt }
-        }
-
-        #[inline]
-        fn format(&self, value: &TaggedValue, f: &mut Formatter<'_>) -> fmt::Result {
-            (self.fmt)(value, f)
-        }
-    }
-
-    /// Why an install was refused.
-    ///
-    /// A different table can only come from a second, conflicting installer,
-    /// which the unsafe install contract forbids. The first table stays in
-    /// effect and the caller must treat the refusal as an error rather than
-    /// ignore it.
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    pub enum DisplayFormatterInstallError {
-        /// A different formatting table already owns the slot.
-        DifferentTable,
-    }
-
-    static VALUE_DISPLAY_FORMATTER: OnceLock<ValueDisplayFormatter> = OnceLock::new();
-
-    /// Install the evaluator's formatter.
-    ///
-    /// Re-installing the same table is idempotent (every `Context`
-    /// construction and every image restore calls it); a different table is
-    /// refused.
-    ///
-    /// # Safety
-    ///
-    /// The caller must be one of the two one-time install seams, evaluator
-    /// construction (`Context::new_inner`) or image restore
-    /// (`Context::from_dump`). The formatter must not call
-    /// `Display for TaggedValue` (it would recurse); the upper printer
-    /// satisfies that because it formats through `print_value`.
-    pub unsafe fn install_value_display_formatter(
-        formatter: ValueDisplayFormatter,
-    ) -> Result<(), DisplayFormatterInstallError> {
-        install_once(&VALUE_DISPLAY_FORMATTER, formatter)
-    }
-
-    /// Install into `slot`: the same table is idempotent, a different one is
-    /// refused. Split out so the refusal path is testable without touching
-    /// the process-global table.
-    fn install_once(
-        slot: &OnceLock<ValueDisplayFormatter>,
-        formatter: ValueDisplayFormatter,
-    ) -> Result<(), DisplayFormatterInstallError> {
-        // `OnceLock::set` hands back the *offered* table on failure, not the
-        // installed one, so the installed table is read from the cell.
-        if let Some(existing) = slot.get() {
-            return if fn_addr_eq(existing.fmt, formatter.fmt) {
-                Ok(())
-            } else {
-                Err(DisplayFormatterInstallError::DifferentTable)
-            };
-        }
-        match slot.set(formatter) {
-            Ok(()) => Ok(()),
-            // Lost a race with another installer: accept only the same table.
-            Err(_) => match slot.get() {
-                Some(existing) if fn_addr_eq(existing.fmt, formatter.fmt) => Ok(()),
-                _ => Err(DisplayFormatterInstallError::DifferentTable),
-            },
-        }
-    }
-
-    /// Whether an evaluator has installed the formatter. Read-only
-    /// observation for the install-seam tests; the hook never goes away.
-    #[inline]
-    pub fn value_display_formatter_installed() -> bool {
-        VALUE_DISPLAY_FORMATTER.get().is_some()
-    }
-
-    /// Format `value` for `Display`: the installed table when there is one,
-    /// the signed placeholder `<Value>` before any evaluator exists.
-    #[inline]
-    pub(super) fn format_value(value: &TaggedValue, f: &mut Formatter<'_>) -> fmt::Result {
-        format_with(value, f, VALUE_DISPLAY_FORMATTER.get())
-    }
-
-    /// Format with an explicitly supplied table so the placeholder and the
-    /// delegation branch are both testable without process-global state.
-    fn format_with(
-        value: &TaggedValue,
-        f: &mut Formatter<'_>,
-        table: Option<&ValueDisplayFormatter>,
-    ) -> fmt::Result {
-        match table {
-            Some(table) => table.format(value, f),
-            None => f.write_str("<Value>"),
-        }
-    }
-
-    #[cfg(test)]
-    mod tests {
-        use super::super::Value;
-        use super::{
-            DisplayFormatterInstallError, ValueDisplayFormatter, format_with, install_once,
-        };
-        use std::fmt::{self, Formatter};
-        use std::sync::OnceLock;
-
-        struct Probe<'a> {
-            value: &'a Value,
-            table: Option<&'a ValueDisplayFormatter>,
-        }
-
-        impl fmt::Display for Probe<'_> {
-            fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
-                format_with(self.value, formatter, self.table)
-            }
-        }
-
-        fn hooked(_value: &Value, formatter: &mut Formatter<'_>) -> fmt::Result {
-            formatter.write_str("HOOKED")
-        }
-
-        fn other(_value: &Value, formatter: &mut Formatter<'_>) -> fmt::Result {
-            formatter.write_str("OTHER")
-        }
-
-        #[test]
-        fn uninstalled_fallback_is_the_signed_placeholder() {
-            assert_eq!(
-                format!(
-                    "{}",
-                    Probe {
-                        value: &Value::NIL,
-                        table: None
-                    }
-                ),
-                "<Value>"
-            );
-        }
-
-        #[test]
-        fn installed_table_receives_the_value_and_formatter() {
-            let table = ValueDisplayFormatter::new(hooked);
-            assert_eq!(
-                format!(
-                    "{}",
-                    Probe {
-                        value: &Value::NIL,
-                        table: Some(&table)
-                    }
-                ),
-                "HOOKED"
-            );
-        }
-
-        #[test]
-        fn distinct_formatters_have_distinct_addresses() {
-            let first: fn(&Value, &mut Formatter<'_>) -> fmt::Result = hooked;
-            let second: fn(&Value, &mut Formatter<'_>) -> fmt::Result = other;
-            assert!(
-                !std::ptr::fn_addr_eq(first, second),
-                "the refusal test needs distinct formatters: first={:p} second={:p}",
-                first as *const (),
-                second as *const ()
-            );
-        }
-
-        #[test]
-        fn reinstalling_the_same_table_is_idempotent() {
-            let slot = OnceLock::new();
-            let table = ValueDisplayFormatter::new(hooked);
-            assert_eq!(install_once(&slot, table), Ok(()));
-            assert_eq!(install_once(&slot, table), Ok(()));
-        }
-
-        #[test]
-        fn a_different_table_is_refused_and_the_first_one_stays() {
-            let slot = OnceLock::new();
-            assert_eq!(
-                install_once(&slot, ValueDisplayFormatter::new(hooked)),
-                Ok(())
-            );
-            assert_eq!(
-                install_once(&slot, ValueDisplayFormatter::new(other)),
-                Err(DisplayFormatterInstallError::DifferentTable)
-            );
-            assert_eq!(
-                format!(
-                    "{}",
-                    Probe {
-                        value: &Value::NIL,
-                        table: slot.get()
-                    }
-                ),
-                "HOOKED"
-            );
-        }
-    }
-}
+//
+// `TaggedValue` does not implement `Display` or `ToString`. A format string
+// must not choose a printer. Lisp-visible text calls the Lisp printer
+// (`print_value` and its `*_with_eval` siblings). Logs call `diagnostic_repr`.
+// Nothing in this crate formats a value through `{}`.
 
 // ---------------------------------------------------------------------------
 // Flat cons-alist lexical environment helpers

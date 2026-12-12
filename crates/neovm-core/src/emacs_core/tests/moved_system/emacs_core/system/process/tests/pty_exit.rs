@@ -82,7 +82,7 @@ fn assert_complete_output_before_finished(eval: &mut Context, id: ProcessId) {
     let mut options = neovm_eval::emacs_core::print::PrintOptions::default();
     options.print_escape_newlines = true;
     assert_eq!(
-        neovm_eval::emacs_core::print::print_value_with_options(&result, options),
+        neovm_eval::emacs_core::print::print_value_with_options(&result, options).into_lisp_text(),
         r#"(exit "process-output\n\nProcess pty-exit-drain finished\n")"#,
         "exit publication must follow the final master read, including EINTR"
     );

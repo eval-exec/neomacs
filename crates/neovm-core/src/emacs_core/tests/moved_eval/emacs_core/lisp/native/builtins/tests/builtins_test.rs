@@ -5198,7 +5198,8 @@ fn buffer_undo_designators_match_deleted_and_missing_buffer_semantics() {
     assert_eq!(
         crate::emacs_core::print::print_value(
             &eval.eval_str("(fboundp 'buffer-disable-undo)").unwrap()
-        ),
+        )
+        .into_lisp_text(),
         "nil",
     );
 
@@ -12415,7 +12416,7 @@ fn defined_fringe_bitmap_can_receive_face_until_destroyed() {
     // built-in bitmaps. The `set-fringe-bitmap-face`/`destroy-fringe-bitmap`
     // calls still return nil, and `'fringe` is cleared after destroy.
     assert_eq!(
-        crate::emacs_core::print::print_value(&result),
+        crate::emacs_core::print::print_value(&result).into_lisp_text(),
         "(25 nil nil nil)"
     );
 
@@ -12430,7 +12431,7 @@ fn defined_fringe_bitmap_can_receive_face_until_destroyed() {
         FlowKind::Signal(sig) => {
             assert_eq!(sig.symbol_name(), "error");
             assert_eq!(
-                crate::emacs_core::print::print_value(&sig.data[0]),
+                crate::emacs_core::print::print_value(&sig.data[0]).into_lisp_text(),
                 "\"Undefined fringe bitmap\""
             );
         }
@@ -15174,8 +15175,11 @@ fn native_add_to_log_coalesces_without_changing_the_echo_area() {
     let mut eval = crate::test_utils::new_context();
     eval.set_variable("noninteractive", Value::NIL);
 
-    eval.add_to_log("Invalid face reference: missing-face");
-    eval.add_to_log("Invalid face reference: missing-face");
+    for _ in 0..2 {
+        let value = Value::string("Invalid face reference: missing-face");
+        let text = eval.lisp_string(value).cloned().expect("fresh Lisp string");
+        eval.add_to_log_lisp_string(&text);
+    }
 
     let messages_id = eval
         .edit
@@ -16840,7 +16844,7 @@ fn user_error_signals_user_error_symbol_and_formatted_message() {
     let result = eval
         .eval_str(r#"(condition-case err (user-error "oops %s" "now") (user-error err))"#)
         .expect("eval");
-    let printed = crate::emacs_core::print::print_value(&result);
+    let printed = crate::emacs_core::print::print_value(&result).into_lisp_text();
     assert_eq!(printed, "(user-error \"oops now\")");
 }
 
@@ -16852,7 +16856,7 @@ fn user_error_requires_message_argument() {
     let result = eval
         .eval_str(r#"(condition-case err (user-error) (error (car err)))"#)
         .expect("eval");
-    let printed = crate::emacs_core::print::print_value(&result);
+    let printed = crate::emacs_core::print::print_value(&result).into_lisp_text();
     assert_eq!(printed, "wrong-number-of-arguments");
 }
 

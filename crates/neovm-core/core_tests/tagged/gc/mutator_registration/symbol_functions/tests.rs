@@ -263,7 +263,10 @@ fn primitive(kind: PlainSymbolBacking, op: FunctionOpKind) {
             FunctionOpKind::CallBegin => (value_from_raw_bits(answer), oracle()[3]),
             _ => unreachable!(),
         };
-        assert_eq!(crate::emacs_core::print_value(&value), expected);
+        assert_eq!(
+            crate::emacs_core::print_value(&value).into_lisp_text(),
+            expected
+        );
     })
     .expect("C4 primitive twin after independent clean teardown");
 }
@@ -357,7 +360,8 @@ fn p3sym_c4_function_empty_and_unbound_are_nil() {
                 assert_eq!(
                     crate::emacs_core::print_value(&value_from_raw_bits(
                         homes.dst.word_for_test(run)
-                    )),
+                    ))
+                    .into_lisp_text(),
                     expected
                 );
             })
@@ -466,6 +470,7 @@ fn p3sym_c4_fset_noop_and_two_symbol_clock() {
                         .cons_cdr_unobserved()
                         .cons_car_unobserved(),
                 )
+                .into_lisp_text()
             };
             let a = literal(homes.dst.word_for_test(run));
             run.sym_function_into(&handles[1], &mut homes.dst).unwrap();
@@ -496,7 +501,8 @@ fn p3sym_c4_fset_nil_distinguishes_empty_and_explicit_unbound() {
                 assert_eq!(
                     crate::emacs_core::print_value(&value_from_raw_bits(
                         homes.dst.word_for_test(run)
-                    )),
+                    ))
+                    .into_lisp_text(),
                     oracle()[18].split_whitespace().nth(1).unwrap()
                 );
                 run.sym_fset_into(&handles[0], &nil, &mut homes.dst)
@@ -608,7 +614,7 @@ fn p3sym_c4_fmakunbound_transitions_and_exact_identity() {
                 let identity =
                     homes.dst.word_for_test(run) == Value::from_sym_id(homes.symbol).bits();
                 assert_eq!(
-                    crate::emacs_core::print_value(&Value::bool_val(identity)),
+                    crate::emacs_core::print_value(&Value::bool_val(identity)).into_lisp_text(),
                     oracle()[2]
                 );
                 let after = run.function_facts_for_test(&handles[0]).unwrap();
@@ -626,7 +632,8 @@ fn p3sym_c4_fmakunbound_transitions_and_exact_identity() {
                 assert_eq!(
                     crate::emacs_core::print_value(&value_from_raw_bits(
                         homes.cache.word_for_test(run)
-                    )),
+                    ))
+                    .into_lisp_text(),
                     nil
                 );
                 run.sym_fmakunbound_into(&handles[0], &mut homes.dst)

@@ -57,7 +57,8 @@ pub fn effect_name_from_lisp(
         .filter(|name| !name.starts_with(':'))
         .ok_or_else(|| {
             EffectProfileError::new(format!(
-                "effect names must be non-keyword symbols, got {value}"
+                "effect names must be non-keyword symbols, got {}",
+                neovm_eval::emacs_core::print::diagnostic_repr(&value)
             ))
         })?;
     scope.validate(name)?;
@@ -129,7 +130,8 @@ fn property_name_from_lisp(value: Value) -> Result<String, EffectProfileError> {
         .map(str::to_owned)
         .ok_or_else(|| {
             EffectProfileError::new(format!(
-                "effect property names must be keywords, got {value}"
+                "effect property names must be keywords, got {}",
+                neovm_eval::emacs_core::print::diagnostic_repr(&value)
             ))
         })
 }
@@ -164,6 +166,7 @@ fn effect_value_from_lisp(value: Value) -> Result<EffectValue, EffectProfileErro
             .map(EffectValue::List);
     }
     Err(EffectProfileError::new(format!(
-        "unsupported effect value {value}"
+        "unsupported effect value {}",
+        neovm_eval::emacs_core::print::diagnostic_repr(&value)
     )))
 }

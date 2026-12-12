@@ -131,7 +131,7 @@ fn abandoned_admission_is_inert_and_retained_until_quiescent_drain() {
     });
     owner.gc_collect_exact();
     assert_eq!(
-        print_value(&graph),
+        print_value(&graph).into_lisp_text(),
         "\"abandoned roots survive collection without materialization\""
     );
     owner.with_green_runtime(|runtime| {
@@ -201,7 +201,7 @@ fn refused_park_abandons_initial_request_before_any_native_or_owner_execution() 
         assert_eq!(signal.symbol_name(), "error");
         assert_eq!(signal.data.len(), 1);
         assert_eq!(
-            print_value(&signal.data[0]),
+            print_value(&signal.data[0]).into_lisp_text(),
             "\"Cannot switch threads while garbage collection is inhibited\""
         );
         assert_eq!(std::thread::current().id(), original_os);
@@ -220,7 +220,8 @@ fn refused_park_abandons_initial_request_before_any_native_or_owner_execution() 
             &main
                 .eval_str("(thread-join (make-thread (lambda () 71)))")
                 .unwrap()
-        ),
+        )
+        .into_lisp_text(),
         "71"
     );
 }

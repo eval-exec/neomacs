@@ -31,7 +31,7 @@ fn eval_ok(eval: &mut Context, src: &str) -> Value {
 
 fn printed(eval: &mut Context, src: &str) -> String {
     let value = eval_ok(eval, src);
-    print_value(&value)
+    print_value(&value).into_lisp_text()
 }
 
 fn count(eval: &Context, event: CconvMemoEvent) -> u64 {
@@ -663,7 +663,10 @@ fn trusted_set_audit_pins_the_dumped_byte_code() {
     ] {
         assert!(cell_ids.iter().any(|id| *id == intern(subr)), "{subr}");
     }
-    assert_eq!(print_value(&cconv_trusted_empty_env_for_test(&eval)), "(t)");
+    assert_eq!(
+        print_value(&cconv_trusted_empty_env_for_test(&eval)).into_lisp_text(),
+        "(t)"
+    );
 }
 
 #[test]

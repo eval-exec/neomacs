@@ -68,7 +68,7 @@ fn custom_hash_test_names_preserve_raw_bytes_escaping_and_symbol_identity() {
             })
             .collect(),
     );
-    assert_eq!(print_value(&actual), expected.trim_end());
+    assert_eq!(print_value(&actual).into_lisp_text(), expected.trim_end());
 }
 
 fn gnu_expectation(test_spawn: &crate::test_utils::CanonicalTestSpawn) -> String {

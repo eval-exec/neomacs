@@ -28,7 +28,7 @@ const BOUND: Duration = Duration::from_secs(30);
 
 fn eval(ev: &mut Context, src: &str) -> String {
     match ev.eval_str(src) {
-        Ok(value) => print_value(&value),
+        Ok(value) => print_value(&value).into_lisp_text(),
         Err(error) => format!("ERR {error:?}"),
     }
 }
@@ -716,7 +716,8 @@ fn l67b_b4_parked_world_seat_roots_survive_group_collect_and_garbage_reclaims() 
                     // can reuse `garbage`'s freed cons slot.
                     let survivor_alive = ctx.tagged_heap.owns_heap_value_for_test(ctx.lexenv);
                     let garbage_alive = ctx.tagged_heap.owns_heap_value_for_test(garbage);
-                    let survivor_printed = survivor_alive.then(|| print_value(&ctx.lexenv));
+                    let survivor_printed =
+                        survivor_alive.then(|| print_value(&ctx.lexenv).into_lisp_text());
                     assert_eq!(
                         eval(&mut ctx, "l67b-b4-pre-freeze"),
                         "(10 . 20)",
@@ -902,7 +903,8 @@ fn l67b_b4_parked_owner_slab_binding_survives_group_collect() {
                     };
                     let survivor_alive = ctx.tagged_heap.owns_heap_value_for_test(bound_after);
                     let garbage_alive = ctx.tagged_heap.owns_heap_value_for_test(garbage);
-                    let survivor_printed = survivor_alive.then(|| print_value(&bound_after));
+                    let survivor_printed =
+                        survivor_alive.then(|| print_value(&bound_after).into_lisp_text());
                     assert_eq!(
                         eval(&mut ctx, "l67b-b4-pre-freeze"),
                         "(10 . 20)",
@@ -1693,7 +1695,7 @@ fn l67b_b43_lisp_cons_reaching_maybe_gc_while_entry0_frozen() {
                                        l67b-b43-keep)",
                                 )
                                 .expect("in-turn Lisp consing reaching maybe_gc must succeed");
-                            assert_eq!(print_value(&val), "(777 . 888)");
+                            assert_eq!(print_value(&val).into_lisp_text(), "(777 . 888)");
                             assert_eq!(eval(&mut main, "l67b-b43-keep"), "(777 . 888)");
                             assert_eq!(eval(&mut main, "l67b-b43-after"), "1");
                             assert_eq!(eval(&mut main, "l67b-b4-pre-freeze"), "(10 . 20)");

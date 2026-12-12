@@ -473,7 +473,7 @@ fn opt_licm_native_scalar_hoist_preserves_compiler_only_cons_across_255_510_gc()
         0,
     );
     let cell_expected = tier0(&mut ctx, &cell_control, &[]).unwrap();
-    let expected_text = print_value(&cell_expected);
+    let expected_text = print_value(&cell_expected).into_lisp_text();
     let _cell_expected = Roots::new(&[cell_expected]);
     let original_plan = selected_reps(licm_prepared(&source));
     let original_native = lower(&source, &original_plan);
@@ -552,7 +552,7 @@ fn opt_licm_native_scalar_hoist_preserves_compiler_only_cons_across_255_510_gc()
         let start = (ctx.gc_count, ctx.tagged_heap.gc_collections());
         let expected = reference_ok(&mut ctx, &baseline_plan, &args);
         let _expected = Roots::new(&[expected]);
-        assert_eq!(print_value(&expected), expected_text);
+        assert_eq!(print_value(&expected).into_lisp_text(), expected_text);
         assert_eq!(ctx.gc_count - start.0, (n / 255) as u64);
         assert_eq!(
             ctx.tagged_heap.gc_collections() - start.1,
@@ -562,7 +562,10 @@ fn opt_licm_native_scalar_hoist_preserves_compiler_only_cons_across_255_510_gc()
         reset_bytecode_branch_poll_count();
         let actual = native_ok(&mut ctx, &baseline, &args);
         let _actual = Roots::new(&[actual]);
-        assert_eq!(print_value(&actual), print_value(&expected));
+        assert_eq!(
+            print_value(&actual).into_lisp_text(),
+            print_value(&expected).into_lisp_text()
+        );
         assert_eq!(ctx.gc_count - start.0, (n / 255) as u64);
         assert_eq!(
             ctx.tagged_heap.gc_collections() - start.1,
@@ -582,7 +585,7 @@ fn opt_licm_native_scalar_hoist_preserves_compiler_only_cons_across_255_510_gc()
         reset_bytecode_branch_poll_count();
         let actual = native_ok(&mut ctx, &candidate, &args);
         let _actual = Roots::new(&[actual]);
-        assert_eq!(print_value(&actual), expected_text);
+        assert_eq!(print_value(&actual).into_lisp_text(), expected_text);
         assert_eq!(ctx.gc_count - start.0, (n / 255) as u64);
         assert_eq!(
             ctx.tagged_heap.gc_collections() - start.1,
@@ -595,7 +598,7 @@ fn opt_licm_native_scalar_hoist_preserves_compiler_only_cons_across_255_510_gc()
         let start = (ctx.gc_count, ctx.tagged_heap.gc_collections());
         let observed = reference_ok(&mut ctx, &candidate_plan, &args);
         let _observed = Roots::new(&[observed]);
-        assert_eq!(print_value(&observed), expected_text);
+        assert_eq!(print_value(&observed).into_lisp_text(), expected_text);
         assert_eq!(ctx.gc_count - start.0, (n / 255) as u64);
         assert_eq!(
             ctx.tagged_heap.gc_collections() - start.1,

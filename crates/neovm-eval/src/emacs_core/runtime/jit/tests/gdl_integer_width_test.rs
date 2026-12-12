@@ -49,7 +49,8 @@ fn gdl_integer_width_native_signal_roots_operands_through_collecting_hook() {
             .eval_str("(cons (expt 2 100) (1+ (expt 2 99)))")
             .expect("machine-width-floor operands");
         let args = [operands.cons_car(), operands.cons_cdr()];
-        let expected = args.map(|value| crate::emacs_core::print::print_value(&value));
+        let expected =
+            args.map(|value| crate::emacs_core::print::print_value(&value).into_lisp_text());
         let ctx_ptr = &mut eval as *mut Context as *mut u8;
         assert_eq!(
             unsafe { leaf.call(ctx_ptr, &args) },
@@ -78,7 +79,10 @@ fn gdl_integer_width_native_signal_roots_operands_through_collecting_hook() {
             );
             // Check ownership before reading the payload: a missing root is a
             // deterministic assertion failure, never a read of freed storage.
-            assert_eq!(crate::emacs_core::print::print_value(&value), expected);
+            assert_eq!(
+                crate::emacs_core::print::print_value(&value).into_lisp_text(),
+                expected
+            );
         }
     }
 }

@@ -663,7 +663,7 @@ fn hosted() -> Context {
 
 fn eval(ctx: &mut Context, form: &str) -> String {
     match ctx.eval_str(form) {
-        Ok(value) => print_value(&value),
+        Ok(value) => print_value(&value).into_lisp_text(),
         Err(error) => format!("ERR {error:?}"),
     }
 }

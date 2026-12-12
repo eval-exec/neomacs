@@ -11,7 +11,11 @@ fn check(source: &str, expected: &str) {
             ItuTrigger::Call1,
         );
         let result = context.eval_str(source).expect("GNU binding policy form");
-        assert_eq!(print_value(&result), expected, "itu {mode:?}");
+        assert_eq!(
+            print_value(&result).into_lisp_text(),
+            expected,
+            "itu {mode:?}"
+        );
     }
 }
 

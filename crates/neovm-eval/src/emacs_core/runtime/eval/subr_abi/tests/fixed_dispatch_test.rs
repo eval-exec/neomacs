@@ -37,7 +37,11 @@ fn fixed_dispatch_legacy_source_funcall_apply_and_callback_slots() {
             "(apply 'fixed-dispatch-legacy-operands '(42))",
         ] {
             let result = ctx.eval_str(form).expect("valid optional native call");
-            assert_eq!(print_value(&result), "(42 nil nil)", "{form}");
+            assert_eq!(
+                print_value(&result).into_lisp_text(),
+                "(42 nil nil)",
+                "{form}"
+            );
         }
         let subr = ctx
             .obarray()
@@ -54,7 +58,7 @@ fn fixed_dispatch_legacy_source_funcall_apply_and_callback_slots() {
                 Value::fixnum(42),
             )
             .expect("valid cached Rust callback");
-        assert_eq!(print_value(&result), "(42 nil nil)");
+        assert_eq!(print_value(&result).into_lisp_text(), "(42 nil nil)");
     }
 }
 
@@ -85,11 +89,11 @@ fn fixed_dispatch_freezes_width_before_argument_registration() {
     let result = ctx
         .eval_str("(fixed-dispatch-frozen-width (fixed-dispatch-replace-width))")
         .expect("the already resolved native function runs");
-    assert_eq!(print_value(&result), "(42 nil nil)");
+    assert_eq!(print_value(&result).into_lisp_text(), "(42 nil nil)");
     let next = ctx
         .eval_str("(fixed-dispatch-frozen-width 7)")
         .expect("the following call sees the replacement MANY entry");
-    assert_eq!(print_value(&next), "(7)");
+    assert_eq!(print_value(&next).into_lisp_text(), "(7)");
 }
 
 fn collect_live_suffix_after_gc(ctx: &mut Context, args: Vec<Value>) -> EvalResult {
@@ -132,5 +136,5 @@ fn fixed_dispatch_live_suffix_survives_exact_gc_beyond_visible_frame() {
         )
         .expect("the live extra slot stays rooted during native reentry");
     assert!(ctx.gc_count > before);
-    assert_eq!(print_value(&result), "(42 (71) nil)");
+    assert_eq!(print_value(&result).into_lisp_text(), "(42 (71) nil)");
 }

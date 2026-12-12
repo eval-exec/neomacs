@@ -26,11 +26,13 @@ fn primitive_undo_is_lisp_only_like_gnu() {
     // `primitive-undo' does not (GNU has no C version).
     let mut bare = crate::test_utils::new_context();
     assert_eq!(
-        crate::emacs_core::print::print_value(&bare.eval_str("(fboundp 'undo-boundary)").unwrap()),
+        crate::emacs_core::print::print_value(&bare.eval_str("(fboundp 'undo-boundary)").unwrap())
+            .into_lisp_text(),
         "t"
     );
     assert_eq!(
-        crate::emacs_core::print::print_value(&bare.eval_str("(fboundp 'primitive-undo)").unwrap()),
+        crate::emacs_core::print::print_value(&bare.eval_str("(fboundp 'primitive-undo)").unwrap())
+            .into_lisp_text(),
         "nil"
     );
     drop(bare);
@@ -675,7 +677,10 @@ fn a_minibuffer_read_adds_no_undo_boundary_to_previously_changed_buffers() {
         )
         .expect("minibuffer read should finish");
 
-    assert_eq!(format!("{result}"), "(0 2)");
+    assert_eq!(
+        crate::emacs_core::print::print_value(&result).into_lisp_text(),
+        "(0 2)"
+    );
 }
 
 /// GNU's first-change entry is `(t . VISITED-FILE-MODTIME)`, not a constant:
@@ -729,7 +734,8 @@ fn first_change_marker_records_the_visited_file_modtime_like_gnu() {
                                    (visited-file-modtime))))"#,
         file.to_string_lossy()
     );
-    let rendered = crate::emacs_core::print::print_value(&eval.eval_str(&form).expect("eval"));
+    let rendered = crate::emacs_core::print::print_value(&eval.eval_str(&form).expect("eval"))
+        .into_lisp_text();
     assert!(
         rendered.ends_with(":matches t)"),
         "the first-change datum must be the buffer's visited-file modtime: {rendered}"
@@ -782,7 +788,8 @@ fn first_change_in_an_indirect_buffer_records_its_base_buffers_modtime() {
              (insert "X")
              (list :recorded (cdr (assq t buffer-undo-list))
                    :own-modtime (visited-file-modtime)))"#;
-    let rendered = crate::emacs_core::print::print_value(&eval.eval_str(form).expect("eval"));
+    let rendered =
+        crate::emacs_core::print::print_value(&eval.eval_str(form).expect("eval")).into_lisp_text();
     assert_eq!(
         rendered, "(:recorded (25000 1000 0 0) :own-modtime (1 2 3 0))",
         "the first-change entry must hold the BASE buffer's modtime, not the \
@@ -812,7 +819,8 @@ fn a_visited_file_that_does_not_exist_records_minus_one() {
              (list :own-modtime (visited-file-modtime)
                    :recorded (cdr (assq t buffer-undo-list))
                    :verify (verify-visited-file-modtime (current-buffer))))"#;
-    let rendered = crate::emacs_core::print::print_value(&eval.eval_str(form).expect("eval"));
+    let rendered =
+        crate::emacs_core::print::print_value(&eval.eval_str(form).expect("eval")).into_lisp_text();
     assert_eq!(
         rendered, "(:own-modtime -1 :recorded -1 :verify t)",
         "a nonexistent visited file is GNU's -1 modtime, and it still verifies \
@@ -875,7 +883,8 @@ fn record_point_runs_before_the_first_change_sentinel_like_gnu() {
                    :length (length buffer-undo-list)))"#,
         file.to_string_lossy()
     );
-    let rendered = crate::emacs_core::print::print_value(&eval.eval_str(&form).expect("eval"));
+    let rendered = crate::emacs_core::print::print_value(&eval.eval_str(&form).expect("eval"))
+        .into_lisp_text();
     assert_eq!(
         rendered, "(:newest (7 . 8) :point-entry 1 :first-change t :length 3)",
         "the point entry belongs between the change and the first-change sentinel"
@@ -1126,7 +1135,7 @@ fn gc_consults_undo_outer_limit_function_with_the_buffer_current() {
         .eval_str("neo-undo-outer-calls")
         .expect("calls recorded");
     assert_eq!(
-        crate::emacs_core::print::print_value(&calls),
+        crate::emacs_core::print::print_value(&calls).into_lisp_text(),
         r#"((64 . "E"))"#
     );
     assert_eq!(printed_undo_list(&mut eval, "E"), "((1 . 6) (t . 0))");
@@ -1390,7 +1399,7 @@ fn undo_boundary_records_its_cause_only_on_the_path_gnu_takes() {
 /// `Context` (whose default `buffer-undo-list` is nil = enabled).
 fn undo_list_after(eval: &mut crate::emacs_core::eval::Context) -> String {
     let value = eval.eval_str("buffer-undo-list").expect("buffer-undo-list");
-    crate::emacs_core::print::print_value(&value)
+    crate::emacs_core::print::print_value(&value).into_lisp_text()
 }
 
 /// Full-runtime helper: the three pins below need the real command loop,
@@ -1444,7 +1453,7 @@ fn printed_undo_list(eval: &mut Context, name: &str) -> String {
             r#"(buffer-local-value 'buffer-undo-list (get-buffer "{name}"))"#
         ))
         .expect("read buffer-undo-list");
-    crate::emacs_core::print::print_value(&value)
+    crate::emacs_core::print::print_value(&value).into_lisp_text()
 }
 
 fn undo_list_length(eval: &mut Context, name: &str) -> i64 {

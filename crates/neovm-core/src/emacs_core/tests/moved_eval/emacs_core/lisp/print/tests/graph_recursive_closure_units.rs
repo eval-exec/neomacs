@@ -158,7 +158,10 @@ fn recursive_closure_slots_keep_enclosing_string_and_byte_traversal_prefixes() {
     .into_iter()
     .zip(&expected[..3])
     {
-        assert_eq!(print_value(&value).as_bytes(), expected.as_slice());
+        assert_eq!(
+            print_value(&value).into_lisp_text().as_bytes(),
+            expected.as_slice()
+        );
         assert_eq!(print_value_bytes(&value).as_slice(), expected.as_slice());
     }
     // Rubric 7 re-point: set the public field on a default value instead of
@@ -167,7 +170,9 @@ fn recursive_closure_slots_keep_enclosing_string_and_byte_traversal_prefixes() {
     let mut circle = PrintOptions::default();
     circle.print_circle = true;
     assert_eq!(
-        print_value_with_options(&closure, circle).as_bytes(),
+        print_value_with_options(&closure, circle)
+            .into_lisp_text()
+            .as_bytes(),
         expected[3].as_slice()
     );
     assert_eq!(
@@ -215,7 +220,7 @@ fn closure_byte_slots_preserve_unicode_unibyte_byte8_and_extended_characters() {
         // These two GNU outputs have Unicode/ASCII-only character streams.
         if index == 0 || index == 2 {
             assert_eq!(
-                print_value(&closure).as_bytes(),
+                print_value(&closure).into_lisp_text().as_bytes(),
                 expected.as_slice(),
                 "{source}"
             );

@@ -72,7 +72,13 @@ fn mir_named_calls_signal_with_the_same_payload_as_the_interpreter() {
         let actual = take_pending_flow().unwrap();
         let expected = Vm::from_context(&mut ev).execute(&f, vec![]).unwrap_err();
         let payload = |flow: neovm_value::error::Flow| match flow.into_kind() {
-            FlowKind::Signal(s) => (s.symbol, s.data.iter().map(print_value).collect::<Vec<_>>()),
+            FlowKind::Signal(s) => (
+                s.symbol,
+                s.data
+                    .iter()
+                    .map(|value| print_value(value).into_lisp_text())
+                    .collect::<Vec<_>>(),
+            ),
             other => panic!("expected a signal: {other:?}"),
         };
         assert_eq!(payload(actual), payload(expected), "{name}");

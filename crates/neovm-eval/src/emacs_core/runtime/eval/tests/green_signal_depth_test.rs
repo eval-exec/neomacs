@@ -91,9 +91,15 @@ fn reserve_binding(mut context: Context, localized: bool) {
         .default_value_only_by_name("green-depth-writes")
         .unwrap();
     let outcome = result.unwrap();
-    assert_eq!(crate::emacs_core::print::print_value(&seen), "(300 0)");
+    assert_eq!(
+        crate::emacs_core::print::print_value(&seen).into_lisp_text(),
+        "(300 0)"
+    );
     // A peer has no binding on the borrowing owner's channel.
-    assert_eq!(crate::emacs_core::print::print_value(&outcome), "(400 80)");
+    assert_eq!(
+        crate::emacs_core::print::print_value(&outcome).into_lisp_text(),
+        "(400 80)"
+    );
     assert_eq!(restored_limit, Value::fixnum(100));
     assert_eq!(restored_reserve, Value::fixnum(200));
     assert_eq!(
@@ -209,7 +215,8 @@ fn reserve_canonical(mut context: Context, storage: CanonicalDepthStorage, switc
             &context
                 .default_value_only_by_name("green-depth-seen")
                 .unwrap()
-        ),
+        )
+        .into_lisp_text(),
         "(300 0)"
     );
     let expected_reserve = if switch_buffer { 90 } else { 200 };
@@ -251,7 +258,8 @@ fn reserve_canonical(mut context: Context, storage: CanonicalDepthStorage, switc
                                (default-value 'lisp-eval-depth-reserve))"
                     )
                     .unwrap()
-            ),
+            )
+            .into_lisp_text(),
             "((150 40) t 300 0 400 80)"
         );
     } else if matches!(storage, CanonicalDepthStorage::LocalizedDefault) {

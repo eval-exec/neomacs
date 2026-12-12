@@ -242,8 +242,8 @@ fn an_indirect_buffer_has_no_modtime_of_its_own_and_follows_its_bases() {
             .expect("base buffer")
             .visited_file_modtime_value();
         assert_eq!(
-            crate::emacs_core::print::print_value(&recorded),
-            crate::emacs_core::print::print_value(&base_reported),
+            crate::emacs_core::print::print_value(&recorded).into_lisp_text(),
+            crate::emacs_core::print::print_value(&base_reported).into_lisp_text(),
             "the (t . TIME) datum is the base's current modtime (clone: {clone})"
         );
     }

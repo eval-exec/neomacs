@@ -152,7 +152,8 @@ fn auto_save_native_policy_is_reconstructed_as_ordinary_after_dump() {
             &loaded
                 .eval_str("fileio-owner-dump-marker")
                 .expect("restored Lisp state"),
-        ),
+        )
+        .into_lisp_text(),
         "(preserved lisp state)",
     );
     assert_eq!(

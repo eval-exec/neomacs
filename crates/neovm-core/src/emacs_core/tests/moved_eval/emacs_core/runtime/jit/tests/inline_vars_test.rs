@@ -105,7 +105,7 @@ fn flow_text(flow: neovm_value::error::Flow) -> String {
             sig.symbol_name(),
             sig.data
                 .iter()
-                .map(print_value)
+                .map(|value| print_value(value).into_lisp_text())
                 .collect::<Vec<_>>()
                 .join(" ")
         ),
@@ -128,7 +128,7 @@ fn interpret(ev: &mut Context, prog: &Prog, var: &str, args: &[Value]) -> String
     seal_hand_assembled_ops_for_test(&mut f);
     let mut vm = Vm::from_context(ev);
     match vm.execute(&f, args.to_vec()) {
-        Ok(v) => print_value(&v),
+        Ok(v) => print_value(&v).into_lisp_text(),
         Err(flow) => flow_text(flow),
     }
 }
@@ -178,7 +178,8 @@ fn run(ev: &mut Context, leaf: &CompiledLeaf, args: &[Value]) -> (String, Shims)
         NativeRun::Ok(bits) => print_value(&unsafe {
             /* SAFETY: NativeRun::Ok is a real Value's tagged bits */
             Value::from_bits(bits)
-        }),
+        })
+        .into_lisp_text(),
         NativeRun::Signal => flow_text(take_pending_flow().expect("flow stashed")),
         other => panic!("must not leave native code: {other:?}"),
     };
@@ -187,7 +188,7 @@ fn run(ev: &mut Context, leaf: &CompiledLeaf, args: &[Value]) -> (String, Shims)
 
 fn eval(ev: &mut Context, src: &str) -> String {
     match ev.eval_str(src) {
-        Ok(v) => print_value(&v),
+        Ok(v) => print_value(&v).into_lisp_text(),
         Err(e) => format!("ERR {e:?}"),
     }
 }
@@ -564,7 +565,9 @@ fn check_concurrent_mark_store_shims() {
                     let (got, called) = run(ev, &set_obj, &[Value::make_int(3)]);
                     assert_eq!((got.as_str(), called.varset), ("3", 1));
                     assert!(
-                        logged.iter().any(|v| print_value(v) == "(old-plain)"),
+                        logged
+                            .iter()
+                            .any(|v| print_value(v).into_lisp_text() == "(old-plain)"),
                         "the overwritten plain value is logged: {logged:?}"
                     );
                 },
@@ -844,8 +847,8 @@ fn osr_into_a_let_unbinds_inline_what_the_interpreter_bound() {
             assert_eq!(ctx.specpdl().len(), depth);
             assert!(jit_bind_stack_is_empty_for_test(&ctx));
             answers.push((
-                print_value(&value),
-                print_value(&ctx.eval_str("osr-bound").unwrap()),
+                print_value(&value).into_lisp_text(),
+                print_value(&ctx.eval_str("osr-bound").unwrap()).into_lisp_text(),
             ));
             if knob == ALL {
                 assert_eq!(called.unbind, 0, "nested={nested}: {called:?}");

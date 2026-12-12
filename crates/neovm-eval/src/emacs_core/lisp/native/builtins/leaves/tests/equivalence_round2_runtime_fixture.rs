@@ -114,7 +114,7 @@ fn same_value(a: Value, b: Value) -> bool {
 fn describe(outcome: &Outcome) -> String {
     match outcome {
         Outcome::Value(v) if v.is_cons() => format!("value #x{:x}", v.bits()),
-        Outcome::Value(v) => format!("value {}", print_value(v)),
+        Outcome::Value(v) => format!("value {}", print_value(v).as_lisp_text()),
         Outcome::Signal(sym, data) => format!(
             "signal {} ({} data)",
             neovm_value::intern::resolve_sym(*sym),

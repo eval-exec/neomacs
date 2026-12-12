@@ -145,7 +145,7 @@ fn lifetime_case(case: &str, result_code: i32, init_status: i32, pending_exit: &
             )
             .unwrap();
         assert_eq!(
-            neovm_eval::emacs_core::print::print_value(&observed),
+            neovm_eval::emacs_core::print::print_value(&observed).into_lisp_text(),
             expected_condition,
             "Lisp dispatch must preserve the saved GNU module condition",
         );

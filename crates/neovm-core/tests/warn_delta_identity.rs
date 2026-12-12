@@ -10,11 +10,12 @@ fn booted() -> neovm_eval::emacs_core::eval::Context {
 }
 
 fn eval_rendered(eval: &mut neovm_eval::emacs_core::eval::Context, source: &str) -> String {
-    format!(
-        "{}",
-        eval.eval_str(source)
-            .expect("Lisp evaluation should succeed")
+    neovm_core::emacs_core::print_value(
+        &eval
+            .eval_str(source)
+            .expect("Lisp evaluation should succeed"),
     )
+    .into_lisp_text()
 }
 
 #[test]

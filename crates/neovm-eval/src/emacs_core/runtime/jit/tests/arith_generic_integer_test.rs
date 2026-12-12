@@ -96,14 +96,15 @@ fn check_all(force_deopt: bool) {
                         let v = Vm::from_context(eval)
                             .execute(&f, args.clone())
                             .expect("interpreter");
-                        print_value(&v)
+                        print_value(&v).into_lisp_text()
                     };
                     let direct0 = crate::emacs_core::bytecode::vm::arith_integer_fast_count();
                     let got = match unsafe { leaf.call(ctx_ptr, &args) } {
                         NativeRun::Ok(bits) => print_value(&unsafe {
                             /* SAFETY: NativeRun::Ok is a real Value's tagged bits */
                             Value::from_bits(bits)
-                        }),
+                        })
+                        .into_lisp_text(),
                         other if force_deopt => {
                             // The harness may send the whole leaf to the
                             // interpreter; its answer must still agree.

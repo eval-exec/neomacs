@@ -194,7 +194,7 @@ fn a_frame_garbaged_by_a_worker_mid_call_is_consumed_by_the_marker_holder() {
     eval.eval_str("(redisplay t)").expect("redisplay");
     let pre = eval.eval_str("(reverse r4-pre)").expect("pre log");
     assert_eq!(
-        print_value(&pre),
+        print_value(&pre).into_lisp_text(),
         "(main main)",
         "the worker's redisplay ran no hook; main's call retried once"
     );
@@ -481,7 +481,7 @@ fn green_worker_redisplay_runs_ripe_timers_like_gnu() {
         .expect("worker redisplay");
     assert_eq!(ret, Value::T);
     assert_eq!(
-        print_value(&eval.eval_str("r4-timer-log").expect("timer log")),
+        print_value(&eval.eval_str("r4-timer-log").expect("timer log")).into_lisp_text(),
         "(worker)",
         "Green worker calling (redisplay) must run ripe timers like GNU"
     );
@@ -491,12 +491,12 @@ fn green_worker_redisplay_runs_ripe_timers_like_gnu() {
         "worker must increment shared timers_run"
     );
     assert_eq!(
-        print_value(&eval.eval_str("(length timer-list)").expect("timer count")),
+        print_value(&eval.eval_str("(length timer-list)").expect("timer count")).into_lisp_text(),
         "0",
         "ripe timer must be consumed by worker's swallow_events"
     );
     assert_eq!(
-        print_value(&eval.eval_str("(reverse r4-pre)").expect("pre log")),
+        print_value(&eval.eval_str("(reverse r4-pre)").expect("pre log")).into_lisp_text(),
         "(worker worker)",
         "Green worker's (redisplay) must run swallow_events(true) pass and Fredisplay pass"
     );
@@ -545,15 +545,15 @@ fn parallel_active_owner_redisplay_runs_ripe_timers_uniformly() {
                      (thread-last-error th)))",
         )
         .expect("parallel owner redisplay");
-    assert_eq!(print_value(&out), "(t t nil)");
+    assert_eq!(print_value(&out).into_lisp_text(), "(t t nil)");
     assert_eq!(
-        print_value(&eval.eval_str("r4-par-timer-log").expect("timer log")),
+        print_value(&eval.eval_str("r4-par-timer-log").expect("timer log")).into_lisp_text(),
         "(worker)",
         "ParallelActive owner calling (redisplay) must run ripe timers uniformly"
     );
     assert_eq!(eval.timers_run(), 1);
     assert_eq!(
-        print_value(&eval.eval_str("(reverse r4-pre)").expect("pre log")),
+        print_value(&eval.eval_str("(reverse r4-pre)").expect("pre log")).into_lisp_text(),
         "(worker worker)",
         "ParallelActive owner's (redisplay) must run both swallow_events(true) and Fredisplay passes"
     );
@@ -811,7 +811,7 @@ fn redisplay_swallow_events_input_pending_quit_flag_and_kbd_macro_contracts() {
         .expect("redisplay with kboard input");
     assert_eq!(ret, Value::T);
     assert_eq!(
-        print_value(&eval.eval_str("(reverse se-trace)").expect("trace 1")),
+        print_value(&eval.eval_str("(reverse se-trace)").expect("trace 1")).into_lisp_text(),
         "(timer (pre t))",
         "low-level input pending must run timer but skip swallow_events extra pass"
     );
@@ -834,7 +834,7 @@ fn redisplay_swallow_events_input_pending_quit_flag_and_kbd_macro_contracts() {
     )
     .expect("redisplay with quit-flag");
     assert_eq!(
-        print_value(&eval.eval_str("(reverse se-trace)").expect("trace 2")),
+        print_value(&eval.eval_str("(reverse se-trace)").expect("trace 2")).into_lisp_text(),
         "((pre nil))",
         "quit-flag must short-circuit timers and swallow_events redisplay"
     );
@@ -843,7 +843,8 @@ fn redisplay_swallow_events_input_pending_quit_flag_and_kbd_macro_contracts() {
             &eval
                 .eval_str("(length timer-list)")
                 .expect("remaining timer")
-        ),
+        )
+        .into_lisp_text(),
         "1",
         "timer must remain unrun when quit-flag short-circuits"
     );
@@ -860,7 +861,7 @@ fn redisplay_swallow_events_input_pending_quit_flag_and_kbd_macro_contracts() {
         .expect("redisplay in kbd macro");
     assert_eq!(ret, Value::NIL);
     assert_eq!(
-        print_value(&eval.eval_str("(reverse se-trace)").expect("trace 3")),
+        print_value(&eval.eval_str("(reverse se-trace)").expect("trace 3")).into_lisp_text(),
         "(timer (pre t))",
         "executing-kbd-macro must still run swallow_events(true) before returning nil"
     );
@@ -980,7 +981,7 @@ fn swallow_events_fast_path_runs_pending_safe_funcall_on_redisplay() {
         "redisplay with pending_safe_funcall must take the slow path"
     );
     assert_eq!(
-        print_value(&eval.eval_str("se-safe-ran").expect("read se-safe-ran")),
+        print_value(&eval.eval_str("se-safe-ran").expect("read se-safe-ran")).into_lisp_text(),
         "ok",
         "redisplay must execute queued pending_safe_funcall via timer_check"
     );
@@ -1114,7 +1115,7 @@ fn swallow_events_timer_list_triggered_head_still_fires_following_ripe_timer() {
         .expect("redisplay fires ripe follower behind triggered head");
     assert_eq!(ret, Value::T);
     assert_eq!(
-        print_value(&eval.eval_str("(reverse se-trace)").expect("read se-trace")),
+        print_value(&eval.eval_str("(reverse se-trace)").expect("read se-trace")).into_lisp_text(),
         "(ripe)",
         "ripe timer behind a triggered head must still fire on redisplay"
     );
@@ -1123,7 +1124,8 @@ fn swallow_events_timer_list_triggered_head_still_fires_following_ripe_timer() {
             &eval
                 .eval_str("(length timer-list)")
                 .expect("remaining timer-list length")
-        ),
+        )
+        .into_lisp_text(),
         "1",
         "only the ripe pending timer should be consumed by timer-event-handler"
     );
@@ -1144,7 +1146,7 @@ fn swallow_events_timer_list_triggered_head_still_fires_following_ripe_timer() {
     eval.eval_str("(redisplay)")
         .expect("redisplay with only future follower");
     assert_eq!(
-        print_value(&eval.eval_str("se-trace").expect("read se-trace 2")),
+        print_value(&eval.eval_str("se-trace").expect("read se-trace 2")).into_lisp_text(),
         "nil",
         "triggered head + far-future follower must not fire any timer"
     );

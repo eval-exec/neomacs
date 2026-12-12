@@ -1015,7 +1015,7 @@ impl Context {
             }
             iters += 1;
             if iters == 1_000_000 {
-                let cond_str = super::super::print::print_value(&test_form);
+                let cond_str = super::super::print::diagnostic_repr(&test_form).to_string();
                 tracing::warn!(
                     "while loop exceeded 1M iterations, cond: {}",
                     &cond_str[..cond_str.len().min(300)]
@@ -1421,7 +1421,7 @@ impl Context {
                     "error",
                     vec![Value::string(format!(
                         "Invalid condition handler: {}",
-                        super::super::print::print_value(&handler)
+                        super::super::print::print_value(&handler).as_lisp_text()
                     ))],
                 ));
             }
@@ -1431,7 +1431,7 @@ impl Context {
                     "error",
                     vec![Value::string(format!(
                         "Invalid condition handler: {}",
-                        super::super::print::print_value(&handler)
+                        super::super::print::print_value(&handler).as_lisp_text()
                     ))],
                 ));
             }
@@ -2030,7 +2030,7 @@ impl Context {
             symbol_mode,
         ) {
             Err(e) => {
-                let rendered = crate::emacs_core::print::format_flow_with_eval(self, &e);
+                let rendered = crate::emacs_core::print::diagnostic_flow(&e);
                 tracing::error!(
                     feature = ?feature_name,
                     filename = ?filename_str,
@@ -2092,7 +2092,7 @@ impl Context {
                             let noerror_val =
                                 noerror.as_ref().map(|v| !v.is_nil()).unwrap_or(false);
                             let path_str = path.display().to_string();
-                            let rendered = crate::emacs_core::print::format_flow_with_eval(self, e);
+                            let rendered = crate::emacs_core::print::diagnostic_flow(e);
                             tracing::error!(
                                 feature_name = ?feature_name,
                                 path = %path_str,

@@ -1259,13 +1259,13 @@ fn eval_error_to_task_error(err: EvalError) -> TaskError {
             ..
         } => {
             let payload = if let Some(raw) = raw_data {
-                emacs_core::print_value(&raw)
+                emacs_core::print::diagnostic_repr(&raw).to_string()
             } else if data.is_empty() {
                 "nil".to_string()
             } else {
                 let rendered = data
                     .iter()
-                    .map(emacs_core::print_value)
+                    .map(|value| emacs_core::print::diagnostic_repr(value).to_string())
                     .collect::<Vec<_>>()
                     .join(" ");
                 format!("({rendered})")
@@ -1279,8 +1279,8 @@ fn eval_error_to_task_error(err: EvalError) -> TaskError {
             symbol: "no-catch".to_string(),
             data: Some(format!(
                 "({} {})",
-                emacs_core::print_value(&tag),
-                emacs_core::print_value(&value)
+                emacs_core::print::diagnostic_repr(&tag),
+                emacs_core::print::diagnostic_repr(&value)
             )),
         }),
         // GNU exits the process when a Lisp thread calls kill-emacs, so this

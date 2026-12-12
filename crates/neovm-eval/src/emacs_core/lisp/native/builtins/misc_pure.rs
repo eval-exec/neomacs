@@ -344,18 +344,16 @@ fn message_dolog(
 }
 
 impl super::eval::Context {
-    /// Append a plain diagnostic to the configured messages buffer without
-    /// changing the echo area.
+    /// Append printer output as one Lisp-visible diagnostic line.
     ///
-    /// This is the Rust-side equivalent of GNU Emacs `add_to_log`: redisplay
-    /// and other native subsystems use it for diagnostics that belong in
-    /// `*Messages*`, but must not become the current echo-area message.
-    pub fn add_to_log(&mut self, message: &str) {
-        message_dolog(
-            self,
-            &neovm_value::heap_types::LispString::from_utf8(message),
-            MessageLogTermination::Line,
-        );
+    /// This is the Rust-side equivalent of GNU Emacs `add_to_log`. The value
+    /// is a `LispPrinted`, so a Lisp-visible log line can only come from the
+    /// printer's own sink; there is no `&str` overload that a hoisted
+    /// `String` could reach.
+    pub fn add_to_log_printed(&mut self, printed: crate::emacs_core::print::LispPrinted) {
+        self.add_to_log_lisp_string(&neovm_value::heap_types::LispString::from_utf8(
+            &printed.into_lisp_text(),
+        ));
     }
 
     /// Append an already-formatted Lisp string as one diagnostic line to the
@@ -574,7 +572,9 @@ pub fn builtin_message(ctx: &mut super::eval::Context, args: &[Value]) -> EvalRe
         // GNU xdisp.c `message3` logs to *Messages* (`log_message`) FIRST and
         // unconditionally (independent of `inhibit-message`).
         message_dolog(ctx, &msg, MessageLogTermination::Line);
-        tracing::info!(msg = %neovm_value::emacs_char::to_utf8_lossy(msg.as_bytes()));
+        // The tracing line is Neomacs-only; a %S message can be arbitrarily
+        // large, so log the bounded diagnostic, not the full text.
+        tracing::info!(msg = %crate::emacs_core::print::diagnostic_repr(&formatted));
         display_message_nolog(ctx, formatted)
     })();
     ctx.restore_vm_roots(root_scope);
@@ -620,7 +620,7 @@ pub fn builtin_message_box(ctx: &mut super::eval::Context, args: Vec<Value>) -> 
     // GNU Emacs: always calls format-message, even for single-arg.
     let formatted = super::strings::builtin_format_message(ctx, &args)?;
     if let Some(ls) = ctx.lisp_string(formatted) {
-        tracing::info!(msg = %neovm_value::emacs_char::to_utf8_lossy(ls.as_bytes()));
+        tracing::info!(msg = %crate::emacs_core::print::diagnostic_repr(&formatted));
     }
     Ok(formatted)
 }
@@ -634,7 +634,7 @@ pub fn builtin_message_or_box(ctx: &mut super::eval::Context, args: Vec<Value>) 
     // GNU Emacs: always calls format-message, even for single-arg.
     let formatted = super::strings::builtin_format_message(ctx, &args)?;
     if let Some(ls) = ctx.lisp_string(formatted) {
-        tracing::info!(msg = %neovm_value::emacs_char::to_utf8_lossy(ls.as_bytes()));
+        tracing::info!(msg = %crate::emacs_core::print::diagnostic_repr(&formatted));
     }
     Ok(formatted)
 }

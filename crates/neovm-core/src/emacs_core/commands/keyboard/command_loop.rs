@@ -10,7 +10,7 @@ use crate::emacs_core::command_observation::{
     UserCommandIdentity, UserCommandObservation, UserCommandObservationStart, UserCommandOutcome,
 };
 use crate::emacs_core::error::{
-    EvalResult, Flow, FlowKind, FlowResultExt, LispCondition, SignalData, make_signal_binding_value,
+    EvalResult, Flow, FlowKind, FlowResultExt, LispCondition, SignalData,
 };
 use crate::emacs_core::eval::command_loop::CommandLoopSymbol;
 use crate::emacs_core::eval::{
@@ -325,7 +325,10 @@ impl CommandLoopHost for Context {
             .builtin_var_value(TOP_LEVEL_SYMBOL.id())
             .unwrap_or(Value::NIL);
 
-        tracing::debug!("command_loop_top_level_1: top-level={}", top_level);
+        tracing::debug!(
+            "command_loop_top_level_1: top-level={}",
+            crate::emacs_core::print::diagnostic_repr(&top_level)
+        );
 
         if top_level.is_nil() {
             tracing::debug!("command_loop_top_level_1: top-level is nil, skipping");
@@ -369,7 +372,7 @@ impl CommandLoopHost for Context {
                 Ok(Value::NIL)
             }
             Err(FlowKind::Signal(sig)) => {
-                let rendered = crate::emacs_core::print::format_signal_data_with_eval(self, &sig);
+                let rendered = crate::emacs_core::print::diagnostic_signal_data(&sig);
                 tracing::warn!("command_loop_top_level_1: top-level SIGNALED: {}", rendered);
                 if self
                     .with_local_display_host(|_ctx, host| {
@@ -403,11 +406,11 @@ impl CommandLoopHost for Context {
                 if cfg!(test) {
                     let last_phase = self
                         .builtin_var_value(NEOVM_STARTUP_LAST_PHASE.id())
-                        .map(|value| crate::emacs_core::print_value_with_eval(self, &value))
+                        .map(|value| crate::emacs_core::print::diagnostic_repr(&value).to_string())
                         .unwrap_or_else(|| "nil".to_string());
                     let last_call = self
                         .builtin_var_value(NEOVM_STARTUP_LAST_CALL.id())
-                        .map(|value| crate::emacs_core::print_value_with_eval(self, &value))
+                        .map(|value| crate::emacs_core::print::diagnostic_repr(&value).to_string())
                         .unwrap_or_else(|| "nil".to_string());
                     eprintln!(
                         "top-level startup signal: {} last-phase={} last-call={}",
@@ -557,36 +560,37 @@ impl CommandLoopHost for Context {
         }
     }
 
-    /// Render a signal for diagnostics without choosing a presentation path.
-    /// Presentation belongs exclusively to `report_command_error', which
-    /// dispatches through Lisp's buffer-local `command-error-function'.
+    /// Bounded log text for a signal. Presentation belongs exclusively to
+    /// `report_command_error', which dispatches through Lisp's buffer-local
+    /// `command-error-function' and still uses the full printer.
     fn command_error_message(&mut self, sig: &SignalData) -> String {
-        let error_data = make_signal_binding_value(sig);
-        crate::emacs_core::print::builtin_error_message_string(self, vec![error_data])
-            .ok()
-            .and_then(|value| {
-                value
-                    .as_lisp_string()
-                    .map(|ls| crate::emacs_core::emacs_char::to_utf8_lossy(ls.as_bytes()))
-            })
-            .unwrap_or_else(|| format_symbol_name_for_diagnostic(sig.symbol))
+        crate::emacs_core::print::diagnostic_command_message(self.obarray(), sig)
     }
 
     /// Freeze a command-loop diagnostic before `command-error-function' runs.
     ///
     /// GNU makes its debugger-ignore decision during signal dispatch, before
-    /// `cmd_error_internal' calls the presentation hook.  Keeping severity and
-    /// rendered values in one owned record makes that ordering explicit and
-    /// prevents later Lisp state changes from altering the event in flight.
+    /// `cmd_error_internal' calls the presentation hook. Rendering happens
+    /// only when the log level will accept the event, and only through the
+    /// bounded diagnostic. A disabled level does not walk the signal data.
     fn capture_command_loop_diagnostic(&mut self, sig: &SignalData) -> CommandLoopDiagnostic {
-        CommandLoopDiagnostic::new(
-            self.command_error_severity(sig),
+        let backtrace = self
+            .last_uncaught_signal_backtrace
+            .take()
+            .unwrap_or_default();
+        if !crate::emacs_core::eval::command_loop_diagnostic_any_enabled() {
+            return CommandLoopDiagnostic::skipped();
+        }
+        let severity = self.command_error_severity(sig);
+        if !crate::emacs_core::eval::command_loop_diagnostic_enabled(severity) {
+            return CommandLoopDiagnostic::skipped();
+        }
+        CommandLoopDiagnostic::rendered(
+            severity,
             format_symbol_name_for_diagnostic(sig.symbol),
             self.command_error_message(sig),
-            crate::emacs_core::print::format_signal_data_with_eval(self, sig),
-            self.last_uncaught_signal_backtrace
-                .take()
-                .unwrap_or_default(),
+            crate::emacs_core::print::diagnostic_signal_data(sig),
+            backtrace,
         )
     }
 
@@ -1295,7 +1299,7 @@ impl CommandLoopHost for Context {
 
     fn this_command_name_for_log(&self) -> String {
         self.eval_symbol_by_id(CommandLoopSymbol::ThisCommand.id())
-            .map(|value| format!("{}", value))
+            .map(Self::command_value_for_log)
             .unwrap_or_else(|_| "<unbound>".to_string())
     }
 
@@ -1303,7 +1307,7 @@ impl CommandLoopHost for Context {
         value
             .as_bare_symbol_name()
             .map(str::to_owned)
-            .unwrap_or_else(|| crate::emacs_core::print::print_value(&value))
+            .unwrap_or_else(|| crate::emacs_core::print::diagnostic_repr(&value).to_string())
     }
 
     fn command_keys_for_log(keys: &[Value]) -> String {
@@ -1315,7 +1319,7 @@ impl CommandLoopHost for Context {
                     crate::tagged::SymbolMode::Bare,
                 )
                 .map(|description| crate::emacs_core::emacs_char::to_utf8_lossy(&description))
-                .unwrap_or_else(|_| crate::emacs_core::print::print_value(key))
+                .unwrap_or_else(|_| crate::emacs_core::print::diagnostic_repr(key).to_string())
             })
             .collect::<Vec<_>>()
             .join(" ")
@@ -1371,7 +1375,7 @@ pub fn initialize_termination_signals(noninteractive: bool) {
 /// depth, enters the core command loop, decrements on exit.  The loop body
 /// lives above eval, so this entry is a core-side free function; the
 /// binary calls it with the evaluator context.
-pub fn recursive_edit(ctx: &mut Context) -> Result<(), String> {
+pub fn recursive_edit(ctx: &mut Context) -> Result<(), crate::emacs_core::print::LispPrinted> {
     match ctx.recursive_edit_inner() {
         Ok(_) => Ok(()),
         // kill-emacs unwinds the recursive edit; the pending shutdown

@@ -1447,7 +1447,10 @@ fn interactive_visible_arg(value: Value, symbol_mode: SymbolMode) -> Value {
     } else if let Some(number) = value.as_fixnum() {
         Value::string(number.to_string())
     } else {
-        Value::string(format!("{value}"))
+        // Prompt text for `format-message`. GNU `Fcall_interactively` keeps a
+        // parallel visargs vector for that call (src/callint.c). Strings,
+        // symbols, and fixnums are the cases above; every other value is prin1.
+        crate::emacs_core::print::print_value(&value).into_lisp_string()
     }
 }
 
@@ -2037,7 +2040,7 @@ pub(crate) fn builtin_self_insert_command(eval: &mut Context, args: Vec<Value>) 
         _ => {
             tracing::warn!(
                 "self-insert-command: last-command-event is not a character: {}",
-                c
+                crate::emacs_core::print::diagnostic_repr(&c)
             );
             return Ok(Value::NIL);
         }

@@ -163,7 +163,10 @@ fn buffer_substring_runs_access_fontify_functions_before_copying_properties() {
         )
         .expect("buffer-substring should run its access-fontification hook");
 
-    assert_eq!(format!("{result}"), "(fontified nil)");
+    assert_eq!(
+        crate::emacs_core::print::print_value(&result).into_lisp_text(),
+        "(fontified nil)"
+    );
 }
 
 #[test]
@@ -1574,7 +1577,7 @@ fn set_text_properties_preserves_replacement_plist_order() {
     let observed =
         builtin_text_properties_at(&mut eval, vec![Value::fixnum(1)]).expect("plist lookup");
     assert_eq!(
-        crate::emacs_core::print::print_value(&observed),
+        crate::emacs_core::print::print_value(&observed).into_lisp_text(),
         "(x 1 y 2 z 3)"
     );
 }
@@ -1602,7 +1605,7 @@ fn set_text_properties_preserves_string_replacement_plist_order() {
     let observed = builtin_text_properties_at(&mut eval, vec![Value::fixnum(0), string])
         .expect("string plist lookup");
     assert_eq!(
-        crate::emacs_core::print::print_value(&observed),
+        crate::emacs_core::print::print_value(&observed).into_lisp_text(),
         "(x 1 y 2 z 3)"
     );
 }
@@ -2275,7 +2278,7 @@ fn deleted_overlay_preserves_plist_and_identity() {
 
     let properties = builtin_overlay_properties(&mut eval.edit.buffers, vec![ov]).unwrap();
     assert_eq!(
-        crate::emacs_core::print::print_value(&properties),
+        crate::emacs_core::print::print_value(&properties).into_lisp_text(),
         "(face bold)"
     );
 

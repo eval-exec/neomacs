@@ -32,7 +32,7 @@ fn skip_syntax_answers_alike_with_the_knob_on_and_off() {
         let mut eval = crate::test_utils::runtime_startup_context();
         let result = eval.eval_str(form).expect("the skip matrix evaluates");
         set_builtin_frontend_for_test(None);
-        crate::emacs_core::print::print_value(&result)
+        crate::emacs_core::print::print_value(&result).into_lisp_text()
     };
     assert_eq!(run(true), run(false));
 }
@@ -68,7 +68,7 @@ fn parse_partial_sexp_answers_alike_with_the_knob_on_and_off() {
         let mut eval = crate::test_utils::runtime_startup_context();
         let result = eval.eval_str(form).expect("the pps matrix evaluates");
         set_builtin_frontend_for_test(None);
-        crate::emacs_core::print::print_value(&result)
+        crate::emacs_core::print::print_value(&result).into_lisp_text()
     };
     assert_eq!(run(true), run(false));
 }

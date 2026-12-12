@@ -94,29 +94,70 @@ pub(super) fn handle_error(
 ) -> EvalResult {
     match result.kinded() {
         Err(FlowKind::Signal(data)) => {
-            let message = signal_message(form, &data);
-            eval.add_to_log(&message);
-            tracing::debug!("{message}");
+            // GNU `dsafe_eval_handler` (xdisp.c:3099-3103):
+            // add_to_log ("Error during redisplay: %S signaled %S",
+            //             Flist (nargs, args), arg).
+            // vadd_to_log formats through Fformat_message; `%S` is
+            // prin1-to-string, whose `print_prepare` binds
+            // `print-escape-nonascii` for the multibyte *Messages* target.
+            // Building the line with the Lisp formatter preserves that, so a
+            // unibyte datum is escaped ("\377A\310") rather than lossily
+            // decoded, and the result stays a Lisp string to the sink.
+            let call = Value::list(vec![Value::symbol("eval"), *form, Value::T]);
+            let signaled = if let Some(raw) = data.raw_data {
+                Value::cons(Value::from_sym_id(data.symbol), raw)
+            } else {
+                let mut items = Vec::with_capacity(1 + data.data.len());
+                items.push(Value::from_sym_id(data.symbol));
+                items.extend(data.data.iter().copied());
+                Value::list(items)
+            };
+            if let Ok(formatted) =
+                neovm_eval::emacs_core::builtins::strings::builtin_format_message_slice(
+                    eval,
+                    &[
+                        Value::string("Error during redisplay: %S signaled %S"),
+                        call,
+                        signaled,
+                    ],
+                )
+            {
+                if let Some(text) = eval.lisp_string(formatted).cloned() {
+                    eval.add_to_log_lisp_string(&text);
+                }
+            }
+            tracing::debug!("{}", redisplay_error_for_log(form, &data));
             Ok(Value::NIL)
         }
         other => other.map_err(Flow::from_kind),
     }
 }
 
+/// Bounded tracing line for the same redisplay error. Does not call the Lisp printer.
 #[cold]
 #[inline(never)]
-fn signal_message(form: &Value, data: &neovm_value::error::SignalData) -> String {
-    use neovm_eval::emacs_core::print::print_value;
-    let payload = data
+fn redisplay_error_for_log(form: &Value, data: &neovm_value::error::SignalData) -> String {
+    use neovm_eval::emacs_core::print::diagnostic_repr;
+    use neovm_value::intern::format_symbol_name_for_diagnostic;
+    const MAX_DATA: usize = 8;
+    let more = data.data.len() > MAX_DATA;
+    let mut payload = data
         .data
         .iter()
-        .map(print_value)
+        .take(MAX_DATA)
+        .map(|value| diagnostic_repr(value).to_string())
         .collect::<Vec<_>>()
         .join(" ");
+    if more {
+        if !payload.is_empty() {
+            payload.push(' ');
+        }
+        payload.push_str("...");
+    }
     format!(
         "Error during redisplay: (eval {} t) signaled ({} {})",
-        print_value(form),
-        print_value(&Value::from_sym_id(data.symbol)),
+        diagnostic_repr(form),
+        format_symbol_name_for_diagnostic(data.symbol),
         payload
     )
 }
@@ -129,7 +170,7 @@ pub(super) fn split_eval_result(form: &Value, result: EvalResult) -> EvalResult 
     match result.kinded() {
         Err(FlowKind::Signal(data)) => {
             // The compatibility seam has no mutable Context for *Messages*.
-            tracing::debug!("{}", signal_message(form, &data));
+            tracing::debug!("{}", redisplay_error_for_log(form, &data));
             Ok(Value::NIL)
         }
         other => other.map_err(Flow::from_kind),

@@ -178,7 +178,10 @@ fn opt_switch_hoist_stale_entry_resumes_before_dispatch() {
     );
     let args = [Value::fixnum(3), Value::fixnum(0)];
     let expected = tier0(&mut ctx, &f, &args).unwrap();
-    assert_eq!(print_value(&expected), gnu_control_expect(&test_spawn, 0));
+    assert_eq!(
+        print_value(&expected).into_lisp_text(),
+        gnu_control_expect(&test_spawn, 0)
+    );
     assert_eq!(native_ok(&mut ctx, &leaf, &args), expected);
     put(f.constants()[2], Value::symbol("a"), 14);
     let expected = tier0(&mut ctx, &f, &args).unwrap();
@@ -191,7 +194,10 @@ fn opt_switch_hoist_stale_entry_resumes_before_dispatch() {
     assert_eq!(resume.stack, args);
     let answer = resumed(&mut ctx, &f, &resume).unwrap();
     assert_eq!(answer, expected);
-    assert_eq!(print_value(&answer), gnu_control_expect(&test_spawn, 1));
+    assert_eq!(
+        print_value(&answer).into_lisp_text(),
+        gnu_control_expect(&test_spawn, 1)
+    );
 }
 
 #[test]
@@ -227,7 +233,10 @@ fn opt_switch_hoist_service_poll_mutation_resumes_current_stack() {
     let expected = tier0(&mut ctx, &f, &resume.stack).unwrap();
     let answer = resumed(&mut ctx, &f, &resume).unwrap();
     assert_eq!(answer, expected);
-    assert_eq!(print_value(&answer), gnu_control_expect(&test_spawn, 2));
+    assert_eq!(
+        print_value(&answer).into_lisp_text(),
+        gnu_control_expect(&test_spawn, 2)
+    );
 }
 
 #[test]
@@ -258,7 +267,7 @@ fn opt_switch_hoist_osr_stale_entry_checks_the_interpreter_stack() {
         tier0(&mut ctx, &f, &args).unwrap()
     );
     assert_eq!(
-        print_value(&resumed(&mut ctx, &f, &resume).unwrap()),
+        print_value(&resumed(&mut ctx, &f, &resume).unwrap()).into_lisp_text(),
         gnu_control_expect(&test_spawn, 3)
     );
 }

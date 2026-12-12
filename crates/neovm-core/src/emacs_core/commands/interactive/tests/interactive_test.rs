@@ -5011,7 +5011,7 @@ fn eval_expression_apply_executes_form_argument() {
             vec![expr, Value::NIL, Value::NIL, Value::fixnum(127)],
         )
         .expect("eval-expression should evaluate message form");
-    let rendered = crate::emacs_core::print::print_value(&result);
+    let rendered = crate::emacs_core::print::print_value(&result).into_lisp_text();
     let current_message = ev
         .apply(Value::symbol("current-message"), vec![])
         .expect("current-message should be readable after eval-expression");
@@ -5040,7 +5040,7 @@ fn call_interactively_eval_expression_executes_read_expression_result() {
 
     let result = builtin_call_interactively(&mut ev, &vec![Value::symbol("eval-expression")])
         .expect("call-interactively eval-expression should succeed");
-    let rendered = crate::emacs_core::print::print_value(&result);
+    let rendered = crate::emacs_core::print::print_value(&result).into_lisp_text();
     let current_message = ev
         .apply(Value::symbol("current-message"), vec![])
         .expect("current-message should be readable after call-interactively");
@@ -7393,7 +7393,7 @@ fn shared_state_interactive_reads_honour_inhibit_interaction() {
 
     let unread = ev.eval_str("unread-command-events").expect("unread events");
     assert_eq!(
-        crate::emacs_core::print::print_value(&unread),
+        crate::emacs_core::print::print_value(&unread).into_lisp_text(),
         "(97 (mouse-1))"
     );
 }

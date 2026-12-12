@@ -374,7 +374,7 @@ fn direct_neomacs_clipboard_set(
         ValueKind::String => args[0]
             .as_lisp_string()
             .map(|ls| neovm_value::emacs_char::to_utf8_lossy(ls.as_bytes())),
-        _ => Some(format!("{}", args[0])),
+        _ => Some(crate::emacs_core::print::print_value(&args[0]).into_lisp_text()),
     };
     if let Some(res) = ctx
         .with_reclaim_suspended_for_display_host("stubs::set_clipboard_text", |host| {
@@ -430,7 +430,7 @@ fn direct_neomacs_primary_selection_set(
         ValueKind::String => args[0]
             .as_lisp_string()
             .map(|ls| neovm_value::emacs_char::to_utf8_lossy(ls.as_bytes())),
-        _ => Some(format!("{}", args[0])),
+        _ => Some(crate::emacs_core::print::print_value(&args[0]).into_lisp_text()),
     };
     if let Some(res) = ctx
         .with_reclaim_suspended_for_display_host("stubs::set_primary_selection_text", |host| {

@@ -105,7 +105,7 @@ fn eval(ev: &mut Context, src: &str) {
 
 fn answer(ev: &mut Context, src: &str) -> String {
     match ev.eval_str(src) {
-        Ok(value) => print_value(&value),
+        Ok(value) => print_value(&value).into_lisp_text(),
         Err(error) => format!("ERR {error:?}"),
     }
 }
@@ -224,7 +224,7 @@ fn bytecode_script(name: &str) -> ByteCodeFunction {
 fn vm_answer(ev: &mut Context, f: &ByteCodeFunction) -> String {
     let mut vm = Vm::from_context(ev);
     match vm.execute(f, vec![]) {
-        Ok(value) => print_value(&value),
+        Ok(value) => print_value(&value).into_lisp_text(),
         Err(flow) => format!("ERR {flow:?}"),
     }
 }

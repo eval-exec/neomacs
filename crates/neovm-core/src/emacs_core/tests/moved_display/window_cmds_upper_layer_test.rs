@@ -1666,7 +1666,7 @@ fn graphical_bottom_recenter_fits_measured_rows_without_moving_point() {
         )
         .expect("graphical bottom recenter");
     assert_eq!(
-        neovm_eval::emacs_core::print::print_value(&result),
+        neovm_eval::emacs_core::print::print_value(&result).into_lisp_text(),
         "(46 50 246 100 10)"
     );
 }
@@ -1687,7 +1687,7 @@ fn graphical_bottom_recenter_keeps_start_when_row_advance_fills_body() {
         )
         .expect("full-body row leaves recenter start unchanged");
     assert_eq!(
-        neovm_eval::emacs_core::print::print_value(&result),
+        neovm_eval::emacs_core::print::print_value(&result).into_lisp_text(),
         "(48 50 246 100 10)"
     );
 }
@@ -1708,7 +1708,7 @@ fn graphical_bottom_recenter_remeasures_point_changed_by_display_callback() {
         )
         .expect("point mutation restarts recenter measurement");
     assert_eq!(
-        neovm_eval::emacs_core::print::print_value(&result),
+        neovm_eval::emacs_core::print::print_value(&result).into_lisp_text(),
         "(60 60 296 30 3)"
     );
 }
@@ -1791,7 +1791,7 @@ fn graphical_bottom_recenter_keeps_its_target_when_display_callback_selects_anot
             )
             .expect("recenter follows its original window across callback selection");
         assert_eq!(
-            neovm_eval::emacs_core::print::print_value(&result),
+            neovm_eval::emacs_core::print::print_value(&result).into_lisp_text(),
             "(t t 296 (57 60 50))",
             "same_frame={same_frame}"
         );

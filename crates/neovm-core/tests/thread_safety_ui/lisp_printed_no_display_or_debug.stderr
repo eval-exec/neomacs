@@ -1,0 +1,43 @@
+error[E0277]: `TaggedValue` doesn't implement `std::fmt::Display`
+ --> tests/thread_safety_ui/lisp_printed_no_display_or_debug.rs:5:14
+  |
+5 |     format!("{value}")
+  |              ^^^^^^^ `TaggedValue` cannot be formatted with the default formatter
+  |
+  = help: the trait `std::fmt::Display` is not implemented for `TaggedValue`
+  = note: in format strings you may be able to use `{:?}` (or {:#?} for pretty-print) instead
+  = note: required for `&TaggedValue` to implement `std::fmt::Display`
+
+error[E0277]: `LispPrinted` doesn't implement `std::fmt::Display`
+ --> tests/thread_safety_ui/lisp_printed_no_display_or_debug.rs:9:14
+  |
+9 |     format!("{printed}")
+  |              ^^^^^^^^^ `LispPrinted` cannot be formatted with the default formatter
+  |
+  = help: the trait `std::fmt::Display` is not implemented for `LispPrinted`
+  = note: in format strings you may be able to use `{:?}` (or {:#?} for pretty-print) instead
+  = note: required for `&LispPrinted` to implement `std::fmt::Display`
+
+error[E0277]: `LispPrinted` doesn't implement `std::fmt::Debug`
+  --> tests/thread_safety_ui/lisp_printed_no_display_or_debug.rs:13:14
+   |
+13 |     format!("{printed:?}")
+   |              ^^^^^^^^^^^ `LispPrinted` cannot be formatted using `{:?}` because it doesn't implement `std::fmt::Debug`
+   |
+   = help: the trait `std::fmt::Debug` is not implemented for `LispPrinted`
+   = note: required for `&LispPrinted` to implement `std::fmt::Debug`
+
+error[E0599]: `LispPrinted` doesn't implement `std::fmt::Display`
+  --> tests/thread_safety_ui/lisp_printed_no_display_or_debug.rs:17:24
+   |
+17 |     print_value(value).to_string()
+   |                        ^^^^^^^^^
+   |
+  ::: $WORKSPACE/crates/neovm-eval/src/emacs_core/lisp/print/lisp_printed.rs
+   |
+   | pub struct LispPrinted(String);
+   | ---------------------- doesn't satisfy `LispPrinted: ToString` or `LispPrinted: std::fmt::Display`
+   |
+   = note: the following trait bounds were not satisfied:
+           `LispPrinted: std::fmt::Display`
+           which is required by `LispPrinted: ToString`

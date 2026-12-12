@@ -269,7 +269,8 @@ fn e7p2_interactive_command_loop_1_between_commands_and_nested_recursive_edit() 
         "D2: arming PendingUpgrade mid-command must not activate synchronously"
     );
     assert_eq!(
-        crate::emacs_core::print::print_value(&ev.eval_symbol("e7p2-kmacro-probe").unwrap()),
+        crate::emacs_core::print::print_value(&ev.eval_symbol("e7p2-kmacro-probe").unwrap())
+            .into_lisp_text(),
         "(nil nil)",
         "HIGH #3: execute-kbd-macro re-entry into command_loop_1 must defer PendingUpgrade"
     );
@@ -279,7 +280,8 @@ fn e7p2_interactive_command_loop_1_between_commands_and_nested_recursive_edit() 
     // withdrawing legacy JIT (step-2 caveat).
     assert!(ev.hosts_native_session(), "input host fact is true");
     assert_eq!(
-        crate::emacs_core::print::print_value(&ev.eval_symbol("e7p2-top-probe").unwrap()),
+        crate::emacs_core::print::print_value(&ev.eval_symbol("e7p2-top-probe").unwrap())
+            .into_lisp_text(),
         "(t t)",
         "Step 11 P3: hosted top-level boundary activates parallel era after kbd-macro deferral"
     );
@@ -332,7 +334,8 @@ fn e7p2_interactive_command_loop_1_between_commands_and_nested_recursive_edit() 
     ev2.command_loop_mut().running = true;
     ev2.recursive_edit_inner().unwrap();
     assert_eq!(
-        crate::emacs_core::print::print_value(&ev2.eval_symbol("e7p2-nested-probe").unwrap()),
+        crate::emacs_core::print::print_value(&ev2.eval_symbol("e7p2-nested-probe").unwrap())
+            .into_lisp_text(),
         "(nil nil)",
         "D1: nested recursive-edit must defer PendingUpgrade without opening era"
     );
@@ -340,7 +343,8 @@ fn e7p2_interactive_command_loop_1_between_commands_and_nested_recursive_edit() 
     // `recursive-edit`, the hosted top-level boundary activates the era.
     assert!(ev2.hosts_native_session(), "input host fact is true");
     assert_eq!(
-        crate::emacs_core::print::print_value(&ev2.eval_symbol("e7p2-top-probe").unwrap()),
+        crate::emacs_core::print::print_value(&ev2.eval_symbol("e7p2-top-probe").unwrap())
+            .into_lisp_text(),
         "(t t)",
         "Step 11 P3: hosted top-level boundary activates parallel era after nested recursive-edit deferral"
     );

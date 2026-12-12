@@ -26,7 +26,7 @@ fn a_worker_tty_pass_is_busy_and_main_paints_next() {
     let worker = eval
         .eval_str("(thread-join (make-thread (lambda () (redisplay t))))")
         .unwrap();
-    assert_eq!(print_value(&worker), "t");
+    assert_eq!(print_value(&worker).into_lisp_text(), "t");
     assert!(
         RENDERS.lock().unwrap().is_empty(),
         "no TTY pass ran on the worker's thread"

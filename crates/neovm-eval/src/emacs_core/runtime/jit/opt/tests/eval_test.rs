@@ -165,7 +165,7 @@ fn compare(ctx: &mut Context, function: &ByteCodeFunction, args: &[Value]) -> Fu
     ctx.bc_buf.extend_from_slice(args);
     let ir = ir(function, 0);
     let expected = tier0(ctx, function, args);
-    let expected = crate::emacs_core::print::print_value(&expected);
+    let expected = crate::emacs_core::print::print_value(&expected).into_lisp_text();
     let run = evaluate(
         &ir,
         ctx,
@@ -179,11 +179,14 @@ fn compare(ctx: &mut Context, function: &ByteCodeFunction, args: &[Value]) -> Fu
         panic!("unexpected deopt")
     };
     assert_eq!(
-        crate::emacs_core::print::print_value(&answer.to_value()),
+        crate::emacs_core::print::print_value(&answer.to_value()).into_lisp_text(),
         expected
     );
     let (answer, trace) = traced(ctx, function, &ir, args);
-    assert_eq!(crate::emacs_core::print::print_value(&answer), expected);
+    assert_eq!(
+        crate::emacs_core::print::print_value(&answer).into_lisp_text(),
+        expected
+    );
     let snapshots = run
         .trace
         .into_iter()
@@ -385,7 +388,7 @@ fn opt_reference_normalized_optional_and_rest_slots_match_tier0() {
         ctx.bc_buf.extend_from_slice(&slots);
         let ir = ir(&function, 0);
         let expected = tier0(&mut ctx, &function, &args);
-        let expected = crate::emacs_core::print::print_value(&expected);
+        let expected = crate::emacs_core::print::print_value(&expected).into_lisp_text();
         let run = evaluate(
             &ir,
             &mut ctx,
@@ -399,7 +402,7 @@ fn opt_reference_normalized_optional_and_rest_slots_match_tier0() {
             panic!("unexpected deopt")
         };
         assert_eq!(
-            crate::emacs_core::print::print_value(&answer.to_value()),
+            crate::emacs_core::print::print_value(&answer.to_value()).into_lisp_text(),
             expected
         );
         let (_, trace) = traced(&mut ctx, &function, &ir, &args);
@@ -1004,13 +1007,14 @@ fn opt_reference_typed_heap_and_symbol_operations_match_tier0() {
         };
     }
     func.verify().expect("typed heap IR verifies");
-    let expected = crate::emacs_core::print::print_value(&tier0(&mut ctx, &source, &[]));
+    let expected =
+        crate::emacs_core::print::print_value(&tier0(&mut ctx, &source, &[])).into_lisp_text();
     let run = evaluate(&func, &mut ctx, Inputs::default()).unwrap();
     let Outcome::Returned(answer) = run.outcome else {
         panic!("typed heap result")
     };
     assert_eq!(
-        crate::emacs_core::print::print_value(&answer.to_value()),
+        crate::emacs_core::print::print_value(&answer.to_value()).into_lisp_text(),
         expected
     );
     let (_, trace) = traced(&mut ctx, &source, &func, &[]);

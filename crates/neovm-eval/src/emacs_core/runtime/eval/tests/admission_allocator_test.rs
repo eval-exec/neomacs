@@ -53,7 +53,7 @@ fn green_with_open_cons_region() -> (Context, Value, Value) {
 fn assert_graph(context: &Context, root: Value, leaf: Value) {
     assert!(context.tagged_heap.owns_heap_value_for_test(root));
     assert!(context.tagged_heap.owns_heap_value_for_test(leaf));
-    assert_eq!(print_value(&root), "((41 . 42) . 43)");
+    assert_eq!(print_value(&root).into_lisp_text(), "((41 . 42) . 43)");
 }
 
 #[test]

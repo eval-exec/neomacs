@@ -360,7 +360,7 @@ fn parallel_owner_routes_selection_and_typed_host_requests_while_main_in_thread_
         )
         .expect("hosted parallel host calls succeed");
     assert_eq!(
-        print_value(&result),
+        print_value(&result).into_lisp_text(),
         "(t (\"from-parallel-owner\" t))",
         "parallel owner must run in real parallel era and receive DisplayHost replies"
     );
@@ -403,7 +403,10 @@ fn parallel_owner_routes_selection_request_while_main_in_main_native_sleep() {
                (list is-par (thread-join th)))",
         )
         .expect("MainNative serves parallel host requests cleanly");
-    assert_eq!(print_value(&result), "(t \"from-parallel-owner\")");
+    assert_eq!(
+        print_value(&result).into_lisp_text(),
+        "(t \"from-parallel-owner\")"
+    );
 
     let rec = recorded.borrow();
     assert!(
@@ -566,12 +569,14 @@ fn p1_wake_to_regrant_hold_window_keeps_fresh_value_rooted_across_gc() {
         let weak_after_gc = print_value(
             &ctx.eval_str("(gethash 'p1-weak-probe p1-regrant-ht)")
                 .expect("read weak probe after GC"),
-        );
+        )
+        .into_lisp_text();
         release.store(true, Ordering::Release);
         let joined = print_value(
             &ctx.eval_str("(thread-join p1-regrant-th)")
                 .expect("join parallel owner"),
-        );
+        )
+        .into_lisp_text();
         (weak_after_gc, joined)
     };
 
@@ -639,7 +644,7 @@ fn p1_tsan_main_serves_display_host_concurrent_with_sibling_parallel_loops() {
         )
         .expect("concurrent Main-serving + sibling parallel loops succeed");
     assert_eq!(
-        print_value(&out),
+        print_value(&out).into_lisp_text(),
         "(t t t \"from-parallel-owner\" 20000 20000)"
     );
     let rec = recorded.borrow();
@@ -675,7 +680,7 @@ fn p1_stale_frame_between_mint_and_serve_signals_host_frame_error() {
         )
         .expect("stale frame error caught cleanly");
     assert_eq!(
-        print_value(&out),
+        print_value(&out).into_lisp_text(),
         format!(
             "(caught {:?})",
             crate::emacs_core::eval::HostFrameError::StaleFrame(999).to_string()
@@ -701,7 +706,7 @@ fn p1_drain_pending_surface_and_video_destroys_off_main_preserves_ids_for_main()
                    "p1-drain"))"#,
         )
         .expect("off-Main drain probe succeeds");
-    assert_eq!(print_value(&res), "t");
+    assert_eq!(print_value(&res).into_lisp_text(), "t");
     // Host has not yet seen destroys from the parallel owner; Main drains them now.
     ctx.drain_pending_surface_destroys();
     ctx.drain_pending_video_destroys();
@@ -743,7 +748,7 @@ fn p1_mutex_synchronized_counter_equals_200000_across_parallel_owners() {
                    p1-ctr-val))"#,
         )
         .expect("mutex counter succeeds");
-    assert_eq!(print_value(&out), "200000");
+    assert_eq!(print_value(&out).into_lisp_text(), "200000");
     ctx.green_teardown();
 }
 
@@ -776,7 +781,7 @@ fn p1_dynamic_buffer_kill_buffer_defconst_across_park_wait_host() {
         )
         .expect("dynamic/buffer/defconst across ParkWait::Host succeeds");
     assert_eq!(
-        print_value(&out),
+        print_value(&out).into_lisp_text(),
         "((inner \"from-parallel-owner\" \"before-after\" 0 const-val) outer const-val 0)"
     );
     ctx.green_teardown();
@@ -802,7 +807,10 @@ fn p1_uncaught_parallel_thread_error_and_thread_signal_to_main() {
                    (list joined last-err after-clear)))"#,
         )
         .expect("uncaught thread error + join succeeds");
-    assert_eq!(print_value(&out), "(nil (error \"p1-boom\") nil)");
+    assert_eq!(
+        print_value(&out).into_lisp_text(),
+        "(nil (error \"p1-boom\") nil)"
+    );
 
     // `thread-signal` from a parallel owner targeting Main enqueues a
     // `THREAD_EVENT` (`(thread-event SENDER ERROR-SYMBOL DATA)`, GNU
@@ -839,8 +847,11 @@ fn p1_uncaught_parallel_thread_error_and_thread_signal_to_main() {
                 .expect("decode error symbol");
             let data_val = ctx.thread_event_value(&data).expect("decode error data");
             assert_eq!(s_val, sender);
-            assert_eq!(print_value(&sym_val), "error");
-            assert_eq!(print_value(&data_val), "(\"from-parallel-to-main\")");
+            assert_eq!(print_value(&sym_val).into_lisp_text(), "error");
+            assert_eq!(
+                print_value(&data_val).into_lisp_text(),
+                "(\"from-parallel-to-main\")"
+            );
         }
         other => panic!("expected InputEvent::ThreadEvent, got {other:?}"),
     }
@@ -941,7 +952,7 @@ fn p1_main_mutex_lock_serves_mid_hop_owner_host_request_without_deadlock() {
         )
         .expect("Main mutex-lock must serve mid-hop parallel host calls without deadlock");
     assert_eq!(
-        print_value(&result),
+        print_value(&result).into_lisp_text(),
         "(t (\"from-parallel-owner\" t))",
         "owner holding mutex mid-hop must complete DisplayHost calls while Main waits in mutex-lock"
     );
@@ -974,7 +985,10 @@ fn host_route_escapes_are_attributed_in_parallel_stats() {
                (list is-par (thread-join th)))",
         )
         .expect("routed host calls must complete");
-    assert_eq!(print_value(&result), "(t (\"from-parallel-owner\" t))");
+    assert_eq!(
+        print_value(&result).into_lisp_text(),
+        "(t (\"from-parallel-owner\" t))"
+    );
 
     let stats = ctx
         .parallel_turn_stats_snapshot()
@@ -1012,7 +1026,7 @@ fn host_route_escapes_are_attributed_in_parallel_stats() {
                         (+ (plist-get w :host-route) (plist-get h :host-route)))))",
         )
         .expect("neomacs-parallel-stats plist check");
-    assert_eq!(print_value(&plist_hr), "(3 t t t)");
+    assert_eq!(print_value(&plist_hr).into_lisp_text(), "(3 t t t)");
     ctx.green_teardown();
 }
 
@@ -1048,7 +1062,10 @@ fn nested_host_route_and_mutex_park_are_not_double_counted_in_enclosing_escape()
                  (list is-par (thread-join th))))",
         )
         .expect("nested mutex park + routed host calls must complete");
-    assert_eq!(print_value(&result), "(t (\"from-parallel-owner\" t))");
+    assert_eq!(
+        print_value(&result).into_lisp_text(),
+        "(t (\"from-parallel-owner\" t))"
+    );
 
     let stats = ctx
         .parallel_turn_stats_snapshot()
@@ -1215,7 +1232,8 @@ fn p2b_r6_let_inhibit_quit_host_op_plus_cg_no_quit_and_preserves_press() {
         print_value(
             &ctx.eval_str("(neomacs-thread-parallel-p p2b-r6-th)")
                 .unwrap()
-        ),
+        )
+        .into_lisp_text(),
         "t"
     );
     let _ = th_val;
@@ -1236,7 +1254,7 @@ fn p2b_r6_let_inhibit_quit_host_op_plus_cg_no_quit_and_preserves_press() {
         .expect("join parallel owner");
     sender.join().expect("C-g sender joined");
     assert_eq!(
-        print_value(&outcome),
+        print_value(&outcome).into_lisp_text(),
         "(caught-preserved-quit \"from-parallel-owner\")",
         "host-op under (let ((inhibit-quit t)) ...) must succeed without quitting AND preserve C-g for after the let"
     );

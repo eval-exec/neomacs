@@ -44,7 +44,7 @@ fn eval_printed(ctx: &mut Context, src: &str) -> String {
     let val = ctx
         .eval_str(src)
         .unwrap_or_else(|err| panic!("eval failed for `{src}`: {err:?}"));
-    print_value(&val)
+    print_value(&val).into_lisp_text()
 }
 
 const ROW1_FORM: &str =
@@ -1058,7 +1058,7 @@ fn e6p4_row13b_collect_only_scope_refuses_condition_wait_separately_falsifiable(
                             );
                             let before = ev.tagged_heap.gc_collections();
                             let gc_res = ev.eval_str("(consp (garbage-collect))").expect("gc ok");
-                            assert_eq!(print_value(&gc_res), "t");
+                            assert_eq!(print_value(&gc_res).into_lisp_text(), "t");
                             assert!(
                                 ev.tagged_heap.gc_collections() > before,
                                 "collect-only scope must still route (garbage-collect) through keeper"
@@ -1073,7 +1073,7 @@ fn e6p4_row13b_collect_only_scope_refuses_condition_wait_separately_falsifiable(
                                          (error (car (cdr err)))))",
                                 )
                                 .expect("condition-case catches unbridged refusal");
-                            let msg = print_value(&cw_res);
+                            let msg = print_value(&cw_res).into_lisp_text();
                             assert!(
                                 msg.contains("condition-wait called in an unbridged parallel serial turn"),
                                 "collect-only scope must fail closed on (condition-wait) without SERIAL_TURN_PARK_SCOPE, got: {msg}"

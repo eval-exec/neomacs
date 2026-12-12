@@ -183,7 +183,7 @@ fn context_with(program: &str) -> Context {
 
 fn printed(result: &Result<Value, neovm_value::error::EvalError>) -> String {
     match result {
-        Ok(value) => print_value(value),
+        Ok(value) => print_value(value).into_lisp_text(),
         Err(_) => crate::emacs_core::format_eval_result(result),
     }
 }

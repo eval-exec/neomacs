@@ -585,7 +585,7 @@ fn run_on_parallel_owner(ev: &mut Context, body: &str, main_native_sleep: bool) 
         )
     };
     match ev.eval_str(&form) {
-        Ok(v) => print_value(&v),
+        Ok(v) => print_value(&v).into_lisp_text(),
         Err(err) => format!("EVAL-ERR {err:?}"),
     }
 }
@@ -643,7 +643,8 @@ fn p1_row1_all_s3b1_classes_routed_from_parallel_owner_in_join_and_main_native()
         let main_pix_sz = print_value(
             &ev.eval_str("(window-text-pixel-size nil 1 2)")
                 .expect("main window-text-pixel-size"),
-        );
+        )
+        .into_lisp_text();
 
         let out = run_on_parallel_owner(&mut ev, body, main_native);
         assert_eq!(
@@ -857,7 +858,7 @@ fn p1_s3b3_3a_and_3b_parallel_owner_opens_daemon_connection_and_first_gui_frame(
                 "(t (ok (\"Display :9999 can’t be opened\" \"Display :9999 can't be opened\")))"
             );
             assert_eq!(
-                print_value(&ev.eval_str("(terminal-live-p nil)").expect("live")),
+                print_value(&ev.eval_str("(terminal-live-p nil)").expect("live")).into_lisp_text(),
                 "t",
                 "initial terminal must remain non-graphical after foreign display refusal"
             );
@@ -878,7 +879,8 @@ fn p1_s3b3_3a_and_3b_parallel_owner_opens_daemon_connection_and_first_gui_frame(
                 print_value(
                     &ev.eval_str("(list (terminal-name) (terminal-live-p nil) baud-rate)")
                         .expect("terminal state back on Main")
-                ),
+                )
+                .into_lisp_text(),
                 "(\"wayland-par-daemon\" neo 19200)",
                 "main_native={main_native}: WindowSystem terminal state must survive SerialTurn give-back to Main"
             );
@@ -944,7 +946,8 @@ fn p1_s3b3_3a_and_3b_parallel_owner_opens_daemon_connection_and_first_gui_frame(
                                   (setq junk (cons (cons round (copy-sequence "gc-churn")) junk))
                                   (setq round (1+ round))))
                               (list is-par (thread-join w)))"#;
-        let combo_out = print_value(&ev2.eval_str(combo_form).expect("combo 3a+3b"));
+        let combo_out =
+            print_value(&ev2.eval_str(combo_form).expect("combo 3a+3b")).into_lisp_text();
         assert_eq!(
             combo_out, "(t (neo \"ParDaemonFirst\" 22 19200))",
             "main_native={main_native}: parallel 3a+3b combo must succeed under GC churn"
@@ -953,7 +956,8 @@ fn p1_s3b3_3a_and_3b_parallel_owner_opens_daemon_connection_and_first_gui_frame(
             print_value(
                 &ev2.eval_str("(list (terminal-name) (terminal-live-p nil))")
                     .unwrap()
-            ),
+            )
+            .into_lisp_text(),
             "(\"wayland-par-combo\" neo)"
         );
         assert_eq!(state2.prepare_initial_calls.get(), 1);
@@ -1041,7 +1045,8 @@ fn p1_s3b3_main_and_parallel_owner_racing_for_opening_frame_adopt_exactly_once()
                        (x-create-frame '((name . \"MainRacer\") (visibility . t))))) \
                (list is-par (thread-join w) (framep main-racer-frame)))"
         );
-        let out = print_value(&ev.eval_str(&race_form).expect("parallel opening race"));
+        let out =
+            print_value(&ev.eval_str(&race_form).expect("parallel opening race")).into_lisp_text();
         assert_eq!(out, "(t neo neo)", "delay_main={delay_main}");
 
         assert_eq!(
@@ -1153,5 +1158,8 @@ fn p1_row2b_routed_host_hop_sites_and_park_waits_survive_forced_exact_gc_and_slo
                    (list (neomacs-thread-parallel-p worker) (thread-join worker))))"#,
         )
         .expect("GC_STRESS + slot reuse across routed_host_hop + ParkWait succeeds");
-    assert_eq!(print_value(&out), "(t (8 \"tip-7\" joined-ok))");
+    assert_eq!(
+        print_value(&out).into_lisp_text(),
+        "(t (8 \"tip-7\" joined-ok))"
+    );
 }

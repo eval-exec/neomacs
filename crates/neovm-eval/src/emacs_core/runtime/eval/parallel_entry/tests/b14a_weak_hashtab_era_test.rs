@@ -24,7 +24,7 @@ fn eval_printed(ctx: &mut Context, code: &str) -> String {
     let val = ctx
         .eval_str(code)
         .unwrap_or_else(|err| panic!("eval failed for `{code}`: {err:?}"));
-    print_value(&val)
+    print_value(&val).into_lisp_text()
 }
 
 /// Row 1: Opening a live parallel era MUST preserve `window-dead-windows-table`

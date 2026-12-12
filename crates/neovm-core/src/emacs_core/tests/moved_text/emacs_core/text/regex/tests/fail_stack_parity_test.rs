@@ -17,7 +17,10 @@ fn nullable_nongreedy_loop_answers_nil_from_lisp() {
                    (string-match \"\\\\(?:a?\\\\)*?b\" \"aaaac\"))",
         )
         .expect("condition-case evaluates");
-    assert_eq!(crate::emacs_core::print::print_value(&caught), "(nil nil)");
+    assert_eq!(
+        crate::emacs_core::print::print_value(&caught).into_lisp_text(),
+        "(nil nil)"
+    );
 }
 
 #[test]
@@ -32,7 +35,7 @@ fn pike_fallback_overflow_signals_the_gnu_error_from_lisp() {
         )
         .expect("condition-case evaluates");
     assert_eq!(
-        crate::emacs_core::print::print_value(&caught),
+        crate::emacs_core::print::print_value(&caught).into_lisp_text(),
         "(error \"Stack overflow in regexp matcher\")"
     );
 }

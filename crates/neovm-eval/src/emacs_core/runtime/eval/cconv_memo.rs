@@ -1671,7 +1671,7 @@ impl Context {
         } else {
             self.cconv_memo.note(CconvMemoEvent::VerifyMismatch);
             let shown = |r: &EvalResult| match r {
-                Ok(v) => super::super::print::print_value(v),
+                Ok(v) => super::super::print::diagnostic_repr(v).to_string(),
                 Err(flow) => format!("{flow:?}"),
             };
             let mut effect = before.describe_change(&after);
@@ -1698,7 +1698,7 @@ impl Context {
             let backtrace = self.render_lisp_backtrace(24);
             tracing::error!(
                 target: "neovm::cconv_memo",
-                body = %super::super::print::print_value(&body),
+                body = %super::super::print::diagnostic_repr(&body),
                 memo = %shown(&memo),
                 lisp = %shown(&lisp),
                 quiet,
@@ -1710,7 +1710,7 @@ impl Context {
                 panic!(
                     "cconv memo verify mismatch: body {} memo {} lisp {} quiet {quiet} \
                      effect [{effect}]\nLisp backtrace:\n{backtrace}",
-                    super::super::print::print_value(&body),
+                    super::super::print::diagnostic_repr(&body),
                     shown(&memo),
                     shown(&lisp)
                 );

@@ -311,7 +311,7 @@ fn read_from_marker_advances_marker_without_moving_buffer_point_like_gnu() {
     );
 
     let first = builtin_read(&mut ev, vec![marker]).expect("read list from marker stream");
-    assert_eq!(print_value(&first), "(alpha β)");
+    assert_eq!(print_value(&first).into_lisp_text(), "(alpha β)");
     assert_eq!(
         neovm_edit::emacs_core::marker::marker_position_as_int_with_buffers(
             &ev.edit.buffers,
@@ -942,7 +942,7 @@ fn read_nil_stream_uses_string_valued_standard_input() {
     let mut ev = crate::test_utils::new_context();
     ev.set_variable("standard-input", Value::string("(LBRACE RBRACE)"));
     let result = builtin_read(&mut ev, vec![Value::NIL]).unwrap();
-    assert_eq!(print_value(&result), "(LBRACE RBRACE)");
+    assert_eq!(print_value(&result).into_lisp_text(), "(LBRACE RBRACE)");
 }
 
 #[test]
@@ -951,7 +951,7 @@ fn read_no_args_uses_string_valued_standard_input() {
     let mut ev = crate::test_utils::new_context();
     ev.set_variable("standard-input", Value::string("(LBRACE RBRACE)"));
     let result = builtin_read(&mut ev, vec![]).unwrap();
-    assert_eq!(print_value(&result), "(LBRACE RBRACE)");
+    assert_eq!(print_value(&result).into_lisp_text(), "(LBRACE RBRACE)");
 }
 
 #[test]
@@ -1149,7 +1149,10 @@ fn read_from_minibuffer_runs_setup_edit_and_exit_in_gnu_order() {
         )
         .expect("read-from-minibuffer should exit normally");
 
-    assert_eq!(format!("{result}"), "(setup edit exit)");
+    assert_eq!(
+        crate::emacs_core::print::print_value(&result).into_lisp_text(),
+        "(setup edit exit)"
+    );
 }
 
 #[test]
@@ -1187,7 +1190,7 @@ fn read_from_minibuffer_initializes_an_unbound_history_before_setup_hooks() {
         .expect("GNU initializes an unbound history variable before setup hooks");
 
     assert_eq!(
-        format!("{result}"),
+        crate::emacs_core::print::print_value(&result).into_lisp_text(),
         "((t nil neo-unbound-minibuffer-history) (\"entry\"))"
     );
 }
@@ -1219,7 +1222,10 @@ fn active_minibuffer_is_recorded_at_front_of_its_frame_buffer_list() {
         )
         .expect("minibuffer setup should observe frame buffer order");
 
-    assert_eq!(format!("{result}"), r#"" *Minibuf-1*""#);
+    assert_eq!(
+        crate::emacs_core::print::print_value(&result).into_lisp_text(),
+        r#"" *Minibuf-1*""#
+    );
 }
 
 #[test]
@@ -1289,7 +1295,7 @@ fn read_from_minibuffer_binds_minibuffer_default_for_the_whole_read_like_gnu() {
         .expect("read-from-minibuffer should exit normally");
 
     assert_eq!(
-        format!("{result}"),
+        crate::emacs_core::print::print_value(&result).into_lisp_text(),
         r#"(("zed" ("one" "two")) nil)"#,
         "DEFAULT must be visible as minibuffer-default during the read and \
          restored to the outer value afterwards"
@@ -1342,7 +1348,10 @@ fn read_from_minibuffer_runs_minibuffer_modes_to_clear_stale_locals() {
                   (fset 'minibuffer-inactive-mode orig-inactive-mode))))"#,
         )
         .expect("eval should return minibuffer mode observations");
-    assert_eq!(format!("{result}"), "((nil nil) nil (nil nil))");
+    assert_eq!(
+        crate::emacs_core::print::print_value(&result).into_lisp_text(),
+        "((nil nil) nil (nil nil))"
+    );
 }
 
 #[test]
@@ -1374,7 +1383,10 @@ fn read_from_minibuffer_uses_calling_buffers_default_directory_like_gnu() {
         )
         .expect("eval should return the directory visible to a minibuffer command");
 
-    assert_eq!(format!("{result}"), r#""/tmp/project-root/""#);
+    assert_eq!(
+        crate::emacs_core::print::print_value(&result).into_lisp_text(),
+        r#""/tmp/project-root/""#
+    );
 }
 
 #[test]
@@ -1430,7 +1442,10 @@ fn read_from_minibuffer_restores_window_splits_created_during_the_read() {
         )
         .expect("read-from-minibuffer should restore its caller's windows");
 
-    assert_eq!(format!("{result}"), "(1 1)");
+    assert_eq!(
+        crate::emacs_core::print::print_value(&result).into_lisp_text(),
+        "(1 1)"
+    );
 }
 
 #[test]
@@ -1461,7 +1476,10 @@ fn read_from_minibuffer_keeps_window_splits_when_restoration_is_disabled() {
         )
         .expect("read-from-minibuffer should preserve window changes by policy");
 
-    assert_eq!(format!("{result}"), "(1 2)");
+    assert_eq!(
+        crate::emacs_core::print::print_value(&result).into_lisp_text(),
+        "(1 2)"
+    );
 }
 
 #[test]
@@ -1492,7 +1510,10 @@ fn read_from_minibuffer_setup_error_unwinds_the_complete_session() {
         )
         .expect("the setup-hook signal should be handled after minibuffer unwind");
 
-    assert_eq!(format!("{result}"), "(t t t t nil)");
+    assert_eq!(
+        crate::emacs_core::print::print_value(&result).into_lisp_text(),
+        "(t t t t nil)"
+    );
 }
 
 #[test]
@@ -1524,7 +1545,10 @@ fn read_from_minibuffer_mode_error_unwinds_before_session_entry() {
         )
         .expect("the mode-hook signal should be handled after minibuffer unwind");
 
-    assert_eq!(format!("{result}"), "(t t t t nil)");
+    assert_eq!(
+        crate::emacs_core::print::print_value(&result).into_lisp_text(),
+        "(t t t t nil)"
+    );
 }
 
 #[test]
@@ -1587,7 +1611,10 @@ fn read_from_minibuffer_cons_initial_places_point_at_its_one_based_character_pos
         )
         .expect("read-from-minibuffer should exit normally");
 
-    assert_eq!(format!("{result}"), r#"("αβγ" 1)"#);
+    assert_eq!(
+        crate::emacs_core::print::print_value(&result).into_lisp_text(),
+        r#"("αβγ" 1)"#
+    );
 }
 
 /// GNU only interprets a non-nil cons cdr as an explicit position.  A nil cdr
@@ -1890,7 +1917,10 @@ fn read_from_minibuffer_uses_and_restores_a_separate_minibuffer_owner_frame() {
         )
         .expect("shared-minibuffer-frame read should exit normally");
 
-    assert_eq!(format!("{result}"), "(t t 1 1)");
+    assert_eq!(
+        crate::emacs_core::print::print_value(&result).into_lisp_text(),
+        "(t t 1 1)"
+    );
 }
 
 #[test]
@@ -1923,7 +1953,10 @@ fn read_from_minibuffer_custom_keymap_lambda_sees_last_command_event() {
                 (list :error (car err) (cdr err) seen last-command-event))))"#,
         )
         .expect("eval should return condition-case payload");
-    assert_eq!(format!("{result}"), r#"("" 32 32)"#);
+    assert_eq!(
+        crate::emacs_core::print::print_value(&result).into_lisp_text(),
+        r#"("" 32 32)"#
+    );
 }
 
 #[test]
@@ -1985,7 +2018,7 @@ fn read_from_minibuffer_strips_properties_by_default_and_preserves_explicit_opt_
         .expect("eval should return minibuffer property observations");
 
     assert_eq!(
-        format!("{result}"),
+        crate::emacs_core::print::print_value(&result).into_lisp_text(),
         "(nil nil (face bold) (face bold) (face bold) (face bold) nil nil)"
     );
 }
@@ -2030,7 +2063,10 @@ fn read_from_minibuffer_uses_live_prompt_field_boundary_after_prompt_rewrite_lik
         )
         .expect("minibuffer read should finish");
 
-    assert_eq!(format!("{result}"), r#"("production" ("production"))"#);
+    assert_eq!(
+        crate::emacs_core::print::print_value(&result).into_lisp_text(),
+        r#"("production" ("production"))"#
+    );
 }
 
 #[test]
@@ -2062,7 +2098,10 @@ fn read_from_minibuffer_adds_history_after_restoring_the_calling_buffer() {
         )
         .expect("history insertion should observe the restored caller buffer");
 
-    assert_eq!(format!("{result}"), r#"("local" ("local"))"#);
+    assert_eq!(
+        crate::emacs_core::print::print_value(&result).into_lisp_text(),
+        r#"("local" ("local"))"#
+    );
 }
 
 #[test]
@@ -2092,7 +2131,10 @@ fn read_from_minibuffer_uses_empty_input_default_only_for_history_when_read_is_n
         )
         .expect("empty input should return as a string and record the default");
 
-    assert_eq!(format!("{result}"), r#"("" ("fallback"))"#);
+    assert_eq!(
+        crate::emacs_core::print::print_value(&result).into_lisp_text(),
+        r#"("" ("fallback"))"#
+    );
 }
 
 #[test]
@@ -6409,7 +6451,10 @@ fn read_from_string_trailing_dot_integer_is_not_a_float() {
         big_value.is_integer() && !big_value.is_float(),
         "GNU reads \"1000000000000000000000.\" as a bignum integer, got {big_value:?}"
     );
-    assert_eq!(print_value(&big_value), "1000000000000000000000");
+    assert_eq!(
+        print_value(&big_value).into_lisp_text(),
+        "1000000000000000000000"
+    );
 
     // Sanity: genuine floats still read as floats.
     let real_float = builtin_read_from_string(&mut ev, vec![Value::string("5.0")]).unwrap();
@@ -6528,7 +6573,7 @@ fn read_from_minibuffer_clears_the_echo_message_on_entry_like_gnu() {
         .expect("read-from-minibuffer should exit normally");
 
     assert_eq!(
-        format!("{result}"),
+        crate::emacs_core::print::print_value(&result).into_lisp_text(),
         "(nil nil)",
         "GNU clear_message (1, 1) at src/minibuf.c:894 runs BEFORE \
          minibuffer-setup-hook, so the standing message must already be gone \

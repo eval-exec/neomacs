@@ -8733,7 +8733,7 @@ impl Context {
 #[doc(hidden)]
 pub fn format_startup_value(value: Option<&Value>) -> String {
     value
-        .map(super::print::print_value)
+        .map(|value| super::print::diagnostic_repr(value).to_string())
         .unwrap_or_else(|| "<unbound>".to_string())
 }
 
@@ -9156,10 +9156,44 @@ pub enum CommandErrorSeverity {
     Diagnostic,
 }
 
+/// Whether the command-loop log will accept an event at `severity`.
+///
+/// The capture path calls this before it renders. A disabled level does not
+/// walk the signal data.
+#[doc(hidden)]
+pub fn command_loop_diagnostic_enabled(severity: CommandErrorSeverity) -> bool {
+    const TARGET: &str = "neovm_core::emacs_core::keyboard::command_loop";
+    match severity {
+        CommandErrorSeverity::Routine => {
+            tracing::enabled!(target: TARGET, tracing::Level::DEBUG)
+        }
+        CommandErrorSeverity::Diagnostic => {
+            tracing::enabled!(target: TARGET, tracing::Level::ERROR)
+        }
+    }
+}
+
+/// Whether any command-loop diagnostic severity level is enabled.
+///
+/// Checking this first avoids even classifying `debug-ignored-errors` when no
+/// tracing subscriber wants command-loop diagnostics.
+#[doc(hidden)]
+pub fn command_loop_diagnostic_any_enabled() -> bool {
+    command_loop_diagnostic_enabled(CommandErrorSeverity::Diagnostic)
+        || command_loop_diagnostic_enabled(CommandErrorSeverity::Routine)
+}
+
 /// An owned snapshot of one uncaught command signal, captured before Lisp
 /// presentation code can alter the state used to classify or render it.
+///
+/// `None` means the log level is off. [`CommandLoopDiagnostic::emit`] then
+/// returns without building a tracing event.
 #[doc(hidden)]
 pub struct CommandLoopDiagnostic {
+    rendered: Option<CommandLoopDiagnosticText>,
+}
+
+struct CommandLoopDiagnosticText {
     severity: CommandErrorSeverity,
     condition: String,
     message: String,
@@ -9168,9 +9202,15 @@ pub struct CommandLoopDiagnostic {
 }
 
 impl CommandLoopDiagnostic {
+    /// The log level is off. No signal text was rendered.
+    #[doc(hidden)]
+    pub fn skipped() -> Self {
+        Self { rendered: None }
+    }
+
     /// Build one owned diagnostic snapshot at the signal-dispatch boundary.
     #[doc(hidden)]
-    pub fn new(
+    pub fn rendered(
         severity: CommandErrorSeverity,
         condition: String,
         message: String,
@@ -9178,23 +9218,28 @@ impl CommandLoopDiagnostic {
         backtrace: String,
     ) -> Self {
         Self {
-            severity,
-            condition,
-            message,
-            signal,
-            backtrace,
+            rendered: Some(CommandLoopDiagnosticText {
+                severity,
+                condition,
+                message,
+                signal,
+                backtrace,
+            }),
         }
     }
 
     #[doc(hidden)]
     pub fn emit(self) {
-        let Self {
+        let Some(CommandLoopDiagnosticText {
             severity,
             condition,
             message,
             signal,
             backtrace,
-        } = self;
+        }) = self.rendered
+        else {
+            return;
+        };
 
         // A tracing callsite's level is static metadata, so selecting a level
         // through a runtime variable would not compile.  Expanding the shared

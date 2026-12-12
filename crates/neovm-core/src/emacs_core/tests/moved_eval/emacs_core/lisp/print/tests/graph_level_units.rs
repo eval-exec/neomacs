@@ -32,7 +32,9 @@ fn object_depth_domains_match_gnu_on_direct_string_and_byte_sinks() {
         let options = PrintOptions::new(false, false, Some(level), None);
         let expected = expected.as_slice();
         assert_eq!(
-            print_value_with_options(&value, options).as_bytes(),
+            print_value_with_options(&value, options)
+                .into_lisp_text()
+                .as_bytes(),
             expected
         );
         assert_eq!(

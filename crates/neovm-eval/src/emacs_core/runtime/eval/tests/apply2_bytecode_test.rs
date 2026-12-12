@@ -44,11 +44,15 @@ fn lister(required: u32, optional: u32, rest: bool, hot: bool) -> ByteCodeFuncti
 fn outcome(result: Result<Value, Flow>) -> String {
     let result = result.kinded();
     match result {
-        Ok(value) => print_value(&value),
+        Ok(value) => print_value(&value).into_lisp_text(),
         Err(FlowKind::Signal(signal)) => format!(
             "signal {} {:?}",
             signal.symbol_name(),
-            signal.data.iter().map(print_value).collect::<Vec<_>>()
+            signal
+                .data
+                .iter()
+                .map(|value| print_value(value).into_lisp_text())
+                .collect::<Vec<_>>()
         ),
         Err(other) => format!("{other:?}"),
     }

@@ -81,13 +81,13 @@ fn recurse_without_depth_limit(ev: &mut Context) -> String {
     );
     assert_eq!(ev.depth_for_test(), depth0, "depth restored");
     assert_eq!(ev.specpdl().len(), spec0, "specpdl restored");
-    print_value(&outcome)
+    print_value(&outcome).into_lisp_text()
 }
 
 /// The evaluator still runs compiled code normally after the overflow.
 fn still_runs(ev: &mut Context) {
     let v = ev.eval_str("(neovm--sg-deep 500)").expect("runs");
-    assert_eq!(print_value(&v), "500");
+    assert_eq!(print_value(&v).into_lisp_text(), "500");
 }
 
 /// T11 on the test thread, whose 128 MiB stack (`RUST_MIN_STACK`) is the
@@ -188,7 +188,7 @@ fn a_stale_limit_measures_the_real_stack_and_runs_the_leaf() {
     warm_deep(&mut ev);
     set_jit_stack_limit_for_test(&mut ev, usize::MAX);
     let v = ev.eval_str("(neovm--sg-deep 1000)").expect("runs");
-    assert_eq!(print_value(&v), "1000");
+    assert_eq!(print_value(&v).into_lisp_text(), "1000");
     ev.refresh_jit_stack_limit();
     assert!(ev.jit_stack_limit_for_test() < usize::MAX);
 }
@@ -279,7 +279,7 @@ fn the_register_abi_entry_guard_signals_and_measures_like_the_memory_one() {
     still_runs(&mut ev);
     set_jit_stack_limit_for_test(&mut ev, usize::MAX);
     let v = ev.eval_str("(neovm--sg-deep 1000)").expect("runs");
-    assert_eq!(print_value(&v), "1000");
+    assert_eq!(print_value(&v).into_lisp_text(), "1000");
     ev.refresh_jit_stack_limit();
     force_register_abi_for_test(None);
 }

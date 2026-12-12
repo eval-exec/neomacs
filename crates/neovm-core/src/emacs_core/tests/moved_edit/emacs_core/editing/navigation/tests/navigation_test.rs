@@ -215,7 +215,8 @@ fn line_number_at_pos_clips_nonabsolute_positions_to_narrowing_like_gnu() {
             (args-out-of-range :rejected)))))"#,
     );
     assert_eq!(
-        crate::emacs_core::print::print_value_with_buffers(&actual, &ev.edit.buffers),
+        crate::emacs_core::print::print_value_with_buffers(&actual, &ev.edit.buffers)
+            .into_lisp_text(),
         "(1 3 1 3 1 1)"
     );
 }

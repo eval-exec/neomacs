@@ -33,7 +33,7 @@ fn bootstrap_eval(src: &str) -> Vec<String> {
 /// depending on the (pdump-gated) bootstrap evaluator.
 fn condition_case_print(result: Result<Value, Flow>) -> String {
     match result.kinded() {
-        Ok(value) => neovm_eval::emacs_core::print::print_value(&value),
+        Ok(value) => neovm_eval::emacs_core::print::print_value(&value).into_lisp_text(),
         Err(FlowKind::Signal(sig)) => {
             let symbol = Value::from_sym_id(intern(sig.symbol_name()));
             let err_obj = if let Some(raw) = sig.raw_data {
@@ -41,7 +41,7 @@ fn condition_case_print(result: Result<Value, Flow>) -> String {
             } else {
                 Value::cons(symbol, Value::list(sig.data.clone()))
             };
-            neovm_eval::emacs_core::print::print_value(&err_obj)
+            neovm_eval::emacs_core::print::print_value(&err_obj).into_lisp_text()
         }
         Err(other) => panic!("expected signal or value, got {other:?}"),
     }

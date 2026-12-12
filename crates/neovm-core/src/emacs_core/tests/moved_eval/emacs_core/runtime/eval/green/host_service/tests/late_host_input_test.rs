@@ -40,7 +40,10 @@ fn main_native_live_worker(context: &mut crate::Context) -> EvalResult {
     green_park_runnable_for_test(context)?;
     assert_eq!(std::thread::current().id(), worker);
     assert_eq!(binding(context), original);
-    assert_eq!(print_value(&graph), "(\"native-worker-root\" 73)");
+    assert_eq!(
+        print_value(&graph).into_lisp_text(),
+        "(\"native-worker-root\" 73)"
+    );
     assert!(parked_contains_main_for_test(context));
     context.gc_collect_exact();
     finish_host_fixture_gc_for_test(context)?;
@@ -116,7 +119,10 @@ fn late_host_input_native_wait_preserves_live_worker_bindings_cleanup_and_roots(
         Value::fixnum('y' as i64)
     );
     assert_eq!(std::thread::current().id(), main_os);
-    assert_eq!(print_value(&graph), "(\"native-main-root\" 91)");
+    assert_eq!(
+        print_value(&graph).into_lisp_text(),
+        "(\"native-main-root\" 91)"
+    );
     let _publisher = producer.join().unwrap();
     let after = main_native_wait_events_for_test(&main);
     let blocks = &after[before.len()..];
@@ -142,7 +148,7 @@ fn late_host_input_native_wait_preserves_live_worker_bindings_cleanup_and_roots(
         .eval_str("(list (thread-join s2-main-worker) s2-main-cleanup s2-service-binding)")
         .unwrap();
     assert_eq!(
-        print_value(&value),
+        print_value(&value).into_lisp_text(),
         "(((\"native-worker-root\" 73) 37 37) 1 10)"
     );
     assert!(parked_owners_empty_for_test(&main));

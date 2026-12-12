@@ -6,7 +6,7 @@ fn eval_str(ctx: &mut Context, src: &str) -> String {
     let val = ctx.eval_str(src).unwrap_or_else(|e| {
         panic!("unexpected eval error on `{src}`: {e:?}");
     });
-    print_value(&val)
+    print_value(&val).into_lisp_text()
 }
 
 fn new_itu_ctx(mode: ItuMode, trigger: ItuTrigger) -> Context {

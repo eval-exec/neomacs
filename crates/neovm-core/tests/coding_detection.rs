@@ -19,7 +19,7 @@ fn chinese_gb_detects_gbk_extension_bytes_in_strings_and_regions() {
         .unwrap();
     // Independently measured with GNU Emacs 31.1, including decoded characters.
     assert_eq!(
-        format!("{result}"),
+        neovm_core::emacs_core::print_value(&result).into_lisp_text(),
         "((chinese-gbk-unix japanese-shift-jis-unix raw-text-unix) chinese-gbk-unix chinese-gbk-unix (21872 21990 10))"
     );
 }
@@ -37,7 +37,7 @@ fn preferred_windows_1252_detects_c1_bytes_including_unmapped_codes() {
         )
         .unwrap();
     assert_eq!(
-        format!("{result}"),
+        neovm_core::emacs_core::print_value(&result).into_lisp_text(),
         "((windows-1252-unix raw-text-unix) (windows-1252-unix raw-text-unix) (windows-1252-unix raw-text-unix) (windows-1252-unix emacs-mule-unix raw-text-unix))"
     );
 }
@@ -60,7 +60,7 @@ fn gbk_detection_uses_code_space_and_rejects_invalid_or_incomplete_units() {
         .unwrap();
     // GNU accepts 0x817f structurally even though it has no GBK Unicode map.
     assert_eq!(
-        format!("{result}"),
+        neovm_core::emacs_core::print_value(&result).into_lisp_text(),
         "(t t t t t t t t t t nil nil nil nil nil)"
     );
 }
@@ -86,7 +86,10 @@ fn runtime_charsets_preserve_gnu_overlapping_candidate_consumption() {
         )
         .unwrap();
     // Measured GNU behavior: candidates share the cursor and do not backtrack.
-    assert_eq!(format!("{result}"), "(t nil t nil t nil)");
+    assert_eq!(
+        neovm_core::emacs_core::print_value(&result).into_lisp_text(),
+        "(t nil t nil t nil)"
+    );
 }
 
 #[test]
@@ -106,7 +109,7 @@ fn explicit_ascii_compatibility_skips_only_the_initial_ascii_prefix() {
         )
         .unwrap();
     assert_eq!(
-        format!("{result}"),
+        neovm_core::emacs_core::print_value(&result).into_lisp_text(),
         "((detect-explicit-coding raw-text) (raw-text))"
     );
 }
@@ -126,5 +129,8 @@ fn multibyte_detection_keeps_raw_byte_units_separate_from_unicode_characters() {
                            (detect-coding-region (point-min) (point-max) t)))))"#,
         )
         .unwrap();
-    assert_eq!(format!("{result}"), "(chinese-gbk-unix chinese-gbk-unix)");
+    assert_eq!(
+        neovm_core::emacs_core::print_value(&result).into_lisp_text(),
+        "(chinese-gbk-unix chinese-gbk-unix)"
+    );
 }

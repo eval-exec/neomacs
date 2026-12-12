@@ -22,7 +22,7 @@ use neovm_value::value::Value;
 
 fn eval(ev: &mut Context, src: &str) -> String {
     match ev.eval_str(src) {
-        Ok(value) => print_value(&value),
+        Ok(value) => print_value(&value).into_lisp_text(),
         Err(error) => format!("ERR {error:?}"),
     }
 }
@@ -172,15 +172,18 @@ impl Arm {
         let mut seen = Vec::new();
         for name in VARS {
             let id: SymId = intern(name);
-            seen.push(print_value(
-                &self.ev.owner_canonical_value(id, Channel::Default),
-            ));
+            seen.push(
+                print_value(&self.ev.owner_canonical_value(id, Channel::Default)).into_lisp_text(),
+            );
             for &buffer in &buffers {
-                seen.push(print_value(
-                    &self
-                        .ev
-                        .owner_canonical_value(id, Channel::BufferLocal(buffer)),
-                ));
+                seen.push(
+                    print_value(
+                        &self
+                            .ev
+                            .owner_canonical_value(id, Channel::BufferLocal(buffer)),
+                    )
+                    .into_lisp_text(),
+                );
             }
         }
         seen

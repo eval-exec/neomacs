@@ -52,7 +52,11 @@ fn compare(
     };
     let mut ctx = crate::test_utils::runtime_startup_context();
     let actual = ctx.eval_str(form).expect("printer observation");
-    assert_eq!(print_value(&actual), expected.trim_end(), "{name}");
+    assert_eq!(
+        print_value(&actual).into_lisp_text(),
+        expected.trim_end(),
+        "{name}"
+    );
 }
 
 #[test]
@@ -192,7 +196,7 @@ fn standalone_circular_tail_uses_gnu_brent_identity() {
     {
         let value = ctx.eval_str(form).unwrap();
         assert_eq!(
-            print_value(&value),
+            print_value(&value).into_lisp_text(),
             expected.as_lisp_string().unwrap().as_utf8_str().unwrap()
         );
     }

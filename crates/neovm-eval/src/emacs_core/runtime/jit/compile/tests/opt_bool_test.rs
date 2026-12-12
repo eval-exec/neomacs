@@ -786,14 +786,18 @@ fn opt_bool_native_return_call_and_store_escape_as_gnu_t_nil() {
         [Value::fixnum(2), Value::fixnum(1)],
     ] {
         let args = [pair[0], pair[1], cell];
-        let expected = crate::emacs_core::print::print_value(&tier0(&mut ctx, &source, &args));
+        let expected = crate::emacs_core::print::print_value(&tier0(&mut ctx, &source, &args))
+            .into_lisp_text();
         let reference_value = reference(&mut ctx, &enabled, &args);
         assert_eq!(
-            crate::emacs_core::print::print_value(&reference_value),
+            crate::emacs_core::print::print_value(&reference_value).into_lisp_text(),
             expected
         );
         let actual = native(&mut ctx, &leaf, &args);
-        assert_eq!(crate::emacs_core::print::print_value(&actual), expected);
+        assert_eq!(
+            crate::emacs_core::print::print_value(&actual).into_lisp_text(),
+            expected
+        );
         let stored = ctx.eval_str("opt-bool-escape").unwrap();
         assert!(stored.is_t() || stored.is_nil());
         assert_eq!(cell.cons_car(), stored);
@@ -910,7 +914,8 @@ fn opt_bool_native_cold_guard_materializes_complete_frame_after_visible_store() 
         assert_eq!(reference_signal.data, tier0_signal.data);
         assert_eq!(reference_signal.raw_data, tier0_signal.raw_data);
         let stored_before_deopt = ctx.eval_str("t34-o32-side").unwrap();
-        let stored_text = crate::emacs_core::print::print_value(&stored_before_deopt);
+        let stored_text =
+            crate::emacs_core::print::print_value(&stored_before_deopt).into_lisp_text();
         assert_eq!(
             stored_before_deopt.cons_cdr().cons_cdr().cons_car(),
             payload
@@ -1019,7 +1024,10 @@ fn opt_bool_native_cold_guard_materializes_complete_frame_after_visible_store() 
         assert_eq!(actual.stack[4], actual.stack[5]);
         assert_eq!(actual.stack[3], payload);
         let stored = ctx.eval_str("t34-o32-side").unwrap();
-        assert_eq!(crate::emacs_core::print::print_value(&stored), stored_text);
+        assert_eq!(
+            crate::emacs_core::print::print_value(&stored).into_lisp_text(),
+            stored_text
+        );
         assert_eq!(stored.cons_cdr().cons_car(), actual.stack[4]);
         assert_eq!(stored.cons_cdr().cons_cdr().cons_car(), payload);
         assert_eq!(ctx.jit_root_stack_top, 0);
@@ -1094,11 +1102,15 @@ fn opt_bool_native_gc_call_roots_heap_companion_without_external_root() {
             .any(|value| enabled.values[value.index()].rep == ir::Rep::Bool)
     );
     let mut ctx = Context::new(crate::test_utils::unit_runtime());
-    let expected = crate::emacs_core::print::print_value(&reference(&mut ctx, &enabled, &[]));
+    let expected =
+        crate::emacs_core::print::print_value(&reference(&mut ctx, &enabled, &[])).into_lisp_text();
     let leaf = lower(&source, &enabled);
     let collections = ctx.tagged_heap.gc_collections();
     let actual = native(&mut ctx, &leaf, &[]);
-    assert_eq!(crate::emacs_core::print::print_value(&actual), expected);
+    assert_eq!(
+        crate::emacs_core::print::print_value(&actual).into_lisp_text(),
+        expected
+    );
     assert!(ctx.tagged_heap.gc_collections() > collections);
     assert_eq!(ctx.jit_root_stack_top, 0);
 }
@@ -1155,12 +1167,16 @@ fn opt_bool_native_poll_roots_heap_companion_without_external_root() {
     for n in [255, 510] {
         let args = [Value::fixnum(n)];
         ctx.gc_stress = true;
-        let expected = crate::emacs_core::print::print_value(&reference(&mut ctx, &enabled, &args));
+        let expected = crate::emacs_core::print::print_value(&reference(&mut ctx, &enabled, &args))
+            .into_lisp_text();
         let collections = ctx.tagged_heap.gc_collections();
         reset_bytecode_branch_poll_count();
         let actual = native(&mut ctx, &leaf, &args);
         ctx.gc_stress = false;
-        assert_eq!(crate::emacs_core::print::print_value(&actual), expected);
+        assert_eq!(
+            crate::emacs_core::print::print_value(&actual).into_lisp_text(),
+            expected
+        );
         assert!(ctx.tagged_heap.gc_collections() > collections);
         assert_eq!(bytecode_branch_poll_count(), (n / 255) as usize);
         assert_eq!(ctx.jit_root_stack_top, 0);
@@ -1308,10 +1324,11 @@ fn opt_bool_native_first_predicate_preserves_tagged_heap_residual() {
 
         // Freeze semantic answers as strings before any later collection. Neither
         // expected cell nor the native cell receives an external scratch root.
-        let expected = crate::emacs_core::print::print_value(&tier0(&mut ctx, &source, &[]));
+        let expected =
+            crate::emacs_core::print::print_value(&tier0(&mut ctx, &source, &[])).into_lisp_text();
         let reference_value = reference(&mut ctx, &enabled, &[]);
         assert_eq!(
-            crate::emacs_core::print::print_value(&reference_value),
+            crate::emacs_core::print::print_value(&reference_value).into_lisp_text(),
             expected
         );
         // Before the fix this reaches I64-as-Bool materialization during native
@@ -1319,7 +1336,10 @@ fn opt_bool_native_first_predicate_preserves_tagged_heap_residual() {
         let leaf = lower(&source, &enabled);
         let collections = ctx.tagged_heap.gc_collections();
         let actual = native(&mut ctx, &leaf, &[]);
-        assert_eq!(crate::emacs_core::print::print_value(&actual), expected);
+        assert_eq!(
+            crate::emacs_core::print::print_value(&actual).into_lisp_text(),
+            expected
+        );
         assert!(ctx.tagged_heap.gc_collections() > collections);
         assert_eq!(ctx.jit_root_stack_top, 0);
     }

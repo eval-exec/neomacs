@@ -46,7 +46,7 @@ fn fixed_physical_width_sort_finite_numeric_alias_observes_nil_suffix() {
         )
         .expect("public sort on finite alias and genuine MANY control");
     assert_eq!(
-        crate::emacs_core::print::print_value(&result),
+        crate::emacs_core::print::print_value(&result).into_lisp_text(),
         "((wrong-type-argument number-or-marker-p) (1 2 3))",
     );
 }

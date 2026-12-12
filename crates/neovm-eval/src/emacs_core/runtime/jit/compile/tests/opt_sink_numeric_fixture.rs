@@ -147,13 +147,15 @@ pub(super) fn observe(value: &Result<Value, Flow>) -> Observation {
     match value {
         Ok(value) if value.is_fixnum() => Observation::Fix(value.as_fixnum().unwrap()),
         Ok(value) if value.is_float() => Observation::Float(value.xfloat().to_bits()),
-        Ok(value) => Observation::Other(print_value(value)),
+        Ok(value) => Observation::Other(print_value(value).into_lisp_text()),
         Err(flow) => {
             let signal = flow.as_signal().expect("sealed numeric program signals");
             Observation::Signal(
                 signal.symbol_name().to_owned(),
-                print_value(&Value::list(signal.data.clone())),
-                signal.raw_data.map(|value| print_value(&value)),
+                print_value(&Value::list(signal.data.clone())).into_lisp_text(),
+                signal
+                    .raw_data
+                    .map(|value| print_value(&value).into_lisp_text()),
             )
         }
     }

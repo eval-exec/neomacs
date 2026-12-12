@@ -379,7 +379,8 @@ fn assert_exit_oracle(
     let mut options = neovm_eval::emacs_core::print::PrintOptions::default();
     options.print_escape_newlines = true;
     assert_eq!(
-        neovm_eval::emacs_core::print::print_value_with_options(&actual_neovm, options),
+        neovm_eval::emacs_core::print::print_value_with_options(&actual_neovm, options)
+            .into_lisp_text(),
         expected.trim_end(),
         "Neo process wait must match GNU"
     );

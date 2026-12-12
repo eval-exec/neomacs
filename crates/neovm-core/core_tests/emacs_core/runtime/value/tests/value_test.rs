@@ -255,7 +255,7 @@ fn bignum_constructor_and_predicates() {
         let borrowed = big.as_bignum().expect("as_bignum");
         assert_eq!(*borrowed, huge);
         assert_eq!(
-            crate::emacs_core::print::print_value(&big),
+            crate::emacs_core::print::print_value(&big).into_lisp_text(),
             "1267650600228229401496703205376"
         );
 

@@ -12,7 +12,7 @@ fn print_terminal_handle_special_form() {
         .first()
         .expect("terminal-list should contain one handle");
 
-    let printed = crate::emacs_core::print::print_value(handle);
+    let printed = crate::emacs_core::print::print_value(handle).into_lisp_text();
     assert!(printed.starts_with("#<terminal "));
     assert!(printed.contains("on initial_terminal>"));
 }

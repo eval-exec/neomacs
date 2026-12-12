@@ -47,10 +47,12 @@ fn read_all(
         .iter()
         .map(|name| {
             let id = intern(name);
-            let typed = eval.builtin_var_value(id).map(|v| print_value(&v));
+            let typed = eval
+                .builtin_var_value(id)
+                .map(|v| print_value(&v).into_lisp_text());
             let general = eval
                 .special_variable_value_by_id(id)
-                .map(|v| print_value(&v));
+                .map(|v| print_value(&v).into_lisp_text());
             (name.to_string(), typed, general)
         })
         .collect()
@@ -130,7 +132,7 @@ fn a_dynamic_binding_is_what_the_typed_read_sees() {
                               (match-data))))"#,
         )
         .expect("looking-at evaluates");
-    assert_eq!(print_value(&result), "(t nil (7 7))");
+    assert_eq!(print_value(&result).into_lisp_text(), "(t nil (7 7))");
 }
 
 #[test]

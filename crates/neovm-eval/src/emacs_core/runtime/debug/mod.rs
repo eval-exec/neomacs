@@ -21,7 +21,7 @@ use std::collections::{HashMap, HashSet};
 use neovm_value::heap_types::LispString;
 
 use super::builtins::plain_str_to_lisp_string;
-use super::print::print_value;
+use super::print::{diagnostic_repr, print_value};
 use neovm_value::intern::{SymId, intern, lookup_interned, resolve_sym};
 use neovm_value::value::{Value, ValueKind, VecLikeType};
 
@@ -96,46 +96,61 @@ impl Backtrace {
     }
 
     /// Format the backtrace as a human-readable string, most recent frame first.
+    ///
+    /// This is the same policy as every live diagnostic backtrace renderer:
+    /// [`BacktraceByteBudget`] with 20 frames, 4 arguments, 40 characters per
+    /// name/argument, and 4096 bytes of accumulated text.
     pub fn format(&self) -> String {
+        use crate::emacs_core::print::backtrace_budget::{
+            BacktraceByteBudget, FRAME_ELLIPSIS, MAX_ARGS, MAX_FRAMES, cap_backtrace_text,
+        };
         if self.frames.is_empty() {
             return "  (no backtrace)\n".to_string();
         }
-        let mut out = String::new();
-        // Print newest frame first (like Emacs *Backtrace* buffer)
-        for (i, frame) in self.frames.iter().rev().enumerate() {
-            let kind = "  ";
-            let function = print_value(&frame.function);
+        let mut budget = BacktraceByteBudget::new();
+        let mut lines: Vec<String> = Vec::new();
+        // Print newest frame first (like Emacs *Backtrace* buffer).
+        for (index, frame) in self.frames.iter().rev().enumerate() {
+            if index >= MAX_FRAMES {
+                if budget.try_line(FRAME_ELLIPSIS) {
+                    lines.push(FRAME_ELLIPSIS.to_string());
+                }
+                break;
+            }
+            let function = cap_backtrace_text(&diagnostic_repr(&frame.function).to_string());
             let args_str = frame
                 .args
                 .iter()
-                .map(print_value)
+                .take(MAX_ARGS)
+                .map(|arg| cap_backtrace_text(&diagnostic_repr(arg).to_string()))
                 .collect::<Vec<_>>()
                 .join(" ");
+            let more = if frame.args.len() > MAX_ARGS {
+                " ..."
+            } else {
+                ""
+            };
             let loc = match (&frame.file, frame.line) {
                 (Some(f), Some(l)) => format!(" [{}:{}]", debug_text(f), l),
                 (Some(f), None) => format!(" [{}]", debug_text(f)),
                 _ => String::new(),
             };
             let marker = if frame.is_special_form { "*" } else { "" };
-            out.push_str(&format!(
-                "{}{}{}({}{}){}\n",
-                kind,
-                marker,
-                if marker.is_empty() { "" } else { " " },
-                function,
-                if args_str.is_empty() {
-                    String::new()
-                } else {
-                    format!(" {}", args_str)
-                },
-                loc,
-            ));
-            // Guard against huge backtraces in display
-            if i >= 99 {
-                out.push_str("  ...(truncated)\n");
+            let line = if args_str.is_empty() {
+                format!("  {marker}({function}){loc}")
+            } else {
+                format!("  {marker}({function} {args_str}{more}){loc}")
+            };
+            if !budget.try_line(&line) {
+                if budget.try_line(FRAME_ELLIPSIS) {
+                    lines.push(FRAME_ELLIPSIS.to_string());
+                }
                 break;
             }
+            lines.push(line);
         }
+        let mut out = lines.join("\n");
+        out.push('\n');
         out
     }
 
@@ -526,12 +541,13 @@ impl HelpFormatter {
                             if args.value().is_nil() {
                                 String::new()
                             } else if let Some(formals) = printed
+                                .as_lisp_text()
                                 .strip_prefix('(')
                                 .and_then(|text| text.strip_suffix(')'))
                             {
                                 format!(" {formals}")
                             } else {
-                                format!(" {printed}")
+                                format!(" {}", printed.as_lisp_text())
                             }
                         }
                     };
@@ -583,7 +599,7 @@ impl HelpFormatter {
         let mut out = String::new();
 
         let printed = print_value(value);
-        out.push_str(&format!("{}'s value is {}\n", name, printed));
+        out.push_str(&format!("{}'s value is {}\n", name, printed.as_lisp_text()));
 
         if let Some(d) = doc {
             out.push_str("\nDocumentation:\n");

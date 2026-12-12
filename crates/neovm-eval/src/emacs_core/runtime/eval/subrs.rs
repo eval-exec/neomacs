@@ -5114,7 +5114,7 @@ crate::emacs_core::subr::define_subrs! {
             {
                 neovm_value::hashtab::builtin_internal_hash_table_buckets(
                     args,
-                    crate::emacs_core::print::print_value,
+                    |value| crate::emacs_core::print::print_value(value).into_lisp_text(),
                 )
             }
         },

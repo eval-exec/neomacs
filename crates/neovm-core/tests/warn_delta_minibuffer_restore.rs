@@ -34,15 +34,16 @@ fn minibuffer_exit_restores_the_previous_minibuffer_window_state_under_gnu_hooks
     )
     .expect("seed the inactive minibuffer window state");
 
-    let before = format!(
-        "{}",
-        eval.eval_str(
-            "(list (buffer-name (window-buffer (minibuffer-window)))
+    let before = neovm_core::emacs_core::print_value(
+        &eval
+            .eval_str(
+                "(list (buffer-name (window-buffer (minibuffer-window)))
                    (window-start (minibuffer-window))
-                   (window-point (minibuffer-window)))"
-        )
-        .expect("capture the previous minibuffer window state")
-    );
+                   (window-point (minibuffer-window)))",
+            )
+            .expect("capture the previous minibuffer window state"),
+    )
+    .into_lisp_text();
 
     let tx = HostInputPublisher::install(&mut eval);
     tx.send(InputEvent::key_press(KeyEvent::char(' ')))
@@ -55,15 +56,16 @@ fn minibuffer_exit_restores_the_previous_minibuffer_window_state_under_gnu_hooks
     )
     .expect("read-from-minibuffer with a real exit key");
 
-    let after = format!(
-        "{}",
-        eval.eval_str(
-            "(list (buffer-name (window-buffer (minibuffer-window)))
+    let after = neovm_core::emacs_core::print_value(
+        &eval
+            .eval_str(
+                "(list (buffer-name (window-buffer (minibuffer-window)))
                    (window-start (minibuffer-window))
-                   (window-point (minibuffer-window)))"
-        )
-        .expect("capture the restored minibuffer window state")
-    );
+                   (window-point (minibuffer-window)))",
+            )
+            .expect("capture the restored minibuffer window state"),
+    )
+    .into_lisp_text();
 
     assert_eq!(
         after, before,

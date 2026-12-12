@@ -5951,7 +5951,9 @@ fn invalid_get_device_terminal_error(value: &Value) -> Flow {
         "error",
         vec![Value::string(format!(
             "Invalid argument {} in 'get-device-terminal'",
-            neovm_eval::emacs_core::print::print_value(value)
+            String::from_utf8_lossy(
+                &neovm_eval::emacs_core::print::print_value(value).into_lisp_bytes(),
+            )
         ))],
     )
 }
@@ -6009,7 +6011,10 @@ pub(crate) fn builtin_face_id(args: Vec<Value>) -> EvalResult {
             }
         }
     }
-    let rendered = neovm_eval::emacs_core::print::print_value(&args[0]);
+    let rendered = String::from_utf8_lossy(
+        &neovm_eval::emacs_core::print::print_value(&args[0]).into_lisp_bytes(),
+    )
+    .into_owned();
     Err(signal(
         "error",
         vec![Value::string(format!("Not a face: {rendered}"))],

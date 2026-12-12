@@ -678,7 +678,7 @@ fn window_body_remap_uses_the_current_buffer_default_face_metrics() {
     // Body = 800 px - 2x8 px fringes - the 16 px scroll-bar band, x_set_scroll_bar_default_width
     // (src/xfns.c:2393-2407), so 768 px: 96 columns at 8 px, 48 at the remapped 16 px.
     assert_eq!(
-        neovm_eval::emacs_core::print::print_value(&value),
+        neovm_eval::emacs_core::print::print_value(&value).into_lisp_text(),
         "(96 48 35 17)"
     );
 }
@@ -826,7 +826,7 @@ fn window_scroll_bar_dimensions_ignore_publication() {
         ev.eval_str(
             "(list (window-scroll-bar-width) (window-scroll-bar-height) (window-body-width nil t))"
         )
-        .map(|value| neovm_eval::emacs_core::print::print_value(&value))
+        .map(|value| neovm_eval::emacs_core::print::print_value(&value).into_lisp_text())
         .expect("live scroll bars"),
         "(13 9 771)"
     );
@@ -1291,7 +1291,7 @@ fn gui_window_scroll_bars_round_trip_explicit_state() {
 
     assert_eq!(
         ev.eval_str("(window-scroll-bars)")
-            .map(|value| neovm_eval::emacs_core::print::print_value(&value))
+            .map(|value| neovm_eval::emacs_core::print::print_value(&value).into_lisp_text())
             .expect("default scroll bars"),
         // COLUMNS is FRAME_CONFIG_SCROLL_BAR_COLS = ceil(16 / 8) = 2 for the 16 px toolkit
         // default (src/xfns.c:2393-2407, src/window.h:934-939).
@@ -1324,7 +1324,7 @@ fn gui_window_scroll_bars_round_trip_explicit_state() {
                    (window-scroll-bar-width)
                    (window-scroll-bar-height))",
         )
-        .map(|value| neovm_eval::emacs_core::print::print_value(&value))
+        .map(|value| neovm_eval::emacs_core::print::print_value(&value).into_lisp_text())
         .expect("realized scroll bars"),
         "((13 2 left 9 1 bottom t) 13 9)"
     );
@@ -1367,7 +1367,7 @@ fn gui_window_body_geometry_excludes_scroll_bar_area() {
     );
     assert_eq!(
         ev.eval_str("(list (window-body-width nil t) (window-text-width nil t))")
-            .map(|value| neovm_eval::emacs_core::print::print_value(&value))
+            .map(|value| neovm_eval::emacs_core::print::print_value(&value).into_lisp_text())
             .expect("body geometry"),
         "(771 771)"
     );
@@ -1459,7 +1459,7 @@ fn gui_set_window_buffer_applies_buffer_local_display_defaults() {
                      (window-scroll-bar-width w)
                      (window-scroll-bar-height w)))",
         )
-        .map(|value| neovm_eval::emacs_core::print::print_value(&value))
+        .map(|value| neovm_eval::emacs_core::print::print_value(&value).into_lisp_text())
         .expect("geometry query");
     assert_eq!(out, "((3 5 t nil) (11 2 left 7 1 bottom nil) 11 7)");
 }
@@ -6707,11 +6707,11 @@ fn presented_fringe_geometry_and_scrollbar_tuple_keep_live_gnu_configuration() {
     let fringes = super::builtin_window_fringes(&mut ev, &vec![]).expect("fringes");
     let scrollbars = super::builtin_window_scroll_bars(&mut ev, &vec![]).expect("scrollbars");
     assert_eq!(
-        neovm_eval::emacs_core::print::print_value(&fringes),
+        neovm_eval::emacs_core::print::print_value(&fringes).into_lisp_text(),
         "(8 0 t t)"
     );
     assert_eq!(
-        neovm_eval::emacs_core::print::print_value(&scrollbars),
+        neovm_eval::emacs_core::print::print_value(&scrollbars).into_lisp_text(),
         "(0 0 left 0 0 bottom t)"
     );
 
@@ -6732,7 +6732,7 @@ fn presented_fringe_geometry_and_scrollbar_tuple_keep_live_gnu_configuration() {
     }
     let inherited = super::builtin_window_scroll_bars(&mut ev, &vec![]).expect("scrollbars");
     assert_eq!(
-        neovm_eval::emacs_core::print::print_value(&inherited),
+        neovm_eval::emacs_core::print::print_value(&inherited).into_lisp_text(),
         // Inherited COLUMNS = FRAME_CONFIG_SCROLL_BAR_COLS = ceil(16 / 8) = 2 (src/xfns.c:2393-2407,
         // src/window.h:934-939); the 13 px presented band must not leak into it.
         "(nil 2 t nil 0 t nil)",
@@ -7006,7 +7006,7 @@ fn window_lines_pixel_dimensions_reports_each_rows_width_and_bottom_edge() {
     let (mut ev, wid, _body) = window_lines_pixel_dimensions_fixture();
     let value = wlpd(&mut ev, vec![Value::make_window(wid.0)]);
     assert_eq!(
-        neovm_eval::emacs_core::print::print_value(&value),
+        neovm_eval::emacs_core::print::print_value(&value).into_lisp_text(),
         // GNU: ((27 . 20) (45 . 40) (63 . 60) (9 . 80)) at a 9-pixel cell.
         "((30 . 20) (50 . 40) (70 . 60) (10 . 80))",
         "row width is the row's right edge; y is its bottom"
@@ -7019,7 +7019,7 @@ fn window_lines_pixel_dimensions_reports_each_rows_width_and_bottom_edge() {
         vec![Value::make_window(wid.0), Value::NIL, Value::NIL, Value::T],
     );
     assert_eq!(
-        neovm_eval::emacs_core::print::print_value(&body),
+        neovm_eval::emacs_core::print::print_value(&body).into_lisp_text(),
         "((30 . 20) (50 . 40) (70 . 60) (10 . 80))",
         "GNU's body answer for this window"
     );
@@ -7029,7 +7029,8 @@ fn window_lines_pixel_dimensions_reports_each_rows_width_and_bottom_edge() {
         neovm_eval::emacs_core::print::print_value(&wlpd(
             &mut ev,
             vec![Value::make_window(wid.0), Value::fixnum(1)]
-        )),
+        ))
+        .into_lisp_text(),
         "((50 . 40) (70 . 60) (10 . 80))"
     );
     assert_eq!(
@@ -7040,7 +7041,8 @@ fn window_lines_pixel_dimensions_reports_each_rows_width_and_bottom_edge() {
                 Value::fixnum(0),
                 Value::fixnum(1)
             ]
-        )),
+        ))
+        .into_lisp_text(),
         "((30 . 20) (50 . 40))"
     );
 }
@@ -7062,7 +7064,7 @@ fn window_lines_pixel_dimensions_inverts_against_the_window_edge() {
         ],
     );
     assert_eq!(
-        neovm_eval::emacs_core::print::print_value(&value),
+        neovm_eval::emacs_core::print::print_value(&value).into_lisp_text(),
         "((770 . 20) (750 . 40) (730 . 60) (790 . 80))"
     );
     // ... and back from the BODY edge when BODY is non-nil.
@@ -7077,7 +7079,7 @@ fn window_lines_pixel_dimensions_inverts_against_the_window_edge() {
         ],
     );
     assert_eq!(
-        neovm_eval::emacs_core::print::print_value(&value),
+        neovm_eval::emacs_core::print::print_value(&value).into_lisp_text(),
         format!(
             "(({} . 20) ({} . 40) ({} . 60) ({} . 80))",
             body - 30,
@@ -7108,7 +7110,7 @@ fn window_lines_pixel_dimensions_left_reports_the_leftmost_glyph() {
         ],
     );
     assert_eq!(
-        neovm_eval::emacs_core::print::print_value(&value),
+        neovm_eval::emacs_core::print::print_value(&value).into_lisp_text(),
         "((790 . 20) (790 . 40) (790 . 60) (790 . 80))"
     );
     let value = wlpd(
@@ -7123,7 +7125,7 @@ fn window_lines_pixel_dimensions_left_reports_the_leftmost_glyph() {
         ],
     );
     assert_eq!(
-        neovm_eval::emacs_core::print::print_value(&value),
+        neovm_eval::emacs_core::print::print_value(&value).into_lisp_text(),
         "((10 . 20) (10 . 40) (10 . 60) (10 . 80))"
     );
 }
@@ -7142,7 +7144,8 @@ fn window_lines_pixel_dimensions_stops_at_the_window_edge_and_the_mode_line() {
         frame.replace_redisplay_cache_for_test(vec![snapshot]);
     }
     assert_eq!(
-        neovm_eval::emacs_core::print::print_value(&wlpd(&mut ev, vec![Value::make_window(wid.0)])),
+        neovm_eval::emacs_core::print::print_value(&wlpd(&mut ev, vec![Value::make_window(wid.0)]))
+            .into_lisp_text(),
         format!("(({} . 20) (50 . 40) (70 . 60) (10 . 80))", body),
         "a full row is measured as it was drawn"
     );
@@ -7729,11 +7732,11 @@ fn set_window_buffer_bookkeeping_precedes_a_fallible_chrome_step() {
 
     let pre_margins = ev
         .eval_str("(window-margins (selected-window))")
-        .map(|value| neovm_eval::emacs_core::print::print_value(&value))
+        .map(|value| neovm_eval::emacs_core::print::print_value(&value).into_lisp_text())
         .expect("initial margins");
     let pre_fringes = ev
         .eval_str("(window-fringes (selected-window))")
-        .map(|value| neovm_eval::emacs_core::print::print_value(&value))
+        .map(|value| neovm_eval::emacs_core::print::print_value(&value).into_lisp_text())
         .expect("initial fringes");
     ev.eval_str("(set-window-dedicated-p (selected-window) 'side)")
         .expect("weak dedication");
@@ -7743,7 +7746,7 @@ fn set_window_buffer_bookkeeping_precedes_a_fallible_chrome_step() {
                  (set-window-buffer (selected-window) \" *swb-fneg-margin*\")
                (error (list (car err) (cdr err))))",
         )
-        .map(|value| neovm_eval::emacs_core::print::print_value(&value))
+        .map(|value| neovm_eval::emacs_core::print::print_value(&value).into_lisp_text())
         .expect("set-window-buffer");
     assert_eq!(
         error, "(args-out-of-range (-5 0 2147483647))",
@@ -7763,7 +7766,7 @@ fn set_window_buffer_bookkeeping_precedes_a_fallible_chrome_step() {
                           t)
                      (window-fringes w)))",
         )
-        .map(|value| neovm_eval::emacs_core::print::print_value(&value))
+        .map(|value| neovm_eval::emacs_core::print::print_value(&value).into_lisp_text())
         .expect("state after the signal");
     assert_eq!(
         state,
@@ -7802,19 +7805,19 @@ fn set_window_buffer_bookkeeping_precedes_a_fallible_chrome_step() {
                  (set-window-buffer (selected-window) \" *swb-hbogus-margin*\")
                (error (list (car err) (cdr err))))",
         )
-        .map(|value| neovm_eval::emacs_core::print::print_value(&value))
+        .map(|value| neovm_eval::emacs_core::print::print_value(&value).into_lisp_text())
         .expect("set-window-buffer");
     assert_eq!(error, "(error (\"Invalid type of horizontal scroll bar\"))");
     let pre_margins = ev
         .eval_str("(window-margins (selected-window))")
-        .map(|value| neovm_eval::emacs_core::print::print_value(&value))
+        .map(|value| neovm_eval::emacs_core::print::print_value(&value).into_lisp_text())
         .expect("margins before the horizontal signal");
     let state = ev
         .eval_str(
             "(list (buffer-name (window-buffer (selected-window)))
                    (window-margins (selected-window)))",
         )
-        .map(|value| neovm_eval::emacs_core::print::print_value(&value))
+        .map(|value| neovm_eval::emacs_core::print::print_value(&value).into_lisp_text())
         .expect("state after the horizontal signal");
     assert_eq!(state, format!("(\" *swb-hbogus-margin*\" {pre_margins})"));
 }
@@ -7841,12 +7844,12 @@ fn tty_set_window_buffer_negative_margin_installs_then_signals() {
                  (set-window-buffer (selected-window) \" *swb-margin-neg-tty*\")
                (error (list (car err) (cdr err))))",
         )
-        .map(|value| neovm_eval::emacs_core::print::print_value(&value))
+        .map(|value| neovm_eval::emacs_core::print::print_value(&value).into_lisp_text())
         .expect("set-window-buffer");
     assert_eq!(error, "(args-out-of-range (-1 0 2147483647))");
     let pre_margins = ev
         .eval_str("(window-margins (selected-window))")
-        .map(|value| neovm_eval::emacs_core::print::print_value(&value))
+        .map(|value| neovm_eval::emacs_core::print::print_value(&value).into_lisp_text())
         .expect("initial margins");
     let state = ev
         .eval_str(
@@ -7855,7 +7858,7 @@ fn tty_set_window_buffer_negative_margin_installs_then_signals() {
                    (buffer-local-value 'buffer-display-count
                                        (window-buffer (selected-window))))",
         )
-        .map(|value| neovm_eval::emacs_core::print::print_value(&value))
+        .map(|value| neovm_eval::emacs_core::print::print_value(&value).into_lisp_text())
         .expect("state after the signal");
     assert_eq!(
         state,
@@ -7891,7 +7894,7 @@ fn bignum_dimensions_signal_args_out_of_range_from_both_entry_points() {
                  (set-window-buffer (selected-window) \" *swb-fbig*\")
                (error (list (car err) (cdr err))))",
         )
-        .map(|value| neovm_eval::emacs_core::print::print_value(&value))
+        .map(|value| neovm_eval::emacs_core::print::print_value(&value).into_lisp_text())
         .expect("set-window-buffer");
     assert_eq!(
         error,
@@ -7904,7 +7907,7 @@ fn bignum_dimensions_signal_args_out_of_range_from_both_entry_points() {
                  (set-window-fringes (selected-window) 1180591620717411303424)
                (error (list (car err) (cdr err))))",
         )
-        .map(|value| neovm_eval::emacs_core::print::print_value(&value))
+        .map(|value| neovm_eval::emacs_core::print::print_value(&value).into_lisp_text())
         .expect("set-window-fringes");
     assert_eq!(
         direct, "(args-out-of-range (1180591620717411303424 0 2147483647))",
@@ -7931,14 +7934,14 @@ fn set_window_fringes_omitted_right_uses_the_frame_default() {
             "(progn (set-window-fringes (selected-window) nil nil)
                     (nth 1 (window-fringes (selected-window))))",
         )
-        .map(|value| neovm_eval::emacs_core::print::print_value(&value))
+        .map(|value| neovm_eval::emacs_core::print::print_value(&value).into_lisp_text())
         .expect("default fringes");
     let omitted = ev
         .eval_str(
             "(progn (set-window-fringes (selected-window) 5)
                     (window-fringes (selected-window)))",
         )
-        .map(|value| neovm_eval::emacs_core::print::print_value(&value))
+        .map(|value| neovm_eval::emacs_core::print::print_value(&value).into_lisp_text())
         .expect("omitted right");
     assert_eq!(
         omitted,
@@ -7950,7 +7953,7 @@ fn set_window_fringes_omitted_right_uses_the_frame_default() {
             "(progn (set-window-fringes (selected-window) 5 5)
                     (window-fringes (selected-window)))",
         )
-        .map(|value| neovm_eval::emacs_core::print::print_value(&value))
+        .map(|value| neovm_eval::emacs_core::print::print_value(&value).into_lisp_text())
         .expect("explicit right");
     assert_eq!(explicit, "(5 5 nil nil)");
 }

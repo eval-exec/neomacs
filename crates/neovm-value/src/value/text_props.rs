@@ -3380,6 +3380,64 @@ impl IntervalTree {
         runs
     }
 
+    /// In-order intervals, stopping after `max_runs` nodes, empty plist or not.
+    /// The rest of the interval tree is not walked. Callers that want only
+    /// nonempty plists filter after this returns.
+    fn runs_prefix(&self, max_runs: usize) -> Vec<IntervalRun> {
+        let mut runs = Vec::new();
+        let mut seen = 0usize;
+        let tracked = self.tracked_plists.borrow();
+        self.push_runs_prefix(
+            self.root,
+            CharPos0::ZERO,
+            max_runs,
+            tracked.as_deref(),
+            &mut seen,
+            &mut runs,
+        );
+        runs
+    }
+
+    fn push_runs_prefix(
+        &self,
+        id: Option<IntervalId>,
+        base: CharPos0,
+        max_runs: usize,
+        tracked: Option<&TrackedPlists>,
+        seen: &mut usize,
+        runs: &mut Vec<IntervalRun>,
+    ) -> CharPos0 {
+        if *seen >= max_runs {
+            return base;
+        }
+        let Some(id) = id else {
+            return base;
+        };
+        let left = self.nodes[id].left;
+        let after_left = self.push_runs_prefix(left, base, max_runs, tracked, seen, runs);
+        if *seen >= max_runs {
+            return after_left;
+        }
+        let length = self.node_len(id);
+        let provenance = tracked.map_or(PlistProvenance::Native, |tracked| {
+            tracked.slots[id.0].provenance.clone()
+        });
+        let run = IntervalRun::from_node(after_left, &self.nodes[id], length, provenance);
+        runs.push(run);
+        *seen += 1;
+        if *seen >= max_runs {
+            return after_left.add_len(length);
+        }
+        self.push_runs_prefix(
+            self.nodes[id].right,
+            after_left.add_len(length),
+            max_runs,
+            tracked,
+            seen,
+            runs,
+        )
+    }
+
     fn push_runs(
         &self,
         id: Option<IntervalId>,
@@ -7108,6 +7166,17 @@ impl TextPropertyTable {
     pub fn intervals_snapshot(&self) -> Vec<PropertyInterval> {
         self.intervals
             .runs()
+            .into_iter()
+            .filter(|run| !run.is_empty_plist())
+            .map(|run| PropertyInterval::from_plist(run.range, &plist_pairs(run.plist)))
+            .collect()
+    }
+
+    /// Like [`Self::intervals_snapshot`], but walks at most `max_runs`
+    /// intervals, counting empty plists, then drops the empty ones.
+    pub fn intervals_prefix(&self, max_runs: usize) -> Vec<PropertyInterval> {
+        self.intervals
+            .runs_prefix(max_runs)
             .into_iter()
             .filter(|run| !run.is_empty_plist())
             .map(|run| PropertyInterval::from_plist(run.range, &plist_pairs(run.plist)))

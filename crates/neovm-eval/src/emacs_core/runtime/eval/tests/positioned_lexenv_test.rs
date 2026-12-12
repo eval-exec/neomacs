@@ -6,7 +6,7 @@ use neovm_value::{intern::intern, value::Value};
 
 fn answer(source: &str) -> String {
     let mut context = Context::new(crate::test_utils::unit_runtime());
-    print_value(&context.eval_str(source).expect("positioned lexical form"))
+    print_value(&context.eval_str(source).expect("positioned lexical form")).into_lisp_text()
 }
 
 #[test]

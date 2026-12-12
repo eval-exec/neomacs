@@ -40,14 +40,15 @@ fn native_matches_interpreter(ev: &mut Context, f: Value, arg: Value, what: &str
     let interp = Vm::from_context(ev)
         .execute(data, vec![arg])
         .expect("interprets");
-    let interp = crate::emacs_core::print::print_value(&interp);
+    let interp = crate::emacs_core::print::print_value(&interp).into_lisp_text();
     let NativeRun::Ok(bits) = (unsafe { leaf.call(ev as *mut Context as *mut u8, &[arg]) }) else {
         panic!("{what}: expected a native answer");
     };
     // SAFETY: the native shim returned this exact tagged word from the run
     // above; reconstructing the value for comparison is sound (the same
     // contract the JIT call site documents).
-    let native = crate::emacs_core::print::print_value(&unsafe { Value::from_bits(bits) });
+    let native =
+        crate::emacs_core::print::print_value(&unsafe { Value::from_bits(bits) }).into_lisp_text();
     assert_eq!(native, interp, "{what}");
     interp
 }

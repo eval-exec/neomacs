@@ -32,7 +32,7 @@ fn retained_name_survives_gc(factory: &str, getter: &str) {
         ))
         .unwrap();
     assert_eq!(
-        crate::emacs_core::print::print_value(&face),
+        crate::emacs_core::print::print_value(&face).into_lisp_text(),
         "(retained-face)"
     );
 }
@@ -1700,7 +1700,7 @@ fn test_worker_while_reenters_after_condition_wait() {
                  t)"#,
         )
         .expect("while re-enters after condition-wait");
-    let printed = crate::emacs_core::print::print_value(&value);
+    let printed = crate::emacs_core::print::print_value(&value).into_lisp_text();
     assert_eq!(printed, "(1 (ok 2) 2)", "got {printed}");
 }
 
@@ -1779,7 +1779,7 @@ fn test_sim_gated_workers_keep_separate_lisp_eval_depth() {
                  t)"#,
         )
         .expect("gated workers park without sharing lisp-eval-depth");
-    let printed = crate::emacs_core::print::print_value(&value);
+    let printed = crate::emacs_core::print::print_value(&value).into_lisp_text();
     assert_eq!(printed, "(24 300)", "got {printed}");
 }
 
@@ -1906,7 +1906,7 @@ fn test_make_thread_non_callable_last_error_shape() {
     assert!(result.is_ok());
     let err = builtin_thread_last_error(&mut eval, vec![]).unwrap();
     assert_eq!(
-        super::super::print::print_value(&err),
+        super::super::print::print_value(&err).into_lisp_text(),
         "(invalid-function 1)"
     );
 }
@@ -1929,7 +1929,7 @@ fn test_thread_last_error_is_published_when_signaled_thread_exits() {
 
     let published = builtin_thread_last_error(&mut eval, vec![]).unwrap();
     assert_eq!(
-        super::super::print::print_value(&published),
+        super::super::print::print_value(&published).into_lisp_text(),
         "(wrong-number-of-arguments #<subr car> 0)"
     );
 
@@ -2172,7 +2172,10 @@ fn sim_thread_creation_preserves_exchanged_locals_until_remake() {
         let result = eval
             .eval_str(form)
             .expect("caller remakes its local after creation");
-        assert_eq!(crate::emacs_core::print::print_value(&result), expected);
+        assert_eq!(
+            crate::emacs_core::print::print_value(&result).into_lisp_text(),
+            expected
+        );
     }
 }
 
@@ -2198,7 +2201,7 @@ fn sim_thread_creation_roots_the_preserved_local_values() {
     (set (make-local-variable 'g3e-local) (list 'local))
     (prog1 (list (g3e-local-probe) g3e-local (local-variable-p 'g3e-local)) (thread-join g3e-late-worker))))"##).expect("saved cons values survive worker collection");
     assert_eq!(
-        crate::emacs_core::print::print_value(&result),
+        crate::emacs_core::print::print_value(&result).into_lisp_text(),
         "(((bound) (exchange-bound default remade) (bound)) (local) t)"
     );
 }
@@ -2253,7 +2256,10 @@ fn failed_sim_thread_entry_preserves_an_absent_local_entry() {
     let restored = eval
         .eval_str("sim-creation-local")
         .expect("local remains bound");
-    assert_eq!(crate::emacs_core::print::print_value(&restored), "(kept)");
+    assert_eq!(
+        crate::emacs_core::print::print_value(&restored).into_lisp_text(),
+        "(kept)"
+    );
     super::super::eval::set_default_toplevel_value(
         &mut eval,
         vec![Value::from_sym_id(forwarded), outer_default],

@@ -39,7 +39,7 @@ fn main() {
         out.write_all((index + 1).to_string().as_bytes())
             .expect("write index");
         out.write_all(b"\t").expect("write tab");
-        out.write_all(print_value(form).as_bytes())
+        out.write_all(print_value(form).into_lisp_text().as_bytes())
             .expect("write form");
         out.write_all(b"\t").expect("write tab");
         out.write_all(&format_eval_result_bytes_with_eval(&evaluator, &result))

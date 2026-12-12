@@ -85,7 +85,7 @@ impl ExpectedPreparedNmjit {
 
 fn eval_printed(ctx: &mut Context, src: &str) -> String {
     match ctx.eval_str(src) {
-        Ok(val) => print_value(&val),
+        Ok(val) => print_value(&val).into_lisp_text(),
         Err(flow) => format!("ERR:{flow:?}"),
     }
 }

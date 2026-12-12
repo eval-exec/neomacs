@@ -662,7 +662,10 @@ fn execute_kbd_macro_tail_is_not_pending_input_for_while_no_input_like_gnu() {
         )
         .expect("keyboard macro should execute");
 
-    assert_eq!(format!("{result}"), "(ran ran ran)");
+    assert_eq!(
+        crate::emacs_core::print::print_value(&result).into_lisp_text(),
+        "(ran ran ran)"
+    );
 }
 
 /// GNU clears `last_nonmenu_event` at the top of EVERY key-sequence read
@@ -701,7 +704,10 @@ fn execute_kbd_macro_leaves_last_nonmenu_event_nil_like_gnu() {
         )
         .expect("keyboard macro should execute");
 
-    assert_eq!(format!("{result}"), "((4 4) nil)");
+    assert_eq!(
+        crate::emacs_core::print::print_value(&result).into_lisp_text(),
+        "((4 4) nil)"
+    );
 }
 
 /// GNU ends a keyboard-macro iteration inside `read_key_sequence`, whose

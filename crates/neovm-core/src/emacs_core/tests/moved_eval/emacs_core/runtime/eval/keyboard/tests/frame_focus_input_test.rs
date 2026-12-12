@@ -51,7 +51,7 @@ fn native_nonkey_frame_switch_deferral_preserves_its_origin() {
         )
         .expect("read deferred native event");
     assert_eq!(
-        crate::emacs_core::print_value(&observed),
+        crate::emacs_core::print_value(&observed).into_lisp_text(),
         "((ns-power-off) nil ns-power-off)"
     );
 }
@@ -179,7 +179,10 @@ impl FocusFixture {
                        (with-current-buffer \"*issue395-secondary*\" (buffer-string)))",
             )
             .unwrap();
-        assert_eq!(crate::emacs_core::print_value(&text), "(\"p\" \"n\")");
+        assert_eq!(
+            crate::emacs_core::print_value(&text).into_lisp_text(),
+            "(\"p\" \"n\")"
+        );
     }
 }
 

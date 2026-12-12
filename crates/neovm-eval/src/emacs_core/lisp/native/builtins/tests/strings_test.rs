@@ -130,7 +130,7 @@ fn string_ordering_accepts_raw_unibyte_symbol_names_like_gnu() {
         .expect("raw unibyte symbol names remain valid string designators");
 
     assert_eq!(
-        crate::emacs_core::print::print_value(&result),
+        crate::emacs_core::print::print_value(&result).into_lisp_text(),
         "(t nil t t)"
     );
 }
@@ -215,7 +215,7 @@ fn substring_copies_text_properties_through_gnu_add_properties_order() {
         .expect("evaluation succeeds");
 
     assert_eq!(
-        crate::emacs_core::print::print_value(&result),
+        crate::emacs_core::print::print_value(&result).into_lisp_text(),
         "(tag source face bold)"
     );
 }
@@ -263,7 +263,7 @@ fn concat_applies_source_plists_in_gnu_add_properties_order() {
         .expect("evaluation succeeds");
 
     assert_eq!(
-        crate::emacs_core::print::print_value(&result),
+        crate::emacs_core::print::print_value(&result).into_lisp_text(),
         "(tag source face bold)"
     );
 }
@@ -531,7 +531,7 @@ fn format_percent_s_prints_interpreted_closure_slots_without_string_quotes() {
         .expect("format should print interpreted functions");
 
     assert_eq!(
-        crate::emacs_core::print::print_value(&result),
+        crate::emacs_core::print::print_value(&result).into_lisp_text(),
         r##"("#[nil ((message Rollback the current deployment)) nil nil nil nil]" "#[nil ((message \"Rollback the current deployment\")) nil nil nil nil]")"##,
     );
 }
@@ -774,7 +774,7 @@ fn format_maps_format_string_properties_across_conversion_fields_like_gnu() {
     for (form, expected) in cases {
         let result = ev.eval_str(form).expect("eval");
         assert_eq!(
-            crate::emacs_core::print::print_value(&result),
+            crate::emacs_core::print::print_value(&result).into_lisp_text(),
             *expected,
             "form: {form}"
         );
@@ -859,7 +859,7 @@ fn format_and_format_message_root_args_across_watcher_gc() {
         )
         .unwrap();
     assert_eq!(
-        crate::emacs_core::print::print_value(&lisp_res),
+        crate::emacs_core::print::print_value(&lisp_res).into_lisp_text(),
         r#"("\"fresh-one\" fresh-two" "(fresh-car) fresh-tail" "\"fresh-m1\" fresh-m2")"#
     );
 }

@@ -97,7 +97,7 @@ fn jit_bg_stress_soak_matches_the_interpreter() {
     let mut ev = runtime_startup_context();
     ev.eval_str(DEFINITIONS).expect("defined");
     let drive = format!("(bgs-drive {ITERATIONS})");
-    let reference = print_value(&ev.eval_str(&drive).expect("interpreted run"));
+    let reference = print_value(&ev.eval_str(&drive).expect("interpreted run")).into_lisp_text();
     // Byte-compile everything and restore the callee the run redefines.
     // Prime the driver, step and floating-point loop for background entry
     // tier-ups, and the caller for native dispatch on its first call. The
@@ -147,7 +147,7 @@ fn jit_bg_stress_soak_matches_the_interpreter() {
     force_stress_for_test(Some(true));
     force_osr_for_test(true);
     let before = bg_stats_for_test();
-    let compiled = print_value(&ev.eval_str(&drive).expect("compiled run"));
+    let compiled = print_value(&ev.eval_str(&drive).expect("compiled run")).into_lisp_text();
     assert!(quiesce_for_test(std::time::Duration::from_secs(60)));
     let after = bg_stats_for_test();
     force_osr_for_test(false);

@@ -238,11 +238,11 @@ fn tty_posn_split_without_local_output_reads_the_accepted_frame_pool() {
             "source and geometry remain the existing live query contract"
         );
         assert_eq!(
-            neovm_eval::emacs_core::print::print_value(&off[9]),
+            neovm_eval::emacs_core::print::print_value(&off[9]).into_lisp_text(),
             "(1 . 1)"
         );
         assert_eq!(
-            neovm_eval::emacs_core::print::print_value(&on[9]),
+            neovm_eval::emacs_core::print::print_value(&on[9]).into_lisp_text(),
             expected,
             "GNU cold child cell metrics"
         );

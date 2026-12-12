@@ -205,7 +205,7 @@ fn assert_value(context: &mut Context, source: &str, expected: &str) {
     let value = context.eval_str(source).unwrap_or_else(|error| {
         panic!("compiled Green fixture evaluates: {error}; source: {source}")
     });
-    assert_eq!(print_value(&value), expected);
+    assert_eq!(print_value(&value).into_lisp_text(), expected);
 }
 
 fn require_native() -> Result<(), Flow> {
@@ -321,7 +321,7 @@ fn worker_deopt(context: &mut Context) -> EvalResult {
     let precise_after = cache::native_run_counters().2;
     if after <= before
         || precise_after <= precise_before
-        || print_value(&value) != (Value::MOST_POSITIVE_FIXNUM + 1).to_string()
+        || print_value(&value).into_lisp_text() != (Value::MOST_POSITIVE_FIXNUM + 1).to_string()
     {
         return Err(signal(
             LispCondition::Error,
@@ -502,7 +502,10 @@ fn compiled_blocking_call(operation: BlockingCall) -> ByteCodeFunction {
 fn assert_parked_payload(context: &Context, value: Value) {
     assert!(context.tagged_heap.owns_heap_value_for_test(value));
     assert_eq!(value.cons_car(), Value::fixnum(793));
-    assert_eq!(print_value(&value.cons_cdr()), "\"parked-jit-only\"");
+    assert_eq!(
+        print_value(&value.cons_cdr()).into_lisp_text(),
+        "\"parked-jit-only\""
+    );
 }
 
 #[test]
@@ -696,7 +699,10 @@ fn green_jit_switch_parked_operand_is_a_real_collection_root() {
         let answer = context.eval_str("(f5-jit-operand)").unwrap();
         assert!(context.tagged_heap.owns_heap_value_for_test(answer));
         assert_eq!(answer.cons_car(), Value::fixnum(793));
-        assert_eq!(print_value(&answer.cons_cdr()), "\"parked-jit-only\"");
+        assert_eq!(
+            print_value(&answer.cons_cdr()).into_lisp_text(),
+            "\"parked-jit-only\""
+        );
         assert_compiled(context, function);
         assert_value(context, "(thread-join f5-jit-worker)", "collected");
     });
@@ -779,7 +785,10 @@ fn green_jit_switch_redefinition_twice_keeps_old_source_and_code_alive() {
         );
         assert!(context.tagged_heap.owns_heap_value_for_test(answer));
         assert_eq!(answer.cons_car(), Value::fixnum(997));
-        assert_eq!(print_value(&answer.cons_cdr()), "\"old-source\"");
+        assert_eq!(
+            print_value(&answer.cons_cdr()).into_lisp_text(),
+            "\"old-source\""
+        );
         assert_value(
             context,
             "(list (thread-join f5-jit-worker) (f5-jit-redefined))",
@@ -1131,7 +1140,7 @@ fn green_jit_switch_overflow_deopts_after_parked_frame_resumes() {
             .apply(function, vec![Value::fixnum(Value::MOST_POSITIVE_FIXNUM)])
             .unwrap();
         assert_eq!(
-            print_value(&value),
+            print_value(&value).into_lisp_text(),
             (Value::MOST_POSITIVE_FIXNUM + 1).to_string()
         );
         assert!(
@@ -1760,7 +1769,8 @@ fn green_jit_switch_reuses_scratch_behind_a_native_frame_while_peer_collects() {
                     "(list (thread-live-p f5-scratch-peer) (thread-last-error f5-scratch-peer))",
                 )
                 .unwrap(),
-        );
+        )
+        .into_lisp_text();
         let joined = context
             .eval_str(
                 "(progn (setq f5-scratch-stop t)

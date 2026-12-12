@@ -223,7 +223,7 @@ fn xml_entity_references_join_the_surrounding_text_node_like_libxml2() {
     for (input, expected) in cases {
         let parsed = parse_xml_region(input.as_bytes(), false).expect("parse");
         assert_eq!(
-            crate::emacs_core::print::print_value(&parsed),
+            crate::emacs_core::print::print_value(&parsed).into_lisp_text(),
             *expected,
             "input: {input}"
         );

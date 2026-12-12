@@ -95,7 +95,7 @@ fn assert_pipe_finished(eval: &mut Context, unibyte: bool) {
         r#"(exit ("finished\n" nil (99 97 102 233 10)))"#
     };
     assert_eq!(
-        neovm_eval::emacs_core::print::print_value_with_options(&actual, options),
+        neovm_eval::emacs_core::print::print_value_with_options(&actual, options).into_lisp_text(),
         expected,
         "the sentinel must see all pipe bytes decoded before terminal retirement"
     );

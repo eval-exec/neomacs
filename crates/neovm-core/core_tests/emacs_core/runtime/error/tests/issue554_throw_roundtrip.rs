@@ -35,7 +35,8 @@ fn issue554_throw_policy_survives_real_load_and_flag_unbinding() {
         )
         .expect("write exclusively owned fixture");
         let mut ctx = crate::test_utils::new_context();
-        let path = print_value(&Value::string(file.to_str().expect("UTF-8 fixture path")));
+        let path = print_value(&Value::string(file.to_str().expect("UTF-8 fixture path")))
+            .into_lisp_text();
         let form = format!(
             "(let ((symbols-with-pos-enabled nil))
                (list (condition-case err
@@ -44,7 +45,7 @@ fn issue554_throw_policy_survives_real_load_and_flag_unbinding() {
                      symbols-with-pos-enabled))"
         );
         let value = ctx.eval_str(&form).expect("load/catch policy fixture");
-        assert_eq!(print_value(&value), expected, "{source}");
+        assert_eq!(print_value(&value).into_lisp_text(), expected, "{source}");
     }
 }
 
@@ -141,6 +142,6 @@ fn issue554_throw_policy_survives_bytecode_loader_frame() {
                      symbols-with-pos-enabled))"
             ))
             .expect("throw through compiled loader frame");
-        assert_eq!(print_value(&value), expected, "{body}");
+        assert_eq!(print_value(&value).into_lisp_text(), expected, "{body}");
     }
 }

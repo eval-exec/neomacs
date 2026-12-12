@@ -48,11 +48,14 @@ fn named(ctx: &mut Context, name: &'static str, target: Option<Value>) -> Value 
 
 fn outcome(result: EvalResult) -> String {
     match result.kinded() {
-        Ok(value) => print_value(&value),
+        Ok(value) => print_value(&value).into_lisp_text(),
         Err(FlowKind::Signal(sig)) => format!(
             "signal {} {:?}",
             sig.symbol_name(),
-            sig.data.iter().map(print_value).collect::<Vec<_>>()
+            sig.data
+                .iter()
+                .map(|value| print_value(value).into_lisp_text())
+                .collect::<Vec<_>>()
         ),
         Err(other) => format!("{other:?}"),
     }
@@ -93,7 +96,7 @@ fn mapcar_symbol_callee_bytecode_skips_generic_named_call() {
 
     forget_resolution(&mut ctx, "symcallee-id");
     let output = builtin_mapcar_2(&mut ctx, function, input).unwrap();
-    assert_eq!(print_value(&output), "(1 2 3)");
+    assert_eq!(print_value(&output).into_lisp_text(), "(1 2 3)");
     assert!(
         !resolved_generically(&ctx, "symcallee-id"),
         "mapcar re-resolved a byte-code callee through the generic named call"
@@ -192,7 +195,7 @@ fn mapcar_symbol_callee_backtrace_frame_names_the_symbol() {
         "(1 2)"
     );
     assert_eq!(
-        print_value(&ctx.eval_str("symcallee-frames").unwrap()),
+        print_value(&ctx.eval_str("symcallee-frames").unwrap()).into_lisp_text(),
         "((symcallee-traced 2) (symcallee-traced 1))"
     );
 }
@@ -218,7 +221,7 @@ fn mapcar_symbol_callee_debugger_runs_before_the_callee() {
         "(11 22)"
     );
     assert_eq!(
-        print_value(&ctx.eval_str("symcallee-debug-calls").unwrap()),
+        print_value(&ctx.eval_str("symcallee-debug-calls").unwrap()).into_lisp_text(),
         "((lambda))"
     );
 }
@@ -269,7 +272,7 @@ fn mapcar_symbol_callee_wrapper_installed_mid_map_is_called_next_element() {
         );
         if label == "debug-on-entry" {
             assert_eq!(
-                print_value(&ctx.eval_str("symcallee-entries").unwrap()),
+                print_value(&ctx.eval_str("symcallee-entries").unwrap()).into_lisp_text(),
                 "(3 2)"
             );
         }
@@ -330,7 +333,7 @@ fn mapcar_symbol_callee_other_cell_kinds_keep_their_signals() {
         observed.push(format!("{name}: {mapped} | {applied}"));
         collect_and_reuse(&mut ctx);
     }
-    assert_eq!(print_value(&input), "(1 2)");
+    assert_eq!(print_value(&input).into_lisp_text(), "(1 2)");
     ctx.restore_vm_roots(roots);
     // As on the generic path. GNU `funcall_general` names the symbol in a
     // macro's `invalid-function` (eval.c); the cell value named here is the
@@ -385,7 +388,8 @@ fn apply1_symbol_callee_bytecode_skips_generic_named_call() {
                 "(list (apply 'symcallee-applied '(10)) (funcall 'symcallee-applied 11))"
             )
             .unwrap()
-        ),
+        )
+        .into_lisp_text(),
         "(10 11)"
     );
     assert!(
@@ -418,18 +422,20 @@ fn run_hook_symbol_callee_bytecode_skips_generic_named_call() {
         print_value(
             &ctx.eval_str("(run-hook-with-args 'symcallee-hook 5)")
                 .unwrap()
-        ),
+        )
+        .into_lisp_text(),
         "nil"
     );
     assert_eq!(
         print_value(
             &ctx.eval_str("(run-hook-with-args-until-success 'symcallee-hook 6)")
                 .unwrap()
-        ),
+        )
+        .into_lisp_text(),
         "nil"
     );
     assert_eq!(
-        print_value(&ctx.eval_str("symcallee-hook-calls").unwrap()),
+        print_value(&ctx.eval_str("symcallee-hook-calls").unwrap()).into_lisp_text(),
         "(6 6 5 5)"
     );
     assert!(

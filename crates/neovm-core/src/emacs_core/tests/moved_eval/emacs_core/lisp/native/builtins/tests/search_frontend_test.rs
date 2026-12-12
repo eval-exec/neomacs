@@ -140,7 +140,7 @@ fn run_form(form: &str, frontend: bool) -> Vec<String> {
     neovm_value::value::list_to_vec(&result)
         .expect("a list of rows")
         .iter()
-        .map(|row: &Value| crate::emacs_core::print::print_value(row))
+        .map(|row: &Value| crate::emacs_core::print::print_value(row).into_lisp_text())
         .collect()
 }
 
@@ -282,7 +282,10 @@ fn the_knob_turns_the_fast_path_off() {
         let result = eval.eval_str(form).expect("searches evaluate");
         let calls = frontend_fast_calls_for_test() - before;
         set_builtin_frontend_for_test(None);
-        assert_eq!(crate::emacs_core::print::print_value(&result), "(3 1)");
+        assert_eq!(
+            crate::emacs_core::print::print_value(&result).into_lisp_text(),
+            "(3 1)"
+        );
         assert_eq!(calls, expected_calls, "frontend {frontend}");
     }
 }

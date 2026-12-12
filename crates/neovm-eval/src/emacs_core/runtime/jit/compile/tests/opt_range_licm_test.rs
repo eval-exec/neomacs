@@ -59,10 +59,13 @@ fn draft_o35_check_ok(
     let eval::Outcome::Returned(reference) = draft_o35_reference(ctx, func, args) else {
         panic!("input-valid reference success precedes optimization evidence")
     };
-    assert_eq!(print_value(&reference.to_value()), print_value(&expected));
     assert_eq!(
-        print_value(&native_ok(ctx, leaf, args)),
-        print_value(&expected)
+        print_value(&reference.to_value()).into_lisp_text(),
+        print_value(&expected).into_lisp_text()
+    );
+    assert_eq!(
+        print_value(&native_ok(ctx, leaf, args)).into_lisp_text(),
+        print_value(&expected).into_lisp_text()
     );
     assert_eq!(ctx.jit_root_stack_top, 0);
 }
@@ -338,8 +341,8 @@ fn opt_range_native_branch_sibling_proof_does_not_leak() {
         panic!("baseline sibling must preserve the actual fixnum promotion")
     };
     assert_eq!(
-        print_value(&resumed(&mut ctx, &source, &base_exit).unwrap()),
-        print_value(&expected)
+        print_value(&resumed(&mut ctx, &source, &base_exit).unwrap()).into_lisp_text(),
+        print_value(&expected).into_lisp_text()
     );
     let mut after = before.clone();
     let stats = range::run(&mut after).unwrap();
@@ -360,8 +363,8 @@ fn opt_range_native_branch_sibling_proof_does_not_leak() {
     assert_eq!(exit.pc, base_exit.pc);
     assert_eq!(exit.stack, base_exit.stack);
     assert_eq!(
-        print_value(&resumed(&mut ctx, &source, &exit).unwrap()),
-        print_value(&expected)
+        print_value(&resumed(&mut ctx, &source, &exit).unwrap()).into_lisp_text(),
+        print_value(&expected).into_lisp_text()
     );
     assert_eq!(stats.overflow_checks_elided, 1);
     assert_eq!(draft_o35_census_ops(&after, true), 1);
@@ -494,8 +497,8 @@ fn opt_range_native_cold_overflow_after_store_and_gc_keeps_full_frame() {
                 panic!("actual baseline promotion exit occurs after store/GC")
             };
             assert_eq!(
-                print_value(&resumed(&mut ctx, &source, &base_exit).unwrap()),
-                print_value(&expected)
+                print_value(&resumed(&mut ctx, &source, &base_exit).unwrap()).into_lisp_text(),
+                print_value(&expected).into_lisp_text()
             );
             let mut after = before.clone();
             let stats = range::run(&mut after).unwrap();
@@ -531,8 +534,8 @@ fn opt_range_native_cold_overflow_after_store_and_gc_keeps_full_frame() {
                 Some(expected_effect)
             );
             assert_eq!(
-                print_value(&resumed(&mut ctx, &source, &exit).unwrap()),
-                print_value(&expected)
+                print_value(&resumed(&mut ctx, &source, &exit).unwrap()).into_lisp_text(),
+                print_value(&expected).into_lisp_text()
             );
             assert_eq!(
                 ctx.obarray.symbol_value_copied("t34-o33-effects"),
@@ -793,8 +796,8 @@ fn opt_licm_native_body_guards_preserve_zero_trip_and_late_effect() {
         snapshot.stack
     );
     assert_eq!(
-        print_value(&ctx.obarray.symbol_value_copied("t34-o335-side").unwrap()),
-        print_value(&expected_side)
+        print_value(&ctx.obarray.symbol_value_copied("t34-o335-side").unwrap()).into_lisp_text(),
+        print_value(&expected_side).into_lisp_text()
     );
     assert_eq!(
         signal_summary(&resumed(&mut ctx, &source, &exit).unwrap_err()),

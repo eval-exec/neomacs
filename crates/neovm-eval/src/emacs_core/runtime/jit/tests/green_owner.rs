@@ -605,7 +605,7 @@ fn green_background_fixture(redefine: bool) {
         .eval_str("(list (thread-join green-bg-worker) (thread-last-error green-bg-worker))")
         .unwrap();
     assert_eq!(
-        crate::emacs_core::print::print_value(&outcome),
+        crate::emacs_core::print::print_value(&outcome).into_lisp_text(),
         "(background-done nil)",
         "the peer must complete publication, redefinition and collection"
     );
@@ -818,7 +818,7 @@ fn green_evicted_active_osr_retains_code_relocations_and_exact_source_through_pa
         "(list (thread-join green-evicted-osr-peer) (thread-last-error green-evicted-osr-peer))",
     ).unwrap();
     assert_eq!(
-        crate::emacs_core::print::print_value(&peer),
+        crate::emacs_core::print::print_value(&peer).into_lisp_text(),
         "(peer-finished nil)"
     );
     drop(frame);

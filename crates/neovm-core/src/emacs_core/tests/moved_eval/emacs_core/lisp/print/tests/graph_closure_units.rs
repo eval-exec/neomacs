@@ -33,7 +33,9 @@ fn closure_slot_limits_match_gnu_on_direct_string_and_byte_sinks() {
         let closure = context.eval_str(source).unwrap();
         let expected = expected.as_slice();
         assert_eq!(
-            print_value_with_options(&closure, options).as_bytes(),
+            print_value_with_options(&closure, options)
+                .into_lisp_text()
+                .as_bytes(),
             expected
         );
         assert_eq!(

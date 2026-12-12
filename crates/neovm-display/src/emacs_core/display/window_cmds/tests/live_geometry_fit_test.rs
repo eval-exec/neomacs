@@ -17,7 +17,7 @@ fn lisp(
     ev: &mut Context,
     call: impl FnOnce(&mut Context) -> Result<Value, neovm_value::error::Flow>,
 ) -> String {
-    print_value(&call(ev).expect("lisp call"))
+    print_value(&call(ev).expect("lisp call")).into_lisp_text()
 }
 
 #[test]

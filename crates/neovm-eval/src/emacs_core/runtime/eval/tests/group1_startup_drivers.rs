@@ -56,7 +56,8 @@ pub(crate) fn map_resume_redefining_snapshot_for_test(eval: &mut Context, split:
     .unwrap();
     let result = print_value(&Value::list_from_slice(
         eval.vm_frame_root_slots(base, mapped),
-    ));
+    ))
+    .into_lisp_text();
     eval.restore_vm_roots(roots);
     result
 }
@@ -138,7 +139,7 @@ pub(crate) fn mapcar_debug_entry_obs_for_test(
     ctx.push_vm_frame_root(input);
     let depth_before = ctx.depth;
     let specpdl_before = ctx.specpdl.len();
-    let mapped = print_value(&builtin_mapcar_2(ctx, function, input).unwrap());
+    let mapped = print_value(&builtin_mapcar_2(ctx, function, input).unwrap()).into_lisp_text();
     let depth_after = ctx.depth;
     let specpdl_after = ctx.specpdl.len();
     let calls = ctx
@@ -151,7 +152,8 @@ pub(crate) fn mapcar_debug_entry_obs_for_test(
         &ctx.obarray()
             .symbol_value_copied("mapact-entry-args")
             .unwrap(),
-    );
+    )
+    .into_lisp_text();
     ctx.restore_vm_roots(roots);
     (
         warmup,
@@ -506,7 +508,7 @@ pub(crate) fn opt_switch_hoist_call_mutation_for_test(ctx: &mut Context) -> (boo
         }
         other => panic!("native call mutation: {other:?}"),
     };
-    let printed = print_value(&actual);
+    let printed = print_value(&actual).into_lisp_text();
     restore_scratch_gc_roots(saved);
     (nonempty, blocked, printed)
 }
@@ -610,7 +612,8 @@ pub(crate) fn lists48_osr_aset_advice_obs_for_test(
         .symbol_value_copied("opt-profit--aset-advice-calls")
         .and_then(|value| value.as_fixnum());
     let root_top = ctx.jit_root_stack_top;
-    let genuine = print_value(&ctx.eval_str("(funcall 'aset (vector 0) 0 7)").unwrap());
+    let genuine =
+        print_value(&ctx.eval_str("(funcall 'aset (vector 0) 0 7)").unwrap()).into_lisp_text();
     let advice_genuine = ctx
         .obarray()
         .symbol_value_copied("opt-profit--aset-advice-calls")

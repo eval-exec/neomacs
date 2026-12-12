@@ -1567,7 +1567,10 @@ fn assert_core_buffer_line_statistics_matches_canonical_descriptor(context: &mut
         .expect("statistics fixture");
     for args in [vec![], vec![Value::NIL]] {
         let result = actual_fn(context, args).expect("core statistics body");
-        assert_eq!(crate::emacs_core::print::print_value(&result), "(2 2 1.5)");
+        assert_eq!(
+            crate::emacs_core::print::print_value(&result).into_lisp_text(),
+            "(2 2 1.5)"
+        );
     }
 }
 
@@ -1648,7 +1651,10 @@ fn assert_core_base64_encode_string_matches_canonical_descriptor(context: &mut C
 
     let result =
         actual_fn(context, vec![Value::string("abc"), Value::T]).expect("core base64 body");
-    assert_eq!(crate::emacs_core::print::print_value(&result), r#""YWJj""#);
+    assert_eq!(
+        crate::emacs_core::print::print_value(&result).into_lisp_text(),
+        r#""YWJj""#
+    );
 }
 
 fn assert_core_substring_matches_canonical_descriptor(context: &mut Context) {

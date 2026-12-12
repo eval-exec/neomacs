@@ -343,7 +343,8 @@ fn osr_raw_varref_preserves_loop_slots_on_inline_and_fallback_reads() {
             crate::emacs_core::print::print_value(&unsafe {
                 /* SAFETY: NativeRun::Ok is a real Value's tagged bits */
                 Value::from_bits(bits)
-            }),
+            })
+            .into_lisp_text(),
             format!("(0 {})", 1024 * value)
         );
         assert_eq!(
@@ -435,7 +436,10 @@ fn osr_raw_varref_type_change_retags_live_slots_for_precise_resume() {
             true,
         )
         .unwrap();
-    assert_eq!(crate::emacs_core::print::print_value(&result), "(0 1.5)");
+    assert_eq!(
+        crate::emacs_core::print::print_value(&result).into_lisp_text(),
+        "(0 1.5)"
+    );
     assert!(ctx.bc_buf.is_empty());
     assert_eq!(ctx.jit_root_stack_top, 0);
 }

@@ -37,7 +37,7 @@ fn case(eval: &mut Context, body: &str) -> String {
     let value = eval
         .eval_str(&form)
         .unwrap_or_else(|err| panic!("case should evaluate: {err:?}\n{form}"));
-    print_value(&value)
+    print_value(&value).into_lisp_text()
 }
 
 /// GNU, `emacs -Q --batch`:
@@ -103,7 +103,7 @@ fn ledger_135_probe_answers_nil_in_the_middle() {
                      (progn (setq debug-on-next-call t) debug-on-next-call))"#,
         )
         .expect("probe should evaluate");
-    assert_eq!(print_value(&value), "(nil nil t)");
+    assert_eq!(print_value(&value).into_lisp_text(), "(nil nil t)");
 }
 
 /// GNU: `(setq debug-on-next-call t) (if t 'yes 'no)` => `(nil ((t) (exit yes)) nil)`.
@@ -331,7 +331,7 @@ fn entering_the_debugger_stamps_internal_when_entered_debugger() {
     let before = eval
         .eval_str("internal-when-entered-debugger")
         .expect("startup value should read");
-    assert_eq!(print_value(&before), "-1");
+    assert_eq!(print_value(&before).into_lisp_text(), "-1");
     let after = eval
         .eval_str(
             "(progn (setq debug-on-next-call t)
@@ -340,7 +340,7 @@ fn entering_the_debugger_stamps_internal_when_entered_debugger() {
                       (setq debug-on-next-call nil)))",
         )
         .expect("probe should evaluate");
-    assert_eq!(print_value(&after), "0");
+    assert_eq!(print_value(&after).into_lisp_text(), "0");
 }
 
 // ---------------------------------------------------------------------------
@@ -376,7 +376,7 @@ fn probe(eval: &mut Context, body: &str) -> String {
     let value = eval
         .eval_str(body)
         .unwrap_or_else(|err| panic!("probe should evaluate: {err:?}\n{body}"));
-    print_value(&value)
+    print_value(&value).into_lisp_text()
 }
 
 /// GNU, `emacs -Q --batch`, `tmp/l183-p2.el`:
@@ -606,13 +606,13 @@ fn call_debugger_binds_gnus_four_variables() {
                     l183-seen)",
         )
         .expect("entry-debugger probe should evaluate");
-    assert_eq!(print_value(&entry), "(nil nil t t 1)");
+    assert_eq!(print_value(&entry).into_lisp_text(), "(nil nil t t 1)");
 
     // The bindings are unwound again: they belong to the debugger call only.
     let after = eval
         .eval_str("(list inhibit-redisplay inhibit-changing-match-data inhibit-debugger)")
         .expect("post-unwind probe should evaluate");
-    assert_eq!(print_value(&after), "(nil nil nil)");
+    assert_eq!(print_value(&after).into_lisp_text(), "(nil nil nil)");
 }
 
 /// GNU's `Breturn` spends `debug_on_exit` before its `specpdl_ptr--`
@@ -652,7 +652,13 @@ fn a_byte_compiled_frame_flagged_by_backtrace_debug_still_calls_the_exit_debugge
              (list (byte-code-function-p (symbol-function 'l183-inner))
                    (byte-code-function-p (symbol-function 'l183-outer))))"#,
     )
-    .map(|value| assert_eq!(print_value(&value), "(t t)", "both must byte-compile"))
+    .map(|value| {
+        assert_eq!(
+            print_value(&value).into_lisp_text(),
+            "(t t)",
+            "both must byte-compile"
+        )
+    })
     .expect("byte-compilation setup should evaluate");
 
     assert_eq!(
@@ -697,7 +703,7 @@ fn a_debug_on_exit_set_while_the_arguments_evaluate_survives_the_evald_store() {
                    (list (ma-id (progn (backtrace-debug 0 t 'ma-id) 7)) log)))"#,
         )
         .expect("the case should evaluate");
-    assert_eq!(print_value(&value), "(99 ((exit 7)))");
+    assert_eq!(print_value(&value).into_lisp_text(), "(99 ((exit 7)))");
 }
 
 /// The call gates read `debug-on-next-call` through the obarray's never-null

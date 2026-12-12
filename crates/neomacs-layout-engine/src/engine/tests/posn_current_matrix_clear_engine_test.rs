@@ -105,7 +105,7 @@ fn current_extents(eval: &mut Context, window: WindowId) -> Vec<String> {
                 neovm_core::emacs_core::value::list_to_vec(&posn).expect("position fields");
             assert_eq!(fields.len(), 10);
             assert_eq!(fields[0].as_window_id(), Some(window.0));
-            neovm_core::emacs_core::print::print_value(&fields[9])
+            neovm_core::emacs_core::print::print_value(&fields[9]).into_lisp_text()
         })
         .collect()
 }
@@ -318,7 +318,7 @@ fn tty_posn_setter_clear_is_visible_to_eager_hook_and_survives_hook_error() {
         .eval_str("matrix-clear-hook-size")
         .expect("recorded hook observation");
     assert_eq!(
-        neovm_core::emacs_core::print::print_value(&observed),
+        neovm_core::emacs_core::print::print_value(&observed).into_lisp_text(),
         "(0 . 0)",
         "GNU applies the window adjustment before its eager callback"
     );

@@ -639,12 +639,12 @@ fn opt_sink_native_float_alias_and_distinct_lag_survive_gc() {
         let expected = tier0(&mut ctx, &src, &args).unwrap();
         roots.add(&[expected]);
         assert_gc_delta(&ctx, before, (n / 255) as u64);
-        let expected_print = print_value(&expected);
+        let expected_print = print_value(&expected).into_lisp_text();
         let before = (ctx.gc_count, ctx.tagged_heap.gc_collections());
         let observed = reference(&mut ctx, &original, &args);
         roots.add(&[observed]);
         assert_gc_delta(&ctx, before, (n / 255) as u64);
-        assert_eq!(print_value(&observed), expected_print);
+        assert_eq!(print_value(&observed).into_lisp_text(), expected_print);
         observations.push((n, expected_print));
     }
     let base = prepared_without_reps(&src, false);
@@ -660,7 +660,7 @@ fn opt_sink_native_float_alias_and_distinct_lag_survive_gc() {
             roots.add(&[actual]);
             assert_gc_delta(&ctx, before, (n / 255) as u64);
             assert_eq!(bytecode_branch_poll_count(), (n / 255) as usize);
-            assert_eq!(print_value(&actual), expected_print);
+            assert_eq!(print_value(&actual).into_lisp_text(), expected_print);
             assert!(actual.cons_car().is_cons());
             assert_eq!(actual.cons_car().cons_car(), Value::symbol("heap-child"));
             assert_eq!(number(actual.cons_cdr()), Number::Float(3.0_f64.to_bits()));
@@ -668,7 +668,7 @@ fn opt_sink_native_float_alias_and_distinct_lag_survive_gc() {
             let observed = reference(&mut ctx, plan, &args);
             roots.add(&[observed]);
             assert_gc_delta(&ctx, before, (n / 255) as u64);
-            assert_eq!(print_value(&observed), expected_print);
+            assert_eq!(print_value(&observed).into_lisp_text(), expected_print);
         }
     }
     features.push((base, selected));
@@ -819,7 +819,10 @@ fn opt_sink_native_virtual_cons_list1_eliminated_or_escaped() {
     );
     let observed = reference(&mut ctx, &original, &[child, b]);
     roots.add(&[observed]);
-    assert_eq!(print_value(&observed), print_value(&expected));
+    assert_eq!(
+        print_value(&observed).into_lisp_text(),
+        print_value(&expected).into_lisp_text()
+    );
     let base = prepared(identity, false);
     let base_leaf = lower(identity, &base, &roots);
     let selected = prepared(identity, true);
@@ -827,7 +830,10 @@ fn opt_sink_native_virtual_cons_list1_eliminated_or_escaped() {
     for leaf in [&base_leaf, &selected_leaf] {
         let actual = native(&mut ctx, identity, leaf, &[child, b]);
         roots.add(&[actual]);
-        assert_eq!(print_value(&actual), print_value(&expected));
+        assert_eq!(
+            print_value(&actual).into_lisp_text(),
+            print_value(&expected).into_lisp_text()
+        );
     }
     for (name, delta) in physical_deltas {
         assert_eq!(delta, 0, "{name} must actually sink");
@@ -943,16 +949,16 @@ fn opt_sink_native_virtual_full_frame_after_visible_store() {
     let expected = tier0(&mut ctx, src, &args).unwrap();
     roots.add(&[expected]);
     side(&ctx, payload);
-    let expected_print = print_value(&expected);
+    let expected_print = print_value(&expected).into_lisp_text();
     let reference = reference(&mut ctx, &original, &args);
     roots.add(&[reference]);
-    assert_eq!(print_value(&reference), expected_print);
+    assert_eq!(print_value(&reference).into_lisp_text(), expected_print);
     let base = prepared(src, false);
     let base_leaf = lower(src, &base, &roots);
     let actual = native(&mut ctx, src, &base_leaf, &args);
     roots.add(&[actual]);
     assert_eq!(
-        print_value(&actual),
+        print_value(&actual).into_lisp_text(),
         expected_print,
         "real native baseline before explicit guard"
     );
@@ -1028,7 +1034,7 @@ fn opt_sink_native_virtual_full_frame_after_visible_store() {
     );
     let replayed = resumed(&mut ctx, function, &resume).unwrap();
     roots.add(&[replayed]);
-    assert_eq!(print_value(&replayed), expected_print);
+    assert_eq!(print_value(&replayed).into_lisp_text(), expected_print);
     assert_eq!(
         ctx.obarray
             .symbol_value_copied("t34-o36-watch-count")
@@ -1148,8 +1154,15 @@ fn flow_observation(flow: &Flow) -> (SymId, Vec<String>, Option<String>) {
     let signal = flow.as_signal().expect("observable Lisp signal");
     (
         signal.symbol,
-        signal.data.iter().map(print_value).collect(),
-        signal.raw_data.as_ref().map(print_value),
+        signal
+            .data
+            .iter()
+            .map(|value| print_value(value).into_lisp_text())
+            .collect(),
+        signal
+            .raw_data
+            .as_ref()
+            .map(|value| print_value(value).into_lisp_text()),
     )
 }
 

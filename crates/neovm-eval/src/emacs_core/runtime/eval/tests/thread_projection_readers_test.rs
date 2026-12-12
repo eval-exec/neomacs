@@ -68,7 +68,7 @@ fn vm_read(ev: &mut Context, name: &'static str) -> String {
     f.set_max_stack(crate::emacs_core::bytecode::StackDepth::for_test(4));
     let mut vm = Vm::from_context(ev);
     match vm.execute(&f, vec![]) {
-        Ok(value) => print_value(&value),
+        Ok(value) => print_value(&value).into_lisp_text(),
         Err(flow) => match flow.into_kind() {
             neovm_value::error::FlowKind::Signal(sig) => sig.symbol_name().to_string(),
             other => format!("{other:?}"),
@@ -79,7 +79,7 @@ fn vm_read(ev: &mut Context, name: &'static str) -> String {
 /// The interpreter's read of NAME.
 fn eval_read(ev: &mut Context, name: &str) -> String {
     match ev.eval_str(name) {
-        Ok(value) => print_value(&value),
+        Ok(value) => print_value(&value).into_lisp_text(),
         Err(error) => format!("{error:?}"),
     }
 }
@@ -153,7 +153,7 @@ fn every_context_free_reader_refuses_a_projected_variable() {
             ev.obarray
                 .default_value_id_copied(id)
                 .as_ref()
-                .map(print_value)
+                .map(|value| print_value(value).into_lisp_text())
                 .as_deref(),
             Some(if name == "tpr-local" { "4545" } else { before }),
             "{name}: default_value_id_copied"
@@ -172,7 +172,7 @@ fn every_context_free_reader_refuses_a_projected_variable() {
         assert_eq!(
             ev.builtin_var_value(id)
                 .as_ref()
-                .map(print_value)
+                .map(|value| print_value(value).into_lisp_text())
                 .as_deref(),
             Some(before),
             "{name}: builtin_var_value"
@@ -194,7 +194,7 @@ fn every_context_free_reader_refuses_a_projected_variable() {
         assert!(
             matches!(
                 ev.find_symbol_value_by_id(id),
-                Ok(SymbolValueLookup::Bound(value)) if print_value(&value) == before
+                Ok(SymbolValueLookup::Bound(value)) if print_value(&value).into_lisp_text() == before
             ),
             "{name}: find_symbol_value_by_id"
         );
@@ -292,14 +292,14 @@ fn canonical_plain_word_survives_collection() {
     project(&mut ev, "tpr-heap");
     ev.gc_collect_exact();
     assert_eq!(
-        print_value(&projection_of(&ev, intern("tpr-heap")).plain_value()),
+        print_value(&projection_of(&ev, intern("tpr-heap")).plain_value()).into_lisp_text(),
         "(tpr 1 2 3)"
     );
     ev.eval_str("(setq tpr-heap (list 'tpr 4 5))")
         .expect("setq evaluates");
     ev.gc_collect_exact();
     assert_eq!(
-        print_value(&projection_of(&ev, intern("tpr-heap")).plain_value()),
+        print_value(&projection_of(&ev, intern("tpr-heap")).plain_value()).into_lisp_text(),
         "(tpr 4 5)"
     );
     assert_eq!(eval_read(&mut ev, "tpr-heap"), "(tpr 4 5)");
@@ -409,7 +409,7 @@ fn projected_localized_read_allocates_nothing_without_the_buffer_object() {
     };
     let buffer = ev.edit.buffers.get(buffer_id).expect("the buffer");
     let value = ev.obarray.read_projected_localized(id, blv, Some(buffer));
-    assert_eq!(print_value(&value), "4547");
+    assert_eq!(print_value(&value).into_lisp_text(), "4547");
     assert_eq!(
         ev.tagged_heap.allocated_count(),
         allocated,
@@ -420,7 +420,7 @@ fn projected_localized_read_allocates_nothing_without_the_buffer_object() {
     let object = Value::make_buffer(buffer_id);
     let buffer = ev.edit.buffers.get(buffer_id).expect("the buffer");
     let value = ev.obarray.read_projected_localized(id, blv, Some(buffer));
-    assert_eq!(print_value(&value), "4547");
+    assert_eq!(print_value(&value).into_lisp_text(), "4547");
     assert!(buffer_object().is_some_and(|value| neovm_value::value::eq_value(&value, &object)));
 }
 
@@ -600,7 +600,8 @@ fn projected_localized_alias_preserves_local_void_and_bound_default() {
         print_value(
             &ev.eval_str("(list (boundp 'tpr-local-alias) (default-value 'tpr-local-alias))")
                 .expect("void alias and bound default")
-        ),
+        )
+        .into_lisp_text(),
         "(nil 4545)"
     );
 }

@@ -88,12 +88,12 @@ fn restored_owner_retirement_leaves_cooperative_sweep_pending() {
     assert!(roots.is_empty());
     owner.tagged_heap.finish_incremental_sweep_now_for_test();
     assert_eq!(
-        print_value(&root),
+        print_value(&root).into_lisp_text(),
         "\"restored owner during deferred sweep\""
     );
     eval(&mut owner, "(garbage-collect)");
     assert_eq!(
-        print_value(&root),
+        print_value(&root).into_lisp_text(),
         "\"restored owner during deferred sweep\""
     );
     drop(prepared);
@@ -166,7 +166,7 @@ fn a_final_unseated_baton_releases_its_epoch_before_destroying_the_world() {
 }
 
 fn eval(owner: &mut Context, source: &str) -> String {
-    print_value(&owner.eval_str(source).expect("Green lifecycle fixture"))
+    print_value(&owner.eval_str(source).expect("Green lifecycle fixture")).into_lisp_text()
 }
 
 fn green() -> Context {

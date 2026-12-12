@@ -29,11 +29,14 @@ fn format_eval_error(eval: &Context, err: &EvalError) -> String {
                 &Value::list(items),
                 &eval.edit.buffers,
             )
+            .into_lisp_text()
         }
         EvalError::UncaughtThrow { tag, value, .. } => format!(
             "(throw {} {})",
-            crate::emacs_core::print::print_value_with_buffers(tag, &eval.edit.buffers),
-            crate::emacs_core::print::print_value_with_buffers(value, &eval.edit.buffers),
+            crate::emacs_core::print::print_value_with_buffers(tag, &eval.edit.buffers)
+                .as_lisp_text(),
+            crate::emacs_core::print::print_value_with_buffers(value, &eval.edit.buffers)
+                .as_lisp_text(),
         ),
         EvalError::Shutdown(request) => format!("(kill-emacs {})", request.exit_code),
     }
@@ -44,6 +47,7 @@ fn rendered(eval: &mut Context, form: &str) -> String {
         Ok(value) => format!(
             "OK {}",
             crate::emacs_core::print::print_value_with_buffers(&value, &eval.edit.buffers)
+                .as_lisp_text()
         ),
         Err(err) => format!("ERR {}", format_eval_error(eval, &err)),
     }

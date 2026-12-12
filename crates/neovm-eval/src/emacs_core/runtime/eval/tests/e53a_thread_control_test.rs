@@ -42,11 +42,11 @@ const PEER2_OWNER_ID: u64 = 9502;
 
 fn eval(ev: &mut Context, src: &str) -> String {
     match ev.eval_str(src) {
-        Ok(value) => print_value(&value),
+        Ok(value) => print_value(&value).into_lisp_text(),
         Err(neovm_value::error::EvalError::Signal { symbol, data, .. }) => format!(
             "ERR {} {}",
             neovm_value::intern::resolve_sym(symbol),
-            print_value(&Value::list(data))
+            print_value(&Value::list(data)).into_lisp_text()
         ),
         Err(error) => format!("ERR {error:?}"),
     }
@@ -69,7 +69,7 @@ fn format_signal_data(flow: &neovm_value::error::Flow) -> (String, String) {
         .unwrap_or_else(|| panic!("expected Flow::Signal, got {flow:?}"));
     (
         neovm_value::intern::resolve_sym(sig.symbol).to_string(),
-        print_value(&Value::list(sig.data.clone())),
+        print_value(&Value::list(sig.data.clone())).into_lisp_text(),
     )
 }
 
@@ -1893,7 +1893,7 @@ fn e53a_blocker1_parked_stack_roots_survive_gc_across_all_six_park_kinds() {
 
                         // Inspect the value that was reachable ONLY via `ev.lexenv`
                         // while parked across Main's `(garbage-collect)` cycles.
-                        let survived = print_value(&ev.lexenv);
+                        let survived = print_value(&ev.lexenv).into_lisp_text();
                         let expected = format!("(\"{expected_str}\" {step} . 99)");
                         assert_eq!(
                             survived, expected,

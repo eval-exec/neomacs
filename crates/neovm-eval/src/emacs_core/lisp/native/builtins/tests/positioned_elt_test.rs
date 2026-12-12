@@ -55,7 +55,7 @@ fn elt_sequence_validation_precedes_index_validation() {
         )
         .unwrap();
     assert_eq!(
-        print_value(&answer),
+        print_value(&answer).into_lisp_text(),
         "((wrong-type-argument sequencep 42) (wrong-type-argument fixnump bad) (wrong-type-argument characterp -1))"
     );
 }

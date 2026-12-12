@@ -12,7 +12,7 @@ use neovm_value::value::Value;
 
 fn eval(ev: &mut Context, src: &str) -> String {
     match ev.eval_str(src) {
-        Ok(value) => print_value(&value),
+        Ok(value) => print_value(&value).into_lisp_text(),
         Err(error) => format!("ERR {error:?}"),
     }
 }
@@ -134,7 +134,7 @@ fn an_owner_binding_of_debug_on_next_call_arms_only_this_owner() {
     ev.try_specbind(id, Value::T).expect("bind");
     assert!(armed(&ev), "the header names the owner's cell");
     assert_eq!(
-        print_value(&ev.owner_canonical_value(id, Channel::Default)),
+        print_value(&ev.owner_canonical_value(id, Channel::Default)).into_lisp_text(),
         "nil",
         "canonical storage, which other owners read, is unchanged"
     );
@@ -234,7 +234,7 @@ fn a_buffer_slot_binding_lives_in_the_slot_and_parks_in_the_slab() {
     ev.try_specbind(mode, name).expect("bind mode-name");
     // In place: the slot holds the binding, and the slab records nothing.
     assert_eq!(
-        print_value(&ev.owner_canonical_value(fill, Channel::BufferLocal(buffer))),
+        print_value(&ev.owner_canonical_value(fill, Channel::BufferLocal(buffer))).into_lisp_text(),
         "60"
     );
     assert!(
@@ -281,7 +281,7 @@ fn undo_list_reads_answer_the_shared_state() {
     );
     let shared = eval(&mut ev, "buffer-undo-list");
     let read = |ev: &Context| match ev.find_symbol_value_by_id(undo) {
-        Ok(super::super::SymbolValueLookup::Bound(value)) => print_value(&value),
+        Ok(super::super::SymbolValueLookup::Bound(value)) => print_value(&value).into_lisp_text(),
         other => format!("{other:?}"),
     };
     assert_eq!(read(&ev), shared, "the shared undo state, with a slab");

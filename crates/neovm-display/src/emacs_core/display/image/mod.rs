@@ -366,7 +366,12 @@ fn validate_image_area(area: Value) -> Result<(), Flow> {
     if area.is_nil() || ImageArea::from_symbol_value(area).is_some() {
         return Ok(());
     }
-    let rendered = neovm_eval::emacs_core::print::print_value(&area);
+    // Printer text is escaped UTF-8 for a prin1 result; the byte sink is the
+    // public host path now that the text extractors are crate-private.
+    let rendered = String::from_utf8_lossy(
+        &neovm_eval::emacs_core::print::print_value(&area).into_lisp_bytes(),
+    )
+    .into_owned();
     Err(signal(
         "error",
         vec![Value::string(format!("Invalid area {rendered}"))],
@@ -405,12 +410,19 @@ pub fn image_load_identity(spec: &Value, items: &[Value]) -> ImageLoadIdentity {
         Some(path) => ImageDiagnosticSubject::File(path),
         // GNU reaches the specification through `%s`, which is `princ`: the
         // strings inside it lose their quotes (`:data x`, not `:data "x"`).
-        None => {
-            ImageDiagnosticSubject::Spec(neovm_eval::emacs_core::print::print_value_with_options(
-                spec,
-                neovm_eval::emacs_core::print::PrintOptions::princ(),
-            ))
-        }
+        None => ImageDiagnosticSubject::Spec(
+            // `princ` is the host/diagnostic sink; the subject is a Rust
+            // String in the display protocol, so raw bytes are decoded the
+            // same way the protocol already required.
+            String::from_utf8_lossy(
+                &neovm_eval::emacs_core::print::print_value_with_options(
+                    spec,
+                    neovm_eval::emacs_core::print::PrintOptions::princ(),
+                )
+                .into_lisp_bytes(),
+            )
+            .into_owned(),
+        ),
     };
     ImageLoadIdentity::new(
         format.unwrap_or_else(|| ImageFormatName::Other(String::new())),
@@ -1501,7 +1513,10 @@ pub(crate) fn builtin_put_image(args: Vec<Value>) -> EvalResult {
 
     // Validate that first arg looks like an image spec.
     if !is_image_spec(&args[0]) {
-        let rendered = neovm_eval::emacs_core::print::print_value(&args[0]);
+        let rendered = String::from_utf8_lossy(
+            &neovm_eval::emacs_core::print::print_value(&args[0]).into_lisp_bytes(),
+        )
+        .into_owned();
         return Err(signal(
             "error",
             vec![Value::string(format!("Not an image: {rendered}"))],
@@ -1534,7 +1549,10 @@ pub(crate) fn builtin_insert_image(args: Vec<Value>) -> EvalResult {
     expect_max_args("insert-image", &args, 5)?;
 
     if !is_image_spec(&args[0]) {
-        let rendered = neovm_eval::emacs_core::print::print_value(&args[0]);
+        let rendered = String::from_utf8_lossy(
+            &neovm_eval::emacs_core::print::print_value(&args[0]).into_lisp_bytes(),
+        )
+        .into_owned();
         return Err(signal(
             "error",
             vec![Value::string(format!("Not an image: {rendered}"))],
@@ -2045,7 +2063,10 @@ pub(crate) fn builtin_image_type(args: Vec<Value>) -> EvalResult {
     let data_p = args.get(2).cloned().unwrap_or(Value::NIL);
 
     if source.as_utf8_str().is_none() {
-        let rendered = neovm_eval::emacs_core::print::print_value(source);
+        let rendered = String::from_utf8_lossy(
+            &neovm_eval::emacs_core::print::print_value(source).into_lisp_bytes(),
+        )
+        .into_owned();
         return Err(signal(
             "error",
             vec![Value::string(format!(
@@ -2064,7 +2085,10 @@ pub(crate) fn builtin_image_type(args: Vec<Value>) -> EvalResult {
                 .map(str::to_string)
         }
     } else {
-        let rendered = neovm_eval::emacs_core::print::print_value(&explicit_type);
+        let rendered = String::from_utf8_lossy(
+            &neovm_eval::emacs_core::print::print_value(&explicit_type).into_lisp_bytes(),
+        )
+        .into_owned();
         let sym_name = explicit_type.as_bare_symbol_name().ok_or_else(|| {
             signal(
                 "error",
@@ -2209,7 +2233,9 @@ pub(super) fn log_image_diagnostics(eval: &mut Context, diagnostics: Vec<String>
     );
     for diagnostic in diagnostics {
         let message = neovm_text::emacs_core::coding::requote_c_error_message(&diagnostic, quoting);
-        eval.add_to_log(&message);
+        // Lisp-visible log text goes through the Lisp string sink.
+        let text = neovm_value::heap_types::LispString::from_utf8(&message);
+        eval.add_to_log_lisp_string(&text);
     }
 }
 

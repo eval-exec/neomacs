@@ -6,11 +6,11 @@ use neovm_value::value::Value;
 
 fn eval(ev: &mut Context, src: &str) -> String {
     match ev.eval_str(src) {
-        Ok(value) => print_value(&value),
+        Ok(value) => print_value(&value).into_lisp_text(),
         Err(neovm_value::error::EvalError::Signal { symbol, data, .. }) => format!(
             "ERR {} {}",
             neovm_value::intern::resolve_sym(symbol),
-            print_value(&Value::list(data))
+            print_value(&Value::list(data)).into_lisp_text()
         ),
         Err(error) => format!("ERR {error:?}"),
     }
@@ -1406,7 +1406,7 @@ fn parked_root_buffer_reuses_its_allocation_across_peer_collections() {
         );
         assert_eq!((buffer.as_ptr(), buffer.capacity()), allocation);
         assert_eq!(
-            print_value(&kept),
+            print_value(&kept).into_lisp_text(),
             "\"only the parked main owner's VM frame keeps this alive\""
         );
     }

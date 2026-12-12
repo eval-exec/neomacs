@@ -1117,7 +1117,7 @@ fn expand_pattern_value(pattern: Value, mode: SymbolMode) -> Result<String, Flow
         return Ok(format!("({})", pieces.join(" ")));
     }
 
-    Ok(crate::emacs_core::print::print_value(&pattern))
+    Ok(crate::emacs_core::print::print_value(&pattern).into_lisp_text())
 }
 
 fn expand_query_value(

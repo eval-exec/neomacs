@@ -2862,7 +2862,7 @@ fn gnu_lisp_window_edges_use_logical_outer_and_presented_body_regions() {
             )
             .expect("GNU window.el geometry query");
         assert_eq!(
-            neovm_eval::emacs_core::print::print_value(&result),
+            neovm_eval::emacs_core::print::print_value(&result).into_lisp_text(),
             format!(
                 "(0 0 18 2 (0 0 640 480) ({} 22 {} 460) ({} 1 {} 29) 72 72 27 27 {} 438 (#<window {}> 1 (72 . 34) 0 nil 1 (9 . 2) nil (0 . 0) (7 . 17)))",
                 (body_left - outer.x) as i64,

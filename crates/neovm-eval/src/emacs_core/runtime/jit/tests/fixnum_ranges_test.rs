@@ -124,7 +124,7 @@ fn fixnum_range_overflow_resumes_as_bignum_without_replaying_prior_effects() {
                 resume.cond_base,
             )
             .unwrap();
-        assert_eq!(print_value(&result), wide.to_string());
+        assert_eq!(print_value(&result).into_lisp_text(), wide.to_string());
         assert_eq!(
             ctx.eval_str("fixnum-range-effects").unwrap(),
             Value::make_int(1)

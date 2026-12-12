@@ -47,7 +47,7 @@ pub(crate) fn carrier_tls_fingerprint(h: &mut u64) {
 /// Format an eval result for the compat test harness (TSV output).
 pub fn format_eval_result(result: &Result<Value, EvalError>) -> String {
     match result {
-        Ok(value) => format!("OK {}", super::print_value(value)),
+        Ok(value) => format!("OK {}", super::print_value(value).as_lisp_text()),
         Err(EvalError::Signal {
             symbol,
             data,
@@ -64,8 +64,8 @@ pub fn format_eval_result(result: &Result<Value, EvalError>) -> String {
         Err(EvalError::UncaughtThrow { tag, value, .. }) => {
             format!(
                 "ERR (no-catch ({} {}))",
-                super::print_value(tag),
-                super::print_value(value),
+                super::print_value(tag).as_lisp_text(),
+                super::print_value(value).as_lisp_text(),
             )
         }
         Err(EvalError::Shutdown(request)) => format!("ERR (kill-emacs {})", request.exit_code),
@@ -74,12 +74,12 @@ pub fn format_eval_result(result: &Result<Value, EvalError>) -> String {
 
 fn format_signal_payload(raw_data: Option<&Value>, data: &[Value]) -> String {
     if let Some(raw) = raw_data {
-        return super::print_value(raw);
+        return super::print_value(raw).into_lisp_text();
     }
     if data.is_empty() {
         "nil".to_string()
     } else {
-        super::print_value(&Value::list(data.to_vec()))
+        super::print_value(&Value::list(data.to_vec())).into_lisp_text()
     }
 }
 
@@ -273,7 +273,10 @@ pub fn print_options_from_state(
 }
 
 #[doc(hidden)]
-pub fn print_value_in_state(ctx: &crate::emacs_core::eval::Context, value: &Value) -> String {
+pub fn print_value_in_state(
+    ctx: &crate::emacs_core::eval::Context,
+    value: &Value,
+) -> super::LispPrinted {
     // GNU renders a value to a Rust-side String the way `Ferror_message_string`
     // does: through `Vprin1_to_string_buffer` (`src/print.c:1058`).  That is a
     // buffer stream, so `PRINTPREPARE` makes it current and the caller's
@@ -286,9 +289,9 @@ pub fn print_value_in_state_with_options(
     ctx: &crate::emacs_core::eval::Context,
     value: &Value,
     options: PrintOptions,
-) -> String {
+) -> super::LispPrinted {
     let number_index = super::begin_world_print_numbering(ctx);
-    format_value_in_state_indexed(
+    super::LispPrinted::from_printer(format_value_in_state_indexed(
         &ctx.obarray,
         &ctx.edit.buffers,
         &ctx.frames,
@@ -296,7 +299,7 @@ pub fn print_value_in_state_with_options(
         value,
         options,
         Some(number_index.as_ref()),
-    )
+    ))
 }
 
 fn format_cycle_stack_index(value: &Value) -> Option<usize> {
@@ -382,7 +385,7 @@ fn format_value_in_state_indexed(
             pop_format_cycle_object(pushed);
             rendered
         }
-        _ => super::print_value_with_options(value, options),
+        _ => super::print_value_with_options(value, options).into_lisp_text(),
     }
 }
 
@@ -468,7 +471,7 @@ fn format_value_in_state_slow(
             out.push(')');
             out
         }
-        _ => super::print_value_with_options(value, options),
+        _ => super::print_value_with_options(value, options).into_lisp_text(),
     }
 }
 
@@ -1057,7 +1060,10 @@ fn append_cons_bytes_in_state(
 }
 
 /// Render a value with evaluator-context-aware opaque handle formatting.
-pub fn print_value_with_eval(eval: &crate::emacs_core::eval::Context, value: &Value) -> String {
+pub fn print_value_with_eval(
+    eval: &crate::emacs_core::eval::Context,
+    value: &Value,
+) -> super::LispPrinted {
     print_value_in_state(eval, value)
 }
 
@@ -1111,7 +1117,7 @@ fn print_data_payload_with_eval(eval: &crate::emacs_core::eval::Context, data: &
     } else {
         let parts = data
             .iter()
-            .map(|v| print_value_with_eval(eval, v))
+            .map(|v| print_value_with_eval(eval, v).into_lisp_text())
             .collect::<Vec<_>>();
         format!("({})", parts.join(" "))
     }
@@ -1123,9 +1129,183 @@ fn print_signal_payload_with_eval(
     data: &[Value],
 ) -> String {
     if let Some(raw) = raw_data {
-        return print_value_with_eval(eval, raw);
+        return print_value_with_eval(eval, raw).into_lisp_text();
     }
     print_data_payload_with_eval(eval, data)
+}
+
+fn diagnostic_payload(raw_data: Option<&Value>, data: &[Value]) -> String {
+    if let Some(raw) = raw_data {
+        return super::diagnostic_repr(raw).to_string();
+    }
+    if data.is_empty() {
+        return "nil".to_string();
+    }
+    let cap = super::DIAGNOSTIC_PRINT_LENGTH as usize;
+    let more = data.len() > cap;
+    let mut parts = data
+        .iter()
+        .take(cap)
+        .map(|value| super::diagnostic_repr(value).to_string())
+        .collect::<Vec<_>>();
+    if more {
+        parts.push("...".to_string());
+    }
+    format!("({})", parts.join(" "))
+}
+
+fn bounded_lisp_string_utf8(text: &neovm_value::heap_types::LispString) -> String {
+    let bytes = text.as_bytes();
+    // Slice raw bytes before lossy UTF-8 conversion so a multi-megabyte error
+    // string or `error-message` property never allocates megabytes before the
+    // diagnostic byte cap cuts it.
+    let prefix_limit = super::DIAGNOSTIC_BYTE_BUDGET
+        .saturating_mul(4)
+        .saturating_add(16);
+    if bytes.len() <= prefix_limit {
+        cap_diagnostic_bytes(&neovm_value::emacs_char::to_utf8_lossy(bytes))
+    } else {
+        let prefix = neovm_value::emacs_char::to_utf8_lossy(&bytes[..prefix_limit]);
+        cap_diagnostic_bytes(&format!("{prefix}..."))
+    }
+}
+
+/// Bounded command-loop log line.
+///
+/// Mirrors GNU `print_error_message` / `Ferror_message_string` wording:
+/// `(error STRING)` returns STRING; otherwise the first datum (for `error`)
+/// or the symbol's `error-message` property is the message, and the remaining
+/// data is printed after ": " (", " between items). A non-string message is
+/// "peculiar error". Never calls `error-message-string` or the unbounded Lisp
+/// printer, so an 80-level shared vector cannot expand here.
+#[doc(hidden)]
+pub fn diagnostic_command_message(
+    obarray: &neovm_value::symbol::Obarray,
+    sig: &SignalData,
+) -> String {
+    let error_symbol = intern("error");
+    // Ferror_message_string: (error STRING) returns that very string.
+    if sig.symbol == error_symbol
+        && sig.raw_data.is_none()
+        && sig.data.len() == 1
+        && let Some(text) = sig.data[0].as_lisp_string()
+    {
+        return bounded_lisp_string_utf8(text);
+    }
+    // print_error_message: errname = car(ERROR-DATA). For `error`, the first
+    // datum is the message; otherwise it is the symbol's error-message.
+    let (errmsg, tail): (Option<String>, &[Value]) =
+        if sig.symbol == error_symbol && sig.raw_data.is_none() {
+            match sig.data.first() {
+                Some(first) => (
+                    first.as_lisp_string().map(bounded_lisp_string_utf8),
+                    &sig.data[1..],
+                ),
+                None => (None, &sig.data[..0]),
+            }
+        } else {
+            let msg = obarray
+                .get_property_id(sig.symbol, intern("error-message"))
+                .as_ref()
+                .and_then(Value::as_lisp_string)
+                .map(bounded_lisp_string_utf8)
+                .filter(|text| !text.is_empty());
+            (msg, &sig.data[..])
+        };
+    let mut out = match errmsg {
+        Some(text) => text,
+        None => "peculiar error".to_string(),
+    };
+    if let Some(raw) = sig.raw_data {
+        out.push_str(": ");
+        out.push_str(&super::diagnostic_repr(&raw).to_string());
+    } else if !tail.is_empty() {
+        // GNU writes the separator once (": "), then ", " between items.
+        if !out.is_empty() {
+            out.push_str(": ");
+        }
+        let cap = super::DIAGNOSTIC_PRINT_LENGTH as usize;
+        for (index, value) in tail.iter().take(cap).enumerate() {
+            if index > 0 {
+                out.push_str(", ");
+            }
+            out.push_str(&super::diagnostic_repr(value).to_string());
+        }
+        if tail.len() > cap {
+            out.push_str(", ...");
+        }
+    }
+    cap_diagnostic_bytes(&out)
+}
+
+fn cap_diagnostic_bytes(text: &str) -> String {
+    let budget = super::DIAGNOSTIC_BYTE_BUDGET;
+    if text.len() <= budget {
+        return text.to_string();
+    }
+    if budget <= 3 {
+        return text[..text.floor_char_boundary(budget)].to_string();
+    }
+    let keep = text.floor_char_boundary(budget - 3);
+    let mut out = text[..keep].to_string();
+    out.push_str("...");
+    out
+}
+
+/// Bounded signal text for logs. Does not call the Lisp printer.
+#[doc(hidden)]
+pub fn diagnostic_signal_data(sig: &SignalData) -> String {
+    format!(
+        "({} {})",
+        format_symbol_name_for_diagnostic(sig.symbol),
+        diagnostic_payload(sig.raw_data.as_ref(), &sig.data)
+    )
+}
+
+/// Bounded `EvalError` text for logs. Does not call the Lisp printer.
+///
+/// The full `format_eval_error_in_state` is a Lisp-visible carrier (the fatal
+/// bootstrap message); the tracing line beside it stays bounded.
+#[doc(hidden)]
+pub fn diagnostic_eval_error(err: &EvalError) -> String {
+    match err {
+        EvalError::Signal {
+            symbol,
+            data,
+            raw_data,
+            ..
+        } => format!(
+            "({} {})",
+            format_symbol_name_for_diagnostic(*symbol),
+            diagnostic_payload(raw_data.as_ref(), data),
+        ),
+        EvalError::UncaughtThrow { tag, value, .. } => format!(
+            "(no-catch ({} {}))",
+            super::diagnostic_repr(tag),
+            super::diagnostic_repr(value)
+        ),
+        EvalError::Shutdown(request) => format!("(kill-emacs {})", request.exit_code),
+    }
+}
+
+/// Bounded control-flow text for logs. Does not call the Lisp printer.
+#[doc(hidden)]
+pub fn diagnostic_flow(flow: &Flow) -> String {
+    match flow.kind() {
+        FlowRef::Signal(sig) => diagnostic_signal_data(sig),
+        FlowRef::Throw(thrown) => format!(
+            "(no-catch ({} {}))",
+            super::diagnostic_repr(&thrown.tag),
+            super::diagnostic_repr(&thrown.value)
+        ),
+        FlowRef::ThreadBlocked(blocked) => {
+            format!(
+                "(thread-blocked {})",
+                super::diagnostic_repr(&blocked.blocker)
+            )
+        }
+        FlowRef::Shutdown(request) => format!("(kill-emacs {})", request.exit_code),
+    }
 }
 
 /// Render one signal in Lisp-readable form for diagnostics.
@@ -1137,33 +1317,36 @@ fn print_signal_payload_with_eval(
 pub fn format_signal_data_with_eval(
     eval: &crate::emacs_core::eval::Context,
     sig: &SignalData,
-) -> String {
+) -> super::LispPrinted {
     let payload = print_signal_payload_with_eval(eval, sig.raw_data.as_ref(), &sig.data);
-    format!(
+    super::LispPrinted::from_printer(format!(
         "({} {})",
         format_symbol_name_for_diagnostic(sig.symbol),
         payload
-    )
+    ))
 }
 
 /// Render non-local control flow in Lisp-readable form for diagnostics.
 #[doc(hidden)]
-pub fn format_flow_with_eval(eval: &crate::emacs_core::eval::Context, flow: &Flow) -> String {
-    match flow.kind() {
-        FlowRef::Signal(sig) => format_signal_data_with_eval(eval, sig),
+pub fn format_flow_with_eval(
+    eval: &crate::emacs_core::eval::Context,
+    flow: &Flow,
+) -> super::LispPrinted {
+    super::LispPrinted::from_printer(match flow.kind() {
+        FlowRef::Signal(sig) => format_signal_data_with_eval(eval, sig).into_lisp_text(),
         FlowRef::Throw(thrown) => format!(
             "(no-catch ({} {}))",
-            print_value_with_eval(eval, &thrown.tag),
-            print_value_with_eval(eval, &thrown.value)
+            print_value_with_eval(eval, &thrown.tag).as_lisp_text(),
+            print_value_with_eval(eval, &thrown.value).as_lisp_text()
         ),
         FlowRef::ThreadBlocked(blocked) => {
             format!(
                 "(thread-blocked {})",
-                print_value_with_eval(eval, &blocked.blocker)
+                print_value_with_eval(eval, &blocked.blocker).as_lisp_text()
             )
         }
         FlowRef::Shutdown(request) => format!("(kill-emacs {})", request.exit_code),
-    }
+    })
 }
 
 fn append_print_value_bytes_with_eval(
@@ -1181,7 +1364,7 @@ pub fn format_eval_result_with_eval(
     result: &Result<Value, EvalError>,
 ) -> String {
     match result {
-        Ok(value) => format!("OK {}", print_value_with_eval(eval, value)),
+        Ok(value) => format!("OK {}", print_value_with_eval(eval, value).as_lisp_text()),
         Err(EvalError::Signal {
             symbol,
             data,
@@ -1198,8 +1381,8 @@ pub fn format_eval_result_with_eval(
         Err(EvalError::UncaughtThrow { tag, value, .. }) => {
             format!(
                 "ERR (no-catch ({} {}))",
-                print_value_with_eval(eval, tag),
-                print_value_with_eval(eval, value),
+                print_value_with_eval(eval, tag).as_lisp_text(),
+                print_value_with_eval(eval, value).as_lisp_text(),
             )
         }
         Err(EvalError::Shutdown(request)) => format!("ERR (kill-emacs {})", request.exit_code),
@@ -1289,8 +1472,8 @@ pub(crate) fn format_eval_error(error: &EvalError, f: &mut Formatter<'_>) -> fmt
         EvalError::UncaughtThrow { tag, value, .. } => write!(
             f,
             "uncaught throw tag={} value={}",
-            super::print_value(tag),
-            super::print_value(value),
+            super::print_value(tag).as_lisp_text(),
+            super::print_value(value).as_lisp_text(),
         ),
         EvalError::Shutdown(request) => write!(f, "kill-emacs {}", request.exit_code),
     }
@@ -1326,7 +1509,7 @@ pub fn map_flow(flow: Flow) -> EvalError {
             intern("error"),
             vec![Value::string(format!(
                 "Thread blocked on {}",
-                super::print_value(&blocked.blocker)
+                super::print_value(&blocked.blocker).as_lisp_text()
             ))],
             None,
         ),

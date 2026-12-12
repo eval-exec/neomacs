@@ -100,6 +100,12 @@ mod frame_snapshot_policy;
 /// A fixture models a session that started on this display, so the frame's
 /// `display` parameter, the Lisp `DISPLAY` environment and the native host's
 /// connection identity must all agree with it.
+fn printed_text_for_test(printed: neovm_core::emacs_core::print::LispPrinted) -> String {
+    let mut bytes = Vec::new();
+    let _ = printed.write_to(&mut bytes);
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
 fn gui_display_identity() -> neomacs_display_protocol::GraphicalDisplayIdentity {
     neomacs_display_protocol::GraphicalDisplayIdentity::named(
         neomacs_display_protocol::GraphicalBackend::X11,
@@ -307,7 +313,8 @@ fn scroll_hook_can_query_window_end_through_frontend_layout_seam() {
             .get(1)
             .and_then(|value| value.as_fixnum())
             .is_some_and(|end| end >= 400),
-        "window-end UPDATE must be available from window-scroll-functions: {result}"
+        "window-end UPDATE must be available from window-scroll-functions: {}",
+        neovm_core::emacs_core::print_value(&result).as_lisp_text()
     );
     assert_eq!(
         fields.get(2).and_then(|value| value.as_fixnum()),
@@ -490,7 +497,8 @@ fn scroll_hook_resume_survives_an_earlier_windows_intervening_hook() {
             .expect("earlier hook count")
             .as_fixnum(),
         Some(0),
-        "GNU does not revisit an earlier leaf after a later leaf's hook mutates it; log={hook_log}, earlier_start_seen={earlier_start_seen}"
+        "GNU does not revisit an earlier leaf after a later leaf's hook mutates it; log={hook_log}, earlier_start_seen={}",
+        neovm_core::emacs_core::print_value(&earlier_start_seen).as_lisp_text()
     );
 
     let followup = super::super::frame_layout::layout_frame_display_state(
@@ -868,7 +876,8 @@ fn rejected_chrome_convergence_restores_the_last_accepted_window_end() {
         .expect("rejected attempt count");
     assert!(
         rejected.is_none(),
-        "strict snapshot must exhaust the bounded coordinator without publishing; attempts={rejected_attempts}"
+        "strict snapshot must exhaust the bounded coordinator without publishing; attempts={}",
+        neovm_core::emacs_core::print_value(&rejected_attempts).as_lisp_text()
     );
     assert_eq!(
         rejected_attempts.as_fixnum(),
@@ -1967,7 +1976,7 @@ fn redisplay_from_a_fontifier_inside_a_window_end_query_does_not_panic() {
                  (list rr-once rr-result rr-end))"#,
         )
         .expect("the query and its re-entrant redisplay complete without a panic");
-    let witness = print_value_with_eval(&eval, &witness);
+    let witness = print_value_with_eval(&eval, &witness).into_lisp_text();
     assert!(
         witness.starts_with("(t (ok ") && witness.ends_with(" nil)"),
         "the fontifier ran, both nested redisplays returned, and GNU dsafe_call1 aborted via top-level: {witness}"
@@ -2093,7 +2102,7 @@ fn synchronous_window_end_fontification_message_reenters_geometry_preparation() 
                        (integerp qf-end) qf-query-error (current-message)))"#,
         )
         .expect("capture message and outer query errors before fontification demotes them");
-    let witness = print_value_with_eval(&eval, &witness);
+    let witness = print_value_with_eval(&eval, &witness).into_lisp_text();
     let mini_height_after = eval
         .frame_manager()
         .get(frame_id)
@@ -2689,7 +2698,7 @@ fn early_init_default_face_colors_reach_the_created_gui_frame() {
         )
         .expect("frame color probe should evaluate");
     assert_eq!(
-        print_value_with_eval(&eval, &result),
+        print_value_with_eval(&eval, &result).into_lisp_text(),
         "(dark \"white\" \"black\" \"white\" \"black\")"
     );
 }
@@ -3570,7 +3579,7 @@ fn eval_after_gnu_gui_startup(source: &str) -> String {
     run_gnu_startup(&mut eval);
 
     let result = eval.eval_str(source).expect("probe should evaluate");
-    print_value_with_eval(&eval, &result)
+    print_value_with_eval(&eval, &result).into_lisp_text()
 }
 
 #[test]
@@ -6195,7 +6204,7 @@ fn gui_startup_terminal_frame_uses_separate_terminal_owner() {
         )
         .expect("terminal-live-p should evaluate for startup frames");
     assert_eq!(
-        print_value_with_eval(&eval, &terminal_types),
+        print_value_with_eval(&eval, &terminal_types).into_lisp_text(),
         "(neo t)",
         "hidden startup terminal must stay tty-typed even while GUI frame is selected"
     );
@@ -6231,7 +6240,7 @@ fn gui_startup_hidden_terminal_frame_matches_tty_face_specs() {
         .expect("hidden terminal face probe should evaluate");
 
     assert_eq!(
-        print_value_with_eval(&eval, &result),
+        print_value_with_eval(&eval, &result).into_lisp_text(),
         "(neo t t nil 0 (:foreground \"blue\") \"Window system frame should be used\")",
         "hidden startup terminal frame must use tty display queries without weakening explicit X errors"
     );
@@ -6273,7 +6282,7 @@ fn gui_startup_ediff_window_parameters_use_live_display_pixels() {
         .expect("ediff window probe should evaluate");
 
     assert_eq!(
-        print_value_with_eval(&eval, &result),
+        print_value_with_eval(&eval, &result).into_lisp_text(),
         "(800 1280 801 1281)",
         "ediff-wind should load with GUI display pixel queries active"
     );
@@ -6348,7 +6357,7 @@ fn frame_monitor_workarea_selects_monitor_containing_frame() {
         .expect("multi-monitor workarea probe should evaluate");
 
     assert_eq!(
-        print_value_with_eval(&eval, &result),
+        print_value_with_eval(&eval, &result).into_lisp_text(),
         "((0 0 1440 900) \"Built-in\" (1440 0 2560 1440) \"External\" \"External\" \"Built-in\" \"External\")",
         "frame-monitor-workarea and frame-monitor-attributes must track the monitor dominating the frame",
     );
@@ -6405,7 +6414,10 @@ fn published_monitor_list_reaches_monitor_attributes_workarea_mm_and_display_pix
     } else {
         "(1 \"U2790R3B\" (0 0 3840 2160) (0 60 3840 1920) (0 60 3840 1920) (598 340) (598 340) \"Neomacs\" 3840 2160 598 340)"
     };
-    assert_eq!(print_value_with_eval(&eval, &result), expected);
+    assert_eq!(
+        print_value_with_eval(&eval, &result).into_lisp_text(),
+        expected
+    );
     neovm_core::emacs_core::builtins::set_neomacs_monitor_info(vec![]);
 }
 
@@ -6504,7 +6516,7 @@ fn gui_startup_display_queries_and_tetris_use_monitor_mm_dimensions() {
         "nil"
     };
     assert_eq!(
-        print_value_with_eval(&eval, &result),
+        print_value_with_eval(&eval, &result).into_lisp_text(),
         format!(
             "(325 203 1280 800 1 16777216 24 true-color t {expected_backing_store} nil (400 250) (t t t))"
         ),
@@ -6527,7 +6539,7 @@ fn cl_generic_context_dispatch_uses_neo_window_system_method() {
             (neomacs--ctx-probe)))
         "#,
         )
-        .map(|value| print_value_with_eval(&eval, &value))
+        .map(|value| print_value_with_eval(&eval, &value).into_lisp_text())
         .unwrap_or_else(|err| format!("{err:?}"));
     assert_eq!(rendered, "neo");
 }
@@ -6547,7 +6559,7 @@ fn pdump_preserves_neo_term_generic_methods() {
           neomacs-initialized)
         "#,
         )
-        .map(|value| print_value_with_eval(&eval, &value))
+        .map(|value| print_value_with_eval(&eval, &value).into_lisp_text())
         .unwrap_or_else(|err| format!("{err:?}"));
 
     let post = eval
@@ -6561,7 +6573,7 @@ fn pdump_preserves_neo_term_generic_methods() {
             neomacs-initialized))
         "#,
         )
-        .map(|value| print_value_with_eval(&eval, &value))
+        .map(|value| print_value_with_eval(&eval, &value).into_lisp_text())
         .unwrap_or_else(|err| format!("{err:?}"));
 
     assert_eq!(
@@ -6594,7 +6606,7 @@ fn neo_preload_binds_command_q_like_gnu_on_darwin() {
             (define-key global-map [?\s-q] original)))
         "#,
         )
-        .map(|value| print_value_with_eval(&eval, &value))
+        .map(|value| print_value_with_eval(&eval, &value).into_lisp_text())
         .unwrap_or_else(|err| format!("{err:?}"));
 
     assert_eq!(rendered, "(t)");
@@ -6627,7 +6639,7 @@ fn neo_preload_ns_power_off_is_non_key_and_independent_of_super_q() {
             (put 'ns-power-off 'non-key-event original-mark)))
         "#,
         )
-        .map(|value| print_value_with_eval(&eval, &value))
+        .map(|value| print_value_with_eval(&eval, &value).into_lisp_text())
         .unwrap_or_else(|err| format!("{err:?}"));
 
     assert_eq!(rendered, "(t t t t)");
@@ -6672,7 +6684,7 @@ fn neo_win_installs_gnu_31_1_super_bindings_only_on_darwin() {
                      (boundp 'ns-input-file)
                      (boundp 'ns-pop-up-frames))"#,
         )
-        .map(|value| print_value_with_eval(&eval, &value))
+        .map(|value| print_value_with_eval(&eval, &value).into_lisp_text())
         .unwrap_or_else(|err| format!("{err:?}"));
     #[cfg(target_os = "macos")]
     assert_eq!(
@@ -6774,7 +6786,7 @@ fn neo_win_installs_gnu_31_1_super_bindings_only_on_darwin() {
           (nreverse results))
         "#,
         )
-        .map(|value| print_value_with_eval(&eval, &value))
+        .map(|value| print_value_with_eval(&eval, &value).into_lisp_text())
         .unwrap_or_else(|err| format!("{err:?}"));
 
     assert_eq!(
@@ -6894,7 +6906,7 @@ fn neo_win_installs_gnu_31_1_super_bindings_only_on_darwin() {
             (use-global-map orig-global)))
         "#,
         )
-        .map(|value| print_value_with_eval(&eval, &value))
+        .map(|value| print_value_with_eval(&eval, &value).into_lisp_text())
         .unwrap_or_else(|err| format!("{err:?}"));
 
     assert_eq!(
@@ -6927,7 +6939,7 @@ fn darwin_ns_do_hide_commands_delegate_to_ns_hide_primitives() {
           (nreverse calls))
         "#,
         )
-        .map(|value| print_value_with_eval(&eval, &value))
+        .map(|value| print_value_with_eval(&eval, &value).into_lisp_text())
         .unwrap_or_else(|err| format!("{err:?}"));
 
     assert_eq!(rendered, "((hide-emacs t) (hide-others))");
@@ -6976,7 +6988,7 @@ fn macos_ns_hide_primitives_check_window_system_and_dispatch_actions() {
          (condition-case e (ns-hide-others) (error e)))
         "#,
         )
-        .map(|value| print_value_with_eval(&eval, &value))
+        .map(|value| print_value_with_eval(&eval, &value).into_lisp_text())
         .unwrap_or_else(|err| format!("{err:?}"));
 
     assert_eq!(
@@ -7005,7 +7017,7 @@ fn macos_ns_hide_primitives_check_window_system_and_dispatch_actions() {
          (call-interactively 'ns-do-hide-others))
         "#,
         )
-        .map(|value| print_value_with_eval(&eval, &value))
+        .map(|value| print_value_with_eval(&eval, &value).into_lisp_text())
         .unwrap_or_else(|err| format!("{err:?}"));
 
     assert_eq!(gui_results, "(nil nil nil nil nil nil nil nil)");
@@ -7107,7 +7119,7 @@ fn darwin_ns_panel_and_secondary_commands_match_gnu_semantics() {
               (when (file-exists-p tmp-save) (delete-file tmp-save)))))
         "#,
         )
-        .map(|value| print_value_with_eval(&eval, &value))
+        .map(|value| print_value_with_eval(&eval, &value).into_lisp_text())
         .unwrap_or_else(|err| format!("{err:?}"));
 
     assert_eq!(
@@ -7184,7 +7196,7 @@ fn macos_ns_panel_primitives_and_display_host_dispatch() {
          (condition-case e (ns-show-character-palette) (error e)))
         "#,
         )
-        .map(|value| print_value_with_eval(&eval, &value))
+        .map(|value| print_value_with_eval(&eval, &value).into_lisp_text())
         .unwrap_or_else(|err| format!("{err:?}"));
 
     assert_eq!(
@@ -7221,7 +7233,7 @@ fn macos_ns_panel_primitives_and_display_host_dispatch() {
            (call-interactively 'ns-do-show-character-palette)))
         "#,
         )
-        .map(|value| print_value_with_eval(&eval, &value))
+        .map(|value| print_value_with_eval(&eval, &value).into_lisp_text())
         .unwrap_or_else(|err| format!("{err:?}"));
 
     assert_eq!(
@@ -7404,7 +7416,7 @@ fn darwin_ns_print_buffer_prompts_and_honors_confirmation() {
                            (list case5-res case5-prints case5-prompts)))))))))))
         "#,
         )
-        .map(|value| print_value_with_eval(&eval, &value))
+        .map(|value| print_value_with_eval(&eval, &value).into_lisp_text())
         .unwrap_or_else(|err| format!("{err:?}"));
 
     assert_eq!(
@@ -7437,7 +7449,7 @@ fn neo_win_registers_neo_display_format() {
            (cdr (car display-format-alist))))
         "#,
         )
-        .map(|value| print_value_with_eval(&eval, &value))
+        .map(|value| print_value_with_eval(&eval, &value).into_lisp_text())
         .unwrap_or_else(|err| format!("{err:?}"));
 
     assert_eq!(rendered, "(neo neo neo)");
@@ -7488,7 +7500,7 @@ fn neo_window_system_initialization_preserves_gnu_clipboard_policy_and_user_cust
                             '((primary "copied") (clipboard "copied"))))))))
         "#,
         )
-        .map(|value| print_value_with_eval(&eval, &value))
+        .map(|value| print_value_with_eval(&eval, &value).into_lisp_text())
         .unwrap_or_else(|err| format!("{err:?}"));
 
     assert_eq!(rendered, "t");
@@ -7517,7 +7529,7 @@ fn neo_selection_backend_forwards_nil_to_disown_clipboard_and_primary() {
             (nreverse calls)))
         "#,
         )
-        .map(|value| print_value_with_eval(&eval, &value))
+        .map(|value| print_value_with_eval(&eval, &value).into_lisp_text())
         .unwrap_or_else(|err| format!("{err:?}"));
 
     assert_eq!(rendered, "((clipboard nil) (primary nil))");
@@ -7577,7 +7589,7 @@ fn neo_selection_backend_decodes_foreign_string_preserves_own_object_and_rejects
                    (assq 'CLIPBOARD neo--local-selection-alist)))))))
         "#,
         )
-        .map(|value| print_value_with_eval(&eval, &value))
+        .map(|value| print_value_with_eval(&eval, &value).into_lisp_text())
         .unwrap_or_else(|err| format!("{err:?}"));
 
     assert_eq!(rendered, "(t t t nil nil t t nil t t t nil nil)");
@@ -7615,7 +7627,7 @@ fn neo_selection_backend_uses_backend_owned_primary_ownership_state() {
                  (and (gui-backend-selection-owner-p 'PRIMARY) t))))))
         "#,
         )
-        .map(|value| print_value_with_eval(&eval, &value))
+        .map(|value| print_value_with_eval(&eval, &value).into_lisp_text())
         .unwrap_or_else(|err| format!("{err:?}"));
 
     assert_eq!(rendered, "(t nil nil nil)");
@@ -7639,7 +7651,7 @@ fn neo_selection_backend_treats_an_owned_empty_primary_as_existing() {
               (and (gui-backend-selection-exists-p 'PRIMARY) t))))
         "#,
         )
-        .map(|value| print_value_with_eval(&eval, &value))
+        .map(|value| print_value_with_eval(&eval, &value).into_lisp_text())
         .unwrap_or_else(|err| format!("{err:?}"));
 
     assert_eq!(rendered, "t");
@@ -8025,13 +8037,19 @@ fn per_display_default_scroll_bar_width_is_isolated_between_connections() {
     let sbw1 = eval
         .eval_str("(list (frame-scroll-bar-width) (frame-parameter nil 'scroll-bar-width) (window-scroll-bar-width))")
         .expect("f1 scroll-bar queries");
-    assert_eq!(print_value_with_eval(&eval, &sbw1), "(17 17 17)");
+    assert_eq!(
+        print_value_with_eval(&eval, &sbw1).into_lisp_text(),
+        "(17 17 17)"
+    );
 
     eval.frame_manager_mut().select_frame(f2);
     let sbw2 = eval
         .eval_str("(list (frame-scroll-bar-width) (frame-parameter nil 'scroll-bar-width) (window-scroll-bar-width))")
         .expect("f2 scroll-bar queries");
-    assert_eq!(print_value_with_eval(&eval, &sbw2), "(16 16 16)");
+    assert_eq!(
+        print_value_with_eval(&eval, &sbw2).into_lisp_text(),
+        "(16 16 16)"
+    );
 }
 
 #[test]
@@ -8345,7 +8363,7 @@ fn gnu_startup_reused_gui_frame_installs_common_window_key_translations() {
         "#,
         )
         .expect("key translation probe should evaluate");
-    let rendered = print_value_with_eval(&eval, &result);
+    let rendered = print_value_with_eval(&eval, &result).into_lisp_text();
     assert_eq!(
         rendered,
         "([134217855] [134217855] t nil nil backward-kill-word)"
@@ -8456,13 +8474,13 @@ fn gnu_startup_keeps_bootstrap_gui_frame_instead_of_creating_replacement_frame()
         frame_ids,
         vec![frame_id],
         "startup probe={} shutdown_request={shutdown_request:?}",
-        print_value_with_eval(&eval, &startup_probe),
+        print_value_with_eval(&eval, &startup_probe).as_lisp_text(),
     );
     assert_eq!(
         selected_frame_id,
         frame_id,
         "startup probe={} shutdown_request={shutdown_request:?}",
-        print_value_with_eval(&eval, &startup_probe),
+        print_value_with_eval(&eval, &startup_probe).as_lisp_text(),
     );
 }
 
@@ -8506,7 +8524,7 @@ fn gnu_startup_keeps_scratch_text_accessible_under_q_startup() {
         )
         .expect("scratch accessibility probe should evaluate");
     assert_eq!(
-        print_value_with_eval(&eval, &result),
+        print_value_with_eval(&eval, &result).into_lisp_text(),
         "(\"*scratch*\" lisp-interaction-mode t t t)"
     );
 }
@@ -8550,7 +8568,7 @@ fn gnu_startup_posts_echo_area_message() {
         )
         .expect("startup echo probe should evaluate");
     assert_eq!(
-        print_value_with_eval(&eval, &result),
+        print_value_with_eval(&eval, &result).into_lisp_text(),
         "(#(\"For information about GNU Emacs and the GNU system, type C-h C-a.\" 57 64 (font-lock-face help-key-binding face help-key-binding)) \"For information about GNU Emacs and the GNU system, type C-h C-a.\")"
     );
 }
@@ -8605,7 +8623,10 @@ fn gui_created_frame_seeds_bar_defaults_before_redisplay() {
                     (frame-parameter frame 'tool-bar-lines))))"
             ))
             .unwrap();
-        assert_eq!(print_value_with_eval(&eval, &result), expected);
+        assert_eq!(
+            print_value_with_eval(&eval, &result).into_lisp_text(),
+            expected
+        );
     }
 }
 
@@ -8622,7 +8643,10 @@ fn gui_redisplay_preserves_explicit_frame_bar_parameters() {
         let result = eval
             .eval_str("(list (frame-parameter nil 'menu-bar-lines) menu-bar-mode)")
             .unwrap();
-        assert_eq!(print_value_with_eval(&eval, &result), "(0 t)");
+        assert_eq!(
+            print_value_with_eval(&eval, &result).into_lisp_text(),
+            "(0 t)"
+        );
         assert_eq!(
             eval.frame_manager().get(frame_id).unwrap().menu_bar_height,
             0
@@ -8648,7 +8672,10 @@ fn gui_redisplay_keeps_local_bar_requests_independent_of_global_modes() {
         (frame-parameter nil 'tool-bar-lines) menu-bar-mode tool-bar-mode)",
         )
         .unwrap();
-    assert_eq!(print_value_with_eval(&eval, &result), "(1 2 nil nil)");
+    assert_eq!(
+        print_value_with_eval(&eval, &result).into_lisp_text(),
+        "(1 2 nil nil)"
+    );
     let frame = eval.frame_manager().get(frame_id).unwrap();
     let expected_menu_bar_height = if frame.uses_global_macos_menu_bar() {
         0
@@ -8685,7 +8712,10 @@ fn gui_compact_bar_round_trip_preserves_frame_bar_requests() {
             (frame-parameter nil 'tool-bar-lines))",
             )
             .unwrap();
-        assert_eq!(print_value_with_eval(&eval, &result), "(0 2)");
+        assert_eq!(
+            print_value_with_eval(&eval, &result).into_lisp_text(),
+            "(0 2)"
+        );
         let frame = eval.frame_manager().get(frame_id).unwrap();
         let line_height = default_gui_tool_bar_line_height(frame.font_pixel_size);
         assert_eq!(frame.menu_bar_height, 0);
@@ -8964,7 +8994,7 @@ fn gnu_startup_where_is_internal_finds_about_emacs_on_help_prefix() {
         )
         .expect("startup help-prefix probe should evaluate");
     assert_eq!(
-        print_value_with_eval(&eval, &result),
+        print_value_with_eval(&eval, &result).into_lisp_text(),
         "(about-emacs about-emacs help-command about-emacs)"
     );
 }
@@ -9034,7 +9064,7 @@ fn gnu_startup_restores_meta_and_ctl_x_bindings() {
         )
         .expect("startup keybinding probe should evaluate");
     assert_eq!(
-        print_value_with_eval(&eval, &result),
+        print_value_with_eval(&eval, &result).into_lisp_text(),
         "(execute-extended-command execute-extended-command split-window-below split-window-below split-window-right split-window-right)"
     );
 }
@@ -9278,7 +9308,7 @@ fn gnu_startup_processes_load_option_from_forwarded_args() {
     assert_eq!(items[0], Value::T);
     assert_eq!(items[1], Value::T);
     assert_eq!(
-        print_value_with_eval(&eval, &items[2]),
+        print_value_with_eval(&eval, &items[2]).into_lisp_text(),
         "\"*Neomacs Face Test*\""
     );
 }
@@ -9308,7 +9338,9 @@ fn recursive_edit_processes_load_option_from_forwarded_args_before_first_input()
     eval.init_input_system();
 
     let result = neovm_core::emacs_core::keyboard::recursive_edit(&mut eval);
-    result.expect("close request should let the outer recursive edit exit cleanly");
+    result
+        .map_err(printed_text_for_test)
+        .expect("close request should let the outer recursive edit exit cleanly");
 
     let result = eval
         .eval_str(
@@ -9322,7 +9354,7 @@ fn recursive_edit_processes_load_option_from_forwarded_args_before_first_input()
     assert_eq!(items[0], Value::T);
     assert_eq!(items[1], Value::T);
     assert_eq!(
-        print_value_with_eval(&eval, &items[2]),
+        print_value_with_eval(&eval, &items[2]).into_lisp_text(),
         "\"*Neomacs Face Test*\""
     );
 }
@@ -9349,7 +9381,9 @@ fn bootstrap_batch_eval_exits_outer_command_loop_like_gnu() {
     eval.init_input_system();
 
     let result = neovm_core::emacs_core::keyboard::recursive_edit(&mut eval);
-    result.expect("batch recursive edit should exit cleanly");
+    result
+        .map_err(printed_text_for_test)
+        .expect("batch recursive edit should exit cleanly");
 
     assert_eq!(
         eval.shutdown_request(),
@@ -9390,7 +9424,9 @@ fn bootstrap_batch_kill_emacs_is_silent_shutdown() {
     eval.init_input_system();
 
     let result = neovm_core::emacs_core::keyboard::recursive_edit(&mut eval);
-    result.expect("batch kill-emacs should exit cleanly");
+    result
+        .map_err(printed_text_for_test)
+        .expect("batch kill-emacs should exit cleanly");
 
     assert_eq!(
         eval.shutdown_request(),
@@ -9424,7 +9460,9 @@ fn bootstrap_batch_startup_error_exits_nonzero_like_gnu() {
     eval.init_input_system();
 
     let result = neovm_core::emacs_core::keyboard::recursive_edit(&mut eval);
-    result.expect("batch startup error should leave through kill-emacs");
+    result
+        .map_err(printed_text_for_test)
+        .expect("batch startup error should leave through kill-emacs");
 
     assert_eq!(
         eval.shutdown_request(),
@@ -9611,7 +9649,7 @@ fn modify_frame_parameters_updates_live_default_face_colors_for_gui_frames() {
         )
         .expect("modify-frame-parameters face probe should evaluate");
     assert_eq!(
-        print_value_with_eval(&eval, &result),
+        print_value_with_eval(&eval, &result).into_lisp_text(),
         "(dark \"white\" \"#000000\" \"white\" \"#000000\")"
     );
 }
@@ -9635,7 +9673,7 @@ fn modify_frame_parameters_background_color_only_completes_for_gui_frames() {
         )
         .expect("background-only modify-frame-parameters should evaluate");
     assert_eq!(
-        print_value_with_eval(&eval, &result),
+        print_value_with_eval(&eval, &result).into_lisp_text(),
         "(after-modify dark \"#000000\")"
     );
 }
@@ -9664,7 +9702,7 @@ fn frame_set_background_mode_keep_face_specs_completes_after_dark_background_cha
         )
         .expect("frame-set-background-mode keep-face-specs should evaluate");
     assert_eq!(
-        print_value_with_eval(&eval, &result),
+        print_value_with_eval(&eval, &result).into_lisp_text(),
         "(after-frame-set-background-mode dark color)"
     );
 }
@@ -9692,7 +9730,10 @@ fn dark_gui_background_color_values_match_gnu_shape() {
     let result = eval
         .eval_str(r##"(color-values "#000000" (selected-frame))"##)
         .expect("color-values probe should evaluate");
-    assert_eq!(print_value_with_eval(&eval, &result), "(0 0 0)");
+    assert_eq!(
+        print_value_with_eval(&eval, &result).into_lisp_text(),
+        "(0 0 0)"
+    );
 }
 
 #[test]
@@ -9736,7 +9777,7 @@ fn dark_gui_frame_current_background_mode_completes() {
         )
         .expect("current background mode debug probe should evaluate");
     assert_eq!(
-        print_value_with_eval(&eval, &debug_result),
+        print_value_with_eval(&eval, &debug_result).into_lisp_text(),
         "(\"#000000\" light nil nil neo nil (0 0 0) dark)"
     );
     assert_eq!(result, Value::symbol("dark"));
@@ -9762,7 +9803,7 @@ fn modify_frame_parameters_prefers_first_duplicate_frame_parameter_like_gnu() {
         )
         .expect("duplicate frame parameter probe should evaluate");
     assert_eq!(
-        print_value_with_eval(&eval, &result),
+        print_value_with_eval(&eval, &result).into_lisp_text(),
         "(\"#000000\" \"#000000\" dark)"
     );
 }
@@ -9827,7 +9868,7 @@ fn gnu_startup_seeds_light_gui_chrome_faces_from_faces_el() {
     assert_eq!(values.len(), 22);
     let rendered: Vec<String> = values
         .iter()
-        .map(|value| print_value_with_eval(&eval, value))
+        .map(|value| print_value_with_eval(&eval, value).into_lisp_text())
         .collect();
     assert_eq!(
         rendered[0], "neo",
@@ -9918,7 +9959,9 @@ fn gnu_startup_clears_terminal_frame_without_deselecting_opening_gui_frame() {
     drop(tx);
     eval.init_input_system();
     let result = neovm_core::emacs_core::keyboard::recursive_edit(&mut eval);
-    result.expect("close request should let recursive edit exit cleanly");
+    result
+        .map_err(printed_text_for_test)
+        .expect("close request should let recursive edit exit cleanly");
 
     assert_eq!(
         eval.frame_manager().selected_frame().map(|frame| frame.id),
@@ -10543,7 +10586,7 @@ fn graphical_startup_exposes_only_initial_terminal_before_lisp_frame_creation() 
         )
         .expect("initial startup state");
     assert_eq!(
-        print_value_with_eval(&eval, &state),
+        print_value_with_eval(&eval, &state).into_lisp_text(),
         "(nil nil neo t t nil nil (t))"
     );
 }
@@ -10808,7 +10851,7 @@ fn a_worker_query_during_main_redisplay_leaves_the_presentation_engine_free() {
     assert_eq!(
         {
             let v = eval.eval_str("r4-parked").unwrap();
-            print_value_with_eval(&eval, &v)
+            print_value_with_eval(&eval, &v).into_lisp_text()
         },
         "t",
         "the worker's query was parked in fontification during main's call"
@@ -10826,7 +10869,7 @@ fn a_worker_query_during_main_redisplay_leaves_the_presentation_engine_free() {
     assert!(
         {
             let v = eval.eval_str("r4-end").unwrap();
-            print_value_with_eval(&eval, &v)
+            print_value_with_eval(&eval, &v).into_lisp_text()
         } != "nil",
         "the worker's committed query answered"
     );
@@ -10866,7 +10909,7 @@ fn a_worker_query_on_a_terminal_frame_is_refused_without_layout() {
     .expect("worker query");
     let worker_ran_layout = {
         let v = eval.eval_str("r4-fontified-on-worker").unwrap();
-        print_value_with_eval(&eval, &v)
+        print_value_with_eval(&eval, &v).into_lisp_text()
     };
     assert_eq!(
         worker_ran_layout, "nil",
@@ -11064,7 +11107,7 @@ fn r5_real_frontend_context() -> Context {
 fn r5_twin(form: &str) -> String {
     let mut eval = r5_real_frontend_context();
     let value = eval.eval_str(form).expect("twin form");
-    print_value_with_eval(&eval, &value)
+    print_value_with_eval(&eval, &value).into_lisp_text()
 }
 
 /// Row 1's thread context: every `pre-redisplay-function` and mode-line
@@ -11087,7 +11130,10 @@ fn r5_twin_row1_callback_context_runs_in_the_worker_context() {
                    ok)))"
     );
     let value = eval.eval_str(&checked).expect("twin form");
-    assert_eq!(print_value_with_eval(&eval, &value), "(t t t t)");
+    assert_eq!(
+        print_value_with_eval(&eval, &value).into_lisp_text(),
+        "(t t t t)"
+    );
 }
 
 /// Row 1 exactly as GNU 31.1 recorded it: one hook entry and ONE mode-line
@@ -11185,7 +11231,7 @@ fn r5_a_worker_redisplay_lays_out_its_text_on_the_worker_thread() {
                (redisplay t))))",
         )
         .expect("worker redisplay");
-    assert_eq!(print_value_with_eval(&eval, &value), "t");
+    assert_eq!(print_value_with_eval(&eval, &value).into_lisp_text(), "t");
     let passes = passes.borrow();
     let main = std::thread::current().id();
     assert!(
@@ -11241,7 +11287,7 @@ fn r5_main_redisplay_returns_while_a_worker_pass_is_parked_in_fontification() {
         )
         .expect("scenario");
     assert_eq!(
-        print_value_with_eval(&eval, &value),
+        print_value_with_eval(&eval, &value).into_lisp_text(),
         "(:parked t :main t :main-pre 0)",
         "main's redisplay returned before its hook while the worker's pass was parked"
     );
@@ -11568,7 +11614,7 @@ fn chrome_eval_formats_run_once_per_redisplay_without_spurious_height_relayout()
             )
             .expect("eval");
         assert_eq!(
-            print_value_with_eval(&eval, &res),
+            print_value_with_eval(&eval, &res).into_lisp_text(),
             "((default-to-ml 1 1) (nil-to-all 1 1 1) (bold-to-plain 1 1) (idle 0 0 0) (edit 1 1 1) (split 2 2 2 2))",
             "cosmic={cosmic}"
         );
@@ -11842,7 +11888,7 @@ fn publish_gui_frame_matches_gnu_title_call_sites_and_pass1_toolbar_order() {
             "((pre t) ft ml ft)"
         };
         assert_eq!(
-            print_value_with_eval(&eval, &unwarmed),
+            print_value_with_eval(&eval, &unwarmed).into_lisp_text(),
             expected_unwarmed,
             "un-warmed GUI frame must match GNU Pass-1 mode-line/toolbar/title order"
         );
@@ -11924,7 +11970,7 @@ fn publish_gui_frame_matches_gnu_title_call_sites_and_pass1_toolbar_order() {
             )
             .expect("warmed eval");
         assert_eq!(
-            print_value_with_eval(&eval, &warmed),
+            print_value_with_eval(&eval, &warmed).into_lisp_text(),
             "((idle nil) (point-move nil) (edit (ml ft)) (force-nil (ft ml ft)) (force-t (ft ml ft)) (split-force-t 2 2) (edit-other-buf (ml)))",
             "warmed GUI frame title call sites must match GNU"
         );

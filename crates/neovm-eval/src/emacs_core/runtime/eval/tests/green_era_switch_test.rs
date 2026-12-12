@@ -32,11 +32,11 @@ const PEER_OWNER_ID: u64 = 8401;
 
 fn eval(ev: &mut Context, src: &str) -> String {
     match ev.eval_str(src) {
-        Ok(value) => print_value(&value),
+        Ok(value) => print_value(&value).into_lisp_text(),
         Err(neovm_value::error::EvalError::Signal { symbol, data, .. }) => format!(
             "ERR {} {}",
             neovm_value::intern::resolve_sym(symbol),
-            print_value(&Value::list(data))
+            print_value(&Value::list(data)).into_lisp_text()
         ),
         Err(error) => format!("ERR {error:?}"),
     }
@@ -1554,7 +1554,7 @@ fn l67b_b44_garbage_collect_subr_and_bytecode_in_era_collect_before_queued_owner
             );
             let conses1 = neovm_value::value::list_to_vec(&buckets1[0])
                 .expect("first bucket is (conses SIZE USED FREE)");
-            assert_eq!(print_value(&conses1[0]), "conses");
+            assert_eq!(print_value(&conses1[0]).into_lisp_text(), "conses");
             assert!(
                 conses1[2].as_int().expect("conses USED") > 0,
                 "conses USED must reflect live heap objects"

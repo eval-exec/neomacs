@@ -419,8 +419,15 @@ fn signal_summary(flow: &Flow) -> (SymId, Vec<String>, Option<String>) {
     let signal = flow.as_signal().expect("numeric failure must be a signal");
     (
         signal.symbol,
-        signal.data.iter().map(print_value).collect(),
-        signal.raw_data.as_ref().map(print_value),
+        signal
+            .data
+            .iter()
+            .map(|value| print_value(value).into_lisp_text())
+            .collect(),
+        signal
+            .raw_data
+            .as_ref()
+            .map(|value| print_value(value).into_lisp_text()),
     )
 }
 
@@ -536,7 +543,7 @@ fn opt_bool_numeric_generic_feedback_normalizes_success_and_preserves_signal_aft
                     tier0(&mut ctx, &source, &args).expect_err("Tier-0 failure after store");
                 let expected_signal = signal_summary(&expected_flow);
                 let stored = ctx.eval_str("t34-o32-side").unwrap();
-                let expected_store = print_value(&stored);
+                let expected_store = print_value(&stored).into_lisp_text();
                 assert_eq!(stored.cons_cdr().cons_cdr().cons_car(), payload);
                 ctx.eval_str("(setq t34-o32-side nil)").unwrap();
                 assert_eq!(
@@ -547,7 +554,7 @@ fn opt_bool_numeric_generic_feedback_normalizes_success_and_preserves_signal_aft
                 let actual_flow = take_pending_flow().expect("native generic signal");
                 assert_eq!(signal_summary(&actual_flow), expected_signal);
                 let stored = ctx.eval_str("t34-o32-side").unwrap();
-                assert_eq!(print_value(&stored), expected_store);
+                assert_eq!(print_value(&stored).into_lisp_text(), expected_store);
                 assert_eq!(stored.cons_cdr().cons_cdr().cons_car(), payload);
                 assert!(
                     stored.cons_cdr().cons_car().is_t() || stored.cons_cdr().cons_car().is_nil()

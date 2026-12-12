@@ -833,7 +833,7 @@ fn mapbacktrace_base_t_does_not_recurse() {
         format_eval_result(&result)
     );
     assert_eq!(
-        super::super::print::print_value(&result.unwrap()),
+        super::super::print::print_value(&result.unwrap()).into_lisp_text(),
         "(nil nil)"
     );
 }
@@ -872,7 +872,7 @@ fn handler_bind_sees_signaling_eval_frames_before_unwind() {
     let result = result.unwrap();
 
     assert_eq!(
-        super::super::print::print_value(&result),
+        super::super::print::print_value(&result).into_lisp_text(),
         "(t t)",
         "GNU keeps eval and inner UNEVALLED form frames visible while handler-bind runs"
     );
@@ -908,7 +908,7 @@ fn handler_bind_sees_eval_symbol_frame_before_feval_unwind() {
     let result = result.unwrap();
 
     assert_eq!(
-        super::super::print::print_value(&result),
+        super::super::print::print_value(&result).into_lisp_text(),
         "t",
         "GNU keeps the active eval frame visible while a bare-symbol eval signal is handled"
     );
@@ -1037,7 +1037,7 @@ fn backtrace_locals_lists_bindings_in_sim_and_green() {
         for (form, expected) in cases {
             let value = context.eval_str(form).unwrap();
             assert_eq!(
-                crate::emacs_core::print::print_value(&value),
+                crate::emacs_core::print::print_value(&value).into_lisp_text(),
                 expected,
                 "mode {mode:?}: {form}"
             );
@@ -1071,7 +1071,7 @@ fn backtrace_locals_preserves_the_original_owner_alias_symbol() {
         )
         .unwrap();
     assert_eq!(
-        crate::emacs_core::print::print_value(&value),
+        crate::emacs_core::print::print_value(&value).into_lisp_text(),
         "(((btl-source . bound)) target-global target-global)"
     );
 }

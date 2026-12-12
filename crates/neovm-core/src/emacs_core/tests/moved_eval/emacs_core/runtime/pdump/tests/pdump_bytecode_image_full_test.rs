@@ -238,7 +238,7 @@ fn lazy_stub_survives_gc_and_materializes_on_first_call() {
         )
         .expect("first call of a lazy stub should materialize and run");
     assert_eq!(
-        format!("{result}"),
+        crate::emacs_core::print::print_value(&result).into_lisp_text(),
         "(pdump-lazy-value pdump-lazy-extra-value)"
     );
     let materialized = func

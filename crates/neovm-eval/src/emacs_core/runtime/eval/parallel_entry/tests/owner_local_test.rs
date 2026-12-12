@@ -25,7 +25,7 @@ fn eval_printed(ctx: &mut Context, src: &str) -> String {
     let val = ctx
         .eval_str(src)
         .unwrap_or_else(|err| panic!("eval failed for `{src}`: {err:?}"));
-    print_value(&val)
+    print_value(&val).into_lisp_text()
 }
 
 /// `(p4-bc ARGLIST BYTES CONSTS DEPTH)` and the byte-compiled bodies the
@@ -7516,11 +7516,11 @@ fn fast_reattach_invalidates_string_pos_cache_on_width_changing_main_mutation() 
     let (hits_after, _) = super::serial_detach::fast_reattach_counts_for_test();
 
     assert_eq!(
-        print_value(&joined),
+        print_value(&joined).into_lisp_text(),
         "(97 233)",
         "fast reattach must invalidate string_pos_cache so owner reads ?é (233), not stale byte offset 2"
     );
-    assert_eq!(print_value(&is_par), "t");
+    assert_eq!(print_value(&is_par).into_lisp_text(), "t");
     assert_eq!(
         gc_before, gc_after,
         "test intends to cover non-GC mutation under fast reattach"

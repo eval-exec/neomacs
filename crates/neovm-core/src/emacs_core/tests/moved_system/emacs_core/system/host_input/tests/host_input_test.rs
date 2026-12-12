@@ -829,7 +829,7 @@ fn p2b_r5_e2e_byte_compiled_sit_for_worker_never_delays_main_key_handling() {
         )
         .expect("spawn byte-compiled sit-for parallel worker");
     assert_eq!(
-        neovm_eval::emacs_core::print::print_value(&spawned),
+        neovm_eval::emacs_core::print::print_value(&spawned).into_lisp_text(),
         "t",
         "r5-worker must run as a hosted parallel owner"
     );

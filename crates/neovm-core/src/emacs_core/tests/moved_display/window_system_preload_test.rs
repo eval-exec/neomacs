@@ -45,6 +45,7 @@
 //!
 //! Ledger 179.
 
+use crate::test_utils::LispValuePrint as _;
 use crate::test_utils::runtime_startup_eval_one;
 
 /// `term/common-win.el` is preloaded, because this build has a window system.
@@ -662,7 +663,7 @@ fn display_predicates_are_preloaded_lisp_names_not_rust_subrs() {
                    (fboundp 'terminal-live-p))",
         )
         .unwrap()
-        .to_string();
+        .print_value();
     assert_eq!(
         result,
         "(nil nil nil nil nil nil nil nil nil nil nil nil nil t t t)"

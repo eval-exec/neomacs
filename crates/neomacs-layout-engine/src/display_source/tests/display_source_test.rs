@@ -2367,7 +2367,7 @@ fn an_overlay_category_decides_priority_against_another_overlay() {
         faces
             .faces
             .iter()
-            .map(|face| format!("{face}"))
+            .map(|face| neovm_core::emacs_core::print_value(face).into_lisp_text())
             .collect::<Vec<_>>(),
         vec!["own-face".to_string(), "category-face".to_string()]
     );
@@ -3064,7 +3064,10 @@ fn overlay_faces_and_properties_skip_absent_overlay_walks_and_preserve_order_914
         Some(active_window_id),
     );
     assert_eq!(
-        at1.faces.iter().map(|v| format!("{v}")).collect::<Vec<_>>(),
+        at1.faces
+            .iter()
+            .map(|v| neovm_core::emacs_core::print_value(v).into_lisp_text())
+            .collect::<Vec<_>>(),
         vec!["single-face-914".to_string()]
     );
 
@@ -3075,7 +3078,10 @@ fn overlay_faces_and_properties_skip_absent_overlay_walks_and_preserve_order_914
         Some(active_window_id),
     );
     assert_eq!(
-        at2.faces.iter().map(|v| format!("{v}")).collect::<Vec<_>>(),
+        at2.faces
+            .iter()
+            .map(|v| neovm_core::emacs_core::print_value(v).into_lisp_text())
+            .collect::<Vec<_>>(),
         vec!["low-face-914".to_string(), "category-face-914".to_string()]
     );
     drop(snapshot);

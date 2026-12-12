@@ -2289,7 +2289,7 @@ fn inhibit_interaction_stops_command_loop_minibuffer_reads() {
         )
         .expect("eval reads");
     assert_eq!(
-        crate::emacs_core::print::print_value(&result),
+        crate::emacs_core::print::print_value(&result).into_lisp_text(),
         "((inhibited-interaction) (inhibited-interaction) (inhibited-interaction))"
     );
 }

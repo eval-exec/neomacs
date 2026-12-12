@@ -1,5 +1,10 @@
 //! Value printing (Lisp representation).
 
+mod lisp_printed;
+pub use lisp_printed::LispPrinted;
+
+pub(crate) mod backtrace_budget;
+
 mod preprocess_entry;
 #[doc(hidden)]
 pub use preprocess_entry::builtin_print_preprocess;
@@ -32,6 +37,7 @@ pub use error_format::{
     print_value_in_state_with_options, reset_error_format_for_carrier,
 };
 pub use error_format::{
+    diagnostic_command_message, diagnostic_eval_error, diagnostic_flow, diagnostic_signal_data,
     format_eval_result, format_eval_result_bytes_with_eval, format_eval_result_with_eval, map_flow,
     print_value_bytes_with_eval, print_value_with_eval,
 };
@@ -52,11 +58,13 @@ use std::fmt::Write as _;
 
 use self::string_format::format_lisp_string_bytes_emacs;
 use neovm_edit::buffer::EmacsBytePos;
-use neovm_text::emacs_core::chartable::{bool_vector_length, char_table_external_slots};
+use neovm_text::emacs_core::chartable::{
+    bool_vector_length, char_table_external_slots, char_table_external_slots_prefix,
+};
 use neovm_value::intern::{SymId, intern, resolve_sym, symbol_name_confusing};
 use neovm_value::value::{
     HashKey, HashTableTest, LispHashTable, StringTextPropertyRun, Value,
-    get_string_text_properties_for_value, list_to_vec,
+    first_string_text_property_runs, get_string_text_properties_for_value, list_to_vec,
 };
 use neovm_value::value::{ValueKind, VecLikeType};
 
@@ -67,27 +75,97 @@ use neovm_value::value::{ValueKind, VecLikeType};
 /// Rust `String` cannot represent Emacs byte8/non-Unicode characters, so using
 /// it as the graph-aware printer's intermediate representation made
 /// `print-circle`, `print-level`, and `print-length` silently lossy.
+const ELLIPSIS: &[u8] = b"...";
+
+/// Log renderer budgets. Small enough that an 80-level shared vector DAG
+/// cannot expand, large enough for a symbol, a key, or a short form.
+const DIAGNOSTIC_PRINT_LEVEL: i64 = 4;
+const DIAGNOSTIC_PRINT_LENGTH: i64 = 8;
+const DIAGNOSTIC_BYTE_BUDGET: usize = 240;
+const DIAGNOSTIC_NODE_BUDGET: u32 = 64;
+const DIAGNOSTIC_DEPTH: i64 = 4;
+const DIAGNOSTIC_PREPROCESS_NODES: usize = 256;
+
+/// How many children a diagnostic preprocess walks. One past `print-length`
+/// so the renderer can still see that the tail was cut.
+fn diagnostic_child_take(node_limit: Option<usize>, len: usize) -> usize {
+    match node_limit {
+        Some(_) => (DIAGNOSTIC_PRINT_LENGTH as usize + 1).min(len),
+        None => len,
+    }
+}
+
+fn floor_utf8_boundary(bytes: &[u8], limit: usize) -> usize {
+    if limit >= bytes.len() {
+        return bytes.len();
+    }
+    let mut end = limit;
+    while end > 0 && (bytes[end] & 0b1100_0000) == 0b1000_0000 {
+        end -= 1;
+    }
+    end
+}
+
 #[derive(Default)]
 struct StatefulPrintOutput {
     bytes: Vec<u8>,
+    /// Diagnostic renders keep this many bytes, reserving three for an
+    /// ellipsis. `None` is the Lisp printer: every write is stored whole.
+    byte_limit: Option<usize>,
+    truncated: bool,
 }
 
 impl StatefulPrintOutput {
+    fn content_room(&self) -> Option<usize> {
+        let limit = self.byte_limit?;
+        let reserved = ELLIPSIS.len().min(limit);
+        Some(
+            limit
+                .saturating_sub(reserved)
+                .saturating_sub(self.bytes.len()),
+        )
+    }
+
+    fn finish_ellipsis(&mut self) {
+        if self.byte_limit.is_none() {
+            return;
+        }
+        if !self.bytes.ends_with(ELLIPSIS) {
+            self.bytes.extend_from_slice(ELLIPSIS);
+        }
+        self.truncated = true;
+    }
+
     #[doc(hidden)]
     pub fn push(&mut self, character: char) {
         let mut encoded = [0; 4];
-        self.bytes
-            .extend_from_slice(character.encode_utf8(&mut encoded).as_bytes());
+        self.extend_from_slice(character.encode_utf8(&mut encoded).as_bytes());
     }
 
     #[doc(hidden)]
     pub fn push_str(&mut self, value: &str) {
-        self.bytes.extend_from_slice(value.as_bytes());
+        self.extend_from_slice(value.as_bytes());
     }
 
     #[doc(hidden)]
     pub fn extend_from_slice(&mut self, bytes: &[u8]) {
-        self.bytes.extend_from_slice(bytes);
+        if self.byte_limit.is_none() {
+            self.bytes.extend_from_slice(bytes);
+            return;
+        }
+        if self.truncated || bytes.is_empty() {
+            return;
+        }
+        let Some(room) = self.content_room() else {
+            return;
+        };
+        if bytes.len() <= room {
+            self.bytes.extend_from_slice(bytes);
+            return;
+        }
+        let end = floor_utf8_boundary(bytes, room);
+        self.bytes.extend_from_slice(&bytes[..end]);
+        self.finish_ellipsis();
     }
 
     #[doc(hidden)]
@@ -525,6 +603,21 @@ pub(crate) struct PrintState<'a> {
     /// owns it. Every accumulator operation requires it, so the renderer
     /// cannot touch the accumulator without a prepare-minted proof.
     world_active: Option<crate::emacs_core::eval::print_buffer::PrintActive>,
+    /// Set only by [`diagnostic_repr`]. The Lisp printer leaves this `None`,
+    /// so depth, node, and byte stops never change GNU output.
+    diagnostic_limit: Option<DiagnosticPrintLimit>,
+}
+
+/// Walk budget for log and trace rendering. Independent of `print-level`:
+/// vector printing does not consult `print-level`, and a shared vector DAG
+/// with `print-circle` nil expands as a tree.
+#[derive(Debug)]
+struct DiagnosticPrintLimit {
+    max_bytes: usize,
+    max_nodes: u32,
+    max_depth: i64,
+    nodes: u32,
+    truncated: bool,
 }
 
 /// Select the bindings used by the print destination. Scratch/format targets
@@ -1157,6 +1250,7 @@ fn print_value_bytes_in_context_inner(
         world_sink_flushed: active.is_some().then_some(0),
         world_sink_touched: world_sink_prefilled,
         world_active: active,
+        diagnostic_limit: None,
     };
     let mut output = StatefulPrintOutput::default();
     write_value_stateful(value, &mut output, &mut state);
@@ -1295,6 +1389,19 @@ pub(crate) fn enter_print_call(options: &PrintOptions) -> PrintNumberingGuard {
     }
 }
 
+/// Enter a diagnostic render.
+///
+/// Diagnostics must be observation-free: nesting is tracked, but the
+/// Context-less printer's number-index state is never reset (a real
+/// `print-continuous-numbering` print in progress must not be disturbed by a
+/// log line rendered beside it).
+pub(crate) fn enter_diagnostic_call() -> PrintNumberingGuard {
+    let previous = PRINT_CALL_DEPTH.with(|depth| depth.replace(depth.get().saturating_add(1)));
+    PrintNumberingGuard {
+        _scope: neovm_value::tls_scope::TlsScope::restore(&PRINT_CALL_DEPTH, previous),
+    }
+}
+
 fn print_number_table_key(table_value: Value, value: &Value) -> Option<HashKey> {
     let table = table_value.as_hash_table()?;
     Some(value.to_hash_key(&table.test))
@@ -1383,6 +1490,16 @@ fn print_preprocess(
     options: PrintOptions,
     number_index: Option<&std::sync::atomic::AtomicI64>,
 ) {
+    print_preprocess_capped(value, state, options, number_index, None);
+}
+
+fn print_preprocess_capped(
+    value: &Value,
+    state: &mut PrintCircleState,
+    options: PrintOptions,
+    number_index: Option<&std::sync::atomic::AtomicI64>,
+    node_limit: Option<usize>,
+) {
     let mut stack: Vec<Value> = vec![*value];
     while let Some(obj) = stack.pop() {
         if !is_print_circle_candidate(&obj, options.print_gensym) {
@@ -1415,7 +1532,16 @@ fn print_preprocess(
         }
         // First time seen -- mark and process children
         state.number_table.insert(key, 0);
+        if node_limit.is_some_and(|limit| state.number_table.len() >= limit) {
+            continue;
+        }
         match obj.kind() {
+            // Diagnostic renders name a closure, macro, or bytecode object
+            // instead of walking its slots. The Lisp printer passes no node
+            // limit and keeps the GNU walk.
+            ValueKind::Veclike(
+                VecLikeType::Lambda | VecLikeType::Macro | VecLikeType::ByteCode,
+            ) if node_limit.is_some() => {}
             ValueKind::Cons => {
                 let pair_car = obj.cons_car();
                 let pair_cdr = obj.cons_cdr();
@@ -1424,27 +1550,53 @@ fn print_preprocess(
                 stack.push(pair_car);
             }
             ValueKind::Veclike(VecLikeType::Vector) => {
-                let items = obj.as_vector_data().unwrap().clone();
-                for item in items.iter().rev() {
-                    stack.push(*item);
+                if let Some(items) = obj.as_vector_data() {
+                    let take = diagnostic_child_take(node_limit, items.len());
+                    for index in (0..take).rev() {
+                        stack.push(items.at(index));
+                    }
                 }
             }
             ValueKind::Veclike(VecLikeType::Record) => {
-                let items = obj.as_record_data().unwrap().clone();
-                for item in items.iter().rev() {
-                    stack.push(*item);
+                if let Some(items) = obj.as_record_data() {
+                    let take = diagnostic_child_take(node_limit, items.len());
+                    for index in (0..take).rev() {
+                        stack.push(items.at(index));
+                    }
                 }
             }
             ValueKind::Veclike(VecLikeType::CharTable) => {
-                if let Some(slots) = char_table_external_slots(&obj) {
+                let slots = if node_limit.is_some() {
+                    let cap = DIAGNOSTIC_PRINT_LENGTH as usize + 1;
+                    char_table_external_slots_prefix(&obj, cap)
+                } else {
+                    char_table_external_slots(&obj)
+                };
+                if let Some(slots) = slots {
                     stack.extend(slots.into_iter().rev());
                 }
             }
             ValueKind::Veclike(VecLikeType::SubCharTable) => {
-                if let Some((_, _, slots)) =
+                let slots = if node_limit.is_some() {
+                    let cap = DIAGNOSTIC_PRINT_LENGTH as usize + 1;
+                    neovm_text::emacs_core::chartable::sub_char_table_contents_prefix(&obj, cap)
+                } else {
                     neovm_text::emacs_core::chartable::sub_char_table_external_slots(&obj)
-                {
+                        .map(|(_, _, slots)| slots)
+                };
+                if let Some(slots) = slots {
                     stack.extend(slots.into_iter().rev());
+                }
+            }
+            ValueKind::Veclike(VecLikeType::HashTable) if node_limit.is_some() => {
+                if let Some(table) = obj.as_hash_table() {
+                    let entries = table
+                        .data
+                        .first_live_entries_in_slot_order(DIAGNOSTIC_PRINT_LENGTH as usize + 1);
+                    for entry in entries.into_iter().rev() {
+                        stack.push(entry.value);
+                        stack.push(entry.key);
+                    }
                 }
             }
             ValueKind::Veclike(VecLikeType::HashTable) => {
@@ -1479,6 +1631,14 @@ fn print_preprocess(
                         stack.push(*item);
                     }
                 });
+            }
+            ValueKind::String if node_limit.is_some() => {
+                let cap = DIAGNOSTIC_PRINT_LENGTH as usize + 1;
+                if let Some(runs) = first_string_text_property_runs(obj, cap) {
+                    for run in runs.into_iter().rev() {
+                        stack.push(run.plist);
+                    }
+                }
             }
             ValueKind::String => push_string_text_property_plists(obj, &mut stack),
             _ => {}
@@ -1730,6 +1890,7 @@ pub(crate) fn print_value_stateful_bytes_with_buffers_indexed(
             world_sink_flushed: None,
             world_sink_touched: false,
             world_active: None,
+            diagnostic_limit: None,
         };
         write_value_stateful(value, &mut out, &mut state);
     } else {
@@ -1747,6 +1908,7 @@ pub(crate) fn print_value_stateful_bytes_with_buffers_indexed(
             world_sink_flushed: None,
             world_sink_touched: false,
             world_active: None,
+            diagnostic_limit: None,
         };
         write_value_stateful(value, &mut out, &mut state);
     }
@@ -1917,7 +2079,7 @@ fn write_value_stateful_rooted(
     out: &mut StatefulPrintOutput,
     state: &mut PrintState,
 ) {
-    if state.failure.is_some() {
+    if state.failure.is_some() || diagnostic_render_should_stop(out, state) {
         return;
     }
     // GNU print.c checks maybe_quit before visiting each object. Keep control
@@ -2094,6 +2256,33 @@ fn write_value_stateful_inner(
         }
     }
 
+    if state.diagnostic_limit.is_some() {
+        match value.kind() {
+            ValueKind::Veclike(VecLikeType::Lambda) => {
+                out.push_str("#<closure>");
+                return;
+            }
+            ValueKind::Subr(id) => {
+                let _ = write!(out, "#<subr {}>", resolve_sym(id));
+                return;
+            }
+            ValueKind::Veclike(VecLikeType::Subr) => {
+                let name = value.as_subr_id().map(resolve_sym).unwrap_or("?");
+                let _ = write!(out, "#<subr {name}>");
+                return;
+            }
+            ValueKind::Veclike(VecLikeType::ByteCode) => {
+                out.push_str("#<bytecode>");
+                return;
+            }
+            ValueKind::Veclike(VecLikeType::Macro) => {
+                out.push_str("#<macro>");
+                return;
+            }
+            _ => {}
+        }
+    }
+
     match value.kind() {
         ValueKind::Nil => out.push_str("nil"),
         ValueKind::T => out.push('t'),
@@ -2111,6 +2300,29 @@ fn write_value_stateful_inner(
         ValueKind::String => {
             with_default_cycle_guard(value, out, state, |out, state| {
                 let ls = value.as_lisp_string().unwrap();
+                if state.diagnostic_limit.is_some() {
+                    if state.options.print_noescape {
+                        let raw = ls.as_bytes();
+                        let end = if ls.is_multibyte() {
+                            floor_utf8_boundary(raw, DIAGNOSTIC_BYTE_BUDGET.min(raw.len()))
+                        } else {
+                            DIAGNOSTIC_BYTE_BUDGET.min(raw.len())
+                        };
+                        out.extend_from_slice(&raw[..end]);
+                        if end < raw.len() {
+                            out.push_str("...");
+                        }
+                    } else {
+                        out.extend_from_slice(
+                            &string_format::format_lisp_string_bytes_diagnostic_prefix(
+                                ls,
+                                &state.options,
+                                DIAGNOSTIC_BYTE_BUDGET,
+                            ),
+                        );
+                    }
+                    return;
+                }
                 if state.options.print_noescape {
                     out.extend_from_slice(&princ_string_bytes(
                         ls,
@@ -3488,7 +3700,7 @@ fn write_lisp_propertized_string_stateful(
 pub fn print_value_with_buffers(
     value: &Value,
     buffers: &neovm_edit::buffer::BufferManager,
-) -> String {
+) -> LispPrinted {
     // String result -> escape unibyte high bytes, consistent with `print_value`
     // (GNU `prin1-to-string` into a multibyte buffer); see `print_value`.
     let options = PrintOptions {
@@ -3502,12 +3714,141 @@ pub(crate) fn print_value_with_buffers_and_options(
     value: &Value,
     buffers: &neovm_edit::buffer::BufferManager,
     options: PrintOptions,
-) -> String {
-    print_value_stateful_with_buffers(value, Some(buffers), options)
+) -> LispPrinted {
+    LispPrinted::from_printer(print_value_stateful_with_buffers(
+        value,
+        Some(buffers),
+        options,
+    ))
+}
+
+/// Bounded rendering of a Lisp value for logs and traces.
+///
+/// `print-circle` is on, depth and length are small, and the walk stops at
+/// a hard byte cap. Closures, bytecode, macros, and subrs are named without
+/// walking their bodies. A depth cut prints `...` for that subtree and keeps
+/// its siblings. The standalone printer is used, so this never calls Lisp and
+/// never reads the dynamic `print-*` variables. [`print_value`] is unchanged.
+pub struct DiagnosticRepr<'a>(&'a Value);
+
+impl std::fmt::Display for DiagnosticRepr<'_> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&render_diagnostic(self.0))
+    }
+}
+
+impl std::fmt::Debug for DiagnosticRepr<'_> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(self, formatter)
+    }
+}
+
+pub fn diagnostic_repr(value: &Value) -> DiagnosticRepr<'_> {
+    DiagnosticRepr(value)
+}
+
+fn render_diagnostic(value: &Value) -> String {
+    match value.kind() {
+        ValueKind::Veclike(VecLikeType::Lambda) => return "#<closure>".to_owned(),
+        ValueKind::Subr(id) => return format!("#<subr {}>", resolve_sym(id)),
+        ValueKind::Veclike(VecLikeType::Subr) => {
+            let name = value.as_subr_id().map(resolve_sym).unwrap_or("?");
+            return format!("#<subr {name}>");
+        }
+        ValueKind::Veclike(VecLikeType::ByteCode) => return "#<bytecode>".to_owned(),
+        ValueKind::Veclike(VecLikeType::Macro) => return "#<macro>".to_owned(),
+        _ => {}
+    }
+    let options = PrintOptions {
+        print_escape_nonascii: true,
+        ..PrintOptions::new(
+            true,
+            true,
+            Some(DIAGNOSTIC_PRINT_LEVEL),
+            Some(DIAGNOSTIC_PRINT_LENGTH),
+        )
+    };
+    String::from_utf8_lossy(&diagnostic_print_bytes(value, options)).into_owned()
+}
+
+fn diagnostic_print_bytes(value: &Value, options: PrintOptions) -> Vec<u8> {
+    let _print_guard = enter_diagnostic_call();
+    let mut out = StatefulPrintOutput {
+        byte_limit: Some(DIAGNOSTIC_BYTE_BUDGET),
+        ..StatefulPrintOutput::default()
+    };
+    let mut circle = PrintCircleState::new();
+    print_preprocess_capped(
+        value,
+        &mut circle,
+        options,
+        None,
+        Some(DIAGNOSTIC_PREPROCESS_NODES),
+    );
+    let mut state = PrintState {
+        options,
+        circle: Some(&mut circle),
+        context: PrinterContext::Standalone(None),
+        failure: None,
+        settings_source: PrintSettingsSource::Globals,
+        callback_number_table: CallbackNumberTable::Captured,
+        depth: 0,
+        _mutator: std::marker::PhantomData,
+        default_print_stack: Vec::new(),
+        object_stack: Vec::new(),
+        world_sink_flushed: None,
+        world_sink_touched: false,
+        world_active: None,
+        diagnostic_limit: Some(DiagnosticPrintLimit {
+            max_bytes: DIAGNOSTIC_BYTE_BUDGET,
+            max_nodes: DIAGNOSTIC_NODE_BUDGET,
+            max_depth: DIAGNOSTIC_DEPTH,
+            nodes: 0,
+            truncated: false,
+        }),
+    };
+    write_value_stateful(value, &mut out, &mut state);
+    if state
+        .diagnostic_limit
+        .as_ref()
+        .is_some_and(|limit| limit.truncated)
+        && !out.truncated
+    {
+        out.finish_ellipsis();
+    }
+    out.into_bytes()
+}
+
+fn diagnostic_render_should_stop(out: &mut StatefulPrintOutput, state: &mut PrintState) -> bool {
+    if out.truncated {
+        return true;
+    }
+    let Some(limit) = state.diagnostic_limit.as_ref() else {
+        return false;
+    };
+    let filled = out.len() >= limit.max_bytes.saturating_sub(ELLIPSIS.len());
+    let budget_stop = limit.truncated || limit.nodes >= limit.max_nodes || filled;
+    if budget_stop {
+        if let Some(limit) = state.diagnostic_limit.as_mut() {
+            limit.truncated = true;
+        }
+        out.finish_ellipsis();
+        return true;
+    }
+    if state.depth >= limit.max_depth {
+        // One ellipsis for this subtree. Leave the render open so the parent
+        // still prints later siblings and closing brackets.
+        out.push_str("...");
+        return true;
+    }
+    if let Some(limit) = state.diagnostic_limit.as_mut() {
+        limit.nodes = limit.nodes.saturating_add(1);
+    }
+    false
 }
 
 /// Print a `Value` as a Lisp string.
-pub fn print_value(value: &Value) -> String {
+pub fn print_value(value: &Value) -> LispPrinted {
     // GNU renders a value to a String via `prin1-to-string`, which prints into a
     // multibyte buffer; `print_prepare' (print.c:170-177) then binds
     // `print-escape-nonascii' to t, so a unibyte string's raw 0x80..0xFF bytes come
@@ -3542,46 +3883,8 @@ pub(crate) fn diagnostic_symbol_string(id: SymId) -> String {
     }
 }
 
-pub fn print_value_with_options(value: &Value, options: PrintOptions) -> String {
-    print_value_stateful(value, options)
-}
-
-/// The value layer's `Display for TaggedValue` algorithm.
-///
-/// This is the historical impl body verbatim: the value layer owns the type
-/// and the typed install table, and this printer supplies the one formatting
-/// algorithm through it. It must not format through `Display for
-/// TaggedValue`; it calls `print_value` directly, so delegation cannot
-/// recurse.
-fn format_value_for_display(value: &Value, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-    write!(f, "{}", print_value(value))
-}
-
-/// Install the value layer's `Display` formatter beside the other one-time
-/// hooks.
-///
-/// The lower installer is `unsafe` and returns a typed refusal when a
-/// different table already owns the slot. That refusal can only mean the
-/// seal contract was violated (the two seams and this wrapper install the
-/// same function), so it is fatal here rather than silently ignored.
-///
-/// # Panics
-///
-/// If a different formatter table was installed before an evaluator was
-/// constructed.
-pub(crate) fn install_value_display_format_hook() {
-    // SAFETY: called only from the two one-time install seams,
-    // `Context::new_inner` and `Context::from_dump`, exactly like the
-    // scratch-root hooks; `format_value_for_display` never formats through
-    // `Display for TaggedValue`, so the delegation cannot recurse.
-    let result = unsafe {
-        neovm_value::value::display_hook::install_value_display_formatter(
-            neovm_value::value::display_hook::ValueDisplayFormatter::new(format_value_for_display),
-        )
-    };
-    if let Err(refusal) = result {
-        panic!("value Display formatter install refused: {refusal:?}");
-    }
+pub fn print_value_with_options(value: &Value, options: PrintOptions) -> LispPrinted {
+    LispPrinted::from_printer(print_value_stateful(value, options))
 }
 
 /// Print a `Value` as a Lisp byte sequence.
@@ -4088,19 +4391,19 @@ fn write_params_stateful(
 
 fn format_params(params: &neovm_value::value::LambdaParams, options: PrintOptions) -> String {
     let value = crate::emacs_core::builtins::lambda_params_to_value(params);
-    print_value_with_options(&value, options)
+    print_value_with_options(&value, options).into_lisp_text()
 }
 
 fn format_closure_body_forms(body: Value, options: PrintOptions) -> String {
     let Some(forms) = list_to_vec(&body) else {
-        return print_value_with_options(&body, options);
+        return print_value_with_options(&body, options).into_lisp_text();
     };
     if forms.is_empty() {
         "nil".to_string()
     } else {
         forms
             .iter()
-            .map(|form| print_value_with_options(form, options))
+            .map(|form| print_value_with_options(form, options).into_lisp_text())
             .collect::<Vec<_>>()
             .join(" ")
     }
@@ -4259,12 +4562,13 @@ fn bool_vector_byte_syntax(byte: u8, options: PrintOptions) -> BoolVectorByteSyn
     }
 }
 
-fn bool_vector_packed_bytes(value: &Value, nbits: usize) -> Vec<u8> {
+fn bool_vector_packed_prefix(value: &Value, nbits: usize, max_bytes: usize) -> Vec<u8> {
     let Some(view) = neovm_value::boolvec::BoolVectorView::of(value) else {
         return Vec::new();
     };
     debug_assert_eq!(view.len(), nbits);
-    (0..nbits.div_ceil(8))
+    let total = nbits.div_ceil(8);
+    (0..total.min(max_bytes))
         .map(|index| view.byte(index))
         .collect()
 }
@@ -4277,16 +4581,17 @@ fn format_bool_vector(value: &Value, nbits: usize, options: PrintOptions) -> Str
 
 /// Append bool-vector bytes as `#&N"..."`.
 fn append_bool_vector_bytes(value: &Value, nbits: usize, out: &mut Vec<u8>, options: PrintOptions) {
-    let packed = bool_vector_packed_bytes(value, nbits);
+    let total_bytes = nbits.div_ceil(8);
+    let printed_len = options
+        .print_length
+        .and_then(|length| usize::try_from(length).ok())
+        .map_or(total_bytes, |length| length.min(total_bytes));
+    let packed = bool_vector_packed_prefix(value, nbits, printed_len);
     out.extend_from_slice(b"#&");
     out.extend_from_slice(nbits.to_string().as_bytes());
     out.push(b'"');
 
-    let printed_len = options
-        .print_length
-        .and_then(|length| usize::try_from(length).ok())
-        .map_or(packed.len(), |length| length.min(packed.len()));
-    let printed = &packed[..printed_len];
+    let printed = packed.as_slice();
 
     for (index, &byte) in printed.iter().enumerate() {
         match bool_vector_byte_syntax(byte, options) {
@@ -4309,7 +4614,7 @@ fn append_bool_vector_bytes(value: &Value, nbits: usize, out: &mut Vec<u8>, opti
         }
     }
 
-    if printed_len < packed.len() {
+    if packed.len() < total_bytes {
         out.extend_from_slice(b" ...");
     }
     out.push(b'"');
@@ -4362,6 +4667,10 @@ fn threading_handle_print_name(kind: neovm_value::tagged::header::VecLikeType) -
 #[cfg(test)]
 #[path = "tests/print_test.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/diagnostic_budget.rs"]
+mod diagnostic_budget;
 
 /// Carrier park: drop print scratch stacks and counters.
 pub(crate) fn reset_carrier_tls() {

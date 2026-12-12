@@ -109,7 +109,8 @@ fn default_front_inlines_an_admitted_mapcar_callback() {
         print_value(&unsafe {
             /* SAFETY: NativeRun::Ok is a real Value's tagged bits */
             Value::from_bits(bits)
-        }),
+        })
+        .into_lisp_text(),
         "(2 42)"
     );
 }

@@ -352,7 +352,7 @@ fn run_cases_with_constant_pool(
         // Keep every row rooted while subsequent cases allocate or collect.
         ctx.set_variable("gnuop--rows", Value::list(rows.clone()));
     }
-    print_value(&Value::list(rows))
+    print_value(&Value::list(rows)).into_lisp_text()
 }
 
 fn constant_pool_builtin_matches_gnu(
@@ -572,7 +572,10 @@ fn overrides_only_affect_genuine_calls(mode: Mode) {
         }
     };
     ctx.set_variable("gnuop--override-result", result);
-    assert_eq!(print_value(&result), "(7 \"AB\" overridden)");
+    assert_eq!(
+        print_value(&result).into_lisp_text(),
+        "(7 \"AB\" overridden)"
+    );
     assert_eq!(
         ctx.eval_str("gnuop--override-calls").unwrap(),
         Value::make_int(1)
@@ -720,7 +723,11 @@ fn sink_cannot_call_advised_aset(
     let result = ctx
         .eval_str(SINK_OBSERVE)
         .expect("allocation after native return");
-    assert_eq!(print_value(&result), expected, "all_passes={all_passes}");
+    assert_eq!(
+        print_value(&result).into_lisp_text(),
+        expected,
+        "all_passes={all_passes}"
+    );
 }
 
 #[cfg(feature = "jit")]
@@ -806,7 +813,7 @@ fn primitive_insert_keeps_its_collecting_hooks(
     let result = ctx
         .eval_str(INSERT_OBSERVE)
         .expect("rooted live string survives primitive hooks");
-    assert_eq!(print_value(&result), expected, "{mode:?}");
+    assert_eq!(print_value(&result).into_lisp_text(), expected, "{mode:?}");
 }
 
 #[test]

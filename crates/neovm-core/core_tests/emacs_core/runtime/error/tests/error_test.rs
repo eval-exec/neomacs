@@ -20,7 +20,7 @@ fn list_prints_buffers_with_names_in_eval_context() -> Result<(), EvalError> {
     )?;
 
     assert_eq!(
-        print_value_with_eval(&eval, &value),
+        print_value_with_eval(&eval, &value).into_lisp_text(),
         "(#<buffer *scratch*> 1 1)"
     );
     assert_eq!(
@@ -43,7 +43,7 @@ fn eval_context_printer_renders_killed_buffer_handles() -> Result<(), EvalError>
     )?;
 
     assert_eq!(
-        print_value_with_eval(&eval, &value),
+        print_value_with_eval(&eval, &value).into_lisp_text(),
         "(args-out-of-range #<killed buffer> 0)"
     );
     assert_eq!(
@@ -68,7 +68,7 @@ fn diagnostic_flow_formatter_renders_signal_strings() {
     );
 
     assert_eq!(
-        format_flow_with_eval(&eval, &flow),
+        format_flow_with_eval(&eval, &flow).into_lisp_text(),
         r#"(file-missing ("Cannot open load file" "No such file or directory" "popweb"))"#
     );
 }
@@ -78,7 +78,7 @@ fn eval_context_printer_renders_mutex_handles_consistently() -> Result<(), EvalE
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
     let value = eval.eval_str(r#"(make-mutex "error-printer-mutex")"#)?;
-    let printed = print_value_with_eval(&eval, &value);
+    let printed = print_value_with_eval(&eval, &value).into_lisp_text();
 
     assert!(printed.starts_with("#<mutex "));
     assert_eq!(
@@ -97,7 +97,7 @@ fn eval_context_printer_renders_condvar_handles_consistently() -> Result<(), Eva
         r#"(let ((m (make-mutex "error-printer-mutex")))
            (make-condition-variable m "error-printer-condvar"))"#,
     )?;
-    let printed = print_value_with_eval(&eval, &value);
+    let printed = print_value_with_eval(&eval, &value).into_lisp_text();
 
     assert!(printed.starts_with("#<condvar "));
     assert_eq!(
@@ -113,7 +113,7 @@ fn eval_context_printer_renders_frame_window_handles_consistently() -> Result<()
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
     let value = eval.eval_str("(list (selected-frame) (selected-window))")?;
-    let printed = print_value_with_eval(&eval, &value);
+    let printed = print_value_with_eval(&eval, &value).into_lisp_text();
 
     assert!(printed.starts_with("(#<frame"));
     assert!(printed.contains("#<window"));
@@ -135,7 +135,7 @@ fn eval_context_printer_renders_window_handles_with_buffer_names() -> Result<(),
                (condition-case err (tty-type (selected-window)) (error err))
                (condition-case err (terminal-name (selected-window)) (error err)))",
     )?;
-    let printed = print_value_with_eval(&eval, &value);
+    let printed = print_value_with_eval(&eval, &value).into_lisp_text();
 
     assert!(printed.contains("on *scratch*>"));
     assert_eq!(
@@ -151,7 +151,7 @@ fn eval_context_printer_renders_terminal_thread_handles_consistently() -> Result
     crate::test_utils::init_test_tracing();
     let mut eval = crate::test_utils::new_context();
     let value = eval.eval_str("(list (car (terminal-list)) (current-thread))")?;
-    let printed = print_value_with_eval(&eval, &value);
+    let printed = print_value_with_eval(&eval, &value).into_lisp_text();
 
     assert!(printed.starts_with("(#<terminal"));
     assert!(printed.contains("#<thread"));
@@ -198,7 +198,10 @@ fn eval_context_printer_matches_gnu_backquote_shorthand_rules() {
         Value::symbol("`"),
         Value::list(vec![Value::symbol("a"), raw_unquote]),
     ]);
-    assert_eq!(print_value_with_eval(&eval, &nested), "`(a ,x)");
+    assert_eq!(
+        print_value_with_eval(&eval, &nested).into_lisp_text(),
+        "`(a ,x)"
+    );
     assert_eq!(
         String::from_utf8(print_value_bytes_with_eval(&eval, &nested)).unwrap(),
         "`(a ,x)"
@@ -212,7 +215,10 @@ fn eval_context_printer_handles_default_circular_vector_backreference() {
     let vector = Value::vector(vec![Value::NIL]);
     assert!(vector.set_vector_slot(0, vector));
 
-    assert_eq!(print_value_with_eval(&eval, &vector), "[#0]");
+    assert_eq!(
+        print_value_with_eval(&eval, &vector).into_lisp_text(),
+        "[#0]"
+    );
     assert_eq!(print_value_bytes_with_eval(&eval, &vector), b"[#0]");
 }
 
@@ -223,7 +229,10 @@ fn eval_context_printer_handles_default_circular_cons_backreference() {
     let cell = Value::cons(Value::NIL, Value::NIL);
     cell.set_cdr(cell);
 
-    assert_eq!(print_value_with_eval(&eval, &cell), "(nil . #0)");
+    assert_eq!(
+        print_value_with_eval(&eval, &cell).into_lisp_text(),
+        "(nil . #0)"
+    );
     assert_eq!(print_value_bytes_with_eval(&eval, &cell), b"(nil . #0)");
 }
 
@@ -409,7 +418,7 @@ fn in_flight_signal_payload_survives_a_collection() {
          unwinding (its cons is on the free list)"
     );
     assert_eq!(
-        print_value_with_eval(&eval, &super::make_signal_binding_value(sig)),
+        print_value_with_eval(&eval, &super::make_signal_binding_value(sig)).into_lisp_text(),
         "(error \"Malformed argument list\")"
     );
 }
@@ -435,7 +444,7 @@ fn condition_case_binding_value_survives_a_collection() {
     };
     let bound = super::make_signal_binding_value(sig);
     assert_eq!(
-        print_value_with_eval(&eval, &bound),
+        print_value_with_eval(&eval, &bound).into_lisp_text(),
         "(error \"Malformed argument list ends with\")"
     );
 }
@@ -485,7 +494,7 @@ fn in_flight_throw_payload_survives_a_collection() {
          unwinding (its cons is on the free list)"
     );
     assert_eq!(
-        print_value_with_eval(&eval, &thrown.value),
+        print_value_with_eval(&eval, &thrown.value).into_lisp_text(),
         "(\"thrown datum\")"
     );
 }
@@ -520,7 +529,7 @@ fn in_flight_thread_blocked_payload_survives_a_collection() {
          yield was still in flight"
     );
     assert_eq!(
-        print_value_with_eval(&eval, &blocked.remaining_forms),
+        print_value_with_eval(&eval, &blocked.remaining_forms).into_lisp_text(),
         "(\"remaining form\")"
     );
 }
@@ -559,7 +568,10 @@ fn eval_error_signal_payload_survives_a_collection() {
         "the EvalError payload was collected while the error was still in \
          flight at a boundary (its cons is on the free list)"
     );
-    assert_eq!(print_value_with_eval(&eval, &raw), "(\"boundary datum\")");
+    assert_eq!(
+        print_value_with_eval(&eval, &raw).into_lisp_text(),
+        "(\"boundary datum\")"
+    );
 }
 
 /// The throw half of the same boundary.
@@ -583,5 +595,8 @@ fn eval_error_uncaught_throw_payload_survives_a_collection() {
         "the EvalError uncaught-throw payload was collected while the error \
          was still in flight at a boundary"
     );
-    assert_eq!(print_value_with_eval(&eval, value), "(\"boundary thrown\")");
+    assert_eq!(
+        print_value_with_eval(&eval, value).into_lisp_text(),
+        "(\"boundary thrown\")"
+    );
 }

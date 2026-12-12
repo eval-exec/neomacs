@@ -50,11 +50,14 @@ fn lister(required: u32, optional: u32, rest: bool, hot: bool) -> ByteCodeFuncti
 
 fn outcome(r: Result<Value, Flow>) -> String {
     match r.kinded() {
-        Ok(v) => print_value(&v),
+        Ok(v) => print_value(&v).into_lisp_text(),
         Err(FlowKind::Signal(sig)) => format!(
             "signal {} {:?}",
             sig.symbol_name(),
-            sig.data.iter().map(print_value).collect::<Vec<_>>()
+            sig.data
+                .iter()
+                .map(|value| print_value(value).into_lisp_text())
+                .collect::<Vec<_>>()
         ),
         Err(other) => format!("{other:?}"),
     }
@@ -166,14 +169,15 @@ fn map_builtins_call_a_compiled_closure_through_apply1() {
             print_value(
                 &ev.eval_str("(mapcar 'apply1-test-lister '(1 2 3))")
                     .expect("mapcar")
-            ),
+            )
+            .into_lisp_text(),
             "((1) (2) (3))"
         );
         assert_eq!(
             print_value(
                 &ev.eval_str("(let ((n 0)) (mapc (lambda (x) (setq n (+ n (car (apply1-test-lister x))))) [1 2 3]) n)")
                     .expect("mapc")
-            ),
+            ).into_lisp_text(),
             "6"
         );
     }

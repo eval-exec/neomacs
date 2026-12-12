@@ -150,13 +150,16 @@ fn mode_line_fixed_safe_eval_keeps_bindings_and_live_function_cell() {
     ctx.set_variable("ttykey-k4-rooted-mode-line-form", form);
     let depth = ctx.specpdl().len();
     let result = mode_line_flow_policy::eval_form(&mut ctx, &form).expect("first safe eval");
-    assert_eq!(neovm_eval::emacs_core::print::print_value(&result), "(t t)");
+    assert_eq!(
+        neovm_eval::emacs_core::print::print_value(&result).into_lisp_text(),
+        "(t t)"
+    );
     assert_eq!(ctx.specpdl().len(), depth);
     ctx.eval_str("(fset 'eval (lambda (_form lexical) (list 'ttykey-k4-live-eval lexical inhibit-redisplay inhibit-quit)))")
         .expect("replace function cell after cache warmup");
     let result = mode_line_flow_policy::eval_form(&mut ctx, &form).expect("live safe eval");
     assert_eq!(
-        neovm_eval::emacs_core::print::print_value(&result),
+        neovm_eval::emacs_core::print::print_value(&result).into_lisp_text(),
         "(ttykey-k4-live-eval t t t)"
     );
     assert_eq!(ctx.specpdl().len(), depth);

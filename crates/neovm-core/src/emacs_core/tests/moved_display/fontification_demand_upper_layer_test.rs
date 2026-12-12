@@ -82,7 +82,10 @@ fn assert_resolved_truthy_demand_observation(setup: &str) {
             assert_eq!(outcome, RedisplayFontificationOutcome::Unchanged);
             let calls = eval.eval_str("ttykey-demand-calls").unwrap();
             assert!(calls.is_nil(), "fallback must suppress callbacks: {setup}");
-            observations.push((outcome, neovm_eval::emacs_core::print::print_value(&calls)));
+            observations.push((
+                outcome,
+                neovm_eval::emacs_core::print::print_value(&calls).into_lisp_text(),
+            ));
         }
         assert_eq!(observations[0], observations[1], "{mode:?}: {setup}");
     }
@@ -138,9 +141,12 @@ fn nil_islands_enter_only_gnu_stops_even_when_callbacks_leave_nil() {
             ensure_fontified_for_redisplay(&mut eval, buffer, 0, 10).unwrap()
         };
         assert_eq!(outcome, RedisplayFontificationOutcome::CallbacksUnchanged);
-        traces.push(neovm_eval::emacs_core::print::print_value(
-            &eval.eval_str("ttykey-demand-calls").unwrap(),
-        ));
+        traces.push(
+            neovm_eval::emacs_core::print::print_value(
+                &eval.eval_str("ttykey-demand-calls").unwrap(),
+            )
+            .into_lisp_text(),
+        );
     }
     assert_eq!(traces, vec!["(7 2)", "(7 2)"]);
 }
@@ -180,9 +186,12 @@ fn actual_error_and_switching_callbacks_are_observed_and_source_restoration_is_u
             };
             assert_eq!(outcome, RedisplayFontificationOutcome::Fontified);
             assert_eq!(eval.buffer_manager().current_buffer_id(), Some(saved));
-            traces.push(neovm_eval::emacs_core::print::print_value(
-                &eval.eval_str("ttykey-demand-calls").unwrap(),
-            ));
+            traces.push(
+                neovm_eval::emacs_core::print::print_value(
+                    &eval.eval_str("ttykey-demand-calls").unwrap(),
+                )
+                .into_lisp_text(),
+            );
         }
         assert_eq!(traces, vec!["(1 1)", "(1 1)"]);
     }
@@ -273,9 +282,12 @@ fn first_and_last_nil_stops_are_callbacks_and_eob_is_not_source_coverage() {
             ensure_fontified_for_redisplay(&mut eval, buffer, 0, i64::MAX).unwrap()
         };
         assert_eq!(outcome, RedisplayFontificationOutcome::CallbacksUnchanged);
-        traces.push(neovm_eval::emacs_core::print::print_value(
-            &eval.eval_str("ttykey-demand-calls").unwrap(),
-        ));
+        traces.push(
+            neovm_eval::emacs_core::print::print_value(
+                &eval.eval_str("ttykey-demand-calls").unwrap(),
+            )
+            .into_lisp_text(),
+        );
     }
     assert_eq!(traces, vec!["(10 1)", "(10 1)"]);
 }
@@ -320,9 +332,12 @@ fn local_nil_shadows_default_and_local_t_expands_default_without_observer_change
             ensure_fontified_for_redisplay(&mut eval, buffer, 0, 1).unwrap()
         };
         assert_eq!(outcome, RedisplayFontificationOutcome::CallbacksUnchanged);
-        traces.push(neovm_eval::emacs_core::print::print_value(
-            &eval.eval_str("ttykey-demand-calls").unwrap(),
-        ));
+        traces.push(
+            neovm_eval::emacs_core::print::print_value(
+                &eval.eval_str("ttykey-demand-calls").unwrap(),
+            )
+            .into_lisp_text(),
+        );
     }
     assert_eq!(traces, vec!["(1)", "(1)"]);
 }
@@ -342,7 +357,8 @@ fn observer_preserves_both_existing_explicit_boundary_modes() {
                 neovm_display::test_support::authority::ensure_fontified_for_redisplay_with_mode_for_test(&mut plain, source, 0, 10, mode).unwrap();
             let expected_calls = neovm_eval::emacs_core::print::print_value(
                 &plain.eval_str("ttykey-demand-calls").unwrap(),
-            );
+            )
+            .into_lisp_text();
             drop(plain);
             let (mut observed_ctx, source) = scene(&setup);
             let mut demand = RedisplayFontificationDemand::new();
@@ -359,7 +375,8 @@ fn observer_preserves_both_existing_explicit_boundary_modes() {
             assert_eq!(
                 neovm_eval::emacs_core::print::print_value(
                     &observed_ctx.eval_str("ttykey-demand-calls").unwrap()
-                ),
+                )
+                .into_lisp_text(),
                 expected_calls
             );
             let witness = demand.finish();
@@ -446,11 +463,13 @@ fn actual_source_killing_callback_preserves_legacy_outcome_and_never_no_demand()
             }
             let outcome = match result {
                 Ok(outcome) => format!("{outcome:?}"),
-                Err(flow) => neovm_eval::emacs_core::print::format_flow_with_eval(&mut eval, &flow),
+                Err(flow) => neovm_eval::emacs_core::print::format_flow_with_eval(&mut eval, &flow)
+                    .into_lisp_text(),
             };
             let calls = neovm_eval::emacs_core::print::print_value(
                 &eval.eval_str("ttykey-demand-calls").unwrap(),
-            );
+            )
+            .into_lisp_text();
             assert_eq!(calls, "(1)", "the real killing hook must run exactly once");
             observations.push((outcome, calls));
         }

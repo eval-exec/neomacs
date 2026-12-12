@@ -117,7 +117,7 @@ fn unused_step_finishes_only_after_actual_terminal(
         assert!(
             retained
                 .iter()
-                .any(|value| print_value(value) == "(\"step-root-only\" 73)")
+                .any(|value| print_value(value).into_lisp_text() == "(\"step-root-only\" 73)")
         );
     });
 }

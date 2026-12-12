@@ -165,10 +165,13 @@ fn parity(
     let eval::Outcome::Returned(value) = run.outcome else {
         panic!("reference array success")
     };
-    assert_eq!(print_value(&value.to_value()), print_value(&expected));
     assert_eq!(
-        print_value(&native(ctx, f, leaf, args)),
-        print_value(&expected)
+        print_value(&value.to_value()).into_lisp_text(),
+        print_value(&expected).into_lisp_text()
+    );
+    assert_eq!(
+        print_value(&native(ctx, f, leaf, args)).into_lisp_text(),
+        print_value(&expected).into_lisp_text()
     );
     assert_eq!(ctx.jit_root_stack_top, 0);
 }
@@ -188,8 +191,8 @@ fn observe_t1(ctx: &mut Context, f: &ByteCodeFunction, args: &[Value]) {
     let expected = tier0(ctx, f, args).unwrap();
     let _root = Roots::new(&[expected]);
     assert_eq!(
-        print_value(&native(ctx, f, &leaf, args)),
-        print_value(&expected)
+        print_value(&native(ctx, f, &leaf, args)).into_lisp_text(),
+        print_value(&expected).into_lisp_text()
     );
     assert!(
         f.jit_runtime().array_sites().is_some(),
@@ -244,7 +247,7 @@ fn signal_text(flow: &Flow) -> (String, String) {
     let signal = flow.as_signal().unwrap();
     (
         signal.symbol_name().to_owned(),
-        print_value(&Value::list(signal.data.clone())),
+        print_value(&Value::list(signal.data.clone())).into_lisp_text(),
     )
 }
 fn resumed(ctx: &mut Context, f: &ByteCodeFunction, exit: &DeoptResume) -> Result<Value, Flow> {
@@ -386,8 +389,9 @@ fn opt_range_native_actual_vector_record_arefs_elide_current_bounds_and_keep_err
                 print_value(&unsafe {
                     /* SAFETY: NativeRun::Ok is a real Value's tagged bits */
                     Value::from_bits(bits)
-                }),
-                print_value(expected.as_ref().unwrap())
+                })
+                .into_lisp_text(),
+                print_value(expected.as_ref().unwrap()).into_lisp_text()
             ),
             other => panic!("baseline Aref outcome must be its ordinary success/signal: {other:?}"),
         }
@@ -405,7 +409,12 @@ fn opt_range_native_actual_vector_record_arefs_elide_current_bounds_and_keep_err
         );
         let actual = resumed(&mut ctx, &f, &exit);
         match (actual, expected) {
-            (Ok(a), Ok(b)) => assert_eq!(print_value(&a), print_value(&b)),
+            (Ok(a), Ok(b)) => {
+                assert_eq!(
+                    print_value(&a).into_lisp_text(),
+                    print_value(&b).into_lisp_text()
+                )
+            }
             (Err(a), Err(b)) => assert_eq!(signal_text(&a), signal_text(&b)),
             _ => panic!("GNU signal/success preserved"),
         }
@@ -533,7 +542,7 @@ fn opt_range_native_array_alias_call_and_join_keep_current_owner_checks() {
             let array = Value::vector(vec![Value::fixnum(13), Value::fixnum(23)]);
             let _root = Roots::new(&[array]);
             let args = [array, new, selector];
-            let expected = print_value(&tier0(&mut ctx, &f, &args).unwrap());
+            let expected = print_value(&tier0(&mut ctx, &f, &args).unwrap()).into_lisp_text();
             for mode in 0..2 {
                 // reference and native need fresh mutated objects
                 let array = Value::vector(vec![Value::fixnum(13), Value::fixnum(23)]);
@@ -556,7 +565,7 @@ fn opt_range_native_array_alias_call_and_join_keep_current_owner_checks() {
                 } else {
                     native(&mut ctx, &f, &baseline, &args)
                 };
-                assert_eq!(print_value(&actual), expected);
+                assert_eq!(print_value(&actual).into_lisp_text(), expected);
             }
         }
         let observed = Value::vector(vec![Value::fixnum(13), Value::fixnum(23)]);
@@ -567,7 +576,8 @@ fn opt_range_native_array_alias_call_and_join_keep_current_owner_checks() {
         for selector in [Value::NIL, Value::T] {
             let array = Value::vector(vec![Value::fixnum(13), Value::fixnum(23)]);
             let _root = Roots::new(&[array]);
-            let expected = print_value(&tier0(&mut ctx, &f, &[array, new, selector]).unwrap());
+            let expected = print_value(&tier0(&mut ctx, &f, &[array, new, selector]).unwrap())
+                .into_lisp_text();
             let array = Value::vector(vec![Value::fixnum(13), Value::fixnum(23)]);
             let _root = Roots::new(&[array]);
             let args = [array, new, selector];
@@ -583,11 +593,12 @@ fn opt_range_native_array_alias_call_and_join_keep_current_owner_checks() {
             let eval::Outcome::Returned(value) = run.outcome else {
                 panic!("candidate reference array success")
             };
-            assert_eq!(print_value(&value.to_value()), expected);
+            assert_eq!(print_value(&value.to_value()).into_lisp_text(), expected);
             let array = Value::vector(vec![Value::fixnum(13), Value::fixnum(23)]);
             let _root = Roots::new(&[array]);
             assert_eq!(
-                print_value(&native(&mut ctx, &f, &optimized, &[array, new, selector])),
+                print_value(&native(&mut ctx, &f, &optimized, &[array, new, selector]))
+                    .into_lisp_text(),
                 expected
             );
         }
@@ -728,8 +739,8 @@ fn opt_range_native_array_singleton_shape_guard_preserves_exact_word_identity() 
     let expected = tier0(&mut ctx, &source, &[expected_array]).unwrap();
     let _root = Roots::new(&[expected]);
     assert_eq!(
-        print_value(&matching_value.to_value()),
-        print_value(&expected)
+        print_value(&matching_value.to_value()).into_lisp_text(),
+        print_value(&expected).into_lisp_text()
     );
     let rejected = eval::evaluate(
         &after,
@@ -770,8 +781,8 @@ fn opt_range_native_array_singleton_shape_guard_preserves_exact_word_identity() 
     };
     assert_eq!(selected.selected_tier(), SelectedTier::Opt);
     assert_eq!(
-        print_value(&native(&mut ctx, &source, &selected, &[expected_array])),
-        print_value(&expected)
+        print_value(&native(&mut ctx, &source, &selected, &[expected_array])).into_lisp_text(),
+        print_value(&expected).into_lisp_text()
     );
     let NativeRun::DeoptAt(native_exit) = (unsafe {
         selected.call_consts(
@@ -793,8 +804,8 @@ fn opt_range_native_array_singleton_shape_guard_preserves_exact_word_identity() 
         reference_exit.stack
     );
     assert_eq!(
-        print_value(&resumed(&mut ctx, &source, &native_exit).unwrap()),
-        print_value(&tier0(&mut ctx, &source, &[distinct_array]).unwrap())
+        print_value(&resumed(&mut ctx, &source, &native_exit).unwrap()).into_lisp_text(),
+        print_value(&tier0(&mut ctx, &source, &[distinct_array]).unwrap()).into_lisp_text()
     );
     assert_eq!(ctx.jit_root_stack_top, 0);
 }

@@ -137,7 +137,10 @@ fn child_initial_text_columns_include_explicit_fringe_and_border_chrome() {
     "#,
         )
         .unwrap();
-    assert_eq!(result.to_string(), "(40 320 344)");
+    assert_eq!(
+        neovm_eval::emacs_core::print::print_value(&result).into_lisp_text(),
+        "(40 320 344)"
+    );
     assert!(
         realized.borrow().is_empty(),
         "child must not create a top-level native window"

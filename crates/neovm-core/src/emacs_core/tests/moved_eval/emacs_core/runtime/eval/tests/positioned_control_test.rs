@@ -33,7 +33,7 @@ fn issue554_catch_tags_use_throw_time_symbol_policy() {
     ] {
         let mut ctx = bare_context();
         assert_eq!(
-            print_value(&ctx.eval_str(form).expect("catch EQ")),
+            print_value(&ctx.eval_str(form).expect("catch EQ")).into_lisp_text(),
             expected,
             "{form}"
         );

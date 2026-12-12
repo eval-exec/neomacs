@@ -48,7 +48,10 @@ fn flow_text(flow: neovm_value::error::Flow) -> String {
         neovm_value::error::FlowKind::Signal(sig) => format!(
             "signal {} {:?}",
             sig.symbol_name(),
-            sig.data.iter().map(print_value).collect::<Vec<_>>()
+            sig.data
+                .iter()
+                .map(|value| print_value(value).into_lisp_text())
+                .collect::<Vec<_>>()
         ),
         other => format!("{other:?}"),
     }
@@ -57,7 +60,7 @@ fn flow_text(flow: neovm_value::error::Flow) -> String {
 fn interpret(eval: &mut Context, f: &ByteCodeFunction, args: Vec<Value>) -> String {
     let mut vm = Vm::from_context(eval);
     match vm.execute(f, args) {
-        Ok(v) => print_value(&v),
+        Ok(v) => print_value(&v).into_lisp_text(),
         Err(flow) => flow_text(flow),
     }
 }
@@ -67,7 +70,8 @@ fn native(ctx_ptr: *mut u8, leaf: &CompiledLeaf, args: &[Value], what: &str) -> 
         NativeRun::Ok(bits) => print_value(&unsafe {
             /* SAFETY: NativeRun::Ok is a real Value's tagged bits */
             Value::from_bits(bits)
-        }),
+        })
+        .into_lisp_text(),
         NativeRun::Signal => flow_text(take_pending_flow().expect("flow stashed")),
         other => panic!("{what} must not leave native code: {other:?}"),
     }
@@ -289,7 +293,7 @@ fn trampolines_call_their_spec_bodies() {
         let (mut cases, mut fast_answers, mut fast_declines) = (0u64, 0u64, 0u64);
         let mut check = |args: &[Value], what: &str| {
             let want = match spec.entry.call(&eval, args) {
-                Ok(value) => print_value(&value),
+                Ok(value) => print_value(&value).into_lisp_text(),
                 Err(LeafExit::Signal(flow)) => flow_text(flow),
                 Err(LeafExit::Generic) => panic!("{what}: an opcode leaf must not decline"),
             };
@@ -298,7 +302,11 @@ fn trampolines_call_their_spec_bodies() {
                 padded[..args.len()].copy_from_slice(args);
                 match fast(&eval, &padded) {
                     Some(value) => {
-                        assert_eq!(print_value(&value), want, "{what}: declared fast half");
+                        assert_eq!(
+                            print_value(&value).into_lisp_text(),
+                            want,
+                            "{what}: declared fast half"
+                        );
                         fast_answers += 1;
                     }
                     None => fast_declines += 1,
@@ -372,7 +380,11 @@ fn trampolines_call_their_spec_bodies() {
     let mut cases = 0;
     for &list in &lists {
         for &n in &counts {
-            let what = format!("(nth {} {})", print_value(&n), print_value(&list));
+            let what = format!(
+                "(nth {} {})",
+                print_value(&n).as_lisp_text(),
+                print_value(&list).as_lisp_text()
+            );
             let declared = body(&eval, n, list);
             if let Some(value) = fast(&eval, &[n, list, Value::NIL, Value::NIL]) {
                 assert!(
@@ -381,7 +393,7 @@ fn trampolines_call_their_spec_bodies() {
                 );
             }
             let expected = match declared {
-                Ok(value) => print_value(&value),
+                Ok(value) => print_value(&value).into_lisp_text(),
                 Err(LeafExit::Signal(flow)) => flow_text(flow),
                 Err(LeafExit::Generic) => panic!("{what}: nth has no generic bounce"),
             };
@@ -438,7 +450,8 @@ fn leaf_signals_are_caught_by_a_leaf_local_handler() {
                     print_value(&unsafe {
                         /* SAFETY: NativeRun::Ok is a real Value's tagged bits */
                         Value::from_bits(bits)
-                    }),
+                    })
+                    .into_lisp_text(),
                     want,
                     "{op:?}"
                 )
@@ -689,14 +702,14 @@ fn a_leaf_signal_runs_under_the_builtins_frame() {
         let args: Vec<Value> =
             [Value::fixnum(1), Value::fixnum(5), Value::symbol("d")][..nargs].to_vec();
         let want = interpret(&mut ev, &f, args.clone());
-        let want_probe = print_value(&ev.eval_str("leaf-seen").expect("probe"));
+        let want_probe = print_value(&ev.eval_str("leaf-seen").expect("probe")).into_lisp_text();
         ev.eval_str("(setq leaf-seen 'no-signal)").expect("reset");
         let specpdl = ev.specpdl.len();
         let runs0 = leaf_trampoline_calls(LeafId::Gethash);
         let got = native(ctx_ptr, &leaf, &args, "gethash");
         assert_eq!(got, want);
         assert_eq!(got, "signal wrong-type-argument [\"hash-table-p\", \"5\"]");
-        let got_probe = print_value(&ev.eval_str("leaf-seen").expect("probe"));
+        let got_probe = print_value(&ev.eval_str("leaf-seen").expect("probe")).into_lisp_text();
         assert_eq!(got_probe, want_probe, "the hook saw the same frame");
         assert!(got_probe.starts_with("(frame 1 5"), "{got_probe}");
         assert_eq!(ev.specpdl.len(), specpdl, "the lazy frame was popped");
@@ -998,8 +1011,8 @@ fn buffer_local_value_bcall_sites_match_the_protocol_call() {
             for &b in &buffers {
                 let what = format!(
                     "(buffer-local-value {} {}) in {current:?}",
-                    print_value(&v),
-                    print_value(&b)
+                    print_value(&v).into_lisp_text(),
+                    print_value(&b).into_lisp_text()
                 );
                 let want = interpret(&mut ev, &f, vec![v, b]);
                 assert_eq!(native(ctx_ptr, &leaf, &[v, b], &what), want, "{what}");

@@ -102,7 +102,7 @@ fn hosted_input_world() -> crate::Context {
 
 fn eval(context: &mut crate::Context, form: &str) -> String {
     match context.eval_str(form) {
-        Ok(value) => print_value(&value),
+        Ok(value) => print_value(&value).into_lisp_text(),
         Err(error) => format!("ERR {error:?}"),
     }
 }

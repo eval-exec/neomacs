@@ -46,7 +46,7 @@ fn ordered_direct_fixture_preparation_preserves_effects_gc_and_error_roots() {
     )
     .expect("ordered fixture");
     assert_eq!(
-        crate::emacs_core::print::print_value(&result),
+        crate::emacs_core::print::print_value(&result).into_lisp_text(),
         "(17 (\"future parsed form survives GC\"))"
     );
     assert_eq!(ev.specpdl().len(), roots0, "success restores loader roots");
@@ -382,7 +382,7 @@ fn run_in_with(
             let cold0 = direct_cold_exits_for_test();
             let framed0 = direct_framed_calls_for_test();
             let out = match ev.eval_str(observe) {
-                Ok(v) => crate::emacs_core::print::print_value(&v),
+                Ok(v) => crate::emacs_core::print::print_value(&v).into_lisp_text(),
                 Err(e) => format!("escaped {e:?}"),
             };
             let shim_calls = neovm_eval::test_support::spec_call_count_for_test() - calls0;
@@ -667,7 +667,7 @@ fn a_cross_thread_quit_request_stops_a_direct_recursion() {
       (progn (dotimes (_ 10000000) (neovm--dcqa-rec 3000)) 'never-quit)
     (quit 'quit)))"#,
                     )
-                    .map(|v| crate::emacs_core::print::print_value(&v))
+                    .map(|v| crate::emacs_core::print::print_value(&v).into_lisp_text())
                     .map_err(|e| format!("{e:?}"));
                 raiser.join().expect("raiser");
                 assert_eq!(ev.depth_for_test(), depth0);

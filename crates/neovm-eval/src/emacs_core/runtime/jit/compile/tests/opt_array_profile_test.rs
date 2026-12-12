@@ -96,7 +96,7 @@ fn source() -> ByteCodeFunction {
 fn expected(ctx: &mut Context, f: &ByteCodeFunction, args: &[Value]) -> String {
     let mut vm = Vm::from_context(ctx);
     vm.force_interpreter_only_for_test();
-    print_value(&vm.execute(f, args.to_vec()).unwrap())
+    print_value(&vm.execute(f, args.to_vec()).unwrap()).into_lisp_text()
 }
 fn t1(ctx: &Context, f: &ByteCodeFunction) -> CompiledLeaf {
     compile_bytecode_function_requested(
@@ -125,6 +125,7 @@ fn native(ctx: &mut Context, f: &ByteCodeFunction, leaf: &CompiledLeaf, arg: Val
         /* SAFETY: NativeRun::Ok is a real Value's tagged bits */
         Value::from_bits(bits)
     })
+    .into_lisp_text()
 }
 
 #[test]
@@ -283,7 +284,8 @@ fn opt_array_native_kind_transition_rearms_stable_version_but_samples_do_not() {
             print_value(&unsafe {
                 /* SAFETY: the compiled-call Ok word is a real Value's tagged bits */
                 Value::from_bits(bits)
-            }),
+            })
+            .into_lisp_text(),
             answer
         );
     };
@@ -376,7 +378,8 @@ fn opt_array_native_observed_dynamic_arefs_upgrade_and_serve_normal_entries() {
             print_value(&unsafe {
                 /* SAFETY: the compiled-call Ok word is a real Value's tagged bits */
                 Value::from_bits(bits)
-            }),
+            })
+            .into_lisp_text(),
             answer
         );
     }
@@ -421,7 +424,8 @@ fn opt_array_native_observed_dynamic_arefs_upgrade_and_serve_normal_entries() {
             print_value(&unsafe {
                 /* SAFETY: the compiled-call Ok word is a real Value's tagged bits */
                 Value::from_bits(bits)
-            }),
+            })
+            .into_lisp_text(),
             answer
         );
     }

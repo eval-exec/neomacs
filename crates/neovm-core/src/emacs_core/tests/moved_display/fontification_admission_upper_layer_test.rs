@@ -27,7 +27,8 @@ fn nonmarking_and_signaling_fontifiers_remain_lisp_boundaries() {
         assert_eq!(
             neovm_eval::emacs_core::print::print_value(
                 &eval.eval_str("fontification-test-calls").unwrap()
-            ),
+            )
+            .into_lisp_text(),
             "(1)"
         );
     }

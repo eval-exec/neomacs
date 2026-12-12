@@ -29,6 +29,7 @@ pub(crate) trait OpDisasmExt {
 /// GNU `prin1` of a constant with `print-escape-newlines` bound (disass.el:290).
 pub(crate) fn disasm_value_text(value: &neovm_value::value::Value) -> String {
     crate::emacs_core::print::print_value_with_options(value, disasm_print_options())
+        .into_lisp_text()
 }
 
 /// GNU `disassemble-recursive-indent` (disass.el:51).
@@ -93,9 +94,9 @@ fn jump_table_text(table: &neovm_value::value::LispHashTable) -> String {
         first = false;
         out.push_str(&hash_key_text(key));
         out.push(' ');
-        out.push_str(&crate::emacs_core::print::print_value_with_options(
-            target, options,
-        ));
+        out.push_str(
+            crate::emacs_core::print::print_value_with_options(target, options).as_lisp_text(),
+        );
     }
     out.push_str(")>");
     out

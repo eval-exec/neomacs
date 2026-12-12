@@ -93,7 +93,7 @@ fn eval_printed(ctx: &mut Context, src: &str) -> String {
     let value = ctx
         .eval_str(src)
         .unwrap_or_else(|error| panic!("eval failed for `{src}`: {error:?}"));
-    crate::emacs_core::print::print_value(&value)
+    crate::emacs_core::print::print_value(&value).into_lisp_text()
 }
 
 /// The default dispatch is Green (S3a), and since C4c a hosted world starts

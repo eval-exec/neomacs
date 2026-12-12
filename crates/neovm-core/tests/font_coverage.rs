@@ -66,7 +66,10 @@ fn lisp_reports_known_coverage_and_deferred_entity_checks() {
               (font-has-char-p font ?C)))"#,
         )
         .unwrap();
-    assert_eq!(format!("{result}"), "(t t nil nil)");
+    assert_eq!(
+        neovm_core::emacs_core::print_value(&result).into_lisp_text(),
+        "(t t nil nil)"
+    );
 }
 
 #[test]
@@ -85,7 +88,7 @@ fn font_coverage_validates_full_emacs_character_and_frame_domains() {
         )
         .unwrap();
     assert_eq!(
-        format!("{result}"),
+        neovm_core::emacs_core::print_value(&result).into_lisp_text(),
         "((nil nil nil) ((characterp -1) (characterp 4194304) (characterp 4294967361) (characterp 65.0) (characterp nil)) (framep 1))"
     );
 }

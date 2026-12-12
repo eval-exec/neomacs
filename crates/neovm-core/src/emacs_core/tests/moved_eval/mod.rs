@@ -43,6 +43,14 @@ mod emacs_core_runtime_eval_tests_quit_regression_test_rs;
 mod emacs_core_runtime_eval_tests_eval_test_rs;
 
 #[cfg(test)]
+#[path = "emacs_core/runtime/eval/tests/closure_log_bound_test.rs"]
+mod closure_log_bound_test;
+
+#[cfg(test)]
+#[path = "emacs_core/runtime/eval/tests/command_error_log_bound_test.rs"]
+mod command_error_log_bound_test;
+
+#[cfg(test)]
 #[path = "emacs_core/lisp/load/tests/stale_bytecode_test.rs"]
 mod emacs_core_lisp_load_tests_stale_bytecode_test_rs;
 

@@ -89,7 +89,10 @@ fn residue_frames(ev: &Context, spec0: usize, callees: &[Value]) -> Vec<String> 
                 panic!("a {nargs}-argument native frame still reads its caller's dead slot")
             }
             SpecBinding::Backtrace1 { function, arg, .. } if ours(function) => {
-                frames.push(format!("({})", crate::emacs_core::print::print_value(arg)));
+                frames.push(format!(
+                    "({})",
+                    crate::emacs_core::print::print_value(arg).as_lisp_text()
+                ));
             }
             SpecBinding::Backtrace2 {
                 function,
@@ -97,8 +100,8 @@ fn residue_frames(ev: &Context, spec0: usize, callees: &[Value]) -> Vec<String> 
                 arg1,
             } if ours(function) => frames.push(format!(
                 "({} {})",
-                crate::emacs_core::print::print_value(arg0),
-                crate::emacs_core::print::print_value(arg1)
+                crate::emacs_core::print::print_value(arg0).into_lisp_text(),
+                crate::emacs_core::print::print_value(arg1).into_lisp_text()
             )),
             SpecBinding::Backtrace { function, .. } if ours(function) => {
                 frames.push("function-only".to_string());
@@ -239,7 +242,7 @@ fn contained_panic_detaches_native_frames_before_the_caller_exits() {
                     (false, _) => "(nil)",
                 };
                 assert_eq!(
-                    crate::emacs_core::print::print_value(&seen),
+                    crate::emacs_core::print::print_value(&seen).into_lisp_text(),
                     want_seen,
                     "{case}: the walk reads the detached frame"
                 );
@@ -321,7 +324,7 @@ fn a_leaked_cleanup_after_a_contained_panic_reads_only_detached_frames() {
             let seen = ev.eval_str("neo-detach-seen").expect("witness");
             let want = if nargs == 2 { "((41 42))" } else { "(nil)" };
             assert_eq!(
-                crate::emacs_core::print::print_value(&seen),
+                crate::emacs_core::print::print_value(&seen).into_lisp_text(),
                 want,
                 "{case}: the cleanup saw the caller's frame, detached"
             );
@@ -412,7 +415,7 @@ fn apply_native_callee_frame_owns_its_spread_arguments() {
             .funcall_general_untraced(caller, vec![callee, list])
             .expect("apply");
         assert_eq!(
-            crate::emacs_core::print::print_value(&got),
+            crate::emacs_core::print::print_value(&got).into_lisp_text(),
             format!("({})", want.join(" ")),
             "{nargs} arguments"
         );

@@ -59,7 +59,10 @@ fn flow_text(flow: neovm_value::error::Flow) -> String {
         neovm_value::error::FlowKind::Signal(sig) => format!(
             "signal {} {:?}",
             sig.symbol_name(),
-            sig.data.iter().map(print_value).collect::<Vec<_>>()
+            sig.data
+                .iter()
+                .map(|value| print_value(value).into_lisp_text())
+                .collect::<Vec<_>>()
         ),
         other => format!("{other:?}"),
     }
@@ -71,19 +74,19 @@ fn describe(value: Value) -> String {
     match value.as_lisp_string() {
         Some(s) => format!(
             "{} multibyte={} chars={} bytes={}",
-            print_value(&value),
+            print_value(&value).into_lisp_text(),
             s.is_multibyte(),
             s.schars(),
             s.sbytes()
         ),
-        None => print_value(&value),
+        None => print_value(&value).into_lisp_text(),
     }
 }
 
 fn interpret(eval: &mut Context, f: &ByteCodeFunction, args: Vec<Value>) -> String {
     let mut vm = Vm::from_context(eval);
     match vm.execute(f, args) {
-        Ok(v) => print_value(&v),
+        Ok(v) => print_value(&v).into_lisp_text(),
         Err(flow) => flow_text(flow),
     }
 }
@@ -93,7 +96,8 @@ fn native(ctx_ptr: *mut u8, leaf: &CompiledLeaf, args: &[Value], what: &str) -> 
         NativeRun::Ok(bits) => print_value(&unsafe {
             /* SAFETY: NativeRun::Ok is a real Value's tagged bits */
             Value::from_bits(bits)
-        }),
+        })
+        .into_lisp_text(),
         NativeRun::Signal => flow_text(take_pending_flow().expect("flow stashed")),
         other => panic!("{what} must not leave native code: {other:?}"),
     }
@@ -291,10 +295,13 @@ fn a_redefined_aset_is_ignored_by_compiled_opcodes() {
         "aset opcode after redefinition",
     );
     assert_eq!(got, want);
-    assert_eq!(print_value(&v2), print_value(&v1));
-    assert_eq!(print_value(&v2), "[0 5]");
     assert_eq!(
-        print_value(&eval.eval_str("ashim-calls").expect("calls")),
+        print_value(&v2).into_lisp_text(),
+        print_value(&v1).into_lisp_text()
+    );
+    assert_eq!(print_value(&v2).into_lisp_text(), "[0 5]");
+    assert_eq!(
+        print_value(&eval.eval_str("ashim-calls").expect("calls")).into_lisp_text(),
         "0"
     );
     // A signal in the replacement cannot affect the primitive opcode.
@@ -310,7 +317,7 @@ fn a_redefined_aset_is_ignored_by_compiled_opcodes() {
         ),
         "1"
     );
-    assert_eq!(print_value(&v3), "[1 0]");
+    assert_eq!(print_value(&v3).into_lisp_text(), "[1 0]");
     eval.eval_str("(fset 'aset ashim-orig)").expect("restore");
 }
 
@@ -345,7 +352,8 @@ fn array_signals_are_caught_by_a_leaf_local_handler() {
                 print_value(&unsafe {
                     /* SAFETY: NativeRun::Ok is a real Value's tagged bits */
                     Value::from_bits(bits)
-                }),
+                })
+                .into_lisp_text(),
                 "(caught (args-out-of-range [7 8] 9))",
                 "{op:?}"
             ),
@@ -356,7 +364,8 @@ fn array_signals_are_caught_by_a_leaf_local_handler() {
                 print_value(&unsafe {
                     /* SAFETY: NativeRun::Ok is a real Value's tagged bits */
                     Value::from_bits(bits)
-                }),
+                })
+                .into_lisp_text(),
                 if extra.is_some() { "1" } else { "8" },
                 "{op:?}"
             ),
@@ -436,7 +445,7 @@ fn array_site_edges_keep_the_residual_alive() {
                     NativeRun::Ok(bits) => check(bits, "Aset ignores collecting replacement"),
                     other => panic!("primitive opcode must run natively, got {other:?}"),
                 }
-                assert_eq!(print_value(&v), "[0 1]");
+                assert_eq!(print_value(&v).into_lisp_text(), "[0 1]");
             }
             assert_eq!(
                 eval.eval_str("ashim-calls2").expect("calls"),
@@ -600,7 +609,9 @@ fn record_type_of_is_gnus_record_arm() {
     ] {
         let value = eval.eval_str(src).expect("value");
         assert_eq!(
-            record_type_of(value).map(|v| print_value(&v)).as_deref(),
+            record_type_of(value)
+                .map(|v| print_value(&v).into_lisp_text())
+                .as_deref(),
             want,
             "{src}"
         );
@@ -664,7 +675,7 @@ fn a_later_call_site_roots_what_only_the_aset_fallback_stored() {
             }
             other => panic!("must run natively, got {other:?}"),
         }
-        assert_eq!(print_value(&v), "[7 0]");
+        assert_eq!(print_value(&v).into_lisp_text(), "[7 0]");
     }
 }
 
@@ -687,7 +698,7 @@ fn a_warmed_aset_ignores_a_later_redefinition_and_its_undoing() {
     };
     assert_eq!(run(v, 1), "1");
     assert_eq!(run(v, 2), "2");
-    assert_eq!(print_value(&v), "[0 2]");
+    assert_eq!(print_value(&v).into_lisp_text(), "[0 2]");
     eval.eval_str(
         "(progn
            (defvar ashim-warm-orig (symbol-function 'aset))
@@ -695,11 +706,11 @@ fn a_warmed_aset_ignores_a_later_redefinition_and_its_undoing() {
     )
     .expect("redefine");
     assert_eq!(run(v, 3), "3");
-    assert_eq!(print_value(&v), "[0 3]");
+    assert_eq!(print_value(&v).into_lisp_text(), "[0 3]");
     eval.eval_str("(fset 'aset ashim-warm-orig)")
         .expect("restore");
     assert_eq!(run(v, 4), "4");
-    assert_eq!(print_value(&v), "[0 4]");
+    assert_eq!(print_value(&v).into_lisp_text(), "[0 4]");
 }
 
 /// `(lambda (n l) (nth n l))`
@@ -766,7 +777,8 @@ fn byte_code_nth_reports_the_tail_it_stops_at() {
             &eval
                 .eval_str("(condition-case e (nth 2 '(a . b)) (error e))")
                 .expect("nth function")
-        ),
+        )
+        .into_lisp_text(),
         "(wrong-type-argument listp (a . b))"
     );
 }
@@ -850,7 +862,8 @@ fn byte_code_elt_reports_the_tail_it_stops_at() {
             &eval
                 .eval_str("(condition-case e (elt '(a . b) 2) (error e))")
                 .expect("elt function")
-        ),
+        )
+        .into_lisp_text(),
         "(wrong-type-argument listp (a . b))"
     );
 }
@@ -1175,9 +1188,9 @@ fn a_redefined_aset_is_ignored_by_an_inline_string_site() {
         0,
         "function-cell replacement does not send an opcode to the shim"
     );
-    assert_eq!(print_value(&s), "\"BB\"");
+    assert_eq!(print_value(&s).into_lisp_text(), "\"BB\"");
     assert_eq!(
-        print_value(&eval.eval_str("strshim-calls").expect("calls")),
+        print_value(&eval.eval_str("strshim-calls").expect("calls")).into_lisp_text(),
         "0"
     );
     eval.eval_str("(fset 'aset strshim-orig)").expect("restore");

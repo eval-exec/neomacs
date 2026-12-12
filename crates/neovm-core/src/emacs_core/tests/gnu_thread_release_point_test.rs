@@ -300,7 +300,7 @@ fn sim_printed(form: &str) -> String {
     let value = eval
         .eval_str(form)
         .unwrap_or_else(|flow| panic!("Neomacs rejected the GNU oracle form: {flow:?}"));
-    crate::emacs_core::print::print_value(&value)
+    crate::emacs_core::print::print_value(&value).into_lisp_text()
 }
 
 fn green_printed(form: &str) -> String {
@@ -309,7 +309,7 @@ fn green_printed(form: &str) -> String {
     let value = eval
         .eval_str(form)
         .unwrap_or_else(|flow| panic!("Neomacs Green rejected the GNU oracle form: {flow:?}"));
-    crate::emacs_core::print::print_value(&value)
+    crate::emacs_core::print::print_value(&value).into_lisp_text()
 }
 
 // ---------------------------------------------------------------------------

@@ -4,7 +4,7 @@ use super::*;
 use crate::emacs_core::print_value;
 
 fn printed(ctx: &mut Context, form: &str) -> String {
-    print_value(&ctx.eval_str(form).expect("C5 serial audit Lisp form"))
+    print_value(&ctx.eval_str(form).expect("C5 serial audit Lisp form")).into_lisp_text()
 }
 
 fn audit(scenario: Scenario) {

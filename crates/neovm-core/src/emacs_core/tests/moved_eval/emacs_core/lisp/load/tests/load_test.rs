@@ -10,6 +10,7 @@ use crate::emacs_core::load_boot::{
 };
 use crate::emacs_core::print::map_flow;
 use crate::host_input::HostInputPublisher;
+use crate::test_utils::LispValuePrint as _;
 use crate::test_utils::*;
 use crate::window::{DisplayFrameExt, DisplayFrameManagerExt};
 use neovm_edit::emacs_core::edit_host::EditHost;
@@ -139,7 +140,10 @@ fn load_error_formatting_handles_raw_unibyte_signal_names() {
     let error = EvalError::signal(symbol, Vec::new(), None);
 
     assert_eq!(format_load_form_error(&error), r"(\xFF nil)");
-    assert_eq!(format_eval_error_in_state(&eval, &error), r"(\xFF nil)");
+    assert_eq!(
+        format_eval_error_in_state(&eval, &error).into_lisp_text(),
+        r"(\xFF nil)"
+    );
 }
 
 fn isolated_runtime_bootstrap_eval() -> Context {
@@ -1307,7 +1311,7 @@ fn bindings_split_source_survives_gc_stress_after_help_runtime() {
         ";;; bindings-prefix-subset.el --- focused bootstrap slice -*- lexical-binding: t; -*-\n\n{}\n",
         forms[..split_at]
             .iter()
-            .map(crate::emacs_core::print::print_value)
+            .map(|form| crate::emacs_core::print::print_value(form).into_lisp_text())
             .collect::<Vec<_>>()
             .join("\n\n")
     );
@@ -1315,7 +1319,7 @@ fn bindings_split_source_survives_gc_stress_after_help_runtime() {
         ";;; bindings-tail-subset.el --- focused bootstrap slice -*- lexical-binding: t; -*-\n\n{}\n",
         forms[split_at..]
             .iter()
-            .map(crate::emacs_core::print::print_value)
+            .map(|form| crate::emacs_core::print::print_value(form).into_lisp_text())
             .collect::<Vec<_>>()
             .join("\n\n")
     );
@@ -2109,11 +2113,14 @@ fn format_eval_error(eval: &Context, err: &EvalError) -> String {
                 &Value::list(items),
                 &eval.edit.buffers,
             )
+            .into_lisp_text()
         }
         EvalError::UncaughtThrow { tag, value, .. } => format!(
             "(throw {} {})",
-            crate::emacs_core::print::print_value_with_buffers(tag, &eval.edit.buffers),
-            crate::emacs_core::print::print_value_with_buffers(value, &eval.edit.buffers),
+            crate::emacs_core::print::print_value_with_buffers(tag, &eval.edit.buffers)
+                .as_lisp_text(),
+            crate::emacs_core::print::print_value_with_buffers(value, &eval.edit.buffers)
+                .as_lisp_text(),
         ),
         EvalError::Shutdown(request) => format!("(kill-emacs {})", request.exit_code),
     }
@@ -3446,11 +3453,12 @@ fn bootstrap_runtime_source_preload_retires_window_sequences_without_reusing_ide
             "OK (nil nil)"
         );
         assert_eq!(
-            crate::emacs_core::print_value_with_eval(&eval, &retired),
+            crate::emacs_core::print_value_with_eval(&eval, &retired).into_lisp_text(),
             "#<window 0>"
         );
         assert_eq!(
-            crate::emacs_core::print_value_with_eval(&eval, &Value::make_window(root.0)),
+            crate::emacs_core::print_value_with_eval(&eval, &Value::make_window(root.0))
+                .into_lisp_text(),
             "#<window 1 on *scratch*>"
         );
         assert_eq!(
@@ -4204,7 +4212,7 @@ fn bootstrap_runtime_rejected_nested_mx_leaves_outer_mx_usable() {
     assert_eq!(
         eval.eval_str("(list (point) neo-nested-mx-finished (minibuffer-depth))")
             .expect("collect nested M-x recovery observations")
-            .to_string(),
+            .print_value(),
         "(2 t 0)"
     );
 }
@@ -4261,7 +4269,7 @@ fn bootstrap_runtime_read_only_local_default_binding_handles_character_input() {
     assert_eq!(
         eval.eval_str("(list neo-default-binding-event buffer-read-only (buffer-string))")
             .expect("collect default-binding observations")
-            .to_string(),
+            .print_value(),
         "(97 t \"terminal finished\")"
     );
 }
@@ -4786,15 +4794,18 @@ fn bootstrap_runtime_minibuffer_read_restores_outer_this_command_keys() {
     // The invoking key sequence must be restored after the minibuffer read,
     // exactly as GNU `read_minibuf_unwind` restores `this_command_keys`.
     assert_eq!(
-        crate::emacs_core::print::print_value_with_buffers(&after, &eval.edit.buffers),
-        crate::emacs_core::print::print_value_with_buffers(&before, &eval.edit.buffers),
+        crate::emacs_core::print::print_value_with_buffers(&after, &eval.edit.buffers)
+            .into_lisp_text(),
+        crate::emacs_core::print::print_value_with_buffers(&before, &eval.edit.buffers)
+            .into_lisp_text(),
         "this-command-keys must be restored to the invoking [C-c t] after the \
          minibuffer read, not left as the minibuffer's terminating RET"
     );
     // And it must specifically NOT be the lone RET ([13]) the minibuffer's
     // own command loop committed when it exited.
     assert_ne!(
-        crate::emacs_core::print::print_value_with_buffers(&after, &eval.edit.buffers),
+        crate::emacs_core::print::print_value_with_buffers(&after, &eval.edit.buffers)
+            .into_lisp_text(),
         "[13]",
         "this-command-keys must not be the minibuffer's terminating RET"
     );
@@ -5561,7 +5572,10 @@ fn bootstrap_runtime_read_char_from_minibuffer_exits_after_first_self_insert() {
         )
         .expect("read-char-from-minibuffer should return after the first self-insert");
 
-    assert_eq!(format!("{result}"), "(32 32 0)");
+    assert_eq!(
+        crate::emacs_core::print::print_value(&result).into_lisp_text(),
+        "(32 32 0)"
+    );
 }
 
 #[test]
@@ -5658,18 +5672,26 @@ fn bootstrap_runtime_save_some_buffers_space_saves_modified_file() {
         .expect("buffer modified trace var should exist");
 
     assert_eq!(
-        saved, "alpha line\nomega line\n",
-        "error={save_error} save-buffer-ran={save_buffer_ran} modified={modified}"
+        saved,
+        "alpha line\nomega line\n",
+        "error={} save-buffer-ran={} modified={}",
+        crate::emacs_core::print::print_value(&save_error).as_lisp_text(),
+        crate::emacs_core::print::print_value(&save_buffer_ran).as_lisp_text(),
+        crate::emacs_core::print::print_value(&modified).as_lisp_text()
     );
     assert_eq!(
         save_buffer_ran,
         Value::T,
-        "error={save_error} saved={saved:?} modified={modified}"
+        "error={} saved={saved:?} modified={}",
+        crate::emacs_core::print::print_value(&save_error).as_lisp_text(),
+        crate::emacs_core::print::print_value(&modified).as_lisp_text()
     );
     assert_eq!(
         modified,
         Value::NIL,
-        "error={save_error} save-buffer-ran={save_buffer_ran} saved={saved:?}"
+        "error={} save-buffer-ran={} saved={saved:?}",
+        crate::emacs_core::print::print_value(&save_error).as_lisp_text(),
+        crate::emacs_core::print::print_value(&save_buffer_ran).as_lisp_text()
     );
 }
 
@@ -6830,17 +6852,23 @@ fn bootstrap_runtime_cx_s_space_saves_typed_edit_from_command_loop() {
         .is_modified();
 
     assert_eq!(
-        saved, "alpha line\nomega line\n",
-        "finish={finish} save-buffer-ran={save_buffer_ran} modified={modified}"
+        saved,
+        "alpha line\nomega line\n",
+        "finish={} save-buffer-ran={} modified={modified}",
+        crate::emacs_core::print::print_value(&finish).as_lisp_text(),
+        crate::emacs_core::print::print_value(&save_buffer_ran).as_lisp_text()
     );
     assert_eq!(
         save_buffer_ran,
         Value::T,
-        "finish={finish} saved={saved:?} modified={modified}"
+        "finish={} saved={saved:?} modified={modified}",
+        crate::emacs_core::print::print_value(&finish).as_lisp_text()
     );
     assert!(
         !modified,
-        "finish={finish} save-buffer-ran={save_buffer_ran} saved={saved:?}"
+        "finish={} save-buffer-ran={} saved={saved:?}",
+        crate::emacs_core::print::print_value(&finish).as_lisp_text(),
+        crate::emacs_core::print::print_value(&save_buffer_ran).as_lisp_text()
     );
 }
 
@@ -7379,6 +7407,7 @@ pub(super) fn eval_rendered(eval: &mut Context, form: &str) -> String {
         Ok(value) => format!(
             "OK {}",
             crate::emacs_core::print::print_value_with_buffers(&value, &eval.edit.buffers)
+                .as_lisp_text()
         ),
         Err(err) => format!("ERR {}", format_eval_error(eval, &err)),
     }
@@ -7993,7 +8022,8 @@ fn bootstrap_runtime_call_interactively_autoloaded_describe_function_reads_promp
         .expect("call-interactively should read describe-function args");
     assert!(
         result.is_string(),
-        "describe-function should still return its help buffer string, got {result}"
+        "describe-function should still return its help buffer string, got {}",
+        crate::emacs_core::print::print_value(&result).as_lisp_text()
     );
 
     let rendered = eval_rendered(
@@ -8048,7 +8078,8 @@ fn bootstrap_runtime_command_execute_autoloaded_describe_function_reads_prompt()
         .expect("command-execute should read describe-function args");
     assert!(
         result.is_string(),
-        "describe-function should still return its help buffer string, got {result}"
+        "describe-function should still return its help buffer string, got {}",
+        crate::emacs_core::print::print_value(&result).as_lisp_text()
     );
 
     let rendered = eval_rendered(
@@ -8103,7 +8134,8 @@ fn bootstrap_runtime_command_execute_rename_buffer_reads_gnu_interactive_form() 
         .expect("command-execute should read rename-buffer args");
     assert!(
         result.is_string(),
-        "rename-buffer should return the new buffer name, got {result}"
+        "rename-buffer should return the new buffer name, got {}",
+        crate::emacs_core::print::print_value(&result).as_lisp_text()
     );
 
     let rendered = eval_rendered(&mut eval, r#"(buffer-name (current-buffer))"#);
@@ -8157,7 +8189,8 @@ fn bootstrap_runtime_command_execute_goto_line_records_command_history_for_repea
         .expect("command-execute should read goto-line args");
     assert!(
         result.as_fixnum().is_some(),
-        "goto-line should return a destination position, got {result}"
+        "goto-line should return a destination position, got {}",
+        crate::emacs_core::print::print_value(&result).as_lisp_text()
     );
 
     let rendered = eval_rendered(
@@ -8435,7 +8468,8 @@ fn bootstrap_runtime_read_buffer_to_switch_tab_completes_existing_buffer() {
     assert_eq!(
         result,
         Value::string("buffer-completion-target.txt"),
-        "TAB completion should produce the only matching buffer, got {result}"
+        "TAB completion should produce the only matching buffer, got {}",
+        crate::emacs_core::print::print_value(&result).as_lisp_text()
     );
 }
 
@@ -8694,7 +8728,8 @@ fn bootstrap_runtime_call_interactively_autoloaded_describe_function_reads_promp
         .expect("call-interactively should read describe-function args from input_rx");
     assert!(
         result.is_string(),
-        "describe-function should still return its help buffer string, got {result}"
+        "describe-function should still return its help buffer string, got {}",
+        crate::emacs_core::print::print_value(&result).as_lisp_text()
     );
 
     let rendered = eval_rendered(
@@ -8743,7 +8778,8 @@ fn bootstrap_runtime_command_execute_autoloaded_describe_function_reads_prompt_f
         .expect("command-execute should read describe-function args from input_rx");
     assert!(
         result.is_string(),
-        "describe-function should still return its help buffer string, got {result}"
+        "describe-function should still return its help buffer string, got {}",
+        crate::emacs_core::print::print_value(&result).as_lisp_text()
     );
 
     let rendered = eval_rendered(
@@ -8808,7 +8844,8 @@ fn bootstrap_runtime_call_interactively_describe_function_with_outer_command_sta
         .expect("call-interactively should succeed with outer command state");
     assert!(
         result.is_string(),
-        "describe-function should still return its help buffer string, got {result}"
+        "describe-function should still return its help buffer string, got {}",
+        crate::emacs_core::print::print_value(&result).as_lisp_text()
     );
 
     let rendered = eval_rendered(
@@ -11699,7 +11736,7 @@ fn load_file_single_line_shebang_signals_end_of_file() {
             // buffer first and the datum is that buffer instead.)
             assert_eq!(data.len(), 1, "end-of-file datum: {data:?}");
             assert_eq!(
-                crate::emacs_core::print::print_value(&data[0]),
+                crate::emacs_core::print::print_value(&data[0]).into_lisp_text(),
                 format!("{:?}", file.to_string_lossy()),
             );
         }
@@ -12399,7 +12436,7 @@ fn source_cycle_spacing_form_loads_after_bootstrap_prefix() {
         .get(89)
         .copied()
         .expect("cycle-spacing source bootstrap form");
-    let printed = crate::emacs_core::print::print_value(&cycle_spacing_form);
+    let printed = crate::emacs_core::print::print_value(&cycle_spacing_form).into_lisp_text();
     assert!(
         printed.starts_with("(defun cycle-spacing"),
         "unexpected simple.el FORM[89]: {}",
@@ -12408,9 +12445,9 @@ fn source_cycle_spacing_form_loads_after_bootstrap_prefix() {
 
     let subset_source = format!(
         ";;; cycle-spacing-subset.el --- focused bootstrap slice -*- lexical-binding: t; -*-\n\n{}\n\n{}\n\n{}\n",
-        crate::emacs_core::print::print_value(&forms[87]),
-        crate::emacs_core::print::print_value(&forms[88]),
-        crate::emacs_core::print::print_value(&forms[89]),
+        crate::emacs_core::print::print_value(&forms[87]).as_lisp_text(),
+        crate::emacs_core::print::print_value(&forms[88]).as_lisp_text(),
+        crate::emacs_core::print::print_value(&forms[89]).as_lisp_text(),
     );
     let dir = tempfile::tempdir().expect("tempdir");
     let subset_path = dir.path().join("cycle-spacing-subset.el");
@@ -13854,7 +13891,8 @@ conveniently adding tool bar items."
             )
         });
         let rendered =
-            crate::emacs_core::print::print_value_with_buffers(&value, &eval.edit.buffers);
+            crate::emacs_core::print::print_value_with_buffers(&value, &eval.edit.buffers)
+                .into_lisp_text();
         tracing::info!("tool-bar probe: helper {} => {}", label, rendered);
     }
     tracing::info!("tool-bar probe: macroexpand form 1");
@@ -14136,7 +14174,8 @@ fn pdump_roundtrip_preserves_advice_remove_member_lifecycle() {
         let value = loaded.eval_str(form).expect("evaluate step");
         if let Some(expected) = expected {
             let rendered =
-                crate::emacs_core::print::print_value_with_buffers(&value, &loaded.edit.buffers);
+                crate::emacs_core::print::print_value_with_buffers(&value, &loaded.edit.buffers)
+                    .into_lisp_text();
             assert_eq!(rendered, expected, "unexpected result at step {label}");
         }
     }
@@ -14180,7 +14219,8 @@ fn pdump_roundtrip_evaluates_full_advice_remove_member_form() {
         (fmakunbound 'neovm--adv-tgt3)
         (fmakunbound 'neovm--adv-fn3a)
         (fmakunbound 'neovm--adv-fn3b)))"#).expect("evaluate full form");
-    let rendered = crate::emacs_core::print::print_value_with_buffers(&value, &loaded.edit.buffers);
+    let rendered = crate::emacs_core::print::print_value_with_buffers(&value, &loaded.edit.buffers)
+        .into_lisp_text();
     assert_eq!(rendered, "(nil t t nil t nil)");
 }
 
@@ -14216,7 +14256,8 @@ fn cached_bootstrap_reload_evaluates_full_advice_remove_member_form() {
     apply_runtime_startup_state(&mut fresh).expect("fresh runtime startup");
     let fresh_value = fresh.eval_str(form_source).expect("fresh form eval");
     assert_eq!(
-        crate::emacs_core::print::print_value_with_buffers(&fresh_value, &fresh.edit.buffers),
+        crate::emacs_core::print::print_value_with_buffers(&fresh_value, &fresh.edit.buffers)
+            .into_lisp_text(),
         "(nil t t nil t nil)"
     );
     drop(fresh);
@@ -14226,7 +14267,8 @@ fn cached_bootstrap_reload_evaluates_full_advice_remove_member_form() {
     apply_runtime_startup_state(&mut loaded).expect("loaded runtime startup");
     let loaded_value = loaded.eval_str(form_source).expect("loaded form eval");
     assert_eq!(
-        crate::emacs_core::print::print_value_with_buffers(&loaded_value, &loaded.edit.buffers),
+        crate::emacs_core::print::print_value_with_buffers(&loaded_value, &loaded.edit.buffers)
+            .into_lisp_text(),
         "(nil t t nil t nil)"
     );
 }
@@ -14276,7 +14318,8 @@ fn runtime_startup_state_matches_char_syntax_comprehensive_form() {
         )
         .expect("evaluate char syntax comprehensive probe");
     assert_eq!(
-        crate::emacs_core::print::print_value_with_buffers(&result, &eval.edit.buffers),
+        crate::emacs_core::print::print_value_with_buffers(&result, &eval.edit.buffers)
+            .into_lisp_text(),
         "(119 119 119 119 95 32 32 62 40 41 40 41 95 95 95 39 60 34 95 95 95 95 39 (119 119 119 40))"
     );
 }
@@ -15032,7 +15075,10 @@ fn macroexpand_all_pcase_terminates() {
                 let msg = match &e {
                     EvalError::Signal { symbol, data, .. } => {
                         let sym = neovm_value::intern::resolve_sym(*symbol);
-                        let data_strs: Vec<String> = data.iter().map(|v| format!("{v}")).collect();
+                        let data_strs: Vec<String> = data
+                            .iter()
+                            .map(|v| crate::emacs_core::print::print_value(&v).into_lisp_text())
+                            .collect();
                         format!("({sym} {})", data_strs.join(" "))
                     }
                     other => format!("{other:?}"),
@@ -15072,9 +15118,15 @@ fn macroexpand_all_pcase_terminates() {
         .symbol_function("internal-macroexpand-for-load");
     match mexp_fn {
         Some(mfn) => {
-            tracing::debug!("  internal-macroexpand-for-load found: {mfn}");
+            tracing::debug!(
+                "  internal-macroexpand-for-load found: {}",
+                crate::emacs_core::print::diagnostic_repr(&mfn)
+            );
             match eager_expand_eval(&mut eval, form_value, mfn) {
-                Ok(v) => tracing::debug!("  eager expand+eval OK: {v}"),
+                Ok(v) => tracing::debug!(
+                    "  eager expand+eval OK: {}",
+                    crate::emacs_core::print::diagnostic_repr(&v)
+                ),
                 Err(e) => tracing::debug!("  eager expand+eval ERR: {e:?}"),
             }
         }
@@ -15085,7 +15137,10 @@ fn macroexpand_all_pcase_terminates() {
     tracing::debug!("Testing eager expansion on pcase with backquote pattern...");
     let test_form2 = "(pcase '(cond (t 1)) (`(cond . ,clauses) clauses) (_ nil))";
     match eval.eval_str(test_form2) {
-        Ok(v) => tracing::debug!("  pcase backquote OK: {v}"),
+        Ok(v) => tracing::debug!(
+            "  pcase backquote OK: {}",
+            crate::emacs_core::print::diagnostic_repr(&v)
+        ),
         Err(e) => tracing::debug!("  pcase backquote ERR: {e:?}"),
     }
 
@@ -15212,10 +15267,10 @@ fn eager_expand_toplevel_forms_keeps_recursive_progn_forms_alive_under_exact_gc(
         form_value,
         macroexpand_fn,
         &mut |ctx, _original, form, _requires_eager_replay| {
-            expanded.push(crate::emacs_core::print::print_value_with_buffers(
-                &form,
-                &ctx.edit.buffers,
-            ));
+            expanded.push(
+                crate::emacs_core::print::print_value_with_buffers(&form, &ctx.edit.buffers)
+                    .into_lisp_text(),
+            );
             let scope = ctx.save_specpdl_roots();
             ctx.push_specpdl_root(form);
             ctx.gc_collect_exact();
@@ -15320,7 +15375,10 @@ fn pcase_integer_literal_pattern() {
                 let msg = match &e {
                     EvalError::Signal { symbol, data, .. } => {
                         let sym = neovm_value::intern::resolve_sym(*symbol);
-                        let data_strs: Vec<String> = data.iter().map(|v| format!("{v}")).collect();
+                        let data_strs: Vec<String> = data
+                            .iter()
+                            .map(|v| crate::emacs_core::print::print_value(&v).into_lisp_text())
+                            .collect();
                         format!("({sym} {})", data_strs.join(" "))
                     }
                     other => format!("{other:?}"),
@@ -15343,21 +15401,30 @@ fn pcase_integer_literal_pattern() {
     // Test 1: basic integer pattern
     tracing::info!("Test 1: pcase with integer literal 32");
     match eval.eval_str(r#"(pcase 32 (32 "matched") (_ "no-match"))"#) {
-        Ok(v) => tracing::info!("  Test 1 OK: {v}"),
+        Ok(v) => tracing::info!(
+            "  Test 1 OK: {}",
+            crate::emacs_core::print::diagnostic_repr(&v)
+        ),
         Err(e) => tracing::error!("  Test 1 FAILED: {e:?}"),
     }
 
     // Test 2: (or 'sym int) pattern — exact pattern from rx.el:1284
     tracing::info!("Test 2: pcase with (or 'sym int) — rx.el pattern");
     match eval.eval_str(r#"(pcase ?\s ((or '\? ?\s) "matched") (_ "no-match"))"#) {
-        Ok(v) => tracing::info!("  Test 2 OK: {v}"),
+        Ok(v) => tracing::info!(
+            "  Test 2 OK: {}",
+            crate::emacs_core::print::diagnostic_repr(&v)
+        ),
         Err(e) => tracing::error!("  Test 2 FAILED: {e:?}"),
     }
 
     // Test 3: (or int int) pattern
     tracing::info!("Test 3: pcase with (or int int)");
     match eval.eval_str(r#"(pcase 32 ((or 32 63) "matched") (_ "no-match"))"#) {
-        Ok(v) => tracing::info!("  Test 3 OK: {v}"),
+        Ok(v) => tracing::info!(
+            "  Test 3 OK: {}",
+            crate::emacs_core::print::diagnostic_repr(&v)
+        ),
         Err(e) => tracing::error!("  Test 3 FAILED: {e:?}"),
     }
 
@@ -15375,7 +15442,10 @@ fn pcase_integer_literal_pattern() {
             (test-pcase-int '\?)
             (test-pcase-int 'foo)))"#,
     ) {
-        Ok(v) => tracing::info!("  Test 4 OK: {v}"),
+        Ok(v) => tracing::info!(
+            "  Test 4 OK: {}",
+            crate::emacs_core::print::diagnostic_repr(&v)
+        ),
         Err(e) => tracing::error!("  Test 4 FAILED: {e:?}"),
     }
 
@@ -15386,42 +15456,60 @@ fn pcase_integer_literal_pattern() {
         (pcase ?\s ((or '\? ?\s) "matched") (_ "no-match"))
       (error (error-message-string err)))"#,
     ) {
-        Ok(v) => tracing::info!("  Test 5 result: {v}"),
+        Ok(v) => tracing::info!(
+            "  Test 5 result: {}",
+            crate::emacs_core::print::diagnostic_repr(&v)
+        ),
         Err(e) => tracing::error!("  Test 5 FAILED: {e:?}"),
     }
 
     // Test 6: (or 'sym 'sym) — should work fine
     tracing::info!("Test 6: (or 'sym 'sym)");
     match eval.eval_str(r#"(pcase 'foo ((or 'foo 'bar) "matched") (_ "no"))"#) {
-        Ok(v) => tracing::info!("  Test 6 OK: {v}"),
+        Ok(v) => tracing::info!(
+            "  Test 6 OK: {}",
+            crate::emacs_core::print::diagnostic_repr(&v)
+        ),
         Err(e) => tracing::error!("  Test 6 FAILED: {e:?}"),
     }
 
     // Test 7: (or int 'sym) — reversed order
     tracing::info!("Test 7: (or int 'sym) — reversed");
     match eval.eval_str(r#"(pcase 32 ((or 32 'foo) "matched") (_ "no"))"#) {
-        Ok(v) => tracing::info!("  Test 7 OK: {v}"),
+        Ok(v) => tracing::info!(
+            "  Test 7 OK: {}",
+            crate::emacs_core::print::diagnostic_repr(&v)
+        ),
         Err(e) => tracing::error!("  Test 7 FAILED: {e:?}"),
     }
 
     // Test 8: just macroexpand the problematic form
     tracing::info!("Test 8: macroexpand-1 the (or 'sym int) pcase");
     match eval.eval_str(r#"(macroexpand '(pcase x ((or '\? 32) "yes") (_ "no")))"#) {
-        Ok(v) => tracing::info!("  Test 8 expansion: {v}"),
+        Ok(v) => tracing::info!(
+            "  Test 8 expansion: {}",
+            crate::emacs_core::print::diagnostic_repr(&v)
+        ),
         Err(e) => tracing::error!("  Test 8 FAILED: {e:?}"),
     }
 
     // Test 9: check what pcase--macroexpand does with integer
     tracing::info!("Test 9: pcase--macroexpand on raw integer");
     match eval.eval_str(r#"(pcase--macroexpand 32)"#) {
-        Ok(v) => tracing::info!("  Test 9 result: {v}"),
+        Ok(v) => tracing::info!(
+            "  Test 9 result: {}",
+            crate::emacs_core::print::diagnostic_repr(&v)
+        ),
         Err(e) => tracing::error!("  Test 9 FAILED: {e:?}"),
     }
 
     // Test 10: check pcase--self-quoting-p
     tracing::info!("Test 10: pcase--self-quoting-p 32");
     match eval.eval_str(r#"(pcase--self-quoting-p 32)"#) {
-        Ok(v) => tracing::info!("  Test 10 result: {v}"),
+        Ok(v) => tracing::info!(
+            "  Test 10 result: {}",
+            crate::emacs_core::print::diagnostic_repr(&v)
+        ),
         Err(e) => tracing::error!("  Test 10 FAILED: {e:?}"),
     }
 
@@ -15490,16 +15578,26 @@ fn key_parse_modifier_bits() {
 
     for (expr_str, desc) in &test_cases {
         match eval.eval_str(expr_str) {
-            Ok(val) => tracing::debug!("  OK: {desc}: {expr_str} => {val}"),
+            Ok(val) => tracing::debug!(
+                "  OK: {desc}: {expr_str} => {}",
+                crate::emacs_core::print::diagnostic_repr(&val)
+            ),
             Err(e) => {
                 let msg = match &e {
                     EvalError::Signal { symbol, data, .. } => {
                         let sym = neovm_value::intern::resolve_sym(*symbol);
-                        let data_strs: Vec<String> = data.iter().map(|v| format!("{v}")).collect();
+                        let data_strs: Vec<String> = data
+                            .iter()
+                            .map(|v| crate::emacs_core::print::print_value(&v).into_lisp_text())
+                            .collect();
                         format!("({sym} {})", data_strs.join(" "))
                     }
                     EvalError::UncaughtThrow { tag, value, .. } => {
-                        format!("(throw {tag} {value})")
+                        format!(
+                            "(throw {} {})",
+                            crate::emacs_core::print::print_value(&tag).as_lisp_text(),
+                            crate::emacs_core::print::print_value(&value).as_lisp_text()
+                        )
                     }
                     EvalError::Shutdown(request) => {
                         format!("(kill-emacs {})", request.exit_code)
@@ -15515,11 +15613,17 @@ fn key_parse_modifier_bits() {
     match &result {
         Err(EvalError::Signal { symbol, data, .. }) => {
             let sym = neovm_value::intern::resolve_sym(*symbol);
-            let data_strs: Vec<String> = data.iter().map(|v| format!("{v}")).collect();
+            let data_strs: Vec<String> = data
+                .iter()
+                .map(|v| crate::emacs_core::print::print_value(&v).into_lisp_text())
+                .collect();
             panic!("key-parse \"C-x\" failed: ({sym} {})", data_strs.join(" "));
         }
         Err(e) => panic!("key-parse \"C-x\" failed: {e:?}"),
-        Ok(val) => tracing::debug!("key-parse \"C-x\" => {val}"),
+        Ok(val) => tracing::debug!(
+            "key-parse \"C-x\" => {}",
+            crate::emacs_core::print::diagnostic_repr(&val)
+        ),
     }
 }
 
@@ -16125,13 +16229,13 @@ fn load_reads_each_form_through_load_read_function() {
     eval.eval_str(&form).expect("load with the hook installed");
 
     assert_eq!(
-        eval.eval_str("lrf-calls").expect("lrf-calls").to_string(),
+        eval.eval_str("lrf-calls").expect("lrf-calls").print_value(),
         "2",
         "`load' must read each form through `load-read-function' (GNU readevalloop)"
     );
     for (var, want) in [("lrf-one", "1"), ("lrf-two", "2")] {
         assert_eq!(
-            eval.eval_str(var).expect("loaded variable").to_string(),
+            eval.eval_str(var).expect("loaded variable").print_value(),
             want,
             "the forms the hook returned must still be evaluated"
         );
@@ -17578,7 +17682,7 @@ fn load_and_locate_file_expand_tilde_from_lisp_process_environment() {
     let result = eval
         .eval_str(&form)
         .expect("tilde load/locate-file/require with dynamic HOME should succeed");
-    let printed = crate::emacs_core::print::print_value(&result);
+    let printed = crate::emacs_core::print::print_value(&result).into_lisp_text();
     let expected = format!(
         "(:exists t :loc-nil \"{expected_custom}\" :loc-stem \"{expected_custom}\" :loc-lp \"{expected_custom}\" :load t :loaded yes :req gh969-feat)"
     );
