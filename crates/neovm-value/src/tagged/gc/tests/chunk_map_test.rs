@@ -30,7 +30,7 @@ fn addr_of(value: TaggedValue) -> usize {
     TaggedHeap::value_heap_addr(value).expect("a heap object")
 }
 
-fn marker(heap: &mut TaggedHeap, id: u64) -> TaggedValue {
+fn marker(heap: &mut TaggedHeap, _id: u64) -> TaggedValue {
     heap.alloc_marker(LispMarker::new(
         crate::heap_types::MarkerBuffer::DETACHED,
         crate::value::positions::CharPos0::new(0),

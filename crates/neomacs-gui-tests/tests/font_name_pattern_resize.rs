@@ -135,7 +135,7 @@ fn run_fallback_resize(
     run_scratch: &mut Vec<neomacs_test_env::TestScratchDir>,
 ) -> Value {
     let root = neomacs_infra::workspace_root();
-    let (name, binary) = match engine {
+    let (_name, binary) = match engine {
         Engine::Neomacs => {
             let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
                 .map(PathBuf::from)
@@ -259,7 +259,7 @@ fn run_fallback_resize(
 
 fn run(engine: Engine) {
     let root = neomacs_infra::workspace_root();
-    let (name, binary) = match engine {
+    let (_name, binary) = match engine {
         Engine::Neomacs => {
             let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
                 .map(PathBuf::from)

@@ -150,7 +150,7 @@ impl LayoutBufferSnapshot {
     fn capture_buffer(
         buffer: &Buffer,
         variables: Option<VariableView<'_>>,
-        visible: Option<(usize, usize)>,
+        _visible: Option<(usize, usize)>,
         overlay_span: Option<(usize, usize)>,
         root_retainer: Option<&OwnedRootRetainer>,
         overlay_source: OverlaySourceMode,

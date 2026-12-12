@@ -137,7 +137,7 @@ fn melpa_agent_shell_resume_paints_without_false_source_mutation_like_gnu() {
 
 fn run_editor(
     root: &Path,
-    artifacts: &Path,
+    _artifacts: &Path,
     packages: &Path,
     fonts: &Path,
     runtime: &Path,

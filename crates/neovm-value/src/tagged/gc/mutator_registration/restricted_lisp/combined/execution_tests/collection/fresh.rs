@@ -165,7 +165,7 @@ impl Placement {
             | Scenario::RelogUnwind => {
                 let mut stopped = era.stop().unwrap();
                 let cycle = era
-                    .with_stopped_heap_for_test(&stopped, |heap| match true {
+                    .with_stopped_heap_for_test(&stopped, |_heap| match true {
                         true => Cycle::Minor,
                         false => Cycle::Full,
                     })

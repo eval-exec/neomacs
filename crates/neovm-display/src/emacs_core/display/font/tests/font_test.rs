@@ -2922,7 +2922,7 @@ fn font_shape_gstring_caches_by_header_and_returns_the_cached_gstring() {
     // CACHED gstring (with its ID slot set), not a fresh shaping.
     crate::test_utils::init_test_tracing();
     let mut eval = Context::new(crate::test_utils::unit_runtime());
-    let font = build_font_object(&RuntimeFace::new("default"));
+    let _font = build_font_object(&RuntimeFace::new("default"));
     let build = |eval: &mut Context| {
         neovm_text::emacs_core::composite::composition_get_gstring(
             eval,

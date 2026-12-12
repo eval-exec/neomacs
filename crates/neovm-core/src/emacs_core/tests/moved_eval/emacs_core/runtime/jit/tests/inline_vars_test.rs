@@ -647,7 +647,7 @@ fn let_bodies_that_change_the_world_unbind_as_the_interpreter() {
 
 /// Warm SRC's functions into compiled leaves with the knob at KNOB and
 /// return the context.
-fn warmed_runtime(knob: TestInlineVars, src: &str, legacy_gc: bool) -> Context {
+fn warmed_runtime(knob: TestInlineVars, src: &str, _legacy_gc: bool) -> Context {
     crate::test_utils::init_test_tracing();
     force_profit_gate_for_test(false);
     force_profit_defer_for_test(Some(1));

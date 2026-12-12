@@ -70,7 +70,7 @@ fn observe(
 fn issue_937_dead_frame_primitives_and_frameset_restore_match_gnu_on_x11() {
     let mut run_scratch = Vec::new();
     let root = neomacs_infra::workspace_root();
-    let artifacts = neomacs_test_env::TestScratchDir::new("gui-dead-frame-primitives-gui-oracle")
+    let _artifacts = neomacs_test_env::TestScratchDir::new("gui-dead-frame-primitives-gui-oracle")
         .expect("create owned GUI scratch");
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(

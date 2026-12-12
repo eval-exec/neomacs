@@ -2629,7 +2629,7 @@ impl HashKey {
             }
             HashKey::EqualVec(parts) => parts.iter().map(Self::heap_bytes).sum(),
             HashKey::ByteCode(parts) => parts.iter().map(ByteCodeKeyPart::heap_bytes).sum(),
-            HashKey::Marker(body) => 0,
+            HashKey::Marker(_body) => 0,
             HashKey::Overlay(body) => body.3.heap_bytes(),
             HashKey::BoolVector(body) => body.1.len() * size_of::<u64>(),
             HashKey::SymbolWithPos(sym, pos) => sym.heap_bytes() + pos.heap_bytes(),

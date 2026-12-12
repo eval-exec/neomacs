@@ -188,7 +188,7 @@ impl<'a> BufferSourceOverflowRenderRequest<'a> {
         FS: crate::neovm_bridge::FaceServices,
     >(
         self,
-        append_context: &BufferSourceRowAppendContext<'_, '_, B>,
+        _append_context: &BufferSourceRowAppendContext<'_, '_, B>,
         source_walk: &mut BufferSourceWalk<'_, B>,
         text: &[u8],
         state: BufferSourceLoopMutableState<'_, '_, '_, FS>,

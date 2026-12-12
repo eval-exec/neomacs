@@ -818,7 +818,7 @@ fn opt_sink_recipe_boxed_cons_roots_stop_old_fields_before_and_after_mutation() 
 fn opt_sink_recipe_roots_ignore_dead_historical_cons_owners() {
     let mut ctx = Context::new(crate::test_utils::unit_runtime());
     let roots = Roots::new(&[]);
-    let (_, original, owners, setter, frame) = nested_cons_mutation_baseline(&mut ctx, &roots);
+    let (_, original, owners, _setter, frame) = nested_cons_mutation_baseline(&mut ctx, &roots);
     let func = selected(&original);
     let (_, child_box, parent_box) = cons_cuts(&func, owners[0], owners[1]);
     assert!(func.sink_recipes.owners.contains_key(&owners[0]));

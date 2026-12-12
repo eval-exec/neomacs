@@ -1843,7 +1843,7 @@ impl<'a, FS: crate::neovm_bridge::FaceServices> TextRowSourceRenderState<'a, FS>
         face_scope: crate::display_source_resolver::DisplaySourceFaceScope,
         frame: &DisplayRowAppendFrame,
         face_ids: &mut FrameFaceAttempt,
-        fallback_face_id: FaceId,
+        _fallback_face_id: FaceId,
         structural_order: DisplayStructuralAreaOrder,
     ) {
         match emission {

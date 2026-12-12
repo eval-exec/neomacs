@@ -30,7 +30,7 @@ impl Drop for ScratchRoots {
     }
 }
 
-fn heap_with_generations(on: bool) -> TaggedHeap {
+fn heap_with_generations(_on: bool) -> TaggedHeap {
     let mut heap = TaggedHeap::new();
     // SAFETY: serial test heap exclusively owned by the test thread.
     // SAFETY: serial test heap exclusively owned by the test thread.

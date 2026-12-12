@@ -2438,12 +2438,12 @@ fn signal_file_io_path(err: std::io::Error, action: &str, path: &str) -> Flow {
 
 fn signal_directory_files_error(
     err: DirectoryFilesError,
-    dir: &neovm_value::heap_types::LispString,
+    _dir: &neovm_value::heap_types::LispString,
 ) -> Flow {
     match err {
         #[cfg(not(unix))]
         DirectoryFilesError::Io { action, err } => {
-            signal_file_action_error_value(err, action, Value::heap_string(dir.clone()))
+            signal_file_action_error_value(err, action, Value::heap_string(_dir.clone()))
         }
         DirectoryFilesError::Flow(flow) => flow,
         DirectoryFilesError::InvalidRegexp(msg) => {

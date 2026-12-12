@@ -4384,7 +4384,7 @@ pub fn builtin_window_fringes(
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_max_args("window-fringes", &args, 1)?;
-    let (fid, wid) = resolve_window_id_with_pred_in_state(
+    let (_fid, wid) = resolve_window_id_with_pred_in_state(
         frames,
         &mut buffers,
         args.first(),

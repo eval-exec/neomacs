@@ -1303,7 +1303,7 @@ fn compile_bytecode_function_inner(
         None => &source_body,
     };
     let ops = body.ops();
-    let constants = body.constants();
+    let _constants = body.constants();
     // MIR funnel instrumentation (`NEOVM_JIT_COMPILE_STATS=1`): the MIR tier is
     // the ONLY place inlining, cross-boundary unboxing and guard elision happen,
     // so a body that never reaches it gets none of them. Count each gate

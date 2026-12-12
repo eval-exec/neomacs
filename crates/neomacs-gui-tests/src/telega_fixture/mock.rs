@@ -972,7 +972,7 @@ mod tests {
 
     #[test]
     fn correlated_setter_calls_are_acknowledged_with_ok() {
-        let (mut server, paths) = server("setters", AvatarAvailability::ReadyOnDisk);
+        let (mut server, _paths) = server("setters", AvatarAvailability::ReadyOnDisk);
         // `telega-server--call` injects `:@extra`; the fixture must answer so
         // the synchronous call returns instead of waiting for its timeout.
         for request in [
@@ -1016,7 +1016,7 @@ mod tests {
 
     #[test]
     fn unix_time_is_answered_with_a_string_valued_option_value_integer() {
-        let (mut server, paths) = server("unix-time", AvatarAvailability::ReadyOnDisk);
+        let (mut server, _paths) = server("unix-time", AvatarAvailability::ReadyOnDisk);
         let events = server.handle(ServerRequest::GetOption {
             name: "unix_time".to_string(),
             extra: Some(7),
@@ -1113,7 +1113,7 @@ mod tests {
 
     #[test]
     fn first_main_load_returns_synthetic_chats_and_later_loads_report_exhausted() {
-        let (mut server, paths) = server("chats", AvatarAvailability::ReadyOnDisk);
+        let (mut server, _paths) = server("chats", AvatarAvailability::ReadyOnDisk);
         let events = server.handle(ServerRequest::LoadChats {
             chat_list: ChatList::Main,
             limit: 1000,
@@ -1152,7 +1152,7 @@ mod tests {
 
     #[test]
     fn ready_avatars_are_reported_downloaded_with_a_local_path() {
-        let (mut server, paths) = server("ready-avatar", AvatarAvailability::ReadyOnDisk);
+        let (mut server, _paths) = server("ready-avatar", AvatarAvailability::ReadyOnDisk);
         server.handle(ServerRequest::LoadChats {
             chat_list: ChatList::Main,
             limit: 1000,
@@ -1246,7 +1246,7 @@ mod tests {
 
     #[test]
     fn replacement_photo_is_a_new_file_and_reported_through_update_chat_photo() {
-        let (mut server, paths) = server("replacement", AvatarAvailability::ReadyOnDisk);
+        let (mut server, _paths) = server("replacement", AvatarAvailability::ReadyOnDisk);
         server.handle(ServerRequest::LoadChats {
             chat_list: ChatList::Main,
             limit: 1000,

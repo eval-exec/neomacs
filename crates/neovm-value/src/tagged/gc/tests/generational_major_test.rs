@@ -93,7 +93,7 @@ impl Drop for Roots {
     }
 }
 
-fn heap(on: bool) -> TestHeap {
+fn heap(_on: bool) -> TestHeap {
     let mut raw = TaggedHeap::new();
     // SAFETY: serial fixture heap; the caller holds the only heap view and no
     // collector or compiled leaf runs.

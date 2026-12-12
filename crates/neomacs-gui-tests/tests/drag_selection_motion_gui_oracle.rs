@@ -294,7 +294,7 @@ fn observe(
 fn drag_motion_reaches_lisp_once_per_glyph_like_gnu_on_x11() {
     let mut run_scratch = Vec::new();
     let root = neomacs_infra::workspace_root();
-    let artifacts = neomacs_test_env::TestScratchDir::new("gui-drag-selection-motion-gui-oracle")
+    let _artifacts = neomacs_test_env::TestScratchDir::new("gui-drag-selection-motion-gui-oracle")
         .expect("create owned GUI scratch");
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(
@@ -354,7 +354,7 @@ fn drag_motion_reaches_lisp_once_per_glyph_like_gnu_on_x11() {
 fn drag_redisplays_only_for_delivered_steps_like_gnu_on_x11() {
     let mut run_scratch = Vec::new();
     let root = neomacs_infra::workspace_root();
-    let artifacts = neomacs_test_env::TestScratchDir::new("gui-drag-selection-motion-gui-oracle")
+    let _artifacts = neomacs_test_env::TestScratchDir::new("gui-drag-selection-motion-gui-oracle")
         .expect("create owned GUI scratch");
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(

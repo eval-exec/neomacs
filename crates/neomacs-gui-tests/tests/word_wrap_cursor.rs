@@ -72,7 +72,7 @@ fn gnu(mode: Mode) {
     run(oracle.executable(), "gnu", mode);
 }
 
-fn run(binary: &Path, engine: &str, mode: Mode) {
+fn run(binary: &Path, _engine: &str, mode: Mode) {
     let root = neomacs_infra::workspace_root();
     let mode = mode.as_str();
     let artifacts = neomacs_test_env::TestScratchDir::new("gui-word-wrap-cursor")

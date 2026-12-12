@@ -33,7 +33,7 @@ impl Drop for OwnedChild {
     }
 }
 
-fn state_with_phase(path: &Path, after: u64, phase: &str, timeout: Duration) -> Value {
+fn state_with_phase(path: &Path, _after: u64, phase: &str, timeout: Duration) -> Value {
     // The fixture accumulates reached phases in a list, because the test's
     // capture cadence can outrun the fixture's timer chain: by the time a
     // slow capture returns, a later timer may have replaced the current

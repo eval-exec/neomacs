@@ -88,7 +88,7 @@ fn late_header_source_mutation_preserves_body_and_queries_like_gnu() {
 
 fn run_editor(
     root: &Path,
-    artifacts: &Path,
+    _artifacts: &Path,
     fonts: &Path,
     runtime: &Path,
     editor: &str,

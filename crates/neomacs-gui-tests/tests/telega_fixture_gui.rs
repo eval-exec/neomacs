@@ -742,7 +742,7 @@ impl Drop for Fixture {
 }
 
 impl Fixture {
-    fn start(availability: AvatarAvailability, name: &str) -> Self {
+    fn start(availability: AvatarAvailability, _name: &str) -> Self {
         let workspace = workspace_root();
         let root = neomacs_test_env::TestScratchDir::new("gui-telega-fixture-gui")
             .expect("create owned GUI scratch");
@@ -996,7 +996,7 @@ impl Fixture {
     /// rows.  Readiness never depends on how many requests the frontend
     /// happened to make (caching may legitimately avoid them).
     fn wait_for_ready(&self) -> Value {
-        let checkpoint = self.wait_for(
+        let _checkpoint = self.wait_for(
             "waiting for synthetic chats to load",
             Duration::from_secs(90),
             || {

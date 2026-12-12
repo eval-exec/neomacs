@@ -142,7 +142,7 @@ fn observe(
 fn coding_mnemonics_preserve_full_emacs_characters_like_gnu_on_x11() {
     let mut run_scratch = Vec::new();
     let root = neomacs_infra::workspace_root();
-    let artifacts = neomacs_test_env::TestScratchDir::new("gui-coding-mnemonic-gui-oracle")
+    let _artifacts = neomacs_test_env::TestScratchDir::new("gui-coding-mnemonic-gui-oracle")
         .expect("create owned GUI scratch");
     let oracle = neomacs_test_oracle::gnu::gnu_oracle();
     assert!(

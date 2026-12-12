@@ -8054,7 +8054,7 @@ impl LayoutEngine {
             {
                 return None;
             }
-            let buffer = evaluator
+            let _buffer = evaluator
                 .buffer_manager()
                 .get(neovm_core::buffer::BufferId(params.buffer_id))?;
             if !crate::incremental_layout::face_overlay_aliases_supported(

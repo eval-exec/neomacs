@@ -10563,10 +10563,10 @@ fn subr_spec_screened_entry_cache_engages_and_a_rewrite_invalidates_it() {
     // in production; this test needs the compiled site.
     crate::emacs_core::jit::compile::force_profit_gate_for_test(false);
 
-    fn plus_one(ctx: &mut Context, v: Value) -> neovm_value::error::EvalResult {
+    fn plus_one(_ctx: &mut Context, v: Value) -> neovm_value::error::EvalResult {
         Ok(Value::make_int(v.as_fixnum().unwrap_or_default() + 1))
     }
-    fn times_ten(ctx: &mut Context, v: Value) -> neovm_value::error::EvalResult {
+    fn times_ten(_ctx: &mut Context, v: Value) -> neovm_value::error::EvalResult {
         Ok(Value::make_int(v.as_fixnum().unwrap_or_default() * 10))
     }
     let mk_entry = |f: SubrFn, min: u16, max: Option<u16>| SubrEntry {

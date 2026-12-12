@@ -25,7 +25,7 @@ impl Drop for ScratchRoots {
     }
 }
 
-fn heap(enabled: bool) -> TaggedHeap {
+fn heap(_enabled: bool) -> TaggedHeap {
     let mut heap = TaggedHeap::new();
     // SAFETY: serial fixture heap; the caller holds the only heap view and no
     // collector or compiled leaf runs.

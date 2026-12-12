@@ -82,7 +82,7 @@ fn global_window_system_symbol(eval: &neovm_eval::emacs_core::eval::Context) -> 
 
 fn global_window_system_symbol_in_state(
     vars: VariableView<'_>,
-    dynamic: &[neovm_value::value::OrderedRuntimeBindingMap],
+    _dynamic: &[neovm_value::value::OrderedRuntimeBindingMap],
 ) -> Option<Value> {
     dynamic_or_global_symbol_value_in_state_fixed(vars, WellKnown::InitialWindowSystem)
         .filter(|value| !value.is_nil())

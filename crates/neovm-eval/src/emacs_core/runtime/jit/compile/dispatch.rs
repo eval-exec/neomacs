@@ -3872,7 +3872,7 @@ pub(crate) unsafe extern "C" fn neovm_jit_cbsym_read(
 unsafe fn cbsym_read_contained(
     ctx: *mut u8,
     which: u8,
-    args_ptr: *const i64,
+    _args_ptr: *const i64,
     out: *mut i64,
 ) -> i64 {
     jit_shim_contain!(ctx, STATUS_SIGNAL, {

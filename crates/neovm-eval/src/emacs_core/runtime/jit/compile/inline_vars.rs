@@ -1296,7 +1296,7 @@ fn emit_varset_fast(
             blv,
             fwd,
             rule,
-            remembered_defcell,
+            remembered_defcell: _,
         } => {
             let writable = window_is(fb, cell, SymbolRedirect::Localized);
             let word = load_word(fb, cell, LISP_SYMBOL_VAL_OFFSET);
@@ -1545,7 +1545,7 @@ fn emit_varbind_fast(
             blv,
             fwd,
             rule,
-            remembered_defcell,
+            remembered_defcell: _,
         } => {
             let writable = window_is(fb, cell, SymbolRedirect::Localized);
             let word = load_word(fb, cell, LISP_SYMBOL_VAL_OFFSET);

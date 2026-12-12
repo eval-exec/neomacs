@@ -4239,7 +4239,7 @@ fn replace_match_declared_string(
     vars: crate::emacs_core::eval::VariableView<'_>,
     mode: SymbolMode,
 ) -> EvalResult {
-    let obarray = vars.obarray();
+    let _obarray = vars.obarray();
     let source = args.get(3).copied().unwrap_or(Value::NIL);
     let string = source.as_lisp_string().ok_or_else(|| {
         signal(

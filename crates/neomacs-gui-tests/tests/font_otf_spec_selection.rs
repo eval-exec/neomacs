@@ -31,7 +31,7 @@ fn gnu_font_otf_spec_selects_the_capable_font() {
 
 fn run(engine: Engine) {
     let root = neomacs_infra::workspace_root();
-    let (name, binary) = match engine {
+    let (_name, binary) = match engine {
         Engine::Neomacs => {
             let binary = std::env::var_os("NEOMACS_GUI_TEST_BINARY")
                 .map(PathBuf::from)

@@ -254,7 +254,7 @@ fn sample_explicit_sizes(
 
 fn sample_explicit_sizes_on(
     backend: GuiBackend,
-    artifact_name: &str,
+    _artifact_name: &str,
     extra_env: &[(&str, &str)],
     run_scratch: &mut Vec<neomacs_test_env::TestScratchDir>,
 ) -> (ExplicitSize, ExplicitSize) {

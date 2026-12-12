@@ -227,7 +227,7 @@ fn run_gui_capacity_editor(
     editor: &str,
     geometry: &str,
     root: &std::path::Path,
-    artifact_root: &std::path::Path,
+    _artifact_root: &std::path::Path,
     display_env: &[(String, String)],
     case_scratch: &mut Vec<neomacs_test_env::TestScratchDir>,
 ) -> serde_json::Value {
