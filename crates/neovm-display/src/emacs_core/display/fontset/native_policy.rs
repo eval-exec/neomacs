@@ -175,6 +175,45 @@ static CHARSET_PREFERENCE: RwLock<CharsetPreference> = RwLock::new(CharsetPrefer
     charsets: Vec::new(),
 });
 
+/// GNU `Vcurrent_iso639_language` (`src/charset.c:2438`): the ISO639 symbols
+/// the current language environment accepts. `reorder_font_vector` reads it
+/// for a spec that names `:lang` without a charset definition, so this is
+/// process-wide like the charset preference (detached native workers read it
+/// too).
+static CURRENT_ISO639_LANGUAGES: RwLock<Vec<SymId>> = RwLock::new(Vec::new());
+
+/// Record `current-iso639-language`. The value is a symbol or a list of
+/// symbols; an empty list means GNU's `nil` (nothing is accepted).
+///
+/// GNU caches the reordered group under `charset_ordered_list_tick`, which
+/// moves when the charset priorities move with a language environment. Read
+/// the language into the same revision so a language-only change still
+/// recomputes a cached chain order instead of keeping a stale one.
+pub(crate) fn publish_current_iso639_languages(languages: Vec<SymId>) -> bool {
+    let mut slot = CURRENT_ISO639_LANGUAGES
+        .write()
+        .unwrap_or_else(PoisonError::into_inner);
+    if *slot == languages {
+        return false;
+    }
+    *slot = languages;
+    drop(slot);
+    let mut preference = CHARSET_PREFERENCE
+        .write()
+        .unwrap_or_else(PoisonError::into_inner);
+    preference.revision = preference.revision.wrapping_add(1);
+    true
+}
+
+/// GNU's `EQ (lang, Vcurrent_iso639_language)` / `Fmemq` test. A poisoned
+/// lock accepts every language: never penalize on a broken read.
+fn current_language_accepts(lang: SymId) -> bool {
+    CURRENT_ISO639_LANGUAGES
+        .read()
+        .map(|languages| languages.iter().any(|current| *current == lang))
+        .unwrap_or(true)
+}
+
 /// Record a new charset preference.  The preference and the font-selection
 /// revision change under one fontset-registry write lock, so a capture, which
 /// holds the registry read lock, never pairs the new order with the old
@@ -210,12 +249,14 @@ impl SharedFontsetEntries {
     /// `gb2312` entry listed ahead of it.
     ///
     /// GNU's `:otf` exemption is applied (a spec with `:otf` takes no
-    /// charset-rank penalty). A spec with no encoding takes the same penalty
-    /// as a non-preferred charset (`src/fontset.c:418-439`) until
-    /// [`Self::in_charset_order_matching`] sees that it matches the face's
-    /// ASCII font. An `ExplicitNone` ends the chain, so only the entries
-    /// before it are reordered. The no-match order is computed once per
-    /// preference revision and shared by every holder of this chain.
+    /// charset-rank penalty). A spec with no encoding keeps its definition
+    /// order unless it names a `:lang` the current language environment does
+    /// not accept, which sets the `0x100` non-preferred bit
+    /// (`src/fontset.c:418-439`); [`Self::in_charset_order_matching`] removes
+    /// that penalty when `font_match_p (spec, face->ascii_face->font)`
+    /// succeeds. An `ExplicitNone` ends the chain, so only the entries before
+    /// it are reordered. The no-match order is computed once per preference
+    /// revision and shared by every holder of this chain.
     pub(super) fn in_charset_order(&self) -> Self {
         self.cached_charset_order(&|_| false)
     }
@@ -273,19 +314,24 @@ impl SharedFontsetEntries {
                     // charset-rank penalty (`src/fontset.c:413-416`). It keeps its
                     // definition order ahead of every penalized entry.
                     FontSpecEntry::Font(spec) if spec.otf.is_some() => 0,
-                    // A spec with no charset definition is not preferred. GNU
-                    // gives it the non-preferred penalty unless `font_match_p`
-                    // says it matches the ASCII font (`src/fontset.c:418-439`).
-                    FontSpecEntry::Font(spec) => {
-                        spec.definition
-                            .as_ref()
-                            .map_or(preferred.len(), |definition| {
-                                preferred
-                                    .iter()
-                                    .position(|charset| *charset == definition.encoding)
-                                    .unwrap_or(preferred.len())
-                            })
-                    }
+                    // GNU `reorder_font_vector` (`src/fontset.c:418-439`):
+                    // a spec with a charset definition ranks by that
+                    // charset's position in the preferred order; a missing
+                    // charset ranks after every preferred one (one 0x100 step
+                    // per preferred charset). A spec with no charset
+                    // definition keeps its definition-order score, except that
+                    // a `:lang` the current environment does not accept sets
+                    // the 0x100 non-preferred bit.
+                    FontSpecEntry::Font(spec) => match spec.definition.as_ref() {
+                        Some(definition) => preferred
+                            .iter()
+                            .position(|charset| *charset == definition.encoding)
+                            .unwrap_or(preferred.len()),
+                        None => match spec.lang {
+                            Some(lang) if !current_language_accepts(lang) => 1,
+                            _ => 0,
+                        },
+                    },
                     FontSpecEntry::ExplicitNone => 0,
                 };
                 if base == 0 {
@@ -495,9 +541,9 @@ pub fn stored_spec_matches_ascii_font(spec: &StoredFontSpec, ascii: &AsciiFontPr
             super::StoredFontSize::Pixels(pixels) => pixels,
             // Point sizes need the frame's y-resolution (`font_pixel_size`).
             // Without it a match would promote the wrong entry.
-            super::StoredFontSize::PointsBits(_) => return false,
+            super::StoredFontSize::Points { .. } => return false,
         };
-        if spec_px != pixel_size {
+        if spec_px != i64::from(pixel_size) {
             return false;
         }
     }

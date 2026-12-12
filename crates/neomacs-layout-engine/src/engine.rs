@@ -2961,6 +2961,9 @@ impl LayoutEngine {
             // change is not a selection-identity change: GNU's already-opened
             // fonts keep their size, so nothing retained is invalidated.
             let _ = neovm_core::emacs_core::fontset::refresh_face_font_rescale_rules(evaluator);
+            // GNU `reorder_font_vector` reads `current-iso639-language` when it
+            // ranks a spec that names a `:lang` without a charset definition.
+            let _ = neovm_core::emacs_core::fontset::refresh_current_iso639_language(evaluator);
             let symbol_policy_changed = font_metrics
                 .synchronize_symbol_font_policy(use_primary_font, char_script_table)
                 .changed();

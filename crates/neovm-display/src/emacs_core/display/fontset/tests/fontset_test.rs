@@ -1,4 +1,14 @@
 use super::*;
+
+fn no_tables() -> FontsetLispTables<'static> {
+    FontsetLispTables {
+        char_script_table: None,
+        charset_script_alist: None,
+        font_encoding_alist: None,
+        script_representative_chars: None,
+    }
+}
+
 use neovm_text::emacs_core::charset::{builtin_define_charset_internal, reset_charset_registry};
 use neovm_value::intern::intern;
 
@@ -52,7 +62,7 @@ fn font_spec_vector_keeps_pixel_and_point_sizes() {
             Value::keyword("size"),
             Value::fixnum(9),
         ]),
-        None,
+        no_tables(),
     )
     .expect("pixel font spec");
     let FontSpecEntry::Font(spec) = pixels else {
@@ -68,7 +78,7 @@ fn font_spec_vector_keeps_pixel_and_point_sizes() {
             Value::keyword("dpi"),
             Value::fixnum(96),
         ]),
-        None,
+        no_tables(),
     )
     .expect("point font spec");
     let FontSpecEntry::Font(spec) = points else {
@@ -88,7 +98,7 @@ fn font_spec_vector_keeps_pixel_and_point_sizes() {
             Value::keyword("family"),
             Value::string("DejaVu Sans Mono"),
         ]),
-        None,
+        no_tables(),
     )
     .expect("unsized font spec");
     let FontSpecEntry::Font(spec) = absent else {
@@ -1527,9 +1537,7 @@ fn frame_fontset_installs_an_unsized_registry_on_latin_and_fallback() {
             Value::string("Probe Serif"),
         ]),
         None,
-        None,
-        None,
-        None,
+        no_tables(),
     )
     .expect("user entry on the frame fontset");
     let again = install_frame_fontset_for_font(&font, Some(&table), None, Some(&alist))
@@ -1564,7 +1572,7 @@ fn frame_fontset_installs_an_unsized_registry_on_latin_and_fallback() {
 #[test]
 fn parse_font_spec_entry_reads_string_names_with_the_font_name_parser() {
     crate::test_utils::init_test_tracing();
-    let parse = |name: &str| parse_font_spec_entry(&Value::string(name), None);
+    let parse = |name: &str| parse_font_spec_entry(&Value::string(name), no_tables());
     let points = |points: f64| StoredFontSize::Points {
         bits: points.to_bits(),
         dpi: None,
@@ -1610,7 +1618,7 @@ fn parse_font_spec_entry_reads_a_font_spec_by_its_slots_not_its_name() {
         Value::keyword("name"),
         Value::string("Noto Sans CJK SC-9"),
     ]);
-    match parse_font_spec_entry(&spec, None).expect("named spec") {
+    match parse_font_spec_entry(&spec, no_tables()).expect("named spec") {
         FontSpecEntry::Font(spec) => {
             assert_eq!(spec.family, None);
             assert_eq!(spec.size, None);

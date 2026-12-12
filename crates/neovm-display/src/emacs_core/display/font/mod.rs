@@ -4819,6 +4819,9 @@ pub(crate) fn resolve_font_match(
     // font open. The engine resolves the font, so capture the live value here,
     // at the evaluator-side boundary shared by `font-at` and layout.
     let _ = super::fontset::refresh_face_font_rescale_rules(eval);
+    // GNU `reorder_font_vector` reads `current-iso639-language` live while it
+    // ranks a spec with `:lang` and no charset definition.
+    let _ = super::fontset::refresh_current_iso639_language(eval);
     let (use_primary_font, char_script_table) = symbol_font_policy_inputs(eval);
     let (realized_face_id, realized_face_epoch) = match realized_fontset {
         Some((face_id, epoch)) => (Some(face_id), Some(epoch)),

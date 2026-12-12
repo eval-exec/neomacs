@@ -21,9 +21,7 @@ pub(crate) use super::types::{
     DumpStoredFontSpec, DumpStoredOtfFeatures, DumpStoredOtfSpec, DumpSymId, DumpValue,
     DumpVariableWatcherList,
 };
-use super::types::{
-    DumpScriptRepresentativeChars, DumpStoredFontMatchProps, DumpStoredFontScript,
-};
+use super::types::{DumpScriptRepresentativeChars, DumpStoredFontMatchProps, DumpStoredFontScript};
 
 const RUNTIME_MANAGERS_MAGIC: [u8; 16] = *b"NEORUNTIME\0\0\0\0\0\0";
 // Version 3 appends the font-spec :size tag after the definition flag and

@@ -293,6 +293,7 @@ fn raw_unibyte_setter_and_snapshot_restore_keep_exact_informational_names() {
 
 fn script_entry(family: &str, chars: Vec<u32>) -> FontSpecEntry {
     FontSpecEntry::Font(StoredFontSpec {
+        size: None,
         family: Some(intern(family)),
         registry: Some(intern("iso10646-1")),
         lang: None,
@@ -312,10 +313,53 @@ fn script_entry(family: &str, chars: Vec<u32>) -> FontSpecEntry {
 }
 
 #[test]
-fn charsetless_script_spec_keeps_the_penalty_until_the_ascii_font_covers_it() {
+fn charsetless_spec_keeps_definition_order_unless_its_language_is_not_current() {
     let entries = SharedFontsetEntries::from(vec![
         encoded_entry("gb", "chinese-gb2312"),
         script_entry("kana", vec![0x304B]),
+        encoded_entry("jis", "japanese-jisx0208"),
+    ]);
+    publish_charset_preference(vec![intern("japanese-jisx0208")]);
+    publish_current_iso639_languages(Vec::new());
+    let names = |chain: SharedFontsetEntries| -> Vec<Option<String>> {
+        chain
+            .iter()
+            .map(|entry| family(entry.rendering()).map(str::to_owned))
+            .collect()
+    };
+    // GNU `reorder_font_vector` (`src/fontset.c:418-439`): a spec with no
+    // charset and no `:lang` keeps its definition-order score. The script
+    // spec therefore ties with the preferred `jis` entry and, being defined
+    // earlier, comes first; `gb`'s charset is not preferred and takes the
+    // 0x100 penalty.
+    assert_eq!(
+        names(entries.in_charset_order()),
+        vec![
+            Some("kana".to_owned()),
+            Some("jis".to_owned()),
+            Some("gb".to_owned())
+        ]
+    );
+    // `font_match_p (spec, face->ascii_face->font)` removes the penalty, so
+    // the matching entry returns to pure definition order.
+    let covered = entries.in_charset_order_matching(&|spec| {
+        spec.family
+            .is_some_and(|name| native_font_name(name) == "gb")
+    });
+    assert_eq!(
+        names(covered),
+        vec![
+            Some("gb".to_owned()),
+            Some("kana".to_owned()),
+            Some("jis".to_owned())
+        ]
+    );
+}
+
+#[test]
+fn charsetless_lang_spec_takes_the_0x100_bit_only_outside_the_current_language() {
+    let entries = SharedFontsetEntries::from(vec![
+        lang_entry("ja-font", "ja"),
         encoded_entry("jis", "japanese-jisx0208"),
     ]);
     publish_charset_preference(vec![intern("japanese-jisx0208")]);
@@ -325,26 +369,39 @@ fn charsetless_script_spec_keeps_the_penalty_until_the_ascii_font_covers_it() {
             .map(|entry| family(entry.rendering()).map(str::to_owned))
             .collect()
     };
+    // `current-iso639-language` accepts `ja`: no penalty, definition order.
+    publish_current_iso639_languages(vec![intern("en"), intern("ja")]);
     assert_eq!(
         names(entries.in_charset_order()),
-        vec![
-            Some("jis".to_owned()),
-            Some("gb".to_owned()),
-            Some("kana".to_owned())
-        ]
+        vec![Some("ja-font".to_owned()), Some("jis".to_owned())]
     );
-    let covered = entries.in_charset_order_matching(&|spec| {
-        spec.family
-            .is_some_and(|name| native_font_name(name) == "kana")
-    });
+    // A language the current environment does not accept sets the 0x100 bit,
+    // so the preferred charset (rank 0) goes first.
+    publish_current_iso639_languages(vec![intern("en")]);
     assert_eq!(
-        names(covered),
-        vec![
-            Some("kana".to_owned()),
-            Some("jis".to_owned()),
-            Some("gb".to_owned())
-        ]
+        names(entries.in_charset_order()),
+        vec![Some("jis".to_owned()), Some("ja-font".to_owned())]
     );
+    // GNU's `font_match_p` rejects a spec with `:lang` against an opened
+    // ASCII font (asserted in `ascii_font_match_uses_gnu_property_rules`), so
+    // the exemption never removes this bit; it is only removed for a spec
+    // whose `:lang` is accepted by the current environment.
+    publish_current_iso639_languages(Vec::new());
+}
+
+fn lang_entry(family: &str, lang: &str) -> FontSpecEntry {
+    FontSpecEntry::Font(StoredFontSpec {
+        size: None,
+        family: Some(intern(family)),
+        registry: None,
+        lang: Some(intern(lang)),
+        weight: None,
+        slant: None,
+        width: None,
+        otf: None,
+        definition: None,
+        ascii_match: Default::default(),
+    })
 }
 
 fn encoded_entry(family: &str, encoding: &str) -> FontSpecEntry {
@@ -367,6 +424,7 @@ fn encoded_entry(family: &str, encoding: &str) -> FontSpecEntry {
 
 fn deja_spec() -> StoredFontSpec {
     StoredFontSpec {
+        size: None,
         family: Some(intern("DejaVu Sans")),
         registry: Some(intern("iso10646-1")),
         lang: None,
@@ -502,30 +560,59 @@ fn ascii_font_match_uses_gnu_property_rules() {
     ));
 }
 
-/// A charset-less `:script` spec is promoted only when the real ASCII-font
-/// predicate matches, which for kana requires coverage of U+304B.
+/// GNU `reorder_font_vector` (`src/fontset.c:413-439`): a charset-less spec
+/// takes no charset-rank penalty, so it keeps pure definition order whether or
+/// not the ASCII font matches it; a spec that names a charset does take that
+/// charset's rank, and `font_match_p (spec, face->ascii_face->font)` is what
+/// drops it.
 #[test]
-fn script_spec_promotes_only_when_ascii_font_match_succeeds() {
+fn ascii_font_match_drops_a_charset_rank_but_a_charsetless_spec_has_none() {
     let entries = SharedFontsetEntries::from(vec![
         encoded_entry("gb", "chinese-gb2312"),
         script_entry("DejaVu Sans", vec![0x304B]),
         encoded_entry("jis", "japanese-jisx0208"),
     ]);
     publish_charset_preference(vec![intern("japanese-jisx0208")]);
-    let order = |covers: bool| {
+    let probe = AsciiFontProbe {
+        family: "DejaVu Sans",
+        foundry: None,
+        weight_css: None,
+        slant: FontSlant::Normal,
+        width: None,
+        pixel_size: None,
+        covers: &|code| code == 0x304B,
+    };
+    let order = |matched: bool| {
         chain_names(entries.in_charset_order_matching(&|spec| {
-            stored_spec_matches_ascii_font(
-                spec,
-                &AsciiFontProbe {
-                    family: "DejaVu Sans",
-                    foundry: None,
-                    weight_css: None,
-                    slant: FontSlant::Normal,
-                    width: None,
-                    pixel_size: None,
-                    covers: &|code| covers && code == 0x304B,
-                },
-            )
+            matched && stored_spec_matches_ascii_font(spec, &probe)
+        }))
+    };
+    // The script spec has no charset definition and no `:lang`, so it ties
+    // with the preferred `jis` entry at rank 0 and stays ahead of it in
+    // definition order; the ASCII-font verdict changes nothing.
+    let charsetless = vec![
+        Some("DejaVu Sans".to_owned()),
+        Some("jis".to_owned()),
+        Some("gb".to_owned()),
+    ];
+    assert_eq!(order(false), charsetless);
+    assert_eq!(order(true), charsetless);
+
+    // The same family with a charset definition does take the charset rank
+    // until the ASCII font matches it.
+    let mut encoded_dejavu = encoded_entry("DejaVu Sans", "chinese-gb2312");
+    let FontSpecEntry::Font(spec) = &mut encoded_dejavu else {
+        unreachable!()
+    };
+    spec.registry = Some(intern("iso10646-1"));
+    let encoded = SharedFontsetEntries::from(vec![
+        encoded_entry("gb", "chinese-gb2312"),
+        encoded_dejavu,
+        encoded_entry("jis", "japanese-jisx0208"),
+    ]);
+    let order = |matched: bool| {
+        chain_names(encoded.in_charset_order_matching(&|spec| {
+            matched && stored_spec_matches_ascii_font(spec, &probe)
         }))
     };
     assert_eq!(
@@ -654,7 +741,12 @@ fn shared_capture_reorders_a_range_once_for_all_its_characters() {
     let first = CapturedFontsetChain::from_data(revision(), &data, '月');
     let second = CapturedFontsetChain::from_data(revision(), &data, '水');
     assert_eq!(family(first.iter().next().unwrap()), Some("jis"));
-    assert!(Arc::ptr_eq(&first.specific.0, &second.specific.0));
+    assert_eq!(family(second.iter().next().unwrap()), Some("jis"));
+    // The reordered chain is shared by both captures. Compare the rendered
+    // chain rather than the Arc identity: the order cache is keyed by the
+    // process-wide policy revision, which parallel rows may advance between
+    // the two captures.
+    assert_eq!(first.specific, second.specific);
 }
 
 #[test]

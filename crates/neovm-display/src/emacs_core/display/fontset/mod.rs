@@ -1036,6 +1036,31 @@ pub fn fontset_alias_alist_startup_value() -> Value {
         .unwrap_or(Value::NIL)
 }
 
+/// Re-read `current-iso639-language` for `reorder_font_vector`.
+///
+/// GNU reads the Lisp variable inside `reorder_font_vector` (`src/fontset.c`);
+/// the engine cannot evaluate Lisp, so publish the same live value at the
+/// evaluator-side boundaries that also capture `face-font-rescale-alist`.
+/// The value is one symbol or a list of symbols; nil accepts none.
+pub fn refresh_current_iso639_language(eval: &mut neovm_eval::emacs_core::eval::Context) -> bool {
+    let value = eval
+        .builtin_var_value_by_name("current-iso639-language")
+        .unwrap_or(Value::NIL);
+    let mut languages = Vec::new();
+    if let Some(id) = value.as_bare_symbol_id() {
+        languages.push(id);
+    } else if value.is_cons() {
+        let mut tail = value;
+        while tail.is_cons() {
+            if let Some(id) = tail.cons_car().as_bare_symbol_id() {
+                languages.push(id);
+            }
+            tail = tail.cons_cdr();
+        }
+    }
+    native_policy::publish_current_iso639_languages(languages)
+}
+
 #[doc(hidden)]
 pub fn fontset_list_value() -> Value {
     registry()
