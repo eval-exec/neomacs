@@ -25,6 +25,30 @@ const CHROME_LINES: [WindowChromeLine; 3] = [
     WindowChromeLine::TabLine,
 ];
 
+/// Pixels of tab, header, and mode lines subtracted by the horizontal
+/// scroll-bar fit.
+///
+/// The field is private. Production code builds a value only in
+/// [`scroll_bar_fit_chrome`], from live `window_wants_*`. The setter reads
+/// [`ScrollBarFitChrome::pixels`] and has no constructor of its own, so it
+/// cannot be handed a sum taken from a redisplay snapshot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ScrollBarFitChrome {
+    pixels: i64,
+}
+
+impl ScrollBarFitChrome {
+    pub(crate) fn pixels(self) -> i64 {
+        self.pixels
+    }
+
+    /// Known chrome total for tests. Production builds do not compile this.
+    #[cfg(test)]
+    pub(crate) fn for_test(pixels: i64) -> Self {
+        Self { pixels }
+    }
+}
+
 fn live_chrome_presence(
     frames: &FrameManager,
     buffers: &BufferManager,
@@ -248,12 +272,12 @@ pub(crate) fn scroll_bar_fit_chrome(
     buffers: &BufferManager,
     fid: FrameId,
     wid: WindowId,
-) -> Result<crate::window::display::ScrollBarFitChrome, Flow> {
+) -> Result<ScrollBarFitChrome, Flow> {
     let mut sum = 0i64;
     for line in CHROME_LINES {
         sum = sum.saturating_add(chrome_height_pixels(frames, buffers, fid, wid, line)?);
     }
-    Ok(crate::window::display::ScrollBarFitChrome(sum))
+    Ok(ScrollBarFitChrome { pixels: sum })
 }
 
 /// GNU `extract_dimension` (`window.c:8430-8434`). `nil` is the stored
@@ -374,10 +398,9 @@ pub(super) fn chrome_height_pixels(
     wid: WindowId,
     line: WindowChromeLine,
 ) -> Result<i64, Flow> {
-    // The publication read lives in this function, including the nested
-    // helper, so a Lisp geometry builtin cannot grow a second one. The
-    // architecture guard rejects the same tokens anywhere else under
-    // `window_cmds`.
+    // The publication read lives in this function and in the nested helper
+    // below it. The architecture guard keys those two items exactly; a nested
+    // function of the same name elsewhere is a different item.
     fn published_window_regions<'a>(
         frames: &'a FrameManager,
         fid: FrameId,

@@ -5,7 +5,7 @@ pub use crate::test_utils::window_cmds_host::{
 };
 use crate::window::DisplayFrameTestExt;
 use crate::window::display::WindowDisplayContextExt;
-use crate::window::{DisplayFrameExt, DisplayFrameManagerExt};
+use crate::window::{DisplayFrameExt, DisplayFrameManagerCrateExt, DisplayFrameManagerExt};
 use crate::window::{FrameFullscreen, FrameParam};
 use neovm_edit::buffer::{EmacsBytePos, LispCharPos1};
 use neovm_eval::emacs_core::eval::Context;
@@ -6642,7 +6642,7 @@ fn presented_fringe_geometry_and_scrollbar_tuple_keep_live_gnu_configuration() {
                 &Value::fixnum(0),
                 Value::symbol("bottom"),
                 true,
-                crate::window::display::ScrollBarFitChrome(0),
+                super::live_geometry::ScrollBarFitChrome::for_test(0),
             )
             .expect("zero scroll bars fit")
     );

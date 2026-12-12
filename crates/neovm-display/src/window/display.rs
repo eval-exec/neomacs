@@ -155,12 +155,6 @@ impl WindowScrollUpdate {
     }
 }
 
-/// Pixels of tab, header, and mode lines subtracted by the horizontal
-/// scroll-bar fit. Callers compute this from live `window_wants_*` and pass
-/// it in. The setter does not reread the redisplay snapshot.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ScrollBarFitChrome(pub i64);
-
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct WindowBufferDisplayDefaults {
     pub margins: Option<WindowMargins>,

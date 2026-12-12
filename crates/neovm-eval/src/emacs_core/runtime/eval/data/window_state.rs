@@ -4180,14 +4180,18 @@ pub struct Frame {
     ///
     /// Crate-private. Other crates update it through the methods below, so a
     /// Lisp geometry reader cannot name the field. The publication guard
-    /// allows the read only inside `chrome_height_pixels`.
+    /// allowlists each remaining reader as an exact item.
     pub(crate) redisplay_cache: HashMap<WindowId, std::sync::Arc<WindowDisplaySnapshot>>,
     /// Measured viewport snapshot carried forward across consecutive scrolls
     /// when no redisplay has run between them (burst / key-repeat scrolling).
     /// Never substitutes for `redisplay_cache` (retained presentation / matrix);
     /// invalidated automatically by `WindowDisplaySnapshotFreshness` and cleared
     /// whenever `redisplay_cache` is replaced or removed.
-    pub scroll_carried_cache: HashMap<WindowId, std::sync::Arc<WindowDisplaySnapshot>>,
+    ///
+    /// Crate-private, like `redisplay_cache`. Other crates go through
+    /// [`Frame::shared_scroll_carried_snapshot`], [`Frame::set_scroll_carried_snapshot`],
+    /// and [`Frame::clear_scroll_carried_cache`].
+    pub(crate) scroll_carried_cache: HashMap<WindowId, std::sync::Arc<WindowDisplaySnapshot>>,
     /// Exact accepted TTY frame-pool numeric cells, independent of a leaf's
     /// surviving redisplay cache. One frame mutator replaces a fully initialized
     /// Arc only at validated presentation prepare; concurrent readers retain
@@ -7036,11 +7040,6 @@ impl Frame {
         self.redisplay_cache.insert(id, snapshot);
     }
 
-    /// Borrow one completed snapshot, if this window has one.
-    pub fn redisplay_cache_get(&self, id: WindowId) -> Option<&Arc<WindowDisplaySnapshot>> {
-        self.redisplay_cache.get(&id)
-    }
-
     /// Shared handle to the latest scroll-carried viewport snapshot for WINDOW-ID.
     pub fn shared_scroll_carried_snapshot(
         &self,
@@ -7063,6 +7062,11 @@ impl Frame {
                 self.scroll_carried_cache.remove(&id);
             }
         }
+    }
+
+    /// Drop every scroll-carried viewport snapshot on this frame.
+    pub fn clear_scroll_carried_cache(&mut self) {
+        self.scroll_carried_cache.clear();
     }
 
     /// GNU `window_from_coordinates` (src/window.c:1686-1750): the first window
