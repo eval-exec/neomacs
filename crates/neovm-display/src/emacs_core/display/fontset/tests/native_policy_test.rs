@@ -633,6 +633,35 @@ fn ascii_font_match_drops_a_charset_rank_but_a_charsetless_spec_has_none() {
     );
 }
 
+/// GNU `fontset_find_font` (`src/fontset.c:567-581`): a spec whose
+/// `FONT_DEF_REPERTORY` is the character's charset is tried first, ahead of
+/// the reordered chain, and the rest keep their order.
+#[test]
+fn repertory_matching_the_char_charset_is_tried_first() {
+    let mut data = FontsetData::default();
+    let range = FontsetTarget::Range('A' as u32, 'A' as u32);
+    data.update_target(
+        range.clone(),
+        encoded_entry("first", "ascii"),
+        FontsetAddMode::Append,
+    );
+    let mut ascii_targeted = encoded_entry("ascii-targeted", "ascii");
+    let FontSpecEntry::Font(spec) = &mut ascii_targeted else {
+        unreachable!()
+    };
+    spec.definition = Some(FontDefinitionMetadata {
+        encoding: intern("ascii"),
+        repertory: Some(FontRepertory::Charset(intern("ascii"))),
+    });
+    data.update_target(range, ascii_targeted, FontsetAddMode::Append);
+
+    // `char-charset` of ASCII is `ascii`, so that spec moves to the front.
+    assert_eq!(
+        chain_names(data.specific_in_charset_order('A' as u32)),
+        vec![Some("ascii-targeted".to_owned()), Some("first".to_owned())]
+    );
+}
+
 /// Detached workers see the same charset-priority order as the evaluator's
 /// lookups.  Non-preferred encodings keep their definition order, and an
 /// `ExplicitNone` stop and everything after it stay in place.

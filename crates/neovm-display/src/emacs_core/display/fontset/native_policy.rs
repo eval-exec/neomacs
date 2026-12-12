@@ -4,12 +4,13 @@
 //! character clones two shared slices; it neither copies nor limits the chain.
 
 use super::{
-    DEFAULT_FONTSET_NAME, FontSpecEntry, FontSpecEntryExt, FontsetData, StoredFontSpec,
-    fontset_name_spelling, registry,
+    DEFAULT_FONTSET_NAME, FontRepertory, FontSpecEntry, FontSpecEntryExt, FontsetData,
+    StoredFontSpec, fontset_name_spelling, registry,
 };
 use crate::emacs_core::fontset::StoredFontSpecExt;
 use crate::face::{FontSlant, FontWeight, FontWidth};
-use neovm_value::intern::{SymId, resolve_sym_lisp_string};
+use neovm_text::emacs_core::charset::char_charset_name;
+use neovm_value::intern::{SymId, resolve_sym, resolve_sym_lisp_string};
 use std::borrow::Cow;
 use std::num::NonZeroU64;
 use std::ops::Deref;
@@ -356,6 +357,38 @@ impl SharedFontsetEntries {
             .collect();
         ordered.extend_from_slice(&entries[end..]);
         Some(Self::from_stored_entries(ordered))
+    }
+
+    /// GNU `fontset_find_font` (`src/fontset.c:567-581`): when the character
+    /// has a charset, the first reordered spec whose `FONT_DEF_REPERTORY` is
+    /// that charset is tried before the rest; the others keep their order.
+    pub(super) fn with_repertory_first(&self, code: u32) -> Self {
+        let charset = char_charset_name(i64::from(code));
+        let index = self
+            .0
+            .entries
+            .iter()
+            .position(|entry| match entry.original() {
+                FontSpecEntry::Font(spec) => spec
+                    .definition
+                    .as_ref()
+                    .and_then(|definition| definition.repertory.as_ref())
+                    .is_some_and(|repertory| match repertory {
+                        FontRepertory::Charset(name) => resolve_sym(*name) == charset,
+                        FontRepertory::CharTableRanges(_) => false,
+                    }),
+                FontSpecEntry::ExplicitNone => false,
+            });
+        let Some(index) = index else {
+            return self.clone();
+        };
+        if index == 0 {
+            return self.clone();
+        }
+        let mut entries = self.0.entries.to_vec();
+        let matched = entries.remove(index);
+        entries.insert(0, matched);
+        Self::from_stored_entries(entries.into())
     }
 
     pub(super) fn as_slice(&self) -> &[StoredFontsetEntry] {

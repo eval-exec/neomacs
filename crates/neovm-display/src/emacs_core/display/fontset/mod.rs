@@ -10,7 +10,8 @@ use neovm_eval::emacs_core::eval::data::fontset_state::{
 };
 use neovm_eval::emacs_core::eval::data::window_state::FrameFontset;
 use neovm_text::emacs_core::charset::{
-    charset_canonical_name, charset_contains_char, charset_exists, charset_target_ranges,
+    char_charset_name, charset_canonical_name, charset_contains_char, charset_exists,
+    charset_target_ranges,
 };
 use neovm_text::emacs_core::chartable::{for_each_non_nil_char_table_run, is_char_table};
 use neovm_value::error::LispCondition;
@@ -384,7 +385,14 @@ impl FontsetData {
         matches: &dyn Fn(&StoredFontSpec) -> bool,
     ) -> SharedFontsetEntries {
         self.find_range(code)
-            .map(|range| range.entries.in_charset_order_matching(matches))
+            .map(|range| {
+                range
+                    .entries
+                    .in_charset_order_matching(matches)
+                    // GNU `fontset_find_font` tries the spec whose repertory
+                    // is the character's charset before the reordered chain.
+                    .with_repertory_first(code)
+            })
             .unwrap_or_default()
     }
 
