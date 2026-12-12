@@ -184,13 +184,16 @@ struct CellAssertionPin {
 /// After adding the two `#952` follow-up motion oracles in
 /// `issue_952_empty_display_vector_motion_oracle.rs` (`LispOracleOrProperty`):
 /// `min_total = 1217, min_text_and_cells = 1004, text_and_face = 2, text_only = 211, blocked_chrome_divergence = 0`.
+/// After adding the `#985` float-goal motion oracle in
+/// `vertical_motion_float_goal_985_oracle.rs` (`LispOracleOrProperty`):
+/// `min_total = 1218, min_text_and_cells = 1004, text_and_face = 2, text_only = 212, blocked_chrome_divergence = 0`.
 const CELL_ASSERTION_PINS: &[(&str, CellAssertionPin)] = &[(
     "neomacs-tui-tests",
     CellAssertionPin {
-        min_total: 1217,
+        min_total: 1218,
         min_text_and_cells: 1004,
         text_and_face: 2,
-        text_only: 211,
+        text_only: 212,
         blocked_chrome_divergence: 0,
     },
 )];
@@ -233,6 +236,12 @@ const NON_CELL_ALLOWLIST: &[NonCellAllowance] = &[
         test: "hidden_char_wrap_hscroll_prefix_and_before_string_match_gnu",
         kind: NonCellAssertionKind::LispOracleOrProperty,
         reason: "paired GNU 31.1 vertical-motion / posn oracle across wrap-gap, lnum, hscroll, prefix, and before-string (#952 follow-up)",
+    },
+    NonCellAllowance {
+        file: "tests/vertical_motion_float_goal_985_oracle.rs",
+        test: "vertical_motion_float_cols_rounds_like_gnu_on_a_terminal",
+        kind: NonCellAssertionKind::LispOracleOrProperty,
+        reason: "paired GNU 31.1 vertical-motion float-COLS / point oracle on a pty (#985)",
     },
     NonCellAllowance {
         file: "tests/after_string_motion_parity.rs",
