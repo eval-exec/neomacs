@@ -473,7 +473,7 @@ impl RenderApp {
             // recreates the window at the last observed size, which Emacs
             // has not been told about, so Emacs still assumes the first one.
             self.requested_content_size
-                .get_or_insert(super::startup::InitialWindowSize { width, height });
+                .get_or_insert(super::startup::RequestedContentSize::new(width, height));
             match event_loop.create_window(attrs) {
                 Ok(window) => {
                     let window: Arc<dyn winit::window::Window> = Arc::from(window);

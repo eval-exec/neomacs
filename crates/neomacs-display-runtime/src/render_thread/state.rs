@@ -1074,11 +1074,13 @@ pub(super) struct RenderApp {
     pub(super) startup_input: Option<super::gpu_startup::StartupInputReplay>,
     /// Last usable editor area for recreating a window during GPU startup.
     pub(super) pending_content_size: super::startup::InitialWindowSize,
-    /// The size, in Emacs pixels, the primary native window was first asked
-    /// to be created at, until the renderer becomes ready and decides whether
-    /// to publish the size it was created at. Emacs assumes this size until
-    /// the renderer publishes another.
-    pub(super) requested_content_size: Option<super::startup::InitialWindowSize>,
+    /// The size, in Emacs pixels, the primary window was first asked for.
+    /// Emacs assumes it until renderer-ready publishes a configured size that
+    /// differs (`xg_frame_resized`, `src/gtkutil.c` 1144-1171; PGTK
+    /// `size_allocate`, `src/pgtkterm.c` 5118-5131). Consumed at the first
+    /// ready. `None` afterwards, including a device-loss rebuild, means Emacs
+    /// was already told a size.
+    pub(super) requested_content_size: Option<super::startup::RequestedContentSize>,
     pub(super) gpu_startup_cancelled: Arc<std::sync::atomic::AtomicBool>,
     pub(super) startup_error: Option<String>,
     pub(super) startup_commands: std::collections::VecDeque<crate::thread_comm::RenderCommand>,

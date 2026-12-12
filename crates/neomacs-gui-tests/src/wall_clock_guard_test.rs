@@ -285,7 +285,7 @@ const CLOCK_ALLOWLIST: &[ScopeAllowance] = &[
     },
     ScopeAllowance {
         file: "tests/neomacsclient_frames.rs",
-        scope: "Fixture::evaluate",
+        scope: "Fixture::evaluate_within",
         count: 1,
         reason: "started/completed wall-clock stamps in evaluation-history metadata; never compared",
     },

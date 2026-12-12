@@ -1,6 +1,6 @@
 use super::startup::{
     self, InitialWindow, InitialWindowPreparation, InitialWindowReceiver, InitialWindowSize,
-    RenderLoopError,
+    QueuedPrimaryResize, ReadySizePublication, RenderLoopError,
 };
 use super::{RenderApp, SharedImageRenderState, SharedMonitorInfo, surface_readback};
 use crate::render_thread::frame_windows::{FrameLifecycle, GuiFrameNativeWindowState};
@@ -296,14 +296,15 @@ impl RenderApp {
         {
             // Reconcile native resize/scale changes received while adapter or
             // device acquisition was pending, including default-inset windows.
-            // Skip emitting the initial creation size when a queued resize
-            // command for the primary frame is about to run in
-            // `process_commands()`, so that stale creation geometry cannot
-            // prematurely retire the newer pending resize request, unless the
-            // compositor created the window at a size Emacs did not ask for
-            // (see `InitialWindowSize::publishes_created_size`).
+            // GNU `xg_frame_resized` publishes a configured size that differs
+            // from the size Emacs assumes (`src/gtkutil.c` 1144-1171; PGTK
+            // `size_allocate`, `src/pgtkterm.c` 5118-5131). A queued primary
+            // resize is that pending request: publishing the size Emacs already
+            // assumes would retire it early. After `requested_content_size` is
+            // consumed, a later ready (device-loss `init_wgpu`) keeps the old
+            // suppression whenever a resize is still queued.
             let emacs_frame_id = state.render.emacs_frame_id;
-            let has_queued_primary_resize = self.startup_commands.iter().any(|command| {
+            let queued = if self.startup_commands.iter().any(|command| {
                 matches!(
                     command,
                     RenderCommand::Window(WindowCommand::ResizeWindow { frame, .. })
@@ -313,28 +314,38 @@ impl RenderApp {
                     command,
                     RenderCommand::Window(WindowCommand::SetWindowSize { .. })
                 )
-            });
+            }) {
+                QueuedPrimaryResize::Queued
+            } else {
+                QueuedPrimaryResize::Absent
+            };
             let (width, height) = native.content_size();
             let (width, height) =
                 super::state::emacs_pixels_from_window_size(width, height, native.scale_factor);
-            // Consumed here: a later re-creation records its own size.
-            if self.requested_content_size.take().is_none_or(|requested| {
-                requested.publishes_created_size(has_queued_primary_resize, width, height)
-            }) {
-                native.note_published_content_size(
-                    emacs_frame_id,
-                    width,
-                    height,
-                    native.scale_factor,
-                );
-                self.comms.send_input(InputEvent::WindowResize {
-                    width,
-                    height,
-                    scale_factor: native.scale_factor,
-                    emacs_frame_id,
-                });
-            } else {
-                native.seed_published_content_size(emacs_frame_id);
+            // Consumed here. A later re-creation records its own size; a ready
+            // with `None` is the device-loss path.
+            match startup::ready_size_publication(
+                self.requested_content_size.take(),
+                queued,
+                (width, height),
+            ) {
+                ReadySizePublication::Publish => {
+                    native.note_published_content_size(
+                        emacs_frame_id,
+                        width,
+                        height,
+                        native.scale_factor,
+                    );
+                    self.comms.send_input(InputEvent::WindowResize {
+                        width,
+                        height,
+                        scale_factor: native.scale_factor,
+                        emacs_frame_id,
+                    });
+                }
+                ReadySizePublication::SupersededByQueuedResize => {
+                    native.seed_published_content_size(emacs_frame_id);
+                }
             }
             native.observe_and_publish_initial_outer_position(&self.comms, emacs_frame_id);
             native.seed_or_publish_initial_fullscreen(&self.comms, emacs_frame_id);

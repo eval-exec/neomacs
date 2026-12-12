@@ -15,38 +15,97 @@ use winit::{
 };
 
 /// Evaluator-selected dimensions in Emacs pixels. No font handle crosses threads.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct InitialWindowSize {
     pub width: u32,
     pub height: u32,
 }
 
 impl InitialWindowSize {
-    /// Whether the size the native window was created at must be published
-    /// when the renderer becomes ready.
-    ///
-    /// A primary resize already queued normally supersedes it: the creation
-    /// size is the one Emacs asked for, and publishing it would settle the
-    /// newer request early. A compositor that picks the size at the first
-    /// configure (weston's kiosk shell makes the window fullscreen, for
-    /// example) creates the window at a size Emacs never asked for, and keeps
-    /// that size when the queued resize arrives, so no later event would tell
-    /// Emacs. That size is news and is published regardless.
-    pub(super) fn publishes_created_size(
-        self,
-        queued_primary_resize: bool,
-        created_width: u32,
-        created_height: u32,
-    ) -> bool {
-        !queued_primary_resize || (created_width, created_height) != (self.width, self.height)
-    }
-
     pub(super) fn observe_content(&mut self, width: u32, height: u32) {
         // A suspended or fully covered surface cannot replace the dimensions
         // needed to recreate the editor when native surfaces become available.
         if width != 0 && height != 0 {
             *self = Self { width, height };
         }
+    }
+}
+
+/// Whether a primary resize command was queued before renderer-ready.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum QueuedPrimaryResize {
+    Absent,
+    Queued,
+}
+
+/// What renderer-ready does with the primary window's current content size.
+///
+/// GNU `xg_frame_resized` (`src/gtkutil.c` 1144-1171) calls `change_frame_size`
+/// when the configured size differs from `FRAME_PIXEL_WIDTH`/`HEIGHT` or from
+/// a pending `new_width`/`new_height`. PGTK reaches that function from
+/// `size_allocate` (`src/pgtkterm.c` 5118-5131). The size Emacs assumes here is
+/// [`RequestedContentSize`]; a queued primary resize is the pending request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ReadySizePublication {
+    /// The configured size differs from the size Emacs assumes.
+    Publish,
+    /// Emacs already assumes this size, or it is not a usable configure.
+    /// The queued resize settles the frame.
+    SupersededByQueuedResize,
+}
+
+/// The size, in Emacs pixels, the primary window was first asked for.
+///
+/// Emacs assumes it until a configure that differs is published. Renderer-ready
+/// compares the window's current content size with it, including a resize that
+/// arrived during GPU startup.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct RequestedContentSize(InitialWindowSize);
+
+impl RequestedContentSize {
+    pub(super) const fn new(width: u32, height: u32) -> Self {
+        Self(InitialWindowSize { width, height })
+    }
+
+    /// Publish when the configured size differs from the size Emacs assumes.
+    ///
+    /// A zero dimension is not a usable configure. [`InitialWindowSize::observe_content`]
+    /// already refuses one, and a queued resize must not publish `0x0` either.
+    /// With no queued resize the pre-existing path still publishes, including `0x0`.
+    pub(super) fn ready_publication(
+        self,
+        queued: QueuedPrimaryResize,
+        created: (u32, u32),
+    ) -> ReadySizePublication {
+        let assumed = (self.0.width, self.0.height);
+        let zero = created.0 == 0 || created.1 == 0;
+        match queued {
+            QueuedPrimaryResize::Absent => ReadySizePublication::Publish,
+            QueuedPrimaryResize::Queued if zero || created == assumed => {
+                ReadySizePublication::SupersededByQueuedResize
+            }
+            QueuedPrimaryResize::Queued => ReadySizePublication::Publish,
+        }
+    }
+}
+
+/// Renderer-ready decision, including a later ready after the request was consumed.
+///
+/// `requested == None` is the device-loss rebuild (`recover_from_device_loss`
+/// calls `init_wgpu`) and any ready that skipped the first `create_window`
+/// record. Emacs was already told a size, so a queued resize keeps the
+/// suppression from before the creation-size publish.
+pub(super) fn ready_size_publication(
+    requested: Option<RequestedContentSize>,
+    queued: QueuedPrimaryResize,
+    created: (u32, u32),
+) -> ReadySizePublication {
+    match requested {
+        Some(requested) => requested.ready_publication(queued, created),
+        None => match queued {
+            QueuedPrimaryResize::Queued => ReadySizePublication::SupersededByQueuedResize,
+            QueuedPrimaryResize::Absent => ReadySizePublication::Publish,
+        },
     }
 }
 

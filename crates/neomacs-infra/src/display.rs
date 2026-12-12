@@ -76,9 +76,8 @@ pub enum WaylandOutput {
 pub enum WestonDesktop {
     Solid,
     DefaultPattern,
-    /// kiosk-shell: the compositor picks each toplevel's size at its first
-    /// configure (fullscreen on the output) instead of the size the client
-    /// asked for.
+    /// kiosk-shell: each toplevel is fullscreen on the output, so the first
+    /// configure is the output size rather than the size the client requested.
     Kiosk,
 }
 
