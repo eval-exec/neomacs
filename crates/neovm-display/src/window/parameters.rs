@@ -1,4 +1,3 @@
-use super::{FrameManager, Window, WindowId};
 use neovm_value::value::Value;
 
 pub(crate) fn alist_from_parameters(parameters: &[(Value, Value)]) -> Value {

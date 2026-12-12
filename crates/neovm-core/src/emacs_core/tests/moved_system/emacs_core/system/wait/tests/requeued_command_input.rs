@@ -1,6 +1,5 @@
 use super::*;
 use crate::emacs_core::process::ProcessOutputWaitTiming;
-use neovm_eval::emacs_core::eval::Context;
 use neovm_eval::emacs_core::eval::GnuTimerTimestamp;
 use neovm_value::value::Value;
 use std::cell::RefCell;

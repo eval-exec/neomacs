@@ -1,5 +1,5 @@
 //! GNU binding checks observe policy after Lisp initializers, not at entry.
-use crate::emacs_core::eval::{Context, ItuMode, ItuTrigger};
+use crate::emacs_core::eval::{ItuMode, ItuTrigger};
 use crate::emacs_core::print::print_value;
 
 fn check(source: &str, expected: &str) {

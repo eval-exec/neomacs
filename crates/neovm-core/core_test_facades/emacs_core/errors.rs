@@ -8,7 +8,6 @@
 
 pub use neovm_value::errors::*;
 
-use neovm_value::symbol::Obarray;
 use neovm_value::test_support::{
     emacs_core_errors_iter_symbol_list as iter_symbol_list,
     emacs_core_errors_put_error_properties as put_error_properties,

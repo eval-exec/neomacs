@@ -2,7 +2,6 @@
 
 //! Re-homed from display::xdisp::tests (TEST-SUPPORT-DESIGN 1a, boot facade).
 use crate::window::DisplayFrameManagerExt;
-use neovm_eval::emacs_core::eval::Context;
 use neovm_value::value::Value;
 
 #[test]

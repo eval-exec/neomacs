@@ -6,8 +6,6 @@ use neovm_display::test_support::authority::{
     mode_line_element_attribution_context_for_test as context,
     mode_line_element_attribution_strict_for_test as strict,
 };
-use neovm_eval::emacs_core::eval::Context;
-use neovm_eval::emacs_core::eval::save_scratch_gc_roots;
 use neovm_value::value::Value;
 
 #[test]

@@ -49,7 +49,6 @@
 //! eighteenth entry 157 deleted, and for the C names beneath them that are
 //! still here.
 
-use crate::emacs_core::eval::Context;
 use crate::test_utils::{runtime_startup_eval_all, runtime_startup_eval_one};
 use neovm_eval::test_support::authority::lookup_global_subr_entry;
 use neovm_value::intern::intern;

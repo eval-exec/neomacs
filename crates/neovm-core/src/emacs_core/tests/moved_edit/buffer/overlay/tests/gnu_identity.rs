@@ -1,5 +1,4 @@
 use super::*;
-use neovm_eval::emacs_core::eval::Context;
 
 #[test]
 fn gde_overlay_restored_live_identity_preserves_the_creation_serial() {

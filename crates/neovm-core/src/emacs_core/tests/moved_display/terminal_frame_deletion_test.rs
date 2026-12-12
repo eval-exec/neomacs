@@ -8,7 +8,6 @@
 //! the public `buffer_manager_mut()` accessor).
 
 use crate::window::DisplayFrameManagerExt;
-use crate::window::FrameVisibility;
 use neovm_eval::emacs_core::print::format_eval_result;
 use neovm_value::value::Value;
 

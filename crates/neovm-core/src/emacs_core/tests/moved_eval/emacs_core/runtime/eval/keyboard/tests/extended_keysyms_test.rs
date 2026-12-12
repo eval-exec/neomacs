@@ -3,11 +3,8 @@
 use crate::emacs_core::eval::*;
 use crate::host_input::HostInputPublisher;
 use crate::keyboard::{
-    FrontendKey, InputEvent, RENDER_CTRL_MASK, RENDER_SHIFT_MASK,
-    render_key_transport_to_input_event,
+    FrontendKey, RENDER_CTRL_MASK, RENDER_SHIFT_MASK, render_key_transport_to_input_event,
 };
-use crate::window::{DisplayFrameExt, DisplayFrameManagerExt};
-use neovm_value::value::Value;
 
 // GNU keyboard.c's function-key names and the toolkit's XF86 names, kept
 // literal so a frontend/decoder renaming cannot rewrite this expectation.

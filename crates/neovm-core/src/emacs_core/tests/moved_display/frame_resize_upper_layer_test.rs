@@ -5,7 +5,6 @@ use crate::window::{DisplayFrameExt, DisplayFrameManagerExt};
 use neovm_display::test_utils::window_cmds_host::{
     RecordingDisplayHost, remapped_mono_font_metrics,
 };
-use neovm_eval::emacs_core::eval::Context;
 use neovm_value::value::Value;
 
 #[test]

@@ -2,8 +2,6 @@
 //! resolve it. GNU window.c:7309-7389 measures bottom placement in pixels.
 
 use super::*;
-use crate::window::DisplayFrameExt;
-use crate::window::DisplayFrameManagerExt;
 use neovm_edit::buffer::EmacsBytePos;
 use std::num::{NonZeroU64, NonZeroUsize};
 

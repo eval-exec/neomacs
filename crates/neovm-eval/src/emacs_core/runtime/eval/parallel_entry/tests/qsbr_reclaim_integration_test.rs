@@ -9,7 +9,7 @@ use neovm_value::quit::{
 };
 use neovm_value::tagged::gc::{
     BackingTraceKind, EPOCH_INACTIVE, ParticipantRole, QsbrRetireOutcome, QsbrSafepointScope,
-    ReclaimRegistry, RetiredBlockHeader, TraceLease,
+    RetiredBlockHeader, TraceLease,
 };
 use neovm_value::value::Value;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};

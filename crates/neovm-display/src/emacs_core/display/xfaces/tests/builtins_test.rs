@@ -1,7 +1,6 @@
 //! Tests for the xfaces.c builtin surface (moved from font_test.rs).
 
 use super::*;
-use crate::emacs_core::display_host::FontResolveRequest;
 use crate::emacs_core::font::*;
 use crate::face::{Color, FaceAttrValue, FaceHeight};
 
@@ -18,7 +17,7 @@ use crate::test_utils::xfaces_upper_layer_helpers::LiveFrameFontDisplayHost;
 use crate::test_utils::xfaces_upper_layer_helpers::{
     ensure_selected_gui_frame, resolved_frame_font,
 };
-use crate::window::{FRAME_ID_BASE, FrameId, FrameParam};
+use crate::window::{FRAME_ID_BASE, FrameParam};
 use neovm_edit::buffer::{Buffer, CharPos0, CharRange};
 use neovm_eval::emacs_core::eval::data::face_registry::FIRST_DYNAMIC_FACE_ID;
 use neovm_eval::emacs_core::eval::{

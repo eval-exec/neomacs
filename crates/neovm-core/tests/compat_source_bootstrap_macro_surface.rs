@@ -1,4 +1,3 @@
-use neovm_core::emacs_core::eval::Context;
 use neovm_core::emacs_core::format_eval_result;
 
 #[test]

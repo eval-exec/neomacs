@@ -2,7 +2,6 @@
 //!
 //! Re-homed from neovm-display (display upper-layer re-home).
 use crate::emacs_core::xfaces::*;
-use neovm_eval::emacs_core::eval::Context;
 use neovm_value::value::Value;
 
 #[test]

@@ -1,5 +1,4 @@
 use super::*;
-use neovm_core::emacs_core::Context;
 
 fn read_with_properties(properties: &str) -> Vec<u8> {
     let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();

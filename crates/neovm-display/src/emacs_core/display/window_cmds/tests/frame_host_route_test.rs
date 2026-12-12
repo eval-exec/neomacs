@@ -6,7 +6,7 @@
 //! the Lisp frame model and the host call was skipped.
 
 use super::RecordingDisplayHost;
-use crate::window::{DisplayFrameExt, DisplayFrameManagerExt, FrameFullscreen, FrameVisibility};
+use crate::window::{DisplayFrameManagerExt, FrameFullscreen, FrameVisibility};
 use neovm_eval::emacs_core::eval::Context;
 use neovm_eval::emacs_core::print::print_value;
 use neovm_value::value::Value;

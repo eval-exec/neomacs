@@ -1,33 +1,19 @@
 //! xdisp_test tests re-homed to the core upper-layer harness.
 //!
 //! Re-homed from neovm-display (display upper-layer re-home).
-use crate::emacs_core::image_catalog::{
-    ImageCatalog, ImageId, ImageLayoutExtent, ImageLoadAttempt, ImageLoadToken, ImageLookup,
-    ImageMaskKind, ImageResolveRequest, ImageSizeLimit, ReadyImage, ResolvedImageMetadata,
-};
 use crate::emacs_core::xdisp::*;
 use crate::window::DisplayFrameExt;
 use crate::window::DisplayFrameManagerExt;
 use crate::window::display::WindowDisplayContextExt;
-use malachite::Integer;
 use neovm_display::test_support::authority::{
     prefix_line_and_column_for_test as prefix_line_and_column,
     xdisp_interactive_context_for_test as interactive_context,
     xdisp_pixel_size_tty_context_for_test as pixel_size_tty_context,
 };
-use neovm_edit::buffer::buffer::BUFFER_SLOT_BUFFER_FILE_CODING_SYSTEM;
 use neovm_edit::buffer::{BufferTextBackendKind, CharPos0, LispCharPos1};
 use neovm_eval::emacs_core::eval::Context;
-use neovm_eval::emacs_core::eval::DisplayHost;
-use neovm_eval::emacs_core::eval::VariableView;
-use neovm_eval::emacs_core::eval::data::display_spec::display_prop_replacing_p;
-use neovm_value::error::FlowKind;
 use neovm_value::intern::intern;
 use neovm_value::value::Value;
-use neovm_value::value::{
-    StringTextPropertyRun, ValueKind, get_string_text_properties_table_for_value,
-    set_string_text_properties_for_value,
-};
 
 fn assert_point_only_warm_query_reuse(setup: &str, reuse_after_move: bool) {
     assert_point_only_warm_query_reuse_with_face_setup(setup, None, reuse_after_move);

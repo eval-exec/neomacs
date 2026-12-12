@@ -1,24 +1,17 @@
 //! Xfaces builtin tests that need the core upper layers.
 //!
 //! Re-homed from neovm-display (display upper-layer re-home).
-use crate::emacs_core::display_host::FontResolveRequest;
 use crate::emacs_core::font::*;
 use crate::emacs_core::xfaces::*;
-use crate::face::{Color, FaceAttrValue, FaceHeight};
 use crate::window::DisplayFrameExt;
-use crate::window::DisplayWindowExt;
 use crate::window::{FRAME_ID_BASE, FrameId, FrameParam};
 use neovm_display::test_support::authority::xfaces_ensure_selected_gui_frame_for_test as ensure_selected_gui_frame;
 use neovm_display::test_utils::xfaces_upper_layer_helpers::resolved_frame_font;
-use neovm_edit::buffer::{Buffer, CharPos0, CharRange};
-use neovm_eval::emacs_core::eval::data::face_registry::FIRST_DYNAMIC_FACE_ID;
 use neovm_eval::emacs_core::eval::{
     Context, DisplayHost, FontPxProbeResult, GuiFrameHostRequest, ResolvedFontMatch,
     ResolvedFrameFont,
 };
-use neovm_value::error::{FlowKind, FlowResultExt as _};
 use neovm_value::value::Value;
-use neovm_value::value::{ValueKind, VecLikeType};
 
 #[test]
 fn internal_set_lisp_face_attribute_eval_realizes_string_font_requests_for_live_default_face() {

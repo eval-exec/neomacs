@@ -1,5 +1,4 @@
 //! Width policy domain and representation checks; oracle snapshots live in gdm_widths.
-use crate::emacs_core::eval::Context;
 use neovm_text::encoding::{CharacterWidthPolicy, default_char_width_table};
 use neovm_value::value::Value;
 

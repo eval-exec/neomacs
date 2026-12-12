@@ -1,6 +1,5 @@
 //! Live session-bus checks. Skipped when the bus is not available.
 
-use neovm_eval::emacs_core::eval::Context;
 use neovm_value::error::{FlowKind, FlowResultExt};
 use neovm_value::value::Value;
 

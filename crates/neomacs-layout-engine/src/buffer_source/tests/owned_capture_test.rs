@@ -3,7 +3,6 @@ use crate::display_row::face_state::{DisplayRowMeasurementMode, DisplayRowMeasur
 use crate::display_row::metrics::DisplayRowFallbackMetrics;
 use crate::neovm_bridge::{FaceResolver, LayoutBufferSnapshot};
 use neomacs_display_protocol::types::FaceId;
-use neovm_core::emacs_core::Context;
 use neovm_core::face::FaceTable;
 
 fn capture(text: &str, chars: usize) -> Result<CapturedPhysicalLine, RowProgramError> {

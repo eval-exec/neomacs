@@ -22,7 +22,6 @@
 //! this is the per-name statement for the thirteen entry 152 deleted, and the
 //! statement that the C names beside them are still here.
 
-use crate::emacs_core::eval::Context;
 use crate::test_utils::{runtime_startup_eval_all, runtime_startup_eval_one};
 use neovm_eval::test_support::authority::lookup_global_subr_entry;
 use neovm_value::intern::intern;

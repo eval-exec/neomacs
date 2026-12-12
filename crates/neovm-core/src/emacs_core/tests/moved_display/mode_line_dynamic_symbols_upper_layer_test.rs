@@ -10,7 +10,6 @@ use neovm_display::test_support::authority::{
 };
 use neovm_display::test_utils::mode_line_dynamic_symbols_test_upper_layer_helpers::Walker;
 use neovm_eval::emacs_core::eval::Context;
-use neovm_value::heap_types::{GnuDeclaredCharacterCount, LispString};
 use neovm_value::intern::intern;
 use neovm_value::intern::{
     intern_call_names, make_uninterned_symbol, reset_intern_calls, restore_runtime_interner,

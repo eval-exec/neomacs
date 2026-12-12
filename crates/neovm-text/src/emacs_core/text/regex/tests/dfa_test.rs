@@ -14,15 +14,6 @@ use crate::emacs_core::regex_emacs::{
 
 use crate::emacs_core::syntax::SyntaxClass;
 
-use neovm_value::value::Value;
-
-use crate::emacs_core::regex_emacs::{
-    MatchRegisters, MatchScratch, re_match_internal, take_fail_stack_probe, take_matcher_overflow,
-    take_pike_fallback,
-};
-
-use crate::emacs_core::regex_emacs::{matcher_entry_count, re_search};
-
 #[test]
 fn split_gap_cached_prefix_selects_storage_once_after_the_first_byte() {
     use crate::emacs_core::regex_emacs::{Segments, chunk_query_count, segment_byte_query_count};

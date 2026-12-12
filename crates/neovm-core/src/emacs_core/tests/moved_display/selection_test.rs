@@ -1,5 +1,4 @@
 use crate::window::DisplayFrameManagerExt;
-use neovm_eval::emacs_core::eval::Context;
 use neovm_eval::emacs_core::print::format_eval_result;
 use neovm_value::value::Value;
 

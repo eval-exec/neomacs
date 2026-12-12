@@ -4,7 +4,7 @@
 //! moved file's `use super::*` and its `super::super::builtin_x_popup_menu`
 //! spellings resolve exactly as they did in display.
 
-pub use crate::window::{DisplayFrameExt, DisplayFrameManagerExt, DisplayWindowExt};
+pub use crate::window::{DisplayFrameExt, DisplayFrameManagerExt};
 pub use crate::window::{FrameFullscreen, FrameParam, FrameVisibility};
 pub use neovm_core::emacs_core::display::*;
 pub use neovm_core::emacs_core::window_cmds::builtin_x_create_frame;
@@ -18,7 +18,7 @@ pub use neovm_eval::emacs_core::eval::{FontPxProbeResult, GuiFrameHostSize, Reso
 pub use neovm_system::emacs_core::timer::TimerContextExt;
 
 pub use neovm_eval::emacs_core::eval::{
-    Context, DisplayHost, GuiFrameHostRequest, PopupMenuEntry, PopupMenuRequest,
+    Context, DisplayHost, GuiFrameHostRequest, PopupMenuRequest,
 };
 pub use neovm_value::error::{EvalError, EvalResult, Flow, FlowKind, FlowRef, FlowResultExt as _};
 pub use neovm_value::intern::intern;

@@ -1,9 +1,6 @@
-use neovm_text::emacs_core::coding::EolConversion;
-use neovm_value::error::FlowKind;
 use neovm_value::value::{Value, get_string_text_properties_for_value};
 
 use super::*;
-use neovm_eval::emacs_core::eval::Context;
 
 use neovm_text::emacs_core::charset::{
     CharsetMethodSnapshot, restore_charset_registry, snapshot_charset_registry,

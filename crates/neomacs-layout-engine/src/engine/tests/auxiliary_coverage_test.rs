@@ -15,7 +15,7 @@ use neomacs_display_protocol::scroll_coverage::{AuxiliaryScrollCoverage, ScrollC
 use neomacs_display_protocol::{DisplayWindowId, PresentationId};
 use neovm_core::emacs_core::eval::keyboard::KeyEvent;
 use neovm_core::emacs_core::eval::{DisplayMaintenanceOutcome, DisplayMaintenancePublication};
-use neovm_core::window::{DisplayFrameExt, DisplayFrameManagerExt, FrameId, WindowId};
+use neovm_core::window::{DisplayFrameManagerExt, FrameId, WindowId};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};

@@ -3,16 +3,13 @@
 //! Re-homed from neovm-display (display upper-layer re-home).
 use crate::emacs_core::display_host::{FrameFontRequest, FrameFontSize};
 use crate::emacs_core::xfaces::*;
-use crate::face::{FontSlant, FontWeight, FontWidth};
 use crate::window::DisplayFrameExt;
 use crate::window::DisplayFrameManagerExt;
 use crate::window::FrameId;
 use neovm_display::test_utils::xfaces_upper_layer_helpers::{
     frame_font_at_height, frame_font_at_height_with_line_height, integer_font_spec,
 };
-use neovm_eval::emacs_core::eval::{
-    Context, DisplayHost, FontPxProbeResult, GuiFrameHostRequest, ResolvedFrameFont,
-};
+use neovm_eval::emacs_core::eval::{Context, ResolvedFrameFont};
 use neovm_value::value::Value;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;

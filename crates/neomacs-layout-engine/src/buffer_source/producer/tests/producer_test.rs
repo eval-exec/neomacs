@@ -3,7 +3,6 @@ use crate::display_source::DisplaySourceContext;
 use crate::neovm_bridge::LayoutBufferSnapshot;
 use crate::string_property_snapshot::StringSourceRootScope;
 use neovm_core::buffer::CharLen;
-use neovm_core::emacs_core::Context;
 
 /// One consumed element plus the walk position it left behind: the pair the
 /// pipeline actually observes per loop iteration.

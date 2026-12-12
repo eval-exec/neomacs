@@ -1,10 +1,8 @@
-use crate::emacs_core::eval::Context;
 use neovm_value::heap_types::LispString;
 use neovm_value::intern::test_support::NameAtomStorage;
 use neovm_value::intern::*;
 use neovm_value::tagged::gc::TaggedHeap;
 use neovm_value::tagged::value::TaggedValue;
-use neovm_value::value::Value;
 use rustc_hash::FxBuildHasher;
 use std::borrow::Borrow;
 use std::collections::HashMap;

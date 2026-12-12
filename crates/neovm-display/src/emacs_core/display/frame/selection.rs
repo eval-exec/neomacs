@@ -3,7 +3,6 @@
 //! Native focus only produces input events. Selection belongs to the VM and
 //! must update its selected window and current buffer before calling Lisp.
 
-use crate::window::DisplayFrameManagerExt;
 use crate::window::{FrameFocusTracking, FrameId};
 use neovm_eval::emacs_core::eval::Context;
 use neovm_eval::emacs_core::hook_runtime::{hook_symbol_by_name, run_named_hook};

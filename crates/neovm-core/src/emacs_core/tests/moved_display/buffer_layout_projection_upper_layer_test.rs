@@ -2,12 +2,8 @@
 //!
 //! Re-homed from neovm-display (display upper-layer re-home): the test needs
 //! the core upper layers that the display unit runtime refuses.
-use crate::window::BufferLayoutInputState;
 use crate::window::display::WindowDisplayContextExt;
 use neovm_display::test_support::authority::buffer_layout_projection_setup_for_test as buffer_layout_projection_setup;
-use neovm_edit::buffer::BufferId;
-use neovm_eval::emacs_core::eval::Context;
-use neovm_eval::emacs_core::eval::data::layout_input::FontificationHookIdentity;
 use neovm_value::value::Value;
 
 #[test]
