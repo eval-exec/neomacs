@@ -583,10 +583,16 @@ impl FrameColumnWidth {
         Self(std::num::NonZeroI64::new(px.max(1)).expect("clamped to at least one pixel"))
     }
 
-    /// The one place the frame's floating-point `char_width` becomes
-    /// `FRAME_COLUMN_WIDTH`: GNU's `max(1.0).round()` in whole pixels.
+    /// The one place a frame's floating-point cell metric becomes
+    /// `FRAME_COLUMN_WIDTH`: [`WindowBodyCellSize::along_whole_pixels`]'s
+    /// whole-pixel rounding (`src/frame.h`).
+    pub fn from_cell_size(cell: WindowBodyCellSize) -> Self {
+        Self::new(cell.along_whole_pixels(WindowBodyAxis::Width))
+    }
+
+    /// `FRAME_COLUMN_WIDTH` from the frame's floating-point character width.
     pub fn from_char_width(char_width: f32) -> Self {
-        Self::new(char_width.max(1.0).round() as i64)
+        Self::from_cell_size(WindowBodyCellSize::new(char_width, 1.0))
     }
 
     /// Pixels per canonical column.
