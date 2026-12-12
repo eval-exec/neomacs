@@ -8,7 +8,7 @@
 
 use std::cell::Cell;
 
-use neovm_edit::buffer::{CharLen, CharPos0, ObjectIntervalPlistRun, TextPropertyTable};
+use neovm_edit::buffer::{BorrowedObjectIntervalPlistRun, CharLen, CharPos0, TextPropertyTable};
 use neovm_edit::emacs_core::textprop::CharPropertyResolver;
 use neovm_value::heap_types::GnuStringCharPos;
 use neovm_value::value::Value;
@@ -61,7 +61,7 @@ struct LogicalState {
 pub(super) struct DeclaredStringSyntaxState<'a> {
     source: StringSyntaxPositionSource<'a>,
     resolver: CharPropertyResolver<'a>,
-    intervals: Vec<ObjectIntervalPlistRun>,
+    intervals: Vec<BorrowedObjectIntervalPlistRun<'a>>,
     state: Cell<LogicalState>,
     _mutator: std::marker::PhantomData<std::rc::Rc<()>>,
 }
@@ -80,7 +80,7 @@ impl<'a> DeclaredStringSyntaxState<'a> {
     pub(super) fn new(
         source: StringSyntaxPositionSource<'a>,
         resolver: CharPropertyResolver<'a>,
-        intervals: Option<&TextPropertyTable>,
+        intervals: Option<&'a TextPropertyTable>,
     ) -> Self {
         let runs = intervals
             .map(|table| {
@@ -167,9 +167,9 @@ impl<'a> DeclaredStringSyntaxState<'a> {
             .unwrap_or(IntervalCursor::End))
     }
 
-    fn resolve(&self, run: &ObjectIntervalPlistRun) -> Value {
+    fn resolve(&self, run: &BorrowedObjectIntervalPlistRun<'_>) -> Value {
         self.resolver
-            .resolve_interval_plist(run.plist())
+            .resolve_borrowed_interval_plist(run.plist())
             .unwrap_or(Value::NIL)
     }
 
@@ -185,11 +185,11 @@ impl<'a> DeclaredStringSyntaxState<'a> {
             .unwrap_or(IntervalCursor::End)
     }
 
-    fn set_run_start(state: &mut LogicalState, run: &ObjectIntervalPlistRun) {
+    fn set_run_start(state: &mut LogicalState, run: &BorrowedObjectIntervalPlistRun<'_>) {
         state.run.begin = run.start().get() as i128;
     }
 
-    fn set_run_end(state: &mut LogicalState, run: &ObjectIntervalPlistRun) {
+    fn set_run_end(state: &mut LogicalState, run: &BorrowedObjectIntervalPlistRun<'_>) {
         state.run.end = run.end().get() as i128;
     }
 

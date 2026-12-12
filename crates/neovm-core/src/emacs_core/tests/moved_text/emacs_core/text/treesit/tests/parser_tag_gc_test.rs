@@ -1,13 +1,6 @@
 //! The native parser registry owns its tag independently of the Lisp record.
 
-use std::mem;
-
-use neovm_value::intern::SymId;
-use std::collections::{BTreeMap, HashMap};
-use std::mem::MaybeUninit;
-use std::ops::Range;
-use std::ptr::NonNull;
-use tree_sitter::{InputEdit, Language, Parser, Point, Query, QueryError, Tree, ffi};
+use tree_sitter::Parser;
 
 use super::*;
 use neovm_value::value::Value;

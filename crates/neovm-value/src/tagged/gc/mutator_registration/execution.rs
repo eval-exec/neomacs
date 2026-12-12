@@ -15,7 +15,6 @@ mod test_support_data;
 pub mod test_support_data;
 use super::construction::Gen1Construction;
 use super::*;
-use crate::tagged::gc::mark_word::MarkWord;
 use crate::tagged::gc::symbol_table::publication::{PublicationView, TableView};
 use crate::tagged::value::{Fixnum, TaggedValue};
 #[doc(hidden)]

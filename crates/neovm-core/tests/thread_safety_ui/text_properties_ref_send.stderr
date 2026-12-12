@@ -12,6 +12,31 @@ error[E0599]: the associated function or constant `transfer` exists for struct `
    | pub struct TextPropertiesRef<'a> {
    | -------------------------------- doesn't satisfy `TextPropertiesRef<'static>: Send`
    |
+  ::: $RUST/core/src/cell.rs
+   |
+   | pub struct Cell<T: ?Sized> {
+   | -------------------------- doesn't satisfy `Cell<u64>: std::marker::Sync`, `Cell<usize>: std::marker::Sync` or `_: Sync`
+...
+   | pub struct RefCell<T: ?Sized> {
+   | ----------------------------- doesn't satisfy `_: Sync`
+   |
+  ::: $RUST/core/src/cell/once.rs
+   |
+   | pub struct OnceCell<T> {
+   | ---------------------- doesn't satisfy `_: Sync`
+   |
    = note: the following trait bounds were not satisfied:
+           `RefCell<neovm_core::emacs_core::builtins::text_props::ConservativePropertyNames>: std::marker::Sync`
+           which is required by `TextPropertiesRef<'static>: Send`
+           `Cell<u64>: std::marker::Sync`
+           which is required by `TextPropertiesRef<'static>: Send`
+           `Cell<usize>: std::marker::Sync`
+           which is required by `TextPropertiesRef<'static>: Send`
+           `RefCell<Option<std::boxed::Box<neovm_core::emacs_core::builtins::text_props::TrackedPlists>>>: std::marker::Sync`
+           which is required by `TextPropertiesRef<'static>: Send`
+           `OnceCell<Rc<Cell<neovm_core::emacs_core::builtins::text_props::PlistRevisionState>>>: std::marker::Sync`
+           which is required by `TextPropertiesRef<'static>: Send`
+           `Cell<neovm_core::emacs_core::builtins::text_props::PlistRevisionState>: std::marker::Sync`
+           which is required by `TextPropertiesRef<'static>: Send`
            `*const (): std::marker::Sync`
            which is required by `TextPropertiesRef<'static>: Send`

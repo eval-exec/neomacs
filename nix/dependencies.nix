@@ -52,6 +52,7 @@ let
         libx11
         libxpm
         libxcursor
+        libxfixes
         libxrandr
         libxi
         libxinerama

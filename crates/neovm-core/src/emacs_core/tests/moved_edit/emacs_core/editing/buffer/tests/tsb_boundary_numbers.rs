@@ -18,3 +18,47 @@ fn tsb_constrain_to_field_validates_lazy_property_probe_positions() {
         "OK ".to_owned() + include_str!("tsb-constrain-to-field.expect").trim_end()
     );
 }
+
+#[test]
+fn tsb_constrain_to_field_checks_exposed_property_names_together() {
+    let mut eval = crate::test_utils::new_context();
+    eval.eval_str(
+        r#"(progn
+          (set-buffer (get-buffer-create " *live-field*"))
+          (setq char-property-alias-alist nil
+                default-text-properties nil
+                inhibit-field-text-motion nil)
+          (insert "abcdef")
+          (put 'live-field-category 'field 'live-field)
+          (put-text-property 2 4 'face 'live-field-category)
+          (setq live-field-plist (text-properties-at 3)))"#,
+    )
+    .expect("set up an exposed plist with no field or category");
+
+    let constrain = |eval: &mut crate::emacs_core::Context| {
+        eval.eval_str("(constrain-to-field 6 3)")
+            .expect("constrain-to-field succeeds")
+    };
+    assert_eq!(constrain(&mut eval), Value::fixnum(6));
+    let before = eval
+        .edit
+        .buffers
+        .current_buffer()
+        .expect("live field buffer")
+        .text_props_exposed_name_inspections_for_test();
+    assert_eq!(constrain(&mut eval), Value::fixnum(6));
+    let inspections = eval
+        .edit
+        .buffers
+        .current_buffer()
+        .expect("live field buffer")
+        .text_props_exposed_name_inspections_for_test()
+        - before;
+
+    for name in ["field", "category"] {
+        eval.eval_str(&format!("(setcar live-field-plist '{name})"))
+            .expect("rename the live property");
+        assert_eq!(constrain(&mut eval), Value::fixnum(4), "{name}");
+    }
+    assert_eq!(inspections, 1, "field and category share one absence proof");
+}

@@ -93,8 +93,11 @@
 
 use super::parse_loop::{
     Entry, LoopState, LoopTop, Plain, ScanEnd, ScanFinish, ScanMode, TopAction, run_parse_loop,
+    run_parse_loop_with_direct_syntax,
 };
 use super::*;
+use neovm_edit::buffer::{CharPos0, CharRange};
+use std::cell::Cell;
 use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 
 #[cfg(not(any(test, feature = "test-support")))]
@@ -205,6 +208,14 @@ pub struct SyntaxParseCache {
     from_filter: u64,
     /// LRU clock.
     clock: u64,
+    #[cfg(test)]
+    checkouts: Cell<usize>,
+    #[cfg(test)]
+    run_key_searches: Cell<usize>,
+    #[cfg(test)]
+    resume_searches: Cell<usize>,
+    #[cfg(test)]
+    snapshot_insert_searches: Cell<usize>,
 }
 
 impl SyntaxParseCache {
@@ -312,6 +323,8 @@ impl BufferSyntaxParseCache for Buffer {
     ) -> R {
         self.with_syntax_parse_body(|slot, invalidation| {
             let cache = cache_from_slot(slot);
+            #[cfg(test)]
+            cache.checkouts.set(cache.checkouts.get() + 1);
             cache.apply_invalidation(invalidation);
             f(cache, invalidation)
         })
@@ -975,18 +988,28 @@ enum Found {
 }
 
 impl SyntaxParseCache {
-    fn lookup(&mut self, key: &RunKey, to_char: usize) -> Found {
+    fn find_run(&self, key: &RunKey) -> Option<usize> {
+        #[cfg(test)]
+        self.run_key_searches.set(self.run_key_searches.get() + 1);
+        self.runs.iter().position(|run| run.key == *key)
+    }
+
+    fn lookup(&mut self, key: &RunKey, to_char: usize) -> (Found, Option<usize>) {
         self.clock += 1;
         let clock = self.clock;
-        let Some(run) = self.runs.iter_mut().find(|run| run.key == *key) else {
-            return Found::Miss {
-                run_exists: false,
-                grid_frontier: key.from_char,
-            };
+        let Some(index) = self.find_run(key) else {
+            return (
+                Found::Miss {
+                    run_exists: false,
+                    grid_frontier: key.from_char,
+                },
+                None,
+            );
         };
+        let run = &mut self.runs[index];
         run.last_used = clock;
         // A changed descriptor truncates the run: look again at what is left.
-        loop {
+        let found = loop {
             if let Some(result) = run.results.iter().find(|result| result.to_char == to_char) {
                 let upto = result.dep_end_char.saturating_sub(1);
                 if !run.validate(upto) {
@@ -997,33 +1020,45 @@ impl SyntaxParseCache {
                     .iter()
                     .find(|result| result.to_char == to_char)
                     .expect("validated just now");
-                return Found::Exact(result.state.clone(), result.stop);
+                break Found::Exact(result.state.clone(), result.stop);
             }
-            let below = run.snaps.partition_point(|snap| snap.char_pos < to_char);
+            // An extending query can resume from the tail. A checkpoint at
+            // TO itself still needs the strict predecessor search.
+            let below = if run.snaps.last().is_none_or(|snap| snap.char_pos < to_char) {
+                run.snaps.len()
+            } else {
+                #[cfg(test)]
+                self.resume_searches.set(self.resume_searches.get() + 1);
+                run.snaps.partition_point(|snap| snap.char_pos < to_char)
+            };
             if below > 0 {
                 let at = run.snaps[below - 1].char_pos;
                 if !run.validate(at) {
                     continue;
                 }
-                return Found::Resume {
+                break Found::Resume {
                     at: run.snaps[below - 1].clone(),
                     grid_frontier: run.grid_frontier,
                 };
             }
-            return Found::Miss {
+            break Found::Miss {
                 run_exists: true,
                 grid_frontier: run.grid_frontier,
             };
-        }
+        };
+        (found, Some(index))
     }
 
-    /// Find or create one L1 run, preserving the current selective FROM-filter
-    /// updates and least-recently-used eviction policy.
-    fn run_for(&mut self, key: RunKey) -> usize {
+    /// Update the LRU stamp of the run selected by the caller's search.
+    /// A missing run is inserted under the usual capacity and FROM-filter rules.
+    fn touch_or_insert_run(&mut self, key: RunKey, index: Option<usize>) -> usize {
         self.clock += 1;
         let clock = self.clock;
-        let index = match self.runs.iter().position(|run| run.key == key) {
-            Some(index) => index,
+        let index = match index {
+            Some(index) => {
+                debug_assert!(self.runs[index].key == key);
+                index
+            }
             None => {
                 if self.runs.len() >= MAX_RUNS
                     && let Some(oldest) = self
@@ -1047,7 +1082,19 @@ impl SyntaxParseCache {
 
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     fn store(&mut self, key: RunKey, record: Record, result: Option<ExactResult>) {
-        let index = self.run_for(key);
+        let index = self.find_run(&key);
+        self.store_after_lookup(key, index, record, result);
+    }
+
+    /// Record using a slot selected in this cache's current checkout.
+    fn store_after_lookup(
+        &mut self,
+        key: RunKey,
+        index: Option<usize>,
+        record: Record,
+        result: Option<ExactResult>,
+    ) {
+        let index = self.touch_or_insert_run(key, index);
         let run = &mut self.runs[index];
 
         // The descriptors this scan read. One already known but no longer
@@ -1096,9 +1143,26 @@ impl SyntaxParseCache {
             if snap.char_pos >= limit {
                 continue;
             }
-            let at = run
+            if run
                 .snaps
-                .partition_point(|known| known.char_pos < snap.char_pos);
+                .last()
+                .is_none_or(|known| known.char_pos < snap.char_pos)
+            {
+                run.snaps.push(snap);
+                continue;
+            }
+            // The near-end checkpoint is processed after the grid states.
+            // It can precede the last grid state we just appended.
+            let last = run.snaps.len() - 1;
+            let at = if last == 0 || run.snaps[last - 1].char_pos < snap.char_pos {
+                last
+            } else {
+                #[cfg(test)]
+                self.snapshot_insert_searches
+                    .set(self.snapshot_insert_searches.get() + 1);
+                run.snaps
+                    .partition_point(|known| known.char_pos < snap.char_pos)
+            };
             if run
                 .snaps
                 .get(at)
@@ -1143,7 +1207,8 @@ impl SyntaxParseCache {
         if result.dep_end_char > dep_limit || descriptors.len() > DESCRIPTOR_LOG_CAP {
             return;
         }
-        let index = self.run_for(key);
+        let found = self.find_run(&key);
+        let index = self.touch_or_insert_run(key, found);
         let run = &mut self.runs[index];
         let stale = descriptors
             .iter()
@@ -1279,6 +1344,24 @@ fn resolves_through_lisp(buf: &Buffer, props: SyntaxProperties<'_>) -> bool {
     }
 }
 
+/// The parse loop peeks only before TO. Reuse needs proof that live
+/// plists in the visited range cannot change interval syntax.
+fn has_untracked_interval_syntax(
+    buf: &Buffer,
+    props: SyntaxProperties<'_>,
+    from_char: usize,
+    to_char: usize,
+) -> bool {
+    match props {
+        SyntaxProperties::Ignore | SyntaxProperties::PositionedIgnore => false,
+        SyntaxProperties::Honor(_) | SyntaxProperties::PositionedHonor(_) => !buf
+            .text_props_syntax_facts_are_current_in_range(CharRange::new(
+                CharPos0::new(from_char),
+                CharPos0::new(to_char),
+            )),
+    }
+}
+
 fn finished(end: ScanEnd) -> ScanFinish {
     match end {
         ScanEnd::Finished(finish) => finish,
@@ -1353,14 +1436,33 @@ pub(super) fn parse_partial_sexp_cached(
         return (finish.state, finish.stop);
     }
     count(|stats| stats.queries += 1);
+    let direct_scan = match &props {
+        SyntaxProperties::Honor(resolver) => buf.direct_syntax_scan(
+            resolver,
+            CharRange::new(CharPos0::new(from_char), CharPos0::new(to_char)),
+        ),
+        _ => None,
+    };
     if props.symbol_mode() == neovm_value::tagged::SymbolMode::Positioned
-        || resolves_through_lisp(buf, props)
+        || (matches!(props, SyntaxProperties::Honor(_)) && direct_scan.is_none())
     {
         count(|stats| stats.bypassed += 1);
         let finish = plain(start);
         return (finish.state, finish.stop);
     }
+    // Canonical states may also depend on text before this query's FROM.
     let l2_mode = canon_mode();
+    let l2_mode = if l2_mode != CanonMode::Off
+        && has_untracked_interval_syntax(
+            buf,
+            props,
+            buf.accessible_char_region().start().get(),
+            to_char,
+        ) {
+        CanonMode::Off
+    } else {
+        l2_mode
+    };
     let verify_start =
         (mode == ParseCacheMode::Verify || l2_mode == CanonMode::Verify).then(|| start.clone());
     let key = RunKey {
@@ -1372,13 +1474,128 @@ pub(super) fn parse_partial_sexp_cached(
         commentstop,
         env: EnvKey::of(buf, table, props, escape_policy),
     };
-    let found = buf.with_syntax_parse_cache(|cache, _| cache.lookup(&key, to_char));
+
+    enum L1Answer {
+        Short(PartialParseState),
+        Recorded(PartialParseState, i64),
+        Cached(PartialParseState, i64),
+    }
+
+    // The slot is valid for as long as this recording keeps the checkout.
+    struct CheckedOutRun<'a> {
+        cache: &'a mut SyntaxParseCache,
+        index: Option<usize>,
+    }
+
+    let record_l1 = |found, key: RunKey, checked_out: Option<CheckedOutRun<'_>>| {
+        let (entry, record_from, grid_frontier, resumed) = match found {
+            Found::Exact(state, stop) => {
+                count(|stats| stats.exact += 1);
+                return L1Answer::Cached(state, stop);
+            }
+            Found::Resume { at, grid_frontier } => {
+                let record_from = at.char_pos;
+                count(|stats| {
+                    stats.resumes += 1;
+                    stats.skipped_chars += (record_from - from_char) as u64;
+                });
+                (
+                    Entry::Resume {
+                        at,
+                        first_syntax: None,
+                    },
+                    record_from,
+                    grid_frontier,
+                    true,
+                )
+            }
+            Found::Miss {
+                run_exists,
+                grid_frontier,
+            } => {
+                if !run_exists && to_char - from_char < min_span_chars() {
+                    count(|stats| stats.short += 1);
+                    return L1Answer::Short(key.start);
+                }
+                count(|stats| stats.recorded += 1);
+                (
+                    Entry::Fresh {
+                        from_char,
+                        state: key.start.clone(),
+                        from_oldstate,
+                    },
+                    from_char,
+                    grid_frontier,
+                    false,
+                )
+            }
+        };
+        let mut record = Record::new(record_from, grid_frontier, to_char);
+        let finish = finished(run_parse_loop_with_direct_syntax(
+            buf,
+            table,
+            entry,
+            to_char,
+            target_depth,
+            stop_before,
+            commentstop,
+            props,
+            escape_policy,
+            direct_scan.as_ref(),
+            &mut record,
+        ));
+        let result = ExactResult::of(&finish, to_char);
+        if let Some(CheckedOutRun { cache, index }) = checked_out {
+            cache.store_after_lookup(key, index, record, Some(result));
+        } else {
+            buf.with_syntax_parse_cache(|cache, _| cache.store(key, record, Some(result)));
+        }
+        if resumed {
+            L1Answer::Cached(finish.state, finish.stop)
+        } else {
+            L1Answer::Recorded(finish.state, finish.stop)
+        }
+    };
+    let finish_l1 = |answer, verify_start| match answer {
+        L1Answer::Short(state) => {
+            let finish = plain(state);
+            maybe_write_stats_file();
+            (finish.state, finish.stop)
+        }
+        L1Answer::Recorded(state, stop) => {
+            maybe_write_stats_file();
+            (state, stop)
+        }
+        L1Answer::Cached(state, stop) => verified(
+            state,
+            stop,
+            verify_start,
+            &plain,
+            from,
+            to,
+            target_depth,
+            stop_before,
+            commentstop,
+        ),
+    };
+
+    // L1 recording is synchronous and uses no parse-cache operation in its
+    // scan. Restore the checked-out body before plain fallback or verification.
+    if l2_mode == CanonMode::Off {
+        let answer = buf.with_syntax_parse_cache(|cache, _| {
+            let (found, index) = cache.lookup(&key, to_char);
+            record_l1(found, key, Some(CheckedOutRun { cache, index }))
+        });
+        return finish_l1(answer, verify_start);
+    }
+
+    let (found, _) = buf.with_syntax_parse_cache(|cache, _| cache.lookup(&key, to_char));
     // Exact L1 answers are already the least-work path. Other option-free
     // queries may use the canonical run; optioned queries retain their current
     // L1 recording/resume paths, with their complete keys and original options.
     let l2 = match &found {
         Found::Exact(..) => None,
-        _ if l2_mode != CanonMode::Off && canon::has_no_options(&key) && to_char > from_char => {
+        _ if canon::has_no_options(&key) && to_char > from_char => {
             if canon::is_absolute(&key) {
                 Some(canon::absolute_answer(
                     buf,
@@ -1423,11 +1640,7 @@ pub(super) fn parse_partial_sexp_cached(
     // A query may agree with the canonical scan only after the form or
     // string containing FROM ends. Scan the actual query once, retaining
     // its L1 recorder, and reuse only on complete live-state agreement.
-    if l2_mode != CanonMode::Off
-        && canon::has_no_options(&key)
-        && to_char > from_char
-        && !matches!(found, Found::Exact(..))
-    {
+    if canon::has_no_options(&key) && to_char > from_char && !matches!(found, Found::Exact(..)) {
         let (entry, grid_frontier) = match found {
             Found::Resume { at, grid_frontier } => {
                 count(|stats| {
@@ -1500,82 +1713,7 @@ pub(super) fn parse_partial_sexp_cached(
             commentstop,
         );
     }
-    let answer = match found {
-        Found::Exact(state, stop) => {
-            count(|stats| stats.exact += 1);
-            Some((state, stop))
-        }
-        Found::Resume { at, grid_frontier } => {
-            count(|stats| {
-                stats.resumes += 1;
-                stats.skipped_chars += (at.char_pos - from_char) as u64;
-            });
-            let mut record = Record::new(at.char_pos, grid_frontier, to_char);
-            let finish = finished(run_parse_loop(
-                buf,
-                table,
-                Entry::Resume {
-                    at,
-                    first_syntax: None,
-                },
-                to_char,
-                target_depth,
-                stop_before,
-                commentstop,
-                props,
-                escape_policy,
-                &mut record,
-            ));
-            let result = ExactResult::of(&finish, to_char);
-            buf.with_syntax_parse_cache(|cache, _| cache.store(key, record, Some(result)));
-            Some((finish.state, finish.stop))
-        }
-        Found::Miss {
-            run_exists,
-            grid_frontier,
-        } => {
-            if !run_exists && to_char - from_char < min_span_chars() {
-                count(|stats| stats.short += 1);
-                let finish = plain(key.start);
-                maybe_write_stats_file();
-                return (finish.state, finish.stop);
-            }
-            count(|stats| stats.recorded += 1);
-            let mut record = Record::new(from_char, grid_frontier, to_char);
-            let finish = finished(run_parse_loop(
-                buf,
-                table,
-                Entry::Fresh {
-                    from_char,
-                    state: key.start.clone(),
-                    from_oldstate,
-                },
-                to_char,
-                target_depth,
-                stop_before,
-                commentstop,
-                props,
-                escape_policy,
-                &mut record,
-            ));
-            let result = ExactResult::of(&finish, to_char);
-            buf.with_syntax_parse_cache(|cache, _| cache.store(key, record, Some(result)));
-            maybe_write_stats_file();
-            return (finish.state, finish.stop);
-        }
-    };
-    let (state, stop) = answer.expect("a cached answer");
-    verified(
-        state,
-        stop,
-        verify_start,
-        &plain,
-        from,
-        to,
-        target_depth,
-        stop_before,
-        commentstop,
-    )
+    finish_l1(record_l1(found, key, None), verify_start)
 }
 
 /// Canonical BEGV state for a back-comment lossage query. `None` preserves
@@ -1624,6 +1762,7 @@ pub(super) fn back_comment_canonical_state(
     };
     if props.symbol_mode() == neovm_value::tagged::SymbolMode::Positioned
         || resolves_through_lisp(buf, props)
+        || has_untracked_interval_syntax(buf, props, from_char, to_char)
     {
         count(|stats| stats.bypassed += 1);
         let state = plain(PartialParseState::new()).state;

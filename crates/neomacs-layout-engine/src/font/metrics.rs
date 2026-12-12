@@ -2797,7 +2797,9 @@ impl FontMetricsService {
         platform: Option<&crate::font_backend::PlatformFontMatch>,
         font_size: f32,
     ) -> Option<crate::font::probe::FontPxMetrics> {
-        if let Some(metrics) = platform.and_then(|matched| matched.pixel_metrics(font_size)) {
+        if let Some(metrics) =
+            platform.and_then(|matched| self.font_resolver.cell_metrics(matched, font_size))
+        {
             return Some(metrics);
         }
         let file = identity.file_path.as_deref()?;
@@ -3057,6 +3059,89 @@ impl FontMetricsService {
                     .filter(|width| valid_advance(*width))
             })
             .unwrap_or_else(|| macos_round_advance_px(font_size * 0.6));
+        let mut widths = [space_width; 128];
+        for (offset, entry) in measured.into_iter().enumerate() {
+            let byte = 32 + offset;
+            if let Some(glyph) = entry
+                && valid_advance(glyph.extents.advance_px)
+            {
+                widths[byte] = glyph.extents.advance_px;
+            }
+        }
+        Some(widths)
+    }
+
+    /// GNU `w32font_text_extents` prefers `w32_dwrite_text_extents`. The value
+    /// is already `round` of the unrounded DirectWrite advance, so layout must
+    /// not pass it through the monospace cell snap.
+    #[cfg(windows)]
+    fn directwrite_glyph_advance(
+        &mut self,
+        materialized: &LayoutFontHandle,
+        ch: char,
+    ) -> Option<f32> {
+        if materialized.font.identity.backend
+            != neomacs_display_protocol::font::FontBackendKind::DirectWrite
+        {
+            return None;
+        }
+        let measured = self
+            .directwrite_faces
+            .glyph_text_metrics(
+                &materialized.font.identity,
+                materialized.font.pixel_size,
+                &[u32::from(ch)],
+            )
+            .ok()?;
+        let advance = measured.first()?.as_ref()?.extents.advance_px;
+        advance
+            .is_finite()
+            .then_some(advance)
+            .filter(|advance| *advance >= 0.0)
+    }
+
+    /// Printable ASCII advances from the same DirectWrite face as
+    /// [`Self::directwrite_glyph_advance`].
+    #[cfg(windows)]
+    fn directwrite_ascii_advances(
+        &mut self,
+        materialized: &LayoutFontHandle,
+        font_size: f32,
+    ) -> Option<[f32; 128]> {
+        if materialized.font.identity.backend
+            != neomacs_display_protocol::font::FontBackendKind::DirectWrite
+        {
+            return None;
+        }
+        const ASCII_PRINTABLE: [u32; 95] = {
+            let mut codes = [0u32; 95];
+            let mut i = 0usize;
+            while i < 95 {
+                codes[i] = 32 + i as u32;
+                i += 1;
+            }
+            codes
+        };
+        let measured = self
+            .directwrite_faces
+            .glyph_text_metrics(
+                &materialized.font.identity,
+                materialized.font.pixel_size,
+                &ASCII_PRINTABLE,
+            )
+            .ok()?;
+        let space_width = measured
+            .first()
+            .and_then(|entry| entry.as_ref())
+            .map(|glyph| glyph.extents.advance_px)
+            .filter(|width| valid_advance(*width))
+            .or_else(|| {
+                materialized
+                    .px_metrics
+                    .map(|metrics| metrics.metrics().space_width as f32)
+                    .filter(|width| valid_advance(*width))
+            })
+            .unwrap_or(font_size * 0.6);
         let mut widths = [space_width; 128];
         for (offset, entry) in measured.into_iter().enumerate() {
             let byte = 32 + offset;
@@ -3950,7 +4035,7 @@ impl FontMetricsService {
             });
         let platform_px_metrics = platform
             .as_ref()
-            .and_then(|matched| matched.pixel_metrics(font_size));
+            .and_then(|matched| self.font_resolver.cell_metrics(matched, font_size));
         if let Some(matched) = platform.as_ref()
             && matched.metadata.size.is_fixed()
         {
@@ -5054,9 +5139,18 @@ impl FontMetricsService {
                 (glyph_id.into(), advance)
             }
         };
+        #[cfg(windows)]
+        let directwrite_advance = self.directwrite_glyph_advance(materialized, ch);
+        #[cfg(not(windows))]
+        let directwrite_advance = None;
         Some((
             glyph_id,
-            materialized.font.glyph_advance.resolve(measured_advance_px),
+            crate::font_backend::outline_layout_advance(
+                materialized.font.identity.backend,
+                directwrite_advance,
+                materialized.font.glyph_advance,
+                measured_advance_px,
+            ),
         ))
     }
 
@@ -5469,6 +5563,12 @@ impl FontMetricsService {
         if let Some(widths) = materialized
             .as_ref()
             .and_then(|font| self.coretext_ascii_advances(font, font_size))
+        {
+            return widths;
+        }
+        #[cfg(windows)]
+        if let Some(font) = materialized.as_ref()
+            && let Some(widths) = self.directwrite_ascii_advances(font, font_size)
         {
             return widths;
         }

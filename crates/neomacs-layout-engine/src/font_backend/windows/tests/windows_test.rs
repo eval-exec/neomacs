@@ -158,3 +158,327 @@ fn directwrite_find_font_prefers_exact_weight_over_lighter_relaxed_candidate() {
         "find-font on DirectWrite family {family} must select exact requested weight {target_weight}, not an earlier relaxed candidate"
     );
 }
+
+fn regular_face(backend: &DirectWriteBackend, family: &str) -> Option<PlatformFontMatch> {
+    let name = FontFamilyName::new(family)?;
+    let candidates = backend.list_candidates(&FontCandidateQuery {
+        scope: FontCandidateScope::Family(name),
+        required: RequiredFontCoverage::Any,
+        charset_ranges: Vec::new(),
+        languages: Vec::new(),
+        requested_weight: 400,
+        requested_slant: FontSlant::Normal,
+        requested_width: FontWidth::Normal,
+        direction: TextDirection::LeftToRight,
+    });
+    let candidate = candidates.into_iter().find(|candidate| {
+        candidate.matched.weight() == Some(400) && !candidate.matched.slant().is_italic()
+    })?;
+    backend.finalize_match(candidate.matched)
+}
+
+fn assert_cell_omits_external_leading(
+    backend: &DirectWriteBackend,
+    matched: &PlatformFontMatch,
+    pixel_size: f32,
+) {
+    let tm = read_gdi_text_metric(matched, pixel_size).unwrap_or_else(|| {
+        panic!(
+            "GDI TEXTMETRIC for {} at {pixel_size}",
+            matched.metadata.family
+        )
+    });
+    let cell = backend
+        .cell_metrics(matched, pixel_size)
+        .unwrap_or_else(|| panic!("cell for {} at {pixel_size}", matched.metadata.family));
+    let opened = pixel_size.round().max(1.0) as u32;
+    assert_eq!(cell, tm.cell(opened), "{}", matched.metadata.family);
+    assert_eq!(cell.height, tm.ascent.saturating_add(tm.descent));
+    assert_eq!(cell.average_width, tm.ave_char_width);
+    assert_eq!(cell.space_width, tm.ave_char_width);
+    assert_eq!(cell.max_width, tm.max_char_width);
+    if tm.external_leading != 0 {
+        assert_ne!(
+            cell.height,
+            tm.ascent
+                .saturating_add(tm.descent)
+                .saturating_add(tm.external_leading),
+            "{} external leading {} must not enter the cell",
+            matched.metadata.family,
+            tm.external_leading
+        );
+    }
+}
+
+#[test]
+fn courier_new_cell_follows_gdi_text_metric_and_gnu_96dpi_height() {
+    use crate::font::frame_metrics::FrameFontDomain;
+    use crate::font::metrics::{FontMetricsService, FrameCellGeometry};
+    use crate::font::resolver::FontEntityQuery;
+    use neovm_core::emacs_core::eval::FontSpecSelection;
+
+    let backend = DirectWriteBackend::default();
+    let matched = regular_face(&backend, "Courier New").expect("Courier New is a Windows face");
+    assert_cell_omits_external_leading(&backend, &matched, 13.0);
+    let dpi = screen_log_pixels_y();
+    let cell = backend
+        .cell_metrics(&matched, 13.0)
+        .expect("Courier New cell");
+    if dpi == 96 {
+        assert_eq!(
+            cell.height, 16,
+            "Courier New-10 at 96 DPI is the official GNU 31.1 Windows cell (not the pinned oracle); dpi={dpi} cell={cell:?}"
+        );
+    }
+
+    let mut svc = FontMetricsService::new();
+    let family = FontFamilyName::new("Courier New").expect("family");
+    let query = FontEntityQuery::new(Some(family))
+        .with_selection(FontSpecSelection::OpenBySpec)
+        .with_weight(400)
+        .with_slant(FontSlant::Normal)
+        .with_width(FontWidth::Normal);
+    let opened = svc
+        .open_font_entity(&query, 13)
+        .expect("font-info opens Courier New");
+    assert_eq!(opened.metrics.height, cell.height);
+    assert_eq!(opened.metrics.ascent, cell.ascent);
+    assert_eq!(opened.metrics.descent, cell.descent);
+    assert_eq!(opened.metrics.average_width, cell.average_width);
+    assert_eq!(opened.metrics.space_width, cell.space_width);
+    assert_eq!(opened.metrics.max_width, cell.max_width);
+
+    let selected = svc
+        .select_font_for_char('M', "Courier New", 400, false, 13.0)
+        .expect("startup selection");
+    assert_eq!(selected.metrics.height, cell.height);
+    assert_eq!(selected.metrics.average_width, cell.average_width);
+
+    let FrameCellGeometry::Graphic(geometry) = svc.frame_cell_geometry(
+        "Courier New",
+        400,
+        false,
+        13.0,
+        FrameFontDomain::for_frame(true, 13.0),
+    ) else {
+        panic!("Courier New frame cell must be graphic");
+    };
+    assert_eq!(geometry.metrics.line_height, cell.height as f32);
+    assert_eq!(geometry.metrics.ascent, cell.ascent as f32);
+    assert_eq!(geometry.metrics.descent, cell.descent as f32);
+}
+
+#[test]
+fn a_face_with_external_leading_keeps_gdi_cell_height() {
+    let backend = DirectWriteBackend::default();
+    let preferred = [
+        "Segoe UI",
+        "Calibri",
+        "Cambria",
+        "Tahoma",
+        "Verdana",
+        "Georgia",
+        "Arial",
+        "Times New Roman",
+        "Comic Sans MS",
+        "Trebuchet MS",
+        "Palatino Linotype",
+        "Microsoft Sans Serif",
+        "Microsoft YaHei",
+        "SimSun",
+        "NSimSun",
+        "MingLiU",
+        "MS Gothic",
+        "MS Mincho",
+        "Malgun Gothic",
+        "Yu Gothic",
+        "Consolas",
+        "Courier",
+    ];
+    let sizes = [10.0, 12.0, 13.0, 16.0, 18.0, 20.0, 24.0, 32.0, 36.0, 48.0];
+    let mut families: Vec<String> = preferred.iter().map(|name| (*name).to_owned()).collect();
+    for family in backend.list_families().into_iter().take(40) {
+        let name = family.as_str().to_owned();
+        if !families
+            .iter()
+            .any(|existing| existing.eq_ignore_ascii_case(&name))
+        {
+            families.push(name);
+        }
+    }
+    for family in &families {
+        let Some(matched) = regular_face(&backend, family) else {
+            continue;
+        };
+        for size in sizes {
+            let Some(tm) = read_gdi_text_metric(&matched, size) else {
+                continue;
+            };
+            if tm.external_leading >= 2 {
+                assert_cell_omits_external_leading(&backend, &matched, size);
+                return;
+            }
+        }
+    }
+    panic!("no installed DirectWrite face reported tmExternalLeading >= 2");
+}
+
+fn assert_family_is_gdi_logfont(matched: &PlatformFontMatch) {
+    let font = super::find_font(matched.family(), &matched.identity).unwrap_or_else(|| {
+        panic!(
+            "DirectWrite face for GDI family {}",
+            matched.metadata.family
+        )
+    });
+    let gdi_name = super::cell_metrics::gdi_family_name(&font)
+        .unwrap_or_else(|| panic!("ConvertFontToLOGFONT for {}", matched.metadata.family));
+    assert_eq!(
+        matched.metadata.family, gdi_name,
+        "font-get :family must be LOGFONT lfFaceName"
+    );
+    let localized = font.family_name();
+    if localized != gdi_name {
+        assert_ne!(matched.metadata.family, localized);
+    }
+}
+
+/// Installed CJK faces must keep the GDI cell. A localized DirectWrite family
+/// name must not make `read_gdi_text_metric` return `None`.
+#[test]
+fn installed_cjk_faces_keep_gdi_cell_and_logfont_family() {
+    use crate::font::metrics::FontMetricsService;
+
+    let backend = DirectWriteBackend::default();
+    let families = [
+        "SimSun",
+        "Microsoft YaHei",
+        "MS Gothic",
+        "LXGW WenKai Mono GB",
+    ];
+    let mut svc = FontMetricsService::new();
+    let mut opened = 0usize;
+    for family in families {
+        let Some(matched) = regular_face(&backend, family) else {
+            continue;
+        };
+        opened += 1;
+        let tm = read_gdi_text_metric(&matched, 13.0).unwrap_or_else(|| {
+            panic!("{family} is installed but GDI TEXTMETRIC was refused");
+        });
+        assert_cell_omits_external_leading(&backend, &matched, 13.0);
+        assert_family_is_gdi_logfont(&matched);
+        let metrics = svc.font_metrics(&matched.metadata.family, 400, false, 13.0);
+        let cell = tm.cell(13);
+        assert_eq!(
+            metrics.line_height, cell.height as f32,
+            "{family} line height"
+        );
+        assert_eq!(metrics.ascent, cell.ascent as f32, "{family} ascent");
+        assert_eq!(metrics.descent, cell.descent as f32, "{family} descent");
+        assert_eq!(
+            metrics.space_width, cell.space_width as f32,
+            "{family} space"
+        );
+        for ch in ['市', '中', 'あ'] {
+            let Ok(measured) =
+                svc.font_glyph_metrics_in_identity(&matched.identity, 13.0, &[u32::from(ch)])
+            else {
+                continue;
+            };
+            let Some(glyph) = measured.first().and_then(|entry| entry.as_ref()) else {
+                continue;
+            };
+            let width = svc.char_width(ch, &matched.metadata.family, 400, false, 13.0);
+            assert_eq!(
+                width,
+                glyph.extents.advance_px,
+                "{family} U+{:04X} layout advance must be the DirectWrite round",
+                u32::from(ch)
+            );
+            let snap = neomacs_display_protocol::font::ResolvedFontAdvance::monospace_cells(
+                cell.max_width.max(1) as f32,
+            )
+            .resolve(glyph.extents.advance_px);
+            if (snap - glyph.extents.advance_px).abs() > f32::EPSILON {
+                assert_ne!(
+                    width,
+                    snap,
+                    "{family} U+{:04X} must not use the monospace cell snap",
+                    u32::from(ch)
+                );
+            }
+        }
+    }
+    assert!(
+        opened > 0,
+        "no CJK family opened; this test would otherwise pass having measured nothing"
+    );
+}
+
+#[test]
+fn simsun_and_yahei_queries_keep_the_gdi_face_name() {
+    let backend = DirectWriteBackend::default();
+    for family in ["SimSun", "Microsoft YaHei"] {
+        let name = FontFamilyName::new(family).expect("family name");
+        let candidates = backend.list_candidates(&FontCandidateQuery {
+            scope: FontCandidateScope::Family(name),
+            required: RequiredFontCoverage::Any,
+            charset_ranges: Vec::new(),
+            languages: Vec::new(),
+            requested_weight: 400,
+            requested_slant: FontSlant::Normal,
+            requested_width: FontWidth::Normal,
+            direction: TextDirection::LeftToRight,
+        });
+        assert!(
+            !candidates.is_empty(),
+            "{family} must yield a GDI face; an empty list would hide the Light-face bug"
+        );
+        for candidate in &candidates {
+            assert!(
+                candidate
+                    .matched
+                    .metadata
+                    .family
+                    .eq_ignore_ascii_case(family),
+                "font-get :family for {family} admitted {}",
+                candidate.matched.metadata.family
+            );
+        }
+    }
+}
+
+#[test]
+fn directwrite_gdi_interop_is_one_factory_for_enumerated_fonts() {
+    use std::sync::atomic::Ordering;
+
+    let collection = FontCollection::system();
+    let mut seen = 0usize;
+    let mut named = 0usize;
+    for family in collection.families_iter().take(12) {
+        let count = family.get_font_count().min(2);
+        for index in 0..count {
+            let Ok(font) = family.font(index) else {
+                continue;
+            };
+            seen += 1;
+            if super::cell_metrics::gdi_family_name(&font).is_some() {
+                named += 1;
+            }
+        }
+    }
+    assert!(seen > 1, "enumeration must cover more than one font");
+    assert!(named > 0, "ConvertFontToLOGFONT named no enumerated font");
+    assert_eq!(
+        super::cell_metrics::GDI_INTEROP_FACTORY_CREATES.load(Ordering::SeqCst),
+        1,
+        "DWriteCreateFactory must run once, not once per enumerated font"
+    );
+}
+
+#[test]
+fn courier_new_family_is_the_gdi_logfont_face_name() {
+    let backend = DirectWriteBackend::default();
+    let matched = regular_face(&backend, "Courier New").expect("Courier New is a Windows face");
+    assert_family_is_gdi_logfont(&matched);
+}

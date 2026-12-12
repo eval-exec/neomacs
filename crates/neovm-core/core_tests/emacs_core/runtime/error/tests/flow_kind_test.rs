@@ -5,9 +5,9 @@
 use super::{
     EvalError, Flow, FlowKind, FlowRef, FlowResultExt, LispCondition, flow_from_eval_error, signal,
 };
+use crate::emacs_core::Value;
 use crate::emacs_core::eval::ShutdownRequest;
 use crate::emacs_core::print::map_flow;
-use crate::emacs_core::{Context, Value};
 
 fn every_kind() -> Vec<Flow> {
     let mut flows = vec![

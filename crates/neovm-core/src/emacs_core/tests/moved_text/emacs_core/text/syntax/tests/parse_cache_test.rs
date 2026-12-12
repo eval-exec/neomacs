@@ -11,15 +11,9 @@
 
 use super::*;
 use neovm_text::emacs_core::syntax::BufferSyntaxParseCache;
-use std::collections::BTreeMap;
-
-use std::collections::HashMap;
-use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
-use std::sync::{LazyLock, Mutex};
 
 use crate::emacs_core::print::print_value;
 use neovm_edit::buffer::syntax_cache::Invalidation;
-use neovm_eval::emacs_core::eval::Context;
 use neovm_text::emacs_core::syntax::builtin_modify_syntax_entry;
 use neovm_text::emacs_core::syntax::builtin_parse_partial_sexp_6;
 use neovm_text::emacs_core::syntax::parse_cache::Record;
@@ -29,7 +23,6 @@ use neovm_value::value::list_to_vec;
 
 use neovm_text::emacs_core::syntax::DESCRIPTOR_LOG_CAP;
 use neovm_text::emacs_core::syntax::parse_cache::MAX_RUNS;
-use neovm_text::emacs_core::syntax::parse_cache::*;
 use neovm_text::test_support::authority::reset_parse_cache_stats;
 
 #[test]
@@ -418,6 +411,123 @@ fn category_and_alias_properties_bypass_the_cache() {
     check(&mut eval, query, "alias");
     assert_eq!(parse_cache_stats().bypassed_for_test(), 1);
     GEOMETRY_OVERRIDE.with(|cell| cell.set(None));
+}
+
+#[test]
+fn exposed_face_plist_reuses_parser_until_it_gains_a_syntax_key() {
+    let _guard = ParseCacheTestGuard::isolated(Some((16, 0)));
+    let mut eval = crate::test_utils::new_context();
+    install_table(&mut eval, 0);
+    eval.eval_str(
+        "(progn (setq parse-sexp-lookup-properties t)
+                (insert \"x a b c d e f g h i j\")
+                (put-text-property 1 2 'face '(4))
+                (setq exposed-face-plist (text-properties-at 1)))",
+    )
+    .expect("setup a live plist");
+    let query = plain_query(1, point_max(&eval));
+    reset_parse_cache_stats();
+    let before = answer(&mut eval, query, Value::NIL, ParseCacheMode::On);
+    assert_eq!(
+        before,
+        answer(&mut eval, query, Value::NIL, ParseCacheMode::On)
+    );
+    assert_eq!(parse_cache_stats().exact_for_test(), 1);
+
+    eval.eval_str("(setcar exposed-face-plist 'syntax-table)")
+        .expect("rename the key without a typed text-property write");
+    reset_parse_cache_stats();
+    let after = answer(&mut eval, query, Value::NIL, ParseCacheMode::On);
+    assert_ne!(after, before);
+    assert_eq!(
+        after,
+        answer(&mut eval, query, Value::NIL, ParseCacheMode::Off)
+    );
+    assert_eq!(parse_cache_stats().bypassed_for_test(), 1);
+
+    eval.eval_str(
+        "(progn (setcar exposed-face-plist 'face)
+                (setcdr (cdr exposed-face-plist) 'dotted-tail))",
+    )
+    .expect("splice a malformed tail");
+    assert!(
+        !eval
+            .edit
+            .buffers
+            .current_buffer()
+            .expect("buffer")
+            .can_ignore_syntax_properties_with_exposed_plists()
+    );
+}
+
+#[test]
+fn exposed_syntax_neutral_plists_allow_reuse_with_indexed_syntax_elsewhere() {
+    let _guard = ParseCacheTestGuard::isolated(Some((16, 0)));
+    let mut eval = crate::test_utils::new_context();
+    install_table(&mut eval, 0);
+    eval.eval_str(
+        "(progn (setq parse-sexp-lookup-properties t)
+                (insert \"x a b c d e f g h i j\")
+                (put-text-property 1 2 'face '(4))
+                (put-text-property 3 4 'syntax-table '(4))
+                (setq exposed-face-plist (text-properties-at 1)))",
+    )
+    .expect("setup face-only exposure and an independent syntax property");
+    let query = plain_query(1, point_max(&eval));
+    reset_parse_cache_stats();
+    let before = answer(&mut eval, query, Value::NIL, ParseCacheMode::Off);
+    assert!(before.0.starts_with("(1 "), "{before:?}");
+    assert_eq!(
+        before,
+        answer(&mut eval, query, Value::NIL, ParseCacheMode::On)
+    );
+    assert_eq!(
+        before,
+        answer(&mut eval, query, Value::NIL, ParseCacheMode::On)
+    );
+    assert_eq!(parse_cache_stats().exact_for_test(), 1);
+
+    eval.eval_str("(setcar exposed-face-plist 'syntax-table)")
+        .expect("rename the live key");
+    reset_parse_cache_stats();
+    let after = answer(&mut eval, query, Value::NIL, ParseCacheMode::On);
+    assert!(after.0.starts_with("(2 "), "{after:?}");
+    assert_eq!(
+        after,
+        answer(&mut eval, query, Value::NIL, ParseCacheMode::Off)
+    );
+    assert_eq!(parse_cache_stats().bypassed_for_test(), 1);
+}
+
+#[test]
+fn raw_syntax_key_copied_from_an_exposed_plist_invalidates_parser() {
+    let _guard = ParseCacheTestGuard::isolated(Some((16, 0)));
+    let mut eval = crate::test_utils::new_context();
+    install_table(&mut eval, 0);
+    eval.eval_str(
+        "(progn (setq parse-sexp-lookup-properties t)
+                (insert \"xyzw a b c d e f g h i j\")
+                (put-text-property 1 5 'face '(4))
+                (put-text-property 6 7 'syntax-table '(4))
+                (setq exposed-face-plist (text-properties-at 1)))",
+    )
+    .expect("setup an exposed interval long enough to split");
+    let query = plain_query(1, point_max(&eval));
+    let before = answer(&mut eval, query, Value::NIL, ParseCacheMode::On);
+    assert!(before.0.starts_with("(1 "), "{before:?}");
+
+    eval.eval_str(
+        "(progn (setcar exposed-face-plist 'syntax-table)
+                (put-text-property 4 5 'unrelated t)
+                (setcar exposed-face-plist 'face))",
+    )
+    .expect("copy raw syntax to a private interval and restore the exposed key");
+    let after = answer(&mut eval, query, Value::NIL, ParseCacheMode::On);
+    assert!(after.0.starts_with("(2 "), "{after:?}");
+    assert_eq!(
+        after,
+        answer(&mut eval, query, Value::NIL, ParseCacheMode::Off)
+    );
 }
 
 /// `verify` compares every cached answer with a plain scan and counts none

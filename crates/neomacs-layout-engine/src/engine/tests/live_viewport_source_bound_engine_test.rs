@@ -95,6 +95,85 @@ fn bounded_live_source_keeps_the_cursor_only_replay() {
     );
 }
 
+#[test]
+fn legacy_rows_cache_declines_live_plists_only_within_its_covered_source() {
+    use neovm_core::buffer::LispCharPos1;
+    use neovm_core::window::{
+        DisplayRowSnapshot, WindowDisplaySnapshot, WindowLayoutBackend, WindowLayoutQuery,
+        WindowLayoutQueryScope,
+    };
+
+    let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    eval.eval_str(
+        "(erase-buffer)
+         (insert \"first\nsecond\nthird\n\")
+         (put-text-property 2 3 'probe t)
+         (put-text-property 8 9 'probe t)
+         (goto-char 1)",
+    )
+    .unwrap();
+    let buffer = eval.buffer_manager().current_buffer_id().unwrap();
+    let frame = eval
+        .frame_manager_mut()
+        .create_frame("rows-source", 640, 160, buffer);
+    let owner = eval.frame_manager().get(frame).unwrap();
+    let window = owner.selected_window;
+    let backend =
+        WindowLayoutBackend::from_window_system(owner.effective_window_system().is_some());
+    let start = LispCharPos1::new(7);
+    let scope = WindowLayoutQueryScope::Rows {
+        start,
+        count: std::num::NonZeroUsize::MIN,
+    };
+    let snapshot = WindowDisplaySnapshot {
+        window_id: window,
+        content_kind: scope.content_kind(backend),
+        rows: vec![DisplayRowSnapshot {
+            // The initial source can be consumed without emitting a glyph.
+            start_buffer_pos: Some(LispCharPos1::new(14)),
+            end_buffer_pos: Some(LispCharPos1::new(19)),
+            ..DisplayRowSnapshot::default()
+        }],
+        layout_freshness: eval.window_display_snapshot_freshness(frame, window, buffer),
+        ..WindowDisplaySnapshot::default()
+    };
+    let query = WindowLayoutQuery::new(LispCharPos1::new(20), Some(snapshot));
+    eval.setup_thread_locals();
+    let (_, reads) = neovm_core::tagged::collection_reads::capture(|| {});
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+    engine.query_cache.remember(
+        &eval,
+        frame,
+        window,
+        scope,
+        &query,
+        reads.unwrap(),
+        Vec::new(),
+        QueryRowCoverage::Complete,
+        false,
+    );
+    assert!(
+        engine
+            .query_cache
+            .get(&eval, frame, window, scope)
+            .is_some()
+    );
+    eval.eval_str("(text-properties-at 2)").unwrap();
+    assert!(
+        engine
+            .query_cache
+            .get(&eval, frame, window, scope)
+            .is_some()
+    );
+    eval.eval_str("(text-properties-at 8)").unwrap();
+    assert!(
+        engine
+            .query_cache
+            .get(&eval, frame, window, scope)
+            .is_none()
+    );
+}
+
 /// Regression for #823: `image-mode` covers an entire multi-megabyte raw file
 /// buffer with one `'display` text property. Driving the full window layout
 /// loop with a small initial viewport copy allowance must jump directly to

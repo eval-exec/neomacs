@@ -150,6 +150,7 @@ fn pointer_entered_updates_mouse_position_for_subsequent_scroll_without_motion()
             device_id: None,
             delta: MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, -4.0)),
             phase: TouchPhase::Moved,
+            source: winit::event::ScrollSource::Unknown,
             timestamp: None,
         },
     )

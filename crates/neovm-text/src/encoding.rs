@@ -8009,7 +8009,7 @@ fn coding_result_for_buffer_multibyte(
     if text.is_multibyte() == target_multibyte {
         return text.clone();
     }
-    let mut converted = if target_multibyte {
+    let converted = if target_multibyte {
         // Encoded bytes stored into a multibyte buffer become eight-bit
         // characters (GNU `string-to-multibyte` / BYTE8_STRING), NOT re-parsed
         // as a UTF-8 sequence (`string-as-multibyte`), which would wrongly turn
@@ -8031,7 +8031,7 @@ fn coding_result_for_buffer_multibyte(
     if text.has_intervals() {
         let intervals = text.intervals().to_owned_table();
         if !intervals.is_empty() {
-            *converted.intervals_mut() = intervals;
+            return converted.with_text_properties(intervals);
         }
     }
     converted

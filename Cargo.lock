@@ -284,8 +284,8 @@ checksum = "c3d036a3c4ab069c7b410a2ce876bd74808d2d0888a82667669f8e783a898bf1"
 
 [[package]]
 name = "arboard"
-version = "3.6.1"
-source = "git+https://github.com/neomacs-deps/arboard?rev=ec7cdd607fa24ee7b16a705faf7ad6d7300051f4#ec7cdd607fa24ee7b16a705faf7ad6d7300051f4"
+version = "3.7.0"
+source = "git+https://github.com/neomacs-deps/arboard?rev=488ee7bb9d546f1e4d20eff8b3509115a742acaa#488ee7bb9d546f1e4d20eff8b3509115a742acaa"
 dependencies = [
  "clipboard-win",
  "image",
@@ -297,8 +297,8 @@ dependencies = [
  "objc2-foundation",
  "parking_lot",
  "percent-encoding",
- "windows-sys 0.59.0",
- "x11rb",
+ "windows-sys 0.52.0",
+ "x11rb 0.13.2",
 ]
 
 [[package]]
@@ -979,7 +979,7 @@ version = "3.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "faf9468729b8cbcea668e36183cb69d317348c2e08e994829fb56ebfdfbaac34"
 dependencies = [
- "windows-sys 0.48.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1726,7 +1726,7 @@ checksum = "75b325c5dbd37f80359721ad39aca5a29fb04c89279657cffdda8736d0c0b9d2"
 [[package]]
 name = "dpi"
 version = "0.1.2"
-source = "git+https://github.com/neomacs-deps/winit?rev=9671f1f3ecc0395f92c11d2a8f37ec0dbad668c7#9671f1f3ecc0395f92c11d2a8f37ec0dbad668c7"
+source = "git+https://github.com/neomacs-deps/winit?rev=dd55329956c2bf06db325ce25f8742a5df256244#dd55329956c2bf06db325ce25f8742a5df256244"
 
 [[package]]
 name = "dwrote"
@@ -1861,7 +1861,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2256,7 +2256,7 @@ dependencies = [
  "gobject-sys",
  "libc",
  "system-deps",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2368,7 +2368,7 @@ dependencies = [
  "log",
  "presser",
  "thiserror 2.0.20",
- "windows 0.54.0",
+ "windows 0.62.2",
 ]
 
 [[package]]
@@ -3071,7 +3071,7 @@ checksum = "3640c1c38b8e4e43584d8df18be5fc6b0aa314ce6ebf51b53313d4306cca8e46"
 dependencies = [
  "hermit-abi 0.5.2",
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3946,6 +3946,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "ttf-parser",
+ "url",
  "wayland-backend",
  "wayland-client",
  "wayland-protocols",
@@ -3955,7 +3956,7 @@ dependencies = [
  "winit",
  "winreg 0.56.0",
  "x11-dl",
- "x11rb",
+ "x11rb 0.13.2",
 ]
 
 [[package]]
@@ -5252,6 +5253,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d87d638e33c06f577498cbcc50491496a3ed4246998a7fbba7ccb98b1e7eab22"
 dependencies = [
  "bitflags 2.13.1",
+ "block2",
  "objc2",
  "objc2-core-foundation",
  "objc2-foundation",
@@ -5393,7 +5395,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7d8fae84b431384b68627d0f9b3b1245fcf9f46f6c0e3dc902e9dce64edd1967"
 dependencies = [
  "libc",
- "windows-sys 0.42.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -6529,7 +6531,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys 0.12.1",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -7331,7 +7333,7 @@ dependencies = [
  "getrandom 0.4.3",
  "once_cell",
  "rustix 1.1.6",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -8721,7 +8723,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.48.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -9118,8 +9120,8 @@ checksum = "589f6da84c646204747d1270a2a5661ea66ed1cced2631d546fdfb155959f9ec"
 
 [[package]]
 name = "winit"
-version = "0.31.0-beta.3"
-source = "git+https://github.com/neomacs-deps/winit?rev=9671f1f3ecc0395f92c11d2a8f37ec0dbad668c7#9671f1f3ecc0395f92c11d2a8f37ec0dbad668c7"
+version = "0.31.0-beta.5"
+source = "git+https://github.com/neomacs-deps/winit?rev=dd55329956c2bf06db325ce25f8742a5df256244#dd55329956c2bf06db325ce25f8742a5df256244"
 dependencies = [
  "bitflags 2.13.1",
  "cfg_aliases 0.2.2",
@@ -9144,8 +9146,8 @@ dependencies = [
 
 [[package]]
 name = "winit-android"
-version = "0.31.0-beta.3"
-source = "git+https://github.com/neomacs-deps/winit?rev=9671f1f3ecc0395f92c11d2a8f37ec0dbad668c7#9671f1f3ecc0395f92c11d2a8f37ec0dbad668c7"
+version = "0.31.0-beta.5"
+source = "git+https://github.com/neomacs-deps/winit?rev=dd55329956c2bf06db325ce25f8742a5df256244#dd55329956c2bf06db325ce25f8742a5df256244"
 dependencies = [
  "android-activity",
  "bitflags 2.13.1",
@@ -9159,8 +9161,8 @@ dependencies = [
 
 [[package]]
 name = "winit-appkit"
-version = "0.31.0-beta.3"
-source = "git+https://github.com/neomacs-deps/winit?rev=9671f1f3ecc0395f92c11d2a8f37ec0dbad668c7#9671f1f3ecc0395f92c11d2a8f37ec0dbad668c7"
+version = "0.31.0-beta.5"
+source = "git+https://github.com/neomacs-deps/winit?rev=dd55329956c2bf06db325ce25f8742a5df256244#dd55329956c2bf06db325ce25f8742a5df256244"
 dependencies = [
  "bitflags 2.13.1",
  "block2",
@@ -9181,8 +9183,8 @@ dependencies = [
 
 [[package]]
 name = "winit-common"
-version = "0.31.0-beta.3"
-source = "git+https://github.com/neomacs-deps/winit?rev=9671f1f3ecc0395f92c11d2a8f37ec0dbad668c7#9671f1f3ecc0395f92c11d2a8f37ec0dbad668c7"
+version = "0.31.0-beta.5"
+source = "git+https://github.com/neomacs-deps/winit?rev=dd55329956c2bf06db325ce25f8742a5df256244#dd55329956c2bf06db325ce25f8742a5df256244"
 dependencies = [
  "block2",
  "dpi",
@@ -9199,8 +9201,8 @@ dependencies = [
 
 [[package]]
 name = "winit-core"
-version = "0.31.0-beta.3"
-source = "git+https://github.com/neomacs-deps/winit?rev=9671f1f3ecc0395f92c11d2a8f37ec0dbad668c7#9671f1f3ecc0395f92c11d2a8f37ec0dbad668c7"
+version = "0.31.0-beta.5"
+source = "git+https://github.com/neomacs-deps/winit?rev=dd55329956c2bf06db325ce25f8742a5df256244#dd55329956c2bf06db325ce25f8742a5df256244"
 dependencies = [
  "bitflags 2.13.1",
  "cursor-icon",
@@ -9208,14 +9210,13 @@ dependencies = [
  "keyboard-types",
  "raw-window-handle",
  "smol_str",
- "url",
  "web-time",
 ]
 
 [[package]]
 name = "winit-orbital"
-version = "0.31.0-beta.3"
-source = "git+https://github.com/neomacs-deps/winit?rev=9671f1f3ecc0395f92c11d2a8f37ec0dbad668c7#9671f1f3ecc0395f92c11d2a8f37ec0dbad668c7"
+version = "0.31.0-beta.5"
+source = "git+https://github.com/neomacs-deps/winit?rev=dd55329956c2bf06db325ce25f8742a5df256244#dd55329956c2bf06db325ce25f8742a5df256244"
 dependencies = [
  "bitflags 2.13.1",
  "dpi",
@@ -9230,8 +9231,8 @@ dependencies = [
 
 [[package]]
 name = "winit-uikit"
-version = "0.31.0-beta.3"
-source = "git+https://github.com/neomacs-deps/winit?rev=9671f1f3ecc0395f92c11d2a8f37ec0dbad668c7#9671f1f3ecc0395f92c11d2a8f37ec0dbad668c7"
+version = "0.31.0-beta.5"
+source = "git+https://github.com/neomacs-deps/winit?rev=dd55329956c2bf06db325ce25f8742a5df256244#dd55329956c2bf06db325ce25f8742a5df256244"
 dependencies = [
  "bitflags 2.13.1",
  "block2",
@@ -9250,8 +9251,8 @@ dependencies = [
 
 [[package]]
 name = "winit-wayland"
-version = "0.31.0-beta.3"
-source = "git+https://github.com/neomacs-deps/winit?rev=9671f1f3ecc0395f92c11d2a8f37ec0dbad668c7#9671f1f3ecc0395f92c11d2a8f37ec0dbad668c7"
+version = "0.31.0-beta.5"
+source = "git+https://github.com/neomacs-deps/winit?rev=dd55329956c2bf06db325ce25f8742a5df256244#dd55329956c2bf06db325ce25f8742a5df256244"
 dependencies = [
  "bitflags 2.13.1",
  "calloop",
@@ -9277,8 +9278,8 @@ dependencies = [
 
 [[package]]
 name = "winit-web"
-version = "0.31.0-beta.3"
-source = "git+https://github.com/neomacs-deps/winit?rev=9671f1f3ecc0395f92c11d2a8f37ec0dbad668c7#9671f1f3ecc0395f92c11d2a8f37ec0dbad668c7"
+version = "0.31.0-beta.5"
+source = "git+https://github.com/neomacs-deps/winit?rev=dd55329956c2bf06db325ce25f8742a5df256244#dd55329956c2bf06db325ce25f8742a5df256244"
 dependencies = [
  "atomic-waker",
  "bitflags 2.13.1",
@@ -9299,17 +9300,17 @@ dependencies = [
 
 [[package]]
 name = "winit-win32"
-version = "0.31.0-beta.3"
-source = "git+https://github.com/neomacs-deps/winit?rev=9671f1f3ecc0395f92c11d2a8f37ec0dbad668c7#9671f1f3ecc0395f92c11d2a8f37ec0dbad668c7"
+version = "0.31.0-beta.5"
+source = "git+https://github.com/neomacs-deps/winit?rev=dd55329956c2bf06db325ce25f8742a5df256244#dd55329956c2bf06db325ce25f8742a5df256244"
 dependencies = [
  "bitflags 2.13.1",
  "cursor-icon",
  "dpi",
+ "percent-encoding",
  "raw-window-handle",
  "smol_str",
  "tracing",
  "unicode-segmentation",
- "url",
  "windows 0.62.2",
  "windows-core 0.62.2",
  "windows-sys 0.61.2",
@@ -9319,8 +9320,8 @@ dependencies = [
 
 [[package]]
 name = "winit-x11"
-version = "0.31.0-beta.3"
-source = "git+https://github.com/neomacs-deps/winit?rev=9671f1f3ecc0395f92c11d2a8f37ec0dbad668c7#9671f1f3ecc0395f92c11d2a8f37ec0dbad668c7"
+version = "0.31.0-beta.5"
+source = "git+https://github.com/neomacs-deps/winit?rev=dd55329956c2bf06db325ce25f8742a5df256244#dd55329956c2bf06db325ce25f8742a5df256244"
 dependencies = [
  "bitflags 2.13.1",
  "bytemuck",
@@ -9336,7 +9337,7 @@ dependencies = [
  "winit-common",
  "winit-core",
  "x11-dl",
- "x11rb",
+ "x11rb 0.14.0",
  "xkbcommon-dl",
 ]
 
@@ -9406,13 +9407,24 @@ version = "0.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9993aa5be5a26815fe2c3eacfc1fde061fc1a1f094bf1ad2a18bf9c495dd7414"
 dependencies = [
+ "gethostname",
+ "rustix 1.1.6",
+ "x11rb-protocol 0.13.2",
+]
+
+[[package]]
+name = "x11rb"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5a8885a854a8bfdf87a301e53e41b17c5f8f33639903131338b997b1eb614f44"
+dependencies = [
  "as-raw-xcb-connection",
  "gethostname",
  "libc",
- "libloading 0.8.9",
+ "libloading 0.9.0",
  "once_cell",
  "rustix 1.1.6",
- "x11rb-protocol",
+ "x11rb-protocol 0.14.0",
  "xcursor",
 ]
 
@@ -9421,6 +9433,12 @@ name = "x11rb-protocol"
 version = "0.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ea6fc2961e4ef194dcbfe56bb845534d0dc8098940c7e5c012a258bfec6701bd"
+
+[[package]]
+name = "x11rb-protocol"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "acf4d1bc32aa46eec18caa634ec3cf4c05bfa151f12b93b510b15190f69a1ca8"
 
 [[package]]
 name = "x509-parser"

@@ -28,7 +28,7 @@ fn tty_paint_memo_answers_the_unrealized_entry_state() {
     let table = FaceTable::new();
     let resolver = FaceResolver::new(&table, 0x00FFFFFF, 0x00000000, 14.0, None);
     let source = memo_source();
-    let mut entry = memo_face(&resolver, &source);
+    let entry = memo_face(&resolver, &source);
     let frame = FrameId(9);
 
     // The realize flow records AFTER installing realized colors, but the

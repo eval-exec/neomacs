@@ -3,7 +3,7 @@ use super::*;
 #[doc(hidden)]
 pub use crate::buffer::text::{BufferTextBytesSnapshot, ImplementedBufferTextBackendKind};
 
-use crate::buffer::{CharRange, LispCharPos1};
+use crate::buffer::{CharRange, LispCharPos1, ObjectIntervalRun};
 
 use neovm_value::heap_types::{LispString, OverlayDataInit};
 

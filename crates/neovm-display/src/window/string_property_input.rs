@@ -6,9 +6,8 @@ use super::pixel_input::SpaceInputExt;
 use crate::emacs_core::image_catalog::ImageSpecIdentity;
 use neovm_edit::buffer::{CharPos0, text_props::TextPropertiesRef};
 use neovm_eval::emacs_core::eval::data::display_spec::{
-    DisplayEval, DisplayPropertySpecs, display_spec_when_parts,
+    DisplayPropertySpecs, display_spec_when_parts,
 };
-use neovm_value::plist::plist_get;
 use neovm_value::value::Value;
 use std::ops::ControlFlow;
 
@@ -41,7 +40,7 @@ impl StringDisplayInputsExt for StringDisplayInputs {
         let mut runs = Vec::new();
         let display = Value::symbol("display");
         properties.for_each_interval_from_char_pos(CharPos0::new(0), |start, end, plist| {
-            if let Some(value) = plist_get(plist, &display) {
+            if let Some(value) = plist.get(display) {
                 let decoded = DisplayPropertySpecs::of(value);
                 let mut specs = Vec::new();
                 decoded.for_each(|spec| {

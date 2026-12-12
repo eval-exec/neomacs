@@ -30,7 +30,7 @@ fn gc_mode_line_rehomed_predecessor_plist_survives_eval() {
         .intervals()
         .object_interval_plist_runs_for_char_len(CharLen::new(3));
     for (run, expected) in runs.iter().take(2).zip([73, 74]) {
-        let plist = run.plist();
+        let plist = run.plist().expose_to_lisp();
         mode_line_gc_roots::assert_owned_property(
             &eval,
             plist,

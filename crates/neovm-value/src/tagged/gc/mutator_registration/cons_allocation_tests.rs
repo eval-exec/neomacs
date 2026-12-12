@@ -2595,7 +2595,7 @@ fn numeric_terminal_run_obligation<K, W>(
     roots_era(&mut |era, (_cars, nil)| {
         era.start_cons_storage().unwrap();
         let mut owner = activate(era.register(1790, 2).unwrap(), era.heap_identity(), 1790);
-        let (mut float_home, mut big_home) = {
+        let (float_home, big_home) = {
             let mut run = owner.run_access().unwrap();
             let mut float_home = run.root_slot(&nil).unwrap();
             let mut big_home = run.root_slot(&nil).unwrap();

@@ -302,7 +302,7 @@ fn resize_then_present_shows_the_new_frame_on_the_current_backend() {
         red_confirmed: Arc::clone(&red_confirmed),
         hang_cap: HangCap::from_secs(30),
     };
-    event_loop.run_app(app).unwrap();
+    event_loop.run_app(Box::new(app)).unwrap();
 
     assert!(
         red_confirmed.load(Ordering::SeqCst),
@@ -319,5 +319,114 @@ fn resize_then_present_shows_the_new_frame_on_the_current_backend() {
         ratio > 0.90,
         "resized frame shows {ratio:.2} blue on backend {backend_label}; \
          the present path lost the post-resize frame"
+    );
+}
+
+struct CursorHitTestApp {
+    display_env: Vec<(String, String)>,
+    verified: Arc<AtomicBool>,
+}
+
+impl CursorHitTestApp {
+    fn pointer_window(&self, x: &str) -> String {
+        let mut command = Command::new("xdotool");
+        command
+            .args(["mousemove", x, "175", "getmouselocation", "--shell"])
+            .envs(self.display_env.iter().map(|(key, value)| (key, value)));
+        let output = neomacs_gui_tests::run_input_tool(command, Duration::from_secs(10));
+        assert!(
+            output.status.success(),
+            "query pointer window: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let stdout = std::str::from_utf8(&output.stdout).expect("xdotool output is UTF-8");
+        let xid = stdout
+            .lines()
+            .find_map(|line| line.strip_prefix("WINDOW="))
+            .unwrap_or_else(|| panic!("xdotool did not report a pointer window: {stdout:?}"))
+            .parse::<u64>()
+            .expect("xdotool reports a decimal X11 window ID");
+        format!("0x{xid:x}")
+    }
+}
+
+impl ApplicationHandler for CursorHitTestApp {
+    fn can_create_surfaces(&mut self, event_loop: &dyn ActiveEventLoop) {
+        let attributes = || {
+            winit::window::WindowAttributes::default()
+                .with_decorations(false)
+                .with_position(winit::dpi::PhysicalPosition::new(100, 100))
+                .with_surface_size(PhysicalSize::new(200, 200))
+        };
+        let lower = event_loop
+            .create_window(attributes())
+            .expect("create lower X11 window");
+        let upper = event_loop
+            .create_window(attributes())
+            .expect("create upper X11 window");
+        let lower: Arc<dyn Window> = Arc::from(lower);
+        let upper: Arc<dyn Window> = Arc::from(upper);
+
+        let lower_xid = x_window_id(&lower);
+        let upper_xid = x_window_id(&upper);
+        let _ = upper.surface_size();
+        assert_eq!(
+            self.pointer_window("175"),
+            upper_xid,
+            "the overlapping upper window initially receives input"
+        );
+
+        upper
+            .set_cursor_hittest(false)
+            .expect("disable hit testing");
+        // The geometry query is a round trip on Winit's connection. It lets
+        // the server apply the shape before xdotool uses its own connection.
+        let _ = upper.surface_size();
+        assert_eq!(
+            self.pointer_window("176"),
+            lower_xid,
+            "pointer input passes through the upper window"
+        );
+
+        upper.set_cursor_hittest(true).expect("restore hit testing");
+        let _ = upper.surface_size();
+        assert_eq!(
+            self.pointer_window("177"),
+            upper_xid,
+            "the upper window receives input again"
+        );
+        self.verified.store(true, Ordering::SeqCst);
+        event_loop.exit();
+    }
+
+    fn window_event(&mut self, _: &dyn ActiveEventLoop, _: WindowId, _: WindowEvent) {}
+}
+
+#[test]
+fn x11_cursor_hittest_routes_input_to_the_window_below() {
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-x11-cursor-hittest")
+        .expect("create owned X11 scratch");
+    let session = DisplayHarness::Xvfb
+        .start_session(&artifacts)
+        .expect("start isolated Xvfb");
+    // SAFETY: nextest runs this test alone in its process, before the Winit
+    // event loop is created. Its display environment is private to this test.
+    unsafe {
+        for (key, value) in session.env() {
+            std::env::set_var(key, value);
+        }
+    }
+
+    let mut builder = EventLoop::builder();
+    builder.with_x11().with_any_thread(true);
+    let verified = Arc::new(AtomicBool::new(false));
+    let app = CursorHitTestApp {
+        display_env: session.env().to_vec(),
+        verified: Arc::clone(&verified),
+    };
+    builder.build().unwrap().run_app(Box::new(app)).unwrap();
+    assert!(
+        verified.load(Ordering::SeqCst),
+        "Winit never created the X11 windows"
     );
 }

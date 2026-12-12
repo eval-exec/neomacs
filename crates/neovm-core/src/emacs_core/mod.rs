@@ -504,6 +504,14 @@ mod architecture_value_display_hook_guard_test;
 mod architecture_hook_walker_guard_test;
 
 #[cfg(test)]
+#[path = "tests/architecture/interval_syntax_mutation_guard_test.rs"]
+mod architecture_interval_syntax_mutation_guard_test;
+
+#[cfg(test)]
+#[path = "tests/architecture/interval_plist_access_guard_test.rs"]
+mod architecture_interval_plist_access_guard_test;
+
+#[cfg(test)]
 #[path = "tests/architecture/in_flight_registry_guard_test.rs"]
 mod architecture_in_flight_registry_guard_test;
 
@@ -558,6 +566,10 @@ mod moved_value;
 #[cfg(test)]
 #[path = "tests/architecture/parallel_exec_substrate_test.rs"]
 mod architecture_parallel_exec_substrate_test;
+
+#[cfg(test)]
+#[path = "tests/architecture/era_turn_publish_guard_test.rs"]
+mod architecture_era_turn_publish_guard_test;
 
 #[cfg(test)]
 #[path = "tests/architecture/deleted_owner_engine_guard_test.rs"]

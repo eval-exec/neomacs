@@ -108,6 +108,95 @@ fn line_spacing_exact_fit_last_row_scroll_margin_matches_gnu() {
     );
 }
 
+/// A text row is the max of the glyphs it produced, not the frame default.
+///
+/// GNU `Fline_pixel_height` (`src/xdisp.c:1545`) measures the whole screen
+/// line. `window_text_pixel_size` (`src/xdisp.c:11724`) stops at TO, so the
+/// same characters without the newline omit that glyph. `line-height' t on
+/// the newline keeps the newline font from raising the row
+/// (`src/xdisp.c:33800`). An integer `line-height' is pixels
+/// (`src/xdisp.c:33271`). Buffer `line-spacing' is added by the iterator
+/// (`src/xdisp.c:3336`).
+#[test]
+fn produced_glyph_row_heights_match_gnu_on_x11() {
+    let oracle = neomacs_test_oracle::gnu::gnu_oracle();
+    assert!(
+        oracle.is_attested(),
+        "set NEOVM_FORCE_ORACLE_PATH to the pinned GUI oracle"
+    );
+    let mut case_scratch = Vec::new();
+    let results = paired_case("produced-row", &mut case_scratch);
+    let gnu = &results[0]["produced-row"];
+    let default_h = row_px(gnu, "default", "lph");
+    let short_h = row_px(gnu, "short-plain", "text-h");
+    assert!(
+        short_h > 0 && short_h < default_h,
+        "GNU :height 0.7 text is shorter than the default line: {gnu}"
+    );
+    assert_eq!(
+        row_px(gnu, "short-plain", "lph"),
+        short_h,
+        "GNU line-pixel-height of a line with no newline is that text: {gnu}"
+    );
+    assert_eq!(
+        row_px(gnu, "short-two-faces", "text-h"),
+        short_h,
+        "GNU keeps a second face that does not change height on the short row: {gnu}"
+    );
+    assert_eq!(
+        row_px(gnu, "short-nl", "text-h"),
+        short_h,
+        "GNU window-text-pixel-size that stops before the newline stays short: {gnu}"
+    );
+    assert!(
+        row_px(gnu, "short-nl", "lph") >= default_h,
+        "GNU's default-face newline raises the screen line: {gnu}"
+    );
+    assert!(
+        row_px(gnu, "mixed", "lph") > default_h,
+        "GNU's taller face raises the screen line: {gnu}"
+    );
+    assert_eq!(
+        row_px(gnu, "empty", "lph"),
+        default_h,
+        "GNU's empty line is the default face line: {gnu}"
+    );
+    assert!(
+        row_px(gnu, "spaced", "lph") > default_h,
+        "GNU line-spacing adds to the screen line: {gnu}"
+    );
+    assert!(
+        row_px(gnu, "line-height-px", "lph") >= 40,
+        "GNU integer line-height is a pixel value: {gnu}"
+    );
+    assert!(
+        row_px(gnu, "line-height-t", "lph") < default_h,
+        "GNU line-height t keeps the newline from raising a short row: {gnu}"
+    );
+    // Selective-display dots and the hscroll `$` are produced glyphs. GNU
+    // `gui_produce_glyphs` (`src/xdisp.c:34356`) maxes them into the row.
+    // The Greek body is a shorter fontset font; the markers stay the default
+    // face, so both rows are taller than `sd2-body`.
+    assert!(
+        row_px(gnu, "sd2", "lph") > row_px(gnu, "sd2-body", "lph"),
+        "GNU selective-display dots use the default face and raise the short Greek row: {gnu}"
+    );
+    assert!(
+        row_px(gnu, "hscroll-marker", "lph") > row_px(gnu, "sd2-body", "lph"),
+        "GNU hscroll $ is the default face and raises the short Greek row: {gnu}"
+    );
+    assert_eq!(
+        results[1]["produced-row"], results[0]["produced-row"],
+        "produced row metrics differ from GNU 31.1"
+    );
+}
+
+fn row_px(rows: &serde_json::Value, row: &str, field: &str) -> i64 {
+    rows[row][field]
+        .as_i64()
+        .unwrap_or_else(|| panic!("{row}.{field} in {rows}"))
+}
+
 fn assert_hidden_metric_case(case: &str) {
     let mut case_scratch = Vec::new();
     let results = paired_case(case, &mut case_scratch);

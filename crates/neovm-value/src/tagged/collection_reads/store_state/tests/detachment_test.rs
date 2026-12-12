@@ -104,6 +104,31 @@ fn pentry_e2b_observation_completed_certificate_refuses_until_retired() {
     let receipt = detached(&mut collector);
     collector.restore_source_observations(receipt).unwrap();
 }
+
+#[test]
+fn live_plist_journal_allows_detachment_and_rejects_the_previous_era() {
+    let mut heap = fixture();
+    let source = heap.alloc_cons(TaggedValue::fixnum(73), TaggedValue::NIL);
+    let (_, stamp) = capture_live_plist(|| source.cons_car());
+    let mut stamp = stamp.expect("a live cons read can be stamped");
+    assert!(stamp.is_current());
+    let original = current_identity();
+    let root = heap.root();
+    // SAFETY: the fixture still owns the heap. Preserve the observed
+    // cons during the drain so rejection cannot depend on reclamation.
+    let mut collector =
+        unsafe { (*root.as_ptr()).drain_to_quiescent(|heap| heap.seed_root(source)) }.unwrap();
+    unsafe { clear_tagged_heap_root_if_installed(root) };
+    let receipt = detached(&mut collector);
+    assert_eq!(collector.validate_source_observation_export(), Ok(()));
+    collector.restore_source_observations(receipt).unwrap();
+    assert!(current_identity() == original);
+    drop(collector);
+    unsafe { set_tagged_heap_root(root) };
+    assert_eq!(source.cons_car(), TaggedValue::fixnum(73));
+    assert!(!stamp.is_current());
+}
+
 #[test]
 fn pentry_e2b_observation_forgotten_certificate_stays_refused() {
     let mut heap = fixture();

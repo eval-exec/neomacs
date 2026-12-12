@@ -75,6 +75,87 @@ fn native_design_metrics_scale_at_the_layout_boundary() {
 }
 
 #[test]
+fn gdi_cell_height_excludes_external_leading() {
+    let metric = super::GdiTextMetric {
+        ascent: 20,
+        descent: 6,
+        external_leading: 11,
+        ave_char_width: 8,
+        max_char_width: 14,
+    };
+    let cell = metric.cell(13);
+    assert_eq!(cell.pixel_size, 13);
+    assert_eq!(cell.ascent, 20);
+    assert_eq!(cell.descent, 6);
+    assert_eq!(cell.height, 26);
+    assert_ne!(cell.height, 26 + metric.external_leading);
+    assert_eq!(cell.average_width, 8);
+    assert_eq!(cell.space_width, 8);
+    assert_eq!(cell.max_width, 14);
+    assert_eq!(super::gdi_weight_from_gnu_numeric(80), 400);
+    assert_eq!(super::gdi_weight_from_gnu_numeric(200), 700);
+    assert_eq!(super::gdi_weight_from_gnu_numeric(0), 0);
+}
+
+#[test]
+fn directwrite_text_width_rounds_the_sum_and_other_backends_keep_the_cell_snap() {
+    use neomacs_display_protocol::font::ResolvedFontAdvance;
+    use neovm_core::face::FontSlant;
+
+    // 540 + 540 at 10 px / 1000 units: each glyph is 5.4. Per-glyph round
+    // sums to 10. GNU rounds the unrounded sum 10.8 once, to 11.
+    assert_eq!(super::w32_dwrite_text_width(&[540, 540], 10.0, 1000), 11.0);
+    // One glyph whose unrounded advance is 13.4 rounds to 13.
+    assert_eq!(super::w32_dwrite_text_width(&[1340], 10.0, 1000), 13.0);
+    assert_eq!(super::w32_dwrite_text_width(&[], 13.0, 1000), 0.0);
+
+    let cell = ResolvedFontAdvance::monospace_cells(7.0);
+    assert_eq!(cell.resolve(13.0), 14.0);
+    assert_eq!(
+        super::outline_layout_advance(FontBackendKind::DirectWrite, Some(13.0), cell, 13.0),
+        13.0
+    );
+    assert_eq!(
+        super::outline_layout_advance(FontBackendKind::Fontconfig, Some(13.0), cell, 13.0),
+        14.0
+    );
+    assert_eq!(
+        super::outline_layout_advance(FontBackendKind::CoreText, Some(13.0), cell, 13.0),
+        14.0
+    );
+    // No DirectWrite measurement: the existing policy still applies.
+    assert_eq!(
+        super::outline_layout_advance(FontBackendKind::DirectWrite, None, cell, 13.0),
+        14.0
+    );
+
+    assert!(super::gdi_italic_from_slant(FontSlant::Italic));
+    assert!(super::gdi_italic_from_slant(FontSlant::Oblique));
+    assert!(!super::gdi_italic_from_slant(FontSlant::Normal));
+    assert!(!super::gdi_italic_from_slant(FontSlant::ReverseItalic));
+    assert_eq!(
+        super::gdi_pitch_from_spacing(None),
+        super::GdiPitch::Default
+    );
+    assert_eq!(
+        super::gdi_pitch_from_spacing(Some(0)),
+        super::GdiPitch::Variable
+    );
+    assert_eq!(
+        super::gdi_pitch_from_spacing(Some(90)),
+        super::GdiPitch::Variable
+    );
+    assert_eq!(
+        super::gdi_pitch_from_spacing(Some(100)),
+        super::GdiPitch::Fixed
+    );
+    assert_eq!(
+        super::gdi_pitch_from_spacing(Some(110)),
+        super::GdiPitch::Fixed
+    );
+}
+
+#[test]
 fn native_fallback_direction_uses_unicode_bidi_class() {
     assert_eq!(
         super::TextDirection::for_char('א'),

@@ -29,7 +29,6 @@ use neovm_value::error::expect_args_range;
 use neovm_value::error::{EvalResult, Flow, signal};
 use neovm_value::heap_types::LispString;
 use neovm_value::list_scan::collect_proper_list_items;
-use neovm_value::symbol::Obarray;
 use neovm_value::value::{Value, eq_value};
 use strum::IntoStaticStr;
 

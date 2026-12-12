@@ -36,6 +36,7 @@ fn startup_input_keeps_pointer_and_newer_keyboard_in_native_order() {
         device_id: None,
         delta: MouseScrollDelta::LineDelta(0.0, -1.0),
         phase: TouchPhase::Moved,
+        source: winit::event::ScrollSource::Unknown,
         timestamp: None,
     };
     input.defer_input(wheel.clone()).unwrap();
@@ -66,6 +67,7 @@ fn startup_input_replays_default_quit_chord_before_first_scene() {
             device_id: None,
             delta: MouseScrollDelta::LineDelta(0.0, -1.0),
             phase: TouchPhase::Moved,
+            source: winit::event::ScrollSource::Unknown,
             timestamp: None,
         },
         WindowEvent::ModifiersChanged(ModifiersState::CONTROL.into()),
@@ -136,6 +138,7 @@ fn startup_input_defers_pointer_entered_before_mouse_wheel() {
         device_id: None,
         delta: MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, -4.0)),
         phase: TouchPhase::Moved,
+        source: winit::event::ScrollSource::Unknown,
         timestamp: None,
     };
     input.defer_input(entered.clone()).unwrap();

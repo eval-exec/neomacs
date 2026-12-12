@@ -1,14 +1,6 @@
 use super::*;
 
-use neovm_edit::emacs_core::textprop::{
-    DirectCharProperties, StickinessProperty, TextPropertyControlVariable,
-    resolve_effective_char_property,
-};
-use neovm_value::error::{Flow, LispCondition, signal};
-use neovm_value::symbol::Obarray;
-
 use neovm_edit::buffer::text_props::*;
-use neovm_eval::emacs_core::eval::Context;
 use neovm_value::value::Value;
 use neovm_value::value::positions::CharLen;
 use neovm_value::value::positions::CharPos0;

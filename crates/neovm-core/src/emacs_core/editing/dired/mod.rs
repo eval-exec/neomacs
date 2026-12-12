@@ -239,14 +239,9 @@ fn build_file_attributes_with_metadata(
     // lstat metadata (`sym_meta`) for all fields.
     let meta = sym_meta.clone();
 
-    // Number of hard links.
-    #[cfg(unix)]
-    let nlinks = {
-        use std::os::unix::fs::MetadataExt;
-        Value::fixnum(sym_meta.nlink() as i64)
-    };
-    #[cfg(not(unix))]
-    let nlinks = Value::fixnum(1);
+    // Number of hard links, inode, and device (lstat semantics: no symlink follow).
+    let stat_id = super::fileio::lstat_file_identity(&path, &sym_meta);
+    let nlinks = u64_to_lisp_integer(stat_id.nlinks);
 
     // UID / GID. GNU requests accurate Windows security-descriptor ownership
     // specifically for file-attributes (src/dired.c:1070-1080); the platform
@@ -337,7 +332,11 @@ fn build_file_attributes_with_metadata(
         Value::string(format_mode_string(mode_bits, &sym_meta))
     };
     #[cfg(not(unix))]
-    let mode = Value::string(if meta.is_dir() {
+    let mode = Value::string(if sym_meta.file_type().is_symlink() {
+        // GNU `src/w32.c:5512-5515, 5752-5753`: lstat on a symlink reports
+        // `S_IFLNK | 0777` ("lrwxrwxrwx").
+        "lrwxrwxrwx"
+    } else if meta.is_dir() {
         "drwxr-xr-x"
     } else {
         "-rw-r--r--"
@@ -349,23 +348,9 @@ fn build_file_attributes_with_metadata(
     #[cfg(not(unix))]
     let gid_changep = Value::NIL;
 
-    // Inode.
-    #[cfg(unix)]
-    let inode = {
-        use std::os::unix::fs::MetadataExt;
-        Value::fixnum(sym_meta.ino() as i64)
-    };
-    #[cfg(not(unix))]
-    let inode = Value::fixnum(0);
-
-    // Device.
-    #[cfg(unix)]
-    let device = {
-        use std::os::unix::fs::MetadataExt;
-        Value::fixnum(sym_meta.dev() as i64)
-    };
-    #[cfg(not(unix))]
-    let device = Value::fixnum(0);
+    // Inode and device.
+    let inode = u64_to_lisp_integer(stat_id.inode);
+    let device = u64_to_lisp_integer(stat_id.device);
 
     Ok(Some(Value::list(vec![
         file_type,
@@ -381,6 +366,15 @@ fn build_file_attributes_with_metadata(
         inode,
         device,
     ])))
+}
+
+/// Convert an unsigned stat field (`st_nlink`, `st_ino`, `st_dev`) to a Lisp
+/// integer (fixnum fast path, bignum fallback), matching GNU `INT_TO_INTEGER`.
+fn u64_to_lisp_integer(val: u64) -> Value {
+    match Value::fixnum_from_sign_magnitude(false, val) {
+        Some(fixnum) => Value::fixnum(fixnum),
+        None => Value::make_integer(malachite::Integer::from(val)),
+    }
 }
 
 /// Format a Unix file mode string like "drwxr-xr-x" or "-rw-r--r--".

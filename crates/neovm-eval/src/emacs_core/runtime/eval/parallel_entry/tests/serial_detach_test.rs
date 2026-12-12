@@ -488,7 +488,7 @@ fn l64_a_turn_whose_context_was_swapped_out_cannot_end() {
     let mut turn = state.begin((7, "ticket-1")).ok().expect("own ticket");
     // The body swaps the stranger in, which `with_world`'s `&mut` allows.
     turn.with_world(|ev| std::mem::swap(ev, &mut stranger));
-    let Err((mut turn, refusal)) = turn.end() else {
+    let Err((turn, refusal)) = turn.end() else {
         panic!("the swapped-in Context is not installed");
     };
     assert_eq!(refusal, HostRefusal::NotInstalled);

@@ -3,35 +3,7 @@
 //! must name the same classes, and the builtins must answer alike either
 //! way.
 
-use super::*;
-
-use LispSyntaxObjectReuse::{CanonicalBare, Fresh};
-use neovm_edit::buffer::buffer::BUFFER_SLOT_SYNTAX_TABLE;
-use neovm_edit::buffer::{
-    Buffer, BufferManager, CharLen, CharPos0, EmacsByteLen, EmacsBytePos, LispCharPos1,
-    TextPropertyTable,
-};
-use neovm_edit::emacs_core::edit_host::EditVariableRead;
-use neovm_edit::emacs_core::textprop::CharPropertyResolver;
-use neovm_text::emacs_core::regex_emacs::BoundarySyntaxMode;
-use neovm_text::emacs_core::regex_emacs::SyntaxAssertion;
-use neovm_text::emacs_core::syntax::parse_loop::{
-    Entry, Plain, SafePositionRecorder, ScanEnd, ScanFinish, run_parse_loop,
-};
-use neovm_value::emacs_char::EmacsChar;
-use neovm_value::error::LispCondition;
-use neovm_value::error::{EvalResult, Flow, signal};
-use neovm_value::heap_types::{GnuStringCharPos, LispString, StringCharacterCountKind};
-use neovm_value::symbol::CanonicalAccess;
-use neovm_value::value::{Value, ValueKind, list_to_vec};
-use std::cell::{Cell, RefCell};
-use std::ops::Deref;
-use std::sync::OnceLock;
-use strum::{EnumString, IntoStaticStr};
-
 use neovm_value::builtin_frontend::set_builtin_frontend_for_test;
-
-use neovm_text::emacs_core::syntax::*;
 
 #[test]
 fn skip_syntax_answers_alike_with_the_knob_on_and_off() {

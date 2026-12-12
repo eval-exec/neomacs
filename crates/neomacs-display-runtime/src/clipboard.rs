@@ -1,4 +1,5 @@
 use crate::thread_comm::{ClipboardCommand, ClipboardSelection};
+#[cfg(not(target_os = "windows"))]
 use arboard::Clipboard;
 use crossbeam_channel::{Receiver, Sender};
 use neomacs_display_protocol::{SelectionOwner, SelectionValue};
@@ -334,25 +335,42 @@ impl PrivateSelection {
 }
 
 struct ArboardClipboard {
+    /// Absent on Windows: the desktop clipboard has one owner, `w32select`.
+    #[cfg(not(target_os = "windows"))]
     clipboard: Clipboard,
     /// PRIMARY on platforms whose clipboard API has no such selection.
     #[cfg(not(target_os = "linux"))]
     primary: PrivateSelection,
 }
 
+#[cfg(target_os = "windows")]
+fn windows_clipboard_owned_by_w32select() -> String {
+    "Windows clipboard is owned by w32select".to_string()
+}
+
 impl ArboardClipboard {
     fn new() -> Result<Self, String> {
-        Clipboard::new()
-            .map(|clipboard| Self {
-                clipboard,
-                #[cfg(not(target_os = "linux"))]
+        #[cfg(target_os = "windows")]
+        {
+            Ok(Self {
                 primary: PrivateSelection::default(),
             })
-            .map_err(|err| format!("failed to initialize the system clipboard: {err}"))
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            Clipboard::new()
+                .map(|clipboard| Self {
+                    clipboard,
+                    #[cfg(not(target_os = "linux"))]
+                    primary: PrivateSelection::default(),
+                })
+                .map_err(|err| format!("failed to initialize the system clipboard: {err}"))
+        }
     }
 
     /// Classify an arboard read into the clipboard's text vocabulary; this is
     /// the adapter between arboard's error type and `text_policy`.
+    #[cfg(not(target_os = "windows"))]
     fn text_result<T>(
         result: Result<T, arboard::Error>,
         wrap: impl FnOnce(T) -> SelectionValue,
@@ -388,6 +406,19 @@ impl ClipboardBackend for ArboardClipboard {
                     None => self.clipboard.clear_with().clipboard(kind),
                 }
                 .map_err(|err| err.to_string())
+            }
+            target_os = "windows" => {
+                match selection {
+                    // `neo-win.el` writes CLIPBOARD through `w32select`.
+                    // This path must not open a second owner.
+                    ClipboardSelection::Clipboard => {
+                        Err(windows_clipboard_owned_by_w32select())
+                    }
+                    ClipboardSelection::Primary => {
+                        self.primary.store(text);
+                        Ok(())
+                    }
+                }
             }
             _ => {
                 match selection {
@@ -427,6 +458,14 @@ impl ClipboardBackend for ArboardClipboard {
                         }
                     },
                 )
+            }
+            target_os = "windows" => {
+                match selection {
+                    ClipboardSelection::Clipboard => {
+                        Err(windows_clipboard_owned_by_w32select())
+                    }
+                    ClipboardSelection::Primary => Ok(self.primary.load()),
+                }
             }
             _ => {
                 match selection {

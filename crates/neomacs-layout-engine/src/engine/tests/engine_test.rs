@@ -2350,6 +2350,7 @@ fn render_buffer_text_source_shadow_row(
         line_end,
         RenderFaceRef::FaceId(FaceId::new(0)),
         StringSourceRootScope::CallbackFree,
+        crate::display_source::LispStringInvisibility::capture_without_callbacks(snapshot),
     );
     let mut font_metrics = None;
     let mut renderer = DisplayRowRenderer::new(
@@ -43733,6 +43734,27 @@ fn issue_941_n4_rtl_split_ellipsis_cursor_matches_gnu() {
             (expected_row, expected_col as u16),
             "RTL split ellipsis cursor mismatch at {label} (byte={byte}, prefix={prefix_chars})"
         );
+        if label == "rtl2-inv0" {
+            let state = engine.last_frame_display_state.as_ref().unwrap();
+            let row = &state.window_matrices[0].matrix.rows[cur.row];
+            let area = neomacs_display_protocol::glyph_matrix::GlyphArea::Text.index();
+            let glyph_ascent = row.glyphs[area]
+                .iter()
+                .filter(|glyph| glyph.pixel_height > 0.0)
+                .map(|glyph| glyph.pixel_ascent)
+                .fold(0.0_f32, f32::max);
+            assert!(
+                row.ascent_px + 0.01 >= glyph_ascent,
+                "RTL split-ellipsis row ascent {} must cover on-row glyph ascent {glyph_ascent} (GNU max_ascent, src/xdisp.c:34356)",
+                row.ascent_px
+            );
+            assert!(
+                cur.y + 0.01 >= row.pixel_y,
+                "window cursor y {} must stay at row y {} (GNU phys_cursor.y = glyph_row->y, src/xdisp.c:35198)",
+                cur.y,
+                row.pixel_y
+            );
+        }
     }
 }
 

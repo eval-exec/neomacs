@@ -120,6 +120,44 @@ fn tty_rows_hit_actual_same_request_preserves_complete_geometry_and_current_fres
 }
 
 #[test]
+fn tty_rows_hit_ignores_live_plists_outside_the_measured_source() {
+    // Position 2 is in the rows, 240 is reached only by the speculative
+    // fontification prepass, and 1000 is beyond both walks.
+    for covered in [2, 240] {
+        let (mut context, frame, window, _, _restore) = fixture();
+        context
+            .eval_str(&format!(
+                "(save-excursion
+                   (goto-char (point-max))
+                   (let ((start (point)))
+                     (insert (make-string 900 ?x))
+                     (put-text-property start (point) 'fontified t)))
+                 (put-text-property 1000 1001 'live-plist-probe t)
+                 (put-text-property {covered} {} 'live-plist-probe t)",
+                covered + 1,
+            ))
+            .unwrap();
+        let mut engine = LayoutEngine::new_without_font_metrics();
+        let (initial, reports) = request(
+            &mut context,
+            &mut engine,
+            frame,
+            window,
+            rows(),
+            &on_policy(),
+        );
+        certified(&reports);
+        assert!(initial.end().as_i64() < 240);
+        context.eval_str("(text-properties-at 1000)").unwrap();
+        let _ = hit(&mut context, &mut engine, frame, window);
+        context
+            .eval_str(&format!("(text-properties-at {covered})"))
+            .unwrap();
+        let _ = miss(&mut context, &mut engine, frame, window, rows());
+    }
+}
+
+#[test]
 fn tty_rows_hit_actual_presentation_only_change_regenerates_full_token_like_canonical() {
     let (mut context, frame, window, source, _restore) = fixture();
     let mut engine = LayoutEngine::new_without_font_metrics();

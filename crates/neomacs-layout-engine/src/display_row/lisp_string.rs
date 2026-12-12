@@ -16,8 +16,8 @@ use crate::display_row::source_render::TextRowSourceRenderState;
 use crate::display_row::source_state::DisplayRowSourceState;
 use crate::display_row::walk_state::TextRowTransitionPrefixAction;
 use crate::display_source::{
-    DisplayItemSegmentSource, DisplaySpaceGeometry, LispStringPrefixProperties,
-    LispStringSourceCursor, LispStringSourceOrigin,
+    DisplayItemSegmentSource, DisplaySpaceGeometry, LispStringInvisibility,
+    LispStringPrefixProperties, LispStringSourceCursor, LispStringSourceOrigin,
 };
 use crate::display_source_append_plan::NaturalDisplayRowAppendRenderPolicy;
 use crate::display_source_resolver::DisplayStringBaseFace;
@@ -141,6 +141,7 @@ impl<'row> DisplayRowPrefixAppendContext<'row> {
         match prefix_source.value {
             DisplayRowPrefixValue::LispString(value) => {
                 let string_roots = state.string_source_root_scope();
+                let invisibility = state.string_invisibility(buffer);
                 LispStringRowAppendContext {
                     active_face_context: self.active_face_context,
                 }
@@ -157,6 +158,7 @@ impl<'row> DisplayRowPrefixAppendContext<'row> {
                         base_face.face_id(),
                         base_face.face(),
                         string_roots,
+                        invisibility,
                     ),
                 )
             }
@@ -337,6 +339,7 @@ pub(crate) struct LispStringSourceAppendSessionRequest<'a> {
     face_scope: crate::display_source_resolver::DisplaySourceFaceScope,
     base_face_id: FaceId,
     base_face: &'a ResolvedFace,
+    invisibility: LispStringInvisibility,
     /// The walk's evaluated `(when FORM . SPEC)` results for the string's
     /// `display` properties: the walk's for a buffer-scoped session,
     /// structural for a frame-local one.
@@ -357,6 +360,7 @@ impl<'a> LispStringSourceAppendSessionRequest<'a> {
             face_scope: crate::display_source_resolver::DisplaySourceFaceScope::FrameLocal,
             base_face_id,
             base_face,
+            invisibility: LispStringInvisibility::default(),
             display_when: crate::display_when::DisplayWhenConditions::structural(),
         }
     }
@@ -369,6 +373,7 @@ impl<'a> LispStringSourceAppendSessionRequest<'a> {
         base_face_id: FaceId,
         base_face: &'a ResolvedFace,
         string_roots: crate::string_property_snapshot::StringSourceRootScope,
+        invisibility: LispStringInvisibility,
     ) -> Self {
         Self {
             string_roots,
@@ -376,6 +381,7 @@ impl<'a> LispStringSourceAppendSessionRequest<'a> {
             face_scope: crate::display_source_resolver::DisplaySourceFaceScope::for_buffer(buffer),
             base_face_id,
             base_face,
+            invisibility,
             display_when: buffer.layout_display_when_conditions(),
         }
     }
@@ -397,7 +403,8 @@ impl<'a> LispStringSourceAppendSession<'a> {
         let source = request
             .append_request
             .into_source(request.base_face_id, request.string_roots)?
-            .with_display_when(request.display_when);
+            .with_display_when(request.display_when)
+            .with_invisibility(request.invisibility);
         Some(Self {
             source,
             source_state: DisplayRowSourceState::with_face_scope(request.face_scope),
@@ -868,6 +875,12 @@ impl<'a> LispStringSourceRowAppendSession<'a> {
         self.source_session
             .source
             .prefix_properties_at(self.source_session.source_state.pending_string_position())
+    }
+
+    pub(crate) fn continues_display_replacement(&self) -> bool {
+        self.source_session
+            .source
+            .inside_display_replacement(self.source_session.source_state.pending_string_position())
     }
 
     pub(crate) fn discard_pending_until_row_break(

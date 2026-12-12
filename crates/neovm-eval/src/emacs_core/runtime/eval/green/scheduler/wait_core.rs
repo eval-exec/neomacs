@@ -172,11 +172,58 @@ impl ParallelParticipant {
     }
 }
 
+/// The single-slot `Wake` sender. The channel is private. [`Self::queue`]
+/// enqueues one payload. `Control::deliver_era_wake` owns the scheduler
+/// mutex, the authority check, and the futex. This file does not name
+/// `ControlStateGuard`: the Loom copy of this module has no such type.
+pub(crate) struct WakeSlot<W> {
+    key: u64,
+    tx: mpsc::SyncSender<W>,
+}
+
+impl<W> WakeSlot<W> {
+    pub(crate) fn from_sender(key: u64, tx: mpsc::SyncSender<W>) -> Self {
+        Self { key, tx }
+    }
+
+    pub(super) fn key(&self) -> u64 {
+        self.key
+    }
+
+    /// A second handle that shares the channel and the target.
+    /// `Control::try_send_wake` clones once so `deliver_era_wake` can drop
+    /// the scheduler guard and still queue.
+    pub(super) fn duplicate(&self) -> Self {
+        Self {
+            key: self.key,
+            tx: self.tx.clone(),
+        }
+    }
+
+    /// Enqueue `wake`. `right` is the token [`super::era_turn::WakeQueueRight`]
+    /// that only `EraSlot::wake_plan` mints for this slot's key. `queue`
+    /// consumes it and aborts when the key differs, so one plan queues one
+    /// wake to one slot. A full or disconnected channel aborts. The caller
+    /// decides whether the scheduler mutex is held.
+    ///
+    /// The Loom copy of this file has no `era_turn` module. That crate's
+    /// `build.rs` replaces the alias below with a local stand-in, and this
+    /// file stays free of `cfg(loom)`. Loom tests do not call `queue`.
+    pub(super) fn queue(&self, wake: W, right: QueueRight) {
+        right.accept_for(self.key);
+        if self.tx.try_send(wake).is_err() {
+            std::process::abort();
+        }
+    }
+}
+
+pub(super) type QueueRight = super::era_turn::WakeQueueRight;
+
 /// One participant registered with Green `Control` (E5.3 D1).
 pub(crate) enum Participant<W> {
-    /// A Baton thread (main or `make-thread` worker) woken by sending a `Wake`
-    /// carrying the `TurnRight` over its single-slot channel.
-    Baton(mpsc::SyncSender<W>),
+    /// A Baton thread (main or `make-thread` worker) woken by queueing a `Wake`
+    /// on its [`WakeSlot`]. The slot does not expose the channel.
+    Baton(WakeSlot<W>),
     /// An opt-in parallel owner woken via its `OwnerWake` slot, after which it
     /// requests its own serial turn on the L6 ring.
     Parallel(ParallelParticipant),
@@ -194,9 +241,9 @@ impl<W> Participant<W> {
     }
 
     #[inline]
-    pub(crate) fn as_baton(&self) -> Option<&mpsc::SyncSender<W>> {
+    pub(crate) fn as_baton(&self) -> Option<&WakeSlot<W>> {
         match self {
-            Self::Baton(sender) => Some(sender),
+            Self::Baton(slot) => Some(slot),
             Self::Parallel(_) => None,
         }
     }

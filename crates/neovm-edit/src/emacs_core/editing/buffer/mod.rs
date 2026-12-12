@@ -1766,7 +1766,6 @@ fn current_buffer_cannot_have_fields<'a, V: EditVariableRead<'a>>(
     vars: V,
     buffers: &BufferManager,
 ) -> bool {
-    use crate::buffer::text_props::PropertyNamePresence::DefinitelyAbsent;
     let syms = constrain_to_field_syms();
     let Some(buf) = buffers.current_buffer() else {
         return false;
@@ -1774,9 +1773,10 @@ fn current_buffer_cannot_have_fields<'a, V: EditVariableRead<'a>>(
     let nil_var =
         |sym: neovm_value::intern::SymId| vars.value(sym).is_some_and(|value| value.is_nil());
     buf.overlays.is_empty()
-        && buf.text_props_property_name_presence(Value::from_sym_id(syms.field)) == DefinitelyAbsent
-        && buf.text_props_property_name_presence(Value::from_sym_id(syms.category))
-            == DefinitelyAbsent
+        && buf.text_props_property_names_are_absent(&[
+            Value::from_sym_id(syms.field),
+            Value::from_sym_id(syms.category),
+        ])
         && nil_var(syms.char_property_alias_alist)
         && nil_var(syms.default_text_properties)
 }
@@ -2437,11 +2437,12 @@ impl InsertPiece {
     /// pipeline. Lisp string properties normally live beside a tagged Value;
     /// `ReplaceTextPlan` deliberately owns both in one `LispString`.
     #[doc(hidden)]
-    pub fn into_replacement_text(mut self) -> neovm_value::heap_types::LispString {
+    pub fn into_replacement_text(self) -> neovm_value::heap_types::LispString {
         if let Some(properties) = self.text_props {
-            *self.text.intervals_mut() = properties;
+            self.text.with_text_properties(properties)
+        } else {
+            self.text
         }
-        self.text
     }
 }
 

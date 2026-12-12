@@ -589,7 +589,7 @@ impl EchoAreaMessageText {
         if message.is_multibyte() == buffer_is_multibyte {
             return message.clone();
         }
-        let mut converted = if buffer_is_multibyte {
+        let converted = if buffer_is_multibyte {
             neovm_value::heap_types::LispString::from_emacs_bytes(
                 neovm_value::emacs_char::str_to_multibyte(message.as_bytes()),
             )
@@ -599,9 +599,10 @@ impl EchoAreaMessageText {
             )
         };
         if message.has_intervals() {
-            *converted.intervals_mut() = message.intervals().to_owned_table();
+            converted.with_text_properties(message.intervals().to_owned_table())
+        } else {
+            converted
         }
-        converted
     }
 }
 
@@ -8827,8 +8828,6 @@ pub use green::{
 mod keyboard_forwarding;
 mod owner_bindings;
 pub(crate) use owner_bindings::{Channel, UndoTarget};
-#[cfg(not(feature = "contract-fixtures"))]
-pub(crate) use owner_bindings::{OwnerSlabHandle, OwnerSlabLease, OwnerSlabLeaseError};
 #[cfg(feature = "contract-fixtures")]
 #[doc(hidden)]
 pub use owner_bindings::{OwnerSlabHandle, OwnerSlabLease, OwnerSlabLeaseError};
@@ -8837,7 +8836,6 @@ pub(crate) use owner_mirrors::ParkedOwner;
 mod variable_access;
 #[doc(hidden)]
 pub use command_error::builtin_command_error_default_function;
-pub(crate) use variable_access::RawVariableView;
 pub use variable_access::{VariableStore, VariableView};
 #[doc(hidden)]
 pub use variable_access::{

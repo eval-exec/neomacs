@@ -517,8 +517,14 @@ fn measure_directwrite_glyphs(
         .zip(present_glyphs.iter())
         .zip(gmetrics.iter())
     {
+        // One-glyph slice: GNU's display iterator calls text_extents with
+        // nglyphs = 1, so round(sum) is this glyph's advance.
         let advance_f = (gm.advanceWidth as f32) * font_size / du_per_em;
-        let advance_px = normalize_zero(advance_f.round());
+        let advance_px = normalize_zero(crate::font_backend::w32_dwrite_text_width(
+            &[gm.advanceWidth],
+            font_size,
+            du_per_em as u32,
+        ));
         let lbearing_px =
             normalize_zero(((gm.leftSideBearing as f32) * font_size / du_per_em).round());
         let rbearing_px = normalize_zero(

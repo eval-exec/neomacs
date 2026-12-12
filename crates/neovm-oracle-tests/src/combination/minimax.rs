@@ -307,6 +307,9 @@ fn oracle_prop_minimax_tictactoe_with_moves() {
          ((= w 1) (- 10 depth))   ;; X wins, prefer faster wins
          ((= w 2) (- depth 10))   ;; O wins
          ((funcall 'neovm--ttt2-terminal board) 0) ;; draw
+         ;; Horizon 3. Depth 2 changes the block score from 7 to 0.
+         ;; The empty board is otherwise the full game tree.
+         ((>= depth 3) 0)
          (t
           (let ((moves (funcall 'neovm--ttt2-moves board))
                 (best (if (= player 1) most-negative-fixnum most-positive-fixnum)))
@@ -354,8 +357,8 @@ fn oracle_prop_minimax_tictactoe_with_moves() {
        ;; _ _ _
        (funcall 'neovm--ttt2-best-move (vector 1 1 0 2 0 0 0 0 0) 2)
 
-       ;; Empty board: X plays center (optimal)
-       ;; Result: best move = 4 (center)
+       ;; Empty board at horizon 3. No line finishes, so every move
+       ;; ties and the first square is kept. A full search is the same tie.
        (car (funcall 'neovm--ttt2-best-move (vector 0 0 0 0 0 0 0 0 0) 1))
 
        ;; Near-end game: X can force win

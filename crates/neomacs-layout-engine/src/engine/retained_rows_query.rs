@@ -132,7 +132,7 @@ impl LayoutEngine {
             }
         }
 
-        let query = measure_retained_rows(retained, buffer, &current, scope, start)?;
+        let query = measure_retained_rows(evaluator, retained, buffer, &current, scope, start)?;
         let end = query.end();
         if bracketed.last()?.start_buffer_pos != Some(end) {
             return None;

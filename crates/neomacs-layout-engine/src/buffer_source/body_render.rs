@@ -391,6 +391,7 @@ impl BufferSourceWalkSetup {
         overlay_text_row_context: BufferOverlayStringTextRowRenderContext<'request>,
         buffer: &B,
     ) -> crate::buffer_source::loop_render::BufferSourceVisibleLoopOutcome {
+        let string_invisibility = state.source_render.string_invisibility(buffer);
         let mut source_walk = match loop_context.source_acquisition_end() {
             Some(end) => BufferSourceWalk::new_for_window_range(
                 loop_context.buffer_id(),
@@ -400,6 +401,7 @@ impl BufferSourceWalkSetup {
                 end,
                 loop_context.text_start_byte(),
                 state.source_render.string_source_root_scope(),
+                string_invisibility,
             ),
             None => BufferSourceWalk::new_for_window(
                 loop_context.buffer_id(),
@@ -408,6 +410,7 @@ impl BufferSourceWalkSetup {
                 self.charpos,
                 loop_context.text_start_byte(),
                 state.source_render.string_source_root_scope(),
+                string_invisibility,
             ),
         }
         // The two bounds are orthogonal and both numeric: the acquisition

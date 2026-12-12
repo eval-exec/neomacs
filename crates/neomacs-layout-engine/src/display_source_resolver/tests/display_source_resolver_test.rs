@@ -92,6 +92,7 @@ fn repeated_source_resolution_reuses_unchanged_base_face_storage() {
         end,
         RenderFaceRef::FaceId(FaceId::new(0)),
         StringSourceRootScope::CallbackFree,
+        crate::display_source::LispStringInvisibility::capture_without_callbacks(&snapshot),
     );
     // A declined batched run is consumed character by character during wrap.
     source.set_char_granularity_end(Some(end));

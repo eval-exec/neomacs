@@ -1,10 +1,5 @@
 use super::*;
 
-use neovm_value::gc_trace::GcTrace;
-use neovm_value::intern::SymId;
-use std::collections::HashMap;
-
-use neovm_edit::emacs_core::mode::*;
 use neovm_value::heap_types::LispString;
 use neovm_value::value::Value;
 

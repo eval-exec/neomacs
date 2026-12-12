@@ -1234,7 +1234,7 @@ fn vertical_motion_on_rows_opt_wrap(
     // At an interior after-string anchor, start where the source
     // character resumes, after the inserted rows.
     if request.origin < accessible.end_lisp() {
-        while rows[current_idx].end_source == DisplayRowEndSource::OverlayAfterString
+        while rows[current_idx].end_source.is_overlay_after_string()
             && rows[current_idx].end_buffer_pos == Some(request.origin)
         {
             if current_idx + 1 == rows.len() {
@@ -1248,7 +1248,7 @@ fn vertical_motion_on_rows_opt_wrap(
     // counts every inserted physical row.
     if request.rows >= 0 {
         while current_idx + 1 < rows.len()
-            && rows[current_idx].end_source == DisplayRowEndSource::OverlayBeforeString
+            && rows[current_idx].end_source.is_overlay_before_string()
             && rows[current_idx].end_buffer_pos == Some(request.origin)
         {
             current_idx += 1;
@@ -1352,7 +1352,7 @@ fn vertical_motion_on_rows_opt_wrap(
     let mut target_idx = target_idx.max(0) as usize;
     if request.rows < 0 && request.origin < accessible.end_lisp() {
         // Inserted-only rows at the origin have no new buffer landing.
-        while rows[target_idx].end_source == DisplayRowEndSource::OverlayAfterString
+        while rows[target_idx].end_source.is_overlay_after_string()
             && rows[target_idx].start_buffer_pos == Some(request.origin)
             && rows[target_idx].end_buffer_pos == Some(request.origin)
         {
@@ -1370,7 +1370,19 @@ fn vertical_motion_on_rows_opt_wrap(
             target_idx = previous_idx;
         }
     }
-    if request.rows > 0 {
+    // GNU resumes at anchor + 1 only when movement stopped inside a
+    // replacing display string (xdisp.c:11513-11529). Check this before
+    // skipping plain overlay rows so a trailing overlay newline cannot
+    // change the kind of the string reached by the requested motion.
+    let target_starts_in_overlay_replacement = request.rows > 0 && target_idx > 0 && {
+        let previous = rows.at(target_idx - 1);
+        previous.end_source.continues_overlay_replacement()
+            && previous.end_buffer_pos == rows[target_idx].start_buffer_pos
+            && previous
+                .end_buffer_pos
+                .is_some_and(|anchor| anchor < accessible.end_lisp())
+    };
+    if request.rows > 0 && !target_starts_in_overlay_replacement {
         while target_idx + 1 < rows.len()
             && rows[target_idx].end_source.is_overlay_string()
             && rows[target_idx].end_buffer_pos != Some(accessible.end_lisp())
@@ -1385,7 +1397,7 @@ fn vertical_motion_on_rows_opt_wrap(
     }
     if request.rows >= 0 && target_idx > 0 {
         let previous = rows.at(target_idx - 1);
-        if previous.end_source.is_display_string()
+        if (previous.end_source.is_display_string() || target_starts_in_overlay_replacement)
             && previous.end_buffer_pos == rows[target_idx].start_buffer_pos
         {
             let anchor = previous.end_buffer_pos.expect("source row");

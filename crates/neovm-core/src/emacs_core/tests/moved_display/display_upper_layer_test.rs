@@ -2,7 +2,6 @@
 //!
 //! Re-homed from neovm-display (display upper-layer re-home).
 use neovm_eval::emacs_core::eval::Context;
-use neovm_value::error::{FlowKind, FlowResultExt as _};
 
 #[test]
 fn x_popup_menu_position_window_slot_accepts_a_frame_like_gnu() {

@@ -58,6 +58,14 @@ fn main() {
             "wait_core.rs lost `{expected}`"
         );
     }
+    // CI compiles this crate without `--cfg loom`, and the copy has no
+    // `era_turn` module. Replace the product alias once, then write both
+    // copies from that text so each one typechecks the same `queue` body.
+    let wait_core = mutate(
+        &wait_core,
+        "pub(super) type QueueRight = super::era_turn::WakeQueueRight;\n",
+        "pub(super) struct QueueRight;\nimpl QueueRight {\n    fn accept_for(self, _slot_key: u64) {}\n}\n",
+    );
     write(&out, "wait_core.rs", &wait_core);
     // Negative (a): OwnerWake::wake notifies without recording `*woken = true`,
     // breaking wake-before-park durability.

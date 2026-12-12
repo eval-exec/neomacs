@@ -26,8 +26,12 @@ use crate::display_source_append_plan::{
 };
 use crate::display_spec::{DisplaySpaceKey, display_space_positive_number};
 use crate::display_when::DisplayWhenConditions;
-use crate::neovm_bridge::{LayoutBufferView, OrderedFaceSources, TtyGlyphlessCharDisplay};
-use crate::string_property_snapshot::{StringPropertySnapshot, StringSourceRootScope};
+use crate::neovm_bridge::{
+    LayoutBufferView, LayoutVar, OrderedFaceSources, TtyGlyphlessCharDisplay,
+};
+use crate::string_property_snapshot::{
+    RetiredStringSourceRoots, StringPropertySnapshot, StringSourceRootScope,
+};
 use crate::types::{NobreakDisplayMode, WindowParams};
 use crate::unicode::{EmacsTextStorage, decode_emacs_char, decode_utf8};
 use neomacs_display_protocol::face::BoxVerticalEdges;
@@ -37,6 +41,8 @@ use neovm_core::emacs_core::Value;
 use neovm_core::emacs_core::composite::{AutomaticCompositionRules, AutomaticCompositionSpan};
 use neovm_core::emacs_core::emacs_char::EmacsChar;
 use neovm_core::emacs_core::intern::WellKnown;
+use neovm_core::emacs_core::invisibility::{Invisibility, text_prop_means_invisible};
+use neovm_core::emacs_core::owned_roots::OwnedRoots;
 use neovm_core::emacs_core::value::list_to_vec;
 use neovm_core::face::LispFaceId;
 
@@ -44,8 +50,9 @@ use neovm_core::face::LispFaceId;
 // contain only immutable native identities and are shared across mutators.
 use crate::fixed_symbols::{
     COMPOSITION as COMPOSITION_PROPERTY, DISPLAY as DISPLAY_PROPERTY, FACE as FACE_PROPERTY,
-    FONT_LOCK_FACE as FONT_LOCK_FACE_PROPERTY, LINE_HEIGHT as LINE_HEIGHT_PROPERTY,
-    LINE_SPACING as LINE_SPACING_PROPERTY, MOUSE_FACE as MOUSE_FACE_PROPERTY,
+    FONT_LOCK_FACE as FONT_LOCK_FACE_PROPERTY, INVISIBLE as INVISIBLE_PROPERTY,
+    LINE_HEIGHT as LINE_HEIGHT_PROPERTY, LINE_SPACING as LINE_SPACING_PROPERTY,
+    MOUSE_FACE as MOUSE_FACE_PROPERTY,
 };
 
 pub(crate) struct DisplaySourceContext<'a> {
@@ -2966,6 +2973,11 @@ impl BufferDisplayReplacementStringSource<LispStringSourceCursor> {
     pub(crate) fn has_remaining_text(&self) -> bool {
         self.source.has_remaining_text()
     }
+
+    pub(crate) fn with_invisibility(mut self, invisibility: LispStringInvisibility) -> Self {
+        self.source = self.source.with_invisibility(invisibility);
+        self
+    }
 }
 
 impl<S: DisplayItemSource> DisplayItemSource for BufferDisplayReplacementStringSource<S> {
@@ -3076,32 +3088,53 @@ impl LispStringSourceOrigin {
 }
 
 impl LispStringSourceCursor {
+    pub(crate) fn with_invisibility(mut self, invisibility: LispStringInvisibility) -> Self {
+        self.stack = self.stack.with_invisibility(invisibility);
+        self
+    }
+
+    fn frame_at(
+        &self,
+        pending: Option<LispStringPrefixPosition>,
+    ) -> Option<(&LispStringSourceFrame, CharPos0)> {
+        match pending {
+            Some(LispStringPrefixPosition {
+                source_id,
+                char_index,
+            }) => self
+                .stack
+                .frames
+                .iter()
+                .rev()
+                .find(|frame| frame.source_id == source_id.get())
+                .map(|frame| (frame, char_index)),
+            None => self
+                .stack
+                .frames
+                .last()
+                .map(|frame| (frame, CharPos0::new(frame.char_index))),
+        }
+    }
+
+    /// GNU pops an exhausted string at newline, and position zero in a
+    /// pushed string still represents its source position.
+    pub(crate) fn inside_display_replacement(
+        &self,
+        pending: Option<LispStringPrefixPosition>,
+    ) -> bool {
+        self.frame_at(pending).is_some_and(|(frame, index)| {
+            frame.nested_display_policy == NestedDisplayPolicy::ModifiersOnly
+                && index > CharPos0::ZERO
+                && index.get() < frame.char_count()
+        })
+    }
+
     pub(crate) fn prefix_properties_at(
         &self,
         pending: Option<LispStringPrefixPosition>,
     ) -> LispStringPrefixProperties {
-        let (frame, index) = match pending {
-            Some(LispStringPrefixPosition {
-                source_id,
-                char_index,
-            }) => {
-                let Some(frame) = self
-                    .stack
-                    .frames
-                    .iter()
-                    .rev()
-                    .find(|frame| frame.source_id == source_id.get())
-                else {
-                    return LispStringPrefixProperties::default();
-                };
-                (frame, char_index)
-            }
-            None => {
-                let Some(frame) = self.stack.frames.last() else {
-                    return LispStringPrefixProperties::default();
-                };
-                (frame, CharPos0::new(frame.char_index))
-            }
+        let Some((frame, index)) = self.frame_at(pending) else {
+            return LispStringPrefixProperties::default();
         };
         let Some(props) = frame.props.as_ref() else {
             return LispStringPrefixProperties::default();
@@ -3321,9 +3354,98 @@ pub(crate) struct LispStringSourceStack {
     frames: Vec<LispStringSourceFrame>,
     next_source_id: u64,
     tty_glyphless_char_display: TtyGlyphlessCharDisplay,
+    invisibility: LispStringInvisibility,
     /// The walk's evaluated `(when FORM . SPEC)` results, handed to every
     /// frame pushed onto this stack.
     display_when: DisplayWhenConditions,
+}
+
+/// The displayed buffer's visibility policy also applies to pushed strings.
+/// Retain its operands through row continuations and Lisp face callbacks.
+#[derive(Clone)]
+pub(crate) struct LispStringInvisibility {
+    spec: Value,
+    display_table: Option<Value>,
+    _roots: Option<OwnedRoots>,
+}
+
+impl Default for LispStringInvisibility {
+    fn default() -> Self {
+        Self {
+            spec: Value::NIL,
+            display_table: None,
+            _roots: None,
+        }
+    }
+}
+
+impl LispStringInvisibility {
+    pub(crate) fn capture<B: LayoutBufferView + ?Sized>(
+        buffer: &B,
+        evaluator: &neovm_core::emacs_core::Context,
+    ) -> Self {
+        let mut policy = Self::read(buffer);
+        if policy.spec.is_cons() {
+            policy._roots = Some(evaluator.retain_gc_roots(policy.operands()));
+        }
+        policy
+    }
+
+    pub(crate) fn try_capture<B: LayoutBufferView + ?Sized>(
+        buffer: &B,
+        scope: &StringSourceRootScope,
+    ) -> Result<Self, RetiredStringSourceRoots> {
+        let mut policy = Self::read(buffer);
+        if policy.spec.is_cons()
+            && let StringSourceRootScope::Rooted(retainer) = scope
+        {
+            policy._roots = Some(
+                retainer
+                    .retain(policy.operands())
+                    .ok_or(RetiredStringSourceRoots)?,
+            );
+        }
+        Ok(policy)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn capture_without_callbacks<B: LayoutBufferView + ?Sized>(buffer: &B) -> Self {
+        Self::read(buffer)
+    }
+
+    // Copy the operands and inspect their tags before registering their roots.
+    // Their conses and display-table contents are only read during iteration.
+    fn read<B: LayoutBufferView + ?Sized>(buffer: &B) -> Self {
+        let spec = buffer
+            .layout_buffer_local_value(LayoutVar::BufferInvisibilitySpec)
+            .unwrap_or(Value::T);
+        if !spec.is_cons() {
+            return Self {
+                spec: if spec == Value::T {
+                    Value::T
+                } else {
+                    Value::NIL
+                },
+                ..Self::default()
+            };
+        }
+        let display_table = crate::neovm_bridge::active_buffer_display_table(buffer);
+        Self {
+            spec,
+            display_table,
+            _roots: None,
+        }
+    }
+
+    fn operands(&self) -> impl Iterator<Item = Value> + use<> {
+        std::iter::once(self.spec).chain(self.display_table)
+    }
+
+    fn ellipsis_text(&self) -> String {
+        self.display_table
+            .and_then(crate::neovm_bridge::invisible_ellipsis_text)
+            .unwrap_or_else(|| "...".to_owned())
+    }
 }
 
 impl LispStringSourceStack {
@@ -3333,6 +3455,7 @@ impl LispStringSourceStack {
             frames: Vec::new(),
             next_source_id,
             tty_glyphless_char_display: TtyGlyphlessCharDisplay::default(),
+            invisibility: LispStringInvisibility::default(),
             display_when: DisplayWhenConditions::structural(),
         }
     }
@@ -3343,6 +3466,11 @@ impl LispStringSourceStack {
             frame.display_when = display_when.clone();
         }
         self.display_when = display_when;
+        self
+    }
+
+    pub(crate) fn with_invisibility(mut self, invisibility: LispStringInvisibility) -> Self {
+        self.invisibility = invisibility;
         self
     }
 
@@ -3359,6 +3487,7 @@ impl LispStringSourceStack {
             frames: vec![frame],
             next_source_id: source_id.saturating_add(1),
             tty_glyphless_char_display: TtyGlyphlessCharDisplay::default(),
+            invisibility: LispStringInvisibility::default(),
             display_when: DisplayWhenConditions::structural(),
         })
     }
@@ -3386,6 +3515,7 @@ impl LispStringSourceStack {
             frames: vec![frame],
             next_source_id: source_id.saturating_add(1),
             tty_glyphless_char_display: TtyGlyphlessCharDisplay::default(),
+            invisibility: LispStringInvisibility::default(),
             display_when: DisplayWhenConditions::structural(),
         })
     }
@@ -3437,7 +3567,7 @@ impl LispStringSourceStack {
             let (action, replacement_source) = {
                 let frame = self.frames.last_mut()?;
                 (
-                    frame.next_action(context, self.tty_glyphless_char_display),
+                    frame.next_action(context, self.tty_glyphless_char_display, &self.invisibility),
                     frame.replacement_source,
                 )
             };
@@ -3500,6 +3630,7 @@ struct LispStringSourceFrame {
     props: StringPropertySnapshot,
     char_index: usize,
     base_face: RenderFaceRef,
+    preceding_face: RenderFaceRef,
     replacement_source: Option<BufferDisplayReplacementSource>,
     nested_display_policy: NestedDisplayPolicy,
     pointer_occurrence: DisplayPointerOccurrence,
@@ -3611,6 +3742,7 @@ impl LispStringSourceFrame {
             props,
             char_index: 0,
             base_face,
+            preceding_face: base_face,
             replacement_source,
             nested_display_policy,
             pointer_occurrence,
@@ -3642,6 +3774,7 @@ impl LispStringSourceFrame {
         &mut self,
         context: &mut DisplaySourceContext<'_>,
         tty_glyphless_char_display: TtyGlyphlessCharDisplay,
+        invisibility: &LispStringInvisibility,
     ) -> LispStringAction {
         if self.char_index >= self.char_count() {
             return LispStringAction::PopFrame;
@@ -3723,6 +3856,7 @@ impl LispStringSourceFrame {
                 ) {
                     DisplayPropertySourceCursorAction::PushReplacement { value, base_face } => {
                         self.char_index = display_end;
+                        self.preceding_face = face;
                         let box_boundaries =
                             self.box_boundaries_for_range(start, display_end, context);
                         return LispStringAction::PushReplacement {
@@ -3734,6 +3868,7 @@ impl LispStringSourceFrame {
                     DisplayPropertySourceCursorAction::Emit(item) => {
                         self.char_index = display_end;
                         let item_face = item.face;
+                        self.preceding_face = item_face;
                         let edges = self.box_vertical_edges_for_range(
                             start,
                             display_end,
@@ -3758,7 +3893,32 @@ impl LispStringSourceFrame {
             }
         }
 
-        self.resolved_action(
+        // GNU's handle_stop considers display before invisible, and considers
+        // invisible before composition. Once hidden, the string iterator
+        // advances across invisible property changes until it reaches visible
+        // text (xdisp.c:1012, 5206, 5363).
+        if let Some((end, ellipsis)) = self.hidden_run(start, invisibility.spec) {
+            self.char_index = end;
+            if !ellipsis {
+                return LispStringAction::Skip;
+            }
+            let face = self.preceding_face;
+            return LispStringAction::Emit(
+                DisplayItem::new(
+                    self.span(start, end),
+                    face,
+                    DisplayItemKind::SourceMappedText(DisplaySourceMappedText::new(
+                        invisibility.ellipsis_text(),
+                    )),
+                )
+                .with_box_run_topology(
+                    context.face_has_box(face),
+                    self.box_vertical_edges_for_range(start, end, face, context),
+                ),
+            );
+        }
+
+        let action = self.resolved_action(
             LispStringResolvedSpan {
                 start,
                 property_end,
@@ -3768,8 +3928,37 @@ impl LispStringSourceFrame {
             },
             context,
             tty_glyphless_char_display,
-        )
-        .into()
+        );
+        if let LispStringResolvedAction::Emit(item) = &action {
+            self.preceding_face = item.face;
+        }
+        action.into()
+    }
+
+    fn hidden_run(&self, start: usize, spec: Value) -> Option<(usize, bool)> {
+        if spec.is_nil() {
+            return None;
+        }
+        let props = self.props.as_ref()?;
+        let property = Value::symbol(&INVISIBLE_PROPERTY);
+        let mut position = CharPos0::new(start);
+        let limit = CharPos0::new(self.char_count());
+        let mut ellipsis = false;
+        while position < limit {
+            let value = props
+                .get_property_at_char_pos(position, property)
+                .unwrap_or(Value::NIL);
+            match text_prop_means_invisible(value, spec) {
+                Invisibility::Visible => break,
+                Invisibility::HiddenWithEllipsis => ellipsis = true,
+                Invisibility::Hidden => {}
+            }
+            position = props
+                .next_single_property_change_after_char_pos(position, property)
+                .unwrap_or(limit)
+                .min(limit);
+        }
+        (position.get() > start).then_some((position.get(), ellipsis))
     }
 
     /// Emit the glyphs for a position whose display property (if any) has

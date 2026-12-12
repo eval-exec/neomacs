@@ -7,18 +7,6 @@
 
 use super::*;
 
-use neovm_text::emacs_core::syntax::SyntaxClass;
-use neovm_value::tagged::SymbolMode;
-use neovm_value::{emacs_char, value::Value};
-use regex_automata::{MatchKind, Span};
-use rustc_hash::FxHashMap;
-use smallvec::SmallVec;
-use std::collections::HashSet;
-use std::panic::{AssertUnwindSafe, catch_unwind};
-
-use neovm_eval::emacs_core::eval::Context;
-use neovm_text::emacs_core::regex_emacs::*;
-
 #[test]
 fn nullable_nongreedy_loop_answers_nil_from_lisp() {
     let mut ev = crate::test_utils::new_context();

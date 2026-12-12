@@ -40,6 +40,18 @@ fn observed_cons_survives_unrelated_mutation_but_not_its_own() {
 }
 
 #[test]
+fn live_plist_journal_checks_unrelated_and_relevant_writes() {
+    let spine = Value::cons(Value::NIL, Value::NIL);
+    let other = Value::cons(Value::NIL, Value::NIL);
+    let (_, journal) = capture_live_plist(|| spine.cons_car());
+    let mut journal = journal.expect("a live cons read can be stamped");
+    other.set_car(Value::T);
+    assert!(journal.is_current());
+    spine.set_car(Value::T);
+    assert!(!journal.is_current());
+}
+
+#[test]
 fn nested_capture_and_write_during_observation_are_conservative() {
     let source = Value::cons(Value::NIL, Value::NIL);
     let (_, outer) = capture(|| {

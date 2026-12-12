@@ -537,7 +537,7 @@ impl OverlayList {
         if self.snapshot_copies.get_mut().remove(&serial).is_none() {
             return;
         }
-        let mut revisions = self.snapshot_copy_revisions.get_mut();
+        let revisions = self.snapshot_copy_revisions.get_mut();
         let revision = revisions.entry(serial).or_insert(0);
         *revision = revision.wrapping_add(1);
     }

@@ -389,6 +389,14 @@ pub(in crate::emacs_core::eval::green) struct MainNativePump {
     // producer and cannot be retired by the failed/replaced native endpoint.
     settlement: Arc<ControlWake>,
     _host_main: PhantomData<Rc<()>>,
+    /// On-enter action bound to the delayed-selection request, not to the
+    /// first pump wait after the test arms it.
+    #[cfg(any(test, feature = "test-support"))]
+    delayed_selection_on_enter: Option<Box<dyn FnOnce() + Send>>,
+    /// Key of the pending operation created by `DelayedSelectionForTest`.
+    /// Absent until that request is inserted.
+    #[cfg(any(test, feature = "test-support"))]
+    delayed_selection_key: Option<HostRequestKey>,
 }
 
 impl Default for MainNativePump {
@@ -401,6 +409,10 @@ impl Default for MainNativePump {
             lifecycle: PumpLifecycle::Open,
             settlement: ControlWake::paired().0,
             _host_main: PhantomData,
+            #[cfg(any(test, feature = "test-support"))]
+            delayed_selection_on_enter: None,
+            #[cfg(any(test, feature = "test-support"))]
+            delayed_selection_key: None,
         }
     }
 }
@@ -426,8 +438,51 @@ impl MainNativePump {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn install_delayed_selection_for_test(&mut self, delay: std::time::Duration) {
+    pub(crate) fn install_delayed_selection_for_test(
+        &mut self,
+        delay: std::time::Duration,
+        on_enter: Option<Box<dyn FnOnce() + Send>>,
+    ) {
         self.backend = NativeBackend::DelayedSelectionForTest(delay);
+        self.delayed_selection_on_enter = on_enter;
+        self.delayed_selection_key = None;
+    }
+
+    /// Give this wait the delayed-selection action only when that request is
+    /// still pending. An earlier pump wait leaves the action in place.
+    #[cfg(any(test, feature = "test-support"))]
+    fn take_delayed_selection_on_enter_for_wait(&mut self) -> Option<Box<dyn FnOnce() + Send>> {
+        let key = self.delayed_selection_key?;
+        if !self.pending.contains(key) {
+            return None;
+        }
+        self.delayed_selection_on_enter.take()
+    }
+
+    /// Place `key` in the real pending map. The delayed-selection key is not
+    /// recorded here; the caller sets that field when the request identity is
+    /// known before the request itself is pending.
+    #[cfg(test)]
+    fn insert_pending_request_for_test(
+        &mut self,
+        key: HostRequestKey,
+    ) -> crate::host_effect::native_pending::NativeCompletionPublisher {
+        let wake = ControlWake::paired().0;
+        let route = NativeCompletionRoute::new(wake.handle(), wake.handle());
+        let (operation, publisher) =
+            crate::host_effect::native_pending::pair(key, ReadDeadline::Unbounded, route);
+        let reservation = PendingCallReservation {
+            slice: ReservedServiceSlice::for_test(key),
+            ticket: DispatchTicket::for_test(key),
+            continuation: PendingContinuation::Requester(SemanticContinuation::NativeOnly),
+        };
+        match self.pending.insert(operation, reservation) {
+            Ok(()) => publisher,
+            Err(rejected) => {
+                let _preserved = rejected.into_parts();
+                panic!("test pending insert refused a fresh key");
+            }
+        }
     }
 
     #[cfg(test)]
@@ -639,6 +694,8 @@ impl MainNativePump {
                     ticket,
                     continuation: PendingContinuation::Requester(continuation),
                 };
+                #[cfg(any(test, feature = "test-support"))]
+                let inserted_key = reservation.key();
                 let inserted = match origin {
                     PendingOrigin::New => self.pending.insert(operation, reservation),
                     PendingOrigin::Continuation => {
@@ -649,6 +706,12 @@ impl MainNativePump {
                 if let Err(rejected) = inserted {
                     let _preserved = rejected.into_parts();
                     fatal_pump();
+                }
+                #[cfg(any(test, feature = "test-support"))]
+                if self.delayed_selection_key.is_none()
+                    && matches!(self.backend, NativeBackend::DelayedSelectionForTest(_))
+                {
+                    self.delayed_selection_key = Some(inserted_key);
                 }
                 PumpProgress::Driving(baton)
             }
@@ -953,9 +1016,16 @@ impl MainNativePump {
                 control,
                 receiver,
                 authority: PumpAuthority::Held(baton),
+                #[cfg(any(test, feature = "test-support"))]
+                on_enter: self.take_delayed_selection_on_enter_for_wait(),
             };
             let mut events = polling::Events::new();
             let result = wait.wait_with_events(&mut events, &mut handoff);
+            #[cfg(any(test, feature = "test-support"))]
+            if let Some(on_enter) = handoff.on_enter.take() {
+                // The wait returned without entering the physical block.
+                self.delayed_selection_on_enter = Some(on_enter);
+            }
             // Native records never retain this lease, including while another
             // request is served or original main becomes ordinarily eligible.
             drop(wait);
@@ -1119,6 +1189,10 @@ struct PumpHandoff<'native> {
     control: &'native Control,
     receiver: &'native Receiver<Wake>,
     authority: PumpAuthority,
+    /// Present only for the wait that still has the delayed-selection request
+    /// pending. Other pump waits carry `None`.
+    #[cfg(any(test, feature = "test-support"))]
+    on_enter: Option<Box<dyn FnOnce() + Send>>,
 }
 
 impl NativeWaitHandoff for PumpHandoff<'_> {
@@ -1160,9 +1234,12 @@ impl NativeWaitHandoff for PumpHandoff<'_> {
     #[cfg(any(test, feature = "test-support"))]
     fn physical_block_entered(&mut self) {
         // M2: `go` must be written only after this handoff has released Main
-        // into the pump wait and before `poll`. A `MainNative` select records
-        // the same event and does not fire this action.
-        self.control.fire_pump_on_enter_for_test();
+        // into the pump wait and before `poll`. The action is the one bound
+        // to the delayed-selection request, so a different pump wait cannot
+        // run it. A `MainNative` select records the event and has no action.
+        if let Some(on_enter) = self.on_enter.take() {
+            on_enter();
+        }
         self.control.record_main_native_event_for_test(
             super::super::scheduler::MainNativeWaitEvent::PhysicalBlockEntered,
         );
@@ -1316,10 +1393,11 @@ impl OwnerReceive {
     pub(crate) fn install_delayed_selection_for_test(
         &mut self,
         delay: std::time::Duration,
+        on_enter: Option<Box<dyn FnOnce() + Send>>,
     ) -> bool {
         match &mut self.state {
             ReceiveState::Main { pump, .. } => {
-                pump.install_delayed_selection_for_test(delay);
+                pump.install_delayed_selection_for_test(delay, on_enter);
                 true
             }
             ReceiveState::Worker(_) => false,

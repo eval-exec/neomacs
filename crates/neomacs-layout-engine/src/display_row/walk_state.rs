@@ -1445,7 +1445,9 @@ pub(crate) fn row_next_window_start_charpos(row: &DisplayRowSnapshot) -> Option<
         DisplayRowEndSource::DisplayStringNewline
         | DisplayRowEndSource::DisplayStringWrap
         | DisplayRowEndSource::OverlayBeforeString
-        | DisplayRowEndSource::OverlayAfterString => row_end_charpos(row),
+        | DisplayRowEndSource::OverlayAfterString
+        | DisplayRowEndSource::OverlayBeforeStringReplacement
+        | DisplayRowEndSource::OverlayAfterStringReplacement => row_end_charpos(row),
     }
 }
 

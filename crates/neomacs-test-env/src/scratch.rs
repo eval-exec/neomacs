@@ -609,15 +609,23 @@ mod tests {
         let before = dir_identity(&root).unwrap();
         assert!(!root_removed_or_replaced(&root, before));
 
+        // Two live directories cannot share an inode. Create the sibling while
+        // the original still exists so ext4 and APFS reuse after unlink cannot
+        // make them look identical.
+        let other = base.path().join("other-root");
+        std::fs::create_dir(&other).unwrap();
+        let other_id = dir_identity(&other).unwrap();
+        assert_ne!(other_id, before);
+        assert!(root_removed_or_replaced(&other, before));
+
         std::fs::remove_dir(&root).unwrap();
         assert!(root_removed_or_replaced(&root, before));
 
-        // Hold an open file on a sibling path or recreate root; on Unix/APFS
-        // recreating after removal yields a distinct inode unless the FS reuses
-        // immediately, so also check a distinct sibling directory directly.
-        let other = base.path().join("other-root");
-        std::fs::create_dir(&other).unwrap();
-        assert!(root_removed_or_replaced(&other, before));
+        std::fs::create_dir(&root).unwrap();
+        let after = dir_identity(&root).unwrap();
+        // Same (dev, ino) is not an observable replacement. APFS and ext4 may
+        // recycle the inode of the directory just removed.
+        assert_eq!(root_removed_or_replaced(&root, before), after != before);
     }
 
     #[test]

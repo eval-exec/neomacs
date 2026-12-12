@@ -19,11 +19,10 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
 
 use super::overlay_bplus::{
-    OrderedFilterMask, OrderedFilteredRecord, OrderedRecordRelocation, OrderedShiftRecord,
-    OrderedShiftTree, OrderedTreeMatches, OrderedTreeQuery,
+    OrderedFilterMask, OrderedFilteredRecord, OrderedShiftRecord, OrderedShiftTree,
+    OrderedTreeMatches, OrderedTreeQuery,
 };
 use super::overlay_order::GnuOverlayOrder;
-use neovm_value::heap_types::OverlayData;
 pub(crate) use neovm_value::heap_types::overlay_storage::{
     EndpointKind, OverlayBatchOrder, OverlayIdentity, OverlayPositionHandle,
 };

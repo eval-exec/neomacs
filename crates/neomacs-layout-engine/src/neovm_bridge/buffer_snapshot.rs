@@ -705,7 +705,6 @@ mod category_capture_tests {
             Value::symbol("face"),
             Value::symbol("default"),
         );
-        let plist = buffer.interval_plist_at_char_pos(CharPos0::new(0)).unwrap();
         let (categories, reads) = capture(|| {
             capture_layout_category_symbol_plists(
                 eval.buffer_manager().get(id).unwrap(),
@@ -715,6 +714,13 @@ mod category_capture_tests {
         assert!(categories.is_empty());
         let reads = reads.expect("coherent category capture");
         assert!(reads.unchanged());
+        let plist = eval
+            .buffer_manager()
+            .get(id)
+            .unwrap()
+            .with_interval_plist_at_char_pos(CharPos0::ZERO, |plist| {
+                plist.unwrap().expose_to_lisp()
+            });
         plist.cons_cdr().set_car(Value::symbol("highlight"));
         assert!(
             reads.unchanged(),
@@ -736,13 +742,6 @@ mod category_capture_tests {
                 Value::fixnum(index as i64 + 1),
             );
         }
-        let syntax_plists: Vec<_> = (0..RUNS)
-            .map(|index| {
-                buffer
-                    .interval_plist_at_char_pos(CharPos0::new(index))
-                    .unwrap()
-            })
-            .collect();
         let (categories, reads) = capture(|| {
             capture_layout_category_symbol_plists(
                 eval.buffer_manager().get(id).unwrap(),
@@ -751,6 +750,14 @@ mod category_capture_tests {
         });
         assert!(categories.is_empty());
         let reads = reads.expect("category capture remains coherent");
+        let buffer = eval.buffer_manager().get(id).unwrap();
+        let syntax_plists: Vec<_> = (0..RUNS)
+            .map(|index| {
+                buffer.with_interval_plist_at_char_pos(CharPos0::new(index), |plist| {
+                    plist.unwrap().expose_to_lisp()
+                })
+            })
+            .collect();
         let observed = syntax_plists
             .iter()
             .filter(|plist| reads.contains_owner_for_test(plist.bits()))

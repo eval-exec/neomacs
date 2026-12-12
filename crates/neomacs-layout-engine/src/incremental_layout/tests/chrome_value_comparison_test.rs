@@ -1,7 +1,6 @@
 use super::super::{MAX_DEPTH, NODE_BUDGET, NotPlain, PlainEncoder, PropertyScope, tag};
 use super::*;
 use neovm_core::buffer::{CharLen, CharPos0};
-use neovm_core::emacs_core::Context;
 use neovm_core::emacs_core::emacs_char::{EmacsChar, MAX_5_BYTE_CHAR};
 use neovm_core::emacs_core::value::{StringTextPropertyRun, Value, ValueKind, VecLikeType};
 use neovm_core::heap_types::{LispMarker, LispString};
@@ -37,6 +36,7 @@ fn property_string(plist: Value) -> Value {
             .expect("fixture interval table")
             .interval_plist_at_char_pos(CharPos0::ZERO)
             .expect("fixture interval plist")
+            .expose_to_lisp()
     };
     assert!(plist.is_cons());
     installed.set_car(plist.cons_car());
@@ -317,7 +317,7 @@ impl CoreEqualityEncoder {
         let runs = intervals.object_interval_plist_runs_for_char_len(CharLen::new(string.schars()));
         let mut properties: Vec<(Value, Value)> = Vec::new();
         for run in runs {
-            let mut plist = run.plist();
+            let plist = run.plist();
             if plist.is_nil() {
                 continue;
             }
@@ -326,23 +326,12 @@ impl CoreEqualityEncoder {
             self.inner.u64(run.start().get() as u64);
             self.inner.u64(run.end().get() as u64);
             properties.clear();
-            while plist.is_cons() {
+            for (name, value) in plist.entries() {
                 self.inner.visit(depth)?;
-                let name = plist.cons_car();
-                let rest = plist.cons_cdr();
-                let value = if rest.is_cons() {
-                    rest.cons_car()
-                } else {
-                    Value::NIL
-                };
+                let value = value.unwrap_or(Value::NIL);
                 if !properties.iter().any(|(seen, _)| *seen == name) {
                     properties.push((name, value));
                 }
-                plist = if rest.is_cons() {
-                    rest.cons_cdr()
-                } else {
-                    Value::NIL
-                };
             }
             properties.sort_by_key(|(name, _)| name.bits());
             for &(name, value) in &properties {

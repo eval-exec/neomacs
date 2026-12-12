@@ -453,27 +453,36 @@ gates this on `changeCount' instead).")
 (defconst neo--text-selection-targets '(STRING UTF8_STRING TEXT text/plain\;charset=utf-8)
   "Selection target types served by the Neomacs text selection host.")
 
+(declare-function w32--set-selection "w32-win.el" (type value))
+(declare-function w32--get-selection "w32-win.el" (&optional type data-type))
+(declare-function w32--selection-owner-p "w32-win.el" (selection))
+(declare-function w32-selection-exists-p "w32select.c"
+                  (&optional selection terminal))
+
 (cl-defmethod gui-backend-set-selection (selection value
                                          &context (window-system neo))
   "Set SELECTION to VALUE on the Neomacs display.
 SELECTION is a symbol like `CLIPBOARD' or `PRIMARY'."
-  (let ((text (and value
-                   (if (stringp value) value
-                     (substring-no-properties (symbol-name value))))))
-    (when (memq selection '(CLIPBOARD PRIMARY))
-      (setq neo--local-selection-alist
-            (assq-delete-all selection neo--local-selection-alist))
-      (when (stringp value)
-        (push (cons selection
-                    (cons (substring-no-properties text) value))
-              neo--local-selection-alist)))
-    (cond
-     ((eq selection 'CLIPBOARD)
-      (when (fboundp 'neomacs-clipboard-set)
-        (neomacs-clipboard-set text)))
-     ((eq selection 'PRIMARY)
-      (when (fboundp 'neomacs-primary-selection-set)
-        (neomacs-primary-selection-set text))))))
+  (if (and (eq system-type 'windows-nt)
+           (fboundp 'w32-set-clipboard-data))
+      (w32--set-selection selection value)
+    (let ((text (and value
+                     (if (stringp value) value
+                       (substring-no-properties (symbol-name value))))))
+      (when (memq selection '(CLIPBOARD PRIMARY))
+        (setq neo--local-selection-alist
+              (assq-delete-all selection neo--local-selection-alist))
+        (when (stringp value)
+          (push (cons selection
+                      (cons (substring-no-properties text) value))
+                neo--local-selection-alist)))
+      (cond
+       ((eq selection 'CLIPBOARD)
+        (when (fboundp 'neomacs-clipboard-set)
+          (neomacs-clipboard-set text)))
+       ((eq selection 'PRIMARY)
+        (when (fboundp 'neomacs-primary-selection-set)
+          (neomacs-primary-selection-set text)))))))
 
 (cl-defmethod gui-backend-selection-owner-p (selection
                                              &context (window-system neo))
@@ -490,9 +499,12 @@ an earlier PRIMARY value stayed stale on displays whose PRIMARY is
 process-local.  On Linux, an ownership result of `unknown' is conservative:
 it must not be treated as ours and bypass GNU's Bug#11772 foreign-owner
 guard."
-  (and (memq selection '(nil PRIMARY))
-       (fboundp 'neomacs-primary-selection-owner)
-       (eq (neomacs-primary-selection-owner) 'this-process)))
+  (if (and (eq system-type 'windows-nt)
+           (fboundp 'w32-get-clipboard-data))
+      (w32--selection-owner-p selection)
+    (and (memq selection '(nil PRIMARY))
+         (fboundp 'neomacs-primary-selection-owner)
+         (eq (neomacs-primary-selection-owner) 'this-process))))
 
 (cl-defmethod gui-backend-get-selection (selection-symbol target-type
                                           &context (window-system neo)
@@ -500,6 +512,9 @@ guard."
   "Get the value of SELECTION-SYMBOL from the Neomacs display.
 Return nil for TARGET-TYPE values this host cannot serve (such as
 `TARGETS', `TIMESTAMP', `COMPOUND_TEXT', or image MIME types).
+
+On Windows (`windows-nt'), delegate directly to GNU's `w32--get-selection'
+so GUI, TTY, and batch frames share the exact `w32select.c' protocol.
 
 Own selections return the stored Lisp string verbatim (with text
 properties and `eq' identity preserved) when the host confirms it still
@@ -514,50 +529,56 @@ bytes tagged with `foreign-selection':
   and return the untagged string — matching the untagged-return contract
   of GNU's `ns'/`w32' backends while applying GNU `x'/`pgtk''s `utf-8'
   undecided-EOL detection."
-  (when (memq target-type neo--text-selection-targets)
-    (let ((raw (cond
-                ((eq selection-symbol 'CLIPBOARD)
-                 (when (fboundp 'neomacs-clipboard-get)
-                   (neomacs-clipboard-get)))
-                ((eq selection-symbol 'PRIMARY)
-                 (when (fboundp 'neomacs-primary-selection-get)
-                   (neomacs-primary-selection-get))))))
-      (cond
-       ((null raw)
-        (setq neo--local-selection-alist
-              (assq-delete-all selection-symbol neo--local-selection-alist))
-        nil)
-       ((and (stringp raw)
-             (get-text-property 0 'foreign-selection raw))
-        (setq neo--local-selection-alist
-              (assq-delete-all selection-symbol neo--local-selection-alist))
-        (if (memq target-type '(STRING TEXT))
-            (let ((coding (or next-selection-coding-system
-                              selection-coding-system
-                              'utf-8)))
-              (prog1 (decode-coding-string raw coding)
-                (setq next-selection-coding-system nil)))
-          raw))
-       (t
-        (let ((entry (cdr (assq selection-symbol neo--local-selection-alist))))
-          (if (and entry
-                   (stringp raw)
-                   (string= (car entry) raw)
-                   (not (get-text-property 0 'foreign-selection (cdr entry))))
-              (cdr entry)
-            raw)))))))
+  (if (and (eq system-type 'windows-nt)
+           (fboundp 'w32-get-clipboard-data))
+      (w32--get-selection selection-symbol target-type)
+    (when (memq target-type neo--text-selection-targets)
+      (let ((raw (cond
+                  ((eq selection-symbol 'CLIPBOARD)
+                   (when (fboundp 'neomacs-clipboard-get)
+                     (neomacs-clipboard-get)))
+                  ((eq selection-symbol 'PRIMARY)
+                   (when (fboundp 'neomacs-primary-selection-get)
+                     (neomacs-primary-selection-get))))))
+        (cond
+         ((null raw)
+          (setq neo--local-selection-alist
+                (assq-delete-all selection-symbol neo--local-selection-alist))
+          nil)
+         ((and (stringp raw)
+               (get-text-property 0 'foreign-selection raw))
+          (setq neo--local-selection-alist
+                (assq-delete-all selection-symbol neo--local-selection-alist))
+          (if (memq target-type '(STRING TEXT))
+              (let ((coding (or next-selection-coding-system
+                                selection-coding-system
+                                'utf-8)))
+                (prog1 (decode-coding-string raw coding)
+                  (setq next-selection-coding-system nil)))
+            raw))
+         (t
+          (let ((entry (cdr (assq selection-symbol neo--local-selection-alist))))
+            (if (and entry
+                     (stringp raw)
+                     (string= (car entry) raw)
+                     (not (get-text-property 0 'foreign-selection (cdr entry))))
+                (cdr entry)
+              raw))))))))
 
 (cl-defmethod gui-backend-selection-exists-p (selection
                                               &context (window-system neo))
   "Return non-nil if SELECTION exists on the Neomacs display."
-  (cond
-   ((eq selection 'CLIPBOARD)
-    (when (fboundp 'neomacs-clipboard-get)
-      (let ((text (neomacs-clipboard-get)))
-        (and text (not (string-empty-p text))))))
-   ((eq selection 'PRIMARY)
-    (when (fboundp 'neomacs-primary-selection-get)
-      (not (null (neomacs-primary-selection-get)))))))
+  (if (and (eq system-type 'windows-nt)
+           (fboundp 'w32-selection-exists-p))
+      (w32-selection-exists-p selection)
+    (cond
+     ((eq selection 'CLIPBOARD)
+      (when (fboundp 'neomacs-clipboard-get)
+        (let ((text (neomacs-clipboard-get)))
+          (and text (not (string-empty-p text))))))
+     ((eq selection 'PRIMARY)
+      (when (fboundp 'neomacs-primary-selection-get)
+        (not (null (neomacs-primary-selection-get))))))))
 
 (defcustom x-display-cursor-at-start-of-preedit-string nil
   "If non-nil, display the cursor at the start of any pre-edit text."

@@ -8,7 +8,6 @@
 #![allow(private_interfaces)] // host_effect/switch vocabulary becomes eval-owned at W5/E13
 use crate::emacs_core::eval::process_hooks::ProcessHooks;
 use crate::emacs_core::process::{ProcessContextExt, SystemProcessExt};
-use crate::heap_types::ProcessId;
 
 fn shutdown_processes_for_exit(
     ctx: &mut crate::emacs_core::eval::Context,

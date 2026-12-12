@@ -136,7 +136,7 @@ use neomacs_display_protocol::types::{Color, Rect};
 use neovm_core::buffer::{Buffer, BufferId, CharPos0, EmacsBytePos, EmacsByteRange, LispCharPos1};
 use neovm_core::emacs_core::eval::{DisplayHost, GuiFrameHostRequest};
 use neovm_core::emacs_core::image_catalog::{
-    ImageCatalog, ImageLookup, ImageResolveRequest, ImageSizeLimit, PendingImage, ReadyImage,
+    ImageCatalog, ImageLookup, ImageResolveRequest, ImageSizeLimit, PendingImage,
 };
 use neovm_core::emacs_core::value::StringTextPropertyRun;
 use neovm_core::emacs_core::{Context, Value};
@@ -1359,6 +1359,7 @@ fn buffer_hscroll_skip_render_request_appends_left_truncation_marker() {
         0,
         0,
         StringSourceRootScope::Rooted(context.eval.owned_root_retainer()),
+        crate::display_source::LispStringInvisibility::capture(&snapshot, &context.eval),
     );
 
     let continuation = BufferSourceHscrollSkipRenderContext::new(
@@ -1613,7 +1614,7 @@ fn buffer_hscroll_skip_action_appends_left_truncation_marker_and_marks_row() {
         DisplayTabPolicy::every(8),
         DisplayRowLineWrap::Truncate,
     );
-    let geometry = DisplayRowGeometryState::new(0, 0.0, 0.0, 16.0, 12.0);
+    let mut geometry = DisplayRowGeometryState::new(0, 0.0, 0.0, 16.0, 12.0);
     let mut x = 0.0;
     let mut col = 0;
     let mut source_render = text_row_source_render_state(
@@ -1639,7 +1640,7 @@ fn buffer_hscroll_skip_action_appends_left_truncation_marker_and_marks_row() {
             DisplayRowFallbackMetrics::from_default_face_extents(8.0, 16.0, 12.0),
             face_attempt.clone(),
         ),
-        &geometry,
+        &mut geometry,
         &mut source_render,
         DisplaySourceRowProgressState::new(&mut x, &mut col),
         0.0,
@@ -2035,6 +2036,7 @@ fn buffer_invisible_text_render_request_appends_ellipsis_and_captures_cursor() {
         0,
         0,
         StringSourceRootScope::Rooted(context.eval.owned_root_retainer()),
+        crate::display_source::LispStringInvisibility::capture(&snapshot, &context.eval),
     );
 
     let outcome = BufferSourceInvisibleTextRenderContext::new(
@@ -2285,6 +2287,7 @@ fn buffer_text_source_consumption_state_preserves_single_char_source_item() {
         CharPos0::new(1),
         RenderFaceRef::Inherit,
         StringSourceRootScope::Rooted(eval.owned_root_retainer()),
+        crate::display_source::LispStringInvisibility::capture(&snapshot, &eval),
     );
     let item = cursor
         .next_item(&mut DisplaySourceContext::empty())
@@ -2339,6 +2342,7 @@ fn buffer_text_source_consumption_state_can_return_full_text_run_item() {
         CharPos0::new(3),
         RenderFaceRef::Inherit,
         StringSourceRootScope::Rooted(eval.owned_root_retainer()),
+        crate::display_source::LispStringInvisibility::capture(&snapshot, &eval),
     );
     let mut source_context = DisplaySourceContext::empty();
     let mut source_consumption = BufferSourceConsumptionState::new(0);
@@ -2378,6 +2382,7 @@ fn buffer_text_source_item_can_build_direct_single_char_step() {
         CharPos0::new(1),
         RenderFaceRef::Inherit,
         StringSourceRootScope::Rooted(eval.owned_root_retainer()),
+        crate::display_source::LispStringInvisibility::capture(&snapshot, &eval),
     );
     let mut source_context = DisplaySourceContext::empty();
     let mut source_consumption = BufferSourceConsumptionState::new(0);
@@ -2528,6 +2533,7 @@ fn buffer_text_source_item_builds_direct_multi_char_runs() {
         CharPos0::new(2),
         RenderFaceRef::Inherit,
         StringSourceRootScope::Rooted(eval.owned_root_retainer()),
+        crate::display_source::LispStringInvisibility::capture(&snapshot, &eval),
     );
     let mut source_context = DisplaySourceContext::empty();
     let mut source_consumption = BufferSourceConsumptionState::new(0);
@@ -2636,6 +2642,7 @@ fn buffer_text_source_consumption_state_splits_persistent_text_run() {
         CharPos0::new(3),
         RenderFaceRef::Inherit,
         StringSourceRootScope::Rooted(eval.owned_root_retainer()),
+        crate::display_source::LispStringInvisibility::capture(&snapshot, &eval),
     );
     let mut source_context = DisplaySourceContext::empty();
     let mut source_consumption = BufferSourceConsumptionState::new(0);
@@ -3093,7 +3100,12 @@ fn buffer_text_line_break_render_request_emits_row_transition_and_syncs_position
         None,
         charpos,
         0,
-        StringSourceRootScope::Rooted(retainer),
+        StringSourceRootScope::Rooted(retainer.clone()),
+        crate::display_source::LispStringInvisibility::try_capture(
+            &snapshot,
+            &StringSourceRootScope::Rooted(retainer),
+        )
+        .unwrap(),
     );
 
     let continuation = BufferSourceLineBreakRenderRequest::new(
@@ -3274,6 +3286,7 @@ fn buffer_selective_display_tail_render_request_appends_marker_and_transitions_r
         charpos,
         0,
         StringSourceRootScope::Rooted(context.eval.owned_root_retainer()),
+        crate::display_source::LispStringInvisibility::capture(&snapshot, &context.eval),
     );
 
     let outcome = BufferSourceSelectiveDisplayTailRenderRequest::new(
@@ -3856,7 +3869,12 @@ fn buffer_text_special_overflow_render_request_wraps_then_keeps_prepared_append(
         None,
         charpos,
         0,
-        StringSourceRootScope::Rooted(retainer),
+        StringSourceRootScope::Rooted(retainer.clone()),
+        crate::display_source::LispStringInvisibility::try_capture(
+            &snapshot,
+            &StringSourceRootScope::Rooted(retainer),
+        )
+        .unwrap(),
     );
 
     let outcome = BufferSourceSpecialOverflowRenderRequest::new(
@@ -4100,7 +4118,7 @@ fn buffer_text_overflow_render_request_handles_character_wrap_transition() {
     let row_limit = context.row_limit;
     let table = FaceTable::new();
     let face_resolver = FaceResolver::new(&table, 0x00ffffff, 0x000000, 14.0, None);
-    let mut font_metrics: Option<FontMetricsService> = None;
+    let font_metrics: Option<FontMetricsService> = None;
     let mut cursor_info = CursorCaptureState::new();
     let mut face_ids = FrameFaceAttempt::for_test_with_next_id(1);
     context.builder.set_face_attempt(face_ids.clone());
@@ -4144,6 +4162,7 @@ fn buffer_text_overflow_render_request_handles_character_wrap_transition() {
         charpos,
         0,
         StringSourceRootScope::Rooted(context.eval.owned_root_retainer()),
+        crate::display_source::LispStringInvisibility::capture(&snapshot, &context.eval),
     );
 
     let outcome = BufferSourceOverflowRenderRequest::new(
@@ -5821,6 +5840,7 @@ fn append_rendered_display_row_fragment_to_text_row_and_emit_appends_glyphs_and_
             CharPos0::new(2),
             RenderFaceRef::FaceId(FaceId::new(7)),
             StringSourceRootScope::Rooted(eval.owned_root_retainer()),
+            crate::display_source::LispStringInvisibility::capture(buffer, &eval),
         );
         let mut renderer = DisplayRowRenderer::new(
             &mut font_metrics,
@@ -7254,6 +7274,7 @@ fn buffer_text_source_render_request_appends_plain_text_run_with_cursor_inside()
         charpos,
         0,
         StringSourceRootScope::Rooted(context.eval.owned_root_retainer()),
+        crate::display_source::LispStringInvisibility::capture(&snapshot, &context.eval),
     );
     let face_resolution_context = BufferSourceFaceResolutionContext::new(
         &snapshot,
@@ -7414,6 +7435,7 @@ fn buffer_text_source_render_request_keeps_space_run_whole_when_trailing_enabled
         charpos,
         0,
         StringSourceRootScope::Rooted(context.eval.owned_root_retainer()),
+        crate::display_source::LispStringInvisibility::capture(&snapshot, &context.eval),
     );
     let face_resolution_context = BufferSourceFaceResolutionContext::new(
         &snapshot,
@@ -7581,6 +7603,7 @@ fn buffer_text_source_render_request_keeps_space_run_whole_when_word_wrap_enable
         charpos,
         0,
         StringSourceRootScope::Rooted(context.eval.owned_root_retainer()),
+        crate::display_source::LispStringInvisibility::capture(&snapshot, &context.eval),
     );
     let face_resolution_context = BufferSourceFaceResolutionContext::new(
         &snapshot,
@@ -7750,6 +7773,7 @@ fn buffer_text_source_render_request_renders_fit_prefix_before_overflow() {
         charpos,
         0,
         StringSourceRootScope::Rooted(context.eval.owned_root_retainer()),
+        crate::display_source::LispStringInvisibility::capture(&snapshot, &context.eval),
     );
     let face_resolution_context = BufferSourceFaceResolutionContext::new(
         &snapshot,
@@ -13817,6 +13841,7 @@ fn display_property_live_render_outcome(
         charpos,
         0,
         StringSourceRootScope::Rooted(context.eval.owned_root_retainer()),
+        crate::display_source::LispStringInvisibility::capture(&snapshot, &context.eval),
     );
 
     let mut continued = Vec::new();

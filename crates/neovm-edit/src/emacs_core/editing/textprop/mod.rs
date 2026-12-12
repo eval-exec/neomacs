@@ -24,6 +24,7 @@ use crate::emacs_core::display_metrics::WindowId;
 use neovm_value::intern::SymId;
 use neovm_value::intern::WellKnown;
 use neovm_value::tagged::value::SymbolMode;
+use neovm_value::value::text_props::BorrowedIntervalPlist;
 use neovm_value::value::*;
 use std::collections::{HashMap, HashSet};
 use strum::IntoStaticStr;
@@ -410,6 +411,13 @@ impl DirectCharProperties {
         }
         found
     }
+
+    #[inline]
+    fn from_borrowed_plist(plist: BorrowedIntervalPlist<'_>, prop: Value) -> Self {
+        let (value, category) =
+            plist.get_eq_with_fallback(prop, Value::from_sym_id(category_sym_id()));
+        Self { value, category }
+    }
 }
 
 /// Resolve one GNU effective character property from what its property list
@@ -549,8 +557,20 @@ impl<'a> CharPropertyResolver<'a> {
     /// fallback.
     #[inline]
     #[doc(hidden)]
-    pub fn resolve_interval_plist(&self, plist: Value) -> Option<Value> {
-        let direct = DirectCharProperties::from_plist(plist, self.prop);
+    pub fn resolve_borrowed_interval_plist(
+        &self,
+        plist: BorrowedIntervalPlist<'_>,
+    ) -> Option<Value> {
+        let direct = DirectCharProperties::from_borrowed_plist(plist, self.prop);
+        self.resolve_interval_properties(direct, |name| plist.get_eq(name))
+    }
+
+    #[inline]
+    fn resolve_interval_properties(
+        &self,
+        direct: DirectCharProperties,
+        alias_get: impl FnMut(Value) -> Option<Value>,
+    ) -> Option<Value> {
         if let Some(value) = direct.value {
             return Some(value);
         }
@@ -561,13 +581,17 @@ impl<'a> CharPropertyResolver<'a> {
         if direct.category.is_none() && !self.aliases.is_cons() && self.default.is_none() {
             return None;
         }
-        self.resolve_fallbacks(direct, plist)
+        self.resolve_fallbacks(direct, alias_get)
     }
 
     /// The `category` / alias / `default-text-properties` tail, outlined so the
     /// common answer above stays inlinable into the scanners.
     #[inline(never)]
-    fn resolve_fallbacks(&self, direct: DirectCharProperties, plist: Value) -> Option<Value> {
+    fn resolve_fallbacks(
+        &self,
+        direct: DirectCharProperties,
+        alias_get: impl FnMut(Value) -> Option<Value>,
+    ) -> Option<Value> {
         let mut aliases = self.aliases;
         let alias_iter = std::iter::from_fn(move || {
             if !aliases.is_cons() {
@@ -586,7 +610,7 @@ impl<'a> CharPropertyResolver<'a> {
             },
             self.prop,
             alias_iter,
-            |name| plist_get_value(plist, name),
+            alias_get,
             self.default,
         )
     }
@@ -728,25 +752,15 @@ fn lookup_buffer_text_property_at_char_pos<'a, Vars: EditVariableRead<'a>>(
     // The widened get_local_map lookup (intervals.c:2191-2200) uses FullBuffer.
     let no_accessible_text = domain == BufferPropertyLookupDomain::Accessible
         && buf.accessible_emacs_byte_region().range().is_empty();
-    lookup_char_property_from_direct(
-        vars,
-        buffers,
-        |name| {
-            // A name no interval carries answers from the presence set
-            // without descending the interval tree, as the byte-position
-            // lookup below does.
-            if no_accessible_text
-                || buf.text_props_property_name_presence(name)
-                    == crate::buffer::text_props::PropertyNamePresence::DefinitelyAbsent
-            {
-                None
-            } else {
-                buf.text_props_get_property_at_char_pos(char_pos, name)
-            }
-        },
-        prop,
-        CharPropertyCarrier::Text,
-    )
+    buf.with_point_text_property_read(char_pos, |point| {
+        lookup_char_property_from_direct(
+            vars,
+            buffers,
+            |name| (!no_accessible_text).then(|| point.get(name)).flatten(),
+            prop,
+            CharPropertyCarrier::Text,
+        )
+    })
 }
 
 pub(crate) fn lookup_buffer_text_property<'a, Vars: EditVariableRead<'a>>(
@@ -772,21 +786,20 @@ pub(crate) fn lookup_buffer_text_property_at_emacs_byte_pos<'a, Vars: EditVariab
     byte_pos: EmacsBytePos,
     prop: Value,
 ) -> Value {
-    // Convert byte->char only if some queried name (prop or an alias) may
-    // actually be present: an absent name answers from the presence set
-    // without paying the anchored conversion.
+    // Resolve a cheap negative before converting bytes to characters.
+    // When the native index is uncertain, read the seated plist.
     let char_pos = std::cell::OnceCell::new();
     lookup_char_property_from_direct(
         vars,
         buffers,
         |name| {
-            if buf.text_props_property_name_presence(name)
-                == crate::buffer::text_props::PropertyNamePresence::DefinitelyAbsent
-            {
+            if buf.text_props_can_prove_name_absent_without_plist_read(name) {
                 return None;
             }
             let pos = *char_pos.get_or_init(|| buf.emacs_byte_pos_to_char_pos_clamped(byte_pos));
-            buf.text_props_get_property_at_char_pos(pos, name)
+            buf.with_interval_plist_at_char_pos(pos, |plist| {
+                plist.and_then(|plist| plist.get_eq(name))
+            })
         },
         prop,
         CharPropertyCarrier::Text,
@@ -1376,7 +1389,7 @@ pub fn verify_text_read_only_emacs_byte_range_in_state<'a, Vars: EditVariableRea
     .filter(|value| value.is_cons())
     .and_then(|defaults| plist_get_value(defaults, read_only_sym));
     buf.text_props_try_for_each_interval_plist_in_emacs_byte_range(byte_range, |_range, plist| {
-        let direct = DirectCharProperties::from_plist(plist, read_only_sym);
+        let direct = DirectCharProperties::from_borrowed_plist(plist, read_only_sym);
         let mut alias_tail = read_only_aliases;
         let alias_iter = std::iter::from_fn(move || {
             if !alias_tail.is_cons() {
@@ -1397,7 +1410,7 @@ pub fn verify_text_read_only_emacs_byte_range_in_state<'a, Vars: EditVariableRea
             },
             read_only_sym,
             alias_iter,
-            |name| plist_get_value(plist, name),
+            |name| plist.get_eq(name),
             read_only_default,
         )
         .unwrap_or(Value::NIL);
@@ -1405,7 +1418,7 @@ pub fn verify_text_read_only_emacs_byte_range_in_state<'a, Vars: EditVariableRea
             return Ok::<(), Flow>(());
         }
         // INTERVAL_EXPRESSLY_WRITABLE_P (intervals.h:217).
-        let express_inhibit = plist_get_value(plist, inhibit_sym).unwrap_or(Value::NIL);
+        let express_inhibit = plist.get_eq(inhibit_sym).unwrap_or(Value::NIL);
         if !express_inhibit.is_nil() {
             return Ok(());
         }
@@ -3227,7 +3240,7 @@ pub fn builtin_text_properties_at_in_buffers(
             return Ok(Value::NIL);
         }
         if let Some(table) = borrow_string_text_properties_table_for_value(str_val) {
-            return Ok(table.get_properties_plist_value_at_char_pos(char_pos));
+            return Ok(table.expose_properties_plist_at_char_pos(char_pos));
         }
         return Ok(Value::NIL);
     }
@@ -3243,7 +3256,7 @@ pub fn builtin_text_properties_at_in_buffers(
     {
         return Ok(Value::NIL);
     }
-    Ok(buf.text_props_get_properties_plist_value_at_emacs_byte_pos(byte_pos))
+    Ok(buf.expose_text_properties_plist_at_emacs_byte_pos(byte_pos))
 }
 
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
@@ -3644,15 +3657,24 @@ fn walk_single_property_change<T, W>(
 ) -> SinglePropertyWalk
 where
     T: Fn(CharPos0) -> i64,
-    W: FnOnce(CharPos0, &mut dyn FnMut(CharPos0, CharPos0, Value) -> bool),
+    W: FnOnce(CharPos0, &mut dyn FnMut(CharPos0, CharPos0, BorrowedIntervalPlist<'_>) -> bool),
 {
-    let resolve = |plist: Value| resolver.resolve_interval_plist(plist).unwrap_or(Value::NIL);
+    let resolve = |plist: Option<BorrowedIntervalPlist<'_>>| {
+        match plist {
+            Some(plist) => resolver.resolve_borrowed_interval_plist(plist),
+            None => resolver.resolve_interval_properties(DirectCharProperties::default(), |_| None),
+        }
+        .unwrap_or(Value::NIL)
+    };
     let mut here_val: Option<Value> = None;
     let mut last_end = start_pos;
     let mut outcome: Option<SinglePropertyWalk> = None;
     // Compare the interval starting at `start` against `here_val`; `Some`
     // ends the walk.
-    let step = |start: CharPos0, plist: Value, here_val: Value| -> Option<SinglePropertyWalk> {
+    let step = |start: CharPos0,
+                plist: Option<BorrowedIntervalPlist<'_>>,
+                here_val: Value|
+     -> Option<SinglePropertyWalk> {
         let lisp_pos = to_elisp(start);
         if limit.is_some_and(|lim| lisp_pos >= lim) || start >= object_end {
             return Some(SinglePropertyWalk::Exhausted);
@@ -3663,10 +3685,10 @@ where
         last_end = end;
         match here_val {
             None => {
-                here_val = Some(resolve(plist));
+                here_val = Some(resolve(Some(plist)));
                 true
             }
-            Some(current) => match step(start, plist, current) {
+            Some(current) => match step(start, Some(plist), current) {
                 Some(result) => {
                     outcome = Some(result);
                     false
@@ -3680,7 +3702,7 @@ where
     }
     match here_val {
         Some(current) if last_end < object_end => {
-            step(last_end, Value::NIL, current).unwrap_or(SinglePropertyWalk::Exhausted)
+            step(last_end, None, current).unwrap_or(SinglePropertyWalk::Exhausted)
         }
         _ => SinglePropertyWalk::Exhausted,
     }

@@ -147,6 +147,11 @@ impl ObservationWorld {
             let _cold = idle_cold(self)?;
             // Exactly the canonical heap owner and the installed TLS owner.
             exclusive_refs(self, RefOwners::HeapAndTls)?;
+            // Stamps stored in Lisp objects can outlive the owner census.
+            // Revoke them before execution leaves their original journal.
+            self.0
+                .journal_id
+                .set(NEXT_JOURNAL_ID.fetch_add(1, Ordering::Relaxed));
             let departing = std::mem::replace(&mut *owner, arriving);
             slot.store.set(placeholder.root());
             ACTIVE.with(|active| active.set(ActiveFlag::Inactive));

@@ -10,6 +10,11 @@ pub(crate) use core_text_calls::CoreTextFaceCache;
 #[cfg(test)]
 pub(crate) use core_text_calls::exact_coretext_face_opens;
 #[cfg(test)]
+pub(crate) use core_text_calls::{
+    candidate_enumerations_for_test, family_font_enumerations_for_test,
+    reset_font_enumerations_for_test,
+};
+#[cfg(test)]
 mod test_registration;
 #[cfg(test)]
 pub(crate) use test_registration::ProcessFontRegistration;
@@ -18,8 +23,9 @@ use super::native_asset_cache::NativeFontAssetCache;
 use super::{
     CoreTextCoverageBitmap, FontBackend, FontCandidate, FontCandidateQuery, FontCandidateScope,
     FontFamilyName, PlatformFontCandidate, PlatformFontCandidateLocator, PlatformFontDesignMetrics,
-    PlatformFontMatch, PlatformFontMetadata,
+    PlatformFontMatch, PlatformFontMetadata, RequiredFontCoverage,
 };
+use crate::lru_cache::BoundedLruCache;
 use neomacs_display_protocol::font::{FontBackendKind, ResolvedFontIdentity};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -29,6 +35,157 @@ use std::sync::{Arc, Mutex};
 /// the exact file/face/PostScript identity and does not depend on variation
 /// coordinates.
 type CoreTextCoverageKey = (Option<String>, u32, Option<String>);
+
+const MAX_ANY_CANDIDATE_CACHE_ENTRIES: usize = 256;
+const MAX_CANDIDATE_CACHE_ENTRIES: usize = 2048;
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(super) enum CandidateScopeKey {
+    Family(String),
+    All,
+    NativeFallback { base_family: String },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(super) enum CandidateRequiredKey {
+    Any,
+    Character(char),
+    Text(String),
+}
+
+impl CandidateRequiredKey {
+    pub(super) fn chars(&self) -> impl Iterator<Item = char> + '_ {
+        enum RequiredKeyChars<'a> {
+            Character(Option<char>),
+            Text(std::str::Chars<'a>),
+        }
+        impl Iterator for RequiredKeyChars<'_> {
+            type Item = char;
+            fn next(&mut self) -> Option<Self::Item> {
+                match self {
+                    Self::Character(ch) => ch.take(),
+                    Self::Text(chars) => chars.next(),
+                }
+            }
+        }
+        let chars = match self {
+            Self::Any => None,
+            Self::Character(ch) => Some(RequiredKeyChars::Character(Some(*ch))),
+            Self::Text(text) => Some(RequiredKeyChars::Text(text.chars())),
+        };
+        chars.into_iter().flatten()
+    }
+}
+
+/// Owned key for the built-candidate cache and CoreText enumeration leaf.
+/// `FontCandidateQuery` carries layout/scoring fields (`requested_weight`,
+/// `requested_slant`, `requested_width`, `direction`) that CoreText enumeration
+/// never reads; passing this narrower key directly into `core_text_calls`
+/// guarantees by construction that enumeration cannot depend on unkeyed fields.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(super) struct CandidateQueryKey {
+    pub(super) scope: CandidateScopeKey,
+    pub(super) required: CandidateRequiredKey,
+    pub(super) charset_ranges: Vec<(u32, u32)>,
+    pub(super) languages: Vec<String>,
+}
+
+impl CandidateQueryKey {
+    fn of(query: &FontCandidateQuery) -> Self {
+        // Destructure all fields so any future `FontCandidateQuery` field
+        // addition requires an explicit decision here.
+        let FontCandidateQuery {
+            scope,
+            required,
+            charset_ranges,
+            languages,
+            requested_weight: _,
+            requested_slant: _,
+            requested_width: _,
+            direction: _,
+        } = query;
+        let scope = match scope {
+            FontCandidateScope::Family(family) => {
+                CandidateScopeKey::Family(family.as_str().to_owned())
+            }
+            FontCandidateScope::All => CandidateScopeKey::All,
+            FontCandidateScope::NativeFallback { base_family } => {
+                CandidateScopeKey::NativeFallback {
+                    base_family: base_family.as_str().to_owned(),
+                }
+            }
+        };
+        Self {
+            scope,
+            required: match required {
+                RequiredFontCoverage::Any => CandidateRequiredKey::Any,
+                RequiredFontCoverage::Character(ch) => CandidateRequiredKey::Character(*ch),
+                RequiredFontCoverage::Text(text) => {
+                    CandidateRequiredKey::Text(text.as_str().to_owned())
+                }
+            },
+            charset_ranges: charset_ranges.clone(),
+            languages: languages.clone(),
+        }
+    }
+
+    pub(super) fn languages_are_satisfied_by(
+        &self,
+        mut supports: impl FnMut(&str) -> bool,
+    ) -> bool {
+        self.languages.is_empty() || self.languages.iter().any(|language| supports(language))
+    }
+}
+
+/// Generation-scoped cache for built CoreText candidate slices.
+///
+/// Whole-catalog / face-policy (`RequiredFontCoverage::Any`) entries are
+/// bounded independently (`MAX_ANY_CANDIDATE_CACHE_ENTRIES`) from high-churn
+/// per-character fallback queries (`MAX_CANDIDATE_CACHE_ENTRIES`), both using
+/// O(1) LRU eviction via [`BoundedLruCache`], so per-character churn cannot
+/// displace expensive `Any` entries while synthetic language lists remain
+/// bounded.
+#[derive(Debug)]
+struct CandidateCache {
+    any: BoundedLruCache<CandidateQueryKey, Arc<[FontCandidate]>>,
+    specific: BoundedLruCache<CandidateQueryKey, Arc<[FontCandidate]>>,
+}
+
+impl Default for CandidateCache {
+    fn default() -> Self {
+        Self {
+            any: BoundedLruCache::new(MAX_ANY_CANDIDATE_CACHE_ENTRIES),
+            specific: BoundedLruCache::new(MAX_CANDIDATE_CACHE_ENTRIES),
+        }
+    }
+}
+
+impl CandidateCache {
+    fn get(&mut self, key: &CandidateQueryKey) -> Option<&Arc<[FontCandidate]>> {
+        match key.required {
+            CandidateRequiredKey::Any => self.any.get(key),
+            CandidateRequiredKey::Character(_) | CandidateRequiredKey::Text(_) => {
+                self.specific.get(key)
+            }
+        }
+    }
+
+    fn insert(&mut self, key: CandidateQueryKey, value: Arc<[FontCandidate]>) {
+        match key.required {
+            CandidateRequiredKey::Any => {
+                self.any.insert(key, value);
+            }
+            CandidateRequiredKey::Character(_) | CandidateRequiredKey::Text(_) => {
+                self.specific.insert(key, value);
+            }
+        }
+    }
+
+    fn clear(&mut self) {
+        self.any.clear();
+        self.specific.clear();
+    }
+}
 
 /// Cached face-index table for a local font file read by `CoreTextBackend`.
 ///
@@ -55,6 +212,20 @@ pub struct CoreTextBackend {
     /// Per-backend base candidate lists for named-family queries (independent
     /// of the requested character), cleared on every catalog generation bump.
     family_candidates: Mutex<HashMap<(String, Vec<String>), Vec<FontCandidate>>>,
+    /// `family_prefers_monospace` answers keyed by the family as queried;
+    /// computing one costs a CoreText family enumeration (an XPC round trip
+    /// to the font daemon), so it must not run per resolved character.
+    /// Cleared on every catalog generation bump.
+    monospace_families: Mutex<HashMap<String, bool>>,
+    /// Built candidate slices keyed by the narrower query fields that CoreText
+    /// enumeration reads (`CandidateQueryKey`: scope, required coverage,
+    /// charset ranges, languages). Only unfiltered (`identity == None`)
+    /// enumerations are stored: `Any` entries are bounded at
+    /// `MAX_ANY_CANDIDATE_CACHE_ENTRIES` and `Character`/`Text` entries at
+    /// `MAX_CANDIDATE_CACHE_ENTRIES` via independent LRU caches. Identity
+    /// queries filter a cached `Arc<[FontCandidate]>` on hit and keep the
+    /// prefilter path on miss. Cleared on every catalog generation bump.
+    candidate_cache: Mutex<CandidateCache>,
 }
 
 impl FontBackend for CoreTextBackend {
@@ -74,7 +245,21 @@ impl FontBackend for CoreTextBackend {
     }
 
     fn family_prefers_monospace(&self, family: &str) -> bool {
-        core_text_calls::family_prefers_monospace(&self.resolve_family(family))
+        if let Some(cached) = self
+            .monospace_families
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(family)
+            .copied()
+        {
+            return cached;
+        }
+        let value = core_text_calls::family_prefers_monospace(&self.resolve_family(family));
+        self.monospace_families
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(family.to_owned(), value);
+        value
     }
 
     fn list_candidates(&self, query: &FontCandidateQuery) -> Vec<FontCandidate> {
@@ -160,6 +345,14 @@ impl FontBackend for CoreTextBackend {
             .get_mut()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .clear();
+        self.monospace_families
+            .get_mut()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clear();
+        self.candidate_cache
+            .get_mut()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clear();
     }
 
     fn poll_catalog_change(&mut self) -> crate::font::catalog::FontCatalogChange {
@@ -221,15 +414,11 @@ impl CoreTextBackend {
         {
             return cached;
         }
-        let base_query = FontCandidateQuery {
-            scope: FontCandidateScope::Family(family.clone()),
-            required: super::RequiredFontCoverage::Any,
+        let base_query = CandidateQueryKey {
+            scope: CandidateScopeKey::Family(family.as_str().to_owned()),
+            required: CandidateRequiredKey::Any,
             charset_ranges: Vec::new(),
             languages: languages.to_vec(),
-            requested_weight: 400,
-            requested_slant: neovm_core::face::FontSlant::Normal,
-            requested_width: neovm_core::face::FontWidth::Normal,
-            direction: super::TextDirection::LeftToRight,
         };
         let mut candidates = Vec::new();
         let mut coverage_entries = Vec::new();
@@ -265,7 +454,7 @@ impl CoreTextBackend {
         &self,
         query: &FontCandidateQuery,
     ) -> Vec<FontCandidate> {
-        self.candidates_for_identity(query, None)
+        self.enumerate_candidates(&CandidateQueryKey::of(query), None)
     }
 
     fn build_font_candidate(&self, candidate: core_text_calls::Candidate) -> Option<FontCandidate> {
@@ -318,6 +507,21 @@ impl CoreTextBackend {
         Some(FontCandidate { matched })
     }
 
+    fn enumerate_candidates(
+        &self,
+        key: &CandidateQueryKey,
+        identity: Option<&ResolvedFontIdentity>,
+    ) -> Vec<FontCandidate> {
+        core_text_calls::candidates(key)
+            .into_iter()
+            .filter(|candidate| {
+                identity
+                    .is_none_or(|identity| Self::candidate_may_match_identity(candidate, identity))
+            })
+            .filter_map(|candidate| self.build_font_candidate(candidate))
+            .collect()
+    }
+
     /// Enumerate candidates that can produce the requested stable key before
     /// opening font files. PostScript metadata on the caller's identity is not
     /// authoritative: fontdb and CoreText can name the same file differently.
@@ -326,14 +530,33 @@ impl CoreTextBackend {
         query: &FontCandidateQuery,
         identity: Option<&ResolvedFontIdentity>,
     ) -> Vec<FontCandidate> {
-        core_text_calls::candidates(query)
-            .into_iter()
-            .filter(|candidate| {
-                identity
-                    .is_none_or(|identity| Self::candidate_may_match_identity(candidate, identity))
-            })
-            .filter_map(|candidate| self.build_font_candidate(candidate))
-            .collect()
+        let key = CandidateQueryKey::of(query);
+        let cached = {
+            let mut cache = self
+                .candidate_cache
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            cache.get(&key).cloned()
+        };
+        if let Some(cached) = cached {
+            return match identity {
+                None => cached.to_vec(),
+                Some(identity) => cached
+                    .iter()
+                    .filter(|candidate| candidate.matched.identity == *identity)
+                    .cloned()
+                    .collect(),
+            };
+        }
+        let candidates = self.enumerate_candidates(&key, identity);
+        if identity.is_none() {
+            let shared: Arc<[FontCandidate]> = Arc::from(candidates.as_slice());
+            self.candidate_cache
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .insert(key, shared);
+        }
+        candidates
     }
 
     /// Conservatively retain every candidate that could have the same stable

@@ -28,7 +28,7 @@ use crate::buffer_source::text_source::BufferTextSourceCursor;
 use crate::display_item::RenderFaceRef;
 use crate::display_source::{
     DisplayNonTextAreaEmission, DisplaySourceContext, DisplaySourceResumeCursor,
-    DisplaySourceTextPosition,
+    DisplaySourceTextPosition, LispStringInvisibility,
 };
 use crate::display_source_resolver::{
     DisplaySourcePropertyResolver, DisplaySourceResolveState, PendingDisplaySourceFace,
@@ -102,6 +102,7 @@ impl<'request, B: LayoutBufferView> BufferElementProducer<'request, B> {
             start_charpos,
             text_start_byte,
             crate::string_property_snapshot::StringSourceRootScope::CallbackFree,
+            LispStringInvisibility::capture_without_callbacks(buffer),
         )
     }
 
@@ -112,6 +113,7 @@ impl<'request, B: LayoutBufferView> BufferElementProducer<'request, B> {
         start_charpos: i64,
         text_start_byte: usize,
         string_roots: crate::string_property_snapshot::StringSourceRootScope,
+        string_invisibility: LispStringInvisibility,
     ) -> Self {
         Self::new_for_window_range(
             buffer_id,
@@ -121,11 +123,13 @@ impl<'request, B: LayoutBufferView> BufferElementProducer<'request, B> {
             CharPos0::new(usize::MAX),
             text_start_byte,
             string_roots,
+            string_invisibility,
         )
     }
 
     /// Bound acquisition before a text run can allocate its source payload.
     /// Reaching this boundary is exhaustion, not an artificial row break.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn new_for_window_range(
         buffer_id: BufferId,
         buffer: &'request B,
@@ -134,6 +138,7 @@ impl<'request, B: LayoutBufferView> BufferElementProducer<'request, B> {
         end: CharPos0,
         text_start_byte: usize,
         string_roots: crate::string_property_snapshot::StringSourceRootScope,
+        string_invisibility: LispStringInvisibility,
     ) -> Self {
         Self {
             source_cursor: BufferTextSourceCursor::new_for_window(
@@ -144,6 +149,7 @@ impl<'request, B: LayoutBufferView> BufferElementProducer<'request, B> {
                 end,
                 RenderFaceRef::Inherit,
                 string_roots,
+                string_invisibility,
             ),
             source_resolve_state: DisplaySourceResolveState::default(),
             source_consumption: BufferSourceConsumptionState::new(text_start_byte),
@@ -153,6 +159,7 @@ impl<'request, B: LayoutBufferView> BufferElementProducer<'request, B> {
     /// Limit ordinary text-run allocation without changing GNU's semantic ZV
     /// or splitting complete composition/display elements. This allowance is
     /// owned by one exclusive source attempt and carries no shared Lisp state.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn new_for_window_acquisition(
         buffer_id: BufferId,
         buffer: &'request B,
@@ -161,6 +168,7 @@ impl<'request, B: LayoutBufferView> BufferElementProducer<'request, B> {
         acquisition_end: CharPos0,
         text_start_byte: usize,
         string_roots: crate::string_property_snapshot::StringSourceRootScope,
+        string_invisibility: LispStringInvisibility,
     ) -> Self {
         let mut producer = Self::new_for_window_range(
             buffer_id,
@@ -170,6 +178,7 @@ impl<'request, B: LayoutBufferView> BufferElementProducer<'request, B> {
             CharPos0::new(usize::MAX),
             text_start_byte,
             string_roots,
+            string_invisibility,
         );
         producer
             .source_cursor

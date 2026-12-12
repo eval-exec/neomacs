@@ -1,5 +1,3 @@
-use crate::emacs_core::eval::Context;
-
 #[test]
 fn absent_plist_removal_preserves_string_intervals() {
     crate::test_utils::init_test_tracing();

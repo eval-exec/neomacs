@@ -1587,7 +1587,9 @@ fn glyph_code_char(glyph: Value) -> Option<char> {
 /// The active display table for a buffer: `buffer-display-table`, else
 /// `standard-display-table` (GNU `disp_char_vector`'s `dp` argument selection).
 /// Per-window display tables are not yet wired into the layout buffer view.
-fn active_buffer_display_table<B: LayoutBufferView + ?Sized>(buffer: &B) -> Option<Value> {
+pub(crate) fn active_buffer_display_table<B: LayoutBufferView + ?Sized>(
+    buffer: &B,
+) -> Option<Value> {
     buffer_local_value(buffer, LayoutVar::BufferDisplayTable)
         .filter(|v| !v.is_nil())
         .or_else(|| buffer_local_value(buffer, LayoutVar::StandardDisplayTable))
@@ -2040,7 +2042,10 @@ pub(crate) fn buffer_glyphless_char_display<B: LayoutBufferView + ?Sized>(
 pub(crate) fn buffer_invisible_ellipsis_text<B: LayoutBufferView + ?Sized>(
     buffer: &B,
 ) -> Option<String> {
-    let table = active_buffer_display_table(buffer)?;
+    invisible_ellipsis_text(active_buffer_display_table(buffer)?)
+}
+
+pub(crate) fn invisible_ellipsis_text(table: Value) -> Option<String> {
     let slot = table
         .as_char_table_obj()?
         .extras

@@ -918,7 +918,7 @@ pub fn pin_string_immovable(value: TaggedValue) -> bool {
 /// mutation; journaling it advances `LispCollectionRevision` on the
 /// canonical empty string.
 #[inline]
-pub fn clear_string_intervals(value: TaggedValue) -> bool {
+pub(crate) fn clear_string_intervals(value: TaggedValue) -> bool {
     if !value.is_string() {
         return false;
     }

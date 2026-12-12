@@ -9,7 +9,7 @@
 
 use super::*;
 use crate::emacs_core::Context;
-use neovm_value::intern::{NIL_SYM_ID, SymId, T_SYM_ID, intern};
+use neovm_value::intern::{NIL_SYM_ID, SymId, intern};
 use neovm_value::value::Value;
 
 #[test]

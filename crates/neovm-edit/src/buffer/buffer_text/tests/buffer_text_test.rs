@@ -3,12 +3,17 @@ use std::str::FromStr;
 #[doc(hidden)]
 use crate::buffer::text::{ImplementedBufferTextBackendKind, TextBackendDebugLayout};
 use crate::buffer::{
-    BufferTextBackendKind, CharLen, CharPos0, CharRange, EmacsByteLen, EmacsBytePos,
-    EmacsByteRange, TextEditRange, TextExtent, TextMetrics,
+    Buffer, BufferId, BufferManager, BufferTextBackendKind, CharLen, CharPos0, CharRange,
+    EmacsByteLen, EmacsBytePos, EmacsByteRange, SavedPointBeforeCommand, TextEditRange, TextExtent,
+    TextMetrics,
 };
+use crate::emacs_core::edit_host::EditVariableRead;
+use crate::emacs_core::textprop::CharPropertyResolver;
+use neovm_value::intern::SymId;
+use neovm_value::symbol::Obarray;
 use neovm_value::value::Value;
 
-use super::BufferText;
+use super::{BufferText, SYNTAX_CHAR_RUN_MEMO_KEY_READS};
 
 #[path = "reverse_scan_test.rs"]
 mod reverse_scan_test;
@@ -55,6 +60,158 @@ fn delete_emacs_byte_range(text: &mut BufferText, range: EmacsByteRange) {
     }
     let edit_range = text.edit_range_for_emacs_byte_range(range);
     text.delete_measured_range(edit_range);
+}
+
+#[derive(Clone, Copy)]
+struct EmptyVariables<'a>(&'a Obarray);
+
+impl<'a> EditVariableRead<'a> for EmptyVariables<'a> {
+    fn obarray(self) -> &'a Obarray {
+        self.0
+    }
+
+    fn value(self, _: SymId) -> Option<Value> {
+        None
+    }
+
+    fn value_by_name(self, _: &str) -> Option<Value> {
+        None
+    }
+
+    fn value_in_buffer(self, _: Option<&Buffer>, _: SymId) -> Option<Value> {
+        None
+    }
+
+    fn value_or_nil(self, _: SymId) -> Value {
+        Value::NIL
+    }
+}
+
+#[test]
+fn ordinary_syntax_refill_reads_one_memo_key_per_query() {
+    crate::test_utils::init_test_tracing();
+    let obarray = Obarray::new();
+    let buffers = BufferManager::new();
+    let syntax = Value::symbol("syntax-table");
+    let resolver = CharPropertyResolver::snapshot(EmptyVariables(&obarray), &buffers, syntax);
+    let mut buffer = Buffer::new(
+        BufferId(1),
+        Value::string("ordinary-syntax"),
+        SavedPointBeforeCommand::new_editor_global(),
+    );
+    buffer.insert("éabcde");
+    let byte_end = buffer.char_pos_to_emacs_byte_pos_clamped(CharPos0::new(3));
+    assert!(byte_end.get() > 3, "the byte and char runs differ");
+    assert!(buffer.text_props_put_property_in_emacs_byte_range(
+        EmacsByteRange::new(EmacsBytePos::ZERO, byte_end),
+        syntax,
+        Value::T,
+    ));
+
+    SYNTAX_CHAR_RUN_MEMO_KEY_READS.set(0);
+    let char_reads = [1, 2].map(|pos| {
+        assert_eq!(
+            buffer.resolve_syntax_char_run(pos, &resolver),
+            (0, 3, Some(Value::T))
+        );
+        SYNTAX_CHAR_RUN_MEMO_KEY_READS.replace(0)
+    });
+    let bytes = [1, 2].map(|pos| buffer.char_pos_to_emacs_byte_pos_clamped(CharPos0::new(pos)));
+    let byte_reads = bytes.map(|pos| {
+        assert_eq!(
+            buffer.resolve_syntax_byte_run(pos, &resolver),
+            (0, byte_end.get(), Some(Value::T)),
+        );
+        SYNTAX_CHAR_RUN_MEMO_KEY_READS.replace(0)
+    });
+
+    // Publication from a native sibling must invalidate both warmed memos.
+    let sibling = buffer.text_props_snapshot();
+    let live = sibling.expose_properties_plist_at_char_pos(CharPos0::ZERO);
+    let updated = Value::fixnum(11);
+    live.cons_cdr().set_car(updated);
+    assert_eq!(
+        buffer.resolve_syntax_char_run(1, &resolver),
+        (0, 3, Some(updated))
+    );
+    assert_eq!(
+        buffer.resolve_syntax_byte_run(bytes[0], &resolver),
+        (0, byte_end.get(), Some(updated)),
+    );
+
+    assert_eq!([char_reads, byte_reads], [[1, 1], [1, 1]]);
+}
+
+#[test]
+fn exposed_syntax_run_memo_reuses_the_free_span_between_indexed_fences() {
+    crate::test_utils::init_test_tracing();
+    let obarray = Obarray::new();
+    let buffers = BufferManager::new();
+    let face = Value::symbol("face");
+    let syntax = Value::symbol("syntax-table");
+    let resolver = CharPropertyResolver::snapshot(EmptyVariables(&obarray), &buffers, syntax);
+    let mut buffer = Buffer::new(
+        BufferId(1),
+        Value::string("neutral-syntax"),
+        SavedPointBeforeCommand::new_editor_global(),
+    );
+    buffer.insert("abcdefghijkl");
+    buffer.text_props_put_property_in_emacs_byte_range(emacs_byte_range(0, 1), syntax, Value::T);
+    buffer.text_props_put_property_in_emacs_byte_range(emacs_byte_range(2, 4), face, Value::T);
+    buffer.text_props_put_property_in_emacs_byte_range(emacs_byte_range(7, 9), syntax, Value::T);
+    let live = buffer.expose_text_properties_plist_at_emacs_byte_pos(emacs_byte_pos(3));
+    let range = CharRange::from_usize(1, 7);
+    let memo_cursor = || {
+        buffer
+            .text
+            .storage
+            .borrow()
+            .syntax_char_run_memo_cursor
+            .get()
+    };
+
+    SYNTAX_CHAR_RUN_MEMO_KEY_READS.with(|reads| reads.set(0));
+    {
+        let scan = buffer
+            .direct_syntax_scan(&resolver, CharRange::from_usize(1, 9))
+            .unwrap();
+        assert_eq!(scan.resolve_at(3), (1, 7, None));
+        assert_eq!(scan.resolve_at(1), (1, 7, None));
+        assert_eq!(scan.resolve_at(7), (7, 9, Some(Value::T)));
+    }
+    assert_eq!(memo_cursor(), 2);
+    assert_eq!(
+        SYNTAX_CHAR_RUN_MEMO_KEY_READS.with(std::cell::Cell::get),
+        1,
+        "one neutral scan should read the memo key once"
+    );
+
+    for position in [3, 1] {
+        let scan = buffer.direct_syntax_scan(&resolver, range).unwrap();
+        assert_eq!(scan.resolve_at(position), (1, 7, None));
+        assert_eq!(
+            memo_cursor(),
+            2,
+            "a fresh neutral scan should reuse the run"
+        );
+    }
+
+    live.set_car(syntax);
+    assert!(buffer.direct_syntax_scan(&resolver, range).is_none());
+    assert_eq!(
+        buffer.resolve_syntax_char_run(3, &resolver),
+        (2, 4, Some(Value::T))
+    );
+
+    live.set_car(face);
+    let scan = buffer.direct_syntax_scan(&resolver, range).unwrap();
+    assert_eq!(scan.resolve_at(3), (1, 7, None));
+    assert_eq!(memo_cursor(), 2);
+
+    let left_fence = buffer
+        .direct_syntax_scan(&resolver, CharRange::from_usize(0, 1))
+        .unwrap();
+    assert_eq!(left_fence.resolve_at(0), (0, 1, Some(Value::T)));
 }
 
 #[test]

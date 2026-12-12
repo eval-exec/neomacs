@@ -902,7 +902,7 @@ fn font_metrics_match_selected_font_face_table_metrics() {
 #[test]
 fn font_metrics_match_the_selected_core_text_face() {
     use crate::font::resolver::FontEntityQuery;
-    use crate::font_backend::{CoreTextBackend, ProcessFontRegistration};
+    use crate::font_backend::{CoreTextBackend, FontBackend, ProcessFontRegistration};
     let path = neomacs_test_fonts::hack_italic_3_003();
     let bytes = std::fs::read(path).expect("pinned Hack Italic bytes");
     let face = ttf_parser::Face::parse(&bytes, 0).expect("pinned Hack Italic face");
@@ -945,8 +945,8 @@ fn font_metrics_match_the_selected_core_text_face() {
             .unwrap(),
         path.canonicalize().unwrap()
     );
-    let expected = matched
-        .pixel_metrics(font_size)
+    let expected = crate::font_backend::CoreTextBackend::default()
+        .cell_metrics(&matched, font_size)
         .expect("CoreText selected-face metrics");
 
     let actual = svc.font_metrics(&family, weight, italic, font_size);
@@ -4844,7 +4844,7 @@ fn worker_frame_switch_keeps_the_main_fallback_order() {
     // The worker service is rebuilt from this catalog, so the primary receipt
     // has to be that catalog's DejaVu Sans. A stand-in backend would fail the
     // receipt check and never reach the order map.
-    let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let eval = neovm_core::emacs_core::eval_hook_installers::new_context();
     let mut main = make_svc();
     assert!(
         main.synchronize_symbol_font_policy(true, None).changed(),
@@ -4957,7 +4957,7 @@ fn worker_epoch_churn_past_the_query_cap_keeps_the_moved_front() {
     use crate::display_row::face_state::DisplayRowFace;
     use crate::row_layout::font_measurement::{FontMeasurementSnapshot, WorkerFontMeasurements};
 
-    let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let eval = neovm_core::emacs_core::eval_hook_installers::new_context();
     let mut main = make_svc();
     assert!(main.synchronize_symbol_font_policy(true, None).changed());
     let mut face = DisplayRowFace::from_resolved(
@@ -5027,7 +5027,7 @@ fn worker_epoch_advance_prunes_its_own_fontset_caches() {
     // Main records the epoch before the worker exists. The worker's snapshot
     // therefore never advances the process mark, and its own caches still
     // have to drop the epoch it just left.
-    let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let eval = neovm_core::emacs_core::eval_hook_installers::new_context();
     let mut main = make_svc();
     assert!(main.synchronize_symbol_font_policy(true, None).changed());
     let mut face = DisplayRowFace::from_resolved(

@@ -1,23 +1,14 @@
 //! Tests of the existence DFA (P3.3): the NFA over the rewind view (C2).
 
 use super::*;
-use std::cell::Cell;
 
-use rustc_hash::FxHashMap;
-use smallvec::SmallVec;
-use std::cell::{RefCell, RefMut};
-
-use neovm_eval::emacs_core::eval::Context;
-use neovm_text::emacs_core::regex::*;
 use neovm_text::emacs_core::regex_emacs::CompiledPattern;
 use neovm_text::emacs_core::regex_emacs::SyntaxLookup;
 use neovm_text::emacs_core::regex_emacs::dfa::UNKNOWN;
 use neovm_text::test_support::authority::{enable_dfa_stats_for_test, reset_dfa_stats};
 use neovm_value::emacs_char;
 
-use neovm_text::emacs_core::regex_emacs::{
-    DefaultSyntaxLookup, fail_stack_push_sites, re_match, regex_compile,
-};
+use neovm_text::emacs_core::regex_emacs::{DefaultSyntaxLookup, re_match, regex_compile};
 
 use neovm_text::emacs_core::regex_emacs::{
     CaseTranslation, LookupClassKey, SyntaxCacheKey, match_anychar_at, match_categoryspec_at,

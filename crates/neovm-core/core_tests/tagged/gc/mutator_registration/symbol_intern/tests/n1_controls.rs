@@ -2,7 +2,6 @@
 //! The body takes a real reader lease, then the shared symbol-intern fixture
 //! retires the owner through the current retry helper and finishes the era.
 use super::fixture::{Query, fixture};
-use super::*;
 use crate::tagged::gc::PlainSymbolBacking;
 
 #[test]

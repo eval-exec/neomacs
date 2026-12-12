@@ -13,7 +13,7 @@ fn anchor() -> EventTime {
 #[test]
 fn fresh_clock_reads_zero_and_is_paused() {
     let start = anchor();
-    let mut clock = MediaClock::new();
+    let clock = MediaClock::new();
     assert!(clock.is_paused());
     assert_eq!(
         clock.document_time(start.plus(Duration::from_secs(10))),

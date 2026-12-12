@@ -23,7 +23,9 @@ use crate::display_row::source_render::TextRowSourceRenderState;
 use crate::display_row::walk_state::{
     HorizontalScrollSkipState, InvisibleTextScanCheckpoint, LineNumberRenderState,
 };
-use crate::display_source::{DisplaySourceResumeCursor, DisplaySourceTextPosition};
+use crate::display_source::{
+    DisplaySourceResumeCursor, DisplaySourceTextPosition, LispStringInvisibility,
+};
 use crate::display_source_item_append::DisplaySourceRowAppendState;
 use crate::display_source_progress::DisplaySourceProgressState;
 use crate::display_source_walk::DisplaySourcePositionConsumption;
@@ -136,6 +138,7 @@ impl<'request, B: LayoutBufferView> BufferSourceWalk<'request, B> {
             start_charpos,
             text_start_byte,
             crate::string_property_snapshot::StringSourceRootScope::CallbackFree,
+            LispStringInvisibility::capture_without_callbacks(buffer),
         )
     }
 
@@ -146,6 +149,7 @@ impl<'request, B: LayoutBufferView> BufferSourceWalk<'request, B> {
         start_charpos: i64,
         text_start_byte: usize,
         string_roots: crate::string_property_snapshot::StringSourceRootScope,
+        string_invisibility: LispStringInvisibility,
     ) -> Self {
         Self {
             producer: BufferElementProducer::new_for_window(
@@ -155,11 +159,13 @@ impl<'request, B: LayoutBufferView> BufferSourceWalk<'request, B> {
                 start_charpos,
                 text_start_byte,
                 string_roots,
+                string_invisibility,
             ),
             append_state: DisplaySourceRowAppendState::default(),
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn new_for_window_range(
         buffer_id: BufferId,
         buffer: &'request B,
@@ -168,6 +174,7 @@ impl<'request, B: LayoutBufferView> BufferSourceWalk<'request, B> {
         end: neovm_core::buffer::CharPos0,
         text_start_byte: usize,
         string_roots: crate::string_property_snapshot::StringSourceRootScope,
+        string_invisibility: LispStringInvisibility,
     ) -> Self {
         Self {
             producer: BufferElementProducer::new_for_window_acquisition(
@@ -178,6 +185,7 @@ impl<'request, B: LayoutBufferView> BufferSourceWalk<'request, B> {
                 end,
                 text_start_byte,
                 string_roots,
+                string_invisibility,
             ),
             append_state: DisplaySourceRowAppendState::default(),
         }

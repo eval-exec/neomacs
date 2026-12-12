@@ -52,6 +52,45 @@ fn compare_slice_graft(
 }
 
 #[test]
+fn contiguous_slice_skips_normalization_and_keeps_stored_shape() {
+    let face = Value::symbol("face");
+    let source = TextPropertyTable::from_interval_runs_preserving_shape(vec![
+        IntervalRun::default_in_char_range(char_range(0, 2)),
+        IntervalRun::new_in_char_range(char_range(2, 4), Value::list(vec![face, Value::T])),
+        IntervalRun::default_in_char_range(char_range(4, 6)),
+        IntervalRun::new_in_char_range(char_range(6, 8), Value::list(vec![face])),
+    ]);
+    source.intervals.test_counts.normalizations.set(0);
+
+    let slice = source.slice_char_range(char_range(1, 10));
+    assert_eq!(
+        slice.interval_plist_runs_for_test(),
+        vec![
+            (0, 1, vec![]),
+            (1, 3, vec![(face, Value::T)]),
+            (3, 5, vec![]),
+            (5, 7, vec![]),
+        ]
+    );
+    assert!(slice.interval_tree_present());
+
+    let stored_nil = source.slice_char_range(char_range(4, 8));
+    assert!(stored_nil.is_empty());
+    assert!(stored_nil.interval_tree_present());
+    let beyond_storage = source.slice_char_range(char_range(8, 10));
+    assert!(beyond_storage.is_empty());
+    assert!(!beyond_storage.interval_tree_present());
+
+    assert_eq!(
+        source.intervals.test_counts.normalizations.get()
+            + slice.intervals.test_counts.normalizations.get()
+            + stored_nil.intervals.test_counts.normalizations.get()
+            + beyond_storage.intervals.test_counts.normalizations.get(),
+        0
+    );
+}
+
+#[test]
 fn source_slice_graft_matches_boundaries_nil_gaps_and_empty_slices() {
     let face = Value::symbol("face");
     let invisible = Value::symbol("invisible");

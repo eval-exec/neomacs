@@ -346,7 +346,7 @@ mod probe {
             script: ScriptState::WaitingToIssue,
             results: results.clone(),
         };
-        EventLoop::new().unwrap().run_app(app).unwrap();
+        EventLoop::new().unwrap().run_app(Box::new(app)).unwrap();
         let records = results.borrow();
         let passed = records.len() == CASES.len() && records.iter().all(|v| v["pass"] == true);
         println!(

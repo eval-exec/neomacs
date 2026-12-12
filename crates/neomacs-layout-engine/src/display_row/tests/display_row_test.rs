@@ -1942,6 +1942,7 @@ fn render_buffer_display_row_with_properties(
         snapshot.layout_point_max_char_pos(),
         request.base_face_ref(),
         StringSourceRootScope::Rooted(eval.owned_root_retainer()),
+        crate::display_source::LispStringInvisibility::capture(&snapshot, &eval),
     );
 
     request
@@ -1986,6 +1987,7 @@ fn render_display_item_source_row_accepts_buffer_text_source() {
         buffer.layout_point_max_char_pos(),
         RenderFaceRef::FaceId(FaceId::new(1)),
         StringSourceRootScope::Rooted(eval.owned_root_retainer()),
+        crate::display_source::LispStringInvisibility::capture(buffer, &eval),
     );
 
     let rendered = display_row_request_for_face(
@@ -2811,6 +2813,7 @@ fn render_display_item_source_row_uses_spec_tab_policy() {
         buffer.layout_point_max_char_pos(),
         RenderFaceRef::FaceId(FaceId::new(1)),
         StringSourceRootScope::Rooted(eval.owned_root_retainer()),
+        crate::display_source::LispStringInvisibility::capture(buffer, &eval),
     );
 
     let rendered = display_row_request_for_face(
@@ -4876,6 +4879,7 @@ fn render_buffer_text_row_with_display_at_content_x(
         snapshot.layout_point_max_char_pos(),
         RenderFaceRef::FaceId(FaceId::new(1)),
         StringSourceRootScope::Rooted(eval.owned_root_retainer()),
+        crate::display_source::LispStringInvisibility::capture(&snapshot, &eval),
     );
     display_row_request_for_face(
         DisplayRowGeometry {

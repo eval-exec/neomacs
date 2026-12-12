@@ -103,7 +103,7 @@ fn production_cfg(meta: &Meta) -> ProductionCfg {
     }
 }
 
-fn test_only(attributes: &[Attribute]) -> bool {
+pub(super) fn test_only(attributes: &[Attribute]) -> bool {
     attributes.iter().any(|attribute| {
         attribute.path().is_ident("test")
             || (attribute.path().is_ident("cfg")
@@ -113,7 +113,7 @@ fn test_only(attributes: &[Attribute]) -> bool {
     })
 }
 
-fn item_attributes(item: &Item) -> &[Attribute] {
+pub(super) fn item_attributes(item: &Item) -> &[Attribute] {
     match item {
         Item::Const(item) => &item.attrs,
         Item::Enum(item) => &item.attrs,

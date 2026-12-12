@@ -5,7 +5,7 @@
 use super::*;
 
 use crate::test_utils::mode_line_plain_field_test_upper_layer_helpers::{
-    OutputTrace, PropertyOrder, PropertyRead, string_trace,
+    OutputTrace, PropertyOrder, PropertyRead,
 };
 
 fn compare(setup: &str) {

@@ -20566,6 +20566,13 @@ fn a_dropped_reference_to_a_decided_dead_process_frees_at_the_next_due_major() {
 /// therefore makes the automatic cycle a major even when minor admission is
 /// due. No explicit `(garbage-collect)` runs here and the generational switch
 /// stays at its default.
+///
+/// Ordinary pacing honors the raised threshold around the kill, so that owed
+/// major is the first automatic cycle after the reference is dropped. Stress
+/// mode collects at every allocation-bearing safe point and can spend the
+/// owed major while the variable is still live. The fields stay reachable,
+/// the debt is settled, and the dropped reference then waits for a naturally
+/// due major.
 #[test]
 fn automatic_consing_collections_reclaim_a_dead_processes_fields() {
     crate::test_utils::init_test_tracing();
@@ -20656,23 +20663,42 @@ fn automatic_consing_collections_reclaim_a_dead_processes_fields() {
                    (mapcar #'hash-table-count retired-field-payloads)))"#,
     );
     assert_eq!(killed, "OK (t \"retired-fields-auto\" (1 1 1))");
+    // Kill and the sentinel allocate. Ordinary pacing can collect before the
+    // process retires and still owe the major; stress collects often enough
+    // to spend that major while this variable is live. Branch on the mode,
+    // not on whether `gc_count` moved.
+    let stress = ev.gc_stress_for_test();
     ev.eval_str_each("(setq retired-fields-proc nil)");
-    assert_eq!(ev.processes().deleted_process_map().len(), 1);
 
     // Only automatic collections from here: a tiny threshold plus consing,
     // driven through the evaluator's safe points. No `garbage-collect`.
     // SAFETY: same test-only setup contract as above.
     unsafe { ev.tagged_heap_mut() }.set_gc_threshold(1);
-    let gc_start = ev.gc_count_for_test();
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
-    while ev.gc_count_for_test() == gc_start && std::time::Instant::now() < deadline {
-        ev.eval_str_each("(make-list 64 0)");
-        ev.gc_safe_point();
+    if !stress {
+        assert_eq!(ev.processes().deleted_process_map().len(), 1);
+        let gc_start = ev.gc_count_for_test();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while ev.gc_count_for_test() == gc_start && std::time::Instant::now() < deadline {
+            ev.eval_str_each("(make-list 64 0)");
+            ev.gc_safe_point();
+        }
+        assert!(
+            ev.gc_count_for_test() > gc_start,
+            "consing past gc-cons-threshold must complete the automatic cycle"
+        );
+    } else if ev.processes().deleted_process_map().len() > 0 {
+        // The owed major already ran while the variable was live. A minor
+        // keeps the promoted record; reclamation waits for a due major.
+        let mut cycles = 0;
+        while ev.processes().deleted_process_map().len() > 0 && cycles < 400 {
+            drive_one_automatic_cycle(&mut ev);
+            cycles += 1;
+        }
+        assert!(
+            cycles < 400,
+            "a naturally due major must reclaim the decided record"
+        );
     }
-    assert!(
-        ev.gc_count_for_test() > gc_start,
-        "consing past gc-cons-threshold must complete the automatic cycle"
-    );
 
     let counts = ev.eval_str_each("(mapcar #'hash-table-count retired-field-payloads)");
     assert_eq!(format_eval_result(&counts[0]), "OK (0 0 0)");
@@ -20687,11 +20713,70 @@ fn automatic_consing_collections_reclaim_a_dead_processes_fields() {
     unsafe { ev.tagged_heap_mut() }.set_gc_threshold(saved_threshold);
 }
 
+/// One allocation-bearing safe point completes one synchronous stress cycle.
+fn complete_one_stress_cycle(ev: &mut Context) {
+    let before = ev.gc_count_for_test();
+    ev.gc_safe_point();
+    assert_eq!(
+        ev.gc_count_for_test(),
+        before + 1,
+        "one safe point must be one stress cycle"
+    );
+}
+
+/// A promoted dead weak key must survive some single cycle inside one stress
+/// stride. The stride major frees it; the next install starts after that major
+/// resets the stress counter, so a minor shows up inside the bound.
+fn assert_empty_batch_admits_minor_within_stress_stride(ev: &mut Context) {
+    // The heap's own knob, not a second parse of the environment variable.
+    let every = ev.tagged_heap().stress_major_every_for_test();
+    let mut saw_minor = false;
+    for _ in 0..every {
+        ev.with_gc_inhibited(|ev| {
+            ev.eval_str_each(
+                "(setq auto-minor-table (make-hash-table :test 'eq :weakness 'key)
+                       auto-minor-key (make-list 64 'k))
+                 (puthash auto-minor-key t auto-minor-table)",
+            );
+        });
+        // SAFETY: test-only owner-thread heap setup; the view is used in place.
+        unsafe { ev.tagged_heap_mut() }.set_gc_threshold(1);
+        // The inhibited install allocated. This cycle promotes the rooted key.
+        complete_one_stress_cycle(ev);
+        // `nil` may allocate nothing. The probe cons makes the next safe point
+        // a real cycle without collecting before the key is unreferenced.
+        ev.with_gc_inhibited(|ev| {
+            ev.eval_str_each("(setq auto-minor-key nil auto-minor-probe (cons 1 2))");
+        });
+        complete_one_stress_cycle(ev);
+        let count =
+            ev.with_gc_inhibited(|ev| ev.eval_str_each("(hash-table-count auto-minor-table)"));
+        if format_eval_result(&count[0]) == "OK 1" {
+            saw_minor = true;
+            break;
+        }
+        assert_eq!(
+            format_eval_result(&count[0]),
+            "OK 0",
+            "a stress-stride major frees the old dead key; a minor keeps it"
+        );
+    }
+    assert!(
+        saw_minor,
+        "an empty retired batch must admit a minor within the stress stride ({every})"
+    );
+}
+
 /// The forced major is conditional on a retired-process batch: with an empty
 /// batch the automatic driver must keep selecting generational minors, or
 /// ordinary consing would silently lose the minor path. A promoted (old) dead
 /// weak key survives a minor and is freed by a major, so it observes the
 /// selected kind without a new test API.
+///
+/// Stress mode also selects a major every `stress_major_every` stress cycles
+/// (default 8) with that batch empty. One `(make-list 64 0)` spans the stride,
+/// so the single post-drop count is not one cycle. The stress check is that a
+/// minor is still admitted within the stride.
 #[test]
 fn automatic_cycles_without_a_retired_process_still_run_minors() {
     crate::test_utils::init_test_tracing();
@@ -20729,27 +20814,34 @@ fn automatic_cycles_without_a_retired_process_still_run_minors() {
         "with no retired batch the next automatic cycle is still minor-eligible"
     );
 
-    // Drop the strong reference: only the weak table names the old key.
-    ev.eval_str_each("(setq auto-minor-key nil)");
-    // SAFETY: same test-only setup contract as above.
-    unsafe { ev.tagged_heap_mut() }.set_gc_threshold(1);
-    let gc_start = ev.gc_count_for_test();
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
-    while ev.gc_count_for_test() == gc_start && std::time::Instant::now() < deadline {
-        ev.eval_str_each("(make-list 64 0)");
-        ev.gc_safe_point();
-    }
-    assert!(
-        ev.gc_count_for_test() > gc_start,
-        "the empty-batch automatic cycle must complete"
-    );
+    // Ordinary pacing: the one automatic cycle after the drop is a minor.
+    // Stress collects at every allocation-bearing safe point, so branch on
+    // the mode rather than on whether `gc_count` moved.
+    if !ev.gc_stress_for_test() {
+        // Drop the strong reference: only the weak table names the old key.
+        ev.eval_str_each("(setq auto-minor-key nil)");
+        // SAFETY: same test-only setup contract as above.
+        unsafe { ev.tagged_heap_mut() }.set_gc_threshold(1);
+        let gc_start = ev.gc_count_for_test();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while ev.gc_count_for_test() == gc_start && std::time::Instant::now() < deadline {
+            ev.eval_str_each("(make-list 64 0)");
+            ev.gc_safe_point();
+        }
+        assert!(
+            ev.gc_count_for_test() > gc_start,
+            "the empty-batch automatic cycle must complete"
+        );
 
-    let count = ev.eval_str_each("(hash-table-count auto-minor-table)");
-    assert_eq!(
-        format_eval_result(&count[0]),
-        "OK 1",
-        "an empty retired batch must keep the automatic cycle a minor: a major would free the old dead key"
-    );
+        let count = ev.eval_str_each("(hash-table-count auto-minor-table)");
+        assert_eq!(
+            format_eval_result(&count[0]),
+            "OK 1",
+            "an empty retired batch must keep the automatic cycle a minor: a major would free the old dead key"
+        );
+    } else {
+        assert_empty_batch_admits_minor_within_stress_stride(&mut ev);
+    }
 }
 
 /// #776 residual: the automatic safe-point collector, not only the explicit

@@ -93,6 +93,21 @@ impl TextMeasurement {
         let start = source.emacs_byte_pos_to_lisp_char_pos(range.line_start);
         let from = source.emacs_byte_pos_to_lisp_char_pos(range.from);
         let end = source.emacs_byte_pos_to_lisp_char_pos(end_byte);
+        // GNU `window_text_pixel_size` returns `(0 . 0)` when FROM == TO at the
+        // first position of the display line and the iterator produces no
+        // glyph, so `max_ascent` and `max_descent` stay 0 (`src/xdisp.c:12005`;
+        // both are cleared at each row break, `src/xdisp.c:11206`, and again
+        // when a line starts, `src/xdisp.c:3936`). An overlay before-string or
+        // after-string anchored at that position is still produced. On the
+        // attested 31.1 tty an empty buffer with before-string "AB\nCD" is
+        // `(0 . 1)` and "XX" is `(2 . 1)`; "AB\n" stays `(0 . 0)` because the
+        // row after the newline has no glyph. The same strings as after-strings
+        // match. A buffer character is not required.
+        let overlay_glyphs_at_from = !source.overlays().is_empty()
+            && !collect_overlay_strings_at(source, range.from.get(), true).is_empty();
+        if from == end && from == start && !overlay_glyphs_at_from {
+            return Ok(RegionTextMetrics::EMPTY);
+        }
         let measure_width = edge.map(|edge| edge.x.ceil().max(0.0) as usize);
         let rewind_width = rewind_edge.map(|edge| edge.x.ceil().max(0.0) as usize);
 
@@ -100,9 +115,7 @@ impl TextMeasurement {
         // anchor directly at `FROM`, delegate to `region_text_metrics_with_display`
         // so `RewindBreakProbe` handles single-pass `FROM`-rewind without
         // double-counting overlay strings across a split `TextExtent` walk.
-        let has_overlay_strings_at_from = !source.overlays().is_empty()
-            && !collect_overlay_strings_at(source, range.from.get(), true).is_empty();
-        if edge != rewind_edge && has_overlay_strings_at_from {
+        if edge != rewind_edge && overlay_glyphs_at_from {
             return self.fallback(eval);
         }
 
