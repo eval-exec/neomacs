@@ -958,6 +958,7 @@ pub(crate) fn consume_hscroll_skip_from_position<B: LayoutBufferView + ?Sized>(
                 buffer,
                 text_start_byte + peek.start_byte_idx(),
                 hscroll_skip.consumed_columns(),
+                window_id,
             )
         } else {
             None
@@ -1033,6 +1034,7 @@ pub(crate) fn consume_hscroll_skip_from_position<B: LayoutBufferView + ?Sized>(
         buffer,
         text_start_byte + source_char.start_byte_idx(),
         hscroll_skip.consumed_columns(),
+        window_id,
     );
     Some(consume_source_char_for_hscroll(
         source_char,
@@ -1180,13 +1182,21 @@ pub(crate) fn long_line_hscroll_jump<B: LayoutBufferView + ?Sized>(
 /// `consumed_columns`, when it can be resolved from bare numeric operands.
 /// `None` leaves the char to the ordinary per-char width (everything that is
 /// not a bare-number space spec — Lisp expressions, other spec kinds).
+///
+/// The lookup resolves the SAME effective `display` value the renderer uses
+/// (overlay properties win in priority order, then text properties, with
+/// window-filtered overlays); a text-property-only read made an overlay's
+/// stretch invisible to the skip, so the boundary clipped the whole stretch
+/// instead of leaving its visible padding columns (GNU overwrites the first
+/// cell with `$` and keeps the rest, `insert_left_trunc_glyphs`).
 fn hscroll_display_spec_columns<B: LayoutBufferView + ?Sized>(
     buffer: &B,
     byte_pos: usize,
     consumed_columns: i32,
+    window_id: Option<u64>,
 ) -> Option<i32> {
     let spec = LayoutCharPropertyLookup::new(buffer, Value::symbol(&crate::fixed_symbols::DISPLAY))
-        .text_value_at(buffer, EmacsBytePos::new(byte_pos))?;
+        .overlay_or_text_value_at(buffer, EmacsBytePos::new(byte_pos), window_id)?;
     let items = list_to_vec(&spec)?;
     let bare_columns = |prop: &Value| -> Option<i32> {
         if let Some(n) = prop.as_fixnum() {

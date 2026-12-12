@@ -15175,6 +15175,73 @@ fn implemented_text_backends_match_hscroll_cursor_and_position_output() {
 }
 
 #[test]
+fn tty_hscroll_keeps_the_visible_part_of_an_align_to_stretch() {
+    // GNU `produce_stretch_glyph` (src/xdisp.c:32877-32911) computes an
+    // `:align-to` stretch against the iterator's line pen and clips only the
+    // part left of `first_visible_x`.  For "aa" + (space :align-to 11) + "b"
+    // hscrolled by 2 columns, the stretch still spans columns 2..=10 of the
+    // desired matrix; `insert_left_trunc_glyphs` overwrites its first cell
+    // with `$` and keeps the rest as padding.  `b` therefore sits in cell 9
+    // and the EOL cursor in cell 10 (GNU Emacs 31.1, TUI `posn-at-point`).
+    let text = "aa b\nccccd\n";
+    let trace = backend_layout_trace_with_buffer_and_window_setup(
+        BufferTextBackendKind::GapBuffer,
+        "tty-hscroll-align-to-stretch",
+        text,
+        1280,
+        120,
+        |buffer, buf_id, _text| {
+            buffer.set_buffer_local("truncate-lines", Value::T);
+            let overlay = Value::make_overlay(neovm_core::heap_types::OverlayDataInit {
+                serial: neovm_core::heap_types::OverlaySerialSource::Mint,
+                plist: Value::NIL,
+                buffer: Some(buf_id),
+                start: 2,
+                end: 3,
+                front_advance: false,
+                rear_advance: false,
+            });
+            buffer.overlays_mut().insert_overlay(overlay);
+            let _ = buffer.overlays_mut().overlay_put(
+                overlay,
+                Value::symbol("display"),
+                Value::list(vec![
+                    Value::symbol("space"),
+                    Value::keyword(":align-to"),
+                    Value::fixnum(11),
+                ]),
+            );
+            buffer.goto_emacs_byte_pos(EmacsBytePos::new(4));
+        },
+        |window| {
+            if let neovm_core::window::Window::Leaf { point, hscroll, .. } = window {
+                *point = LispCharPos1::from_one_based_usize(5);
+                *hscroll = 2;
+            }
+        },
+    );
+
+    let row = trace
+        .matrix_rows
+        .iter()
+        .find(|row| row.role == GlyphRowRole::Text && row.truncated_left)
+        .expect("hscrolled text row");
+    let visible_text = row.glyph_areas[GlyphArea::Text.index()]
+        .iter()
+        .map(glyph_trace_text)
+        .collect::<Vec<_>>()
+        .join("");
+    assert_eq!(
+        visible_text,
+        format!("${}b ", " ".repeat(8)),
+        "the stretch keeps its visible padding columns"
+    );
+    assert_eq!(row.cursor_col, Some(10), "EOL cursor cell");
+    let cursor = trace.phys_cursor.as_ref().expect("selected phys cursor");
+    assert_eq!((cursor.row, cursor.col, cursor.x), (0, 10, 80));
+}
+
+#[test]
 fn tty_hscroll_eol_cursor_matches_gnu_display_matrix() {
     // GNU xdisp.c first lays out the visible suffix, then
     // insert_left_trunc_glyphs OVERWRITES its first glyph with `$`.  At a real
