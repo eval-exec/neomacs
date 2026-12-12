@@ -187,10 +187,21 @@ and a `line-height' text property."
                           (set-window-hscroll nil 2))))))
 
 (defun lph-with-short-greek-fontset (setup)
-  "Measure SETUP with Noto Sans Mono CJK SC at 10pt and Hack for U+03B1..U+03B2."
+  "Measure SETUP with the frame font at 10pt and a shorter Greek fontset font.
+The Greek font is the realized default face's own family at :size 6.0, so
+the fontset font is shorter than the default face's ASCII font on every
+font set. A fixed external family (Hack) made this premise depend on the
+installed font's line metrics: on the CI font set Hack is 22 px while
+Noto Sans Mono CJK SC 10 pt is 17, so the selective-display dots could not
+raise the row (GNU failed the sd2 assertion of the oracle)."
   (let ((saved (frame-parameter nil 'font)))
     (set-frame-font (font-spec :family "Noto Sans Mono CJK SC" :size 10.0) nil t)
-    (set-fontset-font t '(#x3b1 . #x3b2) (font-spec :family "Hack"))
+    (let* ((face-font (face-attribute 'default :font))
+           (family (and (fontp face-font) (font-get face-font :family)))
+           (greek (if family
+                      (font-spec :family family :size 6.0)
+                    (font-spec :size 6.0))))
+      (set-fontset-font t '(#x3b1 . #x3b2) greek))
     (unwind-protect
         (lph-row-probe setup)
       (set-fontset-font t '(#x3b1 . #x3b2) nil)
