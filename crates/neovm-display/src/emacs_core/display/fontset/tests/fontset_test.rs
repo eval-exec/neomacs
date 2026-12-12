@@ -1643,11 +1643,10 @@ fn parse_font_spec_entry_reads_a_font_spec_by_its_slots_not_its_name() {
 }
 
 #[test]
-fn face_font_rescale_alist_is_captured_as_typed_rules_without_moving_the_selection_revision() {
+fn face_font_rescale_alist_is_captured_per_open_without_moving_the_selection_revision() {
     crate::test_utils::init_test_tracing();
     reset_fontset_registry();
     let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
-    let before_rules = face_font_rescale_rules().generation();
     let before_selection = fontset_generation();
     eval.eval_str(
         r#"(setq face-font-rescale-alist
@@ -1658,8 +1657,8 @@ fn face_font_rescale_alist_is_captured_as_typed_rules_without_moving_the_selecti
                     (cons 42 3.0)))"#,
     )
     .expect("string, font-spec and ignored keys");
-    assert!(refresh_face_font_rescale_rules(&mut eval));
-    let captured = face_font_rescale_rules();
+    // The capture is a per-open value: the caller's binding, read here.
+    let captured = capture_face_font_rescale_rules(&eval);
     assert_eq!(
         captured.rules().len(),
         2,
@@ -1680,27 +1679,17 @@ fn face_font_rescale_alist_is_captured_as_typed_rules_without_moving_the_selecti
     assert!(!spec.lang);
     assert!(!spec.otf);
     assert_eq!(spec.size, None);
-    assert!(
-        captured.generation() > before_rules,
-        "a rule change advances the captured rules' own revision"
-    );
     // GNU `font_rescale_ratio` is read at open time (`src/font.c`); an
-    // already-open font keeps its size, so the selection authority (the
-    // fontset/face revision font answers are cached under) does not move.
+    // already-open font keeps its size, so changing the variable does not
+    // move the selection authority font answers are cached under.
     assert_eq!(
         fontset_generation(),
         before_selection,
         "a rule change must not invalidate realized faces or FRAME_FONT"
     );
-    // The same alist is stable and does not move either revision again.
-    let rules_revision = captured.generation();
-    assert!(!refresh_face_font_rescale_rules(&mut eval));
-    assert_eq!(face_font_rescale_rules().generation(), rules_revision);
-    assert_eq!(fontset_generation(), before_selection);
-    // The capture is process-global; leave no rule behind for the parallel
-    // rows in this binary.
+    // Each capture is independent: no value survives the binding that made it.
     eval.eval_str("(setq face-font-rescale-alist nil)")
         .expect("clear the rules");
-    assert!(refresh_face_font_rescale_rules(&mut eval));
-    assert!(face_font_rescale_rules().rules().is_empty());
+    assert!(capture_face_font_rescale_rules(&eval).rules().is_empty());
+    assert_eq!(captured.rules().len(), 2);
 }

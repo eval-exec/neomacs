@@ -702,7 +702,9 @@ impl RedisplayRuntime {
         // The font object was opened through `font_open_for_lface`, which
         // already applied `face-font-rescale-alist`; this re-resolution must
         // not scale the opened pixel size again.
-        .with_opened_size();
+        .with_opened_px(
+            neomacs_layout_engine::font::metrics::OpenedPx::from_opened_object(pixel_size as f32),
+        );
         let metrics = self
             .shaping_metrics
             .borrow_mut()

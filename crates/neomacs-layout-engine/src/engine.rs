@@ -2956,11 +2956,12 @@ impl LayoutEngine {
                 crate::fixed_symbols::CHAR_SCRIPT_TABLE.id(),
             );
             // GNU reads `face-font-rescale-alist` at every font open. The
-            // engine cannot evaluate it, so capture the live value here, the
-            // evaluator-side boundary every frame layout passes through. A
-            // change is not a selection-identity change: GNU's already-opened
-            // fonts keep their size, so nothing retained is invalidated.
-            let _ = neovm_core::emacs_core::fontset::refresh_face_font_rescale_rules(evaluator);
+            // engine cannot evaluate it, so capture the caller's live binding
+            // here, at the evaluator-side boundary every frame layout passes
+            // through, and bind this pass's opens to it.
+            font_metrics.set_face_font_rescale_rules(std::sync::Arc::new(
+                neovm_core::emacs_core::fontset::capture_face_font_rescale_rules(evaluator),
+            ));
             let symbol_policy_changed = font_metrics
                 .synchronize_symbol_font_policy(use_primary_font, char_script_table)
                 .changed();

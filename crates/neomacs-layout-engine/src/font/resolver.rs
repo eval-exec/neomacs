@@ -298,6 +298,9 @@ pub struct FontResolver {
     /// a point size keeps the face size instead of inventing a pixel size.
     /// An integer `:size` does not read this.
     point_dpi_bits: AtomicU32,
+    /// The `face-font-rescale-alist` binding captured for the pass being
+    /// resolved. Candidate scoring reads it; there is no process global.
+    rescale_rules: Mutex<std::sync::Arc<neovm_core::emacs_core::fontset::FontRescaleRules>>,
 }
 
 /// Normalize an optional face `:fontset` name so empty strings and default
@@ -331,7 +334,28 @@ impl FontResolver {
             opened_identity_cache: Mutex::new(BoundedLruCache::new(OPENED_ENTITY_CACHE_CAP)),
             opened_fallbacks: Mutex::new(HashMap::default()),
             point_dpi_bits: AtomicU32::new(0),
+            rescale_rules: Mutex::new(std::sync::Arc::new(Default::default())),
         }
+    }
+
+    /// Bind the opens that follow to RULES, the binding captured at the
+    /// evaluator boundary for this pass.
+    pub(crate) fn set_face_font_rescale_rules(
+        &self,
+        rules: std::sync::Arc<neovm_core::emacs_core::fontset::FontRescaleRules>,
+    ) {
+        if let Ok(mut slot) = self.rescale_rules.lock() {
+            *slot = rules;
+        }
+    }
+
+    fn face_font_rescale_rules(
+        &self,
+    ) -> std::sync::Arc<neovm_core::emacs_core::fontset::FontRescaleRules> {
+        self.rescale_rules
+            .lock()
+            .map(|slot| std::sync::Arc::clone(&slot))
+            .unwrap_or_default()
     }
 
     /// Record the frame resolution used for a float font-spec `:size`.
@@ -1040,7 +1064,7 @@ impl FontResolver {
                 queried_family: Some(&family),
                 size,
                 backend: self.backend.kind(),
-                rescale: crate::font::rescale::captured_rules(),
+                rescale: self.face_font_rescale_rules(),
             },
             EqualScoreTie::Discovery,
             &[],
@@ -1180,7 +1204,7 @@ impl FontResolver {
                     queried_family,
                     size,
                     backend: self.backend.kind(),
-                    rescale: crate::font::rescale::captured_rules(),
+                    rescale: self.face_font_rescale_rules(),
                 };
                 if let Some(matched) = select_best_candidate(
                     self.classify_unknown_candidate_sizes(matching),
@@ -1996,7 +2020,7 @@ impl FontResolver {
                 queried_family: family.as_family(),
                 size: policy.size,
                 backend: self.backend.kind(),
-                rescale: crate::font::rescale::captured_rules(),
+                rescale: self.face_font_rescale_rules(),
             };
             let candidates = self.backend.list_candidates(&query);
             // GNU `font_spec_match` rejects a font whose GSUB/GPOS capability

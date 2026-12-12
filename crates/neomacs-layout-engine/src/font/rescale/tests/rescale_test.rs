@@ -71,7 +71,7 @@ fn spec(family: &str, ratio: f64) -> FontRescaleRule {
 }
 
 fn rules(rules: Vec<FontRescaleRule>) -> FontRescaleRules {
-    FontRescaleRules::new(7, rules)
+    FontRescaleRules::new(rules)
 }
 
 /// GNU folds wildcard runs in `Ffont_xlfd_name (entity, nil, Qt)`, so the

@@ -31,7 +31,7 @@ pub use native_policy::{
 use native_policy::{SharedFontsetEntries, StoredFontsetEntry};
 pub use rescale::{
     FontRescaleMatcher, FontRescaleRule, FontRescaleRules, FontRescaleSpec,
-    face_font_rescale_rules, refresh_face_font_rescale_rules, rescale_pattern_string,
+    capture_face_font_rescale_rules, rescale_pattern_string,
 };
 use strum::{EnumString, IntoStaticStr};
 

@@ -22,8 +22,7 @@
 use crate::font_backend::{PlatformFontMetadata, PlatformFontSize};
 use neomacs_display_protocol::font::FontBackendKind;
 use neovm_core::emacs_core::fontset::{
-    FontRescaleMatcher, FontRescaleRules, FontRescaleSpec, StoredFontSize, face_font_rescale_rules,
-    rescale_pattern_string,
+    FontRescaleMatcher, FontRescaleRules, FontRescaleSpec, StoredFontSize, rescale_pattern_string,
 };
 use neovm_core::emacs_core::intern::resolve_sym;
 use neovm_core::face::{FontSlant, FontWeight, FontWidth};
@@ -336,11 +335,6 @@ pub(crate) fn rescaled_device_px_26_6(
     }
     let requested_px = requested_26_6 / 64;
     ((requested_px as f64 * ratio) as u32) * 64
-}
-
-/// The process snapshot captured at the last evaluator-side boundary.
-pub(crate) fn captured_rules() -> Arc<FontRescaleRules> {
-    face_font_rescale_rules()
 }
 
 #[cfg(test)]

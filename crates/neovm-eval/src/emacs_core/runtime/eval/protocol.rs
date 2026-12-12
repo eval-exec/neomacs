@@ -291,6 +291,8 @@ pub struct SymbolFontPolicyInputs {
 pub struct CharFontQuery {
     pub frame_id: FrameId,
     pub character: EmacsChar,
+    /// The `face-font-rescale-alist` binding captured for this open.
+    pub rescale_rules: std::sync::Arc<super::data::font_rescale::FontRescaleRules>,
     pub family: Option<String>,
     pub foundry: Option<String>,
     pub fontset: Option<String>,
@@ -308,6 +310,7 @@ impl CharFontQuery {
         Self {
             frame_id: request.frame_id,
             character: request.character,
+            rescale_rules: std::sync::Arc::clone(&request.rescale_rules),
             family: request.face.family_runtime_string_owned(),
             foundry: request.face.foundry_runtime_string_owned(),
             fontset: request.face.fontset_runtime_string_owned(),
@@ -326,6 +329,8 @@ impl CharFontQuery {
 #[derive(Clone, Debug, PartialEq)]
 pub struct FrameFontQuery {
     pub frame_id: FrameId,
+    /// The `face-font-rescale-alist` binding captured for this open.
+    pub rescale_rules: std::sync::Arc<super::data::font_rescale::FontRescaleRules>,
     pub family: Option<String>,
     pub foundry: Option<String>,
     pub weight: Option<neovm_value::display_vocab::FontWeight>,
@@ -341,6 +346,7 @@ impl FrameFontQuery {
         let face = request.face();
         Self {
             frame_id,
+            rescale_rules: std::sync::Arc::clone(&request.rescale_rules),
             family: face.family_runtime_string_owned(),
             foundry: face.foundry_runtime_string_owned(),
             weight: face.weight,
@@ -434,6 +440,10 @@ pub struct FontResolveRequest {
     pub realized_face_id: Option<u32>,
     /// Arena epoch that keys `realized_face_id`. Absent together with the id.
     pub realized_face_epoch: Option<u64>,
+    /// The `face-font-rescale-alist` binding at this open, captured at the
+    /// evaluator boundary. GNU reads the variable live per open; this is that
+    /// value, never a process-global snapshot.
+    pub rescale_rules: std::sync::Arc<super::data::font_rescale::FontRescaleRules>,
 }
 
 pub trait DisplayHost {
@@ -1178,6 +1188,8 @@ pub struct FrameFontRequest {
     face: Face,
     size: FrameFontSize,
     selection: FrameFontSelection,
+    /// The `face-font-rescale-alist` binding at this open.
+    rescale_rules: std::sync::Arc<super::data::font_rescale::FontRescaleRules>,
 }
 
 /// Face attributes are preferences; an explicit font specification constrains
@@ -1190,6 +1202,20 @@ pub enum FrameFontSelection {
 }
 
 impl FrameFontRequest {
+    /// Attach the live `face-font-rescale-alist` binding captured at the
+    /// caller's Lisp boundary.
+    pub fn with_rescale_rules(
+        mut self,
+        rules: std::sync::Arc<super::data::font_rescale::FontRescaleRules>,
+    ) -> Self {
+        self.rescale_rules = rules;
+        self
+    }
+
+    pub fn rescale_rules(&self) -> &std::sync::Arc<super::data::font_rescale::FontRescaleRules> {
+        &self.rescale_rules
+    }
+
     pub fn from_face(mut face: Face) -> Self {
         let size = face
             .height
@@ -1200,6 +1226,7 @@ impl FrameFontRequest {
             face,
             size,
             selection: FrameFontSelection::FacePreferences,
+            rescale_rules: std::sync::Arc::new(Default::default()),
         }
     }
 
@@ -1209,6 +1236,7 @@ impl FrameFontRequest {
             face,
             size,
             selection: FrameFontSelection::FacePreferences,
+            rescale_rules: std::sync::Arc::new(Default::default()),
         }
     }
 

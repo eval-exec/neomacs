@@ -15,7 +15,7 @@ use neovm_value::intern::SymId;
 /// GNU `font_pixel_size` (`src/font.c`) returns a fixnum unchanged (pixels,
 /// including zero) and keeps a float as points. The point value is the
 /// `f64` bit pattern so this record stays `Eq` without a NaN hole.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum StoredFontSize {
     Pixels(i64),
     Points {

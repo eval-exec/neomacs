@@ -5316,7 +5316,7 @@ impl ResolvedFace {
         } else {
             self.font_family.as_ref()
         };
-        crate::font::metrics::RealizedFaceFontSelection::new(
+        let selection = crate::font::metrics::RealizedFaceFontSelection::new(
             family,
             self.font_weight,
             self.font_slant.is_italic(),
@@ -5325,7 +5325,17 @@ impl ResolvedFace {
         .with_foundry(self.font_foundry.as_deref())
         .with_fontset_name(self.font_fontset.as_deref())
         .with_slant(self.font_slant)
-        .with_width(self.font_width)
+        .with_width(self.font_width);
+        if self.face_id == 0 {
+            // GNU `realize_default_face` (`src/xfaces.c:6025`) gives the
+            // default face FRAME_FONT: its pixel size is already the opened
+            // size, so `font_open_for_lface` must never run on it again.
+            selection.with_opened_px(crate::font::metrics::OpenedPx::from_opened_object(
+                self.font_size.max(1.0),
+            ))
+        } else {
+            selection
+        }
     }
 
     fn apply_neo_face_font_style(&mut self, face: &NeoFace) {

@@ -2968,24 +2968,24 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         let font_size = self
             .font_sizing
             .font_size_px_for_face_height(query.height.as_ref());
-        let selected = self
-            .synchronized_font_metrics()
-            .select_font_for_realized_face_char(
-                character,
-                neomacs_layout_engine::font::metrics::selection_for_realized_fontset(
-                    requested_family,
-                    requested_weight,
-                    requested_italic,
-                    font_size,
-                    query.frame_id.0,
-                    query.realized_face_id,
-                    query.realized_face_epoch,
-                )
-                .with_foundry(requested_foundry)
-                .with_fontset_name(query.fontset.as_deref())
-                .with_slant(requested_slant)
-                .with_width(requested_width),
-            );
+        let metrics = self.synchronized_font_metrics();
+        metrics.set_face_font_rescale_rules(std::sync::Arc::clone(&query.rescale_rules));
+        let selected = metrics.select_font_for_realized_face_char(
+            character,
+            neomacs_layout_engine::font::metrics::selection_for_realized_fontset(
+                requested_family,
+                requested_weight,
+                requested_italic,
+                font_size,
+                query.frame_id.0,
+                query.realized_face_id,
+                query.realized_face_epoch,
+            )
+            .with_foundry(requested_foundry)
+            .with_fontset_name(query.fontset.as_deref())
+            .with_slant(requested_slant)
+            .with_width(requested_width),
+        );
         tracing::debug!(
             target: "neomacs::font_at",
             character = query.character.code(),
@@ -3038,6 +3038,7 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         };
         let pixel_size = (font_size.get().round() as u32).max(1);
         let metrics = self.synchronized_font_metrics();
+        metrics.set_face_font_rescale_rules(std::sync::Arc::clone(&query.rescale_rules));
         let selected = if query.selection == FrameFontSelection::FontSpecification {
             // An absent family retains this host's existing Monospace default;
             // the request does not yet carry the old lface's inherited context.

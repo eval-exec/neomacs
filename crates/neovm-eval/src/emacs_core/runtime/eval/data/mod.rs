@@ -13,6 +13,7 @@ pub mod face_registry;
 pub mod file_coding;
 pub mod file_name_expand;
 #[doc(hidden)]
+pub mod font_rescale;
 pub mod fontset_state;
 pub mod frame_alpha;
 pub mod layout_input;

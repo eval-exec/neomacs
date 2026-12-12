@@ -790,7 +790,7 @@ pub enum FaceHeightWire {
 
 /// A character font request (`CharFontQuery` plus the symbol-font policy
 /// inputs) on the encoded wire (class 1b-iii).
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct CharFontRequestWire {
     use_primary_font: bool,
     char_script_table_identity: Option<u64>,
@@ -807,6 +807,7 @@ pub struct CharFontRequestWire {
     height: Option<FaceHeightWire>,
     realized_face_id: Option<u32>,
     realized_face_epoch: Option<u64>,
+    rescale_rules: super::data::font_rescale::FontRescaleRules,
 }
 
 impl CharFontRequestWire {
@@ -836,6 +837,7 @@ impl CharFontRequestWire {
             }),
             realized_face_id: query.realized_face_id,
             realized_face_epoch: query.realized_face_epoch,
+            rescale_rules: (*query.rescale_rules).clone(),
         }
     }
 
@@ -875,6 +877,7 @@ impl CharFontRequestWire {
                 }),
                 realized_face_id: self.realized_face_id,
                 realized_face_epoch: self.realized_face_epoch,
+                rescale_rules: std::sync::Arc::new(self.rescale_rules),
             },
         ))
     }
@@ -978,7 +981,7 @@ enum FrameFontSizeWire {
 }
 
 /// A frame-font request (`FrameFontQuery`) on the encoded wire (class 1b-iv).
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct FrameFontRequestWire {
     frame: u64,
     family: Option<String>,
@@ -988,6 +991,7 @@ pub struct FrameFontRequestWire {
     width: Option<u16>,
     size: FrameFontSizeWire,
     font_specification: bool,
+    rescale_rules: super::data::font_rescale::FontRescaleRules,
 }
 
 impl FrameFontRequestWire {
@@ -1009,6 +1013,7 @@ impl FrameFontRequestWire {
                 }
             },
             font_specification: query.selection == super::FrameFontSelection::FontSpecification,
+            rescale_rules: (*query.rescale_rules).clone(),
         }
     }
 
@@ -1016,6 +1021,7 @@ impl FrameFontRequestWire {
         use super::protocol::FrameFontSize;
         Some(super::FrameFontQuery {
             frame_id: FrameId(self.frame),
+            rescale_rules: std::sync::Arc::new(self.rescale_rules),
             family: self.family,
             foundry: self.foundry,
             weight: weight_from(self.weight),

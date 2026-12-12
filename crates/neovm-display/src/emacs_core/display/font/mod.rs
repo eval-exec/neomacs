@@ -687,7 +687,9 @@ pub(crate) fn frame_font_for_request(
     // `set-frame-font` opens the frame font through `font_open_for_lface`,
     // which reads `face-font-rescale-alist`. Capture the live value here, the
     // evaluator-side boundary of that open.
-    let _ = super::fontset::refresh_face_font_rescale_rules(eval);
+    let request = request.with_rescale_rules(std::sync::Arc::new(
+        super::fontset::capture_face_font_rescale_rules(eval),
+    ));
     match eval.host_route_tier() {
         neovm_eval::emacs_core::eval::HostRouteTier::LocalMain => {
             return Ok(eval
@@ -4789,9 +4791,10 @@ pub(crate) fn resolve_font_match(
     realized_fontset: Option<(u32, u64)>,
 ) -> Result<Option<neovm_eval::emacs_core::eval::ResolvedFontMatch>, Flow> {
     // GNU reads `face-font-rescale-alist` inside `font_rescale_ratio` at every
-    // font open. The engine resolves the font, so capture the live value here,
-    // at the evaluator-side boundary shared by `font-at` and layout.
-    let _ = super::fontset::refresh_face_font_rescale_rules(eval);
+    // font open. Capture the caller's live binding here, at the evaluator
+    // boundary, so this open carries it and no other thread or `let` scope
+    // can observe it.
+    let rescale_rules = std::sync::Arc::new(super::fontset::capture_face_font_rescale_rules(eval));
     let (use_primary_font, char_script_table) = symbol_font_policy_inputs(eval);
     let (realized_face_id, realized_face_epoch) = match realized_fontset {
         Some((face_id, epoch)) => (Some(face_id), Some(epoch)),
@@ -4803,6 +4806,7 @@ pub(crate) fn resolve_font_match(
         face: face.clone(),
         realized_face_id,
         realized_face_epoch,
+        rescale_rules: std::sync::Arc::clone(&rescale_rules),
     };
     match eval.host_route_tier() {
         neovm_eval::emacs_core::eval::HostRouteTier::LocalMain => {

@@ -606,7 +606,7 @@ fn equal_score_entities_keep_their_own_discovery_order() {
             queried_family: Some("Fixture"),
             size: selection_size(),
             backend: FontBackendKind::Fontconfig,
-            rescale: crate::font::rescale::captured_rules(),
+            rescale: std::sync::Arc::new(Default::default()),
         },
         EqualScoreTie::Discovery,
         &[],
@@ -2207,7 +2207,7 @@ fn equal_score_request() -> SelectionRequest<'static> {
         queried_family: Some("IBM Plex Mono"),
         size: selection_size(),
         backend: FontBackendKind::Fontconfig,
-        rescale: crate::font::rescale::captured_rules(),
+        rescale: std::sync::Arc::new(Default::default()),
     }
 }
 
