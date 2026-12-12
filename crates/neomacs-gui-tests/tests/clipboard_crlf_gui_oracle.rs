@@ -1022,6 +1022,49 @@ fn wayland_read_external_clipboard(socket: &Path, protocol: DataControlProtocol)
     bytes
 }
 
+/// Whether any client currently owns CLIPBOARD, observed through data-control.
+fn wayland_external_selection_present(socket: &Path) -> bool {
+    let conn = Connection::from_socket(UnixStream::connect(socket).unwrap()).unwrap();
+    let (globals, mut queue): (_, EventQueue<WlExternalState>) =
+        registry_queue_init(&conn).unwrap();
+    let qh = queue.handle();
+    let seat: wl_seat::WlSeat = globals.bind(&qh, 1..=5, ()).expect("bind wl_seat");
+    let mut state = WlExternalState {
+        payload: b"",
+        ext_offers: Vec::new(),
+        ext_selection: None,
+        ext_primary: None,
+        wlr_offers: Vec::new(),
+        wlr_selection: None,
+        wlr_primary: None,
+        cancelled: false,
+    };
+    match globals.bind::<ext_data_control_manager_v1::ExtDataControlManagerV1, _, _>(&qh, 1..=1, ())
+    {
+        Ok(manager) => {
+            let device = manager.get_data_device(&seat, &qh, ());
+            queue.roundtrip(&mut state).unwrap();
+            let present = state.ext_selection.is_some();
+            device.destroy();
+            manager.destroy();
+            let _ = conn.flush();
+            present
+        }
+        Err(_) => {
+            let manager: zwlr_data_control_manager_v1::ZwlrDataControlManagerV1 = globals
+                .bind(&qh, 1..=2, ())
+                .expect("compositor must advertise a data-control manager");
+            let device = manager.get_data_device(&seat, &qh, ());
+            queue.roundtrip(&mut state).unwrap();
+            let present = state.wlr_selection.is_some();
+            device.destroy();
+            manager.destroy();
+            let _ = conn.flush();
+            present
+        }
+    }
+}
+
 fn wait_for_file(path: &Path, label: &str) {
     let cap = HangCap::new(Duration::from_secs(20));
     loop {
@@ -2328,7 +2371,7 @@ fn clipboard_weston_rejected_same_serial_store_then_foreign_takeover() {
 
     assert_eq!(
         find_record(&records, "CLIPBOARD-951 REVIEW-REJ-OWN "),
-        "CLIPBOARD-951 REVIEW-REJ-OWN \"neomacs-first\"",
+        "CLIPBOARD-951 REVIEW-REJ-OWN \"neomacs-second\"",
         "the silently rejected second store must settle back to the accepted text: {records:#?}"
     );
     assert_eq!(
@@ -2532,5 +2575,271 @@ fn clipboard_weston_disown_while_unfocused_clears_local_text() {
         find_record(&records, "CLIPBOARD-951 REVIEW-DISOWN-AFTER "),
         "CLIPBOARD-951 REVIEW-DISOWN-AFTER \"neomacs-own-kill\"",
         "Weston's clipboard manager re-publishes its cached copy: {records:#?}"
+    );
+}
+
+/// R4-2: a burst of stores under one input serial must serve the newest kill.
+///
+/// Weston rejects every store after the first (non-newer serial), but the
+/// compositor keeps the first source. GNU keeps one local value per selection
+/// (`pgtkselect.c:176-200`, `:1644-1655`) and the fork's live source serves
+/// that value, so the read and `gui-selection-value` must report the last kill
+/// verbatim, with its CRs, not the first kill decoded as foreign bytes.
+#[test]
+fn clipboard_weston_burst_same_serial_stores_serve_latest() {
+    let root = neomacs_infra::workspace_root();
+    let artifacts = neomacs_test_env::TestScratchDir::bounded("gui-clip-burst-weston")
+        .expect("create owned short-path GUI scratch");
+    let weston = start_nested_weston(&artifacts);
+    let neo_scratch = neomacs_test_env::TestScratchDir::new("gui-clip-burst-weston-neo")
+        .expect("create owned GUI scratch");
+    fs::create_dir_all(&neo_scratch).unwrap();
+
+    let records = run_probe(
+        &root,
+        &neo_scratch,
+        GuiBackend::LinuxWayland,
+        &weston.env,
+        neo_binary(&root),
+        &ProbeEnv {
+            mode: "r4-burst",
+            probe_file: None,
+            expect_external_read: false,
+            publish_ready: None,
+            publish_done: None,
+        },
+    );
+
+    // "burst-9\r\nx", the kill the user made last, verbatim.
+    const LAST_KILL: &str = "CLIPBOARD-951 R4BURST-GET (98 117 114 115 116 45 57 13 10 120)";
+    assert_eq!(
+        find_record(&records, "CLIPBOARD-951 R4BURST-GET "),
+        LAST_KILL,
+        "an own read after a same-serial burst must be the newest kill: {records:#?}"
+    );
+    assert_eq!(
+        find_record(&records, "CLIPBOARD-951 R4BURST-CURRENT-KILL "),
+        "CLIPBOARD-951 R4BURST-CURRENT-KILL (98 117 114 115 116 45 57 13 10 120)",
+        "the kill ring must hold the newest kill: {records:#?}"
+    );
+    assert_eq!(
+        find_record(&records, "CLIPBOARD-951 R4BURST-SELVAL "),
+        "CLIPBOARD-951 R4BURST-SELVAL nil",
+        "gui-selection-value must not report the killed text as new clipboard text: {records:#?}"
+    );
+}
+
+/// R4-1: a store the compositor silently rejects while no source of ours is
+/// live must not leave this process owning the selection.
+///
+/// Sway rejects a store whose serial is older than the foreign owner's, and
+/// the runtime must read the foreign text both immediately and after a second
+/// foreign copy.
+#[test]
+fn clipboard_sway_dc_takeover_then_older_store_reads_foreign() {
+    let root = neomacs_infra::workspace_root();
+    let artifacts =
+        neomacs_test_env::TestScratchDir::new("gui-clip-r4dc").expect("create owned GUI scratch");
+    fs::create_dir_all(&artifacts).unwrap();
+    let (sway, socket, _keyboard) = start_own_takeover_sway(&artifacts);
+    let neo_scratch = neomacs_test_env::TestScratchDir::new("gui-clip-r4dc-probe")
+        .expect("create owned GUI scratch");
+    fs::create_dir_all(&neo_scratch).unwrap();
+    let ready = neo_scratch.join("own.ready");
+    let go = neo_scratch.join("foreign.go");
+    let late = PathBuf::from(format!("{}.late", ready.display()));
+    let go2 = PathBuf::from(format!("{}.2", go.display()));
+    let (ready_t, go_t, late_t, go2_t, socket_t) = (
+        ready.clone(),
+        go.clone(),
+        late.clone(),
+        go2.clone(),
+        socket.clone(),
+    );
+    let owner_thread = thread::spawn(move || {
+        wait_for_file(&ready_t, "r4: waiting for Neomacs first store");
+        let owner1 = WaylandExternalOwner::start(
+            socket_t.clone(),
+            b"sway-foreign-1",
+            DataControlProtocol::Auto,
+            DataControlSelection::Clipboard,
+        );
+        fs::write(&go_t, b"go\n").unwrap();
+        wait_for_file(&late_t, "r4: waiting for Neomacs late store");
+        let ext = wayland_read_external_clipboard(&socket_t, DataControlProtocol::Auto);
+        let owner2 = WaylandExternalOwner::start(
+            socket_t,
+            b"sway-foreign-2",
+            DataControlProtocol::Auto,
+            DataControlSelection::Clipboard,
+        );
+        fs::write(&go2_t, b"go\n").unwrap();
+        (owner1, owner2, ext)
+    });
+    let records = run_probe(
+        &root,
+        &neo_scratch,
+        GuiBackend::LinuxWayland,
+        sway.env(),
+        neo_binary(&root),
+        &ProbeEnv {
+            mode: "r4-dc-late-store",
+            probe_file: None,
+            expect_external_read: false,
+            publish_ready: Some(&ready),
+            publish_done: Some(&go),
+        },
+    );
+    let (_o1, _o2, ext) = owner_thread.join().expect("owner thread");
+    assert_eq!(
+        String::from_utf8_lossy(&ext),
+        "sway-foreign-1",
+        "the compositor must still serve the foreign selection after the rejected late store"
+    );
+    assert_eq!(
+        find_record(&records, "CLIPBOARD-951 R4DC-LATE-OWN "),
+        "CLIPBOARD-951 R4DC-LATE-OWN \"sway-foreign-1\"",
+        "a store the compositor rejected must not be reported as owned: {records:#?}"
+    );
+    assert_eq!(
+        find_record(&records, "CLIPBOARD-951 R4DC-LATE-OWNER-P "),
+        "CLIPBOARD-951 R4DC-LATE-OWNER-P nil",
+        "a rejected store leaves no ownership: {records:#?}"
+    );
+    assert_eq!(
+        find_record(&records, "CLIPBOARD-951 R4DC-AFTER-FOREIGN2 "),
+        "CLIPBOARD-951 R4DC-AFTER-FOREIGN2 \"sway-foreign-2\"",
+        "after a second foreign copy Neomacs must read the new foreign text: {records:#?}"
+    );
+}
+
+/// R4-3/F2 on Sway, which has no clipboard persistence: an owned unfocused
+/// disown must release the source and clear the local value, so the compositor
+/// has no selection afterwards and the refocused read is nil.
+#[test]
+fn clipboard_sway_unfocused_disown_clears_selection() {
+    let root = neomacs_infra::workspace_root();
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-clip-disown-sway")
+        .expect("create owned GUI scratch");
+    fs::create_dir_all(&artifacts).unwrap();
+    let (sway, socket, _keyboard) = start_own_takeover_sway(&artifacts);
+    let neo_scratch = neomacs_test_env::TestScratchDir::new("gui-clip-disown-sway-neo")
+        .expect("create owned GUI scratch");
+    fs::create_dir_all(&neo_scratch).unwrap();
+    let ready = neo_scratch.join("own.ready");
+    let go = neo_scratch.join("focus.go");
+    let disowned = PathBuf::from(format!("{}.disowned", ready.display()));
+    let (ready_t, go_t, disowned_t, socket_for_owner) =
+        (ready.clone(), go.clone(), disowned.clone(), socket.clone());
+    let owner_thread = thread::spawn(move || {
+        wait_for_file(&ready_t, "waiting for Neomacs own store");
+        // Map a focused toplevel on Sway without claiming CLIPBOARD.
+        let owner = WestonExternalOwner::start_focus_only(socket_for_owner.clone());
+        fs::write(&go_t, b"go\n").expect("signal focus takeover");
+        wait_for_file(&disowned_t, "waiting for Neomacs unfocused disown");
+        // The released selection must be gone from the compositor.
+        let present = wayland_external_selection_present(&socket_for_owner);
+        owner.unmap_surface();
+        (owner, present)
+    });
+    let records = run_probe(
+        &root,
+        &neo_scratch,
+        GuiBackend::LinuxWayland,
+        sway.env(),
+        neo_binary(&root),
+        &ProbeEnv {
+            mode: "review-disown-unfocused",
+            probe_file: None,
+            expect_external_read: false,
+            publish_ready: Some(&ready),
+            publish_done: Some(&go),
+        },
+    );
+    let (_owner, present) = owner_thread.join().expect("focus owner thread");
+    assert!(
+        !present,
+        "an unfocused disown must leave no CLIPBOARD selection on the compositor"
+    );
+    assert_eq!(
+        find_record(&records, "CLIPBOARD-951 REVIEW-DISOWN-FOCUS "),
+        "CLIPBOARD-951 REVIEW-DISOWN-FOCUS nil",
+        "the disown must run while unfocused: {records:#?}"
+    );
+    assert_eq!(
+        find_record(&records, "CLIPBOARD-951 REVIEW-DISOWN-DURING "),
+        "CLIPBOARD-951 REVIEW-DISOWN-DURING nil",
+        "an unfocused disown must clear the local value immediately: {records:#?}"
+    );
+    assert_eq!(
+        find_record(&records, "CLIPBOARD-951 REVIEW-DISOWN-AFTER-RAW "),
+        "CLIPBOARD-951 REVIEW-DISOWN-AFTER-RAW nil no-string",
+        "after a Sway unfocused disown no value may survive: {records:#?}"
+    );
+    assert_eq!(
+        find_record(&records, "CLIPBOARD-951 REVIEW-DISOWN-AFTER "),
+        "CLIPBOARD-951 REVIEW-DISOWN-AFTER nil",
+        "after a Sway unfocused disown the refocused read must be nil: {records:#?}"
+    );
+}
+
+/// A store whose sync completes after focus moved must stay undecided, and a
+/// later foreign selection must win: the local store must not be reported as
+/// owned once another client owns the compositor selection.
+#[test]
+fn clipboard_sway_focus_lost_before_sync_does_not_stick_owned() {
+    let root = neomacs_infra::workspace_root();
+    let artifacts = neomacs_test_env::TestScratchDir::new("gui-clip-early-sway")
+        .expect("create owned GUI scratch");
+    fs::create_dir_all(&artifacts).unwrap();
+    let (sway, socket, _keyboard) = start_own_takeover_sway(&artifacts);
+    let neo_scratch = neomacs_test_env::TestScratchDir::new("gui-clip-early-sway-probe")
+        .expect("create owned GUI scratch");
+    fs::create_dir_all(&neo_scratch).unwrap();
+    let ready = neo_scratch.join("own.ready");
+    let go = neo_scratch.join("focus.go");
+    let go2 = PathBuf::from(format!("{}.2", go.display()));
+    let (ready_t, go_t, go2_t, socket_t) = (ready.clone(), go.clone(), go2.clone(), socket.clone());
+    let owner_thread = thread::spawn(move || {
+        wait_for_file(&ready_t, "waiting for Neomacs early store");
+        // Take focus before the store's sync can settle.
+        let focus_owner = WestonExternalOwner::start_focus_only(socket_t.clone());
+        fs::write(&go_t, b"go\n").expect("signal focus takeover");
+        thread::sleep(Duration::from_millis(300));
+        let foreign = WaylandExternalOwner::start(
+            socket_t,
+            b"foreign-early",
+            DataControlProtocol::Auto,
+            DataControlSelection::Clipboard,
+        );
+        fs::write(&go2_t, b"go\n").expect("signal foreign copy");
+        thread::sleep(Duration::from_millis(200));
+        focus_owner.unmap_surface();
+        (focus_owner, foreign)
+    });
+    let records = run_probe(
+        &root,
+        &neo_scratch,
+        GuiBackend::LinuxWayland,
+        sway.env(),
+        neo_binary(&root),
+        &ProbeEnv {
+            mode: "r5-focus-lost-before-sync",
+            probe_file: None,
+            expect_external_read: false,
+            publish_ready: Some(&ready),
+            publish_done: Some(&go),
+        },
+    );
+    let (_focus_owner, _foreign) = owner_thread.join().expect("owner thread");
+    assert_eq!(
+        find_record(&records, "CLIPBOARD-951 R5FL-FOCUS "),
+        "CLIPBOARD-951 R5FL-FOCUS t",
+        "the read must run after focus returned: {records:#?}"
+    );
+    assert_eq!(
+        find_record(&records, "CLIPBOARD-951 R5FL-GET "),
+        "CLIPBOARD-951 R5FL-GET \"foreign-early\"",
+        "a store whose sync crossed a focus change must not outlive a foreign owner: {records:#?}"
     );
 }

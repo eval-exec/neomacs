@@ -349,68 +349,44 @@ impl PrivateSelection {
 #[cfg(target_os = "linux")]
 #[derive(Debug, Default)]
 pub(crate) struct WaylandOwnedText {
-    clipboard: OwnedSelectionText,
-    primary: OwnedSelectionText,
+    clipboard: Option<String>,
+    primary: Option<String>,
 }
 
 #[cfg(target_os = "linux")]
 impl WaylandOwnedText {
-    fn slot_mut(&mut self, selection: ClipboardSelection) -> &mut OwnedSelectionText {
+    fn slot(&self, selection: ClipboardSelection) -> &Option<String> {
+        match selection {
+            ClipboardSelection::Clipboard => &self.clipboard,
+            ClipboardSelection::Primary => &self.primary,
+        }
+    }
+
+    fn slot_mut(&mut self, selection: ClipboardSelection) -> &mut Option<String> {
         match selection {
             ClipboardSelection::Clipboard => &mut self.clipboard,
             ClipboardSelection::Primary => &mut self.primary,
         }
     }
 
-    /// Remember the text stored under `token`.
-    pub(crate) fn record(
-        &mut self,
-        selection: ClipboardSelection,
-        token: winit::platform::wayland::SelectionToken,
-        text: &str,
-    ) {
-        let slot = self.slot_mut(selection);
-        slot.entries.retain(|(stored, _)| *stored != token);
-        slot.entries.push((token, text.to_owned()));
-        if slot.entries.len() > MAX_OWNED_TEXTS {
-            slot.entries.remove(0);
-        }
+    /// Remember `text` as the local value of `selection`.
+    ///
+    /// GNU keeps one local value per selection (`pgtkselect.c:176-200`,
+    /// `:1644-1655`). Winit's sources are only channels that serve this value,
+    /// so an own read never depends on which source the compositor accepted.
+    pub(crate) fn record(&mut self, selection: ClipboardSelection, text: &str) {
+        *self.slot_mut(selection) = Some(text.to_owned());
     }
 
-    /// Forget every stored text after a disown.
+    /// Forget the local value after a disown.
     pub(crate) fn clear(&mut self, selection: ClipboardSelection) {
-        self.slot_mut(selection).entries.clear();
+        *self.slot_mut(selection) = None;
     }
 
-    /// The stored text for `token`, touched as most recently used.
-    pub(crate) fn text_for(
-        &mut self,
-        selection: ClipboardSelection,
-        token: winit::platform::wayland::SelectionToken,
-    ) -> Option<&str> {
-        let slot = self.slot_mut(selection);
-        let index = slot
-            .entries
-            .iter()
-            .position(|(stored, _)| *stored == token)?;
-        let entry = slot.entries.remove(index);
-        slot.entries.push(entry);
-        slot.entries.last().map(|(_, text)| text.as_str())
+    /// The local value of `selection`, while this process owns it.
+    pub(crate) fn text_for(&self, selection: ClipboardSelection) -> Option<&str> {
+        self.slot(selection).as_deref()
     }
-}
-
-/// Bound on cached own-selection texts per selection.
-///
-/// Winit settles every store, so an owner is either the accepted source or an
-/// unresolved candidate; an LRU of eight keeps both across a burst of
-/// silently rejected stores.
-#[cfg(target_os = "linux")]
-const MAX_OWNED_TEXTS: usize = 8;
-
-#[cfg(target_os = "linux")]
-#[derive(Debug, Default)]
-struct OwnedSelectionText {
-    entries: Vec<(winit::platform::wayland::SelectionToken, String)>,
 }
 
 struct ArboardClipboard {

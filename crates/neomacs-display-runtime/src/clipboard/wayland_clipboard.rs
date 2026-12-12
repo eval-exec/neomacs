@@ -93,10 +93,23 @@ struct FallbackRequest {
 
 enum DataControl {
     Unbound,
-    Connecting(Receiver<Result<Option<DataControlReader>, String>>),
+    /// The one-time registry handshake is running. Its blocking round trip
+    /// must not hold the fallback queue forever, so it has a deadline.
+    Connecting {
+        receiver: Receiver<Result<Option<DataControlReader>, String>>,
+        deadline: Instant,
+    },
     Unavailable,
     Bound(DataControlReader),
 }
+
+/// Upper bound on the data-control registry handshake.
+///
+/// A compositor that never answers must not leave every CLIPBOARD fallback
+/// deferred for the life of the session; past this point the fallback is
+/// unavailable and queued requests are answered (or pruned by their own
+/// `expires_at`).
+const DATA_CONTROL_CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 
 struct ReaderState {
     /// Bound reader before the display handle: the reader's connection borrows
@@ -197,7 +210,10 @@ impl ReaderState {
             ),
             DataControl::Unbound => {
                 self.data_control = match spawn_data_control_connector(Arc::clone(&self.display)) {
-                    Ok(receiver) => DataControl::Connecting(receiver),
+                    Ok(receiver) => DataControl::Connecting {
+                        receiver,
+                        deadline: Instant::now() + DATA_CONTROL_CONNECT_TIMEOUT,
+                    },
                     Err(err) => {
                         tracing::warn!("clipboard data-control fallback unavailable: {err}");
                         DataControl::Unavailable
@@ -205,13 +221,31 @@ impl ReaderState {
                 };
                 self.deferred_fallbacks.push_back(request);
             }
-            DataControl::Connecting(_) => self.deferred_fallbacks.push_back(request),
+            DataControl::Connecting { .. } => self.deferred_fallbacks.push_back(request),
             DataControl::Bound(reader) => {
                 if reader.is_busy() {
                     self.deferred_fallbacks.push_back(request);
                 } else {
                     self.start_fallback(request);
                 }
+            }
+        }
+    }
+
+    /// Answer every deferred fallback whose request deadline has passed.
+    fn prune_deferred(&mut self, now: Instant) {
+        let mut index = 0;
+        while index < self.deferred_fallbacks.len() {
+            if now >= self.deferred_fallbacks[index].expires_at {
+                let request = self
+                    .deferred_fallbacks
+                    .remove(index)
+                    .expect("index is in bounds");
+                let _ = request
+                    .reply
+                    .send(Err("clipboard request expired before execution".to_owned()));
+            } else {
+                index += 1;
             }
         }
     }
@@ -254,25 +288,39 @@ impl ReaderState {
 
     /// Poll the connector thread and advance one data-control request.
     fn advance_data_control(&mut self, now: Instant) {
-        if let DataControl::Connecting(receiver) = &self.data_control {
-            match receiver.try_recv() {
-                Ok(result) => {
-                    self.data_control = match result {
-                        Ok(Some(reader)) => DataControl::Bound(reader),
-                        Ok(None) => DataControl::Unavailable,
-                        Err(err) => {
-                            tracing::warn!("clipboard data-control fallback unavailable: {err}");
-                            DataControl::Unavailable
-                        }
-                    };
-                }
-                Err(TryRecvError::Empty) => {}
-                Err(TryRecvError::Disconnected) => {
-                    tracing::warn!("clipboard data-control connector stopped");
-                    self.data_control = DataControl::Unavailable;
+        let mut connector_result = None;
+        let mut connector_timed_out = false;
+        if let DataControl::Connecting { receiver, deadline } = &self.data_control {
+            if now >= *deadline {
+                connector_timed_out = true;
+            } else {
+                match receiver.try_recv() {
+                    Ok(result) => connector_result = Some(result),
+                    Err(TryRecvError::Empty) => {}
+                    Err(TryRecvError::Disconnected) => {
+                        tracing::warn!("clipboard data-control connector stopped");
+                        connector_result = Some(Err("connector stopped".to_owned()));
+                    }
                 }
             }
         }
+        if connector_timed_out {
+            tracing::warn!("clipboard data-control connector timed out");
+            self.data_control = DataControl::Unavailable;
+        } else if let Some(result) = connector_result {
+            self.data_control = match result {
+                Ok(Some(reader)) => DataControl::Bound(reader),
+                Ok(None) => DataControl::Unavailable,
+                Err(err) => {
+                    tracing::warn!("clipboard data-control fallback unavailable: {err}");
+                    DataControl::Unavailable
+                }
+            };
+        }
+
+        // A read deferred while the fallback cannot help keeps its own
+        // deadline; it must be answered even if the handshake never resolves.
+        self.prune_deferred(now);
 
         if matches!(self.data_control, DataControl::Unavailable) {
             while let Some(request) = self.deferred_fallbacks.pop_front() {
@@ -491,7 +539,7 @@ fn run_worker(
         let mut timeout = state
             .earliest_deadline()
             .map(|deadline| deadline.saturating_duration_since(Instant::now()));
-        if matches!(state.data_control, DataControl::Connecting(_))
+        if matches!(state.data_control, DataControl::Connecting { .. })
             || state.active_fallback.is_some()
             || !state.deferred_fallbacks.is_empty()
         {

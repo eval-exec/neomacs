@@ -157,8 +157,8 @@ impl RenderApp {
                     })
                     .build();
                 match event_loop.set_selection(kind, send_data) {
-                    Ok(token) => {
-                        self.wayland_owned_text.record(selection, token, text);
+                    Ok(_token) => {
+                        self.wayland_owned_text.record(selection, text);
                         Ok(())
                     }
                     Err(SelectionError::NoFocus) => {
@@ -213,8 +213,8 @@ impl RenderApp {
             return;
         }
         let kind = wayland_selection(selection);
-        if let SelectionOwnership::Owned(token) = event_loop.selection_ownership(kind)
-            && let Some(text) = self.wayland_owned_text.text_for(selection, token)
+        if let SelectionOwnership::Owned(_token) = event_loop.selection_ownership(kind)
+            && let Some(text) = self.wayland_owned_text.text_for(selection)
         {
             let _ = reply.send(Ok(Some(SelectionValue::Decoded(text.to_owned()))));
             return;
