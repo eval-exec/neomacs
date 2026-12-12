@@ -338,11 +338,20 @@ fn publish_rows(
     window_id: crate::window::WindowId,
     points: Vec<DisplayPointSnapshot>,
     row: crate::window::DisplayRowSnapshot,
+    cursor: (i64, i64),
 ) {
+    // GNU reads `w->cursor` from the desired matrix; production snapshots
+    // always publish it for a window whose cursor has a row.
     let snapshot = crate::window::WindowDisplaySnapshot {
         window_id,
         rows: vec![row],
         points,
+        logical_cursor: Some(crate::window::WindowCursorPos {
+            x: cursor.0,
+            y: 0,
+            row: 0,
+            col: cursor.1,
+        }),
         ..Default::default()
     };
     ctx.frame_manager_mut()
@@ -452,6 +461,7 @@ fn post_layout_decision_keeps_hscroll_when_point_is_far_from_the_margin() {
             point(5, 100),
         ],
         row,
+        (100, 4),
     );
     let changed = update_auto_hscroll_after_layout(&mut ctx, frame_id);
     assert!(!changed);
@@ -484,6 +494,7 @@ fn post_layout_decision_scrolls_a_right_margin_cursor() {
         window_id,
         vec![point(1, 0), point(3, 780)],
         row,
+        (780, 2),
     );
     let changed = update_auto_hscroll_after_layout(&mut ctx, frame_id);
     assert!(changed);
@@ -514,6 +525,7 @@ fn post_layout_decision_ignores_a_wrapped_row() {
         window_id,
         vec![point(1, 0), point(5, 40)],
         row,
+        (40, 4),
     );
     assert!(!update_auto_hscroll_after_layout(&mut ctx, frame_id));
     assert_eq!(window_hscroll(&ctx, frame_id, window_id), 0);
