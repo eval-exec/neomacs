@@ -1078,19 +1078,22 @@ pub fn vertical_motion<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult 
         _ => None,
     };
     // GNU's CUR-COL is the same conversion applied to the walk's START x
-    // (src/indent.c:2300-2304). It is type-checked and range-checked here,
-    // but it cannot change the goal stop this port selects: the stop walk
-    // answers the last row stop at or before the goal, which does not depend
-    // on where the walk began. GNU uses it only to decide whether to reseat
-    // at the line start for LINES = 0, and both choices land on that same
-    // stop.
-    if engine.honors_goal_column()
-        && let Some(cur_col) = args.get(2)
-        && !cur_col.is_nil()
-    {
-        let col = extract_number_float(cur_col)?;
-        canonical_goal_x(args.get(1).copied(), *cur_col, col, column_width_px)?;
-    }
+    // (src/indent.c:2300-2304). With LINES = 0 it decides whether the walk
+    // reseats at the screen line start: GNU reseats only when CUR-COL is
+    // absent or lies past the goal; a start at or before the goal walks
+    // forward FROM point (src/indent.c:2468-2473).
+    let start_x_goal = match args.get(2).filter(|value| !value.is_nil()) {
+        Some(cur_col) if engine.honors_goal_column() => {
+            let col = extract_number_float(cur_col)?;
+            Some(canonical_goal_x(
+                args.get(1).copied(),
+                *cur_col,
+                col,
+                column_width_px,
+            )?)
+        }
+        _ => None,
+    };
 
     let Some(current_id) = host.edit_and_vars().0.buffers.current_buffer_id() else {
         return Ok(Value::fixnum(0));
@@ -1125,6 +1128,7 @@ pub fn vertical_motion<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult 
         pt_lisp,
         lines,
         goal_x,
+        start_x_goal,
         column_width_px,
     )? {
         let target = host
@@ -1424,6 +1428,7 @@ pub fn screen_line_motion_target<H: EditHost>(
         window,
         point_lisp,
         lines,
+        None,
         None,
         column_width_px,
     )? {

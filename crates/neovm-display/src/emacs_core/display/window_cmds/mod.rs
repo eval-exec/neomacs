@@ -7612,6 +7612,7 @@ fn screen_line_motion_with_goal_column_and_viewport(
         origin: origin_lisp,
         rows: vpos,
         goal_x: Some(goal_x),
+        start_x: None,
         column_width_px,
     };
     if let Some(snap) = plan_snapshot
@@ -7899,6 +7900,7 @@ fn plan_scroll_by_screen_lines(
                         origin,
                         rows: lines,
                         goal_x: None,
+                        start_x: None,
                         column_width_px: crate::emacs_core::xdisp::motion::frame_column_width(
                             eval, wid,
                         ),
@@ -7946,6 +7948,7 @@ fn plan_scroll_by_screen_lines(
                     origin: origin_lisp,
                     rows: lines,
                     goal_x: None,
+                    start_x: None,
                     column_width_px: crate::emacs_core::xdisp::motion::frame_column_width(
                         eval, wid,
                     ),
@@ -8100,6 +8103,7 @@ fn plan_scroll_by_screen_lines(
                                 origin: pos_lisp,
                                 rows: visible_height,
                                 goal_x: None,
+                                start_x: None,
                                 column_width_px:
                                     crate::emacs_core::xdisp::motion::frame_column_width(eval, wid),
                             },

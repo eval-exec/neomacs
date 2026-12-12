@@ -480,6 +480,7 @@ pub trait EditHost {
         origin: LispCharPos1,
         rows: i64,
         goal_x: Option<GoalX>,
+        start_x: Option<GoalX>,
         column_width_px: i64,
     ) -> Result<Option<MeasuredMotion>, Flow>;
 

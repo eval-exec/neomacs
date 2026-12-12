@@ -616,6 +616,11 @@ pub struct MotionRequest {
     /// GNU `to_x`'s canonical-column term, already converted by
     /// [`GoalX::from_canonical_column`].
     pub goal_x: Option<GoalX>,
+    /// GNU `start_x`: the optional CUR-COL argument, converted by the same
+    /// `window_column_x` rule (src/indent.c:2300-2304). With LINES = 0 a
+    /// start at or before the goal makes GNU walk FORWARD from point instead
+    /// of reseating at the screen line start (src/indent.c:2468-2473).
+    pub start_x: Option<GoalX>,
     /// `FRAME_COLUMN_WIDTH` of the window's frame in pixels, 1 on a text
     /// terminal. The goal walk needs it to place the line-number gutter
     /// (`it.lnum_pixel_width`) in the same pixel space as the row stops.

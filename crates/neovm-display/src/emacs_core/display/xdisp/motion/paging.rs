@@ -1099,6 +1099,7 @@ fn plan_scroll(
                 origin: start,
                 rows: row_delta,
                 goal_x: None,
+                start_x: None,
                 column_width_px: super::frame_column_width(eval, window_id),
             };
             let settled_from_snapshot = if row_delta >= 0 {

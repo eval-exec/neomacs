@@ -116,6 +116,7 @@ fn overlay_motion(
             origin: LispCharPos1::new(origin),
             rows: lines,
             goal_x: None,
+            start_x: None,
             column_width_px: 1,
         },
         AccessibleCharRange::new(CharRange::from_start_len(
@@ -397,6 +398,7 @@ fn vertical_motion_covers_leading_zero_glyph_rows_matching_gnu_952() {
                 origin: LispCharPos1::new(origin),
                 rows,
                 goal_x: goal_column.map(|col| {
+                start_x: None,
                     GoalX::from_canonical_column(col as f64, 1).expect("in-range test goal")
                 }),
                 column_width_px: 1,
@@ -441,6 +443,7 @@ fn wrap_boundary_zero_glyph_gap_resolves_to_continuation_row_while_truncated_sta
         origin: LispCharPos1::new(origin),
         rows,
         goal_x: None,
+        start_x: None,
         column_width_px: 1,
     };
 
@@ -550,6 +553,7 @@ fn snapshot_target_pos_on_row_hscroll_does_not_jump_back_to_row_start() {
         origin: LispCharPos1::new(12),
         rows: -1,
         goal_x: Some(GoalX::from_canonical_column(0.0, 1).expect("in-range test goal")),
+        start_x: None,
         column_width_px: 1,
     };
     let make_snapshot = |leading_skip: DisplayRowLeadingSkip| {
@@ -656,6 +660,7 @@ fn goal_x_selects_the_stop_by_pixels_not_by_columns() {
             // GNU window_column_x (src/indent.c:2176-2186): 15 canonical
             // columns at an 18-px cell is to_x = 270.
             goal_x: GoalX::from_canonical_column(15.0, 18),
+            start_x: None,
             column_width_px: 18,
         },
         accessible,

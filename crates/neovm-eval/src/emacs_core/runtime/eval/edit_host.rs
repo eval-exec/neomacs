@@ -547,6 +547,7 @@ impl EditHost for Context {
         origin: LispCharPos1,
         rows: i64,
         goal_x: Option<GoalX>,
+        start_x: Option<GoalX>,
         column_width_px: i64,
     ) -> Result<Option<MeasuredMotion>, Flow> {
         super::display_query_hooks::resolve_motion(
@@ -559,6 +560,7 @@ impl EditHost for Context {
                 origin,
                 rows,
                 goal_x,
+                start_x,
                 column_width_px,
             },
         )
