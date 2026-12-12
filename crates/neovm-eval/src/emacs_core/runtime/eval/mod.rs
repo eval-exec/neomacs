@@ -5516,6 +5516,7 @@ pub struct ModuleBoundarySnapshot {
     sequence_temp_root_frames_len: usize,
     vm_root_frames_len: usize,
     scratch_gc_roots_len: usize,
+    itu_active_frames_len: usize,
     depth: usize,
     bytecode_stack_position: usize,
     lexenv: Value,
@@ -5595,6 +5596,7 @@ impl Context {
             sequence_temp_root_frames_len: self.sequence_temp_root_frames.len(),
             vm_root_frames_len: self.vm_root_frames.len(),
             scratch_gc_roots_len: save_scratch_gc_roots(),
+            itu_active_frames_len: self.itu.active_frames().len(),
             depth: self.depth,
             bytecode_stack_position: self.bytecode_stack_position,
             lexenv: self.lexenv,
@@ -5609,6 +5611,14 @@ impl Context {
     /// the scalar depths.
     #[doc(hidden)]
     pub fn restore_module_boundary(&mut self, snap: &ModuleBoundarySnapshot) {
+        // A Rust unwind skipped the ITU activation scopes it passed through.
+        // Truncate to the boundary's depth, not to empty: a module called
+        // from Lisp inside an activation has live frames BELOW this snapshot,
+        // and their scopes still own them. The dead frames above name the
+        // panicked extent's specpdl and VM state, and the cleanups below run
+        // Lisp, so they go before any of them can observe a dead activation.
+        self.itu
+            .truncate_activation_stack(snap.itu_active_frames_len);
         // Handler frames above the boundary carry resume targets into frames
         // the panic destroyed. Drop them BEFORE running cleanups so a signal
         // raised inside a cleanup can never select a dead resume target.

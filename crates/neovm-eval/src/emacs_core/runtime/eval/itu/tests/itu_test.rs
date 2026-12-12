@@ -1580,3 +1580,58 @@ fn running_operand_reads_next_argument_without_replaying_prefix() {
     );
     assert!(ctx.itu_stats_for_test().compiled > 0);
 }
+
+/// A contained panic unwinds through `with_itu_activation` without its pop.
+/// The boundary that recovers it into Lisp must drop the dead activations
+/// above the boundary and keep the live frames below it.
+#[test]
+fn panic_recovery_truncates_to_the_boundary_activation_depth() {
+    fn frame(owner_specpdl_index: usize) -> ItuActiveFrame {
+        ItuActiveFrame {
+            owner_specpdl_index,
+            entry_specpdl_len: 0,
+            cache_key: ItuKey {
+                body_bits: 0,
+                arglist_bits: 0,
+                mode: ItuBindingMode::Dynamic,
+            },
+            hidden_bc_bits: 0,
+            bc_frame_base: None,
+            active_pc: None,
+            entry_depth: 0,
+            inlined_fault: None,
+            frame_map: Arc::new(ItuFrameMap::new(
+                SmallVec::new(),
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+                ItuBindingMode::Dynamic,
+                SmallVec::new(),
+            )),
+            lexical: false,
+            body_resume: None,
+            virtual_debug_on_exit: SmallVec::new(),
+        }
+    }
+
+    let mut ctx = new_itu_ctx(ItuMode::On, ItuTrigger::Hybrid);
+    // The frame below the boundary belongs to a scope the panic did not
+    // destroy: Lisp inside an activation can call a dynamic module.
+    ctx.itu.active_frames.push(frame(0));
+    let snapshot = ctx.module_boundary_snapshot();
+    // The frame above the boundary belongs to the extent the panic destroyed.
+    ctx.itu.active_frames.push(frame(1));
+    assert_eq!(ctx.itu.active_frames().len(), 2);
+    ctx.restore_module_boundary(&snapshot);
+    let frames = ctx.itu.active_frames();
+    assert_eq!(
+        frames.len(),
+        1,
+        "panic recovery must drop only activations above the boundary"
+    );
+    assert_eq!(
+        frames[0].owner_specpdl_index, 0,
+        "the live activation below the boundary must survive"
+    );
+}
