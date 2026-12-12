@@ -36,6 +36,7 @@ rustc-hash.workspace = true
 neomacs-display-protocol = { workspace = true }
 neomacs-font-materializer.workspace = true
 neovm-core.workspace = true
+neovm-value.workspace = true
 cosmic-text.workspace = true
 fontdb.workspace = true
 tracing.workspace = true
