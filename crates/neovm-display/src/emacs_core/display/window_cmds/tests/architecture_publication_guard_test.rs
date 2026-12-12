@@ -264,9 +264,6 @@ const ALLOWED: &[Allowed] = &[
 fn architecture_window_cmds_publication_reads_stay_inside_chrome_height() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/lib.rs");
     let violations = scan_crate(&root);
-    if std::env::var_os("PUB_GUARD_DUMP").is_some() {
-        fs::write("/tmp/pub-guard-dump.txt", violations.join("\n")).expect("dump");
-    }
     assert!(
         violations.is_empty(),
         "publication reads outside the exact-item allowlist:\n{}",
