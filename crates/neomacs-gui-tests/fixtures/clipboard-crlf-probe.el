@@ -31,10 +31,13 @@
 ;;      row.
 
 (defun neomacs-clipboard-crlf-probe--wait-for-file (path timeout-secs)
+  "Wait for PATH, or signal when it never appears within TIMEOUT-SECS."
   (let ((deadline (+ (float-time) timeout-secs)))
     (while (and (not (file-exists-p path))
                 (< (float-time) deadline))
-      (sit-for 0.05))))
+      (sit-for 0.05))
+    (unless (file-exists-p path)
+      (error "Timed out after %ss waiting for %s" timeout-secs path))))
 
 (defun neomacs-clipboard-crlf-probe--wait-for-focus (timeout-secs)
   (let ((deadline (+ (float-time) timeout-secs)))
@@ -60,7 +63,7 @@
             lines))
     (with-temp-file read1-done
       (insert "done\n"))
-    (neomacs-clipboard-crlf-probe--wait-for-file read2-go 15.0)
+    (neomacs-clipboard-crlf-probe--wait-for-file read2-go 25.0)
     (neomacs-clipboard-crlf-probe--wait-for-focus 15.0)
     ;; The replacement owner published its selection before signaling
     ;; `read2-go`; the read below is the "selection set right before a read"
@@ -90,7 +93,7 @@ after it has published its own selection."
             lines))
     (with-temp-file ready
       (insert "ready\n"))
-    (neomacs-clipboard-crlf-probe--wait-for-file go 15.0)
+    (neomacs-clipboard-crlf-probe--wait-for-file go 25.0)
     (neomacs-clipboard-crlf-probe--wait-for-focus 15.0)
     ;; Yield to the display loop so Winit receives the foreign selection
     ;; offer.  The read itself must answer from the source's `cancelled`
@@ -101,6 +104,87 @@ after it has published its own selection."
       (push (format "CLIPBOARD-951 %s-AFTER-FOREIGN %S"
                     tag
                     (if (stringp after) (append after nil) after))
+            lines))
+    lines))
+
+(defun neomacs-clipboard-crlf-probe--run-review-rejected-then-foreign (lines)
+  "Two CLIPBOARD stores under one input serial, then a foreign takeover."
+  (let ((ready (or (getenv "NEOMACS_CLIPBOARD_PUBLISH_READY")
+                   (error "NEOMACS_CLIPBOARD_PUBLISH_READY is unset")))
+        (go (or (getenv "NEOMACS_CLIPBOARD_PUBLISH_DONE")
+                (error "NEOMACS_CLIPBOARD_PUBLISH_DONE is unset"))))
+    (neomacs-clipboard-crlf-probe--wait-for-focus 15.0)
+    (gui-set-selection 'CLIPBOARD "neomacs-first")
+    (sit-for 0.5)
+    ;; Same input serial: Weston silently ignores this store.
+    (gui-set-selection 'CLIPBOARD "neomacs-second")
+    (sit-for 0.5)
+    (let ((own (gui-get-selection 'CLIPBOARD 'UTF8_STRING)))
+      (push (format "CLIPBOARD-951 REVIEW-REJ-OWN %S" own) lines))
+    (with-temp-file ready (insert "ready\n"))
+    (neomacs-clipboard-crlf-probe--wait-for-file go 25.0)
+    (neomacs-clipboard-crlf-probe--wait-for-focus 15.0)
+    (sit-for 0.5)
+    (let ((after (let ((inhibit-eol-conversion t))
+                   (gui-get-selection 'CLIPBOARD 'UTF8_STRING))))
+      (push (format "CLIPBOARD-951 REVIEW-REJ-AFTER-FOREIGN %S"
+                    (if (stringp after) (substring-no-properties after) after))
+            lines))
+    lines))
+
+(defun neomacs-clipboard-crlf-probe--run-review-disown-unfocused (lines)
+  "Store CLIPBOARD, lose focus to an external window, disown, then read back."
+  (let* ((ready (or (getenv "NEOMACS_CLIPBOARD_PUBLISH_READY")
+                    (error "NEOMACS_CLIPBOARD_PUBLISH_READY is unset")))
+         (go (or (getenv "NEOMACS_CLIPBOARD_PUBLISH_DONE")
+                 (error "NEOMACS_CLIPBOARD_PUBLISH_DONE is unset")))
+         (disowned (concat ready ".disowned")))
+    (neomacs-clipboard-crlf-probe--wait-for-focus 15.0)
+    (gui-set-selection 'CLIPBOARD "neomacs-own-kill")
+    (let ((own (gui-get-selection 'CLIPBOARD 'UTF8_STRING)))
+      (push (format "CLIPBOARD-951 REVIEW-DISOWN-OWN %S" own) lines))
+    (with-temp-file ready (insert "ready\n"))
+    ;; The external window maps and takes keyboard focus before signaling GO.
+    (neomacs-clipboard-crlf-probe--wait-for-file go 25.0)
+    (sit-for 1.0)
+    (gui-set-selection 'CLIPBOARD nil)
+    (with-temp-file disowned (insert "disowned\n"))
+    (neomacs-clipboard-crlf-probe--wait-for-focus 20.0)
+    (sit-for 0.3)
+    (let ((after (let ((inhibit-eol-conversion t))
+                   (gui-get-selection 'CLIPBOARD 'UTF8_STRING))))
+      (push (format "CLIPBOARD-951 REVIEW-DISOWN-AFTER %S"
+                    (if (stringp after) (substring-no-properties after) after))
+            lines))
+    lines))
+
+(defun neomacs-clipboard-crlf-probe--run-review-stalled-reader (lines)
+  "Own a 2 MiB CLIPBOARD, let an external reader stall, then time an own read."
+  (let ((ready (or (getenv "NEOMACS_CLIPBOARD_PUBLISH_READY")
+                   (error "NEOMACS_CLIPBOARD_PUBLISH_READY is unset")))
+        (go (or (getenv "NEOMACS_CLIPBOARD_PUBLISH_DONE")
+                (error "NEOMACS_CLIPBOARD_PUBLISH_DONE is unset"))))
+    (neomacs-clipboard-crlf-probe--wait-for-focus 15.0)
+    (gui-set-selection 'CLIPBOARD (make-string (* 2 1024 1024) ?x))
+    (with-temp-file ready (insert "ready\n"))
+    (neomacs-clipboard-crlf-probe--wait-for-file go 25.0)
+    (let* ((t0 (float-time))
+           (own (condition-case err
+                    (gui-get-selection 'CLIPBOARD 'UTF8_STRING)
+                  (error (list 'error err))))
+           (ms (round (* 1000 (- (float-time) t0)))))
+      (push (format "CLIPBOARD-951 REVIEW-STALL-READ %S %d"
+                    (if (stringp own) (length own) own)
+                    ms)
+            lines))
+    (let* ((t0 (float-time))
+           (own (condition-case err
+                    (gui-get-selection 'CLIPBOARD 'UTF8_STRING)
+                  (error (list 'error err))))
+           (ms (round (* 1000 (- (float-time) t0)))))
+      (push (format "CLIPBOARD-951 REVIEW-STALL-READ2 %S %d"
+                    (if (stringp own) (length own) own)
+                    ms)
             lines))
     lines))
 
@@ -195,7 +279,7 @@ after it has published its own selection."
                (not (string-empty-p publish-done)))
       (with-temp-file publish-ready
         (insert "ready\n"))
-      (neomacs-clipboard-crlf-probe--wait-for-file publish-done 15.0))
+      (neomacs-clipboard-crlf-probe--wait-for-file publish-done 25.0))
     (gui-set-selection 'CLIPBOARD "A\rB\n\rC\r\n\r\nD")
     (let ((mix (gui-get-selection 'CLIPBOARD 'UTF8_STRING)))
       (push (format "CLIPBOARD-951 MIXED-ROUNDTRIP %S"
@@ -225,6 +309,12 @@ after it has published its own selection."
                  ((equal mode "review-primary-own-then-foreign")
                   (neomacs-clipboard-crlf-probe--run-own-then-foreign
                    lines 'PRIMARY "REVIEW-PRIMARY"))
+                 ((equal mode "review-rejected-then-foreign")
+                  (neomacs-clipboard-crlf-probe--run-review-rejected-then-foreign lines))
+                 ((equal mode "review-disown-unfocused")
+                  (neomacs-clipboard-crlf-probe--run-review-disown-unfocused lines))
+                 ((equal mode "review-stalled-reader")
+                  (neomacs-clipboard-crlf-probe--run-review-stalled-reader lines))
                  ((equal mode "review-primary-own")
                   (neomacs-clipboard-crlf-probe--run-primary-own lines))
                  ((equal mode "weston-two-reads")

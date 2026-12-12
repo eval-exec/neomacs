@@ -6,7 +6,19 @@ use winit::event_loop::ActiveEventLoop;
 
 impl RenderApp {
     /// Process pending commands from Emacs.
-    pub(super) fn process_commands(&mut self, event_loop: Option<&dyn ActiveEventLoop>) -> bool {
+    pub(super) fn process_commands(&mut self, event_loop: &dyn ActiveEventLoop) -> bool {
+        self.process_commands_impl(Some(event_loop))
+    }
+
+    /// Process pending commands outside an event loop.
+    ///
+    /// Only tests construct the render state without one.
+    #[cfg(test)]
+    pub(super) fn process_commands_for_test(&mut self) -> bool {
+        self.process_commands_impl(None)
+    }
+
+    fn process_commands_impl(&mut self, event_loop: Option<&dyn ActiveEventLoop>) -> bool {
         let mut should_exit = false;
 
         while let Some(cmd) = self
@@ -103,9 +115,12 @@ impl RenderApp {
                 let _ = reply.send(result);
             }
             ClipboardCommand::GetText {
-                selection, reply, ..
+                selection,
+                reply,
+                expires_at,
+                ..
             } => {
-                self.wayland_read_selection(event_loop, reader, selection, reply);
+                self.wayland_read_selection(event_loop, reader, selection, expires_at, reply);
             }
             ClipboardCommand::GetOwnership {
                 selection, reply, ..
@@ -158,14 +173,11 @@ impl RenderApp {
                 }
             }
             None => match event_loop.clear_selection(kind) {
+                // Winit releases our sources without a serial, so the local
+                // value is cleared even while unfocused; only clearing the
+                // compositor's selection needs focus.
                 Ok(_released) => {
                     self.wayland_owned_text.clear(selection);
-                    Ok(())
-                }
-                Err(SelectionError::NoFocus) => {
-                    tracing::debug!(
-                        "Wayland selection disown skipped: no focused seat input serial yet"
-                    );
                     Ok(())
                 }
                 Err(err) => Err(format!("Wayland selection disown: {err}")),
@@ -188,6 +200,7 @@ impl RenderApp {
         event_loop: &dyn ActiveEventLoop,
         reader: &crate::clipboard::WinitWaylandClient,
         selection: ClipboardSelection,
+        expires_at: std::time::Instant,
         reply: crossbeam_channel::Sender<
             Result<Option<neomacs_display_protocol::SelectionValue>, String>,
         >,
@@ -211,7 +224,7 @@ impl RenderApp {
         // pipe reader owns the transfer and applies the data-control fallback
         // for CLIPBOARD when no offer is observable.
         let offer = event_loop.selection_offer(kind);
-        reader.start_read(selection, offer, reply);
+        reader.start_read(selection, offer, expires_at, reply);
     }
 
     #[cfg(target_os = "linux")]

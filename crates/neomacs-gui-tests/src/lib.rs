@@ -944,6 +944,9 @@ impl GuiCommandRunner for ProcessGuiCommandRunner {
         match command.env_value("WINIT_UNIX_BACKEND") {
             Some("wayland") => {
                 process.env_remove("DISPLAY");
+                // A inherited WAYLAND_SOCKET overrides WAYLAND_DISPLAY and
+                // would connect the scenario to the wrong compositor.
+                process.env_remove("WAYLAND_SOCKET");
             }
             Some("x11") => {
                 process.env_remove("WAYLAND_DISPLAY");

@@ -774,7 +774,7 @@ fn clipboard_command_before_display_initialization_returns_an_explicit_error() {
         }))
         .unwrap();
 
-    assert!(!app.process_commands(None));
+    assert!(!app.process_commands_for_test());
     assert_eq!(
         reply_rx.recv().unwrap(),
         Err("clipboard is unavailable before display initialization".to_owned())
@@ -790,7 +790,7 @@ fn clipboard_command_before_display_initialization_returns_an_explicit_error() {
         }))
         .unwrap();
 
-    assert!(!app.process_commands(None));
+    assert!(!app.process_commands_for_test());
     assert_eq!(
         owner_reply_rx.recv().unwrap(),
         Err("clipboard is unavailable before display initialization".to_owned())

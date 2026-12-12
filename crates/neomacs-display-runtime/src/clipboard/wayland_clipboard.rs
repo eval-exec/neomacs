@@ -2,10 +2,11 @@
 //!
 //! Winit owns the only per-seat selection devices for both
 //! `Selection::Clipboard` and `Selection::Primary`. This worker owns no
-//! protocol objects and no event queue. It starts one transfer on a
-//! [`SelectionOffer`] that the display thread snapshotted, pumps the pipe
-//! non-blockingly, and consults the data-control reader when a CLIPBOARD offer
-//! is absent or unreadable (the documented focus-independent path).
+//! Winit selection object and no event queue of its own; it starts one
+//! transfer on a [`SelectionOffer`] that the display thread snapshotted and
+//! pumps the pipe non-blockingly. When CLIPBOARD has no observable offer it
+//! falls back to the data-control protocol, driven as one more pollable source
+//! with a deadline, so no request blocks this thread.
 
 use super::text_policy::{self, TextMime, TextRead};
 use crate::thread_comm::ClipboardSelection;
@@ -14,13 +15,16 @@ use neomacs_display_protocol::SelectionValue;
 use raw_window_handle::{HasDisplayHandle, RawDisplayHandle};
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
+use std::collections::VecDeque;
 use std::io::{ErrorKind, PipeReader, PipeWriter, Read, Write};
 use std::os::fd::{AsFd, BorrowedFd};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use winit::event_loop::OwnedDisplayHandle;
 use winit::platform::wayland::{SelectionOffer, SelectionReceiveError};
+
+use super::wayland_data_control::{DataControlReader, DcProgress};
 
 /// Inactivity timeout for a selection transfer (reset whenever bytes flow) and
 /// hard wall-clock cap slightly under the Lisp side's 5 s reply timeout.
@@ -37,12 +41,19 @@ const MAX_SELECTION_BYTES: usize = 64 * 1024 * 1024;
 /// Wakeup byte written to the worker's self-pipe when a command is queued.
 const WAKE_BYTE: [u8; 1] = [1];
 
+/// Bounded wait for a reader shutdown before detaching it.
+const WORKER_SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(250);
+
+/// How often the loop wakes while a data-control request or connect is live.
+const DATA_CONTROL_TICK: Duration = Duration::from_millis(100);
+
 /// One request to read a selection the display thread could not serve by an
 /// offer. The worker replies with the evaluator-facing value or absence.
 pub(super) enum ReadCommand {
     Read {
         selection: ClipboardSelection,
         offer: Option<SelectionOffer>,
+        expires_at: Instant,
         reply: Sender<Result<Option<SelectionValue>, String>>,
     },
     Exit,
@@ -73,38 +84,56 @@ enum PumpOutcome {
     Error(String),
 }
 
-/// Lazily bound data-control reader; see `wayland_data_control`.
+/// A CLIPBOARD absence waiting for the data-control fallback.
+struct FallbackRequest {
+    absence: TextRead,
+    expires_at: Instant,
+    reply: Sender<Result<Option<SelectionValue>, String>>,
+}
+
 enum DataControl {
     Unbound,
+    Connecting(Receiver<Result<Option<DataControlReader>, String>>),
     Unavailable,
-    Bound(super::wayland_data_control::DataControlReader),
+    Bound(DataControlReader),
 }
 
 struct ReaderState {
-    /// The display owner, moved into the worker so the `wl_display` outlives
-    /// every data-control connection this thread creates.
-    display: OwnedDisplayHandle,
+    /// Bound reader before the display handle: the reader's connection borrows
+    /// the display and must be dropped first.
     data_control: DataControl,
     active_reads: Vec<ReadTransfer>,
+    active_fallback: Option<FallbackRequest>,
+    deferred_fallbacks: VecDeque<FallbackRequest>,
+    /// Shared with the one-shot connector thread so the display outlives any
+    /// connection still being built.
+    display: Arc<OwnedDisplayHandle>,
 }
 
 impl ReaderState {
-    fn start_read(
+    fn handle_read(
         &mut self,
         selection: ClipboardSelection,
         offer: Option<SelectionOffer>,
+        expires_at: Instant,
         reply: Sender<Result<Option<SelectionValue>, String>>,
     ) {
-        let Some(offer) = offer else {
-            self.reply_absence(selection, TextRead::NotObservable, reply);
-            return;
-        };
-        if !offer.is_alive() {
-            self.reply_absence(selection, TextRead::NotObservable, reply);
+        if Instant::now() >= expires_at {
+            let _ = reply.send(Err("clipboard request expired before execution".to_owned()));
             return;
         }
+        let absence = match &offer {
+            None => Some(TextRead::NotObservable),
+            Some(offer) if !offer.is_alive() => Some(TextRead::NotObservable),
+            Some(_) => None,
+        };
+        if let Some(absence) = absence {
+            self.queue_fallback(selection, absence, expires_at, reply);
+            return;
+        }
+        let offer = offer.expect("offer checked above");
         let Some(mime) = TextMime::choose(offer.mime_types()) else {
-            self.reply_absence(selection, TextRead::TargetUnavailable, reply);
+            self.queue_fallback(selection, TextRead::TargetUnavailable, expires_at, reply);
             return;
         };
         let (reader, writer) = match std::io::pipe() {
@@ -132,7 +161,7 @@ impl ReaderState {
                 });
             }
             Err(SelectionReceiveError::Retired) => {
-                self.reply_absence(selection, TextRead::NotObservable, reply);
+                self.queue_fallback(selection, TextRead::NotObservable, expires_at, reply);
             }
             Err(err) => {
                 let _ = reply.send(Err(format!("Wayland selection receive: {err}")));
@@ -140,47 +169,145 @@ impl ReaderState {
         }
     }
 
-    /// Apply the documented data-control fallback to an absence.
-    fn reply_absence(
+    /// Hand the absence to the data-control fallback, or answer it when the
+    /// fallback cannot help.
+    fn queue_fallback(
         &mut self,
         selection: ClipboardSelection,
         absence: TextRead,
+        expires_at: Instant,
         reply: Sender<Result<Option<SelectionValue>, String>>,
     ) {
-        let result = text_policy::wayland_read(selection, Ok(absence), || self.data_control_text());
+        if selection == ClipboardSelection::Primary {
+            // Data-control speaks CLIPBOARD only.
+            self.reply_absence(selection, absence, reply, Ok(None));
+            return;
+        }
+        let request = FallbackRequest {
+            absence,
+            expires_at,
+            reply,
+        };
+        match &self.data_control {
+            DataControl::Unavailable => self.reply_absence(
+                selection,
+                request.absence,
+                request.reply,
+                Err("data-control is unavailable".to_owned()),
+            ),
+            DataControl::Unbound => {
+                self.data_control = match spawn_data_control_connector(Arc::clone(&self.display)) {
+                    Ok(receiver) => DataControl::Connecting(receiver),
+                    Err(err) => {
+                        tracing::warn!("clipboard data-control fallback unavailable: {err}");
+                        DataControl::Unavailable
+                    }
+                };
+                self.deferred_fallbacks.push_back(request);
+            }
+            DataControl::Connecting(_) => self.deferred_fallbacks.push_back(request),
+            DataControl::Bound(reader) => {
+                if reader.is_busy() {
+                    self.deferred_fallbacks.push_back(request);
+                } else {
+                    self.start_fallback(request);
+                }
+            }
+        }
+    }
+
+    fn start_fallback(&mut self, request: FallbackRequest) {
+        let DataControl::Bound(reader) = &mut self.data_control else {
+            self.deferred_fallbacks.push_back(request);
+            return;
+        };
+        if Instant::now() >= request.expires_at {
+            self.reply_absence(
+                ClipboardSelection::Clipboard,
+                request.absence,
+                request.reply,
+                Err("clipboard request expired before execution".to_owned()),
+            );
+            return;
+        }
+        match reader.begin(Instant::now()) {
+            Ok(()) => self.active_fallback = Some(request),
+            Err(err) => self.reply_absence(
+                ClipboardSelection::Clipboard,
+                request.absence,
+                request.reply,
+                Err(err),
+            ),
+        }
+    }
+
+    fn reply_absence(
+        &self,
+        selection: ClipboardSelection,
+        absence: TextRead,
+        reply: Sender<Result<Option<SelectionValue>, String>>,
+        data_control: Result<Option<TextRead>, String>,
+    ) {
+        let result = text_policy::wayland_read(selection, Ok(absence), || data_control);
         let _ = reply.send(result.map(TextRead::into_option));
     }
 
-    fn data_control_text(&mut self) -> Result<Option<TextRead>, String> {
-        if matches!(self.data_control, DataControl::Unbound) {
-            self.data_control = match self.bind_data_control() {
-                Ok(Some(reader)) => DataControl::Bound(reader),
-                Ok(None) => DataControl::Unavailable,
-                Err(err) => {
-                    tracing::warn!("clipboard data-control fallback unavailable: {err}");
-                    DataControl::Unavailable
+    /// Poll the connector thread and advance one data-control request.
+    fn advance_data_control(&mut self, now: Instant) {
+        if let DataControl::Connecting(receiver) = &self.data_control {
+            match receiver.try_recv() {
+                Ok(result) => {
+                    self.data_control = match result {
+                        Ok(Some(reader)) => DataControl::Bound(reader),
+                        Ok(None) => DataControl::Unavailable,
+                        Err(err) => {
+                            tracing::warn!("clipboard data-control fallback unavailable: {err}");
+                            DataControl::Unavailable
+                        }
+                    };
                 }
-            };
+                Err(TryRecvError::Empty) => {}
+                Err(TryRecvError::Disconnected) => {
+                    tracing::warn!("clipboard data-control connector stopped");
+                    self.data_control = DataControl::Unavailable;
+                }
+            }
         }
-        match &mut self.data_control {
-            DataControl::Bound(reader) => Ok(Some(reader.read_text()?)),
-            DataControl::Unbound | DataControl::Unavailable => Ok(None),
-        }
-    }
 
-    fn bind_data_control(
-        &self,
-    ) -> Result<Option<super::wayland_data_control::DataControlReader>, String> {
-        let RawDisplayHandle::Wayland(raw_display) = self
-            .display
-            .display_handle()
-            .map_err(|err| format!("failed to access the native display: {err}"))?
-            .as_raw()
-        else {
-            return Ok(None);
+        if matches!(self.data_control, DataControl::Unavailable) {
+            while let Some(request) = self.deferred_fallbacks.pop_front() {
+                self.reply_absence(
+                    ClipboardSelection::Clipboard,
+                    request.absence,
+                    request.reply,
+                    Err("data-control is unavailable".to_owned()),
+                );
+            }
+        }
+
+        let finished = match (&mut self.data_control, self.active_fallback.is_some()) {
+            (DataControl::Bound(reader), true) => match reader.advance(now) {
+                DcProgress::Pending => None,
+                DcProgress::Finished(result) => Some(result),
+            },
+            _ => None,
         };
-        // SAFETY: the worker owns the display for the reader's whole lifetime.
-        unsafe { super::wayland_data_control::DataControlReader::connect(raw_display.display) }
+        if let Some(result) = finished
+            && let Some(request) = self.active_fallback.take()
+        {
+            self.reply_absence(
+                ClipboardSelection::Clipboard,
+                request.absence,
+                request.reply,
+                result.map(Some),
+            );
+        }
+
+        if self.active_fallback.is_none()
+            && let Some(request) = self.deferred_fallbacks.pop_front()
+        {
+            self.start_fallback(request);
+        }
     }
 
     fn pump(&mut self, now: Instant) {
@@ -223,7 +350,38 @@ impl ReaderState {
                 let _ = reply.send(Err(reason.to_owned()));
             }
         }
+        if let Some(request) = self.active_fallback.take() {
+            let _ = request.reply.send(Err(reason.to_owned()));
+        }
+        for request in self.deferred_fallbacks.drain(..) {
+            let _ = request.reply.send(Err(reason.to_owned()));
+        }
     }
+}
+
+fn spawn_data_control_connector(
+    display: Arc<OwnedDisplayHandle>,
+) -> Result<Receiver<Result<Option<DataControlReader>, String>>, String> {
+    let (sender, receiver) = crossbeam_channel::bounded(1);
+    std::thread::Builder::new()
+        .name("neomacs-dc-connect".to_owned())
+        .spawn(move || {
+            let result = (|| {
+                let RawDisplayHandle::Wayland(raw_display) = display
+                    .display_handle()
+                    .map_err(|err| format!("failed to access the native display: {err}"))?
+                    .as_raw()
+                else {
+                    return Ok(None);
+                };
+                // SAFETY: `display` keeps the wl_display alive for the whole
+                // connect; the shared Arc covers a detached worker too.
+                unsafe { DataControlReader::connect(raw_display.display) }
+            })();
+            let _ = sender.send(result);
+        })
+        .map_err(|err| format!("failed to start the data-control connector: {err}"))?;
+    Ok(receiver)
 }
 
 fn pump_read(transfer: &mut ReadTransfer, now: Instant) -> PumpStep {
@@ -289,14 +447,17 @@ fn drain_wake_pipe(wake_rx: &mut PipeReader) {
 }
 
 fn run_worker(
-    display: OwnedDisplayHandle,
+    display: Arc<OwnedDisplayHandle>,
     commands: Receiver<ReadCommand>,
     mut wake_rx: PipeReader,
+    done: Sender<()>,
 ) {
     let mut state = ReaderState {
-        display,
         data_control: DataControl::Unbound,
         active_reads: Vec::new(),
+        active_fallback: None,
+        deferred_fallbacks: VecDeque::new(),
+        display,
     };
 
     loop {
@@ -306,15 +467,18 @@ fn run_worker(
                 Ok(ReadCommand::Read {
                     selection,
                     offer,
+                    expires_at,
                     reply,
-                }) => state.start_read(selection, offer, reply),
+                }) => state.handle_read(selection, offer, expires_at, reply),
                 Ok(ReadCommand::Exit) => {
                     state.shutdown("Wayland selection reader stopped");
+                    let _ = done.send(());
                     return;
                 }
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => {
                     state.shutdown("Wayland selection reader stopped");
+                    let _ = done.send(());
                     return;
                 }
             }
@@ -322,41 +486,63 @@ fn run_worker(
 
         let now = Instant::now();
         state.pump(now);
+        state.advance_data_control(now);
 
-        let timeout = state.earliest_deadline().map(|deadline| {
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            Timespec::try_from(remaining).unwrap_or(Timespec {
-                tv_sec: 0,
-                tv_nsec: 0,
-            })
-        });
+        let mut timeout = state
+            .earliest_deadline()
+            .map(|deadline| deadline.saturating_duration_since(Instant::now()));
+        if matches!(state.data_control, DataControl::Connecting(_))
+            || state.active_fallback.is_some()
+            || !state.deferred_fallbacks.is_empty()
+        {
+            timeout =
+                Some(timeout.map_or(DATA_CONTROL_TICK, |current| current.min(DATA_CONTROL_TICK)));
+        }
 
-        let mut pollfds = Vec::with_capacity(1 + state.active_reads.len());
+        let mut pollfds = Vec::with_capacity(4 + state.active_reads.len());
         pollfds.push(PollFd::new(&wake_rx, PollFlags::IN));
         for read in &state.active_reads {
             pollfds.push(PollFd::new(&read.reader, PollFlags::IN));
         }
-        match poll(&mut pollfds, timeout.as_ref()) {
+        let data_control_fds = match &state.data_control {
+            DataControl::Bound(reader) => Some((reader.connection_fd(), reader.transfer_fd())),
+            _ => None,
+        };
+        if let Some((connection_fd, transfer_fd)) = &data_control_fds {
+            pollfds.push(PollFd::new(connection_fd, PollFlags::IN));
+            if let Some(fd) = transfer_fd {
+                pollfds.push(PollFd::new(fd, PollFlags::IN));
+            }
+        }
+        let timespec = timeout.map(|timeout| {
+            Timespec::try_from(timeout).unwrap_or(Timespec {
+                tv_sec: 0,
+                tv_nsec: 0,
+            })
+        });
+        match poll(&mut pollfds, timespec.as_ref()) {
             Ok(_) => {}
             Err(rustix::io::Errno::INTR) => continue,
             Err(err) => {
                 state.shutdown(&format!("Wayland selection reader poll: {err}"));
+                let _ = done.send(());
                 return;
             }
         }
     }
 }
 
-/// Handle to the foreign-selection reader. It owns no protocol object; offers
+/// Handle to the foreign-selection reader. It owns no selection object; offers
 /// carry the Winit connection needed to start a read.
 pub(crate) struct WinitWaylandClient {
     commands: Sender<ReadCommand>,
     wake_tx: Mutex<PipeWriter>,
     worker: Option<JoinHandle<()>>,
+    done: Receiver<()>,
 }
 
 impl WinitWaylandClient {
-    /// Start the reader. It owns `display` for its whole lifetime.
+    /// Start the reader. It shares ownership of `display` for its lifetime.
     pub(super) fn new(display: OwnedDisplayHandle) -> Result<Self, String> {
         let (wake_rx, wake_tx) =
             std::io::pipe().map_err(|err| format!("Wayland selection wake pipe: {err}"))?;
@@ -364,15 +550,17 @@ impl WinitWaylandClient {
         set_non_blocking(wake_tx.as_fd())?;
 
         let (commands, receiver) = crossbeam_channel::unbounded();
+        let (done_tx, done) = crossbeam_channel::bounded(1);
         let worker = std::thread::Builder::new()
             .name("neomacs-wl-selection-reader".to_owned())
-            .spawn(move || run_worker(display, receiver, wake_rx))
+            .spawn(move || run_worker(Arc::new(display), receiver, wake_rx, done_tx))
             .map_err(|err| format!("failed to start the Wayland selection reader: {err}"))?;
 
         Ok(Self {
             commands,
             wake_tx: Mutex::new(wake_tx),
             worker: Some(worker),
+            done,
         })
     }
 
@@ -390,11 +578,13 @@ impl WinitWaylandClient {
         &self,
         selection: ClipboardSelection,
         offer: Option<SelectionOffer>,
+        expires_at: Instant,
         reply: Sender<Result<Option<SelectionValue>, String>>,
     ) {
         match self.commands.send(ReadCommand::Read {
             selection,
             offer,
+            expires_at,
             reply,
         }) {
             Ok(()) => self.wake(),
@@ -406,13 +596,55 @@ impl WinitWaylandClient {
     }
 }
 
+/// Join `worker` only after it acknowledged shutdown within `timeout`.
+///
+/// A hung compositor can leave the worker blocked in a data-control step.
+/// The worker owns a display reference of its own, so detaching it is safe;
+/// this never waits longer than `timeout`.
+fn join_bounded(done: &Receiver<()>, worker: JoinHandle<()>, timeout: Duration) -> bool {
+    if done.recv_timeout(timeout).is_err() {
+        tracing::warn!("Wayland selection reader did not stop promptly; detaching it");
+        return false;
+    }
+    if worker.join().is_err() {
+        tracing::warn!("Wayland selection reader panicked");
+    }
+    true
+}
+
 impl Drop for WinitWaylandClient {
     fn drop(&mut self) {
         let _ = self.commands.send(ReadCommand::Exit);
         self.wake();
         if let Some(worker) = self.worker.take() {
-            let _ = worker.join();
+            join_bounded(&self.done, worker, WORKER_SHUTDOWN_TIMEOUT);
         }
+    }
+}
+
+#[cfg(test)]
+mod shutdown_tests {
+    use super::join_bounded;
+    use crossbeam_channel::bounded;
+    use std::thread;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn a_worker_that_acknowledges_is_joined() {
+        let (done_tx, done) = bounded(1);
+        let worker = thread::spawn(move || {
+            let _ = done_tx.send(());
+        });
+        assert!(join_bounded(&done, worker, Duration::from_secs(5)));
+    }
+
+    #[test]
+    fn a_silent_worker_is_detached_within_the_deadline() {
+        let (_done_tx, done) = bounded(1);
+        let worker = thread::spawn(|| thread::sleep(Duration::from_secs(5)));
+        let started = Instant::now();
+        assert!(!join_bounded(&done, worker, Duration::from_millis(50)));
+        assert!(started.elapsed() < Duration::from_secs(1));
     }
 }
 

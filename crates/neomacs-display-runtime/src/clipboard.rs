@@ -338,15 +338,14 @@ impl PrivateSelection {
     }
 }
 
-/// The text this process last stored on a Wayland selection.
+/// The text this process stored on a Wayland selection, keyed by source token.
 ///
 /// Winit owns the outgoing source and reports ownership as a
-/// [`SelectionToken`](winit::platform::wayland::SelectionToken). The render
-/// thread serves the stored text only while that exact token is named as the
-/// owner, so a foreign takeover can never read a stale value. If a rejected
-/// candidate moves ownership back to an older token, the lookup misses and
-/// the read falls through to the compositor's offer, which is that older
-/// source (or the foreign one); the answer is still the selection's real text.
+/// [`SelectionToken`](winit::platform::wayland::SelectionToken). Text is kept
+/// per token, so a settled store that was silently rejected falls back to the
+/// accepted source's text instead of serving the rejected value. A token is
+/// served only while Winit names it as the owner, so a foreign takeover can
+/// never read a stale value; a miss falls through to the compositor's offer.
 #[cfg(target_os = "linux")]
 #[derive(Debug, Default)]
 pub(crate) struct WaylandOwnedText {
@@ -356,13 +355,6 @@ pub(crate) struct WaylandOwnedText {
 
 #[cfg(target_os = "linux")]
 impl WaylandOwnedText {
-    fn slot(&self, selection: ClipboardSelection) -> &OwnedSelectionText {
-        match selection {
-            ClipboardSelection::Clipboard => &self.clipboard,
-            ClipboardSelection::Primary => &self.primary,
-        }
-    }
-
     fn slot_mut(&mut self, selection: ClipboardSelection) -> &mut OwnedSelectionText {
         match selection {
             ClipboardSelection::Clipboard => &mut self.clipboard,
@@ -377,32 +369,48 @@ impl WaylandOwnedText {
         token: winit::platform::wayland::SelectionToken,
         text: &str,
     ) {
-        self.slot_mut(selection).stored = Some((token, text.to_owned()));
+        let slot = self.slot_mut(selection);
+        slot.entries.retain(|(stored, _)| *stored != token);
+        slot.entries.push((token, text.to_owned()));
+        if slot.entries.len() > MAX_OWNED_TEXTS {
+            slot.entries.remove(0);
+        }
     }
 
-    /// Forget the stored text after a disown.
+    /// Forget every stored text after a disown.
     pub(crate) fn clear(&mut self, selection: ClipboardSelection) {
-        self.slot_mut(selection).stored = None;
+        self.slot_mut(selection).entries.clear();
     }
 
-    /// The stored text, but only while `token` is the reported owner.
+    /// The stored text for `token`, touched as most recently used.
     pub(crate) fn text_for(
-        &self,
+        &mut self,
         selection: ClipboardSelection,
         token: winit::platform::wayland::SelectionToken,
     ) -> Option<&str> {
-        self.slot(selection)
-            .stored
-            .as_ref()
-            .filter(|(stored, _)| *stored == token)
-            .map(|(_, text)| text.as_str())
+        let slot = self.slot_mut(selection);
+        let index = slot
+            .entries
+            .iter()
+            .position(|(stored, _)| *stored == token)?;
+        let entry = slot.entries.remove(index);
+        slot.entries.push(entry);
+        slot.entries.last().map(|(_, text)| text.as_str())
     }
 }
+
+/// Bound on cached own-selection texts per selection.
+///
+/// Winit settles every store, so an owner is either the accepted source or an
+/// unresolved candidate; an LRU of eight keeps both across a burst of
+/// silently rejected stores.
+#[cfg(target_os = "linux")]
+const MAX_OWNED_TEXTS: usize = 8;
 
 #[cfg(target_os = "linux")]
 #[derive(Debug, Default)]
 struct OwnedSelectionText {
-    stored: Option<(winit::platform::wayland::SelectionToken, String)>,
+    entries: Vec<(winit::platform::wayland::SelectionToken, String)>,
 }
 
 struct ArboardClipboard {
