@@ -41,6 +41,70 @@ fn root_removed_or_replaced(root: &Path, before: (u64, u64)) -> bool {
     }
 }
 
+const SHARED_ROOT_ATTEMPTS: u32 = 64;
+
+/// Retry a Windows sharing violation on the shared placement root.
+///
+/// Concurrent owners create a leaf and then `remove_dir` the empty root.
+/// Win32 reports that overlap as `ERROR_ACCESS_DENIED` (5) or
+/// `ERROR_SHARING_VIOLATION` (32), where macOS APFS reports `EINVAL` and
+/// other Unix hosts report `ENOENT`. The numeric codes are Win32 values:
+/// Unix errno 5 is `EIO` and is not this race. The last attempt returns
+/// false so a real denial is returned unchanged instead of being relabeled.
+#[cfg(windows)]
+const WINDOWS_ERROR_ACCESS_DENIED: i32 = 5;
+#[cfg(windows)]
+const WINDOWS_ERROR_SHARING_VIOLATION: i32 = 32;
+
+fn retry_shared_root_sharing(error: &io::Error, attempt: u32) -> bool {
+    #[cfg(windows)]
+    {
+        if matches!(
+            error.raw_os_error(),
+            Some(WINDOWS_ERROR_ACCESS_DENIED) | Some(WINDOWS_ERROR_SHARING_VIOLATION)
+        ) && attempt + 1 < SHARED_ROOT_ATTEMPTS
+        {
+            if attempt < 8 {
+                std::thread::yield_now();
+            } else {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            return true;
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (error, attempt);
+    }
+    false
+}
+
+fn remove_placement_root(root: &Path) {
+    for attempt in 0..SHARED_ROOT_ATTEMPTS {
+        match std::fs::remove_dir(root) {
+            Ok(()) => return,
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::DirectoryNotEmpty
+                ) =>
+            {
+                return;
+            }
+            Err(error) => {
+                if retry_shared_root_sharing(&error, attempt) {
+                    continue;
+                }
+                eprintln!(
+                    "could not remove empty test scratch root {}: {error}",
+                    root.display()
+                );
+                return;
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 enum Retention {
     Remove,
@@ -258,9 +322,10 @@ impl TestScratchDir {
     ) -> io::Result<Self> {
         let root = base.join(access.namespace());
         let prefix = scratch_prefix(label);
-        // Another test process may remove the empty shared root between mkdir
-        // and leaf creation. Retry that race, without hiding other I/O errors.
-        for _ in 0..64 {
+        // Another owner may remove the empty shared root between mkdir and
+        // leaf creation. Retry that race, including the Windows sharing
+        // violation it produces, without hiding other I/O errors.
+        for attempt in 0..SHARED_ROOT_ATTEMPTS {
             match access.prepare(&root) {
                 Ok(()) => {}
                 Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
@@ -271,7 +336,12 @@ impl TestScratchDir {
                         _ => return Err(error),
                     }
                 }
-                Err(error) => return Err(error),
+                Err(error) => {
+                    if retry_shared_root_sharing(&error, attempt) {
+                        continue;
+                    }
+                    return Err(error);
+                }
             }
             #[cfg(unix)]
             let root_before = match dir_identity(&root) {
@@ -311,7 +381,12 @@ impl TestScratchDir {
                 {
                     continue;
                 }
-                Err(error) => return Err(error),
+                Err(error) => {
+                    if retry_shared_root_sharing(&error, attempt) {
+                        continue;
+                    }
+                    return Err(error);
+                }
             }
         }
         Err(io::Error::new(
@@ -367,18 +442,7 @@ impl Drop for ScratchOwner {
             #[cfg(unix)]
             RootAccess::PrivateSystem { .. } => return,
         }
-        match std::fs::remove_dir(&self.root) {
-            Ok(()) => {}
-            Err(error)
-                if matches!(
-                    error.kind(),
-                    io::ErrorKind::NotFound | io::ErrorKind::DirectoryNotEmpty
-                ) => {}
-            Err(error) => eprintln!(
-                "could not remove empty test scratch root {}: {error}",
-                self.root.display()
-            ),
-        }
+        remove_placement_root(&self.root);
     }
 }
 
@@ -588,6 +652,32 @@ mod tests {
             }
         });
         assert_eq!(std::fs::read_dir(base.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn shared_root_sharing_retries_only_windows_denial_codes() {
+        let denied = io::Error::from_raw_os_error(5);
+        let sharing = io::Error::from_raw_os_error(32);
+        let missing = io::Error::new(io::ErrorKind::NotFound, "gone");
+        let exists = io::Error::from_raw_os_error(183);
+        #[cfg(windows)]
+        {
+            assert!(retry_shared_root_sharing(&denied, 0));
+            assert!(retry_shared_root_sharing(&sharing, 0));
+            assert!(!retry_shared_root_sharing(
+                &denied,
+                SHARED_ROOT_ATTEMPTS - 1
+            ));
+            assert!(!retry_shared_root_sharing(&missing, 0));
+            assert!(!retry_shared_root_sharing(&exists, 0));
+        }
+        #[cfg(not(windows))]
+        {
+            assert!(!retry_shared_root_sharing(&denied, 0));
+            assert!(!retry_shared_root_sharing(&sharing, 0));
+            assert!(!retry_shared_root_sharing(&missing, 0));
+            assert!(!retry_shared_root_sharing(&exists, 0));
+        }
     }
 
     #[test]
