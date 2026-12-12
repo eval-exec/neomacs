@@ -147,19 +147,55 @@ fn formal_quit_cadence_oracle() {
 
 /// A void-variable atom body must dispatch the computed error, not return it
 /// undispatched: `signal-hook-function` sees it, and `debug-on-error`
-/// selects its `(debug error)` handler.
+/// selects its `(debug error)` handler. The dynamic hook must see the
+/// callee's binding, not the binding left after the callee unwinds.
+///
+/// The dynamic debugger row is a separate test. GNU `maybe_call_debugger`
+/// (`src/eval.c`) enters the debugger only when
+/// `when_entered_debugger < num_nonmacro_input_events`. One batch evaluation
+/// does not advance that counter, so a second `debug-on-error` row in this
+/// form would not call the debugger.
 #[test]
 fn atom_error_signal_dispatch_oracle() {
     common::return_if_neovm_enable_oracle_proptest_not_set!();
-    let form = r#"(list
-  (let ((log nil))
-    (let ((signal-hook-function (lambda (s d) (push (list s d) log))))
-      (condition-case nil (funcall (lambda () rv-void2)) (error nil)))
-    (list log))
-  (let ((log nil))
-    (let ((debug-on-error t) (debugger (lambda (&rest a) (push (car a) log) nil)))
-      (condition-case nil (funcall (lambda () rv-void3)) ((debug error) 'handled)))
-    (list log)))"#;
-    let expected = expect_test::expect![[r#""OK ((((void-variable (rv-void2)))) ((error)))""#]];
+    let form = r#"(progn
+  (defvar rv-dyn 'outer)
+  (list
+   (let ((log nil))
+     (let ((signal-hook-function (lambda (s d) (push (list s d) log))))
+       (condition-case nil (funcall (lambda () rv-void2)) (error nil)))
+     (list log))
+   (let ((log nil))
+     (let ((debug-on-error t) (debugger (lambda (&rest a) (push (car a) log) nil)))
+       (condition-case nil (funcall (lambda () rv-void3)) ((debug error) 'handled)))
+     (list log))
+   (let ((seen nil))
+     (let ((signal-hook-function (lambda (_s _d) (push rv-dyn seen))))
+       (condition-case nil
+           (funcall (eval '(lambda (rv-dyn) rv-void5) nil) 'inner)
+         (error nil)))
+     seen)))"#;
+    let expected =
+        expect_test::expect![[r#""OK ((((void-variable (rv-void2)))) ((error)) (inner))""#]];
+    common::assert_oracle_parity_expect(form, expected);
+}
+
+/// `debug-on-error` must observe the callee's dynamic binding. Its own
+/// evaluation, so it is the first debugger entry (`src/eval.c`
+/// `maybe_call_debugger`). A late dispatch, after the callee's bindings
+/// unwind, would push `outer`.
+#[test]
+fn atom_error_signal_dispatch_debugger_oracle() {
+    common::return_if_neovm_enable_oracle_proptest_not_set!();
+    let form = r#"(progn
+  (defvar rv-dyn 'outer)
+  (let ((seen nil))
+    (let ((debug-on-error t)
+          (debugger (lambda (&rest _a) (push rv-dyn seen) nil)))
+      (condition-case nil
+          (funcall (eval '(lambda (rv-dyn) rv-void6) nil) 'inner)
+        ((debug error) 'handled)))
+    seen))"#;
+    let expected = expect_test::expect![[r#""OK (inner)""#]];
     common::assert_oracle_parity_expect(form, expected);
 }
