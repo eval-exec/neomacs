@@ -1884,7 +1884,7 @@ fn copy_lisp_face_vector_slots(from: Value, to: Value) {
     let _ = to.replace_vector_data(source.clone());
 }
 
-fn lisp_face_vector_attr(vector: Value, attr: LFaceAttr) -> Option<Value> {
+pub(crate) fn lisp_face_vector_attr(vector: Value, attr: LFaceAttr) -> Option<Value> {
     vector
         .as_vector_data()
         .and_then(|slots| slots.get(attr as usize))
@@ -2251,10 +2251,13 @@ pub(crate) fn realize_default_lisp_face_for_frame(
         // GNU `realize_default_face` (`src/xfaces.c:6030`) unconditionally
         // writes `fontset_name (FRAME_FONTSET (f))` into the `default` face's
         // `:fontset` slot on every GUI realization, overwriting any prior user
-        // override. `fontset_from_font` supplies that frame fontset. Until the
-        // frame font is an opened object, or the script table is not loaded,
-        // the canonical default fontset name stays in the slot and the next
-        // realization retries.
+        // override. `x_new_font` fills `FRAME_FONTSET` from `fontset_from_font`
+        // when the font object is opened. `faces.el` later stores the user's
+        // font request (often nil) in `font-parameter`; that request is not
+        // `FRAME_FONT`, so a realization after the clear still reads the frame
+        // fontset. Until an opened font exists, or the script table is not
+        // loaded, the canonical default fontset name stays in the slot and the
+        // next realization retries.
         let fontset_name = super::fontset::ensure_frame_fontset(eval, frame_id)
             .unwrap_or_else(|| super::fontset::DEFAULT_FONTSET_NAME.to_string());
         set_lisp_face_vector_attr(vector, LFaceAttr::Fontset, Value::string(fontset_name));

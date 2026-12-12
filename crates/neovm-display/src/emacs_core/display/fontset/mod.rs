@@ -1951,60 +1951,92 @@ pub fn install_frame_fontset_for_font(
     ))
 }
 
+fn live_frame_fontset(name: Option<String>) -> Option<String> {
+    name.filter(|name| query_fontset_registry(name, false).is_some())
+}
+
+/// The opened font `fontset_from_font` should describe.
+///
+/// `x-create-frame` stores that object in the internal `font-parameter` slot.
+/// `x-create-frame-with-faces` then overwrites the slot with the user's font
+/// request, which is nil when the user did not pass one (`lisp/faces.el`).
+/// GNU's `FRAME_FONT` is not that request: `set_lface_from_font` keeps the
+/// opened object on the default face, and `FRAME_FONTSET` stays with the frame.
+fn frame_font_object_for_fontset(
+    eval: &neovm_eval::emacs_core::eval::Context,
+    frame_id: crate::window::FrameId,
+) -> Option<Value> {
+    if let Some(font) = eval.frame_manager().get(frame_id).and_then(|frame| {
+        frame
+            .fixed_parameter(crate::window::FrameQueryParam::FontParameter)
+            .filter(crate::emacs_core::font::is_font_object)
+    }) {
+        return Some(font);
+    }
+    let vector = super::xfaces::lookup_frame_lisp_face_vector(eval, frame_id, "default")?;
+    let font =
+        super::xfaces::lisp_face_vector_attr(vector, neovm_value::display_vocab::LFaceAttr::Font)?;
+    crate::emacs_core::font::is_font_object(&font).then_some(font)
+}
+
 /// GNU `fontset_from_font` for `frame_id`, stored on the frame.
 ///
-/// A TTY frame, or a GUI frame whose font parameter is not an opened font
-/// object, returns `None`. The caller then keeps the default fontset name.
+/// A TTY frame returns `None`. A GUI frame with no opened font and no frame
+/// fontset yet also returns `None`, and the caller keeps the default fontset
+/// name. Once `fontset_from_font` has run, later realizations keep that
+/// fontset even after `font-parameter` stops being an opened object.
 /// Realizing again with the same font reuses the fontset and does not wipe
-/// entries added with `set-fontset-font`.
+/// entries added with `set-fontset-font`. A failed expand (the script table
+/// is not loaded yet) is not cached.
 pub(crate) fn ensure_frame_fontset(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     frame_id: crate::window::FrameId,
 ) -> Option<String> {
-    let (font_name, registry, identity, cached_name, cached_identity) = {
+    let (cached_name, cached_identity) = {
         let frame = eval.frame_manager().get(frame_id)?;
         if frame.effective_window_system().is_none() {
             return None;
         }
-        let font = frame.fixed_parameter(crate::window::FrameQueryParam::FontParameter)?;
-        if !crate::emacs_core::font::is_font_object(&font) {
-            return None;
-        }
-        let fields = crate::emacs_core::font::font_value_fields(&font)?;
-        let registry = crate::emacs_core::font::font_vector_get_flexible(fields, "registry")
-            .and_then(|value| crate::emacs_core::font::font_value_text(&value))?;
-        if registry.is_empty() {
-            return None;
-        }
-        let font_name = crate::emacs_core::font::font_vector_get_flexible(fields, "name")
-            .and_then(|value| crate::emacs_core::font::font_value_text(&value))
-            .unwrap_or_default();
-        let identity = opened_font_identity(&font_name, &registry);
         (
-            font_name,
-            registry,
-            identity,
             frame.frame_fontset.clone(),
             frame.frame_fontset_font.clone(),
         )
     };
+    let Some(font) = frame_font_object_for_fontset(eval, frame_id) else {
+        return live_frame_fontset(cached_name);
+    };
+    let Some(fields) = crate::emacs_core::font::font_value_fields(&font) else {
+        return live_frame_fontset(cached_name);
+    };
+    let Some(registry) = crate::emacs_core::font::font_vector_get_flexible(fields, "registry")
+        .and_then(|value| crate::emacs_core::font::font_value_text(&value))
+        .filter(|registry| !registry.is_empty())
+    else {
+        return live_frame_fontset(cached_name);
+    };
+    let font_name = crate::emacs_core::font::font_vector_get_flexible(fields, "name")
+        .and_then(|value| crate::emacs_core::font::font_value_text(&value))
+        .unwrap_or_default();
+    let identity = opened_font_identity(&font_name, &registry);
     if cached_identity.as_deref() == Some(identity.as_str())
-        && cached_name
-            .as_deref()
-            .is_some_and(|name| query_fontset_registry(name, false).is_some())
+        && let Some(name) = live_frame_fontset(cached_name.clone())
     {
-        return cached_name;
+        return Some(name);
     }
     let char_script_table = eval.builtin_var_value_by_name("char-script-table");
     let charset_script_alist = eval.builtin_var_value_by_name("charset-script-alist");
     let font_encoding_alist = eval.builtin_var_value_by_name("font-encoding-alist");
-    let installed = install_frame_fontset_for_font(
+    let Some(installed) = install_frame_fontset_for_font(
         &font_name,
         &registry,
         char_script_table.as_ref(),
         charset_script_alist.as_ref(),
         font_encoding_alist.as_ref(),
-    )?;
+    ) else {
+        // The script table may still be unloaded. Keep the previous frame
+        // fontset and try this font again on the next realization.
+        return live_frame_fontset(cached_name);
+    };
     if let Some(frame) = eval.frame_manager_mut().get_mut(frame_id) {
         frame.frame_fontset = Some(installed.clone());
         frame.frame_fontset_font = Some(identity);

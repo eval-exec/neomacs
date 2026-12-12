@@ -1056,3 +1056,96 @@ fn face_fontset_validation_canonicalization_inheritance_and_reset() {
         Value::string(&custom_canonical)
     );
 }
+
+#[test]
+fn realize_keeps_startup_fontset_after_font_parameter_is_cleared() {
+    use crate::face::FaceHeight;
+
+    crate::test_utils::init_test_tracing();
+    crate::emacs_core::fontset::reset_fontset_registry();
+
+    let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    let frame_id = crate::emacs_core::window_cmds::ensure_selected_frame_id(&mut eval);
+    let frame_val = Value::make_frame(frame_id.0);
+    eval.frame_manager_mut()
+        .get_mut(frame_id)
+        .expect("selected frame")
+        .window_system = Some(Value::symbol("neo"));
+
+    // No opened font yet: GNU has no FRAME_FONTSET, so the slot is the
+    // canonical default fontset name.
+    realize_default_lisp_face_for_frame(&mut eval, frame_id);
+    assert_eq!(
+        builtin_internal_get_lisp_face_attribute(
+            &mut eval,
+            vec![
+                Value::symbol("default"),
+                Value::symbol(":fontset"),
+                frame_val
+            ],
+        )
+        .expect("gui default :fontset before a frame font"),
+        Value::string("-*-*-*-*-*-*-*-*-*-*-*-*-fontset-default")
+    );
+
+    let mut face = RuntimeFace::new("default");
+    face.family = Some(Value::string("DejaVu Sans Mono"));
+    face.height = Some(FaceHeight::Absolute(140));
+    let opened = crate::emacs_core::font::build_font_object_with_pixel_size(&face, Some(14));
+    eval.frame_manager_mut()
+        .get_mut(frame_id)
+        .expect("selected frame")
+        .set_parameter(Value::symbol("font-parameter"), opened);
+
+    // `iso10646-1` with no encoding alist targets latin. The range has to be
+    // in `char-script-table` or `fontset_from_font` refuses to allocate.
+    let table = Value::make_char_table(Value::symbol("char-script-table"), Value::NIL, 0);
+    neovm_value::chartab::char_table_set_range_direct(
+        table,
+        0x00E0,
+        0x00FF,
+        Value::symbol("latin"),
+        neovm_value::tagged::SymbolMode::Bare,
+    );
+    eval.set_variable("char-script-table", table);
+
+    realize_default_lisp_face_for_frame(&mut eval, frame_id);
+    let startup = builtin_internal_get_lisp_face_attribute(
+        &mut eval,
+        vec![
+            Value::symbol("default"),
+            Value::symbol(":fontset"),
+            frame_val,
+        ],
+    )
+    .expect("gui default :fontset after the frame font opens");
+    let startup_name = startup
+        .as_utf8_str()
+        .expect("frame fontset name")
+        .to_string();
+    assert!(
+        startup_name.ends_with("-fontset-startup"),
+        "opening the frame font installs fontset-startup, got {startup_name}"
+    );
+
+    // `x-create-frame-with-faces` then stores the user font request. With no
+    // request that value is nil. `frame-set-background-mode` realizes again
+    // immediately before `window-setup-hook` (`lisp/startup.el`).
+    eval.frame_manager_mut()
+        .get_mut(frame_id)
+        .expect("selected frame")
+        .set_parameter(Value::symbol("font-parameter"), Value::NIL);
+    realize_default_lisp_face_for_frame(&mut eval, frame_id);
+    assert_eq!(
+        builtin_internal_get_lisp_face_attribute(
+            &mut eval,
+            vec![
+                Value::symbol("default"),
+                Value::symbol(":fontset"),
+                frame_val,
+            ],
+        )
+        .expect("gui default :fontset after font-parameter is cleared"),
+        Value::string(&startup_name)
+    );
+}
