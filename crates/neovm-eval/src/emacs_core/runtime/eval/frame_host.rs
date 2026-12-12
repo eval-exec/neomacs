@@ -20,7 +20,7 @@ use super::Context;
 use super::green::ThreadKey;
 use super::protocol::{DisplayHost, OpeningGuiFrameClaim, OpeningGuiFrameToken};
 pub use crate::host_effect::frame_host::{
-    FrameFullscreenMode, FrameHostReply, FrameHostRequest, FrameVisibilityMode,
+    FrameFullscreenMode, FrameHostReply, FrameHostRequest, FrameIconRequest, FrameVisibilityMode,
     GraphicalDisplayIdentityPayload, GuiFrameResize, InitialGuiDefaultsReply,
     PrepareInitialGuiFrameReply, SharedHandle,
 };
@@ -176,6 +176,7 @@ pub(crate) fn perform_frame_host(
             };
             host.set_gui_frame_title(FrameId(frame), title)
         }
+        FrameHostRequest::SetIcon { frame, icon } => host.set_gui_frame_icon(FrameId(frame), icon),
         FrameHostRequest::Realize(resize) => {
             let claim = resize.opening_claim.map(OpeningGuiFrameToken::new);
             host.realize_gui_frame_with_claim(gui_frame_request(resize), claim)
@@ -372,6 +373,14 @@ pub fn set_title_request(
         frame: frame.0,
         title_multibyte: title.is_multibyte(),
         title: title.as_bytes().to_vec(),
+    }
+}
+
+/// FRAME's native window icon as a host request (GNU `x_set_icon_type`).
+pub fn set_icon_request(frame: FrameId, icon: FrameIconRequest) -> FrameHostRequest {
+    FrameHostRequest::SetIcon {
+        frame: frame.0,
+        icon,
     }
 }
 

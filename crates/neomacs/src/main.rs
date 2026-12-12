@@ -164,7 +164,7 @@ use neomacs_display_runtime::thread_comm::{
     AssetCommand, ClipboardCommand, ClipboardSelection, ConfigCommand, EmacsComms, FrameRef,
     FrameShaderAvailability, FrameShaderExecution, FrameShaderRequestId,
     InputEvent as DisplayInputEvent, LifecycleCommand, RenderCommand, SharedRenderCapabilities,
-    SurfaceSource, ThreadComms, UiCommand, WindowCommand, WindowFullscreenMode,
+    SurfaceSource, ThreadComms, UiCommand, WindowCommand, WindowFullscreenMode, WindowIconCommand,
 };
 #[cfg(feature = "neo-term")]
 use neomacs_display_runtime::{
@@ -221,7 +221,8 @@ use neovm_core::emacs_core::terminal::pure::{
 };
 use neovm_core::emacs_core::value::list_length;
 use neovm_core::emacs_core::{
-    Context, DisplayHost, GraphicalFaceAttribute, GuiFrameHostRequest, PopupMenuRequest,
+    Context, DisplayHost, FrameIconRequest, GraphicalFaceAttribute, GuiFrameHostRequest,
+    PopupMenuRequest,
 };
 use neovm_core::face::{FaceHeight, FontWeight, LFaceAttr};
 use neovm_core::heap_types::LispString;
@@ -1599,6 +1600,10 @@ struct GuiStartupParameters {
     /// published.  Held here like the rest of `pending_request`, so a frame
     /// abandoned before publication leaves nothing for a later one to inherit.
     pending_position: Option<(i32, i32)>,
+    /// `icon-type` requested before the opening window is published. Held
+    /// with `pending_request` so an abandoned constructor does not leave an
+    /// icon on the next frame.
+    pending_icon: Option<WindowIconCommand>,
     /// Session-level graphical window identity (`x-resource-name` /
     /// `x-resource-class`) captured when `x-open-connection` initializes the
     /// display connection.
@@ -2143,12 +2148,21 @@ impl DisplayHost for PrimaryWindowDisplayHost {
     }
 
     fn finish_gui_frame_creation(&mut self, request: GuiFrameHostRequest) -> Result<(), String> {
+        // Take the queued icon before the shared borrow below. `send_render_command`
+        // only needs `&self`, which cannot overlap a live `&mut` of `gui_startup`.
+        let finishes = self.gui_startup.as_ref().is_some_and(|startup| {
+            self.primary_frame.id() == Some(request.frame_id) && startup.publisher.is_waiting()
+        });
+        if !finishes {
+            return Ok(());
+        }
+        let pending_icon = self
+            .gui_startup
+            .as_mut()
+            .and_then(|startup| startup.pending_icon.take());
         let Some(startup) = self.gui_startup.as_ref() else {
             return Ok(());
         };
-        if self.primary_frame.id() != Some(request.frame_id) || !startup.publisher.is_waiting() {
-            return Ok(());
-        }
         // A font setter can request geometry before a native allocation
         // exists. Retain its target while the logical frame awaits configure.
         let size = startup.pending_request.as_ref().map_or(
@@ -2199,6 +2213,15 @@ impl DisplayHost for PrimaryWindowDisplayHost {
                     y,
                 }),
                 "failed to finalize initial GUI frame",
+            )?;
+        }
+        if let Some(icon) = pending_icon {
+            self.send_render_command(
+                RenderCommand::Window(WindowCommand::SetFrameWindowIcon {
+                    frame: FrameRef::Primary,
+                    icon,
+                }),
+                "failed to finalize initial GUI frame icon",
             )?;
         }
         self.last_geometry_hints
@@ -2470,6 +2493,7 @@ impl DisplayHost for PrimaryWindowDisplayHost {
                     .map_err(|error| error.to_string())? = None;
                 startup.pending_request = None;
                 startup.pending_position = None;
+                startup.pending_icon = None;
                 self.primary_frame = PrimaryFrame::Awaiting;
                 return Ok(());
             }
@@ -2856,6 +2880,42 @@ impl DisplayHost for PrimaryWindowDisplayHost {
             "failed to update GUI frame title",
         )?;
         Ok(())
+    }
+
+    fn set_gui_frame_icon(
+        &mut self,
+        frame_id: neovm_core::window::FrameId,
+        icon: FrameIconRequest,
+    ) -> Result<(), String> {
+        #[cfg(windows)]
+        if let FrameIconRequest::File(path) = &icon
+            && !neomacs_display_runtime::windows_icon_file_loads(path)
+        {
+            return Err("No icon window available".to_owned());
+        }
+        let command = match icon {
+            FrameIconRequest::Default => WindowIconCommand::Default,
+            FrameIconRequest::Clear => WindowIconCommand::Clear,
+            FrameIconRequest::File(path) => WindowIconCommand::File(path),
+            FrameIconRequest::WindowsStandard(code) => WindowIconCommand::WindowsStandard(code),
+        };
+        let queue_pending = self.gui_startup.as_ref().is_some_and(|startup| {
+            self.primary_frame.id() == Some(frame_id) && startup.publisher.is_waiting()
+        });
+        if queue_pending {
+            if let Some(startup) = self.gui_startup.as_mut() {
+                startup.pending_icon = Some(command);
+            }
+            return Ok(());
+        }
+        let frame = self.frame_ref_for_gui_frame(frame_id);
+        self.send_render_command(
+            RenderCommand::Window(WindowCommand::SetFrameWindowIcon {
+                frame,
+                icon: command,
+            }),
+            "failed to update GUI frame icon",
+        )
     }
 
     fn current_primary_window_size(&self) -> Option<GuiFrameHostSize> {
@@ -5343,6 +5403,7 @@ fn run_gui_evaluator_worker(
             primary_frame: Arc::clone(&primary_frame),
             pending_request: None,
             pending_position: None,
+            pending_icon: None,
             window_identity: None,
         }),
         last_window_titles: Mutex::new(HashMap::new()),

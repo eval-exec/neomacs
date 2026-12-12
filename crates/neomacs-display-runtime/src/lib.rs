@@ -68,6 +68,13 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// NeoVM core backend selected at compile time.
 pub const CORE_BACKEND: &str = "rust";
 
+/// `LoadImageW` probe for a Windows icon file. `false` is GNU's
+/// "No icon window available" after `w32_bitmap_icon` fails to load the file.
+#[cfg(windows)]
+pub fn windows_icon_file_loads(path: &str) -> bool {
+    window_icon::windows_icon_file_loads(path)
+}
+
 pub use render_thread::frame_stats::{
     DEMAND_REASON_NAMES, FRAME_TIME_BUCKET_UPPER_US, FrameSchedSnapshot, WindowFrameSnapshot,
 };

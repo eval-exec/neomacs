@@ -7,6 +7,7 @@
 
 mod chrome_resize;
 mod cycling;
+pub(crate) mod icon_type;
 pub(crate) mod implied_resize;
 pub(crate) mod position;
 mod selection;
@@ -2382,6 +2383,7 @@ pub fn builtin_frame_parameters(
         ));
     }
     // User parameters.
+    let mut saw_icon_type = false;
     for (k, v) in &frame.parameters {
         if frame.effective_window_system().is_none()
             && k.as_symbol_id(symbol_mode)
@@ -2401,6 +2403,12 @@ pub fn builtin_frame_parameters(
         if k.as_symbol_name(symbol_mode) == Some("font-parameter") {
             continue;
         }
+        if k.as_symbol_id(symbol_mode)
+            .and_then(FrameParam::from_symbol_id)
+            == Some(FrameParam::IconType)
+        {
+            saw_icon_type = true;
+        }
         let value = k
             .as_symbol_id(symbol_mode)
             .and_then(FrameParam::from_symbol_id)
@@ -2408,7 +2416,76 @@ pub fn builtin_frame_parameters(
             .map_or(*v, |_| super::font::public_frame_font_parameter_value(*v));
         pairs.push(Value::cons(*k, value));
     }
+    // A GUI frame that has not stored `icon-type` still reports the platform
+    // default, the same value `frame-parameter` reads.
+    if !saw_icon_type && frame.effective_window_system().is_some() {
+        pairs.push(Value::cons(
+            FrameParam::IconType.symbol(),
+            icon_type::effective_icon_type(frame),
+        ));
+    }
     Ok(Value::list(pairs))
+}
+
+/// Store `icon-type`, then ask the host. GNU `gui_set_frame_parameters_1`
+/// (`src/frame.c`) does not roll the store back when the setter signals.
+fn apply_icon_type(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    fid: FrameId,
+    new_value: Value,
+) -> Result<(), Flow> {
+    use neovm_eval::emacs_core::eval::frame_host::set_icon_request;
+
+    let Some(frame) = eval.frame_manager().get(fid) else {
+        return Ok(());
+    };
+    let is_top_level_gui =
+        frame.effective_window_system().is_some() && frame.parent_frame.as_frame_id().is_none();
+    let decision = icon_type::decide(
+        icon_type::backend_for_frame(frame),
+        icon_type::effective_icon_type(frame),
+        new_value,
+    );
+    if let Some(frame) = eval.frame_manager_mut().get_mut(fid) {
+        frame.set_known_parameter(FrameParam::IconType, decision.stored);
+    }
+    let update = match decision.apply {
+        icon_type::IconApply::Done(_) if !is_top_level_gui => return Ok(()),
+        icon_type::IconApply::Done(icon_type::IconHostUpdate::Keep) => return Ok(()),
+        icon_type::IconApply::Done(update) => update,
+        icon_type::IconApply::NoIconWindow => {
+            return Err(signal(
+                "error",
+                vec![Value::string("No icon window available")],
+            ));
+        }
+        icon_type::IconApply::NotAString => {
+            return Err(signal(
+                LispCondition::WrongTypeArgument,
+                vec![Value::symbol("stringp"), new_value],
+            ));
+        }
+    };
+    let Some(icon) = frame_icon_request(update) else {
+        return Ok(());
+    };
+    eval.frame_host(set_icon_request(fid, icon))?;
+    Ok(())
+}
+
+fn frame_icon_request(
+    update: icon_type::IconHostUpdate,
+) -> Option<neovm_eval::emacs_core::eval::frame_host::FrameIconRequest> {
+    use neovm_eval::emacs_core::eval::frame_host::FrameIconRequest;
+    Some(match update {
+        icon_type::IconHostUpdate::Keep => return None,
+        icon_type::IconHostUpdate::Default => FrameIconRequest::Default,
+        icon_type::IconHostUpdate::Clear => FrameIconRequest::Clear,
+        icon_type::IconHostUpdate::File { path } => FrameIconRequest::File(path),
+        icon_type::IconHostUpdate::WindowsStandard(icon) => {
+            FrameIconRequest::WindowsStandard(icon.code())
+        }
+    })
 }
 
 #[doc(hidden)]
@@ -3345,6 +3422,9 @@ fn modify_frame_parameters_rooted(
                                     }
                                 }
                             }
+                            FrameParamKey::Known(FrameParam::IconType) => {
+                                apply_icon_type(eval, fid, pair_cdr)?;
+                            }
                             key => {
                                 if let Some(frame) = eval.frame_manager_mut().get_mut(fid) {
                                     frame.set_parameter_key(key, pair_cdr);
@@ -4262,6 +4342,9 @@ pub(crate) fn frame_parameter_value(
             } else {
                 Value::NIL
             };
+        }
+        FrameParamKey::Known(FrameParam::IconType) => {
+            return icon_type::effective_icon_type(frame);
         }
         FrameParamKey::Known(FrameParam::Font) if frame.effective_window_system().is_none() => {
             return Value::string("tty");

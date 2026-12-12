@@ -538,6 +538,13 @@ impl DisplayFrameExt for Frame {
         // parameter makes the frame parameter agree with what is on screen
         // instead of answering nil.
         self.set_known_parameter(FrameParam::ToolBarPosition, Value::symbol("top"));
+        // GNU `gui_default_parameter` seeds `icon-type` after the native
+        // window exists: `t` on X11 (`src/xfns.c`) and PGTK, `nil` on Windows
+        // (`src/w32fns.c`) and NS (`src/nsfns.m`).
+        self.set_known_parameter(
+            FrameParam::IconType,
+            crate::emacs_core::frame::icon_type::gui_default_icon_value(),
+        );
     }
 
     fn parameter(&self, key: &str) -> Option<Value> {

@@ -55,6 +55,14 @@ pub mod window_cmds_host {
             Rc<RefCell<Vec<(crate::window::FrameId, crate::window::FrameVisibility)>>>,
         pub focus_requests: Rc<RefCell<Vec<(crate::window::FrameId, bool)>>>,
         pub title_changes: Rc<RefCell<Vec<(crate::window::FrameId, String)>>>,
+        pub icon_changes: Rc<
+            RefCell<
+                Vec<(
+                    crate::window::FrameId,
+                    neovm_eval::emacs_core::eval::frame_host::FrameIconRequest,
+                )>,
+            >,
+        >,
         pub geometry_hints:
             Rc<RefCell<Vec<(crate::window::FrameId, crate::window::GuiFrameGeometryHints)>>>,
         pub primary_size: Option<GuiFrameHostSize>,
@@ -233,6 +241,14 @@ pub mod window_cmds_host {
             self.title_changes
                 .borrow_mut()
                 .push((frame, title.as_utf8_str().unwrap_or_default().to_owned()));
+            Ok(())
+        }
+        fn set_gui_frame_icon(
+            &mut self,
+            frame: crate::window::FrameId,
+            icon: neovm_eval::emacs_core::eval::frame_host::FrameIconRequest,
+        ) -> Result<(), String> {
+            self.icon_changes.borrow_mut().push((frame, icon));
             Ok(())
         }
         fn set_gui_frame_alpha(

@@ -266,6 +266,19 @@ pub enum DisplayEventReply {
     Done,
 }
 
+/// What `icon-type` asks the native window to show.
+///
+/// `WindowsStandard`'s discriminant is GNU's symbol order in
+/// `w32_bitmap_icon` (`src/w32term.c`): application, hand, question,
+/// exclamation, asterisk, winlogo.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FrameIconRequest {
+    Default,
+    Clear,
+    File(String),
+    WindowsStandard(u8),
+}
+
 /// A GUI frame's native-window property change from a Green worker (S3b.1
 /// class 2). The worker updates the Lisp frame model as main does; only
 /// this plain owned request crosses to the owner holding the display host,
@@ -334,6 +347,13 @@ pub enum FrameHostRequest {
         frame: u64,
         title_multibyte: bool,
         title: Vec<u8>,
+    },
+    /// `modify-frame-parameters` `icon-type`: update a top-level GUI frame's
+    /// native window icon (GNU `src/xfns.c` `x_set_icon_type`, `src/w32fns.c`
+    /// `w32_set_icon_type`, `src/nsfns.m` `ns_set_icon_type`).
+    SetIcon {
+        frame: u64,
+        icon: FrameIconRequest,
     },
     /// Resolve the host's graphical connection identity for DISPLAY (`None`:
     /// its default); a refusal of the name is the host error (S3b.3 class 3a).
@@ -418,6 +438,7 @@ impl FrameHostRequest {
             | Self::Focus { frame, .. }
             | Self::Alpha { frame, .. }
             | Self::SetTitle { frame, .. }
+            | Self::SetIcon { frame, .. }
             | Self::GeometryHints { frame, .. } => Some(*frame),
             Self::Resize(resize) | Self::FinishGuiFrameCreation(resize) => Some(resize.frame),
             Self::Realize(_)

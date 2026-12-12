@@ -179,6 +179,33 @@ impl RenderApp {
                     );
                 }
             }
+            WindowCommand::SetFrameWindowIcon { frame, icon } => {
+                let emacs_frame_id = frame.raw_id();
+                let update = match icon {
+                    crate::thread_comm::WindowIconCommand::Default => {
+                        crate::window_icon::FrameIconUpdate::Default
+                    }
+                    crate::thread_comm::WindowIconCommand::Clear => {
+                        crate::window_icon::FrameIconUpdate::Clear
+                    }
+                    crate::thread_comm::WindowIconCommand::File(path) => {
+                        crate::window_icon::FrameIconUpdate::File(path)
+                    }
+                    crate::thread_comm::WindowIconCommand::WindowsStandard(code) => {
+                        crate::window_icon::FrameIconUpdate::WindowsStandard(code)
+                    }
+                };
+                self.window_icon.set_frame_icon(emacs_frame_id, update);
+                if let Some(window) = self
+                    .frame_windows
+                    .get(emacs_frame_id)
+                    .and_then(|state| state.window())
+                    .cloned()
+                {
+                    self.window_icon
+                        .apply(emacs_frame_id, window.as_ref(), None);
+                }
+            }
             WindowCommand::SetWindowFullscreen { frame, mode } => {
                 let emacs_frame_id = frame.raw_id();
                 if let Some(window_state) = self.frame_windows.get_mut(emacs_frame_id) {
@@ -374,6 +401,7 @@ impl RenderApp {
             WindowCommand::DestroyWindow { frame } => {
                 let emacs_frame_id = frame.raw_id();
                 tracing::info!("DestroyWindow request: frame_id=0x{:x}", emacs_frame_id);
+                self.window_icon.forget_frame(emacs_frame_id);
                 #[cfg(target_os = "macos")]
                 self.frame_windows.remove_macos_tool_bar(emacs_frame_id);
                 let mut retirements = Vec::new();

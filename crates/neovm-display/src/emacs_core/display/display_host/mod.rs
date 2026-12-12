@@ -4,6 +4,7 @@
 //! src/eval.c, so it stays outside the GNU mirror module.
 
 pub use neomacs_display_protocol::{GraphicalFaceAttribute, SelectionOwner};
+pub use neovm_eval::emacs_core::eval::frame_host::FrameIconRequest;
 pub use neovm_eval::emacs_core::eval::protocol::{
     FontOpeningSize, FrameFontSize, PositiveFontScalar, TerminalCreateRequest,
     TerminalDisplayTarget, TerminalFloatPlacement, TerminalGridSize, TerminalId,

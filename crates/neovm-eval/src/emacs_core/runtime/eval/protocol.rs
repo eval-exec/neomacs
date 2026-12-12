@@ -36,6 +36,8 @@ use neovm_value::display_vocab::{
 use neovm_value::emacs_char::EmacsChar;
 use neovm_value::heap_types::LispString;
 
+use crate::host_effect::contracts::FrameIconRequest;
+
 mod system_fonts;
 pub use system_fonts::{SystemFontName, SystemFontRole, SystemFonts};
 
@@ -591,6 +593,18 @@ pub trait DisplayHost {
         &mut self,
         _frame_id: FrameId,
         _title: LispString,
+    ) -> Result<(), String> {
+        Ok(())
+    }
+    /// Apply GNU `icon-type` to a top-level GUI frame's native window.
+    ///
+    /// The caller stores the Lisp value before this runs. A refusal is
+    /// `(error MESSAGE)` and does not roll that store back, matching
+    /// `gui_set_frame_parameters_1` (`src/frame.c`).
+    fn set_gui_frame_icon(
+        &mut self,
+        _frame_id: FrameId,
+        _icon: FrameIconRequest,
     ) -> Result<(), String> {
         Ok(())
     }

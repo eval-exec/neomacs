@@ -556,8 +556,11 @@ impl RenderApp {
                         apply_window_geometry_hints(window.as_ref(), geometry_hints);
                     }
 
-                    self.window_icon
-                        .apply(window.as_ref(), event_loop.owned_display_handle());
+                    self.window_icon.apply(
+                        0,
+                        window.as_ref(),
+                        Some(event_loop.owned_display_handle()),
+                    );
                 }
                 Err(e) => {
                     tracing::error!("Failed to create window: {:?}", e);

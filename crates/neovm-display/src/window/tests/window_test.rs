@@ -1464,6 +1464,17 @@ fn gui_default_parameters_seed_scroll_bar_and_fringe_chrome() {
         frame.known_parameter(FrameParam::BorderWidth),
         Some(Value::fixnum(0))
     );
+    // GNU seeds `icon-type` with `gui_default_parameter`: `t` on X11
+    // (`src/xfns.c`) and PGTK, `nil` on Windows (`src/w32fns.c`) and NS
+    // (`src/nsfns.m`).
+    assert_eq!(
+        frame.known_parameter(FrameParam::IconType),
+        Some(if cfg!(any(target_os = "windows", target_os = "macos")) {
+            Value::NIL
+        } else {
+            Value::T
+        })
+    );
 }
 
 #[test]

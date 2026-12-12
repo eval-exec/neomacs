@@ -365,7 +365,7 @@ pub(crate) use neovm_eval::emacs_core::MenuBarPopupAnchor;
 
 // Re-export the main public API
 pub use bytecode::{ByteCodeFunction, Vm as ByteVm};
-pub use display_host::{DisplayHost, GraphicalFaceAttribute, SelectionOwner};
+pub use display_host::{DisplayHost, FrameIconRequest, GraphicalFaceAttribute, SelectionOwner};
 pub use edit_host::EditHost;
 pub use error::EvalError;
 pub use eval::{

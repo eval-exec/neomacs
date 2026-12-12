@@ -3,12 +3,15 @@
 //! Uses the project SVG icon (`assets/window-icon.svg`) and rasterizes it at
 //! runtime for platform window APIs that require RGBA pixel buffers.
 
+use std::collections::HashMap;
+
 use winit::icon::Icon;
 use winit::window::Window;
 
 const WINDOW_ICON_SVG: &[u8] = include_bytes!("../assets/window-icon.svg");
 const WINDOW_ICON_SIZE: u32 = 256;
 
+#[derive(Clone)]
 pub(crate) struct RasterizedWindowIcon {
     width: u32,
     height: u32,
@@ -27,16 +30,7 @@ impl RasterizedWindowIcon {
 
     fn to_winit_icon(&self) -> Option<Icon> {
         // Winit's cross-platform icon API expects straight-alpha RGBA.
-        let mut rgba = self.premultiplied_rgba.clone();
-        for px in rgba.chunks_exact_mut(4) {
-            let a = px[3] as f32 / 255.0;
-            if a > 0.0 && a < 1.0 {
-                px[0] = (px[0] as f32 / a).min(255.0) as u8;
-                px[1] = (px[1] as f32 / a).min(255.0) as u8;
-                px[2] = (px[2] as f32 / a).min(255.0) as u8;
-            }
-        }
-        winit::icon::RgbaIcon::new(rgba, self.width, self.height)
+        winit::icon::RgbaIcon::new(self.straight_rgba(), self.width, self.height)
             .ok()
             .map(Into::into)
     }
@@ -86,53 +80,632 @@ pub(crate) fn load_window_icon() -> Option<RasterizedWindowIcon> {
     decode_svg_icon(WINDOW_ICON_SVG, WINDOW_ICON_SIZE)
 }
 
+const ICON_MAX_EDGE: u32 = 512;
+
+/// A Lisp `icon-type` update for one frame. Key `0` is the primary window.
+#[derive(Clone, Debug)]
+pub(crate) enum FrameIconUpdate {
+    Default,
+    Clear,
+    File(String),
+    WindowsStandard(u8),
+}
+
+#[derive(Clone)]
+enum IconOverride {
+    Clear,
+    Custom(RasterizedWindowIcon),
+    WindowsStandard(u8),
+    WindowsFile(String),
+}
+
+/// Decode a user icon file. `None` means the bytes are not an image the
+/// window can show; the caller keeps the previous pixels. PNG, JPEG, GIF,
+/// WEBP, ICO, BMP, and TIFF come from the `image` crate. SVG uses resvg.
+/// XBM is GNU's `XReadBitmapFile` fallback.
+pub(crate) fn decode_icon_bytes(data: &[u8]) -> Option<RasterizedWindowIcon> {
+    if looks_like_svg(data) {
+        return decode_user_svg(data);
+    }
+    decode_raster(data).or_else(|| parse_xbm(data))
+}
+
+pub(crate) fn decode_icon_file(path: &str) -> Option<RasterizedWindowIcon> {
+    let bytes = std::fs::read(path).ok()?;
+    decode_icon_bytes(&bytes)
+}
+
+fn looks_like_svg(data: &[u8]) -> bool {
+    let head = &data[..data.len().min(256)];
+    String::from_utf8_lossy(head)
+        .to_ascii_lowercase()
+        .contains("<svg")
+}
+
+fn decode_user_svg(data: &[u8]) -> Option<RasterizedWindowIcon> {
+    let tree = resvg::usvg::Tree::from_data(data, &resvg::usvg::Options::default()).ok()?;
+    let svg_w = tree.size().width();
+    let svg_h = tree.size().height();
+    if svg_w <= 0.0 || svg_h <= 0.0 {
+        return None;
+    }
+    let scale = (ICON_MAX_EDGE as f32 / svg_w.max(svg_h)).min(1.0);
+    let width = (svg_w * scale).round().max(1.0) as u32;
+    let height = (svg_h * scale).round().max(1.0) as u32;
+    let mut pixmap = resvg::tiny_skia::Pixmap::new(width, height)?;
+    let transform =
+        resvg::tiny_skia::Transform::from_scale(width as f32 / svg_w, height as f32 / svg_h);
+    resvg::render(&tree, transform, &mut pixmap.as_mut());
+    Some(RasterizedWindowIcon {
+        width,
+        height,
+        premultiplied_rgba: pixmap.take(),
+    })
+}
+
+fn decode_raster(data: &[u8]) -> Option<RasterizedWindowIcon> {
+    use image::GenericImageView;
+
+    let image = image::load_from_memory(data).ok()?;
+    let (source_w, source_h) = image.dimensions();
+    if source_w == 0 || source_h == 0 {
+        return None;
+    }
+    let long = source_w.max(source_h);
+    let rgba = if long > ICON_MAX_EDGE {
+        let scale = ICON_MAX_EDGE as f32 / long as f32;
+        let width = (source_w as f32 * scale).round().max(1.0) as u32;
+        let height = (source_h as f32 * scale).round().max(1.0) as u32;
+        image::imageops::resize(
+            &image.to_rgba8(),
+            width,
+            height,
+            image::imageops::FilterType::Triangle,
+        )
+    } else {
+        image.to_rgba8()
+    };
+    let (width, height) = rgba.dimensions();
+    let mut pixels = rgba.into_raw();
+    premultiply(&mut pixels);
+    Some(RasterizedWindowIcon {
+        width,
+        height,
+        premultiplied_rgba: pixels,
+    })
+}
+
+fn premultiply(rgba: &mut [u8]) {
+    for pixel in rgba.chunks_exact_mut(4) {
+        let alpha = u16::from(pixel[3]);
+        if alpha < 255 {
+            pixel[0] = ((u16::from(pixel[0]) * alpha) / 255) as u8;
+            pixel[1] = ((u16::from(pixel[1]) * alpha) / 255) as u8;
+            pixel[2] = ((u16::from(pixel[2]) * alpha) / 255) as u8;
+        }
+    }
+}
+
+fn parse_xbm(data: &[u8]) -> Option<RasterizedWindowIcon> {
+    let text = std::str::from_utf8(data).ok()?;
+    if !text.contains("_width") || !text.contains("_bits") {
+        return None;
+    }
+    let width = xbm_define(text, "_width")?;
+    let height = xbm_define(text, "_height")?;
+    if width == 0 || height == 0 || width > ICON_MAX_EDGE || height > ICON_MAX_EDGE {
+        return None;
+    }
+    let bytes = xbm_hex_bytes(text);
+    let row_bytes = width.div_ceil(8);
+    let needed = (row_bytes.saturating_mul(height)) as usize;
+    if bytes.len() < needed {
+        return None;
+    }
+    let mut rgba = vec![255u8; (width.saturating_mul(height).saturating_mul(4)) as usize];
+    for y in 0..height {
+        for x in 0..width {
+            let byte = bytes[(y * row_bytes + x / 8) as usize];
+            let on = (byte >> (x % 8)) & 1 == 1;
+            let index = ((y * width + x) * 4) as usize;
+            let value = if on { 0 } else { 255 };
+            rgba[index] = value;
+            rgba[index + 1] = value;
+            rgba[index + 2] = value;
+        }
+    }
+    Some(RasterizedWindowIcon {
+        width,
+        height,
+        premultiplied_rgba: rgba,
+    })
+}
+
+fn xbm_define(text: &str, suffix: &str) -> Option<u32> {
+    let start = text.find(suffix)? + suffix.len();
+    let tail = text[start..].trim_start();
+    let number: String = tail
+        .chars()
+        .skip_while(|ch| !ch.is_ascii_digit())
+        .take_while(|ch| ch.is_ascii_digit())
+        .collect();
+    number.parse().ok()
+}
+
+fn xbm_hex_bytes(text: &str) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    let mut rest = text;
+    while let Some(index) = rest.find("0x").or_else(|| rest.find("0X")) {
+        rest = &rest[index + 2..];
+        let hex: String = rest
+            .chars()
+            .take_while(|ch| ch.is_ascii_hexdigit())
+            .collect();
+        if let Ok(byte) = u8::from_str_radix(&hex, 16) {
+            bytes.push(byte);
+        }
+    }
+    bytes
+}
+
 /// Owns decoded icon pixels and any display-scoped native icon protocol.
 ///
 /// Keeping this beside the render application's display lifetime avoids
 /// reconnecting for child frames and makes teardown order explicit.
+///
+/// Frame key `0` is the primary window (`FrameRef::Primary`). A later default
+/// apply consults `overrides`, so a user icon that arrived before the native
+/// window existed is not replaced by the SVG.
 pub(crate) struct WindowIconService {
-    icon: Option<RasterizedWindowIcon>,
+    default_icon: Option<RasterizedWindowIcon>,
+    overrides: HashMap<u64, IconOverride>,
     #[cfg(target_os = "linux")]
     wayland: crate::wayland_toplevel_icon::WaylandToplevelIconService,
+    /// `LoadImageW` handles this service owns. System `LoadIconW` icons are
+    /// shared and are not stored here.
+    #[cfg(windows)]
+    owned_icons: HashMap<u64, isize>,
 }
 
 impl WindowIconService {
     pub(crate) fn new() -> Self {
-        let icon = load_window_icon();
-        if icon.is_none() {
+        let default_icon = load_window_icon();
+        if default_icon.is_none() {
             tracing::warn!("Failed to decode window icon SVG");
         }
         Self {
-            icon,
+            default_icon,
+            overrides: HashMap::new(),
             #[cfg(target_os = "linux")]
             wayland: crate::wayland_toplevel_icon::WaylandToplevelIconService::new(),
+            #[cfg(windows)]
+            owned_icons: HashMap::new(),
         }
     }
 
-    /// Apply the Neomacs window icon to a winit window.
+    /// Remember `update` for `frame_id`. A file that does not decode leaves
+    /// the previous choice in place, matching X11's "keep the old pixmap"
+    /// path. Windows file loads are checked by the host before this runs.
+    pub(crate) fn set_frame_icon(&mut self, frame_id: u64, update: FrameIconUpdate) {
+        match update {
+            FrameIconUpdate::Default => {
+                self.overrides.remove(&frame_id);
+            }
+            FrameIconUpdate::Clear => {
+                self.overrides.insert(frame_id, IconOverride::Clear);
+            }
+            FrameIconUpdate::File(path) => {
+                #[cfg(windows)]
+                {
+                    self.overrides
+                        .insert(frame_id, IconOverride::WindowsFile(path));
+                }
+                #[cfg(not(windows))]
+                if let Some(icon) = decode_icon_file(&path) {
+                    self.overrides.insert(frame_id, IconOverride::Custom(icon));
+                }
+            }
+            FrameIconUpdate::WindowsStandard(code) => {
+                self.overrides
+                    .insert(frame_id, IconOverride::WindowsStandard(code));
+            }
+        }
+    }
+
+    /// Drop a destroyed frame's override and any file icon this service owns.
+    pub(crate) fn forget_frame(&mut self, frame_id: u64) {
+        self.overrides.remove(&frame_id);
+        self.destroy_owned(frame_id);
+    }
+
+    /// Apply the icon currently chosen for `frame_id`.
+    ///
+    /// `display` is `Some` on the create path, which may open the Wayland
+    /// icon protocol. A later update passes `None` and reuses that connection.
     pub(crate) fn apply(
         &mut self,
+        frame_id: u64,
         window: &dyn Window,
-        #[cfg_attr(not(target_os = "linux"), allow(unused_variables))]
-        display: winit::event_loop::OwnedDisplayHandle,
+        #[cfg_attr(not(target_os = "linux"), allow(unused_variables))] display: Option<
+            winit::event_loop::OwnedDisplayHandle,
+        >,
     ) {
-        let Some(icon) = self.icon.as_ref() else {
-            return;
-        };
-
-        if let Some(winit_icon) = icon.to_winit_icon() {
-            window.set_window_icon(Some(winit_icon));
-        }
-
-        #[cfg(target_os = "linux")]
-        if let Err(error) = self.wayland.apply(window, display, icon) {
-            tracing::warn!(%error, "failed to set native Wayland toplevel icon");
+        match self.overrides.get(&frame_id).cloned() {
+            None => {
+                let icon = self.default_icon.clone();
+                self.install_pixels(frame_id, window, display, icon);
+            }
+            Some(IconOverride::Clear) => {
+                self.install_pixels(frame_id, window, display, None);
+            }
+            Some(IconOverride::Custom(icon)) => {
+                self.install_pixels(frame_id, window, display, Some(icon));
+            }
+            Some(IconOverride::WindowsStandard(code)) => {
+                self.install_standard(frame_id, window, display, code);
+            }
+            Some(IconOverride::WindowsFile(path)) => {
+                self.install_file(frame_id, window, display, &path);
+            }
         }
     }
 
     pub(crate) fn shutdown(&mut self) {
+        self.release_owned_icons();
         #[cfg(target_os = "linux")]
         self.wayland.shutdown();
+    }
+
+    fn install_pixels(
+        &mut self,
+        frame_id: u64,
+        window: &dyn Window,
+        #[cfg_attr(not(target_os = "linux"), allow(unused_variables))] display: Option<
+            winit::event_loop::OwnedDisplayHandle,
+        >,
+        icon: Option<RasterizedWindowIcon>,
+    ) {
+        match icon.as_ref().and_then(|icon| icon.to_winit_icon()) {
+            Some(winit_icon) => window.set_window_icon(Some(winit_icon)),
+            None if icon.is_none() => window.set_window_icon(None),
+            None => {}
+        }
+
+        #[cfg(target_os = "linux")]
+        {
+            let result = match display {
+                Some(display) => self.wayland.apply_optional(window, display, icon.as_ref()),
+                None => self.wayland.apply_current(window, icon.as_ref()),
+            };
+            if let Err(error) = result {
+                tracing::warn!(%error, "failed to set native Wayland toplevel icon");
+            }
+        }
+
+        #[cfg(target_os = "macos")]
+        apply_macos_miniwindow(window, icon.as_ref());
+
+        self.destroy_owned(frame_id);
+    }
+
+    fn install_standard(
+        &mut self,
+        frame_id: u64,
+        window: &dyn Window,
+        #[cfg_attr(windows, allow(unused_variables))] display: Option<
+            winit::event_loop::OwnedDisplayHandle,
+        >,
+        code: u8,
+    ) {
+        #[cfg(windows)]
+        {
+            if let Some(hwnd) = win32::hwnd(window)
+                && let Some(icon) = win32::load_standard(code)
+            {
+                win32::post_both(hwnd, icon);
+                self.destroy_owned(frame_id);
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = code;
+            let icon = self.default_icon.clone();
+            self.install_pixels(frame_id, window, display, icon);
+        }
+    }
+
+    fn install_file(
+        &mut self,
+        frame_id: u64,
+        window: &dyn Window,
+        #[cfg_attr(windows, allow(unused_variables))] display: Option<
+            winit::event_loop::OwnedDisplayHandle,
+        >,
+        path: &str,
+    ) {
+        #[cfg(windows)]
+        {
+            let Some(hwnd) = win32::hwnd(window) else {
+                return;
+            };
+            let Some(handle) = win32::load_file(path) else {
+                return;
+            };
+            win32::post_both(hwnd, handle);
+            self.destroy_owned(frame_id);
+            self.owned_icons.insert(frame_id, handle);
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = path;
+            let icon = self.default_icon.clone();
+            self.install_pixels(frame_id, window, display, icon);
+        }
+    }
+
+    fn destroy_owned(&mut self, frame_id: u64) {
+        #[cfg(windows)]
+        if let Some(handle) = self.owned_icons.remove(&frame_id) {
+            win32::destroy(handle);
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = frame_id;
+        }
+    }
+
+    fn release_owned_icons(&mut self) {
+        #[cfg(windows)]
+        {
+            for (_, handle) in self.owned_icons.drain() {
+                win32::destroy(handle);
+            }
+        }
+    }
+}
+
+impl Drop for WindowIconService {
+    fn drop(&mut self) {
+        self.release_owned_icons();
+    }
+}
+
+#[cfg(windows)]
+pub(crate) fn windows_icon_file_loads(path: &str) -> bool {
+    win32::load_file(path).is_some_and(|handle| {
+        win32::destroy(handle);
+        true
+    })
+}
+
+#[cfg(windows)]
+mod win32 {
+    use super::Window;
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Foundation::{HWND, LPARAM, WPARAM};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        DestroyIcon, ICON_BIG, ICON_SMALL, IDI_APPLICATION, IDI_ASTERISK, IDI_EXCLAMATION,
+        IDI_HAND, IDI_QUESTION, IDI_WINLOGO, IMAGE_ICON, LR_DEFAULTSIZE, LR_LOADFROMFILE,
+        LoadIconW, LoadImageW, PostMessageW, WM_SETICON,
+    };
+
+    pub(super) fn hwnd(window: &dyn Window) -> Option<HWND> {
+        let handle = window.window_handle().ok()?;
+        let RawWindowHandle::Win32(win32) = handle.as_raw() else {
+            return None;
+        };
+        Some(win32.hwnd.get() as HWND)
+    }
+
+    pub(super) fn load_file(path: &str) -> Option<isize> {
+        let wide: Vec<u16> = OsStr::new(path)
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        // SAFETY: `wide` is a NUL-terminated UTF-16 path. `LoadImageW` with
+        // `LR_LOADFROMFILE` copies the icon; a non-null return is an owned
+        // `HICON` the caller must `DestroyIcon`.
+        let handle = unsafe {
+            LoadImageW(
+                std::ptr::null_mut(),
+                wide.as_ptr(),
+                IMAGE_ICON,
+                0,
+                0,
+                LR_LOADFROMFILE | LR_DEFAULTSIZE,
+            )
+        };
+        if handle.is_null() {
+            None
+        } else {
+            Some(handle as isize)
+        }
+    }
+
+    pub(super) fn load_standard(code: u8) -> Option<isize> {
+        let name = match code {
+            0 => IDI_APPLICATION,
+            1 => IDI_HAND,
+            2 => IDI_QUESTION,
+            3 => IDI_EXCLAMATION,
+            4 => IDI_ASTERISK,
+            5 => IDI_WINLOGO,
+            _ => return None,
+        };
+        // SAFETY: the IDs above are the system icon constants `LoadIconW`
+        // documents. The returned icon is shared; the caller must not
+        // `DestroyIcon` it.
+        let icon = unsafe { LoadIconW(std::ptr::null_mut(), name) };
+        if icon.is_null() {
+            None
+        } else {
+            Some(icon as isize)
+        }
+    }
+
+    pub(super) fn post_both(hwnd: HWND, icon: isize) {
+        // SAFETY: `hwnd` came from the live winit window in this call. `icon`
+        // is either a system icon or an owned `HICON` that stays alive until
+        // a later `destroy` of a file icon. `WM_SETICON` copies the reference.
+        unsafe {
+            PostMessageW(hwnd, WM_SETICON, ICON_BIG as WPARAM, icon as LPARAM);
+            PostMessageW(hwnd, WM_SETICON, ICON_SMALL as WPARAM, icon as LPARAM);
+        }
+    }
+
+    pub(super) fn destroy(handle: isize) {
+        // SAFETY: `handle` was stored from `load_file` and has not been
+        // destroyed. System icons are never passed here.
+        unsafe {
+            DestroyIcon(handle as *mut std::ffi::c_void);
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn apply_macos_miniwindow(window: &dyn Window, icon: Option<&RasterizedWindowIcon>) {
+    use objc2::MainThreadMarker;
+
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    let Some(native) = macos_ns_window(window, mtm) else {
+        return;
+    };
+    match icon.and_then(macos_nsimage) {
+        Some(image) => native.setMiniwindowImage(Some(&image)),
+        None => native.setMiniwindowImage(None),
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn macos_ns_window(
+    window: &dyn Window,
+    _mtm: objc2::MainThreadMarker,
+) -> Option<objc2::rc::Retained<objc2_app_kit::NSWindow>> {
+    use objc2_app_kit::NSView;
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    let handle = window.window_handle().ok()?;
+    let RawWindowHandle::AppKit(handle) = handle.as_raw() else {
+        return None;
+    };
+    // SAFETY: the borrowed winit handle guarantees a live `NSView` on the main thread.
+    let view = unsafe { &*handle.ns_view.as_ptr().cast::<NSView>() };
+    view.window()
+}
+
+#[cfg(target_os = "macos")]
+fn macos_nsimage(
+    icon: &RasterizedWindowIcon,
+) -> Option<objc2::rc::Retained<objc2_app_kit::NSImage>> {
+    use objc2_app_kit::{NSBitmapFormat, NSBitmapImageRep, NSCalibratedRGBColorSpace, NSImage};
+    use objc2_core_foundation::CGSize;
+
+    let straight = icon.straight_rgba();
+    let expected = (icon.width as usize)
+        .checked_mul(icon.height as usize)?
+        .checked_mul(4)?;
+    if straight.len() != expected {
+        return None;
+    }
+    let bytes_per_row = (icon.width as isize).checked_mul(4)?;
+    // SAFETY: a null plane pointer asks AppKit to allocate the bitmap. The
+    // buffer length is `bytes_per_row * height`, which equals `expected`.
+    let rep = unsafe {
+        NSBitmapImageRep::initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bitmapFormat_bytesPerRow_bitsPerPixel(
+            NSBitmapImageRep::alloc(),
+            std::ptr::null_mut(),
+            icon.width as isize,
+            icon.height as isize,
+            8,
+            4,
+            true,
+            false,
+            NSCalibratedRGBColorSpace,
+            NSBitmapFormat::empty(),
+            bytes_per_row,
+            32,
+        )?
+    };
+    let dst = rep.bitmapData();
+    if dst.is_null() {
+        return None;
+    }
+    // SAFETY: `rep` owns `expected` writable bytes, checked above.
+    unsafe {
+        std::ptr::copy_nonoverlapping(straight.as_ptr(), dst, expected);
+    }
+    let point_size = CGSize::new(f64::from(icon.width), f64::from(icon.height));
+    rep.setSize(point_size);
+    let image = NSImage::initWithSize(NSImage::alloc(), point_size);
+    image.addRepresentation(&rep);
+    Some(image)
+}
+
+impl RasterizedWindowIcon {
+    fn straight_rgba(&self) -> Vec<u8> {
+        let mut rgba = self.premultiplied_rgba.clone();
+        for px in rgba.chunks_exact_mut(4) {
+            let alpha = px[3] as f32 / 255.0;
+            if alpha > 0.0 && alpha < 1.0 {
+                px[0] = (px[0] as f32 / alpha).min(255.0) as u8;
+                px[1] = (px[1] as f32 / alpha).min(255.0) as u8;
+                px[2] = (px[2] as f32 / alpha).min(255.0) as u8;
+            }
+        }
+        rgba
+    }
+}
+
+#[cfg(test)]
+mod decode_tests {
+    use super::*;
+
+    #[test]
+    fn png_bytes_decode_to_premultiplied_pixels() {
+        let mut rgba = image::RgbaImage::new(2, 2);
+        rgba.put_pixel(0, 0, image::Rgba([10, 20, 30, 255]));
+        rgba.put_pixel(1, 0, image::Rgba([255, 0, 0, 128]));
+        let mut bytes = Vec::new();
+        image::DynamicImage::ImageRgba8(rgba)
+            .write_to(
+                &mut std::io::Cursor::new(&mut bytes),
+                image::ImageFormat::Png,
+            )
+            .expect("encode png");
+        let icon = decode_icon_bytes(&bytes).expect("png");
+        assert_eq!((icon.width, icon.height), (2, 2));
+        assert_eq!(&icon.premultiplied_rgba[0..4], &[10, 20, 30, 255]);
+        assert_eq!(&icon.premultiplied_rgba[4..8], &[128, 0, 0, 128]);
+    }
+
+    #[test]
+    fn non_image_bytes_are_not_an_icon() {
+        assert!(decode_icon_bytes(b"not an image\n").is_none());
+    }
+
+    #[test]
+    fn xbm_bit_one_is_opaque_black() {
+        let xbm =
+            b"#define ok_width 1\n#define ok_height 1\nstatic unsigned char ok_bits[] = { 0x01 };";
+        let icon = decode_icon_bytes(xbm).expect("xbm");
+        assert_eq!((icon.width, icon.height), (1, 1));
+        assert_eq!(icon.premultiplied_rgba, vec![0, 0, 0, 255]);
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn a_missing_file_keeps_the_previous_override() {
+        let mut service = WindowIconService::new();
+        service.set_frame_icon(7, FrameIconUpdate::Clear);
+        service.set_frame_icon(7, FrameIconUpdate::File("/no/such/icon.xpm".to_owned()));
+        assert!(matches!(
+            service.overrides.get(&7),
+            Some(IconOverride::Clear)
+        ));
     }
 }
 

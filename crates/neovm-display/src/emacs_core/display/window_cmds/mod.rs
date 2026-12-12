@@ -10856,3 +10856,7 @@ mod terminal_frame_deletion_tests;
 #[cfg(test)]
 #[path = "tests/neomacs_frame_geometry_test.rs"]
 mod neomacs_frame_geometry_tests;
+
+#[cfg(test)]
+#[path = "tests/icon_type_host_test.rs"]
+mod icon_type_host_tests;
