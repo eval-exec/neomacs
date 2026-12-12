@@ -39,6 +39,7 @@ readonly -a build_packages=(
     libwayland-dev
     wayland-protocols
     libxcb1-dev
+    libxfixes3
     libxrandr-dev
     libxinerama-dev
     libxi-dev

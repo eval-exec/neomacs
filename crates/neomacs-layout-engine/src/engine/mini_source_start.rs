@@ -2,7 +2,7 @@
 //! continuation to its source screen line. This consumes immutable numeric row
 //! provenance from one exclusive layout attempt; it caches no Lisp state.
 use neovm_core::buffer::LispCharPos1;
-use neovm_core::window::{DisplayRowEndSource, WindowDisplaySnapshot};
+use neovm_core::window::WindowDisplaySnapshot;
 
 #[cold]
 #[inline(never)]
@@ -23,7 +23,7 @@ pub(super) fn aligned_after_string_start(
     // through 13396). A real buffer/wrapped row retains its exact start.
     if anchor == end
         && row.end_buffer_pos == Some(anchor)
-        && row.end_source == DisplayRowEndSource::OverlayAfterString
+        && row.end_source.is_overlay_after_string()
     {
         if let Some(source_row_start) = snapshot.rows[..=index].iter().rev().find_map(|source| {
             let start = source.start_buffer_pos?;

@@ -638,15 +638,17 @@ impl WindowRowGeometry {
         buffer_pos: LispCharPos1,
         kind: crate::display_origin::OverlayStringKind,
         cell: Option<super::DisplayRowTerminatorCell>,
+        continues_replacement: bool,
     ) {
+        use crate::display_origin::OverlayStringKind;
         self.note_display_buffer_pos(buffer_pos);
-        self.current_row_end_source = match kind {
-            crate::display_origin::OverlayStringKind::Before => {
-                DisplayRowEndSource::OverlayBeforeString
+        self.current_row_end_source = match (kind, continues_replacement) {
+            (OverlayStringKind::Before, false) => DisplayRowEndSource::OverlayBeforeString,
+            (OverlayStringKind::After, false) => DisplayRowEndSource::OverlayAfterString,
+            (OverlayStringKind::Before, true) => {
+                DisplayRowEndSource::OverlayBeforeStringReplacement
             }
-            crate::display_origin::OverlayStringKind::After => {
-                DisplayRowEndSource::OverlayAfterString
-            }
+            (OverlayStringKind::After, true) => DisplayRowEndSource::OverlayAfterStringReplacement,
         };
         if let Some(cell) = cell {
             self.current_row_display_string_terminator = Some((
@@ -702,7 +704,7 @@ impl WindowRowGeometry {
             // this row starts at its first visible buffer character rather than
             // repeating the anchor.
             let preceded_by_before_string_at_anchor = self.rows.last().is_some_and(|prev| {
-                prev.end_source == DisplayRowEndSource::OverlayBeforeString
+                prev.end_source.is_overlay_before_string()
                     && prev.end_buffer_pos == Some(buffer_pos)
             });
             if !preceded_by_before_string_at_anchor {

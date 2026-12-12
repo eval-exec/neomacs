@@ -22,7 +22,9 @@ use std::ptr::NonNull;
 use std::rc::{Rc, Weak};
 use std::sync::OnceLock;
 
-use super::buffer_text::BufferText;
+use super::buffer_text::{
+    BufferText, NeutralSyntaxRuns, SyntaxRunMemoKey, SyntaxRunMemoLookup, SyntaxScanAdmission,
+};
 use super::manager_view::BufferManagerMut;
 use super::marker_data::{marker_data_anchor, positioned_marker_data, set_marker_data_anchor};
 use super::position::{
@@ -43,12 +45,16 @@ pub use super::text::{BufferTextBackendKind, ImplementedBufferTextBackendKind};
 // buffer.h:330-462.
 use super::overlay::{OverlayList, OverlaySnapshot};
 use super::shared::{SavedPointBeforeCommand, SharedUndoState};
-use super::text_props::{ObjectIntervalPlistRun, ObjectIntervalRun, TextPropertyTable};
+use super::text_props::{
+    BorrowedIntervalPlist, PointPropertyRead, SyntaxNeutralRun, SyntaxPropertyRunEnd,
+    TextPropertyTable,
+};
 use super::undo;
 #[cfg(any(test, feature = "test-support"))]
 use super::visited_file_modtime::BaseVisitedFileModtime;
 use super::visited_file_modtime::{FirstChangeModtime, VisitedFileModtime, VisitedFileModtimeSlot};
 use crate::emacs_core::display_metrics::WindowId;
+use crate::emacs_core::textprop::CharPropertyResolver;
 use neovm_value::cold_retained::ColdWorldLease;
 use neovm_value::gc_trace::GcTrace;
 use neovm_value::intern::{SymId, WellKnown, intern};
@@ -2439,6 +2445,36 @@ pub struct BufferDumpParts {
 // Buffer
 // ---------------------------------------------------------------------------
 
+/// Category-independent syntax resolution for one synchronous parse scan.
+/// The caller must discard this before running Lisp or changing the buffer.
+#[doc(hidden)]
+pub struct DirectSyntaxScan<'a> {
+    buffer: &'a Buffer,
+    resolver: &'a CharPropertyResolver<'a>,
+    range: CharRange,
+    plists: SyntaxScanAdmission<'a>,
+}
+
+impl DirectSyntaxScan<'_> {
+    /// Resolve a run using the scan's eligibility check at positions it covers.
+    pub fn resolve_at(&self, pos: usize) -> (usize, usize, Option<Value>) {
+        let position = CharPos0::new(pos);
+        if self.range.start() <= position && position < self.range.end() {
+            match &self.plists {
+                SyntaxScanAdmission::Private => {
+                    self.buffer
+                        .resolve_syntax_char_run_with_memo(pos, self.resolver, true)
+                }
+                SyntaxScanAdmission::NeutralExposures(neutral) => self
+                    .buffer
+                    .resolve_neutral_syntax_char_run(pos, self.resolver, neutral),
+            }
+        } else {
+            self.buffer.resolve_syntax_char_run(pos, self.resolver)
+        }
+    }
+}
+
 #[cfg(not(any(test, feature = "test-support")))]
 /// A single text buffer with point, mark, narrowing, markers, and local vars.
 #[derive(Clone)]
@@ -4024,16 +4060,24 @@ impl Buffer {
     }
 
     /// The interval plist covering char `pos`, or `None` when no interval
-    /// covers it. See [`BufferText::interval_plist_at_char_pos`].
-    pub fn interval_plist_at_char_pos(&self, pos: CharPos0) -> Option<Value> {
-        self.text.interval_plist_at_char_pos(pos)
+    /// covers it. The callback runs under the storage borrow.
+    pub fn with_interval_plist_at_char_pos<R>(
+        &self,
+        pos: CharPos0,
+        f: impl FnOnce(Option<BorrowedIntervalPlist<'_>>) -> R,
+    ) -> R {
+        self.text.with_interval_plist_at_char_pos(pos, f)
     }
 
     /// The interval plist covering an Emacs byte position, or `None` when no
-    /// interval covers it. See [`BufferText::interval_plist_at_emacs_byte_pos`].
-    pub fn interval_plist_at_emacs_byte_pos(&self, pos: EmacsBytePos) -> Option<Value> {
+    /// interval covers it. The callback runs under the storage borrow.
+    pub fn with_interval_plist_at_emacs_byte_pos<R>(
+        &self,
+        pos: EmacsBytePos,
+        f: impl FnOnce(Option<BorrowedIntervalPlist<'_>>) -> R,
+    ) -> R {
         self.text
-            .interval_plist_at_emacs_byte_pos(self.clamped_emacs_byte_pos(pos))
+            .with_interval_plist_at_emacs_byte_pos(self.clamped_emacs_byte_pos(pos), f)
     }
 
     pub fn text_props_get_property_at_emacs_byte_pos(
@@ -4054,12 +4098,31 @@ impl Buffer {
             .text_props_get_property_at_char_pos(pos.min(self.total_char_end_pos()), name)
     }
 
+    #[inline]
+    pub(crate) fn with_point_text_property_read<R>(
+        &self,
+        pos: CharPos0,
+        read: impl FnOnce(PointPropertyRead<'_>) -> R,
+    ) -> R {
+        self.text.with_point_text_property_read(pos, read)
+    }
+
+    pub(crate) fn text_props_can_prove_name_absent_without_plist_read(&self, name: Value) -> bool {
+        self.text
+            .text_props_can_prove_name_absent_without_plist_read(name)
+    }
+
     /// Conservative whole-buffer presence of text property `name`.
     pub fn text_props_property_name_presence(
         &self,
         name: Value,
     ) -> super::text_props::PropertyNamePresence {
         self.text.text_props_property_name_presence(name)
+    }
+
+    #[inline]
+    pub(crate) fn text_props_property_names_are_absent(&self, names: &[Value]) -> bool {
+        self.text.text_props_property_names_are_absent(names)
     }
 
     /// Property `name` at char `pos` plus the `[start, end)` char run over
@@ -4081,12 +4144,13 @@ impl Buffer {
     }
 
     /// The interval plist covering char `pos` plus its `[start, end)` char run.
-    /// See [`BufferText::interval_plist_run_at_char_pos`].
-    pub fn interval_plist_run_at_char_pos(
+    /// The callback runs under the storage borrow.
+    pub fn with_interval_plist_run_at_char_pos<R>(
         &self,
         pos: CharPos0,
-    ) -> (Option<Value>, CharPos0, CharPos0) {
-        self.text.interval_plist_run_at_char_pos(pos)
+        f: impl FnOnce(Option<BorrowedIntervalPlist<'_>>, CharPos0, CharPos0) -> R,
+    ) -> R {
+        self.text.with_interval_plist_run_at_char_pos(pos, f)
     }
 
     /// Next char position in `(pos, cap)` where any of `keys` changes value.
@@ -4198,29 +4262,57 @@ impl Buffer {
                 == crate::buffer::text_props::PropertyNamePresence::DefinitelyAbsent
     }
 
-    fn coalesced_syntax_run_end(
-        &self,
-        char_pos: CharPos0,
-        resolver: &crate::emacs_core::textprop::CharPropertyResolver<'_>,
-    ) -> CharPos0 {
+    /// Admit a synchronous syntax scan whose property resolver uses no Lisp
+    /// category, alias, or default fallback.
+    #[doc(hidden)]
+    pub fn direct_syntax_scan<'a>(
+        &'a self,
+        resolver: &'a CharPropertyResolver<'a>,
+        range: CharRange,
+    ) -> Option<DirectSyntaxScan<'a>> {
+        if !resolver.supports_presence_coalescing() {
+            return None;
+        }
+        Some(DirectSyntaxScan {
+            buffer: self,
+            resolver,
+            range,
+            plists: self.text.syntax_scan_plists(range)?,
+        })
+    }
+
+    fn syntax_run_cap(&self, char_pos: CharPos0) -> CharPos0 {
         const COALESCE_LOOKAHEAD_CHARS: usize = 4096;
         let total = self.accessible_char_region().end();
-        let cap = CharPos0::new(
+        CharPos0::new(
             char_pos
                 .get()
                 .saturating_add(COALESCE_LOOKAHEAD_CHARS)
                 .min(total.get()),
-        );
-        let end = if resolver.supports_presence_coalescing() {
-            self.syntax_prop_free_run_end_at_char_pos(char_pos, cap)
+        )
+    }
+
+    fn coalesced_syntax_run_end(
+        &self,
+        char_pos: CharPos0,
+        resolver: &CharPropertyResolver<'_>,
+        memo_key: Option<SyntaxRunMemoKey>,
+    ) -> SyntaxPropertyRunEnd {
+        let run = if resolver.supports_presence_coalescing() {
+            self.text.syntax_prop_run_end_at_char_pos(
+                char_pos,
+                self.syntax_run_cap(char_pos),
+                memo_key,
+            )
         } else {
-            let (_, _, end) = self.interval_plist_run_at_char_pos(char_pos);
-            end
+            SyntaxPropertyRunEnd::Untracked(
+                self.with_interval_plist_run_at_char_pos(char_pos, |_, _, end| end),
+            )
         };
-        if end <= char_pos {
-            CharPos0::new(char_pos.get() + 1)
+        if run.position() <= char_pos {
+            SyntaxPropertyRunEnd::Untracked(CharPos0::new(char_pos.get() + 1))
         } else {
-            end
+            run
         }
     }
 
@@ -4233,25 +4325,40 @@ impl Buffer {
         byte_pos: EmacsBytePos,
         resolver: &crate::emacs_core::textprop::CharPropertyResolver<'_>,
     ) -> (usize, usize, Option<Value>) {
-        let memo_ok = self.syntax_run_memo_eligible(resolver);
-        if memo_ok
-            && let Some((start, end, value)) = self.text.syntax_byte_run_memo_lookup(byte_pos)
-        {
-            return (start as usize, end as usize, value);
-        }
+        let memo_key = if self.syntax_run_memo_eligible(resolver) {
+            match self.text.syntax_byte_run_memo_lookup(byte_pos) {
+                SyntaxRunMemoLookup::Hit(run) => return run,
+                SyntaxRunMemoLookup::Miss(key) => Some(key),
+            }
+        } else {
+            None
+        };
+        // Conversions and resolution run synchronously with no storage loan
+        // carried from the lookup and no Lisp callbacks before the store.
         let char_pos = self.emacs_byte_pos_to_char_pos_clamped(byte_pos);
-        let (plist, start, _end) = self.interval_plist_run_at_char_pos(char_pos);
-        let value = plist.and_then(|plist| resolver.resolve_interval_plist(plist));
-        let end = self.coalesced_syntax_run_end(char_pos, resolver);
-        let end_byte = self.char_pos_to_emacs_byte_pos_clamped(end).get();
+        let (value, start) =
+            self.with_interval_plist_run_at_char_pos(char_pos, |plist, start, _| {
+                (
+                    plist.and_then(|plist| resolver.resolve_borrowed_interval_plist(plist)),
+                    start,
+                )
+            });
+        let run = self.coalesced_syntax_run_end(char_pos, resolver, memo_key);
+        let end_byte = self
+            .char_pos_to_emacs_byte_pos_clamped(run.position())
+            .get();
         let start_byte = if start < char_pos {
             self.char_pos_to_emacs_byte_pos_clamped(start).get()
         } else {
             byte_pos.get()
         };
-        if memo_ok {
+        // The start returned by the point read is in the same interval as
+        // char_pos, so its spine has the same exposure status.
+        if let Some(key) = memo_key
+            && matches!(run, SyntaxPropertyRunEnd::Private(_))
+        {
             self.text
-                .syntax_byte_run_memo_store(start_byte as u64, end_byte as u64, value);
+                .syntax_byte_run_memo_store(key, start_byte as u64, end_byte as u64, value);
         }
         (start_byte, end_byte, value)
     }
@@ -4267,17 +4374,61 @@ impl Buffer {
         resolver: &crate::emacs_core::textprop::CharPropertyResolver<'_>,
     ) -> (usize, usize, Option<Value>) {
         let memo_ok = self.syntax_run_memo_eligible(resolver);
-        if memo_ok && let Some((start, end, value)) = self.text.syntax_char_run_memo_lookup(pos) {
-            return (start as usize, end as usize, value);
+        self.resolve_syntax_char_run_with_memo(pos, resolver, memo_ok)
+    }
+
+    fn resolve_syntax_char_run_with_memo(
+        &self,
+        pos: usize,
+        resolver: &CharPropertyResolver<'_>,
+        memo_ok: bool,
+    ) -> (usize, usize, Option<Value>) {
+        let memo_key = if memo_ok {
+            match self.text.syntax_char_run_memo_lookup(pos) {
+                SyntaxRunMemoLookup::Hit(run) => return run,
+                SyntaxRunMemoLookup::Miss(key) => Some(key),
+            }
+        } else {
+            None
+        };
+        let char_pos = CharPos0::new(pos);
+        let (value, start) =
+            self.with_interval_plist_run_at_char_pos(char_pos, |plist, start, _| {
+                (
+                    plist.and_then(|plist| resolver.resolve_borrowed_interval_plist(plist)),
+                    start,
+                )
+            });
+        let run = self.coalesced_syntax_run_end(char_pos, resolver, memo_key);
+        if let (Some(key), SyntaxPropertyRunEnd::Private(end)) = (memo_key, run) {
+            self.text.syntax_char_run_memo_store(key, start, end, value);
+        }
+        (start.get(), run.position().get(), value)
+    }
+
+    fn resolve_neutral_syntax_char_run(
+        &self,
+        pos: usize,
+        resolver: &CharPropertyResolver<'_>,
+        neutral: &NeutralSyntaxRuns<'_>,
+    ) -> (usize, usize, Option<Value>) {
+        if let Some(run) = neutral.memo_lookup(pos) {
+            return run;
         }
         let char_pos = CharPos0::new(pos);
-        let (plist, start, _end) = self.interval_plist_run_at_char_pos(char_pos);
-        let value = plist.and_then(|plist| resolver.resolve_interval_plist(plist));
-        let end = self.coalesced_syntax_run_end(char_pos, resolver);
-        if memo_ok {
-            self.text
-                .syntax_char_run_memo_store(start.get() as u64, end.get() as u64, value);
+        let (start, end, value) = match neutral.plists.run(char_pos, self.syntax_run_cap(char_pos))
+        {
+            SyntaxNeutralRun::PropertyFree(range) => (range.start(), range.end(), None),
+            SyntaxNeutralRun::ReadPlist { plist, start, end } => (
+                start,
+                end,
+                plist.and_then(|plist| resolver.resolve_borrowed_interval_plist(plist)),
+            ),
+        };
+        if end <= char_pos {
+            return (start.get(), pos + 1, value);
         }
+        neutral.memo_store(start, end, value);
         (start.get(), end.get(), value)
     }
 
@@ -4305,14 +4456,12 @@ impl Buffer {
             .text_props_get_properties_ordered_at_emacs_byte_pos(self.clamped_emacs_byte_pos(pos))
     }
 
-    pub(crate) fn text_props_get_properties_plist_value_at_emacs_byte_pos(
+    pub(crate) fn expose_text_properties_plist_at_emacs_byte_pos(
         &self,
         pos: EmacsBytePos,
     ) -> Value {
         self.text
-            .text_props_get_properties_plist_value_at_emacs_byte_pos(
-                self.clamped_emacs_byte_pos(pos),
-            )
+            .expose_text_properties_plist_at_emacs_byte_pos(self.clamped_emacs_byte_pos(pos))
     }
 
     pub fn text_props_put_property_in_emacs_byte_range(
@@ -4510,7 +4659,7 @@ impl Buffer {
     /// See `TextPropertyTable::for_each_interval_from_char_pos`.
     pub(crate) fn text_props_for_each_interval_from_char_pos<F>(&self, pos: CharPos0, f: F)
     where
-        F: FnMut(CharPos0, CharPos0, Value) -> bool,
+        F: FnMut(CharPos0, CharPos0, BorrowedIntervalPlist<'_>) -> bool,
     {
         self.text
             .text_props_for_each_interval_from_char_pos(pos.min(self.total_char_end_pos()), f)
@@ -4540,6 +4689,27 @@ impl Buffer {
         self.text.text_props_is_empty()
     }
 
+    /// Whether persistent native caches can use table revisions for plist spines.
+    pub fn text_props_plist_facts_are_current(&self) -> bool {
+        self.text.text_props_plist_facts_are_current()
+    }
+
+    /// Whether property-derived facts can be reused in these character bounds.
+    pub fn text_props_plist_facts_are_current_in_range(&self, range: CharRange) -> bool {
+        self.text.text_props_plist_facts_are_current_in_range(range)
+    }
+
+    #[doc(hidden)]
+    pub fn text_props_syntax_facts_are_current_in_range(&self, range: CharRange) -> bool {
+        self.text
+            .text_props_syntax_facts_are_current_in_range(range)
+    }
+
+    #[doc(hidden)]
+    pub fn can_ignore_syntax_properties_with_exposed_plists(&self) -> bool {
+        self.text.can_ignore_syntax_properties_with_exposed_plists()
+    }
+
     /// GNU `buffer_intervals (buffer) != NULL`: the interval tree exists,
     /// even if every property has been removed. `current_column` dispatches
     /// on this state (`src/indent.c:365-370`).
@@ -4559,16 +4729,16 @@ impl Buffer {
         self.text.text_props_snapshot()
     }
 
-    #[doc(hidden)]
-    pub fn text_props_object_interval_runs(&self) -> Vec<ObjectIntervalRun> {
-        self.text
-            .text_props_object_interval_runs(self.total_char_len())
+    #[cfg(any(test, feature = "test-support"))]
+    #[cfg_attr(feature = "test-support", visibility::make(pub))]
+    pub(crate) fn text_props_exposed_name_inspections_for_test(&self) -> usize {
+        self.text.text_props_exposed_name_inspections_for_test()
     }
 
     #[doc(hidden)]
-    pub fn text_props_object_interval_plist_runs(&self) -> Vec<ObjectIntervalPlistRun> {
+    pub fn expose_text_props_object_interval_plist_runs(&self) -> Vec<(CharPos0, CharPos0, Value)> {
         self.text
-            .text_props_object_interval_plist_runs(self.total_char_len())
+            .expose_text_props_object_interval_plist_runs(self.total_char_len())
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -4673,11 +4843,11 @@ impl Buffer {
             )
     }
 
-    /// Plist-Value twin: no per-interval pair-slice materialization.
+    /// Borrowed plist twin: no per-interval pair-slice materialization.
     pub(crate) fn text_props_try_for_each_interval_plist_in_emacs_byte_range<E>(
         &self,
         range: EmacsByteRange,
-        f: impl FnMut(CharRange, Value) -> Result<(), E>,
+        f: impl FnMut(CharRange, BorrowedIntervalPlist<'_>) -> Result<(), E>,
     ) -> Result<(), E> {
         self.text
             .text_props_try_for_each_interval_plist_in_emacs_byte_range(
@@ -4826,14 +4996,15 @@ impl Buffer {
         &self,
         range: EmacsByteRange,
     ) -> neovm_value::heap_types::LispString {
-        let mut string = self.buffer_substring_lisp_string_no_properties_range(range);
+        let string = self.buffer_substring_lisp_string_no_properties_range(range);
         let props = self
             .text
             .text_props_slice_emacs_byte_range(self.clamped_emacs_byte_range(range));
-        if !props.is_empty() {
-            *string.intervals_mut() = props;
+        if props.is_empty() {
+            string
+        } else {
+            string.with_text_properties(props)
         }
-        string
     }
 
     /// Return the range `[start, end)` as a Lisp string without copying the

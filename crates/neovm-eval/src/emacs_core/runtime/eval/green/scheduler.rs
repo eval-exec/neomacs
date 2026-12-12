@@ -1904,6 +1904,14 @@ pub(crate) struct Control {
     /// queued here must still be observed by that locked check.
     #[cfg(test)]
     era_idle_before_lock: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// One-shot test hook. Runs in the unparked arm of `deliver_era_wake`
+    /// after the scheduler mutex drops and before the Wake is queued.
+    #[cfg(test)]
+    deliver_after_unlock: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// One-shot test hook. Runs in the closed-era fallback after the waiter
+    /// has left the parked set and before `recv_wake`.
+    #[cfg(test)]
+    closed_era_before_recv: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 impl std::fmt::Debug for Control {
@@ -2070,54 +2078,11 @@ impl Drop for ControlStateGuard<'_> {
     }
 }
 
-impl wait_core::lock_seal::Sealed for ControlStateGuard<'_> {}
-
-/// Re-locks `Control.state` after [`wait_core::WakeSlot::deliver`] drops the guard.
-struct ControlRelock<'a> {
-    control: &'a Control,
-}
-
-impl wait_core::RelockSignal for ControlRelock<'_> {
-    fn before_unparked_queue(&self) {
-        #[cfg(test)]
-        if let Some(hook) = DELIVER_AFTER_UNLOCK
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take()
-        {
-            hook();
-        }
-    }
-
-    fn signal_if_parked(&self, key: u64) -> Option<mpsc::Sender<()>> {
-        let state = self.control.state();
-        state.era.signal_if_parked(ThreadKey::from_id(key))
-    }
-}
-
-impl<'a> wait_core::HeldSchedulerLock for ControlStateGuard<'a> {
-    type Relock = ControlRelock<'a>;
-
-    fn relock_token(&self) -> Self::Relock {
-        ControlRelock {
-            control: self.control,
-        }
-    }
-}
-
-/// Runs in the unparked arm after the unlock and before the Wake is queued.
-#[cfg(test)]
-static DELIVER_AFTER_UNLOCK: Mutex<Option<Box<dyn FnOnce() + Send>>> = Mutex::new(None);
-
-/// Runs in the closed-era fallback after the waiter has left the parked set
-/// and before `recv_wake`. A row blocks here so the Wake is not visible to
-/// the earlier `try_recv`.
-#[cfg(test)]
-static CLOSED_ERA_BEFORE_RECV: Mutex<Option<Box<dyn FnOnce() + Send>>> = Mutex::new(None);
-
 /// Drops the era-idle signal receiver after `Control.state` is released.
-/// Construct it before the state guard so this runs second.
-struct EraReceiverDrop<'a> {
+/// [`Control::remove_key`] builds it. Drop it after that guard: this locks
+/// `era_signal_rx`, which is never held together with `Control.state`.
+#[must_use = "drop it after the scheduler mutex is released"]
+pub(crate) struct EraReceiverDrop<'a> {
     control: &'a Control,
     key: ThreadKey,
 }
@@ -2125,32 +2090,6 @@ struct EraReceiverDrop<'a> {
 impl Drop for EraReceiverDrop<'_> {
     fn drop(&mut self) {
         self.control.drop_era_signal_receiver(self.key);
-    }
-}
-
-/// The era-idle wait object for one baton thread, taken out of
-/// [`Control::era_signal_rx`] for the duration of `wait_while_era_idle`.
-struct EraSignalRx<'a> {
-    control: &'a Control,
-    key: ThreadKey,
-    rx: Option<mpsc::Receiver<()>>,
-}
-
-impl EraSignalRx<'_> {
-    fn recv(&self) -> &mpsc::Receiver<()> {
-        self.rx.as_ref().unwrap_or_else(|| std::process::abort())
-    }
-}
-
-impl Drop for EraSignalRx<'_> {
-    fn drop(&mut self) {
-        if let Some(rx) = self.rx.take() {
-            self.control
-                .era_signal_rx
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .insert(self.key, rx);
-        }
     }
 }
 
@@ -2218,6 +2157,22 @@ impl Control {
     #[cfg(test)]
     fn take_block_on_channel_hook(&self) -> Option<Box<dyn FnOnce() + Send>> {
         self.block_on_channel_before_recv
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+    }
+
+    #[cfg(test)]
+    fn take_deliver_after_unlock(&self) -> Option<Box<dyn FnOnce() + Send>> {
+        self.deliver_after_unlock
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+    }
+
+    #[cfg(test)]
+    fn take_closed_era_before_recv(&self) -> Option<Box<dyn FnOnce() + Send>> {
+        self.closed_era_before_recv
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take()
@@ -4912,8 +4867,7 @@ impl Control {
 
     /// Unregister an exited parallel owner after publishing `Wait::Exited`.
     pub(crate) fn unregister_parallel(&self, key: ThreadKey) {
-        let receiver = EraReceiverDrop { control: self, key };
-        {
+        let receiver = {
             let mut state = self.state();
             Self::set_wait(&mut state, key, Wait::Exited);
             state.physical.remove(&key);
@@ -4926,12 +4880,13 @@ impl Control {
             for joiner in joiners {
                 Self::wake_locked(&mut state, joiner);
             }
-            Self::remove_key(&mut state, key);
+            let receiver = self.remove_key(&mut state, key);
             state.parallel_poll_entries.remove(&key);
             state.block_mode_fd_waiters.remove(&key.id());
             state.fd_wait_table.release_dying_thread(key.id(), &[]);
             self.sync_parallel_count(&state);
-        }
+            receiver
+        };
         drop(receiver);
         self.metadata_changed.notify_all();
         self.notify_select();
@@ -4955,11 +4910,7 @@ impl Control {
         if me != expected {
             std::process::abort();
         }
-        let receiver = EraReceiverDrop {
-            control: self,
-            key: me,
-        };
-        {
+        let receiver = {
             let mut state = self.state();
             Self::set_wait(&mut state, me, Wait::Exited);
             state.physical.remove(&me);
@@ -4972,12 +4923,13 @@ impl Control {
             for key in joiners {
                 Self::wake_locked(&mut state, key);
             }
-            Self::remove_key(&mut state, me);
+            let receiver = self.remove_key(&mut state, me);
             state.parallel_poll_entries.remove(&me);
             state.block_mode_fd_waiters.remove(&me.id());
             state.fd_wait_table.release_dying_thread(me.id(), &[]);
             self.sync_parallel_count(&state);
-        }
+            receiver
+        };
         drop(receiver);
         self.metadata_changed.notify_all();
         self.notify_select();
@@ -5626,13 +5578,14 @@ impl Control {
     /// stale turn is never selected. A stale Runnable turn would be picked
     /// and block the scheduler on a carrier that does not exist.
     pub(crate) fn unregister_worker(&self, key: ThreadKey) {
-        let _receiver = EraReceiverDrop { control: self, key };
-        let mut state = self.state();
-        Self::set_wait(&mut state, key, Wait::Exited);
-        // Whole-key removal goes through the seam; this path no longer writes
-        // waits/senders/physical directly beside `set_wait`.
-        Self::remove_key(&mut state, key);
-        drop(state);
+        let receiver = {
+            let mut state = self.state();
+            Self::set_wait(&mut state, key, Wait::Exited);
+            // Whole-key removal goes through the seam; this path no longer writes
+            // waits/senders/physical directly beside `set_wait`.
+            self.remove_key(&mut state, key)
+        };
+        drop(receiver);
     }
 
     /// Test-only: whether any scheduler record still names KEY.
@@ -7738,12 +7691,7 @@ impl Control {
         state: &ControlState,
         right: &TurnRight,
     ) -> Result<(), WakeAuthorityError> {
-        match (state.era.get(), right.is_solo()) {
-            (EraState::SoloActive, true) | (EraState::EraOpen(_), false) => Ok(()),
-            (EraState::EraOpen(_), true) => Err(WakeAuthorityError::SoloWakeInOpenEra),
-            (EraState::SoloActive, false) => Err(WakeAuthorityError::EraWakeOutsideEra),
-            (EraState::SoloSurrendered, _) => Err(WakeAuthorityError::SoloSurrendered),
-        }
+        state.era.check_authority(right)
     }
 
     /// Debug-only QD1 guard for turn entry and seat restoration. Compiles to
@@ -7772,9 +7720,10 @@ impl Control {
         target: ThreadKey,
         wake: Wake,
     ) -> Result<(), (Wake, WakeAuthorityError)> {
-        // `WakeSlot::deliver` owns the order. This function only names the
-        // target and the authority check. The slot queues under the lock when
-        // the target is parked, drops the guard, and runs the futex after.
+        // A non-Baton target aborts before the authority check. Lisp reaches
+        // this function through `send_wake`. `deliver_era_wake` queues under
+        // the lock when the target is parked, drops the guard, and runs the
+        // futex after. The authority check is inside `EraSlot::wake_plan`.
         let state = self.state();
         let slot = {
             let Some(slot) = state
@@ -7786,10 +7735,54 @@ impl Control {
             };
             slot.duplicate()
         };
-        slot.deliver(wake, state, |state, wake| {
-            Self::check_turn_authority(state, wake.baton())?;
-            Ok(state.era.wake_plan(target))
-        })
+        self.deliver_era_wake(slot, wake, state, target)
+    }
+
+    /// Queue `wake` for `slot` and signal a parked target.
+    ///
+    /// `wake_plan` checks turn authority while `state` is held and returns the
+    /// plan. The plan's right names the target, and `queue` aborts when the
+    /// slot key differs. A parked target is queued before the unlock, and its
+    /// signal is sent after the unlock. An unparked target is queued after
+    /// the unlock. The relock only reads a sender if that target published
+    /// parked in the gap; the send runs after that guard drops.
+    fn deliver_era_wake(
+        &self,
+        slot: wait_core::WakeSlot<Wake>,
+        wake: Wake,
+        state: ControlStateGuard<'_>,
+        target: ThreadKey,
+    ) -> Result<(), (Wake, WakeAuthorityError)> {
+        let plan = match state.era.wake_plan(target, wake.baton()) {
+            Ok(plan) => plan,
+            Err(error) => return Err((wake, error)),
+        };
+        if plan.is_parked() {
+            let (right, signal) = plan.into_parts();
+            slot.queue(wake, right);
+            drop(state);
+            if let Some(signal) = signal {
+                let _ = signal.send(());
+            }
+        } else {
+            drop(state);
+            #[cfg(test)]
+            if let Some(hook) = self.take_deliver_after_unlock() {
+                hook();
+            }
+            // The plan's sender is the one observed before the unlock. This
+            // arm re-reads the parked set after the queue, so that sender is
+            // dropped here.
+            let (right, _signal) = plan.into_parts();
+            slot.queue(wake, right);
+            // The temporary guard ends at this statement. The send below
+            // does not hold `Control.state`.
+            let signal = self.state().era.signal_if_parked(target);
+            if let Some(signal) = signal {
+                let _ = signal.send(());
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn send_wake(&self, target: ThreadKey, wake: Wake) {
@@ -7927,7 +7920,11 @@ impl Control {
     /// counts, the sender and the physical location together. Before discarding
     /// an observed exit, retain in-flight continuation authority in its service
     /// record. Arbitrary absence cannot authorize native cleanup.
-    pub(crate) fn remove_key(state: &mut ControlState, key: ThreadKey) {
+    pub(crate) fn remove_key<'a>(
+        &self,
+        state: &mut ControlStateGuard<'a>,
+        key: ThreadKey,
+    ) -> EraReceiverDrop<'a> {
         debug_assert!(
             matches!(state.waits.get(&key), Some(Wait::Exited) | None),
             "remove_key follows the exit publication, not a pause"
@@ -7966,6 +7963,14 @@ impl Control {
         state.ready.invalidate(key);
         state.bump_deadlock_epoch();
         Self::check_invariants(state);
+        // The caller drops this after `state`. Dropping it here would lock
+        // `era_signal_rx` while `Control.state` is still held. The receiver
+        // belongs to the control that owns this guard.
+        debug_assert!(std::ptr::eq(self, state.control));
+        EraReceiverDrop {
+            control: state.control,
+            key,
+        }
     }
 
     /// Queue KEY's ready turn at the back if it has none. The caller already
@@ -8654,20 +8659,8 @@ impl Control {
         }
     }
 
-    fn take_era_signal(&self, me: ThreadKey) -> EraSignalRx<'_> {
-        let rx = self
-            .era_signal_rx
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(&me);
-        let Some(rx) = rx else {
-            std::process::abort();
-        };
-        EraSignalRx {
-            control: self,
-            key: me,
-            rx: Some(rx),
-        }
+    fn take_era_signal(&self, me: ThreadKey) -> era_turn::EraSignalRx<'_> {
+        era_turn::EraSignalRx::take(self, me)
     }
 
     #[cfg(test)]
@@ -8721,7 +8714,7 @@ impl Control {
                 let seat = state.era.park(me);
                 match receiver.try_recv() {
                     Ok(wake) => {
-                        state.era.leave(seat, signal.recv());
+                        state.era.leave(seat, &signal);
                         drop(state);
                         self.withhold_processes_on_select(&pre_withhold);
                         wake.baton().enter();
@@ -8734,15 +8727,11 @@ impl Control {
                 // Signaling it and then aborting on the next pass turned that
                 // into a process abort. Resume on the Wake slot instead.
                 let Some(turn) = state.era.open_turn() else {
-                    state.era.leave(seat, signal.recv());
+                    state.era.leave(seat, &signal);
                     drop(state);
                     self.withhold_processes_on_select(&pre_withhold);
                     #[cfg(test)]
-                    if let Some(hook) = CLOSED_ERA_BEFORE_RECV
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .take()
-                    {
+                    if let Some(hook) = self.take_closed_era_before_recv() {
                         hook();
                     }
                     let wake = self.recv_wake(receiver, "wait_while_era_idle:closed");
@@ -8808,7 +8797,7 @@ impl Control {
                 let held = if matches!(action, Action::BlockOnChannel) {
                     Some(seat)
                 } else {
-                    state.era.leave(seat, signal.recv());
+                    state.era.leave(seat, &signal);
                     None
                 };
                 (action, pre_withhold, held)
@@ -8839,10 +8828,9 @@ impl Control {
                     self.recv_era_signal(signal.recv());
                     {
                         let mut state = self.state();
-                        state.era.leave(
-                            held.expect("BlockOnChannel keeps the parked seat"),
-                            signal.recv(),
-                        );
+                        state
+                            .era
+                            .leave(held.unwrap_or_else(|| std::process::abort()), &signal);
                     }
                     match receiver.try_recv() {
                         Ok(wake) => {
@@ -10575,7 +10563,7 @@ mod tests {
                 EndedContinuationPhase::Resuming(ContinuationEligibility::Released),
             ),
         ] {
-            {
+            let receiver = {
                 let mut state = control.state();
                 Control::set_wait(&mut state, ThreadKey::Main, original);
                 Control::set_wait(&mut state, requester, Wait::Exited);
@@ -10611,7 +10599,7 @@ mod tests {
                     },
                 );
                 state.pending_services = VecDeque::from([key, sibling]);
-                Control::remove_key(&mut state, requester);
+                let receiver = control.remove_key(&mut state, requester);
                 assert!(!state.waits.contains_key(&requester));
                 assert!(!state.participants.contains_key(&requester));
                 assert!(!state.physical.contains_key(&requester));
@@ -10628,7 +10616,9 @@ mod tests {
                 assert_eq!(Control::pick_service(&mut state), Some(NativeTurn::Pump));
                 assert_eq!(state.waits[&ThreadKey::Main], original);
                 assert!(state.ready.is_empty());
-            }
+                receiver
+            };
+            drop(receiver);
             let ended = control.ended_service_owner(&slice, &baton).unwrap();
             assert_eq!(ended.key(), key);
             assert_eq!(ended.requester(), requester);
@@ -10655,23 +10645,31 @@ mod tests {
             ServicePhase::Resuming(ContinuationEligibility::Reserved),
             ServicePhase::Resuming(ContinuationEligibility::Released),
         ] {
-            let mut state = ControlState::default();
-            state.services.insert(
-                key,
-                ServiceMetadata {
-                    tier: ServiceTier::Baton,
-                    requester,
-                    kind: ServiceKind::NativeHost,
-                    phase,
-                },
-            );
-            Control::remove_key(&mut state, requester);
-            assert_eq!(state.services[&key].phase, phase);
-            assert_eq!(Control::pending_native(&state), NativeWork::Idle);
-            assert_eq!(
-                Control::validate_ended_continuation(&state, &continuation_slice(key, requester)),
-                Err(ServiceRefusal::WrongServiceState)
-            );
+            let scratch = Control::default();
+            let receiver = {
+                let mut state = scratch.state();
+                state.services.insert(
+                    key,
+                    ServiceMetadata {
+                        tier: ServiceTier::Baton,
+                        requester,
+                        kind: ServiceKind::NativeHost,
+                        phase,
+                    },
+                );
+                let receiver = scratch.remove_key(&mut state, requester);
+                assert_eq!(state.services[&key].phase, phase);
+                assert_eq!(Control::pending_native(&state), NativeWork::Idle);
+                assert_eq!(
+                    Control::validate_ended_continuation(
+                        &state,
+                        &continuation_slice(key, requester)
+                    ),
+                    Err(ServiceRefusal::WrongServiceState)
+                );
+                receiver
+            };
+            drop(receiver);
         }
     }
 
@@ -10972,44 +10970,49 @@ mod tests {
         let ended = ThreadKey::Worker(NonZeroU64::MIN);
         let key = host_key();
         for purpose in [NativePumpPurpose::Serving, NativePumpPurpose::Draining] {
-            let mut state = ControlState::default();
-            Control::set_wait(&mut state, ThreadKey::Main, Wait::Runnable);
-            Control::enqueue_ready(&mut state, ThreadKey::Main);
-            Control::set_wait(&mut state, ended, Wait::Exited);
-            state
-                .physical
-                .insert(ThreadKey::Main, OwnerLocation::NativeDriving);
-            state.services.insert(
-                key,
-                ServiceMetadata {
-                    requester: ended,
-                    kind: ServiceKind::NativeHost,
-                    tier: ServiceTier::Baton,
-                    phase: ServicePhase::Continuing(ContinuationEligibility::Reserved),
-                },
-            );
-            Control::remove_key(&mut state, ended);
-            assert!(matches!(
-                Control::choose_native_metadata(&mut state, purpose),
-                NativePumpChoice::Native(NativeTurn::Pump)
-            ));
-            assert_eq!(state.ready.front(), Some(&ThreadKey::Main));
-            // This tests only the scheduler transition, not a manufactured actor
-            // receipt. Production removes it through finish_ended_continuation.
-            Control::finish_ended_continuation_metadata(
-                &mut state,
-                &continuation_slice(key, ended),
-            )
-            .unwrap();
-            assert!(matches!(
-                Control::choose_native_metadata(&mut state, purpose),
-                NativePumpChoice::OriginalMain
-            ));
-            assert!(state.services.is_empty());
-            assert!(state.ready.is_empty());
-            assert_eq!(state.waits[&ThreadKey::Main], Wait::Runnable);
-            assert_eq!(state.physical[&ThreadKey::Main], OwnerLocation::Running);
-            assert!(!state.waits.contains_key(&ended));
+            let scratch = Control::default();
+            let receiver = {
+                let mut state = scratch.state();
+                Control::set_wait(&mut state, ThreadKey::Main, Wait::Runnable);
+                Control::enqueue_ready(&mut state, ThreadKey::Main);
+                Control::set_wait(&mut state, ended, Wait::Exited);
+                state
+                    .physical
+                    .insert(ThreadKey::Main, OwnerLocation::NativeDriving);
+                state.services.insert(
+                    key,
+                    ServiceMetadata {
+                        requester: ended,
+                        kind: ServiceKind::NativeHost,
+                        tier: ServiceTier::Baton,
+                        phase: ServicePhase::Continuing(ContinuationEligibility::Reserved),
+                    },
+                );
+                let receiver = scratch.remove_key(&mut state, ended);
+                assert!(matches!(
+                    Control::choose_native_metadata(&mut state, purpose),
+                    NativePumpChoice::Native(NativeTurn::Pump)
+                ));
+                assert_eq!(state.ready.front(), Some(&ThreadKey::Main));
+                // This tests only the scheduler transition, not a manufactured actor
+                // receipt. Production removes it through finish_ended_continuation.
+                Control::finish_ended_continuation_metadata(
+                    &mut state,
+                    &continuation_slice(key, ended),
+                )
+                .unwrap();
+                assert!(matches!(
+                    Control::choose_native_metadata(&mut state, purpose),
+                    NativePumpChoice::OriginalMain
+                ));
+                assert!(state.services.is_empty());
+                assert!(state.ready.is_empty());
+                assert_eq!(state.waits[&ThreadKey::Main], Wait::Runnable);
+                assert_eq!(state.physical[&ThreadKey::Main], OwnerLocation::Running);
+                assert!(!state.waits.contains_key(&ended));
+                receiver
+            };
+            drop(receiver);
         }
     }
 
@@ -12155,11 +12158,12 @@ mod tests {
         let _main_receiver = control.register_main();
         let worker = ThreadKey::Worker(NonZeroU64::MIN);
         let _worker_receiver = control.register_worker(worker);
-        {
+        let receiver = {
             let mut state = control.state();
             Control::set_wait(&mut state, worker, Wait::Exited);
-            Control::remove_key(&mut state, worker);
-        }
+            control.remove_key(&mut state, worker)
+        };
+        drop(receiver);
         assert!(control.exited(worker), "absence keeps the ended fact typed");
         assert!(!control.worker_registered_for_test(worker));
         assert_eq!(
@@ -13863,7 +13867,8 @@ mod tests {
             .unwrap_or_else(PoisonError::into_inner) = Some(Box::new(move || {
             entered_tx.send(()).expect("signal BlockOnChannel commit");
         }));
-        *super::DELIVER_AFTER_UNLOCK
+        *control
+            .deliver_after_unlock
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = Some(Box::new(move || {
             start_tx.send(()).expect("start the waiter in the gap");
@@ -13978,7 +13983,8 @@ mod tests {
             .unwrap_or_else(PoisonError::into_inner) = Some(Box::new(move || {
             parked_tx.send(()).expect("signal BlockOnChannel commit");
         }));
-        *super::CLOSED_ERA_BEFORE_RECV
+        *control
+            .closed_era_before_recv
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = Some(Box::new(move || {
             entered_tx.send(()).expect("signal closed-era fallback");

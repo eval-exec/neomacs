@@ -126,7 +126,7 @@ jobs:
           cargo nextest run --archive-file "$RUNNER_TEMP/win-tests.tar.zst" \
             -E 'test(font_backend::windows::tests::) | test(font::metrics::directwrite_glyph_metrics_tests::)' \
             --no-tests=fail 2>&1 | tee nextest-directwrite.txt
-          grep -E 'Summary \[.*\] 9 tests run:' nextest-directwrite.txt
+          scripts/ci/assert-nextest-summary.sh nextest-directwrite.txt 9
 
       # GitHub #942: exercise Windows DirectWrite ClearType outline rasterizer
       # and mask conversion helpers on a real DirectWrite host.
@@ -139,7 +139,7 @@ jobs:
           cargo nextest run --archive-file "$RUNNER_TEMP/win-tests.tar.zst" \
             -E 'test(glyph_atlas::windows::tests::) | test(glyph_atlas::windows_mask::tests::)' \
             --no-tests=fail 2>&1 | tee nextest-dwrite-rasterizer.txt
-          grep -E 'Summary \[.*\] 8 tests run:' nextest-dwrite-rasterizer.txt
+          scripts/ci/assert-nextest-summary.sh nextest-dwrite-rasterizer.txt 8
 
       - name: Test Windows w32 and readonly-delete rows
         if: ${{ !cancelled() && matrix.label == 'windows-msvc-x86_64' }}
@@ -150,7 +150,7 @@ jobs:
           cargo nextest run --archive-file "$RUNNER_TEMP/win-tests.tar.zst" \
             -E 'test(/windows_attribute_watch_observes_readonly_clear_before_delete|platform_w32_tests_w32_test_rs::/)' \
             --no-tests=fail 2>&1 | tee nextest-w32-rows.txt
-          grep -E 'Summary \[.*\] 7 tests run:' nextest-w32-rows.txt
+          scripts/ci/assert-nextest-summary.sh nextest-w32-rows.txt 14
 
       # make-serial-process on Windows reports w32.c's plain `error` texts
       # (GNU src/w32.c:11098-11136), not the termios arm's file-error. The
@@ -165,7 +165,7 @@ jobs:
           cargo nextest run --archive-file "$RUNNER_TEMP/win-tests.tar.zst" \
             -E 'test(process_tests_w32_serial_test_rs::)' \
             --no-tests=fail 2>&1 | tee nextest-w32-serial.txt
-          grep -E 'Summary \[.*\] 3 tests run:' nextest-w32-serial.txt
+          scripts/ci/assert-nextest-summary.sh nextest-w32-serial.txt 3
 
       # GitHub #944: advertised transports and options must share the
       # backend's GNU-compatible platform capabilities. These bare-context
@@ -179,7 +179,7 @@ jobs:
           cargo nextest run --archive-file "$RUNNER_TEMP/win-tests.tar.zst" \
             -E 'test(process_tests_w32_network_test_rs::windows_network_) | test(windows_forced_local_family) | test(make_network_process_tcp_server_works_without_explicit_reuseaddr) | test(make_network_process_validates_connection_type_before_name) | test(process_finite_domains_match_gnu_symbols)' \
             --no-tests=fail 2>&1 | tee nextest-w32-network.txt
-          grep -E 'Summary \[.*\] 7 tests run:' nextest-w32-network.txt
+          scripts/ci/assert-nextest-summary.sh nextest-w32-network.txt 7
 
       # GitHub #915 & #917: Win32 ERROR_PATH_NOT_FOUND (3) must translate to
       # POSIX ENOENT (never ESRCH), and Win32 ERROR_NOT_SAME_DEVICE (17) on
@@ -194,7 +194,7 @@ jobs:
           cargo nextest run --archive-file "$RUNNER_TEMP/win-tests.tar.zst" \
             -E 'test(windows_missing_parent_dir_file_ops_map_error_path_not_found_to_enoent) | test(metadata_errors_preserve_gnu_error_categories_and_entry_name) | test(windows_rename_file_cross_device_error_not_same_device_takes_copy_fallback)' \
             --no-tests=fail 2>&1 | tee nextest-w32-missing-parent.txt
-          grep -E 'Summary \[.*\] 3 tests run:' nextest-w32-missing-parent.txt
+          scripts/ci/assert-nextest-summary.sh nextest-w32-missing-parent.txt 3
 
       # GitHub #949: name-only generation must preserve prefixes such as
       # *dirvish-batch* despite Win32 ERROR_INVALID_NAME from the existence lookup.
@@ -222,7 +222,7 @@ jobs:
           cargo nextest run --archive-file "$RUNNER_TEMP/win-tests.tar.zst" \
             -E 'test(process_tests_w32_signal_test_rs::)' \
             --no-tests=fail 2>&1 | tee nextest-w32-signal.txt
-          grep -E 'Summary \[.*\] 4 tests run:' nextest-w32-signal.txt
+          scripts/ci/assert-nextest-summary.sh nextest-w32-signal.txt 4
 
       # GitHub #953: Windows local time zone must read the OS system zone when
       # TZ is unset, honor TZ="CST-8" and DST ("EST5EDT" + Windows OS DST),
@@ -244,7 +244,7 @@ jobs:
           cargo nextest run --archive-file "$RUNNER_TEMP/win-tests.tar.zst" \
             -E 'test(windows_timefns_)' \
             --no-tests=fail 2>&1 | tee nextest-w32-tz-cst.txt
-          grep -E 'Summary \[.*\] 5 tests run:' nextest-w32-tz-cst.txt
+          scripts/ci/assert-nextest-summary.sh nextest-w32-tz-cst.txt 5
 
           tzutil.exe /s "Eastern Standard Time"
           echo "Switched Windows TZ: $(tzutil.exe /g | tr -d '\r\n')"
@@ -264,7 +264,7 @@ jobs:
           cargo nextest run --archive-file "$RUNNER_TEMP/win-tests.tar.zst" \
             -E 'test(windows_raw_pixel_) | test(windows_webview2_presented_viewport_and_input_follow_logical_extent_at_scale_two)' \
             --no-tests=fail --success-output final 2>&1 | tee nextest-webview2-geometry.txt
-          grep -E 'Summary \[.*\] 3 tests run:' nextest-webview2-geometry.txt
+          scripts/ci/assert-nextest-summary.sh nextest-webview2-geometry.txt 3
 
       - name: Test CoreText Thin-only font matching
         if: ${{ !cancelled() && runner.os == 'macOS' }}
@@ -353,7 +353,7 @@ jobs:
         run: |
           set -euo pipefail
           cargo nextest run --binaries-metadata "$RUNNER_TEMP/network-core-binaries.json" --cargo-metadata "$RUNNER_TEMP/network-cargo.json" -E 'test(windows_server_el_defaults_to_tcp_without_a_local_socket_directory) | test(server_el_tcp_start_writes_authentication_file_and_reports_running)' --no-tests=fail 2>&1 | tee nextest-network-server.txt
-          grep -E 'Summary \[.*\] 2 tests run:' nextest-network-server.txt
+          scripts/ci/assert-nextest-summary.sh nextest-network-server.txt 2
 
       - name: Test native client discovery, authentication and real server exchange
         shell: bash
@@ -362,7 +362,7 @@ jobs:
           NEOMACS_GUI_TEST_BINARY="$(pwd -W)/target/release-fast/neomacs.exe"
           export NEOMACS_GUI_TEST_BINARY
           cargo nextest run --binaries-metadata "$RUNNER_TEMP/network-client-binaries.json" --cargo-metadata "$RUNNER_TEMP/network-cargo.json" -E 'test(real_tcp_server_auth_file_accepts_native_client_eval) | test(neomacsclient_sends_gnu_auth_for_tcp_server_file) | test(neomacsclient_tcp_config_) | test(neomacsclient_windows_tcp_config_) | test(neomacsclient_print_)' --no-tests=fail 2>&1 | tee nextest-network-client.txt
-          grep -E 'Summary \[.*\] 8 tests run:' nextest-network-client.txt
+          scripts/ci/assert-nextest-summary.sh nextest-network-client.txt 8
           sha256sum --check network-runtime.sha256 | tee network-runtime-after.txt
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

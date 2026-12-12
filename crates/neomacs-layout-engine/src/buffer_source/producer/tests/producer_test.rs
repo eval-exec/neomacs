@@ -38,6 +38,7 @@ fn producer<'a>(
         0,
         0,
         StringSourceRootScope::CallbackFree,
+        crate::display_source::LispStringInvisibility::capture_without_callbacks(snapshot),
     )
 }
 

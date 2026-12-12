@@ -254,6 +254,7 @@ impl ScanMode for SafePositionRecorder<'_> {
 /// loop top strictly before `to_char`.
 #[allow(clippy::too_many_arguments)] // mirrors GNU `scan_sexps_forward`'s parameters
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
+#[inline]
 pub(super) fn run_parse_loop<M: ScanMode>(
     buf: &Buffer,
     table: &SyntaxTable,
@@ -264,6 +265,37 @@ pub(super) fn run_parse_loop<M: ScanMode>(
     commentstop: CommentStopMode,
     props: SyntaxProperties<'_>,
     escape_policy: CommentEndEscapePolicy,
+    mode: &mut M,
+) -> ScanEnd {
+    run_parse_loop_with_direct_syntax(
+        buf,
+        table,
+        entry,
+        to_char,
+        target_depth,
+        stop_before,
+        commentstop,
+        props,
+        escape_policy,
+        None,
+        mode,
+    )
+}
+
+/// Scan with an already admitted L1 syntax resolver. The admission covers
+/// both a fresh scan and a resume within the query's range.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn run_parse_loop_with_direct_syntax<'a, M: ScanMode>(
+    buf: &'a Buffer,
+    table: &SyntaxTable,
+    entry: Entry,
+    to_char: usize,
+    target_depth: Option<i64>,
+    stop_before: bool,
+    commentstop: CommentStopMode,
+    props: SyntaxProperties<'a>,
+    escape_policy: CommentEndEscapePolicy,
+    direct_scan: Option<&'a DirectSyntaxScan<'a>>,
     mode: &mut M,
 ) -> ScanEnd {
     let (
@@ -315,7 +347,7 @@ pub(super) fn run_parse_loop<M: ScanMode>(
     // lazily-filled ASCII syntax memo consumed by
     // `effective_syntax_entry_for_abs_char`.
     let prop_cache = if M::RECORD_DESCRIPTORS {
-        SyntaxPropRange::recording(props)
+        SyntaxPropRange::recording(props, direct_scan)
     } else {
         SyntaxPropRange::new(props)
     };

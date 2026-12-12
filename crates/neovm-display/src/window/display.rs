@@ -9,14 +9,16 @@ use crate::emacs_core::neo::scroll::ScrollContextExt;
 use crate::window::DisplayFrameExt;
 use crate::window::DisplayFrameManagerExt;
 use crate::window::LayoutPrefixInputExt;
-use neovm_edit::buffer::{BufferId, BufferManager, LispCharPos1};
+use neovm_edit::buffer::{
+    Buffer, BufferId, BufferManager, CharRange, EmacsByteLen, EmacsByteRange, LispCharPos1,
+};
 use neovm_eval::emacs_core::eval::data::window_layout_query::{
     LayoutQueryInstallError, WindowLayoutQueryAdapter,
 };
 use neovm_eval::emacs_core::eval::data::window_state::GnuWindowAccuracy;
 use neovm_value::error::Flow;
 use neovm_value::intern::WellKnown;
-use neovm_value::value::Value;
+use neovm_value::value::{Value, borrow_string_text_properties_table_for_value};
 
 /// Commit desired-matrix allocation at an explicit frame adjustment boundary.
 /// The installed pure body query owns current geometry; getters never adjust it.
@@ -1443,6 +1445,8 @@ fn same_viewport_rows_ignoring_point(
 ///    published snapshot and caches the result in `snapshot.fontified_span_memo`
 ///    while `layout_freshness` pins `props_modified_tick`, so steady-state
 ///    repeated queries under `jit-lock-mode` cost a single atomic load.
+/// 3. The buffer span and its display strings can contain live plists that
+///    affect a fresh query without changing any freshness input.
 fn snapshot_can_serve_live_query(
     eval: &neovm_eval::emacs_core::eval::Context,
     buffer_id: BufferId,
@@ -1457,7 +1461,148 @@ fn snapshot_can_serve_live_query(
     ) {
         return false;
     }
-    !snapshot_has_pending_fontification(eval, buffer_id, snapshot)
+    let Some(buffer) = eval.edit.buffers.get(buffer_id) else {
+        return false;
+    };
+    let source_range = snapshot_motion_source_char_range(buffer, snapshot);
+    let covered = source_range.unwrap_or_else(|| buffer.accessible_char_region().range());
+    buffer.text_props_plist_facts_are_current_in_range(covered)
+        && !snapshot_has_pending_fontification(eval, buffer, snapshot, source_range)
+        && snapshot_string_plists_are_current(eval, buffer, snapshot, || covered)
+}
+
+/// Admit the interval and display-string facts of retained synchronous query
+/// geometry. The caller supplies the walked bounds, including source that may
+/// have been skipped without emission, and checks its ordinary query tokens.
+#[doc(hidden)]
+pub fn layout_query_plists_are_current(
+    eval: &neovm_eval::emacs_core::eval::Context,
+    buffer: &Buffer,
+    snapshot: &WindowDisplaySnapshot,
+    start: LispCharPos1,
+    end: LispCharPos1,
+) -> bool {
+    let range = std::cell::OnceCell::new();
+    let covered = || {
+        *range.get_or_init(|| {
+            let (first, last) = snapshot_buffer_char_span(snapshot).unwrap_or((start, end));
+            motion_source_char_range(buffer, first.min(start), last.max(end))
+        })
+    };
+    (buffer.text_props_plist_facts_are_current()
+        || buffer.text_props_plist_facts_are_current_in_range(covered()))
+        && snapshot_string_plists_are_current(eval, buffer, snapshot, covered)
+}
+
+fn snapshot_string_plists_are_current(
+    eval: &neovm_eval::emacs_core::eval::Context,
+    buffer: &Buffer,
+    snapshot: &WindowDisplaySnapshot,
+    covered: impl Fn() -> CharRange,
+) -> bool {
+    let line_prefix = WellKnown::LinePrefix.id();
+    let wrap_prefix = WellKnown::WrapPrefix.id();
+    let properties = [WellKnown::Display.id(), line_prefix, wrap_prefix].map(Value::from_sym_id);
+    // Check the replacements recorded by the walk as well as live sources
+    // whose strings can gain visible glyphs after the snapshot was published.
+    if !snapshot.display_strings.strings().iter().all(|root| {
+        eval.materialize(root)
+            .is_ok_and(|string| display_spec_plists_are_current(string.value(), &mut 128))
+    }) || [line_prefix, wrap_prefix].into_iter().any(|variable| {
+        eval.variable_value_in_buffer_inline(Some(buffer), variable)
+            .is_some_and(|value| !display_spec_plists_are_current(value, &mut 128))
+    }) {
+        return false;
+    }
+    if properties
+        .iter()
+        .any(|&property| buffer.text_props_has_property_anywhere(property))
+    {
+        let covered = covered();
+        let mut position = covered.start();
+        while position < covered.end() {
+            if properties.iter().any(|&property| {
+                buffer
+                    .text_props_get_property_at_char_pos(position, property)
+                    .is_some_and(|value| !display_spec_plists_are_current(value, &mut 128))
+            }) {
+                return false;
+            }
+            position = buffer.next_watched_property_change_at_char_pos(
+                position,
+                covered.end(),
+                &properties,
+            );
+        }
+    }
+
+    let overlays = buffer.overlays();
+    let before = Value::from_sym_id(WellKnown::BeforeString.id());
+    let after = Value::from_sym_id(WellKnown::AfterString.id());
+    if ![before, after]
+        .into_iter()
+        .chain(properties)
+        .any(|property| overlays.may_contain_property(property))
+    {
+        return true;
+    }
+    let accessible = buffer.accessible_emacs_byte_region();
+    let covered = covered();
+    let covered = EmacsByteRange::new(
+        accessible.clamp(buffer.char_pos_to_emacs_byte_pos_clamped(covered.start())),
+        accessible.clamp(buffer.char_pos_to_emacs_byte_pos_clamped(covered.end())),
+    );
+    // Before- and after-strings attach at the endpoints. Query either side
+    // of the closed covered span so abutting overlays are included.
+    let byte = EmacsByteLen::new(1);
+    let scan = EmacsByteRange::new(
+        covered.start().saturating_sub_len(byte),
+        covered.end().add_len(byte),
+    );
+    overlays
+        .iter_overlays_in_accessible_emacs_byte_range(scan, accessible.end())
+        .filter(|&overlay| overlays.overlay_applies_to_window(overlay, Some(snapshot.window_id.0)))
+        .all(|overlay| {
+            let start = overlays.overlay_start_emacs_byte_pos(overlay);
+            let end = overlays.overlay_end_emacs_byte_pos(overlay);
+            let in_span = |pos| covered.start() <= pos && pos <= covered.end();
+            let covers_text = start
+                .zip(end)
+                .is_some_and(|(start, end)| start <= covered.end() && end > covered.start());
+            [(before, start), (after, end)]
+                .into_iter()
+                .filter_map(|(property, anchor)| {
+                    anchor.filter(|&pos| in_span(pos)).map(|_| property)
+                })
+                .chain(properties.into_iter().filter(|_| covers_text))
+                .filter_map(|property| overlays.overlay_get_named(overlay, property))
+                .all(|value| display_spec_plists_are_current(value, &mut 128))
+        })
+}
+
+fn display_spec_plists_are_current(value: Value, budget: &mut usize) -> bool {
+    if let Some(properties) = borrow_string_text_properties_table_for_value(value) {
+        return properties.plist_facts_are_current();
+    }
+    if !value.is_cons() && !value.is_vector() {
+        return true;
+    }
+    // Display specifications can contain cycles. A bounded walk which
+    // cannot account for its sources leaves the live query to the iterator.
+    let Some(remaining) = budget.checked_sub(1) else {
+        return false;
+    };
+    *budget = remaining;
+    if value.is_cons() {
+        display_spec_plists_are_current(value.cons_car(), budget)
+            && display_spec_plists_are_current(value.cons_cdr(), budget)
+    } else {
+        value.as_vector_data().is_some_and(|entries| {
+            entries
+                .iter()
+                .all(|entry| display_spec_plists_are_current(entry, budget))
+        })
+    }
 }
 
 fn snapshot_buffer_char_span(
@@ -1486,12 +1631,10 @@ fn snapshot_buffer_char_span(
 
 fn snapshot_has_pending_fontification(
     eval: &neovm_eval::emacs_core::eval::Context,
-    buffer_id: BufferId,
+    buffer: &Buffer,
     snapshot: &WindowDisplaySnapshot,
+    source_range: Option<CharRange>,
 ) -> bool {
-    let Some(buffer) = eval.edit.buffers.get(buffer_id) else {
-        return true;
-    };
     let hooks_non_nil = eval
         .variable_value_in_buffer_inline(Some(buffer), WellKnown::FontificationFunctions.id())
         .is_some_and(|value| !value.is_nil());
@@ -1504,40 +1647,44 @@ fn snapshot_has_pending_fontification(
     // properties across this snapshot's span cannot have changed since the
     // first check. Legacy synthetic snapshots (`layout_freshness: None`) have
     // no pinned property tick and always walk live.
-    if snapshot.layout_freshness.is_some()
-        && let Some(fully_fontified) = snapshot.fontified_span_memo.get()
-    {
+    let can_memo = snapshot.layout_freshness.is_some()
+        && (buffer.text_props_plist_facts_are_current()
+            || source_range
+                .is_some_and(|range| buffer.text_props_plist_facts_are_current_in_range(range)));
+    if can_memo && let Some(fully_fontified) = snapshot.fontified_span_memo.get() {
         return !fully_fontified;
     }
     let fully_fontified = snapshot_span_is_fully_fontified(buffer, snapshot);
-    if snapshot.layout_freshness.is_some() {
+    if can_memo {
         snapshot.fontified_span_memo.set(fully_fontified);
     }
     !fully_fontified
 }
 
-fn snapshot_span_is_fully_fontified(
-    buffer: &neovm_edit::buffer::Buffer,
+fn snapshot_motion_source_char_range(
+    buffer: &Buffer,
     snapshot: &WindowDisplaySnapshot,
-) -> bool {
-    // GNU `handle_fontified_prop` (`src/xdisp.c:4684-4688`) checks
-    // `NILP (Fget_char_property (pos, Qfontified, Qnil)) && IT_CHARPOS (*it) < Z`.
-    // In `get_char_property_and_overlay` (`src/textprop.c:652`), overlays with
-    // nil `fontified` are skipped, so an overlay can only make `fontified`
-    // non-nil, never mask a non-nil text property. Checking text properties
-    // alone is therefore sound without rejecting buffers that carry overlays
-    // with `fontified`.
+) -> Option<CharRange> {
     let begv = buffer.point_min_char_pos();
-    let zv = buffer.point_max_char_pos();
-    let z = buffer.total_char_end_pos();
-    if begv >= z {
-        return true;
+    if begv >= buffer.total_char_end_pos() {
+        return Some(CharRange::new(begv, begv));
     }
     let Some((min_lisp, max_lisp)) = snapshot_buffer_char_span(snapshot) else {
         // Synthetic/empty snapshot with active `fontification-functions`:
         // fail closed while buffer text `< Z` exists at or after `BEGV`.
-        return false;
+        return None;
     };
+    Some(motion_source_char_range(buffer, min_lisp, max_lisp))
+}
+
+fn motion_source_char_range(
+    buffer: &Buffer,
+    min_lisp: LispCharPos1,
+    max_lisp: LispCharPos1,
+) -> CharRange {
+    let begv = buffer.point_min_char_pos();
+    let zv = buffer.point_max_char_pos();
+    let z = buffer.total_char_end_pos();
     let min_char = min_lisp.to_char_pos().clamp(begv, zv);
     // `Fvertical_motion` (`src/indent.c:2382`) reseats at the beginning of
     // point's buffer line before moving, so a continued first row can visit
@@ -1555,6 +1702,24 @@ fn snapshot_span_is_fully_fontified(
     // `ZV`) so narrowed buffers with `ZV < Z` (including `BEGV == ZV < Z`)
     // still check `ZV`, matching GNU `IT_CHARPOS(*it) < Z`.
     let end = neovm_edit::buffer::CharPos0::new(max_lisp.as_i64().max(0) as usize).clamp(start, z);
+    CharRange::new(start, end)
+}
+
+fn snapshot_span_is_fully_fontified(
+    buffer: &neovm_edit::buffer::Buffer,
+    snapshot: &WindowDisplaySnapshot,
+) -> bool {
+    // GNU `handle_fontified_prop` (`src/xdisp.c:4684-4688`) checks
+    // `NILP (Fget_char_property (pos, Qfontified, Qnil)) && IT_CHARPOS (*it) < Z`.
+    // In `get_char_property_and_overlay` (`src/textprop.c:652`), overlays with
+    // nil `fontified` are skipped, so an overlay can only make `fontified`
+    // non-nil, never mask a non-nil text property. Checking text properties
+    // alone is therefore sound without rejecting buffers that carry overlays
+    // with `fontified`.
+    let Some(range) = snapshot_motion_source_char_range(buffer, snapshot) else {
+        return false;
+    };
+    let (start, end) = (range.start(), range.end());
     let fontified_key = Value::from_sym_id(WellKnown::Fontified.id());
     let mut pos = start;
     while pos < end {

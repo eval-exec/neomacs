@@ -5,7 +5,7 @@
 //! Lisp-visible text semantics while the concrete byte storage backend remains
 //! hidden behind a private enum.
 
-use std::cell::{Cell, OnceCell, RefCell};
+use std::cell::{Cell, OnceCell, Ref, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::rc::{Rc, Weak};
@@ -63,7 +63,8 @@ use super::text::{
 use super::text::{GapDebugLayout, TextBackendDebugLayout};
 use super::text_index::TextLineIndex;
 use super::text_props::{
-    ObjectIntervalPlistRun, ObjectIntervalRun, PropertyInterval, TextPropertyTable,
+    BorrowedIntervalPlist, PointPropertyRead, PropertyInterval, SyntaxNeutralPlists,
+    SyntaxPropertyRunEnd, SyntaxScanPlists, TextPropertyTable,
 };
 
 #[cfg(not(any(test, feature = "test-support")))]
@@ -95,6 +96,7 @@ thread_local! {
     /// scans in place instead of copying, without interference from parallel
     /// tests on other threads.
     static TEXT_BYTES_COPIED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static SYNTAX_CHAR_RUN_MEMO_KEY_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(test)]
@@ -182,6 +184,51 @@ struct SyntaxCharRunMemoEntry {
     start: u64,
     end: u64,
     value: Option<Value>,
+    requires_neutral_exposures: bool,
+}
+
+/// Content and syntax revisions captured after pending plist copies are
+/// reconciled. Reuse only within the same synchronous buffer refill.
+#[derive(Clone, Copy)]
+pub(super) struct SyntaxRunMemoKey {
+    epoch: u64,
+    tick: u64,
+}
+
+pub(super) enum SyntaxRunMemoLookup {
+    Hit((usize, usize, Option<Value>)),
+    Miss(SyntaxRunMemoKey),
+}
+
+pub(super) enum SyntaxScanAdmission<'a> {
+    Private,
+    NeutralExposures(NeutralSyntaxRuns<'a>),
+}
+
+/// An admitted view and the storage it came from. The first refill captures
+/// the memo key. The shared storage borrow keeps it stable for the scan.
+pub(super) struct NeutralSyntaxRuns<'a> {
+    pub(super) plists: SyntaxNeutralPlists<'a>,
+    storage: Ref<'a, BufferTextStorage>,
+    key: OnceCell<SyntaxRunMemoKey>,
+}
+
+impl NeutralSyntaxRuns<'_> {
+    fn memo_key(&self) -> SyntaxRunMemoKey {
+        *self.key.get_or_init(|| self.storage.syntax_run_memo_key())
+    }
+
+    pub(super) fn memo_lookup(&self, pos: usize) -> Option<(usize, usize, Option<Value>)> {
+        self.storage
+            .find_syntax_char_run(self.memo_key(), pos, true)
+    }
+
+    pub(super) fn memo_store(&self, start: CharPos0, end: CharPos0, value: Option<Value>) {
+        if start < end {
+            self.storage
+                .store_syntax_char_run(self.memo_key(), start, end, value, true);
+        }
+    }
 }
 
 /// One content mutation, in the terms the char<->byte position anchors need to
@@ -390,7 +437,7 @@ struct BufferTextStorage {
     syntax_run_memo_cursor: Cell<usize>,
     /// Monotonic-revision verified-fontified span cache for
     /// `first_unfontified_position_in_state`: when `content_epoch` and
-    /// `text_props.mutation_tick()` still match, every character in
+    /// `text_props.fontified_span_revision()` still match, every character in
     /// `[start, end)` is already proven to carry a non-nil raw `fontified`
     /// property (immune to `restore-buffer-modified-p` tick rollbacks and
     /// shared automatically across indirect buffers).
@@ -508,7 +555,7 @@ pub struct BufferTextStorage {
     syntax_run_memo_cursor: Cell<usize>,
     /// Monotonic-revision verified-fontified span cache for
     /// `first_unfontified_position_in_state`: when `content_epoch` and
-    /// `text_props.mutation_tick()` still match, every character in
+    /// `text_props.fontified_span_revision()` still match, every character in
     /// `[start, end)` is already proven to carry a non-nil raw `fontified`
     /// property (immune to `restore-buffer-modified-p` tick rollbacks and
     /// shared automatically across indirect buffers).
@@ -584,6 +631,56 @@ pub struct SyntaxSafePositions {
 }
 
 impl BufferTextStorage {
+    fn syntax_run_memo_key(&self) -> SyntaxRunMemoKey {
+        #[cfg(test)]
+        SYNTAX_CHAR_RUN_MEMO_KEY_READS.with(|reads| reads.set(reads.get() + 1));
+        SyntaxRunMemoKey {
+            epoch: self.content_epoch,
+            tick: self.text_props.syntax_prop_tick(),
+        }
+    }
+
+    fn find_syntax_char_run(
+        &self,
+        SyntaxRunMemoKey { epoch, tick }: SyntaxRunMemoKey,
+        pos: usize,
+        admits_exposures: bool,
+    ) -> Option<(usize, usize, Option<Value>)> {
+        let pos = pos as u64;
+        for entry in self.syntax_char_run_memo.borrow().iter() {
+            if entry.epoch == epoch
+                && entry.tick == tick
+                && pos >= entry.start
+                && pos < entry.end
+                && (!entry.requires_neutral_exposures || admits_exposures)
+            {
+                return Some((entry.start as usize, entry.end as usize, entry.value));
+            }
+        }
+        None
+    }
+
+    fn store_syntax_char_run(
+        &self,
+        SyntaxRunMemoKey { epoch, tick }: SyntaxRunMemoKey,
+        start: CharPos0,
+        end: CharPos0,
+        value: Option<Value>,
+        requires_neutral_exposures: bool,
+    ) {
+        let mut memo = self.syntax_char_run_memo.borrow_mut();
+        let slot = self.syntax_char_run_memo_cursor.get() % memo.len();
+        memo[slot] = SyntaxCharRunMemoEntry {
+            epoch,
+            tick,
+            start: start.get() as u64,
+            end: end.get() as u64,
+            value,
+            requires_neutral_exposures,
+        };
+        self.syntax_char_run_memo_cursor.set(slot + 1);
+    }
+
     fn gap_compat_state(&self) -> GapCompatState {
         self.backend
             .real_gap_compat_state()
@@ -1769,6 +1866,15 @@ impl BufferText {
         Self::from_backend(TextBackend::from_snapshot(snapshot, kind))
     }
 
+    /// Install the decoded property table on fresh, unpublished buffer text.
+    #[doc(hidden)]
+    pub fn with_restored_text_properties(mut self, table: TextPropertyTable) -> Self {
+        let storage = Rc::get_mut(&mut self.storage)
+            .expect("restoring text properties requires unique buffer storage");
+        Self::install_text_properties(storage.get_mut(), table);
+        self
+    }
+
     pub fn set_modification_state(
         &self,
         modified_tick: i64,
@@ -1935,6 +2041,31 @@ impl BufferText {
         self.storage.borrow().text_props.is_empty()
     }
 
+    pub(crate) fn text_props_plist_facts_are_current(&self) -> bool {
+        self.storage.borrow().text_props.plist_facts_are_current()
+    }
+
+    pub(crate) fn text_props_plist_facts_are_current_in_range(&self, range: CharRange) -> bool {
+        self.storage
+            .borrow()
+            .text_props
+            .plist_facts_are_current_in_range(range)
+    }
+
+    pub(crate) fn text_props_syntax_facts_are_current_in_range(&self, range: CharRange) -> bool {
+        self.storage
+            .borrow()
+            .text_props
+            .syntax_plist_facts_are_current_in_range(range)
+    }
+
+    pub(crate) fn can_ignore_syntax_properties_with_exposed_plists(&self) -> bool {
+        self.storage
+            .borrow()
+            .text_props
+            .can_ignore_syntax_properties_with_exposed_plists()
+    }
+
     /// GNU `buffer_intervals (buffer) != NULL`: the interval tree exists,
     /// even when it currently carries no properties. Sticky across property
     /// removal; cleared only where GNU sets the tree to NULL.
@@ -1944,7 +2075,7 @@ impl BufferText {
 
     /// Return true when every character in `range` is already proven to have a
     /// non-nil raw `fontified` text property at the current monotonic
-    /// `(content_epoch, text_props.mutation_tick())` revision.
+    /// `(content_epoch, text_props.fontified_span_revision())` revision.
     pub fn is_verified_fontified_in_char_range(&self, range: CharRange) -> bool {
         let start = range.start().get();
         let end = range.end().get();
@@ -1952,10 +2083,13 @@ impl BufferText {
             return true;
         }
         let storage = self.storage.borrow();
+        if !storage.text_props.plist_facts_are_current_in_range(range) {
+            return false;
+        }
         let span = storage.verified_fontified_span.get();
         span.start < span.end
             && span.content_epoch == storage.content_epoch
-            && span.props_mutation_tick == storage.text_props.mutation_tick()
+            && span.props_mutation_tick == storage.text_props.fontified_span_revision()
             && span.start <= start
             && end <= span.end
     }
@@ -1970,8 +2104,11 @@ impl BufferText {
             return;
         }
         let storage = self.storage.borrow();
+        if !storage.text_props.plist_facts_are_current_in_range(range) {
+            return;
+        }
         let content_epoch = storage.content_epoch;
-        let props_mutation_tick = storage.text_props.mutation_tick();
+        let props_mutation_tick = storage.text_props.fontified_span_revision();
         let prev = storage.verified_fontified_span.get();
         let next = if prev.start < prev.end
             && prev.content_epoch == content_epoch
@@ -2002,19 +2139,29 @@ impl BufferText {
         Rc::make_mut(&mut self.storage.borrow_mut().text_props).clear_interval_tree_presence();
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    #[cfg_attr(feature = "test-support", visibility::make(pub))]
+    pub(crate) fn text_props_exposed_name_inspections_for_test(&self) -> usize {
+        self.storage
+            .borrow()
+            .text_props
+            .exposed_name_inspections_for_test()
+    }
+
     pub fn text_props_snapshot(&self) -> TextPropertyTable {
         // Callers here (transpose-regions, pdump, buffer-copy) want an owned,
         // independent table, so deep-clone the shared inner table -- not the Rc.
         self.storage.borrow().text_props.as_ref().clone()
     }
 
-    /// Install a prepared table after a byte-content mutation, or while
-    /// constructing fresh unpublished text. This raw operation does not
-    /// publish a standalone live property edit: table-local mutation numbers
-    /// can collide. Live callers must pair it with the existing content epoch;
-    /// the test-only raw replacement helper intentionally bypasses that rule.
-    pub fn text_props_replace(&self, mut table: TextPropertyTable) {
-        let mut storage = self.storage.borrow_mut();
+    /// Install a prepared table after a byte-content mutation. Table-local
+    /// mutation numbers can collide, so live callers must pair this operation
+    /// with the content epoch. The test fixture can replace a table directly.
+    pub(in crate::buffer) fn text_props_replace(&self, table: TextPropertyTable) {
+        Self::install_text_properties(&mut self.storage.borrow_mut(), table);
+    }
+
+    fn install_text_properties(storage: &mut BufferTextStorage, mut table: TextPropertyTable) {
         // GNU's interval tree is persistent across edits; a table rebuilt
         // from runs must not drop the presence bit.  The explicit
         // whole-text-delete clear runs after the replacement.
@@ -2044,13 +2191,11 @@ impl BufferText {
         f: impl FnOnce(&mut TextPropertyTable) -> R,
     ) -> R {
         let mut storage = self.storage.borrow_mut();
-        let tick = storage.text_props.syntax_prop_tick();
-        let out = f(Rc::make_mut(&mut storage.text_props));
-        let moved = storage.text_props.syntax_prop_tick().wrapping_sub(tick);
-        if moved != 0 {
+        let (out, delta) = TextPropertyTable::mutate_with_syntax_delta(&mut storage.text_props, f);
+        if let Some(delta) = delta {
             storage
                 .syntax_cache
-                .note_prop_change(syntax_from.get(), moved);
+                .note_prop_change(syntax_from.get(), delta.get());
         }
         out
     }
@@ -2284,6 +2429,24 @@ impl BufferText {
             .get_property_at_char_pos(pos, name)
     }
 
+    #[inline]
+    pub(crate) fn with_point_text_property_read<R>(
+        &self,
+        pos: CharPos0,
+        read: impl FnOnce(PointPropertyRead<'_>) -> R,
+    ) -> R {
+        let storage = self.storage.borrow();
+        let end = CharPos0::ZERO.add_len(storage.metrics.char_len());
+        read(storage.text_props.point_property_read(pos.min(end)))
+    }
+
+    pub(crate) fn text_props_can_prove_name_absent_without_plist_read(&self, name: Value) -> bool {
+        self.storage
+            .borrow()
+            .text_props
+            .can_prove_name_absent_without_plist_read(name)
+    }
+
     /// Conservative whole-table presence of property `name` (see
     /// [`TextProps::property_name_presence`]).
     pub fn text_props_property_name_presence(
@@ -2296,21 +2459,32 @@ impl BufferText {
             .property_name_presence(name)
     }
 
-    /// See [`text_props::TextPropertyTable::interval_plist_at_char_pos`].
-    pub fn interval_plist_at_char_pos(&self, pos: CharPos0) -> Option<Value> {
+    #[inline]
+    pub(crate) fn text_props_property_names_are_absent(&self, names: &[Value]) -> bool {
         self.storage
             .borrow()
             .text_props
-            .interval_plist_at_char_pos(pos)
+            .property_names_are_absent(names)
     }
 
     /// See [`text_props::TextPropertyTable::interval_plist_at_char_pos`].
-    pub fn interval_plist_at_emacs_byte_pos(&self, pos: EmacsBytePos) -> Option<Value> {
+    pub fn with_interval_plist_at_char_pos<R>(
+        &self,
+        pos: CharPos0,
+        f: impl FnOnce(Option<BorrowedIntervalPlist<'_>>) -> R,
+    ) -> R {
+        let storage = self.storage.borrow();
+        f(storage.text_props.interval_plist_at_char_pos(pos))
+    }
+
+    /// See [`text_props::TextPropertyTable::interval_plist_at_char_pos`].
+    pub fn with_interval_plist_at_emacs_byte_pos<R>(
+        &self,
+        pos: EmacsBytePos,
+        f: impl FnOnce(Option<BorrowedIntervalPlist<'_>>) -> R,
+    ) -> R {
         let pos = self.byte_range_to_char_range(EmacsByteRange::new(pos, pos));
-        self.storage
-            .borrow()
-            .text_props
-            .interval_plist_at_char_pos(pos.start())
+        self.with_interval_plist_at_char_pos(pos.start(), f)
     }
 
     pub fn text_props_get_property_at_emacs_byte_pos(
@@ -2343,15 +2517,17 @@ impl BufferText {
     }
 
     /// See [`text_props::TextPropertyTable::interval_plist_run_at_char_pos`].
-    pub fn interval_plist_run_at_char_pos(
+    pub fn with_interval_plist_run_at_char_pos<R>(
         &self,
         pos: CharPos0,
-    ) -> (Option<Value>, CharPos0, CharPos0) {
+        f: impl FnOnce(Option<BorrowedIntervalPlist<'_>>, CharPos0, CharPos0) -> R,
+    ) -> R {
         let storage = self.storage.borrow();
         let total = storage.metrics.char_len().get();
-        storage
+        let (plist, start, end) = storage
             .text_props
-            .interval_plist_run_at_char_pos(pos, total)
+            .interval_plist_run_at_char_pos(pos, total);
+        f(plist, start, end)
     }
 
     /// Next char position in `(pos, cap)` where any of `keys` changes value.
@@ -2435,16 +2611,36 @@ impl BufferText {
     }
 
     pub fn syntax_prop_free_run_end_at_char_pos(&self, pos: CharPos0, cap: CharPos0) -> CharPos0 {
+        self.syntax_prop_run_end_at_char_pos(pos, cap, None)
+            .position()
+    }
+
+    pub(super) fn syntax_prop_run_end_at_char_pos(
+        &self,
+        pos: CharPos0,
+        cap: CharPos0,
+        key: Option<SyntaxRunMemoKey>,
+    ) -> SyntaxPropertyRunEnd {
+        if cap <= pos {
+            return SyntaxPropertyRunEnd::Private(cap);
+        }
         let storage = self.storage.borrow();
-        let epoch = storage.content_epoch;
-        let tick = storage.text_props.syntax_prop_tick();
+        let SyntaxRunMemoKey { epoch, tick } = key.unwrap_or_else(|| storage.syntax_run_memo_key());
         for entry in storage.syntax_run_memo.borrow().iter() {
             if entry.epoch == epoch && entry.tick == tick && pos >= entry.start && pos < entry.end {
-                return entry.end.min(cap);
+                let end = entry.end.min(cap);
+                if storage
+                    .text_props
+                    .plist_facts_are_current_in_range(CharRange::new(pos, end))
+                {
+                    return SyntaxPropertyRunEnd::Private(end);
+                }
             }
         }
-        let end = storage.text_props.syntax_prop_free_run_end(pos, cap);
-        if end > pos {
+        let run = storage.text_props.syntax_prop_run_end(pos, cap);
+        if let SyntaxPropertyRunEnd::Private(end) = run
+            && end > pos
+        {
             let mut memo = storage.syntax_run_memo.borrow_mut();
             let slot = storage.syntax_run_memo_cursor.get() % memo.len();
             memo[slot] = SyntaxRunMemoEntry {
@@ -2455,39 +2651,61 @@ impl BufferText {
             };
             storage.syntax_run_memo_cursor.set(slot + 1);
         }
-        end
+        run
     }
 
-    /// Byte-run memo lookup for `Buffer::resolve_syntax_byte_run`: on a hit
-    /// the refill needs no conversion and no interval lookup. Returns
-    /// `(start_byte, end_byte, resolved_value)`.
-    pub(crate) fn syntax_byte_run_memo_lookup(
+    pub(super) fn syntax_scan_plists(&self, range: CharRange) -> Option<SyntaxScanAdmission<'_>> {
+        let storage = self.storage.borrow();
+        let table = Ref::map(Ref::clone(&storage), |storage| storage.text_props.as_ref());
+        match TextPropertyTable::syntax_scan_plists(table, range)? {
+            SyntaxScanPlists::Private => Some(SyntaxScanAdmission::Private),
+            SyntaxScanPlists::NeutralExposures(plists) => {
+                debug_assert!(plists.describes_table(&storage.text_props));
+                Some(SyntaxScanAdmission::NeutralExposures(NeutralSyntaxRuns {
+                    plists,
+                    storage,
+                    key: OnceCell::new(),
+                }))
+            }
+        }
+    }
+
+    /// A byte-run hit needs no conversion and no interval lookup. A miss
+    /// carries the key for the remaining work in this refill.
+    pub(super) fn syntax_byte_run_memo_lookup(
         &self,
         byte_pos: EmacsBytePos,
-    ) -> Option<(u64, u64, Option<Value>)> {
+    ) -> SyntaxRunMemoLookup {
         let storage = self.storage.borrow();
-        let epoch = storage.content_epoch;
-        let tick = storage.text_props.syntax_prop_tick();
+        let key @ SyntaxRunMemoKey { epoch, tick } = storage.syntax_run_memo_key();
         let pos = byte_pos.get() as u64;
         for entry in storage.syntax_byte_run_memo.borrow().iter() {
             if entry.epoch == epoch && entry.tick == tick && pos >= entry.start && pos < entry.end {
-                return Some((entry.start, entry.end, entry.value));
+                return SyntaxRunMemoLookup::Hit((
+                    entry.start as usize,
+                    entry.end as usize,
+                    entry.value,
+                ));
             }
         }
-        None
+        SyntaxRunMemoLookup::Miss(key)
     }
 
     /// Store a computed byte run (see `syntax_byte_run_memo_lookup`).
     /// Crate-private: external callers must go through
     /// `Buffer::resolve_syntax_byte_run`, which enforces direct-property
     /// memoization preconditions.
-    pub(crate) fn syntax_byte_run_memo_store(&self, start: u64, end: u64, value: Option<Value>) {
+    pub(super) fn syntax_byte_run_memo_store(
+        &self,
+        SyntaxRunMemoKey { epoch, tick }: SyntaxRunMemoKey,
+        start: u64,
+        end: u64,
+        value: Option<Value>,
+    ) {
         if end <= start {
             return;
         }
         let storage = self.storage.borrow();
-        let epoch = storage.content_epoch;
-        let tick = storage.text_props.syntax_prop_tick();
         let mut memo = storage.syntax_byte_run_memo.borrow_mut();
         let slot = storage.syntax_byte_run_memo_cursor.get() % memo.len();
         memo[slot] = SyntaxByteRunMemoEntry {
@@ -2500,45 +2718,30 @@ impl BufferText {
         storage.syntax_byte_run_memo_cursor.set(slot + 1);
     }
 
-    /// Char-run memo lookup for `Buffer::resolve_syntax_char_run` (see
-    /// [`Self::syntax_byte_run_memo_lookup`] — same contract in char
-    /// coordinates). Returns `(start_char, end_char, resolved_value)`.
-    pub(crate) fn syntax_char_run_memo_lookup(
-        &self,
-        pos: usize,
-    ) -> Option<(u64, u64, Option<Value>)> {
+    /// Char-coordinate counterpart of [`Self::syntax_byte_run_memo_lookup`].
+    pub(super) fn syntax_char_run_memo_lookup(&self, pos: usize) -> SyntaxRunMemoLookup {
         let storage = self.storage.borrow();
-        let epoch = storage.content_epoch;
-        let tick = storage.text_props.syntax_prop_tick();
-        let pos = pos as u64;
-        for entry in storage.syntax_char_run_memo.borrow().iter() {
-            if entry.epoch == epoch && entry.tick == tick && pos >= entry.start && pos < entry.end {
-                return Some((entry.start, entry.end, entry.value));
-            }
+        let key = storage.syntax_run_memo_key();
+        match storage.find_syntax_char_run(key, pos, false) {
+            Some(run) => SyntaxRunMemoLookup::Hit(run),
+            None => SyntaxRunMemoLookup::Miss(key),
         }
-        None
     }
 
     /// Store a computed char run (see [`Self::syntax_char_run_memo_lookup`]).
-    /// Crate-private: external callers must go through
-    /// `Buffer::resolve_syntax_char_run`.
-    pub(crate) fn syntax_char_run_memo_store(&self, start: u64, end: u64, value: Option<Value>) {
-        if end <= start {
-            return;
+    /// Ordinary scans can only publish private runs. Exposed runs can only
+    /// be published through the admitted view carrying their neutrality proof.
+    pub(super) fn syntax_char_run_memo_store(
+        &self,
+        key: SyntaxRunMemoKey,
+        start: CharPos0,
+        end: CharPos0,
+        value: Option<Value>,
+    ) {
+        if start < end {
+            let storage = self.storage.borrow();
+            storage.store_syntax_char_run(key, start, end, value, false);
         }
-        let storage = self.storage.borrow();
-        let epoch = storage.content_epoch;
-        let tick = storage.text_props.syntax_prop_tick();
-        let mut memo = storage.syntax_char_run_memo.borrow_mut();
-        let slot = storage.syntax_char_run_memo_cursor.get() % memo.len();
-        memo[slot] = SyntaxCharRunMemoEntry {
-            epoch,
-            tick,
-            start,
-            end,
-            value,
-        };
-        storage.syntax_char_run_memo_cursor.set(slot + 1);
     }
 
     /// See [`text_props::TextPropertyTable::has_any_non_nil_property_in_char_range`].
@@ -2571,7 +2774,7 @@ impl BufferText {
             .get_properties_ordered_at_char_pos(pos.start())
     }
 
-    pub(crate) fn text_props_get_properties_plist_value_at_emacs_byte_pos(
+    pub(crate) fn expose_text_properties_plist_at_emacs_byte_pos(
         &self,
         pos: EmacsBytePos,
     ) -> Value {
@@ -2579,7 +2782,7 @@ impl BufferText {
         self.storage
             .borrow()
             .text_props
-            .get_properties_plist_value_at_char_pos(pos.start())
+            .expose_properties_plist_at_char_pos(pos.start())
     }
 
     pub(crate) fn text_props_range_has_all_properties_in_emacs_byte_range(
@@ -2865,7 +3068,7 @@ impl BufferText {
     /// runs under the storage borrow, so it must not touch this buffer's text.
     pub(crate) fn text_props_for_each_interval_from_char_pos<F>(&self, pos: CharPos0, f: F)
     where
-        F: FnMut(CharPos0, CharPos0, Value) -> bool,
+        F: FnMut(CharPos0, CharPos0, BorrowedIntervalPlist<'_>) -> bool,
     {
         self.storage
             .borrow()
@@ -2956,21 +3159,14 @@ impl BufferText {
         self.storage.borrow().text_props.intervals_snapshot()
     }
 
-    pub fn text_props_object_interval_runs(&self, len: CharLen) -> Vec<ObjectIntervalRun> {
-        self.storage
-            .borrow()
-            .text_props
-            .object_interval_runs_for_char_len(len)
-    }
-
-    pub(crate) fn text_props_object_interval_plist_runs(
+    pub(crate) fn expose_text_props_object_interval_plist_runs(
         &self,
         len: CharLen,
-    ) -> Vec<ObjectIntervalPlistRun> {
+    ) -> Vec<(CharPos0, CharPos0, Value)> {
         self.storage
             .borrow()
             .text_props
-            .object_interval_plist_runs_for_char_len(len)
+            .expose_object_interval_plist_runs_for_char_len(len)
     }
 
     pub(crate) fn text_props_try_for_each_interval_in_emacs_byte_range<E>(
@@ -2985,12 +3181,12 @@ impl BufferText {
             .try_for_each_interval_in_char_range(range, f)
     }
 
-    /// Plist-Value twin of the above — no per-interval pair-slice
+    /// Borrowed plist twin of the above — no per-interval pair-slice
     /// materialization (see `try_for_each_interval_plist_in_char_range`).
     pub(crate) fn text_props_try_for_each_interval_plist_in_emacs_byte_range<E>(
         &self,
         byte_range: EmacsByteRange,
-        f: impl FnMut(CharRange, Value) -> Result<(), E>,
+        f: impl FnMut(CharRange, BorrowedIntervalPlist<'_>) -> Result<(), E>,
     ) -> Result<(), E> {
         let range = self.byte_range_to_char_range(byte_range);
         self.storage

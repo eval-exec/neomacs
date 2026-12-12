@@ -558,7 +558,7 @@ where
                 return false;
             }
             let ordinary_overlay_newline = row.end_buffer_pos == Some(point)
-                && row.end_source == neovm_core::window::DisplayRowEndSource::OverlayAfterString;
+                && row.end_source.is_overlay_after_string();
             explicit == crate::display_cursor::EobCursorCandidateKind::ExplicitStringProperty || !ordinary_overlay_newline
                 || source_render.output_render().with_output_target_parts(|mut output, _, _| {
                     output.builder().current_window_row(index).is_some_and(|row| row.continued)

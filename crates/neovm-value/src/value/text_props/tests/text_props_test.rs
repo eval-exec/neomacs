@@ -680,17 +680,22 @@ fn property_name_presence_never_turns_a_possible_property_into_an_absent_one() {
     );
 
     let snapshot = table.clone();
-    let (
-        ConservativePropertyNames::Assigned(live_names),
-        ConservativePropertyNames::Assigned(snapshot_names),
-    ) = (&table.property_names, &snapshot.property_names)
-    else {
-        panic!("a table with properties must carry an assigned-name summary");
-    };
-    assert!(
-        Arc::ptr_eq(live_names, snapshot_names),
-        "snapshot clones must share the immutable summary"
-    );
+    {
+        let (
+            ConservativePropertyNames::Assigned(live_names),
+            ConservativePropertyNames::Assigned(snapshot_names),
+        ) = (
+            &*table.property_names.borrow(),
+            &*snapshot.property_names.borrow(),
+        )
+        else {
+            panic!("a table with properties must carry an assigned-name summary");
+        };
+        assert!(
+            Arc::ptr_eq(live_names, snapshot_names),
+            "snapshot clones must share the immutable summary"
+        );
+    }
 
     let keymap = Value::symbol("keymap");
     put_chars(&mut table, 0, 1, keymap, Value::symbol("map"));
@@ -702,6 +707,40 @@ fn property_name_presence_never_turns_a_possible_property_into_an_absent_one() {
 }
 
 #[test]
+fn disjoint_property_name_bucket_skips_the_exact_probe() {
+    let present = Value::fixnum(0);
+    let disjoint = Value::fixnum(2);
+    let colliding = Value::fixnum(130);
+    let mut names = ConservativePropertyNames::default();
+    names.observe(present);
+
+    names.reset_hash_probes();
+    assert_eq!(
+        names.presence(disjoint),
+        PropertyNamePresence::DefinitelyAbsent
+    );
+    assert_eq!(names.hash_probes(), 0);
+
+    assert_eq!(
+        names.presence(colliding),
+        PropertyNamePresence::DefinitelyAbsent
+    );
+    assert_eq!(names.hash_probes(), 1);
+
+    let mut incoming = ConservativePropertyNames::default();
+    incoming.observe(disjoint);
+    names.include(&incoming);
+    assert_eq!(
+        names.presence(present),
+        PropertyNamePresence::PossiblyPresent
+    );
+    assert_eq!(
+        names.presence(disjoint),
+        PropertyNamePresence::PossiblyPresent
+    );
+}
+
+#[test]
 fn merging_equal_intervals_preserves_the_shared_property_name_summary() {
     let face = Value::symbol("face");
     let bold = Value::symbol("bold");
@@ -709,14 +748,17 @@ fn merging_equal_intervals_preserves_the_shared_property_name_summary() {
     put_chars(&mut table, 0, 5, face, bold);
     put_chars(&mut table, 5, 10, face, bold);
 
-    let ConservativePropertyNames::Assigned(before) = &table.property_names else {
-        panic!("a table with properties must carry an assigned-name summary");
+    let before = {
+        let names = table.property_names.borrow();
+        let ConservativePropertyNames::Assigned(before) = &*names else {
+            panic!("a table with properties must carry an assigned-name summary");
+        };
+        Arc::clone(before)
     };
-    let before = Arc::clone(before);
 
     table.merge_adjacent_equal_properties_around_char_range(char_range(0, 10));
 
-    let ConservativePropertyNames::Assigned(after) = &table.property_names else {
+    let ConservativePropertyNames::Assigned(after) = &*table.property_names.borrow() else {
         panic!("merging intervals must preserve the property-name summary");
     };
     assert!(
@@ -1337,19 +1379,23 @@ fn partial_render_reuses_interval_arena_and_preserves_header() {
 fn retired_interval_id_rejects_reused_and_compacted_slots() {
     let mut tree = IntervalTree::default();
     let create_node = || IntervalNode::new(CharLen::new(1), CharPos0::ZERO, Value::T);
-    let retired = tree.push_node(create_node());
+    let retired = tree.push_node(create_node(), PlistProvenance::Native);
     tree.recycle_unlinked_node(retired);
-    let reused = tree.push_node(create_node());
+    let reused = tree.push_node(create_node(), PlistProvenance::Native);
     assert_eq!(retired.0, reused.0);
     assert_ne!(retired, reused);
-    assert!(std::panic::catch_unwind(|| &tree.nodes[retired]).is_err());
+    assert!(
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| &tree.nodes[retired])).is_err()
+    );
 
     tree.root = Some(reused);
     tree.compact(1);
     let compacted = tree.root.unwrap();
     assert_eq!(reused.0, compacted.0);
     assert_ne!(reused, compacted);
-    assert!(std::panic::catch_unwind(|| tree.linked(reused)).is_err());
+    assert!(
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| tree.linked(reused))).is_err()
+    );
     assert_eq!(tree.nodes[compacted].total_length, CharLen::new(1));
 }
 
@@ -3098,4 +3144,390 @@ fn next_and_previous_property_change_cursor_eq_different_key_orders_914() {
     assert_eq!(previous_change_before_char(&table, 205), Some(200));
     assert_eq!(previous_change_before_char(&table, 210), Some(200));
     assert_eq!(previous_change_before_char(&table, 220), Some(210));
+}
+
+#[test]
+fn exposed_ranges_skip_unrelated_nodes() {
+    let key = Value::symbol("face");
+    let runs = (0..2_048)
+        .map(|index| {
+            IntervalRun::new_in_char_range(
+                CharRange::from_usize(index, index + 1),
+                Value::list(vec![key, Value::fixnum(index as i64)]),
+            )
+        })
+        .collect();
+    let table = TextPropertyTable::from_interval_runs_preserving_shape(runs);
+    for index in (0..2_048).step_by(2) {
+        table.expose_properties_plist_at_char_pos(CharPos0::new(index));
+    }
+
+    table.intervals.exposed_search_visits.set(0);
+    let gap = CharRange::from_usize(1_987, 1_988);
+    assert!(table.plist_facts_are_current_in_range(gap));
+    assert_eq!(
+        table.syntax_prop_free_run_end(gap.start(), CharPos0::new(2_048)),
+        gap.end()
+    );
+    assert_eq!(
+        table.previous_syntax_prop_state_run_start_at_char_pos(gap.start()),
+        gap.start()
+    );
+    assert!(
+        table.intervals.exposed_search_visits.get() < 96,
+        "queries inspected {} nodes for one unexposed interval",
+        table.intervals.exposed_search_visits.get(),
+    );
+}
+
+#[test]
+fn seated_interval_answers_bounded_exposure_queries_without_descent() {
+    let key = Value::symbol("face");
+    let table = TextPropertyTable::from_interval_runs_preserving_shape(
+        (0..3)
+            .map(|index| {
+                IntervalRun::new_in_char_range(
+                    CharRange::from_usize(index * 4, (index + 1) * 4),
+                    Value::list(vec![key, Value::fixnum(index as i64)]),
+                )
+            })
+            .collect(),
+    );
+    table.expose_properties_plist_at_char_pos(CharPos0::new(5));
+
+    // A point read has already seated the first interval. Its exclusive end
+    // borders the exposed interval, which matters only once the query enters it.
+    assert!(table.intervals.find_id(CharPos0::new(1)).is_some());
+    table.intervals.exposed_search_visits.set(0);
+    assert!(table.plist_facts_are_current_in_range(CharRange::from_usize(1, 4)));
+    assert_eq!(table.intervals.exposed_search_visits.get(), 0);
+    assert!(!table.plist_facts_are_current_in_range(CharRange::from_usize(1, 5)));
+
+    // The syntax refill has already read the live interval at this point.
+    // The coalesced run must stop at its edge without searching the tree again.
+    assert!(table.intervals.find_id(CharPos0::new(5)).is_some());
+    table.intervals.exposed_search_visits.set(0);
+    assert_eq!(
+        table.syntax_prop_free_run_end(CharPos0::new(5), CharPos0::new(11)),
+        CharPos0::new(8)
+    );
+    assert_eq!(table.intervals.exposed_search_visits.get(), 0);
+
+    // The same seat must see a newly exposed spine without a geometry edit.
+    table.expose_properties_plist_at_char_pos(CharPos0::new(1));
+    table.intervals.exposed_search_visits.set(0);
+    assert!(!table.plist_facts_are_current_in_range(CharRange::from_usize(1, 4)));
+    assert_eq!(table.intervals.exposed_search_visits.get(), 0);
+}
+
+#[test]
+fn syntax_run_admission_rejects_a_live_starting_interval() {
+    let face = Value::symbol("face");
+    let syntax = Value::symbol("syntax-table");
+    let table = TextPropertyTable::from_interval_runs_preserving_shape(vec![
+        IntervalRun::new_in_char_range(
+            CharRange::from_usize(0, 4),
+            Value::list(vec![face, Value::T]),
+        ),
+        IntervalRun::new_in_char_range(
+            CharRange::from_usize(4, 8),
+            Value::list(vec![face, Value::NIL]),
+        ),
+        IntervalRun::new_in_char_range(
+            CharRange::from_usize(8, 12),
+            Value::list(vec![syntax, Value::T]),
+        ),
+    ]);
+    let exposed = CharPos0::new(4);
+    table
+        .expose_properties_plist_at_char_pos(exposed)
+        .set_car(syntax);
+    let cap = CharPos0::new(12);
+    assert_eq!(
+        table.syntax_prop_run_end(CharPos0::new(1), cap),
+        SyntaxPropertyRunEnd::Private(exposed)
+    );
+    assert_eq!(
+        table.syntax_prop_run_end(CharPos0::new(5), cap),
+        SyntaxPropertyRunEnd::Untracked(CharPos0::new(8))
+    );
+}
+
+#[test]
+fn exhausted_exposure_revision_prevents_memoizing_a_private_run() {
+    let cap = CharPos0::new(4);
+    let table = TextPropertyTable::from_interval_runs_preserving_shape(vec![
+        IntervalRun::new_in_char_range(
+            CharRange::new(CharPos0::ZERO, cap),
+            Value::list(vec![Value::symbol("face"), Value::T]),
+        ),
+    ]);
+    let revision = table.plist_revisions.shared();
+    revision.set(PlistRevisionState {
+        exposures: SharedRevision::Escaped,
+        ..revision.get()
+    });
+    assert_eq!(
+        table.syntax_prop_run_end(CharPos0::ZERO, cap),
+        SyntaxPropertyRunEnd::Untracked(cap)
+    );
+}
+
+#[test]
+fn syntax_neutral_scan_coalesces_past_a_live_spine_only_while_it_is_neutral() {
+    let face = Value::symbol("face");
+    let syntax = Value::symbol("syntax-table");
+    let category = Value::symbol("category");
+    let table = RefCell::new(TextPropertyTable::from_interval_runs_preserving_shape(
+        vec![
+            IntervalRun::new_in_char_range(
+                CharRange::from_usize(0, 4),
+                Value::list(vec![face, Value::T]),
+            ),
+            IntervalRun::new_in_char_range(
+                CharRange::from_usize(4, 8),
+                Value::list(vec![face, Value::NIL]),
+            ),
+            IntervalRun::new_in_char_range(
+                CharRange::from_usize(8, 12),
+                Value::list(vec![syntax, Value::T]),
+            ),
+        ],
+    ));
+    let pos = CharPos0::new(1);
+    let cap = CharPos0::new(12);
+    let range = CharRange::new(pos, cap);
+    let live = table.borrow().expose_properties_plist_at_char_pos(pos);
+    if let Some(tracked) = table.borrow().intervals.tracked_plists.borrow().as_ref() {
+        tracked.names.inspections.set(0);
+    }
+    {
+        let Some(SyntaxScanPlists::NeutralExposures(plists)) =
+            TextPropertyTable::syntax_scan_plists(table.borrow(), range)
+        else {
+            panic!("a face-only exposure should admit the native syntax index");
+        };
+        assert!(matches!(
+            plists.run(pos, cap),
+            SyntaxNeutralRun::PropertyFree(span) if span == CharRange::from_usize(0, 8)
+        ));
+        table.borrow().intervals.test_counts.point_lookups.set(0);
+        let SyntaxNeutralRun::ReadPlist { plist, start, end } = plists.run(CharPos0::new(9), cap)
+        else {
+            panic!("the typed syntax property must be read");
+        };
+        assert_eq!((start.get(), end.get()), (8, 12));
+        assert_eq!(plist.unwrap().get_eq(syntax), Some(Value::T));
+        assert_eq!(table.borrow().intervals.test_counts.point_lookups.get(), 1);
+    }
+    assert_eq!(table.borrow().exposed_name_inspections_for_test(), 1);
+
+    live.set_car(syntax);
+    assert!(TextPropertyTable::syntax_scan_plists(table.borrow(), range).is_none());
+    let private_range = CharRange::from_usize(8, 12);
+    assert!(matches!(
+        TextPropertyTable::syntax_scan_plists(table.borrow(), private_range),
+        Some(SyntaxScanPlists::Private)
+    ));
+    live.set_car(category);
+    assert!(TextPropertyTable::syntax_scan_plists(table.borrow(), private_range).is_none());
+    live.set_car(face);
+    assert!(matches!(
+        TextPropertyTable::syntax_scan_plists(table.borrow(), range),
+        Some(SyntaxScanPlists::NeutralExposures(_))
+    ));
+
+    let _ = collection_reads::capture(|| {
+        assert!(TextPropertyTable::syntax_scan_plists(table.borrow(), private_range).is_none());
+        assert!(
+            table
+                .borrow()
+                .syntax_plist_facts_are_current_in_range(private_range)
+        );
+    });
+
+    {
+        let table = table.borrow();
+        let revision = table.plist_revisions.shared();
+        revision.set(PlistRevisionState {
+            exposures: SharedRevision::Escaped,
+            ..revision.get()
+        });
+    }
+    assert!(matches!(
+        TextPropertyTable::syntax_scan_plists(table.borrow(), CharRange::new(pos, pos)),
+        Some(SyntaxScanPlists::Private)
+    ));
+    assert!(TextPropertyTable::syntax_scan_plists(table.borrow(), private_range).is_none());
+}
+
+#[test]
+fn neutral_syntax_index_reuses_the_current_and_adjacent_ranges() {
+    let syntax = Value::symbol("syntax-table");
+    let face = Value::symbol("face");
+    let mut table = TextPropertyTable::new();
+    for start in [4, 12, 20, 28] {
+        table.put_property_in_char_range(CharRange::from_usize(start, start + 1), syntax, Value::T);
+    }
+    table.put_property_in_char_range(CharRange::from_usize(0, 1), face, Value::T);
+    table.expose_properties_plist_at_char_pos(CharPos0::ZERO);
+    let table = RefCell::new(table);
+    let scope_range = CharRange::from_usize(0, 32);
+    let Some(SyntaxScanPlists::NeutralExposures(plists)) =
+        TextPropertyTable::syntax_scan_plists(table.borrow(), scope_range)
+    else {
+        panic!("the exposed face plist should permit direct syntax reads");
+    };
+    assert!(matches!(
+        plists.run(CharPos0::new(6), scope_range.end()),
+        SyntaxNeutralRun::PropertyFree(span) if span == CharRange::from_usize(5, 12)
+    ));
+    table
+        .borrow()
+        .intervals
+        .test_counts
+        .syntax_range_searches
+        .set(0);
+    for (pos, start, end) in [(8, 5, 12), (22, 21, 28), (14, 13, 20), (22, 21, 28)] {
+        assert!(matches!(
+            plists.run(CharPos0::new(pos), scope_range.end()),
+            SyntaxNeutralRun::PropertyFree(span) if span == CharRange::from_usize(start, end)
+        ));
+    }
+    assert_eq!(
+        table
+            .borrow()
+            .intervals
+            .test_counts
+            .syntax_range_searches
+            .get(),
+        1,
+        "only the jump past an adjacent range should binary-search the index"
+    );
+}
+
+#[test]
+fn syntax_ignore_rejects_current_indexed_presence_without_refreshing_plists() {
+    let face = Value::symbol("face");
+    let syntax = Value::symbol("syntax-table");
+    let face_only = || {
+        let mut table = TextPropertyTable::new();
+        assert!(put_chars(&mut table, 0, 4, face, Value::T));
+        table.expose_properties_plist_at_char_pos(char_pos(1));
+        table
+    };
+    let mut with_syntax = face_only();
+    assert_eq!(with_syntax.syntax_prop_any.load(Ordering::Relaxed), 0);
+    assert!(with_syntax.can_ignore_syntax_properties_with_exposed_plists());
+
+    assert!(put_chars(&mut with_syntax, 8, 12, syntax, Value::T));
+    with_syntax.syntax_prop_any.store(0, Ordering::Relaxed);
+    assert!(!with_syntax.can_ignore_syntax_properties_with_exposed_plists());
+    let current_positive = with_syntax.syntax_prop_any.load(Ordering::Relaxed);
+    assert_eq!(
+        current_positive,
+        ((with_syntax.syntax_prop_tick + 1) << 1) | 1
+    );
+
+    let with_stale_presence = face_only();
+    assert_ne!(
+        current_positive >> 1,
+        with_stale_presence.syntax_prop_tick + 1
+    );
+    with_stale_presence
+        .syntax_prop_any
+        .store(current_positive, Ordering::Relaxed);
+    assert!(with_stale_presence.can_ignore_syntax_properties_with_exposed_plists());
+
+    with_syntax
+        .intervals
+        .test_counts
+        .observation_refreshes
+        .set(0);
+    with_syntax
+        .intervals
+        .test_counts
+        .syntax_ignore_checks
+        .set(0);
+    assert!(!with_syntax.can_ignore_syntax_properties_with_exposed_plists());
+    assert_eq!(
+        with_syntax
+            .intervals
+            .test_counts
+            .observation_refreshes
+            .get(),
+        0,
+        "current indexed presence already rules out the syntax Ignore shortcut"
+    );
+
+    let table = RefCell::new(with_syntax);
+    let range = CharRange::from_usize(0, 12);
+    assert!(matches!(
+        TextPropertyTable::syntax_scan_plists(table.borrow(), range),
+        Some(SyntaxScanPlists::NeutralExposures(_))
+    ));
+    table.borrow().intervals.test_counts.exposed_id_loans.set(0);
+    table
+        .borrow()
+        .intervals
+        .test_counts
+        .observation_refreshes
+        .set(0);
+    assert!(matches!(
+        TextPropertyTable::syntax_scan_plists(table.borrow(), range),
+        Some(SyntaxScanPlists::NeutralExposures(_))
+    ));
+    assert_eq!(
+        [
+            table
+                .borrow()
+                .intervals
+                .test_counts
+                .syntax_ignore_checks
+                .get(),
+            table.borrow().intervals.test_counts.exposed_id_loans.get(),
+            table
+                .borrow()
+                .intervals
+                .test_counts
+                .observation_refreshes
+                .get(),
+        ],
+        [0, 0, 0],
+        "a warm rejection and a current synopsis need no cold-path checks"
+    );
+}
+
+#[test]
+fn exposed_ranges_follow_shifts_and_compaction_remaps_sparse_ids() {
+    let mut table = TextPropertyTable::new();
+    table.put_property_in_char_range(CharRange::from_usize(0, 2), Value::symbol("left"), Value::T);
+    table.put_property_in_char_range(
+        CharRange::from_usize(2, 4),
+        Value::symbol("right"),
+        Value::T,
+    );
+    let mut original = table.intervals;
+    let (_, id) = original.find_id(CharPos0::new(2)).unwrap();
+    let exported = original.nodes[id].plist;
+    original.expose_plist_at(id);
+    original.insert_default_at(CharPos0::ZERO, CharLen::new(3));
+    assert_eq!(
+        original.exposed_range_in(CharRange::from_usize(0, 7)),
+        Some(CharRange::from_usize(5, 7))
+    );
+    original.compact(original.live_node_count());
+    original.with_exposed_nodes(|ids| {
+        assert_eq!(ids.len(), 1);
+        assert_eq!(original.nodes[*ids.iter().next().unwrap()].plist, exported);
+    });
+    assert_eq!(
+        original.exposed_range_at_or_before(CharPos0::new(7)),
+        Some(CharRange::from_usize(5, 7))
+    );
+    assert_eq!(original.remove_rightmost_interval(), Some(CharLen::new(2)));
+    assert!(!original.has_exposed_nodes());
+    original.ensure_cover(CharPos0::new(9));
+    assert!(!original.has_exposed_nodes());
+    original.with_fresh_copy_nodes(|ids| assert!(ids.is_empty()));
 }

@@ -77,6 +77,17 @@ impl TaggedHeap {
         self.should_run_concurrent() && !self.generation_major_due(memory_full, stress)
     }
 
+    /// The stress stride this heap was built with.
+    ///
+    /// `cfg(test)` alone is invisible to dependents. neovm-core's tests link
+    /// this crate with `test-support`, the same gate as the other heap
+    /// test accessors.
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn stress_major_every_for_test(&self) -> usize {
+        self.generational.pacing_knobs.stress_major_every
+    }
+
     #[cold]
     #[inline(never)]
     fn generation_major_due(&self, memory_full: bool, stress: bool) -> bool {

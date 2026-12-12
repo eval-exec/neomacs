@@ -902,7 +902,7 @@ fn font_metrics_match_selected_font_face_table_metrics() {
 #[test]
 fn font_metrics_match_the_selected_core_text_face() {
     use crate::font::resolver::FontEntityQuery;
-    use crate::font_backend::{CoreTextBackend, ProcessFontRegistration};
+    use crate::font_backend::{CoreTextBackend, FontBackend, ProcessFontRegistration};
     let path = neomacs_test_fonts::hack_italic_3_003();
     let bytes = std::fs::read(path).expect("pinned Hack Italic bytes");
     let face = ttf_parser::Face::parse(&bytes, 0).expect("pinned Hack Italic face");
@@ -945,8 +945,8 @@ fn font_metrics_match_the_selected_core_text_face() {
             .unwrap(),
         path.canonicalize().unwrap()
     );
-    let expected = matched
-        .pixel_metrics(font_size)
+    let expected = crate::font_backend::CoreTextBackend::default()
+        .cell_metrics(&matched, font_size)
         .expect("CoreText selected-face metrics");
 
     let actual = svc.font_metrics(&family, weight, italic, font_size);

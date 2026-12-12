@@ -482,7 +482,7 @@ impl Work {
                 .map(|run| StringTextPropertyRun {
                     start: run.start().get(),
                     end: run.end().get(),
-                    plist: run.plist(),
+                    plist: run.plist().expose_to_lisp(),
                 })
                 .collect();
         }

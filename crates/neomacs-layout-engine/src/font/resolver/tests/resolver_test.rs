@@ -1,7 +1,7 @@
 use super::*;
 use crate::font_backend::{
-    FontFamilyName, PlatformFontCandidate, PlatformFontCandidateLocator, PlatformFontDesignMetrics,
-    PlatformFontMetadata, PlatformFontSize,
+    FontBackend, FontFamilyName, PlatformFontCandidate, PlatformFontCandidateLocator,
+    PlatformFontDesignMetrics, PlatformFontMetadata, PlatformFontSize, default_font_backend,
 };
 use neomacs_display_protocol::font::{FontFileAsset, FontMemoryAsset, ResolvedFontIdentity};
 use neomacs_display_protocol::geometry::DeviceScale;
@@ -870,7 +870,10 @@ fn native_metrics_are_probed_only_for_the_cached_winner() {
 
     assert_eq!(first.identity, second.identity);
     assert_eq!(
-        first.pixel_metrics(20.0).expect("native metrics").ascent,
+        default_font_backend()
+            .cell_metrics(&first, 20.0)
+            .expect("native metrics")
+            .ascent,
         16
     );
     assert_eq!(probes.load(Ordering::Relaxed), 1);

@@ -28,14 +28,10 @@ impl Control {
         // finding #2): the joiners and the native main already observed the
         // exit publication above, and the record goes before the Baton can
         // move, so the next owner never selects or scans a dead entry.
-        let receiver = super::EraReceiverDrop {
-            control: self,
-            key: me,
-        };
-        {
+        let receiver = {
             let mut state = self.state();
-            Self::remove_key(&mut state, me);
-        }
+            self.remove_key(&mut state, me)
+        };
         drop(receiver);
         if baton.is_era() {
             self.finish_era(baton);

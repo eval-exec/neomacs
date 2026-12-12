@@ -39,6 +39,7 @@ mod media;
 #[path = "tests/modifier_policy_cooking_test.rs"]
 mod modifier_policy_cooking_test;
 mod modifier_sides;
+mod native_size_move;
 mod pointer_events;
 pub(in crate::render_thread) mod render_pass;
 mod render_quality;

@@ -234,6 +234,9 @@ mod drag_selection_motion_gui_oracle;
 #[path = "frame_text_height_gui_oracle.rs"]
 mod frame_text_height_gui_oracle;
 
+#[path = "face_geometry_x11_oracle.rs"]
+mod face_geometry_x11_oracle;
+
 #[path = "startup_clipboard_quiet.rs"]
 mod startup_clipboard_quiet;
 
@@ -357,6 +360,10 @@ mod real_gui_smoke;
 
 #[path = "resize_presentation.rs"]
 mod resize_presentation;
+
+#[cfg(windows)]
+#[path = "windows_border_drag.rs"]
+mod windows_border_drag;
 
 #[path = "right_clipped_replacement_gui_oracle.rs"]
 mod right_clipped_replacement_gui_oracle;

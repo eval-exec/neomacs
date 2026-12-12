@@ -241,11 +241,11 @@ pub(in crate::buffer) fn convert_lisp_string_for_buffer_mode(
     for code in codes {
         bytes.extend_from_slice(&encode_char_code_for_buffer_bytes(code, target_multibyte));
     }
-    let mut converted = lisp_string_from_buffer_bytes(bytes, target_multibyte);
+    let converted = lisp_string_from_buffer_bytes(bytes, target_multibyte);
     if text.has_intervals() {
         let intervals = text.intervals().to_owned_table();
         if !intervals.is_empty() {
-            *converted.intervals_mut() = intervals;
+            return converted.with_text_properties(intervals);
         }
     }
     converted
@@ -314,12 +314,13 @@ impl Buffer {
     pub(in crate::buffer) fn buffer_region_lisp_string(&self, range: EmacsByteRange) -> LispString {
         let mut bytes = Vec::new();
         self.text.copy_emacs_byte_range_to(range, &mut bytes);
-        let mut string = lisp_string_from_buffer_bytes(bytes, self.get_multibyte());
+        let string = lisp_string_from_buffer_bytes(bytes, self.get_multibyte());
         let props = self.text.text_props_slice_emacs_byte_range(range);
-        if !props.is_empty() {
-            *string.intervals_mut() = props;
+        if props.is_empty() {
+            string
+        } else {
+            string.with_text_properties(props)
         }
-        string
     }
 
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
@@ -414,9 +415,9 @@ impl Buffer {
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(in crate::buffer) fn execute_delete_text_plan(
         &mut self,
-        plan: DeleteTextPlan,
+        mut plan: DeleteTextPlan,
     ) -> TextEditRange {
-        self.execute_delete_text_plan_extracting(plan).0
+        self.commit_delete_text_plan(&mut plan, DeletionString::IfRecorded)
     }
 
     /// Execute a delete plan and hand back its deleted text (present when
@@ -427,9 +428,18 @@ impl Buffer {
         &mut self,
         mut plan: DeleteTextPlan,
     ) -> (TextEditRange, Option<LispString>) {
+        let range = self.commit_delete_text_plan(&mut plan, DeletionString::Wanted);
+        (range, plan.take_deleted_text())
+    }
+
+    fn commit_delete_text_plan(
+        &mut self,
+        plan: &mut DeleteTextPlan,
+        deletion_string: DeletionString,
+    ) -> TextEditRange {
         let edit = plan.edit();
         if edit.is_empty() {
-            return (edit.range(), plan.take_deleted_text());
+            return edit.range();
         }
 
         // GNU `record_delete` (undo.c) runs `record_point` FIRST, then the
@@ -445,12 +455,12 @@ impl Buffer {
             for (marker, adjustment) in self.text.marker_adjustments_for_delete(plan.range()) {
                 undo::undo_list_record_marker_adjustment(&mut ul, marker, adjustment);
             }
-            // Undo was disabled when the plan was made only if something
-            // enabled it since; build the record's text then.
-            let deleted = plan
-                .deleted_text()
-                .cloned()
-                .unwrap_or_else(|| self.buffer_region_lisp_string(plan.range().byte_range()));
+            // If undo became enabled after preparation, capture the text now.
+            let deleted = match deletion_string {
+                DeletionString::IfRecorded => plan.take_deleted_text(),
+                DeletionString::Wanted => plan.deleted_text().cloned(),
+            }
+            .unwrap_or_else(|| self.buffer_region_lisp_string(plan.range().byte_range()));
             undo::undo_list_record_delete(
                 &mut ul,
                 plan.range().char_start(),
@@ -462,7 +472,7 @@ impl Buffer {
 
         self.text.delete_measured_range(plan.range());
         self.apply_byte_delete_side_effects(edit, DeleteSideEffectPolicy::current_buffer());
-        (plan.range(), plan.take_deleted_text())
+        plan.range()
     }
 
     /// Execute a fully measured replacement plan.
@@ -881,16 +891,18 @@ impl Buffer {
             let mut ul = self.get_undo_list();
             if !undo::undo_list_is_disabled(&ul) {
                 for changed_range in plan.changed_ranges().iter().copied() {
-                    let mut deleted = lisp_string_from_buffer_bytes(
+                    let deleted = lisp_string_from_buffer_bytes(
                         region_bytes[changed_range.byte_index_range_relative_to(range)].to_vec(),
                         self.get_multibyte(),
                     );
                     let props = self
                         .text
                         .text_props_slice_emacs_byte_range(changed_range.byte_range());
-                    if !props.is_empty() {
-                        *deleted.intervals_mut() = props;
-                    }
+                    let deleted = if props.is_empty() {
+                        deleted
+                    } else {
+                        deleted.with_text_properties(props)
+                    };
                     undo::undo_list_record_delete(
                         &mut ul,
                         changed_range.char_start(),

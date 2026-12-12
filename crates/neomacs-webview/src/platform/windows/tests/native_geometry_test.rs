@@ -384,7 +384,7 @@ fn windows_webview2_presented_viewport_and_input_follow_logical_extent_at_scale_
     };
     let mut builder = EventLoop::builder();
     builder.with_any_thread(true);
-    builder.build().unwrap().run_app(probe).unwrap();
+    builder.build().unwrap().run_app(Box::new(probe)).unwrap();
     // A callback panic can be caught by winit while run_app still returns Ok.
     // Assert completion outside its catch_unwind boundary, before accepting
     // the six observations as a passing native regression.

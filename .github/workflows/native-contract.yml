@@ -204,7 +204,7 @@ jobs:
           cargo nextest run -p neovm-core --lib \
             -E 'test(windows_timefns_)' \
             --no-tests=fail 2>&1 | tee nextest-w32-tz-cst.txt
-          grep -E 'Summary \[.*\] 5 tests run:' nextest-w32-tz-cst.txt
+          scripts/ci/assert-nextest-summary.sh nextest-w32-tz-cst.txt 5
 
           tzutil.exe /s "Eastern Standard Time"
           echo "Switched Windows TZ: $(tzutil.exe /g | tr -d '\r\n')"

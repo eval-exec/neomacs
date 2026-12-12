@@ -13,8 +13,10 @@ use super::*;
 
 use crate::emacs_core::syntax_entries::builtin_forward_comment;
 use neovm_text::emacs_core::syntax::BACK_COMMENT_SAFE_REPARSES;
+use neovm_text::emacs_core::syntax::parse_cache::{MODE_OVERRIDE, ParseCacheMode};
 use neovm_value::value::Value;
 use neovm_value::value::positions::CharPos0;
+use std::cell::Cell;
 
 #[test]
 fn safe_position_restarts_answer_exactly_as_the_parse_from_begv() {
@@ -118,6 +120,39 @@ fn a_syntax_table_property_before_restart_positions_is_seen() {
     });
     assert_eq!(cached, bypassed);
     assert_ne!(before, bypassed, "the property must change the answer");
+}
+
+#[test]
+fn a_live_plist_only_bypasses_the_safe_index_when_the_parse_can_reach_it() {
+    let mut eval = crate::test_utils::new_context();
+    install_table(&mut eval, 0);
+    let prefix = "a a a a /* it's */";
+    let endpoint = prefix.len() + 1;
+    set_text(&mut eval, &format!("{prefix} xy"));
+    eval.eval_str(&format!(
+        "(setq parse-sexp-lookup-properties t)
+         (put-text-property {endpoint} {} 'face 'bold)
+         (text-properties-at {endpoint})",
+        endpoint + 1,
+    ))
+    .unwrap();
+
+    // Exercise the legacy restart index, independent of the canonical cache.
+    let previous = MODE_OVERRIDE.with(|mode| mode.replace(Some(ParseCacheMode::Off)));
+    let before = BACK_COMMENT_SAFE_REPARSES.with(Cell::get);
+    let disjoint = backward_comment(&mut eval, endpoint, false);
+    let after_disjoint = BACK_COMMENT_SAFE_REPARSES.with(Cell::get);
+    eval.eval_str("(put-text-property 2 3 'face 'bold) (text-properties-at 2)")
+        .unwrap();
+    let overlapping = backward_comment(&mut eval, endpoint, false);
+    let after_overlapping = BACK_COMMENT_SAFE_REPARSES.with(Cell::get);
+    let bypassed = backward_comment(&mut eval, endpoint, true);
+    MODE_OVERRIDE.with(|mode| mode.set(previous));
+
+    assert_eq!(disjoint, bypassed);
+    assert_eq!(overlapping, bypassed);
+    assert!(after_disjoint > before);
+    assert_eq!(after_overlapping, after_disjoint);
 }
 
 /// `replace-match` edits through the replace path, not insert/delete.

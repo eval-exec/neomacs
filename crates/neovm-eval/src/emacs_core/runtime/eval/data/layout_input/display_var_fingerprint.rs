@@ -44,6 +44,7 @@ use neovm_edit::emacs_core::display_metrics::WindowId;
 use neovm_value::display_vocab::{DisplayVarBodyFingerprintMode, FrameId, WindowLayoutVariable};
 use neovm_value::intern::SymId;
 use neovm_value::value::buffer_vocab::{BufferLocalView, BufferSlot};
+use neovm_value::value::text_props::BorrowedIntervalPlist;
 use neovm_value::value::{Value, ValueKind, VecLikeType};
 
 use super::super::window_state::{
@@ -834,7 +835,10 @@ impl StructuralHasher {
                             }
                             start.hash(&mut self.hasher);
                             end.hash(&mut self.hasher);
-                            if self.hash_value::<OBSERVE>(plist, depth + 1).is_err() {
+                            if self
+                                .hash_interval_plist::<OBSERVE>(plist, depth + 1)
+                                .is_err()
+                            {
                                 failed = true;
                                 return false;
                             }
@@ -991,34 +995,70 @@ impl StructuralHasher {
         let mut current = value;
         loop {
             let car = Self::read_cons_car::<OBSERVE>(current);
-            if Self::is_fast_immediate(car) {
-                self.charge_node()?;
-                self.hasher.mix_u64_k2(car.bits() as u64);
-            } else if car.is_cons() {
-                self.charge_node()?;
-                self.write_u8(0x0A);
-                self.hash_cons::<OBSERVE>(car, next_depth)?;
-            } else {
-                self.write_u8(0x0A);
-                self.hash_value::<OBSERVE>(car, next_depth)?;
-            }
+            self.hash_cons_car::<OBSERVE>(car, next_depth)?;
             let next = Self::read_cons_cdr::<OBSERVE>(current);
-            if next.is_nil() {
-                self.write_u8(0x0B);
-                return Ok(());
-            }
             if next.is_cons() {
                 self.charge_node()?;
                 current = next;
                 continue;
             }
-            if Self::is_fast_immediate(next) {
-                self.charge_node()?;
-                self.hasher.mix_u64_k3(next.bits() as u64);
-                return Ok(());
+            return self.hash_cons_tail::<OBSERVE>(next, next_depth);
+        }
+    }
+
+    fn hash_interval_plist<const OBSERVE: bool>(
+        &mut self,
+        plist: BorrowedIntervalPlist<'_>,
+        depth: usize,
+    ) -> Result<(), ()> {
+        if let Some(atom) = plist.atom() {
+            return self.hash_value::<OBSERVE>(atom, depth);
+        }
+        let next_depth = depth + 1;
+        if next_depth > DISPLAY_VAR_FINGERPRINT_MAX_DEPTH {
+            return Err(());
+        }
+        self.charge_node()?;
+        self.write_u8(0x09);
+        // The shared node budget limits even a cyclic live spine.
+        for (car, tail) in plist.spine_cells() {
+            self.hash_cons_car::<OBSERVE>(car, next_depth)?;
+            if let Some(tail) = tail {
+                return self.hash_cons_tail::<OBSERVE>(tail, next_depth);
             }
+            self.charge_node()?;
+        }
+        Err(())
+    }
+
+    #[inline(always)]
+    fn hash_cons_car<const OBSERVE: bool>(&mut self, car: Value, depth: usize) -> Result<(), ()> {
+        if Self::is_fast_immediate(car) {
+            self.charge_node()?;
+            self.hasher.mix_u64_k2(car.bits() as u64);
+            Ok(())
+        } else if car.is_cons() {
+            self.charge_node()?;
+            self.write_u8(0x0A);
+            self.hash_cons::<OBSERVE>(car, depth)
+        } else {
+            self.write_u8(0x0A);
+            self.hash_value::<OBSERVE>(car, depth)
+        }
+    }
+
+    #[inline(always)]
+    fn hash_cons_tail<const OBSERVE: bool>(&mut self, tail: Value, depth: usize) -> Result<(), ()> {
+        if tail.is_nil() {
+            self.write_u8(0x0B);
+            Ok(())
+        } else if Self::is_fast_immediate(tail) {
+            self.charge_node()?;
+            self.hasher.mix_u64_k3(tail.bits() as u64);
+            Ok(())
+        } else {
             self.write_u8(0x0C);
-            return self.hash_value::<OBSERVE>(next, next_depth);
+            self.hash_value::<OBSERVE>(tail, depth)
         }
     }
 }

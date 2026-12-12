@@ -599,7 +599,7 @@ fn replace_match_lisp_string_with_syntax_and_properties(
         // matched/replacement LispStrings instead of round-tripping through the
         // PUA-sentinel storage form, so eight-bit bytes and PUA glyphs are not
         // confused.
-        let mut cased = if let Some((syntax_table, casetab, mode)) = buffer_case_context {
+        let cased = if let Some((syntax_table, casetab, mode)) = buffer_case_context {
             // GNU `Freplace_match` case analysis uses the buffer's case table
             // (UPPERCASEP/LOWERCASEP) and syntax table (word boundaries), so a
             // custom case table (set-case-syntax-pair) capitalizes accordingly.
@@ -617,10 +617,11 @@ fn replace_match_lisp_string_with_syntax_and_properties(
         } else {
             crate::emacs_core::casefiddle::apply_replace_match_case_lisp(&replacement, &matched)
         };
-        if cased.schars() == replacement.schars() {
-            *cased.intervals_mut() = replacement.intervals().to_owned_table();
-        }
-        replacement = cased;
+        replacement = if cased.schars() == replacement.schars() {
+            cased.with_text_properties(replacement.intervals().to_owned_table())
+        } else {
+            cased
+        };
     }
 
     Ok(concat_lisp_string_pieces(vec![before, replacement, after]))

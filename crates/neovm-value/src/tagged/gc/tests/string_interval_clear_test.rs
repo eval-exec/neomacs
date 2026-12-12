@@ -178,7 +178,8 @@ fn write_back_of_an_equal_plist_spine_installs_the_new_conses() {
     let before = crate::value::get_string_text_properties_table_for_value(value)
         .expect("table")
         .interval_plist_at_char_pos(crate::value::positions::CharPos0::ZERO)
-        .expect("plist");
+        .expect("plist")
+        .expose_to_lisp();
     let copied = crate::value::get_string_text_properties_table_for_value(value)
         .expect("table")
         .copy_interval_plist_spines();
@@ -188,7 +189,8 @@ fn write_back_of_an_equal_plist_spine_installs_the_new_conses() {
     let after = crate::value::get_string_text_properties_table_for_value(value)
         .expect("table")
         .interval_plist_at_char_pos(crate::value::positions::CharPos0::ZERO)
-        .expect("plist");
+        .expect("plist")
+        .expose_to_lisp();
     assert!(
         !crate::value::eq_value(&before, &after),
         "an equal plist spine must replace the previous cons"
@@ -207,6 +209,7 @@ fn changed_put_of_a_different_value_journals_exactly_once() {
         .expect("table")
         .interval_plist_at_char_pos(crate::value::positions::CharPos0::ZERO)
         .expect("plist")
+        .expose_to_lisp()
         .cons_cdr();
     let start = LispCollectionRevision::current();
 

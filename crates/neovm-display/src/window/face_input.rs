@@ -2,7 +2,6 @@
 //! This does not resolve faces, evaluate filters or copy arbitrary Lisp graphs.
 use crate::face::{DecorationProperty, LFaceAttr};
 use neovm_edit::buffer::{CharPos0, text_props::TextPropertiesRef};
-use neovm_value::plist::plist_get;
 use neovm_value::value::{Value, list_to_vec};
 use rustc_hash::FxHashMap;
 use std::sync::Arc;
@@ -30,7 +29,7 @@ impl StringFaceInputsExt for StringFaceInputs {
         ];
         properties.for_each_interval_from_char_pos(CharPos0::new(0), |start, end, plist| {
             for (property, key) in keys {
-                if let Some(value) = plist_get(plist, &key) {
+                if let Some(value) = plist.get(key) {
                     runs.push(FaceRun {
                         start,
                         end,

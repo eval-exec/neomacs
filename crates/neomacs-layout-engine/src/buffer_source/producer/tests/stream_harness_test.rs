@@ -570,6 +570,7 @@ impl Fixture {
                 0,
                 0,
                 StringSourceRootScope::Rooted(self._eval.owned_root_retainer()),
+                crate::display_source::LispStringInvisibility::capture(&self.snapshot, &self._eval),
             ),
             pending: std::collections::VecDeque::new(),
             position: DisplaySourceTextPosition::new(0, 0),

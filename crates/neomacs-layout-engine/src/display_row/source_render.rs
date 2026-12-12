@@ -1177,6 +1177,13 @@ impl<'a, FS: crate::neovm_bridge::FaceServices> TextRowSourceRenderState<'a, FS>
         crate::font::metrics::image_font_for_face(self.font_metrics.as_mut(), face)
     }
 
+    pub(crate) fn string_invisibility(
+        &self,
+        buffer: &impl LayoutBufferView,
+    ) -> crate::display_source::LispStringInvisibility {
+        crate::display_source::LispStringInvisibility::capture(buffer, self.output_render.evaluator)
+    }
+
     pub(crate) fn string_source_root_scope(
         &self,
     ) -> crate::string_property_snapshot::StringSourceRootScope {

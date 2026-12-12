@@ -4,7 +4,10 @@ use neovm_core::window::DisplayFrameExt;
 use neovm_core::window::DisplayFrameManagerExt;
 use neovm_core::window::display::WindowDisplayContextExt;
 use neovm_core::{
-    buffer::{BufferId, BufferSourceAuthority, BufferSourceReadLease, LispCharPos1},
+    buffer::{
+        Buffer, BufferId, BufferSourceAuthority, BufferSourceReadLease, CharPos0, CharRange,
+        EmacsBytePos, LispCharPos1,
+    },
     emacs_core::{
         Context,
         eval::{RowsDependencyMetadata, RowsObservationEpoch, RowsObservationRefusal},
@@ -69,7 +72,7 @@ enum FaceEntrySeal {
 #[derive(Debug)]
 enum FontificationSeal {
     Unseen,
-    NoDemand,
+    NoDemand(CharRange),
     Refused,
 }
 
@@ -120,6 +123,7 @@ struct CompletedOrigin {
     source_point: LispCharPos1,
     window_point: LispCharPos1,
     source_authority: BufferSourceAuthority,
+    source_range: CharRange,
     admission: Option<AdmissionInputs>,
 }
 
@@ -136,6 +140,51 @@ fn saved_window_point(window: &Window) -> Option<LispCharPos1> {
         Window::Leaf { point, .. } => Some(*point),
         Window::Internal { .. } => None,
     }
+}
+
+fn cover_ranges(a: CharRange, b: CharRange) -> CharRange {
+    CharRange::new(a.start().min(b.start()), a.end().max(b.end()))
+}
+
+fn motion_source_range(
+    source: &Buffer,
+    start: LispCharPos1,
+    end: LispCharPos1,
+    geometry: &WindowDisplaySnapshot,
+) -> CharRange {
+    let mut first = start;
+    let mut last = start.max(end);
+    for row in &geometry.rows {
+        for pos in [
+            row.start_buffer_pos,
+            row.end_buffer_pos,
+            row.truncated_end_buffer_pos,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            first = first.min(pos);
+            last = last.max(pos);
+        }
+    }
+    // Motion can reseat at the accessible start of a continued buffer line
+    // before reaching the first requested display row (GNU indent.c).
+    let accessible = source.accessible_char_region();
+    let first = first
+        .to_char_pos()
+        .clamp(accessible.start(), accessible.end());
+    let first_byte = source.char_pos_to_emacs_byte_pos_clamped(first);
+    let begv_byte = source.accessible_emacs_byte_region().start();
+    let start = source
+        .prev_newline_emacs_byte(first_byte, begv_byte)
+        .map_or(accessible.start(), |newline| {
+            source.emacs_byte_pos_to_char_pos_clamped(EmacsBytePos::new(newline.get() + 1))
+        });
+    // Include the last stop position, where display properties can still
+    // participate, even at a narrowed end before the physical buffer end.
+    let end =
+        CharPos0::new(last.as_i64().max(0) as usize).clamp(start, source.total_char_end_pos());
+    CharRange::new(start, end)
 }
 
 impl Producer {
@@ -268,15 +317,24 @@ impl Producer {
     pub(super) fn note_fontification(&mut self, witness: Option<&RedisplayFontificationWitness>) {
         self.fontification = match &self.fontification {
             FontificationSeal::Unseen => match witness {
-                Some(RedisplayFontificationWitness::NoDemand(_coverage)) => {
-                    FontificationSeal::NoDemand
+                Some(RedisplayFontificationWitness::NoDemand(coverage))
+                    if coverage.spans().all(|(source, _)| source == self.source) =>
+                {
+                    coverage
+                        .spans()
+                        .map(|(_, range)| range)
+                        .reduce(cover_ranges)
+                        .map_or(FontificationSeal::Refused, FontificationSeal::NoDemand)
                 }
-                Some(RedisplayFontificationWitness::CallbacksRan)
+                Some(RedisplayFontificationWitness::NoDemand(_))
+                | Some(RedisplayFontificationWitness::CallbacksRan)
                 | Some(RedisplayFontificationWitness::Unknown)
                 | Some(RedisplayFontificationWitness::Aborted)
                 | None => FontificationSeal::Refused,
             },
-            FontificationSeal::NoDemand | FontificationSeal::Refused => FontificationSeal::Refused,
+            FontificationSeal::NoDemand(_) | FontificationSeal::Refused => {
+                FontificationSeal::Refused
+            }
         };
     }
 
@@ -287,9 +345,9 @@ impl Producer {
         query: &'a WindowLayoutQuery,
         reads: Option<&'a CollectionReads>,
     ) -> Result<Completed<'a>, Refusal> {
-        if !matches!(self.fontification, FontificationSeal::NoDemand) {
+        let FontificationSeal::NoDemand(fontification_range) = self.fontification else {
             return Err(Refusal::Fontification);
-        }
+        };
         if self.tty && !matches!(self.face_entry, FaceEntrySeal::WarmOnly) {
             return Err(Refusal::ColdFaceEntry);
         }
@@ -339,17 +397,6 @@ impl Producer {
         {
             return Err(Refusal::Inputs);
         }
-        // SAFETY: this sole production consumer is inside the closed native
-        // completion phase. The actual Producer snapshot preceded the entire
-        // canonical capture_normalized, and this completion rechecked installed
-        // Context/heap/GEN1/driver/full idle/count before numeric domain matching
-        // or any source reference. All producer seals and source/window/point
-        // checks above are native. From this call through Completed's explicit
-        // drop there is no Lisp, callback/reentry, collection, safepoint, source
-        // mutation, tracing, service or saved-Value formatting. The opaque Ref
-        // never spans canonical normalization or a fontification callback.
-        let source_read =
-            unsafe { self.source_authority.validate(source) }.ok_or(Refusal::Source)?;
         let geometry = query.geometry().ok_or(Refusal::Geometry)?;
         if geometry.window_id != self.window
             || geometry.rows.is_empty()
@@ -361,12 +408,32 @@ impl Producer {
         if self.admission.is_some() && !super::query_cache::geometry_fits(query) {
             return Err(Refusal::Geometry);
         }
-        if !matches!(
-            self.scope,
-            WindowLayoutQueryScope::Rows { .. } | WindowLayoutQueryScope::RowGeometry { .. }
-        ) {
-            return Err(Refusal::Scope);
+        let start = match self.scope {
+            WindowLayoutQueryScope::Rows { start, .. }
+            | WindowLayoutQueryScope::RowGeometry { start, .. } => start,
+            _ => return Err(Refusal::Scope),
+        };
+        // The canonical prepass can consult fontified properties past the
+        // final rows. A hit skips those checks too, so its plist authority
+        // also covers the range recorded by the actual no-demand witness.
+        let source_range = cover_ranges(
+            motion_source_range(source, start, query.end(), geometry),
+            fontification_range,
+        );
+        // SAFETY: this sole production consumer is inside the closed native
+        // completion phase. The actual Producer snapshot preceded the entire
+        // canonical capture_normalized, and this completion rechecked installed
+        // Context/heap/GEN1/driver/full idle/count before numeric domain matching
+        // or any source reference. All producer seals and source/window/point
+        // checks above are native. From this call through Completed's explicit
+        // drop there is no Lisp, callback/reentry, collection, safepoint, source
+        // mutation, tracing, service or saved-Value formatting. The opaque Ref
+        // never spans canonical normalization or a fontification callback.
+        let source_read = unsafe {
+            self.source_authority
+                .validate_in_char_range(source, source_range)
         }
+        .ok_or(Refusal::Source)?;
         // Numeric origin membership used the pre-read allocation domain,
         // not a post-callback heap ownership guess. This final native phase
         // executes no trace, callback, service, Lisp or allocation safepoint.
@@ -385,6 +452,7 @@ impl Producer {
                 source_point: self.source_point,
                 window_point: self.window_point,
                 source_authority: self.source_authority,
+                source_range,
                 admission: self.admission,
             },
             _local: PhantomData,
@@ -429,6 +497,7 @@ pub(super) fn finish_for_admission(
                         Some(OriginalRowsFacts {
                             epoch,
                             source_authority: origin.source_authority,
+                            source_range: origin.source_range,
                             frame: origin.frame,
                             window: origin.window,
                             source: origin.source,

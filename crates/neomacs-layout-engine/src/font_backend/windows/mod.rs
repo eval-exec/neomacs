@@ -4,6 +4,7 @@
 //! fontset ordering and style scoring remain in the parent module.
 
 mod catalog;
+mod cell_metrics;
 mod glyph_metrics;
 pub(crate) use glyph_metrics::DirectWriteFaceCache;
 #[cfg(test)]
@@ -83,16 +84,22 @@ impl FontBackend for DirectWriteBackend {
     fn list_candidates(&self, query: &FontCandidateQuery) -> Vec<FontCandidate> {
         match &query.scope {
             FontCandidateScope::Family(family) => {
-                let Some(family) = FontCollection::system()
+                let Some(dw_family) = FontCollection::system()
                     .font_family_by_name(family.as_str())
                     .ok()
                     .flatten()
                 else {
                     return Vec::new();
                 };
-                (0..family.get_font_count())
-                    .filter_map(|index| family.font(index).ok())
+                // DirectWrite's typographic family "Microsoft YaHei" also
+                // contains Light. GNU `EnumFontFamiliesEx` for lfFaceName
+                // "Microsoft YaHei" does not (`w32font.c`
+                // `w32_enumfont_pattern_entity`). Admit only faces whose
+                // LOGFONT name is the requested family.
+                (0..dw_family.get_font_count())
+                    .filter_map(|index| dw_family.font(index).ok())
                     .filter(|font| font_supports_required(font, &query.required))
+                    .filter(|font| gdi_face_name_is(font, family.as_str()))
                     .filter_map(font_candidate_from_font)
                     .collect()
             }
@@ -168,6 +175,25 @@ impl FontBackend for DirectWriteBackend {
     fn design_metrics(&self, matched: &PlatformFontMatch) -> Option<PlatformFontDesignMetrics> {
         find_font(matched.family(), &matched.identity)
             .and_then(|font| font_design_metrics(&font.create_font_face()))
+    }
+
+    fn cell_metrics(
+        &self,
+        matched: &PlatformFontMatch,
+        pixel_size: f32,
+    ) -> Option<crate::font::probe::FontPxMetrics> {
+        // One Windows cell source: GDI TEXTMETRIC via w32font_open_internal.
+        // Design-unit scaling remains only when GDI cannot open this face.
+        // A localized face name is not that refusal.
+        cell_metrics::gdi_cell_metrics(matched, pixel_size).or_else(|| {
+            tracing::warn!(
+                target: "font_boundary",
+                family = %matched.metadata.family,
+                pixel_size,
+                "Windows cell metrics fell back from GDI TEXTMETRIC to design units"
+            );
+            matched.pixel_metrics(pixel_size)
+        })
     }
 
     fn advance_catalog_generation(&mut self) {
@@ -358,6 +384,10 @@ fn localized_family_names(family: FontFamily) -> Vec<String> {
         .unwrap_or_default()
 }
 
+fn gdi_face_name_is(font: &Font, requested: &str) -> bool {
+    cell_metrics::gdi_family_name(font).is_some_and(|name| name.eq_ignore_ascii_case(requested))
+}
+
 fn font_candidate_from_font(font: Font) -> Option<FontCandidate> {
     let face = font.create_font_face();
     let files = face.files().ok()?;
@@ -385,7 +415,9 @@ fn font_candidate_from_font(font: Font) -> Option<FontCandidate> {
     let width = from_directwrite_stretch(font.stretch());
     let metadata = PlatformFontMetadata {
         foundry: None,
-        family: font.family_name(),
+        // GNU FONT_FAMILY_INDEX is LOGFONT lfFaceName, not the DirectWrite
+        // locale family (`w32_enumfont_pattern_entity`).
+        family: cell_metrics::gdi_family_name(&font).unwrap_or_else(|| font.family_name()),
         weight: Some(font.weight().to_u32().clamp(1, u32::from(u16::MAX)) as u16),
         slant: match font.style() {
             FontStyle::Italic => FontSlant::Italic,
@@ -456,6 +488,19 @@ impl DirectWriteReplaySource {
 }
 
 fn find_font(family_name: &str, identity: &ResolvedFontIdentity) -> Option<Font> {
+    if let Some(font) = find_font_in_named_family(family_name, identity) {
+        return Some(font);
+    }
+    // The stored family is the GDI lfFaceName. When that string is not a
+    // DirectWrite family name, the file identity still names the face.
+    FontCollection::system().families_iter().find_map(|family| {
+        (0..family.get_font_count())
+            .filter_map(|index| family.font(index).ok())
+            .find(|font| font_matches(font, identity))
+    })
+}
+
+fn find_font_in_named_family(family_name: &str, identity: &ResolvedFontIdentity) -> Option<Font> {
     let family = FontCollection::system()
         .font_family_by_name(family_name)
         .ok()
@@ -641,6 +686,9 @@ impl TextAnalysisSourceMethods for SingleLocaleAnalysis {
         }
     }
 }
+
+#[cfg(test)]
+pub(crate) use cell_metrics::{read_gdi_text_metric, screen_log_pixels_y};
 
 #[cfg(test)]
 #[path = "tests/windows_test.rs"]

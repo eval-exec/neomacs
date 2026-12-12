@@ -13,6 +13,64 @@ use neovm_edit::buffer::*;
 use neovm_edit::buffer::{InsertionType, UndoRecording};
 
 #[test]
+fn deletion_without_extraction_moves_the_propertied_undo_string() {
+    use neovm_value::value::borrow_string_text_properties_table_for_value;
+    use neovm_value::value::text_props::text_property_table_clones_for_test;
+
+    crate::test_utils::init_test_tracing();
+    let mut buffers = BufferManager::new();
+    let id = buffers.current_buffer_id().unwrap();
+    buffers.insert_into_buffer(id, "aé中bcd").unwrap();
+    let buffer = buffers.get_mut(id).unwrap();
+    let range = buffer.edit_range_for_char_range(CharRange::from_usize(1, 4));
+    let face = Value::symbol("face");
+    let bold = Value::symbol("bold");
+    assert!(buffer.text_props_put_property_in_emacs_byte_range(range.byte_range(), face, bold));
+    buffer.set_undo_list(Value::NIL);
+
+    let before = text_property_table_clones_for_test();
+    buffers.delete_buffer_measured_region(id, range).unwrap();
+    let clones = text_property_table_clones_for_test() - before;
+
+    let buffer = buffers.get(id).unwrap();
+    assert_eq!(buffer.buffer_string(), "acd");
+    let entry = buffer.get_undo_list().cons_car();
+    let deleted = entry.cons_car();
+    assert_eq!(deleted.as_utf8_str(), Some("é中b"));
+    assert_eq!(entry.cons_cdr(), Value::fixnum(2));
+    let props = borrow_string_text_properties_table_for_value(deleted).unwrap();
+    assert_eq!(
+        props.get_property_at_char_pos(CharPos0::ZERO, face),
+        Some(bold)
+    );
+    assert_eq!(clones, 0, "the delete plan already owns the undo string");
+}
+
+#[test]
+fn deletion_with_extraction_preserves_return_and_undo_text_properties() {
+    let mut context = crate::test_utils::new_context();
+    let result = context
+        .eval_str(
+            r#"(progn
+                 (set-buffer (get-buffer-create " *extract-undo*"))
+                 (insert "aé中bcd")
+                 (put-text-property 2 5 'face 'bold)
+                 (setq buffer-undo-list nil)
+                 (let* ((deleted (delete-and-extract-region 2 5))
+                        (entry (car buffer-undo-list))
+                        (recorded (car entry)))
+                   (list (buffer-string)
+                         (substring-no-properties deleted)
+                         (get-text-property 0 'face deleted)
+                         (substring-no-properties recorded)
+                         (get-text-property 0 'face recorded)
+                         (cdr entry))))"#,
+        )
+        .unwrap();
+    assert_eq!(print_value(&result), r#"("acd" "é中b" bold "é中b" bold 2)"#);
+}
+
+#[test]
 fn deletion_enabled_at_commit_reads_live_marker_chain() {
     crate::test_utils::init_test_tracing();
     assert_live_delete(UndoRecording::Enabled, UndoRecording::Enabled);

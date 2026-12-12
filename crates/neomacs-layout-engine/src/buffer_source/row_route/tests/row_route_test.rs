@@ -1312,6 +1312,7 @@ fn plain_source_matches_buffer_text_source_cursor_items() {
         line_end.add_len(CharLen::new(1)),
         RenderFaceRef::Inherit,
         StringSourceRootScope::Rooted(eval.owned_root_retainer()),
+        crate::display_source::LispStringInvisibility::capture(buffer, &eval),
     );
     let mut cursor_items = Vec::new();
     let mut context = DisplaySourceContext::empty();
@@ -1356,6 +1357,7 @@ fn routed_source_matches_buffer_text_source_cursor_items_for_tab_and_wide() {
         line_end.add_len(CharLen::new(1)),
         RenderFaceRef::Inherit,
         StringSourceRootScope::Rooted(eval.owned_root_retainer()),
+        crate::display_source::LispStringInvisibility::capture(buffer, &eval),
     );
     let mut cursor_items = Vec::new();
     let mut context = DisplaySourceContext::empty();
@@ -2443,6 +2445,7 @@ fn routed_source_matches_cursor_items_for_combining_mark() {
         line_end.add_len(CharLen::new(1)),
         RenderFaceRef::Inherit,
         StringSourceRootScope::Rooted(eval.owned_root_retainer()),
+        crate::display_source::LispStringInvisibility::capture(buffer, &eval),
     );
     let mut cursor_items = Vec::new();
     let mut context = DisplaySourceContext::empty();

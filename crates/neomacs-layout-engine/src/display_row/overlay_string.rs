@@ -881,6 +881,7 @@ fn render_overlay_string<B: LayoutBufferView, FS: crate::neovm_bridge::FaceServi
         base_face.face_id(),
         base_face.face(),
         string_roots,
+        state.source_render.string_invisibility(buffer),
     );
     let row_session_request = LispStringSourceRowAppendSessionRequest::new(
         session_request,
@@ -1001,6 +1002,7 @@ fn render_overlay_string<B: LayoutBufferView, FS: crate::neovm_bridge::FaceServi
                         .map(|(string_index, charpos)| {
                             crate::window_output::DisplayStringGlyphPos::new(string_index, charpos)
                         }),
+                    source_context.continues_display_replacement(),
                 );
             let continuation = row_break_context.finish_row(
                 buffer,
@@ -1053,6 +1055,7 @@ fn render_overlay_string<B: LayoutBufferView, FS: crate::neovm_bridge::FaceServi
                             source_request.kind,
                             None,
                             None,
+                            source_context.continues_display_replacement(),
                         );
                     let continuation = row_break_context.finish_visual_row(
                         buffer,
@@ -1073,6 +1076,7 @@ fn render_overlay_string<B: LayoutBufferView, FS: crate::neovm_bridge::FaceServi
                             source_request.kind,
                             None,
                             None,
+                            source_context.continues_display_replacement(),
                         );
                     let continuation = row_break_context.finish_row(
                         buffer,

@@ -8,7 +8,7 @@ use super::consumption::BufferSourceConsumedItem;
 use super::face_resolution::BufferSourceFaceResolutionContext;
 use super::producer::BufferElementProducer;
 use crate::display_item::{DisplayItem, DisplayItemKind};
-use crate::display_source::DisplaySourceTextPosition;
+use crate::display_source::{DisplaySourceTextPosition, LispStringInvisibility};
 use crate::display_source_resolver::PendingDisplaySourceFace;
 use crate::frame_face_arena::FrameFaceAttempt;
 use crate::neovm_bridge::{LayoutBufferView, LayoutCharPropertyLookup};
@@ -256,6 +256,8 @@ pub(crate) fn capture_source_fragment<B: LayoutBufferView>(
         end,
         start_byte.get(),
         string_roots.clone(),
+        LispStringInvisibility::try_capture(buffer, &string_roots)
+            .map_err(|_| RowProgramError::Incomplete)?,
     );
     let mut position = DisplaySourceTextPosition::new(0, start.get() as i64);
     let mut items: Vec<DisplayItem> = Vec::new();
