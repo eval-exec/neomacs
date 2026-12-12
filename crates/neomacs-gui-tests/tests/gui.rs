@@ -133,6 +133,9 @@ mod monitor_workarea_x11_gui_oracle;
 #[path = "scroll_paging_914_gui_oracle.rs"]
 mod scroll_paging_914_gui_oracle;
 
+#[path = "vertical_motion_pixel_goal_985.rs"]
+mod vertical_motion_pixel_goal_985;
+
 // Only the Linux desktop-font suites (which pin a Linux font package) use
 // this helper; compiling it on other hosts is dead code.
 #[cfg(target_os = "linux")]
