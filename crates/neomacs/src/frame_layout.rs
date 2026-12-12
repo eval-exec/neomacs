@@ -814,6 +814,30 @@ pub(crate) fn tty_rows_host_authority()
 
 // ── TTY layout tree and redisplay ─────────────────────────────────────────
 
+/// Lay out a TTY frame tree and run GNU's post-layout automatic horizontal
+/// scroll (`hscroll_window_tree`, src/xdisp.c:16603), which reads the pixel
+/// cursor x from the rows the layout just produced. When any window's hscroll
+/// changed, lay the tree out once more before the caller paints it -- GNU's
+/// `prevent_redisplay_optimizations_p` plus redisplay retry.
+pub fn run_tty_layout_tree_with_auto_hscroll(
+    evaluator: &mut Context,
+) -> Option<(SealedFramePresentation, Vec<SealedFramePresentation>)> {
+    let mut laid = run_tty_layout_tree(evaluator)?;
+    let mut changed = false;
+    let root_id = FrameId(laid.0.frame_placement.frame().get());
+    changed |=
+        neovm_core::emacs_core::hscroll::update_auto_hscroll_after_layout(evaluator, root_id);
+    for child in &laid.1 {
+        let frame_id = FrameId(child.frame_placement.frame().get());
+        changed |=
+            neovm_core::emacs_core::hscroll::update_auto_hscroll_after_layout(evaluator, frame_id);
+    }
+    if changed {
+        laid = run_tty_layout_tree(evaluator)?;
+    }
+    Some(laid)
+}
+
 pub fn run_tty_layout_tree(
     evaluator: &mut Context,
 ) -> Option<(SealedFramePresentation, Vec<SealedFramePresentation>)> {
@@ -1074,7 +1098,7 @@ pub fn install_tty_redisplay_callback_with_popup_redraw(
             {
                 tty_rif.force_redraw();
             }
-            if let Some((root, children)) = run_tty_layout_tree(eval) {
+            if let Some((root, children)) = run_tty_layout_tree_with_auto_hscroll(eval) {
                 let root_id = FrameId(root.frame_placement.frame().get());
                 // Mirror GNU `FrameCols(tty)` / `FrameRows(tty)` (`src/frame.c:1053,1088`):
                 // non-`pretend` `set-frame-size`/`width`/`height` updates the TTY

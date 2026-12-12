@@ -7971,7 +7971,7 @@ fn publish_gui_frame(
         // before `update_frame_tool_bar` (`xdisp.c:21535`), scroll bars, and
         // `gui_consider_frame_title` (`xdisp.c:21550`), and only checks
         // `FRAME_GARBAGED_P` afterwards (`xdisp.c:17971`).
-        let prepared = frame_layout::layout_frame_display_state(
+        let mut prepared = frame_layout::layout_frame_display_state(
             evaluator,
             node.frame_id,
             frame_layout::FrameLayoutPurpose::Redisplay,
@@ -7982,6 +7982,30 @@ fn publish_gui_frame(
                 ticket.discard(evaluator);
             }
             break;
+        }
+        // GNU `hscroll_window_tree` (src/xdisp.c:16603) runs on the desired
+        // matrix this layout just built, then redisplays the frame when a
+        // window's hscroll changed.
+        if neovm_core::emacs_core::hscroll::update_auto_hscroll_after_layout(
+            evaluator,
+            node.frame_id,
+        ) {
+            if let Some(prepared) = prepared.take() {
+                let (ticket, _) = prepared.into_submission();
+                ticket.discard(evaluator);
+            }
+            prepared = frame_layout::layout_frame_display_state(
+                evaluator,
+                node.frame_id,
+                frame_layout::FrameLayoutPurpose::Redisplay,
+            );
+            if evaluator.has_mode_line_display_flow() {
+                if let Some(prepared) = prepared {
+                    let (ticket, _) = prepared.into_submission();
+                    ticket.discard(evaluator);
+                }
+                break;
+            }
         }
         note_redisplayed_linux_tool_bar(evaluator, node.frame_id);
         note_redisplayed_macos_tool_bar(evaluator, node.frame_id);
