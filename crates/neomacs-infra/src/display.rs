@@ -526,6 +526,13 @@ impl WestonBenchSession {
         &self.session.env
     }
 
+    /// The underlying owned session, so a suite that already consumes a
+    /// [`DisplaySession`] can share this compositor instead of starting a
+    /// second one for the same comparison.
+    pub fn display_session(&self) -> &DisplaySession {
+        &self.session
+    }
+
     pub fn wayland_display(&self) -> &str {
         &self.wayland_display
     }
