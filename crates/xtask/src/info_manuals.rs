@@ -1832,7 +1832,7 @@ fn compile_and_publish(
     for (manual, freshness) in manuals.iter().zip(&plan.freshness) {
         if *freshness != Freshness::Stale {
             let published = destination.join(manual.info_file());
-            fs::copy(&published, output.join(manual.info_file()))
+            neomacs_atomic_publish::copy_atomically(&published, &output.join(manual.info_file()))
                 .map_err(|error| format!("carry over {}: {error}", published.display()))?;
         }
     }
@@ -1855,16 +1855,16 @@ fn compile_and_publish(
             &format!("index Info manual {}", manual.name),
         )?;
         for asset in &manual.assets {
-            fs::copy(
+            neomacs_atomic_publish::copy_atomically(
                 asset,
-                output.join(asset.file_name().ok_or("manual asset has no basename")?),
+                &output.join(asset.file_name().ok_or("manual asset has no basename")?),
             )?;
         }
     }
     if fs::metadata(output.join("dir"))?.len() == 0 {
         return Err("install-info produced an empty directory index".into());
     }
-    fs::write(output.join(MANIFEST), manifest(manuals))?;
+    neomacs_atomic_publish::write_atomically(&output.join(MANIFEST), manifest(manuals).as_bytes())?;
     unchanged_since(plan, publication, output, generated)?;
     write_stamp(output, plan, publication.tree.repo)?;
     publish(output, destination)
@@ -1980,7 +1980,7 @@ fn publish(staged: &Path, output: &Path) -> Result<()> {
     if had_old {
         fs::rename(output, &old)?;
     }
-    if let Err(error) = fs::rename(staged, output) {
+    if let Err(error) = neomacs_atomic_publish::publish_staged_path(staged, output) {
         if had_old && let Err(restore_error) = fs::rename(&old, output) {
             let retained = backup.keep().join("info");
             return Err(format!("could not publish Info manuals: {error}; could not restore previous set: {restore_error}; previous manuals retained at {}", retained.display()).into());

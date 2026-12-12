@@ -1105,7 +1105,7 @@ pub(super) fn service_test_control(
         let reply = execute_test_control_command(mtm, frame_windows, &cmd.line);
         let tmp = cmd.resp_path.with_extension("tmp");
         if std::fs::write(&tmp, &reply).is_ok() {
-            let _ = std::fs::rename(&tmp, &cmd.resp_path);
+            let _ = neomacs_atomic_publish::publish_staged_path(&tmp, &cmd.resp_path);
         }
     }
 }

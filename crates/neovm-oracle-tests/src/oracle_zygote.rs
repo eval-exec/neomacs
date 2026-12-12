@@ -633,7 +633,10 @@ mod unix_impl {
         // `NEXTEST_RUN_ID` so ad-hoc manual runs (`run_id == "manual"`) do not
         // poison subsequent manual invocations.
         if endpoint.managed_dir && has_nextest_run_id() {
-            let _ = fs::write(failure_marker_path_for(&endpoint.path), b"");
+            let _ = neomacs_atomic_publish::write_atomically(
+                &failure_marker_path_for(&endpoint.path),
+                b"",
+            );
         }
     }
 

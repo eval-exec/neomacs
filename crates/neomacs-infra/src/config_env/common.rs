@@ -683,11 +683,12 @@ pub fn manifest_and_seal(root: &Path, name: &str, source_note: &str) -> Result<(
     let inventory = super::inventory::Inventory::build_excluding(root, RECORD_FILES)?;
     let inventory_text = inventory.to_jsonl();
     let inventory_digest = super::inventory::sha256_hex(inventory_text.as_bytes());
-    fs::write(root.join(INVENTORY_FILE), &inventory_text)
+    neomacs_atomic_publish::write_atomically(&root.join(INVENTORY_FILE), inventory_text.as_bytes())
         .map_err(|error| format!("write INVENTORY: {error}"))?;
-    fs::write(
-        root.join("MANIFEST"),
-        format!("name = {name}\nsource = {source_note}\ninventory = {inventory_digest}\n"),
+    neomacs_atomic_publish::write_atomically(
+        &root.join("MANIFEST"),
+        format!("name = {name}\nsource = {source_note}\ninventory = {inventory_digest}\n")
+            .as_bytes(),
     )
     .map_err(|error| format!("write MANIFEST: {error}"))?;
     seal(root)?;

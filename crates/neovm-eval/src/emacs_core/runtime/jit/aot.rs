@@ -2053,7 +2053,7 @@ pub(crate) fn build_and_link_preload(
     manifest.push_str(&format!("leaves {prekey_count}\n"));
     manifest.push_str(&prekey_lines);
     let manifest_path = out_dir.join(PRELOAD_MANIFEST_NAME);
-    std::fs::write(&manifest_path, manifest)
+    neomacs_atomic_publish::write_atomically(&manifest_path, manifest.as_bytes())
         .map_err(|e| module_init_err(format!("write preload manifest: {e}")))?;
     Ok(stats)
 }
@@ -5519,7 +5519,7 @@ fn pgo_atomic_place(
         "{content_hash:032x}_{ABI_TAG:08x}.{pid}.{ctr}_{nanos}.tmp"
     ));
     link_object_to_so(obj_bytes, &tmp_path)?;
-    std::fs::rename(&tmp_path, &final_path).map_err(|e| {
+    neomacs_atomic_publish::publish_staged_path(&tmp_path, &final_path).map_err(|e| {
         // Best-effort cleanup so a failed drain leaves no dangling temp.
         let _ = std::fs::remove_file(&tmp_path);
         module_init_err(format!("pgo atomic rename → {}: {e}", final_path.display()))

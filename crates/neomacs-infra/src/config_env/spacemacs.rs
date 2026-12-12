@@ -145,7 +145,7 @@ impl SpacemacsEnvironment {
         for name in ["elpa", ".cache"] {
             let generated = bootstrap.join(".emacs.d").join(name);
             if generated.is_dir() {
-                fs::rename(&generated, state.join(name))
+                neomacs_atomic_publish::publish_staged_path(&generated, &state.join(name))
                     .map_err(|error| format!("extract {name}: {error}"))?;
             }
         }

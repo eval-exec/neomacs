@@ -3864,6 +3864,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "neomacs-atomic-publish"
+version = "0.0.22"
+dependencies = [
+ "syn 3.0.9",
+ "tempfile",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "neomacs-diagnostics"
 version = "0.0.22"
 dependencies = [
@@ -3915,6 +3924,7 @@ dependencies = [
  "gio",
  "image",
  "libc",
+ "neomacs-atomic-publish",
  "neomacs-display-protocol",
  "neomacs-font-materializer",
  "neomacs-infra",
@@ -3989,6 +3999,7 @@ dependencies = [
  "getrandom 0.4.3",
  "image",
  "libc",
+ "neomacs-atomic-publish",
  "neomacs-infra",
  "neomacs-melpa-test-support",
  "neomacs-test-env",
@@ -4018,6 +4029,7 @@ version = "0.0.22"
 dependencies = [
  "fs4",
  "getrandom 0.4.3",
+ "neomacs-atomic-publish",
  "neomacs-test-env",
  "sha2",
  "tempfile",
@@ -4070,6 +4082,7 @@ version = "0.0.22"
 dependencies = [
  "command-group",
  "fs4",
+ "neomacs-atomic-publish",
  "neomacs-infra",
  "neomacs-parity-reference",
  "neomacs-test-env",
@@ -4087,6 +4100,7 @@ dependencies = [
  "expect-test",
  "fs4",
  "libc",
+ "neomacs-atomic-publish",
  "neomacs-gui-tests",
  "neomacs-infra",
  "neomacs-melpa-test-support",
@@ -4103,6 +4117,7 @@ dependencies = [
 name = "neomacs-parity-reference"
 version = "0.0.22"
 dependencies = [
+ "neomacs-atomic-publish",
  "neomacs-infra",
  "neomacs-test-env",
  "sha2",
@@ -4117,6 +4132,7 @@ dependencies = [
  "gstreamer",
  "gstreamer-pbutils",
  "linux-perf-data",
+ "neomacs-atomic-publish",
  "neomacs-infra",
  "neomacs-melpa-test-support",
  "neomacs-test-env",
@@ -4194,6 +4210,7 @@ name = "neomacs-test-env"
 version = "0.0.22"
 dependencies = [
  "libc",
+ "neomacs-atomic-publish",
  "sha2",
  "tempfile",
 ]
@@ -4204,6 +4221,7 @@ version = "0.0.22"
 dependencies = [
  "flate2",
  "fs4",
+ "neomacs-atomic-publish",
  "neomacs-infra",
  "neomacs-test-env",
  "sha2",
@@ -4503,6 +4521,7 @@ dependencies = [
  "md-5",
  "memchr",
  "memmap2",
+ "neomacs-atomic-publish",
  "neomacs-display-protocol",
  "neomacs-infra",
  "neomacs-test-env",
@@ -4561,6 +4580,7 @@ dependencies = [
  "colored",
  "expect-test",
  "libc",
+ "neomacs-atomic-publish",
  "neomacs-infra",
  "neomacs-melpa-test-support",
  "neomacs-parity-reference",
@@ -9513,6 +9533,7 @@ name = "xtask"
 version = "0.0.22"
 dependencies = [
  "flate2",
+ "neomacs-atomic-publish",
  "neomacs-test-env",
  "neovm-gnu-ledgers",
  "proc-macro2",

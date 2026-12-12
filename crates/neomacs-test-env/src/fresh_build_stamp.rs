@@ -472,7 +472,7 @@ pub fn write_stamp_with_bootstrap_inputs(
         file.write_all(render_stamp(&stamp).as_bytes())?;
         file.sync_all()?;
     }
-    fs::rename(&temporary, &path)?;
+    neomacs_atomic_publish::publish_staged_path(&temporary, &path)?;
     let _ = fs::remove_file(verification_cache_path(binary));
     Ok(path)
 }
@@ -744,7 +744,7 @@ fn write_cache(
     let temporary = path.with_extension("verified.tmp");
     let contents = format!("{stamp_sha} {run_id}\n{payload}");
     if fs::write(&temporary, contents).is_ok() {
-        let _ = fs::rename(&temporary, &path);
+        let _ = neomacs_atomic_publish::publish_staged_path(&temporary, &path);
     }
 }
 

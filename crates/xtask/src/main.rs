@@ -3696,9 +3696,9 @@ fn copy_executable_role_image(source: &Path, destination: &Path) -> Result<()> {
     if source == destination {
         return Ok(());
     }
-    remove_file_if_exists(destination)?;
-    fs::copy(source, destination)?;
-    fs::set_permissions(destination, fs::metadata(source)?.permissions())?;
+    // The role image is a published artifact: stage the copy and replace the
+    // destination through the shared seam (which preserves permissions).
+    neomacs_atomic_publish::copy_atomically(source, destination)?;
     Ok(())
 }
 
@@ -4345,7 +4345,7 @@ fn update_subdirs_file(dir: &Path) -> Result<UpdateSubdirsChange> {
         fs::remove_file(&temp).map_err(|err| format!("remove {}: {err}", temp.display()))?;
         Ok(UpdateSubdirsChange::Unchanged)
     } else {
-        fs::rename(&temp, &target)
+        neomacs_atomic_publish::publish_staged_path(&temp, &target)
             .map_err(|err| format!("rename {} to {}: {err}", temp.display(), target.display()))?;
         Ok(UpdateSubdirsChange::Written)
     }
@@ -5318,7 +5318,7 @@ fn emit_lisp_source_paths(
 fn write_ldefs_boot(loaddefs_el: &Path, ldefs_boot: &Path) -> Result<()> {
     let input = fs::read_to_string(loaddefs_el)?;
     let output = inject_no_byte_compile(&input);
-    fs::write(ldefs_boot, output)?;
+    neomacs_atomic_publish::write_atomically(ldefs_boot, output.as_bytes())?;
     Ok(())
 }
 
@@ -5333,7 +5333,7 @@ fn restore_tracked_ldefs_boot(original: &[u8], path: &Path) -> Result<bool> {
     if fs::read(path).ok().as_deref() == Some(original) {
         return Ok(false);
     }
-    fs::write(path, original)?;
+    neomacs_atomic_publish::write_atomically(path, original)?;
     Ok(true)
 }
 
