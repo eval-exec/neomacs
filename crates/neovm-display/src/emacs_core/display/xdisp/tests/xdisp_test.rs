@@ -10488,6 +10488,30 @@ fn test_window_text_pixel_size_newline_overlay_string_at_from() {
         measure_ov("", 1, 1, "before-string", Value::string("AB\n"), None, None),
         (0, 0)
     );
+    // No newline: the overlay glyphs are the whole measurement. GNU tty
+    // `(2 . 1)` for before-string "XX"; the linux-gtk3 oracle was `(16 . 17)`.
+    assert_eq!(
+        measure_ov("", 1, 1, "before-string", Value::string("XX"), None, None),
+        (2, 1)
+    );
+    // An after-string on the same zero-length overlay is the same glyph
+    // stream. GNU tty `(0 . 1)` / `(0 . 0)`; the GUI oracle was `(0 . 17)` / `(0 . 0)`.
+    assert_eq!(
+        measure_ov(
+            "",
+            1,
+            1,
+            "after-string",
+            Value::string("AB\nCD"),
+            None,
+            None
+        ),
+        (0, 1)
+    );
+    assert_eq!(
+        measure_ov("", 1, 1, "after-string", Value::string("AB\n"), None, None),
+        (0, 0)
+    );
     assert_eq!(
         measure_ov(
             "hello",
