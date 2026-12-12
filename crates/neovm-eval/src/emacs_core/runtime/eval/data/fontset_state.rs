@@ -35,8 +35,12 @@ pub struct StoredFontSpec {
     pub weight: Option<FontWeight>,
     pub slant: Option<FontSlant>,
     pub width: Option<FontWidth>,
-    /// GNU `FONT_SIZE_INDEX`. Absent, nil, and non-positive sizes leave the
-    /// face height in charge (`font_find_for_lface` when `pixel_size == 0`).
+    /// GNU `FONT_SIZE_INDEX`. Absent and nil leave the face height in charge.
+    /// A fixnum 0 and a float whose `POINT_TO_PIXEL` truncates to 0 are stored
+    /// here and open at 1 px: `font_open_entity` increments from that zero
+    /// until the font has a positive width and height. That is not the
+    /// `pixel_size == 0` arm of `font_find_for_lface`, which only selects the
+    /// entity. A negative size stays on the face.
     pub size: Option<StoredFontSize>,
     /// GNU `:otf` requirement (`src/font.c` `font_prop_validate_otf` shape):
     /// `(SCRIPT [LANGSYS [GSUB-FEATURES [GPOS-FEATURES]]])`. A font must
