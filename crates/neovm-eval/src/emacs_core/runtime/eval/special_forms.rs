@@ -1028,6 +1028,15 @@ impl Context {
     #[inline(never)]
     #[doc(hidden)]
     pub fn sf_progn_value(&mut self, forms: Value) -> EvalResult {
+        // `(progn 1 2)` is the progn microbenchmark. `eval_sub` of a
+        // non-cons returns it and does not quit (`src/eval.c:2597-2598`),
+        // so a body of only fixnums never runs Lisp, collects, or enters
+        // the debugger. Publishing the continuation is unobservable there.
+        // Any other form, including one that mutates the list, takes the
+        // full walk below, which still reads each cdr first.
+        if let Some(value) = Self::progn_only_fixnums(forms) {
+            return Ok(value);
+        }
         let temp_scope = self.save_sequence_temp_roots();
         // GNU Fprogn's `body` local lives in the C frame and stays scanned
         // for the whole iteration; the traced slot is that visibility for a
@@ -1069,6 +1078,24 @@ impl Context {
         })();
         self.restore_sequence_temp_roots(temp_scope);
         result
+    }
+
+    /// The value of a progn body whose every form is a fixnum.
+    ///
+    /// An improper tail ends the walk, matching `Fprogn`. `None` means some
+    /// form can run Lisp, so the caller must take the publishing walk.
+    fn progn_only_fixnums(forms: Value) -> Option<Value> {
+        let mut cursor = forms;
+        let mut last = Value::NIL;
+        while cursor.is_cons() {
+            let form = cursor.cons_car();
+            if !form.is_fixnum() {
+                return None;
+            }
+            last = form;
+            cursor = cursor.cons_cdr();
+        }
+        Some(last)
     }
 
     #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
@@ -1279,8 +1306,7 @@ impl Context {
         // and cons entry is idle, `try_eval_idle_primitive_quote` skips the
         // unevalled quote frame (popped before `Fprogn` in GNU). An `fset`
         // quote, pending quit, armed debugger, depth signal, or GC stays on
-        // `eval_sub`. A one-fixnum body returns the fixnum here; every other
-        // body stays on `sf_progn_value`.
+        // `eval_sub`. Fixnum-only bodies stay fast in `sf_progn_value`.
         let tag_form = tail.cons_car();
         let tag = match self.try_eval_idle_primitive_quote(tag_form) {
             Some(quoted) => quoted,
@@ -1291,25 +1317,20 @@ impl Context {
             resume: ResumeTarget::InterpreterCatch,
         });
         let specpdl_count = self.specpdl.len();
-        let body = tail.cons_cdr();
-        let result = if body.is_cons() && body.cons_cdr().is_nil() && body.cons_car().is_fixnum() {
-            Ok(body.cons_car())
-        } else {
-            match self.sf_progn_value(body).kinded() {
-                Ok(value) => Ok(value),
-                Err(FlowKind::Signal(sig)) => match self.dispatch_signal_if_needed(sig) {
-                    Ok(dispatched) => Err(Flow::signal_boxed(dispatched)),
-                    Err(ref flow)
-                        if let Some(thrown) = flow.as_throw()
-                            && thrown.matches_tag(tag) =>
-                    {
-                        Ok(thrown.value)
-                    }
-                    Err(flow) => Err(flow),
-                },
-                Err(FlowKind::Throw(ref thrown)) if thrown.matches_tag(tag) => Ok(thrown.value),
-                Err(flow) => Err(Flow::from_kind(flow)),
-            }
+        let result = match self.sf_progn_value(tail.cons_cdr()).kinded() {
+            Ok(value) => Ok(value),
+            Err(FlowKind::Signal(sig)) => match self.dispatch_signal_if_needed(sig) {
+                Ok(dispatched) => Err(Flow::signal_boxed(dispatched)),
+                Err(ref flow)
+                    if let Some(thrown) = flow.as_throw()
+                        && thrown.matches_tag(tag) =>
+                {
+                    Ok(thrown.value)
+                }
+                Err(flow) => Err(flow),
+            },
+            Err(FlowKind::Throw(ref thrown)) if thrown.matches_tag(tag) => Ok(thrown.value),
+            Err(flow) => Err(Flow::from_kind(flow)),
         };
         self.pop_condition_frame();
         // Catching moves the value out of pinned ThrowData. Carry it through

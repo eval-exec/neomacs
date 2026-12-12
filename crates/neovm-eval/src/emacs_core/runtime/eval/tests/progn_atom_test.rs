@@ -13,6 +13,14 @@ fn eval(ev: &mut Context, src: &str) -> String {
 fn progn_keeps_a_cdr_captured_before_a_later_form() {
     let mut ev = Context::new(crate::test_utils::unit_runtime());
     assert_eq!(eval(&mut ev, "(progn 1 2)"), "2");
+    assert_eq!(eval(&mut ev, "(progn)"), "nil");
+    assert_eq!(eval(&mut ev, "(progn 1)"), "1");
+    // `list_length` rejects a dotted progn form before `Fprogn`.
+    assert_eq!(
+        eval(&mut ev, "(condition-case err (progn 1 2 . 3) (error err))"),
+        "(wrong-type-argument listp 3)"
+    );
+    assert_eq!(eval(&mut ev, "(progn 1 (+ 1 1))"), "2");
     assert_eq!(eval(&mut ev, "(let ((x 8)) (progn x))"), "8");
     assert_eq!(
         eval(
