@@ -9425,6 +9425,43 @@ impl crate::emacs_core::eval::Context {
         self.command_loop.clear_recent_input_events();
     }
 
+    /// GNU `Fdiscard_input` (keyboard.c:12405-12425): discard the terminal
+    /// input buffer.  Finish a keyboard macro being defined (dropping the
+    /// in-progress command's pending events first, as GNU
+    /// `Fcancel_kbd_macro_events` does), clear `unread-command-events`, and
+    /// drop queued command input.
+    ///
+    /// GNU's `discard_tty_input` flushes each tty driver's queue.  The
+    /// terminal frontend owns that descriptor here, so the equivalent step
+    /// drains the host channel: already-read user input is discarded, while
+    /// internal frontend observations and wait-serviced host notifications
+    /// are re-queued because redisplay, not the command reader, delivers
+    /// them.
+    #[doc(hidden)]
+    pub fn discard_input(&mut self) -> Result<(), neovm_value::error::Flow> {
+        if self.command_loop.keyboard.kboard.defining_kbd_macro {
+            self.cancel_kbd_macro_runtime_events();
+            self.command_loop.end_kbd_macro();
+            self.sync_keyboard_macro_runtime_vars();
+            self.request_mode_line_update(
+                crate::emacs_core::eval::ModeLineUpdateTarget::AllBuffers,
+            );
+        }
+        self.set_runtime_binding_by_sym_id(intern("unread-command-events"), Value::NIL)?;
+        self.command_loop
+            .keyboard
+            .pending_input_events
+            .discard_input();
+        if let Some(rx) = self.host_input_receiver() {
+            while let Ok(event) = rx.try_recv() {
+                if !crate::emacs_core::eval::frontend_events::is_discardable_input(&event) {
+                    self.push_staged_host_input_event(event);
+                }
+            }
+        }
+        Ok(())
+    }
+
     #[doc(hidden)]
     pub fn set_command_key_sequences(&mut self, translated: Vec<Value>, raw: Vec<Value>) {
         self.command_loop.set_command_key_sequences(translated, raw);

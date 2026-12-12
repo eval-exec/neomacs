@@ -1513,7 +1513,7 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
     );
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
         "ding",
-        NativeFn::ContextVec(|_ctx, args| crate::emacs_core::dispnew::pure::builtin_ding(args)),
+        NativeFn::ContextVec(|ctx, args| crate::emacs_core::dispnew::pure::builtin_ding(ctx, args)),
         SubrArity::new(0, Some(1)),
     )));
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(

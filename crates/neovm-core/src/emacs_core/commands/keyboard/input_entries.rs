@@ -198,13 +198,17 @@ pub(crate) fn builtin_input_pending_p(
 
 /// `(discard-input)`
 ///
-/// Discard pending unread command events for the current scope.
+/// GNU `Fdiscard_input` (keyboard.c:12405-12425): clear
+/// `unread-command-events` for the current scope, finish a keyboard macro
+/// being defined, and drop the queued terminal input.  The shared
+/// implementation is `Context::discard_input`, which the default
+/// `command-error-function` also uses before reporting an error.
 pub(crate) fn builtin_discard_input(
     ctx: &mut crate::emacs_core::eval::Context,
     args: Vec<Value>,
 ) -> EvalResult {
     expect_args("discard-input", &args, 0)?;
-    ctx.set_runtime_binding_by_sym_id(intern("unread-command-events"), Value::NIL)?;
+    ctx.discard_input()?;
     Ok(Value::NIL)
 }
 

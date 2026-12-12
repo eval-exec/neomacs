@@ -38,14 +38,16 @@ fn redraw_display_returns_nil() {
 #[test]
 fn ding_returns_nil() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_ding(vec![]).unwrap();
+    let mut ctx = crate::test_utils::new_context();
+    let result = builtin_ding(&mut ctx, vec![]).unwrap();
     assert!(result.is_nil());
 }
 
 #[test]
 fn ding_with_arg_returns_nil() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_ding(vec![Value::T]).unwrap();
+    let mut ctx = crate::test_utils::new_context();
+    let result = builtin_ding(&mut ctx, vec![Value::T]).unwrap();
     assert!(result.is_nil());
 }
 

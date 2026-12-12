@@ -213,9 +213,18 @@ pub fn builtin_open_termscript(args: Vec<Value>) -> EvalResult {
 }
 
 /// (ding &optional ARG) -> nil
+///
+/// GNU `Fding` (src/dispnew.c:6858-6873). The Lisp-visible behavior lives on
+/// `Context` (`ding`/`bitch_at_user`/`ring_bell`) because
+/// `Fcommand_error_default_function` needs the same functions from the
+/// evaluator.
 #[doc(hidden)]
-pub fn builtin_ding(args: Vec<Value>) -> EvalResult {
+pub fn builtin_ding(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    args: Vec<Value>,
+) -> EvalResult {
     expect_args_range("ding", &args, 0, 1)?;
+    eval.ding(args.first().copied().unwrap_or(Value::NIL))?;
     Ok(Value::NIL)
 }
 
