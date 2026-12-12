@@ -3814,7 +3814,7 @@ dependencies = [
 
 [[package]]
 name = "neomacs"
-version = "0.0.22"
+version = "0.0.23"
 dependencies = [
  "crossbeam-channel",
  "crossterm",
@@ -3856,7 +3856,7 @@ dependencies = [
 
 [[package]]
 name = "neomacs-allocator"
-version = "0.0.22"
+version = "0.0.23"
 dependencies = [
  "mimalloc",
  "tikv-jemallocator",
@@ -3864,7 +3864,7 @@ dependencies = [
 
 [[package]]
 name = "neomacs-diagnostics"
-version = "0.0.22"
+version = "0.0.23"
 dependencies = [
  "axum",
  "http-body-util",
@@ -3880,7 +3880,7 @@ dependencies = [
 
 [[package]]
 name = "neomacs-display-protocol"
-version = "0.0.22"
+version = "0.0.23"
 dependencies = [
  "bitflags 2.13.1",
  "neomacs-infra",
@@ -3898,7 +3898,7 @@ dependencies = [
 
 [[package]]
 name = "neomacs-display-runtime"
-version = "0.0.22"
+version = "0.0.23"
 dependencies = [
  "arboard",
  "ash",
@@ -3961,7 +3961,7 @@ dependencies = [
 
 [[package]]
 name = "neomacs-font-materializer"
-version = "0.0.22"
+version = "0.0.23"
 dependencies = [
  "allsorts",
  "cosmic-text",
@@ -3982,7 +3982,7 @@ dependencies = [
 
 [[package]]
 name = "neomacs-gui-tests"
-version = "0.0.22"
+version = "0.0.23"
 dependencies = [
  "core-foundation",
  "getrandom 0.4.3",
@@ -4013,7 +4013,7 @@ dependencies = [
 
 [[package]]
 name = "neomacs-infra"
-version = "0.0.22"
+version = "0.0.23"
 dependencies = [
  "fs4",
  "getrandom 0.4.3",
@@ -4027,7 +4027,7 @@ dependencies = [
 
 [[package]]
 name = "neomacs-layout-engine"
-version = "0.0.22"
+version = "0.0.23"
 dependencies = [
  "cosmic-text",
  "dwrote",
@@ -4065,7 +4065,7 @@ dependencies = [
 
 [[package]]
 name = "neomacs-melpa-test-support"
-version = "0.0.22"
+version = "0.0.23"
 dependencies = [
  "command-group",
  "fs4",
@@ -4080,7 +4080,7 @@ dependencies = [
 
 [[package]]
 name = "neomacs-melpa-tests"
-version = "0.0.22"
+version = "0.0.23"
 dependencies = [
  "base64 0.22.1",
  "expect-test",
@@ -4100,7 +4100,7 @@ dependencies = [
 
 [[package]]
 name = "neomacs-parity-reference"
-version = "0.0.22"
+version = "0.0.23"
 dependencies = [
  "neomacs-infra",
  "neomacs-test-env",
@@ -4110,7 +4110,7 @@ dependencies = [
 
 [[package]]
 name = "neomacs-perf"
-version = "0.0.22"
+version = "0.0.23"
 dependencies = [
  "clap",
  "gstreamer",
@@ -4131,7 +4131,7 @@ dependencies = [
 
 [[package]]
 name = "neomacs-renderer-wgpu"
-version = "0.0.22"
+version = "0.0.23"
 dependencies = [
  "ash",
  "bytemuck",
@@ -4177,7 +4177,7 @@ dependencies = [
 
 [[package]]
 name = "neomacs-terminfo"
-version = "0.0.22"
+version = "0.0.23"
 dependencies = [
  "libc",
  "neomacs-infra",
@@ -4190,7 +4190,7 @@ dependencies = [
 
 [[package]]
 name = "neomacs-test-env"
-version = "0.0.22"
+version = "0.0.23"
 dependencies = [
  "libc",
  "sha2",
@@ -4199,7 +4199,7 @@ dependencies = [
 
 [[package]]
 name = "neomacs-test-fonts"
-version = "0.0.22"
+version = "0.0.23"
 dependencies = [
  "flate2",
  "fs4",
@@ -4214,7 +4214,7 @@ dependencies = [
 
 [[package]]
 name = "neomacs-test-oracle"
-version = "0.0.22"
+version = "0.0.23"
 dependencies = [
  "neomacs-parity-reference",
  "neomacs-test-env",
@@ -4222,7 +4222,7 @@ dependencies = [
 
 [[package]]
 name = "neomacs-tui-tests"
-version = "0.0.22"
+version = "0.0.23"
 dependencies = [
  "expect-test",
  "libc",
@@ -4245,7 +4245,7 @@ dependencies = [
 
 [[package]]
 name = "neomacs-video"
-version = "0.0.22"
+version = "0.0.23"
 dependencies = [
  "ash",
  "bytemuck",
@@ -4275,7 +4275,7 @@ dependencies = [
 
 [[package]]
 name = "neomacs-video-model"
-version = "0.0.22"
+version = "0.0.23"
 dependencies = [
  "neomacs-display-protocol",
  "thiserror 2.0.20",
@@ -4283,7 +4283,7 @@ dependencies = [
 
 [[package]]
 name = "neomacs-webview"
-version = "0.0.22"
+version = "0.0.23"
 dependencies = [
  "bindgen",
  "bitflags 2.13.1",
@@ -4313,7 +4313,7 @@ dependencies = [
 
 [[package]]
 name = "neovm-core"
-version = "0.0.22"
+version = "0.0.23"
 dependencies = [
  "aes",
  "base64 0.22.1",
@@ -4417,7 +4417,7 @@ dependencies = [
 
 [[package]]
 name = "neovm-display"
-version = "0.0.22"
+version = "0.0.23"
 dependencies = [
  "enum-map",
  "libc",
@@ -4443,14 +4443,14 @@ dependencies = [
 
 [[package]]
 name = "neovm-display-identity"
-version = "0.0.22"
+version = "0.0.23"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "neovm-edit"
-version = "0.0.22"
+version = "0.0.23"
 dependencies = [
  "libc",
  "malachite",
@@ -4472,7 +4472,7 @@ dependencies = [
 
 [[package]]
 name = "neovm-eval"
-version = "0.0.22"
+version = "0.0.23"
 dependencies = [
  "bitflags 2.13.1",
  "bytemuck",
@@ -4545,15 +4545,15 @@ dependencies = [
 
 [[package]]
 name = "neovm-gnu-ledgers"
-version = "0.0.22"
+version = "0.0.23"
 
 [[package]]
 name = "neovm-host-abi"
-version = "0.0.22"
+version = "0.0.23"
 
 [[package]]
 name = "neovm-oracle-tests"
-version = "0.0.22"
+version = "0.0.23"
 dependencies = [
  "colored",
  "expect-test",
@@ -4573,7 +4573,7 @@ dependencies = [
 
 [[package]]
 name = "neovm-system"
-version = "0.0.22"
+version = "0.0.23"
 dependencies = [
  "base64 0.22.1",
  "crossbeam-channel",
@@ -4615,7 +4615,7 @@ dependencies = [
 
 [[package]]
 name = "neovm-text"
-version = "0.0.22"
+version = "0.0.23"
 dependencies = [
  "bitflags 2.13.1",
  "encoding_rs",
@@ -4645,7 +4645,7 @@ dependencies = [
 
 [[package]]
 name = "neovm-value"
-version = "0.0.22"
+version = "0.0.23"
 dependencies = [
  "bitflags 2.13.1",
  "bytemuck",
@@ -4677,7 +4677,7 @@ dependencies = [
 
 [[package]]
 name = "neovm-worker"
-version = "0.0.22"
+version = "0.0.23"
 dependencies = [
  "neovm-core",
  "neovm-host-abi",
@@ -9506,7 +9506,7 @@ checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 
 [[package]]
 name = "xtask"
-version = "0.0.22"
+version = "0.0.23"
 dependencies = [
  "flate2",
  "neomacs-test-env",
