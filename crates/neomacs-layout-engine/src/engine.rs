@@ -2787,7 +2787,7 @@ impl LayoutEngine {
         frame_id: neovm_core::window::FrameId,
         window_id: neovm_core::window::WindowId,
         lisp_pos: i64,
-    ) -> Option<(u32, u64)> {
+    ) -> Option<neovm_core::emacs_core::eval::font_shape::RealizedFaceRef> {
         let arena_epoch = self.frame_face_arenas.get(&frame_id)?.face_epoch();
         let (bootstrap, window_system) = {
             let frame = evaluator.frame_manager().get(frame_id)?;
@@ -2846,12 +2846,18 @@ impl LayoutEngine {
             resolver.default_base_face_for_origin(Some(buffer), &origin, &mut next_check)
         };
         resolver.realize_for_display(&mut resolved, evaluator);
+        // The sealed face tells `font-at` whether its font is FRAME_FONT.
+        resolved.frame_font = resolver.uses_frame_font(&resolved);
         let face_id = self
             .frame_face_arenas
             .get(&frame_id)?
             .begin_attempt()
             .lookup_face_id_for_resolved(&resolved)?;
-        Some((face_id.get(), arena_epoch.get()))
+        Some(neovm_core::emacs_core::eval::font_shape::RealizedFaceRef {
+            face_id: face_id.get(),
+            epoch: arena_epoch.get(),
+            frame_font: resolved.frame_font,
+        })
     }
 
     /// Run one renderer-facing snapshot attempt.

@@ -1,25 +1,45 @@
 use super::*;
 use neovm_value::intern::intern;
+use neovm_value::value::Value;
 
-fn eval_alist(items: &str) -> Value {
-    crate::test_utils::init_test_tracing();
-    let mut eval = crate::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
-    eval.eval_str(items).expect("alist")
+fn nil() -> Value {
+    Value::NIL
 }
 
-fn capture(items: &str) -> FontRescaleRules {
-    FontRescaleRules::capture(eval_alist(items))
+fn cons(car: Value, cdr: Value) -> Value {
+    Value::cons(car, cdr)
+}
+
+fn string(text: &str) -> Value {
+    Value::string(text)
+}
+
+fn font_spec(pairs: &[(&str, Value)]) -> Value {
+    let mut items = vec![Value::keyword(FONT_SPEC_TAG)];
+    for (name, value) in pairs {
+        items.push(Value::from_sym_id(intern(name)));
+        items.push(*value);
+    }
+    Value::vector(items)
 }
 
 #[test]
 fn capture_keeps_string_and_font_spec_keys_and_f64_ratios() {
-    let rules = capture(
-        r#"(list (cons "Noto Sans CJK" 1.5)
-                 (cons (font-spec :family "DejaVu Sans Mono"
-                                  :foundry "PfEd" :script 'han)
-                       1.3)
-                 (cons 42 3.0))"#,
-    );
+    crate::test_utils::init_test_tracing();
+    let rules = FontRescaleRules::capture(cons(
+        cons(string("Noto Sans CJK"), Value::make_float(1.5)),
+        cons(
+            cons(
+                font_spec(&[
+                    ("family", string("DejaVu Sans Mono")),
+                    ("foundry", string("PfEd")),
+                    ("script", Value::symbol("han")),
+                ]),
+                Value::make_float(1.3),
+            ),
+            cons(cons(Value::fixnum(42), Value::make_float(3.0)), nil()),
+        ),
+    ));
     assert_eq!(
         rules.rules().len(),
         2,
@@ -44,9 +64,36 @@ fn capture_keeps_string_and_font_spec_keys_and_f64_ratios() {
 }
 
 #[test]
+fn capture_keeps_spec_keys_whose_only_slot_is_an_extra() {
+    crate::test_utils::init_test_tracing();
+    let adstyle = font_spec(&[("adstyle", string("nosuchstyle"))]);
+    let rules = FontRescaleRules::capture(cons(cons(adstyle, Value::make_float(2.0)), nil()));
+    assert_eq!(rules.rules().len(), 1, "adstyle spec key");
+    let FontRescaleMatcher::Spec(spec) = &rules.rules()[0].matcher else {
+        panic!("adstyle font-spec key");
+    };
+    assert_eq!(spec.adstyle, Some(intern("nosuchstyle")));
+
+    let foundry = font_spec(&[("foundry", string("nosuchfoundry"))]);
+    let rules = FontRescaleRules::capture(cons(cons(foundry, Value::make_float(2.0)), nil()));
+    let FontRescaleMatcher::Spec(spec) = &rules.rules()[0].matcher else {
+        panic!("foundry font-spec key");
+    };
+    assert_eq!(spec.foundry, Some(intern("nosuchfoundry")));
+    assert_eq!(rules.rules()[0].ratio, 2.0);
+}
+
+#[test]
 fn capture_is_per_binding_not_a_process_global() {
-    let outer = capture(r#"(list (cons "DejaVu Serif" 2.0))"#);
-    let inner = capture(r#"(list (cons "DejaVu Sans Mono" 1.25))"#);
+    crate::test_utils::init_test_tracing();
+    let outer = FontRescaleRules::capture(cons(
+        cons(string("DejaVu Serif"), Value::make_float(2.0)),
+        nil(),
+    ));
+    let inner = FontRescaleRules::capture(cons(
+        cons(string("DejaVu Sans Mono"), Value::make_float(1.25)),
+        nil(),
+    ));
     assert_eq!(outer.rules()[0].ratio, 2.0);
     assert_eq!(inner.rules()[0].ratio, 1.25);
     assert!(!outer.is_empty());

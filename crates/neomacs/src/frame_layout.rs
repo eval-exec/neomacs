@@ -737,7 +737,7 @@ impl neovm_core::emacs_core::font::FontDriver for RedisplayFontDriver {
         frame_id: FrameId,
         window_id: neovm_core::window::WindowId,
         lisp_pos: i64,
-    ) -> Option<(u32, u64)> {
+    ) -> Option<neovm_core::emacs_core::eval::font_shape::RealizedFaceRef> {
         // Take the owned authority handle first: the query needs `&mut eval`
         // and the clone must not keep an authority borrow live across it.
         let runtime = display_runtime(eval)?;

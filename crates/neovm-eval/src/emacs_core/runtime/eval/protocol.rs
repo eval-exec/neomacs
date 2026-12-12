@@ -302,6 +302,8 @@ pub struct CharFontQuery {
     pub height: Option<FaceHeight>,
     pub realized_face_id: Option<u32>,
     pub realized_face_epoch: Option<u64>,
+    /// The sealed face uses FRAME_FONT (`realize_default_face`).
+    pub frame_font: bool,
 }
 
 impl CharFontQuery {
@@ -320,6 +322,7 @@ impl CharFontQuery {
             height: request.face.height.clone(),
             realized_face_id: request.realized_face_id,
             realized_face_epoch: request.realized_face_epoch,
+            frame_font: request.frame_font,
         }
     }
 }
@@ -444,6 +447,9 @@ pub struct FontResolveRequest {
     /// evaluator boundary. GNU reads the variable live per open; this is that
     /// value, never a process-global snapshot.
     pub rescale_rules: std::sync::Arc<super::data::font_rescale::FontRescaleRules>,
+    /// The sealed face's font is FRAME_FONT (`realize_default_face`), so its
+    /// opened size is final.
+    pub frame_font: bool,
 }
 
 pub trait DisplayHost {

@@ -807,6 +807,7 @@ pub struct CharFontRequestWire {
     height: Option<FaceHeightWire>,
     realized_face_id: Option<u32>,
     realized_face_epoch: Option<u64>,
+    frame_font: bool,
     rescale_rules: super::data::font_rescale::FontRescaleRules,
 }
 
@@ -837,6 +838,7 @@ impl CharFontRequestWire {
             }),
             realized_face_id: query.realized_face_id,
             realized_face_epoch: query.realized_face_epoch,
+            frame_font: query.frame_font,
             rescale_rules: (*query.rescale_rules).clone(),
         }
     }
@@ -877,6 +879,7 @@ impl CharFontRequestWire {
                 }),
                 realized_face_id: self.realized_face_id,
                 realized_face_epoch: self.realized_face_epoch,
+                frame_font: self.frame_font,
                 rescale_rules: std::sync::Arc::new(self.rescale_rules),
             },
         ))

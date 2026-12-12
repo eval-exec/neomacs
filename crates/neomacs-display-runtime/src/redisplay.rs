@@ -730,7 +730,7 @@ impl RedisplayRuntime {
         frame: FrameId,
         window: WindowId,
         lisp_pos: i64,
-    ) -> Option<(u32, u64)> {
+    ) -> Option<neovm_core::emacs_core::eval::font_shape::RealizedFaceRef> {
         // While a pass owns the engine (InPass), the committed path cannot
         // answer: `font-at` from a redisplay callback must miss, exactly like
         // a live borrow conflict, instead of waiting on or aliasing the moved

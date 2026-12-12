@@ -5083,6 +5083,11 @@ pub struct ResolvedFace {
     /// Face cache ID — matches [`BasicFaceId`] for basic faces (0–19)
     /// or a dynamically allocated ID (≥20) for other faces.
     pub face_id: u32,
+    /// GNU `lface_same_font_attributes_p (default_face->lface, attrs)`: this
+    /// face's font attributes equal the frame default's, so its font is
+    /// FRAME_FONT (`realize_face`, src/xfaces.c:6297-6302). That opened size
+    /// is final and never passes through the rescale ratio again.
+    pub(crate) frame_font: bool,
     /// Lisp face name this face was resolved from, when it came from a
     /// named face (GNU keeps the name reachable via `struct face::lface`).
     /// `None` for anonymous attribute-plist faces.
@@ -5134,10 +5139,34 @@ impl Default for ResolvedFace {
             font_ascent: 0.0,
             font_line_height: 0.0,
             face_id: 0, // DEFAULT_FACE_ID
+            frame_font: false,
             lisp_name: None,
             stipple: None,
         }
     }
+}
+
+/// GNU `lface_same_font_attributes_p` (`src/xfaces.c:4622-4641`): family and
+/// foundry compare case-insensitively, the height/style/fontset slots by
+/// value. A face that matches the default face uses FRAME_FONT.
+fn same_font_attributes(face: &ResolvedFace, default: &ResolvedFace) -> bool {
+    face.font_family
+        .eq_ignore_ascii_case(default.font_family.as_ref())
+        && match (&face.font_foundry, &default.font_foundry) {
+            (Some(left), Some(right)) => left.eq_ignore_ascii_case(right.as_ref()),
+            (None, None) => true,
+            _ => false,
+        }
+        && face.font_height_tenths == default.font_height_tenths
+        && face.font_size == default.font_size
+        && face.font_weight == default.font_weight
+        && face.font_slant == default.font_slant
+        && face.font_width == default.font_width
+        && match (&face.font_fontset, &default.font_fontset) {
+            (Some(left), Some(right)) => left.eq_ignore_ascii_case(right.as_ref()),
+            (None, None) => true,
+            _ => false,
+        }
 }
 
 /// GNU compares lface attributes `EQ` first and only falls back to `equal`
@@ -6533,6 +6562,7 @@ impl FaceResolver {
             FrameFontDomain::for_frame(window_system.is_some(), default_font_size);
         let neo_default = FixedFace::Default.resolve(face_table);
         let mut df = ResolvedFace::default();
+        df.frame_font = true;
         if let Some(color) = neo_default.foreground.as_ref() {
             df.set_foreground(color);
         } else {
@@ -6992,6 +7022,14 @@ impl FaceResolver {
     /// Return a reference to the resolved default face.
     pub fn default_face(&self) -> &ResolvedFace {
         &self.default_face
+    }
+
+    /// GNU `lface_same_font_attributes_p (default_face->lface, attrs)`: the
+    /// resolver's default face uses FRAME_FONT, and so does any face whose
+    /// font attributes equal it. Every path that returns a resolved face
+    /// stamps this so the selection knows its opened size is final.
+    pub(crate) fn uses_frame_font(&self, face: &ResolvedFace) -> bool {
+        same_font_attributes(face, &self.default_face)
     }
 
     pub(crate) fn platform_colors_arc(
@@ -8292,7 +8330,12 @@ impl FaceResolver {
                 FaceReferenceDiagnostics::Report,
             ));
         }
-        composition.realize_sources(self, base, sources)
+        composition
+            .realize_sources(self, base, sources)
+            .map(|mut face| {
+                face.frame_font = self.uses_frame_font(&face);
+                face
+            })
     }
 
     pub(crate) fn resolve_buffer_default_face<B: LayoutBufferView>(
@@ -8341,11 +8384,13 @@ impl FaceResolver {
     ) -> Option<ResolvedFace> {
         self.resolve_face_value_overlay_spec(*val, 0, FaceReferenceDiagnostics::Report)
             .map(|contribution| {
-                self.apply_specified_face_over(
+                let mut resolved = self.apply_specified_face_over(
                     base,
                     &contribution.face,
                     contribution.identity.as_ref(),
-                )
+                );
+                resolved.frame_font = self.uses_frame_font(&resolved);
+                resolved
             })
     }
 
@@ -8387,7 +8432,12 @@ impl FaceResolver {
                 FaceReferenceDiagnostics::Report,
             ));
         }
-        composition.realize_sources(self, base, sources)
+        composition
+            .realize_sources(self, base, sources)
+            .map(|mut face| {
+                face.frame_font = self.uses_frame_font(&face);
+                face
+            })
     }
 
     /// Resolve face attributes at a buffer position.

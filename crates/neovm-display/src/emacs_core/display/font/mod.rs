@@ -520,12 +520,18 @@ pub(crate) fn try_resolve_live_frame_font_request(
     requested: &Value,
 ) -> Result<Result<LiveFrameFontResolution, UnavailableFrameFont>, Flow> {
     if !eval.host_route_tier().is_routed() {
+        // The state entry point has no evaluator, so capture the caller's
+        // live binding here and carry it in the request (GNU reads
+        // `face-font-rescale-alist` at this open).
+        let rescale_rules =
+            std::sync::Arc::new(super::fontset::capture_face_font_rescale_rules(eval));
         return Ok(eval.with_local_display_host_opt(|eval, display_host| {
             try_resolve_live_frame_font_request_in_state(
                 eval.frame_manager(),
                 display_host,
                 frame_id,
                 requested,
+                &rescale_rules,
             )
         }));
     }
@@ -544,11 +550,18 @@ fn resolve_live_frame_font_request_in_state(
     display_host: Option<&mut (dyn neovm_eval::emacs_core::eval::DisplayHost + 'static)>,
     frame_id: FrameId,
     requested: &Value,
+    rescale_rules: &std::sync::Arc<crate::emacs_core::fontset::FontRescaleRules>,
 ) -> LiveFrameFontResolution {
-    try_resolve_live_frame_font_request_in_state(frames, display_host, frame_id, requested)
-        .unwrap_or(LiveFrameFontResolution {
-            font_value: *requested,
-        })
+    try_resolve_live_frame_font_request_in_state(
+        frames,
+        display_host,
+        frame_id,
+        requested,
+        rescale_rules,
+    )
+    .unwrap_or(LiveFrameFontResolution {
+        font_value: *requested,
+    })
 }
 
 fn try_resolve_live_frame_font_request_in_state(
@@ -556,6 +569,7 @@ fn try_resolve_live_frame_font_request_in_state(
     display_host: Option<&mut (dyn neovm_eval::emacs_core::eval::DisplayHost + 'static)>,
     frame_id: FrameId,
     requested: &Value,
+    rescale_rules: &std::sync::Arc<crate::emacs_core::fontset::FontRescaleRules>,
 ) -> Result<LiveFrameFontResolution, UnavailableFrameFont> {
     let facts = LiveFrameFontFacts::read(frames, frame_id, requested);
     let Some(host) = display_host else {
@@ -567,7 +581,13 @@ fn try_resolve_live_frame_font_request_in_state(
         };
     };
     match resolve_live_frame_font_with(facts, requested, |request, _| {
-        Ok(host.resolve_frame_font(frame_id, request).ok().flatten())
+        Ok(host
+            .resolve_frame_font(
+                frame_id,
+                request.with_rescale_rules(std::sync::Arc::clone(rescale_rules)),
+            )
+            .ok()
+            .flatten())
     }) {
         Ok(result) => result,
         Err(_) => unreachable!("the direct resolver never fails"),
@@ -1212,12 +1232,14 @@ pub(crate) fn sync_live_frame_font_parameter_in_state(
     mut display_host: Option<&mut (dyn neovm_eval::emacs_core::eval::DisplayHost + 'static)>,
     frame_id: FrameId,
     requested: Value,
+    rescale_rules: &std::sync::Arc<crate::emacs_core::fontset::FontRescaleRules>,
 ) {
     let resolution = resolve_live_frame_font_request_in_state(
         frames,
         display_host.as_deref_mut(),
         frame_id,
         &requested,
+        rescale_rules,
     );
     // This entry point is used while constructing a new GUI frame, before
     // it has a live allocation to preserve (GNU's after_make_frame gate).
@@ -4788,7 +4810,7 @@ pub(crate) fn resolve_font_match(
     frame_id: FrameId,
     character: neovm_value::emacs_char::EmacsChar,
     face: &RuntimeFace,
-    realized_fontset: Option<(u32, u64)>,
+    realized_fontset: Option<neovm_eval::emacs_core::eval::font_shape::RealizedFaceRef>,
 ) -> Result<Option<neovm_eval::emacs_core::eval::ResolvedFontMatch>, Flow> {
     // GNU reads `face-font-rescale-alist` inside `font_rescale_ratio` at every
     // font open. Capture the caller's live binding here, at the evaluator
@@ -4796,9 +4818,9 @@ pub(crate) fn resolve_font_match(
     // can observe it.
     let rescale_rules = std::sync::Arc::new(super::fontset::capture_face_font_rescale_rules(eval));
     let (use_primary_font, char_script_table) = symbol_font_policy_inputs(eval);
-    let (realized_face_id, realized_face_epoch) = match realized_fontset {
-        Some((face_id, epoch)) => (Some(face_id), Some(epoch)),
-        None => (None, None),
+    let (realized_face_id, realized_face_epoch, frame_font) = match realized_fontset {
+        Some(face) => (Some(face.face_id), Some(face.epoch), face.frame_font),
+        None => (None, None, false),
     };
     let request = super::display_host::FontResolveRequest {
         frame_id,
@@ -4806,6 +4828,7 @@ pub(crate) fn resolve_font_match(
         face: face.clone(),
         realized_face_id,
         realized_face_epoch,
+        frame_font,
         rescale_rules: std::sync::Arc::clone(&rescale_rules),
     };
     match eval.host_route_tier() {
@@ -4868,7 +4891,7 @@ fn realized_fontset_at(
     frame_id: FrameId,
     window_id: WindowId,
     lisp_pos: i64,
-) -> Option<(u32, u64)> {
+) -> Option<neovm_eval::emacs_core::eval::font_shape::RealizedFaceRef> {
     eval.with_font_driver(|eval, driver| {
         driver.realized_fontset(eval, frame_id, window_id, lisp_pos)
     })?

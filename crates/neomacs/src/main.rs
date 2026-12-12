@@ -2980,6 +2980,7 @@ impl DisplayHost for PrimaryWindowDisplayHost {
                 query.frame_id.0,
                 query.realized_face_id,
                 query.realized_face_epoch,
+                query.frame_font,
             )
             .with_foundry(requested_foundry)
             .with_fontset_name(query.fontset.as_deref())

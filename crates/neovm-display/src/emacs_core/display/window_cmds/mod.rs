@@ -9498,6 +9498,11 @@ impl CreationHost<'_> {
                 host.as_deref_mut(),
                 fid,
                 font_value,
+                // Frame creation opens the initial font before Lisp can
+                // evaluate a binding here. The startup default only names
+                // CDAC fonts; any later `set-frame-font` or face
+                // realization captures the live binding.
+                &std::sync::Arc::new(Default::default()),
             ),
             Self::Routed { answers, deferred } => {
                 if let Some(resolution) = answers.explicit_font.as_ref()
