@@ -99,7 +99,7 @@ fn org_indent_visual_line_header_line_converges_and_matches_gnu_on_x11() {
 
 fn run_editor(
     root: &Path,
-    artifacts: &Path,
+    _artifacts: &Path,
     fonts: &Path,
     runtime: &Path,
     editor: &str,

@@ -108,7 +108,7 @@ fn heap_with_hash_claims(claims: bool) -> Box<TaggedHeap> {
 #[test]
 fn gc_tls_hash_activation_follows_real_launch_join_and_termination() {
     use crate::value::{HashTableTest, LispHashTable};
-    for generational in [true] {
+    for _generational in [true] {
         for claims in [false, true] {
             let mut heap = heap_with_hash_claims(claims);
             // SAFETY: serial fixture heap; the caller holds the only heap view and no

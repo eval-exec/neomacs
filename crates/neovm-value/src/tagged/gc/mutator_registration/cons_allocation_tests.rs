@@ -991,7 +991,7 @@ fn two_owner_cons_allocator_stress<K, W>(
 
 fn cons_without_catalog_refuses_before_charging_or_producing_a_root<K, W>(
     roots_era: &mut dyn FnMut(&mut dyn for<'e> FnMut(ParallelHeapEra<'e, K>, RootsFixture)),
-    world_roots: W,
+    _world_roots: W,
 ) where
     K: EraKeeper + std::fmt::Debug,
     W: Copy
@@ -1091,7 +1091,7 @@ fn foreign_cons_operand_refuses_before_any_grant_and_correct_inputs_still_work<K
 
 fn dropping_open_cons_region_poison_retains_storage_and_refuses_publication<K, W>(
     roots_era: &mut dyn FnMut(&mut dyn for<'e> FnMut(ParallelHeapEra<'e, K>, RootsFixture)),
-    world_roots: W,
+    _world_roots: W,
 ) where
     K: EraKeeper + std::fmt::Debug,
     W: Copy
@@ -1442,7 +1442,7 @@ fn collect_waits_out_an_owner_moment_in_its_reader_scan<K, W>(
 
 fn forgotten_open_cons_run_refuses_publication_native_and_finish_without_waiting<K, W>(
     roots_era: &mut dyn FnMut(&mut dyn for<'e> FnMut(ParallelHeapEra<'e, K>, RootsFixture)),
-    world_roots: W,
+    _world_roots: W,
 ) where
     K: EraKeeper + std::fmt::Debug,
     W: Copy

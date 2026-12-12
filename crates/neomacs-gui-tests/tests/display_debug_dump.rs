@@ -10,7 +10,7 @@ use std::{fs, path::PathBuf, time::Duration};
 /// Run the fixture once on Wayland with RUST_LOG set to RUST_LOG_VALUE and
 /// return the parsed dump, its raw text and the editor's stderr.
 fn run_dump(
-    tag: &str,
+    _tag: &str,
     rust_log_value: &str,
     run_scratch: &mut Vec<neomacs_test_env::TestScratchDir>,
 ) -> (Value, String, String) {

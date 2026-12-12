@@ -4118,7 +4118,7 @@ fn buffer_text_overflow_render_request_handles_character_wrap_transition() {
     let row_limit = context.row_limit;
     let table = FaceTable::new();
     let face_resolver = FaceResolver::new(&table, 0x00ffffff, 0x000000, 14.0, None);
-    let font_metrics: Option<FontMetricsService> = None;
+    let _font_metrics: Option<FontMetricsService> = None;
     let mut cursor_info = CursorCaptureState::new();
     let mut face_ids = FrameFaceAttempt::for_test_with_next_id(1);
     context.builder.set_face_attempt(face_ids.clone());
@@ -13263,7 +13263,7 @@ fn display_replacement_row_render_reports_an_image_the_row_refuses() {
         14.0,
         Some("neo".to_string()),
     );
-    let base_face = face_resolver.default_face();
+    let _base_face = face_resolver.default_face();
     let mut font_metrics = None;
 
     let mut builder = crate::output::builder::DisplayOutputBuilder::new();
