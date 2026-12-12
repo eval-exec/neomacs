@@ -6477,6 +6477,20 @@ fn walk_lambda_formals(
     args: &[Value],
     bindings: &mut impl FormalBindings,
 ) -> Result<(), Flow> {
+    // GNU's formal loop is `for (; CONSP (syms_left); ...)` (`src/eval.c:3397`).
+    // A nil arglist never enters it, so it never loads `&optional` or `&rest`
+    // and never calls `maybe_quit`. The checks after the loop still apply:
+    // extra arguments are `wrong-number-of-arguments`. A dotted tail is not
+    // nil, so it stays on the walk and becomes `invalid-function`.
+    if arglist.is_nil() {
+        if args.is_empty() {
+            return Ok(());
+        }
+        return Err(signal(
+            LispCondition::WrongNumberOfArguments,
+            vec![fun, Value::fixnum(args.len() as i64)],
+        ));
+    }
     // Two string interns per interpreted lambda application: 423,456 of
     // them on one rust-lsp-typing capture, for two symbols whose ids are
     // fixed for the process. `cached_symbol_id!` is what the other hundred

@@ -57,4 +57,14 @@ fn funcall_of_an_interpreted_closure_returns_its_body() {
         ),
         "wrong-number-of-arguments"
     );
+    // A nil arglist skips the formal walk (`src/eval.c:3397`). A dotted
+    // arglist is not nil: the walk still reports `invalid-function`.
+    assert_eq!(
+        eval(
+            &mut ev,
+            "(condition-case err (funcall (lambda (a . b) a) 1) (error (car err)))"
+        ),
+        "invalid-function"
+    );
+    assert_eq!(eval(&mut ev, "(funcall (lambda ()))"), "nil");
 }
