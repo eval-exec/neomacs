@@ -32,7 +32,8 @@ struct StubFontDriver {
                 FrameId,
                 neovm_edit::emacs_core::display_metrics::WindowId,
                 i64,
-            ) -> Option<(u32, u64)>,
+            )
+                -> Option<neovm_eval::emacs_core::eval::font_shape::RealizedFaceRef>,
         >,
     >,
 }
@@ -53,7 +54,7 @@ impl StubFontDriver {
             FrameId,
             neovm_edit::emacs_core::display_metrics::WindowId,
             i64,
-        ) -> Option<(u32, u64)>
+        ) -> Option<neovm_eval::emacs_core::eval::font_shape::RealizedFaceRef>
         + 'static,
     ) -> Box<dyn FontDriver> {
         Box::new(Self {
@@ -91,7 +92,7 @@ impl FontDriver for StubFontDriver {
         frame_id: FrameId,
         window_id: neovm_edit::emacs_core::display_metrics::WindowId,
         lisp_pos: i64,
-    ) -> Option<(u32, u64)> {
+    ) -> Option<neovm_eval::emacs_core::eval::font_shape::RealizedFaceRef> {
         self.realized
             .as_mut()
             .and_then(|f| f(eval, frame_id, window_id, lisp_pos))
@@ -1676,7 +1677,13 @@ fn font_at_passes_the_realized_face_redisplay_sealed() {
         last_request: captured.clone(),
     }));
     eval.font_driver = Some(StubFontDriver::realized_fontset(
-        |_eval, _frame, _window, _pos| Some((7, 3)),
+        |_eval, _frame, _window, _pos| {
+            Some(neovm_eval::emacs_core::eval::font_shape::RealizedFaceRef {
+                face_id: 7,
+                epoch: 3,
+                frame_font: false,
+            })
+        },
     ));
     let buffer = eval
         .edit

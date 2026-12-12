@@ -1070,6 +1070,7 @@ fn fontset_registry_pdump_uses_symbol_identity_for_charset_repertories() {
                     })],
                 }],
                 fallback: None,
+                ascii: None,
             },
         )],
         generation: 13,

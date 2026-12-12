@@ -41139,7 +41139,7 @@ fn ligature_rule_composes_through_the_font_shape_driver() {
             _frame_id: neovm_core::window::FrameId,
             _window_id: neovm_core::window::WindowId,
             _lisp_pos: i64,
-        ) -> Option<(u32, u64)> {
+        ) -> Option<neovm_core::emacs_core::eval::font_shape::RealizedFaceRef> {
             None
         }
     }
