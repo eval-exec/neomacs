@@ -266,6 +266,31 @@ pub enum DisplayEventReply {
     Done,
 }
 
+/// Windows standard system icons recognized by GNU `w32_bitmap_icon`
+/// (`src/w32term.c`). Carried typed from Lisp decode through to Win32
+/// `LoadIconW` so invalid codes are unrepresentable (F5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WindowsStandardIcon {
+    Application,
+    Hand,
+    Question,
+    Exclamation,
+    Asterisk,
+    Winlogo,
+}
+
+/// What `icon-type` asks the native window to show.
+///
+/// X11 `nil` keeps the existing `_NET_WM_ICON` (`x_wm_set_icon_pixmap (f, 0)`
+/// returns immediately, attested on linux-gtk3) and produces no host request
+/// (`None`), so there is no `Clear` variant on any backend (F1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FrameIconRequest {
+    Default,
+    File(String),
+    WindowsStandard(WindowsStandardIcon),
+}
+
 /// A GUI frame's native-window property change from a Green worker (S3b.1
 /// class 2). The worker updates the Lisp frame model as main does; only
 /// this plain owned request crosses to the owner holding the display host,
@@ -334,6 +359,13 @@ pub enum FrameHostRequest {
         frame: u64,
         title_multibyte: bool,
         title: Vec<u8>,
+    },
+    /// `modify-frame-parameters` `icon-type`: update a top-level GUI frame's
+    /// native window icon (GNU `src/xfns.c` `x_set_icon_type`, `src/w32fns.c`
+    /// `w32_set_icon_type`, `src/nsfns.m` `ns_set_icon_type`).
+    SetIcon {
+        frame: u64,
+        icon: FrameIconRequest,
     },
     /// Resolve the host's graphical connection identity for DISPLAY (`None`:
     /// its default); a refusal of the name is the host error (S3b.3 class 3a).
@@ -418,6 +450,7 @@ impl FrameHostRequest {
             | Self::Focus { frame, .. }
             | Self::Alpha { frame, .. }
             | Self::SetTitle { frame, .. }
+            | Self::SetIcon { frame, .. }
             | Self::GeometryHints { frame, .. } => Some(*frame),
             Self::Resize(resize) | Self::FinishGuiFrameCreation(resize) => Some(resize.frame),
             Self::Realize(_)

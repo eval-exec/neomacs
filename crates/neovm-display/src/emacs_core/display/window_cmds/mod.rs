@@ -9020,6 +9020,9 @@ pub fn builtin_x_create_frame(
             primary_size,
         } => (None, defaults, primary_size),
     };
+    let has_explicit_icon_type = Value::symbol("icon-type")
+        .as_bare_symbol_id()
+        .is_some_and(|key| parsed.all.contains_key(&key));
     let needs_graphical_face_defaults = opening_claim.is_some() || need_defaults_if_not_claimed;
     let prepared = PreparedGuiFrameCreation {
         parameters,
@@ -9058,6 +9061,9 @@ pub fn builtin_x_create_frame(
         && let Some(id) = value.as_frame_id()
     {
         let frame_id = FrameId(id);
+        if has_explicit_icon_type {
+            super::frame::apply_initial_icon_type(eval, frame_id)?;
+        }
         if needs_graphical_face_defaults
             && eval.frame_manager().get(frame_id).is_some_and(|frame| {
                 frame.parent_frame.is_nil()
@@ -10621,3 +10627,7 @@ mod terminal_frame_deletion_tests;
 #[cfg(test)]
 #[path = "tests/neomacs_frame_geometry_test.rs"]
 mod neomacs_frame_geometry_tests;
+
+#[cfg(test)]
+#[path = "tests/icon_type_host_test.rs"]
+mod icon_type_host_tests;

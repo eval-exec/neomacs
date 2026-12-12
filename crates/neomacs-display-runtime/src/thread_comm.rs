@@ -416,6 +416,17 @@ pub enum LifecycleCommand {
     ResumeTty,
 }
 
+/// What GNU `icon-type` asks one native window to show.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WindowIconCommand {
+    /// The application SVG (X11/PGTK `t`, Windows/NS `nil`).
+    Default,
+    /// A resolved file path. Decode failure keeps the previous icon.
+    File(String),
+    /// Windows standard system icon (`w32_bitmap_icon`, typed end-to-end).
+    WindowsStandard(neovm_core::emacs_core::WindowsStandardIcon),
+}
+
 /// Window and chrome management commands.
 #[derive(Debug)]
 pub enum WindowCommand {
@@ -448,6 +459,12 @@ pub enum WindowCommand {
     /// Set the title for a specific GUI frame window.
     /// `frame.raw_id() == 0` also targets the adopted primary window.
     SetFrameWindowTitle { frame: FrameRef, title: String },
+    /// Apply GNU `icon-type` to one top-level window.
+    /// `frame.raw_id() == 0` is the primary window.
+    SetFrameWindowIcon {
+        frame: FrameRef,
+        icon: WindowIconCommand,
+    },
     /// Set fullscreen/maximized state for a GUI frame window.
     /// `frame.raw_id() == 0` also targets the adopted primary window.
     SetWindowFullscreen {
