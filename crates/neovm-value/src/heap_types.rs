@@ -731,6 +731,19 @@ impl LispString {
         Self::from_owned_payload(data, size, size_byte)
     }
 
+    /// Create a multibyte string from bytes the caller has PROVEN pure ASCII,
+    /// e.g. GNU `decode_coding_gap`'s gap optimization (`src/coding.c:7930-7999`).
+    ///
+    /// Pure ASCII is one character per byte, so the character count is the byte
+    /// length and the payload is never walked again to recover it. The
+    /// `debug_assert` is the check on the caller's proof.
+    pub fn from_ascii_emacs_bytes(data: Vec<u8>) -> Self {
+        debug_assert!(data.is_ascii(), "an ASCII-proven string must be pure ASCII");
+        let size = data.len();
+        let size_byte = size as i64;
+        Self::from_owned_payload(data, size, size_byte)
+    }
+
     /// Classify owned Emacs bytes as GNU `make_string` does (alloc.c:2209).
     ///
     /// Valid non-ASCII sequences select multibyte storage. ASCII-only data or
