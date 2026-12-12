@@ -19,15 +19,43 @@ fn a_goal_column_is_window_relative_and_the_walk_is_line_relative() {
         first_visible_col: 5,
         last_visible_col: 84,
     };
+    // A terminal cell is one pixel, so the measured GNU column table is the
+    // same table in pixels.
     for goal in [0, 10, 40, 79] {
-        assert_eq!(unscrolled.goal_col_in_line_space(goal), goal);
-        assert_eq!(scrolled.goal_col_in_line_space(goal), goal + 5);
+        assert_eq!(unscrolled.goal_px_in_line_space(goal, 1), goal);
+        assert_eq!(scrolled.goal_px_in_line_space(goal, 1), goal + 5);
     }
     // GNU clamps a negative COLS to the row start, not to a negative column.
-    assert_eq!(scrolled.goal_col_in_line_space(-3), 5);
+    assert_eq!(scrolled.goal_px_in_line_space(-3, 1), 5);
     // The edge is the OTHER term and is not the goal's business: a goal past
     // it stays past it, and the walk clamps.
-    assert_eq!(scrolled.goal_col_in_line_space(200), 205);
+    assert_eq!(scrolled.goal_px_in_line_space(200, 1), 205);
+    // On a GUI frame the hscroll origin is `first_visible_x` in PIXELS
+    // (src/xdisp.c:3500-3501), never a column count folded back into the goal.
+    assert_eq!(scrolled.goal_px_in_line_space(240, 24), 5 * 24 + 240);
+}
+
+/// `window_column_x` (src/indent.c:2176-2186) keeps the column fraction until
+/// its single `+ 0.5` rounding, and only the rounded pixel value reaches the
+/// walk. The table is GNU 31.1 at frame-char-width 24: a row ending at
+/// `200 + 24 = 224` pixels answers the row end for goals 9.3333, 9.5 and 9.9,
+/// and stays one glyph left for 9.0 and 9.1.
+#[test]
+fn goal_x_is_pixels_with_one_rounding_not_a_truncated_column() {
+    let w = 24;
+    let px = |col: f64| GoalX::from_canonical_column(col, w).expect("in range").px();
+    assert_eq!(px(9.0), 216);
+    assert_eq!(px(9.1), 218); // 9.1*24+0.5 = 218.9 -> 218
+    assert_eq!(px(9.3333), 224); // 224.4992 -> 224
+    assert_eq!(px(9.5), 228);
+    assert_eq!(px(9.9), 238); // 238.1 -> 238
+    // A TTY cell is 1 px: 9.9 rounds to 10, not 9.
+    assert_eq!(GoalX::from_canonical_column(9.9, 1).unwrap().px(), 10);
+    assert_eq!(GoalX::from_canonical_column(9.5, 1).unwrap().px(), 10);
+    assert_eq!(GoalX::from_canonical_column(9.4, 1).unwrap().px(), 9);
+    // Outside the C int range GNU signals args-out-of-range.
+    assert_eq!(GoalX::from_canonical_column(f64::NAN, 24), None);
+    assert_eq!(GoalX::from_canonical_column(1e12, 24), None);
 }
 
 /// GNU's WORD_WRAP goal backtrack lives in `move_it_in_display_line`

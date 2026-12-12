@@ -559,14 +559,65 @@ pub struct GuiFrameGeometryHints {
     pub height_inc: u32,
 }
 
+/// A `vertical-motion` goal already converted to window-relative pixels.
+///
+/// GNU never carries the goal as a column through the motion walk:
+///
+/// ```c
+/// /* src/indent.c:2176-2186 */
+/// static int window_column_x (struct window *w, Lisp_Object window,
+///                             double col, Lisp_Object column)
+/// {
+///   double x = col * FRAME_COLUMN_WIDTH (XFRAME (w->frame)) + 0.5;
+///   if (! (INT_MIN <= x && x <= INT_MAX))
+///     args_out_of_range (window, column);
+///   return x;
+/// }
+/// ```
+///
+/// The fraction survives until that single `+ 0.5` rounding, so
+/// `(vertical-motion (cons 12 1))` and `(vertical-motion (cons 12.11 1))` are
+/// different goals. The field is private and [`Self::from_canonical_column`]
+/// is the only constructor, so an integer-column goal cannot reappear on the
+/// motion path.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GoalX(i64);
+
+impl GoalX {
+    /// GNU `window_column_x` (`src/indent.c:2176-2186`): `col *
+    /// FRAME_COLUMN_WIDTH + 0.5`, truncated toward zero by the `int` return.
+    ///
+    /// `None` when the result is outside the C `int` range (GNU signals
+    /// `args-out-of-range`) or not finite.
+    pub fn from_canonical_column(col: f64, frame_column_width: i64) -> Option<Self> {
+        let x = col * frame_column_width as f64 + 0.5;
+        if !(f64::from(i32::MIN) <= x && x <= f64::from(i32::MAX)) {
+            return None;
+        }
+        Some(Self(x.trunc() as i64))
+    }
+
+    /// The goal's window-relative pixel x.
+    pub const fn px(self) -> i64 {
+        self.0
+    }
+}
+
 /// One measured-motion request: all coordinates are in the source buffer,
-/// except the optional GNU window-relative goal column. The display resolver
-/// owns conversion to measured rows; the evaluator/EditHost only fills it.
+/// except the optional GNU window-relative goal, already in pixels. The
+/// display resolver owns conversion to measured rows; the evaluator/EditHost
+/// only fills it.
 #[derive(Clone, Copy)]
 pub struct MotionRequest {
     pub buffer: BufferId,
     pub window: Option<WindowId>,
     pub origin: LispCharPos1,
     pub rows: i64,
-    pub goal_column: Option<i64>,
+    /// GNU `to_x`'s canonical-column term, already converted by
+    /// [`GoalX::from_canonical_column`].
+    pub goal_x: Option<GoalX>,
+    /// `FRAME_COLUMN_WIDTH` of the window's frame in pixels, 1 on a text
+    /// terminal. The goal walk needs it to place the line-number gutter
+    /// (`it.lnum_pixel_width`) in the same pixel space as the row stops.
+    pub column_width_px: i64,
 }

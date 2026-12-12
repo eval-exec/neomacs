@@ -17,7 +17,7 @@ use crate::window::display::WindowDisplayContextExt;
 use crate::window::{DisplayRowSnapshot, FrameId, WindowDisplaySnapshot, WindowId};
 use neovm_edit::buffer::{AccessibleCharRange, BufferId, LispCharPos1};
 use neovm_edit::emacs_core::display_metrics::{
-    LineWrap, MeasuredMotion, MotionEngine, MotionRequest,
+    GoalX, LineWrap, MeasuredMotion, MotionEngine, MotionRequest,
 };
 use neovm_eval::emacs_core::eval::Context;
 use neovm_value::error::{Flow, LispCondition, signal};
@@ -88,6 +88,17 @@ fn motion_window(
     };
     let leaf = eval.frame_manager().get(frame_id)?.find_window(window_id)?;
     (leaf.buffer_id() == Some(current_buffer)).then_some((frame_id, window_id))
+}
+
+/// `FRAME_COLUMN_WIDTH` of WINDOW's frame in pixels (GNU
+/// `window_column_x`, `src/indent.c:2176-2186`), 1 on a text terminal.
+pub(crate) fn frame_column_width(eval: &Context, window: WindowId) -> i64 {
+    let frames = eval.frame_manager();
+    frames
+        .find_window_frame_id(window)
+        .and_then(|frame_id| frames.get(frame_id))
+        .map(|frame| frame.char_width.max(1.0).round() as i64)
+        .unwrap_or(1)
 }
 
 /// Text rows extracted from a [`WindowDisplaySnapshot`], ordered by `row`.
@@ -515,13 +526,18 @@ pub(super) fn degraded_motion_from_rows(
     let target_idx = (origin_idx as i64)
         .saturating_add(request.rows)
         .clamp(0, last_idx as i64) as usize;
-    let target =
-        snapshot_target_pos_on_row(snapshot, rows.at(target_idx), request.goal_column, wrap)
-            .unwrap_or_else(|| {
-                request
-                    .origin
-                    .clamp(accessible.start_lisp(), accessible.end_lisp())
-            });
+    let target = snapshot_target_pos_on_row(
+        snapshot,
+        rows.at(target_idx),
+        request.goal_x,
+        request.column_width_px,
+        wrap,
+    )
+    .unwrap_or_else(|| {
+        request
+            .origin
+            .clamp(accessible.start_lisp(), accessible.end_lisp())
+    });
     let moved = if request.rows == 0 {
         0
     } else {
@@ -672,27 +688,32 @@ fn stop_after_source_anchor(
 /// newline, which sits one column past the last glyph because it draws none.
 #[derive(Clone, Copy)]
 struct RowGoalStop {
-    col: i64,
+    /// Window-relative pixel x of the stop (`DisplayPointSnapshot::x`).
     x: i64,
     pos: LispCharPos1,
 }
 
 impl RowGoalStop {
-    /// Ordering key for "the LAST stop that does not pass the goal column".
+    /// Ordering key for "the LAST stop that does not pass the goal x".
     ///
-    /// GNU's `MOVE_TO_X` walk places a glyph only while it still fits before
-    /// the goal, and backs up to `x_before_this_char` as soon as one would
-    /// pass it (src/xdisp.c:10385-10400), so the answer is the greatest stop
-    /// column that is `<= goal` -- never the nearer stop beyond it.  Measured
-    /// under GNU Emacs 31.0.90 on a 24-column window whose row starts with a
-    /// TAB: goal columns 1 through 7 all answer the TAB's own position at
-    /// column 0, and only goal 8 reaches the glyph after it.
-    fn reach_key(self, target_col: i64) -> (i64, i64, i64, i64) {
-        let reached = self.col <= target_col;
-        // Among reachable stops take the greatest column; among unreachable
-        // ones (a goal before the row's first stop) take the smallest.
-        let order = if reached { self.col } else { -self.col };
-        (i64::from(reached), order, self.x, self.pos.as_i64())
+    /// GNU's `MOVE_TO_X` walk places a glyph only while `new_x = x +
+    /// single_glyph_width` still fits before `to_x`, and backs up to
+    /// `x_before_this_char` as soon as one would pass it
+    /// (src/xdisp.c:10374-10390), so the answer is the greatest stop whose
+    /// pixel x is `<= to_x` -- never the nearer stop beyond it.  The
+    /// comparison is in PIXELS: a row can mix glyph widths (`space
+    /// :align-to`, images, variable pitch), so its integer column axis and
+    /// its pixel axis disagree.
+    ///
+    /// Measured under GNU Emacs 31.0.90 on a 24-column window whose row
+    /// starts with a TAB: goal columns 1 through 7 all answer the TAB's own
+    /// position at column 0, and only goal 8 reaches the glyph after it.
+    fn reach_key(self, target_px: i64) -> (i64, i64, i64) {
+        let reached = self.x <= target_px;
+        // Among reachable stops take the greatest x; among unreachable ones
+        // (a goal before the row's first stop) take the smallest.
+        let order = if reached { self.x } else { -self.x };
+        (i64::from(reached), order, self.pos.as_i64())
     }
 }
 
@@ -711,52 +732,57 @@ fn row_goal_stops(
         // anchor position (GNU `move_it_in_display_line_to`, src/xdisp.c:10385).
         .filter(move |point| point.role.is_goal_stop(admit_edge))
         .map(|point| RowGoalStop {
-            col: point.col,
             x: point.x,
             pos: point.buffer_pos,
         });
-    let row_end = row.end_buffer_pos.map(|pos| RowGoalStop {
-        col: row.end_col,
-        x: row.end_x,
-        pos,
-    });
+    let row_end = row
+        .end_buffer_pos
+        .map(|pos| RowGoalStop { x: row.end_x, pos });
     glyphs.chain(row_end)
 }
 
 /// The position a `(COLS . LINES)` goal lands on within one published row.
 ///
-/// `cols` stays exactly as Lisp wrote it: the snapshot's columns are
-/// WINDOW-relative (`DisplayPointSnapshot::col` is measured from the text
-/// area's left edge), which is the space GNU's goal is already expressed in.
-/// GNU has to add `it->first_visible_x` (`src/indent.c:2540`) only because its
-/// walk counts from the LINE start; the scanner in `editing/indent` does the same for
-/// the same reason (`ScreenLineExtent::goal_col_in_line_space`), and doing it
-/// here as well would apply the hscroll twice.
+/// `goal_x` is the pixel x GNU's `window_column_x` produced for the Lisp
+/// column. The snapshot's point x is WINDOW-relative (`DisplayPointSnapshot::x`
+/// is measured from the text area's left edge), which is the space GNU's goal
+/// is already expressed in. GNU has to add `it->first_visible_x`
+/// (`src/indent.c:2540`) only because its walk counts from the LINE start; the
+/// scanner in `editing/indent` does the same for the same reason
+/// (`ScreenLineExtent::goal_px_in_line_space`), and doing it here as well
+/// would apply the hscroll twice.
 fn snapshot_target_pos_on_row(
     snapshot: &WindowDisplaySnapshot,
     row: &DisplayRowSnapshot,
-    cols: Option<i64>,
+    goal_x: Option<GoalX>,
+    column_width_px: i64,
     wrap: LineWrap,
 ) -> Option<LispCharPos1> {
     // GNU `vertical-motion` (`src/indent.c:2463-2466`) adds `lnum_pixel_width`
     // to `to_x` so Lisp column 0 targets the first text column after the
-    // line-number gutter, whereas `DisplayPointSnapshot::col` includes the
-    // gutter (`it.hpos`).
-    let Some(target_col) = cols.map(|col| col.max(0).saturating_add(snapshot.line_number_cols))
-    else {
+    // line-number gutter. The published point x includes the gutter, so the
+    // target must too; `line_number_cols` is the published gutter width in
+    // columns and the frame's canonical cell is `column_width_px` pixels.
+    let Some(target_px) = goal_x.map(|goal| {
+        goal.px().max(0).saturating_add(
+            snapshot
+                .line_number_cols
+                .saturating_mul(column_width_px.max(1)),
+        )
+    }) else {
         return row.start_buffer_pos;
     };
-    let best = row_goal_stops(snapshot, row, wrap).max_by_key(|stop| stop.reach_key(target_col));
+    let best = row_goal_stops(snapshot, row, wrap).max_by_key(|stop| stop.reach_key(target_px));
     // If a leading non-gutter prefix (`line-prefix` / `wrap-prefix`) already
-    // pushed the first drawn stop strictly past `target_col` on a row with an
+    // pushed the first drawn stop strictly past `target_px` on a row with an
     // invisible/zero-glyph leading skip, GNU `move_it_in_display_line_to(...,
     // MOVE_TO_X)` stops on the prefix at `row.start_buffer_pos` before skipping
     // the leading zero-glyph character. Gate on `DisplayRowLeadingSkip::Invisible`
     // so GUI hscrolled rows (`Hscroll`) whose first visible glyph begins past
-    // `target_col` do not jump back to the hscrolled-off line start.
+    // `target_px` do not jump back to the hscrolled-off line start.
     if row.leading_skip == crate::window::DisplayRowLeadingSkip::Invisible
         && let Some(best) = best
-        && best.col > target_col
+        && best.x > target_px
         && let Some(row_start) = row.start_buffer_pos
     {
         return Some(row_start);
@@ -1104,7 +1130,7 @@ fn motion_parameters_opt_wrap(
     // row request has no goal-column walk and only resolves wrapping lazily if
     // the origin falls in an unannotated inter-row gap.
     let wrap = request
-        .goal_column
+        .goal_x
         .map(|_| resolve_window_line_wrap(eval, request));
     Some((
         eval.edit
@@ -1138,8 +1164,7 @@ fn integer_eob_overlay_motion(
 
     // A goal-column walk has a separate GNU traversal phase; this extent
     // certifies the integer-LINES walk only.
-    if request.rows <= 0 || request.goal_column.is_some() || anchor_row.end_buffer_pos != Some(end)
-    {
+    if request.rows <= 0 || request.goal_x.is_some() || anchor_row.end_buffer_pos != Some(end) {
         return None;
     }
     let extent = match snapshot.eob_overlay_motion {
@@ -1416,7 +1441,7 @@ fn vertical_motion_on_rows_opt_wrap(
     } else {
         target_idx as i64 - current_idx as i64
     };
-    if request.goal_column.is_some() && !snapshot.row_has_points(rows.at(target_idx).row) {
+    if request.goal_x.is_some() && !snapshot.row_has_points(rows.at(target_idx).row) {
         let Some(viewport_anchor) = rows.first().and_then(|r| r.start_buffer_pos) else {
             return RowMotion::NeedsPoints;
         };
@@ -1437,9 +1462,13 @@ fn vertical_motion_on_rows_opt_wrap(
             source_floor: source_floor.and_then(|(idx, pos)| (idx == target_idx).then_some(pos)),
         };
     }
-    let Some(mut target) =
-        snapshot_target_pos_on_row(snapshot, rows.at(target_idx), request.goal_column, wrap)
-    else {
+    let Some(mut target) = snapshot_target_pos_on_row(
+        snapshot,
+        rows.at(target_idx),
+        request.goal_x,
+        request.column_width_px,
+        wrap,
+    ) else {
         return RowMotion::NeedsMoreRows;
     };
     if let Some((row_idx, source_pos)) = source_floor
@@ -1496,7 +1525,8 @@ fn resolve_goal_column_on_target_row(
         if !snap.content_kind.has_points() || snap.line_number_cols != expected_line_number_cols {
             return None;
         }
-        let mut pos = snapshot_target_pos_on_row(snap, row, request.goal_column, wrap)?;
+        let mut pos =
+            snapshot_target_pos_on_row(snap, row, request.goal_x, request.column_width_px, wrap)?;
         if let Some(floor) = source_floor {
             pos = pos.max(floor);
         }

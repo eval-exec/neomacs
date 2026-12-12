@@ -14,7 +14,7 @@ use crate::buffer::{
 };
 use crate::buffer::{BufferId, LispCharPos1};
 use crate::emacs_core::display_metrics::{
-    InvisibleRunContext, LineWrap, MotionEngine, WindowGeometry, line_number_digit_width,
+    GoalX, InvisibleRunContext, LineWrap, MotionEngine, WindowGeometry, line_number_digit_width,
 };
 use crate::emacs_core::edit_host::{EditHost, EditVariableRead};
 use crate::emacs_core::word_wrap::{WordWrapDirection, WordWrapOpportunity, WordWrapPolicy};
@@ -406,7 +406,7 @@ impl ScreenLineExtent {
     /// it.first_visible_x` from `:2321`).
     ///
     /// `vertical-motion`'s `(COLS . LINES)` goal is WINDOW-relative and the
-    /// scanner counts LINE-relative columns, so the goal has to be moved into
+    /// scanner counts LINE-relative pixels, so the goal has to be moved into
     /// the walk's space before it can be compared with anything.  The
     /// docstring says so outright: "If the line is scrolled horizontally, COLS
     /// is interpreted visually, i.e., as addition to the columns of text
@@ -417,10 +417,11 @@ impl ScreenLineExtent {
     /// the goals 0, 10, 40 and 79 answer 207, 217, 247 and 286 -- every one
     /// `line-start + hscroll + goal` -- and goals past the edge saturate at
     /// 286, which is `line-start + hscroll + 79`, the OTHER term.
-    fn goal_col_in_line_space(self, goal: i64) -> i64 {
+    fn goal_px_in_line_space(self, goal_px: i64, column_width_px: i64) -> i64 {
         i64::try_from(self.first_visible_col)
             .unwrap_or(i64::MAX)
-            .saturating_add(goal.max(0))
+            .saturating_mul(column_width_px)
+            .saturating_add(goal_px.max(0))
     }
 }
 
@@ -1018,16 +1019,17 @@ pub fn vertical_motion<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult 
     expect_args_range("vertical-motion", &args, 1, 3)?;
     // First arg can be LINES (integer) or (COLS . LINES) cons pair.
     // When (COLS . LINES), move LINES then position at column COLS.
-    let (cols, lines): (Option<i64>, i64) = match args[0].kind() {
+    // The car stays a double until `GoalX::from_canonical_column` performs
+    // GNU's single `+ 0.5` rounding: a float COLS carries a sub-column pixel
+    // target that an integer column cannot represent.
+    let (goal_cols, lines): (Option<f64>, i64) = match args[0].kind() {
         ValueKind::Fixnum(n) => (None, n),
         ValueKind::Cons => {
             let car = args[0].cons_car();
             let cdr = args[0].cons_cdr();
-            let cols_val = match car.kind() {
-                ValueKind::Fixnum(n) => Some(n),
-                ValueKind::Float => Some(car.xfloat() as i64),
-                _ => None,
-            };
+            // GNU `CHECK_NUMBER (lcols)` (src/indent.c:2261-2263); bignums
+            // convert like `XFLOATINT`.
+            let cols_val = extract_number_float(&car)?;
             let lines_val = match cdr.kind() {
                 ValueKind::Fixnum(n) => n,
                 _ => {
@@ -1037,7 +1039,7 @@ pub fn vertical_motion<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult 
                     ));
                 }
             };
-            (cols_val, lines_val)
+            (Some(cols_val), lines_val)
         }
         _ => {
             return Err(signal(
@@ -1057,6 +1059,39 @@ pub fn vertical_motion<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult 
         ));
     }
 
+    let engine = host.motion_engine();
+    // GNU computes the goal in the frame's canonical pixel space with
+    // `window_column_x` (src/indent.c:2176-2186), and only inside the
+    // interactive (display iterator) arm; `--batch` ignores COLS entirely
+    // (src/indent.c:2280-2284).
+    let column_width_px = host
+        .frame_column_width(args.get(1).copied())
+        .unwrap_or(1)
+        .max(1);
+    let goal_x = match goal_cols {
+        Some(col) if engine.honors_goal_column() => Some(canonical_goal_x(
+            args.get(1).copied(),
+            args[0].cons_car(),
+            col,
+            column_width_px,
+        )?),
+        _ => None,
+    };
+    // GNU's CUR-COL is the same conversion applied to the walk's START x
+    // (src/indent.c:2300-2304). It is type-checked and range-checked here,
+    // but it cannot change the goal stop this port selects: the stop walk
+    // answers the last row stop at or before the goal, which does not depend
+    // on where the walk began. GNU uses it only to decide whether to reseat
+    // at the line start for LINES = 0, and both choices land on that same
+    // stop.
+    if engine.honors_goal_column()
+        && let Some(cur_col) = args.get(2)
+        && !cur_col.is_nil()
+    {
+        let col = extract_number_float(cur_col)?;
+        canonical_goal_x(args.get(1).copied(), *cur_col, col, column_width_px)?;
+    }
+
     let Some(current_id) = host.edit_and_vars().0.buffers.current_buffer_id() else {
         return Ok(Value::fixnum(0));
     };
@@ -1073,7 +1108,7 @@ pub fn vertical_motion<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult 
         )
     };
 
-    if cols.is_none() {
+    if goal_cols.is_none() {
         let (target, moved) =
             screen_line_motion_target(host, current_id, pt, args.get(1).copied(), lines)?;
         let _ = host
@@ -1084,9 +1119,14 @@ pub fn vertical_motion<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult 
         return Ok(Value::fixnum(moved));
     }
 
-    if let Some(snapshot_motion) =
-        host.resolve_motion(current_id, args.get(1).copied(), pt_lisp, lines, cols)?
-    {
+    if let Some(snapshot_motion) = host.resolve_motion(
+        current_id,
+        args.get(1).copied(),
+        pt_lisp,
+        lines,
+        goal_x,
+        column_width_px,
+    )? {
         let target = host
             .edit_and_vars()
             .0
@@ -1104,10 +1144,9 @@ pub fn vertical_motion<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult 
 
     let extent = vertical_motion_screen_extent(host, args.get(1).copied());
     let screen_width = extent.last_visible_col;
-    let engine = host.motion_engine();
     let wrap = host.window_line_wrap(current_id, args.get(1).copied(), engine);
 
-    if lines == 0 && cols.is_none() {
+    if lines == 0 && goal_cols.is_none() {
         // Move to beginning of current screen line.
         let bol =
             current_screen_line_start_with_truncation(host, current_id, pt, screen_width, wrap)?
@@ -1159,32 +1198,31 @@ pub fn vertical_motion<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult 
         .0
         .buffers
         .goto_buffer_emacs_byte_pos(current_id, pos);
-    if let Some(target_col) = cols {
+    if let Some(goal) = goal_x {
         // GNU positions to COLS through the display engine, which needs a live
         // window with glyph matrices. The batch engine never runs that walk at
         // all -- `lcols` is consumed inside the interactive arm
         // (src/indent.c:2528-2558) -- so a batch `vertical-motion` leaves point
         // at the beginning of the line. Mirror that so display-driven Lisp such
         // as `shr-fill-line` sees GNU's line breaking.
-        if engine.honors_goal_column() {
-            // GNU `move_it_in_display_line (&it, ZV, first_x + to_x,
-            // MOVE_TO_X)` (src/indent.c:2540).  The walk below counts columns
-            // from the LINE start, so the window-relative goal has to be moved
-            // into that space; see `ScreenLineExtent::goal_col_in_line_space`.
-            let target = goal_column_target_on_screen_line(
-                host,
-                current_id,
-                pos,
-                screen_width,
-                wrap,
-                extent.goal_col_in_line_space(target_col),
-            )?;
-            let _ = host
-                .edit_and_vars()
-                .0
-                .buffers
-                .goto_buffer_emacs_byte_pos(current_id, target);
-        }
+        // GNU `move_it_in_display_line (&it, ZV, first_x + to_x, MOVE_TO_X)`
+        // (src/indent.c:2540).  The walk below counts pixels from the LINE
+        // start, so the window-relative goal plus the hscroll origin is the
+        // target; see `ScreenLineExtent::goal_px_in_line_space`.
+        let target = goal_target_on_screen_line(
+            host,
+            current_id,
+            pos,
+            screen_width,
+            wrap,
+            extent.goal_px_in_line_space(goal.px(), column_width_px),
+            column_width_px,
+        )?;
+        let _ = host
+            .edit_and_vars()
+            .0
+            .buffers
+            .goto_buffer_emacs_byte_pos(current_id, target);
     }
     Ok(Value::fixnum(moved))
 }
@@ -1192,8 +1230,8 @@ pub fn vertical_motion<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult 
 /// GNU `move_it_in_display_line (&it, ZV, first_x + to_x, MOVE_TO_X)`
 /// (src/indent.c:2540) over one screen row, for the fallback scanner.
 ///
-/// The walk stops at the LAST position on the row whose display column does
-/// not pass the goal, and never leaves the row: GNU's
+/// The walk stops at the LAST position on the row whose pixel x does not pass
+/// the goal, and never leaves the row: GNU's
 /// `move_it_in_display_line_to` also stops where the display line itself ends
 /// (`it->last_visible_x`), so a goal past everything the row draws answers the
 /// row's end rather than running on into the next one.
@@ -1209,13 +1247,14 @@ pub fn vertical_motion<H: EditHost>(host: &mut H, args: &[Value]) -> EvalResult 
 /// That last case is why `move-to-column` cannot stand in here: GNU stops
 /// BEFORE the glyph that would pass the goal, while `move-to-column` moves
 /// past a TAB to the column where it ends.
-fn goal_column_target_on_screen_line<H: EditHost>(
+fn goal_target_on_screen_line<H: EditHost>(
     host: &mut H,
     buffer_id: BufferId,
     row_start: EmacsBytePos,
     screen_width: usize,
     wrap: LineWrap,
-    goal_col: i64,
+    goal_px: i64,
+    column_width_px: i64,
 ) -> Result<EmacsBytePos, Flow> {
     let point_max = match host.edit_and_vars().0.buffers.get(buffer_id) {
         Some(buf) => buf.accessible_emacs_byte_region().end(),
@@ -1224,10 +1263,17 @@ fn goal_column_target_on_screen_line<H: EditHost>(
     // Where this row ends, and WHY -- the reason decides whether the boundary
     // is itself a stop on this row.
     let row_end = next_screen_line_start_from(host, buffer_id, row_start, screen_width, wrap)?;
-    let goal = goal_col.max(0) as usize;
+    let goal_px = goal_px.max(0);
     let stop_cache = DisplayStopCache::new();
     let mut scan = row_start;
     let mut column = 0usize;
+    // Pixel x of the scan, in the same line-relative space as `goal_px`.
+    // GNU's `move_it_in_display_line_to` compares `new_x > to_x` with
+    // `new_x = x + single_glyph_width` (src/xdisp.c:10374-10390); this
+    // scanner's canonical-cell projection of a glyph is `width *
+    // FRAME_COLUMN_WIDTH`, which is exact for a monospace grid (a TTY, where
+    // the width is 1) and for ordinary text on a GUI frame.
+    let mut x_px = 0i64;
     let mut reached = row_start;
 
     while scan < point_max {
@@ -1242,7 +1288,7 @@ fn goal_column_target_on_screen_line<H: EditHost>(
             // reach here: its boundary is past the newline it skipped to, or
             // at `point_max`, and the walk below stops at the window edge
             // first.
-            if step.end == ScreenLineEnd::Edge && column <= goal {
+            if step.end == ScreenLineEnd::Edge && x_px <= goal_px {
                 reached = scan;
             }
             break;
@@ -1251,7 +1297,7 @@ fn goal_column_target_on_screen_line<H: EditHost>(
         if column > screen_width {
             break;
         }
-        if column <= goal {
+        if x_px <= goal_px {
             reached = scan;
         } else {
             break;
@@ -1266,6 +1312,7 @@ fn goal_column_target_on_screen_line<H: EditHost>(
         }
         scan = EmacsBytePos::new(advance.next_byte);
         column = column.saturating_add(advance.width);
+        x_px = x_px.saturating_add((advance.width as i64).saturating_mul(column_width_px.max(1)));
     }
     // The row has one more stop than it has glyphs when the BUFFER is what
     // ended it.  GNU's walk tests `get_next_display_element` -- "Stop when ZV
@@ -1288,10 +1335,50 @@ fn goal_column_target_on_screen_line<H: EditHost>(
     //   len 79   goal 78 -> 79   goal 79..200 -> 80   (80 is ZV)
     //   len 80   goal 78 -> 79   goal 79..200 -> 80   (the row was CLIPPED, so
     //                                                  its ZV is not on it)
-    if scan >= point_max && column <= screen_width && column <= goal {
+    if scan >= point_max && column <= screen_width && x_px <= goal_px {
         reached = scan;
     }
     Ok(reached)
+}
+
+/// Extract a `NUMBERP` argument as `f64`, including bignums.
+///
+/// GNU `extract_float` (`src/floatfns.c:77-81`) is `CHECK_NUMBER` followed by
+/// `XFLOATINT`; the bignum conversion is the documented precision-loss path.
+fn extract_number_float(value: &Value) -> Result<f64, Flow> {
+    use malachite::base::num::conversion::traits::RoundingFrom;
+    use malachite::base::rounding_modes::RoundingMode;
+    match value.kind() {
+        ValueKind::Fixnum(n) => Ok(n as f64),
+        ValueKind::Float => Ok(value.xfloat()),
+        ValueKind::Veclike(VecLikeType::Bignum) => Ok(f64::rounding_from(
+            value.as_bignum().expect("bignum value"),
+            RoundingMode::Nearest,
+        )
+        .0),
+        _ => Err(signal(
+            LispCondition::WrongTypeArgument,
+            vec![Value::symbol("numberp"), *value],
+        )),
+    }
+}
+
+/// Build GNU's pixel goal for one Lisp column value.
+///
+/// `window_column_x` signals `args-out-of-range` with `(WINDOW COLUMN)` when
+/// the pixel result leaves the C `int` range (`src/indent.c:2181-2183`).
+fn canonical_goal_x(
+    window: Option<Value>,
+    column: Value,
+    col: f64,
+    column_width_px: i64,
+) -> Result<GoalX, Flow> {
+    GoalX::from_canonical_column(col, column_width_px).ok_or_else(|| {
+        signal(
+            LispCondition::ArgsOutOfRange,
+            vec![window.unwrap_or(Value::NIL), column],
+        )
+    })
 }
 
 /// Result of a display-property-aware screen-line scan.
@@ -1329,9 +1416,17 @@ pub fn screen_line_motion_target<H: EditHost>(
         buf.emacs_byte_pos_to_lisp_char_pos(point)
     };
 
-    if let Some(snapshot_motion) =
-        host.resolve_motion(current_buffer, window, point_lisp, lines, None)?
-    {
+    // No goal column here, so the frame's canonical cell width is only carried
+    // through; the resolver never reads it without a goal.
+    let column_width_px = host.frame_column_width(window).unwrap_or(1).max(1);
+    if let Some(snapshot_motion) = host.resolve_motion(
+        current_buffer,
+        window,
+        point_lisp,
+        lines,
+        None,
+        column_width_px,
+    )? {
         let target = host
             .edit_and_vars()
             .0

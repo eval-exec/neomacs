@@ -1098,7 +1098,8 @@ fn plan_scroll(
                 window: Some(window_id),
                 origin: start,
                 rows: row_delta,
-                goal_column: None,
+                goal_x: None,
+                column_width_px: super::frame_column_width(eval, window_id),
             };
             let settled_from_snapshot = if row_delta >= 0 {
                 motion_parameters(eval, request).and_then(|(params_accessible, wrap)| {

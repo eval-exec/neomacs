@@ -27,7 +27,7 @@ use neovm_edit::buffer::{
 };
 use neovm_edit::emacs_core::bookmark::BookmarkManager;
 use neovm_edit::emacs_core::display_metrics::{
-    InvisibleRunContext, LineNumberDisplayTarget, LineWrap, MeasuredMotion, MotionEngine,
+    GoalX, InvisibleRunContext, LineNumberDisplayTarget, LineWrap, MeasuredMotion, MotionEngine,
     MotionRequest, WindowGeometry,
 };
 use neovm_edit::emacs_core::edit_host::EditHost;
@@ -546,7 +546,8 @@ impl EditHost for Context {
         window: Option<Value>,
         origin: LispCharPos1,
         rows: i64,
-        goal_column: Option<i64>,
+        goal_x: Option<GoalX>,
+        column_width_px: i64,
     ) -> Result<Option<MeasuredMotion>, Flow> {
         super::display_query_hooks::resolve_motion(
             self,
@@ -557,9 +558,21 @@ impl EditHost for Context {
                     .map(neovm_edit::emacs_core::display_metrics::WindowId),
                 origin,
                 rows,
-                goal_column,
+                goal_x,
+                column_width_px,
             },
         )
+    }
+
+    fn frame_column_width(&mut self, window: Option<Value>) -> Option<i64> {
+        let frame_id = match window.and_then(|value| value.as_window_id()) {
+            Some(window_id) => self.frames.find_window_frame_id(
+                neovm_edit::emacs_core::display_metrics::WindowId(window_id),
+            )?,
+            None => self.frames.selected_frame()?.id,
+        };
+        let frame = self.frames.get(frame_id)?;
+        Some(frame.char_width.max(1.0).round() as i64)
     }
 
     fn window_line_wrap(

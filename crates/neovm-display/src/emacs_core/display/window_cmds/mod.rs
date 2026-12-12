@@ -27,7 +27,7 @@ use crate::window::{
 };
 use neomacs_display_protocol::TransitionDirection;
 use neovm_edit::buffer::{BufferId, BufferManager, EmacsBytePos, LispCharPos1};
-use neovm_edit::emacs_core::display_metrics::{LineWrap, MotionEngine};
+use neovm_edit::emacs_core::display_metrics::{GoalX, LineWrap, MotionEngine};
 use neovm_eval::emacs_core::eval::VariableView;
 use neovm_eval::emacs_core::eval::data::minibuffer::MinibufferManager;
 use neovm_eval::emacs_core::eval::data::minibuffer_entry::MinibufferManagerExt;
@@ -7595,12 +7595,24 @@ fn screen_line_motion_with_goal_column_and_viewport(
         }
         None => return Ok((origin, None)),
     };
+    // GNU `window_scroll_line_based` passes the saved `hpos` as an integer
+    // column through `Fvertical_motion` (`src/window.c:6870-6874`), which
+    // converts it with `window_column_x` (src/indent.c:2176-2186) exactly as
+    // it converts a Lisp COLS argument.
+    let column_width_px = crate::emacs_core::xdisp::motion::frame_column_width(eval, wid);
+    let goal_x = GoalX::from_canonical_column(hpos as f64, column_width_px).ok_or_else(|| {
+        signal(
+            LispCondition::ArgsOutOfRange,
+            vec![Value::make_window(wid.0), Value::fixnum(hpos)],
+        )
+    })?;
     let request = neovm_edit::emacs_core::display_metrics::MotionRequest {
         buffer: buffer_id,
         window: Some(wid),
         origin: origin_lisp,
         rows: vpos,
-        goal_column: Some(hpos),
+        goal_x: Some(goal_x),
+        column_width_px,
     };
     if let Some(snap) = plan_snapshot
         && let Some(motion) =
@@ -7886,7 +7898,10 @@ fn plan_scroll_by_screen_lines(
                         window: Some(wid),
                         origin,
                         rows: lines,
-                        goal_column: None,
+                        goal_x: None,
+                        column_width_px: crate::emacs_core::xdisp::motion::frame_column_width(
+                            eval, wid,
+                        ),
                     },
                 )?;
                 eval.edit
@@ -7930,7 +7945,10 @@ fn plan_scroll_by_screen_lines(
                     window: Some(wid),
                     origin: origin_lisp,
                     rows: lines,
-                    goal_column: None,
+                    goal_x: None,
+                    column_width_px: crate::emacs_core::xdisp::motion::frame_column_width(
+                        eval, wid,
+                    ),
                 },
             )?
         } else {
@@ -8081,7 +8099,9 @@ fn plan_scroll_by_screen_lines(
                                 window: Some(wid),
                                 origin: pos_lisp,
                                 rows: visible_height,
-                                goal_column: None,
+                                goal_x: None,
+                                column_width_px:
+                                    crate::emacs_core::xdisp::motion::frame_column_width(eval, wid),
                             },
                         )?
                     } else {
