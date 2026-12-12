@@ -191,13 +191,16 @@ struct CellAssertionPin {
 /// oracles (TTY hscroll display spec, non-displayed buffer goal, CUR-COL)
 /// (`LispOracleOrProperty`):
 /// `min_total = 1221, min_text_and_cells = 1004, text_and_face = 2, text_only = 215, blocked_chrome_divergence = 0`.
+/// After adding the H1 reset oracle `issue_140_tty_hscroll_reset2_matches_gnu`
+/// (`LispOracleOrProperty`):
+/// `min_total = 1222, min_text_and_cells = 1004, text_and_face = 2, text_only = 216, blocked_chrome_divergence = 0`.
 const CELL_ASSERTION_PINS: &[(&str, CellAssertionPin)] = &[(
     "neomacs-tui-tests",
     CellAssertionPin {
-        min_total: 1221,
+        min_total: 1222,
         min_text_and_cells: 1004,
         text_and_face: 2,
-        text_only: 215,
+        text_only: 216,
         blocked_chrome_divergence: 0,
     },
 )];
@@ -264,6 +267,12 @@ const NON_CELL_ALLOWLIST: &[NonCellAllowance] = &[
         test: "issue_140_tty_cur_col_starts_the_goal_walk",
         kind: NonCellAssertionKind::LispOracleOrProperty,
         reason: "paired GNU 31.1 CUR-COL walk-start vertical-motion oracle (#985 F6)",
+    },
+    NonCellAllowance {
+        file: "tests/issue_140_hscroll.rs",
+        test: "issue_140_tty_hscroll_reset2_matches_gnu",
+        kind: NonCellAssertionKind::LispOracleOrProperty,
+        reason: "paired GNU 31.1 manual-hscroll-survives-point-motion oracle (H1 reset2)",
     },
     NonCellAllowance {
         file: "tests/after_string_motion_parity.rs",

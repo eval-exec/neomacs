@@ -433,3 +433,57 @@ fn issue_140_tty_cur_col_starts_the_goal_walk() {
     assert_eq!(g[0], 10, "[F6] GNU's CUR-COL answer changed");
     assert_eq!(n, g, "[F6] CUR-COL start-x semantics must match GNU");
 }
+
+/// H1 reset semantics (lead's `hscroll-reset2` probe): with a manual
+/// `set-window-hscroll 2` on an `:align-to`-stretched short line, moving
+/// point with C-e, `vertical-motion`, `forward-line` or C-n must leave the
+/// same `window-hscroll`, point and window x as GNU. The default
+/// `auto-hscroll-mode` t never takes GNU's current-line reset branch, so
+/// the explicit hscroll survives (xdisp.c:16745-16770, 3074).
+#[test]
+fn issue_140_tty_hscroll_reset2_matches_gnu() {
+    let (mut gnu, mut neo) = boot_pair("");
+    resize_both(&mut gnu, &mut neo, 40, 160);
+    read_both(&mut gnu, &mut neo, Duration::from_millis(700));
+    for (tag, action) in [
+        ("eol", "(goto-char (point-min)) (end-of-line)"),
+        ("vm", "(vertical-motion (cons 4 1))"),
+        ("forward-line", "(forward-line 1)"),
+        (
+            "c-n",
+            "(setq temporary-goal-column nil) (call-interactively #'next-line)",
+        ),
+    ] {
+        let expr = format!(
+            "(progn \
+             (switch-to-buffer (get-buffer-create \"*hspx-r2-{tag}*\")) \
+             (erase-buffer) (fundamental-mode) (setq truncate-lines nil) \
+             (insert \"aa b\\nccccd\\n\") \
+             (let ((align (+ (* 10 (frame-char-width)) 1))) \
+               (let ((o1 (make-overlay 3 4)) (o2 (make-overlay 6 10))) \
+                 (overlay-put o1 'evaporate t) \
+                 (overlay-put o1 'display (list 'space :align-to (list align))) \
+                 (overlay-put o2 'evaporate t) \
+                 (overlay-put o2 'display (list 'space :align-to (list align))))) \
+             (goto-char (point-min)) \
+             (redisplay t) (sit-for 0.1) (redisplay t) \
+             (set-window-hscroll nil 2) (redisplay t) (sit-for 0.1) \
+             {action} \
+             (redisplay t) (sit-for 0.1) (redisplay t) \
+             (let ((vals (delq nil (list (window-hscroll) (point) \
+                                         (car (posn-x-y (posn-at-point))))))) \
+               (switch-to-buffer (get-buffer-create \"*hspx-out*\")) \
+               (erase-buffer) \
+               (insert (format \"HSPX=%s\" \
+                               (mapconcat #'number-to-string vals \",\"))) \
+               (goto-char (point-min)) (redisplay t)))"
+        );
+        let (g, n) = eval_marker_ints(&mut gnu, &mut neo, &expr);
+        eprintln!("issue#140 [reset2/{tag}] GNU {g:?}  NEO {n:?}");
+        assert!(!g.is_empty(), "[reset2/{tag}] GNU emitted no values");
+        assert_eq!(
+            n, g,
+            "[reset2/{tag}] manual hscroll must survive point motion like GNU"
+        );
+    }
+}
