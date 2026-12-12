@@ -7,10 +7,11 @@
 //! name, arity and module_path are unchanged (the declaration site stays in
 //! `subrs/mod.rs`).
 
+use crate::emacs_core::eval::Context;
 use crate::emacs_core::format::{
     current_unix_timestamp, format_time, require_string, unix_to_broken_down,
 };
-use crate::emacs_core::timefns::zone_offset_name_for_time;
+use crate::emacs_core::timefns::{decode_zone_abbreviation, zone_offset_name_for_time};
 use neovm_value::error::{EvalResult, LispCondition, expect_min_args, signal};
 use neovm_value::value::*;
 
@@ -26,8 +27,12 @@ use neovm_value::value::*;
 /// `%P` am/pm, `%n` newline, `%t` tab, `%%` literal `%`.
 ///
 /// If TIME is nil, uses current system time.  ZONE follows GNU Emacs
-/// `format-time-string`.
-pub(crate) fn builtin_format_time_string(args: Vec<Value>) -> EvalResult {
+/// `format-time-string`. The `%Z` abbreviation reaches the format decoded
+/// with `locale-coding-system` (`src/timefns.c:1411`).
+pub(crate) fn builtin_format_time_string_in_context(
+    ctx: &mut Context,
+    args: Vec<Value>,
+) -> EvalResult {
     expect_min_args("format-time-string", &args, 1)?;
     if args.len() > 3 {
         return Err(signal(
@@ -52,7 +57,12 @@ pub(crate) fn builtin_format_time_string(args: Vec<Value>) -> EvalResult {
         (current_unix_timestamp(), 0)
     };
 
-    let (offset_secs, zone_name) = zone_offset_name_for_time(args.get(2), timestamp)?;
+    let (offset_secs, abbreviation) = zone_offset_name_for_time(args.get(2), timestamp)?;
+    let decoded = decode_zone_abbreviation(ctx, &abbreviation)?;
+    let zone_name = decoded
+        .as_lisp_string()
+        .map(|name| neovm_value::emacs_char::to_utf8_lossy(name.as_bytes()))
+        .unwrap_or_default();
     let tm = unix_to_broken_down(timestamp.saturating_add(offset_secs));
     let formatted = format_time(&format_str, &tm, timestamp, offset_secs, &zone_name, nanos);
     Ok(Value::string(formatted))

@@ -352,6 +352,57 @@ fn numeric_zone_abbrev(offset: i64) -> String {
     }
     buf
 }
+/// Raw bytes of a zone abbreviation as the platform C library reports it for
+/// `%Z`: GNU's `strftime` output before `format_time_string` decodes it with
+/// `locale-coding-system` (`src/timefns.c:1411`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ZoneAbbreviation(Vec<u8>);
+
+impl ZoneAbbreviation {
+    /// The undecoded bytes.
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.0
+    }
+
+    /// Whether the platform reported no name.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+impl From<Vec<u8>> for ZoneAbbreviation {
+    fn from(bytes: Vec<u8>) -> Self {
+        Self(bytes)
+    }
+}
+
+impl From<&[u8]> for ZoneAbbreviation {
+    fn from(bytes: &[u8]) -> Self {
+        Self(bytes.to_vec())
+    }
+}
+
+impl From<String> for ZoneAbbreviation {
+    fn from(text: String) -> Self {
+        Self(text.into_bytes())
+    }
+}
+
+impl From<&str> for ZoneAbbreviation {
+    fn from(text: &str) -> Self {
+        Self(text.as_bytes().to_vec())
+    }
+}
+
+/// The zone abbreviation as Lisp sees it: GNU decodes the `strftime` bytes
+/// with `locale-coding-system` (`format_time_string`, `src/timefns.c:1411`).
+#[doc(hidden)]
+pub fn decode_zone_abbreviation(
+    eval: &mut Context,
+    abbreviation: &ZoneAbbreviation,
+) -> Result<Value, Flow> {
+    neovm_text::encoding::decode_system_message_in_context(eval, abbreviation.as_bytes())
+}
 /// Build the POSIX TZ string GNU's `tzlookup` hands to libc `tzalloc` for an
 /// explicit integer ZONE (`src/timefns.c:277`). The bracketed part is the
 /// numeric abbreviation `<+HH[MM[SS]]>`; the body is always `HH:MM:SS`. Note the
@@ -402,10 +453,10 @@ fn tz_string_for_named_offset(offset: i64, name: &str) -> String {
     format!("<{}>{}{}:{:02}:{:02}", name, body_sign, hour, min, sec)
 }
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-fn local_offset_name_at_epoch(epoch_secs: i64) -> (i64, String) {
+fn local_offset_name_at_epoch(epoch_secs: i64) -> (i64, ZoneAbbreviation) {
     match LocalZone::resolve_local(epoch_secs) {
         Ok(instant) => (instant.utcoff, instant.zone_name),
-        Err(_) => (0, "UTC".to_string()),
+        Err(_) => (0, ZoneAbbreviation::from("UTC")),
     }
 }
 fn local_decoded_time_at_epoch(epoch_secs: i64) -> Result<ZonedDecodedTime, Flow> {
@@ -564,7 +615,7 @@ fn effective_zone_rule(zone: Option<&Value>) -> Result<ZoneRule, Flow> {
     }
 }
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-fn zone_rule_to_offset_name(rule: &ZoneRule, epoch_secs: i64) -> (i64, String) {
+fn zone_rule_to_offset_name(rule: &ZoneRule, epoch_secs: i64) -> (i64, ZoneAbbreviation) {
     match rule {
         ZoneRule::Local => {
             let _guard = LocalTzReadGuard::new();
@@ -575,13 +626,13 @@ fn zone_rule_to_offset_name(rule: &ZoneRule, epoch_secs: i64) -> (i64, String) {
         ZoneRule::FixedOffset(offset) => {
             match LocalZone::resolve_fixed_offset(*offset, None, epoch_secs) {
                 Ok(instant) => (instant.utcoff, instant.zone_name),
-                Err(_) => (0, numeric_zone_abbrev(0)),
+                Err(_) => (0, ZoneAbbreviation::from(numeric_zone_abbrev(0))),
             }
         }
         ZoneRule::FixedNamedOffset(offset, name) => {
             match LocalZone::resolve_fixed_offset(*offset, Some(name), epoch_secs) {
                 Ok(instant) => (instant.utcoff, instant.zone_name),
-                Err(_) => (0, numeric_zone_abbrev(0)),
+                Err(_) => (0, ZoneAbbreviation::from(numeric_zone_abbrev(0))),
             }
         }
         ZoneRule::TzString(spec) => {
@@ -593,7 +644,7 @@ fn zone_rule_to_offset_name(rule: &ZoneRule, epoch_secs: i64) -> (i64, String) {
 pub fn zone_offset_name_for_time(
     zone: Option<&Value>,
     epoch_secs: i64,
-) -> Result<(i64, String), Flow> {
+) -> Result<(i64, ZoneAbbreviation), Flow> {
     let rule = effective_zone_rule(zone)?;
     Ok(zone_rule_to_offset_name(&rule, epoch_secs))
 }
@@ -934,9 +985,19 @@ pub(crate) fn builtin_current_time_string(args: Vec<Value>) -> EvalResult {
     Ok(Value::string(s))
 }
 /// `(current-time-zone &optional TIME ZONE)` -> `(OFFSET NAME)`.
+///
+/// The name is `format_time_string ("%Z", ...)`: the platform's abbreviation
+/// decoded with `locale-coding-system` (`src/timefns.c:1411`). GNU
+/// `Fcurrent_time_zone` (`src/timefns.c:1935-1957`): when the zone name comes
+/// back empty (e.g. an invalid/too-short abbreviation, or a malformed POSIX
+/// TZ string that libc rejects to UTC), substitute the numeric `+HH[MM[SS]]`
+/// abbreviation rather than reporting an empty string.
 #[doc(hidden)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn builtin_current_time_zone(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_current_time_zone_in_context(
+    eval: &mut Context,
+    args: Vec<Value>,
+) -> EvalResult {
     expect_min_max_args("current-time-zone", &args, 0, 2)?;
     let tm = if args.is_empty() || args[0].is_nil() {
         TimeMicros::now()
@@ -946,20 +1007,20 @@ pub(crate) fn builtin_current_time_zone(args: Vec<Value>) -> EvalResult {
 
     let rule = effective_zone_rule(args.get(1))?;
 
-    let (offset, name) = zone_rule_to_offset_name(&rule, tm.secs);
-    // GNU `Fcurrent_time_zone` (`src/timefns.c:1935`): when the zone name comes
-    // back empty (e.g. an invalid/too-short abbreviation, or a malformed POSIX
-    // TZ string that libc rejects to UTC), substitute the numeric `+HH[MM[SS]]`
-    // abbreviation rather than reporting an empty string.
-    let name = if name.is_empty() {
-        numeric_zone_abbrev(offset)
-    } else {
-        name
-    };
-    Ok(Value::list(vec![
-        Value::fixnum(offset),
-        Value::string(name),
-    ]))
+    let (offset, abbreviation) = zone_rule_to_offset_name(&rule, tm.secs);
+    let name = decode_zone_abbreviation(eval, &abbreviation)?;
+    let empty = name.as_lisp_string().is_none_or(|name| name.schars() == 0);
+    if empty {
+        // GNU's `make_string` (src/timefns.c:1954) is unibyte, where the
+        // decoded `%Z` above is the multibyte result of a decode.
+        return Ok(Value::list(vec![
+            Value::fixnum(offset),
+            Value::heap_string(neovm_value::heap_types::LispString::from_unibyte(
+                numeric_zone_abbrev(offset).into_bytes(),
+            )),
+        ]));
+    }
+    Ok(Value::list(vec![Value::fixnum(offset), name]))
 }
 /// GNU `CHECK_CONS`: signal `(wrong-type-argument consp OBJ)` unless OBJ is a
 /// cons cell. Returns `(car, cdr)` for a valid cons.
@@ -1239,3 +1300,34 @@ pub(crate) fn builtin_set_time_zone_rule(args: Vec<Value>) -> EvalResult {
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
+#[cfg(test)]
+mod zone_abbreviation_tests {
+    use super::{ZoneAbbreviation, numeric_zone_abbrev};
+
+    #[test]
+    fn numeric_zone_abbreviations() {
+        assert_eq!(numeric_zone_abbrev(-18_000), "-05");
+        assert_eq!(numeric_zone_abbrev(-14_400), "-04");
+        assert_eq!(numeric_zone_abbrev(0), "+00");
+        assert_eq!(numeric_zone_abbrev(28_800), "+08");
+        assert_eq!(numeric_zone_abbrev(5400), "+0130");
+        assert_eq!(numeric_zone_abbrev(3661), "+010101");
+    }
+
+    #[test]
+    fn zone_abbreviation_keeps_the_platform_bytes() {
+        // The GBK bytes the official GNU 31.1 Windows binary's CRT reports
+        // for Eastern Standard Time on a zh-CN host.
+        let gbk = ZoneAbbreviation::from(vec![0xB6, 0xAB, 0xB2, 0xBF]);
+        assert_eq!(gbk.as_bytes(), [0xB6, 0xAB, 0xB2, 0xBF]);
+        assert_eq!(ZoneAbbreviation::from("EST").as_bytes(), b"EST");
+        assert_eq!(
+            ZoneAbbreviation::from(String::from("abc")).as_bytes(),
+            b"abc"
+        );
+        assert_eq!(ZoneAbbreviation::from(&b"xyz"[..]).as_bytes(), b"xyz");
+        assert!(!gbk.is_empty());
+        assert!(ZoneAbbreviation::default().is_empty());
+        assert_eq!(ZoneAbbreviation::default(), ZoneAbbreviation::from(vec![]));
+    }
+}

@@ -1,5 +1,5 @@
 use super::*;
-use crate::emacs_core::format_time_entries::builtin_format_time_string;
+use crate::emacs_core::format_time_entries::builtin_format_time_string_in_context;
 use neovm_value::value::Value;
 /// GNU 31.1's answer to FORM, saved as `tsb-NAME.expect` beside this file.
 ///
@@ -72,7 +72,7 @@ fn gnu_expectation_with_suffix(
 #[test]
 fn nul_time_zone_matches_gnu() {
     let test_spawn = crate::test_utils::CanonicalTestSpawn::new("nul_time_zone_matches_gnu");
-    let _ctx = crate::test_utils::new_context();
+    let mut _ctx = crate::test_utils::new_context();
     let expected = gnu_expectation(
         &test_spawn,
         "nul-time-zone",
@@ -83,9 +83,13 @@ fn nul_time_zone_matches_gnu() {
     let zero = Value::fixnum(0);
     let values = vec![
         builtin_decode_time(vec![zero, Value::string("UTC\0junk")]).unwrap(),
-        builtin_format_time_string(vec![Value::string("%Z %H"), zero, Value::string("EST5\0x")])
+        builtin_format_time_string_in_context(
+            &mut _ctx,
+            vec![Value::string("%Z %H"), zero, Value::string("EST5\0x")],
+        )
+        .unwrap(),
+        builtin_current_time_zone_in_context(&mut _ctx, vec![zero, Value::string("JST-9\0")])
             .unwrap(),
-        builtin_current_time_zone(vec![zero, Value::string("JST-9\0")]).unwrap(),
         builtin_decode_time(vec![
             zero,
             Value::list(vec![Value::fixnum(3600), Value::string("AB\0C")]),
@@ -113,7 +117,7 @@ fn nul_time_zone_matches_gnu() {
 fn calendar_field_overflow_matches_gnu() {
     let test_spawn =
         crate::test_utils::CanonicalTestSpawn::new("calendar_field_overflow_matches_gnu");
-    let _ctx = crate::test_utils::new_context();
+    let mut _ctx = crate::test_utils::new_context();
     let expected = gnu_expectation(
         &test_spawn,
         "calendar-field-overflow",
@@ -137,7 +141,7 @@ fn calendar_field_overflow_matches_gnu() {
 fn legacy_time_seconds_overflow_matches_gnu() {
     let test_spawn =
         crate::test_utils::CanonicalTestSpawn::new("legacy_time_seconds_overflow_matches_gnu");
-    let _ctx = crate::test_utils::new_context();
+    let mut _ctx = crate::test_utils::new_context();
     let expected = gnu_expectation(
         &test_spawn,
         "legacy-time-overflow",
@@ -161,7 +165,7 @@ fn legacy_time_seconds_overflow_matches_gnu() {
 fn encode_time_clamps_numeric_zone_like_gnu() {
     let test_spawn =
         crate::test_utils::CanonicalTestSpawn::new("encode_time_clamps_numeric_zone_like_gnu");
-    let _ctx = crate::test_utils::new_context();
+    let mut _ctx = crate::test_utils::new_context();
     let expected = gnu_expectation_for_platform(
         &test_spawn,
         "encode-numeric-zone",

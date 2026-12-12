@@ -7325,6 +7325,35 @@ pub fn builtin_encode_coding_string_in_context<H: TextHost>(
     )
 }
 
+/// GNU `code_convert_string_norecord (STRING, Vlocale_coding_system, 0)`
+/// (`src/coding.c:9656`): the decode a system message goes through where it
+/// reaches Lisp, for example the `%Z` zone abbreviation that
+/// `format_time_string` takes from `strftime` (`src/timefns.c:1411`).  The
+/// destination is a string and `last-coding-system-used` is not written.  A
+/// nil `locale-coding-system` is `no-conversion` (`src/coding.c:9586-9593`),
+/// so ASCII stays multibyte through the identity fast path and a byte above
+/// 127 stays a unibyte byte.
+#[doc(hidden)]
+pub fn decode_system_message_in_context<H: TextHost>(ctx: &mut H, bytes: &[u8]) -> EvalResult {
+    let source = Value::heap_string(neovm_value::heap_types::LispString::from_unibyte(
+        bytes.to_vec(),
+    ));
+    let coding = ctx.visible_variable_value_or_nil(intern("locale-coding-system"));
+    let coding = if coding.is_nil() {
+        Value::symbol("no-conversion")
+    } else {
+        coding
+    };
+    builtin_coding_string_in_context(
+        ctx,
+        vec![source, coding],
+        CodingDirection::Decode,
+        EncodingBoundary::CompleteText,
+        CodingEntry::CodeConvertStringNoRecord,
+        &mut CodingRun::complete_source(),
+    )
+}
+
 /// GNU ENCODE_FILE: retain the filename object when conversion is unnecessary,
 /// use the complete runtime coding engine without recording its coding result,
 /// and validate NUL only after encoding (coding.c:10454-10490).
