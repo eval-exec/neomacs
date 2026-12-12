@@ -15,7 +15,8 @@ mod window_input_ownership;
 use neovm_core::window::DisplayFrameExt;
 use neovm_core::window::DisplayFrameManagerExt;
 use window_input_ownership::{
-    resolve_window_display_source_params, resolve_window_display_source_params_legacy,
+    pending_sync_images_for_walk, resolve_window_display_source_params,
+    resolve_window_display_source_params_legacy,
 };
 
 mod mini_eob_scroll;
@@ -130,7 +131,8 @@ use crate::viewport_resolution::{
     ForwardViewportMeasurement, ModifiedBeforeStartGate, ViewportDecision,
 };
 use crate::window_layout::{
-    WindowChromeMetrics, WindowDividerLayout, WindowLayoutBox, WindowLayoutOutcome,
+    SizedChromeMetrics, UnsizableImage, WindowChromeMetrics, WindowDividerLayout, WindowLayoutBox,
+    WindowLayoutOutcome,
 };
 use neomacs_display_protocol::frame_chrome::{
     ChromeBandRequest, FrameChromeContent, FrameChromeKind as ProtocolFrameChromeKind,
@@ -171,6 +173,14 @@ const MAX_FRAME_LAYOUT_RETRIES: usize = 12;
 /// a synchronous query record `Pending` and retry after
 /// `image_host_resolve_sync`. Eight passes is the query loop's cap.
 const MAX_SYNC_IMAGE_RESOLVE_PASSES: usize = 8;
+
+/// One frame waits at most this long for every cold image together.
+/// GNU blocks inside `lookup_image` once per cache miss. A load that misses
+/// this deadline is remembered and probed with a zero wait next frame.
+const SYNC_IMAGE_FRAME_DEADLINE: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Quit is polled between slices of [`SYNC_IMAGE_FRAME_DEADLINE`].
+const SYNC_IMAGE_QUIT_POLL: std::time::Duration = std::time::Duration::from_millis(50);
 
 /// Text properties that can change row structure across a localized edit.
 ///
@@ -1008,10 +1018,15 @@ pub struct LayoutEngine {
     /// queries with evaluated Lisp conditions must never skip that walk.
     query_body_cache_state: QueryBodyCacheState,
     query_cache: query_cache::QueryCache,
-    /// Nonblocking collector for cold `Pending` images observed during
-    /// `SynchronousQuery` layout walks so `query_window_for_purpose` resolves
-    /// them outside layout via `Context::image_host_resolve_sync` and retries.
+    /// Cold `Pending` images recorded by the current walk. Redisplay sizes
+    /// the queue once after the walk returns, before the row is kept.
     pending_sync_images: crate::types::PendingSyncImageQueue,
+    /// Loads that missed [`SYNC_IMAGE_FRAME_DEADLINE`]. The next redisplay
+    /// walks again and probes them with a zero wait. A matrix replay would
+    /// never look the load up, so the placeholder would stick. A finished
+    /// load, or one this frame did not meet, is dropped so regenerated SVGs
+    /// do not accumulate.
+    timed_out_image_loads: rustc_hash::FxHashSet<neomacs_display_protocol::ImageLoadToken>,
     /// Cosmic-text font metrics service.
     ///
     /// Populated by `enable_cosmic_metrics()` at GUI startup. Left
@@ -1169,6 +1184,20 @@ pub struct LayoutEngine {
                 &mut neovm_core::emacs_core::Context,
                 &crate::display_status_line::CapturedChromeOutputs,
             ),
+        >,
+    >,
+    /// Replaces `image_host_resolve_sync_within` for one redisplay image.
+    /// Local main cannot produce a host `Flow`; tests use this to return
+    /// quit, a non-quit fault, or a timeout without sleeping.
+    #[cfg(test)]
+    sync_image_resolve_override: Option<
+        Box<
+            dyn FnMut(
+                    &neovm_core::emacs_core::image_catalog::ImageResolveRequest,
+                ) -> Result<
+                    neovm_core::emacs_core::image_catalog::ImageSyncResolution,
+                    neovm_core::Flow,
+                > + Send,
         >,
     >,
     /// Semantic per-pass records (chrome generation and row fingerprints).
@@ -1413,12 +1442,65 @@ enum RelayoutDecision {
 
 /// What to do with a frame attempt that walked a still-unsized image.
 enum PendingImageDecodeRetry {
-    /// No cold image, or the host could not size one. Keep this attempt.
+    /// No cold image left to size. Keep this attempt.
     NotNeeded,
-    /// The catalog now has a decoded or failed extent. Discard this attempt.
+    /// A batch was attempted. Walk once more so the skipped gates run
+    /// before the row is kept, whether or not the decode finished.
     Retry { pass: u8 },
-    /// Image resolution signalled. Do not publish the placeholder frame.
+    /// Quit, or `maybe_quit`, interrupted the wait. Do not publish.
     Abort,
+}
+
+enum RedisplayImageWait {
+    /// The host returned a resolution, an unhosted owner, or a host `Flow`.
+    Resolved(
+        Result<
+            Option<(
+                neovm_core::emacs_core::image_catalog::ImageSyncResolution,
+                Vec<String>,
+            )>,
+            neovm_core::Flow,
+        >,
+    ),
+    /// `maybe_quit` raised. Always deferred; never stored as a host fault.
+    Interrupt(neovm_core::Flow),
+}
+
+fn redisplay_image_flow_is_quit(
+    evaluator: &neovm_core::emacs_core::Context,
+    flow: &neovm_core::Flow,
+) -> bool {
+    match flow.kind() {
+        neovm_core::FlowRef::Signal(sig) => evaluator.signal_is_quit(sig),
+        neovm_core::FlowRef::Throw(_)
+        | neovm_core::FlowRef::ThreadBlocked(_)
+        | neovm_core::FlowRef::Shutdown(_) => false,
+    }
+}
+
+fn note_sync_image_resolution(
+    lisp_ledger: &mut RedisplayLispLedger,
+    still_timed_out: &mut rustc_hash::FxHashSet<neomacs_display_protocol::ImageLoadToken>,
+    load: neomacs_display_protocol::ImageLoadToken,
+    resolution: neovm_core::emacs_core::image_catalog::ImageSyncResolution,
+) {
+    use neovm_core::emacs_core::image_catalog::ImageSyncResolution;
+    match resolution {
+        ImageSyncResolution::Ready(_) | ImageSyncResolution::LoadFailed(_) => {
+            lisp_ledger.resolved_sync_images.insert(load);
+        }
+        ImageSyncResolution::TimedOut { .. } => {
+            lisp_ledger
+                .unsizable_sync_images
+                .insert(load, UnsizableImage::TimedOut);
+            still_timed_out.insert(load);
+        }
+        ImageSyncResolution::Unsupported => {
+            lisp_ledger
+                .unsizable_sync_images
+                .insert(load, UnsizableImage::Unsupported);
+        }
+    }
 }
 
 /// Bounded leaf-local recollection state after pre-walk Lisp (`Prepass`
@@ -1618,6 +1700,10 @@ struct RedisplayLispLedger {
     /// with their true layout extent, so only tokens NOT in this set carry a
     /// placeholder extent that must inhibit `query_cache` admission.
     resolved_sync_images: rustc_hash::FxHashSet<neomacs_display_protocol::ImageLoadToken>,
+    /// Loads that cannot be sized on this frame. A published chrome height
+    /// may include them only because the receipt names the placeholder.
+    unsizable_sync_images:
+        rustc_hash::FxHashMap<neomacs_display_protocol::ImageLoadToken, UnsizableImage>,
     /// True while this frame or synchronous query still has an image-resolve
     /// retry left. A walk that records an unattempted `Pending` image is
     /// discarded and retried after host resolution.
@@ -2306,12 +2392,14 @@ impl LayoutEngine {
         }
     }
 
-    /// Size cold images before this window's placeholder chrome is accepted.
+    /// Size every cold image once, after the frame's walks have returned.
     ///
-    /// GNU `lookup_image` (`src/image.c`) loads on the cache miss, inside the
-    /// display walk, and `display_line` then uses the decoded height. This
-    /// walk only records `Pending`. The wait runs here, after the walk has
-    /// returned its borrowed Lisp values.
+    /// GNU `lookup_image` (`src/image.c`) loads a cache miss before
+    /// `display_line` keeps the row, and `image_error` does not abort
+    /// redisplay. The walk only records `Pending`. Any newly attempted batch
+    /// forces one more walk so the gates that were skipped run before the
+    /// row is kept. A non-quit host `Flow` is logged: parking it in
+    /// `layout_flow` would make `frame_layout_attempt` drop the frame.
     fn resolve_pending_redisplay_images(
         &mut self,
         evaluator: &mut neovm_core::emacs_core::Context,
@@ -2322,10 +2410,21 @@ impl LayoutEngine {
         if !matches!(purpose, LayoutPurpose::Redisplay | LayoutPurpose::Snapshot)
             || attempt_mode != FrameAttemptMode::Converging
             || !lisp_ledger.query_pass_allows_sync_image_retry
-            || !self
-                .pending_sync_images
-                .has_any_unattempted(&lisp_ledger.attempted_sync_images)
         {
+            return PendingImageDecodeRetry::NotNeeded;
+        }
+        if !self
+            .pending_sync_images
+            .has_any_unattempted(&lisp_ledger.attempted_sync_images)
+        {
+            // This walk did not meet a cold image. Drop timeouts from a
+            // previous frame so a load that left the screen does not force a
+            // full walk forever. A publication walk in the same frame already
+            // attempted the token and must keep it for the next redisplay's
+            // zero probe.
+            if purpose == LayoutPurpose::Redisplay && lisp_ledger.attempted_sync_images.is_empty() {
+                self.timed_out_image_loads.clear();
+            }
             return PendingImageDecodeRetry::NotNeeded;
         }
         let batch: Vec<_> = self
@@ -2337,36 +2436,108 @@ impl LayoutEngine {
         if batch.is_empty() {
             return PendingImageDecodeRetry::NotNeeded;
         }
-        let mut sized = false;
+        let mut frame_budget = SYNC_IMAGE_FRAME_DEADLINE;
+        let mut still_timed_out = rustc_hash::FxHashSet::default();
         for (load, request, limit) in batch {
-            match evaluator.image_host_resolve_sync(request, limit) {
-                Ok(Some((resolution, diagnostics))) => {
-                    evaluator.log_image_diagnostics(diagnostics);
-                    if matches!(
-                        resolution,
-                        neovm_core::emacs_core::image_catalog::ImageSyncResolution::Ready(_)
-                            | neovm_core::emacs_core::image_catalog::ImageSyncResolution::LoadFailed(
-                                _
-                            )
-                    ) {
-                        lisp_ledger.resolved_sync_images.insert(load);
-                        sized = true;
-                    }
-                }
-                Ok(None) => {}
-                Err(flow) => {
+            let previously_timed_out = self.timed_out_image_loads.contains(&load);
+            match self.wait_for_redisplay_image(
+                evaluator,
+                &request,
+                limit,
+                &mut frame_budget,
+                previously_timed_out,
+            ) {
+                RedisplayImageWait::Interrupt(flow) => {
                     evaluator.defer_redisplay_hook_flow(flow);
                     return PendingImageDecodeRetry::Abort;
                 }
+                RedisplayImageWait::Resolved(Ok(Some((resolution, diagnostics)))) => {
+                    evaluator.log_image_diagnostics(diagnostics);
+                    note_sync_image_resolution(lisp_ledger, &mut still_timed_out, load, resolution);
+                }
+                RedisplayImageWait::Resolved(Ok(None)) => {
+                    lisp_ledger
+                        .unsizable_sync_images
+                        .insert(load, UnsizableImage::Unhosted);
+                }
+                RedisplayImageWait::Resolved(Err(flow)) => {
+                    if redisplay_image_flow_is_quit(evaluator, &flow) {
+                        evaluator.defer_redisplay_hook_flow(flow);
+                        return PendingImageDecodeRetry::Abort;
+                    }
+                    tracing::warn!(
+                        "image host fault during redisplay; keeping the placeholder extent"
+                    );
+                    lisp_ledger
+                        .unsizable_sync_images
+                        .insert(load, UnsizableImage::HostFault);
+                }
             }
         }
-        if !sized {
-            return PendingImageDecodeRetry::NotNeeded;
-        }
+        self.timed_out_image_loads = still_timed_out;
         lisp_ledger.sync_image_resolve_passes =
             lisp_ledger.sync_image_resolve_passes.saturating_add(1);
         PendingImageDecodeRetry::Retry {
             pass: lisp_ledger.sync_image_resolve_passes,
+        }
+    }
+
+    /// Wait for one cold image, polling quit between short slices.
+    ///
+    /// A load that already missed the deadline is probed with a zero wait.
+    /// The test override is one terminal answer, so a unit test does not
+    /// spin for [`SYNC_IMAGE_FRAME_DEADLINE`].
+    fn wait_for_redisplay_image(
+        &mut self,
+        evaluator: &mut neovm_core::emacs_core::Context,
+        request: &neovm_core::emacs_core::image_catalog::ImageResolveRequest,
+        limit: neomacs_display_protocol::ImageSizeLimit,
+        frame_budget: &mut std::time::Duration,
+        previously_timed_out: bool,
+    ) -> RedisplayImageWait {
+        #[cfg(test)]
+        if self.sync_image_resolve_override.is_some() {
+            let mut hook = self
+                .sync_image_resolve_override
+                .take()
+                .expect("override checked above");
+            let result = hook(request);
+            self.sync_image_resolve_override = Some(hook);
+            return RedisplayImageWait::Resolved(
+                result.map(|resolution| Some((resolution, Vec::new()))),
+            );
+        }
+        if let Err(flow) = evaluator.maybe_quit() {
+            return RedisplayImageWait::Interrupt(flow);
+        }
+        if previously_timed_out {
+            return RedisplayImageWait::Resolved(evaluator.image_host_resolve_sync_within(
+                request.clone(),
+                limit,
+                std::time::Duration::ZERO,
+            ));
+        }
+        loop {
+            let slice = std::cmp::min(*frame_budget, SYNC_IMAGE_QUIT_POLL);
+            if slice.is_zero() {
+                return RedisplayImageWait::Resolved(evaluator.image_host_resolve_sync_within(
+                    request.clone(),
+                    limit,
+                    std::time::Duration::ZERO,
+                ));
+            }
+            *frame_budget = frame_budget.saturating_sub(slice);
+            match evaluator.image_host_resolve_sync_within(request.clone(), limit, slice) {
+                Ok(Some((
+                    neovm_core::emacs_core::image_catalog::ImageSyncResolution::TimedOut { .. },
+                    _,
+                ))) if !frame_budget.is_zero() => {
+                    if let Err(flow) = evaluator.maybe_quit() {
+                        return RedisplayImageWait::Interrupt(flow);
+                    }
+                }
+                other => return RedisplayImageWait::Resolved(other),
+            }
         }
     }
 
@@ -2549,6 +2720,7 @@ impl LayoutEngine {
             query_body_cache_state: QueryBodyCacheState::Disabled,
             query_cache: Default::default(),
             pending_sync_images: crate::types::PendingSyncImageQueue::new(),
+            timed_out_image_loads: rustc_hash::FxHashSet::default(),
             font_metrics: Some(FontMetricsService::new()),
             display_identity: None,
             font_sizing: FontSizing::native_gui(),
@@ -2590,6 +2762,8 @@ impl LayoutEngine {
             overlay_source_override: None,
             #[cfg(test)]
             before_sync_image_retry_hook: None,
+            #[cfg(test)]
+            sync_image_resolve_override: None,
             pass_records: crate::pass_records::PassRecords::default(),
             bar_item_caches: BarItemCaches::default(),
             cached_gui_menu_bar: None,
@@ -2642,6 +2816,7 @@ impl LayoutEngine {
             query_body_cache_state: QueryBodyCacheState::Disabled,
             query_cache: Default::default(),
             pending_sync_images: crate::types::PendingSyncImageQueue::new(),
+            timed_out_image_loads: rustc_hash::FxHashSet::default(),
             font_metrics: None,
             display_identity: None,
             font_sizing: FontSizing::native_gui(),
@@ -2683,11 +2858,27 @@ impl LayoutEngine {
             overlay_source_override: None,
             #[cfg(test)]
             before_sync_image_retry_hook: None,
+            #[cfg(test)]
+            sync_image_resolve_override: None,
             pass_records: crate::pass_records::PassRecords::default(),
             bar_item_caches: BarItemCaches::default(),
             cached_gui_menu_bar: None,
             cached_gui_compact_bar: None,
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_sync_image_resolve_override_for_test(
+        &mut self,
+        hook: impl FnMut(
+            &neovm_core::emacs_core::image_catalog::ImageResolveRequest,
+        ) -> Result<
+            neovm_core::emacs_core::image_catalog::ImageSyncResolution,
+            neovm_core::Flow,
+        > + Send
+        + 'static,
+    ) {
+        self.sync_image_resolve_override = Some(Box::new(hook));
     }
 
     #[cfg(test)]
@@ -4004,6 +4195,22 @@ impl LayoutEngine {
                     });
                     continue;
                 }
+                if !self.timed_out_image_loads.is_empty() {
+                    // The load is still Pending. Cursor-only and GNU skip
+                    // would install the placeholder row and never look it up,
+                    // so the next redisplay could not probe it.
+                    window_plans.push(IncrementalWindowPlan {
+                        prepared_faces: None,
+                        gnu_skip: None,
+                        cursor_only: None,
+                        scroll: None,
+                        is_edit: false,
+                        tall_point_row_temp_scroll_step: false,
+                        retry_admitted_faces: None,
+                        scroll_continuation_faces: None,
+                    });
+                    continue;
+                }
                 // The mini-window is probe-excluded from retention: its
                 // layout runs `resize_mini_window` measurement passes whose
                 // results must not become a reusable matrix, and it is one
@@ -4405,6 +4612,10 @@ impl LayoutEngine {
                     presentation_id,
                     tab_bar,
                     &face_attempt,
+                    pending_sync_images_for_walk(
+                        layout_walk_purpose,
+                        Some(&self.pending_sync_images),
+                    ),
                 ),
             });
             // GNU `redisplay_tab_bar` (xdisp.c:15020-15069) measures the
@@ -5608,61 +5819,20 @@ impl LayoutEngine {
                     };
                 lisp_ledger.finish_hook_resume(window_id);
                 let params = &live_inputs.window;
-                let image_window_id = DisplayWindowId::new(params.window_id);
-                match self.resolve_pending_redisplay_images(
-                    evaluator,
-                    lisp_ledger,
-                    purpose,
-                    attempt_mode,
-                ) {
-                    PendingImageDecodeRetry::NotNeeded => {}
-                    PendingImageDecodeRetry::Abort => {
-                        frame_window_end_attempts.reject_all(evaluator);
-                        evaluator.retire_interaction_presentation(presentation_id);
-                        self.last_frame_display_state = None;
-                        self.reset_frame_attempt_state();
-                        return FrameLayoutInnerOutcome::Aborted {
-                            settle_no_safe: false,
-                        };
-                    }
-                    PendingImageDecodeRetry::Retry { pass } => {
-                        // Do not keep the placeholder chrome height. The next
-                        // pass measures the decoded extent.
-                        let request = FrameRelayoutRequest::PendingImageGeometry {
-                            window_id: image_window_id,
-                            pass,
-                        };
-                        match self.decide_frame_relayout(
-                            &mut layout_coordinator,
-                            evaluator,
-                            frame_id,
-                            purpose,
-                            attempt_mode,
-                            &mut frame_window_end_attempts,
-                            presentation_id,
-                            request,
-                        ) {
-                            RelayoutDecision::Retry => continue 'frame_layout,
-                            RelayoutDecision::EnterExhaustionSnapshot => {
-                                attempt_mode = FrameAttemptMode::ExhaustionSnapshot;
-                                continue 'frame_layout;
-                            }
-                            RelayoutDecision::Abort { settle_no_safe } => {
-                                return FrameLayoutInnerOutcome::Aborted { settle_no_safe };
-                            }
-                        }
-                    }
-                }
                 let (accepted_layout_box, effective_default_face) = match window_layout {
                     WindowLayoutOutcome::Stable {
                         layout_box,
                         effective_default_face,
+                        chrome,
                     } => {
                         window_chrome_metrics
-                            .insert(DisplayWindowId::new(params.window_id), layout_box.chrome());
+                            .insert(DisplayWindowId::new(params.window_id), chrome.metrics());
                         (layout_box, Some(effective_default_face))
                     }
                     WindowLayoutOutcome::Skipped => (layout_box, None),
+                    // The placeholder height is not inserted. Later windows
+                    // still walk; the frame retries once after the loop.
+                    WindowLayoutOutcome::ProvisionalImageExtent => continue,
                     WindowLayoutOutcome::NeedsRelayout { assumed, measured } => {
                         let request = FrameRelayoutRequest::WindowChrome {
                             window_id: DisplayWindowId::new(params.window_id),
@@ -5770,6 +5940,57 @@ impl LayoutEngine {
                         &face_resolver,
                         &face_attempt,
                     );
+                }
+            }
+
+            // One resolve for every window and the tab bar. A retry walks
+            // the frame again; image-free windows that already published
+            // stable chrome keep that insert because the map lives outside
+            // this loop.
+            let image_window_id = window_params_list.first().map_or_else(
+                || DisplayWindowId::new(0),
+                |params| DisplayWindowId::new(params.window_id),
+            );
+            match self.resolve_pending_redisplay_images(
+                evaluator,
+                lisp_ledger,
+                purpose,
+                attempt_mode,
+            ) {
+                PendingImageDecodeRetry::NotNeeded => {}
+                PendingImageDecodeRetry::Abort => {
+                    frame_window_end_attempts.reject_all(evaluator);
+                    evaluator.retire_interaction_presentation(presentation_id);
+                    self.last_frame_display_state = None;
+                    self.reset_frame_attempt_state();
+                    return FrameLayoutInnerOutcome::Aborted {
+                        settle_no_safe: false,
+                    };
+                }
+                PendingImageDecodeRetry::Retry { pass } => {
+                    let request = FrameRelayoutRequest::PendingImageGeometry {
+                        window_id: image_window_id,
+                        pass,
+                    };
+                    match self.decide_frame_relayout(
+                        &mut layout_coordinator,
+                        evaluator,
+                        frame_id,
+                        purpose,
+                        attempt_mode,
+                        &mut frame_window_end_attempts,
+                        presentation_id,
+                        request,
+                    ) {
+                        RelayoutDecision::Retry => continue 'frame_layout,
+                        RelayoutDecision::EnterExhaustionSnapshot => {
+                            attempt_mode = FrameAttemptMode::ExhaustionSnapshot;
+                            continue 'frame_layout;
+                        }
+                        RelayoutDecision::Abort { settle_no_safe } => {
+                            return FrameLayoutInnerOutcome::Aborted { settle_no_safe };
+                        }
+                    }
                 }
             }
 
@@ -10120,6 +10341,7 @@ impl LayoutEngine {
                     captured: (count_capture || lisp_ledger.query_pass_allows_sync_image_retry)
                         .then_some(&mut lisp_ledger.captured_chrome_outputs),
                     count_capture,
+                    pending_sync_images: Some(&self.pending_sync_images),
                 }
             }
             FrameAttemptMode::ExhaustionSnapshot => {
@@ -10808,6 +11030,15 @@ impl LayoutEngine {
                 if let Some(attempt) = window_end_attempt.take() {
                     evaluator.reject_redisplay_window_end_attempt(attempt);
                 }
+                if lisp_ledger.query_pass_will_retry_for_pending_images(&self.pending_sync_images) {
+                    return LeafLayoutAttempt::Completed {
+                        outcome: WindowLayoutOutcome::ProvisionalImageExtent,
+                        window_end_attempt: None,
+                        snapshot: window_snapshot,
+                        produced_key: None,
+                        reused_body_face_ids: None,
+                    };
+                }
                 return LeafLayoutAttempt::Completed {
                     outcome: WindowLayoutOutcome::NeedsRelayout {
                         assumed: layout_box.chrome(),
@@ -11227,20 +11458,41 @@ impl LayoutEngine {
             WindowLayoutOutcome::Stable {
                 layout_box: *layout_box,
                 effective_default_face,
+                chrome: SizedChromeMetrics::exhaustion(layout_box.chrome()),
             }
+        } else if lisp_ledger.query_pass_will_retry_for_pending_images(&self.pending_sync_images) {
+            WindowLayoutOutcome::ProvisionalImageExtent
         } else {
-            WindowLayoutOutcome::from_measurement(*layout_box, measured, effective_default_face)
+            let chrome = SizedChromeMetrics::publish(
+                layout_box.chrome(),
+                &self.pending_sync_images,
+                &lisp_ledger.resolved_sync_images,
+                &lisp_ledger.unsizable_sync_images,
+                lisp_ledger.query_pass_allows_sync_image_retry,
+            )
+            .unwrap_or_else(|| SizedChromeMetrics::exhaustion(layout_box.chrome()));
+            WindowLayoutOutcome::from_measurement(
+                *layout_box,
+                measured,
+                effective_default_face,
+                Some(chrome),
+            )
         };
-        if let WindowLayoutOutcome::NeedsRelayout { assumed, measured } = outcome {
+        if matches!(
+            outcome,
+            WindowLayoutOutcome::NeedsRelayout { .. } | WindowLayoutOutcome::ProvisionalImageExtent
+        ) {
+            if let WindowLayoutOutcome::NeedsRelayout { assumed, measured } = &outcome {
+                tracing::debug!(
+                    window = params.window_id,
+                    ?assumed,
+                    ?measured,
+                    "window chrome metrics changed; rejecting speculative layout"
+                );
+            }
             if let Some(attempt) = window_end_attempt.take() {
                 evaluator.reject_redisplay_window_end_attempt(attempt);
             }
-            tracing::debug!(
-                window = params.window_id,
-                ?assumed,
-                ?measured,
-                "window chrome metrics changed; rejecting speculative layout"
-            );
         } else {
             Self::mark_inactive_echo_snapshot_geometry_only(
                 &mut window_snapshot,
@@ -11580,6 +11832,7 @@ impl LayoutEngine {
         presentation_id: u64,
         tab_bar: BuiltTabBar,
         face_attempt: &FrameFaceAttempt,
+        pending_sync_images: Option<crate::types::PendingSyncImageQueue>,
     ) -> Option<TabBarRender> {
         let width = frame_params.width;
         let mut tab_bar_face =
@@ -11632,6 +11885,7 @@ impl LayoutEngine {
                     root_scope,
                     overline_margin,
                 )
+                .with_pending_sync_images(pending_sync_images)
                 .with_face_realizer(realizer)
                 .with_automatic_composition(automatic_composition),
                 display_host,
@@ -11804,6 +12058,10 @@ impl LayoutEngine {
 #[cfg(test)]
 #[path = "engine/tests/engine_test.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "engine/tests/header_line_svg_redisplay_test.rs"]
+mod header_line_svg_redisplay_test;
 
 #[cfg(test)]
 #[path = "engine/tests/mode_line_flow_test.rs"]

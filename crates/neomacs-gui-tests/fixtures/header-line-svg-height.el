@@ -9,6 +9,12 @@
       initial-scratch-message nil
       create-lockfiles nil)
 
+;; Drop the bars before the first redisplay. Doing it inside the sample
+;; timer resizes the frame while samples are already being taken.
+(menu-bar-mode -1)
+(tool-bar-mode -1)
+(blink-cursor-mode -1)
+
 (defvar neo-svg982-n 0)
 (defvar neo-svg982-rows nil)
 (defvar neo-svg982-gen nil)
@@ -60,9 +66,6 @@
  (lambda ()
    (condition-case err
        (progn
-         (menu-bar-mode -1)
-         (tool-bar-mode -1)
-         (blink-cursor-mode -1)
          (switch-to-buffer (get-buffer-create "svg-header"))
          (erase-buffer)
          (insert "line one\nline two\nline three\n")

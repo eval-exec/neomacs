@@ -425,7 +425,7 @@ pub(super) fn resolve_window_display_source_params(
 /// Cold images are sized before publication for redisplay, snapshot, and
 /// synchronous queries. The walk records `Pending`; the frame resolves it
 /// outside the Lisp borrow. Mini-window preparation does not size images.
-fn pending_sync_images_for_walk(
+pub(crate) fn pending_sync_images_for_walk(
     purpose: WindowLayoutWalkPurpose,
     pending_sync_images: Option<&crate::types::PendingSyncImageQueue>,
 ) -> Option<crate::types::PendingSyncImageQueue> {

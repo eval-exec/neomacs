@@ -101,7 +101,8 @@ fn observe(
         "NEOMACS_COMMIT_RESULT_FILE",
         result_path.to_string_lossy().into_owned(),
     )
-    .with_env("GSETTINGS_BACKEND", "memory");
+    .with_env("GSETTINGS_BACKEND", "memory")
+    .with_env("RUST_LOG", "warn");
     if backend == GuiBackend::LinuxX11 {
         plan = plan.with_env("GDK_BACKEND", "x11");
     }

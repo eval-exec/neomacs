@@ -269,7 +269,13 @@ impl FrameLayoutCoordinator {
         &mut self,
         request: FrameRelayoutRequest,
     ) -> Result<(), LayoutConvergenceError> {
-        if self.retry_count >= self.max_retries {
+        // Cold images are bounded by `MAX_SYNC_IMAGE_RESOLVE_PASSES`, and
+        // each pass is its own cause key. They must not consume or be blocked
+        // by the shared frame budget: an eight-window frame would otherwise
+        // exhaust that budget before later windows were sized.
+        let shares_frame_budget =
+            !matches!(request, FrameRelayoutRequest::PendingImageGeometry { .. });
+        if shares_frame_budget && self.retry_count >= self.max_retries {
             return Err(LayoutConvergenceError {
                 retry_count: self.retry_count,
                 max_retries: self.max_retries,
@@ -293,9 +299,11 @@ impl FrameLayoutCoordinator {
         }
         let cause = request.cause_key();
         let cause_limit = request.per_cause_retry_limit(self.max_retries);
-        // `self.retry_count >= self.max_retries` above guarantees `max_retries > 0`,
-        // and every per-cause limit is at least 1.
-        debug_assert!(cause_limit > 0);
+        if shares_frame_budget {
+            // The shared-budget check above guarantees `max_retries > 0`, and
+            // every per-cause limit is at least 1.
+            debug_assert!(cause_limit > 0);
+        }
         for slot in &mut self.cause_counts[..self.cause_count_len] {
             if let Some((seen_cause, count)) = slot
                 && *seen_cause == cause
@@ -311,7 +319,9 @@ impl FrameLayoutCoordinator {
                     });
                 }
                 *count += 1;
-                self.retry_count += 1;
+                if shares_frame_budget {
+                    self.retry_count += 1;
+                }
                 return Ok(());
             }
         }
@@ -321,7 +331,9 @@ impl FrameLayoutCoordinator {
             self.cause_counts[self.cause_count_len] = Some((cause, 1));
             self.cause_count_len += 1;
         }
-        self.retry_count += 1;
+        if shares_frame_budget {
+            self.retry_count += 1;
+        }
         Ok(())
     }
 }

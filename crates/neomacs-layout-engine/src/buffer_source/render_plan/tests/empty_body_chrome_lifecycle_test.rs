@@ -154,6 +154,7 @@ fn measure_then_capture_next_leaf(source: ChromeSource) {
             crate::display_status_line::WindowChromeEvalMode::Converging {
                 captured: None,
                 count_capture: false,
+                pending_sync_images: None,
             },
             &mut saved_force_start_point,
         ),

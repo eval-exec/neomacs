@@ -376,6 +376,66 @@ fn metric_is_stable(assumed: f32, measured: f32) -> bool {
     assumed == measured
 }
 
+/// Why a cold image still has no decoded extent after a synchronous wait.
+///
+/// GNU `lookup_image` (`src/image.c:3568-3583`) always leaves a width and a
+/// height before `display_line` keeps the row: a failed load uses `:width`
+/// / `:height` or the 30×30 fallback, and `image_error` does not abort
+/// redisplay. These receipts are the only way a still-pending load may
+/// contribute to a published chrome height.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum UnsizableImage {
+    /// The frame-wide decode deadline expired. A later redisplay shows the
+    /// placeholder until the completion waker publishes the real extent.
+    TimedOut,
+    /// The display host has no synchronous decoder.
+    Unsupported,
+    /// This owner has no display host.
+    Unhosted,
+    /// The host hop failed with a non-quit `Flow`. The placeholder is kept.
+    HostFault,
+}
+
+/// Chrome metrics that are allowed to seed the next frame.
+///
+/// `publish` is the only constructor for a walk that might have seen a cold
+/// image. It refuses a queue that still holds an unsized load while another
+/// resolve pass is allowed, so a placeholder header height cannot be inserted
+/// and then retried into a different height.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct SizedChromeMetrics {
+    metrics: WindowChromeMetrics,
+}
+
+impl SizedChromeMetrics {
+    /// Give-up snapshot after the frame retry budget is exhausted. The walk
+    /// is no longer speculative: publishing the measured chrome is the point.
+    pub(crate) const fn exhaustion(metrics: WindowChromeMetrics) -> Self {
+        Self { metrics }
+    }
+
+    /// Accept `metrics` when every queued load is decoded, has an
+    /// [`UnsizableImage`] receipt, or this walk is the pass-cap publication
+    /// (`allows_retry` is false).
+    pub(crate) fn publish(
+        metrics: WindowChromeMetrics,
+        pending: &crate::types::PendingSyncImageQueue,
+        resolved: &rustc_hash::FxHashSet<neomacs_display_protocol::ImageLoadToken>,
+        receipts: &rustc_hash::FxHashMap<neomacs_display_protocol::ImageLoadToken, UnsizableImage>,
+        allows_retry: bool,
+    ) -> Option<Self> {
+        let publishable = pending
+            .load_tokens()
+            .into_iter()
+            .all(|load| receipts.contains_key(&load) || resolved.contains(&load) || !allows_retry);
+        publishable.then_some(Self { metrics })
+    }
+
+    pub(crate) const fn metrics(self) -> WindowChromeMetrics {
+        self.metrics
+    }
+}
+
 /// Publication outcome for one leaf-window attempt.
 #[derive(Debug, PartialEq)]
 #[allow(clippy::large_enum_variant)]
@@ -383,9 +443,12 @@ pub(crate) enum WindowLayoutOutcome {
     /// The window had no materializable body for this attempt.
     Skipped,
     /// Body, chrome, cursor, and spatial geometry use the same metrics.
+    /// `chrome` was built by [`SizedChromeMetrics::publish`] or
+    /// [`SizedChromeMetrics::exhaustion`].
     Stable {
         layout_box: WindowLayoutBox,
         effective_default_face: EffectiveWindowDefaultFace,
+        chrome: SizedChromeMetrics,
     },
     /// Shaping discovered different intrinsic metrics.  The containing frame
     /// must discard the attempt and immediately relayout with `measured`.
@@ -393,6 +456,10 @@ pub(crate) enum WindowLayoutOutcome {
         assumed: WindowChromeMetrics,
         measured: WindowChromeMetrics,
     },
+    /// The walk recorded a cold image and another resolve pass is still
+    /// allowed. The measured height is the placeholder extent. Callers must
+    /// not insert it; the post-walk gates run on the publication walk.
+    ProvisionalImageExtent,
 }
 
 impl WindowLayoutOutcome {
@@ -400,15 +467,19 @@ impl WindowLayoutOutcome {
         layout_box: WindowLayoutBox,
         measured: WindowChromeMetrics,
         effective_default_face: EffectiveWindowDefaultFace,
+        chrome: Option<SizedChromeMetrics>,
     ) -> Self {
         let assumed = layout_box.chrome();
-        if assumed.is_stable_with(measured) {
+        if !assumed.is_stable_with(measured) {
+            Self::NeedsRelayout { assumed, measured }
+        } else if let Some(chrome) = chrome {
             Self::Stable {
                 layout_box,
                 effective_default_face,
+                chrome,
             }
         } else {
-            Self::NeedsRelayout { assumed, measured }
+            Self::ProvisionalImageExtent
         }
     }
 }

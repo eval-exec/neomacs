@@ -231,6 +231,14 @@ impl PendingSyncImageQueue {
         self.0.borrow_mut().clear();
     }
 
+    pub(crate) fn len(&self) -> usize {
+        self.0.borrow().len()
+    }
+
+    pub(crate) fn load_tokens(&self) -> Vec<neomacs_display_protocol::ImageLoadToken> {
+        self.0.borrow().iter().map(|(load, _, _)| *load).collect()
+    }
+
     pub(crate) fn has_any_unattempted(
         &self,
         attempted: &rustc_hash::FxHashSet<neomacs_display_protocol::ImageLoadToken>,
@@ -280,6 +288,16 @@ impl SharedImageCatalog {
     #[must_use]
     pub fn lookup(&self, request: ImageResolveRequest, limit: ImageSizeLimit) -> ImageLookup {
         self.0.lookup(request, limit)
+    }
+
+    /// [`ImageCatalog::lookup_for_display`]: the request comes back only when
+    /// the image is still pending, so a ready `:data` blob is not cloned.
+    pub fn lookup_for_display(
+        &self,
+        request: ImageResolveRequest,
+        limit: ImageSizeLimit,
+    ) -> (ImageLookup, Option<ImageResolveRequest>) {
+        self.0.lookup_for_display(request, limit)
     }
 }
 

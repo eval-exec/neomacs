@@ -957,8 +957,13 @@ pub trait DisplayHost {
     /// `(clear-font-cache)` (`src/font.c:4576`).
     fn clear_font_cache(&mut self) {}
     /// GNU-compatible synchronous image query used by explicit Lisp
-    /// primitives such as `image-size`. This may wait for metadata and must
-    /// never be called from redisplay.
+    /// primitives such as `image-size`. This may wait for metadata.
+    ///
+    /// A redisplay walk does not call this. After the walk returns, redisplay
+    /// calls [`Self::resolve_image_sync_within`] so the row is kept with the
+    /// decoded size, matching GNU `lookup_image`. A host with no decoder
+    /// returns [`image_catalog::ImageSyncResolution::Unsupported`] and the
+    /// row keeps the placeholder extent.
     ///
     /// `limit` is the querying frame's resolved `max-image-size`, for the same
     /// reason [`image_catalog::ImageCatalog::lookup`] takes it: GNU
@@ -971,8 +976,20 @@ pub trait DisplayHost {
     ) -> image_catalog::ImageSyncResolution {
         image_catalog::ImageSyncResolution::Unsupported
     }
-    /// Nonblocking image catalog used by redisplay. Synchronous Lisp image
-    /// queries use `resolve_image_sync`; redisplay must use this catalog instead.
+    /// [`Self::resolve_image_sync`] bounded by `timeout`. The default ignores
+    /// the bound. The GUI host honors it so one frame can poll quit between
+    /// short waits instead of blocking for a full second per image.
+    fn resolve_image_sync_within(
+        &self,
+        request: image_catalog::ImageResolveRequest,
+        limit: ImageSizeLimit,
+        timeout: std::time::Duration,
+    ) -> image_catalog::ImageSyncResolution {
+        let _ = timeout;
+        self.resolve_image_sync(request, limit)
+    }
+    /// Nonblocking image catalog used by the redisplay walk. After the walk
+    /// returns, redisplay sizes cold images with `resolve_image_sync_within`.
     fn image_catalog(&self) -> Option<&dyn image_catalog::ImageCatalog> {
         None
     }

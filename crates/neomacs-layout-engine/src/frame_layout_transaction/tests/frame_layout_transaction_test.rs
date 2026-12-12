@@ -169,3 +169,32 @@ fn coordinator_allows_monotonic_chrome_heights_and_detects_oscillation_cycles() 
         })
     );
 }
+
+#[test]
+fn pending_image_geometry_does_not_consume_the_shared_retry_budget() {
+    let mut coordinator = FrameLayoutCoordinator::new(1);
+    let window_id = DisplayWindowId::new(1);
+    for pass in 0..8 {
+        assert_eq!(
+            coordinator
+                .request_retry(FrameRelayoutRequest::PendingImageGeometry { window_id, pass }),
+            Ok(())
+        );
+    }
+    assert_eq!(coordinator.retry_count(), 0);
+    let chrome = FrameRelayoutRequest::FrameTabBar {
+        assumed_height: 16.0,
+        measured_height: 24.0,
+    };
+    assert_eq!(coordinator.request_retry(chrome), Ok(()));
+    assert_eq!(coordinator.retry_count(), 1);
+    assert_eq!(
+        coordinator.request_retry(chrome),
+        Err(LayoutConvergenceError {
+            retry_count: 1,
+            max_retries: 1,
+            reason: LayoutConvergenceFailureReason::SharedBudgetExhausted,
+            last_request: chrome,
+        })
+    );
+}

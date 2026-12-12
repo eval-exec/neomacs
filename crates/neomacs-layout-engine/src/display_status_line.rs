@@ -1325,6 +1325,25 @@ impl<'face> WindowChromeDisplayRowRequest<'face> {
         WindowChromeDisplayRowRenderRequest<'face>,
         neovm_core::tagged::transport::SharedRootError,
     > {
+        self.into_render_request_keeping_format(face_ids, evaluator, source_bindings)
+            .map(|(request, _formatted)| request)
+    }
+
+    /// Like [`Self::into_render_request`], and also returns the formatted
+    /// chrome so the caller can root it when glyph production queued an image.
+    /// Moving it is not a clone: an image-free row drops it.
+    fn into_render_request_keeping_format(
+        self,
+        face_ids: &mut FrameFaceAttempt,
+        evaluator: &Context,
+        source_bindings: Option<ChromeSourceBindings>,
+    ) -> Result<
+        (
+            WindowChromeDisplayRowRenderRequest<'face>,
+            ModeLineDisplayOutput,
+        ),
+        neovm_core::tagged::transport::SharedRootError,
+    > {
         let chrome_strings = WindowChromeStringSources::with_bindings(
             presented_window_chrome_area(self.kind),
             &self.formatted,
@@ -1358,6 +1377,7 @@ impl<'face> WindowChromeDisplayRowRequest<'face> {
                     composition_regions,
                 ),
             );
+        let formatted = self.formatted;
         let row = ChromeDisplayRowRenderRequest {
             plan: ChromeDisplayRowPlan::WindowChrome {
                 window_id: self.window_id,
@@ -1371,11 +1391,14 @@ impl<'face> WindowChromeDisplayRowRequest<'face> {
             bounds: self.bounds,
             render_request,
         };
-        Ok(WindowChromeDisplayRowRenderRequest {
-            output: self.output,
-            row,
-            chrome_strings,
-        })
+        Ok((
+            WindowChromeDisplayRowRenderRequest {
+                output: self.output,
+                row,
+                chrome_strings,
+            },
+            formatted,
+        ))
     }
 }
 
@@ -1450,6 +1473,12 @@ pub(crate) enum WindowChromeEvalMode<'a> {
         /// `record` (counts an exhaustion capture) versus `remember` (keeps
         /// the string for an image-geometry retry without counting one).
         count_capture: bool,
+        /// Queue the row's image eval may push. A row is rooted only when
+        /// this length grows during format or during the glyph walk, so an
+        /// image-free header is not cloned on every converging pass. A
+        /// display-property image is queued by row render, after format
+        /// returns.
+        pending_sync_images: Option<&'a crate::types::PendingSyncImageQueue>,
     },
     /// Replay a previously captured chrome output for `(window, kind)` if
     /// present; otherwise evaluate once and retain it (with ledger-owned
@@ -1469,9 +1498,11 @@ impl WindowChromeEvalMode<'_> {
             Self::Converging {
                 captured,
                 count_capture,
+                pending_sync_images,
             } => WindowChromeEvalMode::Converging {
                 captured: captured.as_deref_mut(),
                 count_capture: *count_capture,
+                pending_sync_images: *pending_sync_images,
             },
             Self::ReplayOrCapture { captured } => WindowChromeEvalMode::ReplayOrCapture {
                 captured: &mut **captured,
@@ -1537,7 +1568,11 @@ impl<'state, 'services, 'face> WindowChromeRowsRenderState<'state, 'services, 'f
             WindowChromeEvalMode::Converging {
                 captured,
                 count_capture,
+                pending_sync_images,
             } => {
+                let count_capture = *count_capture;
+                let pending_sync_images = *pending_sync_images;
+                let queued_before = pending_sync_images.map(|queue| queue.len()).unwrap_or(0);
                 let output = eval_status_line_format_output(
                     self.evaluator,
                     self.pass_records,
@@ -1547,11 +1582,17 @@ impl<'state, 'services, 'face> WindowChromeRowsRenderState<'state, 'services, 'f
                     target_cols,
                 )
                 .unwrap_or_else(fallback);
-                if !self.evaluator.has_mode_line_display_flow()
+                let queued_after = pending_sync_images.map(|queue| queue.len()).unwrap_or(0);
+                // Root the string only for an exhaustion count or a row that
+                // actually recorded a cold image. Image-free chrome stays
+                // unrooted across converging passes.
+                let keep_for_retry = count_capture || queued_after > queued_before;
+                if keep_for_retry
+                    && !self.evaluator.has_mode_line_display_flow()
                     && let Some(captured) = captured.as_deref_mut()
                 {
                     let retainer = self.evaluator.owned_root_retainer();
-                    if *count_capture {
+                    if count_capture {
                         captured.record(key, output.clone(), &retainer);
                     } else {
                         captured.remember(key, output.clone(), &retainer);
@@ -1672,17 +1713,33 @@ impl<'state, 'services, 'face> WindowChromeRowsRenderState<'state, 'services, 'f
                 }
             };
         }
-        let rendered = match request.into_render_request(
+        // A display image is queued while the glyphs are built, not while
+        // `:eval` runs. The formatted string is moved, not cloned, and rooted
+        // only when that queue grew. An image-free row drops it.
+        let retry_kind = request.kind;
+        let retry_window = request.window_id;
+        let queued_before = self.converging_pending_len();
+        let can_retain = self.converging_can_retain_chrome(retry_kind, retry_window);
+        let rendered = match request.into_render_request_keeping_format(
             self.render_services.face_ids(),
             self.evaluator,
             source_bindings,
         ) {
-            Ok(mut request) => {
+            Ok((mut request, formatted)) => {
                 request.row.render_request = request
                     .row
                     .render_request
                     .with_chrome_primitive_reuse(primitive_reuse);
-                request.render_and_apply(self, anchor, rules)
+                let height = request.render_and_apply(self, anchor, rules);
+                if can_retain {
+                    self.retain_chrome_row_if_images_queued(
+                        retry_kind,
+                        retry_window,
+                        queued_before,
+                        formatted,
+                    );
+                }
+                height
             }
             Err(error) => {
                 tracing::error!(?error, "failed to root chrome row sources");
@@ -1694,6 +1751,83 @@ impl<'state, 'services, 'face> WindowChromeRowsRenderState<'state, 'services, 'f
         }
         neovm_core::emacs_core::eval::restore_scratch_gc_roots(saved_roots);
         rendered
+    }
+
+    fn converging_pending_len(&self) -> usize {
+        match &self.eval_mode {
+            WindowChromeEvalMode::Converging {
+                pending_sync_images: Some(queue),
+                ..
+            } => queue.len(),
+            _ => 0,
+        }
+    }
+
+    /// Whether this converging row can still be rooted for an image retry.
+    /// Image-free rows fail the queue-growth check later and are not cloned.
+    fn converging_can_retain_chrome(&self, kind: WindowChromeKind, window_id: u64) -> bool {
+        let WindowChromeEvalMode::Converging {
+            captured: Some(captured),
+            pending_sync_images: Some(_),
+            ..
+        } = &self.eval_mode
+        else {
+            return false;
+        };
+        let key = (
+            neomacs_display_protocol::types::DisplayWindowId::new(window_id as i64),
+            kind,
+        );
+        captured.get(&key).is_none()
+    }
+
+    /// Root `output` when glyph production queued a cold image after format
+    /// returned. Format already roots a row whose `:eval` queued the image
+    /// itself; this covers a display property on the returned string.
+    fn retain_chrome_row_if_images_queued(
+        &mut self,
+        kind: WindowChromeKind,
+        window_id: u64,
+        queued_before: usize,
+        output: ModeLineDisplayOutput,
+    ) {
+        let count_capture = match &self.eval_mode {
+            WindowChromeEvalMode::Converging {
+                count_capture,
+                pending_sync_images,
+                captured,
+            } => {
+                let queued_after = pending_sync_images.map(|queue| queue.len()).unwrap_or(0);
+                if queued_after <= queued_before || captured.is_none() {
+                    return;
+                }
+                *count_capture
+            }
+            _ => return,
+        };
+        if self.evaluator.has_mode_line_display_flow() {
+            return;
+        }
+        let key = (
+            neomacs_display_protocol::types::DisplayWindowId::new(window_id as i64),
+            kind,
+        );
+        let retainer = self.evaluator.owned_root_retainer();
+        let WindowChromeEvalMode::Converging {
+            captured: Some(captured),
+            ..
+        } = &mut self.eval_mode
+        else {
+            return;
+        };
+        if captured.get(&key).is_some() {
+            return;
+        }
+        if count_capture {
+            captured.record(key, output, &retainer);
+        } else {
+            captured.remember(key, output, &retainer);
+        }
     }
 
     /// P3.5 E2: fingerprint this evaluated chrome row, record it for the next
