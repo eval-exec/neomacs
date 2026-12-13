@@ -530,7 +530,7 @@ mod subr_impls {
         expect_args_range("xwidget-view-lookup", &args, 1, 2)?;
         let model = expect_live_xwidget(args[0])?;
         let window = match args.get(1).copied().filter(|window| !window.is_nil()) {
-            None => Value::make_window(super::window_cmds::selected_window_id(eval)?.0),
+            None => Value::make_window(super::super::window_cmds::selected_window_id(eval)?.0),
             Some(window) if window.is_window() => window,
             Some(window) => {
                 return Err(signal(
