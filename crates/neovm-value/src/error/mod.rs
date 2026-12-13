@@ -68,6 +68,8 @@ pub struct EvalSignalState {
     delivery: SignalDelivery,
     selected_resume: Option<ResumeTarget>,
     search_complete: bool,
+    /// `quit()` is continuable (`src/eval.c:1938`). `Fsignal` is not.
+    continuable: bool,
     bytecode_error_backtrace: Option<BytecodeErrorBacktrace>,
 }
 
@@ -89,6 +91,7 @@ impl EvalError {
             delivery,
             selected_resume,
             search_complete,
+            continuable,
             bytecode_error_backtrace,
             pin,
         } = signal;
@@ -101,6 +104,7 @@ impl EvalError {
                 delivery,
                 selected_resume,
                 search_complete,
+                continuable,
                 bytecode_error_backtrace,
             },
         }
@@ -154,6 +158,7 @@ pub fn flow_from_eval_error(err: EvalError) -> Flow {
                 delivery,
                 selected_resume,
                 search_complete,
+                continuable,
                 bytecode_error_backtrace,
             } = pin;
             Flow::signal_boxed(Box::new(SignalData {
@@ -163,6 +168,7 @@ pub fn flow_from_eval_error(err: EvalError) -> Flow {
                 delivery,
                 selected_resume,
                 search_complete,
+                continuable,
                 bytecode_error_backtrace,
                 pin: roots,
             }))
@@ -549,6 +555,10 @@ pub struct SignalData {
     delivery: SignalDelivery,
     selected_resume: Option<ResumeTarget>,
     search_complete: bool,
+    /// Set only by `quit()`, which passes `continuable` to `signal_or_quit`
+    /// (`src/eval.c:1934`). `Fsignal` leaves this false, so a debugger return
+    /// does not resume a Lisp `signal` of `quit`.
+    continuable: bool,
     pub(crate) bytecode_error_backtrace: Option<BytecodeErrorBacktrace>,
     /// Keeps `data` and `raw_data` reachable for the collector while this
     /// signal is in flight. PRIVATE on purpose: it is what makes an unrooted
@@ -615,6 +625,7 @@ impl SignalData {
             delivery,
             selected_resume: None,
             search_complete: false,
+            continuable: false,
             bytecode_error_backtrace: None,
             pin,
         }
@@ -1107,6 +1118,16 @@ pub fn signal(symbol: impl IntoConditionSym, data: Vec<Value>) -> Flow {
     signal_internal_id(symbol.condition_sym(), data, None, false)
 }
 
+/// `quit()`'s signal (`src/eval.c:1934`): the debugger may continue it.
+///
+/// `Fsignal` stays on [`signal`]. A Lisp `(signal 'quit nil)` is not continuable.
+#[doc(hidden)]
+pub fn signal_continuable(symbol: impl IntoConditionSym, data: Vec<Value>) -> Flow {
+    let mut sig = SignalData::new(symbol.condition_sym(), data, None, false);
+    sig.set_continuable();
+    Flow::signal_boxed(Box::new(sig))
+}
+
 /// GNU alloc.c:7474-7477's bootstrap memory exhaustion condition.
 /// Context-aware allocation paths use the live `memory-signal-data` instead.
 #[cold]
@@ -1436,6 +1457,17 @@ impl SignalData {
     pub fn bytecode_error_backtrace_mut(&mut self) -> &mut Option<BytecodeErrorBacktrace> {
         &mut self.bytecode_error_backtrace
     }
+    #[inline]
+    #[doc(hidden)]
+    pub fn continuable(&self) -> bool {
+        self.continuable
+    }
+
+    #[inline]
+    pub(crate) fn set_continuable(&mut self) {
+        self.continuable = true;
+    }
+
     #[inline]
     #[doc(hidden)]
     pub fn search_complete(&self) -> bool {

@@ -5,6 +5,16 @@
 
 use super::*;
 
+/// How [`Context::dispatch_signal`] finished.
+///
+/// [`SignalDisposition::Continued`] is `quit()` after the debugger returned
+/// (`src/eval.c:2055-2060`). The signal does not propagate and the caller
+/// resumes. `Fsignal` never produces it.
+enum SignalDisposition {
+    Propagate(SignalData),
+    Continued,
+}
+
 impl Context {
     #[doc(hidden)]
     pub fn push_condition_frame(&mut self, frame: ConditionFrame) {
@@ -192,10 +202,30 @@ impl Context {
         &mut self,
         sig: Box<SignalData>,
     ) -> Result<Box<SignalData>, Flow> {
-        if sig.search_complete() {
-            return Ok(sig);
+        match self.dispatch_signal_disposition(sig)? {
+            SignalDisposition::Propagate(sig) => Ok(Box::new(sig)),
+            // `quit()` continues inside `process_quit_flag`, which uses the
+            // cold path below. Callers of this wrapper turn `Ok` back into a
+            // signal, and that would undo the continue (`src/eval.c:2055-2060`).
+            SignalDisposition::Continued => {
+                unreachable!("a continued quit is consumed by dispatch_signal_result_cold")
+            }
         }
-        self.dispatch_signal(*sig).map(Box::new)
+    }
+
+    /// [`Self::dispatch_signal`], including a quit the debugger continued.
+    ///
+    /// [`Self::dispatch_signal_if_needed`] drops [`SignalDisposition::Continued`]
+    /// because its callers re-raise `Ok`. The cold path and the `handler-bind`
+    /// arm are the two places that resume instead.
+    fn dispatch_signal_disposition(
+        &mut self,
+        sig: Box<SignalData>,
+    ) -> Result<SignalDisposition, Flow> {
+        if sig.search_complete() {
+            return Ok(SignalDisposition::Propagate(*sig));
+        }
+        self.dispatch_signal(*sig)
     }
 
     /// Every call return passes here.  The answer for anything but a signal
@@ -227,15 +257,18 @@ impl Context {
     #[doc(hidden)]
     pub fn dispatch_signal_result_cold(&mut self, result: EvalResult) -> EvalResult {
         neovm_value::error::with_signal_result!(result, sig => {
-            match self.dispatch_signal_if_needed(sig) {
-                Ok(dispatched) => Err(Flow::signal_boxed(dispatched)),
+            match self.dispatch_signal_disposition(sig) {
+                Ok(SignalDisposition::Propagate(dispatched)) => {
+                    Err(Flow::signal_boxed(Box::new(dispatched)))
+                }
+                // `quit()` after the debugger returned (`src/eval.c:2055-2060`).
+                Ok(SignalDisposition::Continued) => Ok(Value::NIL),
                 Err(flow) => Err(flow),
             }
         })
     }
 
-    #[doc(hidden)]
-    pub fn dispatch_signal(&mut self, mut sig: SignalData) -> Result<SignalData, Flow> {
+    fn dispatch_signal(&mut self, mut sig: SignalData) -> Result<SignalDisposition, Flow> {
         // GNU bytecode.c records inline primitive error frames before signalling.
         // Native leaves defer this specpdl mutation until their witness is gone.
         // The selected handler/function unwinder owns the frame from here on.
@@ -311,17 +344,22 @@ impl Context {
                         &pattern,
                         self.symbol_mode(),
                     ) {
-                        let dbg = self.maybe_call_debugger_for_signal_with_error(
+                        let debugger_called = self.maybe_call_debugger_for_signal_with_error(
                             &sig,
                             Some(&pattern),
                             &conditions,
                             cached_error_object,
                         );
                         self.restore_specpdl_roots(dispatch_error_root_scope);
-                        dbg?;
+                        let debugger_called = debugger_called?;
+                        // A continuable quit resumes here, before the handler
+                        // (`src/eval.c:2059` returns ahead of `unwind_to_catch`).
+                        if sig.continuable() && debugger_called {
+                            return Ok(SignalDisposition::Continued);
+                        }
                         *sig.selected_resume_mut() = Some(resume);
                         *sig.search_complete_mut() = true;
-                        return Ok(sig);
+                        return Ok(SignalDisposition::Propagate(sig));
                     }
                 }
                 ConditionFrame::HandlerBind {
@@ -375,10 +413,15 @@ impl Context {
                             continue;
                         }
                         Err(FlowKind::Signal(next_sig)) => {
-                            let dispatched =
-                                self.dispatch_signal_if_needed(next_sig).map(|sig| *sig);
+                            let dispatched = self.dispatch_signal_disposition(next_sig);
                             self.pop_condition_frame();
                             self.restore_specpdl_roots(specpdl_root_scope);
+                            // A continued quit inside the handler returns from
+                            // that handler. The original signal's walk goes on,
+                            // the same as a handler that returned a value.
+                            if matches!(dispatched, Ok(SignalDisposition::Continued)) {
+                                continue;
+                            }
                             self.restore_specpdl_roots(dispatch_error_root_scope);
                             return dispatched;
                         }
@@ -399,14 +442,17 @@ impl Context {
             }
         }
 
-        let dbg = self.maybe_call_debugger_for_signal_with_error(
+        let debugger_called = self.maybe_call_debugger_for_signal_with_error(
             &sig,
             None,
             &conditions,
             cached_error_object,
         );
         self.restore_specpdl_roots(dispatch_error_root_scope);
-        dbg?;
+        let debugger_called = debugger_called?;
+        if sig.continuable() && debugger_called {
+            return Ok(SignalDisposition::Continued);
+        }
         // No handler matched: this signal will propagate to the command loop.
         // Capture the live Lisp backtrace NOW, while the specpdl is still intact
         // (unwinding happens as `Ok(sig)` propagates up), so the command loop's
@@ -422,7 +468,7 @@ impl Context {
         self.last_uncaught_signal_backtrace = captured_backtrace;
         *sig.search_complete_mut() = true;
         *sig.selected_resume_mut() = None;
-        Ok(sig)
+        Ok(SignalDisposition::Propagate(sig))
     }
 
     /// Render a compact snapshot of the live Lisp backtrace (innermost frame
@@ -545,21 +591,24 @@ impl Context {
         sig: &SignalData,
         matched_clause: Option<&Value>,
         conditions: &Value,
-    ) -> Result<(), Flow> {
+    ) -> Result<bool, Flow> {
         self.maybe_call_debugger_for_signal_with_error(sig, matched_clause, conditions, None)
     }
 
+    /// `Ok(true)` means the debugger was entered and returned, which is
+    /// `maybe_call_debugger`'s `1` (`src/eval.c:2233-2234`). `Ok(false)` means
+    /// a gate declined. An `Err` means the debugger did not return.
     fn maybe_call_debugger_for_signal_with_error(
         &mut self,
         sig: &SignalData,
         matched_clause: Option<&Value>,
         conditions: &Value,
         error_object: Option<Value>,
-    ) -> Result<(), Flow> {
+    ) -> Result<bool, Flow> {
         // GNU eval.c:2041-2044 never enters the debugger for an OOM error,
         // even when debug-on-signal and a matched debug clause request it.
         match sig.delivery() {
-            neovm_value::error::SignalDelivery::MemoryExhausted(_) => return Ok(()),
+            neovm_value::error::SignalDelivery::MemoryExhausted(_) => return Ok(false),
             neovm_value::error::SignalDelivery::Ordinary
             | neovm_value::error::SignalDelivery::HookSuppressed => {}
         }
@@ -567,7 +616,7 @@ impl Context {
             .builtin_var_value(inhibit_debugger_symbol())
             .is_some_and(|value| !value.is_nil())
         {
-            return Ok(());
+            return Ok(false);
         }
 
         let debug_on_signal = self
@@ -577,7 +626,7 @@ impl Context {
             || matched_clause.is_none()
             || matched_clause.is_some_and(condition_value_contains_debug);
         if !should_consider_debugger {
-            return Ok(());
+            return Ok(false);
         }
 
         let debug_setting = if self.signal_is_quit(sig) {
@@ -588,10 +637,10 @@ impl Context {
                 .unwrap_or(Value::NIL)
         };
         if !wants_debugger(&debug_setting, conditions, self.symbol_mode()) {
-            return Ok(());
+            return Ok(false);
         }
         if self.skip_debugger(sig, conditions)? {
-            return Ok(());
+            return Ok(false);
         }
         // GNU's last conjunct, and it is last there too: "See commentary on
         // definition of `internal-when-entered-debugger'" (`src/eval.c:2210-2212`).
@@ -599,10 +648,11 @@ impl Context {
         // non-macro input event is the budget -- which in batch, where no such
         // event ever arrives, is one entry per session.
         if !self.debugger_reentry_is_permitted() {
-            return Ok(());
+            return Ok(false);
         }
 
-        self.call_debugger_for_signal_with_error(sig, error_object)
+        self.call_debugger_for_signal_with_error(sig, error_object)?;
+        Ok(true)
     }
 
     #[doc(hidden)]

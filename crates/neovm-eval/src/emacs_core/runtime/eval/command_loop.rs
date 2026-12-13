@@ -3343,7 +3343,17 @@ impl Context {
             ));
         }
 
-        Err(signal(LispCondition::Quit, vec![]))
+        // `quit()` is continuable (`src/eval.c:1934`, `2055-2060`). Dispatch
+        // here, while the caller's bindings are still on the stack. A debugger
+        // that returns resumes the caller; a handler or an uncaught quit
+        // propagates the already-searched signal.
+        match self.dispatch_signal_flow_cold(neovm_value::error::signal_continuable(
+            LispCondition::Quit,
+            vec![],
+        )) {
+            Ok(_) => Ok(()),
+            Err(flow) => Err(flow),
+        }
     }
 
     /// The pure fast-path condition of [`Self::maybe_quit`]: true when the

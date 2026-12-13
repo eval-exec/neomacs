@@ -81,6 +81,11 @@ desktop-font-settings = []
 # this feature (peer ruling A2 and the manifest architecture guard); it is off
 # in every product profile.
 test-support = ["dep:visibility"]
+# Cross-crate mint of a pure-span poll token. Only neovm-eval enables this.
+# Cargo unifies features, so a workspace build that includes neovm-eval makes
+# the mint visible to every crate; the producer guard rejects the other
+# callers. No other crate may enable the feature.
+pure-span-mint = []
 # Dedicated test-only thread fallback heap (peer ruling 06:4xZ, A-prime;
 # CI amendment 15:2xZ O1): compiles the lazy per-thread TaggedHeap that
 # cfg(test) builds of this crate have always had, for a dependency test

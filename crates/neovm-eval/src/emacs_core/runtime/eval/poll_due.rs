@@ -9,7 +9,8 @@
 use std::num::NonZeroU32;
 
 use neovm_value::error::{EvalResult, Flow};
-use neovm_value::poll_due::{PollDue, PureSpan, QuitPoll};
+use neovm_value::intern::SymId;
+use neovm_value::poll_due::{PollDue, PureSpan, PureSpanProof, QuitPoll};
 
 use super::{Context, SpecBinding};
 
@@ -45,12 +46,12 @@ impl QuitPoll<EvalResult> for Context {
 impl Context {
     /// Root an `Ok` value across the slow poll.
     ///
-    /// GNU reads the binding after `Fassq` returns. This token already holds
-    /// the value the producer read. Continuable quit, which can `setq` the
-    /// cell and then return, re-reads; until then the poll returns `Err` and
-    /// the value is discarded. The root keeps that value a real Lisp object
-    /// if the debugger rebinds the cell out from under it. An `Err` is
-    /// already pinned by flow creation.
+    /// GNU reads the binding after `Fassq` returns (`src/eval.c:2592-2594`).
+    /// The hot path keeps the value this token already holds. A slow poll can
+    /// enter the debugger, which may `setq` the cell and return
+    /// (`src/eval.c:2055-2060`). [`AfterPureLookup::finish_after_roots`] then
+    /// drops this value and re-reads. The root keeps it a real Lisp object
+    /// while the debugger runs. An `Err` is already pinned by flow creation.
     #[cold]
     #[inline(never)]
     fn quit_poll_rooted(&mut self, live: &EvalResult) -> Result<(), DispatchedFlow> {
@@ -92,21 +93,29 @@ impl Context {
 
 /// Atom-lookup answer. [`Self::Ready`] crossed no quit point. [`Self::Due`]
 /// is the pure-span token the caller resumes after publishing roots.
+/// `reread` is the symbol whose binding a slow poll must read again.
 pub(crate) enum AfterPureLookup<T> {
     Ready(T),
-    Due(PollDue<T, PureSpan>),
+    Due {
+        due: PollDue<T, PureSpan>,
+        reread: SymId,
+    },
 }
 
 impl<T> AfterPureLookup<T> {
     /// Producer: the atom lookup (`eval_symbol_with_quit` and
-    /// `try_eval_atom_undispatched`). `polls == 0` stays [`Self::Ready`].
+    /// `try_eval_atom_undispatched`). `polls == 0` stays [`Self::Ready`]
+    /// and ignores `reread`.
     ///
-    /// The span is the Fassq replay: no Lisp, no store. The proof is minted
-    /// inside neovm-value; this function is the only caller of that mint.
+    /// The span is the Fassq replay: no Lisp, no store. [`PureSpanProof::mint`]
+    /// is the feature-gated constructor. This function is its only caller.
     #[inline(always)]
-    pub(crate) fn from_atom_lookup(next: T, polls: u8) -> Self {
+    pub(crate) fn from_atom_lookup(next: T, polls: u8, reread: SymId) -> Self {
         match NonZeroU32::new(u32::from(polls)) {
-            Some(due) => Self::Due(PollDue::after_pure_span(next, due)),
+            Some(due) => Self::Due {
+                due: PollDue::pure_span(next, due, PureSpanProof::mint()),
+                reread,
+            },
             None => Self::Ready(next),
         }
     }
@@ -117,15 +126,37 @@ impl AfterPureLookup<EvalResult> {
     /// during the replay preempts the looked-up value, including a
     /// void-variable error. The quit is dispatched at the poll. The `Err`
     /// arm does not dispatch again: [`DispatchedFlow`] is already searched.
+    ///
+    /// A slow poll that returns re-reads `reread`. The Fassq count is not
+    /// replayed: those polls already ran, and GNU reads the cdr or calls
+    /// `Fsymbol_value` after `Fassq` returns (`src/eval.c:2592-2594`).
     #[inline(always)]
     pub(crate) fn finish_after_roots(self, ctx: &mut Context) -> EvalResult {
         match self {
             Self::Ready(Ok(value)) => Ok(value),
             Self::Ready(Err(flow)) => ctx.dispatch_signal_flow_cold(flow),
-            Self::Due(due) => match due.resume(ctx) {
-                Ok(result) => ctx.dispatch_signal_result_if_needed(result),
-                Err(flow) => Err(flow.into_flow()),
-            },
+            Self::Due { due, reread } => {
+                let mut slow = false;
+                let mut left = due.due().get();
+                loop {
+                    if !ctx.maybe_quit_hot_ok() {
+                        slow = true;
+                    }
+                    if let Err(flow) = ctx.quit_poll(due.live()) {
+                        return Err(flow.into_flow());
+                    }
+                    left -= 1;
+                    if left == 0 {
+                        break;
+                    }
+                }
+                let result = if slow {
+                    ctx.read_symbol_binding(reread)
+                } else {
+                    due.into_next()
+                };
+                ctx.dispatch_signal_result_if_needed(result)
+            }
         }
     }
 }
@@ -145,7 +176,10 @@ mod tests {
     use syn::visit::{self, Visit};
 
     fn constructor_name(name: &str) -> bool {
-        matches!(name, "pure_span" | "after_pure_span" | "each_point")
+        matches!(
+            name,
+            "pure_span" | "after_pure_span" | "each_point" | "mint"
+        )
     }
 
     #[derive(Default)]
@@ -312,7 +346,8 @@ mod tests {
         fn visit_macro(&mut self, mac: &'ast syn::Macro) {
             let text = mac.tokens.to_string();
             let here = self.here();
-            if text.contains("pure_span") || text.contains("each_point") {
+            if text.contains("pure_span") || text.contains("each_point") || text.contains("::mint")
+            {
                 self.producers.push(here.clone());
             }
             if text.contains("preempt") {
@@ -535,6 +570,39 @@ mod tests {
         assert!(
             at_poll.iter().any(|line| line.contains("maybe_quit")),
             "undispatched formal poll was not caught: {at_poll:?}"
+        );
+    }
+
+    /// `pure-span-mint` is the evaluator's mint. Cargo unifies features, so
+    /// the guard on call sites is what stops every other crate. This check
+    /// stops another manifest from turning the mint on.
+    #[test]
+    fn pure_span_mint_feature_is_enabled_only_by_neovm_eval() {
+        let workspace = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .and_then(|path| path.parent())
+            .expect("workspace root");
+        let crates = workspace.join("crates");
+        let mut offenders = Vec::new();
+        for entry in std::fs::read_dir(&crates).unwrap() {
+            let entry = entry.unwrap();
+            let manifest = entry.path().join("Cargo.toml");
+            if !manifest.is_file() {
+                continue;
+            }
+            let text = std::fs::read_to_string(&manifest).unwrap();
+            if !text.contains("pure-span-mint") {
+                continue;
+            }
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if name != "neovm-value" && name != "neovm-eval" {
+                offenders.push(name.into_owned());
+            }
+        }
+        assert!(
+            offenders.is_empty(),
+            "only neovm-eval may enable pure-span-mint: {offenders:?}"
         );
     }
 }

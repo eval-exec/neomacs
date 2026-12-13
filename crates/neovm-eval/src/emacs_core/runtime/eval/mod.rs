@@ -7252,6 +7252,34 @@ impl Context {
         }
     }
 
+    /// The binding `eval_sub` reads after `Fassq` (`src/eval.c:2592-2594`):
+    /// the lexical cdr, or `Fsymbol_value` on a miss. No quit poll. The
+    /// slow path of [`AfterPureLookup::finish_after_roots`] calls this so
+    /// a continued quit sees a `setq` from the debugger without replaying
+    /// the Fassq count.
+    pub(crate) fn read_symbol_binding(&self, sym_id: SymId) -> EvalResult {
+        let lexical = if self.lexical_binding() {
+            self.lexenv_lookup_cached_with_polls(self.lexenv, sym_id).0
+        } else {
+            None
+        };
+        self.symbol_value_from_lexical_hit(sym_id, lexical)
+    }
+
+    fn symbol_value_from_lexical_hit(&self, sym_id: SymId, lexical: Option<Value>) -> EvalResult {
+        if let Some(value) = lexical {
+            return Ok(value);
+        }
+        match self.find_symbol_value_by_id(sym_id) {
+            Ok(SymbolValueLookup::Bound(value)) => Ok(value),
+            Ok(SymbolValueLookup::Unbound) => Err(signal(
+                LispCondition::VoidVariable,
+                vec![value_from_symbol_id(sym_id)],
+            )),
+            Err(flow) => Err(flow),
+        }
+    }
+
     /// GNU `eval_sub`'s symbol arm: `Fassq` over
     /// `Vinternal_interpreter_environment` (`src/eval.c:2591-2593`) and then
     /// `Fsymbol_value`. `Fassq` walks with `FOR_EACH_TAIL`, whose stepper
@@ -7262,29 +7290,19 @@ impl Context {
     ///
     /// The walk still does not collect or run Lisp. A non-zero `Fassq`
     /// count comes back as `PollDue<EvalResult, PureSpan>` inside
-    /// [`AfterPureLookup`]: the caller publishes roots, then `resume` runs
-    /// the polls. The span is pure, so batching those polls after the
-    /// lookup preserves GNU's order.
+    /// [`AfterPureLookup`]: the caller publishes roots, then the polls run.
+    /// The span is pure, so batching those polls after the lookup preserves
+    /// GNU's order on the hot path. A slow poll re-reads the symbol, because
+    /// the debugger may have stored a new value and returned.
     #[doc(hidden)]
     pub fn eval_symbol_with_quit(&mut self, sym_id: SymId) -> AfterPureLookup<EvalResult> {
-        let (binding, polls) = if self.lexical_binding() {
+        let (lexical, polls) = if self.lexical_binding() {
             self.lexenv_lookup_cached_with_polls(self.lexenv, sym_id)
         } else {
             (None, 0)
         };
-        let result = if let Some(value) = binding {
-            Ok(value)
-        } else {
-            match self.find_symbol_value_by_id(sym_id) {
-                Ok(SymbolValueLookup::Bound(value)) => Ok(value),
-                Ok(SymbolValueLookup::Unbound) => Err(signal(
-                    LispCondition::VoidVariable,
-                    vec![value_from_symbol_id(sym_id)],
-                )),
-                Err(flow) => Err(flow),
-            }
-        };
-        AfterPureLookup::from_atom_lookup(result, polls)
+        let result = self.symbol_value_from_lexical_hit(sym_id, lexical);
+        AfterPureLookup::from_atom_lookup(result, polls, sym_id)
     }
 
     #[doc(hidden)]
@@ -9194,6 +9212,10 @@ mod leaf_guard_tests;
 #[cfg(test)]
 #[path = "tests/positioned_lexenv_test.rs"]
 mod positioned_lexenv_tests;
+
+#[cfg(test)]
+#[path = "tests/continuable_quit_test.rs"]
+mod continuable_quit_tests;
 
 /// Allocator for [`Context::context_instance_id`].
 fn next_context_instance_id() -> u64 {

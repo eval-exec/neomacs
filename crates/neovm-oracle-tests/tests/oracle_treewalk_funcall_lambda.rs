@@ -273,3 +273,144 @@ fn atom_error_signal_dispatch_debugger_oracle() {
     let expected = expect_test::expect![[r#""OK (inner)""#]];
     common::assert_oracle_parity_expect(form, expected);
 }
+
+/// `quit()` is continuable (`src/eval.c:1934`, `2055-2060`). The debugger
+/// returns nil and the call returns 2. `saw` is set only by the debugger,
+/// so a skipped quit is `(2 nil)` and an unwound quit is a quit list.
+/// One debugger entry: `num_nonmacro_input_events` does not advance in batch.
+#[test]
+fn debug_on_quit_continue_oracle() {
+    common::return_if_neovm_enable_oracle_proptest_not_set!();
+    let form = r#"(progn
+  (defvar rv-dyn 'outer)
+  (defvar rv-fdyn 'outer)
+  (defvar rv-armed nil)
+  (add-variable-watcher
+   'rv-fdyn
+   (lambda (_s _nv op _w)
+     (when (and rv-armed (eq op 'let))
+       (setq quit-flag t))))
+  (let ((f (eval '(lambda (rv-fdyn b) b) nil)))
+    (setq rv-armed t)
+    (let ((saw nil))
+      (let ((debug-on-quit t)
+            (debugger (lambda (&rest a)
+                        (setq saw (list (car a) rv-dyn rv-fdyn))
+                        nil)))
+        (let ((ret (condition-case e
+                       (funcall f 'inner 2)
+                     ((debug quit) (list 'quit (car e))))))
+          (setq quit-flag nil rv-armed nil)
+          (list ret saw))))))"#;
+    let expected = expect_test::expect![[r#""OK (2 (error outer inner))""#]];
+    common::assert_oracle_parity_expect(form, expected);
+}
+
+/// `inhibit-quit` defers the quit and leaves `quit-flag` set
+/// (`src/eval.c:1868-1876`). The next poll after the binding drops signals.
+/// The `condition-case` wraps that following `eval`, which is where GNU
+/// handles the deferred quit (`lisp/subr.el` `with-local-quit`).
+#[test]
+fn inhibit_quit_defers_until_the_next_poll_oracle() {
+    common::return_if_neovm_enable_oracle_proptest_not_set!();
+    let form = r#"(let ((during nil))
+  (condition-case e
+      (progn
+        (let ((inhibit-quit t))
+          (setq quit-flag t)
+          (setq during
+                (list inhibit-quit quit-flag
+                      (progn (eval '(ignore nil) t) 'ran))))
+        (eval '(ignore nil) t)
+        'ran-after)
+    (quit (list during 'quit-after (car e)))))"#;
+    let expected = expect_test::expect![[r#""OK ((t t ran) quit-after quit)""#]];
+    common::assert_oracle_parity_expect(form, expected);
+}
+
+/// `with-local-quit` (`lisp/subr.el:5525-5540`). With no outer
+/// `inhibit-quit`, the re-requested quit escapes. With an outer
+/// `inhibit-quit`, the macro returns nil and `quit-flag` stays t.
+/// `quit-flag` is cleared before leaving the outer binding.
+#[test]
+fn with_local_quit_escapes_or_stays_held_oracle() {
+    common::return_if_neovm_enable_oracle_proptest_not_set!();
+    let form = r#"(progn
+  (setq quit-flag nil)
+  (let ((escaped
+         (let ((ret
+                (condition-case e
+                    (list 'outer
+                          (with-local-quit
+                            (setq quit-flag t)
+                            (eval '(ignore nil) t)
+                            'body))
+                  (quit (list 'escaped (car e))))))
+           (setq quit-flag nil)
+           (list ret quit-flag))))
+    (let ((held
+           (let ((inhibit-quit t))
+             (let ((ret
+                    (list
+                     (with-local-quit
+                       (setq quit-flag t)
+                       (eval '(ignore nil) t)
+                       'body)
+                     quit-flag)))
+               (setq quit-flag nil)
+               ret))))
+      (list escaped held))))"#;
+    let expected = expect_test::expect![[r#""OK (((escaped quit) nil) (nil t))""#]];
+    common::assert_oracle_parity_expect(form, expected);
+}
+
+/// A continued quit re-reads the dynamic symbol after the Fassq polls
+/// (`src/eval.c:2592-2594`). The two let bindings plus `eval`'s `(t)`
+/// sentinel are enough for one poll. A stale capture is `(1 9)`.
+#[test]
+fn continued_quit_rereads_dynamic_symbol_oracle() {
+    common::return_if_neovm_enable_oracle_proptest_not_set!();
+    let form = r#"(progn
+  (defvar rv-reread 1)
+  (setq rv-reread 1)
+  (setq debug-on-quit t)
+  (setq debugger (lambda (&rest _) (setq rv-reread 9) nil))
+  (let ((inhibit-quit t))
+    (setq quit-flag t)
+    (let ((got (eval '(let ((a 0) (b 0))
+                        (setq inhibit-quit nil)
+                        rv-reread)
+                     t)))
+      (setq quit-flag nil)
+      (list got rv-reread))))"#;
+    let expected = expect_test::expect![[r#""OK (9 9)""#]];
+    common::assert_oracle_parity_expect(form, expected);
+}
+
+/// A continued quit re-reads the lexical cell. The debugger is built
+/// inside the `let` so it closes over `c`. `rv-lex-saw` distinguishes a
+/// skipped quit (`(1 nil)`) from a stale read (`(1 t)`).
+#[test]
+fn continued_quit_rereads_lexical_symbol_oracle() {
+    common::return_if_neovm_enable_oracle_proptest_not_set!();
+    let form = r#"(progn
+  (defvar rv-lex-saw nil)
+  (setq rv-lex-saw nil)
+  (setq debug-on-quit t)
+  (let ((inhibit-quit t))
+    (setq quit-flag t)
+    (let ((got
+           (eval '(let ((c 1) (a 0) (b 0))
+                    (setq debugger
+                          (lambda (&rest _)
+                            (setq rv-lex-saw t)
+                            (setq c 9)
+                            nil))
+                    (setq inhibit-quit nil)
+                    c)
+                 t)))
+      (setq quit-flag nil)
+      (list got rv-lex-saw))))"#;
+    let expected = expect_test::expect![[r#""OK (9 t)""#]];
+    common::assert_oracle_parity_expect(form, expected);
+}
