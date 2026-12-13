@@ -438,3 +438,27 @@ fn windows_cfg_arm_os_calls(source: &str) -> Vec<String> {
     }
     hits
 }
+
+#[test]
+fn sequence_write_cache_skips_only_identical_unmodified_writes() {
+    let mut cache = SequenceWriteCache::<isize, String>::default();
+    assert!(!cache.is_unchanged(Some(10), "hello"));
+    assert!(!cache.is_unchanged(None, "hello"));
+
+    cache.record(Some(10), "hello".to_owned());
+    assert!(cache.is_unchanged(Some(10), "hello"));
+    // Different text must write even with matching sequence.
+    assert!(!cache.is_unchanged(Some(10), "world"));
+    // Foreign pasteboard update (incremented changeCount) invalidates dedup.
+    assert!(!cache.is_unchanged(Some(11), "hello"));
+    // Unavailable sequence (e.g. daemon/launchd NULL pasteboard) never dedups.
+    assert!(!cache.is_unchanged(None, "hello"));
+
+    cache.record(None, "hello".to_owned());
+    assert!(!cache.is_unchanged(Some(10), "hello"));
+
+    cache.record(Some(12), "hello".to_owned());
+    assert!(cache.is_unchanged(Some(12), "hello"));
+    cache.clear();
+    assert!(!cache.is_unchanged(Some(12), "hello"));
+}

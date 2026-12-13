@@ -277,8 +277,15 @@ impl RenderApp {
     fn refresh_monitor_snapshot(
         &mut self,
         event_loop: &dyn ActiveEventLoop,
+        now: EventTime,
         emit_change_event: bool,
     ) {
+        if !emit_change_event {
+            self.monitor_refresh_gate.mark_dirty();
+        }
+        if !self.monitor_refresh_gate.take_due_refresh(now) {
+            return;
+        }
         let snapshot = Self::collect_monitor_snapshot_with_tracker(
             event_loop,
             #[cfg(target_os = "linux")]
@@ -516,7 +523,11 @@ impl RenderApp {
             }
         }
 
-        self.refresh_monitor_snapshot(event_loop, false);
+        self.refresh_monitor_snapshot(
+            event_loop,
+            neomacs_display_protocol::frame_time::observe_platform_now(),
+            false,
+        );
     }
 
     fn startup_watch_deadline(&self) -> Option<std::time::Instant> {
@@ -621,9 +632,10 @@ impl RenderApp {
             self.tooltips.shutdown();
             self.menus.cancel();
             self.menus.shutdown();
+            self.monitor_refresh_gate.mark_dirty();
             self.recover_from_device_loss(event_loop);
         }
-        self.refresh_monitor_snapshot(event_loop, true);
+        self.refresh_monitor_snapshot(event_loop, now, true);
         self.complete_pending_scale_changes();
         self.presentation_observer.dispatch_pending(
             self.renderer

@@ -294,11 +294,13 @@ impl RenderApp {
                     size.width,
                     size.height
                 );
+                self.monitor_refresh_gate.mark_dirty();
 
                 self.apply_native_surface_resize(window_id, size);
             }
 
             WindowEvent::Moved(position) => {
+                self.monitor_refresh_gate.mark_dirty();
                 let emacs_fid = self.emacs_frame_for_window_event(window_id);
                 if let Some(ws) = self.frame_windows.get_by_winit_mut(window_id) {
                     ws.publish_moved_position(&self.comms, emacs_fid, position.x, position.y);
@@ -862,6 +864,7 @@ impl RenderApp {
             }
 
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
+                self.monitor_refresh_gate.mark_dirty();
                 let effective_scale = effective_window_scale_factor(scale_factor);
                 if let Some(ws) = self.frame_windows.get_by_winit_mut(window_id) {
                     tracing::info!(

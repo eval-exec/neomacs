@@ -342,6 +342,7 @@ pub(super) fn render_error_for_gpu_startup(error: GpuStartupError) -> RenderLoop
 struct StartingApp<F> {
     phase: Phase<F>,
     shared_monitors: SharedMonitorInfo,
+    monitor_refresh_gate: super::monitor_tracker::MonitorRefreshGate,
     #[cfg(target_os = "linux")]
     linux_monitor_tracker: super::lifecycle::LinuxMonitorTracker,
     #[cfg(target_os = "macos")]
@@ -386,10 +387,15 @@ impl<F: FnOnce(InitialWindowSize) -> RenderApp> ApplicationHandler for StartingA
     fn about_to_wait(&mut self, event_loop: &dyn ActiveEventLoop) {
         #[cfg(target_os = "macos")]
         if self.screen_parameters_observer.is_none() {
-            self.screen_parameters_observer =
-                super::macos_monitors::install_screen_parameters_observer(
-                    event_loop.create_proxy(),
-                );
+            let dirty = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+            if let Some(handle) = super::macos_monitors::install_screen_parameters_observer(
+                event_loop.create_proxy(),
+                std::sync::Arc::clone(&dirty),
+            ) {
+                self.screen_parameters_observer = Some(handle);
+                self.monitor_refresh_gate =
+                    super::monitor_tracker::MonitorRefreshGate::dirty_flag(dirty);
+            }
         }
         if let Phase::Preparing {
             initial,
@@ -496,6 +502,10 @@ impl<F: FnOnce(InitialWindowSize) -> RenderApp> ApplicationHandler for StartingA
                 primary.set_visibility(preparation.visibility);
                 primary.set_decorations(preparation.decorated);
                 app.gpu_startup_cancelled = self.gpu_cancelled.clone();
+                app.monitor_refresh_gate = std::mem::replace(
+                    &mut self.monitor_refresh_gate,
+                    super::monitor_tracker::MonitorRefreshGate::for_platform(),
+                );
                 #[cfg(target_os = "linux")]
                 {
                     app.linux_monitor_tracker = std::mem::take(&mut self.linux_monitor_tracker);
@@ -556,6 +566,7 @@ pub(super) fn run(
             commands: PreparingCommands::default(),
         },
         shared_monitors,
+        monitor_refresh_gate: super::monitor_tracker::MonitorRefreshGate::for_platform(),
         #[cfg(target_os = "linux")]
         linux_monitor_tracker: super::lifecycle::LinuxMonitorTracker::default(),
         #[cfg(target_os = "macos")]

@@ -648,16 +648,55 @@ fn lisp_string_like_make_string(data: Vec<u8>) -> LispString {
 // Real Win32 clipboard backend (`#[cfg(windows)]`)
 // ---------------------------------------------------------------------------
 
+/// Lossless Win32 clipboard ownership + write-deduplication state.
+///
+/// Pairing the finalized `GetClipboardSequenceNumber()` with the written
+/// `(format, bytes)` entries makes it impossible for sequence ownership and
+/// cached payloads to drift out of sync.
+#[cfg(any(windows, test))]
+#[derive(Debug, Default)]
+struct Win32WriteCache {
+    last: Option<(u32, Vec<(u32, Vec<u8>)>)>,
+}
+
+#[cfg(any(windows, test))]
+impl Win32WriteCache {
+    fn is_owned_by_us(&self, current_seq: u32, owner_is_null: bool) -> bool {
+        owner_is_null && matches!(self.last, Some((seq, _)) if seq == current_seq)
+    }
+
+    fn is_unchanged(
+        &self,
+        current_seq: u32,
+        owner_is_null: bool,
+        entries: &[(u32, Vec<u8>)],
+    ) -> bool {
+        owner_is_null
+            && matches!(
+                &self.last,
+                Some((seq, cached)) if *seq == current_seq && cached.as_slice() == entries
+            )
+    }
+
+    fn record(&mut self, seq: u32, entries: &[(u32, Vec<u8>)]) {
+        self.last = Some((seq, entries.to_vec()));
+    }
+
+    fn clear(&mut self) {
+        self.last = None;
+    }
+}
+
 #[cfg(windows)]
 struct Win32ClipboardBackend {
-    owned_sequence: Option<u32>,
+    write_cache: Win32WriteCache,
 }
 
 #[cfg(windows)]
 impl Win32ClipboardBackend {
     fn new() -> Self {
         Self {
-            owned_sequence: None,
+            write_cache: Win32WriteCache::default(),
         }
     }
 
@@ -821,31 +860,43 @@ impl W32ClipboardBackend for Win32ClipboardBackend {
         use windows_sys::Win32::System::DataExchange::{
             GetClipboardOwner, GetClipboardSequenceNumber,
         };
-        let Some(seq) = self.owned_sequence else {
-            return false;
-        };
         // SAFETY: Stateless Win32 queries. We write with `OpenClipboard(NULL)`
         // (owner HWND is NULL), so checking both the post-close sequence number
         // and NULL owner rejects any external GUI app or NULL-owner writer.
-        unsafe { GetClipboardSequenceNumber() == seq && GetClipboardOwner().is_null() }
+        let (seq, owner_is_null) =
+            unsafe { (GetClipboardSequenceNumber(), GetClipboardOwner().is_null()) };
+        self.write_cache.is_owned_by_us(seq, owner_is_null)
     }
 
     fn set_formats(&mut self, entries: &[(u32, Vec<u8>)]) -> bool {
         use windows_sys::Win32::System::DataExchange::{
-            EmptyClipboard, GetClipboardSequenceNumber,
+            EmptyClipboard, GetClipboardOwner, GetClipboardSequenceNumber,
         };
+        // Fast lossless dedup: if no external process changed the Windows
+        // clipboard since our last write and every encoded format is identical,
+        // skip `OpenClipboard`/`EmptyClipboard`/`SetClipboardData` and avoid
+        // flooding Win+V / RDP clipboard viewers with redundant updates.
+        // SAFETY: Stateless Win32 queries.
+        let (current_seq, owner_is_null) =
+            unsafe { (GetClipboardSequenceNumber(), GetClipboardOwner().is_null()) };
+        if self
+            .write_cache
+            .is_unchanged(current_seq, owner_is_null, entries)
+        {
+            return true;
+        }
         let Some(guard) = Self::open_clipboard_with_retry() else {
-            self.owned_sequence = None;
+            self.write_cache.clear();
             return false;
         };
         // SAFETY: Clipboard is open via `guard`.
         if unsafe { EmptyClipboard() } == 0 {
-            self.owned_sequence = None;
+            self.write_cache.clear();
             return false;
         }
         for (format, bytes) in entries {
             if !write_win32_hglobal(*format, bytes) {
-                self.owned_sequence = None;
+                self.write_cache.clear();
                 return false;
             }
         }
@@ -855,7 +906,8 @@ impl W32ClipboardBackend for Win32ClipboardBackend {
         // sampling before close misses our own finalized sequence number.
         drop(guard);
         // SAFETY: Stateless Win32 query right after CloseClipboard.
-        self.owned_sequence = Some(unsafe { GetClipboardSequenceNumber() });
+        let finalized_seq = unsafe { GetClipboardSequenceNumber() };
+        self.write_cache.record(finalized_seq, entries);
         true
     }
 
@@ -1125,5 +1177,30 @@ mod tests {
         assert_eq!(encode_windows_crlf(b"a\nb\rc\n"), b"a\r\nb\rc\r\n");
         assert_eq!(strip_crlf_preserve_lone_cr(b"a\r\nb\rc\r\n"), b"a\nb\rc\n");
         assert_eq!(strip_crlf_preserve_lone_cr(b"lone\rcr"), b"lone\rcr");
+    }
+
+    #[test]
+    fn win32_write_cache_dedups_only_when_owned_and_identical() {
+        let mut cache = Win32WriteCache::default();
+        let entry_a = vec![(CF_UNICODETEXT, b"a\0\0\0".to_vec())];
+        let entry_b = vec![(CF_UNICODETEXT, b"b\0\0\0".to_vec())];
+
+        assert!(!cache.is_owned_by_us(42, true));
+        assert!(!cache.is_unchanged(42, true, &entry_a));
+
+        cache.record(42, &entry_a);
+        assert!(cache.is_owned_by_us(42, true));
+        assert!(cache.is_unchanged(42, true, &entry_a));
+        // Distinct payload always writes.
+        assert!(!cache.is_unchanged(42, true, &entry_b));
+        // Foreign clipboard write (bumped sequence or non-null owner) invalidates dedup.
+        assert!(!cache.is_owned_by_us(43, true));
+        assert!(!cache.is_unchanged(43, true, &entry_a));
+        assert!(!cache.is_owned_by_us(42, false));
+        assert!(!cache.is_unchanged(42, false, &entry_a));
+
+        cache.clear();
+        assert!(!cache.is_owned_by_us(42, true));
+        assert!(!cache.is_unchanged(42, true, &entry_a));
     }
 }

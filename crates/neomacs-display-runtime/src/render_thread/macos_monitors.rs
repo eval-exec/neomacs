@@ -149,6 +149,7 @@ mod native {
 
     struct ScreenObserverIvars {
         proxy: EventLoopProxy,
+        dirty: std::sync::Arc<std::sync::atomic::AtomicBool>,
     }
 
     define_class!(
@@ -161,14 +162,21 @@ mod native {
         impl ScreenParametersObserver {
             #[unsafe(method(screenParametersChanged:))]
             fn screen_parameters_changed(&self, _notification: *const AnyObject) {
+                self.ivars()
+                    .dirty
+                    .store(true, std::sync::atomic::Ordering::Release);
                 self.ivars().proxy.wake_up();
             }
         }
     );
 
     impl ScreenParametersObserver {
-        fn new(mtm: MainThreadMarker, proxy: EventLoopProxy) -> Retained<Self> {
-            let this = Self::alloc(mtm).set_ivars(ScreenObserverIvars { proxy });
+        fn new(
+            mtm: MainThreadMarker,
+            proxy: EventLoopProxy,
+            dirty: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        ) -> Retained<Self> {
+            let this = Self::alloc(mtm).set_ivars(ScreenObserverIvars { proxy, dirty });
             // SAFETY: NSObject::init on freshly allocated subclass instance.
             unsafe { msg_send![super(this), init] }
         }
@@ -193,13 +201,14 @@ mod native {
     }
 
     /// Register a main-thread AppKit notification observer so monitor plug/unplug,
-    /// resolution changes, or Dock/menu-bar workarea adjustments wake the winit
-    /// event loop immediately and republish the monitor snapshot.
+    /// resolution changes, or Dock/menu-bar workarea adjustments mark `dirty`,
+    /// wake the winit event loop immediately, and republish the monitor snapshot.
     pub(in crate::render_thread) fn install_screen_parameters_observer(
         proxy: EventLoopProxy,
+        dirty: std::sync::Arc<std::sync::atomic::AtomicBool>,
     ) -> Option<ScreenParametersObserverHandle> {
         let mtm = MainThreadMarker::new()?;
-        let observer = ScreenParametersObserver::new(mtm, proxy);
+        let observer = ScreenParametersObserver::new(mtm, proxy, dirty);
         let center = NSNotificationCenter::defaultCenter();
         // SAFETY: `observer` implements `screenParametersChanged:` and is
         // unregistered by `ScreenParametersObserverHandle::drop`.

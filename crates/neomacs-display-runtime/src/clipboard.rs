@@ -340,6 +340,53 @@ impl PrivateSelection {
     }
 }
 
+/// Lossless write-deduplication cache keyed by an OS clipboard sequence
+/// number (`NSPasteboard::changeCount` on macOS).
+///
+/// A repeat write is skipped only when the live OS sequence number still
+/// matches our last write (proving no external process modified the clipboard)
+/// AND the text is identical.
+#[cfg(any(target_os = "macos", test))]
+#[derive(Debug, Default)]
+struct SequenceWriteCache<Seq, Val> {
+    last: Option<(Seq, Val)>,
+}
+
+#[cfg(any(target_os = "macos", test))]
+impl<Seq: Copy + Eq, Val: Eq> SequenceWriteCache<Seq, Val> {
+    fn is_unchanged<Q: ?Sized>(&self, current_seq: Option<Seq>, value: &Q) -> bool
+    where
+        Val: std::borrow::Borrow<Q>,
+        Q: Eq,
+    {
+        matches!(
+            (&self.last, current_seq),
+            (Some((seq, cached)), Some(live)) if *seq == live && cached.borrow() == value
+        )
+    }
+
+    fn record(&mut self, seq: Option<Seq>, value: Val) {
+        self.last = seq.map(|seq| (seq, value));
+    }
+
+    fn clear(&mut self) {
+        self.last = None;
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn macos_pasteboard_change_count() -> Option<isize> {
+    use objc2::rc::Retained;
+    use objc2::{ClassType, msg_send};
+    use objc2_app_kit::NSPasteboard;
+
+    // SAFETY: `generalPasteboard` is a class method on `NSPasteboard` that
+    // may return NULL under launchd/daemon sessions (same check as arboard).
+    let pasteboard: Option<Retained<NSPasteboard>> =
+        unsafe { msg_send![NSPasteboard::class(), generalPasteboard] };
+    pasteboard.map(|pb| pb.changeCount())
+}
+
 struct ArboardClipboard {
     /// Absent on Windows: the desktop clipboard has one owner, `w32select`.
     #[cfg(not(target_os = "windows"))]
@@ -347,6 +394,9 @@ struct ArboardClipboard {
     /// PRIMARY on platforms whose clipboard API has no such selection.
     #[cfg(not(target_os = "linux"))]
     primary: PrivateSelection,
+    /// Lossless `changeCount`-keyed dedup cache for macOS `NSPasteboard`.
+    #[cfg(target_os = "macos")]
+    macos_write_cache: SequenceWriteCache<isize, String>,
 }
 
 #[cfg(target_os = "windows")]
@@ -369,6 +419,8 @@ impl ArboardClipboard {
                     clipboard,
                     #[cfg(not(target_os = "linux"))]
                     primary: PrivateSelection::default(),
+                    #[cfg(target_os = "macos")]
+                    macos_write_cache: SequenceWriteCache::default(),
                 })
                 .map_err(|err| format!("failed to initialize the system clipboard: {err}"))
         }
@@ -420,6 +472,41 @@ impl ClipboardBackend for ArboardClipboard {
                     ClipboardSelection::Clipboard => {
                         Err(windows_clipboard_owned_by_w32select())
                     }
+                    ClipboardSelection::Primary => {
+                        self.primary.store(text);
+                        Ok(())
+                    }
+                }
+            }
+            target_os = "macos" => {
+                match selection {
+                    ClipboardSelection::Clipboard => match text {
+                        Some(text) => {
+                            if self
+                                .macos_write_cache
+                                .is_unchanged(macos_pasteboard_change_count(), text)
+                            {
+                                return Ok(());
+                            }
+                            match self.clipboard.set_text(text.to_owned()) {
+                                Ok(()) => {
+                                    self.macos_write_cache.record(
+                                        macos_pasteboard_change_count(),
+                                        text.to_owned(),
+                                    );
+                                    Ok(())
+                                }
+                                Err(err) => {
+                                    self.macos_write_cache.clear();
+                                    Err(err.to_string())
+                                }
+                            }
+                        }
+                        None => {
+                            self.macos_write_cache.clear();
+                            self.clipboard.clear().map_err(|err| err.to_string())
+                        }
+                    },
                     ClipboardSelection::Primary => {
                         self.primary.store(text);
                         Ok(())
