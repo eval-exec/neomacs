@@ -465,9 +465,14 @@ impl Written {
                 .ok_or_else(deleted)?;
             // Production's inhibit binding has ended. Hook edits run their
             // ordinary modification callbacks; only undo is disabled here.
-            // `safe_calln` then `CHECK_FIXNAT` is shared with the other
-            // buffer door (coding.c:8191-8193).
-            super::eval_post_read_hook(ctx, hook, produced)?;
+            // The file gap uses `calln` (coding.c:8024). Object conversion
+            // uses `safe_calln` (coding.c:8191). Both check a returned value
+            // with `CHECK_FIXNAT`.
+            let policy = match self.destination {
+                Destination::FileGap => super::PostReadSignalPolicy::Propagate,
+                Destination::Object => super::PostReadSignalPolicy::MuteSignals,
+            };
+            super::eval_post_read_hook(ctx, hook, produced, policy)?;
             let measured = ctx.buffers().current_buffer().ok_or_else(deleted)?;
             let char_delta = measured.total_char_len().get() as i64 - old_chars;
             let byte_delta = measured.total_emacs_byte_len().get() as i64 - old_bytes;

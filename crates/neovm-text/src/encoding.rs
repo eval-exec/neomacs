@@ -4230,33 +4230,48 @@ fn run_post_read_conversion<H: TextHost>(
     Ok((result, produced_chars))
 }
 
-/// GNU `safe_calln` of a buffer `:post-read-conversion` (coding.c:8191).
+/// How GNU invokes a buffer `:post-read-conversion`.
 ///
-/// The handler is `Qt`, so a signal becomes nil and a throw still escapes.
-/// `CHECK_FIXNAT` runs after that handler (coding.c:8193). A hook that
-/// signals therefore reaches the caller as `wrong-type-argument`, and
-/// `decode_coding_object` does not restore `Vdeactivate_mark` (coding.c:8260).
-fn post_read_safe_call_form(hook: SymId, produced: i64) -> Value {
+/// `decode_coding_object` uses `safe_calln` (coding.c:8191). `decode_coding_gap`
+/// (`insert-file-contents`) uses `calln` (coding.c:8024). Both then run
+/// `CHECK_FIXNAT` only if the call returned.
+enum PostReadSignalPolicy {
+    /// `safe_calln`: a signal becomes nil. A throw still escapes.
+    MuteSignals,
+    /// `calln`: a signal escapes as itself.
+    Propagate,
+}
+
+fn post_read_call_form(hook: SymId, produced: i64, policy: PostReadSignalPolicy) -> Value {
     let call = Value::list(vec![
         Value::symbol("funcall"),
         quote_value(Value::from_sym_id(hook)),
         Value::fixnum(produced),
     ]);
-    Value::list(vec![
-        Value::symbol("condition-case"),
-        Value::NIL,
-        call,
-        Value::list(vec![Value::T, Value::NIL]),
-    ])
+    match policy {
+        PostReadSignalPolicy::Propagate => call,
+        // Qt handler, matching `internal_condition_case_n` in `safe_calln`.
+        // `CHECK_FIXNAT` then runs outside it (coding.c:8193), so a muted
+        // error reaches the caller as `wrong-type-argument` and
+        // `decode_coding_object` does not restore `Vdeactivate_mark`
+        // (coding.c:8260).
+        PostReadSignalPolicy::MuteSignals => Value::list(vec![
+            Value::symbol("condition-case"),
+            Value::NIL,
+            call,
+            Value::list(vec![Value::T, Value::NIL]),
+        ]),
+    }
 }
 
-/// Evaluate [`post_read_safe_call_form`] and apply `CHECK_FIXNAT`.
+/// Evaluate the post-read hook and apply `CHECK_FIXNAT` to a returned value.
 fn eval_post_read_hook<H: TextHost>(
     ctx: &mut H,
     hook: SymId,
     produced: i64,
+    policy: PostReadSignalPolicy,
 ) -> Result<(), neovm_value::error::Flow> {
-    let form = post_read_safe_call_form(hook, produced);
+    let form = post_read_call_form(hook, produced, policy);
     let value = ctx.eval_sub(form)?;
     if !matches!(value.as_fixnum(), Some(n) if n >= 0) {
         return Err(signal(
@@ -4292,7 +4307,9 @@ fn run_post_read_in_current_buffer<H: TextHost>(
         .set_buffer_undo_list(buffer_id, Value::T)
         .ok_or_else(|| signal("error", vec![Value::string("Selecting deleted buffer")]))?;
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        eval_post_read_hook(ctx, hook, produced)?;
+        // Buffer insertion and in-place region conversion are
+        // `decode_coding_object` (coding.c:8191), not the file gap.
+        eval_post_read_hook(ctx, hook, produced, PostReadSignalPolicy::MuteSignals)?;
         let measured = ctx
             .buffers()
             .current_buffer()
