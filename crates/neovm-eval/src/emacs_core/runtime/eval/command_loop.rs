@@ -2265,7 +2265,7 @@ impl Context {
         // this Context or another that shares the heap, banked their time on
         // the heap. This take publishes that sum once.
         self.publish_completed_cycle(start.elapsed());
-        self.sync_gc_threshold_from_runtime_settings();
+        self.sync_gc_threshold_after_collection();
         // E3.2: a stopped sweep recorded user-ptr/module-function/SQLite
         // payloads instead of running native code under AllStopped. GNU runs
         // those finalizers inside the sweep, so drain them here, before any
@@ -2315,7 +2315,7 @@ impl Context {
         self.gc_pending = false;
         self.gc_count = report.cycle as u64;
         self.publish_completed_cycle(start.elapsed());
-        self.sync_gc_threshold_from_runtime_settings();
+        self.sync_gc_threshold_after_collection();
         self.tagged_heap.drain_pending_native_destroys();
         self.drain_pending_surface_destroys();
         self.drain_pending_video_destroys();
