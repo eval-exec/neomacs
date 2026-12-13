@@ -4076,3 +4076,200 @@ fn p3_idle_window_between_commands_breaks_early_when_host_service_arrives() {
     ctx.command_loop_mut().running = false;
     ctx.green_teardown();
 }
+
+/// Regression (Census G4 #1 / G3 risk 1): an `'unlet` variable watcher on
+/// `inhibit-quit` that signals during `MainJobUnwindGuard::finish` must
+/// propagate `Err(flow)` instead of being swallowed by `Drop::drop`.
+#[test]
+fn main_job_guard_propagates_unlet_watcher_signal_instead_of_swallowing_in_drop() {
+    let mut ctx = hosted_parallel_era();
+    assert_eq!(
+        eval(
+            &mut ctx,
+            "(progn
+               (add-variable-watcher
+                'inhibit-quit
+                (lambda (_sym _newval op _where)
+                  (if (eq op 'unlet)
+                      (signal 'error '(\"main-job-unlet-boom\")))))
+               t)"
+        ),
+        "t"
+    );
+    let depth = ctx.specpdl().len();
+    let key = HostRequestKey::for_test(NonZeroU64::new(9701).unwrap());
+    let flow = ctx
+        .run_within_main_job_guard(key, true, |_ctx| 42usize)
+        .expect_err("unlet watcher signal must propagate out of run_within_main_job_guard");
+    let sig = flow.as_signal().expect("expected signal flow");
+    assert_eq!(sig.symbol, neovm_value::intern::intern("error"));
+    assert_eq!(sig.data, vec![Value::string("main-job-unlet-boom")]);
+    assert!(!ctx.is_main_job_active());
+    assert_eq!(ctx.specpdl().len(), depth);
+    assert_eq!(crate::emacs_core::eval::specpdl_guard_drop_leak_count(), 0);
+    ctx.green_teardown();
+}
+
+/// Regression (Census G4 #1): a Rust panic inside `run_within_main_job_guard`
+/// must NOT invoke variable watchers or Lisp in `Drop` — `Drop` retires
+/// `specpdl` storage-only and restores `active_main_job`.
+#[test]
+fn main_job_guard_panic_does_not_run_watcher_in_drop() {
+    let mut ctx = hosted_parallel_era();
+    assert_eq!(
+        eval(
+            &mut ctx,
+            "(progn
+               (setq mj-panic-unlet-calls 0)
+               (add-variable-watcher
+                'inhibit-quit
+                (lambda (_sym _newval op _where)
+                  (if (eq op 'unlet)
+                      (setq mj-panic-unlet-calls (1+ mj-panic-unlet-calls)))))
+               t)"
+        ),
+        "t"
+    );
+    let depth = ctx.specpdl().len();
+    let key = HostRequestKey::for_test(NonZeroU64::new(9702).unwrap());
+    let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _ = ctx.run_within_main_job_guard(key, true, |_ctx| -> usize {
+            panic!("simulated main-job panic");
+        });
+    }));
+    assert!(caught.is_err());
+    assert!(!ctx.is_main_job_active());
+    assert_eq!(ctx.specpdl().len(), depth);
+    assert_eq!(
+        eval(&mut ctx, "mj-panic-unlet-calls"),
+        "0",
+        "Drop must not run variable watchers during Rust panic unwinding"
+    );
+    assert_eq!(crate::emacs_core::eval::specpdl_guard_drop_leak_count(), 0);
+    ctx.green_teardown();
+}
+
+/// Closure-scoped contract (GNU `src/eval.c:1423-1460, 3940-3964`): when the
+/// body returns `Err(throw)` or `Err(signal)`, `MainJobUnwindGuard::finish`
+/// runs both `unwind-protect` cleanup forms and variable watchers bound inside
+/// the scope, preserving the original flow unless a cleanup itself signals (in
+/// which case the cleanup signal supersedes the original flow).
+#[test]
+fn main_job_guard_runs_unwind_protect_and_watcher_on_throw_signal_and_cleanup_precedence() {
+    use neovm_value::error::{Flow, signal};
+
+    let mut ctx = hosted_parallel_era();
+    assert_eq!(
+        eval(
+            &mut ctx,
+            "(progn
+               (defvar mj-scope-var 'outer)
+               (setq mj-scope-log nil)
+               (setq mj-cleanup-signal nil)
+               (fset 'mj-scope-cleanup
+                     (lambda ()
+                       (setq mj-scope-log (cons 'unwind-protect mj-scope-log))
+                       (if mj-cleanup-signal
+                           (signal 'error '(\"mj-cleanup-wins\")))))
+               (add-variable-watcher
+                'mj-scope-var
+                (lambda (_sym _newval op _where)
+                  (if (eq op 'unlet)
+                      (setq mj-scope-log (cons 'watcher-unlet mj-scope-log)))))
+               t)"
+        ),
+        "t"
+    );
+    let sym = neovm_value::intern::intern("mj-scope-var");
+    let key = HostRequestKey::for_test(NonZeroU64::new(9703).unwrap());
+    let depth = ctx.specpdl().len();
+
+    // Case 1: Err(throw) runs both unwind-protect and watcher, returning original throw.
+    let err_throw = ctx
+        .run_within_main_job_guard_result(key, false, |ctx| -> Result<(), Flow> {
+            ctx.try_specbind(sym, Value::symbol("inner"))?;
+            let forms = Value::list(vec![Value::list(vec![Value::symbol("mj-scope-cleanup")])]);
+            let lexenv = ctx.lexenv;
+            ctx.push_specpdl_with(|| crate::emacs_core::eval::SpecBinding::UnwindProtect {
+                forms,
+                lexenv,
+                eval_depth: None,
+            });
+            Err(Flow::throw(Value::symbol("mj-tag"), Value::fixnum(11)))
+        })
+        .expect_err("throw must propagate");
+    let thrown = err_throw.as_throw().expect("expected throw flow");
+    assert_eq!(thrown.tag, Value::symbol("mj-tag"));
+    assert_eq!(thrown.value, Value::fixnum(11));
+    assert_eq!(
+        eval(&mut ctx, "(nreverse mj-scope-log)"),
+        "(unwind-protect watcher-unlet)"
+    );
+    assert_eq!(ctx.specpdl().len(), depth);
+
+    // Case 2: Err(signal) runs both unwind-protect and watcher, returning original signal.
+    eval(&mut ctx, "(setq mj-scope-log nil)");
+    let err_sig = ctx
+        .run_within_main_job_guard_result(key, false, |ctx| -> Result<(), Flow> {
+            ctx.try_specbind(sym, Value::symbol("inner"))?;
+            let forms = Value::list(vec![Value::list(vec![Value::symbol("mj-scope-cleanup")])]);
+            let lexenv = ctx.lexenv;
+            ctx.push_specpdl_with(|| crate::emacs_core::eval::SpecBinding::UnwindProtect {
+                forms,
+                lexenv,
+                eval_depth: None,
+            });
+            Err(signal(
+                neovm_value::error::LispCondition::Error,
+                vec![Value::string("mj-body-sig")],
+            ))
+        })
+        .expect_err("signal must propagate");
+    let sig = err_sig.as_signal().expect("expected signal flow");
+    assert_eq!(sig.data, vec![Value::string("mj-body-sig")]);
+    assert_eq!(
+        eval(&mut ctx, "(nreverse mj-scope-log)"),
+        "(unwind-protect watcher-unlet)"
+    );
+    assert_eq!(ctx.specpdl().len(), depth);
+
+    // Case 3: cleanup signaling supersedes both Err(throw) and Err(signal)
+    // (GNU src/eval.c:1423-1460, 3940-3964).
+    eval(&mut ctx, "(setq mj-scope-log nil mj-cleanup-signal t)");
+    for body_flow in [
+        Flow::throw(Value::symbol("mj-tag"), Value::fixnum(99)),
+        signal(
+            neovm_value::error::LispCondition::Error,
+            vec![Value::string("mj-body-sig")],
+        ),
+    ] {
+        let mut flow_slot = Some(body_flow);
+        eval(&mut ctx, "(setq mj-scope-log nil)");
+        let winning = ctx
+            .run_within_main_job_guard_result(key, false, |ctx| -> Result<(), Flow> {
+                ctx.try_specbind(sym, Value::symbol("inner"))?;
+                let forms = Value::list(vec![Value::list(vec![Value::symbol("mj-scope-cleanup")])]);
+                let lexenv = ctx.lexenv;
+                ctx.push_specpdl_with(|| crate::emacs_core::eval::SpecBinding::UnwindProtect {
+                    forms,
+                    lexenv,
+                    eval_depth: None,
+                });
+                Err(flow_slot.take().expect("flow"))
+            })
+            .expect_err("cleanup signal must propagate");
+        let sig = winning
+            .as_signal()
+            .expect("cleanup signal supersedes body flow");
+        assert_eq!(sig.data, vec![Value::string("mj-cleanup-wins")]);
+        assert_eq!(
+            eval(&mut ctx, "(nreverse mj-scope-log)"),
+            "(unwind-protect watcher-unlet)"
+        );
+        assert_eq!(ctx.specpdl().len(), depth);
+    }
+
+    assert!(!ctx.is_main_job_active());
+    assert_eq!(crate::emacs_core::eval::specpdl_guard_drop_leak_count(), 0);
+    ctx.green_teardown();
+}

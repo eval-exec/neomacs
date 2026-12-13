@@ -878,6 +878,75 @@ impl Context {
         forbid_lisp: bool,
         f: impl FnOnce(&mut Self) -> R,
     ) -> Result<R, Flow> {
+        self.run_within_main_job_guard_result(key, forbid_lisp, |ctx| Ok(f(ctx)))
+    }
+
+    pub(crate) fn run_within_main_job_guard_result<R>(
+        &mut self,
+        key: HostRequestKey,
+        forbid_lisp: bool,
+        f: impl FnOnce(&mut Self) -> Result<R, Flow>,
+    ) -> Result<R, Flow> {
+        struct ArmedMainJob {
+            specpdl_count: usize,
+            previous: Option<ActiveMainJob>,
+        }
+
+        #[must_use = "finish the main-job guard to propagate Lisp cleanup signals"]
+        struct MainJobUnwindGuard<'a> {
+            ctx: &'a mut Context,
+            armed: Option<ArmedMainJob>,
+        }
+
+        impl MainJobUnwindGuard<'_> {
+            fn finish<T>(mut self, result: Result<T, Flow>) -> Result<T, Flow> {
+                let Some(ArmedMainJob { specpdl_count, .. }) = self.armed else {
+                    return result;
+                };
+                // L-E (`#22269`): keep `forbid_lisp = false` across `unbind_to`
+                // of `inhibit-quit` so a GNU-legal variable watcher on
+                // `inhibit-quit` never trips the NativeMainJob no-Lisp guard.
+                if let Some(seat) = self.ctx.green_seat()
+                    && let Some(active) = seat.active_main_job.as_mut()
+                {
+                    active.forbid_lisp = false;
+                }
+                // Keep `self.armed` populated across `unbind_to_with_generic_result`:
+                // if a cleanup watcher panics, `Drop` retires the remaining
+                // suffix storage-only and restores `previous`.
+                let final_result = self
+                    .ctx
+                    .unbind_to_with_generic_result(specpdl_count, result);
+                if let Some(ArmedMainJob { previous, .. }) = self.armed.take()
+                    && let Some(seat) = self.ctx.green_seat()
+                {
+                    seat.active_main_job = previous;
+                }
+                final_result
+            }
+        }
+
+        impl Drop for MainJobUnwindGuard<'_> {
+            fn drop(&mut self) {
+                if let Some(ArmedMainJob {
+                    specpdl_count,
+                    previous,
+                }) = self.armed.take()
+                {
+                    // Panic or leak recovery only: never evaluate Lisp in Drop.
+                    self.ctx.discard_specpdl_to(specpdl_count);
+                    if let Some(seat) = self.ctx.green_seat() {
+                        seat.active_main_job = previous;
+                    }
+                    if !std::thread::panicking() {
+                        crate::emacs_core::eval::record_specpdl_guard_drop_leak(
+                            "MainJobUnwindGuard",
+                        );
+                    }
+                }
+            }
+        }
+
         let seat = self.green_seat().expect("restored main is seated");
         debug_assert_eq!(seat.key, ThreadKey::Main, "MainJob must run on main");
         debug_assert!(
@@ -888,52 +957,39 @@ impl Context {
         // `unbind_to` of `inhibit-quit` so a GNU-legal variable watcher on
         // `inhibit-quit` never trips the NativeMainJob no-Lisp guard in debug
         // builds. Enable `forbid_lisp` strictly around `f(guard.ctx)`.
-        seat.active_main_job = Some(ActiveMainJob {
-            key,
-            forbid_lisp: false,
-        });
+        let previous = std::mem::replace(
+            &mut seat.active_main_job,
+            Some(ActiveMainJob {
+                key,
+                forbid_lisp: false,
+            }),
+        );
         // S3b.3 §2.4 (N2 + D7): bind `inhibit-quit` to t across the MainJob
         // body so a pending quit on main is neither consumed nor lost during
         // the job and fires at main's own next QUIT check after the job
         // returns. Fail closed if binding fails — never run unbound.
         let specpdl_count = self.specpdl.len();
-        if let Err(flow) = self.try_specbind_or_unwind_to(
+        let guard = MainJobUnwindGuard {
+            ctx: self,
+            armed: Some(ArmedMainJob {
+                specpdl_count,
+                previous,
+            }),
+        };
+        let result = match guard.ctx.try_specbind_or_unwind_to(
             specpdl_count,
             neovm_value::intern::intern("inhibit-quit"),
             Value::T,
         ) {
-            self.green_seat()
-                .expect("restored main remains seated")
-                .active_main_job = None;
-            return Err(flow);
-        }
-        if let Some(seat) = self.green_seat() {
-            seat.active_main_job = Some(ActiveMainJob { key, forbid_lisp });
-        }
-        struct MainJobUnwindGuard<'a> {
-            ctx: &'a mut Context,
-            specpdl_count: usize,
-        }
-        impl Drop for MainJobUnwindGuard<'_> {
-            fn drop(&mut self) {
-                if let Some(seat) = self.ctx.green_seat()
-                    && let Some(active) = seat.active_main_job.as_mut()
-                {
-                    active.forbid_lisp = false;
+            Ok(()) => {
+                if let Some(seat) = guard.ctx.green_seat() {
+                    seat.active_main_job = Some(ActiveMainJob { key, forbid_lisp });
                 }
-                self.ctx.unbind_to(self.specpdl_count);
-                if let Some(seat) = self.ctx.green_seat() {
-                    seat.active_main_job = None;
-                }
+                f(guard.ctx)
             }
-        }
-        let guard = MainJobUnwindGuard {
-            ctx: self,
-            specpdl_count,
+            Err(flow) => Err(flow),
         };
-        let result = f(guard.ctx);
-        drop(guard);
-        Ok(result)
+        guard.finish(result)
     }
 
     /// Register Value result(s) allocated on main's restored Context inside a

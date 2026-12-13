@@ -1859,8 +1859,8 @@ pub(super) fn execute_restored_main_job(
                             crate::host_effect::contracts::OwnedNativeData::MainJobReply(reply),
                         ),
                     ),
-                    // D7 fail-closed: if `inhibit-quit` specbind fails, never
-                    // run the MainJob body unbound; settle HostClosed cleanly.
+                    // D7 fail-closed: if `inhibit-quit` specbind or unbind
+                    // cleanup fails, settle HostClosed cleanly.
                     Err(_) => transport::NativeOutcome::HostClosed,
                 }
             };
@@ -1913,8 +1913,8 @@ pub(super) fn execute_restored_main_job(
                         crate::host_effect::contracts::OwnedNativeData::MainJobReply(reply),
                     ),
                 ),
-                // D7 fail-closed: if `inhibit-quit` specbind fails, never
-                // run the MainJob body unbound; settle HostClosed cleanly.
+                // D7 fail-closed: if `inhibit-quit` specbind or unbind
+                // cleanup fails, settle HostClosed cleanly.
                 Err(_) => transport::NativeOutcome::HostClosed,
             };
             let baton = ctx
