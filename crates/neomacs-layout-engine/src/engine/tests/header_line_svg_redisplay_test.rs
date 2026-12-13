@@ -162,7 +162,7 @@ impl DisplayHost for TimeoutHost {
     }
     fn resolve_image_sync(
         &self,
-        _request: ImageResolveRequest,
+        _request: &ImageResolveRequest,
         _limit: ImageSizeLimit,
         timeout: Duration,
     ) -> ImageSyncResolution {
@@ -246,7 +246,7 @@ fn one_frame_resolves_a_cold_header_image_once_and_publishes() {
     let mut engine = crate::font::metrics::test_catalog::layout_engine();
     engine.set_sync_image_resolve_override_for_test({
         let calls = Arc::clone(&calls);
-        move |_request| {
+        move |_eval, _request| {
             calls.fetch_add(1, Ordering::AcqRel);
             Ok(ImageSyncResolution::Unsupported)
         }
@@ -292,7 +292,7 @@ fn eight_windows_share_one_image_resolve() {
     let mut engine = crate::font::metrics::test_catalog::layout_engine();
     engine.set_sync_image_resolve_override_for_test({
         let calls = Arc::clone(&calls);
-        move |_request| {
+        move |_eval, _request| {
             calls.fetch_add(1, Ordering::AcqRel);
             Ok(ImageSyncResolution::Unsupported)
         }
@@ -327,7 +327,7 @@ fn header_eval_runs_once_when_the_image_retry_replays_chrome() {
     )
     .expect("counting header");
     let mut engine = crate::font::metrics::test_catalog::layout_engine();
-    engine.set_sync_image_resolve_override_for_test(|_request| Ok(ready_image(77, 32, 24)));
+    engine.set_sync_image_resolve_override_for_test(|_eval, _request| Ok(ready_image(77, 32, 24)));
     engine.layout_frame_rust(&mut eval, frame_id);
     assert!(engine.last_frame_display_state.is_some());
     assert_eq!(
@@ -344,7 +344,7 @@ fn image_resolve_pass_cap_still_publishes() {
     let mut engine = crate::font::metrics::test_catalog::layout_engine();
     engine.set_sync_image_resolve_override_for_test({
         let calls = Arc::clone(&calls);
-        move |_request| {
+        move |_eval, _request| {
             calls.fetch_add(1, Ordering::AcqRel);
             Ok(ImageSyncResolution::TimedOut {
                 image_id: ImageId::new(77),
@@ -402,7 +402,7 @@ fn resolved_pending_extent_owes_no_second_walk() {
     let mut engine = crate::font::metrics::test_catalog::layout_engine();
     engine.set_sync_image_resolve_override_for_test({
         let calls = Arc::clone(&calls);
-        move |_request| {
+        move |_eval, _request| {
             calls.fetch_add(1, Ordering::AcqRel);
             Ok(ImageSyncResolution::Unsupported)
         }
@@ -455,7 +455,7 @@ fn image_resolve_pass_cap_publishes_after_the_real_cap() {
     let mut engine = crate::font::metrics::test_catalog::layout_engine();
     engine.set_sync_image_resolve_override_for_test({
         let calls = Arc::clone(&calls);
-        move |_request| {
+        move |_eval, _request| {
             calls.fetch_add(1, Ordering::AcqRel);
             Ok(ImageSyncResolution::TimedOut {
                 image_id: ImageId::new(77),
@@ -479,7 +479,7 @@ fn image_resolve_pass_cap_publishes_after_the_real_cap() {
 fn quit_during_image_resolve_does_not_publish() {
     let (mut eval, frame_id) = header_image_frame(320);
     let mut engine = crate::font::metrics::test_catalog::layout_engine();
-    engine.set_sync_image_resolve_override_for_test(|_request| {
+    engine.set_sync_image_resolve_override_for_test(|_eval, _request| {
         Err(neovm_core::emacs_core::error::signal("quit", Vec::new()))
     });
     engine.layout_frame_rust(&mut eval, frame_id);
@@ -488,10 +488,29 @@ fn quit_during_image_resolve_does_not_publish() {
 }
 
 #[test]
+fn quit_flag_set_between_image_slices_defers_through_redisplay() {
+    let (mut eval, frame_id) = header_image_frame(320);
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+    engine.set_sync_image_resolve_override_for_test(|eval, _request| {
+        // The evaluator's real quit flag, not a host Flow: the next
+        // `maybe_quit` in the frame loop must observe it.
+        eval.set_quit_flag_value(neovm_core::emacs_core::Value::symbol("t"));
+        Ok(ImageSyncResolution::TimedOut {
+            image_id: ImageId::new(77),
+        })
+    });
+    engine.layout_frame_rust(&mut eval, frame_id);
+    assert!(
+        eval.redisplay_hook_flow_pending(),
+        "a real quit raised around the image wait is deferred through redisplay"
+    );
+}
+
+#[test]
 fn non_quit_image_host_fault_still_publishes() {
     let (mut eval, frame_id) = header_image_frame(320);
     let mut engine = crate::font::metrics::test_catalog::layout_engine();
-    engine.set_sync_image_resolve_override_for_test(|_request| {
+    engine.set_sync_image_resolve_override_for_test(|_eval, _request| {
         Err(neovm_core::emacs_core::error::signal(
             "error",
             vec![neovm_core::emacs_core::Value::string("host fault")],
@@ -627,7 +646,7 @@ fn resolved_header_image_is_what_the_publication_walk_measures() {
         .set_window_system(Some(neovm_core::emacs_core::Value::symbol("neo")));
     let mut engine = crate::font::metrics::test_catalog::layout_engine();
     let flag = Arc::clone(&resolved);
-    engine.set_sync_image_resolve_override_for_test(move |_request| {
+    engine.set_sync_image_resolve_override_for_test(move |_eval, _request| {
         flag.store(true, Ordering::Release);
         Ok(ready_image(91, 80, 40))
     });

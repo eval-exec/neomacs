@@ -298,6 +298,27 @@ impl AsyncImageCatalog {
         (request, resolution)
     }
 
+    /// Borrow the request when classification leaves it unchanged (an inline
+    /// `:data` blob is never cloned), and own it only when a file source's
+    /// cache key is rewritten.
+    fn classify_request_ref<'a>(
+        &self,
+        request: &'a ImageResolveRequest,
+    ) -> (
+        std::borrow::Cow<'a, ImageResolveRequest>,
+        Option<ImageFileRequest>,
+    ) {
+        match &request.source {
+            ImageResolveSource::File(path) if path.as_utf8_str().is_some() => {
+                let (source, resolution) = self.classify_source(request.source.clone());
+                let mut owned = request.clone();
+                owned.source = source;
+                (std::borrow::Cow::Owned(owned), resolution)
+            }
+            _ => (std::borrow::Cow::Borrowed(request), None),
+        }
+    }
+
     fn classify_source(
         &self,
         source: ImageResolveSource,
@@ -365,17 +386,16 @@ impl AsyncImageCatalog {
         request: ImageResolveRequest,
         limit: ImageSizeLimit,
     ) -> ImageSyncResolution {
-        self.resolve_sync_within(request, limit, Duration::from_secs(1))
+        self.resolve_sync_within(&request, limit, Duration::from_secs(1))
     }
 
     pub(super) fn resolve_sync_within(
         &self,
-        request: ImageResolveRequest,
+        request: &ImageResolveRequest,
         limit: ImageSizeLimit,
         timeout: Duration,
     ) -> ImageSyncResolution {
         let failed_extent = request.failed_extent;
-        let lookup_key = request.clone();
         let lookup = match self.lookup_inner(request, limit) {
             neovm_core::emacs_core::image_catalog::DisplayImageLookup::Terminal(lookup) => lookup,
             neovm_core::emacs_core::image_catalog::DisplayImageLookup::Retry {
@@ -415,14 +435,15 @@ impl AsyncImageCatalog {
         // GNU's failed geometry right away.
         match terminal {
             Ok(metadata) => {
-                let (classified_key, _) = self.classify_request(lookup_key);
-                if let Some(entry) = self.entries.borrow_mut().get_mut(&classified_key)
+                let (classified, _) = self.classify_request_ref(request);
+                let classified_key = classified.as_ref();
+                if let Some(entry) = self.entries.borrow_mut().get_mut(classified_key)
                     && let CatalogEntry::Pending(current) = entry
                     && current.load() == pending.load()
                 {
                     *current = PendingImage::resolved(current.load(), metadata.layout);
                 }
-                self.remember_geometry(&classified_key, metadata.layout);
+                self.remember_geometry(classified_key, metadata.layout);
                 ImageSyncResolution::Ready(ReadyImage {
                     load: pending.load(),
                     metadata: neovm_core::emacs_core::image_catalog::ResolvedImageMetadata {
@@ -438,8 +459,9 @@ impl AsyncImageCatalog {
             Err(failure) => {
                 let failed =
                     pending.failed_with(failure.diagnostic, failed_extent, failure.embedded);
-                let (classified_key, _) = self.classify_request(lookup_key);
-                if let Some(entry) = self.entries.borrow_mut().get_mut(&classified_key)
+                let (classified, _) = self.classify_request_ref(request);
+                let classified_key = classified.as_ref();
+                if let Some(entry) = self.entries.borrow_mut().get_mut(classified_key)
                     && matches!(entry, CatalogEntry::Pending(current) if current.load() == failed.load())
                 {
                     *entry = CatalogEntry::Failed(failed.clone());
@@ -859,7 +881,7 @@ impl AsyncImageCatalog {
 
 impl ImageCatalog for AsyncImageCatalog {
     fn lookup(&self, request: ImageResolveRequest, limit: ImageSizeLimit) -> ImageLookup {
-        let lookup = match self.lookup_inner(request, limit) {
+        let lookup = match self.lookup_inner(&request, limit) {
             neovm_core::emacs_core::image_catalog::DisplayImageLookup::Terminal(lookup) => lookup,
             neovm_core::emacs_core::image_catalog::DisplayImageLookup::Retry {
                 pending, ..
@@ -876,7 +898,7 @@ impl ImageCatalog for AsyncImageCatalog {
 
     fn resolve_sync(
         &self,
-        request: ImageResolveRequest,
+        request: &ImageResolveRequest,
         limit: ImageSizeLimit,
         timeout: Duration,
     ) -> ImageSyncResolution {
@@ -888,7 +910,7 @@ impl ImageCatalog for AsyncImageCatalog {
         request: ImageResolveRequest,
         limit: ImageSizeLimit,
     ) -> neovm_core::emacs_core::image_catalog::DisplayImageLookup {
-        let resolved = self.lookup_inner(request, limit);
+        let resolved = self.lookup_inner(&request, limit);
         // Every return path of the inner lookup funnels through here,
         // including ones added later, so a failed lookup cannot be consumed
         // without the failure being recorded.
@@ -1183,14 +1205,17 @@ impl AsyncImageCatalog {
 
     fn lookup_inner(
         &self,
-        request: ImageResolveRequest,
+        request: &ImageResolveRequest,
         limit: ImageSizeLimit,
     ) -> neovm_core::emacs_core::image_catalog::DisplayImageLookup {
         // Every lookup advances queued ordered work, including one for an
         // existing entry that will not schedule a new load.
         self.try_flush_pending_invalidations();
         self.size_limit.set(limit);
-        let (request, resolution) = self.classify_request(request);
+        // Borrow the request through classification: an unchanged (inline
+        // `:data`) request is not cloned per redisplay or per wait slice.
+        let (classified, resolution) = self.classify_request_ref(request);
+        let request = classified.as_ref();
         let mut entries = self.entries.borrow_mut();
         if !entries.contains_key(&request) {
             let image_id = next_host_image_id();
@@ -1220,7 +1245,7 @@ impl AsyncImageCatalog {
                     ))
                 }
             };
-            entries.insert(request.clone(), state);
+            entries.insert(request.to_owned(), state);
             if known.is_none() {
                 self.schedule_header_probe(&request, resolution.as_ref(), load);
             }
@@ -1286,7 +1311,7 @@ impl AsyncImageCatalog {
                     {
                         neovm_core::emacs_core::image_catalog::DisplayImageLookup::Retry {
                             pending,
-                            request,
+                            request: request.to_owned(),
                         }
                     }
                     other => neovm_core::emacs_core::image_catalog::DisplayImageLookup::Terminal(
@@ -1305,7 +1330,7 @@ impl AsyncImageCatalog {
                 {
                     neovm_core::emacs_core::image_catalog::DisplayImageLookup::Retry {
                         pending,
-                        request,
+                        request: request.to_owned(),
                     }
                 }
                 other => neovm_core::emacs_core::image_catalog::DisplayImageLookup::Terminal(other),

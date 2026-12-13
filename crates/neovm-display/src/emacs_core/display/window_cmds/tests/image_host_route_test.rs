@@ -170,7 +170,7 @@ impl DisplayHost for ImageCatalogHost {
 
     fn resolve_image_sync(
         &self,
-        request: ImageResolveRequest,
+        request: &ImageResolveRequest,
         _limit: ImageSizeLimit,
         _timeout: std::time::Duration,
     ) -> ImageSyncResolution {
