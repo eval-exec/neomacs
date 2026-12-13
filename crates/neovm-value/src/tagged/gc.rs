@@ -782,9 +782,10 @@ pub struct TaggedHeap {
     live_bytes: usize,
 
     /// Mark-start pacing state — INSTRUMENTATION ONLY. The reactive
-    /// `must_finish` cap (`bytes_since_gc > gc_threshold*4`, checked by the
-    /// evaluator while a concurrent mark runs) force-terminates a mark
-    /// synchronously — a full STW residual drain. Each terminated mark
+    /// backpressure (`consing since pace_mark_start_bytes >= gc_threshold`,
+    /// checked by the evaluator while a concurrent mark runs) force-terminates
+    /// a mark synchronously when the mutator has consed the next threshold.
+    /// Each terminated mark
     /// measures its window's allocation rate and wall duration into EWMAs;
     /// `pace_lead_bytes` (rate x duration) projects the next window's
     /// allocation, i.e. how close the workload runs to that cap. A trigger
@@ -1528,9 +1529,9 @@ impl TaggedHeap {
         self.bytes_since_gc() >= self.gc_threshold
     }
 
-    /// Record that the in-flight concurrent mark is being force-terminated by
-    /// the allocation cap (`bytes_since_gc > gc_threshold*4`). Called by the
-    /// evaluator right before the forced `terminate_concurrent_mark`, so
+    /// Record that the in-flight concurrent mark is being force-terminated
+    /// because consing since it opened reached another threshold. Called by
+    /// the evaluator right before the forced `terminate_concurrent_mark`, so
     /// `incremental_finish` can treat the truncated mark window accordingly.
     #[doc(hidden)]
     pub fn note_must_finish(&mut self) {
@@ -1959,6 +1960,16 @@ impl TaggedHeap {
         if let Some(shared) = &self.era_pool_shared {
             shared.debit_bytes(bytes);
         }
+    }
+
+    /// Charge the consing counter without allocating a Lisp object.
+    ///
+    /// Safe points still decide whether that charge starts or finishes a
+    /// cycle. This does not call the collector.
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn charge_consing_for_test(&mut self, bytes: usize) {
+        self.note_allocation_bytes(bytes);
     }
 
     /// # Safety
@@ -2505,6 +2516,7 @@ mod concurrent;
 mod generational;
 mod old_sweep;
 mod pacing;
+pub use concurrent::InFlightMarkBudget;
 pub use concurrent::MarkFinishError;
 #[doc(hidden)]
 pub use concurrent::MarkPhase;

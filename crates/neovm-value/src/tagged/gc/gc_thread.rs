@@ -6,6 +6,112 @@
 use super::mapped_veclike_scan::MappedVeclikeScanItem;
 use super::*;
 
+/// Test hold for the concurrent marker.
+///
+/// Production builds have no fence. A held fence parks the marker on the
+/// first line of [`run_concurrent_mark_impl`], before the obarray and vector
+/// scans, until the guard restores the previous fence value or the mutator
+/// sets the job stop flag. `finish_concurrent_mark` stores stop and then
+/// calls [`nudge`], which notifies under this same mutex. The waiter reloads
+/// stop while holding the mutex, so the wake cannot be lost and the wait has
+/// no timeout.
+#[cfg(any(test, feature = "test-support"))]
+mod marker_fence {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Condvar, Mutex, PoisonError};
+
+    /// `Open` is the only production-equivalent state. `Held` is the test stall.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum MarkerFence {
+        Open,
+        Held,
+    }
+
+    /// What a guard still owes. Drop restores `Pending`'s previous value.
+    enum RestoreDuty {
+        Pending(MarkerFence),
+        Done,
+    }
+
+    /// The fence value and its condvar share this mutex. Every transition
+    /// notifies before releasing it.
+    static FENCE: Mutex<MarkerFence> = Mutex::new(MarkerFence::Open);
+    static WAKE: Condvar = Condvar::new();
+
+    fn lock() -> std::sync::MutexGuard<'static, MarkerFence> {
+        FENCE.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Wake a parked marker. The caller stores the job stop flag first, then
+    /// takes this lock, so `park` either observes the flag before it waits or
+    /// is already waiting when `notify_all` runs.
+    pub(super) fn nudge() {
+        let guard = lock();
+        WAKE.notify_all();
+        drop(guard);
+    }
+
+    /// Capability that holds the marker. Only [`MarkerFenceGuard::hold`] mints it.
+    #[must_use = "dropping the guard releases the marker fence"]
+    pub struct MarkerFenceGuard {
+        duty: RestoreDuty,
+    }
+
+    impl MarkerFenceGuard {
+        pub fn hold() -> Self {
+            let mut guard = lock();
+            let previous = *guard;
+            *guard = MarkerFence::Held;
+            WAKE.notify_all();
+            drop(guard);
+            Self {
+                duty: RestoreDuty::Pending(previous),
+            }
+        }
+
+        pub fn release(&mut self) {
+            let RestoreDuty::Pending(previous) = self.duty else {
+                return;
+            };
+            let mut guard = lock();
+            *guard = previous;
+            WAKE.notify_all();
+            drop(guard);
+            self.duty = RestoreDuty::Done;
+        }
+    }
+
+    impl Drop for MarkerFenceGuard {
+        fn drop(&mut self) {
+            self.release();
+        }
+    }
+
+    pub(super) fn park(stop: &AtomicBool) {
+        let mut guard = lock();
+        loop {
+            match *guard {
+                MarkerFence::Open => return,
+                MarkerFence::Held if stop.load(Ordering::Acquire) => return,
+                MarkerFence::Held => {
+                    guard = WAKE.wait(guard).unwrap_or_else(PoisonError::into_inner);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub use marker_fence::{MarkerFence, MarkerFenceGuard};
+
+#[cfg(any(test, feature = "test-support"))]
+pub(super) fn nudge_marker_fence() {
+    marker_fence::nudge();
+}
+
+#[cfg(not(any(test, feature = "test-support")))]
+pub(super) fn nudge_marker_fence() {}
+
 // Rendezvous installed only on dedicated test worker threads. Production jobs
 // carry no hook state.
 #[cfg(any(test, feature = "test-support"))]
@@ -1505,6 +1611,10 @@ unsafe fn run_concurrent_mark_impl<const MAJOR: bool, const SYMBOLS: bool, E: Cl
     mut job: ConcurrentMarkJob,
     extension: E,
 ) {
+    // Test fence, before the non-interruptible scans and before the QSBR
+    // pin. Stop must wake it: `finish_concurrent_mark` joins this thread.
+    #[cfg(any(test, feature = "test-support"))]
+    marker_fence::park(&job.stop);
     // Register the concurrent marker with always-on QSBR/epoch reclamation
     // BEFORE its first backing load (R1a / R1b), and pin across snapshot scans
     // and active mark quanta. Dropping `marker_reclaim` before `job.exited.send`

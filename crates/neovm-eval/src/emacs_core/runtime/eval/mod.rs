@@ -9094,6 +9094,9 @@ mod ephemeron_unwind_guard_tests;
 #[path = "tests/gc_elapsed_whole_cycle_test.rs"]
 mod gc_elapsed_whole_cycle_tests;
 #[cfg(test)]
+#[path = "tests/gc_fenced_marker_pacing_test.rs"]
+mod gc_fenced_marker_pacing_tests;
+#[cfg(test)]
 #[path = "tests/gc_sweep_cap_test.rs"]
 mod gc_sweep_cap_tests;
 
