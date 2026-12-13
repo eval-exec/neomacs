@@ -989,10 +989,13 @@ fn wait_for_process_output(
     let result = {
         let mut interrupted = None;
         let result = child.wait_with_output_interruptible(|step| match step {
-            spawn::InterruptibleWaitStep::Attention => eval.maybe_quit().map_err(|flow| {
-                interrupted = Some(flow);
-                std::io::Error::from(std::io::ErrorKind::Interrupted)
-            }),
+            spawn::InterruptibleWaitStep::Attention => eval
+                .maybe_quit(&neovm_eval::emacs_core::eval::RootedScope::current())
+                .and_then(neovm_eval::emacs_core::eval::QuitOutcome::into_result)
+                .map_err(|flow| {
+                    interrupted = Some(flow);
+                    std::io::Error::from(std::io::ErrorKind::Interrupted)
+                }),
             spawn::InterruptibleWaitStep::OsBlock(block) => {
                 eval.with_reclaim_suspended_for_os_wait("wait_for_process_output", |_| block());
                 Ok(())

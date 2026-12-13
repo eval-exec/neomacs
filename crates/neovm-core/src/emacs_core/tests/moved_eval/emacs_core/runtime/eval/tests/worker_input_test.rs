@@ -1279,7 +1279,8 @@ fn green_idle_main_inhibit_quit_maybe_quit_does_not_steal_cg_from_runnable_peer(
     // Simulate `C-g` landing right before an idle-wake `redisplay()` calls
     // `maybe_quit()` under `inhibit-quit = t` inside `read_char`.
     main.quit_requested.request();
-    main.maybe_quit()
+    main.maybe_quit(&neovm_eval::emacs_core::eval::RootedScope::current())
+        .and_then(neovm_eval::emacs_core::eval::QuitOutcome::into_result)
         .expect("maybe_quit under inhibit-quit must not signal");
     publisher.notify_wake().expect("wake evaluator");
 
@@ -1594,7 +1595,8 @@ fn r6_c2_core_interrupt_for_input_event_overwrites_main_owned_cg_press() {
     // Clear throw-on-input (as exiting `(catch 'tag (let ((throw-on-input 'tag)) ...))` does)
     // so `maybe_quit()` verifies no stale C-g press survived.
     ctx.assign("throw-on-input", neovm_value::value::Value::NIL);
-    ctx.maybe_quit()
+    ctx.maybe_quit(&neovm_eval::emacs_core::eval::RootedScope::current())
+        .and_then(neovm_eval::emacs_core::eval::QuitOutcome::into_result)
         .expect("r6 C2: no stale C-g press may survive core throw-on-input");
 }
 

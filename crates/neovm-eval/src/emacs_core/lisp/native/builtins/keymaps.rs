@@ -841,7 +841,8 @@ fn map_keymap_runtime(
             let iter_scope = eval.save_specpdl_roots();
             eval.push_specpdl_root(cursor);
             let step_outcome = (|| -> Result<Option<Value>, Flow> {
-                eval.maybe_quit()?;
+                eval.maybe_quit(&crate::emacs_core::eval::RootedScope::current())
+                    .and_then(crate::emacs_core::eval::QuitOutcome::into_result)?;
                 steps += 1;
                 if steps > MAX_KEYMAP_SPINE_STEPS {
                     return Ok(None);

@@ -540,7 +540,8 @@ impl<'f, 'g, 'p, 'era, A> OwnerLocalSection<'f, 'g, 'p, 'era, A> {
         if let Some(claim) = self.pending_quit_claim.take() {
             ev.apply_quit_claim(claim);
         }
-        ev.maybe_quit()?;
+        ev.maybe_quit(&crate::emacs_core::eval::RootedScope::current())
+            .and_then(crate::emacs_core::eval::QuitOutcome::into_result)?;
         if self.hint.check_acquire() || ev.threads.has_pending_thread_signal(self.key.id()) {
             let pending = ev.threads.take_pending_thread_signal(self.key.id());
             self.control.clear_parallel_signal_hint(self.key);

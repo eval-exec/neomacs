@@ -869,7 +869,8 @@ pub(super) fn measure_stable_plan<Plan>(
     // change its restrictions. Per-query freshness is insufficient: all
     // measurements in a plan must belong to one coherent input state.
     for _ in 0..12 {
-        eval.maybe_quit()?;
+        eval.maybe_quit(&neovm_eval::emacs_core::eval::RootedScope::current())
+            .and_then(neovm_eval::emacs_core::eval::QuitOutcome::into_result)?;
         eval.sync_pending_resize_events();
         let Some(identity) = target.resolve(eval)? else {
             return Ok(None);

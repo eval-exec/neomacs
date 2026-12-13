@@ -702,7 +702,8 @@ fn mapconcat_identity_list_scan<const OBSERVED: bool>(
         // interruptible by `C-g` and `SIGTERM`.
         count = count.wrapping_add(1);
         if (count & 0xFFFF) == 0 {
-            eval.maybe_quit()?;
+            eval.maybe_quit(&crate::emacs_core::eval::RootedScope::current())
+                .and_then(crate::emacs_core::eval::QuitOutcome::into_result)?;
         }
         parts.push(if OBSERVED {
             tail.cons_car()

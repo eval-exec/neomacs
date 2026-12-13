@@ -212,6 +212,26 @@ pub(crate) const STATUS_STACK_FALLBACK: i64 = 5;
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) const STATUS_NEED_GENERIC: i64 = 4;
 
+/// Quit poll for a shim whose caller has not rooted the residual operand stack.
+///
+/// `None` means the fast path may continue: no Lisp ran. `Some(STATUS_NEED_GENERIC)`
+/// means the rooted generic fallback must run the poll (and the operation).
+/// A quit that would enter `process_quit_flag` is stashed for that fallback,
+/// which dispatches it once. `STATUS_SIGNAL` is not used here: the lowering
+/// treats that status as propagation, and a continued quit has to reach the
+/// rooted fallback so the operation still runs (`lowering.rs` status branch).
+pub(crate) fn gc_free_quit_poll(ctx: &mut Context) -> Option<i64> {
+    let _suspend = crate::emacs_core::eval::RootedScope::suspend();
+    match ctx.maybe_quit_no_lisp() {
+        crate::emacs_core::eval::UnsearchedQuitPoll::Clear => None,
+        crate::emacs_core::eval::UnsearchedQuitPoll::DeferToRoot => Some(STATUS_NEED_GENERIC),
+        crate::emacs_core::eval::UnsearchedQuitPoll::Pending(quit) => {
+            quit.stash();
+            Some(STATUS_NEED_GENERIC)
+        }
+    }
+}
+
 /// Test/debug-build counter of speculated direct-call shim entries (evidence
 /// that `find_spec_sites` + the spec lowering actually engage). Release unit
 /// tests need this too; non-test release builds carry no counter.
@@ -1223,22 +1243,24 @@ unsafe fn neovm_jit_call_stack_fallback(
     // typed reborrows; no older-raw callback intervenes before its last use
     // (condition b absent).
     let ctx = unsafe { &mut *(ctx as *mut Context) };
-    let status = match ctx.maybe_quit() {
+    // Root the arguments before any Lisp. This is the generic fallback: a
+    // continued quit runs here, after the operand stack is a root.
+    let args_start = ctx.bc_buf.len();
+    // SAFETY: the generated code stored exactly `nargs` argument
+    // words at `args_ptr` (its call-args slot) immediately before
+    // this call, and `Value` is that word.
+    ctx.bc_buf
+        .extend_from_slice(unsafe { core::slice::from_raw_parts(args_ptr as *const Value, nargs) });
+    let status = match ctx
+        .maybe_quit(&crate::emacs_core::eval::RootedScope::current())
+        .and_then(crate::emacs_core::eval::QuitOutcome::into_result)
+    {
         Err(flow) => {
+            ctx.bc_buf.truncate(args_start);
             stash_pending_flow(flow);
             STATUS_SIGNAL
         }
         Ok(()) => {
-            // Push the native call-args slot straight onto bc_buf (GC-traced,
-            // so the args are rooted across the call); the fast subr path reads
-            // them in place. Truncate back afterwards.
-            let args_start = ctx.bc_buf.len();
-            // SAFETY: the generated code stored exactly `nargs` argument
-            // words at `args_ptr` (its call-args slot) immediately before
-            // this call, and `Value` is that word.
-            ctx.bc_buf.extend_from_slice(unsafe {
-                core::slice::from_raw_parts(args_ptr as *const Value, nargs)
-            });
             let mut vm = Vm::from_context(ctx);
             let res = /* SAFETY: this shim just staged nargs words at bc_buf[args_start..]. */ unsafe { vm.call_for_jit_stack(func_val, args_start, nargs) };
             vm.bc_buf_truncate(args_start);
@@ -1312,7 +1334,10 @@ pub(crate) unsafe extern "C" fn neovm_jit_apply(
         // typed reborrows; no older-raw callback intervenes before its last use
         // (condition b absent).
         let ctx = unsafe { &mut *(ctx as *mut Context) };
-        let status = match ctx.maybe_quit() {
+        let status = match ctx
+            .maybe_quit(&crate::emacs_core::eval::RootedScope::current())
+            .and_then(crate::emacs_core::eval::QuitOutcome::into_result)
+        {
             Err(flow) => {
                 stash_pending_flow(flow);
                 STATUS_SIGNAL

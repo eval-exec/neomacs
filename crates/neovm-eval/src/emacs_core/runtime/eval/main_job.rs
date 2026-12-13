@@ -251,7 +251,10 @@ fn perform_test_probe(
             // `maybe_quit()` must return Ok without consuming `quit-flag`, so
             // main observes the quit at its own next QUIT check after the job.
             ctx.overwrite_owned_quit_flag(Value::T);
-            let maybe_quit_ok = ctx.maybe_quit().is_ok();
+            let maybe_quit_ok = ctx
+                .maybe_quit(&crate::emacs_core::eval::RootedScope::current())
+                .and_then(crate::emacs_core::eval::QuitOutcome::into_result)
+                .is_ok();
             let quit_flag_still_t = ctx
                 .eval_symbol("quit-flag")
                 .is_ok_and(|value| value.is_truthy());

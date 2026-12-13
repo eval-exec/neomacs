@@ -635,7 +635,10 @@ fn builtin_search_literal_in_context(
         update_match_data,
         args,
         mode,
-        |ctx| ctx.maybe_quit(),
+        |ctx| {
+            ctx.maybe_quit(&crate::emacs_core::eval::RootedScope::current())
+                .and_then(crate::emacs_core::eval::QuitOutcome::into_result)
+        },
     )
 }
 
@@ -1665,7 +1668,8 @@ fn handle_tty_escape_retry_abort(
     }
     if quit_ctrl.tty_emergency_escaped() {
         let pending_before = eval.quit_requested.owned_pending();
-        eval.maybe_quit()?;
+        eval.maybe_quit(&crate::emacs_core::eval::RootedScope::current())
+            .and_then(crate::emacs_core::eval::QuitOutcome::into_result)?;
         let pending_after = eval.quit_requested.owned_pending();
         // If the host declined emergency escape (`run_emergency_escape`
         // returned `false`) without consuming a press and `force_quit_count`
@@ -1691,9 +1695,11 @@ fn handle_tty_escape_retry_abort(
     // `Vquit_flag` check. When `drain_pending_os_signals` arms
     // `quit-flag` (e.g. `debug-on-event` or `throw-on-input`), the
     // second `maybe_quit()` is the call that signals `quit` or throws.
-    eval.maybe_quit()?;
+    eval.maybe_quit(&crate::emacs_core::eval::RootedScope::current())
+        .and_then(crate::emacs_core::eval::QuitOutcome::into_result)?;
     if !eval.maybe_quit_hot_ok() {
-        eval.maybe_quit()?;
+        eval.maybe_quit(&crate::emacs_core::eval::RootedScope::current())
+            .and_then(crate::emacs_core::eval::QuitOutcome::into_result)?;
     }
     Ok(())
 }
@@ -1734,7 +1740,8 @@ fn run_with_tty_escape_retry(
                 )?;
                 continue;
             }
-            eval.maybe_quit()?;
+            eval.maybe_quit(&crate::emacs_core::eval::RootedScope::current())
+                .and_then(crate::emacs_core::eval::QuitOutcome::into_result)?;
             return result;
         }
     })();

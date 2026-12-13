@@ -1947,7 +1947,7 @@ fn write_value_stateful_rooted(
                     &mut state.world_sink_touched,
                     state.world_active,
                 );
-                context.maybe_quit_slow()
+                context.maybe_quit_slow(&crate::emacs_core::eval::RootedScope::current())
             }
         }
     };

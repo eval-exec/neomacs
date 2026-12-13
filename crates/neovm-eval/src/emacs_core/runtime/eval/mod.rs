@@ -9021,6 +9021,9 @@ mod sort_predicate;
 #[doc(hidden)]
 pub mod command_loop;
 
+mod rooted_scope;
+pub use rooted_scope::{QuitOutcome, RootedScope, UnsearchedQuit, UnsearchedQuitPoll};
+
 #[cfg(test)]
 #[path = "tests/absent_fontset_generation_test.rs"]
 mod absent_fontset_generation_tests;

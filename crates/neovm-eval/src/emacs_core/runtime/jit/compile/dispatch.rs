@@ -2235,17 +2235,45 @@ unsafe fn call_spec_slow(
         let ctx = unsafe { &mut *(ctx as *mut Context) };
         // Same split as the interpreter's Op::Call poll: the loads-only fast
         // condition runs first; the full poll only when it has work.
-        let quit = if ctx.maybe_quit_hot_ok() {
-            Ok(())
-        } else {
-            ctx.maybe_quit()
+        // The fast path has not rooted `args_ptr`. A quit that needs Lisp
+        // roots those words here and then polls; this shim has no
+        // STATUS_NEED_GENERIC fallback block.
+        let gate = match super::shims::gc_free_quit_poll(ctx) {
+            None => Ok(None),
+            Some(_) => {
+                let saved = save_scratch_gc_roots();
+                push_scratch_gc_root(called);
+                for i in 0..nargs {
+                    let bits = unsafe { *args_ptr.add(i) };
+                    push_scratch_gc_root(unsafe { Value::from_bits(bits as usize) });
+                }
+                match ctx
+                    .maybe_quit(&crate::emacs_core::eval::RootedScope::current())
+                    .and_then(crate::emacs_core::eval::QuitOutcome::into_result)
+                {
+                    Err(flow) => {
+                        restore_scratch_gc_roots(saved);
+                        Err(flow)
+                    }
+                    Ok(()) => Ok(Some(saved)),
+                }
+            }
         };
-        match quit {
+        match gate {
             Err(flow) => {
                 stash_pending_flow(flow);
                 STATUS_SIGNAL
             }
-            Ok(()) => {
+            Ok(saved_roots) => {
+                struct KeepQuitRoots(Option<usize>);
+                impl Drop for KeepQuitRoots {
+                    fn drop(&mut self) {
+                        if let Some(saved) = self.0 {
+                            restore_scratch_gc_roots(saved);
+                        }
+                    }
+                }
+                let _keep_quit_roots = KeepQuitRoots(saved_roots);
                 let slot_epoch = slot.epoch.load(Ordering::Relaxed);
                 // A loader-DISARMED site (epoch == SPEC_EPOCH_DISARMED) is
                 // permanently not-armed: its baked callee/kind disagreed with the
@@ -2961,9 +2989,12 @@ unsafe fn subr_spec_call_reference(
     nargs: usize,
     out: *mut i64,
 ) -> i64 {
-    if let Err(flow) = ctx.maybe_quit() {
-        stash_pending_flow(flow);
-        return STATUS_SIGNAL;
+    // GC-free: the caller's residual stack is not a root. A quit or any
+    // attention that would run Lisp returns STATUS_NEED_GENERIC so the
+    // rooted generic fallback dispatches it once. STATUS_SIGNAL would skip
+    // the call (`lowering.rs` treats every non-generic status as propagation).
+    if super::shims::gc_free_quit_poll(ctx).is_some() {
+        return STATUS_NEED_GENERIC;
     }
     if !subr_spec_armed(ctx, sym, expected, slot) {
         #[cfg(any(test, debug_assertions, feature = "test-support"))]
@@ -3062,12 +3093,13 @@ unsafe fn call_stack_builtin_from_native(
 ///
 /// GC-FREE INVARIANT (load-bearing): the generated code does NOT root its
 /// residual operand stack around this call, so no path here may allocate on
-/// the lisp heap or run lisp code. That holds: `maybe_quit`'s quit/throw Flow
-/// construction is pure Rust-heap (`signal(LispCondition::Quit, vec![])` — no lisp
-/// allocation), `subr_spec_armed` only reads, and the armed test is a tag
-/// check on an immediate/heap header. The skipped backtrace frame is
-/// unobservable: the armed path cannot signal, GC, or run lisp between frame
-/// push and pop.
+/// the lisp heap or run lisp code. The quit poll is `gc_free_quit_poll`
+/// (`maybe_quit_no_lisp`): it does not run Lisp and does not allocate. A
+/// quit, or any attention that would run Lisp, returns
+/// [`STATUS_NEED_GENERIC`] and the rooted fallback dispatches it once.
+/// `subr_spec_armed` only reads, and the armed test is a tag check on an
+/// immediate or a heap header. The skipped backtrace frame is unobservable:
+/// the armed path cannot signal, GC, or run lisp between frame push and pop.
 /// SAFETY + AOT-importable status: same as [`neovm_jit_call_subr_spec`].
 /// # Safety
 /// `ctx` is the live owner `Context` the JIT frame was entered with and stays valid for
@@ -3094,9 +3126,8 @@ pub(crate) unsafe extern "C" fn neovm_jit_pred_spec(
         // typed reborrows; no older-raw callback intervenes before its last use
         // (condition b absent).
         let ctx = unsafe { &mut *(ctx as *mut Context) };
-        if let Err(flow) = ctx.maybe_quit() {
-            stash_pending_flow(flow);
-            return STATUS_SIGNAL;
+        if super::shims::gc_free_quit_poll(ctx).is_some() {
+            return STATUS_NEED_GENERIC;
         }
         // SAFETY: slot points into the executing leaf's spec_slots.
         let slot = unsafe { &*(slot as *const SpecSlot) };
@@ -3193,10 +3224,12 @@ pub(crate) unsafe extern "C" fn neovm_jit_pred_spec(
 ///
 /// GC-FREE INVARIANT (load-bearing): the generated caller roots nothing
 /// around this call, so no path here may allocate on the lisp heap or run
-/// lisp. `maybe_quit`'s Flow is Rust-heap only, the arming check only reads,
-/// and the cell read is a symbol-table lookup with no allocation or safe
-/// point. The skipped backtrace frame is unobservable: an armed hit cannot
-/// signal, GC or run lisp between push and pop.
+/// lisp. The quit poll is `gc_free_quit_poll` (`maybe_quit_no_lisp`): no
+/// Lisp and no allocation. A quit or other Lisp attention returns
+/// [`STATUS_NEED_GENERIC`]. The arming check only reads, and the cell read
+/// is a symbol-table lookup with no allocation or safe point. The skipped
+/// backtrace frame is unobservable: an armed hit cannot signal, GC or run
+/// lisp between push and pop.
 /// SAFETY + AOT-importable status: same as [`neovm_jit_call_subr_spec`].
 /// # Safety
 /// `ctx` is the live owner `Context` the JIT frame was entered with and stays valid for
@@ -3222,9 +3255,8 @@ pub(crate) unsafe extern "C" fn neovm_jit_fboundp_spec(
         // typed reborrows; no older-raw callback intervenes before its last use
         // (condition b absent).
         let ctx = unsafe { &mut *(ctx as *mut Context) };
-        if let Err(flow) = ctx.maybe_quit() {
-            stash_pending_flow(flow);
-            return STATUS_SIGNAL;
+        if super::shims::gc_free_quit_poll(ctx).is_some() {
+            return STATUS_NEED_GENERIC;
         }
         // SAFETY: slot points into the executing leaf's spec_slots.
         let slot = unsafe { &*(slot as *const SpecSlot) };
@@ -3303,7 +3335,8 @@ fn pred_spec_type_of_non_record(ctx: &mut Context, kind: i64, v: Value) -> Optio
 /// The generic fallback block does the fully-rooted call instead; the miss
 /// cost is one epoch check + bit compare on top of a deep structural
 /// comparison, i.e. noise. This keeps the same GC-FREE INVARIANT as
-/// [`neovm_jit_pred_spec`] (no allocation / no lisp on ANY path here).
+/// [`neovm_jit_pred_spec`]: `gc_free_quit_poll` does not allocate or run
+/// Lisp, and a quit returns [`STATUS_NEED_GENERIC`].
 /// SAFETY + AOT-importable status: same as [`neovm_jit_call_subr_spec`].
 /// # Safety
 /// `ctx` is the live owner `Context` the JIT frame was entered with and stays valid for
@@ -3330,9 +3363,8 @@ pub(crate) unsafe extern "C" fn neovm_jit_eq_incl_props_spec(
         // typed reborrows; no older-raw callback intervenes before its last use
         // (condition b absent).
         let ctx = unsafe { &mut *(ctx as *mut Context) };
-        if let Err(flow) = ctx.maybe_quit() {
-            stash_pending_flow(flow);
-            return STATUS_SIGNAL;
+        if super::shims::gc_free_quit_poll(ctx).is_some() {
+            return STATUS_NEED_GENERIC;
         }
         // SAFETY: slot points into the executing leaf's spec_slots.
         let slot = unsafe { &*(slot as *const SpecSlot) };
@@ -3482,7 +3514,7 @@ pub(crate) unsafe extern "C" fn neovm_jit_arith_generic(
 /// wrong-type signal, `ash` overflow→bignum/overflow-error). The
 /// deep/allocating cases therefore only run on the fully-rooted fallback path,
 /// keeping the GC-FREE INVARIANT of [`neovm_jit_eq_incl_props_spec`] (no
-/// allocation / no lisp on ANY path here; `maybe_quit` is Rust-heap only).
+/// allocation and no Lisp on this path; the quit poll is `gc_free_quit_poll`).
 /// `op` is baked as an iconst (`ARITH_KIND_*`); each op also has a distinct
 /// [`SpecCalleeKind::to_spec_disc`], so an AOT site whose baked op no longer
 /// matches the live callee is disarmed by the loader (never run with a wrong op).
@@ -3513,9 +3545,8 @@ pub(crate) unsafe extern "C" fn neovm_jit_arith_spec(
         // typed reborrows; no older-raw callback intervenes before its last use
         // (condition b absent).
         let ctx = unsafe { &mut *(ctx as *mut Context) };
-        if let Err(flow) = ctx.maybe_quit() {
-            stash_pending_flow(flow);
-            return STATUS_SIGNAL;
+        if super::shims::gc_free_quit_poll(ctx).is_some() {
+            return STATUS_NEED_GENERIC;
         }
         // SAFETY: slot points into the executing leaf's spec_slots.
         let slot = unsafe { &*(slot as *const SpecSlot) };
@@ -3698,9 +3729,15 @@ pub(crate) unsafe extern "C" fn neovm_jit_cbsym_spec(
         let status = match res {
             Ok(value) => {
                 // Quit poll AFTER the op (GNU Op::CallBuiltinSym order; the arm polls
-                // maybe_quit only once the result is computed, and never on the
-                // error path).
-                match ctx.maybe_quit() {
+                // only once the result is computed, and never on the error path).
+                // The result is not on `bc_buf` (truncated above). Root it before
+                // Lisp. This site has no generic fallback for a quit: the op
+                // already ran, so STATUS_NEED_GENERIC would skip a finished call.
+                push_scratch_gc_root(value);
+                match ctx
+                    .maybe_quit(&crate::emacs_core::eval::RootedScope::current())
+                    .and_then(crate::emacs_core::eval::QuitOutcome::into_result)
+                {
                     Ok(()) => {
                         // SAFETY: `out` is the generated code's result stack slot.
                         unsafe { *out = value.bits() as i64 };
@@ -4534,3 +4571,7 @@ pub(crate) unsafe extern "C" fn neovm_jit_backedge(ctx: *mut u8) -> i64 {
 #[cfg(test)]
 #[path = "../tests/list_search_swp_test.rs"]
 mod list_search_swp_tests;
+
+#[cfg(test)]
+#[path = "../tests/rooted_quit_shim_test.rs"]
+mod rooted_quit_shim_tests;

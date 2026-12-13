@@ -3287,7 +3287,9 @@ impl Context {
             let q_base = self.bc_buf.len();
             self.bc_buf.push(*func_value);
             self.bc_buf.extend_from_slice(args);
-            let q_res = self.maybe_quit();
+            let q_res = self
+                .maybe_quit(&crate::emacs_core::eval::RootedScope::current())
+                .and_then(crate::emacs_core::eval::QuitOutcome::into_result);
             *func_value = self.bc_buf[q_base];
             args.copy_from_slice(&self.bc_buf[q_base + 1..q_base + 1 + args.len()]);
             self.bc_buf.truncate(q_base);
@@ -3516,7 +3518,10 @@ impl Context {
             //    `SIGTERM` (`kill-emacs`) / `throw-on-input` via canonical
             //    `maybe_quit()` (GNU `src/bytecode.c:864`). Continues natively
             //    on `Ok(())` (e.g., profiler sample tick or inhibited C-g).
-            if let Err(flow) = ctx.maybe_quit() {
+            if let Err(flow) = ctx
+                .maybe_quit(&crate::emacs_core::eval::RootedScope::current())
+                .and_then(crate::emacs_core::eval::QuitOutcome::into_result)
+            {
                 transition_state.borrow_mut().0 = Some(flow);
                 refresh_after_transition(ctx, registry_ref, rt_ref);
                 return NmjitPollStatus::Deopt;
@@ -3527,7 +3532,9 @@ impl Context {
             // newly armed quit immediately instead of resuming with
             // `ASYNC_ATTENTION == 0` (`F3`).
             if !ctx.maybe_quit_hot_ok()
-                && let Err(flow) = ctx.maybe_quit()
+                && let Err(flow) = ctx
+                    .maybe_quit(&crate::emacs_core::eval::RootedScope::current())
+                    .and_then(crate::emacs_core::eval::QuitOutcome::into_result)
             {
                 transition_state.borrow_mut().0 = Some(flow);
                 refresh_after_transition(ctx, registry_ref, rt_ref);
@@ -3665,7 +3672,9 @@ impl Context {
             // `B1`: GNU `src/bytecode.c:781` runs `maybe_quit()` before EVERY
             // `Bcall`.
             if !ctx.maybe_quit_hot_ok()
-                && let Err(flow) = ctx.maybe_quit()
+                && let Err(flow) = ctx
+                    .maybe_quit(&crate::emacs_core::eval::RootedScope::current())
+                    .and_then(crate::emacs_core::eval::QuitOutcome::into_result)
             {
                 ctx.bc_buf.truncate(call_roots_base);
                 transition_state.borrow_mut().0 = Some(flow);

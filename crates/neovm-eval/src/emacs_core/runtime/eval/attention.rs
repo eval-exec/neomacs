@@ -227,3 +227,7 @@ impl Context {
 #[cfg(test)]
 #[path = "tests/quit_request_test.rs"]
 mod quit_request_tests;
+
+#[cfg(test)]
+#[path = "tests/rooted_quit_arch_test.rs"]
+mod rooted_quit_arch_tests;

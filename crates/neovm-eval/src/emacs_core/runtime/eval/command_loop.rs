@@ -3310,20 +3310,28 @@ impl Context {
     /// honor `throw-on-input`, `kill-emacs`, or signal `quit`.
     #[doc(hidden)]
     pub fn process_quit_flag(&mut self) -> Result<(), Flow> {
-        let symbol_mode = self.symbol_mode();
         let flag = self.quit_flag;
         // Owner-scoped write: consumes ONLY this owner's owned presses
         // (leaving any `ParallelActive` peer's press intact) and clears raw
         // `quit-flag`, matching GNU `process_quit_flag` (#18052 r5).
         self.overwrite_owned_quit_flag(Value::NIL);
+        self.dispatch_consumed_quit_flag(flag)
+            .and_then(QuitOutcome::into_result)
+    }
 
+    /// Run GNU `process_quit_flag` for a flag that has already been taken out
+    /// of `quit-flag`. The only continuable quit is the one built here
+    /// (`src/eval.c:1934`, `2055-2060`).
+    fn dispatch_consumed_quit_flag(&mut self, flag: Value) -> Result<QuitOutcome, Flow> {
+        let symbol_mode = self.symbol_mode();
         let throw_on_input = self.variable_value_or_nil(self.throw_on_input_symbol);
 
         if flag.as_symbol_id(symbol_mode) == Some(self.kill_emacs_symbol) {
             // GNU keyboard.c process_quit_flag: (setq quit-flag 'kill-emacs)
             // calls Fkill_emacs, which runs the hooks and exits. Unwinding as
             // a quit signal instead would let condition-case swallow the exit.
-            return super::super::builtins::symbols::builtin_kill_emacs(self, vec![]).map(|_| ());
+            return super::super::builtins::symbols::builtin_kill_emacs(self, vec![])
+                .map(|_| QuitOutcome::Continued);
         }
 
         if !throw_on_input.is_nil() && equal_value(&flag, &throw_on_input, 0) {
@@ -3346,13 +3354,24 @@ impl Context {
         // `quit()` is continuable (`src/eval.c:1934`, `2055-2060`). Dispatch
         // here, while the caller's bindings are still on the stack. A debugger
         // that returns resumes the caller; a handler or an uncaught quit
-        // propagates the already-searched signal.
-        match self.dispatch_signal_flow_cold(neovm_value::error::signal_continuable(
-            LispCondition::Quit,
-            vec![],
-        )) {
+        // propagates the already-searched signal. `Fsignal` is not this path.
+        let dispatched =
+            self.dispatch_signal_flow_cold(neovm_value::error::ContinuableQuit::quit().into_flow());
+        self.outcome_from_poll(match dispatched {
             Ok(_) => Ok(()),
             Err(flow) => Err(flow),
+        })
+    }
+
+    /// `Ok` continues. A searched quit propagates as [`QuitOutcome::Propagate`].
+    /// A throw, `kill-emacs`, or the debugger's own signal stays `Err`.
+    fn outcome_from_poll(&mut self, result: Result<(), Flow>) -> Result<QuitOutcome, Flow> {
+        match result {
+            Ok(()) => Ok(QuitOutcome::Continued),
+            Err(flow) => match flow.as_signal() {
+                Some(sig) if self.signal_is_quit(sig) => Ok(QuitOutcome::Propagate(flow)),
+                _ => Err(flow),
+            },
         }
     }
 
@@ -3382,13 +3401,23 @@ impl Context {
     /// host channel, so this semantic safe point must perform that promotion
     /// itself.  Restrict the channel poll to an active `throw-on-input`
     /// binding; the normal `maybe_quit` hot path remains a flag/atomic check.
+    /// GNU `maybe_quit`, only while `roots` is the installed operand-stack root.
+    ///
+    /// A GC-free shim has no [`RootedScope`] and calls [`Self::maybe_quit_no_lisp`]
+    /// instead. [`QuitOutcome::into_result`] restores the `Result<(), Flow>`
+    /// the existing callers use.
     #[inline(always)]
     #[doc(hidden)]
-    pub fn maybe_quit(&mut self) -> Result<(), Flow> {
-        if self.maybe_quit_hot_ok() {
-            return Ok(());
+    pub fn maybe_quit(&mut self, roots: &RootedScope) -> Result<QuitOutcome, Flow> {
+        roots.authorize();
+        if let Some(flag) = super::rooted_scope::take_unsearched_quit() {
+            return self.dispatch_consumed_quit_flag(flag);
         }
-        self.maybe_quit_slow()
+        if self.maybe_quit_hot_ok() {
+            return Ok(QuitOutcome::Continued);
+        }
+        let polled = self.maybe_quit_slow(roots);
+        self.outcome_from_poll(polled)
     }
 
     /// GNU `wait_reading_process_output` (`src/process.c:5396-5402`) when
@@ -3451,7 +3480,8 @@ impl Context {
     #[cold]
     #[inline(never)]
     #[doc(hidden)]
-    pub fn maybe_quit_slow(&mut self) -> Result<(), Flow> {
+    pub fn maybe_quit_slow(&mut self, roots: &RootedScope) -> Result<(), Flow> {
+        roots.authorize();
         self.assert_reclaim_pinned_for_heap_access("maybe_quit_slow");
         crate::emacs_core::subr::leaf::debug_assert_no_leaf_active!("a quit poll");
         // GNU fatal_error_signal calls Fkill_emacs(signal-number, nil), even
@@ -3589,7 +3619,8 @@ impl Context {
     /// `accept-process-output`) while a `ParallelActive` peer owns keyboard
     /// `C-g` (#18052 S3).
     #[doc(hidden)]
-    pub fn maybe_quit_preserving_quit_request(&mut self) -> Result<(), Flow> {
+    pub fn maybe_quit_preserving_quit_request(&mut self, roots: &RootedScope) -> Result<(), Flow> {
+        roots.authorize();
         crate::emacs_core::subr::leaf::debug_assert_no_leaf_active!("a quit poll");
         let obs = self.quit_requested.observe();
         let prev_baseline = self.quit_requested.main_callback_peer_quit_baseline();
@@ -4736,7 +4767,8 @@ impl Context {
                 &self.jit_root_stack[..self.jit_root_stack_top],
             );
         }
-        self.maybe_quit()
+        self.maybe_quit(&crate::emacs_core::eval::RootedScope::current())
+            .and_then(crate::emacs_core::eval::QuitOutcome::into_result)
     }
 }
 
@@ -4744,3 +4776,7 @@ impl Context {
 #[cfg(debug_assertions)]
 #[path = "tests/gc_heap_mut_closure_test.rs"]
 mod gc_heap_mut_closure_tests;
+
+#[cfg(test)]
+#[path = "tests/rooted_quit_test.rs"]
+mod rooted_quit_tests;

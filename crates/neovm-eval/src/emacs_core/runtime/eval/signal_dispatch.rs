@@ -202,14 +202,17 @@ impl Context {
         &mut self,
         sig: Box<SignalData>,
     ) -> Result<Box<SignalData>, Flow> {
-        match self.dispatch_signal_disposition(sig)? {
+        // Continuable `quit()` is a [`neovm_value::error::ContinuableQuit`]
+        // consumed by `process_quit_flag` through `dispatch_signal_result_cold`.
+        // This entry always propagates (`Fsignal`, `src/eval.c:1926`).
+        match self.dispatch_signal_disposition(sig, false)? {
             SignalDisposition::Propagate(sig) => Ok(Box::new(sig)),
-            // `quit()` continues inside `process_quit_flag`, which uses the
-            // cold path below. Callers of this wrapper turn `Ok` back into a
-            // signal, and that would undo the continue (`src/eval.c:2055-2060`).
-            SignalDisposition::Continued => {
-                unreachable!("a continued quit is consumed by dispatch_signal_result_cold")
-            }
+            SignalDisposition::Continued => Ok(Box::new(SignalData::new(
+                quit_symbol(),
+                Vec::new(),
+                None,
+                false,
+            ))),
         }
     }
 
@@ -221,11 +224,12 @@ impl Context {
     fn dispatch_signal_disposition(
         &mut self,
         sig: Box<SignalData>,
+        allow_continue: bool,
     ) -> Result<SignalDisposition, Flow> {
         if sig.search_complete() {
             return Ok(SignalDisposition::Propagate(*sig));
         }
-        self.dispatch_signal(*sig)
+        self.dispatch_signal(*sig, allow_continue)
     }
 
     /// Every call return passes here.  The answer for anything but a signal
@@ -257,7 +261,7 @@ impl Context {
     #[doc(hidden)]
     pub fn dispatch_signal_result_cold(&mut self, result: EvalResult) -> EvalResult {
         neovm_value::error::with_signal_result!(result, sig => {
-            match self.dispatch_signal_disposition(sig) {
+            match self.dispatch_signal_disposition(sig, true) {
                 Ok(SignalDisposition::Propagate(dispatched)) => {
                     Err(Flow::signal_boxed(Box::new(dispatched)))
                 }
@@ -268,7 +272,11 @@ impl Context {
         })
     }
 
-    fn dispatch_signal(&mut self, mut sig: SignalData) -> Result<SignalDisposition, Flow> {
+    fn dispatch_signal(
+        &mut self,
+        mut sig: SignalData,
+        allow_continue: bool,
+    ) -> Result<SignalDisposition, Flow> {
         // GNU bytecode.c records inline primitive error frames before signalling.
         // Native leaves defer this specpdl mutation until their witness is gone.
         // The selected handler/function unwinder owns the frame from here on.
@@ -354,7 +362,7 @@ impl Context {
                         let debugger_called = debugger_called?;
                         // A continuable quit resumes here, before the handler
                         // (`src/eval.c:2059` returns ahead of `unwind_to_catch`).
-                        if sig.continuable() && debugger_called {
+                        if allow_continue && sig.continuable() && debugger_called {
                             return Ok(SignalDisposition::Continued);
                         }
                         *sig.selected_resume_mut() = Some(resume);
@@ -413,7 +421,8 @@ impl Context {
                             continue;
                         }
                         Err(FlowKind::Signal(next_sig)) => {
-                            let dispatched = self.dispatch_signal_disposition(next_sig);
+                            let dispatched =
+                                self.dispatch_signal_disposition(next_sig, allow_continue);
                             self.pop_condition_frame();
                             self.restore_specpdl_roots(specpdl_root_scope);
                             // A continued quit inside the handler returns from
@@ -450,7 +459,7 @@ impl Context {
         );
         self.restore_specpdl_roots(dispatch_error_root_scope);
         let debugger_called = debugger_called?;
-        if sig.continuable() && debugger_called {
+        if allow_continue && sig.continuable() && debugger_called {
             return Ok(SignalDisposition::Continued);
         }
         // No handler matched: this signal will propagate to the command loop.

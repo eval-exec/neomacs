@@ -876,6 +876,8 @@ impl Context {
     #[inline(always)]
     #[doc(hidden)]
     pub fn setup_thread_locals_inner<const SNAPSHOT_TERMINAL_IDS: bool>(&mut self) {
+        // `bc_buf` is the operand-stack root for quit polls on this thread.
+        super::RootedScope::ensure_installed();
         // Any foreign Context installing its thread locals on this OS thread
         // invalidates a parked same-World fast-reattach marker so the original
         // owner fails closed to a full `reset_carrier_tls_for_resume`.

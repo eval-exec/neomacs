@@ -160,7 +160,10 @@ fn attention_tracks_every_quit_flag_write_path() {
     ev.eval_str("(setq inhibit-quit nil)")
         .expect("inhibit-quit nil");
     ev.set_quit_flag_value(Value::T);
-    let err = ev.maybe_quit().expect_err("the pending quit signals");
+    let err = ev
+        .maybe_quit(&neovm_eval::emacs_core::eval::RootedScope::current())
+        .and_then(neovm_eval::emacs_core::eval::QuitOutcome::into_result)
+        .expect_err("the pending quit signals");
     assert!(format!("{err:?}").contains("quit"), "{err:?}");
     assert!(!quit_bit(&ev), "processing the quit lowered the bit");
     assert_derived(&ev, "after process_quit_flag");

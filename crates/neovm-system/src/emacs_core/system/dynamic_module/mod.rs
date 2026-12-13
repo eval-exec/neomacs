@@ -1907,7 +1907,10 @@ unsafe extern "C" fn module_process_input(env: *mut emacs_env) -> emacs_process_
             // SAFETY: MODULE_CTX holds the live evaluator installed by the
             // enclosing trampoline (see ModuleContextGuard).
             let ctx = unsafe { &mut *ctx_ptr };
-            match contain_lisp_panics(ctx, |ctx| ctx.maybe_quit()) {
+            match contain_lisp_panics(ctx, |ctx| {
+                ctx.maybe_quit(&neovm_eval::emacs_core::eval::RootedScope::current())
+                    .and_then(neovm_eval::emacs_core::eval::QuitOutcome::into_result)
+            }) {
                 Ok(()) => emacs_process_input_result::Continue,
                 Err(flow) => {
                     unsafe {
@@ -2727,7 +2730,8 @@ pub fn load_module(ctx: &mut Context, path: std::path::PathBuf) -> EvalResult {
         unsafe { init_fn_ptr(&mut *rt as *mut emacs_runtime) }
     });
 
-    ctx.maybe_quit()?;
+    ctx.maybe_quit(&neovm_eval::emacs_core::eval::RootedScope::current())
+        .and_then(neovm_eval::emacs_core::eval::QuitOutcome::into_result)?;
     if init_code != 0 {
         return Err(signal(
             LispCondition::ModuleInitFailed,
@@ -2889,7 +2893,9 @@ pub fn apply_module_function(ctx: &mut Context, func: Value, args: Vec<Value>) -
     };
 
     if panic_flow.is_none()
-        && let Err(flow) = ctx.maybe_quit()
+        && let Err(flow) = ctx
+            .maybe_quit(&neovm_eval::emacs_core::eval::RootedScope::current())
+            .and_then(neovm_eval::emacs_core::eval::QuitOutcome::into_result)
     {
         unsafe {
             module_handle_nonlocal_exit(env_ptr, flow);

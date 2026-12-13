@@ -146,7 +146,10 @@ impl Context {
     /// sees `search_complete` and does not search again.
     #[inline(always)]
     pub(crate) fn poll_quit_dispatching(&mut self) -> Result<(), DispatchedFlow> {
-        match self.maybe_quit() {
+        match self
+            .maybe_quit(&crate::emacs_core::eval::RootedScope::current())
+            .and_then(crate::emacs_core::eval::QuitOutcome::into_result)
+        {
             Ok(()) => Ok(()),
             Err(flow) => match self.dispatch_signal_flow_cold(flow) {
                 Ok(_) => Ok(()),

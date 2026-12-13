@@ -517,7 +517,8 @@ fn directory_files_and_attributes_from_reader(
         let mut remaining = count.unwrap_or(usize::MAX);
         while let Some(raw_name) = read_name(ctx)? {
             let name = decode_name(ctx, raw_name.as_bytes());
-            ctx.maybe_quit()?;
+            ctx.maybe_quit(&neovm_eval::emacs_core::eval::RootedScope::current())
+                .and_then(neovm_eval::emacs_core::eval::QuitOutcome::into_result)?;
             if let Some(pattern) = match_regexp.as_ref() {
                 let matched = syntax
                     .search(
@@ -759,7 +760,8 @@ fn collect_file_name_completions(
     let mut completions = Vec::new();
 
     while let Some(raw_name) = names.next_name(ctx)? {
-        ctx.maybe_quit()?;
+        ctx.maybe_quit(&neovm_eval::emacs_core::eval::RootedScope::current())
+            .and_then(neovm_eval::emacs_core::eval::QuitOutcome::into_result)?;
         if !byte_prefix_matches(raw_name.as_bytes(), file.as_bytes(), ignore_case) {
             continue;
         }
@@ -802,7 +804,8 @@ fn collect_file_name_completions_with_parity(
     let dir_path = super::fileio::lisp_file_name_to_path_buf(directory);
     let mut completions = Vec::new();
     while let Some(raw_name) = names.next_name(ctx)? {
-        ctx.maybe_quit()?;
+        ctx.maybe_quit(&neovm_eval::emacs_core::eval::RootedScope::current())
+            .and_then(neovm_eval::emacs_core::eval::QuitOutcome::into_result)?;
         // GNU keeps the encoded byte-length eligibility check even when
         // differently-sized decoded characters would compare equal.
         if raw_name.as_bytes().len() < file.as_bytes().len() {

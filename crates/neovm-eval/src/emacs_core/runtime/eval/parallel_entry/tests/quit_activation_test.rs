@@ -25,7 +25,8 @@ fn pentry_e2b_quit_detach_bridge_request_survives_until_real_safe_point() {
     request_quit_restore(receipt).unwrap();
     assert!(quit_pending());
     let flow = source
-        .maybe_quit()
+        .maybe_quit(&crate::emacs_core::eval::RootedScope::current())
+        .and_then(crate::emacs_core::eval::QuitOutcome::into_result)
         .expect_err("actual safe point delivers quit");
     assert!(matches!(
         flow.kind(),

@@ -120,7 +120,8 @@ fn termination_capture_runs_kill_emacs_at_safe_point_once() {
         }
         assert!(eval.shutdown_request().is_none(), "handler entered Lisp");
         assert!(
-            eval.maybe_quit()
+            eval.maybe_quit(&neovm_eval::emacs_core::eval::RootedScope::current())
+                .and_then(neovm_eval::emacs_core::eval::QuitOutcome::into_result)
                 .err()
                 .is_some_and(|flow| flow.is_shutdown())
         );
@@ -190,7 +191,8 @@ fn sigint_is_captured_like_the_other_fatal_signals() {
     }
     assert!(eval.shutdown_request().is_none(), "handler entered Lisp");
     assert!(
-        eval.maybe_quit()
+        eval.maybe_quit(&neovm_eval::emacs_core::eval::RootedScope::current())
+            .and_then(neovm_eval::emacs_core::eval::QuitOutcome::into_result)
             .err()
             .is_some_and(|flow| flow.is_shutdown())
     );
@@ -392,7 +394,12 @@ fn stale_termination_bit_and_kill_emacs_hook_regex_never_return_false_nil() {
         let _ = os_signal::take_pending();
         // Enter shutdown so `eval.shutdown_request()` becomes `Some(...)`.
         neovm_system::emacs_core::os_signal::test_support::deliver_user_signal(libc::SIGTERM);
-        assert!(eval.maybe_quit().err().is_some_and(|f| f.is_shutdown()));
+        assert!(
+            eval.maybe_quit(&neovm_eval::emacs_core::eval::RootedScope::current())
+                .and_then(neovm_eval::emacs_core::eval::QuitOutcome::into_result)
+                .err()
+                .is_some_and(|f| f.is_shutdown())
+        );
         assert!(eval.shutdown_request().is_some());
 
         // Now deliver a fresh termination signal while `shutdown_request` is
@@ -563,7 +570,12 @@ fn non_retryable_regex_latches_pending_signal_and_survives_post_shutdown_sigterm
         let _ = os_signal::take_pending();
         // Publish `shutdown_request = Some(...)`.
         neovm_system::emacs_core::os_signal::test_support::deliver_user_signal(libc::SIGTERM);
-        assert!(eval.maybe_quit().err().is_some_and(|f| f.is_shutdown()));
+        assert!(
+            eval.maybe_quit(&neovm_eval::emacs_core::eval::RootedScope::current())
+                .and_then(neovm_eval::emacs_core::eval::QuitOutcome::into_result)
+                .err()
+                .is_some_and(|f| f.is_shutdown())
+        );
         assert!(eval.shutdown_request().is_some());
 
         // Deliver a fresh SIGTERM while `shutdown_request` is already `Some(...)`.
@@ -1095,7 +1107,8 @@ fn os_signal_bit_raised_by_handler_and_cleared_by_drain() {
     );
     // `debug-on-event` defaults to `sigusr2`, so SIGUSR1 takes the queue arm:
     // no quit, the delivery stays counted for the input path.
-    eval.maybe_quit()
+    eval.maybe_quit(&neovm_eval::emacs_core::eval::RootedScope::current())
+        .and_then(neovm_eval::emacs_core::eval::QuitOutcome::into_result)
         .expect("a queued user signal is not a quit");
     assert!(
         !os_signal::pending(),

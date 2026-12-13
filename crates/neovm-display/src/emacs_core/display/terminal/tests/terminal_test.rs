@@ -1772,12 +1772,15 @@ fn controlling_tty_declining_emergency_escape_host_falls_back_to_force_quit_coun
     assert!(!has_active_controlling_tty_emergency_escape());
     eval.set_variable("inhibit-quit", Value::T);
     eval.quit_requested.request_n(2);
-    eval.maybe_quit()
+    eval.maybe_quit(&neovm_eval::emacs_core::eval::RootedScope::current())
+        .and_then(neovm_eval::emacs_core::eval::QuitOutcome::into_result)
         .expect("2 C-g under inhibit-quit with non-escaping host must not quit");
     assert!(eval.is_inhibit_quit_live());
     eval.quit_requested.request();
     assert!(
-        eval.maybe_quit().is_err(),
+        eval.maybe_quit(&neovm_eval::emacs_core::eval::RootedScope::current())
+            .and_then(neovm_eval::emacs_core::eval::QuitOutcome::into_result)
+            .is_err(),
         "3rd C-g with default non-escaping host must fall back to force_quit_count and quit"
     );
     assert!(!eval.is_inhibit_quit_live());
@@ -1792,7 +1795,8 @@ fn controlling_tty_declining_emergency_escape_host_falls_back_to_force_quit_coun
     eval.overwrite_owned_quit_flag(Value::NIL);
     eval.set_variable("inhibit-quit", Value::T);
     eval.quit_requested.request_n(2);
-    eval.maybe_quit()
+    eval.maybe_quit(&neovm_eval::emacs_core::eval::RootedScope::current())
+        .and_then(neovm_eval::emacs_core::eval::QuitOutcome::into_result)
         .expect("2 C-g when host declines emergency escape must not quit");
     assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
     assert!(eval.is_inhibit_quit_live());
@@ -1800,7 +1804,9 @@ fn controlling_tty_declining_emergency_escape_host_falls_back_to_force_quit_coun
 
     eval.quit_requested.request();
     assert!(
-        eval.maybe_quit().is_err(),
+        eval.maybe_quit(&neovm_eval::emacs_core::eval::RootedScope::current())
+            .and_then(neovm_eval::emacs_core::eval::QuitOutcome::into_result)
+            .is_err(),
         "3rd C-g when host declines emergency escape must fall back to force_quit_count and quit"
     );
     assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 2);

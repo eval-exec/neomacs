@@ -324,7 +324,9 @@ fn profiler_tick_bit_round_trip() {
         !ctx.maybe_quit_hot_ok(),
         "a due tick is noticed at the next safe point"
     );
-    ctx.maybe_quit().expect("a tick alone is not a quit");
+    ctx.maybe_quit(&crate::emacs_core::eval::RootedScope::current())
+        .and_then(crate::emacs_core::eval::QuitOutcome::into_result)
+        .expect("a tick alone is not a quit");
     assert!(
         !ASYNC_ATTENTION.is_raised(AsyncSource::ProfilerTick),
         "the safe point consumed the tick"

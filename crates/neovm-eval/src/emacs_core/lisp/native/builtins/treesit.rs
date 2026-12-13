@@ -433,11 +433,14 @@ fn resolve_language_symbol(
     if language.is_heap_object() {
         let saved_roots = eval.save_eval_temp_roots();
         eval.push_eval_temp_root(language);
-        let quit = eval.maybe_quit();
+        let quit = eval
+            .maybe_quit(&crate::emacs_core::eval::RootedScope::current())
+            .and_then(crate::emacs_core::eval::QuitOutcome::into_result);
         eval.restore_eval_temp_roots(saved_roots);
         quit?;
     } else {
-        eval.maybe_quit()?;
+        eval.maybe_quit(&crate::emacs_core::eval::RootedScope::current())
+            .and_then(crate::emacs_core::eval::QuitOutcome::into_result)?;
     }
     let Some(alist) =
         super::misc_eval::dynamic_or_global_symbol_value(eval, "treesit-language-remap-alist")
@@ -3641,7 +3644,8 @@ fn query_predicate_match(
             range,
         )
     };
-    eval.maybe_quit()?;
+    eval.maybe_quit(&crate::emacs_core::eval::RootedScope::current())
+        .and_then(crate::emacs_core::eval::QuitOutcome::into_result)?;
     result.map_err(super::search::regex_error_signal)
 }
 

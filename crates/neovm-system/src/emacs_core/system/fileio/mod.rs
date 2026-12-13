@@ -690,7 +690,10 @@ impl DirectoryNameSource {
         #[cfg(unix)]
         {
             self.stream
-                .next_name(|| ctx.maybe_quit())
+                .next_name(|| {
+                    ctx.maybe_quit(&neovm_eval::emacs_core::eval::RootedScope::current())
+                        .and_then(neovm_eval::emacs_core::eval::QuitOutcome::into_result)
+                })
                 .map_err(|err| match err {
                     directory_stream::DirectoryNextError::Quit(flow) => flow,
                     directory_stream::DirectoryNextError::Io(err) => {
@@ -827,7 +830,9 @@ fn directory_files_with_decoder(
 
     while let Some(raw_name) = names.next_name(ctx).map_err(DirectoryFilesError::Flow)? {
         let name = decode_name(ctx, raw_name.as_bytes());
-        ctx.maybe_quit().map_err(DirectoryFilesError::Flow)?;
+        ctx.maybe_quit(&neovm_eval::emacs_core::eval::RootedScope::current())
+            .and_then(neovm_eval::emacs_core::eval::QuitOutcome::into_result)
+            .map_err(DirectoryFilesError::Flow)?;
         if let Some(pattern) = match_regex {
             let matched = syntax
                 .search(
@@ -6175,7 +6180,8 @@ fn prepare_write_region(
                 if tail.is_cons() {
                     cycle.check(tail)?;
                 }
-                eval.maybe_quit()?;
+                eval.maybe_quit(&neovm_eval::emacs_core::eval::RootedScope::current())
+                    .and_then(neovm_eval::emacs_core::eval::QuitOutcome::into_result)?;
             }
             Ok(())
         })();

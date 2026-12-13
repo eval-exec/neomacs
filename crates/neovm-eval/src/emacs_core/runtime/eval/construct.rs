@@ -3087,6 +3087,8 @@ impl Context {
         }
         // The minimal constructor performs its final activation after its
         // remaining test-only private-state resets and subr registration.
+        // `bc_buf` is the operand-stack root, empty or not.
+        super::RootedScope::ensure_installed();
         ev
     }
 }

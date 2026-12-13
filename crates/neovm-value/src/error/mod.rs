@@ -1118,14 +1118,32 @@ pub fn signal(symbol: impl IntoConditionSym, data: Vec<Value>) -> Flow {
     signal_internal_id(symbol.condition_sym(), data, None, false)
 }
 
-/// `quit()`'s signal (`src/eval.c:1934`): the debugger may continue it.
+/// `quit()` (`src/eval.c:1934`). The debugger may continue it (`2055-2060`).
 ///
-/// `Fsignal` stays on [`signal`]. A Lisp `(signal 'quit nil)` is not continuable.
+/// Not a general signal constructor. [`signal`] stays non-continuable, and
+/// `Fsignal` / `(signal 'quit nil)` cannot build this. Only
+/// `process_quit_flag` consumes it.
 #[doc(hidden)]
-pub fn signal_continuable(symbol: impl IntoConditionSym, data: Vec<Value>) -> Flow {
-    let mut sig = SignalData::new(symbol.condition_sym(), data, None, false);
-    sig.set_continuable();
-    Flow::signal_boxed(Box::new(sig))
+pub struct ContinuableQuit {
+    flow: Flow,
+}
+
+impl ContinuableQuit {
+    /// The quit `process_quit_flag` signals.
+    #[doc(hidden)]
+    pub fn quit() -> Self {
+        let mut sig = SignalData::new(LispCondition::Quit.condition_sym(), Vec::new(), None, false);
+        sig.set_continuable();
+        Self {
+            flow: Flow::signal_boxed(Box::new(sig)),
+        }
+    }
+
+    /// Hand the quit to the evaluator's continuable dispatch.
+    #[doc(hidden)]
+    pub fn into_flow(self) -> Flow {
+        self.flow
+    }
 }
 
 /// GNU alloc.c:7474-7477's bootstrap memory exhaustion condition.

@@ -153,7 +153,9 @@ fn maybe_quit_promotes_pending_frontend_input_for_while_no_input() {
     let sentinel = Value::symbol("maybe-quit-input-sentinel");
     ctx.set_variable("throw-on-input", sentinel);
 
-    let result = ctx.maybe_quit();
+    let result = ctx
+        .maybe_quit(&neovm_eval::emacs_core::eval::RootedScope::current())
+        .and_then(neovm_eval::emacs_core::eval::QuitOutcome::into_result);
     assert!(
         matches!(
             result.kinded_ref(),
@@ -307,7 +309,8 @@ fn single_keyboard_quit_does_not_leave_pending_quit_request() {
     // command dispatch right after the read) must NOT fire a quit, because
     // the single C-g is now wholly accounted for by its keyboard-quit
     // binding. Before the fix the leftover atomic made this signal quit.
-    ev.maybe_quit()
+    ev.maybe_quit(&neovm_eval::emacs_core::eval::RootedScope::current())
+        .and_then(neovm_eval::emacs_core::eval::QuitOutcome::into_result)
         .expect("no spurious quit should be pending after a single C-g key");
     assert!(
         ev.quit_flag_value().is_nil(),
@@ -1061,7 +1064,9 @@ fn single_cg_via_bridge_and_read_char_counts_once_and_clears_quit_flag_under_inh
     assert!(ctx.quit_flag_value().is_nil());
     assert!(!ctx.quit_requested.is_requested());
     assert_eq!(ctx.quit_requested.force_quit_count_for_test(), 1);
-    ctx.maybe_quit().expect("no leftover quit after read_char");
+    ctx.maybe_quit(&neovm_eval::emacs_core::eval::RootedScope::current())
+        .and_then(neovm_eval::emacs_core::eval::QuitOutcome::into_result)
+        .expect("no leftover quit after read_char");
 
     // Ordering B: maybe_quit drains the bridge before read_char pops KeyPress(C-g).
     ctx.quit_requested.request();
@@ -1069,7 +1074,8 @@ fn single_cg_via_bridge_and_read_char_counts_once_and_clears_quit_flag_under_inh
         .keyboard
         .pending_input_events
         .push_back(cg_event());
-    ctx.maybe_quit()
+    ctx.maybe_quit(&neovm_eval::emacs_core::eval::RootedScope::current())
+        .and_then(neovm_eval::emacs_core::eval::QuitOutcome::into_result)
         .expect("maybe_quit respects inhibit-quit on first C-g");
     assert_eq!(ctx.quit_requested.force_quit_count_for_test(), 1);
     assert_eq!(
@@ -1095,9 +1101,12 @@ fn single_cg_via_bridge_and_read_char_counts_once_and_clears_quit_flag_under_inh
             .keyboard
             .pending_input_events
             .push_back(cg_event());
-        ctx.maybe_quit().expect("inhibit-quit must remain active");
+        ctx.maybe_quit(&neovm_eval::emacs_core::eval::RootedScope::current())
+            .and_then(neovm_eval::emacs_core::eval::QuitOutcome::into_result)
+            .expect("inhibit-quit must remain active");
         read_values.push(ctx.read_char().expect("read_char must return 7"));
-        ctx.maybe_quit()
+        ctx.maybe_quit(&neovm_eval::emacs_core::eval::RootedScope::current())
+            .and_then(neovm_eval::emacs_core::eval::QuitOutcome::into_result)
             .expect("quit-flag was cleared on return so inhibit-quit stays active");
     }
     assert_eq!(
@@ -1123,7 +1132,8 @@ fn single_cg_via_bridge_and_read_char_counts_once_and_clears_quit_flag_under_inh
     assert_eq!(ctx.quit_requested.force_quit_count_for_test(), 1);
     assert!(ctx.quit_flag_value().is_truthy());
     let err = ctx
-        .maybe_quit()
+        .maybe_quit(&neovm_eval::emacs_core::eval::RootedScope::current())
+        .and_then(neovm_eval::emacs_core::eval::QuitOutcome::into_result)
         .expect_err("without inhibit-quit, maybe_quit signals quit");
     assert!(format!("{err:?}").contains("quit"), "{err:?}");
 }
@@ -1193,7 +1203,11 @@ fn single_representation_synthesizes_quit_char_without_queued_keypress() {
         .expect("synthesized 7");
     assert_eq!(ev, Value::fixnum(7));
     assert_eq!(ctx.quit_flag_value(), Value::T);
-    assert!(ctx.maybe_quit().is_err());
+    assert!(
+        ctx.maybe_quit(&neovm_eval::emacs_core::eval::RootedScope::current())
+            .and_then(neovm_eval::emacs_core::eval::QuitOutcome::into_result)
+            .is_err()
+    );
     assert!(ctx.quit_flag_value().is_nil());
 
     // 3. read_key_sequence synthesizes C-g bound to keyboard-quit and clears quit-flag.
@@ -1223,7 +1237,11 @@ fn single_representation_synthesizes_quit_char_without_queued_keypress() {
     // 5. Busy maybe_quit consumes quit_requested: no recording, no second read_char event.
     let before_recent = ctx.recent_input_events().len();
     ctx.quit_requested.request();
-    assert!(ctx.maybe_quit().is_err());
+    assert!(
+        ctx.maybe_quit(&neovm_eval::emacs_core::eval::RootedScope::current())
+            .and_then(neovm_eval::emacs_core::eval::QuitOutcome::into_result)
+            .is_err()
+    );
     assert_eq!(ctx.recent_input_events().len(), before_recent);
     assert_eq!(
         ctx.read_char_with_timeout(Some(std::time::Duration::from_millis(10)))

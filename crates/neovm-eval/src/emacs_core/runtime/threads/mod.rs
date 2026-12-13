@@ -1509,7 +1509,8 @@ pub fn builtin_condition_wait(
     // A quit already pending wins over the wait, and over its deadlock
     // verdict: in GNU, `eval_sub` / `funcall` run `maybe_quit` before the
     // call, so the mutex is never released.
-    ctx.maybe_quit()?;
+    ctx.maybe_quit(&crate::emacs_core::eval::RootedScope::current())
+        .and_then(crate::emacs_core::eval::QuitOutcome::into_result)?;
     expect_args("condition-wait", &args, 1)?;
     let id = expect_cv_id(&ctx.threads, &args[0])?;
     if ctx.in_active_serial_turn() {
@@ -1627,7 +1628,8 @@ fn main_deadlock_unless_woken(ctx: &mut crate::emacs_core::eval::Context) -> Res
     if let Some(flow) = ctx.threads.take_pending_thread_signal(0) {
         return Err(flow);
     }
-    ctx.maybe_quit()?;
+    ctx.maybe_quit(&crate::emacs_core::eval::RootedScope::current())
+        .and_then(crate::emacs_core::eval::QuitOutcome::into_result)?;
     Ok(all_threads_blocked())
 }
 

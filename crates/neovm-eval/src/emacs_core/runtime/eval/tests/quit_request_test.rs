@@ -87,7 +87,10 @@ fn a_raised_quit_request_sends_the_safe_point_to_its_slow_path() {
         !ctx.maybe_quit_hot_ok(),
         "a raised request is due at the next safe point"
     );
-    let err = ctx.maybe_quit().expect_err("the drain signals quit");
+    let err = ctx
+        .maybe_quit(&crate::emacs_core::eval::RootedScope::current())
+        .and_then(crate::emacs_core::eval::QuitOutcome::into_result)
+        .expect_err("the drain signals quit");
     assert!(format!("{err:?}").contains("quit"), "{err:?}");
     assert!(!ctx.quit_requested.is_requested());
     ctx.set_quit_flag_value(Value::NIL);
@@ -301,7 +304,8 @@ fn three_batched_quit_requests_clear_inhibit_quit() {
     // while Lisp reads of `quit-flag` still observe `t` (#18052).
     ctx.quit_requested.request();
     ctx.quit_requested.request();
-    ctx.maybe_quit()
+    ctx.maybe_quit(&crate::emacs_core::eval::RootedScope::current())
+        .and_then(crate::emacs_core::eval::QuitOutcome::into_result)
         .expect("two C-g presses must still respect inhibit-quit");
     assert!(ctx.quit_requested.is_requested());
     assert!(ctx.raw_quit_flag_value().is_nil());
@@ -312,7 +316,8 @@ fn three_batched_quit_requests_clear_inhibit_quit() {
     // The third C-g clears inhibit-quit and signals quit.
     ctx.quit_requested.request();
     let err = ctx
-        .maybe_quit()
+        .maybe_quit(&crate::emacs_core::eval::RootedScope::current())
+        .and_then(crate::emacs_core::eval::QuitOutcome::into_result)
         .expect_err("third C-g must clear inhibit-quit and signal quit");
     assert!(format!("{err:?}").contains("quit"), "{err:?}");
     assert!(ctx.inhibit_quit.is_nil());
@@ -321,7 +326,8 @@ fn three_batched_quit_requests_clear_inhibit_quit() {
     // After quit-flag is cleared, the count resets to 1 on the next C-g.
     ctx.set_variable("inhibit-quit", Value::T);
     ctx.quit_requested.request();
-    ctx.maybe_quit()
+    ctx.maybe_quit(&crate::emacs_core::eval::RootedScope::current())
+        .and_then(crate::emacs_core::eval::QuitOutcome::into_result)
         .expect("first C-g after reset must respect inhibit-quit again");
     assert!(ctx.inhibit_quit.is_truthy());
     assert!(ctx.quit_requested.is_requested());
@@ -334,7 +340,8 @@ fn three_batched_quit_requests_clear_inhibit_quit() {
     ctx.quit_requested.request();
     ctx.quit_requested.request();
     let err = ctx
-        .maybe_quit()
+        .maybe_quit(&crate::emacs_core::eval::RootedScope::current())
+        .and_then(crate::emacs_core::eval::QuitOutcome::into_result)
         .expect_err("three batched C-g presses must force quit");
     assert!(format!("{err:?}").contains("quit"), "{err:?}");
     assert!(ctx.inhibit_quit.is_nil());
@@ -349,16 +356,21 @@ fn three_record_quit_interrupts_clear_inhibit_quit() {
     ctx.set_variable("inhibit-quit", Value::T);
 
     ctx.record_quit_interrupts(1);
-    ctx.maybe_quit().expect("1st C-g respects inhibit-quit");
+    ctx.maybe_quit(&crate::emacs_core::eval::RootedScope::current())
+        .and_then(crate::emacs_core::eval::QuitOutcome::into_result)
+        .expect("1st C-g respects inhibit-quit");
     assert!(ctx.inhibit_quit.is_truthy());
 
     ctx.record_quit_interrupts(1);
-    ctx.maybe_quit().expect("2nd C-g respects inhibit-quit");
+    ctx.maybe_quit(&crate::emacs_core::eval::RootedScope::current())
+        .and_then(crate::emacs_core::eval::QuitOutcome::into_result)
+        .expect("2nd C-g respects inhibit-quit");
     assert!(ctx.inhibit_quit.is_truthy());
 
     ctx.record_quit_interrupts(1);
     let err = ctx
-        .maybe_quit()
+        .maybe_quit(&crate::emacs_core::eval::RootedScope::current())
+        .and_then(crate::emacs_core::eval::QuitOutcome::into_result)
         .expect_err("3rd C-g clears inhibit-quit and signals quit");
     assert!(format!("{err:?}").contains("quit"), "{err:?}");
     assert!(ctx.inhibit_quit.is_nil());
@@ -383,7 +395,8 @@ fn request_quit_from_keyboard_input_reconciles_bridge_and_clears_quit_flag_under
     assert_eq!(ctx.quit_requested.force_quit_count_for_test(), 1);
     ctx.clear_quit_flag_after_read_char_under_inhibit_quit();
     assert!(ctx.quit_flag_value().is_nil());
-    ctx.maybe_quit()
+    ctx.maybe_quit(&crate::emacs_core::eval::RootedScope::current())
+        .and_then(crate::emacs_core::eval::QuitOutcome::into_result)
         .expect("no leftover quit after keyboard C-g under inhibit-quit");
 
     // Ordering B: maybe_quit runs under inhibit-quit before keyboard input runs.
@@ -391,7 +404,8 @@ fn request_quit_from_keyboard_input_reconciles_bridge_and_clears_quit_flag_under
     // `inhibit-quit` is non-nil; `request_quit_from_keyboard_input` consumes
     // the single pending bridge press once.
     ctx.quit_requested.request();
-    ctx.maybe_quit()
+    ctx.maybe_quit(&crate::emacs_core::eval::RootedScope::current())
+        .and_then(crate::emacs_core::eval::QuitOutcome::into_result)
         .expect("maybe_quit respects inhibit-quit on first C-g");
     assert!(ctx.quit_requested.is_requested());
     assert!(ctx.raw_quit_flag_value().is_nil());
@@ -412,10 +426,13 @@ fn request_quit_from_keyboard_input_reconciles_bridge_and_clears_quit_flag_under
     // Three sequential bridge+keyboard C-g pairs under inhibit-quit never force quit.
     for _ in 0..3 {
         ctx.quit_requested.request();
-        ctx.maybe_quit().expect("inhibit-quit must remain active");
+        ctx.maybe_quit(&crate::emacs_core::eval::RootedScope::current())
+            .and_then(crate::emacs_core::eval::QuitOutcome::into_result)
+            .expect("inhibit-quit must remain active");
         ctx.request_quit_from_keyboard_input();
         ctx.clear_quit_flag_after_read_char_under_inhibit_quit();
-        ctx.maybe_quit()
+        ctx.maybe_quit(&crate::emacs_core::eval::RootedScope::current())
+            .and_then(crate::emacs_core::eval::QuitOutcome::into_result)
             .expect("quit-flag was cleared on return so inhibit-quit stays active");
     }
     assert!(ctx.quit_flag_value().is_nil());
@@ -430,7 +447,8 @@ fn request_quit_from_keyboard_input_reconciles_bridge_and_clears_quit_flag_under
     assert_eq!(ctx.quit_requested.force_quit_count_for_test(), 1);
     assert!(ctx.quit_flag_value().is_truthy());
     let err = ctx
-        .maybe_quit()
+        .maybe_quit(&crate::emacs_core::eval::RootedScope::current())
+        .and_then(crate::emacs_core::eval::QuitOutcome::into_result)
         .expect_err("without inhibit-quit, maybe_quit signals quit");
     assert!(format!("{err:?}").contains("quit"), "{err:?}");
 }
@@ -528,7 +546,8 @@ fn inhibit_quit_preserves_quit_requested_while_all_lisp_readers_see_t() {
 
     // Raise C-g under inhibit-quit = t.
     ctx.quit_requested.request();
-    ctx.maybe_quit()
+    ctx.maybe_quit(&crate::emacs_core::eval::RootedScope::current())
+        .and_then(crate::emacs_core::eval::QuitOutcome::into_result)
         .expect("maybe_quit under inhibit-quit must not signal");
     assert!(
         ctx.quit_requested.is_requested(),
@@ -1266,7 +1285,9 @@ fn nit2_setq_quit_flag_t_in_cleanup_preserves_force_quit_count() {
     //    clear quit-flag to nil (like process_quit_flag / (setq quit-flag nil)).
     ctx.quit_requested.request_n(3);
     assert!(
-        ctx.maybe_quit().is_err(),
+        ctx.maybe_quit(&crate::emacs_core::eval::RootedScope::current())
+            .and_then(crate::emacs_core::eval::QuitOutcome::into_result)
+            .is_err(),
         "prior triple-C-g must signal quit"
     );
     assert!(ctx.raw_quit_flag_value().is_nil());
@@ -1292,13 +1313,16 @@ fn nit2_setq_quit_flag_t_in_cleanup_preserves_force_quit_count() {
 
     // 3. Two more C-g presses MUST reach count == 3 and clear inhibit-quit!
     ctx.quit_requested.request();
-    ctx.maybe_quit()
+    ctx.maybe_quit(&crate::emacs_core::eval::RootedScope::current())
+        .and_then(crate::emacs_core::eval::QuitOutcome::into_result)
         .expect("2nd C-g under inhibit-quit must not clear inhibit-quit");
     assert!(ctx.inhibit_quit.is_truthy());
 
     ctx.quit_requested.request();
     assert!(
-        ctx.maybe_quit().is_err(),
+        ctx.maybe_quit(&crate::emacs_core::eval::RootedScope::current())
+            .and_then(crate::emacs_core::eval::QuitOutcome::into_result)
+            .is_err(),
         "3rd C-g must hit force_quit_count == 3 and break out of inhibit-quit"
     );
     assert!(ctx.inhibit_quit.is_nil());
@@ -1337,7 +1361,8 @@ fn r5_c1_tty_cg_then_rejected_menu_under_inhibit_quit_does_not_escape() {
         // Rejected-menu overwrite (`keyboard.rs:4358-4359`): overwrites Main's
         // pending press with raw `t` and polls `maybe_quit()`.
         ctx.overwrite_owned_quit_flag(Value::T);
-        ctx.maybe_quit()
+        ctx.maybe_quit(&crate::emacs_core::eval::RootedScope::current())
+            .and_then(crate::emacs_core::eval::QuitOutcome::into_result)
             .expect("rejected menu under inhibit-quit must not signal");
 
         assert_eq!(
@@ -1355,7 +1380,8 @@ fn r5_c1_tty_cg_then_rejected_menu_under_inhibit_quit_does_not_escape() {
 
         // A genuine 2nd C-g afterwards DOES trigger TTY emergency escape.
         ctx.quit_requested.request();
-        ctx.maybe_quit()
+        ctx.maybe_quit(&crate::emacs_core::eval::RootedScope::current())
+            .and_then(crate::emacs_core::eval::QuitOutcome::into_result)
             .expect("TTY emergency escape continues under inhibit-quit");
         assert_eq!(
             ESCAPE_CALLS.load(Ordering::SeqCst),
@@ -1399,13 +1425,15 @@ fn r5_c2_throw_on_input_overwrites_main_owned_cg_press() {
 
     ctx.set_inhibit_quit_value(Value::NIL);
     let flow = ctx
-        .maybe_quit()
+        .maybe_quit(&crate::emacs_core::eval::RootedScope::current())
+        .and_then(crate::emacs_core::eval::QuitOutcome::into_result)
         .expect_err("maybe_quit must throw throw-on-input tag");
     assert!(matches!(
         flow.kind(),
         neovm_value::error::FlowRef::Throw { .. }
     ));
-    ctx.maybe_quit()
+    ctx.maybe_quit(&crate::emacs_core::eval::RootedScope::current())
+        .and_then(crate::emacs_core::eval::QuitOutcome::into_result)
         .expect("C2: old C-g press must NOT survive throw-on-input and quit later");
     assert_eq!(ctx.quit_requested.observe().pending, 0);
 
@@ -1494,7 +1522,11 @@ fn r6_f1_quit_pending_respects_inhibit_quit_and_regex_matches() {
         neovm_value::quit::quit_pending(),
         "F1: 3rd C-g must make quit_pending() == true so runaway regex can break out of inhibit-quit"
     );
-    assert!(ctx.maybe_quit().is_err());
+    assert!(
+        ctx.maybe_quit(&crate::emacs_core::eval::RootedScope::current())
+            .and_then(crate::emacs_core::eval::QuitOutcome::into_result)
+            .is_err()
+    );
     assert!(!ctx.is_inhibit_quit_live());
 
     // 2. When inhibit-quit is nil, a single C-g makes quit_pending() == true immediately.
@@ -1740,7 +1772,11 @@ fn r7_r4_live_inhibit_quit_buffer_local_kill_local_makunbound() {
     );
     ctx.quit_requested.request();
     assert!(ctx.quit_pending());
-    assert!(ctx.maybe_quit().is_err());
+    assert!(
+        ctx.maybe_quit(&crate::emacs_core::eval::RootedScope::current())
+            .and_then(crate::emacs_core::eval::QuitOutcome::into_result)
+            .is_err()
+    );
     ctx.overwrite_owned_quit_flag(Value::NIL);
 
     // 3. `(makunbound 'inhibit-quit)`: attested GNU 31.1 refuses to unbind the
@@ -1791,7 +1827,9 @@ fn r7_r4_live_inhibit_quit_buffer_local_kill_local_makunbound() {
         "R4: after JIT-inlined let exits, live inhibit-quit must be nil again"
     );
     assert!(
-        ctx.maybe_quit().is_err(),
+        ctx.maybe_quit(&crate::emacs_core::eval::RootedScope::current())
+            .and_then(crate::emacs_core::eval::QuitOutcome::into_result)
+            .is_err(),
         "R4: after JIT-inlined let exits, pending quit-flag must quit immediately"
     );
     ctx.overwrite_owned_quit_flag(Value::NIL);
@@ -1887,13 +1925,16 @@ fn r6_f4_press_time_force_quit_count_survives_nil_and_nonlocal_drop() {
     assert_eq!(ctx.quit_requested.force_quit_count_for_test(), 1);
 
     ctx.quit_requested.request();
-    ctx.maybe_quit()
+    ctx.maybe_quit(&crate::emacs_core::eval::RootedScope::current())
+        .and_then(crate::emacs_core::eval::QuitOutcome::into_result)
         .expect("F4: press 2 (total 2) must not yet clear inhibit-quit");
     assert!(ctx.inhibit_quit.is_truthy());
 
     ctx.quit_requested.request();
     assert!(
-        ctx.maybe_quit().is_err(),
+        ctx.maybe_quit(&crate::emacs_core::eval::RootedScope::current())
+            .and_then(crate::emacs_core::eval::QuitOutcome::into_result)
+            .is_err(),
         "F4: press 3 (1 + 2 = 3) must clear inhibit-quit and signal quit like GNU"
     );
     assert!(ctx.inhibit_quit.is_nil());
@@ -1913,7 +1954,9 @@ fn r6_f4_press_time_force_quit_count_survives_nil_and_nonlocal_drop() {
     ctx.eval_str("(setq quit-flag t)").unwrap();
     ctx.quit_requested.request_n(2);
     assert!(
-        ctx.maybe_quit().is_err(),
+        ctx.maybe_quit(&crate::emacs_core::eval::RootedScope::current())
+            .and_then(crate::emacs_core::eval::QuitOutcome::into_result)
+            .is_err(),
         "F4: 2 presses after nonlocal drop + (setq quit-flag t) must reach 3 and quit"
     );
     assert!(ctx.inhibit_quit.is_nil());
@@ -3587,7 +3630,8 @@ fn literal_search_mid_count_quit_preserves_original_point() {
             if steps == 25 {
                 eval.quit_requested.request();
             }
-            eval.maybe_quit()
+            eval.maybe_quit(&crate::emacs_core::eval::RootedScope::current())
+                .and_then(crate::emacs_core::eval::QuitOutcome::into_result)
         },
     )
     .expect_err("search-forward mid-count must quit on C-g");
@@ -3620,7 +3664,8 @@ fn literal_search_mid_count_quit_preserves_original_point() {
             if bsteps == 25 {
                 eval.quit_requested.request();
             }
-            eval.maybe_quit()
+            eval.maybe_quit(&crate::emacs_core::eval::RootedScope::current())
+                .and_then(crate::emacs_core::eval::QuitOutcome::into_result)
         },
     )
     .expect_err("search-backward mid-count must quit on C-g");
@@ -3672,7 +3717,8 @@ fn literal_search_mid_count_quit_preserves_original_point() {
             if ssteps == 25 {
                 eval.quit_requested.request();
             }
-            eval.maybe_quit()
+            eval.maybe_quit(&crate::emacs_core::eval::RootedScope::current())
+                .and_then(crate::emacs_core::eval::QuitOutcome::into_result)
         },
     )
     .expect_err("simple_search forward mid-count must quit on C-g");
@@ -3699,7 +3745,8 @@ fn literal_search_mid_count_quit_preserves_original_point() {
             if sbsteps == 25 {
                 eval.quit_requested.request();
             }
-            eval.maybe_quit()
+            eval.maybe_quit(&crate::emacs_core::eval::RootedScope::current())
+                .and_then(crate::emacs_core::eval::QuitOutcome::into_result)
         },
     )
     .expect_err("simple_search backward mid-count must quit on C-g");
@@ -4172,7 +4219,9 @@ fn p2a_f3_controlling_tty_escape_does_not_advance_force_quit_count() {
         // `maybe_quit()` must invoke emergency escape, consume 1 press, and NOT advance
         // `force_quit_count` past 1!
         ctx.quit_requested.request();
-        let _ = ctx.maybe_quit();
+        let _ = ctx
+            .maybe_quit(&crate::emacs_core::eval::RootedScope::current())
+            .and_then(crate::emacs_core::eval::QuitOutcome::into_result);
         assert_eq!(
             ESCAPES.load(Ordering::SeqCst),
             1,
@@ -4207,12 +4256,18 @@ fn p2a_f6_main_buffer_local_inhibit_quit_force_quit_keeps_local_and_sets_nil() {
 
     // 1st and 2nd C-g: inhibited, must not quit.
     ctx.quit_requested.request_n(2);
-    assert!(ctx.maybe_quit().is_ok());
+    assert!(
+        ctx.maybe_quit(&crate::emacs_core::eval::RootedScope::current())
+            .and_then(crate::emacs_core::eval::QuitOutcome::into_result)
+            .is_ok()
+    );
     assert!(ctx.is_inhibit_quit_live());
 
     // 3rd C-g: ForceQuit sets buffer-local value to nil (keeping binding) and signals quit!
     ctx.quit_requested.request();
-    let quit_res = ctx.maybe_quit();
+    let quit_res = ctx
+        .maybe_quit(&crate::emacs_core::eval::RootedScope::current())
+        .and_then(crate::emacs_core::eval::QuitOutcome::into_result);
     assert!(
         quit_res
             .as_ref()

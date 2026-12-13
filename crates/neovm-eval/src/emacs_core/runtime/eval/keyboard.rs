@@ -4975,7 +4975,8 @@ impl crate::emacs_core::eval::Context {
             // spurious TTY 2nd-C-g emergency escape under `inhibit-quit`) while
             // never touching a `ParallelActive` peer's press (#18052 r5 Finding C).
             self.overwrite_owned_quit_flag(Value::T);
-            self.maybe_quit()?;
+            self.maybe_quit(&crate::emacs_core::eval::RootedScope::current())
+                .and_then(crate::emacs_core::eval::QuitOutcome::into_result)?;
         }
         Ok(read)
     }

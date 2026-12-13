@@ -487,7 +487,9 @@ impl KeyeltResolution for &mut Context {
     }
 
     fn poll_quit(&mut self) -> Result<(), Flow> {
-        (**self).maybe_quit()
+        (**self)
+            .maybe_quit(&crate::emacs_core::eval::RootedScope::current())
+            .and_then(crate::emacs_core::eval::QuitOutcome::into_result)
     }
 
     /// GNU `get_keymap (value, 0, true)`: resolve cons keymaps, symbol

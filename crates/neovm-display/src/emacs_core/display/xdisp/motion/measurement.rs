@@ -246,7 +246,8 @@ pub(super) fn query_scope(
     buffer: BufferId,
     scope: WindowLayoutQueryScope,
 ) -> Result<Option<WindowDisplaySnapshot>, Flow> {
-    eval.maybe_quit()?;
+    eval.maybe_quit(&neovm_eval::emacs_core::eval::RootedScope::current())
+        .and_then(neovm_eval::emacs_core::eval::QuitOutcome::into_result)?;
     let snapshot = match eval.query_window_layout_scope(frame, window, scope)? {
         WindowLayoutQueryOutcome::Ready(query) => query
             .into_geometry()

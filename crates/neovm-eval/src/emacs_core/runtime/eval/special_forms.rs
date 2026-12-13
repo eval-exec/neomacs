@@ -1021,7 +1021,8 @@ impl Context {
                     &cond_str[..cond_str.len().min(300)]
                 );
             }
-            self.maybe_quit()?;
+            self.maybe_quit(&crate::emacs_core::eval::RootedScope::current())
+                .and_then(crate::emacs_core::eval::QuitOutcome::into_result)?;
         }
     }
 

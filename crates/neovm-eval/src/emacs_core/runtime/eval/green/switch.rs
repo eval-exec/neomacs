@@ -1831,7 +1831,8 @@ impl Context {
                         // if another thread consumed the press while
                         // `inhibit-quit` is nil, keep `defer_quit = false` so a
                         // subsequent `C-g` still interrupts the retried call.
-                        self.maybe_quit()?;
+                        self.maybe_quit(&crate::emacs_core::eval::RootedScope::current())
+                            .and_then(crate::emacs_core::eval::QuitOutcome::into_result)?;
                         if let Some(req) = recovered {
                             pending = req;
                             defer_quit = self.is_inhibit_quit_live();
@@ -1893,7 +1894,8 @@ impl Context {
                         // stays preserved, and we retry with `defer_quit = true`;
                         // when `inhibit-quit` is nil, keep `defer_quit = false`
                         // so a second `C-g` still interrupts the retried call.
-                        self.maybe_quit()?;
+                        self.maybe_quit(&crate::emacs_core::eval::RootedScope::current())
+                            .and_then(crate::emacs_core::eval::QuitOutcome::into_result)?;
                         if let Some(req) = recovered {
                             pending = req;
                             defer_quit = self.is_inhibit_quit_live();
@@ -2216,7 +2218,8 @@ impl Context {
                 self.retire_parallel_host_leases(leases);
                 // Ruling 6: pre-dispatch quit cancel does NOT consume the press;
                 // decide with this owner's own live `inhibit-quit` binding.
-                self.maybe_quit()?;
+                self.maybe_quit(&crate::emacs_core::eval::RootedScope::current())
+                    .and_then(crate::emacs_core::eval::QuitOutcome::into_result)?;
                 if let Some(recovered_req) = recovered {
                     req = recovered_req;
                     defer_quit = self.is_inhibit_quit_live();
@@ -3709,7 +3712,8 @@ impl Context {
         // `Fthread_yield`. Check quit here so a yielding worker consumes a
         // pending `C-g` itself instead of handing the Baton to an idle
         // `read_char` with `quit_requested` still raised.
-        self.maybe_quit()?;
+        self.maybe_quit(&crate::emacs_core::eval::RootedScope::current())
+            .and_then(crate::emacs_core::eval::QuitOutcome::into_result)?;
         let Some(seat) = self.green_seat() else {
             return Ok(());
         };
@@ -3733,13 +3737,17 @@ impl Context {
                 })?;
                 // A `C-g` that arrived during the window is consumed here,
                 // as after any other yield.
-                return self.maybe_quit();
+                return self
+                    .maybe_quit(&crate::emacs_core::eval::RootedScope::current())
+                    .and_then(crate::emacs_core::eval::QuitOutcome::into_result);
             }
             super::scheduler::YieldTarget::Peer => {
                 self.green_wait(Wait::Runnable)?;
                 // If an idle `read_char` yielded a pending `C-g` turn back to
                 // this runnable worker, consume it immediately on resume.
-                return self.maybe_quit();
+                return self
+                    .maybe_quit(&crate::emacs_core::eval::RootedScope::current())
+                    .and_then(crate::emacs_core::eval::QuitOutcome::into_result);
             }
             super::scheduler::YieldTarget::Stay => {}
         }

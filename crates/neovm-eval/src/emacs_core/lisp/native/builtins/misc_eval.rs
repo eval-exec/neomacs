@@ -315,7 +315,8 @@ pub fn builtin_sleep_for(
             // (`src/process.c:5399-5400`). Check quit here too so a wake
             // raised by `quit_requested` interrupts `(sleep-for ...)` promptly
             // even under the eval unit wait hook before parking again.
-            eval.maybe_quit()?;
+            eval.maybe_quit(&crate::emacs_core::eval::RootedScope::current())
+                .and_then(crate::emacs_core::eval::QuitOutcome::into_result)?;
             let now = GnuTimerTimestamp::now();
             if now >= end_time {
                 break;
@@ -324,7 +325,8 @@ pub fn builtin_sleep_for(
             crate::emacs_core::eval::hooks_proof::wait::wait_for_duration_until_timer_deadline(
                 eval, remaining, end_time,
             )?;
-            eval.maybe_quit()?;
+            eval.maybe_quit(&crate::emacs_core::eval::RootedScope::current())
+                .and_then(crate::emacs_core::eval::QuitOutcome::into_result)?;
         }
     }
 

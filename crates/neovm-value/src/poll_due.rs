@@ -210,16 +210,6 @@ impl<T, S: PollSpan> PollDue<T, S> {
         &self.next
     }
 
-    /// The carried value, without running the due polls.
-    ///
-    /// The caller has already run them. [`Self::resume`] runs them and then
-    /// yields this same value, so a caller that drops the value after a slow
-    /// poll uses this instead of calling `resume` a second time.
-    #[inline(always)]
-    pub fn into_next(self) -> T {
-        self.next
-    }
-
     /// Main's resolution: RUN the due polls through Q, then yield the value.
     /// A poll that does not return (a quit, a `thread-signal`) ends the
     /// computation with its flow.

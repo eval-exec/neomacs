@@ -100,4 +100,7 @@ pub(crate) fn for_each_thread_local_root_source(
             }
         });
     });
+    sink("unsearched-quit", &mut |roots| {
+        super::rooted_scope::collect_unsearched_quit_root(heap_id, roots);
+    });
 }

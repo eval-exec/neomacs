@@ -1346,7 +1346,8 @@ impl CommandLoopHost for Context {
             .pending_input_events
             .push_front(event);
         self.overwrite_owned_quit_flag(throw_on_input);
-        self.maybe_quit()?;
+        self.maybe_quit(&neovm_eval::emacs_core::eval::RootedScope::current())
+            .and_then(neovm_eval::emacs_core::eval::QuitOutcome::into_result)?;
         Ok(true)
     }
 }

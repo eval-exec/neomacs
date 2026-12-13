@@ -9867,7 +9867,8 @@ mod tests {
             "raw quit_flag before maybe_quit"
         );
         assert!(ctx.keyboard_quit_deferred_to_main(), "ctx deferred");
-        ctx.maybe_quit()
+        ctx.maybe_quit(&crate::emacs_core::eval::RootedScope::current())
+            .and_then(crate::emacs_core::eval::QuitOutcome::into_result)
             .expect("non-Main owner must defer keyboard C-g while Main runs Lisp");
         assert!(
             ctx.quit_requested.is_requested(),
@@ -9921,7 +9922,8 @@ mod tests {
         // on the non-Main owner even while Main is running Lisp (#18099 (b)).
         ctx.set_quit_flag_value(neovm_value::value::Value::T);
         let err = ctx
-            .maybe_quit()
+            .maybe_quit(&crate::emacs_core::eval::RootedScope::current())
+            .and_then(crate::emacs_core::eval::QuitOutcome::into_result)
             .expect_err("explicit quit-flag / thread-signal must still signal on non-Main owner");
         assert!(format!("{err:?}").contains("quit"), "{err:?}");
         assert!(
@@ -9939,7 +9941,8 @@ mod tests {
             Control::set_wait(&mut state, ThreadKey::Main, Wait::Join(worker));
         }
         let err = ctx
-            .maybe_quit()
+            .maybe_quit(&crate::emacs_core::eval::RootedScope::current())
+            .and_then(crate::emacs_core::eval::QuitOutcome::into_result)
             .expect_err("non-Main owner must claim keyboard C-g once Main blocks in thread-join");
         assert!(format!("{err:?}").contains("quit"), "{err:?}");
         assert!(!ctx.quit_requested.is_requested());
@@ -9979,12 +9982,17 @@ mod tests {
             // Before Main enters idle read_char, worker's real `maybe_quit()`
             // MUST defer to Main and leave `quit_requested` intact.
             worker_ctx
-                .maybe_quit()
+                .maybe_quit(&crate::emacs_core::eval::RootedScope::current())
+                .and_then(crate::emacs_core::eval::QuitOutcome::into_result)
                 .expect("worker must defer C-g while Main is active");
             ready_bg.wait();
             let deadline = Instant::now() + Duration::from_secs(5);
             while Instant::now() < deadline {
-                if worker_ctx.maybe_quit().is_err() {
+                if worker_ctx
+                    .maybe_quit(&crate::emacs_core::eval::RootedScope::current())
+                    .and_then(crate::emacs_core::eval::QuitOutcome::into_result)
+                    .is_err()
+                {
                     worker_caught_bg.store(true, Ordering::Release);
                     break;
                 }
@@ -10326,9 +10334,11 @@ mod tests {
         ctx.quit_requested.request();
         let prev_idle = ctx.set_read_char_idle_state(true);
         ctx.run_main_lisp_in_read_char(|ctx| {
-            ctx.maybe_quit().expect(
-                "SF2: maybe_quit during Main callback must not drain preexisting peer press",
-            );
+            ctx.maybe_quit(&crate::emacs_core::eval::RootedScope::current())
+                .and_then(crate::emacs_core::eval::QuitOutcome::into_result)
+                .expect(
+                    "SF2: maybe_quit during Main callback must not drain preexisting peer press",
+                );
             assert_eq!(
                 ctx.quit_requested.observe().pending,
                 1,
@@ -10371,7 +10381,7 @@ mod tests {
         // (c) Main blocked in CheckQuit wait (`maybe_quit_preserving_quit_request`)
         // while peer is ParallelActive leaves peer's press intact and does NOT quit.
         ctx.set_inhibit_quit_value(Value::NIL);
-        ctx.maybe_quit_preserving_quit_request()
+        ctx.maybe_quit_preserving_quit_request(&crate::emacs_core::eval::RootedScope::current())
             .expect("S3(c): CheckQuit wait must not steal ParallelActive peer's C-g");
         assert_eq!(
             ctx.quit_requested.observe().pending,
@@ -10383,7 +10393,8 @@ mod tests {
         // Main without disturbing the peer's pending `quit_requested`.
         ctx.set_quit_flag_raw_value(Value::T);
         assert!(
-            ctx.maybe_quit_preserving_quit_request().is_err(),
+            ctx.maybe_quit_preserving_quit_request(&crate::emacs_core::eval::RootedScope::current())
+                .is_err(),
             "S3(c): Main's own raw quit_flag must still interrupt CheckQuit wait"
         );
         assert_eq!(

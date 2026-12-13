@@ -389,9 +389,13 @@ impl WaitQuitPolicy {
                 // `thread-signal`) and OS signals without draining
                 // `quit_requested` out from under the parallel peer.
                 if context.is_main_owner() && context.has_parallel_active_peer() {
-                    context.maybe_quit_preserving_quit_request()
+                    context.maybe_quit_preserving_quit_request(
+                        &neovm_eval::emacs_core::eval::RootedScope::current(),
+                    )
                 } else {
-                    context.maybe_quit()
+                    context
+                        .maybe_quit(&neovm_eval::emacs_core::eval::RootedScope::current())
+                        .and_then(neovm_eval::emacs_core::eval::QuitOutcome::into_result)
                 }
             }
             Self::PreserveForReadChar => context.service_pending_non_quit_signals(),

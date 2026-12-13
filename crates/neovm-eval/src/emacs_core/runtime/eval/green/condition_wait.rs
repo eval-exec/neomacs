@@ -310,7 +310,10 @@ pub(crate) fn wait_with_seat<S: ConditionSeat>(
     // this thread (GNU delivers it here), then a pending quit (lead #22663).
     owner.seat.deliver_signal(owner.context, owner.key)?;
     if parked.is_err() {
-        owner.context.maybe_quit()?;
+        owner
+            .context
+            .maybe_quit(&crate::emacs_core::eval::RootedScope::current())
+            .and_then(crate::emacs_core::eval::QuitOutcome::into_result)?;
     }
     parked?;
     Ok(Value::NIL)

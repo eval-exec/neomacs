@@ -5072,7 +5072,9 @@ impl<'a> Vm<'a> {
             if cursor.has_next_cell() {
                 // GNU eval.c:3397 polls before each cell, including
                 // markers; callbacks/quit handling may run Lisp here.
-                self.ctx.maybe_quit()?;
+                self.ctx
+                    .maybe_quit(&crate::emacs_core::eval::RootedScope::current())
+                    .and_then(crate::emacs_core::eval::QuitOutcome::into_result)?;
             }
             let step = cursor
                 .next_step()
@@ -6907,7 +6909,11 @@ impl<'a> Vm<'a> {
                         if !self.ctx.maybe_quit_hot_ok() {
                             release_bytecode_frame(self.ctx, $position);
                             publish_phase!();
-                            match self.ctx.maybe_quit() {
+                            match self
+                                .ctx
+                                .maybe_quit(&crate::emacs_core::eval::RootedScope::current())
+                                .and_then(crate::emacs_core::eval::QuitOutcome::into_result)
+                            {
                                 Ok(()) => {
                                     rejoin_phase_checked!();
                                 }
@@ -10269,7 +10275,9 @@ impl<'a> Vm<'a> {
     #[doc(hidden)]
     pub fn callbuiltinsym_for_jit(&mut self, sym: SymId, args: LispArgVec) -> EvalResult {
         let result = self.dispatch_vm_builtin_id(sym, args)?;
-        self.ctx.maybe_quit()?;
+        self.ctx
+            .maybe_quit(&crate::emacs_core::eval::RootedScope::current())
+            .and_then(crate::emacs_core::eval::QuitOutcome::into_result)?;
         Ok(result)
     }
 
