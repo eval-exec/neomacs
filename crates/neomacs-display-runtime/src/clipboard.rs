@@ -40,6 +40,36 @@ enum ServiceCommand {
     Shutdown { acknowledged: Sender<()> },
 }
 
+/// Cloneable handle for forwarding [`ClipboardCommand`]s to the background
+/// clipboard worker without borrowing `RenderApp`. AppKit's
+/// `menuNeedsUpdate:` holds the render thread while the evaluator runs a menu
+/// item's `:enable` form, which may block on `gui-backend-selection-exists-p`.
+#[cfg(target_os = "macos")]
+#[derive(Clone)]
+pub(crate) struct ClipboardSender {
+    commands: Sender<ServiceCommand>,
+}
+
+#[cfg(target_os = "macos")]
+impl ClipboardSender {
+    pub(crate) fn submit(&self, command: ClipboardCommand) {
+        submit_to_sender(&self.commands, command);
+    }
+}
+
+fn submit_to_sender(commands: &Sender<ServiceCommand>, command: ClipboardCommand) {
+    match commands.try_send(ServiceCommand::Request(command)) {
+        Ok(()) => {}
+        Err(crossbeam_channel::TrySendError::Full(ServiceCommand::Request(command))) => {
+            reject_command(command, "clipboard worker queue is full".to_owned());
+        }
+        Err(crossbeam_channel::TrySendError::Disconnected(ServiceCommand::Request(command))) => {
+            reject_command(command, "clipboard worker is unavailable".to_owned());
+        }
+        Err(_) => unreachable!("submit only sends clipboard requests"),
+    }
+}
+
 /// Which component owns the platform selection devices.
 ///
 /// On Wayland exactly one component may bind a seat's `wl_data_device` and
@@ -76,18 +106,7 @@ impl BackendWorker {
     }
 
     fn submit(&self, command: ClipboardCommand) {
-        match self.commands.try_send(ServiceCommand::Request(command)) {
-            Ok(()) => {}
-            Err(crossbeam_channel::TrySendError::Full(ServiceCommand::Request(command))) => {
-                reject_command(command, "clipboard worker queue is full".to_owned());
-            }
-            Err(crossbeam_channel::TrySendError::Disconnected(ServiceCommand::Request(
-                command,
-            ))) => {
-                reject_command(command, "clipboard worker is unavailable".to_owned());
-            }
-            Err(_) => unreachable!("submit only sends clipboard requests"),
-        }
+        submit_to_sender(&self.commands, command);
     }
 }
 
@@ -163,6 +182,17 @@ impl ClipboardService {
         Ok(Self {
             route: ClipboardRoute::Backend(BackendWorker::start(ArboardClipboard::new()?)?),
         })
+    }
+
+    /// A handle the AppKit menu-bar delegate keeps so `menuNeedsUpdate:` can
+    /// forward clipboard requests while it waits for the evaluator. macOS has
+    /// no single-owner selection device, so the route is always the worker.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn sender(&self) -> ClipboardSender {
+        let ClipboardRoute::Backend(worker) = &self.route;
+        ClipboardSender {
+            commands: worker.commands.clone(),
+        }
     }
 
     /// The foreign-selection reader when Winit owns the devices.

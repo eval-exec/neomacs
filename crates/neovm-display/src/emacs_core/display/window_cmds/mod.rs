@@ -4258,6 +4258,11 @@ pub fn builtin_set_window_fringes(
         adjust_frame_glyph_matrices(eval, fid);
         eval.gnu_mark_windows_all();
         eval.gnu_mark_window_redisplay(wid);
+        // GNU `set_window_fringes` (`src/window.c:8566-8569`) sets
+        // `windows_or_buffers_changed = 35`, crossing `update_menu_bar`.
+        eval.request_menu_bar_rebuild(
+            neovm_eval::emacs_core::eval::MenuBarRebuildReason::WindowsOrBuffersChanged,
+        );
     }
     Ok(Value::bool_val(changed))
 }
@@ -6193,6 +6198,7 @@ pub fn builtin_set_window_buffer(
             })
             .transpose()?
     };
+    let mut fringes_changed = false;
     if let Some((bookkept, defaults)) = pending_chrome {
         // GNU `set_window_buffer` marks the window for redisplay and a mode
         // line update BEFORE the fallible chrome setters (`window.c:4385-4386`),
@@ -6200,7 +6206,7 @@ pub fn builtin_set_window_buffer(
         eval.gnu_mark_window_redisplay(wid);
         eval.mark_chrome_dirty_window(wid);
         let (frames, buffers) = eval.frame_manager_and_buffer_view_mut();
-        frames.apply_set_window_buffer_chrome(bookkept, defaults, &buffers)?;
+        fringes_changed = frames.apply_set_window_buffer_chrome(bookkept, defaults, &buffers)?;
         // GNU clears current rows even for the same buffer when margins are
         // reset. Adjustment can then repopulate only a changed real allocation;
         // the entire operation precedes eager window-scroll-functions.
@@ -6209,6 +6215,17 @@ pub fn builtin_set_window_buffer(
         }
     }
     display_effect.apply(eval);
+    if fringes_changed {
+        // GNU `set_window_buffer` -> `set_window_fringes` (`src/window.c:4402,
+        // 8566-8569`) sets `windows_or_buffers_changed = 35` on GUI frames when
+        // `!keep_margins_p` and `set_window_fringes` reports a change (including
+        // default `nil` = -1 vs non-zero frame fringe), crossing `update_menu_bar`
+        // on the next redisplay after `switch-to-buffer`.
+        eval.gnu_mark_windows_all();
+        eval.request_menu_bar_rebuild(
+            neovm_eval::emacs_core::eval::MenuBarRebuildReason::WindowsOrBuffersChanged,
+        );
+    }
     super::xdisp::run_window_scroll_functions_for_window(eval, window_value(wid))?;
     // GNU sets this after the eager scroll callbacks (window.c:4427).
     if matches!(

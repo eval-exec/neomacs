@@ -1727,21 +1727,42 @@ impl NativeMenuBarEventKey {
     }
 }
 
+/// Signature of the last shallow native menu-bar update published to AppKit.
+///
+/// Mirrors GNU `update_menu_bar`'s rebuild boundary (`src/xdisp.c:14423-14467`):
+/// `rebuild_generation` captures `windows_or_buffers_changed || update_mode_lines`
+/// and `buffer_modified` captures `window_buffer_changed (w)`. Any change
+/// crosses the boundary and marks all NSMenu slots stale, even when top-level
+/// heading titles happen to stay the same.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct NativeMenuBarBoundary {
+    frame_id: u64,
+    enabled: bool,
+    rebuild_generation: super::MenuBarRebuildGeneration,
+    buffer_modified: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct NativeMenuBarShallowSignature {
+    boundary: NativeMenuBarBoundary,
+    headings: Vec<(String, String)>,
+}
+
 /// Generation-stamped lookup table mapping `[NSMenuItem tag]` leaf IDs to
 /// their GNU `[menu-bar <pane> ... <item>]` event keys on the Main thread.
 #[derive(Debug, Default)]
 pub struct NativeMenuBarDispatchTable {
-    next_generation: u64,
+    next_generation: neomacs_display_protocol::menu::MenuBarGeneration,
     generation: u64,
     frame_id: u64,
     pane_key: Option<String>,
     entries: std::collections::BTreeMap<u32, Vec<NativeMenuBarEventKey>>,
-    last_shallow: Option<(u64, bool, Vec<(String, String)>)>,
+    last_shallow: Option<NativeMenuBarShallowSignature>,
 }
 
 impl NativeMenuBarDispatchTable {
-    pub fn next_generation(&mut self) -> u64 {
-        self.next_generation = self.next_generation.saturating_add(1);
+    pub fn next_generation(&mut self) -> neomacs_display_protocol::menu::MenuBarGeneration {
+        self.next_generation = self.next_generation.next();
         self.next_generation
     }
 
@@ -1753,13 +1774,46 @@ impl NativeMenuBarDispatchTable {
         self.frame_id
     }
 
+    pub fn shallow_boundary_changed(
+        &self,
+        frame_id: u64,
+        enabled: bool,
+        rebuild_generation: super::MenuBarRebuildGeneration,
+        buffer_modified: bool,
+    ) -> bool {
+        let next = NativeMenuBarBoundary {
+            frame_id,
+            enabled,
+            rebuild_generation,
+            buffer_modified,
+        };
+        self.last_shallow.as_ref().map(|sig| sig.boundary) != Some(next)
+    }
+
+    pub fn shallow_headings_for_frame(&self, frame_id: u64) -> Option<Vec<(String, String)>> {
+        self.last_shallow
+            .as_ref()
+            .filter(|sig| sig.boundary.frame_id == frame_id && sig.boundary.enabled)
+            .map(|sig| sig.headings.clone())
+    }
+
     pub fn record_shallow_if_changed(
         &mut self,
         frame_id: u64,
         enabled: bool,
+        rebuild_generation: super::MenuBarRebuildGeneration,
+        buffer_modified: bool,
         headings: &[(String, String)],
     ) -> bool {
-        let next = (frame_id, enabled, headings.to_vec());
+        let next = NativeMenuBarShallowSignature {
+            boundary: NativeMenuBarBoundary {
+                frame_id,
+                enabled,
+                rebuild_generation,
+                buffer_modified,
+            },
+            headings: headings.to_vec(),
+        };
         if self.last_shallow.as_ref() == Some(&next) {
             return false;
         }
@@ -1771,9 +1825,19 @@ impl NativeMenuBarDispatchTable {
         &mut self,
         frame_id: u64,
         enabled: bool,
+        rebuild_generation: super::MenuBarRebuildGeneration,
+        buffer_modified: bool,
         headings: Vec<(String, String)>,
     ) {
-        self.last_shallow = Some((frame_id, enabled, headings));
+        self.last_shallow = Some(NativeMenuBarShallowSignature {
+            boundary: NativeMenuBarBoundary {
+                frame_id,
+                enabled,
+                rebuild_generation,
+                buffer_modified,
+            },
+            headings,
+        });
     }
 
     pub fn update(
@@ -4097,32 +4161,68 @@ impl crate::emacs_core::eval::Context {
         self.global_state_mut().native_menu_bar_refresh_fn = Some(handler);
     }
 
-    pub fn next_native_menu_bar_generation(&mut self) -> u64 {
+    pub fn next_native_menu_bar_generation(
+        &mut self,
+    ) -> neomacs_display_protocol::menu::MenuBarGeneration {
         self.global_state_mut()
             .native_menu_bar_dispatch
             .next_generation()
+    }
+
+    pub fn native_menu_bar_boundary_changed(
+        &self,
+        frame_id: u64,
+        enabled: bool,
+        rebuild_generation: super::MenuBarRebuildGeneration,
+        buffer_modified: bool,
+    ) -> bool {
+        self.global_state()
+            .native_menu_bar_dispatch
+            .shallow_boundary_changed(frame_id, enabled, rebuild_generation, buffer_modified)
+    }
+
+    pub fn native_menu_bar_shallow_headings(&self, frame_id: u64) -> Option<Vec<(String, String)>> {
+        self.global_state()
+            .native_menu_bar_dispatch
+            .shallow_headings_for_frame(frame_id)
     }
 
     pub fn record_native_menu_bar_shallow_if_changed(
         &mut self,
         frame_id: u64,
         enabled: bool,
+        rebuild_generation: super::MenuBarRebuildGeneration,
+        buffer_modified: bool,
         headings: &[(String, String)],
     ) -> bool {
         self.global_state_mut()
             .native_menu_bar_dispatch
-            .record_shallow_if_changed(frame_id, enabled, headings)
+            .record_shallow_if_changed(
+                frame_id,
+                enabled,
+                rebuild_generation,
+                buffer_modified,
+                headings,
+            )
     }
 
     pub fn set_native_menu_bar_shallow_signature(
         &mut self,
         frame_id: u64,
         enabled: bool,
+        rebuild_generation: super::MenuBarRebuildGeneration,
+        buffer_modified: bool,
         headings: Vec<(String, String)>,
     ) {
         self.global_state_mut()
             .native_menu_bar_dispatch
-            .set_shallow_signature(frame_id, enabled, headings);
+            .set_shallow_signature(
+                frame_id,
+                enabled,
+                rebuild_generation,
+                buffer_modified,
+                headings,
+            );
     }
 
     pub fn update_native_menu_bar_dispatch(
