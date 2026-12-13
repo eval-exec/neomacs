@@ -4545,7 +4545,7 @@ fn primary_display_host_resolve_image_sync_returns_cached_decode_failure_promptl
         let neovm_core::emacs_core::image_catalog::ImageSyncResolution::LoadFailed(failed) =
             neovm_core::emacs_core::DisplayHost::resolve_image_sync(
                 &host,
-                request.clone(),
+                &request,
                 ImageSizeLimit::UNLIMITED,
                 std::time::Duration::from_secs(1),
             )

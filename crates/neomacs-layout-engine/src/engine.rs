@@ -1234,6 +1234,7 @@ pub struct LayoutEngine {
     sync_image_resolve_override: Option<
         Box<
             dyn FnMut(
+                    &mut neovm_core::emacs_core::Context,
                     &neovm_core::emacs_core::image_catalog::ImageResolveRequest,
                 ) -> Result<
                     neovm_core::emacs_core::image_catalog::ImageSyncResolution,
@@ -2590,8 +2591,14 @@ impl LayoutEngine {
                 .sync_image_resolve_override
                 .take()
                 .expect("override checked above");
-            let result = hook(request);
+            let result = hook(evaluator, request);
             self.sync_image_resolve_override = Some(hook);
+            // The override stands in for one host slice. Poll the REAL quit
+            // path at the slice boundary, exactly as the bounded loop does
+            // after a TimedOut, so a quit raised around the wait is observed.
+            if let Err(flow) = evaluator.maybe_quit() {
+                return RedisplayImageWait::Interrupt(flow);
+            }
             return RedisplayImageWait::Resolved(
                 result.map(|resolution| Some((resolution, Vec::new()))),
             );
@@ -2602,7 +2609,7 @@ impl LayoutEngine {
         match probe {
             ImageWaitProbe::RetryAfterTimeout => {
                 return RedisplayImageWait::Resolved(evaluator.image_host_resolve_sync_within(
-                    request.clone(),
+                    request,
                     limit,
                     std::time::Duration::ZERO,
                 ));
@@ -2613,13 +2620,13 @@ impl LayoutEngine {
             let slice = std::cmp::min(*frame_budget, SYNC_IMAGE_QUIT_POLL);
             if slice.is_zero() {
                 return RedisplayImageWait::Resolved(evaluator.image_host_resolve_sync_within(
-                    request.clone(),
+                    request,
                     limit,
                     std::time::Duration::ZERO,
                 ));
             }
             *frame_budget = frame_budget.saturating_sub(slice);
-            match evaluator.image_host_resolve_sync_within(request.clone(), limit, slice) {
+            match evaluator.image_host_resolve_sync_within(request, limit, slice) {
                 Ok(Some((
                     neovm_core::emacs_core::image_catalog::ImageSyncResolution::TimedOut { .. },
                     _,
@@ -3004,6 +3011,7 @@ impl LayoutEngine {
     pub(crate) fn set_sync_image_resolve_override_for_test(
         &mut self,
         hook: impl FnMut(
+            &mut neovm_core::emacs_core::Context,
             &neovm_core::emacs_core::image_catalog::ImageResolveRequest,
         ) -> Result<
             neovm_core::emacs_core::image_catalog::ImageSyncResolution,

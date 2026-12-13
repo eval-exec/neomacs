@@ -111,7 +111,7 @@ pub(crate) fn perform_image_host(
                 Err(message) => return ImageHostReply::HostError(message),
             };
             let resolution =
-                host.resolve_image_sync(wire.request, wire.limit, wire.timeout.duration());
+                host.resolve_image_sync(&wire.request, wire.limit, wire.timeout.duration());
             let diagnostics = host
                 .image_catalog()
                 .map(|catalog| catalog.take_pending_diagnostics())
@@ -198,7 +198,7 @@ impl Context {
         request: ImageResolveRequest,
         limit: ImageSizeLimit,
     ) -> Result<Option<(ImageSyncResolution, Vec<String>)>, Flow> {
-        self.image_host_resolve_sync_within(request, limit, Duration::from_secs(1))
+        self.image_host_resolve_sync_within(&request, limit, Duration::from_secs(1))
     }
 
     /// [`Self::image_host_resolve_sync`] bounded by `timeout`.
@@ -207,7 +207,7 @@ impl Context {
     /// `Ok(None)` is an owner with no display host.
     pub fn image_host_resolve_sync_within(
         &mut self,
-        request: ImageResolveRequest,
+        request: &ImageResolveRequest,
         limit: ImageSizeLimit,
         timeout: Duration,
     ) -> Result<Option<(ImageSyncResolution, Vec<String>)>, Flow> {
@@ -232,7 +232,9 @@ impl Context {
             super::HostRouteTier::RoutedGreen(_) | super::HostRouteTier::RoutedParallel(_) => {}
         }
         let encoded_req = encoded::encode::<ImageResolveRequestPayload>(&ImageResolveRequestWire {
-            request,
+            // The wire owns the request; only the routed (Green/Parallel)
+            // path pays this clone. LocalMain passes the reference through.
+            request: request.clone(),
             limit,
             timeout: ImageResolveTimeout::from_duration(timeout),
         })

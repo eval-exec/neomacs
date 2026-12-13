@@ -770,7 +770,7 @@ fn synchronous_query_resolves_cold_pending_image_via_resolve_image_sync() {
 
         fn resolve_image_sync(
             &self,
-            _request: ImageResolveRequest,
+            _request: &ImageResolveRequest,
             _limit: ImageSizeLimit,
             _timeout: std::time::Duration,
         ) -> ImageSyncResolution {

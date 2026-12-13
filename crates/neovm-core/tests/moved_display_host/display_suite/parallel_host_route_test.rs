@@ -414,12 +414,12 @@ impl DisplayHost for ParallelHostSuite {
     }
     fn resolve_image_sync(
         &self,
-        request: ImageResolveRequest,
+        request: &ImageResolveRequest,
         limit: ImageSizeLimit,
         _timeout: std::time::Duration,
     ) -> ImageSyncResolution {
         self.0.note("resolve_image_sync");
-        match self.0.catalog.lookup(request, limit) {
+        match self.0.catalog.lookup(request.clone(), limit) {
             ImageLookup::Ready(ready) => ImageSyncResolution::Ready(ready),
             _ => ImageSyncResolution::Unsupported,
         }

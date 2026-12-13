@@ -1006,7 +1006,7 @@ pub trait DisplayHost {
     /// same images redisplay refuses.
     fn resolve_image_sync(
         &self,
-        _request: image_catalog::ImageResolveRequest,
+        _request: &image_catalog::ImageResolveRequest,
         _limit: ImageSizeLimit,
         _timeout: std::time::Duration,
     ) -> image_catalog::ImageSyncResolution {

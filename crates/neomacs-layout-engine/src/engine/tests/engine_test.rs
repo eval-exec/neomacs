@@ -2178,7 +2178,7 @@ impl DisplayHost for RecordingImageDisplayHost {
 
     fn resolve_image_sync(
         &self,
-        _request: ImageResolveRequest,
+        _request: &ImageResolveRequest,
         _limit: neovm_core::emacs_core::image_catalog::ImageSizeLimit,
         _timeout: std::time::Duration,
     ) -> neovm_core::emacs_core::image_catalog::ImageSyncResolution {
@@ -24682,7 +24682,7 @@ fn header_line_cold_image_keeps_decoded_height_on_first_redisplay() {
         }
         fn resolve_image_sync(
             &self,
-            _request: ImageResolveRequest,
+            _request: &ImageResolveRequest,
             _limit: ImageSizeLimit,
             _timeout: std::time::Duration,
         ) -> ImageSyncResolution {

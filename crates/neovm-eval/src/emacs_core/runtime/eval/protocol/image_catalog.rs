@@ -640,7 +640,7 @@ pub trait ImageCatalog {
     /// a caller could drift back to.
     fn resolve_sync(
         &self,
-        _request: ImageResolveRequest,
+        _request: &ImageResolveRequest,
         _limit: ImageSizeLimit,
         _timeout: std::time::Duration,
     ) -> ImageSyncResolution {
