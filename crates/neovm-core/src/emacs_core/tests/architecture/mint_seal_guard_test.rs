@@ -190,6 +190,43 @@ fn pinned_lifecycle_world_state_sites() -> PathBuf {
 }
 
 #[test]
+fn e1_pdump_marker_forge_has_no_production_caller() {
+    let sites = production_sites("forge_pdump_marker_ops_for_test(");
+    assert!(
+        sites.is_empty(),
+        "E1 seal rejects a production call of forge_pdump_marker_ops_for_test:\n{}",
+        sites.join("\n")
+    );
+}
+
+/// The forge stays out of a production build. Reverting the `cfg` on
+/// `ByteCodeFunction::forge_pdump_marker_ops_for_test` fails this row.
+#[test]
+fn e1_pdump_marker_forge_is_cfg_gated() {
+    let path = production_rust_files()
+        .into_iter()
+        .find(|p| p.ends_with("src/tagged/bytecode/chunk.rs"))
+        .expect("chunk.rs is a production source file");
+    let source = std::fs::read_to_string(&path)
+        .unwrap_or_else(|err| panic!("read {}: {err}", path.display()));
+    let needle = "pub fn forge_pdump_marker_ops_for_test(";
+    let at = source.find(needle).unwrap_or_else(|| {
+        panic!(
+            "E1 seal rejects a missing forge_pdump_marker_ops_for_test in {}",
+            path.display()
+        )
+    });
+    let prelude: Vec<&str> = source[..at].lines().rev().take(12).collect();
+    assert!(
+        prelude
+            .iter()
+            .any(|line| line.trim() == "#[cfg(any(test, feature = \"test-support\"))]"),
+        "E1 seal rejects an ungated forge_pdump_marker_ops_for_test in {} (prelude: {prelude:?})",
+        path.display()
+    );
+}
+
+#[test]
 fn n9_hook_installs_live_only_at_the_two_evaluator_seams() {
     for installer in [
         "install_string_bytes_changed_hook(",
