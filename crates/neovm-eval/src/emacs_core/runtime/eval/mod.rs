@@ -7253,10 +7253,11 @@ impl Context {
     }
 
     /// The binding `eval_sub` reads after `Fassq` (`src/eval.c:2592-2594`):
-    /// the lexical cdr, or `Fsymbol_value` on a miss. No quit poll. The
-    /// slow path of [`AfterPureLookup::finish_after_roots`] calls this so
-    /// a continued quit sees a `setq` from the debugger without replaying
-    /// the Fassq count.
+    /// the lexical cdr, or `Fsymbol_value` on a miss. No quit poll.
+    /// [`QuitObservation::NoQuit`] reads through this after its flag load, and
+    /// [`QuitObservation::Continued`] makes the caller read again, so a
+    /// continued quit cannot keep a value captured before the poll. The Fassq
+    /// count is not replayed.
     pub(crate) fn read_symbol_binding(&self, sym_id: SymId) -> EvalResult {
         let lexical = if self.lexical_binding() {
             self.lexenv_lookup_cached_with_polls(self.lexenv, sym_id).0
@@ -7291,9 +7292,10 @@ impl Context {
     /// The walk still does not collect or run Lisp. A non-zero `Fassq`
     /// count comes back as `PollDue<EvalResult, PureSpan>` inside
     /// [`AfterPureLookup`]: the caller publishes roots, then the polls run.
-    /// The span is pure, so batching those polls after the lookup preserves
-    /// GNU's order on the hot path. A slow poll re-reads the symbol, because
-    /// the debugger may have stored a new value and returned.
+    /// The span is pure, so the polls run together after the lookup. The value
+    /// the caller keeps is read inside that observation, or again after a
+    /// continued quit. A value captured before the observation is only rooted
+    /// across the debugger.
     #[doc(hidden)]
     pub fn eval_symbol_with_quit(&mut self, sym_id: SymId) -> AfterPureLookup<EvalResult> {
         let (lexical, polls) = if self.lexical_binding() {

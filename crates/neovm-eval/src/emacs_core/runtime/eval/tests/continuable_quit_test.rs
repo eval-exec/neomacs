@@ -8,24 +8,41 @@ fn fresh() -> crate::emacs_core::eval::Context {
     ctx
 }
 
-/// Debugger returns nil. Execution continues and the next form runs.
-/// A quit that unwinds makes `eval_str` return `Err`. The poll is the
-/// cons entry of the inner `progn` (`src/eval.c:2600`). `ignore` is not
-/// in the unit runtime; the oracle row uses it.
+/// Same form as `debug_on_quit_continue_oracle`, except the watcher's
+/// `when` is written as `if`. `when` is a Lisp macro from `subr.el` and is
+/// not fbound in the unit runtime (`void-function`). The oracle binary has it.
 #[test]
 fn debug_on_quit_continue_returns_to_the_caller() {
     let mut ctx = fresh();
     let got = ctx
         .eval_str(
             "(progn \
-               (setq debug-on-quit t) \
-               (setq debugger (lambda (&rest _) nil)) \
-               (setq quit-flag t) \
-               (progn (let ((x 1)) x) 'after))",
+               (defvar rv-dyn 'outer) \
+               (defvar rv-fdyn 'outer) \
+               (defvar rv-armed nil) \
+               (add-variable-watcher \
+                'rv-fdyn \
+                (lambda (_s _nv op _w) \
+                  (if (and rv-armed (eq op 'let)) \
+                      (setq quit-flag t)))) \
+               (let ((f (eval '(lambda (rv-fdyn b) b) nil))) \
+                 (setq rv-armed t) \
+                 (let ((saw nil)) \
+                   (let ((debug-on-quit t) \
+                         (debugger (lambda (&rest a) \
+                                     (setq saw (list (car a) rv-dyn rv-fdyn)) \
+                                     nil))) \
+                     (let ((ret (condition-case e \
+                                    (funcall f 'inner 2) \
+                                  ((debug quit) (list 'quit (car e)))))) \
+                       (setq quit-flag nil rv-armed nil) \
+                       (list ret saw))))))",
         )
         .expect("a continued quit returns to the caller");
-    let after = ctx.eval_str("'after").expect("after");
-    assert_eq!(got, after);
+    let expected = ctx
+        .eval_str("'(2 (error outer inner))")
+        .expect("oracle payload");
+    assert_eq!(got, expected);
 }
 
 /// `(signal 'quit nil)` passes continuable false. The debugger runs because
@@ -100,5 +117,31 @@ fn continued_quit_rereads_a_lexical_symbol() {
         )
         .expect("lexical re-read");
     let expected = ctx.eval_str("'(9 t)").expect("nine");
+    assert_eq!(got, expected);
+}
+
+/// Quit-flag is set inside the symbol observation, after any caller-side
+/// hot check and before the one flag load. The debugger `setq`s `rv-gap`.
+/// A continue that kept the pre-poll value would return 1.
+#[test]
+fn continued_quit_at_the_observation_cannot_keep_the_preread_value() {
+    let mut ctx = fresh();
+    ctx.eval_str(
+        "(progn \
+           (defvar rv-gap 1) \
+           (setq rv-gap 1) \
+           (setq debug-on-quit t) \
+           (setq debugger (lambda (&rest _) (setq rv-gap 9) nil)))",
+    )
+    .expect("arm the debugger before the observation");
+    let sym = neovm_value::intern::intern("rv-gap");
+    super::poll_due::arm_quit_flag_at_symbol_observation(sym);
+    // Lexical `t` makes the body symbol a pure-span poll (Fassq of `a` and
+    // `b`). A dynamic `let` with `lexical-binding` nil is `Ready` and never
+    // reaches the observation.
+    let got = ctx
+        .eval_str("(eval '(let ((a 0) (b 0)) rv-gap) t)")
+        .expect("observation continue re-reads");
+    let expected = ctx.eval_str("9").expect("nine");
     assert_eq!(got, expected);
 }

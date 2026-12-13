@@ -34,8 +34,10 @@ impl QuitPoll<EvalResult> for Context {
 
     #[inline(always)]
     fn quit_poll(&mut self, live: &EvalResult) -> Result<(), DispatchedFlow> {
-        // The no-quit path is the same flag load as `maybe_quit`. Rooting
-        // waits for the slow path, which can run the hook or the debugger.
+        // Tail walks and owners still resolve through [`PollDue::resume`]:
+        // their carried value is the walk state, which a continued quit does
+        // not invalidate. Symbol lookup uses [`Context::observe_symbol_quit`]
+        // so a continue cannot be paired with a value read before the poll.
         if self.maybe_quit_hot_ok() {
             return Ok(());
         }
@@ -43,15 +45,78 @@ impl QuitPoll<EvalResult> for Context {
     }
 }
 
+/// One observation of quit against a symbol binding.
+///
+/// [`QuitObservation::NoQuit`] carries the binding read after the same flag
+/// load that saw no quit. [`QuitObservation::Continued`] carries nothing: the
+/// debugger may have stored a new value, and the caller re-reads.
+/// [`QuitObservation::Propagate`] is an already-searched quit.
+pub(crate) enum QuitObservation {
+    NoQuit(EvalResult),
+    Continued,
+    Propagate(DispatchedFlow),
+}
+
+#[cfg(test)]
+thread_local! {
+    static QUIT_OBSERVATION_INJECT: std::cell::Cell<Option<SymId>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// Test seam. The next observation of `sym` sets `quit-flag` before the one
+/// flag load, which is the point a signal would otherwise arrive between a
+/// caller's earlier `maybe_quit_hot_ok` and this poll.
+#[cfg(test)]
+pub(crate) fn arm_quit_flag_at_symbol_observation(sym: SymId) {
+    QUIT_OBSERVATION_INJECT.with(|cell| cell.set(Some(sym)));
+}
+
+/// The quit-flag write lives in this `#[cfg(test)]` item. The production
+/// writer scan skips test items, and `observe_symbol_quit` must not call
+/// `set_quit_flag_value` itself.
+#[cfg(test)]
+fn apply_quit_observation_inject(ctx: &mut Context, reread: SymId) {
+    if QUIT_OBSERVATION_INJECT.with(|cell| cell.get() == Some(reread)) {
+        QUIT_OBSERVATION_INJECT.with(|cell| cell.set(None));
+        ctx.set_quit_flag_value(neovm_value::value::Value::T);
+    }
+}
+
+#[cfg(not(test))]
+fn apply_quit_observation_inject(_ctx: &mut Context, _reread: SymId) {}
+
+impl Context {
+    /// Sample quit once, then either read `reread` or dispatch.
+    ///
+    /// The caller's earlier hot check is not an input. A quit that arrives
+    /// at this function is the quit this observation handles, and a continue
+    /// returns [`QuitObservation::Continued`] with no value attached.
+    #[inline(always)]
+    pub(crate) fn observe_symbol_quit(
+        &mut self,
+        reread: SymId,
+        live: &EvalResult,
+    ) -> QuitObservation {
+        apply_quit_observation_inject(self, reread);
+        if self.maybe_quit_hot_ok() {
+            return QuitObservation::NoQuit(self.read_symbol_binding(reread));
+        }
+        match self.quit_poll_rooted(live) {
+            Ok(()) => QuitObservation::Continued,
+            Err(flow) => QuitObservation::Propagate(flow),
+        }
+    }
+}
+
 impl Context {
     /// Root an `Ok` value across the slow poll.
     ///
     /// GNU reads the binding after `Fassq` returns (`src/eval.c:2592-2594`).
-    /// The hot path keeps the value this token already holds. A slow poll can
-    /// enter the debugger, which may `setq` the cell and return
-    /// (`src/eval.c:2055-2060`). [`AfterPureLookup::finish_after_roots`] then
-    /// drops this value and re-reads. The root keeps it a real Lisp object
-    /// while the debugger runs. An `Err` is already pinned by flow creation.
+    /// This root keeps an `Ok` value a real Lisp object while the debugger
+    /// runs (`src/eval.c:2055-2060`). It is not the answer:
+    /// [`Context::observe_symbol_quit`] reads after the flag load, and a
+    /// continue makes the caller read again. An `Err` is already pinned by
+    /// flow creation.
     #[cold]
     #[inline(never)]
     fn quit_poll_rooted(&mut self, live: &EvalResult) -> Result<(), DispatchedFlow> {
@@ -127,33 +192,35 @@ impl AfterPureLookup<EvalResult> {
     /// void-variable error. The quit is dispatched at the poll. The `Err`
     /// arm does not dispatch again: [`DispatchedFlow`] is already searched.
     ///
-    /// A slow poll that returns re-reads `reread`. The Fassq count is not
-    /// replayed: those polls already ran, and GNU reads the cdr or calls
-    /// `Fsymbol_value` after `Fassq` returns (`src/eval.c:2592-2594`).
+    /// Each poll is one [`QuitObservation`]. `NoQuit` carries the binding
+    /// read after that flag load. `Continued` carries nothing, and the
+    /// caller reads again. The Fassq count is not replayed
+    /// (`src/eval.c:2592-2594`).
     #[inline(always)]
     pub(crate) fn finish_after_roots(self, ctx: &mut Context) -> EvalResult {
         match self {
             Self::Ready(Ok(value)) => Ok(value),
             Self::Ready(Err(flow)) => ctx.dispatch_signal_flow_cold(flow),
             Self::Due { due, reread } => {
-                let mut slow = false;
+                // Each poll is one observation. `NoQuit` is a binding read
+                // under that observation. `Continued` drops every earlier
+                // read; the caller re-reads after the debugger returns.
+                let mut carried: Option<EvalResult> = None;
                 let mut left = due.due().get();
                 loop {
-                    if !ctx.maybe_quit_hot_ok() {
-                        slow = true;
-                    }
-                    if let Err(flow) = ctx.quit_poll(due.live()) {
-                        return Err(flow.into_flow());
+                    match ctx.observe_symbol_quit(reread, due.live()) {
+                        QuitObservation::Propagate(flow) => return Err(flow.into_flow()),
+                        QuitObservation::Continued => carried = None,
+                        QuitObservation::NoQuit(value) => carried = Some(value),
                     }
                     left -= 1;
                     if left == 0 {
                         break;
                     }
                 }
-                let result = if slow {
-                    ctx.read_symbol_binding(reread)
-                } else {
-                    due.into_next()
+                let result = match carried {
+                    Some(value) => value,
+                    None => ctx.read_symbol_binding(reread),
                 };
                 ctx.dispatch_signal_result_if_needed(result)
             }
