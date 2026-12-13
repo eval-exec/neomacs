@@ -19,6 +19,9 @@
 (defvar neo-svg982-rows nil)
 (defvar neo-svg982-gen nil)
 (defvar neo-svg982-sample nil)
+(defvar neo-svg982-starter nil)
+(defvar neo-svg982-last-frame-height nil)
+(defvar neo-svg982-stable-samples 0)
 
 (defun neo-svg982-svg ()
   "Return a fresh 80 by 40 SVG."
@@ -36,6 +39,7 @@
 
 (defun neo-svg982-finish ()
   "Emit the sample summary and exit."
+  (when neo-svg982-starter (cancel-timer neo-svg982-starter))
   (when neo-svg982-gen (cancel-timer neo-svg982-gen))
   (when neo-svg982-sample (cancel-timer neo-svg982-sample))
   (let* ((rows (reverse neo-svg982-rows))
@@ -61,8 +65,44 @@
   (kill-emacs 1))
 
 (run-at-time 8 nil #'neo-svg982-finish)
+(defun neo-svg982-start ()
+  "Start the generating and sampling timers once the frame has settled."
+  (setq neo-svg982-gen
+        (run-at-time
+         0 0.05
+         (lambda ()
+           (setq neo-svg982-n (% (1+ neo-svg982-n) 180))
+           (force-mode-line-update t))))
+  (setq neo-svg982-sample
+        (run-at-time
+         0 0.03
+         (lambda ()
+           (redisplay t)
+           (push (list (window-header-line-height)
+                       (window-body-height nil t))
+                 neo-svg982-rows)
+           (when (>= (length neo-svg982-rows) 40)
+             (neo-svg982-finish))))))
+
+(defun neo-svg982-await-settled-frame ()
+  "Sample until the frame size is observed stable across two redisplays.
+No fixed delay: the bars have been disabled at load time, and sampling
+starts only after the frame has visibly stopped resizing on both GNU and
+Neomacs."
+  (redisplay t)
+  (let ((height (frame-pixel-height)))
+    (if (equal height neo-svg982-last-frame-height)
+        (progn
+          (setq neo-svg982-stable-samples
+                (1+ neo-svg982-stable-samples))
+          (when (>= neo-svg982-stable-samples 2)
+            (cancel-timer neo-svg982-starter)
+            (neo-svg982-start)))
+      (setq neo-svg982-stable-samples 0))
+    (setq neo-svg982-last-frame-height height)))
+
 (run-at-time
- 0.5 nil
+ 0 nil
  (lambda ()
    (condition-case err
        (progn
@@ -76,20 +116,6 @@
                                     (create-image (neo-svg982-svg) 'svg t :scale 1))))
          (force-mode-line-update t)
          (redisplay t)
-         (setq neo-svg982-gen
-               (run-at-time
-                0 0.05
-                (lambda ()
-                  (setq neo-svg982-n (% (1+ neo-svg982-n) 180))
-                  (force-mode-line-update t))))
-         (setq neo-svg982-sample
-               (run-at-time
-                0.2 0.03
-                (lambda ()
-                  (redisplay t)
-                  (push (list (window-header-line-height)
-                              (window-body-height nil t))
-                        neo-svg982-rows)
-                  (when (>= (length neo-svg982-rows) 40)
-                    (neo-svg982-finish))))))
+         (setq neo-svg982-starter
+               (run-at-time 0 0.03 #'neo-svg982-await-settled-frame)))
      (error (neo-svg982-fail err)))))

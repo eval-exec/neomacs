@@ -77,6 +77,75 @@ impl DisplayHost for PendingHost {
     }
 }
 
+/// A catalog whose pending slot already carries the decoded extent: only the
+/// upload remains, so redisplay must NOT owe it a synchronous resolve.
+struct ResolvedPendingCatalog {
+    extent: ImageLayoutExtent,
+}
+
+impl ImageCatalog for ResolvedPendingCatalog {
+    fn lookup(&self, _request: ImageResolveRequest, _limit: ImageSizeLimit) -> ImageLookup {
+        ImageLookup::Pending(PendingImage::resolved(test_load(77), self.extent))
+    }
+}
+
+struct ResolvedPendingHost {
+    catalog: Rc<ResolvedPendingCatalog>,
+}
+
+impl DisplayHost for ResolvedPendingHost {
+    fn realize_gui_frame(&mut self, _: GuiFrameHostRequest) -> Result<(), String> {
+        Ok(())
+    }
+    fn resize_gui_frame(&mut self, _: GuiFrameHostRequest) -> Result<(), String> {
+        Ok(())
+    }
+    fn image_catalog(&self) -> Option<&dyn ImageCatalog> {
+        Some(self.catalog.as_ref())
+    }
+    fn image_catalog_shared(&self) -> Option<Rc<dyn ImageCatalog>> {
+        Some(Rc::clone(&self.catalog) as Rc<dyn ImageCatalog>)
+    }
+}
+
+/// A catalog whose every lookup reserves a FRESH placeholder token, so each
+/// walk owes another resolve and the frame can reach its real pass cap.
+struct FreshTokenCatalog {
+    next_id: std::cell::Cell<u32>,
+    lookups: Arc<AtomicUsize>,
+}
+
+impl ImageCatalog for FreshTokenCatalog {
+    fn lookup(&self, _request: ImageResolveRequest, _limit: ImageSizeLimit) -> ImageLookup {
+        self.lookups.fetch_add(1, Ordering::AcqRel);
+        let id = self.next_id.get() + 1;
+        self.next_id.set(id);
+        ImageLookup::Pending(PendingImage::new(
+            test_load(77 + id),
+            ImageLayoutExtent::new(1, 1),
+        ))
+    }
+}
+
+struct FreshTokenHost {
+    catalog: Rc<FreshTokenCatalog>,
+}
+
+impl DisplayHost for FreshTokenHost {
+    fn realize_gui_frame(&mut self, _: GuiFrameHostRequest) -> Result<(), String> {
+        Ok(())
+    }
+    fn resize_gui_frame(&mut self, _: GuiFrameHostRequest) -> Result<(), String> {
+        Ok(())
+    }
+    fn image_catalog(&self) -> Option<&dyn ImageCatalog> {
+        Some(self.catalog.as_ref())
+    }
+    fn image_catalog_shared(&self) -> Option<Rc<dyn ImageCatalog>> {
+        Some(Rc::clone(&self.catalog) as Rc<dyn ImageCatalog>)
+    }
+}
+
 struct TimeoutHost {
     timeouts: Arc<Mutex<Vec<Duration>>>,
 }
@@ -297,6 +366,113 @@ fn image_resolve_pass_cap_still_publishes() {
         (2..=3).contains(&attempts),
         "one timeout receipt publishes on the next walk; chrome convergence may add one more, got {attempts}"
     );
+}
+
+#[test]
+fn resolved_pending_extent_owes_no_second_walk() {
+    let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    eval.set_display_host(Box::new(ResolvedPendingHost {
+        catalog: Rc::new(ResolvedPendingCatalog {
+            extent: ImageLayoutExtent::new(32, 24),
+        }),
+    }));
+    eval.eval_str(
+        r#"(progn
+             (setq mode-line-format nil tab-line-format nil)
+             (setq header-line-format
+               '(:eval (propertize " "
+                         'display '(image :type png :file "/tmp/neomacs-header-resolved.png"
+                                          :max-width 32 :max-height 24)))))"#,
+    )
+    .expect("header image");
+    let buf_id = eval.buffer_manager().current_buffer().expect("buffer").id();
+    eval.buffer_manager_mut()
+        .get_mut(buf_id)
+        .expect("buffer")
+        .insert("body\n");
+    let frame_id = eval
+        .frame_manager_mut()
+        .create_frame("header-svg-resolved", 480, 320, buf_id);
+    bind_mini(&mut eval, frame_id);
+    eval.frame_manager_mut()
+        .get_mut(frame_id)
+        .expect("frame")
+        .set_window_system(Some(neovm_core::emacs_core::Value::symbol("neo")));
+    let calls = Arc::new(AtomicUsize::new(0));
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+    engine.set_sync_image_resolve_override_for_test({
+        let calls = Arc::clone(&calls);
+        move |_request| {
+            calls.fetch_add(1, Ordering::AcqRel);
+            Ok(ImageSyncResolution::Unsupported)
+        }
+    });
+    engine.layout_frame_rust(&mut eval, frame_id);
+    assert!(
+        engine.last_frame_display_state.is_some(),
+        "the resolved pending extent is a real height, so the frame publishes"
+    );
+    assert_eq!(
+        calls.load(Ordering::Acquire),
+        0,
+        "a decoded-but-not-uploaded slot is never synchronously resolved again"
+    );
+}
+
+#[test]
+fn image_resolve_pass_cap_publishes_after_the_real_cap() {
+    let lookups = Arc::new(AtomicUsize::new(0));
+    let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    eval.set_display_host(Box::new(FreshTokenHost {
+        catalog: Rc::new(FreshTokenCatalog {
+            next_id: std::cell::Cell::new(0),
+            lookups: Arc::clone(&lookups),
+        }),
+    }));
+    eval.eval_str(
+        r#"(progn
+             (setq mode-line-format nil tab-line-format nil)
+             (setq header-line-format
+               '(:eval (propertize " "
+                         'display '(image :type png :file "/tmp/neomacs-header-cap.png"
+                                          :max-width 32 :max-height 24)))))"#,
+    )
+    .expect("header image");
+    let buf_id = eval.buffer_manager().current_buffer().expect("buffer").id();
+    eval.buffer_manager_mut()
+        .get_mut(buf_id)
+        .expect("buffer")
+        .insert("body\n");
+    let frame_id = eval
+        .frame_manager_mut()
+        .create_frame("header-svg-pass-cap", 480, 320, buf_id);
+    bind_mini(&mut eval, frame_id);
+    eval.frame_manager_mut()
+        .get_mut(frame_id)
+        .expect("frame")
+        .set_window_system(Some(neovm_core::emacs_core::Value::symbol("neo")));
+    let calls = Arc::new(AtomicUsize::new(0));
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+    engine.set_sync_image_resolve_override_for_test({
+        let calls = Arc::clone(&calls);
+        move |_request| {
+            calls.fetch_add(1, Ordering::AcqRel);
+            Ok(ImageSyncResolution::TimedOut {
+                image_id: ImageId::new(77),
+            })
+        }
+    });
+    engine.layout_frame_rust(&mut eval, frame_id);
+    assert!(
+        engine.last_frame_display_state.is_some(),
+        "the pass-cap walk publishes the typed TimedOut placeholder"
+    );
+    assert_eq!(
+        calls.load(Ordering::Acquire),
+        (super::MAX_SYNC_IMAGE_RESOLVE_PASSES - 1) as usize,
+        "a fresh placeholder each pass reaches the real cap exactly once"
+    );
+    assert!(lookups.load(Ordering::Acquire) >= super::MAX_SYNC_IMAGE_RESOLVE_PASSES);
 }
 
 #[test]

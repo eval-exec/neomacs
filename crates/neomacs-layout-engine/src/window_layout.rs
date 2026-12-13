@@ -418,6 +418,13 @@ pub(crate) enum ResolvePass {
 }
 
 impl SizedChromeMetrics {
+    /// Chrome geometry accepted by an earlier publication: a measured
+    /// position chrome or a retained matrix. No pending image load
+    /// contributed to it, so it needs no settled-queue proof.
+    pub(crate) const fn accepted(metrics: WindowChromeMetrics) -> Self {
+        Self { metrics }
+    }
+
     /// Give-up snapshot after the frame retry budget is exhausted. The walk
     /// is no longer speculative: publishing the measured chrome is the point.
     pub(crate) const fn exhaustion(metrics: WindowChromeMetrics) -> Self {
