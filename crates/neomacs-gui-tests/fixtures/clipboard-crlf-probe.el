@@ -214,6 +214,10 @@ after it has published its own selection."
                     (if (stringp own) (length own) own)
                     ms)
             lines))
+    ;; Stay alive until the stalled reader has seen Neomacs's idle watchdog
+    ;; drop the writer (it reports that as a closed write end). This keeps the
+    ;; receipt from degenerating into "the process exited".
+    (neomacs-clipboard-crlf-probe--wait-for-file (concat go ".dropped") 30.0)
     lines))
 
 (defun neomacs-clipboard-crlf-probe--r4-env (name)
@@ -312,6 +316,10 @@ owner take CLIPBOARD and read after focus returns."
     (with-temp-file ready (insert "ready\n"))
     (neomacs-clipboard-crlf-probe--wait-for-file go 25.0)
     (neomacs-clipboard-crlf-probe--wait-for-focus-loss 10.0)
+    ;; Publish the focus-loss receipt the external owner waits on before it
+    ;; takes CLIPBOARD: the takeover is ordered after Neomacs processed the
+    ;; focus change, not after a wall-clock settle.
+    (with-temp-file (concat go ".focus-lost") (insert "focus-lost\n"))
     (neomacs-clipboard-crlf-probe--wait-for-file go2 25.0)
     (neomacs-clipboard-crlf-probe--wait-for-focus 20.0)
     (sit-for 0.3)

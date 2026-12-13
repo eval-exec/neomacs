@@ -910,6 +910,58 @@ impl Drop for WaylandExternalOwner {
     }
 }
 
+/// Wait until `fd` reports readable: the peer holding the pipe's write end has
+/// queued bytes, which is the observed receipt that a transfer started. The
+/// poll timeout is only a wake-up interval; `cap` is the bound.
+fn wait_for_pipe_readable(fd: BorrowedFd<'_>, cap: &HangCap, label: &str) {
+    let timeout = Timespec {
+        tv_sec: 0,
+        tv_nsec: 50_000_000,
+    };
+    loop {
+        cap.assert_not_expired(label);
+        let mut fds = [PollFd::new(&fd, PollFlags::IN)];
+        match poll(&mut fds, Some(&timeout)) {
+            Ok(0) => continue,
+            Ok(_) => {
+                if fds[0]
+                    .revents()
+                    .intersects(PollFlags::IN | PollFlags::ERR | PollFlags::HUP)
+                {
+                    return;
+                }
+            }
+            Err(rustix::io::Errno::INTR) => continue,
+            Err(err) => panic!("poll {label}: {err}"),
+        }
+    }
+}
+
+/// Wait until every write end of `fd`'s pipe is closed. For a selection
+/// transfer this is the receipt that the source dropped its writer (its idle
+/// deadline) rather than merely stopping to write. The poll timeout is only a
+/// wake-up interval; `cap` is the bound.
+fn wait_for_pipe_writer_closed(fd: BorrowedFd<'_>, cap: &HangCap, label: &str) {
+    let timeout = Timespec {
+        tv_sec: 0,
+        tv_nsec: 50_000_000,
+    };
+    loop {
+        cap.assert_not_expired(label);
+        let mut fds = [PollFd::new(&fd, PollFlags::IN | PollFlags::HUP)];
+        match poll(&mut fds, Some(&timeout)) {
+            Ok(0) => continue,
+            Ok(_) => {
+                if fds[0].revents().contains(PollFlags::HUP) {
+                    return;
+                }
+            }
+            Err(rustix::io::Errno::INTR) => continue,
+            Err(err) => panic!("poll {label}: {err}"),
+        }
+    }
+}
+
 fn read_pipe_to_end(reader: &mut std::io::PipeReader, label: &str) -> Vec<u8> {
     let cap = HangCap::new(Duration::from_secs(10));
     let timeout = Timespec {
@@ -2395,7 +2447,8 @@ fn clipboard_sway_stalled_external_reader_does_not_block_display() {
     fs::create_dir_all(&neo_scratch).unwrap();
     let ready = neo_scratch.join("own.ready");
     let go = neo_scratch.join("stall.go");
-    let (ready_t, go_t, socket_t) = (ready.clone(), go.clone(), socket.clone());
+    let dropped = PathBuf::from(format!("{}.dropped", go.display()));
+    let (ready_t, go_t, dropped_t, socket_t) = (ready.clone(), go.clone(), dropped, socket.clone());
     let stall_thread = thread::spawn(move || {
         wait_for_file(&ready_t, "waiting for Neomacs 2 MiB store");
         let conn = Connection::from_socket(UnixStream::connect(&socket_t).unwrap()).unwrap();
@@ -2427,12 +2480,23 @@ fn clipboard_sway_stalled_external_reader_does_not_block_display() {
         offer.receive("text/plain;charset=utf-8".to_owned(), writer.as_fd());
         drop(writer);
         conn.flush().unwrap();
-        // Let Neomacs receive the send request and fill the pipe buffer.
-        thread::sleep(Duration::from_millis(700));
+        // The pipe becoming readable is the receipt that Neomacs received the
+        // send request and filled the buffer, so the reader is stalled.
+        wait_for_pipe_readable(
+            reader.as_fd(),
+            &HangCap::from_secs(20),
+            "Neomacs never started the stalled transfer",
+        );
         fs::write(&go_t, b"go\n").expect("signal stall");
-        // Stall: never read, and hold the read end open past the evaluator's
-        // reply timeout and the writer's idle deadline.
-        thread::sleep(Duration::from_secs(9));
+        // Keep the read end open until Neomacs's writer idle deadline drops
+        // the writer; the pipe then reports HUP. The probe holds its process
+        // alive until this receipt, so HUP cannot come from process exit.
+        wait_for_pipe_writer_closed(
+            reader.as_fd(),
+            &HangCap::from_secs(30),
+            "Neomacs never dropped the idle stalled-transfer writer",
+        );
+        fs::write(&dropped_t, b"dropped\n").expect("signal writer drop");
         drop(reader);
         (device, manager, conn)
     });
@@ -2802,21 +2866,33 @@ fn clipboard_sway_focus_loss_and_foreign_takeover_clears_ownership() {
     let ready = neo_scratch.join("own.ready");
     let go = neo_scratch.join("focus.go");
     let go2 = PathBuf::from(format!("{}.2", go.display()));
-    let (ready_t, go_t, go2_t, socket_t) = (ready.clone(), go.clone(), go2.clone(), socket.clone());
+    let focus_lost = PathBuf::from(format!("{}.focus-lost", go.display()));
+    let (ready_t, go_t, go2_t, focus_lost_t, socket_t) = (
+        ready.clone(),
+        go.clone(),
+        go2.clone(),
+        focus_lost,
+        socket.clone(),
+    );
     let owner_thread = thread::spawn(move || {
         wait_for_file(&ready_t, "waiting for Neomacs early store");
         // Take focus before the store's sync can settle.
         let focus_owner = WestonExternalOwner::start_focus_only(socket_t.clone());
         fs::write(&go_t, b"go\n").expect("signal focus takeover");
-        thread::sleep(Duration::from_millis(300));
+        // The probe publishes this receipt only after it observes the focus
+        // loss, so the foreign takeover below is ordered after Neomacs has
+        // processed the focus change.
+        wait_for_file(&focus_lost_t, "waiting for Neomacs focus loss");
         let foreign = WaylandExternalOwner::start(
             socket_t,
             b"foreign-early",
             DataControlProtocol::Auto,
             DataControlSelection::Clipboard,
         );
+        // `start` returns after the owner's set_selection round-trip, so the
+        // compositor already holds the foreign selection before the unmap
+        // below can return focus: no settle is needed.
         fs::write(&go2_t, b"go\n").expect("signal foreign copy");
-        thread::sleep(Duration::from_millis(200));
         focus_owner.unmap_surface();
         (focus_owner, foreign)
     });
