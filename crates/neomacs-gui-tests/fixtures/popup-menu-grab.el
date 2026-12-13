@@ -47,9 +47,12 @@
 (global-set-key [left-fringe down-mouse-1] #'ignore)
 (global-set-key [down-mouse-1] #'ignore)
 
+(defvar pm-sub (make-sparse-keymap "Sub"))
+(define-key pm-sub [x] '(menu-item "Sub Item X" (lambda () (interactive) (pm-log "SELECTED X"))))
 (defvar pm-map (make-sparse-keymap "PM"))
 (define-key pm-map [a] '(menu-item "PM Item A" (lambda () (interactive) (pm-log "SELECTED A"))))
 (define-key pm-map [b] '(menu-item "PM Item B" (lambda () (interactive) (pm-log "SELECTED B"))))
+(define-key pm-map [c] (list 'menu-item "PM Submenu" pm-sub))
 (global-set-key [left-margin down-mouse-3] pm-map)
 (global-set-key [left-fringe down-mouse-3] pm-map)
 (global-set-key [down-mouse-3] pm-map)
