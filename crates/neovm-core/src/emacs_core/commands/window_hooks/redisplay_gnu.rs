@@ -18,26 +18,108 @@ use neovm_value::intern::intern;
 static WINDOW_STATE_CHANGE_HOOK: WellKnown = WellKnown::WindowStateChangeHook;
 static INHIBIT_REDISPLAY: WellKnown = WellKnown::InhibitRedisplay;
 
-/// Owns one exclusive Context borrow through a window-change pass and its unwind.
-/// Saved binding and record state remain local to that Context; independent mutators
-/// own separate guards and root stacks.
-struct ChangePass<'a> {
-    eval: &'a mut crate::emacs_core::eval::Context,
-    record: bool,
-    binding_count: usize,
-    armed: bool,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RecordPolicy {
+    SelectionOnly,
+    FramesAndSelection,
 }
 
-impl Drop for ChangePass<'_> {
-    fn drop(&mut self) {
-        // Pure geometry/ID recording does not invoke Lisp, so it is safe also
-        // during Rust unwinding. Lisp nonlocal exits reach this same boundary.
-        if self.armed {
-            finish_record(self.eval, self.record);
-            // Panic recovery only. Normal Lisp exits use unbind_to_with_result.
-            self.eval.unbind_to(self.binding_count);
+impl RecordPolicy {
+    fn mark_frames(&mut self) {
+        *self = Self::FramesAndSelection;
+    }
+}
+
+/// Scoped handle passed to `with_change_pass` callbacks. Cannot be constructed
+/// outside `with_change_pass`; owns no `Drop` or `unbind_to`.
+struct ChangePassScope<'a> {
+    eval: &'a mut crate::emacs_core::eval::Context,
+    record: RecordPolicy,
+}
+
+/// Run `body` inside an exclusive window-change pass with `inhibit-redisplay`
+/// dynamically bound to `t` (GNU `src/window.c:4116-4120, 4326`).
+///
+/// Normal and `Err(Flow)` exits always flow through `finish`, recording frame
+/// state once and unwinding `specpdl` via `unbind_to_with_result`. `Drop` is
+/// reachable only on Rust unwind or leak and never runs Lisp.
+fn with_change_pass(
+    eval: &mut crate::emacs_core::eval::Context,
+    body: impl FnOnce(&mut ChangePassScope<'_>) -> EvalResult,
+) -> EvalResult {
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum ChangePassRecordState {
+        Pending,
+        Recorded,
+    }
+
+    #[must_use = "finish the change pass to propagate Lisp cleanup signals"]
+    struct ChangePass<'a> {
+        scope: ChangePassScope<'a>,
+        record_state: ChangePassRecordState,
+        binding_count: Option<usize>,
+    }
+
+    impl ChangePass<'_> {
+        fn record_once(&mut self) {
+            match self.record_state {
+                ChangePassRecordState::Pending => {
+                    self.record_state = ChangePassRecordState::Recorded;
+                    finish_record(self.scope.eval, self.scope.record);
+                }
+                ChangePassRecordState::Recorded => {}
+            }
+        }
+
+        fn finish(mut self, result: EvalResult) -> EvalResult {
+            self.record_once();
+            // Keep `self.binding_count` populated across `unbind_to_with_result`:
+            // if a cleanup watcher panics, `Drop` sees `Recorded` (so
+            // `finish_record` never runs twice) and retires the remaining
+            // suffix storage-only.
+            let result = match self.binding_count {
+                Some(count) => self.scope.eval.unbind_to_with_result(count, result),
+                None => result,
+            };
+            self.binding_count = None;
+            result
         }
     }
+
+    impl Drop for ChangePass<'_> {
+        fn drop(&mut self) {
+            // Pure geometry/ID recording does not invoke Lisp, so it is safe
+            // during Rust unwinding.
+            self.record_once();
+            if let Some(count) = self.binding_count.take() {
+                // Panic or leak recovery only: never evaluate Lisp in Drop.
+                self.scope.eval.discard_specpdl_to(count);
+                if !std::thread::panicking() {
+                    crate::emacs_core::eval::record_specpdl_guard_drop_leak("ChangePass");
+                }
+            }
+        }
+    }
+
+    let count = eval.specpdl().len();
+    let mut pass = ChangePass {
+        scope: ChangePassScope {
+            eval,
+            record: RecordPolicy::SelectionOnly,
+        },
+        record_state: ChangePassRecordState::Pending,
+        binding_count: Some(count),
+    };
+    let result =
+        match pass
+            .scope
+            .eval
+            .try_specbind_or_unwind_to(count, INHIBIT_REDISPLAY.id(), Value::T)
+        {
+            Ok(()) => body(&mut pass.scope),
+            Err(flow) => Err(flow),
+        };
+    pass.finish(result)
 }
 
 fn window_dimensions(
@@ -88,9 +170,10 @@ fn record_frames(eval: &mut crate::emacs_core::eval::Context) {
     eval.gnu_redisplay_hooks_mut().frame_window_change.clear();
 }
 
-fn finish_record(eval: &mut crate::emacs_core::eval::Context, record: bool) {
-    if record {
-        record_frames(eval);
+fn finish_record(eval: &mut crate::emacs_core::eval::Context, policy: RecordPolicy) {
+    match policy {
+        RecordPolicy::FramesAndSelection => record_frames(eval),
+        RecordPolicy::SelectionOnly => {}
     }
     eval.record_redisplay_selection();
 }
@@ -108,7 +191,7 @@ fn live(eval: &crate::emacs_core::eval::Context, frame: FrameId, window: WindowI
 /// GNU change functions ignore t and do not remove a signaled callback.
 fn walk(
     eval: &mut crate::emacs_core::eval::Context,
-    record: &mut bool,
+    record: &mut RecordPolicy,
     mut functions: Value,
     argument: Value,
 ) -> EvalResult {
@@ -126,7 +209,7 @@ fn walk(
                     eval.set_specpdl_root_slot(&tail, functions);
                     let function = functions.cons_car();
                     if function != Value::T {
-                        *record = true;
+                        record.mark_frames();
                         eval.safe_funcall(function, vec![argument])?;
                     }
                     functions = functions.cons_cdr();
@@ -141,7 +224,7 @@ fn walk(
 
 fn local(
     eval: &mut crate::emacs_core::eval::Context,
-    record: &mut bool,
+    record: &mut RecordPolicy,
     buffer: BufferId,
     window: WindowId,
     name: &str,
@@ -168,7 +251,7 @@ fn local(
 
 fn global(
     eval: &mut crate::emacs_core::eval::Context,
-    record: &mut bool,
+    record: &mut RecordPolicy,
     frame: FrameId,
     name: &str,
 ) -> EvalResult {
@@ -195,24 +278,10 @@ fn selection_changed(
 }
 
 pub(super) fn run(eval: &mut crate::emacs_core::eval::Context) -> EvalResult {
-    let count = eval.specpdl().len();
-    let mut pass = ChangePass {
-        eval,
-        record: false,
-        binding_count: count,
-        armed: true,
-    };
-    let result = (|| {
-        pass.eval
-            .try_specbind_or_unwind_to(count, INHIBIT_REDISPLAY.id(), Value::T)?;
-        run_inner(&mut pass)
-    })();
-    finish_record(pass.eval, pass.record);
-    pass.armed = false;
-    pass.eval.unbind_to_with_result(count, result)
+    with_change_pass(eval, run_inner)
 }
 
-fn run_inner(pass: &mut ChangePass<'_>) -> EvalResult {
+fn run_inner(pass: &mut ChangePassScope<'_>) -> EvalResult {
     let selected_frame_change = pass
         .eval
         .frame_manager()
@@ -412,7 +481,7 @@ fn run_inner(pass: &mut ChangePass<'_>) -> EvalResult {
                 "window-state-change-functions",
             )?;
             run_state_hook = true;
-            pass.record = true;
+            pass.record.mark_frames();
         }
         if (frame_size_change || deleted) && pass.eval.frame_manager().get(frame_id).is_some() {
             run_configuration(pass.eval, frame_id)?;
