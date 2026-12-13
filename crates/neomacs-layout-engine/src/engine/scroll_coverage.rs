@@ -1134,6 +1134,7 @@ impl LayoutEngine {
             start_at_line_beg: retained.start_at_line_beg,
             cached_body_face_ids: std::sync::OnceLock::new(),
             cached_all_face_ids: std::sync::OnceLock::new(),
+            cached_image_ids: std::sync::OnceLock::new(),
             body_content_id: 0,
         };
         tracing::debug!(target: "neomacs_layout_engine::scroll_coverage",

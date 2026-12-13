@@ -333,6 +333,51 @@ impl AcceptedWindowChromeMetrics {
     }
 }
 
+/// Per-frame memory of cold image loads that missed [`SYNC_IMAGE_FRAME_DEADLINE`].
+///
+/// Stores both the exact load tokens (for `RetryAfterTimeout` zero-wait probes
+/// on the next redisplay) and an indexed `ImageId` set rebuilt once per resolve
+/// batch so [`LayoutEngine::window_must_probe_timed_out_image`] never allocates
+/// a set or scans glyphs per window per redisplay.
+#[derive(Clone, Default)]
+struct FrameTimedOutImages {
+    loads: rustc_hash::FxHashSet<neomacs_display_protocol::ImageLoadToken>,
+    image_ids: rustc_hash::FxHashSet<neomacs_display_protocol::ImageId>,
+}
+
+impl FrameTimedOutImages {
+    fn is_empty(&self) -> bool {
+        self.loads.is_empty()
+    }
+
+    fn contains_load(&self, load: &neomacs_display_protocol::ImageLoadToken) -> bool {
+        self.loads.contains(load)
+    }
+
+    fn insert_load(&mut self, load: neomacs_display_protocol::ImageLoadToken) {
+        self.loads.insert(load);
+    }
+
+    fn remove_load(&mut self, load: &neomacs_display_protocol::ImageLoadToken) {
+        self.loads.remove(load);
+    }
+
+    fn retain_loads(&mut self, f: impl FnMut(&neomacs_display_protocol::ImageLoadToken) -> bool) {
+        self.loads.retain(f);
+        self.rebuild_image_ids();
+    }
+
+    fn rebuild_image_ids(&mut self) {
+        self.image_ids.clear();
+        self.image_ids
+            .extend(self.loads.iter().map(|load| load.image()));
+    }
+
+    fn contains_any_image_id(&self, ids: &[neomacs_display_protocol::ImageId]) -> bool {
+        ids.iter().any(|id| self.image_ids.contains(id))
+    }
+}
+
 /// Accepted presentation inputs needed by a renderer-inert display query.
 ///
 /// The fields stay private so query clients cannot forge or inspect retained
@@ -1064,10 +1109,7 @@ pub struct LayoutEngine {
     /// again and probes them with a zero wait; a child frame's redisplay
     /// neither clears nor re-waits another frame's stalled load. An entry is
     /// dropped when a walk no longer meets the load and with the frame itself.
-    timed_out_image_loads: rustc_hash::FxHashMap<
-        neovm_core::window::FrameId,
-        rustc_hash::FxHashSet<neomacs_display_protocol::ImageLoadToken>,
-    >,
+    timed_out_image_loads: rustc_hash::FxHashMap<neovm_core::window::FrameId, FrameTimedOutImages>,
     /// Cosmic-text font metrics service.
     ///
     /// Populated by `enable_cosmic_metrics()` at GUI startup. Left
@@ -1535,7 +1577,7 @@ fn redisplay_image_flow_is_quit(
 
 fn note_sync_image_resolution(
     lisp_ledger: &mut RedisplayLispLedger,
-    still_timed_out: &mut rustc_hash::FxHashSet<neomacs_display_protocol::ImageLoadToken>,
+    still_timed_out: &mut FrameTimedOutImages,
     load: neomacs_display_protocol::ImageLoadToken,
     resolution: neovm_core::emacs_core::image_catalog::ImageSyncResolution,
 ) {
@@ -1548,7 +1590,7 @@ fn note_sync_image_resolution(
             lisp_ledger
                 .unsizable_sync_images
                 .insert(load, UnsizableImage::TimedOut);
-            still_timed_out.insert(load);
+            still_timed_out.insert_load(load);
         }
         ImageSyncResolution::Unsupported => {
             lisp_ledger
@@ -2489,13 +2531,21 @@ impl LayoutEngine {
             .pending_sync_images
             .has_any_unattempted(&lisp_ledger.attempted_sync_images)
         {
-            // This walk of THIS frame did not meet a cold image. Drop its
-            // timeouts so a load that left the screen does not force a full
-            // walk forever. A publication walk in the same frame already
-            // attempted the token and must keep it for the next redisplay's
-            // zero probe.
-            if purpose == LayoutPurpose::Redisplay && lisp_ledger.attempted_sync_images.is_empty() {
-                self.timed_out_image_loads.remove(&frame_id);
+            // This frame's redisplay has settled: retain only timed-out loads
+            // that this frame's walks actually encountered (`attempted_sync_images`).
+            // Loads that left the screen (or resolved to Ready) are pruned so
+            // they do not inhibit fast replay forever, while loads that timed
+            // out in an earlier pass of THIS frame remain remembered for the
+            // next redisplay's zero-wait probe.
+            if purpose == LayoutPurpose::Redisplay {
+                if lisp_ledger.attempted_sync_images.is_empty() {
+                    self.timed_out_image_loads.remove(&frame_id);
+                } else if let Some(entry) = self.timed_out_image_loads.get_mut(&frame_id) {
+                    entry.retain_loads(|load| lisp_ledger.attempted_sync_images.contains(load));
+                    if entry.is_empty() {
+                        self.timed_out_image_loads.remove(&frame_id);
+                    }
+                }
             }
             return PendingImageDecodeRetry::NotNeeded;
         }
@@ -2513,13 +2563,17 @@ impl LayoutEngine {
         let mut frame_budget = lisp_ledger
             .sync_image_frame_budget
             .unwrap_or(SYNC_IMAGE_FRAME_DEADLINE);
-        let mut still_timed_out = rustc_hash::FxHashSet::default();
+        // Carry this frame's remembered timeouts across resolve passes and
+        // redisplays. Seeding from the frame's existing memory ensures pass 2's
+        // batch for load B never forgets pass 1's timed-out load A; each load
+        // this batch genuinely answers is removed below (and re-inserted if it
+        // times out again).
+        let mut still_timed_out = self
+            .timed_out_image_loads
+            .remove(&frame_id)
+            .unwrap_or_default();
         for (load, request, limit) in batch {
-            let probe = if self
-                .timed_out_image_loads
-                .get(&frame_id)
-                .is_some_and(|loads| loads.contains(&load))
-            {
+            let probe = if still_timed_out.contains_load(&load) {
                 ImageWaitProbe::RetryAfterTimeout
             } else {
                 ImageWaitProbe::Fresh
@@ -2532,26 +2586,37 @@ impl LayoutEngine {
                 probe,
             ) {
                 RedisplayImageWait::Interrupt(flow) => {
+                    still_timed_out.rebuild_image_ids();
+                    if !still_timed_out.is_empty() {
+                        self.timed_out_image_loads.insert(frame_id, still_timed_out);
+                    }
                     evaluator.defer_redisplay_hook_flow(flow);
                     return PendingImageDecodeRetry::Abort;
                 }
                 RedisplayImageWait::Resolved(Ok(Some((resolution, diagnostics)))) => {
                     evaluator.log_image_diagnostics(diagnostics);
+                    still_timed_out.remove_load(&load);
                     note_sync_image_resolution(lisp_ledger, &mut still_timed_out, load, resolution);
                 }
                 RedisplayImageWait::Resolved(Ok(None)) => {
+                    still_timed_out.remove_load(&load);
                     lisp_ledger
                         .unsizable_sync_images
                         .insert(load, UnsizableImage::Unhosted);
                 }
                 RedisplayImageWait::Resolved(Err(flow)) => {
                     if redisplay_image_flow_is_quit(evaluator, &flow) {
+                        still_timed_out.rebuild_image_ids();
+                        if !still_timed_out.is_empty() {
+                            self.timed_out_image_loads.insert(frame_id, still_timed_out);
+                        }
                         evaluator.defer_redisplay_hook_flow(flow);
                         return PendingImageDecodeRetry::Abort;
                     }
                     tracing::warn!(
                         "image host fault during redisplay; keeping the placeholder extent"
                     );
+                    still_timed_out.remove_load(&load);
                     lisp_ledger
                         .unsizable_sync_images
                         .insert(load, UnsizableImage::HostFault);
@@ -2560,6 +2625,7 @@ impl LayoutEngine {
         }
         // Carry the remaining budget into this frame's next resolve pass.
         lisp_ledger.sync_image_frame_budget = Some(frame_budget);
+        still_timed_out.rebuild_image_ids();
         if still_timed_out.is_empty() {
             self.timed_out_image_loads.remove(&frame_id);
         } else {
@@ -2593,12 +2659,6 @@ impl LayoutEngine {
                 .expect("override checked above");
             let result = hook(evaluator, request);
             self.sync_image_resolve_override = Some(hook);
-            // The override stands in for one host slice. Poll the REAL quit
-            // path at the slice boundary, exactly as the bounded loop does
-            // after a TimedOut, so a quit raised around the wait is observed.
-            if let Err(flow) = evaluator.maybe_quit() {
-                return RedisplayImageWait::Interrupt(flow);
-            }
             return RedisplayImageWait::Resolved(
                 result.map(|resolution| Some((resolution, Vec::new()))),
             );
@@ -2650,30 +2710,15 @@ impl LayoutEngine {
         frame_id: neovm_core::window::FrameId,
         window_id: DisplayWindowId,
     ) -> bool {
-        let Some(loads) = self.timed_out_image_loads.get(&frame_id) else {
+        let Some(timed_out) = self.timed_out_image_loads.get(&frame_id) else {
             return false;
         };
-        if loads.is_empty() {
+        if timed_out.is_empty() {
             return false;
         }
-        let timed_out: rustc_hash::FxHashSet<u32> =
-            loads.iter().map(|load| load.image().get()).collect();
         self.retained_window_matrices
             .get(&window_id)
-            .is_some_and(|retained| {
-                retained.matrix.rows.iter().any(|row| {
-                    row.glyphs.iter().flatten().any(|glyph| {
-                        matches!(
-                            glyph.glyph_type,
-                            neomacs_display_protocol::glyph_matrix::GlyphType::Image {
-                                image_id,
-                                ..
-                            } if u32::try_from(image_id)
-                                .is_ok_and(|id| timed_out.contains(&id))
-                        )
-                    })
-                })
-            })
+            .is_some_and(|retained| timed_out.contains_any_image_id(retained.image_ids()))
     }
 
     fn latest_output_window_info(&self, window_id: i64) -> Option<WindowInfo> {
@@ -7151,6 +7196,15 @@ impl LayoutEngine {
                     {
                         let _ = cached_all_face_ids.set(ids);
                     }
+                    let cached_image_ids = std::sync::OnceLock::new();
+                    if gnu_skipped
+                        && let Some(ids) = self
+                            .retained_window_matrices
+                            .get(&window_id)
+                            .and_then(|prev| prev.cached_image_ids.get().cloned())
+                    {
+                        let _ = cached_image_ids.set(ids);
+                    }
                     let displayed_window_start = displayed_key.window_start;
                     let displayed_buffer_id = displayed_key.buffer_id;
                     retained.insert(
@@ -7243,6 +7297,7 @@ impl LayoutEngine {
                             },
                             cached_body_face_ids,
                             cached_all_face_ids,
+                            cached_image_ids,
                             body_content_id: window_body_content_ids
                                 .get(&window_id)
                                 .copied()
@@ -8241,7 +8296,7 @@ impl LayoutEngine {
                             // and the query would lose its snapshot.
                             note_sync_image_resolution(
                                 &mut query_lisp_ledger,
-                                &mut rustc_hash::FxHashSet::default(),
+                                &mut FrameTimedOutImages::default(),
                                 load,
                                 resolution,
                             );
