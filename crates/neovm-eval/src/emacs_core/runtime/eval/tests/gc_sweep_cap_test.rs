@@ -25,16 +25,26 @@ fn an_overdue_incremental_sweep_finishes_at_the_next_safe_point() {
     // Incremental sweep slices cannot start while GC stress forces synchronous
     // stop-the-world collections at every safe point.
     ev.gc_stress = false;
-    ev.set_gc_threshold(256 * 1024);
+    // Same page arithmetic as the elapsed-slice fixture: one safe point
+    // sweeps 8 pages, so a 4 MB budget still has sweep work after one slice,
+    // and paying that budget leaves the counter under the threshold.
+    ev.set_gc_threshold(4 * 1024 * 1024);
     // Unrooted non-cons garbage, swept object by object (cons blocks with
     // no survivors are released at termination and leave no sweep work).
+    // One opening threshold leaves the counter inside the budget the mark
+    // pays, so the sweep can take a slice before it is overdue.
     let garbage = |ev: &mut Context| {
-        for i in 0..200_000u64 {
+        let threshold = ev.tagged_heap.gc_threshold();
+        let start = ev.tagged_heap.bytes_since_gc();
+        let mut n = 0u64;
+        while ev.tagged_heap.bytes_since_gc().saturating_sub(start) < threshold {
             let _ = ev
                 .tagged_heap
                 .alloc_bignum(malachite::integer::Integer::from(
-                    (1u128 << 100) + i as u128,
+                    (1u128 << 100) + n as u128,
                 ));
+            n += 1;
+            assert!(n < 1_000_000, "one gc threshold of bignums never filled");
         }
     };
     // The first cycle is the stop-the-world bootstrap, which sweeps

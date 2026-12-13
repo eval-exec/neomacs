@@ -21,13 +21,21 @@ fn gcs_done(ev: &Context) -> i64 {
 fn unrooted_garbage(ev: &mut Context) {
     // Unrooted non-cons garbage is swept object by object, so the sweep
     // takes many bounded slices (cons blocks with no survivors are released
-    // at termination and leave no sweep work).
-    for i in 0..400_000u64 {
+    // at termination and leave no sweep work). One opening threshold is
+    // enough objects for those slices. A larger burst stays in
+    // `bytes_since_gc` after the mark pays that threshold, and the next safe
+    // point then finishes the sweep instead of slicing it.
+    let threshold = ev.tagged_heap.gc_threshold();
+    let start = ev.tagged_heap.bytes_since_gc();
+    let mut n = 0u64;
+    while ev.tagged_heap.bytes_since_gc().saturating_sub(start) < threshold {
         let _ = ev
             .tagged_heap
             .alloc_bignum(malachite::integer::Integer::from(
-                (1u128 << 100) + i as u128,
+                (1u128 << 100) + n as u128,
             ));
+        n += 1;
+        assert!(n < 1_000_000, "one gc threshold of bignums never filled");
     }
 }
 
@@ -38,7 +46,12 @@ fn start_sliced_cycle(ev: &mut Context) {
     // Incremental multi-slice sweeps cannot be observed when GC stress forces
     // every safe point to run a synchronous stop-the-world cycle.
     ev.gc_stress = false;
-    ev.set_gc_threshold(256 * 1024);
+    // A safe point sweeps 8 bignum pages (64 KiB, 1024 slots). The slice
+    // that finishes the sweep is not counted, so more than three unfinished
+    // slices needs at least five slices: 40 pages, about 2.3 MB. One 4 MB
+    // budget covers that and, once the mark pays it, leaves the counter
+    // inside the threshold so the sweep slices instead of finishing at once.
+    ev.set_gc_threshold(4 * 1024 * 1024);
     // The first cycle is the stop-the-world bootstrap; later cycles mark
     // concurrently and sweep in slices.
     ev.gc_collect_from_current_roots_impl(true);
