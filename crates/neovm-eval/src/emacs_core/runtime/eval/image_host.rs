@@ -24,8 +24,30 @@ use neomacs_display_protocol::ImageSizeLimit;
 use neovm_value::error::{Flow, signal};
 use neovm_value::value::Value;
 
-fn default_image_resolve_timeout_ms() -> u64 {
-    1000
+/// A synchronous resolve's wait bound as carried on the host wire.
+///
+/// The value is a [`Duration`] end to end; a bare millisecond integer invited
+/// callers to invent their own unit. Payloads written before this field decode
+/// as the historical one-second bound. Catalog lookup ignores it.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(transparent)]
+pub struct ImageResolveTimeout(Duration);
+
+impl ImageResolveTimeout {
+    #[must_use]
+    pub const fn from_duration(timeout: Duration) -> Self {
+        Self(timeout)
+    }
+
+    #[must_use]
+    pub const fn duration(self) -> Duration {
+        self.0
+    }
+}
+
+fn default_image_resolve_timeout() -> ImageResolveTimeout {
+    ImageResolveTimeout(Duration::from_secs(1))
 }
 
 /// Wire carrier for an image resolve or catalog lookup request plus size limit.
@@ -34,11 +56,9 @@ fn default_image_resolve_timeout_ms() -> u64 {
 pub struct ImageResolveRequestWire {
     pub request: ImageResolveRequest,
     pub limit: ImageSizeLimit,
-    /// Wait bound for a synchronous resolve. Payloads written before this
-    /// field decode as 1000 ms, the historical `resolve_image_sync` deadline.
-    /// Catalog lookup ignores it.
-    #[serde(default = "default_image_resolve_timeout_ms")]
-    pub timeout_ms: u64,
+    /// Wait bound for a synchronous resolve.
+    #[serde(default = "default_image_resolve_timeout")]
+    pub timeout: ImageResolveTimeout,
 }
 
 impl PartialEq for ImageResolveRequestWire {
@@ -46,7 +66,7 @@ impl PartialEq for ImageResolveRequestWire {
         self.request == other.request
             && self.request.identity == other.request.identity
             && self.limit == other.limit
-            && self.timeout_ms == other.timeout_ms
+            && self.timeout == other.timeout
     }
 }
 
@@ -90,11 +110,8 @@ pub(crate) fn perform_image_host(
                 Ok(wire) => wire,
                 Err(message) => return ImageHostReply::HostError(message),
             };
-            let resolution = host.resolve_image_sync(
-                wire.request,
-                wire.limit,
-                Duration::from_millis(wire.timeout_ms),
-            );
+            let resolution =
+                host.resolve_image_sync(wire.request, wire.limit, wire.timeout.duration());
             let diagnostics = host
                 .image_catalog()
                 .map(|catalog| catalog.take_pending_diagnostics())
@@ -217,7 +234,7 @@ impl Context {
         let encoded_req = encoded::encode::<ImageResolveRequestPayload>(&ImageResolveRequestWire {
             request,
             limit,
-            timeout_ms: u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX),
+            timeout: ImageResolveTimeout::from_duration(timeout),
         })
         .map_err(host_error_flow)?;
         match self.green_host_image(ImageHostRequest::ResolveSync(encoded_req))? {
@@ -258,7 +275,7 @@ impl Context {
         let encoded_req = encoded::encode::<ImageResolveRequestPayload>(&ImageResolveRequestWire {
             request,
             limit,
-            timeout_ms: default_image_resolve_timeout_ms(),
+            timeout: default_image_resolve_timeout(),
         })
         .map_err(host_error_flow)?;
         match self.green_host_image(ImageHostRequest::LookupCatalog(encoded_req))? {
@@ -434,7 +451,7 @@ mod tests {
         let req_wire = ImageResolveRequestWire {
             request: sample_request(),
             limit: ImageSizeLimit::from_axis_pixels(4096),
-            timeout_ms: default_image_resolve_timeout_ms(),
+            timeout: default_image_resolve_timeout(),
         };
         let encoded_req = encoded::encode::<ImageResolveRequestPayload>(&req_wire).expect("encode");
         let decoded_req = encoded::decode::<ImageResolveRequestPayload>(&encoded_req).expect("dec");
