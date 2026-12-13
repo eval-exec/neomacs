@@ -1884,7 +1884,7 @@ fn copy_lisp_face_vector_slots(from: Value, to: Value) {
     let _ = to.replace_vector_data(source.clone());
 }
 
-fn lisp_face_vector_attr(vector: Value, attr: LFaceAttr) -> Option<Value> {
+pub(crate) fn lisp_face_vector_attr(vector: Value, attr: LFaceAttr) -> Option<Value> {
     vector
         .as_vector_data()
         .and_then(|slots| slots.get(attr as usize))
@@ -2010,7 +2010,12 @@ fn set_lisp_face_vector_attr_with_font_derivatives(
             set_lisp_face_vector_attr(vector, canonical_attr, canonical_value);
         }
     } else if let Some(cleared) = clear_lisp_face_font_prop(vector, attr) {
-        changed = true;
+        // GNU `Finternal_set_lisp_face_attribute` (`src/xfaces.c:3754-3793`):
+        // `font_clear_prop` runs whenever a font-related attribute is set,
+        // while `f->face_change` and `set_font_frame_param` remain gated on
+        // `NILP (Fequal (old_value, value))` so no-op resets like
+        // `(set-face-attribute 'default f :width 'normal ...)` inside
+        // `set-frame-font` do not spuriously re-open the frame font.
         cleared_font = Some(cleared);
     }
     Ok((changed, cleared_font))
@@ -2195,15 +2200,16 @@ pub(crate) fn realize_default_lisp_face_for_frame(
     else {
         return;
     };
-    let Some(frame) = eval.frame_manager().get(frame_id) else {
-        return;
+    let (window_system, default_face_done) = {
+        let Some(frame) = eval.frame_manager().get(frame_id) else {
+            return;
+        };
+        // GNU `realize_default_face` drives `set_lface_from_font` with
+        // `f->default_face_done_p` as FORCE_P (src/xfaces.c:6029).  The first
+        // realization fills only unspecified slots; later realizations replace
+        // every font-derived slot with the opened frame font's value.
+        (frame.effective_window_system(), frame.default_face_done)
     };
-    let window_system = frame.effective_window_system();
-    // GNU `realize_default_face` drives `set_lface_from_font` with
-    // `f->default_face_done_p` as FORCE_P (src/xfaces.c:6029).  The first
-    // realization fills only unspecified slots; later realizations replace
-    // every font-derived slot with the opened frame font's value.
-    let default_face_done = frame.default_face_done;
 
     if window_system.is_none() {
         set_lisp_face_vector_attr(vector, LFaceAttr::Family, Value::string("default"));
@@ -2250,13 +2256,16 @@ pub(crate) fn realize_default_lisp_face_for_frame(
         // GNU `realize_default_face` (`src/xfaces.c:6030`) unconditionally
         // writes `fontset_name (FRAME_FONTSET (f))` into the `default` face's
         // `:fontset` slot on every GUI realization, overwriting any prior user
-        // override. Neomacs does not yet synthesize per-frame `FRAME_FONTSET`
-        // objects, so it stores the canonical default fontset name.
-        set_lisp_face_vector_attr(
-            vector,
-            LFaceAttr::Fontset,
-            Value::string(super::fontset::DEFAULT_FONTSET_NAME),
-        );
+        // override. `x_new_font` fills `FRAME_FONTSET` from `fontset_from_font`
+        // when the font object is opened. `faces.el` later stores the user's
+        // font request (often nil) in `font-parameter`; that request is not
+        // `FRAME_FONT`, so a realization after the clear still reads the frame
+        // fontset. Until an opened font exists, or the script table is not
+        // loaded, the canonical default fontset name stays in the slot and the
+        // next realization retries.
+        let fontset_name = super::fontset::ensure_frame_fontset(eval, frame_id)
+            .unwrap_or_else(|| super::fontset::DEFAULT_FONTSET_NAME.to_string());
+        set_lisp_face_vector_attr(vector, LFaceAttr::Fontset, Value::string(fontset_name));
         if let Some(frame) = eval.frame_manager_mut().get_mut(frame_id) {
             frame.default_face_done = true;
         }
@@ -4463,6 +4472,20 @@ pub fn builtin_internal_set_lisp_face_attribute(
             // signals on a terminal in GNU despite the window-system guard.
             if canonical_attr == LFaceAttr::Font
                 && !is_reset_like_face_attr_value(&canonical_value, symbol_mode)
+                && canonical_value.is_string()
+            {
+                // GNU `src/xfaces.c:3656-3661`: a string naming a fontset is
+                // its ASCII font, so `(set-frame-font "fontset-foo")` opens
+                // that font rather than a family called `fontset-foo`.
+                let name = font_string_text(&canonical_value).unwrap_or_default();
+                if let Some(fontset) = super::fontset::query_fontset_ascii(&name)
+                    && let Some(ascii) = fontset.ascii
+                {
+                    canonical_value = Value::string(ascii);
+                }
+            }
+            if canonical_attr == LFaceAttr::Font
+                && !is_reset_like_face_attr_value(&canonical_value, symbol_mode)
             {
                 validate_font_face_attr_value(&canonical_value)?;
                 if defaults_frame {
@@ -4493,10 +4516,24 @@ pub fn builtin_internal_set_lisp_face_attribute(
                             font_value: canonical_value,
                         }
                     } else {
-                        super::font::try_resolve_live_frame_font_request(
+                        // GNU `set-face-attribute :font` (`src/xfaces.c:3681-3685`)
+                        // calls `font_load_for_lface (f1, attrs, value)`, so a
+                        // spec without an explicit size or style inherits the
+                        // target face's current lface attributes (e.g. `:height`).
+                        let lface = match target {
+                            FontFaceRealizationTarget::LiveFrame(frame_id) => {
+                                lookup_frame_lisp_face_vector(eval, frame_id, &face_name)
+                            }
+                            FontFaceRealizationTarget::NewFrameDefaults { .. } => {
+                                ensure_global_lisp_face_vector(eval, &face_name)
+                            }
+                        }
+                        .map(|vector| runtime_face_from_lisp_face_vector(&face_name, vector));
+                        super::font::try_resolve_live_frame_font_request_with_lface(
                             eval,
                             target.reference_frame(),
                             &canonical_value,
+                            lface.as_ref(),
                         )?
                         .map_err(|unavailable| {
                             signal(

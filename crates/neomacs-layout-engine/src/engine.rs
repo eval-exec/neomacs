@@ -2456,7 +2456,7 @@ impl LayoutEngine {
     /// accurate font measurement. TTY binaries should use
     /// `new_without_font_metrics()` to skip the scan.
     pub fn new() -> Self {
-        Self {
+        let mut engine = Self {
             text_buf: Vec::with_capacity(64 * 1024), // 64KB initial
             window_snapshots: Vec::new(),
             query_restart_rows: Vec::new(),
@@ -2511,7 +2511,12 @@ impl LayoutEngine {
             bar_item_caches: BarItemCaches::default(),
             cached_gui_menu_bar: None,
             cached_gui_compact_bar: None,
-        }
+        };
+        // The service is built before any redisplay. A float `:size` needs
+        // this frame's dpi on that first open; integer pixels do not.
+        let sizing = engine.font_sizing;
+        engine.set_font_sizing(sizing);
+        engine
     }
 
     /// Drop every retained layout, viewport, query, and scroll cache that holds
@@ -2685,11 +2690,17 @@ impl LayoutEngine {
             }
             self.font_metrics = Some(service);
         }
+        if let Some(service) = self.font_metrics.as_mut() {
+            service.set_point_dpi(self.font_sizing.layout_dpi());
+        }
     }
 
     pub fn set_font_sizing(&mut self, font_sizing: FontSizing) {
         self.query_cache.clear();
         self.font_sizing = font_sizing;
+        if let Some(service) = self.font_metrics.as_mut() {
+            service.set_point_dpi(font_sizing.layout_dpi());
+        }
     }
 
     /// Snapshot only the accepted geometry a stack-local query must inherit.
@@ -2776,7 +2787,7 @@ impl LayoutEngine {
         frame_id: neovm_core::window::FrameId,
         window_id: neovm_core::window::WindowId,
         lisp_pos: i64,
-    ) -> Option<(u32, u64)> {
+    ) -> Option<neovm_core::emacs_core::eval::font_shape::RealizedFaceRef> {
         let arena_epoch = self.frame_face_arenas.get(&frame_id)?.face_epoch();
         let (bootstrap, window_system) = {
             let frame = evaluator.frame_manager().get(frame_id)?;
@@ -2835,12 +2846,18 @@ impl LayoutEngine {
             resolver.default_base_face_for_origin(Some(buffer), &origin, &mut next_check)
         };
         resolver.realize_for_display(&mut resolved, evaluator);
+        // The sealed face tells `font-at` whether its font is FRAME_FONT.
+        resolved.frame_font = resolver.uses_frame_font(&resolved);
         let face_id = self
             .frame_face_arenas
             .get(&frame_id)?
             .begin_attempt()
             .lookup_face_id_for_resolved(&resolved)?;
-        Some((face_id.get(), arena_epoch.get()))
+        Some(neovm_core::emacs_core::eval::font_shape::RealizedFaceRef {
+            face_id: face_id.get(),
+            epoch: arena_epoch.get(),
+            frame_font: resolved.frame_font,
+        })
     }
 
     /// Run one renderer-facing snapshot attempt.
@@ -2944,10 +2961,19 @@ impl LayoutEngine {
                 evaluator,
                 crate::fixed_symbols::CHAR_SCRIPT_TABLE.id(),
             );
+            // GNU reads `face-font-rescale-alist` at every font open. The
+            // engine cannot evaluate it, so capture the caller's live binding
+            // here, at the evaluator-side boundary every frame layout passes
+            // through, and bind this pass's opens to it.
+            font_metrics.set_face_font_rescale_rules(std::sync::Arc::new(
+                neovm_core::emacs_core::fontset::capture_face_font_rescale_rules(evaluator),
+            ));
+            let iso639_changed =
+                neovm_core::emacs_core::fontset::refresh_current_iso639_language(evaluator);
             let symbol_policy_changed = font_metrics
                 .synchronize_symbol_font_policy(use_primary_font, char_script_table)
                 .changed();
-            font_catalog_changed || symbol_policy_changed
+            font_catalog_changed || symbol_policy_changed || iso639_changed
         } else {
             false
         };

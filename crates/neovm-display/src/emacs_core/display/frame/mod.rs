@@ -2978,34 +2978,72 @@ fn modify_frame_parameters_rooted(
                                     if let Some(frame) = eval.frame_manager_mut().get_mut(fid) {
                                         frame.set_known_parameter(param, old_value);
                                     }
-                                    // gui_set_font opens only a string, a font
-                                    // object, or a (fontset-name . font-object)
-                                    // cons. A symbol or a font spec must signal
-                                    // before the host is asked, or a resolving
-                                    // host would change the frame font.
-                                    if !pair_cdr.is_string()
-                                        && !super::font::is_font_object(&pair_cdr)
-                                    {
-                                        if let Some(name) = fontset_font_object_cons_name(&pair_cdr)
-                                        {
-                                            return Err(signal(
-                                                "error",
-                                                vec![Value::string(format!(
-                                                    "Unknown fontset: {name}"
-                                                ))],
-                                            ));
+                                    // GNU `gui_set_font' (`src/frame.c:5607-5660`)
+                                    // opens only a string, a font object, or a
+                                    // (fontset-name . font-object) cons. A string
+                                    // that names a fontset opens its ASCII font and
+                                    // keeps that fontset; the default fontset
+                                    // cannot serve as a frame font. The cons arm is
+                                    // `set-fontset-font`'s own font change.
+                                    let (request, keep_fontset) = if pair_cdr.is_string() {
+                                        let name = super::font::font_value_text(&pair_cdr)
+                                            .unwrap_or_default();
+                                        match super::fontset::query_fontset_ascii(&name) {
+                                            Some(fontset)
+                                                if fontset.name
+                                                    == super::fontset::DEFAULT_FONTSET_NAME =>
+                                            {
+                                                return Err(signal(
+                                                    "error",
+                                                    vec![Value::string(
+                                                        "The default fontset can't be used for a frame font",
+                                                    )],
+                                                ));
+                                            }
+                                            Some(fontset) => match fontset.ascii {
+                                                Some(ascii) => {
+                                                    (Value::string(ascii), Some(fontset.name))
+                                                }
+                                                None => {
+                                                    return Err(signal(
+                                                        "error",
+                                                        vec![Value::string(format!(
+                                                            "Font `{name}' is not defined"
+                                                        ))],
+                                                    ));
+                                                }
+                                            },
+                                            None => (pair_cdr, None),
                                         }
+                                    } else if super::font::is_font_object(&pair_cdr) {
+                                        (pair_cdr, None)
+                                    } else if let Some(name) =
+                                        fontset_font_object_cons_name(&pair_cdr)
+                                    {
+                                        match super::fontset::query_fontset_ascii(&name) {
+                                            Some(fontset) => {
+                                                (pair_cdr.cons_cdr(), Some(fontset.name))
+                                            }
+                                            None => {
+                                                return Err(signal(
+                                                    "error",
+                                                    vec![Value::string(format!(
+                                                        "Unknown fontset: {name}"
+                                                    ))],
+                                                ));
+                                            }
+                                        }
+                                    } else {
                                         return Err(signal_error_with_arg(
                                             "Invalid font",
                                             pair_cdr,
                                         ));
-                                    }
+                                    };
                                     let resolution = super::font::resolve_live_frame_font_request(
-                                        eval, fid, &pair_cdr,
+                                        eval, fid, &request,
                                     )?;
                                     eval.push_specpdl_root(resolution.font_value);
                                     if pair_cdr.is_string()
-                                        && resolution.font_value == pair_cdr
                                         && !super::font::is_font_object(&resolution.font_value)
                                     {
                                         let name = super::font::font_value_text(&pair_cdr)
@@ -3017,18 +3055,40 @@ fn modify_frame_parameters_rooted(
                                             ))],
                                         ));
                                     }
-                                    super::font::sync_live_frame_font_state(
-                                        eval,
-                                        fid,
-                                        &resolution,
-                                    )?;
+                                    match keep_fontset.as_deref() {
+                                        Some(fontset) => {
+                                            super::font::sync_live_frame_font_state_keeping_fontset(
+                                                eval,
+                                                fid,
+                                                &resolution,
+                                                fontset,
+                                            )?
+                                        }
+                                        None => super::font::sync_live_frame_font_state(
+                                            eval,
+                                            fid,
+                                            &resolution,
+                                        )?,
+                                    }
                                     // GNU `gui_set_font' ends in
-                                    // `recompute_basic_faces'. Without this the
+                                    // `recompute_basic_faces`. Without this the
                                     // frame-local default face keeps the previous
                                     // font.
-                                    super::font::seed_live_frame_default_face_from_font_parameter(
-                                        eval, fid,
+                                    super::font::seed_live_frame_default_face_from_font(
+                                        eval,
+                                        fid,
+                                        resolution.font_value,
                                     );
+                                    // A user `(font . VALUE)` request is saved
+                                    // verbatim for the dynamic-setting code
+                                    // (`src/frame.c:5243-5248`); the opened object
+                                    // is not what `font-parameter` stores.
+                                    if let Some(frame) = eval.frame_manager_mut().get_mut(fid) {
+                                        frame.set_parameter(
+                                            Value::symbol("font-parameter"),
+                                            pair_cdr,
+                                        );
+                                    }
                                     adjust_frame_glyph_matrices(eval, fid);
                                 }
                             }

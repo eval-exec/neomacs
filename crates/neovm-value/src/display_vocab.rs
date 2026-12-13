@@ -522,7 +522,17 @@ impl LFaceAttr {
 /// GNU keeps face weights as symbols in a fixed ordered table
 /// (`src/font.c:weight_table`).  Display backends still need CSS-style
 /// numeric weights, so use [`FontWeight::css_weight`] at renderer boundaries.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, EnumString, IntoStaticStr)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    EnumString,
+    IntoStaticStr,
+    serde::Serialize,
+    serde::Deserialize,
+)]
 #[strum(ascii_case_insensitive)]
 pub enum FontWeight {
     #[strum(to_string = "thin")]
@@ -693,6 +703,7 @@ impl FontWeight {
 )]
 #[repr(u16)]
 #[strum(serialize_all = "kebab-case", ascii_case_insensitive)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum FontSlant {
     #[strum(to_string = "normal", serialize = "r", serialize = "unspecified")]
     Normal = 100,
@@ -743,6 +754,7 @@ impl FontSlant {
 )]
 #[repr(u16)]
 #[strum(serialize_all = "kebab-case", ascii_case_insensitive)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum FontWidth {
     #[strum(to_string = "ultra-condensed", serialize = "ultracondensed")]
     UltraCondensed = 50,

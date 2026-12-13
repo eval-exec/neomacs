@@ -172,6 +172,7 @@ fn unavailable_numeric_font_name_retries_the_literal_family() {
         fn resolve_frame_font(
             &mut self,
             _: FrameId,
+            _device_scale: neomacs_display_protocol::geometry::DeviceScale,
             request: FrameFontRequest,
         ) -> Result<Option<ResolvedFrameFont>, String> {
             let family = request.face().family_runtime_string_owned().unwrap();
@@ -228,12 +229,15 @@ fn unavailable_numeric_font_name_retries_the_literal_family() {
             ),
         ]
     );
-    let font = eval
-        .frame_manager()
-        .get(frame)
-        .unwrap()
-        .fixed_parameter(crate::window::FrameQueryParam::FontParameter)
-        .unwrap();
+    // `set-face-attribute :font` puts the opened font on the default face
+    // and clears the user's internal font parameter (src/xfaces.c:3976-3979).
+    let vector = crate::emacs_core::xfaces::lookup_frame_lisp_face_vector(&eval, frame, "default")
+        .expect("default face");
+    let font = crate::emacs_core::xfaces::lisp_face_vector_attr(
+        vector,
+        neovm_value::display_vocab::LFaceAttr::Font,
+    )
+    .expect("the realized default face owns the opened font");
     assert_eq!(
         crate::emacs_core::font::font_get(vec![font, Value::keyword("family")])
             .unwrap()

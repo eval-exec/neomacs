@@ -3963,6 +3963,43 @@ pub enum FramePointerVisibility {
     Invisible,
 }
 
+/// Typed `auto_fontset_alist` lookup key mirroring GNU `copy_font_spec (font)`
+/// (`src/font.c:4149-4179`, `src/fontset.c:1801-1807`).
+///
+/// Captures the opened font's basic properties (`foundry..avgwidth`, exact
+/// case/padding) plus the extras `copy_font_spec` preserves (notably
+/// `:user-spec`), so two opens of the same physical font under different
+/// selector spellings produce distinct keys and a half-set empty-string
+/// identity is unrepresentable.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct AutoFontsetKey {
+    pub foundry: Option<String>,
+    pub family: Option<String>,
+    pub adstyle: Option<String>,
+    pub registry: String,
+    pub weight: Option<String>,
+    pub slant: Option<String>,
+    pub width: Option<String>,
+    pub size: Option<i64>,
+    pub dpi: Option<i64>,
+    pub spacing: Option<i64>,
+    pub avgwidth: Option<i64>,
+    pub user_spec: Option<String>,
+}
+
+/// The automatic fontset GNU `fontset_from_font` installs for one opened frame font.
+///
+/// `name` and `font` are one fact: the XLFD name and the typed key of the
+/// opened font that produced or kept it. A frame cannot advertise a fontset
+/// whose font was never recorded.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FrameFontset {
+    /// `Ffont_xlfd_name` of the font spec with its registry replaced by the alias.
+    pub name: String,
+    /// Typed `copy_font_spec` key of the opened font.
+    pub font: AutoFontsetKey,
+}
+
 /// A frame (top-level window/screen).
 pub struct Frame {
     /// GNU `f->change_stamp`: the epoch bumped each time the window change
@@ -3992,6 +4029,15 @@ pub struct Frame {
     /// which makes that immediate realization non-forcing and the next
     /// redisplay realization forcing.
     pub default_face_done: bool,
+    /// GNU `FRAME_FONT (f)` (`src/frame.h`): the live opened font object
+    /// installed on this graphical frame by `gui_set_font` / `x_new_font`.
+    /// Distinct from `(frame-parameter f 'font-parameter)`, which stores the
+    /// user's font request and is cleared on face-provided font changes
+    /// (`src/xfaces.c:3976-3979`, `src/frame.c:5690`).
+    pub frame_font: Option<Value>,
+    /// This frame's automatic fontset (`fontset_from_font`). Absent on a TTY
+    /// frame and until the frame font is an opened font object.
+    pub frame_fontset: Option<FrameFontset>,
     /// GNU `struct frame.icon_name`: explicit icon name, or nil.
     pub icon_name: Value,
     /// GNU `struct frame.focus_frame`: frame receiving this frame's keystrokes,
@@ -5993,6 +6039,9 @@ impl GcTrace for FrameManager {
             roots.push(frame.focus_frame);
             roots.push(frame.parent_frame);
             roots.push(frame.title);
+            if let Some(frame_font) = frame.frame_font {
+                roots.push(frame_font);
+            }
             if let Some(window_system) = frame.window_system {
                 roots.push(window_system);
             }
@@ -8437,6 +8486,8 @@ impl Frame {
             explicit_name: false,
             explicit_default_font_attrs: 0,
             default_face_done: false,
+            frame_font: None,
+            frame_fontset: None,
             icon_name: Value::NIL,
             focus_frame: Value::NIL,
             parent_frame: Value::NIL,

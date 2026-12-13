@@ -817,9 +817,7 @@ pub(crate) fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
     crate::emacs_core::display_subrs::register_font_get_system_font(ctx);
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
         "fontset-font",
-        NativeFn::ContextVec(
-            |_ctx, args| crate::emacs_core::display_entries::builtin_fontset_font(args)
-        ),
+        NativeFn::ContextVec(crate::emacs_core::display_entries::builtin_fontset_font),
         SubrArity::new(2, Some(3)),
     )));
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(

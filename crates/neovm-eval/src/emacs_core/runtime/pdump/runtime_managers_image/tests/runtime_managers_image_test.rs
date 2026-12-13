@@ -90,10 +90,12 @@ fn runtime_managers_section_round_trips_representative_state() {
             fontsets_lisp: vec![(
                 lisp_string(b"default"),
                 DumpFontsetData {
+                    ascii: Some(lisp_string(b"-fixed-default-16-iso8859-1")),
                     ranges: vec![DumpFontsetRangeEntry {
                         from: 0,
                         to: 127,
                         entries: vec![DumpFontSpecEntry::Font(DumpStoredFontSpec {
+                            size: Some(DumpStoredFontSize::Pixels(9)),
                             family_sym: Some(DumpSymId(17)),
                             family: None,
                             registry_sym: None,
@@ -119,6 +121,7 @@ fn runtime_managers_section_round_trips_representative_state() {
                                 encoding: DumpSymId(23),
                                 repertory: Some(DumpFontRepertory::CharsetSym(DumpSymId(18))),
                             }),
+                            ascii_match: Default::default(),
                         })],
                     }],
                     fallback: Some(vec![DumpFontSpecEntry::ExplicitNone]),
@@ -201,6 +204,14 @@ fn runtime_managers_section_round_trips_representative_state() {
     assert_eq!(loaded.custom.auto_buffer_local_syms.len(), 1);
     assert_eq!(loaded.modes.major_modes.len(), 1);
     assert_eq!(loaded.fontset_registry.fontsets_lisp.len(), 1);
+    assert_eq!(
+        loaded.fontset_registry.fontsets_lisp[0]
+            .1
+            .ascii
+            .as_ref()
+            .map(|ascii| ascii.data.as_slice()),
+        Some(&b"-fixed-default-16-iso8859-1"[..])
+    );
     let DumpFontSpecEntry::Font(spec) =
         &loaded.fontset_registry.fontsets_lisp[0].1.ranges[0].entries[0]
     else {
@@ -219,6 +230,7 @@ fn runtime_managers_section_round_trips_representative_state() {
             gpos: None,
         })
     );
+    assert_eq!(spec.size, Some(DumpStoredFontSize::Pixels(9)));
     let definition = spec.definition.as_ref().expect("font definition metadata");
     assert_eq!(definition.encoding, DumpSymId(23));
     assert!(matches!(

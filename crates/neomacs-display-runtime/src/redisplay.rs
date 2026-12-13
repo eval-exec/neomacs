@@ -698,6 +698,14 @@ impl RedisplayRuntime {
             400,
             false,
             pixel_size as f32,
+        )
+        // The font object was opened through `font_open_for_lface`, which
+        // already applied `face-font-rescale-alist`; this re-resolution must
+        // not scale the opened pixel size again.
+        .with_opened_font_object_px(
+            neomacs_layout_engine::font::metrics::OpenedPx::from_opened_font_object_px(
+                pixel_size.round().max(1.0) as u32,
+            ),
         );
         let metrics = self
             .shaping_metrics
@@ -724,7 +732,7 @@ impl RedisplayRuntime {
         frame: FrameId,
         window: WindowId,
         lisp_pos: i64,
-    ) -> Option<(u32, u64)> {
+    ) -> Option<neovm_core::emacs_core::eval::font_shape::RealizedFaceRef> {
         // While a pass owns the engine (InPass), the committed path cannot
         // answer: `font-at` from a redisplay callback must miss, exactly like
         // a live borrow conflict, instead of waiting on or aliasing the moved

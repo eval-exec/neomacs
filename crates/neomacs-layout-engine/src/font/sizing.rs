@@ -318,6 +318,31 @@ pub fn points_to_layout_pixels(points: f32, dpi: f32) -> f32 {
     (f64::from(points) * f64::from(dpi) / GNU_POINTS_PER_INCH).round() as f32
 }
 
+/// GNU `font_pixel_size` for a float `:size` (`src/font.c`, `src/font.h`).
+///
+/// `dpi` is truncated to an integer first (`FRAME_RES` or `FONT_DPI_INDEX`
+/// stored in an `int`). `POINT_TO_PIXEL` is `(points * dpi / 72.27 + 0.5)`
+/// assigned to `int`, which truncates toward zero. This helper returns
+/// `None` for a non-positive result. A true zero is not "keep the face":
+/// `font_open_entity` increments from 0, and `fontset_entry_open_size` turns
+/// that zero into 1 px. `font_find_for_lface`'s `pixel_size == 0` arm only
+/// selects the entity.
+pub fn font_pixel_size_from_points(points: f64, dpi: f64) -> Option<i64> {
+    if !points.is_finite() || points <= 0.0 {
+        return None;
+    }
+    let dpi = dpi.trunc();
+    if !dpi.is_finite() || dpi <= 0.0 {
+        return None;
+    }
+    let pixels = (points * dpi / GNU_POINTS_PER_INCH + 0.5).trunc();
+    if pixels.is_finite() && pixels > 0.0 && pixels <= i64::MAX as f64 {
+        Some(pixels as i64)
+    } else {
+        None
+    }
+}
+
 /// Compatibility helper for GNU X11 callers.
 pub fn points_to_gnu_x11_fallback_pixels(points: f32) -> f32 {
     points_to_layout_pixels(points, gnu_x11_fallback_dpi())

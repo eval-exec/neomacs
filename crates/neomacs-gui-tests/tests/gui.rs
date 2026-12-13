@@ -107,6 +107,8 @@ mod issue_913_invisible_ellipsis_cursor_gui_oracle;
 mod issue_941_folded_display_string_cursor_gui_oracle;
 #[path = "issue_941_n4_bidi_cursor_gui_oracle.rs"]
 mod issue_941_n4_bidi_cursor_gui_oracle;
+#[path = "issue_964_fontset_reorder_gui_oracle.rs"]
+mod issue_964_fontset_reorder_gui_oracle;
 #[path = "posn_at_point_gui_oracle.rs"]
 mod posn_at_point_gui_oracle;
 
@@ -204,6 +206,12 @@ mod font_name_pattern_resize;
 
 #[path = "font_open_gui_oracle.rs"]
 mod font_open_gui_oracle;
+
+#[path = "fontset_spec_size_gui_oracle.rs"]
+mod fontset_spec_size_gui_oracle;
+
+#[path = "fontset_rescale_owner_gui_oracle.rs"]
+mod fontset_rescale_owner_gui_oracle;
 
 #[path = "color_resolution_gui_oracle.rs"]
 mod color_resolution_gui_oracle;

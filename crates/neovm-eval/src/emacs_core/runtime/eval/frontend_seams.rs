@@ -302,7 +302,7 @@ impl FontDriver for FontDriverForwarder {
         frame_id: FrameId,
         window_id: WindowId,
         lisp_pos: i64,
-    ) -> Option<(u32, u64)> {
+    ) -> Option<super::font_shape::RealizedFaceRef> {
         lend(eval, font_driver, |eval, driver| {
             driver.realized_fontset(eval, frame_id, window_id, lisp_pos)
         })

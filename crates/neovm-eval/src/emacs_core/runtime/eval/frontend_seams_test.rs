@@ -39,8 +39,12 @@ impl FontDriver for CountingDriver {
         _: FrameId,
         _: WindowId,
         _: i64,
-    ) -> Option<(u32, u64)> {
-        Some((7, 1))
+    ) -> Option<crate::emacs_core::eval::font_shape::RealizedFaceRef> {
+        Some(crate::emacs_core::eval::font_shape::RealizedFaceRef {
+            face_id: 7,
+            epoch: 1,
+            frame_font: false,
+        })
     }
 }
 
@@ -76,7 +80,7 @@ impl FontDriver for YieldingDriver {
         _: FrameId,
         _: WindowId,
         _: i64,
-    ) -> Option<(u32, u64)> {
+    ) -> Option<crate::emacs_core::eval::font_shape::RealizedFaceRef> {
         None
     }
 }
@@ -263,7 +267,7 @@ fn worker_adopt_and_call(context: &mut Context) -> EvalResult {
         Value::fixnum(redisplayed as i64),
         prepared,
         Value::fixnum(shaped),
-        Value::fixnum(i64::from(fontset.0)),
+        Value::fixnum(i64::from(fontset.face_id)),
         Value::symbol(outcome_name(&queried)),
     ]))
 }

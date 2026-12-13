@@ -1324,7 +1324,44 @@ pub struct DumpStoredFontSpec {
     /// GNU `:otf` requirement; `None` for a spec without one.
     #[serde(default)]
     pub(crate) otf: Option<DumpStoredOtfSpec>,
+    /// GNU `:size`. Absent on images written before the field existed.
+    #[serde(default)]
+    pub size: Option<DumpStoredFontSize>,
     pub definition: Option<DumpFontDefinitionMetadata>,
+    /// `font_match_p` properties (`:foundry`, `:adstyle`, `:script`).
+    #[serde(default)]
+    pub(crate) ascii_match: DumpStoredFontMatchProps,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct DumpStoredFontMatchProps {
+    pub(crate) foundry: Option<DumpSymId>,
+    pub(crate) adstyle: Option<DumpSymId>,
+    pub(crate) script: Option<DumpStoredFontScript>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub(crate) struct DumpStoredFontScript {
+    pub(crate) name: DumpSymId,
+    pub(crate) representative: DumpScriptRepresentativeChars,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub(crate) enum DumpScriptRepresentativeChars {
+    Unconstrained,
+    All(Vec<u32>),
+    Any(Vec<u32>),
+}
+
+/// Pixel fixnum or point-size bits from `font_pixel_size`'s two arms.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DumpStoredFontSize {
+    Pixels(i64),
+    Points {
+        bits: u64,
+        #[serde(default)]
+        dpi: Option<i64>,
+    },
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
@@ -1362,6 +1399,9 @@ pub struct DumpFontsetRangeEntry {
 pub struct DumpFontsetData {
     pub ranges: Vec<DumpFontsetRangeEntry>,
     pub fallback: Option<Vec<DumpFontSpecEntry>>,
+    /// GNU `FONTSET_ASCII` (char-table extras[2]).
+    #[serde(default)]
+    pub ascii: Option<DumpLispString>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]

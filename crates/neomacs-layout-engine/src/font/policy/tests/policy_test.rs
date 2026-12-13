@@ -5,6 +5,7 @@ use neovm_core::emacs_core::intern::intern;
 #[test]
 fn registry_constraints_are_platform_neutral_and_typed() {
     let spec = StoredFontSpec {
+        size: None,
         family: None,
         registry: Some(intern("gb2312.1980-0")),
         lang: None,
@@ -13,6 +14,7 @@ fn registry_constraints_are_platform_neutral_and_typed() {
         width: None,
         otf: None,
         definition: None,
+        ascii_match: Default::default(),
     };
 
     let constraints = GnuFontPolicy::constraints_for_spec(&spec, '好');
@@ -28,6 +30,7 @@ fn registry_constraints_are_platform_neutral_and_typed() {
 #[test]
 fn generic_unicode_registry_does_not_invent_a_charset_filter() {
     let spec = StoredFontSpec {
+        size: None,
         family: None,
         registry: Some(intern("iso10646-1")),
         lang: None,
@@ -36,6 +39,7 @@ fn generic_unicode_registry_does_not_invent_a_charset_filter() {
         width: None,
         otf: None,
         definition: None,
+        ascii_match: Default::default(),
     };
 
     let constraints = GnuFontPolicy::constraints_for_spec(&spec, 'λ');

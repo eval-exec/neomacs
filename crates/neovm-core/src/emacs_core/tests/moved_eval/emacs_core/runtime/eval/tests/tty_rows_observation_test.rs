@@ -622,7 +622,7 @@ fn tty_rows_observation_reentrant_global_merge_rejects_by_palette_at_equal_count
             _frame_id: FrameId,
             _window_id: neovm_edit::emacs_core::display_metrics::WindowId,
             _lisp_pos: i64,
-        ) -> Option<(u32, u64)> {
+        ) -> Option<neovm_eval::emacs_core::eval::font_shape::RealizedFaceRef> {
             None
         }
     }

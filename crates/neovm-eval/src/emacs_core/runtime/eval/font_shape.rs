@@ -66,7 +66,20 @@ pub trait FontDriver {
         frame_id: FrameId,
         window_id: WindowId,
         lisp_pos: i64,
-    ) -> Option<(u32, u64)>;
+    ) -> Option<RealizedFaceRef>;
+}
+
+/// The face redisplay sealed for a buffer position, and whether that face's
+/// font is the frame's FRAME_FONT (`realize_default_face`, src/xfaces.c:6025).
+/// `font-at` must report FRAME_FONT's opened size, never a rescale of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RealizedFaceRef {
+    /// Realized face id the arena sealed.
+    pub face_id: u32,
+    /// Arena epoch that keys `face_id`.
+    pub epoch: u64,
+    /// The sealed face uses FRAME_FONT (GNU `lface_same_font_attributes_p`).
+    pub frame_font: bool,
 }
 
 // One fat-pointer niche slot occupies the former `font_shape_fn` position
@@ -183,9 +196,13 @@ mod tests {
             frame_id: FrameId,
             window_id: WindowId,
             lisp_pos: i64,
-        ) -> Option<(u32, u64)> {
+        ) -> Option<RealizedFaceRef> {
             self.realized_calls.set(self.realized_calls.get() + 1);
-            Some(((frame_id.0 as u32) + (window_id.0 as u32), lisp_pos as u64))
+            Some(RealizedFaceRef {
+                face_id: (frame_id.0 as u32) + (window_id.0 as u32),
+                epoch: lisp_pos as u64,
+                frame_font: false,
+            })
         }
     }
 
@@ -218,7 +235,14 @@ mod tests {
         let realized = eval.with_font_driver(|eval, driver| {
             driver.realized_fontset(eval, FrameId(4), WindowId(3), 9)
         });
-        assert_eq!(realized, Some(Some((7, 9))));
+        assert_eq!(
+            realized,
+            Some(Some(RealizedFaceRef {
+                face_id: 7,
+                epoch: 9,
+                frame_font: false,
+            }))
+        );
         assert_eq!(realized_calls.get(), 1);
         assert!(eval.font_driver.is_some());
     }
@@ -251,7 +275,14 @@ mod tests {
         let realized = eval.with_font_driver(|eval, driver| {
             driver.realized_fontset(eval, FrameId(2), WindowId(5), 11)
         });
-        assert_eq!(realized, Some(Some((7, 11))));
+        assert_eq!(
+            realized,
+            Some(Some(RealizedFaceRef {
+                face_id: 7,
+                epoch: 11,
+                frame_font: false,
+            }))
+        );
         assert_eq!(realized_calls.get(), 1);
     }
 }

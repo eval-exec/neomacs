@@ -40,7 +40,8 @@ use crate::emacs_core::eval::data::face::{
 use crate::emacs_core::eval::data::face::{Face, FaceDecoration, FaceTable};
 use crate::emacs_core::eval::data::fontset_state::{
     FontDefinitionMetadata, FontRepertory, FontSpecEntry, FontsetDataSnapshot,
-    FontsetRangeEntrySnapshot, FontsetRegistrySnapshot, StoredFontSpec, StoredOtfFeatures,
+    FontsetRangeEntrySnapshot, FontsetRegistrySnapshot, ScriptRepresentativeChars,
+    StoredFontMatchProps, StoredFontScript, StoredFontSize, StoredFontSpec, StoredOtfFeatures,
     StoredOtfLangsys, StoredOtfSpec,
 };
 use crate::emacs_core::eval::data::register::{RegisterContent, RegisterManager};
@@ -4903,6 +4904,20 @@ fn dump_font_repertory(repertory: FontRepertory) -> DumpFontRepertory {
     }
 }
 
+fn dump_stored_font_size(size: StoredFontSize) -> DumpStoredFontSize {
+    match size {
+        StoredFontSize::Pixels(px) => DumpStoredFontSize::Pixels(px),
+        StoredFontSize::Points { bits, dpi } => DumpStoredFontSize::Points { bits, dpi },
+    }
+}
+
+fn load_stored_font_size(size: DumpStoredFontSize) -> StoredFontSize {
+    match size {
+        DumpStoredFontSize::Pixels(px) => StoredFontSize::Pixels(px),
+        DumpStoredFontSize::Points { bits, dpi } => StoredFontSize::Points { bits, dpi },
+    }
+}
+
 fn dump_stored_font_spec(spec: StoredFontSpec) -> DumpStoredFontSpec {
     DumpStoredFontSpec {
         family_sym: spec.family.map(dump_sym_id),
@@ -4915,12 +4930,52 @@ fn dump_stored_font_spec(spec: StoredFontSpec) -> DumpStoredFontSpec {
         slant: spec.slant.map(|slant| dump_font_slant(&slant)),
         width: spec.width.map(|width| dump_font_width(&width)),
         otf: spec.otf.map(dump_stored_otf_spec),
+        size: spec.size.map(dump_stored_font_size),
         definition: spec
             .definition
             .map(|definition| DumpFontDefinitionMetadata {
                 encoding: dump_sym_id(definition.encoding),
                 repertory: definition.repertory.map(dump_font_repertory),
             }),
+        ascii_match: dump_stored_font_match_props(spec.ascii_match),
+    }
+}
+
+fn dump_stored_font_match_props(props: StoredFontMatchProps) -> DumpStoredFontMatchProps {
+    DumpStoredFontMatchProps {
+        foundry: props.foundry.map(dump_sym_id),
+        adstyle: props.adstyle.map(dump_sym_id),
+        script: props.script.map(|script| DumpStoredFontScript {
+            name: dump_sym_id(script.name),
+            representative: match script.representative {
+                ScriptRepresentativeChars::Unconstrained => {
+                    DumpScriptRepresentativeChars::Unconstrained
+                }
+                ScriptRepresentativeChars::All(chars) => DumpScriptRepresentativeChars::All(chars),
+                ScriptRepresentativeChars::Any(chars) => DumpScriptRepresentativeChars::Any(chars),
+            },
+        }),
+    }
+}
+
+fn load_stored_font_match_props(props: &DumpStoredFontMatchProps) -> StoredFontMatchProps {
+    StoredFontMatchProps {
+        foundry: props.foundry.as_ref().map(load_sym_id),
+        adstyle: props.adstyle.as_ref().map(load_sym_id),
+        script: props.script.as_ref().map(|script| StoredFontScript {
+            name: load_sym_id(&script.name),
+            representative: match &script.representative {
+                DumpScriptRepresentativeChars::Unconstrained => {
+                    ScriptRepresentativeChars::Unconstrained
+                }
+                DumpScriptRepresentativeChars::All(chars) => {
+                    ScriptRepresentativeChars::All(chars.clone())
+                }
+                DumpScriptRepresentativeChars::Any(chars) => {
+                    ScriptRepresentativeChars::Any(chars.clone())
+                }
+            },
+        }),
     }
 }
 
@@ -4969,6 +5024,7 @@ pub(crate) fn dump_fontset_registry() -> DumpFontsetRegistry {
                         fallback: data.fallback.as_ref().map(|entries| {
                             entries.iter().cloned().map(dump_font_spec_entry).collect()
                         }),
+                        ascii: data.ascii.as_ref().map(dump_lisp_string),
                     },
                 )
             })
@@ -7633,6 +7689,7 @@ fn load_font_spec_entry(entry: &DumpFontSpecEntry) -> FontSpecEntry {
             slant: spec.slant.as_ref().map(load_font_slant),
             width: spec.width.as_ref().map(load_font_width),
             otf: spec.otf.as_ref().map(load_stored_otf_spec),
+            size: spec.size.map(load_stored_font_size),
             definition: spec
                 .definition
                 .as_ref()
@@ -7640,6 +7697,7 @@ fn load_font_spec_entry(entry: &DumpFontSpecEntry) -> FontSpecEntry {
                     encoding: load_sym_id(&definition.encoding),
                     repertory: definition.repertory.as_ref().map(load_font_repertory),
                 }),
+            ascii_match: load_stored_font_match_props(&spec.ascii_match),
         }),
         DumpFontSpecEntry::ExplicitNone => FontSpecEntry::ExplicitNone,
     }
@@ -7693,6 +7751,7 @@ pub(crate) fn load_fontset_registry(dfr: &DumpFontsetRegistry) {
                                 .fallback
                                 .as_ref()
                                 .map(|entries| entries.iter().map(load_font_spec_entry).collect()),
+                            ascii: data.ascii.as_ref().map(load_lisp_string),
                         },
                     )
                 })
@@ -7721,6 +7780,7 @@ pub(crate) fn load_fontset_registry(dfr: &DumpFontsetRegistry) {
                                 .fallback
                                 .as_ref()
                                 .map(|entries| entries.iter().map(load_font_spec_entry).collect()),
+                            ascii: data.ascii.as_ref().map(load_lisp_string),
                         },
                     )
                 })

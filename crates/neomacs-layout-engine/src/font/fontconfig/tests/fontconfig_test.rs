@@ -121,6 +121,7 @@ fn registry_query_chars_use_gnu_uniquifiers() {
 #[test]
 fn query_charset_ranges_follow_gnu_registry_uniquifiers_when_registry_is_present() {
     let spec = StoredFontSpec {
+        size: None,
         family: None,
         registry: Some(font_sym("gb2312.1980-0")),
         lang: None,
@@ -132,6 +133,7 @@ fn query_charset_ranges_follow_gnu_registry_uniquifiers_when_registry_is_present
             encoding: font_sym("unicode"),
             repertory: Some(FontRepertory::CharTableRanges(vec![(0x4E00, 0x9FFF)])),
         }),
+        ascii_match: Default::default(),
     };
 
     assert_eq!(
@@ -143,6 +145,7 @@ fn query_charset_ranges_follow_gnu_registry_uniquifiers_when_registry_is_present
 #[test]
 fn query_charset_ranges_do_not_treat_repertory_metadata_as_glyph_coverage() {
     let spec = StoredFontSpec {
+        size: None,
         family: None,
         registry: None,
         lang: None,
@@ -154,6 +157,7 @@ fn query_charset_ranges_do_not_treat_repertory_metadata_as_glyph_coverage() {
             encoding: font_sym("unicode"),
             repertory: Some(FontRepertory::CharTableRanges(vec![(0x4E00, 0x9FFF)])),
         }),
+        ascii_match: Default::default(),
     };
 
     assert!(query_charset_ranges(&spec, '好').is_empty());
@@ -163,6 +167,7 @@ fn query_charset_ranges_do_not_treat_repertory_metadata_as_glyph_coverage() {
 fn query_charset_ranges_skip_generic_gnu_registries() {
     for registry in ["ascii-0", "iso10646-1", "unicode-bmp"] {
         let spec = StoredFontSpec {
+            size: None,
             family: None,
             registry: Some(font_sym(registry)),
             lang: None,
@@ -171,6 +176,7 @@ fn query_charset_ranges_skip_generic_gnu_registries() {
             width: None,
             otf: None,
             definition: None,
+            ascii_match: Default::default(),
         };
         assert!(query_charset_ranges(&spec, '好').is_empty(), "{registry}");
     }
@@ -185,6 +191,7 @@ fn gb2312_registry_pattern() -> (
     Vec<(u32, u32)>,
 ) {
     let spec = StoredFontSpec {
+        size: None,
         family: None,
         registry: Some(font_sym("gb2312.1980-0")),
         lang: None,
@@ -193,6 +200,7 @@ fn gb2312_registry_pattern() -> (
         width: None,
         otf: None,
         definition: None,
+        ascii_match: Default::default(),
     };
     let representative = representative_char_for_spec(&spec);
     let ranges = query_charset_ranges(&spec, representative);
@@ -320,6 +328,7 @@ fn wildcard_match_handles_star_and_question() {
 #[test]
 fn registry_only_fontset_specs_try_requested_family_before_unspecified_fallback() {
     let spec = StoredFontSpec {
+        size: None,
         family: None,
         registry: Some(font_sym("gb2312.1980-0")),
         lang: None,
@@ -328,6 +337,7 @@ fn registry_only_fontset_specs_try_requested_family_before_unspecified_fallback(
         width: None,
         otf: None,
         definition: None,
+        ascii_match: Default::default(),
     };
     let config = native_fixture();
     let order = family_search_order(
@@ -342,6 +352,7 @@ fn registry_only_fontset_specs_try_requested_family_before_unspecified_fallback(
 #[test]
 fn constrained_fontset_specs_without_family_try_requested_family_first() {
     let spec = StoredFontSpec {
+        size: None,
         family: None,
         registry: None,
         lang: Some(font_sym("zh-cn")),
@@ -350,6 +361,7 @@ fn constrained_fontset_specs_without_family_try_requested_family_first() {
         width: None,
         otf: None,
         definition: None,
+        ascii_match: Default::default(),
     };
     let config = native_fixture();
     let order = family_search_order(
@@ -574,6 +586,7 @@ fn find_font_candidate_prefers_the_requested_family_over_an_earlier_fallback() {
         spacing: None,
     };
     let spec = StoredFontSpec {
+        size: None,
         family: Some(font_sym("Symbols Nerd Font Mono")),
         registry: None,
         lang: None,
@@ -582,6 +595,7 @@ fn find_font_candidate_prefers_the_requested_family_over_an_earlier_fallback() {
         width: None,
         otf: None,
         definition: None,
+        ascii_match: Default::default(),
     };
 
     let selected = select_find_font_candidate(
@@ -616,6 +630,7 @@ fn find_font_candidate_prefers_requested_width_over_candidate_order() {
         spacing: None,
     };
     let spec = StoredFontSpec {
+        size: None,
         family: Some(font_sym("Iosevka")),
         registry: None,
         lang: None,
@@ -624,6 +639,7 @@ fn find_font_candidate_prefers_requested_width_over_candidate_order() {
         width: Some(FontWidth::Normal),
         otf: None,
         definition: None,
+        ascii_match: Default::default(),
     };
 
     let selected = select_find_font_candidate(
