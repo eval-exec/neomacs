@@ -16,7 +16,7 @@ use crate::emacs_core::terminal::pure::{
     terminal_handle_value,
 };
 use neomacs_display_protocol::{GraphicalBackend, GraphicalDisplayIdentity, SelectionOwner};
-use neovm_eval::emacs_core::eval::{DisplayHost, GuiFrameHostRequest, PopupMenuRequest};
+use neovm_eval::emacs_core::eval::{DisplayHost, GuiFrameHostRequest};
 use neovm_value::error::EvalError;
 use neovm_value::intern::resolve_sym;
 use std::cell::RefCell;

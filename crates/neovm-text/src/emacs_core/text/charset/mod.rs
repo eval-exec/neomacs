@@ -24,8 +24,6 @@ use std::sync::{Arc, OnceLock, RwLock};
 mod prepared_mule;
 #[cfg(any(test, feature = "test-support"))]
 pub mod prepared_mule;
-#[cfg(test)]
-use prepared_mule::CharsetEncoder;
 pub(crate) use prepared_mule::EmacsMuleEncoder;
 
 #[cfg(test)]

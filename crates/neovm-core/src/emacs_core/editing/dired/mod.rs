@@ -14,7 +14,6 @@ use super::value::*;
 use crate::emacs_core::error::LispCondition;
 use crate::emacs_core::error::expect_args_range;
 use crate::heap_types::LispString;
-use neovm_edit::emacs_core::edit_host::EditHost;
 use neovm_value::system_vocab::errno::Errno;
 use std::collections::VecDeque;
 use std::fs;

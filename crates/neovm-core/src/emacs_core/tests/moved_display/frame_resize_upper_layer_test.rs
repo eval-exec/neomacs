@@ -1,7 +1,7 @@
 //! Frame-resize tests that need the core upper layers.
 //!
 //! Re-homed from neovm-display (display upper-layer re-home).
-use crate::window::{DisplayFrameExt, DisplayFrameManagerExt};
+use crate::window::DisplayFrameManagerExt;
 use neovm_display::test_utils::window_cmds_host::{
     RecordingDisplayHost, remapped_mono_font_metrics,
 };

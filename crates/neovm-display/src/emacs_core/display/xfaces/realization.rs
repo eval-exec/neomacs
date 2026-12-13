@@ -11,7 +11,6 @@ use strum::IntoEnumIterator;
 
 use crate::face::realization::FrameFaceRealizationCacheExt;
 pub(crate) use crate::face::realization::{BasicFace, FaceChangeScope};
-use neovm_edit::emacs_core::edit_host::EditHost;
 
 /// Consumed authority for the two recorded same-epoch definition installers.
 ///

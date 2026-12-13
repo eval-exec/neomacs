@@ -6,9 +6,11 @@
 //! Heap-object heads are copied into the heap root table when the payload
 //! becomes current. Immediate heads are not: they are not swept.
 
+#[cfg(test)]
+use super::publication::PublicationStatistics;
 use super::publication::{
     Commit, PayloadPlan, PublicationChange, PublicationError, PublicationLedger,
-    PublicationPayload, PublicationStatistics, PublicationView, RetainedBytes, RetentionLimits,
+    PublicationPayload, PublicationView, RetainedBytes, RetentionLimits,
 };
 use super::publication_roots::{PayloadRoots, PublisherId};
 use crate::intern::SymId;

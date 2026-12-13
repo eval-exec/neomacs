@@ -1,7 +1,5 @@
 use super::*;
 
-use neovm_edit::emacs_core::edit_host::EditHost;
-
 use crate::emacs_core::eval::Context;
 use neovm_value::value::Value;
 use neovm_value::value::list_to_vec;

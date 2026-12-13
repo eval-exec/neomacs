@@ -8883,7 +8883,7 @@ pub use specpdl::{CurrentBufferScope, ExcursionScope, RestrictionScope};
 mod builtin_vars;
 pub(crate) use builtin_vars::builtin_frontend_on;
 #[cfg(test)]
-pub(crate) use builtin_vars::{parse_builtin_frontend_knob, set_builtin_frontend_for_test};
+pub(crate) use builtin_vars::set_builtin_frontend_for_test;
 pub(crate) mod native_stack;
 #[cfg(unix)]
 pub use native_stack::raise_main_stack_rlimit;

@@ -43,7 +43,6 @@
 //!    emacs.c line ordering against the numbers screened from GNU's `main`.
 //!    An empty table fails that test rather than passing it vacuously.
 
-use neovm_edit::emacs_core::edit_host::EditHost;
 use neovm_eval::emacs_core::eval::Context;
 use neovm_value::value::Value;
 

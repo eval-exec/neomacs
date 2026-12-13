@@ -1,7 +1,6 @@
 //! resources_test tests re-homed to the core upper-layer harness.
 //!
 //! Re-homed from neovm-display (display upper-layer re-home).
-use crate::emacs_core::display::*;
 use neovm_value::value::Value;
 
 #[test]

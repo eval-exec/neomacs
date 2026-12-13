@@ -43,7 +43,7 @@ fn function(ops: Vec<Op>, constants: Vec<Value>, arity: usize) -> ByteCodeFuncti
 /// (lambda (n) (let ((i 0) (a 7)) (while (< i n)
 ///    (setq a (logand a (mod i 7)) i (1+ i))) a))
 fn intrinsic_loop() -> ByteCodeFunction {
-    let mut f = function(
+    let f = function(
         vec![
             Op::Constant(1),   // 0: i = 0            [n i]
             Op::Constant(2),   // 1: a = 7            [n i a]
@@ -111,7 +111,7 @@ fn run_osr_loop_head(context: &mut Context, source: Value, n: i64) -> Option<Nat
 ///    (green-shape-helper)
 ///    (setq a (logand a (mod i 7)) i (1+ i))) a))
 fn helper_loop() -> ByteCodeFunction {
-    let mut f = function(
+    let f = function(
         vec![
             Op::Constant(1),   // 0: i = 0            [n i]
             Op::Constant(2),   // 1: a = 7            [n i a]
@@ -482,7 +482,7 @@ fn hof_only_leaf_emits_no_release_revalidation() {
     // The row's callback shape, call-free by construction: (> x 750) is a
     // machine compare (fixnum feedback), never a call. Hot, or the HOF
     // front's v2_depths rejects it as cold.
-    let mut callback_fn = function(
+    let callback_fn = function(
         vec![
             Op::StackRef(0), // 0: x                  [x x]
             Op::Constant(0), // 1: 750                [x x 750]

@@ -26,7 +26,7 @@ pub use neovm_value::error::{
 use neovm_value::gc_trace::GcTrace;
 use neovm_value::heap_types::LispString;
 use neovm_value::tagged::transport::SharedRoot;
-use neovm_value::value::{Value, ValueKind, eq_value, list_to_vec};
+use neovm_value::value::{Value, eq_value, list_to_vec};
 
 const CONDITION_CASE_CONTINUATION_MARKER: &str = "neomacs--thread-condition-case-continuation";
 const SLEEP_BLOCKER_MARKER: &str = "sleep-for";
@@ -285,10 +285,12 @@ pub(crate) use opt_in::{
 #[doc(hidden)]
 pub use release_point::SimReleasePoint;
 
+#[cfg(test)]
+pub(crate) use neovm_value::heap_types::threading::MutexOwnership;
 pub(crate) use neovm_value::heap_types::threading::{
-    BlockedWait, CondVarId, CondVarPayload, HandlerList, JoinObservation, MutexId, MutexOwnership,
-    MutexPayload, MutexReference, RecursionDepth, RunState, StoredThreadEvent, ThreadChildren,
-    ThreadId, ThreadIds, ThreadNativeState, ThreadOutcome, ThreadPayload, ThreadPhase, WaitCondvar,
+    BlockedWait, CondVarId, CondVarPayload, HandlerList, JoinObservation, MutexId, MutexPayload,
+    MutexReference, RecursionDepth, RunState, StoredThreadEvent, ThreadChildren, ThreadId,
+    ThreadIds, ThreadNativeState, ThreadOutcome, ThreadPayload, ThreadPhase, WaitCondvar,
 };
 
 /// A validated object identity. This word is not a GC root by itself: Lisp

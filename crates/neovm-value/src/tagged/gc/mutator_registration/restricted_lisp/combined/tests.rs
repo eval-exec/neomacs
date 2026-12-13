@@ -1,7 +1,9 @@
 #![cfg(any(test, feature = "test-support"))]
 use super::*;
+#[cfg(test)]
+use crate::tagged::gc::GlobalError;
+use crate::tagged::gc::PlainSymbolBacking;
 use crate::tagged::gc::mutator_registration::EraKeeper;
-use crate::tagged::gc::{GlobalError, PlainSymbolBacking};
 use std::cell::RefCell;
 use std::rc::Rc;
 

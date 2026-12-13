@@ -11554,7 +11554,7 @@ mod tests {
         assert_eq!(Control::pick_service(&mut state), Some(NativeTurn::Pump));
         assert_eq!(state.services[&a].phase, ServicePhase::RealWait);
         assert!(
-            matches!(Control::choose_native_metadata(&mut state, NativePumpPurpose::Serving), NativePumpChoice::Native(NativeTurn::Service { key: key, tier: ServiceTier::Baton }) if key == b)
+            matches!(Control::choose_native_metadata(&mut state, NativePumpPurpose::Serving), NativePumpChoice::Native(NativeTurn::Service { key, tier: ServiceTier::Baton }) if key == b)
         );
         assert_eq!(state.services[&a].phase, ServicePhase::RealWait);
         assert_eq!(state.services[&b].phase, ServicePhase::Serving);

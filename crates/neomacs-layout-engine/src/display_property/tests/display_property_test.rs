@@ -4,7 +4,7 @@ use crate::display_item::{
 };
 use crate::display_property::DisplayPropertyObject;
 use neomacs_display_protocol::VideoId;
-use neovm_core::emacs_core::{Context, Value};
+use neovm_core::emacs_core::Value;
 
 #[test]
 fn rejected_nested_when_has_no_text_modifiers() {

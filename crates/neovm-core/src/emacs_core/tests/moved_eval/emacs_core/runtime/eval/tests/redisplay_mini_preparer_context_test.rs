@@ -1,6 +1,5 @@
 //! The installed frontend preparer must preserve GNU's mini-only callback
 //! context. The exclusive Context owns each scope; this adds no runtime cache.
-use crate::emacs_core::Context;
 use crate::emacs_core::eval::data::window_state::Window;
 use crate::emacs_core::eval::redisplay_hooks::RedisplayMiniGeometrySource;
 use crate::window::DisplayFrameManagerExt;

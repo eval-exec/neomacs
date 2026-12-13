@@ -9,7 +9,7 @@ use super::owner_steps::StepKey;
 use super::pump::FixtureSemanticEvent;
 use super::transport::{CancelReason, NativeOutcome};
 use super::*;
-use crate::emacs_core::eval::green::scheduler::{ThreadKey, Wait};
+use crate::emacs_core::eval::green::scheduler::ThreadKey;
 use crate::emacs_core::eval::green::switch::HostOwnerTurn;
 use crate::emacs_core::eval::main_job::{
     MainJobReply, MainJobRequest, MainJobTestProbe, MainJobTestReply,

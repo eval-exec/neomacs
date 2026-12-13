@@ -186,12 +186,11 @@
 //! skipped by an `if` inside the loop -- it cannot be built, so it cannot be
 //! in the population.
 
-use super::reap::{ChildOwnershipIo, ReapableChildIo};
+use super::reap::ChildOwnershipIo;
 use super::{
-    Process, ProcessId, ProcessManager, ProcessStatusSymbol, Value, process_effective_status,
+    Process, ProcessId, ProcessStatusSymbol, Value, process_effective_status,
     process_public_status_symbol,
 };
-use neovm_eval::emacs_core::eval::data::process_state::{StatusChangeSite, StatusChangeTicks};
 
 /// A process that GNU's SIGCHLD sweep may harvest.
 ///

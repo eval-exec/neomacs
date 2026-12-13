@@ -3239,7 +3239,7 @@ impl LayoutEngine {
 
         let PreparedFrameFonts {
             resolver: mut face_resolver,
-            default_metrics: mut default_metrics,
+            mut default_metrics,
             face_epoch,
         } = self.realize_frame_fonts(evaluator, frame_id, &font_inputs);
         let mut resolver_face_change_count = face_epoch.get();

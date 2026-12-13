@@ -15,7 +15,7 @@ use canonical_flag::CanonicalPublication;
 
 pub(in crate::intern) use canonical_flag::published;
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub(in crate::intern) use canonical_flag::publication_sections_opened_for_test;
 
 /// Slot bit for [`super::SymbolSlot`].

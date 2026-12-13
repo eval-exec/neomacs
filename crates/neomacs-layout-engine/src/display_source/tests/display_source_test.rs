@@ -1422,7 +1422,7 @@ fn string_visibility_capture_rejects_retired_scope() {
         StringSourceRootScope::Rooted(evaluator.owned_root_retainer())
     };
     let mut evaluator = neovm_core::emacs_core::eval_hook_installers::new_context();
-    let mut buffers = evaluator.buffer_manager_mut();
+    let buffers = evaluator.buffer_manager_mut();
     let buffer = buffers.current_buffer_mut().unwrap();
     buffer.set_buffer_local(
         "buffer-invisibility-spec",

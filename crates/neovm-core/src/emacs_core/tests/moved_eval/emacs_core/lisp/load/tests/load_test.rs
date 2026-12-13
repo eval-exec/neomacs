@@ -5,19 +5,16 @@ use crate::emacs_core::load_boot::{
     create_bootstrap_evaluator, create_bootstrap_evaluator_cached,
     create_bootstrap_evaluator_cached_at_path, create_bootstrap_evaluator_cached_with_features,
     create_bootstrap_evaluator_with_features, create_runtime_startup_evaluator_at_path,
-    load_from_dump, load_runtime_image_with_features,
-    load_runtime_image_with_features_for_executable,
+    load_runtime_image_with_features, load_runtime_image_with_features_for_executable,
 };
 use crate::emacs_core::print::map_flow;
 use crate::host_input::HostInputPublisher;
-use crate::test_utils::*;
-use crate::window::{DisplayFrameExt, DisplayFrameManagerExt};
-use neovm_edit::emacs_core::edit_host::EditHost;
+use crate::window::DisplayFrameManagerExt;
 use neovm_eval::test_support::authority::{
     create_thread_for_test, feature_insert_for_test, loads_in_progress_push_for_test,
     require_stack_push_for_test,
 };
-use neovm_value::error::{EvalError, Flow, FlowRef, FlowResultExt as _};
+use neovm_value::error::{EvalError, FlowRef, FlowResultExt as _};
 use neovm_value::runtime_root::{
     compile_time_project_root, is_runtime_root, runtime_project_root,
     runtime_project_root_from_paths, runtime_root_candidates,
@@ -17293,51 +17290,55 @@ const DUMP_ENOSPC_SETUP_FAILED: &str = "DUMP_ENOSPC_SETUP_FAILED";
 /// between fork and exec: no allocation and no std I/O locks.
 #[cfg(target_os = "linux")]
 unsafe fn preexec_write_file(path: &std::ffi::CStr, bytes: &[u8]) -> bool {
-    let fd = libc::open(path.as_ptr(), libc::O_WRONLY);
-    if fd < 0 {
-        return false;
-    }
-    let mut written = 0;
-    while written < bytes.len() {
-        let n = libc::write(fd, bytes[written..].as_ptr().cast(), bytes.len() - written);
-        if n <= 0 {
-            libc::close(fd);
+    unsafe {
+        let fd = libc::open(path.as_ptr(), libc::O_WRONLY);
+        if fd < 0 {
             return false;
         }
-        written += n as usize;
+        let mut written = 0;
+        while written < bytes.len() {
+            let n = libc::write(fd, bytes[written..].as_ptr().cast(), bytes.len() - written);
+            if n <= 0 {
+                libc::close(fd);
+                return false;
+            }
+            written += n as usize;
+        }
+        libc::close(fd);
+        true
     }
-    libc::close(fd);
-    true
 }
 
 /// Write a `0 <id> 1\n` id map with raw syscalls (no allocation).
 #[cfg(target_os = "linux")]
 unsafe fn preexec_write_id(path: &std::ffi::CStr, id: u32) -> bool {
-    let mut buffer = [0u8; 24];
-    buffer[0] = b'0';
-    buffer[1] = b' ';
-    let mut len = 2;
-    let mut digits = [0u8; 10];
-    let mut count = 0;
-    let mut value = id;
-    loop {
-        digits[count] = b'0' + (value % 10) as u8;
-        count += 1;
-        value /= 10;
-        if value == 0 {
-            break;
+    unsafe {
+        let mut buffer = [0u8; 24];
+        buffer[0] = b'0';
+        buffer[1] = b' ';
+        let mut len = 2;
+        let mut digits = [0u8; 10];
+        let mut count = 0;
+        let mut value = id;
+        loop {
+            digits[count] = b'0' + (value % 10) as u8;
+            count += 1;
+            value /= 10;
+            if value == 0 {
+                break;
+            }
         }
+        while count > 0 {
+            count -= 1;
+            buffer[len] = digits[count];
+            len += 1;
+        }
+        buffer[len] = b' ';
+        buffer[len + 1] = b'1';
+        buffer[len + 2] = b'\n';
+        len += 3;
+        preexec_write_file(path, &buffer[..len])
     }
-    while count > 0 {
-        count -= 1;
-        buffer[len] = digits[count];
-        len += 1;
-    }
-    buffer[len] = b' ';
-    buffer[len + 1] = b'1';
-    buffer[len + 2] = b'\n';
-    len += 3;
-    preexec_write_file(path, &buffer[..len])
 }
 
 /// Map the caller's uid/gid to root in a fresh user namespace with a fresh

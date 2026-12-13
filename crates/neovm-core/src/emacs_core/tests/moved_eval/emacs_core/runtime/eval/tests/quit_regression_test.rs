@@ -16,10 +16,8 @@
 //!    arrives while an `unwind-protect` CLEANUP clause is running
 //!    must not interrupt cleanup. Mirrors GNU `eval.c:3909,3927-3928`.
 
-use crate::emacs_core::eval::Context;
 use crate::test_utils::runtime_startup_context;
 use neovm_display::window::DisplayFrameManagerExt;
-use neovm_eval::emacs_core::data::test_support::default_value_by_id;
 use neovm_value::error::FlowResultExt;
 use neovm_value::value::Value;
 

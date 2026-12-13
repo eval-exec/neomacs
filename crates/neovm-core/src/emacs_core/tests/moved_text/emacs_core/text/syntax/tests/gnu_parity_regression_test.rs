@@ -13,9 +13,6 @@
 //! (builtins + buffer-manager helpers) that survive the refactor.
 use neovm_value::intern::intern;
 
-use std::collections::HashMap;
-use std::fmt;
-
 use crate::emacs_core::eval::Context;
 
 use neovm_edit::buffer::BufferId;

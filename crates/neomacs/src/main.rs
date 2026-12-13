@@ -8000,7 +8000,7 @@ fn publish_gui_frame(
         // matrix this layout just built and the frame is redisplayed (up to
         // `MAX_HSCROLL_RETRIES`, xdisp.c:17344) while a window's hscroll
         // changes.
-        let mut prepared = frame_layout::lay_out_with_hscroll_retry(
+        let prepared = frame_layout::lay_out_with_hscroll_retry(
             evaluator,
             |evaluator| {
                 frame_layout::layout_frame_display_state(

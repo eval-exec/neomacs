@@ -15,8 +15,6 @@
 use super::regex::MatchGroup;
 use neovm_edit::buffer::{CharLen, CharPos0, EmacsBytePos};
 use neovm_value::error::LispCondition;
-#[cfg(test)]
-use neovm_value::error::expect_args_range;
 use neovm_value::error::{EvalResult, Flow, signal};
 use neovm_value::error::{expect_args, expect_fixnum};
 use neovm_value::value::ValueKind;

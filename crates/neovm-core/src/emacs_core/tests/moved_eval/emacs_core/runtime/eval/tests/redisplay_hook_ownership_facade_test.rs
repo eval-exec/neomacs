@@ -382,7 +382,7 @@ fn prepared_mini_resize_refuses_an_ordinary_window_before_lisp_staging() {
 #[test]
 fn hidden_pending_scope_some_allows_gnu_idle_skip_while_visible_buffer_runs_layout() {
     use crate::window::FrameVisibility;
-    use neovm_edit::emacs_core::display_metrics::Rect;
+
     use std::cell::Cell;
     use std::rc::Rc;
 

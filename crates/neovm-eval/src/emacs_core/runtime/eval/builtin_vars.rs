@@ -21,9 +21,7 @@ use super::var_fast::CachedVarReadTier;
 
 pub(crate) use neovm_value::builtin_frontend::builtin_frontend_on;
 #[cfg(test)]
-pub(crate) use neovm_value::builtin_frontend::{
-    parse_builtin_frontend_knob, set_builtin_frontend_for_test,
-};
+pub(crate) use neovm_value::builtin_frontend::set_builtin_frontend_for_test;
 
 use super::*;
 use neovm_value::symbol::ValueCell;

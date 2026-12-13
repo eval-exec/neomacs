@@ -553,11 +553,20 @@ impl QuitPendingProtocol {
                     claim = QuitClaim::None;
                     return None;
                 }
-                let mut cur_fqc = force_quit_of(word);
-                #[cfg(test)]
-                if use_split_mutation {
-                    cur_fqc = self.split_fqc.load(Ordering::Acquire);
-                }
+                let cur_fqc = {
+                    #[cfg(test)]
+                    {
+                        if use_split_mutation {
+                            self.split_fqc.load(Ordering::Acquire)
+                        } else {
+                            force_quit_of(word)
+                        }
+                    }
+                    #[cfg(not(test))]
+                    {
+                        force_quit_of(word)
+                    }
+                };
                 match decide_pending_quit(owned, poll, cur_fqc, tty_escape) {
                     QuitPollDecision::Continue => {
                         taken = 0;
@@ -571,12 +580,14 @@ impl QuitPendingProtocol {
                     }
                     QuitPollDecision::DrainAndSignal => {}
                 }
-                let (to_take, mut next_fqc) =
+                let (to_take, next_fqc) =
                     claim_take_and_next_force_quit(owned, poll, cur_fqc, tty_escape);
                 #[cfg(test)]
-                if use_split_mutation {
-                    next_fqc = force_quit_of(word);
-                }
+                let next_fqc = if use_split_mutation {
+                    force_quit_of(word)
+                } else {
+                    next_fqc
+                };
                 taken = to_take;
                 claim = if poll.inhibit_quit {
                     QuitClaim::ForceQuit { presses: to_take }

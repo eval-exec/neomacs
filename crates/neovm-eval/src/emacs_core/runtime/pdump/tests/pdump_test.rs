@@ -1,6 +1,5 @@
 use super::*;
 use crate::emacs_core::bytecode::chunk::{ByteCodeFunction, GnuByteOffsetMapEntry};
-use crate::emacs_core::bytecode::function_slots::FunctionParamsExt as _;
 use crate::emacs_core::bytecode::opcode::Op;
 use crate::emacs_core::bytecode::value_api::TaggedValueBytecodeExt;
 use crate::emacs_core::eval::subr_abi::SubrValueExt;
@@ -11,12 +10,9 @@ fn test_ob() -> neovm_value::symbol::Obarray {
 use crate::emacs_core::format_eval_result;
 use crate::emacs_core::pdump::types::{DumpByteCodeInstructions, DumpHeapObject, DumpSymId};
 use neovm_edit::emacs_core::mode::{FontLockDefaults, FontLockKeyword, MajorMode};
-use neovm_value::heap_types::{LispString, OverlayDataInit};
+use neovm_value::heap_types::LispString;
 use neovm_value::intern::intern;
-use neovm_value::value::{
-    LambdaParams, StringTextPropertyRun, Value, get_string_text_properties_for_value, list_to_vec,
-    set_string_text_properties_for_value,
-};
+use neovm_value::value::{LambdaParams, Value};
 
 #[test]
 fn file_pdump_object_descriptors_stay_sparse() {

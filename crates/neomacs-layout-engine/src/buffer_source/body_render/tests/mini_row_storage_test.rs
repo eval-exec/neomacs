@@ -7,7 +7,7 @@ use crate::types::{DisplayLineNumbersMode, WindowKind, WindowSourceExtent};
 use crate::window_layout::{WindowChromeMetrics, WindowDividerLayout, WindowLayoutBox};
 use neomacs_display_protocol::types::Rect;
 use neovm_core::buffer::{Buffer, BufferId};
-use neovm_core::emacs_core::{Context, Value};
+use neovm_core::emacs_core::Value;
 use neovm_core::face::FaceTable;
 
 fn window_params() -> WindowParams {

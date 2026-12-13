@@ -12,13 +12,11 @@
 
 use crate::emacs_core::error::LispCondition;
 use crate::emacs_core::error::{expect_args, expect_max_args, expect_min_args};
-use std::collections::HashMap;
 
 use super::error::{EvalResult, Flow, signal};
 use super::intern::resolve_sym;
 use super::value::{Value, ValueKind};
 use crate::emacs_core::eval::data::register::RegisterContent;
-use crate::gc_trace::GcTrace;
 use crate::heap_types::LispString;
 use crate::tagged::header::VecLikeType;
 

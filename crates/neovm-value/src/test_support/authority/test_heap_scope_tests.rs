@@ -75,7 +75,6 @@ fn allocation_inside_the_scope_lands_in_the_scope_heap() {
         Some(id),
         "the allocation ran on the scope's heap"
     );
-    drop(value);
     drop(scope);
     assert_eq!(current_tagged_heap_identity(), before);
 }

@@ -33,7 +33,6 @@ use neovm_value::display_vocab::{
 use neovm_value::heap_types::LispString;
 use neovm_value::intern::{SymId, resolve_sym};
 use neovm_value::value::{Value, ValueKind};
-use std::sync::Arc;
 
 use super::fontset_state::StoredFontSize;
 

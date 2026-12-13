@@ -4,7 +4,7 @@
 //! thread and restores its prior policy without changing process environment.
 use super::super::{LayoutEngine, LayoutPurpose};
 use neovm_core::buffer::{EmacsBytePos, EmacsByteRange, LispCharPos1};
-use neovm_core::emacs_core::{Context, Value};
+use neovm_core::emacs_core::Value;
 use neovm_core::heap_types::LispString;
 use neovm_core::window::DisplayFrameExt;
 use neovm_core::window::DisplayFrameManagerExt;

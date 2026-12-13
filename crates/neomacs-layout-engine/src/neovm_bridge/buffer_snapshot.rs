@@ -691,7 +691,6 @@ fn capture_layout_category_symbol_plists_at_position<O: OverlayRead + ?Sized>(
 #[cfg(test)]
 mod category_capture_tests {
     use super::*;
-    use neovm_core::emacs_core::eval::Context;
     use neovm_core::tagged::collection_reads::capture;
 
     #[test]

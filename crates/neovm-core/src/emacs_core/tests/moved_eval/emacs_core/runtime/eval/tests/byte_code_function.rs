@@ -1,5 +1,5 @@
 //! GNU byte-code is an ordinary redefinable function whose arguments evaluate.
-use crate::emacs_core::{eval::Context, print::print_value};
+use crate::emacs_core::print::print_value;
 
 #[test]
 fn p6_byte_code_evaluates_its_string_and_depth_arguments() {

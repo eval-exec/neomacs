@@ -72,9 +72,10 @@ mod window_events;
 mod x11_monitors;
 
 pub use crate::window_identity::WindowIdentity;
+#[cfg(test)]
+pub(crate) use bootstrap::RenderExitCancellation;
 #[cfg(feature = "neo-term")]
 pub use bootstrap::run_render_loop_current_thread_with_terminals;
-pub(crate) use bootstrap::{RenderExitCancellation, retire_render_command_obligations};
 pub use bootstrap::{build_render_event_loop, run_render_loop, run_render_loop_current_thread};
 pub use gpu_startup::{
     GpuStartupError, GpuStartupKind, ProbedLoader, StartupOs, StartupWorkerPhase,

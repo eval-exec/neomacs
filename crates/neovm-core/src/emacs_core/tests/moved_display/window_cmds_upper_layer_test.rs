@@ -2,15 +2,13 @@
 //!
 //! Re-homed from neovm-display (display upper-layer re-home): these tests
 //! need the core upper layers that the display unit runtime refuses.
+use crate::window::DisplayFrameManagerExt;
 use crate::window::display::WindowDisplayContextExt;
-use crate::window::{DisplayFrameExt, DisplayFrameManagerExt};
 use neovm_display::test_utils::window_cmds_host::{RecordingDisplayHost, resolved_frame_font};
 use neovm_edit::buffer::{EmacsBytePos, LispCharPos1};
 use neovm_eval::emacs_core::eval::Context;
-use neovm_eval::emacs_core::eval::data::minibuffer_entry::MinibufferManagerExt;
-use neovm_eval::emacs_core::eval::{FontPxProbeResult, GuiFrameHostSize, ResolvedFrameFont};
+use neovm_eval::emacs_core::eval::FontPxProbeResult;
 use neovm_eval::emacs_core::print::format_eval_result;
-use neovm_value::error::FlowResultExt as _;
 use neovm_value::value::Value;
 
 use neovm_display::test_support::authority::{

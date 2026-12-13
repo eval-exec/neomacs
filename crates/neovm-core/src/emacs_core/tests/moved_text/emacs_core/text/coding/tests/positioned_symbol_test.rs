@@ -1,8 +1,6 @@
 use super::*;
 use neovm_value::intern::intern;
 
-use neovm_edit::emacs_core::edit_host::EditVariableRead;
-
 use neovm_eval::emacs_core::eval::Context;
 use neovm_value::error::EvalResult;
 use neovm_value::tagged::value::SymbolMode;

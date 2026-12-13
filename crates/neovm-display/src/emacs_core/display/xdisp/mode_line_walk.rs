@@ -3,7 +3,6 @@
 use super::mode_line_string::{ElementDepth, Risk};
 use super::mode_line_target::{DisplayTarget, TargetPolicy};
 use super::*;
-use neovm_edit::emacs_core::edit_host::EditHost;
 use neovm_eval::emacs_core::eval::Context;
 
 #[derive(Clone, Copy, PartialEq, Eq)]

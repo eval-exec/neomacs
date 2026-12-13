@@ -36,8 +36,6 @@ pub use era::WorldEra;
 pub(crate) use era::WorldProofEra;
 #[cfg(test)]
 pub(crate) use era::WorldProofEraExt;
-#[cfg(test)]
-pub(crate) use era::WorldProofEraFinishFailure;
 pub(crate) use era::prepare_keeper_backing;
 mod era_world_loan;
 mod function_write_hooks;

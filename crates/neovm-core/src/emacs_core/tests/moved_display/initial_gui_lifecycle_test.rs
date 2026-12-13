@@ -11,7 +11,7 @@
 //! `neovm_eval::emacs_core::eval::protocol` path for
 //! `InitialGuiFrameDefaults`).
 
-use crate::window::{DisplayFrameExt, DisplayFrameManagerExt};
+use crate::window::DisplayFrameManagerExt;
 use crate::window::{FrameId, FrameVisibility};
 use neomacs_display_protocol::{GraphicalBackend, GraphicalDisplayIdentity};
 use neovm_eval::emacs_core::eval::protocol::InitialGuiFrameDefaults;

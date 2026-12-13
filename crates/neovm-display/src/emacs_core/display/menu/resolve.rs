@@ -3,7 +3,6 @@ use super::{MenuRoots, separators, shortcuts};
 use neomacs_display_protocol::menu::{
     MenuAvailability, MenuCheckState, MenuIndicator, MenuItemKind,
 };
-use neovm_edit::emacs_core::edit_host::EditHost;
 use neovm_eval::emacs_core::eval::Context;
 use neovm_eval::emacs_core::eval::PopupMenuEntry;
 use neovm_eval::emacs_core::eval::keymap_lookup::{

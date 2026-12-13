@@ -1,6 +1,5 @@
 //! #398: named frontend input must remain a bindable Lisp event.
 
-use crate::emacs_core::eval::*;
 use crate::host_input::HostInputPublisher;
 use crate::keyboard::{
     FrontendKey, RENDER_CTRL_MASK, RENDER_SHIFT_MASK, render_key_transport_to_input_event,

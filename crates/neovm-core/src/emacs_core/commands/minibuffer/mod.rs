@@ -34,7 +34,6 @@ use super::intern::resolve_sym;
 use super::reader::KeyboardInputRuntime;
 use super::textprop::StickinessProperty;
 use super::value::{Value, ValueKind, VecLikeType};
-use neovm_edit::emacs_core::edit_host::EditHost;
 
 // ---------------------------------------------------------------------------
 // Argument helpers (local copies, same pattern as builtins.rs / builtins_extra.rs)
@@ -158,14 +157,13 @@ pub use crate::emacs_core::eval::data::minibuffer::{
     MinibufferState,
 };
 
+#[cfg(test)]
+pub(crate) use crate::emacs_core::eval::data::minibuffer_entry::lisp_string_chars;
 pub use crate::emacs_core::eval::data::minibuffer_entry::{
     CompletionResult, CompletionTableExt, MinibufferManagerExt, MinibufferStateExt,
 };
 pub(crate) use crate::emacs_core::eval::data::minibuffer_entry::{
     MinibufferEntryRejection, MinibufferInitialContents, RecursiveMinibufferPolicy,
-};
-pub(crate) use crate::emacs_core::eval::data::minibuffer_entry::{
-    completion_char_codes, completion_fold_char, lisp_string_chars,
 };
 
 static_assertions::assert_eq_size!(CompletionDirectory, LispString);

@@ -1,5 +1,4 @@
 use crate::emacs_core::Context;
-use crate::emacs_core::eval::redisplay_hooks::*;
 use crate::emacs_core::eval::*;
 use crate::window::DisplayFrameManagerExt;
 use neovm_value::display_vocab::FrameId;

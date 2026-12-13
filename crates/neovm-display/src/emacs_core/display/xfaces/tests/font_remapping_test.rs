@@ -1,6 +1,4 @@
-use neovm_eval::emacs_core::eval::{
-    Context, DisplayHost, FontPxProbeResult, GuiFrameHostRequest, ResolvedFontMatch,
-};
+use neovm_eval::emacs_core::eval::Context;
 
 /// Harness-bound wrapper over the shared upper-layer helper (one home:
 /// display test_utils); display tests keep their unit-runtime Context.

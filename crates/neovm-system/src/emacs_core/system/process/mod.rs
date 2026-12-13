@@ -22,10 +22,8 @@
 use crate::emacs_core::callproc::{ChildStdio, SpawnedChild};
 use neovm_value::error::LispCondition;
 use neovm_value::error::{expect_args, expect_min_args};
-use num_enum::IntoPrimitive;
 use socket2::{Domain, Protocol, SockAddr, SockRef, Socket, Type};
-use std::collections::HashMap;
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsString;
 use std::io::{Read as IoRead, Write as IoWrite};
 use std::net::{
     IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpListener, TcpStream, UdpSocket,
@@ -44,7 +42,7 @@ use strum::{EnumString, IntoStaticStr};
 
 use super::tls::{
     RustlsBackend, TlsBackendError, TlsClientBackend, TlsClientParameters, TlsHandshakeInterest,
-    TlsHandshakeProgress, TlsStream, TlsStreamIo, gnutls_close_notify_result_value,
+    TlsHandshakeProgress, TlsStreamIo, gnutls_close_notify_result_value,
     gnutls_peer_status_to_value, parse_gnutls_boot_parameters,
 };
 use super::wait::ProcessOutputWaitOutcome;
@@ -68,7 +66,7 @@ pub(crate) mod pty_output;
 /// GNU `status_notify`'s "retire, then run the sentinel" ordering, as a type.
 /// See `process/status_notify.rs`.
 mod status_notify;
-pub(crate) use reap::{ChildOwnershipIo, ReapableChildIo};
+pub(crate) use reap::ChildOwnershipIo;
 use status_notify::ProcessStatusNotification;
 
 /// GNU `handle_child_signal`'s ASYNCHRONOUS child-status recording
@@ -337,10 +335,9 @@ use neovm_edit::buffer::{
 };
 use neovm_eval::emacs_core::threads::ThreadManager;
 use neovm_value::error::{EvalResult, Flow, signal};
-use neovm_value::gc_trace::GcTrace;
 use neovm_value::heap_types::LispString;
-use neovm_value::intern::{intern, resolve_sym};
-use neovm_value::value::{Value, ValueKind, VecLikeType, equal_value, list_to_vec};
+use neovm_value::intern::resolve_sym;
+use neovm_value::value::{Value, ValueKind, VecLikeType, list_to_vec};
 
 // ---------------------------------------------------------------------------
 // Tests

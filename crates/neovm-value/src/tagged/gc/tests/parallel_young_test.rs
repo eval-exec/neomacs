@@ -1,4 +1,5 @@
 //! Real allocator carves with a legacy and a separately published young ID.
+#[cfg(test)]
 use super::super::scan_contract::SingleMutatorWorld;
 use super::*;
 

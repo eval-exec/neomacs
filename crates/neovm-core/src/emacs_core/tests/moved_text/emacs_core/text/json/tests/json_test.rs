@@ -1,7 +1,5 @@
 use super::*;
 
-use neovm_text::emacs_core::text_host::TextHost;
-
 use neovm_value::value::Value;
 
 use neovm_value::error::{FlowKind, FlowResultExt as _};

@@ -7,7 +7,6 @@
 //! complete shape — symbol, action, strerror, names — is checked, matching
 //! GNU Emacs `--batch` output exactly (re-verified against the system Emacs).
 
-use neovm_eval::emacs_core::eval::Context;
 use neovm_system::emacs_core::fileio::*;
 use neovm_value::error::Flow;
 use neovm_value::error::FlowKind;

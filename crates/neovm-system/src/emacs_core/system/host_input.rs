@@ -7,7 +7,6 @@
 //! `crate::emacs_core::host_input` re-exports this module and its receiver, so the facade
 //! paths used by crates/neomacs stay valid.
 
-use crate::emacs_core::process::SystemProcessExt;
 use crossbeam_channel::{Receiver, Sender};
 use neovm_eval::emacs_core::eval::Context;
 use neovm_eval::emacs_core::eval::data::process_state::WaitNotifier;

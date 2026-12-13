@@ -642,8 +642,7 @@ fn garbage_collect_cons_row_reports_live_cells() {
     };
     let before = row_used();
     let allocated_before = Value::memory_use_counts_snapshot()[0];
-    let unreachable = Value::cons(Value::fixnum(1), Value::NIL);
-    drop(unreachable);
+    let _unreachable = Value::cons(Value::fixnum(1), Value::NIL);
     unsafe {
         neovm_value::tagged::gc::with_tagged_heap(|heap| {
             heap.request_gc_object_counts();

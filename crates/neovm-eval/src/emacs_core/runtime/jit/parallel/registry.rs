@@ -544,15 +544,14 @@ impl RegistryState {
     }
 
     fn live_stack_count(&self) -> usize {
-        let mut count = self.live_on_stopped_stacks.len();
+        let count = self.live_on_stopped_stacks.len();
         #[cfg(test)]
-        {
-            for (&id, &n) in &self.test_stack_pins {
-                if n > 0 && !self.live_on_stopped_stacks.contains(&id) {
-                    count += 1;
-                }
-            }
-        }
+        let count = count
+            + self
+                .test_stack_pins
+                .iter()
+                .filter(|&(&id, &n)| n > 0 && !self.live_on_stopped_stacks.contains(&id))
+                .count();
         count
     }
 

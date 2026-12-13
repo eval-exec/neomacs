@@ -1,7 +1,6 @@
 use super::*;
 
 use neovm_text::emacs_core::charset::prepared_mule::CharsetEncoder;
-use neovm_text::emacs_core::text_host::TextHost;
 
 use neovm_value::value::Value;
 use neovm_value::value::list_length;

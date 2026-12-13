@@ -8,8 +8,8 @@ use crate::display_source::{
 use crate::display_source_resolver::DisplaySourceFaceBasis;
 use crate::neovm_bridge::FaceResolver;
 use crate::string_property_snapshot::StringSourceRootScope;
+use neovm_core::emacs_core::Value;
 use neovm_core::emacs_core::value::StringTextPropertyRun;
-use neovm_core::emacs_core::{Context, Value};
 use neovm_core::face::FaceTable;
 
 fn item(ch: char) -> DisplayItem {

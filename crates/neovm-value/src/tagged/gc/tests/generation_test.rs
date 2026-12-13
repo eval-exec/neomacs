@@ -112,7 +112,7 @@ fn the_first_partition_cycle_reserves_permanence_for_image_residents() {
     }
     // Drop every root: the next full collection reclaims the runtime
     // survivors and the young vector; image residents stay forever.
-    drop(root2);
+    let _ = root2;
     heap.collect_rooted(std::iter::empty());
     for &value in &residents {
         assert!(heap.owns_heap_value_for_test(value), "{value:?}");

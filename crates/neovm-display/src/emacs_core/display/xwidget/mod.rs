@@ -79,7 +79,6 @@ impl XwidgetFrontendEffect {
     }
 }
 
-use neovm_edit::emacs_core::edit_host::EditHost;
 pub(crate) use neovm_eval::emacs_core::eval::data::xwidget::XwidgetState;
 
 /// Display-side xwidget behaviour: interpreting frontend events binds the

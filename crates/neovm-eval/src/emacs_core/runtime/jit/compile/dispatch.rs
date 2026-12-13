@@ -2787,7 +2787,7 @@ pub(crate) unsafe extern "C" fn neovm_jit_leaf_signal_frame(
         unsafe {
             ctx.push_backtrace_frame_from_native_args(
                 // SAFETY: round-trip of interned ids stored in dispatch descriptors (peer seal N8).
-                Value::from_sym_id({ SymId::from_raw(sym as u32) }),
+                Value::from_sym_id(SymId::from_raw(sym as u32)),
                 args_ptr,
                 nargs as usize,
             )

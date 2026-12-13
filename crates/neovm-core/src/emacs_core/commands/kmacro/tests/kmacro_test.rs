@@ -284,7 +284,6 @@ fn format_counter_unknown_format() {
 #[test]
 fn test_start_and_end_macro() {
     crate::test_utils::init_test_tracing();
-    use super::super::eval::Context;
 
     let mut eval = crate::test_utils::new_context();
 
@@ -328,7 +327,6 @@ fn test_start_and_end_macro() {
 #[test]
 fn test_start_kbd_macro_builtin_contract() {
     crate::test_utils::init_test_tracing();
-    use super::super::eval::Context;
 
     let mut eval = crate::test_utils::new_context();
 
@@ -373,7 +371,6 @@ fn test_start_kbd_macro_builtin_contract() {
 #[test]
 fn test_start_with_append() {
     crate::test_utils::init_test_tracing();
-    use super::super::eval::Context;
 
     let mut eval = crate::test_utils::new_context();
 
@@ -402,7 +399,6 @@ fn test_start_with_append() {
 #[test]
 fn test_start_with_append_reexecutes_last_macro_when_no_exec_is_nil() {
     crate::test_utils::init_test_tracing();
-    use super::super::eval::Context;
 
     let mut eval = crate::test_utils::new_context();
     let _ = eval.eval_str_each(
@@ -459,7 +455,6 @@ fn test_start_with_append_reexecutes_last_macro_when_no_exec_is_nil() {
 #[test]
 fn test_start_with_append_real_key_macro_reexecutes_via_command_loop_and_marks_append() {
     crate::test_utils::init_test_tracing();
-    use super::super::eval::Context;
 
     let mut eval = crate::test_utils::new_context();
     let _ = eval.eval_str_each(
@@ -502,7 +497,6 @@ fn test_start_with_append_real_key_macro_reexecutes_via_command_loop_and_marks_a
 #[test]
 fn test_start_with_append_no_exec_skips_reexecution() {
     crate::test_utils::init_test_tracing();
-    use super::super::eval::Context;
 
     let mut eval = crate::test_utils::new_context();
     let _ = eval.eval_str_each(
@@ -531,7 +525,6 @@ fn test_start_with_append_no_exec_skips_reexecution() {
 #[test]
 fn test_call_last_macro_no_macro() {
     crate::test_utils::init_test_tracing();
-    use super::super::eval::Context;
 
     let mut eval = crate::test_utils::new_context();
 
@@ -543,7 +536,6 @@ fn test_call_last_macro_no_macro() {
 #[test]
 fn test_store_event_wrong_args() {
     crate::test_utils::init_test_tracing();
-    use super::super::eval::Context;
 
     let mut eval = crate::test_utils::new_context();
 
@@ -555,7 +547,6 @@ fn test_store_event_wrong_args() {
 #[test]
 fn test_execute_kbd_macro_restores_outer_execution_state() {
     crate::test_utils::init_test_tracing();
-    use super::super::eval::Context;
 
     let mut eval = crate::test_utils::new_context();
     let outer = vec![Value::char('o'), Value::char('u')];
@@ -889,7 +880,6 @@ fn test_execute_kbd_macro_named_symbol_uses_function_indirection_chain() {
 #[test]
 fn test_call_last_kbd_macro_raw_prefix_repeats_real_key_macro() {
     crate::test_utils::init_test_tracing();
-    use super::super::eval::Context;
 
     let mut eval = crate::test_utils::new_context();
     let _ = eval.eval_str_each(
@@ -961,7 +951,6 @@ fn test_call_last_kbd_macro_symbol_events_use_command_loop_dispatch() {
 #[test]
 fn test_execute_kbd_macro_zero_count_uses_loopfunc_for_real_key_macro() {
     crate::test_utils::init_test_tracing();
-    use super::super::eval::Context;
 
     let mut eval = crate::test_utils::new_context();
     let _ = eval.eval_str_each(
@@ -1006,7 +995,6 @@ fn test_execute_kbd_macro_zero_count_uses_loopfunc_for_real_key_macro() {
 #[test]
 fn test_end_kbd_macro_repeat_executes_remaining_iterations() {
     crate::test_utils::init_test_tracing();
-    use super::super::eval::Context;
 
     let mut eval = crate::test_utils::new_context();
     let _ = eval.eval_str_each(
@@ -1146,7 +1134,6 @@ fn test_call_last_kbd_macro_preserves_gnu_real_this_command_shape() {
 #[test]
 fn test_last_kbd_macro_builtin() {
     crate::test_utils::init_test_tracing();
-    use super::super::eval::Context;
 
     let mut eval = crate::test_utils::new_context();
 
@@ -1192,7 +1179,6 @@ fn test_kmacro_p_builtin_subset() {
 #[test]
 fn test_kmacro_builtin_arity_contracts() {
     crate::test_utils::init_test_tracing();
-    use super::super::eval::Context;
 
     let mut eval = crate::test_utils::new_context();
 
@@ -1223,7 +1209,6 @@ fn test_kmacro_builtin_arity_contracts() {
 #[test]
 fn test_name_last_kbd_macro() {
     crate::test_utils::init_test_tracing();
-    use super::super::eval::Context;
 
     let mut eval = crate::test_utils::new_context();
 
@@ -1257,7 +1242,6 @@ fn test_name_last_kbd_macro() {
 #[test]
 fn test_name_last_kbd_macro_wrong_type() {
     crate::test_utils::init_test_tracing();
-    use super::super::eval::Context;
 
     let mut eval = crate::test_utils::new_context();
 

@@ -1,4 +1,3 @@
-use neovm_eval::emacs_core::eval::Context;
 use neovm_system::emacs_core::callproc::*;
 use neovm_value::heap_types::LispString;
 use neovm_value::value::Value;

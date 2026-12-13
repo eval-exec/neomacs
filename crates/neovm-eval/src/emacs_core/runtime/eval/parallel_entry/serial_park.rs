@@ -27,9 +27,9 @@ use super::keeper_custody::{CarriedRoots, ReturnedSerialTicket};
 use super::serial_ticket::{
     LocalSerialOwner, ReceiveReason, SerialDestination, StoppedSerialTicket, TicketIdentity,
 };
-use super::serial_turn::{
-    OwnerSerialState, ParkedTurn, SerialHost, SerialTurn, TicketOwner, TurnRefusal,
-};
+#[cfg(test)]
+use super::serial_turn::ParkedTurn;
+use super::serial_turn::{OwnerSerialState, SerialHost, SerialTurn, TicketOwner, TurnRefusal};
 use neovm_value::tagged::gc::HeapIdentity;
 use std::num::NonZeroU64;
 

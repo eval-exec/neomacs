@@ -5,7 +5,6 @@
 //! tests pin both install paths and the output contract of the installed
 //! algorithms.
 
-use crate::emacs_core::Context;
 use crate::emacs_core::print::print_value;
 use neovm_value::error::EvalError;
 use neovm_value::error::format_hook::eval_error_formatter_installed;

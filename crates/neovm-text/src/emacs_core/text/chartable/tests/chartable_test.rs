@@ -1,7 +1,5 @@
 use super::*;
 
-use neovm_value::intern::{intern, make_uninterned_symbol};
-
 #[test]
 fn maybe_unify_char_fixnum_returns_unified() {
     let val = Value::fixnum(0x4E2D);

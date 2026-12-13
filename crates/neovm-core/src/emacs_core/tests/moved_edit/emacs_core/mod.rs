@@ -1,4 +1,3 @@
-pub use neovm_edit::emacs_core::*;
 pub mod bookmark;
 pub mod buffer;
 pub mod editfns;

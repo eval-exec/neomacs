@@ -3,8 +3,6 @@
 //! Mirrors the existing TTY menu-bar walk, but produces GUI overlay
 //! payloads for the render thread from the active Lisp keymaps.
 
-use neovm_core::window::DisplayFrameExt;
-use neovm_core::window::DisplayFrameManagerExt;
 use std::path::{Component, Path, PathBuf};
 use std::str::FromStr;
 
@@ -22,6 +20,8 @@ use neovm_core::emacs_core::keymap::{
     KeymapMarker, MenuButtonKind, MenuItemProperty, list_keymap_for_each_binding,
 };
 use neovm_core::emacs_core::{Context, Value};
+#[cfg(test)]
+use neovm_core::window::DisplayFrameManagerExt;
 use neovm_core::window::FrameId;
 use strum::{EnumString, IntoStaticStr};
 

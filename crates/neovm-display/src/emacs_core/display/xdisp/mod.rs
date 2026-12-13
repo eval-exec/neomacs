@@ -120,7 +120,6 @@ use neovm_edit::buffer::{
 };
 use neovm_edit::emacs_core::buffer::resolve_buffer_designator_allow_nil_current_in_manager;
 use neovm_edit::emacs_core::display_metrics::MotionEngine;
-use neovm_edit::emacs_core::edit_host::EditHost;
 use neovm_eval::emacs_core::eval::data::display_spec;
 use neovm_eval::emacs_core::eval::data::xdisp_column_spec::note_column_spec_consumed;
 pub use neovm_eval::emacs_core::eval::data::xdisp_column_spec::{
@@ -130,13 +129,11 @@ use neovm_eval::emacs_core::eval::redisplay_hooks::{
     BufferContext, NamedHookCall, named_hook_value, safe_named_hook, window_buffer_id_in_state,
 };
 use neovm_eval::emacs_core::hook_runtime;
-use neovm_text::emacs_core::chartable::{make_char_table_value, make_char_table_with_extra_slots};
 use neovm_value::error::LispCondition;
 use neovm_value::error::{EvalResult, Flow, signal};
 use neovm_value::error::{expect_args, expect_args_range};
 use neovm_value::intern::WellKnown;
 use neovm_value::intern::intern;
-use neovm_value::symbol::LispVariableLocality;
 use neovm_value::value::*;
 use std::num::NonZeroUsize;
 use std::ops::ControlFlow;
@@ -4593,7 +4590,7 @@ fn render_mode_line_target<T: mode_line_walk::WalkPolicy>(
         request.target,
     );
     pctx.eval_policy = request.eval_policy;
-    let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
+    let (frames, buffers) = eval.frame_manager_and_buffer_view_mut();
     pctx.point
         .enter_context(frames, &buffers, request.point_selection);
     let mut rendered = ModeLineRendered::default();

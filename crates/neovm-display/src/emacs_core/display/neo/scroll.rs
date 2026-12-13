@@ -2,7 +2,7 @@
 //! Read-only: keymap filters, autoloads and arbitrary Lisp are never executed
 //! to speculate about an input. Unknown bindings retain ordinary delivery.
 
-use crate::window::DisplayFrameExt;
+#[cfg(test)]
 use crate::window::DisplayFrameManagerExt;
 use neovm_eval::emacs_core::eval::Context;
 use neovm_eval::emacs_core::eval::keymap_lookup::{

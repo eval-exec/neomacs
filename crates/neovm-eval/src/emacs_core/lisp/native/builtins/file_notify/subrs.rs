@@ -1,9 +1,9 @@
 //! Native Lisp declarations owned by the file-notification subsystem.
 
 use super::*;
-use crate::emacs_core::subr::{FixedMin1, FixedMin3};
 #[doc(hidden)]
-pub use crate::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
+pub use crate::emacs_core::subr::SubrSpec;
+use crate::emacs_core::subr::{FixedMin1, FixedMin3};
 
 crate::emacs_core::subr::define_subrs! {
     #[cfg(target_os = "linux")]

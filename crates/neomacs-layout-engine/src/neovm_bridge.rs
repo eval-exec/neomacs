@@ -111,13 +111,14 @@ use strum::{EnumString, IntoStaticStr, VariantArray};
 
 // Lazy native key identities only. Every query checks the registry epoch;
 // concurrent mutators share no property values, overlay order or Lisp roots.
+#[cfg(test)]
+use crate::fixed_symbols::X_CURSOR_FORE_PIXEL;
 use crate::fixed_symbols::{
     BAR as BAR_CURSOR_TYPE, CATEGORY as OVERLAY_CATEGORY_PROPERTY,
     DEFAULT_FACE as DEFAULT_FACE_NAME, DISPLAY as DISPLAY_TEXT_PROPERTY,
     FACE as OVERLAY_FACE_PROPERTY, FRINGE_INDICATOR_ALIST, INVISIBLE as INVISIBLE_TEXT_PROPERTY,
     MODE_LINE_IN_NON_SELECTED_WINDOWS, NEOMACS_CURSOR_EFFECT, NOBREAK_CHAR_ASCII_DISPLAY,
-    PRIORITY as OVERLAY_PRIORITY_PROPERTY, SCROLL_MINIBUFFER_CONSERVATIVELY, X_CURSOR_FORE_PIXEL,
-    X_STRETCH_CURSOR,
+    PRIORITY as OVERLAY_PRIORITY_PROPERTY, SCROLL_MINIBUFFER_CONSERVATIVELY, X_STRETCH_CURSOR,
 };
 use neovm_core::emacs_core::intern::WellKnown;
 

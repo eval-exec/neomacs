@@ -24,7 +24,7 @@ use neovm_eval::emacs_core::eval::data::window_state::{
     horizontal_scroll_bar_area_height, horizontal_scroll_bar_lines, vertical_scroll_bar_area_width,
 };
 use neovm_value::display_vocab::GuiResizeRequestId;
-use neovm_value::error::{Flow, LispCondition, signal};
+use neovm_value::error::{Flow, signal};
 use neovm_value::intern::intern;
 use neovm_value::value::Value;
 use neovm_value::value::eq_value;
@@ -1834,6 +1834,7 @@ pub trait DisplayFrameManagerExt {
 
     fn other_window_buffer_changed(&self, buffers: &BufferManager) -> bool;
 
+    #[must_use]
     fn select_window_for_mode_line(
         &mut self,
         window_id: WindowId,
@@ -2452,7 +2453,6 @@ impl DisplayFrameManagerExt for FrameManager {
     /// redirection, no hooks), matching GNU's note that full `select_window`
     /// is only needed if the format mutates point.  Pass the returned token to
     /// [`Self::restore_selected_window_for_mode_line`].
-    #[must_use]
     fn select_window_for_mode_line(
         &mut self,
         window_id: WindowId,

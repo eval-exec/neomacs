@@ -1463,11 +1463,3 @@ pub fn retire_sqlite_world(world_id: neovm_value::tagged::gc::HeapIdentity) {
     #[cfg(not(feature = "sqlite"))]
     let _ = world_id;
 }
-
-#[cfg(all(test, feature = "sqlite"))]
-use enabled::{SqliteBindSymbol, SqliteOperation, SqliteReturnType, value_is_false_symbol};
-use neovm_edit::emacs_core::edit_host::EditHost;
-#[cfg(all(test, feature = "sqlite"))]
-use neovm_value::error::LispCondition;
-#[cfg(all(test, feature = "sqlite"))]
-use rusqlite::ffi;

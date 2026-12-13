@@ -25,17 +25,15 @@
 use super::data::face_registry::{FaceAttrState, FontRegistryHandle};
 use super::data::fontset_state::FontsetRegistrySnapshot;
 use super::data::terminal_state::{TerminalLispRegistry, TerminalRegistryHandle};
-use super::data::window_state::{Frame, FrameManager, MiniWindowResize, WindowTree};
+use super::data::window_state::{Frame, MiniWindowResize, WindowTree};
 use super::*;
 #[doc(hidden)]
 pub use crate::emacs_core::builtins::WindowConfigurationRestoreOptions;
 use crate::emacs_core::reader::{MinibufferBufferUnwind, MinibufferSessionUnwind};
 use neovm_edit::emacs_core::display_metrics::{WindowBodyCellSize, WindowId};
-use neovm_edit::emacs_core::textprop::WindowBufferLookup;
 use neovm_value::display_vocab::{FrameId, SplitDirection};
 use neovm_value::error::{EvalResult, Flow};
 use neovm_value::heap_registry::detachment::{DetachedRegistry, RegistryDetachFailure};
-use neovm_value::heap_types::LispString;
 use neovm_value::{HookInstallError, HookInstallStatus};
 use std::any::Any;
 use std::path::{Path, PathBuf};

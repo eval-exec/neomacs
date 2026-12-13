@@ -1,13 +1,9 @@
 use super::*;
 
 #[doc(hidden)]
-pub use crate::buffer::text::{BufferTextBytesSnapshot, ImplementedBufferTextBackendKind};
+pub use crate::buffer::text::ImplementedBufferTextBackendKind;
 
-use crate::buffer::{CharRange, LispCharPos1, ObjectIntervalRun};
-
-use neovm_value::heap_types::{LispString, OverlayDataInit};
-
-use neovm_value::value::ValueKind;
+use crate::buffer::{CharRange, ObjectIntervalRun};
 
 #[test]
 fn buffer_id_equality() {

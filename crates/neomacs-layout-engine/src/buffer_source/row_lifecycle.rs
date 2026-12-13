@@ -1286,7 +1286,7 @@ impl<'a> BufferSourceHscrollSkipRenderContext<'a> {
         let BufferSourceLoopMutableState {
             progress,
             mut row_carryover,
-            mut row_build,
+            row_build,
             source_render,
             row_source_start,
             cursor_info,
@@ -1708,7 +1708,7 @@ impl<'a> BufferSourceSelectiveDisplayTailRenderRequest<'a> {
         let BufferSourceLoopMutableState {
             mut progress,
             source_render,
-            mut row_build,
+            row_build,
             mut row_carryover,
             row_source_start,
             row_y_positions,
@@ -2091,7 +2091,7 @@ impl<'a> BufferSourceInvisibleTextRenderContext<'a> {
             invisible_text_checkpoint,
             mut progress,
             source_render,
-            mut row_build,
+            row_build,
             cursor_info,
             face_ids,
             row_carryover,
@@ -2245,7 +2245,7 @@ impl<'a> BufferSourceInvisibleTextRenderContext<'a> {
             invisible_text_checkpoint,
             mut progress,
             source_render,
-            mut row_build,
+            row_build,
             cursor_info,
             face_ids,
             ..

@@ -5,8 +5,6 @@ use super::{
 
 use crate::emacs_core::eval::Context;
 
-use strum::IntoEnumIterator;
-
 #[test]
 fn gde_char_property_carrier_defaults_only_apply_to_text() {
     crate::test_utils::init_test_tracing();

@@ -1,5 +1,5 @@
 //! Measurement contracts through the public evaluator/frame APIs.
-use neovm_core::emacs_core::{Context, Value};
+use neovm_core::emacs_core::Value;
 use neovm_core::window::DisplayFrameManagerExt;
 #[test]
 fn pixel_measurement_preserves_absolute_stretch_units() {

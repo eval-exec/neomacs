@@ -4,7 +4,7 @@ std::cfg_select! {
     neomacs_have_lcms2 => {
         use super::*;
         #[doc(hidden)]
-        pub use crate::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
+        pub use crate::emacs_core::subr::SubrSpec;
         use crate::emacs_core::subr::{FixedMin1, FixedMin3, FixedMin4, FixedMin5};
 
         crate::emacs_core::subr::define_subrs! {

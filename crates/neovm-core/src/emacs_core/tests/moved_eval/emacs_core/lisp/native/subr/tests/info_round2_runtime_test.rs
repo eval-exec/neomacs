@@ -1,6 +1,4 @@
 use crate::emacs_core::subr_info::builtin_subr_arity_1;
-use neovm_eval::emacs_core::eval::SubrValueExt;
-use neovm_value::error::FlowResultExt as _;
 
 fn assert_subr_arity(name: &str, min: i64, max: Option<i64>) {
     let mut ctx = crate::test_utils::new_context();

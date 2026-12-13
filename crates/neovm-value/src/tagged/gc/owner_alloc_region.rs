@@ -504,7 +504,7 @@ fn cons_source_open(cons: ConsRegionSource) -> bool {
 #[cfg(test)]
 mod alloc_cons_tests {
     use super::*;
-    use crate::tagged::header::{ConsCdrWord, ConsWord};
+
     use crate::tagged::value::TaggedValue;
 
     /// `alloc_cons` hands out the open run's cells in order, each written as

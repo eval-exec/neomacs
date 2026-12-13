@@ -1,7 +1,7 @@
 //! Font-size tests that need the core upper layers.
 //!
 //! Re-homed from neovm-display (display upper-layer re-home).
-use crate::emacs_core::display_host::{FrameFontRequest, FrameFontSize};
+use crate::emacs_core::display_host::FrameFontSize;
 use crate::emacs_core::xfaces::*;
 use crate::window::DisplayFrameExt;
 use crate::window::DisplayFrameManagerExt;

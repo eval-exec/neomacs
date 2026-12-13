@@ -15,14 +15,14 @@ pub mod realization;
 use crate::emacs_core::xfaces::realization::XfacesRealizationContextExt;
 use crate::face::{LFACE_VECTOR_SIZE, LFaceAttr};
 use crate::window::DisplayFrameExt;
+#[cfg(test)]
 use crate::window::DisplayFrameManagerExt;
-use neovm_edit::emacs_core::edit_host::EditHost;
 pub(crate) use neovm_eval::emacs_core::eval::data::face_registry::{
-    FaceAttrState, FontRegistryHandle, collect_font_registry_gc_roots,
+    FaceAttrState, FontRegistryHandle,
 };
 use neovm_value::error::EvalResult;
 use neovm_value::error::{expect_args, expect_max_args, expect_min_args};
-use neovm_value::heap_registry::{HeapRegistryHandle, HeapRegistrySlot};
+use neovm_value::heap_registry::HeapRegistrySlot;
 use neovm_value::intern::resolve_sym;
 use neovm_value::symbol::CanonicalAccess;
 use neovm_value::symbol::Obarray;
@@ -392,8 +392,6 @@ use std::sync::{Arc, OnceLock};
 use num_enum::{IntoPrimitive, TryFromPrimitive};
 use strum::{EnumIter, EnumString, IntoEnumIterator, IntoStaticStr};
 
-#[cfg(test)]
-use super::font::alternative_font_registry_alist;
 use super::font::{
     FONT_SPEC_TAG, FrameFontRealization, default_face_font_attr_affects_frame_font,
     face_remapping_for_current_buffer, font_name_value, font_spec_from_name, font_string_text,

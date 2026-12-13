@@ -7,7 +7,6 @@ use crate::emacs_core::terminal::pure::builtin_suspend_tty;
 use crate::emacs_core::terminal::pure::configure_terminal_runtime;
 use crate::emacs_core::terminal::pure::reset_terminal_thread_locals;
 use crate::emacs_core::terminal::pure::set_terminal_host;
-use crate::emacs_core::terminal::*;
 use crate::window::DisplayFrameManagerExt;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;

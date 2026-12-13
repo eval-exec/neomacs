@@ -331,9 +331,9 @@ pub(super) fn mix_live_quit_poll_view_fingerprint(hash: &mut u64) {
     );
 }
 
-/// The armed-window panic is a `#[cfg(test)]` writer in this crate. A
-/// workspace test of another crate compiles this crate without `cfg(test)`,
-/// so the flag is not a test-support static and the 3-way rule allows it.
+// The armed-window panic is a `#[cfg(test)]` writer in this crate. A
+// workspace test of another crate compiles this crate without `cfg(test)`,
+// so the flag is not a test-support static and the 3-way rule allows it.
 #[cfg(test)]
 thread_local! {
     static PANIC_IN_ARMED_EPHEMERON_WINDOW: std::cell::Cell<bool> =

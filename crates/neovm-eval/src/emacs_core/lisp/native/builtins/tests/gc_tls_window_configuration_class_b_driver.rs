@@ -1,5 +1,4 @@
 use super::*;
-use crate::emacs_core::eval::Context;
 
 pub(crate) fn run_gc_tls_ownership_window_snapshot_reset_discards_a_dropped_heap_fixture(
     make_context: fn() -> crate::emacs_core::eval::Context,

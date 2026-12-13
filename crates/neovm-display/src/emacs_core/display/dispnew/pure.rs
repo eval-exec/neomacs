@@ -7,7 +7,6 @@
 use crate::emacs_core::display::live_frame_designator_p;
 use crate::emacs_core::terminal::pure::decode_terminal_id_eval;
 use crate::emacs_core::terminal::pure::expect_terminal_designator_eval;
-use crate::window::DisplayFrameExt;
 use crate::window::DisplayFrameManagerExt;
 use crate::window::WindowId;
 use neovm_value::error::LispCondition;

@@ -13688,9 +13688,9 @@ pub(crate) use vm_leaf::render_vm_leaf_stats;
 pub(crate) static VERIFIED_RESUME_ENTRIES: std::sync::atomic::AtomicU64 =
     std::sync::atomic::AtomicU64::new(0);
 
-/// Replaces the pc a HOF deopt recorded, once, inside `osr_transfer`.
-/// `None` keeps the call the native leaf named. Taken on use so a test
-/// cannot leak it into the next resume.
+// Replaces the pc a HOF deopt recorded, once, inside `osr_transfer`.
+// `None` keeps the call the native leaf named. Taken on use so a test
+// cannot leak it into the next resume.
 #[cfg(all(test, feature = "jit"))]
 thread_local! {
     pub(crate) static HOF_DEOPT_PC_OVERRIDE: std::cell::Cell<Option<usize>> =

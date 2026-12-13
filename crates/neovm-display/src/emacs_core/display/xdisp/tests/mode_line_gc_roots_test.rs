@@ -1,9 +1,7 @@
 //! Accumulated mode-line intervals must remain roots across later `:eval`.
 
-use super::*;
 pub(super) use crate::test_utils::mode_line_gc_roots_test_upper_layer_helpers::assert_owned_property;
 use crate::test_utils::mode_line_gc_roots_test_upper_layer_helpers::{FormatEntry, PropertySource};
-use neovm_eval::emacs_core::eval::Context;
 
 fn assert_accumulated_property_survives(source: PropertySource, entry: FormatEntry) {
     crate::test_utils::mode_line_gc_roots_test_upper_layer_helpers::assert_accumulated_property_survives(

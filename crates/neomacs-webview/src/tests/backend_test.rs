@@ -108,10 +108,7 @@ fn every_event_reports_its_view_and_generation() {
 /// pretending a platform default.
 #[test]
 fn compiled_backend_reports_its_full_presentation_matrix() {
-    use crate::{
-        WebViewCapabilities, WebViewEngineId, WebViewInputRouting, WebViewPresentationModel,
-        WebViewStackingSlot,
-    };
+    use crate::WebViewCapabilities;
 
     let capabilities = crate::WebViewSystem::compiled_capabilities();
 

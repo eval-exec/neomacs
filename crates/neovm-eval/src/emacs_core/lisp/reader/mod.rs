@@ -3,13 +3,10 @@
 
 use crate::emacs_core::bytecode::value_api::TaggedValueBytecodeExt;
 use crate::emacs_core::eval::VariableView;
-use crate::emacs_core::eval::data::minibuffer_entry::MinibufferManagerExt;
 use neovm_value::args::LispArgsExt;
 use neovm_value::error::LispCondition;
 use neovm_value::error::expect_min_args;
 use neovm_value::error::{EvalResult, Flow, signal};
-#[cfg(test)]
-use neovm_value::intern::resolve_sym;
 use neovm_value::intern::{SymId, intern};
 use neovm_value::symbol::Obarray;
 use neovm_value::tagged::SymbolMode;

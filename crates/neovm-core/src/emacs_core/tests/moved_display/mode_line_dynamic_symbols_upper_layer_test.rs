@@ -1,7 +1,6 @@
 //! mode_line_dynamic_symbols_test tests re-homed to the core upper-layer harness.
 //!
 //! Re-homed from neovm-display (display upper-layer re-home).
-use crate::emacs_core::xdisp::*;
 use crate::emacs_core::xdisp::{ModeLinePercentContext, ModeLineRendered};
 use neovm_display::test_support::authority::{
     mode_line_dynamic_symbols_context_for_test as context,
@@ -9,12 +8,8 @@ use neovm_display::test_support::authority::{
     mode_line_dynamic_symbols_render_into_for_test as render_into,
 };
 use neovm_display::test_utils::mode_line_dynamic_symbols_test_upper_layer_helpers::Walker;
-use neovm_eval::emacs_core::eval::Context;
 use neovm_value::intern::intern;
-use neovm_value::intern::{
-    intern_call_names, make_uninterned_symbol, reset_intern_calls, restore_runtime_interner,
-    unintern_canonical_id,
-};
+use neovm_value::intern::make_uninterned_symbol;
 use neovm_value::value::Value;
 
 #[test]

@@ -1,8 +1,4 @@
 use super::*;
-use crate::emacs_core::display_host::{
-    FrameFontRequest, SystemFontName, SystemFontRole, SystemFonts,
-};
-use neovm_eval::emacs_core::eval::ResolvedFrameFont;
 
 fn desktop_context() -> Context {
     crate::test_utils::system_font_test_upper_layer_helpers::desktop_context(|| {

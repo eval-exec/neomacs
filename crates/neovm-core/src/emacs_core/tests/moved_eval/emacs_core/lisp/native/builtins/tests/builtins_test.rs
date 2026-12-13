@@ -2,7 +2,7 @@ use crate::emacs_core::builtins::*;
 use neovm_edit::buffer::{CharRange, EmacsByteRange, LispCharPos1};
 use neovm_eval::emacs_core::bytecode::value_api::TaggedValueBytecodeExt;
 use neovm_eval::emacs_core::eval::SubrValueExt;
-use neovm_value::error::{FlowKind, FlowRef, FlowResultExt as _};
+use neovm_value::error::{FlowKind, FlowRef};
 use neovm_value::intern::intern;
 fn test_ob() -> neovm_value::symbol::Obarray {
     neovm_value::symbol::Obarray::new()
@@ -12,7 +12,6 @@ use crate::emacs_core::buffer_ops::{
     builtin_buffer_list, builtin_other_buffer, builtin_replace_region_contents,
     builtin_set_buffer_multibyte,
 };
-use crate::emacs_core::builtins::collections::builtin_aset;
 use crate::emacs_core::builtins::collections::{
     aset_string_replacement, builtin_define_hash_table_test_in_state, builtin_vconcat,
 };
@@ -23,23 +22,15 @@ use crate::emacs_core::builtins::search::{
     builtin_looking_at_p, builtin_match_beginning, builtin_match_end, builtin_search_forward,
 };
 use crate::emacs_core::builtins::strings::builtin_substring;
+use crate::emacs_core::builtins::symbols::make_byte_code_from_parts;
 use crate::emacs_core::builtins::symbols::{
     builtin_boundp, builtin_fboundp, builtin_get, builtin_indirect_function, builtin_put,
     builtin_set, builtin_special_variable_p, builtin_symbol_function, builtin_symbol_value,
-    compare_value_lt,
-};
-use crate::emacs_core::builtins::symbols::{
-    make_byte_code_from_parts, make_interpreted_closure_from_parts,
-};
-use crate::emacs_core::builtins::treesit::treesit_candidate_paths;
-use crate::emacs_core::builtins::treesit::{
-    builtin_treesit_pattern_expand, builtin_treesit_query_expand,
 };
 use crate::emacs_core::builtins::types::{builtin_char_equal, builtin_equal, builtin_functionp};
 use crate::emacs_core::builtins::{
     BACKEND_SUBRS, FACE_ATTRIBUTES_VECTOR_LEN, REMOVE_WATCH_SEMANTICS,
 };
-use crate::emacs_core::eval::set_default_toplevel_value;
 use crate::emacs_core::kill_buffer::builtin_kill_buffer;
 use crate::emacs_core::window_cmds::builtin_split_window_internal;
 use crate::emacs_core::{Context, format_eval_result};
@@ -52,13 +43,10 @@ use neovm_edit::emacs_core::buffer::{
     builtin_char_after, builtin_char_before, builtin_point, builtin_point_max,
     builtin_position_bytes, builtin_set_buffer, builtin_widen,
 };
-use neovm_edit::emacs_core::editfns::builtin_following_char;
 use neovm_edit::emacs_core::editfns::{
     builtin_delete_and_extract_region, builtin_delete_region, builtin_erase_buffer,
 };
-use neovm_text::emacs_core::regex::compute_buffer_replacement_with_syntax;
 use neovm_value::intern::make_uninterned_symbol;
-use neovm_value::strings_core::lisp_string_char_codes;
 use neovm_value::value::{
     HashTableTest, LambdaData, LambdaParams, StringTextPropertyRun, Value, ValueKind,
     get_string_text_properties_for_value,
@@ -100,20 +88,20 @@ fn decode_value_char_codes(v: &Value) -> Vec<u32> {
     neovm_value::strings_core::lisp_string_char_codes(ls)
 }
 
-/// Backward-compat: decode char codes from an &str (for tests using as_str).
-///
-/// One thread-lifetime evaluator, as the pre-move helper had: a fresh
-/// Context per call frees the heap every earlier returned Value points
-/// into (a returned Value is a Copy tagged word with no borrow of its
-/// heap).  nextest runs each test in its own process, so the thread-local
-/// never leaks state across tests.
-///
-/// The Context is held through the one typed thread-exit leak wrapper: a
-/// Context dropped inside TLS destruction drops its World and TaggedHeap,
-/// whose Collector::join emits a tracing event after tracing's own TLS may
-/// already be destroyed (`cannot access a Thread Local Storage value
-/// during or after destruction`).  One process per nextest test bounds the
-/// leak.
+// Backward-compat: decode char codes from an &str (for tests using as_str).
+//
+// One thread-lifetime evaluator, as the pre-move helper had: a fresh
+// Context per call frees the heap every earlier returned Value points
+// into (a returned Value is a Copy tagged word with no borrow of its
+// heap).  nextest runs each test in its own process, so the thread-local
+// never leaks state across tests.
+//
+// The Context is held through the one typed thread-exit leak wrapper: a
+// Context dropped inside TLS destruction drops its World and TaggedHeap,
+// whose Collector::join emits a tracing event after tracing's own TLS may
+// already be destroyed (`cannot access a Thread Local Storage value
+// during or after destruction`).  One process per nextest test bounds the
+// leak.
 thread_local! {
     static PURE_DISPATCH_TEST_CTX: std::cell::RefCell<
         Option<
@@ -9854,7 +9842,6 @@ fn replace_match_after_set_match_data_uses_gnu_buffer_char_positions() {
     use crate::emacs_core::builtins::search::{
         builtin_match_data, builtin_replace_match, builtin_search_forward, builtin_set_match_data,
     };
-    use crate::emacs_core::eval::Context;
 
     let mut eval = crate::test_utils::new_context();
     {
@@ -10522,7 +10509,6 @@ fn set_match_data_rejects_non_list() {
 #[test]
 fn looking_at_inhibit_modify_preserves_match_data() {
     crate::test_utils::init_test_tracing();
-    use crate::emacs_core::eval::Context;
 
     let mut eval = crate::test_utils::new_context();
     {
@@ -10547,7 +10533,6 @@ fn looking_at_inhibit_modify_preserves_match_data() {
 #[test]
 fn looking_at_updates_match_data_when_allowed() {
     crate::test_utils::init_test_tracing();
-    use crate::emacs_core::eval::Context;
 
     let mut eval = crate::test_utils::new_context();
     {
@@ -10594,7 +10579,6 @@ fn looking_at_updates_match_data_when_allowed() {
 #[test]
 fn looking_at_p_preserves_match_data() {
     crate::test_utils::init_test_tracing();
-    use crate::emacs_core::eval::Context;
 
     let mut eval = crate::test_utils::new_context();
     {
@@ -10618,7 +10602,6 @@ fn looking_at_p_preserves_match_data() {
 #[test]
 fn looking_at_handles_raw_unibyte_pattern_without_panicking() {
     crate::test_utils::init_test_tracing();
-    use crate::emacs_core::eval::Context;
 
     let mut eval = crate::test_utils::new_context();
     {
@@ -10859,7 +10842,6 @@ fn equal_circular_list_behavior_matches_gnu() {
 #[test]
 fn string_match_inhibit_modify_preserves_match_data() {
     crate::test_utils::init_test_tracing();
-    use crate::emacs_core::eval::Context;
 
     let mut eval = crate::test_utils::new_context();
     let baseline = Value::list(vec![Value::fixnum(10), Value::fixnum(11)]);
@@ -10884,7 +10866,6 @@ fn string_match_inhibit_modify_preserves_match_data() {
 #[test]
 fn string_match_honors_inhibit_changing_match_data() {
     crate::test_utils::init_test_tracing();
-    use crate::emacs_core::eval::Context;
 
     let mut eval = crate::test_utils::new_context();
     let baseline = Value::list(vec![Value::fixnum(10), Value::fixnum(11)]);
@@ -10905,7 +10886,6 @@ fn string_match_honors_inhibit_changing_match_data() {
 #[test]
 fn string_match_handles_gnu_flex_regex_with_repeated_nongreedy_segments() {
     crate::test_utils::init_test_tracing();
-    use crate::emacs_core::eval::Context;
 
     let mut eval = crate::test_utils::new_context();
     let result = builtin_string_match(
@@ -10923,7 +10903,6 @@ fn string_match_handles_gnu_flex_regex_with_repeated_nongreedy_segments() {
 #[test]
 fn replace_match_missing_subexp_signals_error() {
     crate::test_utils::init_test_tracing();
-    use crate::emacs_core::eval::Context;
 
     let mut eval = crate::test_utils::new_context();
     builtin_string_match(
@@ -10980,7 +10959,6 @@ fn replace_match_missing_subexp_signals_error() {
 #[test]
 fn posix_string_match_returns_longest_alternative_like_gnu() {
     crate::test_utils::init_test_tracing();
-    use crate::emacs_core::eval::Context;
 
     let mut eval = crate::test_utils::new_context();
 
@@ -11014,7 +10992,6 @@ fn posix_string_match_returns_longest_alternative_like_gnu() {
 #[test]
 fn posix_string_match_grouped_alternation_picks_longest_like_gnu() {
     crate::test_utils::init_test_tracing();
-    use crate::emacs_core::eval::Context;
 
     let mut eval = crate::test_utils::new_context();
 
@@ -11044,7 +11021,6 @@ fn posix_string_match_grouped_alternation_picks_longest_like_gnu() {
 #[test]
 fn replace_match_rejects_backslash_zero_and_unknown_escape_like_gnu() {
     crate::test_utils::init_test_tracing();
-    use crate::emacs_core::eval::Context;
 
     let mut eval = crate::test_utils::new_context();
 
@@ -11115,7 +11091,6 @@ fn replace_match_rejects_backslash_zero_and_unknown_escape_like_gnu() {
 #[test]
 fn replace_match_string_preserves_source_and_replacement_text_properties_like_gnu() {
     crate::test_utils::init_test_tracing();
-    use crate::emacs_core::eval::Context;
 
     fn put_face(value: Value, start: usize, end: usize, face: &str) {
         let mut table = neovm_value::value::get_string_text_properties_table_for_value(value)
@@ -11175,7 +11150,6 @@ fn replace_match_string_preserves_source_and_replacement_text_properties_like_gn
 #[test]
 fn replace_match_without_active_match_data_signals_missing_subexp_like_gnu() {
     crate::test_utils::init_test_tracing();
-    use crate::emacs_core::eval::Context;
 
     let mut eval = crate::test_utils::new_context();
     builtin_set_match_data(&mut eval, vec![Value::NIL]).expect("clear match data");
@@ -11201,7 +11175,6 @@ fn replace_match_without_active_match_data_signals_missing_subexp_like_gnu() {
 #[test]
 fn replace_match_buffer_updates_live_match_data_like_gnu() {
     crate::test_utils::init_test_tracing();
-    use crate::emacs_core::eval::Context;
 
     let mut eval = crate::test_utils::new_context();
     {
@@ -11257,7 +11230,6 @@ fn replace_match_buffer_updates_live_match_data_like_gnu() {
 #[test]
 fn match_data_translate_shifts_groups_in_shared_eval_state() {
     crate::test_utils::init_test_tracing();
-    use crate::emacs_core::eval::Context;
 
     let mut eval = crate::test_utils::new_context();
     builtin_set_match_data(
@@ -11287,7 +11259,6 @@ fn match_data_translate_shifts_groups_in_shared_eval_state() {
 #[test]
 fn looking_at_p_respects_case_fold_search() {
     crate::test_utils::init_test_tracing();
-    use crate::emacs_core::eval::Context;
 
     let mut eval = crate::test_utils::new_context();
     {
@@ -11338,7 +11309,6 @@ fn looking_at_p_respects_case_fold_search() {
 #[test]
 fn looking_at_honors_per_buffer_case_fold_search() {
     crate::test_utils::init_test_tracing();
-    use crate::emacs_core::eval::Context;
 
     let mut eval = crate::test_utils::new_context();
     {
@@ -11430,7 +11400,6 @@ fn looking_at_honors_per_buffer_case_fold_search() {
 #[test]
 fn re_search_forward_honors_inhibit_changing_match_data() {
     crate::test_utils::init_test_tracing();
-    use crate::emacs_core::eval::Context;
 
     let mut eval = crate::test_utils::new_context();
     {

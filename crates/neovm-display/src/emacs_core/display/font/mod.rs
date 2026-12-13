@@ -11,6 +11,8 @@
 
 mod subrs;
 mod system_fonts;
+#[cfg(test)]
+use crate::window::DisplayFrameManagerExt;
 #[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
 pub(crate) use subrs::SUBRS;
@@ -20,7 +22,6 @@ pub use subrs::register_subrs;
 pub use system_fonts::{builtin_font_get_system_font, builtin_font_get_system_normal_font};
 
 use crate::window::DisplayFrameExt;
-use crate::window::DisplayFrameManagerExt;
 use neovm_value::error::LispCondition;
 pub(crate) use neovm_value::error::{
     expect_args, expect_args_range, expect_max_args, expect_min_args,
@@ -47,7 +48,6 @@ use crate::face::{
 use crate::window::{FRAME_ID_BASE, FrameId, FrameManager, FrameParam, WindowId};
 use neomacs_display_protocol::font::ResolvedFontIdentity;
 use neovm_edit::buffer::{Buffer, CharPos0, EmacsBytePos, LispCharPos1};
-use neovm_edit::emacs_core::edit_host::EditHost;
 use neovm_value::display_vocab::{
     FONT_SLANT_STYLE_TABLE, FONT_WEIGHT_STYLE_TABLE, FONT_WIDTH_STYLE_TABLE,
 };

@@ -3,7 +3,6 @@
 use super::{BufferId, Context, Value};
 use crate::window::ScrollMargin;
 
-use neovm_edit::emacs_core::edit_host::EditHost;
 pub(crate) use neovm_eval::emacs_core::eval::data::window_state::ScrollGoal;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

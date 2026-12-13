@@ -4,8 +4,8 @@
 //! reader moved to emacs_core::eval::data::posn_object_extent; this module
 //! re-exports them at the old paths and keeps the test modules.
 
-#[cfg(any(test, feature = "redisplay-test-policy"))]
-pub use neovm_eval::emacs_core::eval::data::posn_object_extent::force_posn_object_extent_for_test;
+#[cfg(test)]
+pub(crate) use neovm_eval::emacs_core::eval::data::posn_object_extent::force_posn_object_extent_for_test;
 pub use neovm_eval::emacs_core::eval::data::posn_object_extent::{
     PosnObjectExtentMode, posn_object_extent_mode, retained_posn_extent,
 };

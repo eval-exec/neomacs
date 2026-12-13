@@ -6,7 +6,6 @@
 //! still changes. `persistent` is written only when nothing failed. A
 //! scroll-bar axis that fits is stored even when the other axis does not.
 
-use crate::window::DisplayFrameExt;
 use crate::window::DisplayFrameManagerExt;
 use crate::window::DisplayFrameTestExt;
 use neovm_eval::emacs_core::eval::Context;

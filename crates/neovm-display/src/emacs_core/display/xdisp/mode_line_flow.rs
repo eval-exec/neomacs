@@ -5,9 +5,7 @@
 //! | `NEOVM_MODE_LINE_FLOW` | on | Catch/log signals inside safe `:eval`, propagate other exits after restoring display scopes (GNU `dsafe_eval`). `=off` restores the old swallow-every-exit walk. |
 
 use super::*;
-use crate::window::DisplayFrameExt;
 use crate::window::DisplayFrameManagerExt;
-use neovm_edit::emacs_core::edit_host::EditHost;
 use neovm_eval::emacs_core::eval::{ConditionFrame, ResumeTarget};
 use neovm_value::error::{FlowKind, FlowResultExt};
 

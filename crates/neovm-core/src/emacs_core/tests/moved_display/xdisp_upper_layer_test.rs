@@ -10,9 +10,8 @@ use neovm_display::test_support::authority::{
     xdisp_interactive_context_for_test as interactive_context,
     xdisp_pixel_size_tty_context_for_test as pixel_size_tty_context,
 };
-use neovm_edit::buffer::{BufferTextBackendKind, CharPos0, LispCharPos1};
+use neovm_edit::buffer::LispCharPos1;
 use neovm_eval::emacs_core::eval::Context;
-use neovm_value::intern::intern;
 use neovm_value::value::Value;
 
 fn assert_point_only_warm_query_reuse(setup: &str, reuse_after_move: bool) {

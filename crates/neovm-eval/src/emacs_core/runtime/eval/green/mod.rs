@@ -42,19 +42,18 @@ pub(crate) use carried::{
     restore_current_thread_observations, stash_current_thread_observations,
 };
 #[doc(hidden)]
-pub use fd_wait_table::{
-    ClaimOutcome, FdKey, FdOwnerLock, FdWaitEntry, ProcessSelectInterest, WaiterInterest,
-};
+pub use fd_wait_table::{ClaimOutcome, FdKey, FdOwnerLock, ProcessSelectInterest, WaiterInterest};
 pub(crate) use host_service::HostRequestKey;
 #[doc(hidden)]
 pub use host_service::{ParallelTarget, SerialTurnId};
 pub(crate) use root_registry::retire_transfer_publication_on_main;
 #[doc(hidden)]
 pub use scheduler::ThreadKey;
+#[cfg(test)]
+pub(crate) use scheduler::{AbortUnstartedOutcome, EraCloseError};
 pub(crate) use scheduler::{
-    AbortUnstartedOutcome, ConditionId, Control, EraCloseError, Lifecycle, MutexId, OwnerWake,
-    ParallelWaitOutcome, QuitClaim, SchedulerIndexInconsistency, SelectClaimRelease, SignalHint,
-    Wait,
+    ConditionId, Control, Lifecycle, MutexId, OwnerWake, ParallelWaitOutcome, QuitClaim,
+    SchedulerIndexInconsistency, SelectClaimRelease, SignalHint, Wait,
 };
 #[doc(hidden)]
 pub use switch::{
@@ -62,8 +61,8 @@ pub use switch::{
 };
 pub(crate) use switch::{WorldSeatParkedRoots, switch_refusal};
 
+use super::Context;
 use super::admission::AdmissionError;
-use super::{Context, ThreadingMode};
 use neovm_value::tagged::gc::{CollectorQuiescenceError, FacadeMarkExclusionError};
 
 /// What an in-place carrier-TLS resume did with the four native subr tables

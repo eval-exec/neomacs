@@ -6,11 +6,7 @@ use crate::emacs_core::regex_emacs::{
     DefaultSyntaxLookup, fail_stack_push_sites, re_match, regex_compile,
 };
 
-use crate::emacs_core::regex_emacs::{
-    CaseTranslation, LookupClassKey, SyntaxCacheKey, match_anychar_at, match_categoryspec_at,
-    match_charset_at, match_exactn_char_at, match_syntaxspec_at, match_syntaxspecset_at,
-    regex_compile_lisp_with_translation,
-};
+use crate::emacs_core::regex_emacs::{LookupClassKey, SyntaxCacheKey};
 
 use crate::emacs_core::syntax::SyntaxClass;
 

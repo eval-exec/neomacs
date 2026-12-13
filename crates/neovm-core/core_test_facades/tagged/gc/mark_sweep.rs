@@ -6,8 +6,6 @@
 //! by the atomic move's facade cfg-split; never compiled in a
 //! product build.
 
-pub use neovm_value::tagged::gc::mark_sweep::*;
-
 #[cfg(test)]
 #[path = "../../../core_tests/tagged/gc/tests/weak_key_gc_test.rs"]
 mod weak_key_gc_tests;

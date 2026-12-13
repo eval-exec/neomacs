@@ -12,7 +12,6 @@
 //! `rust_subrs_shadowed_by_lisp_test.rs` is the scan that finds new ones;
 //! this is the per-name statement for the eleven that entry 148 deleted.
 
-use crate::emacs_core::eval::Context;
 use crate::test_utils::{runtime_startup_context, runtime_startup_eval_one};
 
 /// `lisp/subr.el` and `lisp/simple.el` `defun`s: `(1 . 1)`, no C version.

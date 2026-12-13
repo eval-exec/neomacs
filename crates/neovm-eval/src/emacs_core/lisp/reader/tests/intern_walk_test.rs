@@ -5,7 +5,6 @@
 //! printer ran).
 
 use crate::emacs_core::eval::Context;
-use crate::emacs_core::reader::ObarrayReadSymbolsExt;
 use neovm_value::value::Value;
 
 #[test]

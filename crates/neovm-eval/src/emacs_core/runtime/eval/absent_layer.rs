@@ -36,12 +36,12 @@ macro_rules! eval_absent_layer_slots {
             use neovm_edit::emacs_core::display_metrics::{
                 InvisibleRunContext, LineWrap, MeasuredMotion, MotionEngine, MotionRequest, WindowBodyCellSize, WindowId,
             };
-            use neovm_edit::emacs_core::textprop::WindowBufferLookup;
+
             use neovm_value::display_vocab::{FrameId, Invisibility, SplitDirection};
             use neovm_value::error::{EvalResult, Flow};
-            use neovm_value::heap_types::{LispString, ProcessId};
+
             use neovm_value::value::Value;
-            use std::any::Any;
+
             use std::sync::{Mutex, OnceLock};
 
             /// The two hit classes (C2): a refused service call is a real

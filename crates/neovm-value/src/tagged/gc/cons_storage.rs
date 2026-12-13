@@ -30,8 +30,6 @@ pub(crate) use numeric_storage::InitializedNumeric;
 use numeric_storage::NumericStorage;
 pub(in crate::tagged::gc) use numeric_storage::{BignumRun, FloatRun};
 mod numeric_catalog;
-#[cfg(any(test, feature = "test-support"))]
-pub(crate) use numeric_catalog::NumericCatalogSnapshot;
 use numeric_catalog::{NumericEpoch, NumericHistory, NumericInterval};
 
 const MAX_GRANT: usize = 128;
@@ -912,7 +910,7 @@ impl ConsCatalog {
                 unsafe {
                     state.allocator.return_unused(
                         // SAFETY: the tail names a registered live block.
-                        { ConsBlock::cell_ptr_at(tail.base, tail.cursor as usize) },
+                        ConsBlock::cell_ptr_at(tail.base, tail.cursor as usize),
                         unused,
                     )
                 };
@@ -1135,7 +1133,7 @@ impl ConsCatalog {
                     unsafe {
                         state.allocator.return_unused(
                             // SAFETY: the tail names a registered live block.
-                            { ConsBlock::cell_ptr_at(tail.base, tail.cursor as usize) },
+                            ConsBlock::cell_ptr_at(tail.base, tail.cursor as usize),
                             unused,
                         )
                     };

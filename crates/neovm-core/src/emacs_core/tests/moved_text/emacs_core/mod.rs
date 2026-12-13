@@ -1,4 +1,3 @@
-pub use neovm_text::emacs_core::*;
 pub mod casefiddle;
 pub mod casetab;
 pub mod category;

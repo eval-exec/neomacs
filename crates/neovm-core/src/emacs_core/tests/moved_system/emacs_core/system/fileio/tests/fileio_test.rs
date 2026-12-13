@@ -4791,7 +4791,6 @@ fn test_insert_file_contents_and_write_region() {
     let fileio_scratch =
         neomacs_test_env::TestScratchDir::bounded("fileio").expect("create fileio scratch");
     crate::test_utils::init_test_tracing();
-    use neovm_eval::emacs_core::eval::Context;
 
     let dir = fileio_scratch.path().join("neovm_eval_fileio_test");
     let _ = fs::create_dir_all(&dir);
@@ -4881,7 +4880,6 @@ fn test_insert_file_contents_visit_sets_file_name_and_clears_modified() {
     let fileio_scratch =
         neomacs_test_env::TestScratchDir::bounded("fileio").expect("create fileio scratch");
     crate::test_utils::init_test_tracing();
-    use neovm_eval::emacs_core::eval::Context;
 
     let dir = fileio_scratch
         .path()
@@ -5093,7 +5091,6 @@ fn insert_file_contents_visit_missing_file_completes_visit_before_error() {
     let fileio_scratch =
         neomacs_test_env::TestScratchDir::bounded("fileio").expect("create fileio scratch");
     crate::test_utils::init_test_tracing();
-    use neovm_eval::emacs_core::eval::Context;
 
     let dir = fileio_scratch
         .path()
@@ -5141,7 +5138,6 @@ fn insert_file_contents_sets_last_coding_before_after_insert_hook() {
     let fileio_scratch =
         neomacs_test_env::TestScratchDir::bounded("fileio").expect("create fileio scratch");
     crate::test_utils::init_test_tracing();
-    use neovm_eval::emacs_core::eval::Context;
 
     let dir = fileio_scratch
         .path()
@@ -6269,7 +6265,6 @@ fn builtin_insert_file_contents_handles_raw_unibyte_filename() {
     let fileio_scratch =
         neomacs_test_env::TestScratchDir::bounded("fileio").expect("create fileio scratch");
     crate::test_utils::init_test_tracing();
-    use neovm_eval::emacs_core::eval::Context;
 
     let dir = raw_temp_path(&fileio_scratch, b"neovm-insert-file-\xFF");
     let _ = fs::remove_dir_all(&dir);
@@ -6302,7 +6297,6 @@ fn test_insert_file_contents_visit_rejects_partial_and_nonempty_visits() {
     let fileio_scratch =
         neomacs_test_env::TestScratchDir::bounded("fileio").expect("create fileio scratch");
     crate::test_utils::init_test_tracing();
-    use neovm_eval::emacs_core::eval::Context;
 
     let dir = fileio_scratch
         .path()
@@ -6498,7 +6492,6 @@ fn test_insert_file_contents_beg_end_semantics() {
     let fileio_scratch =
         neomacs_test_env::TestScratchDir::bounded("fileio").expect("create fileio scratch");
     crate::test_utils::init_test_tracing();
-    use neovm_eval::emacs_core::eval::Context;
 
     let dir = fileio_scratch
         .path()
@@ -6613,7 +6606,6 @@ fn test_insert_file_contents_and_write_region_arity_bounds() {
     let fileio_scratch =
         neomacs_test_env::TestScratchDir::bounded("fileio").expect("create fileio scratch");
     crate::test_utils::init_test_tracing();
-    use neovm_eval::emacs_core::eval::Context;
 
     let dir = fileio_scratch.path().join("neovm_eval_fileio_arity_bounds");
     let _ = fs::remove_dir_all(&dir);
@@ -6754,7 +6746,6 @@ fn test_eval_fileio_relative_paths_respect_default_directory() {
         neomacs_test_env::TestScratchDir::bounded("fileio").expect("create fileio scratch");
     crate::test_utils::init_test_tracing();
     use crate::emacs_core::load_boot::create_bootstrap_evaluator_cached;
-    use neovm_eval::emacs_core::eval::Context;
 
     let dir = fileio_scratch.path().join("neovm_eval_fileio_relative");
     let _ = fs::remove_dir_all(&dir);
@@ -6811,7 +6802,6 @@ fn test_write_region_bounds_and_order_semantics() {
     let fileio_scratch =
         neomacs_test_env::TestScratchDir::bounded("fileio").expect("create fileio scratch");
     crate::test_utils::init_test_tracing();
-    use neovm_eval::emacs_core::eval::Context;
 
     let dir = fileio_scratch.path().join("neovm_eval_write_region_bounds");
     let _ = fs::remove_dir_all(&dir);
@@ -6893,7 +6883,6 @@ fn test_write_region_mustbenew_excl_semantics() {
     //   (file-already-exists "File exists" FILENAME).
     // When the file does not exist, the write succeeds normally.
     crate::test_utils::init_test_tracing();
-    use neovm_eval::emacs_core::eval::Context;
 
     let dir = fileio_scratch.path().join("neovm_eval_write_region_excl");
     let _ = fs::remove_dir_all(&dir);
@@ -6955,7 +6944,6 @@ fn test_write_region_visit_sets_file_name_and_clears_modified() {
     let fileio_scratch =
         neomacs_test_env::TestScratchDir::bounded("fileio").expect("create fileio scratch");
     crate::test_utils::init_test_tracing();
-    use neovm_eval::emacs_core::eval::Context;
 
     let dir = fileio_scratch.path().join("neovm_eval_write_region_visit");
     let _ = fs::remove_dir_all(&dir);
@@ -7195,7 +7183,6 @@ fn test_write_region_visit_updates_recorded_modtime_and_size() {
     let fileio_scratch =
         neomacs_test_env::TestScratchDir::bounded("fileio").expect("create fileio scratch");
     crate::test_utils::init_test_tracing();
-    use neovm_eval::emacs_core::eval::Context;
 
     let dir = fileio_scratch.path().join("neovm_write_region_modtime");
     let _ = fs::remove_dir_all(&dir);
@@ -7249,7 +7236,6 @@ fn test_write_region_string_start_numeric_append_and_visit_string_semantics() {
     let fileio_scratch =
         neomacs_test_env::TestScratchDir::bounded("fileio").expect("create fileio scratch");
     crate::test_utils::init_test_tracing();
-    use neovm_eval::emacs_core::eval::Context;
 
     let dir = fileio_scratch
         .path()
@@ -7299,7 +7285,6 @@ fn test_write_region_preserves_unibyte_raw_bytes() {
     let fileio_scratch =
         neomacs_test_env::TestScratchDir::bounded("fileio").expect("create fileio scratch");
     crate::test_utils::init_test_tracing();
-    use neovm_eval::emacs_core::eval::Context;
 
     let dir = fileio_scratch
         .path()
@@ -7354,7 +7339,6 @@ fn builtin_write_region_handles_raw_unibyte_filename_and_visit() {
     let fileio_scratch =
         neomacs_test_env::TestScratchDir::bounded("fileio").expect("create fileio scratch");
     crate::test_utils::init_test_tracing();
-    use neovm_eval::emacs_core::eval::Context;
 
     let dir = raw_temp_path(&fileio_scratch, b"neovm-write-region-\xFF");
     let _ = fs::remove_dir_all(&dir);
@@ -7404,7 +7388,6 @@ fn builtin_write_region_does_not_create_backup_for_raw_unibyte_filename() {
     let fileio_scratch =
         neomacs_test_env::TestScratchDir::bounded("fileio").expect("create fileio scratch");
     crate::test_utils::init_test_tracing();
-    use neovm_eval::emacs_core::eval::Context;
 
     let dir = raw_temp_path(&fileio_scratch, b"neovm-write-region-no-backup-\xFF");
     let _ = fs::remove_dir_all(&dir);
@@ -7672,7 +7655,6 @@ fn builtin_do_auto_save_preserves_raw_unibyte_filename_and_bytes() {
     let fileio_scratch =
         neomacs_test_env::TestScratchDir::bounded("fileio").expect("create fileio scratch");
     crate::test_utils::init_test_tracing();
-    use neovm_eval::emacs_core::eval::Context;
 
     let dir = raw_temp_path(&fileio_scratch, b"neovm-auto-save-\xFF");
     let _ = fs::remove_dir_all(&dir);
@@ -7732,7 +7714,6 @@ fn builtin_do_auto_save_preserves_raw_unibyte_filename_and_bytes() {
 #[test]
 fn builtin_do_auto_save_runs_auto_save_hook_before_writing_buffer() {
     crate::test_utils::init_test_tracing();
-    use neovm_eval::emacs_core::eval::Context;
 
     let dir = tempfile::tempdir().expect("tempdir");
     let visited_path = dir.path().join("visited.txt");

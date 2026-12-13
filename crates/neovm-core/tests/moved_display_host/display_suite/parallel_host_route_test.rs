@@ -22,7 +22,7 @@ use crate::emacs_core::image_catalog::{
     ImageInvalidationResult, ImageLoadAttempt, ImageLoadToken, ImageLookup, ImageMaskKind,
     ImageResolveRequest, ImageSizeLimit, ImageSyncResolution, ReadyImage, ResolvedImageMetadata,
 };
-use crate::window::{DisplayFrameExt, DisplayFrameManagerExt, FrameFullscreen, FrameVisibility};
+use crate::window::{DisplayFrameManagerExt, FrameFullscreen, FrameVisibility};
 use neomacs_display_protocol::SelectionOwner;
 #[cfg(feature = "xwidgets")]
 use neomacs_display_protocol::WebViewId;

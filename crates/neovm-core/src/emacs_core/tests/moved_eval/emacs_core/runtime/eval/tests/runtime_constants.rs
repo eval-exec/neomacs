@@ -1,5 +1,5 @@
 //! Runtime constants remain literal data, as in GNU Fmake_byte_code.
-use crate::emacs_core::{eval::Context, print::print_value};
+use crate::emacs_core::print::print_value;
 
 #[test]
 fn p6_make_byte_code_keeps_hash_literal_shaped_constant_verbatim() {

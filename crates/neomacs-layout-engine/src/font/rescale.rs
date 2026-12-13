@@ -26,7 +26,6 @@ use neovm_core::emacs_core::fontset::{
 };
 use neovm_core::emacs_core::intern::resolve_sym;
 use neovm_core::face::{FontSlant, FontWeight, FontWidth};
-use std::sync::Arc;
 
 /// The GNU entity fields `font_unparse_xlfd` and `font-match-p` read.
 #[derive(Clone, Copy, Debug)]

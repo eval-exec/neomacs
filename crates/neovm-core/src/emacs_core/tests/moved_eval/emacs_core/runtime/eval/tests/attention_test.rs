@@ -15,7 +15,6 @@ use crate::emacs_core::Context;
 use crate::emacs_core::bytecode::ByteCodeFunction;
 use crate::emacs_core::bytecode::opcode::Op;
 use crate::emacs_core::bytecode::value_api::TaggedValueBytecodeExt;
-use crate::emacs_core::eval::*;
 use neovm_value::value::LambdaParams;
 use neovm_value::value::Value;
 

@@ -46,7 +46,6 @@ use super::serial_park::{
     KeeperPort, LendGuard, PortRefusal, SerialRebindFrame, SerialRebindState, TurnStartRefusal,
     give_back, receive,
 };
-use super::serial_turn::SerialHost;
 use super::thread_control::{PostDetachParkError, PreDetachParkError};
 use crate::emacs_core::bytecode::owner_mode::{
     CallEscape, OwnerPollCause, OwnerPollWords, OwnerVmPort,

@@ -82,7 +82,6 @@ fn gnu_timer_vector_at(deadline: GnuTimerTimestamp) -> neovm_value::value::Value
 
 #[test]
 fn ordinary_timer_deadline_filter_excludes_boundary_timer() {
-    use neovm_eval::emacs_core::eval::Context;
     use neovm_value::value::Value;
 
     let now = GnuTimerTimestamp::now();

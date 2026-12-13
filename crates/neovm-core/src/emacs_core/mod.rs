@@ -103,7 +103,6 @@ pub use neovm_edit::emacs_core::case_encoding;
 pub mod dired;
 pub use neovm_edit::emacs_core::display_metrics;
 pub use neovm_edit::emacs_core::editfns;
-pub(crate) use neovm_edit::emacs_core::file_name;
 pub use neovm_edit::emacs_core::indent;
 pub use neovm_edit::emacs_core::marker;
 pub use neovm_edit::emacs_core::mode;
@@ -133,10 +132,15 @@ pub mod builtins {
     // `emacs_core::builtins::<name>` path. Their implementations moved to
     // the owning lower crate; re-export them crate-internally (no public
     // surface change).
+    #[cfg(test)]
     pub(crate) use neovm_display::emacs_core::frame::builtin_frame_bottom_divider_width;
+    #[cfg(test)]
     pub(crate) use neovm_display::emacs_core::window_cmds::builtin_window_bottom_divider_width;
+    #[cfg(test)]
     pub(crate) use neovm_display::emacs_core::xfaces::builtin_face_attributes_as_vector;
+    #[cfg(test)]
     pub(crate) use neovm_system::emacs_core::filelock::{builtin_lock_file, builtin_unlock_file};
+    #[cfg(test)]
     pub(crate) use neovm_value::strings_core::{
         lisp_string_char_at, lisp_string_char_codes, plain_str_to_lisp_string,
     };
@@ -259,7 +263,6 @@ pub(crate) use neovm_system::emacs_core::sqlite;
 pub use neovm_system::emacs_core::timefns;
 pub use neovm_system::emacs_core::timer;
 pub(crate) use neovm_system::emacs_core::tls;
-pub(crate) use neovm_system::emacs_core::w32;
 pub(crate) use neovm_system::emacs_core::wait;
 
 // Character representation, coding, syntax, search, and structured text.
@@ -282,9 +285,8 @@ pub use neovm_text::emacs_core::json;
 pub use neovm_text::emacs_core::regex;
 pub use neovm_text::emacs_core::regex_emacs;
 pub use neovm_text::emacs_core::search;
-pub(crate) use neovm_text::emacs_core::string_escape;
-pub(crate) use neovm_text::emacs_core::substrate_hooks;
 pub use neovm_value::emacs_char;
+#[cfg(test)]
 pub(crate) use neovm_value::heap_registry;
 // The character<->byte position cache (GNU fns.c string_char_to_byte)
 // moved into neovm-value with the stage-3 split (C12); the historical
@@ -294,8 +296,6 @@ pub use neovm_text::emacs_core::syntax;
 pub use neovm_text::emacs_core::text_host;
 pub use neovm_text::emacs_core::treesit;
 pub use neovm_text::emacs_core::xml;
-pub(crate) use neovm_text::emacs_core::zlib;
-pub(crate) use neovm_value::string_pos_cache;
 
 // Cross-subsystem and externally-shaped regression suites retain the
 // `emacs_core` lexical parent while living beside the subsystem they cover.
@@ -361,6 +361,7 @@ mod moved_display_tests;
 
 // Moved down with the evaluator (stage-4 W5/E13); the historical
 // `crate::emacs_core::MenuBarPopupAnchor` path stays as a re-export.
+#[cfg(test)]
 pub(crate) use neovm_eval::emacs_core::MenuBarPopupAnchor;
 
 // Re-export the main public API

@@ -115,25 +115,20 @@ pub(crate) mod ssa_compiler;
 #[cfg(feature = "jit")]
 pub(crate) mod trampoline;
 use hof::HofInput;
+#[cfg(test)]
 pub(crate) use hof::ParallelCompiledHofCode;
+#[cfg(all(test, feature = "jit"))]
+pub(crate) use registry::NmjitBgMode;
+#[cfg(test)]
+pub(crate) use registry::NmjitGraceReclaim;
 #[cfg(feature = "jit")]
-pub(crate) use registry::{
-    DirectCallResolve, NmjitBcallProbe, NmjitBgMode, NmjitBgStats, NmjitLoopDispatch,
-    NmjitOsrProbe, OsrCacheKey,
-};
-pub(crate) use registry::{
-    MAX_COMPILED_LOOPS, NmjitCodeRegistry, NmjitGraceReclaim, NmjitLeafId, NmjitRegistryError,
-    NmjitRegistryStats, PinnedNativeAnchorGuard,
-};
+pub(crate) use registry::{DirectCallResolve, NmjitBcallProbe, NmjitLoopDispatch, NmjitOsrProbe};
+pub(crate) use registry::{NmjitCodeRegistry, NmjitLeafId, NmjitRegistryError};
 pub(crate) use runtime_v2::{
-    DeoptDesc, DeoptFrameDesc, DeoptFuncSource, DeoptReason, DeoptValueLoc, DirectCallSpec,
-    InterleavedDepthGuard, LeafCallGuard, MAX_DEOPT_SPILL_WORDS, MAX_DIRECT_CALL_SLOTS,
-    MaterializedDeoptFrame, NativeAnchorScope, NativeFrameAnchor, NmjitCallKind, NmjitCallStatus,
-    NmjitDeoptOut, NmjitDirectCallEntry, NmjitExecutionWitness, NmjitLoopExit, NmjitPollContext,
-    NmjitPollStatus, NmjitRunOutcome, OwnerRuntimeV2, SafepointEntry, WorldBases,
-    assert_not_in_nmjit_leaf_call, bump_itu_invalidation_seq, count_native_roots,
-    itu_invalidation_seq, push_deopt_frames_to_context, push_native_roots, resolve_deopt_frames,
-    resolve_deopt_frames_with_float_box, visit_native_root_slots_mut,
+    DeoptReason, DirectCallSpec, MAX_DIRECT_CALL_SLOTS, NativeFrameAnchor, NmjitCallStatus,
+    NmjitDeoptOut, NmjitDirectCallEntry, NmjitExecutionWitness, NmjitPollContext, NmjitPollStatus,
+    NmjitRunOutcome, OwnerRuntimeV2, WorldBases, assert_not_in_nmjit_leaf_call,
+    itu_invalidation_seq, push_native_roots, resolve_deopt_frames_with_float_box,
 };
 
 #[cfg(feature = "jit")]
@@ -355,29 +350,18 @@ mod execution_fixtures;
 #[cfg(test)]
 #[path = "parallel/tests/scalar_test.rs"]
 mod tests;
-#[cfg(test)]
-pub(crate) use tests::compiled_entry_manifest as compiled_entry_manifest_for_test;
 
 #[cfg(test)]
 #[path = "parallel/tests/cell_test.rs"]
 mod cell_tests;
-#[cfg(test)]
-pub(crate) use cell_tests::varref_manifest as varref_manifest_for_test;
 
 #[cfg(test)]
 #[path = "parallel/tests/fboundp_test.rs"]
 mod fboundp_tests;
-#[cfg(test)]
-pub(crate) use fboundp_tests::fboundp_manifest as fboundp_manifest_for_test;
 
 #[cfg(test)]
 #[path = "parallel/tests/identity_test.rs"]
 mod identity_tests;
-#[cfg(test)]
-pub(crate) use identity_tests::named_manifest as named_manifest_for_test;
-
-#[cfg(test)]
-pub(crate) use hof::manifest_for_test as hof_manifest_for_test;
 
 #[cfg(test)]
 #[path = "parallel/tests/owner_handoff_test.rs"]

@@ -10,8 +10,10 @@ use crate::host_effect::contracts::OwnedNativeData;
 use crossbeam_channel::{Receiver, Sender, TryRecvError, unbounded};
 use std::collections::{BTreeMap, VecDeque};
 
+#[cfg(test)]
+pub(in crate::emacs_core::eval::green) use crate::host_effect::native_outcome::NativeReply;
 pub(in crate::emacs_core::eval::green) use crate::host_effect::native_outcome::{
-    CancelReason, NativeOutcome, NativeReply,
+    CancelReason, NativeOutcome,
 };
 
 /// Enqueue succeeded once, or the actor no longer exists. Never retry Delivered.

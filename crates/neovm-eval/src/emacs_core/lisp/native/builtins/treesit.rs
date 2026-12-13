@@ -4,7 +4,6 @@ use libloading::Library;
 pub use neovm_value::error::{
     FlowKind, FlowResultExt, expect_args, expect_args_range, expect_fixnum, signal_with_data,
 };
-use std::path::PathBuf;
 use strum::{EnumString, IntoStaticStr};
 use tree_sitter::{
     LANGUAGE_VERSION, Language, MIN_COMPATIBLE_LANGUAGE_VERSION, Parser, Point, Range as TSRange,

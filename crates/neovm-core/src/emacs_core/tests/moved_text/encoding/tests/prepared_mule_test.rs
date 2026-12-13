@@ -1,4 +1,4 @@
-use neovm_value::value::{Value, get_string_text_properties_for_value};
+use neovm_value::value::Value;
 
 use super::*;
 

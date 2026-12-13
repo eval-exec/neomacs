@@ -5,11 +5,9 @@
 //! Keep that policy at one non-mirror machinery seam so menu/tab/tool clients
 //! cannot independently forget part of the dynamic context or its restoration.
 
-use crate::window::DisplayFrameExt;
 use crate::window::DisplayFrameManagerExt;
 use crate::window::{FrameId, WindowId};
 use neovm_edit::buffer::BufferId;
-use neovm_edit::emacs_core::edit_host::EditHost;
 use neovm_eval::emacs_core::eval::Context;
 
 /// Stage-4 W5/E13 upper extension trait over the eval-owned type.

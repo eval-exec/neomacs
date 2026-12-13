@@ -20,7 +20,7 @@ use crate::emacs_core::image_catalog::{
     image_scale_environment, numeric_image_scale,
 };
 use crate::emacs_core::image_catalog::{ImageDimension, ImageDimensionEnvironment};
-use crate::window::DisplayFrameExt;
+#[cfg(test)]
 use crate::window::DisplayFrameManagerExt;
 use crate::window::FRAME_ID_BASE;
 use neomacs_display_protocol::ImageColorSymbols;

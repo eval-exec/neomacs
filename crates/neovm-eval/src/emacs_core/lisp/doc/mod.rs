@@ -15,7 +15,6 @@
 //! was consulted lazily and only when the plist was empty, which is a fallback
 //! and therefore the opposite order.
 
-use crate::emacs_core::bytecode::value_api::TaggedValueBytecodeExt;
 use neovm_value::error::LispCondition;
 use neovm_value::error::expect_args;
 use neovm_value::error::{EvalResult, Flow, signal};

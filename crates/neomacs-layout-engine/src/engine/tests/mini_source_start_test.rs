@@ -3,7 +3,7 @@
 //! no process environment or thread-local Lisp state is changed by the fixture.
 use super::super::{LayoutEngine, LayoutPurpose};
 use super::*;
-use neovm_core::emacs_core::{Context, Value};
+use neovm_core::emacs_core::Value;
 use neovm_core::heap_types::LispString;
 use neovm_core::window::DisplayFrameExt;
 use neovm_core::window::DisplayFrameManagerExt;

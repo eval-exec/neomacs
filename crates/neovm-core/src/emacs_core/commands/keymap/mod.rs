@@ -6,27 +6,18 @@
 //! - Key description parsing (`kbd` style: "C-x C-f", "M-x", "RET", etc.)
 //! - Global and local (buffer) keymap support
 
-use crate::emacs_core::error::LispCondition;
 use crate::emacs_core::eval::VariableView;
 use crate::tagged::SymbolMode;
-use crate::window::DisplayFrameExt;
+#[cfg(test)]
 use crate::window::DisplayFrameManagerExt;
 
-use super::builtins::expect_integer_or_marker_in_buffers;
-use super::chartable::{
-    builtin_set_char_table_range_with_style, is_char_table, make_char_table_value,
-};
-use super::error::{EvalResult, Flow, expect_args, signal};
+use super::error::{EvalResult, expect_args};
 use super::eval::Context;
 use super::intern::resolve_sym;
 use super::intern::{SymId, intern};
-use super::keyboard::pure::{
-    KEY_CHAR_ALT, KEY_CHAR_CODE_MASK, KEY_CHAR_CTRL, KEY_CHAR_HYPER, KEY_CHAR_META,
-    KEY_CHAR_MOD_MASK, KEY_CHAR_SHIFT, KEY_CHAR_SUPER, reorder_event_symbol_modifiers,
-};
-use super::symbol::Obarray;
-use super::value::{OrderedRuntimeBindingMap, Value, ValueKind, eq_value_swp, list_to_vec};
-use strum::{EnumString, IntoStaticStr};
+#[cfg(test)]
+use super::value::ValueKind;
+use super::value::{OrderedRuntimeBindingMap, Value, list_to_vec};
 
 mod describe_bindings;
 mod menu_bar_items;

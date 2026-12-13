@@ -9,6 +9,3 @@ pub use super::{
     ImmediateResultError, SymbolRootDesignators, SymbolWriteToken, WorldIdentity, WorldLoan,
 };
 pub(crate) use super::{OwnerRootAdmission, StoppedRootAdmission, SymbolReadToken};
-
-#[cfg(any(test, feature = "test-support"))]
-pub(crate) use super::{GenericProofEra, GenericProofEraFinishFailure};

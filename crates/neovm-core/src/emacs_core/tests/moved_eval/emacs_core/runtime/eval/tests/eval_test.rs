@@ -82,7 +82,6 @@ mod moved_eval_prelude {
     pub use neovm_value::value::*;
 }
 use self::moved_eval_prelude::*;
-use crate::emacs_core::builtins;
 #[cfg(feature = "jit")]
 use crate::emacs_core::jit::compile;
 use crate::emacs_core::keyboard::CommandLoopHost;
@@ -5829,7 +5828,6 @@ fn read_key_sequence_dispatches_gui_tool_bar_click_by_item_key() {
     assert_eq!(position[1], Value::symbol("tool-bar"));
 }
 
-#[test]
 /// A tool-bar `:filter` that returns another command is the command the click
 /// runs. GNU `lookup-key` of `[tool-bar n827]` is that symbol
 /// (`keymap.c:701-710`); the oracle prints `n827-replacement`.
@@ -18354,7 +18352,7 @@ fn jit_subr_spec_caller(name: &str, nargs: usize, hot: bool) -> Value {
 #[cfg(all(feature = "jit", debug_assertions))]
 fn jit_subr_spec_counters() -> (u64, u64, u64) {
     use crate::emacs_core::jit::compile;
-    use std::sync::atomic::Ordering;
+
     (
         compile::subr_spec_count_for_test(),
         compile::subr_spec_fast_count_for_test(),
@@ -19634,7 +19632,7 @@ fn jit_cbsym_spec_caller(name: &str, nargs: usize, hot: bool) -> Value {
 #[cfg(all(feature = "jit", debug_assertions))]
 fn jit_cbsym_spec_counters() -> (u64, u64, u64) {
     use crate::emacs_core::jit::compile;
-    use std::sync::atomic::Ordering;
+
     (
         compile::cbsym_spec_count_for_test(),
         compile::cbsym_spec_fast_count_for_test(),
@@ -20576,7 +20574,6 @@ fn jit_v3_fast_path_engages_and_tracks_redefinition() {
     use crate::emacs_core::bytecode::ByteCodeFunction;
     use crate::emacs_core::bytecode::opcode::Op;
     use neovm_value::value::LambdaParams;
-    use std::sync::atomic::Ordering;
 
     let mut ev = crate::test_utils::new_context();
     let mk_times = |k: i64| -> Value {
@@ -20680,7 +20677,6 @@ fn a_spec_slot_drops_its_leaf_when_the_callee_slot_is_recycled() {
     use crate::emacs_core::bytecode::ByteCodeFunction;
     use crate::emacs_core::bytecode::opcode::Op;
     use neovm_value::value::LambdaParams;
-    use std::sync::atomic::Ordering;
 
     let mut ev = crate::test_utils::new_context();
     // The first cycle is the bootstrap collection; the objects below must be
@@ -20799,7 +20795,6 @@ fn spec_call_fast_path_keeps_the_reference_protocol_on_its_exits() {
     use crate::emacs_core::bytecode::ByteCodeFunction;
     use crate::emacs_core::bytecode::opcode::Op;
     use neovm_value::value::LambdaParams;
-    use std::sync::atomic::Ordering;
 
     let mut ev = crate::test_utils::new_context();
     let lambda = |nargs: usize, hot: bool, ops: Vec<Op>, constants: Vec<Value>| -> Value {
@@ -21105,7 +21100,6 @@ fn optional_arity_callees_take_the_spec_fast_path() {
     use crate::emacs_core::bytecode::ByteCodeFunction;
     use crate::emacs_core::bytecode::opcode::Op;
     use neovm_value::value::LambdaParams;
-    use std::sync::atomic::Ordering;
 
     let mut ev = crate::test_utils::new_context();
     let make = |params: LambdaParams, hot: bool, ops: Vec<Op>, constants: Vec<Value>| -> Value {
@@ -29450,7 +29444,7 @@ fn a_speculated_call_caches_a_bit_op_inlining_callee_and_sees_its_redefinition()
     use crate::emacs_core::bytecode::opcode::Op;
     use neovm_value::intern::SymId;
     use neovm_value::value::LambdaParams;
-    use std::sync::atomic::Ordering;
+
     let mut ev = crate::test_utils::new_context();
     let lambda = |ops: Vec<Op>, constants: Vec<Value>| {
         let mut f = ByteCodeFunction::new(LambdaParams {

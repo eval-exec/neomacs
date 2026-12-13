@@ -6,7 +6,6 @@
 use super::*;
 #[path = "mode_line_walk_stored.rs"]
 mod stored_walk_policy;
-use neovm_edit::emacs_core::edit_host::EditHost;
 use neovm_eval::emacs_core::eval::Context;
 
 /// GNU's numeric field budget; its unit is selected by the output target.

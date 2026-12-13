@@ -2671,7 +2671,7 @@ pub use gen1_admission::Gen1Admission;
 mod mutator_registration;
 #[cfg(feature = "test-support")]
 pub mod mutator_registration;
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 use census::CensusRecord;
 use census::{CensusCycleKind, GenCensus, census_remset_probe_on};
 pub use facade_mark::{
@@ -2761,9 +2761,9 @@ use alloc_region::RegionStats;
 pub use alloc_region::RegionStats;
 #[doc(hidden)]
 pub use alloc_region::owner_era_reserve::*;
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 use alloc_region::{CONS_REGION_MAX_CELLS, ConsRegionSource, FLOAT_REGION_MAX_SLOTS};
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub(crate) use barrier_window::published_barrier_window;
 #[doc(hidden)]
 pub use era_cons_pool::{STOP_FREE_BATCH_CAP, StopFreeRefillOutcome};

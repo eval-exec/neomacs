@@ -25,8 +25,8 @@ use neomacs_display_protocol::glyph_matrix::{
 };
 use neomacs_display_protocol::types::FaceId;
 use neomacs_display_protocol::types::Rect;
+use neovm_core::emacs_core::Value;
 use neovm_core::emacs_core::emacs_char::EmacsChar;
-use neovm_core::emacs_core::{Context, Value};
 
 fn layout() -> DisplayRowLayout {
     DisplayRowLayout {

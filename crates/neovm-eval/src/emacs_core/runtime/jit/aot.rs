@@ -4576,10 +4576,11 @@ fn load_preload_prekeys() -> Option<PreKeyMap> {
 /// allocation (a `%`-escaped name aside). A malformed line is skipped: it
 /// can only leave a member unmarked, and the entry dlsym stays the
 /// membership ground truth at the consult.
-fn for_each_preload_member(mut f: impl FnMut(&str, ManifestPreKey)) -> bool {
+fn for_each_preload_member(f: impl FnMut(&str, ManifestPreKey)) -> bool {
     // Test seam: the injected pre-key map stands in for the manifest.
     #[cfg(test)]
     if let Some(injected) = test_support::injected_prekeys() {
+        let mut f = f;
         for (name, key) in &injected {
             if key.class.is_member() {
                 f(name, *key);
@@ -5927,7 +5928,9 @@ fn build_object_for_leaf_inner(
 /// `neovm_eval::test_support::authority` fences in the test-support build).
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) mod test_support {
-    use std::cell::{Cell, RefCell};
+    #[cfg(test)]
+    use std::cell::Cell;
+    use std::cell::RefCell;
     use std::collections::HashMap;
     use std::sync::Arc;
 

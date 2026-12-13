@@ -10,7 +10,6 @@
 //! that made `insert-directory` mislay every `dired-filename` property after a
 //! non-ASCII file name (DIVERGENCES.md entry 128).
 
-use neovm_eval::emacs_core::eval::Context;
 use neovm_eval::emacs_core::print::format_eval_result;
 
 /// `printf` turns this argument into the five bytes `c a f 0xC3 0xA9`.

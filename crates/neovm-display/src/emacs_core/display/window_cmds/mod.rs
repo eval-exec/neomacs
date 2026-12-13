@@ -21,14 +21,12 @@ use crate::window::{
     FrameDeletionSelectionPolicy, FrameDivider, FrameFocusTracking, FrameFullscreen, FrameId,
     FrameManager, FrameParam, FrameParamKey, FrameVisibility, Rect, SelectedFrameAfterDeletion,
     SplitDirection, SplitPlacement, Window, WindowBufferDisplayDefaults, WindowFringeDefaults,
-    WindowId, WindowMarginDefaults, WindowMargins, WindowScrollBarDefaults,
-    is_valid_horizontal_scroll_bar_value, is_valid_vertical_scroll_bar_value,
-    window_first_child_id, window_next_sibling_id, window_parent_id, window_prev_sibling_id,
+    WindowId, WindowMarginDefaults, WindowMargins, WindowScrollBarDefaults, window_first_child_id,
+    window_next_sibling_id, window_parent_id, window_prev_sibling_id,
 };
 use neomacs_display_protocol::TransitionDirection;
 use neovm_edit::buffer::{BufferId, BufferManager, EmacsBytePos, LispCharPos1};
 use neovm_edit::emacs_core::display_metrics::{LineWrap, MotionEngine};
-use neovm_eval::emacs_core::eval::VariableView;
 use neovm_eval::emacs_core::eval::data::minibuffer::MinibufferManager;
 use neovm_eval::emacs_core::eval::data::minibuffer_entry::MinibufferManagerExt;
 use neovm_value::error::LispCondition;
@@ -44,12 +42,9 @@ use strum::{EnumString, IntoStaticStr};
 pub(crate) mod live_geometry;
 pub(crate) use live_geometry::window_body_width_pixels;
 pub use live_geometry::window_scroll_bar_box_y_and_height;
-mod redisplay_core_defaults;
 
 use crate::emacs_core::xfaces::realization::XfacesRealizationContextExt;
 use crate::window::display::{WindowDisplayContextExt, adjust_frame_glyph_matrices_in_state};
-use neovm_edit::emacs_core::edit_host::EditHost;
-pub(crate) use redisplay_core_defaults::restore_gnu_configuration_hook_default;
 
 /// Commit GNU's desired-matrix allocation after an explicit frame adjustment.
 /// Font openings alone leave this allocation unchanged until such a boundary.
@@ -3686,7 +3681,7 @@ pub fn builtin_window_discard_buffer_from_window(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
 ) -> EvalResult {
-    let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
+    let (frames, buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_min_args("window-discard-buffer-from-window", &args, 2)?;
     expect_max_args("window-discard-buffer-from-window", &args, 3)?;
     let buffer_id = match args.first().and_then(|v| v.as_buffer_id()) {
@@ -4350,7 +4345,7 @@ pub fn builtin_window_scroll_bar_width(
 ) -> EvalResult {
     expect_max_args("window-scroll-bar-width", &args, 1)?;
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
-    let (fid, wid) = resolve_window_id_with_pred_in_state(
+    let (_fid, wid) = resolve_window_id_with_pred_in_state(
         frames,
         &mut buffers,
         args.first(),
@@ -4367,7 +4362,7 @@ pub fn builtin_window_scroll_bar_height(
 ) -> EvalResult {
     expect_max_args("window-scroll-bar-height", &args, 1)?;
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
-    let (fid, wid) = resolve_window_id_with_pred_in_state(
+    let (_fid, wid) = resolve_window_id_with_pred_in_state(
         frames,
         &mut buffers,
         args.first(),

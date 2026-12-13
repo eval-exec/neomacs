@@ -53,8 +53,6 @@ fn hub_context_read_surface_observes_a_canonical_context() {
 fn hub_jit_read_surface_observes_the_canonical_knobs() {
     // The extension traits are imported through their post-split paths; `as _`
     // is the documented spelling (a caller never names the trait otherwise).
-    use neovm_eval::emacs_core::bytecode::ByteCodeFunctionExt as _;
-    use neovm_eval::emacs_core::jit::RuntimeStateTieringExt as _;
 
     // The arithmetic kind table is nameable and iterates in its dense
     // discriminant order.

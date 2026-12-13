@@ -4,12 +4,6 @@
 //! the new admitted path to that unchanged implementation in the same Context.
 
 use super::*;
-use crate::emacs_core::xdisp::{
-    ensure_fontified_for_redisplay_with_mode, next_fontified_property_change,
-    next_unfontified_position,
-};
-use neovm_value::error::EvalResult;
-use neovm_value::value::Value;
 
 #[test]
 fn fontification_boundary_policy_defaults_on_and_keeps_explicit_off() {

@@ -120,7 +120,6 @@ fn force_window_update_invalidates_idle_redisplay() {
 
 #[test]
 fn paint_frame_parameters_invalidate_idle_redisplay_on_main_and_worker() {
-    use crate::window::DisplayFrameExt;
     use neovm_value::value::Value;
 
     let _idle_skip = IdleSkipOverride::enable();
@@ -269,7 +268,6 @@ fn paint_frame_parameters_invalidate_idle_redisplay_on_main_and_worker() {
 
 #[test]
 fn cursor_border_mouse_color_parameters_update_faces_and_face_change_count() {
-    use crate::window::DisplayFrameExt;
     use neovm_value::value::Value;
 
     let mut eval = crate::test_utils::new_context();
@@ -331,7 +329,6 @@ fn cursor_border_mouse_color_parameters_update_faces_and_face_change_count() {
 /// / remaining alist entries may be reclaimed while still in use.
 #[test]
 fn modify_frame_parameters_survives_gc_inside_frame_set_background_mode() {
-    use crate::window::DisplayFrameExt;
     use neovm_value::value::Value;
 
     let mut eval = crate::test_utils::new_context();

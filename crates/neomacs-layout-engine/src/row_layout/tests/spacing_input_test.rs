@@ -1,5 +1,5 @@
 use super::*;
-use neovm_core::emacs_core::{Context, Value};
+use neovm_core::emacs_core::Value;
 
 #[test]
 fn every_lisp_spacing_operand_is_rejected_intact() {

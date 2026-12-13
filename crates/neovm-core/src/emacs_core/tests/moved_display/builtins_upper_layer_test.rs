@@ -4,13 +4,10 @@
 use crate::emacs_core::font::*;
 use crate::emacs_core::xfaces::*;
 use crate::window::DisplayFrameExt;
-use crate::window::{FRAME_ID_BASE, FrameId, FrameParam};
+use crate::window::FrameParam;
 use neovm_display::test_support::authority::xfaces_ensure_selected_gui_frame_for_test as ensure_selected_gui_frame;
 use neovm_display::test_utils::xfaces_upper_layer_helpers::resolved_frame_font;
-use neovm_eval::emacs_core::eval::{
-    Context, DisplayHost, FontPxProbeResult, GuiFrameHostRequest, ResolvedFontMatch,
-    ResolvedFrameFont,
-};
+use neovm_eval::emacs_core::eval::FontPxProbeResult;
 use neovm_value::value::Value;
 
 #[test]

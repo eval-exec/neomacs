@@ -38,7 +38,7 @@ fn function(ops: Vec<Op>, constants: Vec<Value>, arity: usize) -> ByteCodeFuncti
 /// (lambda (n) (let ((i 0) (a 7)) (while (< i n)
 ///    (setq a (logand a (mod i 7)) i (1+ i))) a))
 fn intrinsic_loop() -> ByteCodeFunction {
-    let mut f = function(
+    let f = function(
         vec![
             Op::Constant(1),
             Op::Constant(2),

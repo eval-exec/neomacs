@@ -3,17 +3,17 @@
 //! Provides the terminal runtime owner, terminal parameter storage,
 //! and all terminal/tty query builtins.
 
-use crate::window::DisplayFrameExt;
-use crate::window::DisplayFrameManagerExt;
 use neomacs_display_protocol::GraphicalBackend;
 use neomacs_display_protocol::tty_capabilities::TtyAttributeCapabilities;
+#[cfg(test)]
+pub(crate) use neovm_eval::emacs_core::eval::data::terminal_state::collect_terminal_registry_gc_roots;
 pub(crate) use neovm_eval::emacs_core::eval::data::terminal_state::{
-    TerminalLispRegistry, TerminalRegistryHandle, collect_terminal_registry_gc_roots,
+    TerminalLispRegistry, TerminalRegistryHandle,
 };
 use neovm_value::error::LispCondition;
 use neovm_value::error::{EvalResult, Flow, signal};
 use neovm_value::error::{expect_args, expect_args_range, expect_max_args};
-use neovm_value::heap_registry::{HeapRegistryHandle, HeapRegistrySlot};
+use neovm_value::heap_registry::HeapRegistrySlot;
 use neovm_value::value::*;
 use neovm_value::value::{ValueKind, VecLikeType};
 use std::cell::{OnceCell, RefCell};

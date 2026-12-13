@@ -1,6 +1,6 @@
 //! GNU 31.1 alloc.c:Fmake_byte_code, bytecode.c:setup_frame and
 //! eval.c:Ffunc_arity preserve the original slots and decode arity exactly.
-use crate::emacs_core::{eval::Context, print::print_value};
+use crate::emacs_core::print::print_value;
 
 fn answer(source: &str) -> String {
     let mut context = crate::test_utils::new_context();

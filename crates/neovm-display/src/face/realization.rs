@@ -6,14 +6,13 @@
 
 use super::{Face, FaceTable};
 use crate::emacs_core::xfaces::realization::RecordedDefinitionsRefresh;
-use crate::window::DisplayFrameExt;
 use enum_map::EnumMap;
+#[cfg(test)]
 use neovm_value::gc_trace::GcTrace;
 use neovm_value::tagged::transport::SharedRoot;
 use neovm_value::value::Value;
 use rustc_hash::FxHasher;
 use std::hash::{Hash, Hasher};
-use std::sync::OnceLock;
 
 pub use neovm_eval::emacs_core::eval::data::face::BasicFace;
 pub use neovm_eval::emacs_core::eval::data::face::enabled;

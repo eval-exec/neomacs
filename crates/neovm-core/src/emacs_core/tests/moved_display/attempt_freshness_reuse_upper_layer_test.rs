@@ -5,7 +5,6 @@
 use crate::emacs_core::display_when::DisplayWhenContextExt;
 use crate::window::display::WindowDisplayContextExt;
 use neovm_display::test_support::authority::attempt_freshness_projections_for_test as attempt_freshness_projections;
-use neovm_eval::emacs_core::eval::Context;
 use neovm_value::value::Value;
 
 #[test]

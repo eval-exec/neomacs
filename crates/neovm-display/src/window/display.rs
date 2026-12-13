@@ -1,9 +1,8 @@
 use super::display_table_input::LayoutDisplayTableInputExt;
 use super::invisibility_input::LayoutInvisibilityInputExt;
 use super::{
-    BufferLayoutInputState, Frame, FrameId, FrameManager, FrameParam, HorizontalScrollBarType,
-    VerticalScrollBarType, Window, WindowDisplaySnapshot, WindowDisplaySnapshotFreshness,
-    WindowDisplayState, WindowId, WindowMargins,
+    BufferLayoutInputState, Frame, FrameId, FrameManager, VerticalScrollBarType, Window,
+    WindowDisplaySnapshot, WindowDisplaySnapshotFreshness, WindowDisplayState, WindowId,
 };
 use crate::emacs_core::neo::scroll::ScrollContextExt;
 use crate::window::DisplayFrameExt;
@@ -303,6 +302,7 @@ pub trait WindowDisplayContextExt {
         scope: crate::window::WindowLayoutQueryScope,
     ) -> Result<crate::window::WindowLayoutQueryOutcome, Flow>;
 
+    #[must_use = "a committed window start owes window-scroll-functions a run"]
     fn publish_redisplay_window_start(
         &mut self,
         frame_id: FrameId,
@@ -770,7 +770,6 @@ impl WindowDisplayContextExt for neovm_eval::emacs_core::eval::Context {
         Ok(record)
     }
 
-    #[must_use = "a committed window start owes window-scroll-functions a run"]
     fn publish_redisplay_window_start(
         &mut self,
         frame_id: FrameId,
@@ -1856,8 +1855,6 @@ mod buffer_layout_projection_tests;
 mod gnu_window_accuracy_tests;
 
 pub(crate) use neovm_eval::emacs_core::eval::data::window_state::{
-    current_char_table_layout_revision, effective_horizontal_scroll_bar_enabled,
-    effective_vertical_scroll_bar_type, frame_config_scroll_bar_height,
-    frame_config_scroll_bar_width, frame_has_horizontal_scroll_bar, frame_vertical_scroll_bar_side,
-    horizontal_scroll_bar_area_height, horizontal_scroll_bar_lines, vertical_scroll_bar_area_width,
+    current_char_table_layout_revision, effective_vertical_scroll_bar_type,
+    frame_config_scroll_bar_height, frame_config_scroll_bar_width, vertical_scroll_bar_area_width,
 };

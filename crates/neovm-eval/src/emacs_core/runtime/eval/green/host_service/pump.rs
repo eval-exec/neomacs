@@ -25,6 +25,7 @@ use super::transport::{CancelResolution, ControlObservation, DispatchTicket, Nat
 use crate::host_effect::contracts::{OwnedNativeData, ReadDeadline};
 use crate::host_effect::native_outcome::NativeReply;
 use crate::host_effect::native_pending::{NativeAdapterStep, NativeCompletionRoute};
+#[cfg(test)]
 use crate::host_effect::owner_step::OwnerStepCompletion;
 pub(crate) use crate::host_effect::wake::native_wait::{
     NativeWaitContinuation, NativeWaitHandoff, NativeWaitPreparationError, PreparedNativeWait,

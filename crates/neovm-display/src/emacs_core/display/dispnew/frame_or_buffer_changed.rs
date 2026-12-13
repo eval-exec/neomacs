@@ -12,7 +12,6 @@
 //! prevents the two halves of the protocol from drifting.
 
 use crate::window::DisplayFrameExt;
-use crate::window::DisplayFrameManagerExt;
 use crate::window::FrameId;
 use neovm_edit::buffer::{Buffer, BufferId};
 use neovm_eval::emacs_core::builtins::symbols::{builtin_set_2, builtin_symbol_value_1};

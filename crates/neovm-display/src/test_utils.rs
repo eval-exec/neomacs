@@ -1850,7 +1850,7 @@ pub mod upper_layer_helpers {
 /// real helper bodies live here once; the caller supplies the harness-booted
 /// Context, so display's unit-runtime tests and the core re-home share them.
 pub mod window_cmds_upper_layer_helpers {
-    use crate::window::DisplayFrameExt;
+
     use crate::window::DisplayFrameManagerExt;
     use neovm_eval::emacs_core::eval::Context;
     use neovm_eval::emacs_core::print::format_eval_result;
@@ -2081,9 +2081,9 @@ pub mod xfaces_upper_layer_helpers {
         }
     }
     use crate::emacs_core::font::font_spec;
-    use crate::emacs_core::window_cmds::ensure_selected_frame_id;
+
     use crate::face::{FaceHeight, FontSlant, FontWeight, FontWidth};
-    use crate::window::DisplayFrameManagerExt;
+
     use crate::window::FrameId;
     use neovm_eval::emacs_core::eval::Context;
     use neovm_eval::emacs_core::eval::{FontPxProbeResult, ResolvedFrameFont};
@@ -2334,7 +2334,7 @@ pub mod mode_line_gc_roots_test_upper_layer_helpers {
 /// real bodies live here once; callers supply the harness Context where needed.
 pub mod mode_line_flow_test_upper_layer_helpers {
     use neovm_eval::emacs_core::eval::Context;
-    use neovm_eval::emacs_core::eval::save_scratch_gc_roots;
+
     use neovm_value::value::Value;
     pub(crate) fn context(
         make_context: impl FnOnce() -> neovm_eval::emacs_core::eval::Context,
@@ -2357,7 +2357,7 @@ pub mod mode_line_incremental_lifetimes_test_upper_layer_helpers {
     use crate::test_utils::xdisp_test_upper_layer_helpers::interactive_context;
     use neovm_edit::buffer::CharLen;
     use neovm_eval::emacs_core::eval::Context;
-    use neovm_eval::emacs_core::eval::save_scratch_gc_roots;
+
     use neovm_value::value::Value;
     use neovm_value::value::get_string_text_properties_table_for_value;
     pub fn assert_live_interval_plists(eval: &Context, value: Value) {
@@ -2750,7 +2750,7 @@ pub mod mode_line_plain_field_test_upper_layer_helpers {
 pub mod mode_line_min_width_boundary_test_upper_layer_helpers {
     use crate::test_utils::xdisp_test_upper_layer_helpers::utf8_locale_terminal;
     use crate::window::DisplayFrameManagerExt;
-    use neovm_eval::emacs_core::eval::Context;
+
     pub(crate) const GNU_ROWS: &str = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/src/emacs_core/display/xdisp/tests/mode_line_min_width_boundary_gnu_rows.tsv"
@@ -2859,11 +2859,7 @@ pub mod mode_line_dynamic_symbols_test_upper_layer_helpers {
         StateWithEval,
     }
     use neovm_eval::emacs_core::eval::Context;
-    use neovm_value::heap_types::{GnuDeclaredCharacterCount, LispString};
-    use neovm_value::intern::{
-        intern_call_names, make_uninterned_symbol, reset_intern_calls, restore_runtime_interner,
-        unintern_canonical_id,
-    };
+
     pub(crate) fn context(
         make_context: impl FnOnce() -> neovm_eval::emacs_core::eval::Context,
     ) -> Context {
@@ -2956,24 +2952,13 @@ pub mod xdisp_test_upper_layer_helpers {
         )
         .expect("setting the terminal codings should evaluate");
     }
-    use crate::emacs_core::image_catalog::{
-        ImageCatalog, ImageId, ImageLayoutExtent, ImageLoadAttempt, ImageLoadToken, ImageLookup,
-        ImageMaskKind, ImageResolveRequest, ImageSizeLimit, ReadyImage, ResolvedImageMetadata,
-    };
+
     use crate::window::DisplayFrameManagerExt;
-    use neovm_edit::buffer::buffer::BUFFER_SLOT_BUFFER_FILE_CODING_SYSTEM;
-    use neovm_edit::buffer::{BufferTextBackendKind, CharPos0, LispCharPos1};
+
     use neovm_eval::emacs_core::eval::Context;
-    use neovm_eval::emacs_core::eval::DisplayHost;
-    use neovm_eval::emacs_core::eval::VariableView;
-    use neovm_eval::emacs_core::eval::data::display_spec::display_prop_replacing_p;
-    use neovm_value::error::FlowKind;
-    use neovm_value::intern::intern;
+
     use neovm_value::value::Value;
-    use neovm_value::value::{
-        StringTextPropertyRun, ValueKind, get_string_text_properties_table_for_value,
-        set_string_text_properties_for_value,
-    };
+
     pub(crate) fn interactive_context(
         make_context: impl FnOnce() -> neovm_eval::emacs_core::eval::Context,
     ) -> Context {

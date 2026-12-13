@@ -3368,12 +3368,6 @@ pub fn builtin_recordp_1(_eval: &mut super::eval::Context, arg: Value) -> EvalRe
 }
 
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_recent_auto_save_p(args: Vec<Value>) -> EvalResult {
-    expect_args("recent-auto-save-p", &args, 0)?;
-    Ok(Value::NIL)
-}
-
-#[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 pub(crate) fn builtin_redirect_frame_focus(args: Vec<Value>) -> EvalResult {
     expect_args_range("redirect-frame-focus", &args, 1, 2)?;
     if !args[0].is_nil() && !args[0].is_frame() {
@@ -3404,12 +3398,6 @@ pub fn builtin_remove_pos_from_symbol(args: Vec<Value>) -> EvalResult {
     }
 }
 
-#[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_restore_buffer_modified_p(args: Vec<Value>) -> EvalResult {
-    expect_args("restore-buffer-modified-p", &args, 1)?;
-    Ok(args[0])
-}
-
 #[doc(hidden)]
 pub fn builtin_set_this_command_keys(
     eval: &mut crate::emacs_core::eval::Context,
@@ -3421,12 +3409,6 @@ pub fn builtin_set_this_command_keys(
     // bytes out (DIVERGENCES.md 163).
     let keys = eval.expect_lisp_string(args[0])?.clone();
     eval.set_this_command_keys_from_string(&keys)?;
-    Ok(Value::NIL)
-}
-
-#[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
-pub(crate) fn builtin_set_buffer_auto_saved(args: Vec<Value>) -> EvalResult {
-    expect_args("set-buffer-auto-saved", &args, 0)?;
     Ok(Value::NIL)
 }
 

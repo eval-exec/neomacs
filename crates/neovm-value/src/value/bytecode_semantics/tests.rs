@@ -45,13 +45,14 @@ fn bytecode_semantics_publication_retains_original_operations_after_refusal() {
         Err(HookInstallError::DifferentTable)
     );
     let installed = payload.get().unwrap();
+    let mut equal_budget = usize::MAX;
     assert!(matches!(
         installed.to_equal_key(
             Value::NIL,
             0,
             &mut EqualKeySeen::new(),
             false,
-            &mut usize::MAX
+            &mut equal_budget
         ),
         HashKey::Int(11)
     ));

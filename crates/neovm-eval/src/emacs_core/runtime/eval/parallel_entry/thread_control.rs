@@ -33,7 +33,7 @@ use super::serial_park::{
     TurnStartRefusal, give_back, receive,
 };
 use super::serial_ticket::{LocalSerialOwner, ReceiveReason};
-use super::serial_turn::{OwnerSerialState, SerialHost, TurnRefusal};
+use super::serial_turn::{OwnerSerialState, TurnRefusal};
 use crate::emacs_core::threads::{CondVarHandle, MutexAcquisition, MutexHandle, WaitCondvar};
 use neovm_value::error::{EvalResult, Flow, LispCondition, expect_args, signal};
 use neovm_value::tagged::gc::RendezvousError;

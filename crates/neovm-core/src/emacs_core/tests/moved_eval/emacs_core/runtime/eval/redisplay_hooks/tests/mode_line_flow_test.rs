@@ -3,8 +3,6 @@
 //! to the test thread and introduces no production Lisp-state cache.
 
 use crate::emacs_core::Context;
-use crate::emacs_core::eval::redisplay_hooks::*;
-use crate::emacs_core::eval::*;
 use crate::window::DisplayFrameManagerExt;
 use neovm_edit::buffer::EmacsByteRange;
 use neovm_value::error::Flow;

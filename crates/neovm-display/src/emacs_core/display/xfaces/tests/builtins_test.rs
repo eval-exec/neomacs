@@ -20,10 +20,7 @@ use crate::test_utils::xfaces_upper_layer_helpers::{
 use crate::window::{FRAME_ID_BASE, FrameParam};
 use neovm_edit::buffer::{Buffer, CharPos0, CharRange};
 use neovm_eval::emacs_core::eval::data::face_registry::FIRST_DYNAMIC_FACE_ID;
-use neovm_eval::emacs_core::eval::{
-    Context, DisplayHost, FontPxProbeResult, GuiFrameHostRequest, ResolvedFontMatch,
-    ResolvedFrameFont,
-};
+use neovm_eval::emacs_core::eval::{Context, FontPxProbeResult, ResolvedFontMatch};
 use neovm_value::error::{FlowKind, FlowResultExt as _};
 use neovm_value::value::{ValueKind, VecLikeType};
 

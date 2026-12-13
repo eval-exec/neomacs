@@ -1392,7 +1392,7 @@ fn ccl_execute_runs_a_tight_loop_way_past_any_step_budget() {
     );
     let registers = Value::vector(vec![Value::NIL; 8]);
     match builtin_ccl_execute_impl(vec![program, registers]) {
-        Ok(value) => drop(value),
+        Ok(_) => {}
         Err(e) => {
             let signal = match e.kind() {
                 neovm_value::error::FlowRef::Signal(sig) => sig,

@@ -8,7 +8,6 @@ use neovm_system::emacs_core::process::test_support::{
 };
 use neovm_system::emacs_core::process::*;
 use neovm_value::value::Value;
-use std::os::fd::AsRawFd;
 
 /// No output read is allowed before deletion. A readable master while the
 /// slave waits for input establishes queued output without waiting for exit.

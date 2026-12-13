@@ -18,20 +18,15 @@
 //! parses SECONDS/MILLISECONDS and enters `wait_reading_process_output`.
 
 use crate::emacs_core::process::ProcessContextExt;
-use neovm_value::error::LispCondition;
-use neovm_value::error::expect_min_args;
 use std::time::Duration;
 
-use malachite::base::num::conversion::traits::RoundingFrom;
-use malachite::base::rounding_modes::RoundingMode;
 use neovm_eval::emacs_core::eval::GnuTimerTimestamp;
-use neovm_value::error::{EvalResult, Flow, signal};
+use neovm_value::error::Flow;
 use neovm_value::intern::WellKnown;
 use neovm_value::intern::intern;
-use neovm_value::value::{Value, ValueKind, VecLikeType};
+use neovm_value::value::Value;
 
 use crate::emacs_core::wait::WaitContextExt;
-use neovm_edit::emacs_core::edit_host::EditHost;
 pub(crate) use neovm_value::system_vocab::time::WaitTimeout;
 
 /// The saturating GNU timeout conversion the moved timer-boundary test pins

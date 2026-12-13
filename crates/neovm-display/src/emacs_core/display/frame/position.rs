@@ -4,8 +4,6 @@
 //! gui_set_frame_parameters. In particular, (+ -10) is NOT the same as -10.
 
 use crate::emacs_core::window_cmds::expect_int;
-use crate::window::DisplayFrameExt;
-use crate::window::DisplayFrameManagerExt;
 use crate::window::{FrameId, FrameManager};
 use neovm_value::error::{Flow, LispCondition, signal};
 use neovm_value::value::Value;

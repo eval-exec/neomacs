@@ -4,8 +4,8 @@
 //! moved file's `use super::*` and its `super::super::builtin_x_popup_menu`
 //! spellings resolve exactly as they did in display.
 
+pub use crate::window::FrameParam;
 pub use crate::window::{DisplayFrameExt, DisplayFrameManagerExt};
-pub use crate::window::{FrameFullscreen, FrameParam, FrameVisibility};
 pub use neovm_core::emacs_core::display::*;
 pub use neovm_core::emacs_core::window_cmds::builtin_x_create_frame;
 pub use neovm_core::emacs_core::xfaces::{
@@ -14,13 +14,13 @@ pub use neovm_core::emacs_core::xfaces::{
 pub use neovm_display::test_utils::window_cmds_host::{
     RecordingDisplayHost, due_gnu_timer, remapped_mono_font_metrics, resolved_frame_font,
 };
-pub use neovm_eval::emacs_core::eval::{FontPxProbeResult, GuiFrameHostSize, ResolvedFrameFont};
+pub use neovm_eval::emacs_core::eval::FontPxProbeResult;
 pub use neovm_system::emacs_core::timer::TimerContextExt;
 
 pub use neovm_eval::emacs_core::eval::{
     Context, DisplayHost, GuiFrameHostRequest, PopupMenuRequest,
 };
-pub use neovm_value::error::{EvalError, EvalResult, Flow, FlowKind, FlowRef, FlowResultExt as _};
+pub use neovm_value::error::{EvalResult, Flow, FlowKind, FlowResultExt as _};
 pub use neovm_value::intern::intern;
 pub use neovm_value::value::{Value, list_to_vec};
 pub use std::sync::{Arc, Mutex};

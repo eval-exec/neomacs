@@ -7,7 +7,7 @@
 use crate::emacs_core::eval::*;
 use crate::emacs_core::print::print_value;
 use crate::emacs_core::subr::{NativeFn, SubrArity, SubrSpec};
-use crate::window::{DisplayFrameExt, DisplayFrameManagerExt};
+use crate::window::DisplayFrameManagerExt;
 use neovm_value::value::Value;
 use std::cell::Cell;
 use std::rc::Rc;

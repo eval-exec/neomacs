@@ -61,6 +61,7 @@ pub enum CanonicalWrite {
     Projected,
 }
 pub(crate) use cell::plist_epoch;
+pub(crate) use cell::store_runtime_plist_head;
 use cell::{ArmMut, CellWrite, MarkGate, RevealedCell, read_symbol_children};
 #[doc(hidden)]
 pub use cell::{
@@ -68,9 +69,8 @@ pub use cell::{
     LISP_SYMBOL_INTERNED_GLOBAL_OFFSET, LISP_SYMBOL_SIZE, LISP_SYMBOL_VAL_OFFSET, ValueCell,
 };
 pub use cell::{LispSymbol, SymbolFlags};
-pub(crate) use cell::{
-    PlistStore, store_construction_plist_head, store_plist_head, store_runtime_plist_head,
-};
+#[cfg(test)]
+pub(crate) use cell::{PlistStore, store_construction_plist_head, store_plist_head};
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use fn_stamps::force_fn_stamps_for_test;
 pub use function_cell_observer::FunctionCellObserver;

@@ -18,7 +18,7 @@
 
 pub use neovm_eval::emacs_core::eval::data::process_state::ChildStatusSource;
 
-use crate::emacs_core::process::{HostInterfaceEntry, ProcessId};
+use crate::emacs_core::process::HostInterfaceEntry;
 
 mod signals;
 #[cfg(unix)]

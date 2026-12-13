@@ -147,7 +147,7 @@ fn observe_gnu(
 /// the compositor chose. The queued resize is what the fix must survive; a
 /// frame stuck at its requested size is the bug this test exists for.
 fn observe_neomacs(
-    artifacts: &neomacs_test_env::TestScratchDir,
+    _artifacts: &neomacs_test_env::TestScratchDir,
     display: &DisplaySession,
 ) -> (u32, u32) {
     let isolation = neomacs_test_env::TestScratchDir::bounded("gui-compositor-chosen-size-neo-")

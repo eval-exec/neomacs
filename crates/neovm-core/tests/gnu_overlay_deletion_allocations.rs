@@ -2,7 +2,7 @@
 //! This dedicated integration-test binary owns its allocator. TLS contains
 //! only test counters, never Lisp state; other threads do not affect a sample.
 use neovm_core::buffer::{BufferId, EmacsByteRange, OverlayList};
-use neovm_core::emacs_core::{Context, value::Value};
+use neovm_core::emacs_core::value::Value;
 use neovm_core::heap_types::OverlayDataInit;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;

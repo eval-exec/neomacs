@@ -8,7 +8,6 @@ use super::terminal::pure::{
     TERMINAL_ID, builtin_terminal_live_p, is_terminal_handle, make_alist, terminal_designator_p,
     terminal_handle_id, terminal_runtime_color_cells, terminal_runtime_supports_color,
 };
-use crate::window::DisplayFrameExt;
 use crate::window::DisplayFrameManagerExt;
 use crate::window::{FrameId, WindowId};
 use neovm_eval::emacs_core::eval::Context;

@@ -1,7 +1,5 @@
 use super::*;
 
-use neovm_edit::emacs_core::edit_host::EditVariableRead;
-
 use neovm_eval::emacs_core::eval::Context;
 use neovm_value::intern::SymId;
 use neovm_value::value::Value;

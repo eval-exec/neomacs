@@ -5,7 +5,6 @@
 //! borrow below exists only for that native span; it cannot cross :eval/%M.
 
 use super::{ModeLineNativeFieldWidth, ModeLineRendered, Value, VariableView};
-use crate::window::DisplayFrameExt;
 use neovm_text::emacs_core::coding::CodingSystemManager;
 use neovm_value::emacs_char::{EmacsChar, MAX_MULTIBYTE_LENGTH};
 use neovm_value::heap_types::LispString;

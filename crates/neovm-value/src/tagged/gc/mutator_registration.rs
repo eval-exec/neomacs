@@ -2000,9 +2000,7 @@ mod collection_tests;
     any(test, feature = "test-support"),
     not(feature = "gc-memory-telemetry")
 ))]
-pub(crate) use collection_tests::{
-    AfterWords, CollectionCase, Graph, RequestersFixture, ThenFixture, run_collection_test,
-};
+pub(crate) use collection_tests::{CollectionCase, run_collection_test};
 #[cfg(test)]
 mod image_tests;
 #[cfg(all(feature = "test-support", not(feature = "gc-memory-telemetry")))]
@@ -2026,9 +2024,7 @@ mod cons_allocation_tests;
     any(test, feature = "test-support"),
     not(feature = "gc-memory-telemetry")
 ))]
-pub(crate) use cons_allocation_tests::{
-    ConsAllocationCase, CreditsFixture, CreditsResult, RootsFixture, run_cons_allocation_test,
-};
+pub(crate) use cons_allocation_tests::{ConsAllocationCase, run_cons_allocation_test};
 
 #[cfg(all(
     any(test, feature = "test-support"),

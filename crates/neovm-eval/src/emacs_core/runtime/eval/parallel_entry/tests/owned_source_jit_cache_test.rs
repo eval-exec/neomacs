@@ -1,7 +1,7 @@
 use super::super::source_entry::install_inactive_source_module_probe_for_test;
 use super::{
     HasKeeper, OwnedSourceCacheClosed, OwnedSourceCarriersClosed, OwnedSourceRegistries,
-    SourceEntryRefusal, SourceWithdrawalFailure, SourceWithdrawalStep,
+    SourceWithdrawalFailure, SourceWithdrawalStep,
 };
 
 fn ready() -> Box<super::super::super::Context> {

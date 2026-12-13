@@ -2,27 +2,15 @@
 //! harnesses). Test bodies are verbatim from the display source; the two
 //! harness helpers move once with their only users.
 
-use crate::emacs_core::DisplayHost;
-use crate::emacs_core::window_cmds::FrameDomain;
-use crate::face::{FontSlant, FontWeight, FontWidth};
-use crate::test_utils::{runtime_startup_context, runtime_startup_eval_all};
+use crate::test_utils::runtime_startup_context;
 use crate::window::DisplayFrameExt;
 use crate::window::DisplayFrameManagerExt;
 use crate::window::display::WindowDisplayContextExt;
-use crate::window::{FrameFullscreen, FrameParam};
-use neovm_edit::buffer::{EmacsBytePos, LispCharPos1};
 use neovm_eval::emacs_core::eval::Context;
-use neovm_eval::emacs_core::eval::GuiFrameHostRequest;
-use neovm_eval::emacs_core::eval::{FontPxProbeResult, GuiFrameHostSize, ResolvedFrameFont};
 use neovm_eval::emacs_core::print::format_eval_result;
 use neovm_value::error::FlowResultExt as _;
 use neovm_value::heap_types::LispString;
 use neovm_value::value::Value;
-use std::cell::Cell;
-use std::cell::RefCell;
-use std::fs;
-use std::rc::Rc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// Evaluate all forms in a FULLY BOOTED runtime whose terminal is marked
 /// usable.

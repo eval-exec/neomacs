@@ -9,7 +9,7 @@
 use crate::emacs_core::eval::keyboard::{InputEvent, KeyEvent};
 use crate::emacs_core::eval::{ConditionFrame, Context, ResumeTarget};
 use crate::emacs_core::host_input::HostInputPublisher;
-use crate::window::{DisplayFrameExt, DisplayFrameManagerExt};
+use crate::window::DisplayFrameExt;
 use neovm_edit::emacs_core::display_metrics::WindowId;
 use neovm_value::display_vocab::FrameId;
 use neovm_value::error::{Flow, signal};

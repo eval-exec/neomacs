@@ -2961,10 +2961,10 @@ fn write_list_shorthand_stateful(
     out: &mut StatefulPrintOutput,
     state: &mut PrintState,
 ) -> bool {
-    /// Every write goes to the caller's output, which for a buffer/marker
-    /// destination is the World accumulator cursor (GNU printchar order):
-    /// a callback nested inside the abbreviated value must see the prefix
-    /// already written, exactly like GNU's print_buffer.
+    // Every write goes to the caller's output, which for a buffer/marker
+    // destination is the World accumulator cursor (GNU printchar order):
+    // a callback nested inside the abbreviated value must see the prefix
+    // already written, exactly like GNU's print_buffer.
     let Some(items) = list_to_vec(value) else {
         return false;
     };

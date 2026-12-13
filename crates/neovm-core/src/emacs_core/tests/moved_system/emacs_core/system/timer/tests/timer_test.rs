@@ -298,7 +298,6 @@ fn gnu_sit_for_zero_nodisp_runs_due_gnu_timer_without_redisplay() {
 #[test]
 fn test_builtin_sleep_for() {
     crate::test_utils::init_test_tracing();
-    use neovm_eval::emacs_core::eval::Context;
 
     let mut eval = crate::emacs_core::eval_hook_installers::new_context();
 

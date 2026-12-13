@@ -1,7 +1,6 @@
 use super::*;
 
 use neovm_display::window::DisplayFrameManagerExt;
-use neovm_text::emacs_core::text_host::TextHost;
 
 use neovm_value::value::Value;
 use neovm_value::value::list_to_vec;

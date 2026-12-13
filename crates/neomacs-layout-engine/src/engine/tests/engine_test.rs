@@ -41470,7 +41470,7 @@ fn display_when_cursor_motion_reuses_rows_without_evaluating_like_gnu() {
     )
     .expect("setup");
     let mut engine = crate::font::metrics::test_catalog::layout_engine();
-    let mut count = |eval: &mut Context| {
+    let count = |eval: &mut Context| {
         eval.eval_str("dw-n")
             .expect("counter")
             .as_fixnum()
@@ -42885,7 +42885,7 @@ fn graphical_hscroll_line_number_query_marker_preserves_iterator_hits() {
         let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
         let buffer = eval.buffer_manager().current_buffer().expect("buffer").id();
         {
-            let mut buffers = eval.buffer_manager_mut();
+            let buffers = eval.buffer_manager_mut();
             let buffer = buffers.get_mut(buffer).expect("buffer");
             buffer.insert(text);
             buffer.set_buffer_local("truncate-lines", Value::T);
@@ -42899,7 +42899,7 @@ fn graphical_hscroll_line_number_query_marker_preserves_iterator_hits() {
             buffer,
         );
         {
-            let mut frames = eval.frame_manager_mut();
+            let frames = eval.frame_manager_mut();
             let frame = frames.get_mut(frame_id).expect("frame");
             // The old generic trace helper leaves this unset and exercises
             // the categorical path, which already publishes query markers.
@@ -43002,7 +43002,7 @@ fn graphical_partial_tab_hscroll_keeps_final_cursor_and_raster_at_query_origin()
         let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
         let buffer_id = eval.buffer_manager().current_buffer().unwrap().id();
         {
-            let mut buffers = eval.buffer_manager_mut();
+            let buffers = eval.buffer_manager_mut();
             let buffer = buffers.get_mut(buffer_id).unwrap();
             buffer.insert("first line\n\t\rabcdefghijklmno\nlast line\n");
             buffer.set_buffer_local("truncate-lines", Value::T);
@@ -43019,7 +43019,7 @@ fn graphical_partial_tab_hscroll_keeps_final_cursor_and_raster_at_query_origin()
                 .create_frame("partial-tab-raster", 640, 180, buffer_id);
         let window;
         {
-            let mut frames = eval.frame_manager_mut();
+            let frames = eval.frame_manager_mut();
             let frame = frames.get_mut(frame_id).unwrap();
             frame.set_window_system(Some(Value::symbol("neo")));
             frame.set_parameter(Value::symbol("left-fringe"), Value::fixnum(8));

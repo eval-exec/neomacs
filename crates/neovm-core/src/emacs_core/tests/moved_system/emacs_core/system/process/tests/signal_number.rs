@@ -5,7 +5,6 @@
 //! LOW HIGH). Bignum SIGCODE instead reaches CHECK_SYMBOL in process.c.
 //! Running the signal-process builtin is deliberately forbidden.
 
-use neovm_eval::emacs_core::eval::Context;
 use neovm_system::emacs_core::process::*;
 use neovm_value::error::FlowKind;
 use neovm_value::value::Value;

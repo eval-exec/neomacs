@@ -110,7 +110,7 @@ use super::cconv_trust::TrustedSet;
 use super::*;
 use neovm_value::symbol::FunctionEpochBump;
 use std::sync::atomic::{AtomicU8, Ordering};
-use strum::{EnumCount, IntoEnumIterator};
+use strum::EnumCount;
 
 // ---------------------------------------------------------------------------
 // Knob

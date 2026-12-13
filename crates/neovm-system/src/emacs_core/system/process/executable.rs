@@ -7,7 +7,6 @@
 //! errno rules.
 
 use super::{lisp_string_to_os_string, os_str_to_lisp_string, signal_file_errno, sys};
-use neovm_edit::emacs_core::edit_host::EditHost;
 use neovm_eval::emacs_core::eval::Context;
 use neovm_value::error::{Flow, LispCondition, signal};
 use neovm_value::heap_types::LispString;

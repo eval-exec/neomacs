@@ -48,7 +48,6 @@ pub use neovm_eval::emacs_core::eval::data::window_state::{
 /// `None` for regions that are not part of a window: the menu bar, tool bar and
 /// tab bar replace the window with the frame entirely in GNU's posn
 /// (src/keyboard.c:5799-5852), so they have no `WindowPart` to name.
-#[must_use]
 pub use neovm_eval::emacs_core::eval::data::posn_object_extent::window_part_of_region;
 
 #[cfg(test)]

@@ -8,8 +8,6 @@ use neovm_value::heap_types::byte_positions::EmacsByteRange;
 use neovm_value::value::Value;
 use neovm_value::value::positions::CharPos0;
 
-use neovm_edit::buffer::buffer_text::*;
-
 use neovm_edit::buffer::{BufferTextBackendKind, LispCharPos1};
 
 use neovm_edit::emacs_core::textprop;

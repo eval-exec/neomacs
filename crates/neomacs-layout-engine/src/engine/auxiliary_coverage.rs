@@ -15,7 +15,7 @@ use neovm_core::buffer::CharPos0;
 use neovm_core::emacs_core::eval::AuxiliaryRedisplayRefusal;
 use neovm_core::emacs_core::neo::scroll::ScrollContextExt;
 use neovm_core::window::display::WindowDisplayContextExt;
-use neovm_core::window::{DisplayFrameExt, DisplayFrameManagerExt, FrameId, WindowId};
+use neovm_core::window::{FrameId, WindowId};
 use std::sync::Arc;
 
 /// Immutable metadata and resource footprint retained from the latest sealed

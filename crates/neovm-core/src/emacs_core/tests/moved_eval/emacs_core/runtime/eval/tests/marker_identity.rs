@@ -1,5 +1,5 @@
 //! GNU eval.c3405/3412 and3570/3572 compare canonical marker identities.
-use crate::emacs_core::{eval::Context, print::print_value};
+use crate::emacs_core::print::print_value;
 
 #[test]
 fn p6_uninterned_parameter_marker_names_bind_as_required_variables() {

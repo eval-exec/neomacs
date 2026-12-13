@@ -708,8 +708,8 @@ pub(crate) fn native_depth() -> u32 {
     u32::from(super::compile::is_inside_native_extent())
 }
 
-/// Last `CompiledLeaf` drops observed while `native_depth() > 0`.
-/// The owner pin reads this counter. It must not catch a panic.
+// Last `CompiledLeaf` drops observed while `native_depth() > 0`.
+// The owner pin reads this counter. It must not catch a panic.
 #[cfg(test)]
 thread_local! {
     static LIVE_FRAME_OWNER_DROPS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };

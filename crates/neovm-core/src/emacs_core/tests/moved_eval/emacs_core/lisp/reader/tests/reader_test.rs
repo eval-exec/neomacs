@@ -7,9 +7,8 @@ use crate::emacs_core::minibuffer::{
 use crate::emacs_core::print_value;
 use crate::emacs_core::reader::*;
 use crate::host_input::HostInputPublisher;
-use crate::test_utils::*;
 use crate::test_utils::{eval_with_ldefs_boot_autoloads, runtime_startup_eval_all};
-use crate::window::{DisplayFrameExt, DisplayFrameManagerExt};
+use crate::window::DisplayFrameManagerExt;
 use neovm_edit::buffer::{CharPos0, LispCharPos1};
 use neovm_edit::emacs_core::edit_host::EditHost;
 use neovm_value::error::{EvalResult, Flow, FlowKind, FlowRef, FlowResultExt as _, signal};

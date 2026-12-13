@@ -28,7 +28,6 @@ fn parse_tool_bar_item_preserves_raw_unibyte_label_and_help() {
     assert_eq!(item.help, expected);
 }
 
-#[test]
 /// GNU `parse_tool_bar_item` stores the `:filter` result as the binding and
 /// drops the item when that binding is a keymap (`keyboard.c:9988-9990`).
 #[test]

@@ -1,5 +1,5 @@
 use super::*;
-use neovm_core::emacs_core::{Context, Value};
+use neovm_core::emacs_core::Value;
 use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},

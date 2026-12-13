@@ -11,11 +11,11 @@
 //!   `this-command-keys-vector`, `thing-at-point`, `bounds-of-thing-at-point`,
 //!   `symbol-at-point`.
 
-use crate::emacs_core::bytecode::value_api::TaggedValueBytecodeExt;
 use crate::emacs_core::error::LispCondition;
 use crate::emacs_core::error::{expect_args, expect_max_args, expect_min_args};
 use crate::emacs_core::eval::VariableView;
 use crate::tagged::SymbolMode;
+#[cfg(test)]
 use crate::window::DisplayFrameManagerExt;
 use std::collections::HashMap;
 
@@ -35,8 +35,7 @@ use super::keymap::{
     current_active_maps_for_position, current_active_maps_for_position_read_only, get_keyelt,
     get_keymap_in_obarray, is_list_keymap, key_binding_apply_remap_in_active_maps,
     keymap_mutation_epoch, keymaps_have_unloaded_autoload_member, list_keymap_for_each_binding,
-    lookup_key_in_keymaps_in_obarray_runtime, lookup_key_in_obarray, lookup_key_in_obarray_runtime,
-    lookup_keymap_with_partial, minor_mode_key_binding_in_context_runtime,
+    lookup_key_in_keymaps_in_obarray_runtime, minor_mode_key_binding_in_context_runtime,
     probe_command_remapping_in_keymaps_in_obarray, resolve_active_key_binding,
     where_is_keymaps_in_context,
 };
@@ -45,10 +44,10 @@ use super::value::*;
 use crate::buffer::EmacsBytePos;
 use crate::emacs_core::SymId;
 use crate::emacs_core::intern::WellKnown;
-use neovm_edit::emacs_core::edit_host::EditHost;
 
+#[cfg(test)]
 pub(crate) use crate::emacs_core::eval::interactive_registry::{
-    CommandpSymbol, builtin_command_modes, builtin_commandp_interactive,
+    CommandpSymbol, builtin_commandp_interactive,
 };
 
 // Interactive command registry/spec substrate moved to the eval manifest (stage-4 W1/E4).
@@ -69,7 +68,6 @@ pub(crate) use crate::emacs_core::eval::call_interactively::{
     CallInteractivelyArgsSpec, CallInteractivelyCommandIdentity, CallInteractivelyPlan,
     InteractiveInvocationContext, InteractivePrefixFlag, eval_interactive_form_value,
     parse_interactive_code_entries, plan_call_interactively_after_interactive_form_in_state,
-    value_is_interactive_form,
 };
 
 // ---------------------------------------------------------------------------

@@ -24,16 +24,15 @@ pub use chrome::WindowChromePresence;
 pub mod display;
 pub(crate) use display::frame_line_height;
 pub use neovm_eval::emacs_core::eval::data::window_state::GUI_SCROLL_BAR_DEFAULT_WIDTH_PX;
+#[cfg(test)]
+pub(crate) use neovm_eval::emacs_core::eval::data::window_state::{
+    WindowSequenceNumber, note_char_table_layout_mutation,
+};
 pub use neovm_eval::emacs_core::eval::data::window_state::{
     current_char_table_layout_revision, resolve_window_scroll_bar_geometry,
 };
 pub(crate) use neovm_eval::emacs_core::eval::data::window_state::{
     frame_has_horizontal_scroll_bar, frame_vertical_scroll_bar_side,
-    note_char_table_layout_mutation,
-};
-pub(crate) use neovm_eval::emacs_core::eval::data::window_state::{
-    swap_world_state as swap_display_world_state,
-    world_state_placeholder as display_world_state_placeholder,
 };
 mod display_table_input;
 pub(crate) use display::WindowScrollUpdate;
@@ -81,7 +80,7 @@ pub use part::{
     PosnArea, TextAreaCoordinate, WindowChromeLine, WindowCoordinate, WindowPart,
     WindowPartGeometry,
 };
-use sibling_layout::{AxisStepPx, ChildExtent, sibling_bounds, sibling_bounds_with_step};
+use sibling_layout::{AxisStepPx, ChildExtent, sibling_bounds_with_step};
 pub(crate) use split::{CombinationLimit, DeleteOutcome, DeleteResize, SplitAttachment};
 
 mod display_ext;
@@ -104,7 +103,6 @@ pub(crate) use display::{
 };
 pub(crate) use display::{frame_config_scroll_bar_height, frame_config_scroll_bar_width};
 pub use frame_params::{CursorTypeSymbol, FrameFullscreen, FrameParam, FrameParamKey};
-pub(crate) use neovm_eval::emacs_core::eval::data::window_layout_query::WindowLayoutQueryAdapter;
 pub use neovm_eval::emacs_core::eval::data::window_state::WindowScrollBarGeometry;
 pub use scroll_bar::{HorizontalScrollBarType, VerticalScrollBarType};
 pub(crate) use scroll_bar::{
@@ -117,17 +115,12 @@ pub(crate) use scroll_bar::{
 
 pub use neovm_edit::emacs_core::display_metrics::WindowId;
 
-pub(crate) use neovm_eval::emacs_core::eval::data::window_state::{
-    FIRST_WINDOW_ID, WindowSequenceNumber,
-};
-
 pub use neovm_eval::emacs_core::eval::data::window_state::{
     DeletedFrameGeometry, DeletedFrameTombstone, DeletedWindowRecord, FrameDeletion,
     FrameDeletionSelectionPolicy, NavigationIntentToken, SelectedFrameAfterDeletion,
     WindowPresentationSnapshot,
 };
 pub(crate) use neovm_eval::emacs_core::eval::data::window_state::{
-    FramePresentationState, PendingContentTransitionIntents, PendingIntentLedger,
     PreparedDisplayPresentation, TtyFrameNameOrdinal, WindowSequenceOrigin,
 };
 

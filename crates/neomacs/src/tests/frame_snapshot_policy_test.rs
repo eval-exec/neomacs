@@ -1,5 +1,5 @@
 //! Real public snapshot ownership regressions.
-use neovm_core::window::{DisplayFrameExt, DisplayFrameManagerExt};
+use neovm_core::window::DisplayFrameManagerExt;
 
 use super::super::super::frame_layout::{install_frame_snapshot_fn, run_tty_layout_tree};
 use super::initialized_redisplay_test_frame;

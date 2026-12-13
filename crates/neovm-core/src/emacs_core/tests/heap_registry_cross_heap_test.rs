@@ -3,7 +3,6 @@
 //! moved to `neovm_value::heap_registry` (peer ruling STAGE3B T3).  The
 //! Context-free guard rows moved with the module.
 
-use crate::emacs_core::eval::Context;
 use crate::emacs_core::heap_registry::{HeapRegistryHandle, HeapRegistrySlot};
 
 #[test]

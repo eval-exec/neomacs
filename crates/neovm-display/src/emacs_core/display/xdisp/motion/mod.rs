@@ -11,8 +11,6 @@ pub(crate) mod policy;
 pub(crate) mod recenter;
 pub(crate) use policy::ScrollGoal;
 
-use crate::window::DisplayFrameExt;
-use crate::window::DisplayFrameManagerExt;
 use crate::window::display::WindowDisplayContextExt;
 use crate::window::{DisplayRowSnapshot, FrameId, WindowDisplaySnapshot, WindowId};
 use neovm_edit::buffer::{AccessibleCharRange, BufferId, LispCharPos1};
@@ -1068,7 +1066,6 @@ pub(crate) fn resolve_backward_screen_line_viewport_from_snapshot(
     Option<WindowDisplaySnapshot>,
 )> {
     use crate::window::display::WindowDisplayContextExt;
-    use neovm_edit::emacs_core::edit_host::EditHost;
 
     let visible_rows = usize::try_from(visible_height.max(1)).ok()?;
     let carry_rows = usize::try_from(body_height.max(visible_height).max(1)).ok()?;

@@ -6,9 +6,7 @@
 pub use neovm_eval::emacs_core::eval::data::process_state::*;
 
 use super::*;
-use neovm_eval::host_effect::wake::{
-    ControlDestination, ControlNudge, ControlNudgeOutcome, NotificationLatch,
-};
+use neovm_eval::host_effect::wake::NotificationLatch;
 use neovm_text::encoding::RuntimeCodingSystem;
 use neovm_value::intern::{SymId, intern};
 use neovm_value::tagged::value::SymbolMode;
@@ -54,12 +52,11 @@ fn child_status_poll_needed() -> bool {
 }
 
 use super::NetworkSocketIo;
-use super::reap::{ChildOwnershipIo, ReapableChildIo};
+use super::reap::ChildOwnershipIo;
 use super::sys::ChildStatusSourceIo;
 use super::sys::serial::SerialPortIo;
 use crate::emacs_core::wait::{WaitContextExt, WaitMinimumDrain};
 use neovm_edit::emacs_core::edit_host::EditHost;
-use neovm_text::emacs_core::text_host::TextHost;
 /// Unique identifier for a process.
 pub use neovm_value::heap_types::ProcessId;
 
@@ -4235,7 +4232,7 @@ pub(super) fn unbound_unix_datagram_socket(
 
 use super::child_status::{
     ObservedProcess, Recording, STATUS_NOTIFY_STAMPED, STATUS_NOTIFY_WALKS, SweepableChild,
-    UpdateStatusSite, record_status_notify_visits,
+    UpdateStatusSite,
 };
 /// Crate-internal poller registration helpers for child pipe descriptors.
 ///

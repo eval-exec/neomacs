@@ -15,14 +15,13 @@
 use crate::emacs_core::error::LispCondition;
 use crate::emacs_core::error::{expect_args, expect_min_args};
 use crate::tagged::SymbolMode;
+#[cfg(test)]
 use std::collections::HashMap;
 
 use super::error::{EvalResult, Flow, signal};
 use super::intern::{SymId, intern, make_uninterned_symbol, resolve_sym};
 use super::value::{Value, ValueKind, list_to_vec};
 use crate::buffer::{EmacsBytePos, TextExtent};
-use crate::gc_trace::GcTrace;
-use crate::heap_types::LispString;
 use strum::EnumString;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, EnumString)]

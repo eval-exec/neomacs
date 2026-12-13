@@ -1,6 +1,5 @@
 use crate::emacs_core::timefns::decode_epoch_secs;
 use crate::test_utils::runtime_startup_eval_all;
-use neovm_eval::emacs_core::eval::Context;
 use neovm_system::emacs_core::timefns::*;
 use neovm_value::error::Flow;
 use neovm_value::error::{FlowKind, FlowResultExt};

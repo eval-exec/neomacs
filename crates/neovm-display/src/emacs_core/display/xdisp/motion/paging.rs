@@ -3,8 +3,6 @@
 
 use super::policy::{PreservePoint, ScrollPolicy};
 use super::*;
-use crate::window::DisplayFrameExt;
-use crate::window::DisplayFrameManagerExt;
 use crate::window::display::WindowDisplayContextExt;
 use crate::window::{Window, WindowScrollUpdate};
 use std::num::NonZeroUsize;
@@ -1454,7 +1452,6 @@ pub(super) fn line_number_column_width_unchanged(
     new_start: LispCharPos1,
     visual_upper_bound: Option<LispCharPos1>,
 ) -> bool {
-    use neovm_edit::emacs_core::edit_host::EditHost;
     let mode_val = eval
         .variables()
         .value_in_buffer_by_name(Some(buffer), "display-line-numbers");
@@ -1540,7 +1537,6 @@ fn can_reuse_snapshot_rows_across_start(
     new_start: LispCharPos1,
     visual_upper_bound: Option<LispCharPos1>,
 ) -> bool {
-    use neovm_edit::emacs_core::edit_host::EditHost;
     let Some(buffer) = eval.edit.buffers.get(buffer_id) else {
         return false;
     };

@@ -1,5 +1,4 @@
 use neovm_display::window::DisplayFrameManagerExt;
-use neovm_edit::emacs_core::edit_host::{EditHost, EditVariableRead};
 
 use crate::emacs_core::eval::Context;
 

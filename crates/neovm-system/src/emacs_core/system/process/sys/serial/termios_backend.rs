@@ -6,7 +6,6 @@
 
 use neovm_eval::emacs_core::eval::data::process_state::Device;
 
-use crate::emacs_core::process::SystemProcessExt;
 use std::ffi::{CString, OsStr};
 use std::io;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
@@ -16,7 +15,6 @@ use super::{
     SerialByteSize, SerialConfigureStep, SerialDeviceFailure, SerialFlowControl, SerialOpenFailure,
     SerialParity, SerialSpeedError, SerialStopBits,
 };
-use crate::emacs_core::process::{ProcessId, ProcessManager};
 
 #[derive(Debug)]
 pub struct Attributes(libc::termios);

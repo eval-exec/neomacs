@@ -23,8 +23,6 @@
 //!   (`xmenu.c`/`pgtkmenu.c`) temporarily selects the frame's selected
 //!   window buffer before calling `menu_bar_items`.
 
-use neovm_core::window::DisplayFrameExt;
-use neovm_core::window::DisplayFrameManagerExt;
 use std::collections::HashSet;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,6 +39,8 @@ use neovm_core::emacs_core::keymap::{
     list_keymap_lookup_one_unresolved_in_obarray, list_keymap_parent_in_obarray,
     menu_bar_active_keymaps_for_frame_read_only, menu_bar_active_keymaps_read_only,
 };
+#[cfg(test)]
+use neovm_core::window::DisplayFrameManagerExt;
 use neovm_core::window::FrameId;
 
 /// Identity of the evaluator that owns a frame menu cache.

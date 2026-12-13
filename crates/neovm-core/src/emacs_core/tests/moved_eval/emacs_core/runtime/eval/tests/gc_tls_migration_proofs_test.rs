@@ -1,5 +1,4 @@
 use crate::emacs_core::Context;
-use crate::emacs_core::eval::*;
 use crate::emacs_core::{category, ccl, charset, syntax, xfaces};
 use neovm_value::intern::intern;
 use neovm_value::value::Value;

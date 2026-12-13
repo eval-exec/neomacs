@@ -48,7 +48,7 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, OnceLock, Weak};
 
 #[cfg(any(test, feature = "test-support"))]
-use super::{CallFeedback, FeedbackVec};
+use super::CallFeedback;
 use super::{NumericFeedback, Runtime, RuntimeState};
 use crate::emacs_core::bytecode::Op;
 use neovm_value::intern::SymId;

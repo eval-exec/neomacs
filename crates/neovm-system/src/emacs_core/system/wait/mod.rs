@@ -18,7 +18,6 @@ use super::process::{
 };
 use crate::emacs_core::timer::TimerContextExt;
 use neovm_eval::emacs_core::eval::GnuTimerTimestamp;
-use neovm_eval::emacs_core::reader::KeyboardInputRuntime;
 use neovm_value::error::Flow;
 
 /// Upper bound on the zero-time MINIMUM drain that follows a live read.

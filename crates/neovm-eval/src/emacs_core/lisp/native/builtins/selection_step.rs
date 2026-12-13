@@ -833,7 +833,6 @@ mod tests {
     #[test]
     fn set_display_host_activates_the_local_arm_and_reaches_the_host() {
         use crate::emacs_core::eval::activation::SelectionPhase;
-        use crate::emacs_core::eval::protocol::DisplayHost;
 
         // Green hosted Context: set_display_host is the flip's production
         // entry point. Removing its activate_host_session call makes this red.

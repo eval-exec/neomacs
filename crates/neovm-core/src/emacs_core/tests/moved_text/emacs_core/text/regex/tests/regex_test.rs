@@ -1,6 +1,6 @@
 use super::*;
 
-use neovm_text::emacs_core::regex_emacs::{self, DefaultSyntaxLookup, SyntaxLookup};
+use neovm_text::emacs_core::regex_emacs::{self, DefaultSyntaxLookup};
 
 use neovm_edit::buffer::{Buffer, BufferId, BufferTextBackendKind, EmacsByteRange};
 use neovm_text::emacs_core::regex::replace_match_buffer;

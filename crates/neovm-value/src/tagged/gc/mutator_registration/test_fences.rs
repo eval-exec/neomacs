@@ -106,11 +106,11 @@ pub(crate) fn take_stop_after_request_hook_for_test() -> Option<Box<dyn FnOnce()
     STOP_AFTER_REQUEST_HOOK.with(|slot| slot.borrow_mut().take())
 }
 
-/// One-shot hook for the instant `prepare_restore` holds the registry gate,
-/// before the condvar wait. The `Mutator` field stays cfg(test) inside this
-/// crate so a test-support build does not put `dyn FnOnce` on `Mutator`.
-/// The hook runs as a gate holder: if it blocks on the keeper, a keeper in
-/// `with_stopped_gate` waits for it, so a row must not combine the two.
+// One-shot hook for the instant `prepare_restore` holds the registry gate,
+// before the condvar wait. The `Mutator` field stays cfg(test) inside this
+// crate so a test-support build does not put `dyn FnOnce` on `Mutator`.
+// The hook runs as a gate holder: if it blocks on the keeper, a keeper in
+// `with_stopped_gate` waits for it, so a row must not combine the two.
 #[cfg(any(test, feature = "test-support"))]
 std::thread_local! {
     static RESTORE_GATE_HOOK: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =

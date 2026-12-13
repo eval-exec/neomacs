@@ -15,11 +15,6 @@ use crate::value::{Value, eq_value};
 
 pub use crate::symbol::plist_core::{SafeTailGuard, TailCycleCheck};
 pub use crate::symbol::plist_core::{plist_get, plist_get_swp, plist_put, plist_put_swp};
-#[cfg(any(test, feature = "test-support"))]
-pub(crate) use crate::symbol::plist_core::{
-    plist_get_walks, reset_plist_get_walks, reset_symbol_with_pos_plist_comparisons,
-    symbol_with_pos_plist_comparisons,
-};
 
 /// Validate that `plist` is a proper plist (NIL or an even-length cons
 /// chain with a NIL tail). Signals `(wrong-type-argument plistp plist)`

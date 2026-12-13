@@ -673,22 +673,22 @@ impl TextQuotingStyle {
     }
 }
 
-/// GNU `using_utf8` (`src/emacs.c:414-436`): whether the C library locale's
-/// character set decodes UTF-8.
-///
-/// `main` reads the environment into the locale (`setlocale (LC_ALL, "")`,
-/// `src/emacs.c:1653`) and snapshots this answer into `text_quoting_flag`
-/// (`src/emacs.c:1656`), which Lisp sees as
-/// `internal--text-quoting-flag` (`src/doc.c:735-736`).  The test is GNU's
-/// own: `mbrtowc` must decode U+0100 from its UTF-8 bytes (`src/emacs.c:431`).
-///
-/// The answer is asked of a fresh `LC_CTYPE` locale object built from the
-/// environment rather than of the process-wide locale.  GNU has already called
-/// `setlocale` by this point, but changing this process's locale here would
-/// silently change every other C-library caller in this runtime; a fresh
-/// object reads the same environment without that side effect.  A locale the C
-/// library cannot provide makes `newlocale` fail, which is the state GNU's
-/// failed `setlocale` leaves in "C" as well (`src/emacs.c:1653-1656`).
+// GNU `using_utf8` (`src/emacs.c:414-436`): whether the C library locale's
+// character set decodes UTF-8.
+//
+// `main` reads the environment into the locale (`setlocale (LC_ALL, "")`,
+// `src/emacs.c:1653`) and snapshots this answer into `text_quoting_flag`
+// (`src/emacs.c:1656`), which Lisp sees as
+// `internal--text-quoting-flag` (`src/doc.c:735-736`).  The test is GNU's
+// own: `mbrtowc` must decode U+0100 from its UTF-8 bytes (`src/emacs.c:431`).
+//
+// The answer is asked of a fresh `LC_CTYPE` locale object built from the
+// environment rather than of the process-wide locale.  GNU has already called
+// `setlocale` by this point, but changing this process's locale here would
+// silently change every other C-library caller in this runtime; a fresh
+// object reads the same environment without that side effect.  A locale the C
+// library cannot provide makes `newlocale` fail, which is the state GNU's
+// failed `setlocale` leaves in "C" as well (`src/emacs.c:1653-1656`).
 #[cfg(unix)]
 unsafe extern "C" {
     /// The C library's multibyte-to-wide conversion entry point.  GNU calls

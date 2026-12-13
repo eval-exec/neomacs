@@ -1,7 +1,6 @@
 //! #395: framed input must select its editing target before the key executes.
 
 use crate::emacs_core::Context;
-use crate::emacs_core::eval::*;
 use crate::host_input::HostInputPublisher;
 use crate::keyboard::{
     FrontendKey, InputEvent, NativeNonKeyKind, render_key_transport_to_input_event,

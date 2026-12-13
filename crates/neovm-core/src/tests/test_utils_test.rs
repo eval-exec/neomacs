@@ -790,6 +790,4 @@ mod tests {
 pub use neovm_display::test_utils::mock_redisplay;
 
 pub(crate) use crate::emacs_core::eval::SubrValueExt;
-pub(crate) use neovm_eval::test_support::authority::{
-    builtin_hof_entry_for_test, leaked_subr_metadata_for_test,
-};
+pub(crate) use neovm_eval::test_support::authority::builtin_hof_entry_for_test;

@@ -4,11 +4,14 @@
 //! module publishes that one table and re-exports the adapter so existing
 //! core callers keep their paths. There is no second copy of the bodies.
 
+#[cfg(test)]
 pub(crate) use neovm_eval::emacs_core::eval::case_table_adapter::{
     builtin_current_case_table, builtin_set_case_table, builtin_set_standard_case_table,
-    builtin_standard_case_table, case_table_override_for_current_buffer, current_case_canon_table,
-    current_case_upcase_table, standard_case_table_for_admission,
-    sync_current_buffer_case_table_state,
+    builtin_standard_case_table,
+};
+pub(crate) use neovm_eval::emacs_core::eval::case_table_adapter::{
+    case_table_override_for_current_buffer, current_case_canon_table, current_case_upcase_table,
+    standard_case_table_for_admission, sync_current_buffer_case_table_state,
 };
 
 static CANONICAL_CASE_TABLE_HOOKS: crate::emacs_core::eval::case_tables::CaseTableHooks =

@@ -3,11 +3,8 @@
 use super::*;
 
 use neovm_value::gc_trace::GcTrace;
-use std::mem;
 
 use neovm_value::value::Value;
-
-use neovm_edit::buffer::buffer::*;
 
 #[test]
 fn world_installation_reuses_the_existing_storage_allocation() {

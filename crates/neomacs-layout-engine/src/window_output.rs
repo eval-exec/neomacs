@@ -12,6 +12,7 @@ mod row_geometry;
 pub(crate) use restart_sync::{RestartSyncDecision, RestartSyncState, SyncStateError};
 mod snapshot_rows;
 use neovm_core::window::DisplayFrameExt;
+#[cfg(test)]
 use neovm_core::window::DisplayFrameManagerExt;
 use row_geometry::WindowRowGeometry;
 

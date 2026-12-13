@@ -1,10 +1,9 @@
 //! motion_test tests re-homed to the core upper-layer harness.
 //!
 //! Re-homed from neovm-display (display upper-layer re-home).
-use crate::emacs_core::xdisp::*;
 use crate::window::DisplayFrameManagerExt;
 use crate::window::display::WindowDisplayContextExt;
-use neovm_display::test_utils::motion_test_upper_layer_helpers::{eob_overlay_snapshot, row};
+use neovm_display::test_utils::motion_test_upper_layer_helpers::eob_overlay_snapshot;
 use neovm_edit::buffer::LispCharPos1;
 use neovm_value::value::Value;
 

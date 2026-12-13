@@ -6,7 +6,6 @@ use super::*;
 
 use crate::emacs_core::window_cmds::FrameDomain;
 use crate::test_utils::runtime_startup_context;
-use neovm_edit::emacs_core::edit_host::EditHost;
 use neovm_eval::emacs_core::eval::data::window_state::WindowDomain;
 use neovm_value::symbol::CanonicalAccess;
 

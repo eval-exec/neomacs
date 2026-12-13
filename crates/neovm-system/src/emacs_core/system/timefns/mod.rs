@@ -31,7 +31,7 @@ use neovm_eval::emacs_core::eval::Context;
 use neovm_value::error::LispCondition;
 use neovm_value::error::expect_args;
 use neovm_value::error::{EvalResult, Flow, signal};
-use neovm_value::intern::{intern, resolve_sym};
+use neovm_value::intern::resolve_sym;
 use neovm_value::value::*;
 use neovm_value::value::{ValueKind, VecLikeType};
 use std::cell::RefCell;
@@ -57,7 +57,6 @@ use time_zone_spec::TimeZoneSpec;
 mod unix_timestamp;
 #[cfg(feature = "test-support")]
 pub mod unix_timestamp;
-use neovm_edit::emacs_core::edit_host::EditHost;
 pub(crate) use unix_timestamp::{TimestampError, UnixTimestamp};
 #[derive(Clone, Copy, Debug, Eq, PartialEq, strum::EnumString, strum::IntoStaticStr)]
 enum TimeConvertSymbolForm {

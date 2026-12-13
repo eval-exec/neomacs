@@ -30,6 +30,7 @@ pub(super) use neovm_value::keyboard_pure::{
     key_sequence_values,
 };
 pub use neovm_value::value::*;
+pub use neovm_value::value::{swap_world_state, world_state_placeholder};
 pub(super) use std::cell::RefCell;
 pub(super) use std::collections::{HashMap, HashSet};
 
@@ -429,7 +430,7 @@ pub use collections::*;
 pub(crate) use cons_list::LIST_SCAN_BUDGET;
 pub(crate) use cons_list::lambda_to_closure_vector;
 pub use cons_list::*;
-pub use from_value::*;
+pub(crate) use from_value::*;
 #[doc(hidden)]
 pub use misc_pure::*;
 pub use neovm_value::value::lambda_params_to_value;

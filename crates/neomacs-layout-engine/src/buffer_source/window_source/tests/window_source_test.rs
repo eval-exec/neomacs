@@ -4,7 +4,7 @@ use crate::scroll_policy::ScrollPolicy;
 use crate::types::{DisplayLineNumbersMode, LineWrapMode, WindowKind, WindowParams};
 use neomacs_display_protocol::types::Rect;
 use neovm_core::buffer::{EmacsBytePos, EmacsByteRange};
-use neovm_core::emacs_core::{Context, Value};
+use neovm_core::emacs_core::Value;
 
 fn window_params() -> WindowParams {
     WindowParams {
