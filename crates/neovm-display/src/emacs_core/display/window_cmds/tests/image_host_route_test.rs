@@ -172,6 +172,7 @@ impl DisplayHost for ImageCatalogHost {
         &self,
         request: ImageResolveRequest,
         _limit: ImageSizeLimit,
+        _timeout: std::time::Duration,
     ) -> ImageSyncResolution {
         self.state.sync_requests.borrow_mut().push(request.clone());
         match self.state.sync_mode.borrow().clone() {

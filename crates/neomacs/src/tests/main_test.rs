@@ -4547,6 +4547,7 @@ fn primary_display_host_resolve_image_sync_returns_cached_decode_failure_promptl
                 &host,
                 request.clone(),
                 ImageSizeLimit::UNLIMITED,
+                std::time::Duration::from_secs(1),
             )
         else {
             panic!("cached decode failure must return LoadFailed");

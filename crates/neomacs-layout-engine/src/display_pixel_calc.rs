@@ -201,10 +201,10 @@ pub struct PixelCalcImageInputs {
     pub frame_background: u32,
     /// Active backend color-resolution policy and logical colors.
     pub platform_colors: std::sync::Arc<neomacs_display_protocol::PlatformColorMap>,
-    /// When `Some` (synchronous Lisp measurement queries), record cold
-    /// `Pending` image operands so the outer `LayoutEngine` resolves them via
-    /// `Context::image_host_resolve_sync` outside layout and retries. Live
-    /// redisplay leaves this `None` so presentation never blocks on decoding.
+    /// When `Some`, record cold `Pending` image operands. Redisplay, snapshot,
+    /// and synchronous queries set it. The walk does not wait. After the walk
+    /// returns, `LayoutEngine` sizes the queue with
+    /// `Context::image_host_resolve_sync_within` before the row is kept.
     pub pending_sync_images: Option<crate::types::PendingSyncImageQueue>,
 }
 
@@ -234,8 +234,11 @@ fn collect_space_image_operands(
         let request = layout.into_resolve_request(inputs.scale, inputs.dimensions, font.clone());
         let limit = inputs.scale.size_limit();
         let lookup = if let Some(queue) = inputs.pending_sync_images.as_ref() {
-            let lookup = catalog.lookup(request.clone(), limit);
-            if let neovm_core::emacs_core::image_catalog::ImageLookup::Pending(pending) = &lookup {
+            let (lookup, pending_request) = catalog.lookup_for_display(request, limit);
+            if let Some(request) = pending_request
+                && let neovm_core::emacs_core::image_catalog::ImageLookup::Pending(pending) =
+                    &lookup
+            {
                 queue.record(pending.load(), request, limit);
             }
             lookup

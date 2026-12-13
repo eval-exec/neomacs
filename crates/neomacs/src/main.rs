@@ -3416,8 +3416,10 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         &self,
         request: ImageResolveRequest,
         limit: ImageSizeLimit,
+        timeout: std::time::Duration,
     ) -> neovm_core::emacs_core::image_catalog::ImageSyncResolution {
-        self.image_catalog.resolve_sync(request, limit)
+        self.image_catalog
+            .resolve_sync_within(request, limit, timeout)
     }
 
     fn image_catalog(&self) -> Option<&dyn ImageCatalog> {

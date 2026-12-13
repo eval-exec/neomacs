@@ -182,14 +182,16 @@ impl std::fmt::Debug for SharedImageCatalog {
 }
 
 /// Nonblocking collector for cold `ImageLookup::Pending` requests observed
-/// during a `SynchronousQuery` layout walk.
+/// during a layout walk.
 ///
 /// Layout walks borrow Lisp `&Value`s while Main holds its QSBR pin, so they
-/// must never block inside `DisplayHost::resolve_image_sync`. Instead, a
-/// synchronous query walk records any pending image requests here, and
-/// `LayoutEngine::query_window_for_purpose` resolves them outside layout via
+/// must never block inside `DisplayHost::resolve_image_sync`. A synchronous
+/// query, a redisplay, or a snapshot records pending requests here.
+/// `LayoutEngine` resolves them outside the walk via
 /// `Context::image_host_resolve_sync` (which suspends QSBR reclaim across the
-/// blocking host wait) before retrying the layout pass.
+/// blocking host wait) and retries the frame before publishing the
+/// placeholder extent. That is GNU `lookup_image` sizing the image before
+/// `display_line` keeps the row (`src/image.c`).
 #[derive(Clone, Default)]
 pub struct PendingSyncImageQueue(
     std::rc::Rc<
@@ -227,6 +229,14 @@ impl PendingSyncImageQueue {
 
     pub(crate) fn clear(&self) {
         self.0.borrow_mut().clear();
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.0.borrow().len()
+    }
+
+    pub(crate) fn load_tokens(&self) -> Vec<neomacs_display_protocol::ImageLoadToken> {
+        self.0.borrow().iter().map(|(load, _, _)| *load).collect()
     }
 
     pub(crate) fn has_any_unattempted(
@@ -278,6 +288,16 @@ impl SharedImageCatalog {
     #[must_use]
     pub fn lookup(&self, request: ImageResolveRequest, limit: ImageSizeLimit) -> ImageLookup {
         self.0.lookup(request, limit)
+    }
+
+    /// [`ImageCatalog::lookup_for_display`]: the request comes back only when
+    /// the image is still pending, so a ready `:data` blob is not cloned.
+    pub fn lookup_for_display(
+        &self,
+        request: ImageResolveRequest,
+        limit: ImageSizeLimit,
+    ) -> (ImageLookup, Option<ImageResolveRequest>) {
+        self.0.lookup_for_display(request, limit)
     }
 }
 
