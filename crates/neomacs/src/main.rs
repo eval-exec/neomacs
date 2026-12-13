@@ -8210,6 +8210,10 @@ fn initialize_system_locale() {
     let c_locale = std::ffi::CString::new("C").expect("\"C\" CString");
     unsafe {
         if !lc_all_is_c {
+            // Under NS, `ns_init_locale ()` runs first (emacs.c:1648-1651):
+            // it exports LANG from the system locale when none is inherited.
+            #[cfg(target_os = "macos")]
+            ns_init_locale();
             // setlocale (LC_ALL, "") — pick up the environment's locale.
             libc::setlocale(libc::LC_ALL, empty.as_ptr());
         }
@@ -8217,6 +8221,122 @@ fn initialize_system_locale() {
         // numbers are read and printed with '.' as the decimal separator
         // regardless of the user's locale (emacs.c:3192-3199).
         libc::setlocale(libc::LC_NUMERIC, c_locale.as_ptr());
+    }
+}
+
+/// The locale GNU falls back to when the C library cannot use LANG
+/// (`ns_init_locale`, `src/nsterm.m:590-596`).
+#[cfg(target_os = "macos")]
+const NS_DEFAULT_LANG: &str = "en_US.UTF-8";
+
+/// What `LANG` becomes under NS, GNU `ns_init_locale`
+/// (`src/nsterm.m:569-600`): an inherited LANG wins; otherwise LANG is the
+/// system locale's identifier with `.UTF-8`. Whichever was chosen is offered
+/// to the C library once, and one it cannot use yields the default.
+#[cfg(target_os = "macos")]
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum LocaleLang {
+    Usable(String),
+    Fallback { rejected: String },
+}
+
+#[cfg(target_os = "macos")]
+fn ns_locale_lang(
+    inherited_lang: Option<&str>,
+    system_locale: &str,
+    c_locale_usable: impl Fn(&str) -> bool,
+) -> LocaleLang {
+    let lang = match inherited_lang.filter(|lang| !lang.is_empty()) {
+        Some(inherited) => inherited.to_owned(),
+        None => format!("{system_locale}.UTF-8"),
+    };
+    if c_locale_usable(&lang) {
+        LocaleLang::Usable(lang)
+    } else {
+        LocaleLang::Fallback { rejected: lang }
+    }
+}
+
+/// GNU `ns_init_locale` (`src/nsterm.m:569-600`): macOS sets no locale
+/// environment variables for an app launched from the GUI, so LANG comes
+/// from `NSLocale`. `main` then initializes the C locale from the
+/// environment as on every platform, and Lisp derives `locale-coding-system`
+/// and the language environment from LANG (`set-locale-environment`), which
+/// subprocesses also inherit. Without it Neomacs reported `locale-coding-system`
+/// nil where GNU reports utf-8-unix.
+#[cfg(target_os = "macos")]
+fn ns_init_locale() {
+    use std::os::unix::ffi::OsStrExt as _;
+
+    use objc2::rc::autoreleasepool;
+    use objc2_foundation::NSLocale;
+
+    // GNU creates its outer autorelease pool before any Objective-C code
+    // (`ns_init_pool`, nsterm.m:560-565). This is the first Objective-C
+    // message Neomacs sends, so the read gets a pool of its own.
+    let system_locale =
+        autoreleasepool(|_| NSLocale::currentLocale().localeIdentifier().to_string());
+    // `getenv ("LANG")` yields bytes. Ones that are not UTF-8 cannot name a
+    // locale, so the C library rejects them below as it does in GNU.
+    let inherited_lang =
+        std::env::var_os("LANG").map(|lang| String::from_utf8_lossy(lang.as_bytes()).into_owned());
+    let lang = match ns_locale_lang(inherited_lang.as_deref(), &system_locale, |lang| {
+        // GNU offers LANG to `setlocale` once to learn whether the C
+        // library can use it; `main` initializes the locale again after.
+        std::ffi::CString::new(lang)
+            .is_ok_and(|lang| unsafe { !libc::setlocale(libc::LC_ALL, lang.as_ptr()).is_null() })
+    }) {
+        LocaleLang::Usable(lang) => lang,
+        LocaleLang::Fallback { rejected } => {
+            eprintln!("LANG={rejected} cannot be used, using {NS_DEFAULT_LANG} instead.");
+            NS_DEFAULT_LANG.to_owned()
+        }
+    };
+    // SAFETY: this runs where the process is still single-threaded (`run`
+    // and a zygote child) and before anything can be spawned.
+    unsafe { std::env::set_var("LANG", lang) };
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod ns_locale_tests {
+    use super::{LocaleLang, NS_DEFAULT_LANG, ns_locale_lang};
+
+    #[test]
+    fn an_inherited_lang_wins_and_an_empty_one_counts_as_absent() {
+        assert_eq!(
+            ns_locale_lang(Some("de_DE.UTF-8"), "en_US", |_| true),
+            LocaleLang::Usable("de_DE.UTF-8".to_owned())
+        );
+        assert_eq!(
+            ns_locale_lang(Some(""), "fr_FR", |_| true),
+            LocaleLang::Usable("fr_FR.UTF-8".to_owned())
+        );
+    }
+
+    #[test]
+    fn the_system_locale_identifier_becomes_lang_with_utf8() {
+        assert_eq!(
+            ns_locale_lang(None, "zh_Hans_CN", |_| true),
+            LocaleLang::Usable("zh_Hans_CN.UTF-8".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_lang_the_c_library_cannot_use_falls_back_to_the_gnu_default() {
+        assert_eq!(
+            ns_locale_lang(None, "xx_YY", |_| false),
+            LocaleLang::Fallback {
+                rejected: "xx_YY.UTF-8".to_owned()
+            }
+        );
+        // The check applies to an inherited LANG too, as in GNU.
+        assert_eq!(
+            ns_locale_lang(Some("broken"), "en_US", |lang| lang != "broken"),
+            LocaleLang::Fallback {
+                rejected: "broken".to_owned()
+            }
+        );
+        assert_eq!(NS_DEFAULT_LANG, "en_US.UTF-8");
     }
 }
 

@@ -258,6 +258,8 @@ mod looking_at_advanced;
 mod looking_at_pos_strict_edge_semantics;
 mod lookup_key_advanced;
 mod lsh_semantics;
+#[cfg(target_os = "macos")]
+mod macos_locale_environment;
 mod macro_comprehensive_patterns;
 mod macroexpand_advanced;
 mod macrop_obarrayp_daemonp_semantics;

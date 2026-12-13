@@ -1133,7 +1133,11 @@ impl Context {
                 Value::symbol("load--bin-dest-dir"),
             ]),
         );
-        obarray.seed_value("current-locale-environment", Value::string("C.UTF-8"));
+        // GNU's default is nil (`defvar current-locale-environment nil`,
+        // lisp/international/mule-cmds.el:2661); `set-locale-environment'
+        // assigns the locale it finds. A literal here only masked a missing
+        // locale environment on macOS, where GNU derives it from `LANG'.
+        obarray.seed_value("current-locale-environment", Value::NIL);
         obarray.seed_value("current-minibuffer-command", Value::NIL);
         obarray.make_special("current-minibuffer-command");
         obarray.seed_value("current-transient-input-method", Value::NIL);

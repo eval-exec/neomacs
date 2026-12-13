@@ -129,6 +129,11 @@ rustix = { workspace = true, features = ["termios"] }
 [target.'cfg(target_os = "linux")'.dependencies]
 tikv-jemalloc-sys = { version = "0.7", optional = true, default-features = false }
 
+# GNU `ns_init_locale` (`src/nsterm.m:569-600`) reads the system locale.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = { workspace = true }
+objc2-foundation = { workspace = true, features = ["NSLocale", "NSString"] }
+
 [target.'cfg(windows)'.dependencies]
 crossterm_winapi = "0.9.1"
 windows-version = "0.1.7"
