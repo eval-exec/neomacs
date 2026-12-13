@@ -222,6 +222,21 @@ fn catalog_exposes_the_magit_log_doubling_workload() {
             .any(|row| row.scenario == ScenarioId::MagitLogDoubling),
         "the heavy log row is opt-in and must stay out of the standard suite"
     );
+
+    let root = crate::workspace_root();
+    let fixture =
+        std::fs::read_to_string(root.join("crates/neomacs-perf/fixtures/editor-workloads.el"))
+            .expect("editor workload fixture");
+    let branch_at = fixture
+        .find("(\"magit-log-doubling\"")
+        .expect("timed magit-log-doubling branch");
+    let branch = &fixture[branch_at..branch_at + 1800];
+    assert!(
+        branch.contains("excluded-cpu-us") && branch.contains("excluded-wall-us"),
+        "inter-iteration -n1024 reset must be excluded from outer CPU and wall timers"
+    );
+    assert!(branch.contains("(magit-log-double-commit-limit)"));
+    assert!(branch.contains("(member \"-n32768\" magit-buffer-log-args)"));
 }
 
 #[test]

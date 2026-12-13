@@ -620,7 +620,8 @@ redisplay that does not show the CJK line is an error."
         (indent-us 0) (regex-us 0) (latencies nil)
         (mode-us 0) (fontify-us 0) (replace-us 0) (undo-redo-us 0)
         (isearch-us 0) (buffer-switch-us 0) (how-many-us 0) (motion-us 0)
-        (bookkeeping-us 0) (face-changes 0) (distinct-cjk 0)
+        (bookkeeping-us 0) (excluded-cpu-us 0) (excluded-wall-us 0)
+        (face-changes 0) (distinct-cjk 0)
         (process-filter-calls 0) (process-carryover-boundaries 0)
         (process-carryover-verified t)
         (neomacs-perf-workload--redisplay-count 0)
@@ -779,10 +780,26 @@ redisplay that does not show the CJK line is an error."
                                        #'magit-refresh))))
           ("magit-log-doubling"
            ;; Keep these limits in step with MAGIT_LOG_INITIAL_LIMIT and
-           ;; MAGIT_LOG_DOUBLINGS in magit_repository.rs.
+           ;; MAGIT_LOG_DOUBLINGS in magit_repository.rs.  When `--iterations'
+           ;; is greater than 1, reset the log buffer back to `-n1024' between
+           ;; iterations and exclude that reset's CPU and wall time from the
+           ;; outer measurement window so iteration 2+ does not charge an extra
+           ;; `magit-refresh' to the primary metric.
            (unless (member "-n1024" magit-buffer-log-args)
-             (setq magit-buffer-log-args '("--graph" "-n1024" "--decorate"))
-             (magit-refresh))
+             (let ((reset-cpu-started (neomacs-perf-workload--cpu-us))
+                   (reset-wall-started (float-time)))
+               (setq magit-buffer-log-args '("--graph" "-n1024" "--decorate"))
+               (magit-refresh)
+               (goto-char (min saved-point (point-max)))
+               (setq excluded-cpu-us
+                     (+ excluded-cpu-us
+                        (max 0 (- (neomacs-perf-workload--cpu-us)
+                                  reset-cpu-started)))
+                     excluded-wall-us
+                     (+ excluded-wall-us
+                        (max 0 (round (* 1000000
+                                         (- (float-time)
+                                            reset-wall-started))))))))
            (setq regex-us
                  (+ regex-us
                     (neomacs-perf-workload--time
@@ -790,7 +807,7 @@ redisplay that does not show the CJK line is an error."
                        (dotimes (_ 5)
                          (magit-log-double-commit-limit)
                          ;; Batch redisplay is a no-op; a GUI run pays the
-                         ;; user-visible paint of the growing 2.3 MB log.
+                         ;; user-visible paint of the growing 1.1 MB log.
                          (redisplay t))))))
            (unless (member "-n32768" magit-buffer-log-args)
              (error "magit-log-doubling ended with arguments %S"
@@ -832,6 +849,8 @@ redisplay that does not show the CJK line is an error."
                 (+ bookkeeping-us
                    (max 0 (round (* 1000000 (- (float-time) book-started)))))))))
     `((bookkeeping . ,bookkeeping-us)
+      (excluded-cpu . ,excluded-cpu-us)
+      (excluded-wall . ,excluded-wall-us)
       (type . ,type-us)
       (comment . ,comment-us)
       (kill-yank . ,kill-yank-us)
@@ -1096,9 +1115,12 @@ mutator.  A capture has one owner of its existing sampling gate."
                               (wall-started (float-time)))
                           (unwind-protect
                               (setq phases (neomacs-perf-workload--execute scenario iterations)
-                                    elapsed-us (max 1 (- (neomacs-perf-workload--cpu-us) started))
+                                    elapsed-us
+                                    (max 1 (- (- (neomacs-perf-workload--cpu-us) started)
+                                              (or (alist-get 'excluded-cpu phases) 0)))
                                     elapsed-wall-us
-                                    (max 1 (round (* 1000000 (- (float-time) wall-started)))))
+                                    (max 1 (- (round (* 1000000 (- (float-time) wall-started)))
+                                              (or (alist-get 'excluded-wall phases) 0))))
                             (setq gc-before-disable gcs-done)
                             (setq gc-disable-ack
                                   (neomacs-perf-workload--sampling-command-ack "disable"))
@@ -1154,9 +1176,12 @@ mutator.  A capture has one owner of its existing sampling gate."
                 (wall-started (float-time)))
             (unwind-protect
                 (setq phases (neomacs-perf-workload--execute scenario iterations)
-                      elapsed-us (max 1 (- (neomacs-perf-workload--cpu-us) started))
+                      elapsed-us
+                      (max 1 (- (- (neomacs-perf-workload--cpu-us) started)
+                                (or (alist-get 'excluded-cpu phases) 0)))
                       elapsed-wall-us
-                      (max 1 (round (* 1000000 (- (float-time) wall-started)))))
+                      (max 1 (- (round (* 1000000 (- (float-time) wall-started)))
+                                (or (alist-get 'excluded-wall phases) 0))))
               (setq gc-before-disable gcs-done)
               (setq gc-disable-ack
                     (neomacs-perf-workload--sampling-command-ack "disable"))
@@ -1266,9 +1291,12 @@ mutator.  A capture has one owner of its existing sampling gate."
                               (wall-started (float-time)))
                           (unwind-protect
                               (setq phases (neomacs-perf-workload--execute scenario iterations)
-                                    elapsed-us (max 1 (- (neomacs-perf-workload--cpu-us) started))
+                                    elapsed-us
+                                    (max 1 (- (- (neomacs-perf-workload--cpu-us) started)
+                                              (or (alist-get 'excluded-cpu phases) 0)))
                                     elapsed-wall-us
-                                    (max 1 (round (* 1000000 (- (float-time) wall-started)))))
+                                    (max 1 (- (round (* 1000000 (- (float-time) wall-started)))
+                                              (or (alist-get 'excluded-wall phases) 0))))
                             (neomacs-perf-workload--sampling-command "disable")
                             (setq gc-end-count gcs-done
                                   gc-end-us (round (* 1000000 gc-elapsed)))))
@@ -1318,9 +1346,12 @@ mutator.  A capture has one owner of its existing sampling gate."
                 (wall-started (float-time)))
             (unwind-protect
                 (setq phases (neomacs-perf-workload--execute scenario iterations)
-                      elapsed-us (max 1 (- (neomacs-perf-workload--cpu-us) started))
+                      elapsed-us
+                      (max 1 (- (- (neomacs-perf-workload--cpu-us) started)
+                                (or (alist-get 'excluded-cpu phases) 0)))
                       elapsed-wall-us
-                      (max 1 (round (* 1000000 (- (float-time) wall-started)))))
+                      (max 1 (- (round (* 1000000 (- (float-time) wall-started)))
+                                (or (alist-get 'excluded-wall phases) 0))))
               (neomacs-perf-workload--sampling-command "disable")
               (setq gc-end-count gcs-done
                     gc-end-us (round (* 1000000 gc-elapsed)))))
