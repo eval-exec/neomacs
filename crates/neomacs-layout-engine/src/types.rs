@@ -290,13 +290,13 @@ impl SharedImageCatalog {
         self.0.lookup(request, limit)
     }
 
-    /// [`ImageCatalog::lookup_for_display`]: the request comes back only when
-    /// the image is still pending, so a ready `:data` blob is not cloned.
+    /// [`ImageCatalog::lookup_for_display`]: the request comes back only for
+    /// a placeholder pending slot, so a ready `:data` blob is not cloned.
     pub fn lookup_for_display(
         &self,
         request: ImageResolveRequest,
         limit: ImageSizeLimit,
-    ) -> (ImageLookup, Option<ImageResolveRequest>) {
+    ) -> neovm_core::emacs_core::image_catalog::DisplayImageLookup {
         self.0.lookup_for_display(request, limit)
     }
 }

@@ -131,8 +131,8 @@ use crate::viewport_resolution::{
     ForwardViewportMeasurement, ModifiedBeforeStartGate, ViewportDecision,
 };
 use crate::window_layout::{
-    SizedChromeMetrics, UnsizableImage, WindowChromeMetrics, WindowDividerLayout, WindowLayoutBox,
-    WindowLayoutOutcome,
+    ResolvePass, SizedChromeMetrics, UnsizableImage, WindowChromeMetrics, WindowDividerLayout,
+    WindowLayoutBox, WindowLayoutOutcome,
 };
 use neomacs_display_protocol::frame_chrome::{
     ChromeBandRequest, FrameChromeContent, FrameChromeKind as ProtocolFrameChromeKind,
@@ -1021,12 +1021,15 @@ pub struct LayoutEngine {
     /// Cold `Pending` images recorded by the current walk. Redisplay sizes
     /// the queue once after the walk returns, before the row is kept.
     pending_sync_images: crate::types::PendingSyncImageQueue,
-    /// Loads that missed [`SYNC_IMAGE_FRAME_DEADLINE`]. The next redisplay
-    /// walks again and probes them with a zero wait. A matrix replay would
-    /// never look the load up, so the placeholder would stick. A finished
-    /// load, or one this frame did not meet, is dropped so regenerated SVGs
-    /// do not accumulate.
-    timed_out_image_loads: rustc_hash::FxHashSet<neomacs_display_protocol::ImageLoadToken>,
+    /// Loads that missed [`SYNC_IMAGE_FRAME_DEADLINE`], keyed by the frame
+    /// that owns the pending geometry. The next redisplay of THAT frame walks
+    /// again and probes them with a zero wait; a child frame's redisplay
+    /// neither clears nor re-waits another frame's stalled load. An entry is
+    /// dropped when a walk no longer meets the load and with the frame itself.
+    timed_out_image_loads: rustc_hash::FxHashMap<
+        neovm_core::window::FrameId,
+        rustc_hash::FxHashSet<neomacs_display_protocol::ImageLoadToken>,
+    >,
     /// Cosmic-text font metrics service.
     ///
     /// Populated by `enable_cosmic_metrics()` at GUI startup. Left
@@ -1707,6 +1710,10 @@ struct RedisplayLispLedger {
     /// Redisplay and snapshot passes that already waited for a cold image.
     /// The synchronous-query loop keeps its own pass counter.
     sync_image_resolve_passes: u8,
+    /// One wait budget for the WHOLE frame attempt, across every resolve pass;
+    /// `None` until the first cold image asks for it. A per-pass budget let a
+    /// frame multiply the deadline by `MAX_SYNC_IMAGE_RESOLVE_PASSES`.
+    sync_image_frame_budget: Option<std::time::Duration>,
     /// Pending image load tokens whose `Context::image_host_resolve_sync` call
     /// returned a terminal decoded/failed layout geometry (`Ready` or `LoadFailed`).
     /// `AsyncImageCatalog` keeps decoded-but-not-yet-uploaded images as `Pending`
@@ -1736,12 +1743,24 @@ fn reject_changed_cursor_sources(
 }
 
 impl RedisplayLispLedger {
+    /// Every queued load is decoded or carries a typed receipt.
+    ///
+    /// This is the ONE settled-queue predicate: [`SizedChromeMetrics::publish`]
+    /// and [`Self::query_pass_will_retry_for_pending_images`] both derive from
+    /// it, so the gate that skips the post-walk passes and the gate that
+    /// admits the height cannot disagree.
+    fn pending_images_settled(&self, pending: &crate::types::PendingSyncImageQueue) -> bool {
+        pending.load_tokens().into_iter().all(|load| {
+            self.resolved_sync_images.contains(&load)
+                || self.unsizable_sync_images.contains_key(&load)
+        })
+    }
+
     fn query_pass_will_retry_for_pending_images(
         &self,
         pending: &crate::types::PendingSyncImageQueue,
     ) -> bool {
-        self.query_pass_allows_sync_image_retry
-            && pending.has_any_unattempted(&self.attempted_sync_images)
+        self.query_pass_allows_sync_image_retry && !self.pending_images_settled(pending)
     }
 
     fn publication_for_site(
@@ -2416,6 +2435,7 @@ impl LayoutEngine {
     fn resolve_pending_redisplay_images(
         &mut self,
         evaluator: &mut neovm_core::emacs_core::Context,
+        frame_id: neovm_core::window::FrameId,
         lisp_ledger: &mut RedisplayLispLedger,
         purpose: LayoutPurpose,
         attempt_mode: FrameAttemptMode,
@@ -2430,13 +2450,13 @@ impl LayoutEngine {
             .pending_sync_images
             .has_any_unattempted(&lisp_ledger.attempted_sync_images)
         {
-            // This walk did not meet a cold image. Drop timeouts from a
-            // previous frame so a load that left the screen does not force a
-            // full walk forever. A publication walk in the same frame already
+            // This walk of THIS frame did not meet a cold image. Drop its
+            // timeouts so a load that left the screen does not force a full
+            // walk forever. A publication walk in the same frame already
             // attempted the token and must keep it for the next redisplay's
             // zero probe.
             if purpose == LayoutPurpose::Redisplay && lisp_ledger.attempted_sync_images.is_empty() {
-                self.timed_out_image_loads.clear();
+                self.timed_out_image_loads.remove(&frame_id);
             }
             return PendingImageDecodeRetry::NotNeeded;
         }
@@ -2449,10 +2469,18 @@ impl LayoutEngine {
         if batch.is_empty() {
             return PendingImageDecodeRetry::NotNeeded;
         }
-        let mut frame_budget = SYNC_IMAGE_FRAME_DEADLINE;
+        // ONE budget for the whole frame attempt: it survives every resolve
+        // pass of this ledger, so the pass cap cannot multiply the deadline.
+        let mut frame_budget = lisp_ledger
+            .sync_image_frame_budget
+            .unwrap_or(SYNC_IMAGE_FRAME_DEADLINE);
         let mut still_timed_out = rustc_hash::FxHashSet::default();
         for (load, request, limit) in batch {
-            let probe = if self.timed_out_image_loads.contains(&load) {
+            let probe = if self
+                .timed_out_image_loads
+                .get(&frame_id)
+                .is_some_and(|loads| loads.contains(&load))
+            {
                 ImageWaitProbe::RetryAfterTimeout
             } else {
                 ImageWaitProbe::Fresh
@@ -2491,7 +2519,13 @@ impl LayoutEngine {
                 }
             }
         }
-        self.timed_out_image_loads = still_timed_out;
+        // Carry the remaining budget into this frame's next resolve pass.
+        lisp_ledger.sync_image_frame_budget = Some(frame_budget);
+        if still_timed_out.is_empty() {
+            self.timed_out_image_loads.remove(&frame_id);
+        } else {
+            self.timed_out_image_loads.insert(frame_id, still_timed_out);
+        }
         lisp_ledger.sync_image_resolve_passes =
             lisp_ledger.sync_image_resolve_passes.saturating_add(1);
         PendingImageDecodeRetry::Retry {
@@ -2559,6 +2593,42 @@ impl LayoutEngine {
                 other => return RedisplayImageWait::Resolved(other),
             }
         }
+    }
+
+    /// Whether `window_id`'s retained rows still show a load whose decode
+    /// timed out in this frame.
+    ///
+    /// Only such a window must lose its cursor-only/GNU-skip replay so the
+    /// next walk looks the image up again; every other window keeps them.
+    fn window_must_probe_timed_out_image(
+        &self,
+        frame_id: neovm_core::window::FrameId,
+        window_id: DisplayWindowId,
+    ) -> bool {
+        let Some(loads) = self.timed_out_image_loads.get(&frame_id) else {
+            return false;
+        };
+        if loads.is_empty() {
+            return false;
+        }
+        let timed_out: rustc_hash::FxHashSet<u32> =
+            loads.iter().map(|load| load.image().get()).collect();
+        self.retained_window_matrices
+            .get(&window_id)
+            .is_some_and(|retained| {
+                retained.matrix.rows.iter().any(|row| {
+                    row.glyphs.iter().flatten().any(|glyph| {
+                        matches!(
+                            glyph.glyph_type,
+                            neomacs_display_protocol::glyph_matrix::GlyphType::Image {
+                                image_id,
+                                ..
+                            } if u32::try_from(image_id)
+                                .is_ok_and(|id| timed_out.contains(&id))
+                        )
+                    })
+                })
+            })
     }
 
     fn latest_output_window_info(&self, window_id: i64) -> Option<WindowInfo> {
@@ -2740,7 +2810,7 @@ impl LayoutEngine {
             query_body_cache_state: QueryBodyCacheState::Disabled,
             query_cache: Default::default(),
             pending_sync_images: crate::types::PendingSyncImageQueue::new(),
-            timed_out_image_loads: rustc_hash::FxHashSet::default(),
+            timed_out_image_loads: rustc_hash::FxHashMap::default(),
             font_metrics: Some(FontMetricsService::new()),
             display_identity: None,
             font_sizing: FontSizing::native_gui(),
@@ -2841,7 +2911,7 @@ impl LayoutEngine {
             query_body_cache_state: QueryBodyCacheState::Disabled,
             query_cache: Default::default(),
             pending_sync_images: crate::types::PendingSyncImageQueue::new(),
-            timed_out_image_loads: rustc_hash::FxHashSet::default(),
+            timed_out_image_loads: rustc_hash::FxHashMap::default(),
             font_metrics: None,
             display_identity: None,
             font_sizing: FontSizing::native_gui(),
@@ -3449,6 +3519,10 @@ impl LayoutEngine {
         // resolved from Lisp, say -- so a failure cannot sit unlogged just
         // because it happened between frames.
         self.report_image_failures(evaluator);
+        // A frame that no longer exists cannot owe another probe; its
+        // stalled-load memory is dropped here so the map is frame-lifetime.
+        self.timed_out_image_loads
+            .retain(|owner, _| evaluator.frame_manager().get(*owner).is_some());
         #[cfg(test)]
         self.last_frame_window_layout_attempts.clear();
         let query_window = purpose.query_window();
@@ -4241,10 +4315,15 @@ impl LayoutEngine {
                     });
                     continue;
                 }
-                if !self.timed_out_image_loads.is_empty() {
-                    // The load is still Pending. Cursor-only and GNU skip
-                    // would install the placeholder row and never look it up,
-                    // so the next redisplay could not probe it.
+                if self.window_must_probe_timed_out_image(
+                    frame_id,
+                    DisplayWindowId::new(params.window_id),
+                ) {
+                    // This window's retained rows still show a load that is
+                    // Pending. Cursor-only and GNU skip would install the
+                    // placeholder row and never look it up, so the next
+                    // redisplay could not probe it. Other windows keep their
+                    // fast paths.
                     window_plans.push(IncrementalWindowPlan {
                         prepared_faces: None,
                         gnu_skip: None,
@@ -5999,6 +6078,7 @@ impl LayoutEngine {
             );
             match self.resolve_pending_redisplay_images(
                 evaluator,
+                frame_id,
                 lisp_ledger,
                 purpose,
                 attempt_mode,
@@ -11517,12 +11597,15 @@ impl LayoutEngine {
             // cap. `publish` is the one place that decision is made; the
             // gates above read the same predicate, so a walk that skipped
             // them can never publish a placeholder height.
+            let pass = if lisp_ledger.query_pass_allows_sync_image_retry {
+                ResolvePass::RetryAllowed
+            } else {
+                ResolvePass::Final
+            };
             match SizedChromeMetrics::publish(
                 layout_box.chrome(),
-                &self.pending_sync_images,
-                &lisp_ledger.resolved_sync_images,
-                &lisp_ledger.unsizable_sync_images,
-                lisp_ledger.query_pass_allows_sync_image_retry,
+                pass,
+                lisp_ledger.pending_images_settled(&self.pending_sync_images),
             ) {
                 Some(chrome) => WindowLayoutOutcome::from_measurement(
                     *layout_box,

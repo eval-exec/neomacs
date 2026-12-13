@@ -407,6 +407,16 @@ pub(crate) struct SizedChromeMetrics {
     metrics: WindowChromeMetrics,
 }
 
+/// Whether the frame's resolve budget still allows this walk to be discarded.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ResolvePass {
+    /// A resolve pass remains: an unsettled load must be resolved and the
+    /// frame re-walked before any chrome height is kept.
+    RetryAllowed,
+    /// Pass cap reached: publish what this walk measured.
+    Final,
+}
+
 impl SizedChromeMetrics {
     /// Give-up snapshot after the frame retry budget is exhausted. The walk
     /// is no longer speculative: publishing the measured chrome is the point.
@@ -416,26 +426,17 @@ impl SizedChromeMetrics {
 
     /// The one admission decision for a walk's measured metrics.
     ///
-    /// Accepts when every queued load is decoded, carries an
-    /// [`UnsizableImage`] receipt, or this walk is the pass-cap publication
-    /// (`allows_retry` is false). `None` means the walk still owes a resolve
-    /// and a re-walk: its measured height contains a placeholder and must not
-    /// be inserted. The post-walk gates consult the same pending set, so a
-    /// walk that skipped them always answers `None` here.
+    /// `loads_settled` is the ledger's single settled-queue predicate — every
+    /// queued load decoded or carrying an [`UnsizableImage`] receipt — which
+    /// is also what the post-walk gate reads. `None` means this walk still
+    /// owes a resolve and a re-walk: its measured height contains a
+    /// placeholder and must not be inserted.
     pub(crate) fn publish(
         metrics: WindowChromeMetrics,
-        pending: &crate::types::PendingSyncImageQueue,
-        resolved: &rustc_hash::FxHashSet<neomacs_display_protocol::ImageLoadToken>,
-        receipts: &rustc_hash::FxHashMap<neomacs_display_protocol::ImageLoadToken, UnsizableImage>,
-        allows_retry: bool,
+        pass: ResolvePass,
+        loads_settled: bool,
     ) -> Option<Self> {
-        let publishable = pending.load_tokens().into_iter().all(|load| {
-            // A receipt or a decode names what this height measured. At the
-            // pass cap the frame publishes what it has, as GNU's failed load
-            // does with its fallback extent.
-            !allows_retry || receipts.contains_key(&load) || resolved.contains(&load)
-        });
-        publishable.then_some(Self { metrics })
+        (loads_settled || pass == ResolvePass::Final).then_some(Self { metrics })
     }
 
     pub(crate) const fn metrics(self) -> WindowChromeMetrics {

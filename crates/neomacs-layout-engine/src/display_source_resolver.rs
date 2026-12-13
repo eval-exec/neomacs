@@ -1347,17 +1347,22 @@ fn resolve_image_display_property(
     );
     let limit = params.image_scale_environment.size_limit();
     let catalog = params.display_host.image_catalog()?;
-    let (lookup, pending_request) = if params.pending_sync_images.is_some() {
-        catalog.lookup_for_display(request, limit)
+    let lookup = if params.pending_sync_images.is_some() {
+        match catalog.lookup_for_display(request, limit) {
+            neovm_core::emacs_core::image_catalog::DisplayImageLookup::Terminal(lookup) => lookup,
+            neovm_core::emacs_core::image_catalog::DisplayImageLookup::Retry {
+                pending,
+                request,
+            } => {
+                if let Some(queue) = params.pending_sync_images {
+                    queue.record(pending.load(), request, limit);
+                }
+                neovm_core::emacs_core::image_catalog::ImageLookup::Pending(pending)
+            }
+        }
     } else {
-        (catalog.lookup(request, limit), None)
+        catalog.lookup(request, limit)
     };
-    if let Some(queue) = params.pending_sync_images
-        && let Some(request) = pending_request
-        && let neovm_core::emacs_core::image_catalog::ImageLookup::Pending(pending) = &lookup
-    {
-        queue.record(pending.load(), request, limit);
-    }
     let (
         image_id,
         full_width,

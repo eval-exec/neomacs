@@ -234,14 +234,18 @@ fn collect_space_image_operands(
         let request = layout.into_resolve_request(inputs.scale, inputs.dimensions, font.clone());
         let limit = inputs.scale.size_limit();
         let lookup = if let Some(queue) = inputs.pending_sync_images.as_ref() {
-            let (lookup, pending_request) = catalog.lookup_for_display(request, limit);
-            if let Some(request) = pending_request
-                && let neovm_core::emacs_core::image_catalog::ImageLookup::Pending(pending) =
-                    &lookup
-            {
-                queue.record(pending.load(), request, limit);
+            match catalog.lookup_for_display(request, limit) {
+                neovm_core::emacs_core::image_catalog::DisplayImageLookup::Terminal(lookup) => {
+                    lookup
+                }
+                neovm_core::emacs_core::image_catalog::DisplayImageLookup::Retry {
+                    pending,
+                    request,
+                } => {
+                    queue.record(pending.load(), request, limit);
+                    neovm_core::emacs_core::image_catalog::ImageLookup::Pending(pending)
+                }
             }
-            lookup
         } else {
             catalog.lookup(request, limit)
         };
