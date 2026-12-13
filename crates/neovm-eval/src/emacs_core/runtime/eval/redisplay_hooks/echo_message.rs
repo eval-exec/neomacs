@@ -83,15 +83,13 @@ impl Context {
                 eval: self,
                 callback,
             };
-            let mut source = MiniDisplaySource::enter(&mut *preparation.eval, request)?;
-            let result = if let Some(prepare) = preparation.callback.as_mut() {
-                prepare(source.eval, request)
-            } else {
-                source
-                    .eval
-                    .gnu_prepare_mini_only_without_renderer(request.frame, request.window)
-            };
-            source.finish(result)?;
+            preparation.eval.with_mini_display_source(request, |eval| {
+                if let Some(prepare) = preparation.callback.as_mut() {
+                    prepare(eval, request)
+                } else {
+                    eval.gnu_prepare_mini_only_without_renderer(request.frame, request.window)
+                }
+            })?;
         }
         self.gnu_redisplay_hooks
             .echo_geometry_window

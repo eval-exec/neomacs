@@ -2275,39 +2275,351 @@ impl Context {
         {
             return Ok(Value::NIL);
         }
-        self.run_main_lisp_in_read_char(|ctx| {
-            let pass_id = ctx.begin_redisplay_transaction_pass();
-            ctx.enter_display_var_fingerprint_memo_raw();
-            let binding_count = ctx.specpdl.len();
-            let restrictions = ctx.edit.buffers.reset_outermost_restrictions();
-            let mut guard = RedisplayTransaction {
-                eval: ctx,
-                pass_id,
+        self.run_main_lisp_in_read_char(|ctx| ctx.with_redisplay_transaction(|tx| tx.run(force)))
+    }
+
+    /// Run `body` inside an exclusive redisplay transaction scope.
+    ///
+    /// Normal and `Err(Flow)` exits always flow through `finish`, restoring
+    /// native transaction state once and unwinding `specpdl` via
+    /// `unbind_to_with_result` (GNU `src/xdisp.c:17403-17415, 18211`).
+    /// `Drop` is reachable only on Rust unwind or leak and never runs Lisp.
+    pub(super) fn with_redisplay_transaction(
+        &mut self,
+        body: impl FnOnce(&mut RedisplayTransactionScope<'_>) -> EvalResult,
+    ) -> EvalResult {
+        #[must_use = "finish the redisplay transaction to propagate Lisp cleanup signals"]
+        struct RedisplayTransaction<'a> {
+            scope: RedisplayTransactionScope<'a>,
+            pass_id: Option<u64>,
+            restrictions: Option<neovm_edit::buffer::buffer::OutermostRestrictionResetState>,
+            binding_count: Option<usize>,
+        }
+
+        impl RedisplayTransaction<'_> {
+            fn restore_native_state(&mut self) {
+                let Some(pass_id) = self.pass_id.take() else {
+                    return;
+                };
+                self.scope.eval.exit_display_var_fingerprint_memo_raw();
+                if self.scope.callback_active {
+                    self.scope.callback_active = false;
+                    self.scope.eval.set_redisplay_callback_in_progress(false);
+                }
+                if let Some(callback) = self.scope.callback.take() {
+                    self.scope.eval.redisplay_fn = Some(callback);
+                }
+                if let Some(preparation) = self.scope.preparation.take() {
+                    self.scope.eval.redisplay_prepare_fn = Some(preparation);
+                }
+                if let Some(restrictions) = self.restrictions.take() {
+                    self.scope
+                        .eval
+                        .edit
+                        .buffers
+                        .restore_outermost_restrictions(restrictions);
+                }
+                // Only clear the active transaction owner if this transaction's pass
+                // token still owns it (B2: an unwinding outer pass after a debugger or
+                // recursive-edit abort must not clear a parked worker's live pass).
+                self.scope.eval.end_redisplay_transaction_pass(pass_id);
+                self.scope.eval.gnu_redisplay_hooks.garbaged_retry_budget = 0;
+            }
+
+            fn finish(mut self, result: EvalResult) -> EvalResult {
+                self.restore_native_state();
+                // Keep `self.binding_count` populated across `unbind_to_with_result`:
+                // if a cleanup watcher panics, `Drop` skips `restore_native_state`
+                // (`pass_id` is already `None`) and retires the remaining suffix
+                // storage-only.
+                let result = match self.binding_count {
+                    Some(count) => self.scope.eval.unbind_to_with_result(count, result),
+                    None => result,
+                };
+                self.binding_count = None;
+                result
+            }
+        }
+
+        impl Drop for RedisplayTransaction<'_> {
+            fn drop(&mut self) {
+                self.restore_native_state();
+                if let Some(count) = self.binding_count.take() {
+                    // Panic or leak recovery only: never evaluate Lisp in Drop.
+                    self.scope.eval.discard_specpdl_to(count);
+                    if !std::thread::panicking() {
+                        crate::emacs_core::eval::record_specpdl_guard_drop_leak(
+                            "RedisplayTransaction",
+                        );
+                    }
+                }
+            }
+        }
+
+        let pass_id = self.begin_redisplay_transaction_pass();
+        self.enter_display_var_fingerprint_memo_raw();
+        let binding_count = self.specpdl.len();
+        let restrictions = self.edit.buffers.reset_outermost_restrictions();
+        let mut guard = RedisplayTransaction {
+            scope: RedisplayTransactionScope {
+                eval: self,
                 callback_active: false,
-                restrictions: Some(restrictions),
                 callback: None,
                 preparation: None,
-                binding_count,
-            };
-            guard.run(force)
-        })
+            },
+            pass_id: Some(pass_id),
+            restrictions: Some(restrictions),
+            binding_count: Some(binding_count),
+        };
+        let result = body(&mut guard.scope);
+        guard.finish(result)
+    }
+
+    /// Run `body` under a temporary echo/minibuffer display source, matching
+    /// GNU `with_echo_area_buffer` (`src/xdisp.c:12963-12998`).
+    ///
+    /// Normal and `Err(Flow)` exits always run `finish`, unwinding `specpdl`
+    /// with `unbind_to_with_result` and restoring window/buffer/roots. `Drop`
+    /// is reachable only on Rust unwind or leak and never runs Lisp.
+    pub(super) fn with_mini_display_source(
+        &mut self,
+        request: RedisplayMiniGeometryRequest,
+        body: impl FnOnce(&mut Context) -> EvalResult,
+    ) -> EvalResult {
+        use neovm_value::gc_trace::GcTrace;
+
+        #[must_use = "finish the mini display source scope to propagate Lisp cleanup signals"]
+        struct MiniDisplaySource<'a> {
+            eval: &'a mut Context,
+            request: RedisplayMiniGeometryRequest,
+            old_window: Option<(
+                BufferId,
+                LispCharPos1,
+                LispCharPos1,
+                LispCharPos1,
+                crate::emacs_core::eval::data::window_state::WindowPositionMarkerState,
+                bool,
+            )>,
+            old_buffer: Option<BufferId>,
+            old_windows_scope: PendingScope,
+            deactivate_mark: Value,
+            roots: Option<SpecpdlRootScopeState>,
+            binding_count: Option<usize>,
+        }
+
+        impl MiniDisplaySource<'_> {
+            fn setup_source(&mut self, binding_count: usize) -> Result<(), Flow> {
+                self.eval
+                    .set_current_buffer_unrecorded(self.request.buffer)?;
+                if self.old_window.is_some() {
+                    if let Some(window) = self
+                        .eval
+                        .frames
+                        .get_mut(self.request.frame)
+                        .and_then(|frame| frame.find_window_mut(self.request.window))
+                    {
+                        window.reset_mode_line_base();
+                        if let Window::Leaf {
+                            buffer_id,
+                            window_start,
+                            point,
+                            old_point,
+                            position_markers,
+                            ..
+                        } = window
+                        {
+                            *buffer_id = self.request.buffer;
+                            *window_start = LispCharPos1::ONE;
+                            *point = LispCharPos1::ONE;
+                            *old_point = LispCharPos1::ONE;
+                            // Preserve old marker registrations until unwind. The
+                            // saved window snapshot roots those marker objects.
+                            *position_markers = crate::emacs_core::eval::data::window_state::WindowPositionMarkerState::Detached;
+                        }
+                        let mut buffers =
+                            neovm_edit::buffer::BufferManagerMut::new(&mut self.eval.edit.buffers);
+                        crate::emacs_core::eval::data::window_markers::attach_window_position_markers(
+                            &mut buffers,
+                            window,
+                        );
+                    }
+                    self.eval.try_specbind_or_unwind_to(
+                        binding_count,
+                        intern("inhibit-read-only"),
+                        Value::T,
+                    )?;
+                    self.eval.try_specbind_or_unwind_to(
+                        binding_count,
+                        intern("inhibit-modification-hooks"),
+                        Value::T,
+                    )?;
+                }
+                Ok(())
+            }
+
+            fn restore_source(&mut self) {
+                if let Some((buffer, start, point, old_point, markers, old_force_start)) =
+                    self.old_window.take()
+                {
+                    if let Some(window) = self
+                        .eval
+                        .frames
+                        .get_mut(self.request.frame)
+                        .and_then(|frame| frame.find_window_mut(self.request.window))
+                    {
+                        let mut buffers =
+                            neovm_edit::buffer::BufferManagerMut::new(&mut self.eval.edit.buffers);
+                        crate::emacs_core::eval::data::window_markers::unchain_window_markers(
+                            &mut buffers,
+                            window,
+                        );
+                        window.reset_mode_line_base();
+                        if let Window::Leaf {
+                            buffer_id,
+                            window_start,
+                            point: current_point,
+                            old_point: current_old_point,
+                            position_markers,
+                            force_start,
+                            ..
+                        } = window
+                        {
+                            *buffer_id = buffer;
+                            *window_start = start;
+                            *current_point = point;
+                            *current_old_point = old_point;
+                            *position_markers = markers;
+                            *force_start = old_force_start;
+                        }
+                        crate::emacs_core::eval::data::window_markers::set_window_start_with_marker(
+                            &mut buffers,
+                            window,
+                            start,
+                        );
+                        crate::emacs_core::eval::data::window_markers::set_window_point_with_marker(
+                            &mut buffers,
+                            window,
+                            point,
+                        );
+                        crate::emacs_core::eval::data::window_markers::set_window_old_point_with_marker(
+                            &mut buffers,
+                            window,
+                            old_point,
+                        );
+                    }
+                    self.eval.gnu_redisplay_hooks.windows = self.old_windows_scope;
+                    self.eval
+                        .store_variable_by_name("deactivate-mark", self.deactivate_mark);
+                }
+                if let Some(buffer) = self.old_buffer.take() {
+                    self.eval.restore_current_buffer_if_live(buffer);
+                }
+            }
+
+            fn finish(mut self, result: EvalResult) -> EvalResult {
+                // Keep `self.binding_count` populated across `unbind_to_with_result`
+                // so a panicking cleanup watcher still triggers storage-only
+                // discard + source/root restoration in `Drop`.
+                let result = match self.binding_count {
+                    Some(count) => self.eval.unbind_to_with_result(count, result),
+                    None => result,
+                };
+                self.restore_source();
+                if let Some(roots) = self.roots.take() {
+                    self.eval.restore_specpdl_roots(roots);
+                }
+                self.binding_count = None;
+                result
+            }
+        }
+
+        impl Drop for MiniDisplaySource<'_> {
+            fn drop(&mut self) {
+                if let Some(count) = self.binding_count.take() {
+                    // Panic or leak recovery only: never evaluate Lisp in Drop.
+                    self.eval.discard_specpdl_to(count);
+                    self.restore_source();
+                    if let Some(roots) = self.roots.take() {
+                        self.eval.restore_specpdl_roots(roots);
+                    }
+                    if !std::thread::panicking() {
+                        crate::emacs_core::eval::record_specpdl_guard_drop_leak(
+                            "MiniDisplaySource",
+                        );
+                    }
+                }
+            }
+        }
+
+        let roots = self.save_specpdl_roots();
+        let old_buffer = self.edit.buffers.current_buffer_id();
+        let old_windows_scope = self.gnu_redisplay_hooks.windows;
+        let deactivate_mark = self.eval_symbol("deactivate-mark").unwrap_or(Value::NIL);
+        self.push_specpdl_root(deactivate_mark);
+        let old_window = if request.source == RedisplayMiniGeometrySource::EchoArea {
+            let snapshot = self
+                .frames
+                .get(request.frame)
+                .and_then(|frame| frame.find_window(request.window))
+                .cloned();
+            if let Some(snapshot) = &snapshot {
+                let mut saved_roots = Vec::new();
+                snapshot.trace_roots(&mut saved_roots);
+                for root in saved_roots {
+                    self.push_specpdl_root(root);
+                }
+            }
+            match snapshot {
+                Some(Window::Leaf {
+                    buffer_id,
+                    window_start,
+                    point,
+                    old_point,
+                    position_markers,
+                    force_start,
+                    ..
+                }) => Some((
+                    buffer_id,
+                    window_start,
+                    point,
+                    old_point,
+                    position_markers,
+                    force_start,
+                )),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        let binding_count = self.specpdl.len();
+        let mut guard = MiniDisplaySource {
+            eval: self,
+            request,
+            old_window,
+            old_buffer,
+            old_windows_scope,
+            deactivate_mark,
+            roots: Some(roots),
+            binding_count: Some(binding_count),
+        };
+        let result = (|| -> EvalResult {
+            guard.setup_source(binding_count)?;
+            body(guard.eval)
+        })();
+        guard.finish(result)
     }
 }
 
-/// Owns the exclusive borrow through pre, change hooks, frontend retries and
-/// acceptance. Drop restores transient restrictions, callback and reentry even
-/// during Rust unwinding; no raw pointer or single-mutator global is needed.
-struct RedisplayTransaction<'a> {
+/// Scoped handle passed to `Context::with_redisplay_transaction` callbacks.
+/// Cannot be constructed outside that seam and owns no `Drop` or `unbind_to`.
+pub(super) struct RedisplayTransactionScope<'a> {
     eval: &'a mut Context,
-    pass_id: u64,
     callback_active: bool,
-    restrictions: Option<neovm_edit::buffer::buffer::OutermostRestrictionResetState>,
     callback: Option<Box<dyn FnMut(&mut Context) -> RedisplayOutcome>>,
     preparation: Option<Box<dyn FnMut(&mut Context, RedisplayMiniGeometryRequest) -> EvalResult>>,
-    binding_count: usize,
 }
 
-impl RedisplayTransaction<'_> {
+impl RedisplayTransactionScope<'_> {
     #[doc(hidden)]
     pub fn run(&mut self, force: bool) -> EvalResult {
         let mut garbaged_frame_retries = 0usize;
@@ -2391,9 +2703,8 @@ impl RedisplayTransaction<'_> {
                         {
                             prepare(self.eval, request)
                         } else {
-                            let mut source = MiniDisplaySource::enter(self.eval, request)?;
-                            let result = prepare(source.eval, request);
-                            source.finish(result)
+                            self.eval
+                                .with_mini_display_source(request, |eval| prepare(eval, request))
                         };
                         Some(result)
                     } else if self
@@ -2407,12 +2718,12 @@ impl RedisplayTransaction<'_> {
                         // Echo owns a temporary source; the selected-mini branch
                         // leaves current-buffer untouched, as xdisp.c:13313 does.
                         let result = if request.source == RedisplayMiniGeometrySource::EchoArea {
-                            let mut source = MiniDisplaySource::enter(self.eval, request)?;
-                            let result = source.eval.gnu_prepare_mini_only_without_renderer(
-                                request.frame,
-                                request.window,
-                            );
-                            source.finish(result)
+                            self.eval.with_mini_display_source(request, |eval| {
+                                eval.gnu_prepare_mini_only_without_renderer(
+                                    request.frame,
+                                    request.window,
+                                )
+                            })
                         } else {
                             self.eval.gnu_prepare_mini_only_without_renderer(
                                 request.frame,
@@ -2657,260 +2968,9 @@ impl RedisplayTransaction<'_> {
     }
 }
 
-impl Drop for RedisplayTransaction<'_> {
-    fn drop(&mut self) {
-        self.eval.exit_display_var_fingerprint_memo_raw();
-        if self.callback_active {
-            self.callback_active = false;
-            self.eval.set_redisplay_callback_in_progress(false);
-        }
-        if let Some(callback) = self.callback.take() {
-            self.eval.redisplay_fn = Some(callback);
-        }
-        if let Some(preparation) = self.preparation.take() {
-            self.eval.redisplay_prepare_fn = Some(preparation);
-        }
-        if let Some(restrictions) = self.restrictions.take() {
-            self.eval
-                .edit
-                .buffers
-                .restore_outermost_restrictions(restrictions);
-        }
-        // Only clear the active transaction owner if this transaction's pass
-        // token still owns it (B2: an unwinding outer pass after a debugger or
-        // recursive-edit abort must not clear a parked worker's live pass).
-        self.eval.end_redisplay_transaction_pass(self.pass_id);
-        self.eval.gnu_redisplay_hooks.garbaged_retry_budget = 0;
-        if std::thread::panicking() {
-            // A Rust panic must not evaluate Lisp while unwinding (P4.11):
-            // retire the transaction's bindings storage-only, exactly like a
-            // saved-state scope's Drop. Watchers and unwind forms the
-            // frontend pushed run only on the normal and Flow paths.
-            self.eval.discard_specpdl_to(self.binding_count);
-        } else {
-            // Recovery only: normal Lisp binding exits propagate their Flow.
-            self.eval.unbind_to(self.binding_count);
-        }
-    }
-}
-
 #[cfg(test)]
 #[path = "tests/redisplay_hook_ownership_test.rs"]
 mod tests;
-
-/// Temporary echo source, matching with_echo_area_buffer's owned unwind.
-/// The old marker Values are explicitly rooted before temporarily replacing
-/// the window's marker owner. Only buffer/point/start are restored; geometry
-/// changes and arbitrary callback window properties remain live.
-/// The guard exclusively borrows its owning Context and root stack; independent
-/// mutators have disjoint saved source and unwind state.
-struct MiniDisplaySource<'a> {
-    eval: &'a mut Context,
-    request: RedisplayMiniGeometryRequest,
-    old_window: Option<(
-        BufferId,
-        LispCharPos1,
-        LispCharPos1,
-        LispCharPos1,
-        crate::emacs_core::eval::data::window_state::WindowPositionMarkerState,
-        bool,
-    )>,
-    old_buffer: Option<BufferId>,
-    old_windows_scope: PendingScope,
-    deactivate_mark: Value,
-    roots: Option<SpecpdlRootScopeState>,
-    binding_count: usize,
-    armed: bool,
-}
-
-impl<'a> MiniDisplaySource<'a> {
-    #[doc(hidden)]
-    pub fn enter(
-        eval: &'a mut Context,
-        request: RedisplayMiniGeometryRequest,
-    ) -> Result<Self, Flow> {
-        use neovm_value::gc_trace::GcTrace;
-        let roots = eval.save_specpdl_roots();
-        let old_buffer = eval.edit.buffers.current_buffer_id();
-        let old_windows_scope = eval.gnu_redisplay_hooks.windows;
-        let deactivate_mark = eval.eval_symbol("deactivate-mark").unwrap_or(Value::NIL);
-        eval.push_specpdl_root(deactivate_mark);
-        let old_window = if request.source == RedisplayMiniGeometrySource::EchoArea {
-            let snapshot = eval
-                .frames
-                .get(request.frame)
-                .and_then(|frame| frame.find_window(request.window))
-                .cloned();
-            if let Some(snapshot) = &snapshot {
-                let mut saved_roots = Vec::new();
-                snapshot.trace_roots(&mut saved_roots);
-                for root in saved_roots {
-                    eval.push_specpdl_root(root);
-                }
-            }
-            match snapshot {
-                Some(Window::Leaf {
-                    buffer_id,
-                    window_start,
-                    point,
-                    old_point,
-                    position_markers,
-                    force_start,
-                    ..
-                }) => Some((
-                    buffer_id,
-                    window_start,
-                    point,
-                    old_point,
-                    position_markers,
-                    force_start,
-                )),
-                _ => None,
-            }
-        } else {
-            None
-        };
-        let binding_count = eval.specpdl.len();
-        let scope = Self {
-            eval,
-            request,
-            old_window,
-            old_buffer,
-            old_windows_scope,
-            deactivate_mark,
-            roots: Some(roots),
-            binding_count,
-            armed: true,
-        };
-        scope.eval.set_current_buffer_unrecorded(request.buffer)?;
-        if scope.old_window.is_some() {
-            if let Some(window) = scope
-                .eval
-                .frames
-                .get_mut(request.frame)
-                .and_then(|frame| frame.find_window_mut(request.window))
-            {
-                window.reset_mode_line_base();
-                if let Window::Leaf {
-                    buffer_id,
-                    window_start,
-                    point,
-                    old_point,
-                    position_markers,
-                    ..
-                } = window
-                {
-                    *buffer_id = request.buffer;
-                    *window_start = LispCharPos1::ONE;
-                    *point = LispCharPos1::ONE;
-                    *old_point = LispCharPos1::ONE;
-                    // Preserve old marker registrations until unwind. The
-                    // saved window snapshot roots those marker objects.
-                    *position_markers = crate::emacs_core::eval::data::window_state::WindowPositionMarkerState::Detached;
-                }
-                let mut buffers =
-                    neovm_edit::buffer::BufferManagerMut::new(&mut scope.eval.edit.buffers);
-                crate::emacs_core::eval::data::window_markers::attach_window_position_markers(
-                    &mut buffers,
-                    window,
-                );
-            }
-            scope.eval.try_specbind_or_unwind_to(
-                binding_count,
-                intern("inhibit-read-only"),
-                Value::T,
-            )?;
-            scope.eval.try_specbind_or_unwind_to(
-                binding_count,
-                intern("inhibit-modification-hooks"),
-                Value::T,
-            )?;
-        }
-        Ok(scope)
-    }
-
-    #[doc(hidden)]
-    pub fn restore_source(&mut self) {
-        if let Some((buffer, start, point, old_point, markers, old_force_start)) =
-            self.old_window.take()
-        {
-            if let Some(window) = self
-                .eval
-                .frames
-                .get_mut(self.request.frame)
-                .and_then(|frame| frame.find_window_mut(self.request.window))
-            {
-                let mut buffers =
-                    neovm_edit::buffer::BufferManagerMut::new(&mut self.eval.edit.buffers);
-                crate::emacs_core::eval::data::window_markers::unchain_window_markers(
-                    &mut buffers,
-                    window,
-                );
-                window.reset_mode_line_base();
-                if let Window::Leaf {
-                    buffer_id,
-                    window_start,
-                    point: current_point,
-                    old_point: current_old_point,
-                    position_markers,
-                    force_start,
-                    ..
-                } = window
-                {
-                    *buffer_id = buffer;
-                    *window_start = start;
-                    *current_point = point;
-                    *current_old_point = old_point;
-                    *position_markers = markers;
-                    *force_start = old_force_start;
-                }
-                crate::emacs_core::eval::data::window_markers::set_window_start_with_marker(
-                    &mut buffers,
-                    window,
-                    start,
-                );
-                crate::emacs_core::eval::data::window_markers::set_window_point_with_marker(
-                    &mut buffers,
-                    window,
-                    point,
-                );
-                crate::emacs_core::eval::data::window_markers::set_window_old_point_with_marker(
-                    &mut buffers,
-                    window,
-                    old_point,
-                );
-            }
-            self.eval.gnu_redisplay_hooks.windows = self.old_windows_scope;
-            self.eval
-                .store_variable_by_name("deactivate-mark", self.deactivate_mark);
-        }
-        if let Some(buffer) = self.old_buffer.take() {
-            self.eval.restore_current_buffer_if_live(buffer);
-        }
-    }
-
-    #[doc(hidden)]
-    pub fn finish(&mut self, result: EvalResult) -> EvalResult {
-        let result = self.eval.unbind_to_with_result(self.binding_count, result);
-        self.restore_source();
-        if let Some(roots) = self.roots.take() {
-            self.eval.restore_specpdl_roots(roots);
-        }
-        self.armed = false;
-        result
-    }
-}
-impl Drop for MiniDisplaySource<'_> {
-    fn drop(&mut self) {
-        if self.armed {
-            self.eval.unbind_to(self.binding_count);
-            self.restore_source();
-            if let Some(roots) = self.roots.take() {
-                self.eval.restore_specpdl_roots(roots);
-            }
-        }
-    }
-}
 
 /// A committed-start callback may be reached outside the normal redisplay
 /// entry. The same private Context guard owns reentry there; its Lisp
