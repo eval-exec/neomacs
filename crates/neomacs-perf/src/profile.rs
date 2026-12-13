@@ -12,6 +12,10 @@ use crate::{Frontend, MachinePolicy, RunReport, ScenarioId, scenario};
 #[serde(rename_all = "kebab-case")]
 pub enum NativeProfiler {
     Perf,
+    /// Deterministic instruction counts through valgrind's callgrind, toggled
+    /// over the edit loop by the profile gate. This is the exact instrument
+    /// for sub-1% rows that sampling cannot resolve.
+    Callgrind,
 }
 
 /// Portion of a scenario whose native stacks are sampled.
@@ -322,15 +326,19 @@ impl PerfSamplingEvent {
 
 impl NativeProfiler {
     pub(crate) const fn capture_configuration(self) -> PerfCaptureConfiguration {
-        match self {
-            Self::Perf => PerfCaptureConfiguration::standard(),
-        }
+        // Callgrind records exact instruction counts of its own; the perf
+        // sampling configuration is retained for artifact shape only.
+        PerfCaptureConfiguration::standard()
+    }
+
+    pub(crate) const fn is_callgrind(self) -> bool {
+        matches!(self, Self::Callgrind)
     }
 
     pub(crate) fn platform_rejection(self) -> Option<ProfileRejection> {
         match self {
-            Self::Perf if cfg!(target_os = "linux") => None,
-            Self::Perf => Some(ProfileRejection::UnsupportedPlatform {
+            Self::Perf | Self::Callgrind if cfg!(target_os = "linux") => None,
+            Self::Perf | Self::Callgrind => Some(ProfileRejection::UnsupportedPlatform {
                 operating_system: std::env::consts::OS.to_string(),
             }),
         }
@@ -344,6 +352,13 @@ pub enum ProfileVerdict {
         perf_data_path: PathBuf,
         hotspot_report_path: PathBuf,
         sample_count: NonZeroU64,
+    },
+    /// Exact callgrind capture: deterministic instruction count of the
+    /// edit-loop region and the per-function self-cost report.
+    CallgrindCaptured {
+        callgrind_data_path: PathBuf,
+        hotspot_report_path: PathBuf,
+        instruction_count: NonZeroU64,
     },
     Rejected {
         reason: ProfileRejection,
@@ -381,7 +396,7 @@ pub struct ProfileArtifact {
 }
 
 impl ProfileArtifact {
-    pub const SCHEMA_VERSION: u32 = 5;
+    pub const SCHEMA_VERSION: u32 = 6;
 }
 
 #[derive(Clone, Debug, PartialEq)]

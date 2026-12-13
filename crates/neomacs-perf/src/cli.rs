@@ -437,6 +437,8 @@ impl From<FrontendArg> for Frontend {
 #[derive(Clone, Copy, Debug, ValueEnum)]
 enum NativeProfilerArg {
     Perf,
+    /// Deterministic per-function instruction counts through valgrind.
+    Callgrind,
 }
 
 #[derive(Clone, Copy, Debug, ValueEnum)]
@@ -473,6 +475,7 @@ impl From<NativeProfilerArg> for NativeProfiler {
     fn from(profiler: NativeProfilerArg) -> Self {
         match profiler {
             NativeProfilerArg::Perf => Self::Perf,
+            NativeProfilerArg::Callgrind => Self::Callgrind,
         }
     }
 }
@@ -807,6 +810,27 @@ pub fn run_cli(
                         directory.join(hotspot_report_path).display()
                     );
                     println!("note    = instrumented timings are diagnostic, not comparable");
+                    Ok(())
+                }
+                ProfileVerdict::CallgrindCaptured {
+                    callgrind_data_path,
+                    hotspot_report_path,
+                    instruction_count,
+                } => {
+                    let directory = report
+                        .artifact_path
+                        .parent()
+                        .expect("profile artifact has a parent directory");
+                    println!("verdict = callgrind captured ({instruction_count} instructions)");
+                    println!(
+                        "data    = {}",
+                        directory.join(callgrind_data_path).display()
+                    );
+                    println!(
+                        "report  = {}",
+                        directory.join(hotspot_report_path).display()
+                    );
+                    println!("note    = instruction counts are deterministic, not timings");
                     Ok(())
                 }
                 ProfileVerdict::Rejected { reason } => Err(PerfCliError::ProfileRejected {

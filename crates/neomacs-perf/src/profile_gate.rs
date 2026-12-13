@@ -40,6 +40,21 @@ pub(crate) struct PerfControlPaths {
     pub(crate) acknowledgement: PathBuf,
 }
 
+/// Which native profiler the edit-loop gate drives.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum GateBackend {
+    /// `perf record --control fifo:...`; enable/disable are acknowledged by
+    /// perf through the acknowledgement FIFO.
+    Perf,
+    /// valgrind's callgrind; enable/disable run `callgrind_control -i on/off`
+    /// against the run's own vgdb prefix.
+    Callgrind {
+        vgdb_prefix: std::path::PathBuf,
+        user: std::ffi::OsString,
+        host: std::ffi::OsString,
+    },
+}
+
 pub(crate) struct ProfileGate {
     endpoint: SocketAddr,
     control: PerfControlPaths,
@@ -50,49 +65,65 @@ pub(crate) struct ProfileGate {
 impl ProfileGate {
     #[cfg(target_os = "linux")]
     pub(crate) fn start(directory: &Path, timeout: Duration) -> Result<Self, String> {
+        Self::start_with(directory, timeout, GateBackend::Perf)
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn start_with(
+        directory: &Path,
+        timeout: Duration,
+        backend: GateBackend,
+    ) -> Result<Self, String> {
         let control = PerfControlPaths {
             command: directory.join("perf-control.fifo"),
             acknowledgement: directory.join("perf-ack.fifo"),
         };
-        let mut cleanup = ControlFileCleanup::new(control.clone());
-        for path in [&control.command, &control.acknowledgement] {
-            if path.as_os_str().to_string_lossy().contains(',') {
-                return Err(format!(
-                    "perf control FIFO path cannot contain a comma: {}",
-                    path.display()
-                ));
-            }
-            mkfifoat(CWD, path, Mode::RUSR | Mode::WUSR).map_err(|error| {
-                format!(
-                    "failed to create perf control FIFO {}: {error}",
-                    path.display()
+        let (command, acknowledgement) = match &backend {
+            GateBackend::Perf => {
+                let mut cleanup = ControlFileCleanup::new(control.clone());
+                for path in [&control.command, &control.acknowledgement] {
+                    if path.as_os_str().to_string_lossy().contains(',') {
+                        return Err(format!(
+                            "perf control FIFO path cannot contain a comma: {}",
+                            path.display()
+                        ));
+                    }
+                    mkfifoat(CWD, path, Mode::RUSR | Mode::WUSR).map_err(|error| {
+                        format!(
+                            "failed to create perf control FIFO {}: {error}",
+                            path.display()
+                        )
+                    })?;
+                }
+                let command = open(
+                    &control.command,
+                    OFlags::RDWR | OFlags::NONBLOCK | OFlags::CLOEXEC,
+                    Mode::empty(),
                 )
-            })?;
-        }
-        let command = open(
-            &control.command,
-            OFlags::RDWR | OFlags::NONBLOCK | OFlags::CLOEXEC,
-            Mode::empty(),
-        )
-        .map(File::from)
-        .map_err(|error| {
-            format!(
-                "failed to open perf command FIFO {}: {error}",
-                control.command.display()
-            )
-        })?;
-        let acknowledgement = open(
-            &control.acknowledgement,
-            OFlags::RDWR | OFlags::NONBLOCK | OFlags::CLOEXEC,
-            Mode::empty(),
-        )
-        .map(File::from)
-        .map_err(|error| {
-            format!(
-                "failed to open perf acknowledgement FIFO {}: {error}",
-                control.acknowledgement.display()
-            )
-        })?;
+                .map(File::from)
+                .map_err(|error| {
+                    format!(
+                        "failed to open perf command FIFO {}: {error}",
+                        control.command.display()
+                    )
+                })?;
+                let acknowledgement = open(
+                    &control.acknowledgement,
+                    OFlags::RDWR | OFlags::NONBLOCK | OFlags::CLOEXEC,
+                    Mode::empty(),
+                )
+                .map(File::from)
+                .map_err(|error| {
+                    format!(
+                        "failed to open perf acknowledgement FIFO {}: {error}",
+                        control.acknowledgement.display()
+                    )
+                })?;
+                cleanup.disarm();
+                (Some(command), Some(acknowledgement))
+            }
+            GateBackend::Callgrind { .. } => (None, None),
+        };
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
             .map_err(|error| format!("failed to bind edit-loop profile gate: {error}"))?;
         listener
@@ -108,6 +139,7 @@ impl ProfileGate {
             .spawn(move || {
                 run_profile_gate(
                     listener,
+                    backend,
                     command,
                     acknowledgement,
                     timeout,
@@ -115,7 +147,6 @@ impl ProfileGate {
                 )
             })
             .map_err(|error| format!("failed to start edit-loop profile gate: {error}"))?;
-        cleanup.disarm();
         Ok(Self {
             endpoint,
             control,
@@ -127,6 +158,15 @@ impl ProfileGate {
     #[cfg(not(target_os = "linux"))]
     pub(crate) fn start(_directory: &Path, _timeout: Duration) -> Result<Self, String> {
         Err("edit-loop profile control requires Linux perf".to_string())
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    pub(crate) fn start_with(
+        _directory: &Path,
+        _timeout: Duration,
+        _backend: GateBackend,
+    ) -> Result<Self, String> {
+        Err("edit-loop profile control requires Linux".to_string())
     }
 
     pub(crate) const fn endpoint(&self) -> SocketAddr {
@@ -335,8 +375,9 @@ impl<'a> GateDeadline<'a> {
 #[cfg(target_os = "linux")]
 fn run_profile_gate(
     listener: TcpListener,
-    mut control: File,
-    mut acknowledgement: File,
+    backend: GateBackend,
+    mut control: Option<File>,
+    mut acknowledgement: Option<File>,
     timeout: Duration,
     cancellation: &AtomicBool,
 ) -> Result<(), String> {
@@ -380,13 +421,23 @@ fn run_profile_gate(
                 ),
             );
         }
-        write_nonblocking(
-            &mut control,
-            command.bytes(),
-            &deadline,
-            "perf control FIFO",
-        )?;
-        read_perf_acknowledgement(&mut acknowledgement, &mut acknowledgement_bytes, &deadline)?;
+        match &backend {
+            GateBackend::Perf => {
+                let control = control
+                    .as_mut()
+                    .ok_or_else(|| "perf backend lost its control FIFO".to_string())?;
+                let acknowledgement = acknowledgement
+                    .as_mut()
+                    .ok_or_else(|| "perf backend lost its acknowledgement FIFO".to_string())?;
+                write_nonblocking(control, command.bytes(), &deadline, "perf control FIFO")?;
+                read_perf_acknowledgement(acknowledgement, &mut acknowledgement_bytes, &deadline)?;
+            }
+            GateBackend::Callgrind {
+                vgdb_prefix,
+                user,
+                host,
+            } => run_callgrind_control(command, vgdb_prefix, user, host)?,
+        }
         state = state.advance();
         write_nonblocking(
             &mut stream,
@@ -395,6 +446,68 @@ fn run_profile_gate(
             "editor sampling acknowledgement",
         )?;
     }
+}
+
+/// vgdb names the shared-memory file from `USER`, `LOGNAME` and `HOSTNAME`.
+/// The harness pins those in the measured child's environment (the MELPA
+/// sandbox identity), so valgrind and the control client must agree on the
+/// same values; this helper supplies the fallback when the child has none.
+pub(crate) fn vgdb_identity_environment() -> [(&'static str, std::ffi::OsString); 3] {
+    let user = std::env::var_os("USER")
+        .or_else(|| std::env::var_os("LOGNAME"))
+        .unwrap_or_else(|| std::ffi::OsString::from("neomacs"));
+    // valgrind names the shared-memory file with the kernel hostname, not the
+    // inherited HOSTNAME shell variable, so read the same source it does.
+    #[cfg(target_os = "linux")]
+    let host = std::fs::read_to_string("/proc/sys/kernel/hostname")
+        .ok()
+        .map(|name| std::ffi::OsString::from(name.trim()))
+        .filter(|name| !name.is_empty())
+        .or_else(|| std::env::var_os("HOSTNAME"))
+        .unwrap_or_else(|| std::ffi::OsString::from("localhost"));
+    #[cfg(not(target_os = "linux"))]
+    let host = std::env::var_os("HOSTNAME")
+        .or_else(|| std::env::var_os("HOST"))
+        .unwrap_or_else(|| std::ffi::OsString::from("localhost"));
+    [
+        ("USER", user.clone()),
+        ("LOGNAME", user),
+        ("HOSTNAME", host),
+    ]
+}
+
+/// Toggle callgrind instrumentation for the editor started under valgrind.
+///
+/// The measured valgrind process is not discoverable by `callgrind_control`'s
+/// default scan when the harness clears the child environment (the vgdb pipe
+/// location is fixed at spawn time), so both sides name the run's own vgdb
+/// prefix instead of relying on a shared TMPDIR.
+#[cfg(target_os = "linux")]
+fn run_callgrind_control(
+    command: SamplingCommand,
+    vgdb_prefix: &std::path::Path,
+    user: &std::ffi::OsStr,
+    host: &std::ffi::OsStr,
+) -> Result<(), String> {
+    let action = match command {
+        SamplingCommand::Enable => "on",
+        SamplingCommand::Disable => "off",
+    };
+    let output = std::process::Command::new("callgrind_control")
+        .env("USER", user)
+        .env("LOGNAME", user)
+        .env("HOSTNAME", host)
+        .arg(format!("--vgdb-prefix={}", vgdb_prefix.display()))
+        .args(["-i", action])
+        .output()
+        .map_err(|error| format!("failed to launch callgrind_control: {error}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "callgrind_control -i {action} failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    Ok(())
 }
 
 #[cfg(target_os = "linux")]
