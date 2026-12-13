@@ -13,8 +13,8 @@ impl super::TaggedHeap {
     /// Every byte this heap has ever allocated.
     ///
     /// Derived rather than counted: `bytes_banked_at_resets` is advanced by
-    /// [`Self::reset_bytes_since_gc`], the one place `bytes_since_gc` returns
-    /// to zero, so the sum is exact by construction.
+    /// [`Self::reset_bytes_since_gc`] and [`Self::release_paid_consing`], so
+    /// the sum of the bank and the live counter is exact by construction.
     #[doc(hidden)]
     pub fn total_allocated_bytes(&self) -> u64 {
         let delta = self.allocation_region_deltas();

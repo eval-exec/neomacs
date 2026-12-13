@@ -271,9 +271,13 @@ impl TaggedHeap {
                 self.pace_lead_bytes,
             );
         }
-        // The triggering allocation budget is spent; the next mark fires once a
-        // fresh threshold's worth has been allocated.
-        self.reset_bytes_since_gc();
+        // Spend one threshold: the budget that opened this cycle. Consing
+        // after that budget — the concurrent mark window — stays in the
+        // counter. GNU's mutator does not cons during `garbage_collect`, so
+        // that window is the next cycle's consing, not something a slow
+        // mark may forgive.
+        let paid = self.gc_threshold.min(self.bytes_since_gc());
+        self.release_paid_consing(paid);
 
         // Marking is done; drop the marking barrier. The dump remembered set is
         // still maintained unconditionally in `record_heap_write`.

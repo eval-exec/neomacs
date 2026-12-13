@@ -1,5 +1,29 @@
 use super::*;
 
+/// One threshold is spent at mark end. Consing after that budget stays,
+/// so a mark window cannot erase the bytes that would open the next cycle.
+#[test]
+fn release_paid_consing_keeps_consing_after_the_paid_budget() {
+    let mut heap = TaggedHeap::new();
+    heap.note_allocation_bytes(1_000);
+    heap.note_allocation_bytes(250);
+    assert_eq!(heap.bytes_since_gc(), 1_250);
+    let banked_before = heap.total_allocated_bytes();
+
+    heap.release_paid_consing(1_000);
+
+    assert_eq!(heap.bytes_since_gc(), 250);
+    assert_eq!(
+        heap.total_allocated_bytes(),
+        banked_before,
+        "banking the paid prefix must not drop or double-count those bytes"
+    );
+
+    heap.release_paid_consing(usize::MAX);
+    assert_eq!(heap.bytes_since_gc(), 0);
+    assert_eq!(heap.total_allocated_bytes(), banked_before);
+}
+
 /// Forced (cap-hit) terminations escalate the lead without polluting the
 /// EWMAs; the next clean window's full recompute drops it back. The lead
 /// is the cap-pressure field detector (`mark_window`/`pace[]` trace

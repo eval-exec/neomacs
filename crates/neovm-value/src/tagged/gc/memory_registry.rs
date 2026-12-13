@@ -70,23 +70,42 @@ impl TaggedHeap {
             .sum()
     }
 
-    /// The one place `bytes_since_gc` returns to zero.
+    /// Bank every mutator's `bytes_since_gc` and set those counters to zero.
     ///
-    /// It banks what is being cleared, so that [`Self::total_allocated_bytes`]
-    /// stays exact without the allocation path counting it a second time.
-    /// Every collector site resets through here for that reason.
+    /// [`Self::release_paid_consing`] banks a prefix and can leave a
+    /// remainder. Both bank into `bytes_banked_at_resets`, so
+    /// [`Self::total_allocated_bytes`] counts each byte once.
     #[doc(hidden)]
     pub fn reset_bytes_since_gc(&mut self) {
+        self.release_paid_consing(usize::MAX);
+    }
+
+    /// Bank `paid` bytes of consing and leave the rest in `bytes_since_gc`.
+    ///
+    /// Concurrent mark termination spends one threshold — the budget that
+    /// opened the cycle — and keeps consing that landed after that budget.
+    /// GNU assigns `consing_until_gc` only after a synchronous
+    /// `garbage_collect` (`src/alloc.c`, `consing_threshold` with
+    /// `since_gc == 0`), so mutator consing during the mark is work GNU
+    /// would do after the collection returns. Zeroing the whole counter
+    /// drops it, and a slower mark then skips a later collection.
+    /// Stop-the-world cycles still clear the counter: the mutator does not
+    /// cons while they run.
+    #[doc(hidden)]
+    pub fn release_paid_consing(&mut self, paid: usize) {
         // Close first, so what is banked is exactly what was handed out.
         self.close_alloc_regions();
+        let mut remaining = paid;
         for state in self.mutators_mut() {
-            state.bytes_banked_at_resets = state
-                .bytes_banked_at_resets
-                .saturating_add(state.bytes_since_gc as u64);
-            state.bytes_since_gc = 0;
+            let take = state.bytes_since_gc.min(remaining);
+            state.bytes_banked_at_resets = state.bytes_banked_at_resets.saturating_add(take as u64);
+            state.bytes_since_gc -= take;
+            remaining -= take;
         }
         if let Some(shared) = &self.era_pool_shared {
-            shared.store_budget_and_advance_generation(self.gc_threshold);
+            let kept = self.bytes_since_gc();
+            let headroom = self.gc_threshold.saturating_sub(kept);
+            shared.store_budget_and_advance_generation(headroom);
         }
     }
 
