@@ -1,0 +1,11 @@
+error[E0599]: no method named `next` found for struct `MenuBarGeneration` in the current scope
+ --> tests/menu_bar_generation_ui/a_value_does_not_advance_itself.rs:7:41
+  |
+7 |     let newer = MenuBarGeneration::ZERO.next();
+  |                                         ^^^^
+  |
+help: there is a method `ne` with a similar name, but with different arguments
+ --> $RUST/core/src/cmp.rs
+  |
+  |     fn ne(&self, other: &Rhs) -> bool {
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

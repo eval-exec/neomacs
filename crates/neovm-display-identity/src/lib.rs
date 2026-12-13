@@ -1,10 +1,22 @@
 //! Display identity vocabulary shared by the value layer and display protocol.
 //!
 //! These are the layout-bearing identities embedded in moved object headers
-//! (`VideoId`, `WebViewId`, and the resolved font identity vocabulary).
+//! (`VideoId`, `WebViewId`, and the resolved font identity vocabulary), and
+//! `FrameId`, which the value layer re-exports and the display protocol
+//! carries in its snapshots.
 //! `neomacs-display-protocol` re-exports every type at its historical path.
 //! This crate must never depend on the display protocol or on a `neovm-*`
 //! runtime crate; its only dependency is serde.
+
+/// Opaque frame identifier.
+///
+/// It lives here because both sides of the display protocol name it: the
+/// value layer re-exports it as `display_vocab::FrameId`, and snapshots such
+/// as the native menu bar's carry it instead of a bare integer. The field
+/// stays public: the evaluator mints frame ids from its frame counter and
+/// Lisp reads them as integers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct FrameId(pub u64);
 
 /// One id-newtype definition shared by both crates.
 ///

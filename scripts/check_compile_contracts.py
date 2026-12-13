@@ -36,14 +36,14 @@ EXPECTED = {
     # `buffer_manager_view_compile_contracts` (BufferManagerMut/EditRuntimeMut);
     # 20 since gcfix E4-P2 Slice 1 (C1) added
     # `e4p2_slab_lease_contracts::e4p2_slab_lease_compile_contracts` (OwnerSlabLease).
-    "thread_safety_contracts": 21,
+    "thread_safety_contracts": 22,
     "chartable_write_contracts": 1,
     "mint_seal_contracts": 1,
     "heap_capability_contracts": 1,
     "retained_leaf_contracts": 1,
     "cons_write_permit_contracts": 2,
 }
-EXPECTED_TOTAL = sum(EXPECTED.values())  # 30 nextest test functions
+EXPECTED_TOTAL = sum(EXPECTED.values())  # 32 nextest test functions
 
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 STATUS = re.compile(

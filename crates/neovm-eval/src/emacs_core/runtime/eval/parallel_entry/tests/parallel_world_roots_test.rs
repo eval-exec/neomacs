@@ -177,12 +177,11 @@ fn parallel_era_gc_roots_all_six_shared_registries_and_global_dispatch_tables() 
         {
             let mut entries = BTreeMap::new();
             entries.insert(1u32, vec![NativeMenuBarEventKey::Symbol(menu_sym)]);
-            ctx.global_state_mut().native_menu_bar_dispatch.update(
-                1,
-                1,
-                Some("pw-menu".to_string()),
-                entries,
-            );
+            // Entries enter through the producer, as a published deep
+            // snapshot's do.
+            let table = &mut ctx.global_state_mut().native_menu_bar_dispatch;
+            let generation = table.next_generation();
+            table.publish_deep(generation, neovm_value::display_vocab::FrameId(1), entries);
         }
         {
             let items = vec![NativeToolBarItemSignature {

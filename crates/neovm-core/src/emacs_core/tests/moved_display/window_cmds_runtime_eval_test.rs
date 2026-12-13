@@ -1148,6 +1148,53 @@ fn delete_frame_on_dead_frame_object_returns_nil() {
     assert_eq!(results[0], "OK nil");
 }
 
+/// GH #983 N2: the menu-bar dispatch pinned for a frame dies with the frame.
+/// AppKit may never report a discard for a window that has gone, so the frame
+/// deletion path drops the pin and the item symbols it held stop being GC
+/// roots (`drop_native_menu_bar_displayed_dispatch_for_frame`).
+#[test]
+fn deleting_a_frame_drops_its_displayed_menu_bar_dispatch() {
+    use neovm_eval::emacs_core::eval::keyboard::NativeMenuBarEventKey;
+    use std::collections::BTreeMap;
+
+    crate::test_utils::init_test_tracing();
+    let mut ev = runtime_startup_context();
+    crate::emacs_core::terminal::pure::mark_selected_terminal_usable_for_test(&ev);
+    let before = ev.frame_manager().frame_list();
+    ev.eval_str_each("(setq n2-menu-frame (make-frame))");
+    let created = ev
+        .frame_manager()
+        .frame_list()
+        .into_iter()
+        .find(|id| !before.contains(id))
+        .expect("make-frame creates one live frame");
+
+    let ephemeral = neovm_value::intern::make_uninterned_symbol("n2-frame-deleted-key");
+    let mut entries = BTreeMap::new();
+    entries.insert(7u32, vec![NativeMenuBarEventKey::Symbol(ephemeral)]);
+    let generation = ev.next_native_menu_bar_generation();
+    ev.publish_native_menu_bar_deep_dispatch(generation, created, entries);
+    assert_eq!(ev.native_menu_bar_displayed_generation(), Some(generation));
+
+    ev.eval_str_each("(delete-frame n2-menu-frame)");
+    assert_eq!(
+        ev.native_menu_bar_displayed_generation(),
+        None,
+        "the deleted frame's displayed table must be dropped"
+    );
+    let expected = Value::from_sym_id(ephemeral);
+    let mut found = false;
+    ev.trace_roots(0, |_| {}, &mut |_| {}, &mut |v| {
+        if v.bits() == expected.bits() {
+            found = true;
+        }
+    });
+    assert!(
+        !found,
+        "the dropped table's item symbols must stop being GC roots"
+    );
+}
+
 #[test]
 fn set_frame_size_and_position_pixelwise_updates_top_level_tty_native_totals() {
     crate::test_utils::init_test_tracing();

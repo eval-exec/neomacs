@@ -27,6 +27,10 @@ impl RenderApp {
         &mut self,
         event_loop_now: Option<(&dyn ActiveEventLoop, EventTime)>,
     ) -> bool {
+        // A menu was open while a recompute arrived: apply what waited for it
+        // before anything queued behind it (GH #983 N2).
+        #[cfg(target_os = "macos")]
+        self.macos_menu_bar.apply_held_plans();
         let mut should_exit = false;
 
         while let Some(cmd) = self

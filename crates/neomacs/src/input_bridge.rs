@@ -549,6 +549,11 @@ fn convert_single_display_event(event: &DisplayEvent) -> Option<KbInputEvent> {
             pane_key: pane_key.clone(),
             reply_tx: reply_tx.clone(),
         }),
+        DisplayEvent::NativeMenuBarItemsDiscarded { generation } => {
+            Some(KbInputEvent::NativeMenuBarItemsDiscarded {
+                generation: *generation,
+            })
+        }
         DisplayEvent::NativeToolBarSelection {
             generation,
             frame_id,

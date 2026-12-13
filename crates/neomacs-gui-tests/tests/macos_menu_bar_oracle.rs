@@ -500,6 +500,11 @@ mod native_nsmenu_e2e {
           (mac-e2e-write "lisp-reply"
                          (format "resized=%dx%d hook=%d"
                                  (frame-width) (frame-height) mac-e2e-hook-count)))
+         ((string= cmd "boundary")
+          ;; GNU `update_menu_bar`'s recompute boundary: `update_mode_lines`.
+          (force-mode-line-update t)
+          (redisplay t)
+          (mac-e2e-write "lisp-reply" (format "hook=%d" mac-e2e-hook-count)))
          ((string= cmd "quit")
           (kill-emacs 0)))))))
 
@@ -724,6 +729,184 @@ mod native_nsmenu_e2e {
         );
 
         // Clean shutdown.
+        let _ = fs::write(dir.join("lisp-cmd"), "quit");
+        let cap = HangCap::from_secs(10);
+        loop {
+            if let Some(status) = editor.0.try_wait().unwrap() {
+                assert!(status.success(), "editor exited with {status:?}");
+                break;
+            }
+            cap.assert_not_expired("editor did not exit cleanly");
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// GH #983 N2 (DESIGN OK #24727). A pane's menu is open under real
+    /// AppKit tracking while Lisp crosses a recompute boundary. The user is
+    /// reading that menu: GNU runs no Lisp redisplay while NS menu tracking
+    /// holds the run loop, so its open menu does not change, and a click runs
+    /// the command of the item the user sees: GNU finds the item's entry in
+    /// the frame's saved menu vector (`src/nsterm.m:9201-9214`), which
+    /// cannot change while the menu is open. The recompute lands afterwards.
+    #[test]
+    fn macos_native_nsmenu_open_menu_keeps_its_items_and_clicks_through_a_recompute() {
+        let root = neomacs_infra::workspace_root();
+        let dir = neomacs_test_env::TestScratchDir::new("gui-macos-nsmenu-tracking")
+            .expect("create owned GUI scratch");
+        let script = dir.join("e2e.el");
+        fs::write(&script, NSMENU_E2E_EL).expect("write macOS NSMenu tracking probe");
+
+        let binary = neo_binary(&root);
+        let mut editor = ChildGuard(
+            Command::new(&binary)
+                .args(["-Q", "-l"])
+                .arg(&script)
+                .env("NEOMACS_MAC_E2E_DIR", &dir)
+                .env("NEOMACS_MACOS_MENU_TEST_CONTROL", &dir)
+                .env("NEOMACS_LOG_FILE", dir.join("neomacs.log"))
+                .stdout(fs::File::create(dir.join("stdout.log")).unwrap())
+                .stderr(fs::File::create(dir.join("stderr.log")).unwrap())
+                .stdin(Stdio::null())
+                .spawn()
+                .expect("spawn neomacs"),
+        );
+
+        let _ = wait_for_file(&dir.join("ready"), "editor ready");
+        let pane_items = |insp: &serde_json::Value| -> Vec<String> {
+            insp["panes"]
+                .as_array()
+                .and_then(|panes| panes.iter().find(|p| p["title"] == "TestMenu"))
+                .and_then(|p| p["items"].as_array())
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(|i| i["title"].as_str())
+                        .map(ToOwned::to_owned)
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        let refreshed = send_ctrl(&dir, "refresh\tTestMenu");
+        assert_eq!(refreshed["ok"], true, "refresh failed: {refreshed}");
+        assert_eq!(
+            refreshed["menu_open"], false,
+            "no menu is open yet: {refreshed}"
+        );
+        let items_before = pane_items(&refreshed);
+        let dynamic_title = items_before
+            .iter()
+            .find(|t| t.starts_with("Dynamic Item v"))
+            .cloned()
+            .unwrap_or_else(|| panic!("dynamic item missing: {refreshed}"));
+        let before = send_lisp(&dir, "check-hook");
+        assert!(
+            before.contains("events=0"),
+            "the probe starts with no command run: {before}"
+        );
+        for stale in ["tracking", "reply", "track-report", "track-debug"] {
+            let _ = fs::remove_file(dir.join(stale));
+        }
+
+        // The AppKit thread blocks in the menu's tracking loop for three
+        // seconds, as a run loop callout of its own. The report is awaited with a cap
+        // of its own, so a hung tracking reports its diagnostics.
+        fs::write(
+            dir.join("cmd"),
+            format!("track\tTestMenu\t{dynamic_title}\t3"),
+        )
+        .expect("write track command");
+        let _ = wait_for_file(&dir.join("tracking"), "menu tracking started");
+        let open = send_ctrl(&dir, "inspect");
+        assert_eq!(
+            open["menu_open"], true,
+            "the tracking session is open while the menu is: {open}"
+        );
+        // ...while Lisp crosses the recompute boundary.
+        let boundary = send_lisp(&dir, "boundary");
+        let reply_path = dir.join("track-report");
+        let cap = HangCap::from_secs(20);
+        while !reply_path.exists() {
+            if cap.is_expired() {
+                let tail = |name: &str| {
+                    let text = fs::read_to_string(dir.join(name)).unwrap_or_default();
+                    let start = text.len().saturating_sub(3500);
+                    format!("--- {name}\n{}", &text[start..])
+                };
+                let diagnostics =
+                    [tail("track-debug"), tail("stderr.log"), tail("neomacs.log")].join("\n");
+                let _ = fs::write(dir.join("lisp-cmd"), "quit");
+                panic!("the tracking probe never answered (boundary {boundary:?}):\n{diagnostics}");
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        let report: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&reply_path).expect("read track report"))
+                .expect("track report is JSON");
+        let _ = fs::write(dir.join("n2-report"), format!("{report}"));
+
+        // 1. The open menu did not change under the user.
+        assert_eq!(report["ok"], true, "the tracking probe must run: {report}");
+        assert_eq!(
+            report["unchanged_during_tracking"], true,
+            "a recompute must not change a menu the user is reading (boundary {boundary:?}): {report}"
+        );
+        assert_eq!(
+            report["before"],
+            serde_json::json!(items_before),
+            "the menu showed the items of the last deep fill: {report}"
+        );
+
+        // 2. The item the user goes on to click runs its own command, although
+        //    a newer recompute is already the evaluator's newest table.
+        assert_eq!(
+            report["click"]["ok"], true,
+            "the displayed item is triggered on the real NSMenuItem path: {report}"
+        );
+        assert_eq!(
+            report["click"]["generation"], refreshed["generation"],
+            "the click carries the stamp of the deep fill the menu was built from: {report}"
+        );
+        let after_click = send_lisp(&dir, "check-hook");
+        assert!(
+            after_click.contains("events=1"),
+            "the clicked item's command must run exactly once (before: {before:?}, after: {after_click:?}, report: {report})"
+        );
+        let events =
+            fs::read_to_string(dir.join("events.txt")).expect("the command wrote its event");
+        assert!(
+            events.contains("ITEM keys="),
+            "the item's own command ran: {events:?}"
+        );
+
+        // 3. The recompute that waited lands once the menu has closed: every
+        //    slot is stale and empty, and the next deep fill refills them.
+        let cap = HangCap::from_secs(10);
+        let landed = loop {
+            let insp = send_ctrl(&dir, "inspect");
+            let all_stale = insp["panes"].as_array().is_some_and(|panes| {
+                !panes.is_empty() && panes.iter().all(|p| p["fill"] == "stale")
+            });
+            if all_stale {
+                break insp;
+            }
+            cap.assert_not_expired(format!(
+                "the held recompute must land after the menu closed: {insp}"
+            ));
+            thread::sleep(Duration::from_millis(25));
+        };
+        assert_eq!(landed["menu_open"], false, "{landed}");
+        assert!(
+            pane_items(&landed).is_empty(),
+            "the landed recompute emptied the submenus: {landed}"
+        );
+        let refilled = send_ctrl(&dir, "refresh\tTestMenu");
+        assert_eq!(refilled["menu_open"], false, "{refilled}");
+        let items_after = pane_items(&refilled);
+        assert!(
+            items_after.iter().any(|t| t.starts_with("Dynamic Item v")),
+            "the next deep fill refills the menu: {refilled}"
+        );
+
         let _ = fs::write(dir.join("lisp-cmd"), "quit");
         let cap = HangCap::from_secs(10);
         loop {
@@ -1265,6 +1448,426 @@ mod native_nsmenu_e2e {
             neo, gnu,
             "menu-bar-update-hook recompute boundary mismatch vs attested GNU macos-ns"
         );
+    }
+
+    /// B3 with the lead's corrections 1 and 2 (DESIGN OK #24699), on GNU's
+    /// redisplay pass: an erroring hook function is dropped and the functions
+    /// after it still run; `inhibit-menubar-update` skips the crossing for
+    /// good (GNU clears the boundary at the end of that redisplay,
+    /// `src/xdisp.c:18141-18142`); a throwing hook function stops the pass,
+    /// reaches Lisp, and leaves the crossing open.
+    const HOOK_FLOW_PROBE_EL: &str = r#";;; -*- lexical-binding: t; -*-
+    (setq inhibit-startup-screen t
+          initial-scratch-message nil)
+    (defvar p983-log nil)
+    (defvar p983-order nil)
+    (defvar p983-hook-count 0)
+    (defun p983-note (line) (push line p983-log))
+    (defun p983-counting () (setq p983-hook-count (1+ p983-hook-count)))
+    (defun p983-erroring ()
+      (push 'erroring p983-order)
+      (error "p983 deliberate hook error"))
+    (defun p983-later () (push 'later p983-order))
+    (defun p983-throwing ()
+      (push 'throwing p983-order)
+      (throw 'p983-out :thrown))
+    (defun p983-recount (label thunk)
+      (let ((before p983-hook-count))
+        (funcall thunk)
+        (redisplay t)
+        (p983-note (format "%s hooks=%d" label (- p983-hook-count before)))))
+
+    (run-at-time 0.5 nil
+      (lambda ()
+        (unwind-protect
+            (progn
+              (add-hook 'menu-bar-update-hook 'p983-counting)
+              (add-hook 'menu-bar-update-hook 'p983-later)
+              (add-hook 'menu-bar-update-hook 'p983-erroring)
+              (p983-recount "error-redisplay" #'force-mode-line-update)
+              (p983-note (format "error-order=%S erroring-in-hook=%S later-in-hook=%S"
+                                 (nreverse p983-order)
+                                 (and (memq 'p983-erroring menu-bar-update-hook) t)
+                                 (and (memq 'p983-later menu-bar-update-hook) t)))
+              (setq inhibit-menubar-update t)
+              (p983-recount "inhibit-redisplay" #'force-mode-line-update)
+              (setq inhibit-menubar-update nil)
+              (p983-recount "after-inhibit" #'ignore)
+                      ;; A cursor move is redisplayed without crossing the boundary again.
+                      (p983-recount "after-inhibit-cursor" (lambda () (goto-char (point-max))))
+              (setq p983-order nil)
+              (add-hook 'menu-bar-update-hook 'p983-throwing)
+              (let ((caught (catch 'p983-out
+                             (force-mode-line-update t)
+                             (redisplay t)
+                             :returned)))
+                (p983-note (format "throw-caught=%S throw-order=%S throwing-in-hook=%S"
+                                   caught
+                                   (nreverse p983-order)
+                                   (and (memq 'p983-throwing menu-bar-update-hook) t))))
+              (remove-hook 'menu-bar-update-hook 'p983-throwing)
+              (p983-recount "after-throw" #'ignore)
+              (p983-recount "steady" #'ignore))
+          (with-temp-file (getenv "NEOMACS_P983_HOOK_FLOW_OUT")
+            (insert (mapconcat #'identity (nreverse p983-log) "\n") "\n"))
+          (kill-emacs 0))))
+    "#;
+
+    fn observe_hook_flow(root: &Path, label: &str, program: &Path) -> Vec<String> {
+        let dir = neomacs_test_env::TestScratchDir::new(label).expect("create owned GUI scratch");
+        let script = dir.join("hook-flow.el");
+        let out_path = dir.join("hook-flow.txt");
+        fs::write(&script, HOOK_FLOW_PROBE_EL).expect("write hook-flow probe");
+        let plan = GuiTestPlan::new(
+            GuiBackend::Macos,
+            root,
+            &dir,
+            GuiScenario::new(label, &script),
+        )
+        .without_paint_proof()
+        .with_program(program.to_path_buf())
+        .with_args([
+            "-Q".to_string(),
+            "-l".to_string(),
+            script.display().to_string(),
+        ])
+        .with_env(
+            "NEOMACS_P983_HOOK_FLOW_OUT",
+            out_path.to_string_lossy().into_owned(),
+        );
+        let result = plan
+            .run_with(
+                &mut ProcessGuiCommandRunner,
+                GuiRunOptions::with_timeout(Duration::from_secs(30)),
+            )
+            .unwrap();
+        assert!(!result.timed_out, "{result:#?}");
+        assert_eq!(result.exit_code, Some(0), "{result:#?}");
+        fs::read_to_string(&out_path)
+            .expect("read hook-flow output")
+            .lines()
+            .map(ToOwned::to_owned)
+            .collect()
+    }
+
+    /// #983 r3: GNU's `update_menu_bar` hook flow, attested on the pinned
+    /// `macos-ns` oracle and matched by Neomacs: `safe_run_hooks` drops an
+    /// erroring function and goes on (`src/keyboard.c:1908-1971`); a throw
+    /// leaves the pass; an inhibited crossing is not retried.
+    #[test]
+    fn macos_menu_bar_hook_error_throw_and_inhibit_match_gnu() {
+        let root = neomacs_infra::workspace_root();
+        let oracle = neomacs_test_oracle::gnu::gnu_oracle();
+        assert!(
+            oracle.is_attested(),
+            "set NEOVM_FORCE_ORACLE_PATH to the pinned macos-ns GNU Emacs 31.1 oracle"
+        );
+        let gnu = observe_hook_flow(&root, "gui-macos-hook-flow-gnu", &oracle.executable_path());
+        let neo = observe_hook_flow(&root, "gui-macos-hook-flow-neo", &neo_binary(&root));
+        assert_eq!(
+            neo, gnu,
+            "menu-bar hook flow mismatch vs attested GNU macos-ns (Neomacs first, GNU second)"
+        );
+    }
+
+    /// Neomacs side of the deep pass (`menuNeedsUpdate:`). GNU has no
+    /// Lisp-reachable trigger for it (`ns_update_menubar` runs deep only from
+    /// `menuNeedsUpdate:`, `src/nsmenu.m:510`), so these rows pin Neomacs to
+    /// the source contract; the hook rules themselves are attested on GNU by
+    /// `macos_menu_bar_hook_error_throw_and_inhibit_match_gnu`.
+    const NSMENU_HOOK_DEEP_983_EL: &str = r#";;; -*- lexical-binding: t; -*-
+    (setq inhibit-startup-screen t
+          initial-scratch-message nil)
+    (defvar p983d-dir (getenv "NEOMACS_P983D_DIR"))
+    (defvar p983d-order nil)
+    (defun p983d-write (name content)
+      (let ((tmp (expand-file-name (concat name ".tmp") p983d-dir))
+            (dst (expand-file-name name p983d-dir)))
+        (with-temp-file tmp (insert content))
+        (rename-file tmp dst t)))
+    (defun p983d-erroring ()
+      (push 'erroring p983d-order)
+      (error "p983d deep hook error"))
+    (defun p983d-later () (push 'later p983d-order))
+    (defun p983d-throwing ()
+      (push 'throwing p983d-order)
+      (throw 'p983d-out :thrown))
+    (defun p983d-poll ()
+      (let ((cmd-file (expand-file-name "lisp-cmd" p983d-dir)))
+        (when (file-exists-p cmd-file)
+          (let ((cmd (with-temp-buffer
+                       (insert-file-contents cmd-file)
+                       (string-trim (buffer-string)))))
+            (delete-file cmd-file)
+            (cond
+             ((string= cmd "stale")
+              (force-mode-line-update t)
+              (redisplay t)
+              (p983d-write "lisp-reply" "stale-ok"))
+             ((string= cmd "arm-error")
+              (setq p983d-order nil)
+              ;; add-hook prepends: the erroring function runs before the later one.
+              (add-hook 'menu-bar-update-hook 'p983d-later)
+              (add-hook 'menu-bar-update-hook 'p983d-erroring)
+              (p983d-write "lisp-reply" "armed-error"))
+             ((string= cmd "arm-throw")
+              (setq p983d-order nil)
+              (add-hook 'menu-bar-update-hook 'p983d-throwing)
+              (p983d-write "lisp-reply" "armed-throw"))
+             ((string= cmd "disarm")
+              (remove-hook 'menu-bar-update-hook 'p983d-throwing)
+              (remove-hook 'menu-bar-update-hook 'p983d-erroring)
+              (p983d-write "lisp-reply" "disarmed"))
+             ((string= cmd "state")
+              (p983d-write
+               "lisp-reply"
+               (format "order=%S erroring-in-hook=%S later-in-hook=%S throwing-in-hook=%S inhibit=%S"
+                       (nreverse p983d-order)
+                       (and (memq 'p983d-erroring menu-bar-update-hook) t)
+                       (and (memq 'p983d-later menu-bar-update-hook) t)
+                       (and (memq 'p983d-throwing menu-bar-update-hook) t)
+                       inhibit-menubar-update)))
+             ((string= cmd "catch-deep")
+              ;; A deep request is serviced at a wait point. This Lisp is inside
+              ;; the catch while it waits, so a throw out of the deep pass
+              ;; arrives here.
+              (let ((in-catch (expand-file-name "in-catch" p983d-dir)))
+                (when (file-exists-p in-catch) (delete-file in-catch))
+                (p983d-write "in-catch" "go")
+                (p983d-write "lisp-reply"
+                             (format "deep=%S" (catch 'p983d-out (sit-for 3))))))
+             ((string= cmd "set-inhibit")
+              (setq inhibit-menubar-update t)
+              (p983d-write "lisp-reply" "inhibit-set"))
+             ((string= cmd "clear-inhibit")
+              (setq inhibit-menubar-update nil)
+              (p983d-write "lisp-reply" "inhibit-cleared"))
+             ((string= cmd "quit") (kill-emacs 0)))))))
+    (run-with-timer 0.05 0.03 #'p983d-poll)
+    (run-at-time 0.4 nil (lambda ()
+                           (redisplay t)
+                           (p983d-write "ready" "ok")))
+    "#;
+
+    struct DeepHookEditor {
+        _child: ChildGuard,
+        dir: neomacs_test_env::TestScratchDir,
+    }
+
+    fn spawn_deep_hook_editor() -> DeepHookEditor {
+        let root = neomacs_infra::workspace_root();
+        let dir = neomacs_test_env::TestScratchDir::new("gui-macos-nsmenu-983-hooks")
+            .expect("create owned GUI scratch");
+        let script = dir.join("deep-hooks-983.el");
+        fs::write(&script, NSMENU_HOOK_DEEP_983_EL).expect("write #983 deep-hook probe");
+        let binary = neo_binary(&root);
+        let child = Command::new(&binary)
+            .args(["-Q", "-l"])
+            .arg(&script)
+            .env("NEOMACS_P983D_DIR", &dir)
+            .env("NEOMACS_MACOS_MENU_TEST_CONTROL", &dir)
+            .env("NEOMACS_LOG_FILE", dir.join("neomacs.log"))
+            .stdout(fs::File::create(dir.join("stdout.log")).unwrap())
+            .stderr(fs::File::create(dir.join("stderr.log")).unwrap())
+            .stdin(Stdio::null())
+            .spawn()
+            .expect("spawn neomacs");
+        let editor = DeepHookEditor {
+            _child: ChildGuard(child),
+            dir,
+        };
+        let _ = wait_for_file(&editor.dir.join("ready"), "editor ready");
+        editor
+    }
+
+    /// Every pane's `(fill, item count)`, in bar order.
+    fn pane_fills(insp: &serde_json::Value) -> Vec<(String, String, usize)> {
+        insp["panes"]
+            .as_array()
+            .map(|panes| {
+                panes
+                    .iter()
+                    .map(|pane| {
+                        (
+                            pane["title"].as_str().unwrap_or("").to_owned(),
+                            pane["fill"].as_str().unwrap_or("").to_owned(),
+                            pane["items"].as_array().map_or(0, Vec::len),
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    fn quit_deep_hook_editor(mut editor: DeepHookEditor) {
+        let _ = fs::write(editor.dir.join("lisp-cmd"), "quit");
+        let cap = HangCap::from_secs(10);
+        loop {
+            if let Some(status) = editor._child.0.try_wait().unwrap() {
+                assert!(status.success(), "editor exited with {status:?}");
+                break;
+            }
+            cap.assert_not_expired("editor did not exit cleanly");
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// Correction 1, deep pass: an erroring `menu-bar-update-hook` function is
+    /// reported and dropped, the function after it still runs, and the deep
+    /// fill completes (GNU `safe_run_hooks`, `src/keyboard.c:1943-1971`).
+    #[test]
+    fn macos_native_nsmenu_erroring_hook_in_deep_pass_still_fills() {
+        let editor = spawn_deep_hook_editor();
+        let dir = editor.dir.path();
+        let cap = HangCap::from_secs(10);
+        loop {
+            let insp = send_ctrl(dir, "inspect");
+            if pane_fills(&insp)
+                .iter()
+                .any(|(title, _, _)| title == "File")
+            {
+                break;
+            }
+            cap.assert_not_expired(format!("File pane never appeared on the bar: {insp}"));
+            thread::sleep(Duration::from_millis(25));
+        }
+        assert_eq!(send_lisp(dir, "stale"), "stale-ok");
+        let stale = send_ctrl(dir, "inspect");
+        assert!(
+            pane_fills(&stale)
+                .iter()
+                .all(|(_, fill, _)| fill == "stale"),
+            "a recompute must mark every slot stale before the deep pass: {stale}"
+        );
+
+        assert_eq!(send_lisp(dir, "arm-error"), "armed-error");
+        let filled = send_ctrl(dir, "refresh\tFile");
+        assert_eq!(
+            filled["last_deep_reply"], "filled",
+            "an erroring hook must not abort the deep fill: {filled}"
+        );
+        let fills = pane_fills(&filled);
+        assert!(
+            !fills.is_empty() && fills.iter().all(|(_, fill, _)| fill == "filled"),
+            "one deep pass must fill every slot despite the erroring hook: {filled}"
+        );
+        assert!(
+            fills
+                .iter()
+                .any(|(title, _, count)| title == "File" && *count > 0),
+            "File must hold its items after the deep pass: {filled}"
+        );
+        let state = send_lisp(dir, "state");
+        assert_eq!(
+            state,
+            "order=(erroring later) erroring-in-hook=nil later-in-hook=t throwing-in-hook=nil inhibit=nil",
+            "the erroring function must be dropped and the later one must still run"
+        );
+        quit_deep_hook_editor(editor);
+    }
+
+    /// Correction 2, deep pass: a throwing hook function is an abort. The wait
+    /// sees the dropped reply at once (typed `Aborted`, not the backstop),
+    /// no slot is filled, and the throw reaches Lisp.
+    #[test]
+    fn macos_native_nsmenu_throwing_hook_in_deep_pass_aborts_and_leaves_slots_stale() {
+        let editor = spawn_deep_hook_editor();
+        let dir = editor.dir.path();
+        let cap = HangCap::from_secs(10);
+        loop {
+            let insp = send_ctrl(dir, "inspect");
+            if pane_fills(&insp)
+                .iter()
+                .any(|(title, _, _)| title == "File")
+            {
+                break;
+            }
+            cap.assert_not_expired(format!("File pane never appeared on the bar: {insp}"));
+            thread::sleep(Duration::from_millis(25));
+        }
+        assert_eq!(send_lisp(dir, "stale"), "stale-ok");
+        assert_eq!(send_lisp(dir, "arm-throw"), "armed-throw");
+
+        let in_catch = dir.join("in-catch");
+        let reply = dir.join("lisp-reply");
+        let _ = fs::remove_file(&in_catch);
+        let _ = fs::remove_file(&reply);
+        let _ = fs::write(dir.join("lisp-cmd"), "catch-deep");
+        let _ = wait_for_file(&in_catch, "Lisp inside catch-deep");
+
+        let aborted = send_ctrl(dir, "refresh\tFile");
+        assert_eq!(
+            aborted["last_deep_reply"], "aborted",
+            "the wait must end through Aborted, not through the timeout: {aborted}"
+        );
+        let fills = pane_fills(&aborted);
+        assert!(
+            !fills.is_empty()
+                && fills
+                    .iter()
+                    .all(|(_, fill, count)| fill == "stale" && *count == 0),
+            "a throw must leave every slot stale and unfilled: {aborted}"
+        );
+        assert_eq!(
+            wait_for_file(&reply, "catch-deep reply").trim(),
+            "deep=:thrown",
+            "the hook's throw must reach the waiting Lisp"
+        );
+        assert_eq!(
+            send_lisp(dir, "state"),
+            "order=(throwing) erroring-in-hook=nil later-in-hook=nil throwing-in-hook=t inhibit=nil",
+            "a throw must stop the hook run and keep the function in the hook"
+        );
+        quit_deep_hook_editor(editor);
+    }
+
+    /// B3: the deep pass reads no `inhibit-menubar-update` (GNU
+    /// `ns_update_menubar`, `src/nsmenu.m:110-268`), while the redisplay pass
+    /// returns on it before publishing anything (`src/xdisp.c:14404`).
+    #[test]
+    fn macos_native_nsmenu_deep_pass_ignores_inhibit_and_redisplay_pass_publishes_nothing() {
+        let editor = spawn_deep_hook_editor();
+        let dir = editor.dir.path();
+        let cap = HangCap::from_secs(10);
+        loop {
+            let insp = send_ctrl(dir, "inspect");
+            if pane_fills(&insp)
+                .iter()
+                .any(|(title, _, _)| title == "File")
+            {
+                break;
+            }
+            cap.assert_not_expired(format!("File pane never appeared on the bar: {insp}"));
+            thread::sleep(Duration::from_millis(25));
+        }
+        assert_eq!(send_lisp(dir, "stale"), "stale-ok");
+        assert_eq!(send_lisp(dir, "set-inhibit"), "inhibit-set");
+
+        let before = send_ctrl(dir, "inspect");
+        assert_eq!(send_lisp(dir, "stale"), "stale-ok");
+        let skipped = send_ctrl(dir, "inspect");
+        assert_eq!(
+            skipped["generation"], before["generation"],
+            "the redisplay pass must publish nothing under inhibit-menubar-update"
+        );
+        assert!(
+            send_lisp(dir, "state").ends_with("inhibit=t"),
+            "the fixture must still be under inhibit-menubar-update"
+        );
+
+        let filled = send_ctrl(dir, "refresh\tFile");
+        assert_eq!(
+            filled["last_deep_reply"], "filled",
+            "the deep pass must run under inhibit-menubar-update: {filled}"
+        );
+        assert!(
+            pane_fills(&filled)
+                .iter()
+                .all(|(_, fill, _)| fill == "filled"),
+            "the deep pass must fill every stale slot under inhibit-menubar-update: {filled}"
+        );
+        assert_eq!(send_lisp(dir, "clear-inhibit"), "inhibit-cleared");
+        quit_deep_hook_editor(editor);
     }
 }
 

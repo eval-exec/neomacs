@@ -58,6 +58,7 @@ libc.workspace = true
 
 # NeoVM Elisp evaluator
 neovm-core.workspace = true
+neovm-display-identity.workspace = true
 neomacs-display-protocol.workspace = true
 neomacs-video-model.workspace = true
 neomacs-layout-engine.workspace = true
@@ -73,6 +74,9 @@ portable-pty = { workspace = true, optional = true }
 [dev-dependencies]
 neomacs-infra.workspace = true
 neomacs-test-env.workspace = true
+# The menu-bar slot-state unit tests build snapshots in a chosen generation
+# order; `MenuBarGeneration::from_test_index` is pub only under this feature.
+neomacs-display-protocol = { workspace = true, features = ["test-support"] }
 # Downward eval test-support edge (TEST-SUPPORT-VIS-EVAL): the unit tests here
 # read eval items that are pub(crate) in production and pub only under
 # neovm-eval's test-support feature, so a per-crate test build enables it here.
@@ -88,7 +92,17 @@ wayland-live-tests = []
 # Opt-in in-process native GUI test driver (macOS NSMenu / NSToolbar control
 # without Accessibility/TCC permissions). Off by default so production builds
 # ship zero test-control endpoints or polling threads.
-gui-test-control = ["neomacs-display-protocol/gui-test-control"]
+gui-test-control = [
+    "neomacs-display-protocol/gui-test-control",
+    # The in-process menu-tracking probe positions a popped-up menu and ends
+    # its tracking from a timer in the event-tracking run loop mode.
+    "objc2-foundation/NSGeometry",
+    "objc2-foundation/NSRunLoop",
+    "objc2-foundation/NSTimer",
+    # ...and can end it by posting an Escape key event if the timer's mode is
+    # not the one the tracking loop runs in.
+    "objc2-app-kit/NSGraphicsContext",
+]
 
 # Native video remains opt-in at this crate boundary. Linux production builds
 # enable it through neomacs's `cargo xtask fresh-build` pipeline.

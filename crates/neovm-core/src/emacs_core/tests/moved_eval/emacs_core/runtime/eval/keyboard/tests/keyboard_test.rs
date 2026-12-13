@@ -3571,15 +3571,25 @@ fn stale_native_menu_bar_selection_does_not_route_or_emit_switch_frame() {
     let sym = crate::emacs_core::intern::intern("file");
     let mut entries = BTreeMap::new();
     entries.insert(1u32, vec![NativeMenuBarEventKey::Symbol(sym)]);
-    eval.update_native_menu_bar_dispatch(7, f1.0, Some("file".to_string()), entries);
+    // Generations come from the evaluator's one producer. Seven mints yield
+    // the current generation (7) and the one before it (6), the stale one.
+    let mut stale_generation = neomacs_display_protocol::menu::MenuBarGeneration::ZERO;
+    let mut generation = stale_generation;
+    for _ in 0..7 {
+        stale_generation = generation;
+        generation = eval.next_native_menu_bar_generation();
+    }
+    assert_eq!(generation.get(), 7);
+    assert_eq!(stale_generation.get(), 6);
+    eval.update_native_menu_bar_dispatch(generation, f1, Some("file".to_string()), entries);
 
     // Stale generation (6 != 7) targeting non-selected frame f2 must be dropped
     // BEFORE frame routing so it cannot synthesize `switch-frame` or change selection.
     let outcome = eval
         .handle_read_char_input_event(
             InputEvent::NativeMenuBarSelection {
-                generation: 6,
-                frame_id: f2.0,
+                generation: stale_generation,
+                frame_id: f2,
                 pane_key: "file".to_string(),
                 item_id: 1,
             },
@@ -3601,5 +3611,250 @@ fn stale_native_menu_bar_selection_does_not_route_or_emit_switch_frame() {
     assert!(
         eval.command_loop().keyboard.pending_input_events.is_empty(),
         "stale native menu selection must not defer a frame switch"
+    );
+}
+
+/// GH #983 N2: the table of a deep snapshot stays displayed while a recompute
+/// becomes the newest one, so a click on an item the user still sees resolves
+/// to that item's own command. GNU resolves a click against the frame's
+/// saved menu vector (`src/nsterm.m:9201-9214`), which cannot change while
+/// a menu is open.
+#[test]
+fn a_deep_table_stays_displayed_through_a_recompute_and_resolves_its_items() {
+    use crate::keyboard::NativeMenuBarEventKey;
+    use std::collections::BTreeMap;
+
+    crate::test_utils::init_test_tracing();
+    let mut eval = crate::test_utils::new_context();
+    let buf = eval.buffer_manager_mut().create_buffer("*scratch*");
+    eval.buffer_manager_mut().set_current(buf);
+    let f1 = eval.frame_manager_mut().create_frame("F1", 800, 600, buf);
+    eval.frame_manager_mut().select_frame(f1);
+
+    let mut entries = BTreeMap::new();
+    entries.insert(
+        1u32,
+        vec![NativeMenuBarEventKey::Symbol(
+            crate::emacs_core::intern::intern("file"),
+        )],
+    );
+    let deep = eval.next_native_menu_bar_generation();
+    eval.publish_native_menu_bar_deep_dispatch(deep, f1, entries);
+    assert_eq!(eval.native_menu_bar_displayed_generation(), Some(deep));
+
+    // A recompute is published: the newest table, with no entries.
+    let recompute = eval.next_native_menu_bar_generation();
+    eval.update_native_menu_bar_dispatch(recompute, f1, None, BTreeMap::new());
+    assert_eq!(eval.native_menu_bar_displayed_generation(), Some(deep));
+
+    // The recompute's own generation has nothing to click.
+    let nothing = eval
+        .handle_read_char_input_event(
+            InputEvent::NativeMenuBarSelection {
+                generation: recompute,
+                frame_id: f1,
+                pane_key: "file".to_string(),
+                item_id: 1,
+            },
+            TtyInputDecoding::KeyboardCodingSystem,
+        )
+        .expect("a selection is never an error");
+    assert!(nothing.is_none(), "a recompute has no items to run");
+
+    // The item built from the deep snapshot is still on display and runs.
+    let click = eval
+        .handle_read_char_input_event(
+            InputEvent::NativeMenuBarSelection {
+                generation: deep,
+                frame_id: f1,
+                pane_key: "file".to_string(),
+                item_id: 1,
+            },
+            TtyInputDecoding::KeyboardCodingSystem,
+        )
+        .expect("a selection is never an error");
+    assert!(
+        click.is_some(),
+        "a click on the displayed item must resolve while its table is displayed"
+    );
+}
+
+/// GH #983 N2: exactly one table is displayed. A newer deep snapshot replaces
+/// it, so an item of the older one no longer resolves.
+#[test]
+fn a_newer_deep_table_replaces_the_displayed_one() {
+    use crate::keyboard::NativeMenuBarEventKey;
+    use std::collections::BTreeMap;
+
+    crate::test_utils::init_test_tracing();
+    let mut eval = crate::test_utils::new_context();
+    let buf = eval.buffer_manager_mut().create_buffer("*scratch*");
+    eval.buffer_manager_mut().set_current(buf);
+    let f1 = eval.frame_manager_mut().create_frame("F1", 800, 600, buf);
+    eval.frame_manager_mut().select_frame(f1);
+
+    let item = |name: &str| {
+        let mut entries = BTreeMap::new();
+        entries.insert(
+            1u32,
+            vec![NativeMenuBarEventKey::Symbol(
+                crate::emacs_core::intern::intern(name),
+            )],
+        );
+        entries
+    };
+    let older = eval.next_native_menu_bar_generation();
+    eval.publish_native_menu_bar_deep_dispatch(older, f1, item("file"));
+    let newer = eval.next_native_menu_bar_generation();
+    eval.publish_native_menu_bar_deep_dispatch(newer, f1, item("edit"));
+    assert_eq!(eval.native_menu_bar_displayed_generation(), Some(newer));
+
+    let resolves = |eval: &mut crate::emacs_core::eval::Context, generation| {
+        eval.handle_read_char_input_event(
+            InputEvent::NativeMenuBarSelection {
+                generation,
+                frame_id: f1,
+                pane_key: "edit".to_string(),
+                item_id: 1,
+            },
+            TtyInputDecoding::KeyboardCodingSystem,
+        )
+        .expect("a selection is never an error")
+        .is_some()
+    };
+    assert!(!resolves(&mut eval, older), "the older table is gone");
+    assert!(resolves(&mut eval, newer), "the newer table resolves");
+}
+
+/// GH #983 N2: a discard notice names the generation whose items were
+/// removed. One that arrives after a newer deep snapshot refers to a table
+/// that is no longer the displayed one, and changes nothing.
+#[test]
+fn a_discard_notice_releases_only_its_own_generation() {
+    use crate::keyboard::NativeMenuBarEventKey;
+    use std::collections::BTreeMap;
+
+    crate::test_utils::init_test_tracing();
+    let mut eval = crate::test_utils::new_context();
+    let buf = eval.buffer_manager_mut().create_buffer("*scratch*");
+    eval.buffer_manager_mut().set_current(buf);
+    let f1 = eval.frame_manager_mut().create_frame("F1", 800, 600, buf);
+    eval.frame_manager_mut().select_frame(f1);
+
+    let mut entries = BTreeMap::new();
+    entries.insert(
+        1u32,
+        vec![NativeMenuBarEventKey::Symbol(
+            crate::emacs_core::intern::intern("edit"),
+        )],
+    );
+    let older = eval.next_native_menu_bar_generation();
+    eval.publish_native_menu_bar_deep_dispatch(older, f1, entries.clone());
+    let newer = eval.next_native_menu_bar_generation();
+    eval.publish_native_menu_bar_deep_dispatch(newer, f1, entries);
+    // A recompute becomes the newest table before any discard: the AppKit
+    // side publishes it first and applies it afterwards.
+    let recompute = eval.next_native_menu_bar_generation();
+    eval.update_native_menu_bar_dispatch(recompute, f1, None, BTreeMap::new());
+
+    let discard = |eval: &mut crate::emacs_core::eval::Context, generation| {
+        eval.handle_read_char_input_event(
+            InputEvent::NativeMenuBarItemsDiscarded { generation },
+            TtyInputDecoding::KeyboardCodingSystem,
+        )
+        .expect("a discard notice is never an error");
+    };
+    discard(&mut eval, older);
+    assert_eq!(
+        eval.native_menu_bar_displayed_generation(),
+        Some(newer),
+        "a stale discard must not release a newer table"
+    );
+    let still_displayed = eval
+        .handle_read_char_input_event(
+            InputEvent::NativeMenuBarSelection {
+                generation: newer,
+                frame_id: f1,
+                pane_key: "edit".to_string(),
+                item_id: 1,
+            },
+            TtyInputDecoding::KeyboardCodingSystem,
+        )
+        .expect("a selection is never an error");
+    assert!(
+        still_displayed.is_some(),
+        "the item is still on display after a stale discard"
+    );
+
+    discard(&mut eval, newer);
+    assert_eq!(
+        eval.native_menu_bar_displayed_generation(),
+        None,
+        "the matching discard releases the table"
+    );
+    let click = eval
+        .handle_read_char_input_event(
+            InputEvent::NativeMenuBarSelection {
+                generation: newer,
+                frame_id: f1,
+                pane_key: "edit".to_string(),
+                item_id: 1,
+            },
+            TtyInputDecoding::KeyboardCodingSystem,
+        )
+        .expect("a selection is never an error");
+    assert!(
+        click.is_none(),
+        "nothing built from a discarded table is on display"
+    );
+}
+
+/// GH #983 N2: the AppKit side may never report a discard for a window that
+/// is gone, so deleting a frame drops the table displayed for it, and the GC's
+/// root tracing stops visiting its symbols.
+#[test]
+fn deleting_a_frame_drops_the_table_displayed_for_it() {
+    use crate::keyboard::NativeMenuBarEventKey;
+    use std::collections::BTreeMap;
+
+    crate::test_utils::init_test_tracing();
+    let mut eval = crate::test_utils::new_context();
+    let buf = eval.buffer_manager_mut().create_buffer("*scratch*");
+    eval.buffer_manager_mut().set_current(buf);
+    let f1 = eval.frame_manager_mut().create_frame("F1", 800, 600, buf);
+    let f2 = eval.frame_manager_mut().create_frame("F2", 800, 600, buf);
+    eval.frame_manager_mut().select_frame(f1);
+
+    let sym = crate::emacs_core::intern::intern("file");
+    let mut entries = BTreeMap::new();
+    entries.insert(1u32, vec![NativeMenuBarEventKey::Symbol(sym)]);
+    let deep = eval.next_native_menu_bar_generation();
+    eval.publish_native_menu_bar_deep_dispatch(deep, f2, entries);
+
+    let visited = |eval: &crate::emacs_core::eval::Context| {
+        let mut symbols = Vec::new();
+        eval.trace_native_menu_bar_dispatch_roots(&mut |value| {
+            if let Some(sym_id) = value.as_symbol_id(eval.symbol_mode()) {
+                symbols.push(sym_id);
+            }
+        });
+        symbols
+    };
+    assert!(
+        visited(&eval).contains(&sym),
+        "the displayed table's symbols are GC roots"
+    );
+
+    eval.safe_funcall(Value::symbol("delete-frame"), vec![Value::make_frame(f2.0)])
+        .expect("delete-frame runs");
+    assert!(eval.frame_manager().get(f2).is_none(), "the frame is gone");
+    assert_eq!(
+        eval.native_menu_bar_displayed_generation(),
+        None,
+        "a deleted frame has nothing on display"
+    );
+    assert!(
+        !visited(&eval).contains(&sym),
+        "nothing of a deleted frame's table is traced"
     );
 }
