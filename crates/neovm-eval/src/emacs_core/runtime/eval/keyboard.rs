@@ -1569,8 +1569,8 @@ pub enum InputEvent {
     /// resolved on Main against [`NativeMenuBarDispatchTable`] into the GNU
     /// `MENU_BAR_EVENT` sequence `[(menu-bar) <pane> <subprefix...> <item>]`.
     NativeMenuBarSelection {
-        generation: u64,
-        frame_id: u64,
+        generation: neomacs_display_protocol::menu::MenuBarGeneration,
+        frame_id: neovm_value::display_vocab::FrameId,
         pane_key: String,
         item_id: u32,
     },
@@ -1586,10 +1586,16 @@ pub enum InputEvent {
     /// Classified as `ServiceDuringWait` so even synchronous GUI resize waits
     /// (`x-wait-for-event-timeout`) service it on Main without stalling AppKit.
     NativeMenuBarRefreshRequest {
-        generation: u64,
-        frame_id: u64,
+        generation: neomacs_display_protocol::menu::MenuBarGeneration,
+        frame_id: neovm_value::display_vocab::FrameId,
         pane_key: Option<String>,
         reply_tx: crossbeam_channel::Sender<neomacs_display_protocol::menu::NativeMenuBarSnapshot>,
+    },
+    /// The AppKit side applied a plan that removed the items of `generation`
+    /// from `[NSApp mainMenu]` (a recompute, or a cleared bar). The evaluator
+    /// may then forget the table those items were built from (GH #983 N2).
+    NativeMenuBarItemsDiscarded {
+        generation: neomacs_display_protocol::menu::MenuBarGeneration,
     },
     /// Selection of an item from a macOS window's native external `NSToolbar`.
     ///
@@ -1736,7 +1742,7 @@ impl NativeMenuBarEventKey {
 /// heading titles happen to stay the same.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct NativeMenuBarBoundary {
-    frame_id: u64,
+    frame_id: neovm_value::display_vocab::FrameId,
     enabled: bool,
     rebuild_generation: super::MenuBarRebuildGeneration,
     buffer_modified: bool,
@@ -1748,35 +1754,127 @@ struct NativeMenuBarShallowSignature {
     headings: Vec<(String, String)>,
 }
 
-/// Generation-stamped lookup table mapping `[NSMenuItem tag]` leaf IDs to
-/// their GNU `[menu-bar <pane> ... <item>]` event keys on the Main thread.
+/// The dispatch entries of one published menu-bar snapshot.
+///
+/// Shallow and disabled snapshots carry none: a recompute empties the
+/// submenus of `[NSApp mainMenu]`, so there is nothing on display to click.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NativeMenuBarDispatch {
+    pub generation: neomacs_display_protocol::menu::MenuBarGeneration,
+    pub frame_id: neovm_value::display_vocab::FrameId,
+    /// When set, only this pane's items resolve (a single-pane deep fill).
+    pub pane_key: Option<String>,
+    entries: std::collections::BTreeMap<u32, Vec<NativeMenuBarEventKey>>,
+}
+
+impl Default for NativeMenuBarDispatch {
+    fn default() -> Self {
+        Self {
+            generation: neomacs_display_protocol::menu::MenuBarGeneration::ZERO,
+            // No frame has been stamped yet.
+            frame_id: neovm_value::display_vocab::FrameId(0),
+            pane_key: None,
+            entries: std::collections::BTreeMap::new(),
+        }
+    }
+}
+
+impl NativeMenuBarDispatch {
+    fn new(
+        generation: neomacs_display_protocol::menu::MenuBarGeneration,
+        frame_id: neovm_value::display_vocab::FrameId,
+        pane_key: Option<String>,
+        entries: std::collections::BTreeMap<u32, Vec<NativeMenuBarEventKey>>,
+    ) -> Self {
+        Self {
+            generation,
+            frame_id,
+            pane_key,
+            entries,
+        }
+    }
+
+    /// The event keys of `item_id`, when an item built from this table was
+    /// clicked: the stamp names this table's generation, frame and pane.
+    fn lookup(
+        &self,
+        generation: neomacs_display_protocol::menu::MenuBarGeneration,
+        frame_id: neovm_value::display_vocab::FrameId,
+        pane_key: &str,
+        item_id: u32,
+    ) -> Option<&[NativeMenuBarEventKey]> {
+        if generation.is_zero() || self.generation != generation || self.frame_id != frame_id {
+            return None;
+        }
+        if let Some(expected_pane) = self.pane_key.as_deref()
+            && expected_pane != pane_key
+        {
+            return None;
+        }
+        self.entries.get(&item_id).map(Vec::as_slice)
+    }
+
+    /// Trace every `SymId` stored in this table so uninterned symbol keys
+    /// bound in menu-bar keymaps stay rooted across GC cycles.
+    fn trace_roots_with(&self, visit: &mut dyn FnMut(Value)) {
+        for keys in self.entries.values() {
+            for key in keys {
+                if let NativeMenuBarEventKey::Symbol(sym_id) = *key {
+                    visit(Value::from_sym_id(sym_id));
+                }
+            }
+        }
+    }
+}
+
+/// Generation-stamped lookup mapping `[NSMenuItem tag]` leaf IDs to their GNU
+/// `[menu-bar <pane> ... <item>]` event keys on the Main thread.
+///
+/// Two tables live here. `current` belongs to the newest snapshot. The
+/// displayed table (GH #983 N2) belongs to the last deep snapshot published:
+/// its items are the ones AppKit shows, and a click carries their generation.
+/// A recompute replaces `current` while those items stay on display (an open
+/// menu keeps its contents until it closes), so the displayed table is kept
+/// until the AppKit side reports that it discarded the items, until the frame
+/// is deleted, or until a newer deep snapshot replaces it. GNU needs none of
+/// this: a click is resolved against the frame's saved menu vector, by the
+/// address of the clicked item's entry (`-[EmacsView menuDown:]`,
+/// `src/nsterm.m:9201-9214`; `find_and_call_menu_selection`,
+/// `src/menu.c:884`), and that vector cannot change under an open menu,
+/// because AppKit tracking is modal inside Emacs's own event loop.
 #[derive(Debug, Default)]
 pub struct NativeMenuBarDispatchTable {
-    next_generation: neomacs_display_protocol::menu::MenuBarGeneration,
-    generation: u64,
-    frame_id: u64,
-    pane_key: Option<String>,
-    entries: std::collections::BTreeMap<u32, Vec<NativeMenuBarEventKey>>,
+    /// The evaluator's one source of generations: this table is the producer
+    /// that stamps every published menu-bar snapshot.
+    generations: neomacs_display_protocol::menu::MenuBarGenerations,
+    current: NativeMenuBarDispatch,
+    displayed: Option<NativeMenuBarDispatch>,
     last_shallow: Option<NativeMenuBarShallowSignature>,
 }
 
 impl NativeMenuBarDispatchTable {
     pub fn next_generation(&mut self) -> neomacs_display_protocol::menu::MenuBarGeneration {
-        self.next_generation = self.next_generation.next();
-        self.next_generation
+        self.generations.mint()
     }
 
-    pub fn current_generation(&self) -> u64 {
-        self.generation
+    pub fn current_generation(&self) -> neomacs_display_protocol::menu::MenuBarGeneration {
+        self.current.generation
     }
 
-    pub fn current_frame_id(&self) -> u64 {
-        self.frame_id
+    pub fn current_frame_id(&self) -> neovm_value::display_vocab::FrameId {
+        self.current.frame_id
+    }
+
+    /// The generation whose items may still be on display.
+    pub fn displayed_generation(
+        &self,
+    ) -> Option<neomacs_display_protocol::menu::MenuBarGeneration> {
+        self.displayed.as_ref().map(|table| table.generation)
     }
 
     pub fn shallow_boundary_changed(
         &self,
-        frame_id: u64,
+        frame_id: neovm_value::display_vocab::FrameId,
         enabled: bool,
         rebuild_generation: super::MenuBarRebuildGeneration,
         buffer_modified: bool,
@@ -1790,7 +1888,10 @@ impl NativeMenuBarDispatchTable {
         self.last_shallow.as_ref().map(|sig| sig.boundary) != Some(next)
     }
 
-    pub fn shallow_headings_for_frame(&self, frame_id: u64) -> Option<Vec<(String, String)>> {
+    pub fn shallow_headings_for_frame(
+        &self,
+        frame_id: neovm_value::display_vocab::FrameId,
+    ) -> Option<Vec<(String, String)>> {
         self.last_shallow
             .as_ref()
             .filter(|sig| sig.boundary.frame_id == frame_id && sig.boundary.enabled)
@@ -1799,7 +1900,7 @@ impl NativeMenuBarDispatchTable {
 
     pub fn record_shallow_if_changed(
         &mut self,
-        frame_id: u64,
+        frame_id: neovm_value::display_vocab::FrameId,
         enabled: bool,
         rebuild_generation: super::MenuBarRebuildGeneration,
         buffer_modified: bool,
@@ -1823,7 +1924,7 @@ impl NativeMenuBarDispatchTable {
 
     pub fn set_shallow_signature(
         &mut self,
-        frame_id: u64,
+        frame_id: neovm_value::display_vocab::FrameId,
         enabled: bool,
         rebuild_generation: super::MenuBarRebuildGeneration,
         buffer_modified: bool,
@@ -1840,57 +1941,106 @@ impl NativeMenuBarDispatchTable {
         });
     }
 
+    /// A shallow or disabled snapshot became the newest one. It carries no
+    /// entries, and it leaves the displayed table alone: whether the items
+    /// built from that table are still on display is the AppKit side's to say.
     pub fn update(
         &mut self,
-        generation: u64,
-        frame_id: u64,
+        generation: neomacs_display_protocol::menu::MenuBarGeneration,
+        frame_id: neovm_value::display_vocab::FrameId,
         pane_key: Option<String>,
         entries: std::collections::BTreeMap<u32, Vec<NativeMenuBarEventKey>>,
     ) {
-        self.generation = generation;
-        self.frame_id = frame_id;
-        self.pane_key = pane_key;
-        self.entries = entries;
+        self.current = NativeMenuBarDispatch::new(generation, frame_id, pane_key, entries);
+    }
+
+    /// A deep snapshot became the newest one, and its items are the next ones
+    /// AppKit displays: the table is both current and displayed. A newer deep
+    /// snapshot replaces the displayed table, so exactly one is kept.
+    pub fn publish_deep(
+        &mut self,
+        generation: neomacs_display_protocol::menu::MenuBarGeneration,
+        frame_id: neovm_value::display_vocab::FrameId,
+        entries: std::collections::BTreeMap<u32, Vec<NativeMenuBarEventKey>>,
+    ) {
+        let dispatch = NativeMenuBarDispatch::new(generation, frame_id, None, entries);
+        self.current = dispatch.clone();
+        self.displayed = Some(dispatch);
+    }
+
+    /// The AppKit side discarded the items of `generation`. Whether that
+    /// releases the displayed table is decided by the generation: a discard
+    /// that arrives after a newer deep snapshot was published refers to a
+    /// table that is no longer the displayed one, and changes nothing.
+    pub fn release_displayed(
+        &mut self,
+        generation: neomacs_display_protocol::menu::MenuBarGeneration,
+    ) -> bool {
+        if self.displayed_generation() == Some(generation) {
+            self.displayed = None;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// The frame was deleted. The AppKit side may never report a discard for
+    /// a window that is gone, so the tables held for that frame are dropped
+    /// here. Neither can match again (a lookup needs the frame), and dropping
+    /// them releases their symbols as GC roots.
+    pub fn drop_displayed_for_frame(&mut self, frame_id: neovm_value::display_vocab::FrameId) {
+        if self
+            .displayed
+            .as_ref()
+            .is_some_and(|table| table.frame_id == frame_id)
+        {
+            self.displayed = None;
+        }
+        if self.current.frame_id == frame_id {
+            self.current = NativeMenuBarDispatch::default();
+        }
     }
 
     pub fn lookup(
         &self,
-        generation: u64,
-        frame_id: u64,
+        generation: neomacs_display_protocol::menu::MenuBarGeneration,
+        frame_id: neovm_value::display_vocab::FrameId,
         pane_key: &str,
         item_id: u32,
     ) -> Option<&[NativeMenuBarEventKey]> {
-        if generation == 0 || self.generation != generation || self.frame_id != frame_id {
-            return None;
-        }
-        if let Some(expected_pane) = self.pane_key.as_deref()
-            && expected_pane != pane_key
-        {
-            return None;
-        }
-        self.entries.get(&item_id).map(Vec::as_slice)
+        self.current
+            .lookup(generation, frame_id, pane_key, item_id)
+            .or_else(|| {
+                self.displayed
+                    .as_ref()?
+                    .lookup(generation, frame_id, pane_key, item_id)
+            })
     }
 
-    /// Trace every `SymId` stored in the active dispatch table so uninterned
-    /// symbol keys bound in menu-bar keymaps stay rooted across GC cycles.
+    /// Trace every `SymId` stored in the current and the displayed table, so
+    /// uninterned symbol keys bound in menu-bar keymaps stay rooted across GC
+    /// cycles.
     pub fn trace_roots_with(&self, visit: &mut dyn FnMut(Value)) {
-        for keys in self.entries.values() {
-            for key in keys {
-                if let NativeMenuBarEventKey::Symbol(sym_id) = *key {
-                    visit(Value::from_sym_id(sym_id));
-                }
-            }
+        self.current.trace_roots_with(visit);
+        if let Some(displayed) = &self.displayed {
+            displayed.trace_roots_with(visit);
         }
     }
 }
 
 /// Callback invoked on the Main evaluator thread to service an AppKit
 /// `menuNeedsUpdate:` refresh request and produce a fresh deep snapshot.
-pub type NativeMenuBarRefreshFn = fn(
-    &mut super::Context,
-    u64,
-    Option<&str>,
-) -> neomacs_display_protocol::menu::NativeMenuBarSnapshot;
+/// `Err` carries a throw out of `activate-menubar-hook` or
+/// `menu-bar-update-hook`. An erroring hook function does not reach here: the
+/// safe-run seam reports it and runs the remaining functions (GNU
+/// `safe_run_hooks`, `keyboard.c:1943-1978`).
+pub type NativeMenuBarRefreshFn =
+    fn(
+        &mut super::Context,
+        neovm_value::display_vocab::FrameId,
+        Option<&str>,
+    )
+        -> Result<neomacs_display_protocol::menu::NativeMenuBarSnapshot, neovm_value::error::Flow>;
 
 /// Signature of a single native toolbar button used to skip redundant AppKit
 /// rebuilds when a frame's toolbar has not changed across redisplays.
@@ -2132,6 +2282,7 @@ impl InputEvent {
             | Self::PresentationRetired { .. }
             | Self::MenuBarClick { .. }
             | Self::NativeMenuBarRefreshRequest { .. }
+            | Self::NativeMenuBarItemsDiscarded { .. }
             | Self::Resize { .. }
             | Self::ResizeRequestCompleted { .. }
             | Self::WindowMoved { .. }
@@ -2253,6 +2404,7 @@ impl InputEvent {
             | Self::MenuSelection { .. }
             | Self::NativeMenuBarSelection { .. }
             | Self::NativeMenuBarRefreshRequest { .. }
+            | Self::NativeMenuBarItemsDiscarded { .. }
             | Self::NativeToolBarSelection { .. }
             | Self::PresentationRetired { .. }
             | Self::MonitorsChanged { .. }
@@ -2373,6 +2525,7 @@ impl InputEvent {
             | Self::NativeMenuBarSelection { .. }
             | Self::NativeMenuBarEvent { .. }
             | Self::NativeMenuBarRefreshRequest { .. }
+            | Self::NativeMenuBarItemsDiscarded { .. }
             | Self::NativeToolBarSelection { .. }
             | Self::Resize { .. }
             | Self::ResizeRequestCompleted { .. }
@@ -4171,7 +4324,7 @@ impl crate::emacs_core::eval::Context {
 
     pub fn native_menu_bar_boundary_changed(
         &self,
-        frame_id: u64,
+        frame_id: neovm_value::display_vocab::FrameId,
         enabled: bool,
         rebuild_generation: super::MenuBarRebuildGeneration,
         buffer_modified: bool,
@@ -4181,7 +4334,10 @@ impl crate::emacs_core::eval::Context {
             .shallow_boundary_changed(frame_id, enabled, rebuild_generation, buffer_modified)
     }
 
-    pub fn native_menu_bar_shallow_headings(&self, frame_id: u64) -> Option<Vec<(String, String)>> {
+    pub fn native_menu_bar_shallow_headings(
+        &self,
+        frame_id: neovm_value::display_vocab::FrameId,
+    ) -> Option<Vec<(String, String)>> {
         self.global_state()
             .native_menu_bar_dispatch
             .shallow_headings_for_frame(frame_id)
@@ -4189,7 +4345,7 @@ impl crate::emacs_core::eval::Context {
 
     pub fn record_native_menu_bar_shallow_if_changed(
         &mut self,
-        frame_id: u64,
+        frame_id: neovm_value::display_vocab::FrameId,
         enabled: bool,
         rebuild_generation: super::MenuBarRebuildGeneration,
         buffer_modified: bool,
@@ -4208,7 +4364,7 @@ impl crate::emacs_core::eval::Context {
 
     pub fn set_native_menu_bar_shallow_signature(
         &mut self,
-        frame_id: u64,
+        frame_id: neovm_value::display_vocab::FrameId,
         enabled: bool,
         rebuild_generation: super::MenuBarRebuildGeneration,
         buffer_modified: bool,
@@ -4227,8 +4383,8 @@ impl crate::emacs_core::eval::Context {
 
     pub fn update_native_menu_bar_dispatch(
         &mut self,
-        generation: u64,
-        frame_id: u64,
+        generation: neomacs_display_protocol::menu::MenuBarGeneration,
+        frame_id: neovm_value::display_vocab::FrameId,
         pane_key: Option<String>,
         entries: std::collections::BTreeMap<u32, Vec<NativeMenuBarEventKey>>,
     ) {
@@ -4237,17 +4393,72 @@ impl crate::emacs_core::eval::Context {
             .update(generation, frame_id, pane_key, entries);
     }
 
+    /// A deep snapshot was published: its entries are current and displayed.
+    pub fn publish_native_menu_bar_deep_dispatch(
+        &mut self,
+        generation: neomacs_display_protocol::menu::MenuBarGeneration,
+        frame_id: neovm_value::display_vocab::FrameId,
+        entries: std::collections::BTreeMap<u32, Vec<NativeMenuBarEventKey>>,
+    ) {
+        self.global_state_mut()
+            .native_menu_bar_dispatch
+            .publish_deep(generation, frame_id, entries);
+    }
+
+    /// The AppKit side discarded the items of `generation` (GH #983 N2).
+    pub fn release_native_menu_bar_displayed_dispatch(
+        &mut self,
+        generation: neomacs_display_protocol::menu::MenuBarGeneration,
+    ) -> bool {
+        self.global_state_mut()
+            .native_menu_bar_dispatch
+            .release_displayed(generation)
+    }
+
+    /// The generation whose items may still be on display (GH #983 N2).
+    pub fn native_menu_bar_displayed_generation(
+        &self,
+    ) -> Option<neomacs_display_protocol::menu::MenuBarGeneration> {
+        self.global_state()
+            .native_menu_bar_dispatch
+            .displayed_generation()
+    }
+
+    /// Visit every Lisp value the menu-bar dispatch tables hold, the way the
+    /// GC's root tracing does.
+    pub fn trace_native_menu_bar_dispatch_roots(&self, visit: &mut dyn FnMut(Value)) {
+        self.global_state()
+            .native_menu_bar_dispatch
+            .trace_roots_with(visit);
+    }
+
+    /// The frame was deleted: nothing built for it is on display any more.
+    pub fn drop_native_menu_bar_displayed_dispatch_for_frame(
+        &mut self,
+        frame_id: neovm_value::display_vocab::FrameId,
+    ) {
+        self.global_state_mut()
+            .native_menu_bar_dispatch
+            .drop_displayed_for_frame(frame_id);
+    }
+
+    /// Service one AppKit `menuNeedsUpdate:` request.
+    ///
+    /// On a throw out of the menu-bar hooks the `Err` is returned before the
+    /// reply is sent: `reply_tx` is then dropped, which the waiting AppKit
+    /// side observes as an abort (`DeepReply::Aborted`), never as an answer.
     pub fn service_native_menu_bar_refresh_request(
         &mut self,
-        frame_id: u64,
+        frame_id: neovm_value::display_vocab::FrameId,
         pane_key: Option<String>,
         reply_tx: crossbeam_channel::Sender<neomacs_display_protocol::menu::NativeMenuBarSnapshot>,
-    ) {
+    ) -> Result<(), neovm_value::error::Flow> {
         let Some(handler) = self.global_state().native_menu_bar_refresh_fn else {
-            return;
+            return Ok(());
         };
-        let snapshot = handler(self, frame_id, pane_key.as_deref());
+        let snapshot = handler(self, frame_id, pane_key.as_deref())?;
         let _ = reply_tx.send(snapshot);
+        Ok(())
     }
 
     pub fn publish_native_tool_bar_if_changed(
@@ -4624,13 +4835,17 @@ impl crate::emacs_core::eval::Context {
                             outcome.merge(SpecialInputServiceOutcome::resize_with_redisplay());
                     }
                 }
+                InputEvent::NativeMenuBarItemsDiscarded { generation } => {
+                    // Bookkeeping only: nothing to redisplay.
+                    self.release_native_menu_bar_displayed_dispatch(generation);
+                }
                 InputEvent::NativeMenuBarRefreshRequest {
                     frame_id,
                     pane_key,
                     reply_tx,
                     ..
                 } => {
-                    self.service_native_menu_bar_refresh_request(frame_id, pane_key, reply_tx);
+                    self.service_native_menu_bar_refresh_request(frame_id, pane_key, reply_tx)?;
                 }
                 InputEvent::MouseMove {
                     x,
@@ -6322,13 +6537,18 @@ impl crate::emacs_core::eval::Context {
                 }
                 Ok(ReadCharInputOutcome::Consumed)
             }
+            InputEvent::NativeMenuBarItemsDiscarded { generation } => {
+                // Bookkeeping only: nothing to redisplay.
+                self.release_native_menu_bar_displayed_dispatch(generation);
+                Ok(ReadCharInputOutcome::Consumed)
+            }
             InputEvent::NativeMenuBarRefreshRequest {
                 frame_id,
                 pane_key,
                 reply_tx,
                 ..
             } => {
-                self.service_native_menu_bar_refresh_request(frame_id, pane_key, reply_tx);
+                self.service_native_menu_bar_refresh_request(frame_id, pane_key, reply_tx)?;
                 Ok(ReadCharInputOutcome::Consumed)
             }
             InputEvent::NativeMenuBarSelection {
@@ -6348,18 +6568,13 @@ impl crate::emacs_core::eval::Context {
                 else {
                     return Ok(ReadCharInputOutcome::Consumed);
                 };
-                if path.is_empty()
-                    || self
-                        .frames
-                        .get(neovm_value::display_vocab::FrameId(frame_id))
-                        .is_none()
-                {
+                if path.is_empty() || self.frames.get(frame_id).is_none() {
                     return Ok(ReadCharInputOutcome::Consumed);
                 }
                 if frame_already_routed {
-                    self.select_keyboard_input_kboard(frame_id);
+                    self.select_keyboard_input_kboard(frame_id.0);
                 } else {
-                    self.route_keyboard_input_to_frame(frame_id);
+                    self.route_keyboard_input_to_frame(frame_id.0);
                 }
                 if self.command_loop.keyboard.has_unread_selection_event() {
                     self.command_loop.keyboard.pending_input_events.push_front(
@@ -6384,7 +6599,7 @@ impl crate::emacs_core::eval::Context {
                     self.command_loop.keyboard.pending_input_events.push_front(
                         InputEvent::NativeMenuBarEvent {
                             key,
-                            emacs_frame_id: frame_id,
+                            emacs_frame_id: frame_id.0,
                         },
                     );
                 }

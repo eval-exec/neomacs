@@ -6220,8 +6220,9 @@ pub fn builtin_set_window_buffer(
         // 8566-8569`) sets `windows_or_buffers_changed = 35` on GUI frames when
         // `!keep_margins_p` and `set_window_fringes` reports a change (including
         // default `nil` = -1 vs non-zero frame fringe), crossing `update_menu_bar`
-        // on the next redisplay after `switch-to-buffer`.
-        eval.gnu_mark_windows_all();
+        // on the next redisplay after `switch-to-buffer`. The crossing is the
+        // menu-bar recompute signal; it does not also mark every window for
+        // redisplay, which GNU's `set_window_fringes` does for its own sake.
         eval.request_menu_bar_rebuild(
             neovm_eval::emacs_core::eval::MenuBarRebuildReason::WindowsOrBuffersChanged,
         );
@@ -10147,6 +10148,9 @@ pub(crate) fn delete_frame_owned(
             select_selected_window_buffer(eval, replacement);
         }
     }
+    // Once the frame is deleted the AppKit side may never report a discard
+    // for its menu items, so the dispatch table displayed for it goes here.
+    eval.drop_native_menu_bar_displayed_dispatch_for_frame(fid);
     // FRAME_VALUE is used by the hooks after these hops, and once the
     // frame is deleted nothing else may hold it: the frame-handle registry
     // is weak (S3b.1 hop-roots).

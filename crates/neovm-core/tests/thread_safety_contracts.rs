@@ -158,6 +158,18 @@ fn p15_threading_compile_contracts() {
     });
 }
 
+/// GH #983: a live menu-bar generation exists only because the evaluator's
+/// dispatch table minted it. A consumer cannot build one from an integer,
+/// write the struct literal, or advance a value by hand.
+#[cfg(feature = "contract-fixtures")]
+#[test]
+fn menu_bar_generation_compile_contracts() {
+    trybuild_lock::with_cases(|cases| {
+        cases.pass("tests/menu_bar_generation_pass/*.rs");
+        cases.compile_fail("tests/menu_bar_generation_ui/*.rs");
+    });
+}
+
 #[cfg(feature = "contract-fixtures")]
 #[test]
 fn split_t2_storage_compile_contracts() {

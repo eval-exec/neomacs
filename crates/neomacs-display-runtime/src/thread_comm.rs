@@ -6,6 +6,8 @@
 
 use crossbeam_channel::{Receiver, Sender, TrySendError, bounded};
 use neomacs_display_protocol::ImageFontContext;
+use neomacs_display_protocol::menu::MenuBarGeneration;
+use neovm_display_identity::FrameId;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -315,17 +317,22 @@ pub enum InputEvent {
     },
     /// Selection of an item from macOS's native global `NSMenu` bar.
     NativeMenuBarSelection {
-        generation: u64,
-        frame_id: u64,
+        generation: MenuBarGeneration,
+        frame_id: FrameId,
         pane_key: String,
         item_id: u32,
     },
     /// Lazy refresh requested by AppKit's `-[NSMenuDelegate menuNeedsUpdate:]`.
     NativeMenuBarRefreshRequest {
-        generation: u64,
-        frame_id: u64,
+        generation: MenuBarGeneration,
+        frame_id: FrameId,
         pane_key: Option<String>,
         reply_tx: crossbeam_channel::Sender<neomacs_display_protocol::menu::NativeMenuBarSnapshot>,
+    },
+    /// The render loop applied a plan that removed the items of `generation`
+    /// from `[NSApp mainMenu]`: a recompute, or a cleared bar (GH #983 N2).
+    NativeMenuBarItemsDiscarded {
+        generation: MenuBarGeneration,
     },
     /// Selection of an item from a macOS window's native `NSToolbar`.
     NativeToolBarSelection {
@@ -950,158 +957,38 @@ pub enum RenderCommand {
     Clipboard(ClipboardCommand),
 }
 
-/// Reply-bearing commands that the evaluator thread may be blocked awaiting.
+/// What a modal main-thread wait does with a command taken off `cmd_rx`.
 ///
-/// Any modal main-thread wait (such as macOS `-[NSMenuDelegate menuNeedsUpdate:]`)
-/// must service or answer every variant here rather than deferring it, or the
-/// evaluator will deadlock until the modal wait times out (F3).
+/// The wait is macOS `-[NSMenuDelegate menuNeedsUpdate:]` while it holds the
+/// AppKit thread for the evaluator's deep menu-bar fill. The evaluator keeps
+/// running Lisp meanwhile (a menu item's `:enable` form), so it may send
+/// commands and block on their answers. The wait answers exactly one kind and
+/// fabricates nothing: a reply invented here would be an answer the evaluator
+/// never received from the component it asked.
 #[derive(Debug)]
-pub enum ReplyBearingCommand {
-    Clipboard(ClipboardCommand),
-    NsRunFilePanel {
-        reply: crossbeam_channel::Sender<Option<String>>,
-    },
-    PublishImageCacheUsage {
-        ack: std::sync::mpsc::SyncSender<()>,
-    },
-    CaptureDisplayDebugState {
-        reply:
-            crossbeam_channel::Sender<Vec<neomacs_display_protocol::PresentedFrameDebugSnapshot>>,
-    },
-    VideoDiagnostics {
-        reply: Sender<Result<VideoDiagnostics, String>>,
-    },
-}
-
-/// Exhaustive classification of [`RenderCommand`] during a modal main-thread
-/// wait. Every variant is matched explicitly with no wildcard fallthrough so a
-/// newly added reply-bearing command must choose a class at compile time.
-#[derive(Debug)]
-pub enum ModalWaitCommand {
-    ReplyBearing(ReplyBearingCommand),
-    FireAndForget(RenderCommand),
+pub enum ModalWaitClass {
+    /// A clipboard request, forwarded to the clipboard worker. The evaluator
+    /// blocks on its reply while `gui-backend-selection-exists-p` runs.
+    Serviced(ClipboardCommand),
+    /// Held until the wait ends, payload intact. `RenderApp::process_commands`
+    /// drains the held commands in arrival order before it reads new ones.
+    Deferred(RenderCommand),
 }
 
 impl RenderCommand {
-    pub fn classify_for_modal_wait(self) -> ModalWaitCommand {
+    /// Classify this command for a modal main-thread wait
+    /// ([`ModalWaitClass`]). Every variant is listed, so a new command states
+    /// its class here.
+    pub fn classify_for_modal_wait(self) -> ModalWaitClass {
         match self {
-            Self::Clipboard(cmd) => {
-                ModalWaitCommand::ReplyBearing(ReplyBearingCommand::Clipboard(cmd))
-            }
-            Self::Lifecycle(cmd) => match cmd {
-                LifecycleCommand::Shutdown
-                | LifecycleCommand::SuspendTty
-                | LifecycleCommand::ResumeTty => {
-                    ModalWaitCommand::FireAndForget(Self::Lifecycle(cmd))
-                }
-            },
-            Self::Window(cmd) => match cmd {
-                WindowCommand::NsRunFilePanel { reply, .. } => {
-                    ModalWaitCommand::ReplyBearing(ReplyBearingCommand::NsRunFilePanel { reply })
-                }
-                WindowCommand::RefreshFrameOpacity
-                | WindowCommand::PublishScrollCoverage { .. }
-                | WindowCommand::ScrollPreview(_)
-                | WindowCommand::ScrollBlit { .. }
-                | WindowCommand::SetMouseCursor { .. }
-                | WindowCommand::WarpMouse { .. }
-                | WindowCommand::SetWindowTitle { .. }
-                | WindowCommand::SetFrameWindowTitle { .. }
-                | WindowCommand::SetWindowFullscreen { .. }
-                | WindowCommand::SetWindowDecorations { .. }
-                | WindowCommand::SetFramePointerVisible { .. }
-                | WindowCommand::SetWindowVisibility { .. }
-                | WindowCommand::NsHideApplication { .. }
-                | WindowCommand::NsShowPanel { .. }
-                | WindowCommand::UpdateNativeMenuBar { .. }
-                | WindowCommand::UpdateNativeToolBar { .. }
-                | WindowCommand::SetWindowPosition { .. }
-                | WindowCommand::SetWindowSize { .. }
-                | WindowCommand::ResizeWindow { .. }
-                | WindowCommand::SetFrameGeometryHints { .. }
-                | WindowCommand::SetWindowDecorated { .. }
-                | WindowCommand::CreateWindow { .. }
-                | WindowCommand::AdoptPrimaryFrame { .. }
-                | WindowCommand::DestroyWindow { .. }
-                | WindowCommand::ShowChildFrame { .. }
-                | WindowCommand::RemoveChildFrame { .. }
-                | WindowCommand::RequestAttention { .. }
-                | WindowCommand::FocusWindow { .. } => {
-                    ModalWaitCommand::FireAndForget(Self::Window(cmd))
-                }
-            },
-            Self::Asset(cmd) => {
-                match cmd {
-                    AssetCommand::PublishImageCacheUsage { ack } => ModalWaitCommand::ReplyBearing(
-                        ReplyBearingCommand::PublishImageCacheUsage { ack },
-                    ),
-                    AssetCommand::CaptureDisplayDebugState { reply } => {
-                        ModalWaitCommand::ReplyBearing(
-                            ReplyBearingCommand::CaptureDisplayDebugState { reply },
-                        )
-                    }
-                    AssetCommand::Video(video_cmd) => match video_cmd {
-                        VideoSessionCommand::Diagnostics { reply }
-                        | VideoSessionCommand::BeginMeasurementEpoch { reply } => {
-                            ModalWaitCommand::ReplyBearing(ReplyBearingCommand::VideoDiagnostics {
-                                reply,
-                            })
-                        }
-                        VideoSessionCommand::Open { .. }
-                        | VideoSessionCommand::Control { .. }
-                        | VideoSessionCommand::Close { .. } => ModalWaitCommand::FireAndForget(
-                            Self::Asset(AssetCommand::Video(video_cmd)),
-                        ),
-                    },
-                    AssetCommand::ImageLoadFile { .. }
-                    | AssetCommand::ImageLoadData { .. }
-                    | AssetCommand::ImageLoadArgb32 { .. }
-                    | AssetCommand::ImageLoadRgb24 { .. }
-                    | AssetCommand::ImageRetire { .. }
-                    | AssetCommand::ImageFlush { .. }
-                    | AssetCommand::ClearImageCache { .. }
-                    | AssetCommand::ImageSequenceRetire { .. }
-                    | AssetCommand::DebugSimulateDeviceLoss
-                    | AssetCommand::WebView(_)
-                    | AssetCommand::SurfaceCreate { .. }
-                    | AssetCommand::SurfaceSetUniform { .. }
-                    | AssetCommand::SurfaceFree { .. }
-                    | AssetCommand::FrameShaderSet { .. }
-                    | AssetCommand::FrameShaderSetUniform { .. } => {
-                        ModalWaitCommand::FireAndForget(Self::Asset(cmd))
-                    }
-                }
-            }
+            Self::Clipboard(cmd) => ModalWaitClass::Serviced(cmd),
+            Self::Lifecycle(cmd) => ModalWaitClass::Deferred(Self::Lifecycle(cmd)),
+            Self::Window(cmd) => ModalWaitClass::Deferred(Self::Window(cmd)),
+            Self::Asset(cmd) => ModalWaitClass::Deferred(Self::Asset(cmd)),
             #[cfg(feature = "neo-term")]
-            Self::Terminal(cmd) => match cmd {
-                TerminalCommand::TerminalCreate { .. }
-                | TerminalCommand::TerminalWrite { .. }
-                | TerminalCommand::TerminalResize { .. }
-                | TerminalCommand::TerminalDestroy { .. }
-                | TerminalCommand::TerminalSetFloat { .. } => {
-                    ModalWaitCommand::FireAndForget(Self::Terminal(cmd))
-                }
-            },
-            Self::Ui(cmd) => match cmd {
-                UiCommand::PresentTooltip { .. }
-                | UiCommand::DismissTooltip { .. }
-                | UiCommand::ShowPopupMenu { .. }
-                | UiCommand::HidePopupMenu { .. }
-                | UiCommand::VisualBell { .. } => ModalWaitCommand::FireAndForget(Self::Ui(cmd)),
-            },
-            Self::Config(cmd) => match cmd {
-                ConfigCommand::SetFontRenderOptions(_)
-                | ConfigCommand::SetVisualConfig(_)
-                | ConfigCommand::SetModifierPolicy(_)
-                | ConfigCommand::SetScrollIndicators { .. }
-                | ConfigCommand::SetTitlebarHeight { .. }
-                | ConfigCommand::SetShowFps { .. }
-                | ConfigCommand::SetCornerRadius { .. }
-                | ConfigCommand::SetExtraSpacing { .. }
-                | ConfigCommand::SetChildFrameStyle { .. } => {
-                    ModalWaitCommand::FireAndForget(Self::Config(cmd))
-                }
-            },
+            Self::Terminal(cmd) => ModalWaitClass::Deferred(Self::Terminal(cmd)),
+            Self::Ui(cmd) => ModalWaitClass::Deferred(Self::Ui(cmd)),
+            Self::Config(cmd) => ModalWaitClass::Deferred(Self::Config(cmd)),
         }
     }
 }
@@ -1552,6 +1439,7 @@ impl RenderComms {
                 | InputEvent::MonitorsChanged { .. }
                 | InputEvent::NativeMenuBarSelection { .. }
                 | InputEvent::NativeMenuBarRefreshRequest { .. }
+                | InputEvent::NativeMenuBarItemsDiscarded { .. }
                 | InputEvent::NativeToolBarSelection { .. }
                 | InputEvent::NativeToolBarToggle { .. }
                 | InputEvent::DisplayReset
@@ -1608,6 +1496,7 @@ impl RenderComms {
             InputEvent::MenuBarClick { .. } => "menubar-click",
             InputEvent::NativeMenuBarSelection { .. } => "native-menubar-selection",
             InputEvent::NativeMenuBarRefreshRequest { .. } => "native-menubar-refresh-request",
+            InputEvent::NativeMenuBarItemsDiscarded { .. } => "native-menubar-items-discarded",
             InputEvent::NativeToolBarSelection { .. } => "native-toolbar-selection",
             InputEvent::NativeToolBarToggle { .. } => "native-toolbar-toggle",
             #[cfg(feature = "neo-term")]

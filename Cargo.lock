@@ -3903,6 +3903,7 @@ dependencies = [
  "static_assertions",
  "strum",
  "tracing",
+ "visibility",
 ]
 
 [[package]]
@@ -3934,6 +3935,7 @@ dependencies = [
  "neomacs-video-model",
  "neomacs-webview",
  "neovm-core",
+ "neovm-display-identity",
  "neovm-eval",
  "num_enum",
  "objc2",

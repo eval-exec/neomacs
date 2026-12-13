@@ -7,21 +7,26 @@
 //! against the Main evaluator thread (bounded timeout, zero Lisp off Main), and
 //! routes `[NSMenuItem]` actions back through `InputEvent::NativeMenuBarSelection`.
 
-use super::macos_menu_bar_slots::{MenuBarSlotState, MenuBarSyncPlan, MenuSlotFill};
+use super::macos_menu_bar_slots::{
+    DeepReply, MenuBarSlotState, MenuBarSyncPlan, MenuSlotFill, MenuTrackingSession, TrackingClose,
+    wait_for_deep_fill,
+};
 use crate::clipboard::ClipboardSender;
-use crate::thread_comm::{InputEvent, ModalWaitCommand, RenderCommand, ReplyBearingCommand};
+use crate::thread_comm::{ClipboardCommand, InputEvent, RenderCommand};
 use crossbeam_channel::{Receiver, Sender};
 use neomacs_display_protocol::menu::{
-    MenuCheckState, NativeMenuBarItem, NativeMenuBarItemKind, NativeMenuBarSnapshot,
+    MenuBarGeneration, MenuCheckState, NativeMenuBarItem, NativeMenuBarItemKind,
+    NativeMenuBarSnapshot,
 };
+use neovm_display_identity::FrameId;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSApplication, NSControlStateValueOff, NSControlStateValueOn, NSMenu, NSMenuDelegate,
-    NSMenuItem,
+    NSApplication, NSControlStateValueOff, NSControlStateValueOn, NSEvent, NSEventModifierFlags,
+    NSEventType, NSMenu, NSMenuDelegate, NSMenuItem,
 };
-use objc2_foundation::{NSObject, NSObjectProtocol, NSString, ns_string};
+use objc2_foundation::{NSObject, NSObjectProtocol, NSRunLoop, NSString, NSTimer, ns_string};
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::rc::Rc;
@@ -35,14 +40,9 @@ use std::path::PathBuf;
 #[cfg(feature = "gui-test-control")]
 use std::sync::{Arc, Condvar, Mutex};
 
-/// Maximum time `menuNeedsUpdate:` waits for the Main evaluator to service a
-/// full-bar deep refresh (all top-level menus + hooks) before falling back to
-/// the last valid cached snapshot.
-const MENU_REFRESH_TIMEOUT: Duration = Duration::from_millis(150);
-
 struct MenuItemStampIvars {
-    generation: u64,
-    frame_id: u64,
+    generation: MenuBarGeneration,
+    frame_id: FrameId,
     pane_key: String,
     item_id: u32,
 }
@@ -64,8 +64,8 @@ define_class!(
 impl NeomacsMenuItemStamp {
     fn new(
         mtm: MainThreadMarker,
-        generation: u64,
-        frame_id: u64,
+        generation: MenuBarGeneration,
+        frame_id: FrameId,
         pane_key: String,
         item_id: u32,
     ) -> Retained<Self> {
@@ -106,6 +106,18 @@ define_class!(
         fn menu_needs_update(&self, menu: &NSMenu) {
             handle_menu_needs_update(self, menu);
         }
+
+        // SAFETY: both match AppKit's optional `NSMenuDelegate` selectors and
+        // run on the AppKit main thread.
+        #[unsafe(method(menuWillOpen:))]
+        fn menu_will_open(&self, menu: &NSMenu) {
+            handle_menu_will_open(self, menu);
+        }
+
+        #[unsafe(method(menuDidClose:))]
+        fn menu_did_close(&self, menu: &NSMenu) {
+            handle_menu_did_close(self, menu);
+        }
     }
 
     impl NeomacsMenuBarDelegate {
@@ -127,7 +139,7 @@ define_class!(
                 return;
             };
             let ivars = stamp.ivars();
-            if ivars.generation == 0 || ivars.item_id == 0 {
+            if ivars.generation.is_zero() || ivars.item_id == 0 {
                 return;
             }
             // Blocking send matches `RenderComms::send_input`: never silently
@@ -167,6 +179,101 @@ impl NeomacsMenuBarDelegate {
     }
 }
 
+/// Runs the N2 measurement (GH #983) as a run loop callout of its own, the
+/// way a menu the user opens is tracked: never inside a winit event handler,
+/// whose re-entrancy guard panics when a wake-up arrives during the nested
+/// tracking loop. Test control only.
+#[cfg(feature = "gui-test-control")]
+struct TrackingProbeIvars {
+    delegate: Retained<NeomacsMenuBarDelegate>,
+    pane_title: String,
+    item_label: String,
+    seconds: u64,
+}
+
+#[cfg(feature = "gui-test-control")]
+define_class!(
+    // SAFETY:
+    // - `NSObject` is a valid superclass for a two-method target.
+    // - `NeomacsMenuTrackingProbe` is main-thread-only; its ivars are created
+    //   once and dropped with the object, on the main thread.
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = TrackingProbeIvars]
+    struct NeomacsMenuTrackingProbe;
+
+    // SAFETY: `NSObject` implements `NSObjectProtocol`.
+    unsafe impl NSObjectProtocol for NeomacsMenuTrackingProbe {}
+
+    impl NeomacsMenuTrackingProbe {
+        /// The callout: it opens the pane's menu and reports what happened.
+        #[unsafe(method(run))]
+        fn run(&self) {
+            let Some(mtm) = MainThreadMarker::new() else {
+                return;
+            };
+            track_debug("probe callout");
+            run_tracking_probe(mtm, self);
+        }
+
+        /// The stop timer's action. Its `userInfo` is the menu being tracked.
+        #[unsafe(method(stop:))]
+        fn stop(&self, timer: &NSTimer) {
+            track_debug("stop timer fired");
+            if let Some(user_info) = timer.userInfo() {
+                let object: &AnyObject = &*user_info;
+                // SAFETY: the probe put the tracked `NSMenu` there.
+                let menu: &NSMenu = unsafe { &*(object as *const AnyObject).cast() };
+                menu.cancelTracking();
+            }
+        }
+    }
+);
+
+/// One line in the probe's diagnostic file (`track-debug` beside the control
+/// channel), so a hung menu tracking can be read about after the fact.
+#[cfg(feature = "gui-test-control")]
+fn track_debug(line: &str) {
+    use std::io::Write as _;
+    let Some(dir) = std::env::var_os("NEOMACS_MACOS_MENU_TEST_CONTROL") else {
+        return;
+    };
+    let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(PathBuf::from(dir).join("track-debug"))
+    else {
+        return;
+    };
+    let _ = writeln!(
+        file,
+        "{} {line}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis())
+    );
+}
+
+#[cfg(feature = "gui-test-control")]
+impl NeomacsMenuTrackingProbe {
+    fn new(
+        mtm: MainThreadMarker,
+        delegate: Retained<NeomacsMenuBarDelegate>,
+        pane_title: String,
+        item_label: String,
+        seconds: u64,
+    ) -> Retained<Self> {
+        let this = Self::alloc(mtm).set_ivars(TrackingProbeIvars {
+            delegate,
+            pane_title,
+            item_label,
+            seconds,
+        });
+        // SAFETY: designated `NSObject` initializer after ivar setup.
+        unsafe { msg_send![super(this), init] }
+    }
+}
+
 #[cfg(feature = "gui-test-control")]
 struct TestControlCommand {
     cmd: String,
@@ -194,10 +301,22 @@ impl Drop for MenuBarTestControlState {
 struct MenuBarSharedState {
     slots: MenuBarSlotState,
     clipboard: Option<ClipboardSender>,
-    /// Non-clipboard commands received on `cmd_rx` while `menuNeedsUpdate:`
-    /// forwards clipboard queries during a deep menu refresh, drained FIFO by
-    /// `RenderApp::process_commands` before reading new channel items.
+    /// Commands received on `cmd_rx` while `menuNeedsUpdate:` waits for a deep
+    /// menu refresh (it services clipboard requests only), drained in arrival
+    /// order by `RenderApp::process_commands` before reading new channel items.
     deferred_commands: VecDeque<RenderCommand>,
+    /// The AppKit menus being tracked, outermost first (GH #983 N2).
+    tracking: MenuTrackingSession,
+    /// Recompute plans that waited for an open menu, oldest first. They are
+    /// applied by `RenderApp::process_commands` once the menu has closed.
+    held_plans: VecDeque<MenuBarSyncPlan>,
+    /// Wakes the render loop when a held plan is ready to be applied, which
+    /// happens in an AppKit callback outside any winit event handler.
+    wake: Option<EventLoopProxy>,
+    /// How the last deep-fill wait ended (`filled`, `aborted`, `timeout`),
+    /// read back by the in-process test control only.
+    #[cfg(feature = "gui-test-control")]
+    last_deep_reply: Option<&'static str>,
 }
 
 /// Main-thread owner for the macOS native global menu bar bridge, stored on
@@ -241,9 +360,8 @@ impl MacosMenuBarHost {
             Rc::clone(&self.shared),
         );
         #[cfg(feature = "gui-test-control")]
-        let test_control = spawn_test_control_watcher(proxy);
-        #[cfg(not(feature = "gui-test-control"))]
-        let _ = proxy;
+        let test_control = spawn_test_control_watcher(proxy.clone());
+        self.shared.borrow_mut().wake = Some(proxy);
         self.delegate = Some(delegate);
         self.input_tx = Some(input_tx.clone());
         #[cfg(feature = "gui-test-control")]
@@ -281,10 +399,34 @@ impl MacosMenuBarHost {
         let Some(plan) = self.shared.borrow_mut().slots.apply_snapshot(&snapshot) else {
             return;
         };
+        self.apply_plan(mtm, plan);
+    }
+
+    /// Bring `[NSApp mainMenu]` to `plan` now, unless a menu is open.
+    ///
+    /// While AppKit tracks a menu the user is reading it. A recompute plan
+    /// (which empties the submenus) then waits in the tracking session, the
+    /// latest plan winning, and [`Self::apply_held_plans`] applies it once the
+    /// outermost menu has closed. A deep fill is applied at once: it is what
+    /// the user is about to see. Whenever a plan removes the displayed items,
+    /// the evaluator is told their generation (GH #983 N2).
+    fn apply_plan(&mut self, mtm: MainThreadMarker, plan: MenuBarSyncPlan) {
         let Some(delegate) = self.delegate.clone() else {
             return;
         };
-        sync_ns_main_menu(mtm, &delegate, &plan);
+        apply_menu_bar_plan(mtm, &delegate, &self.shared, plan);
+    }
+
+    /// Apply the recompute plans that waited for an open menu (GH #983 N2).
+    /// `RenderApp::process_commands` calls this before it reads new commands.
+    pub(super) fn apply_held_plans(&mut self) {
+        let plans: Vec<MenuBarSyncPlan> = self.shared.borrow_mut().held_plans.drain(..).collect();
+        let Some(mtm) = MainThreadMarker::new() else {
+            return;
+        };
+        for plan in plans {
+            self.apply_plan(mtm, plan);
+        }
     }
 
     /// Service any pending in-process macOS menu test-control commands on the
@@ -354,57 +496,15 @@ fn sync_ns_main_menu(
                 submenu.removeAllItems();
             }
         }
-        MenuBarSyncPlan::FillExistingByKey {
+        MenuBarSyncPlan::Deep {
             generation,
             frame_id,
             slots,
         } => {
-            // Structural F1 invariant: populate existing slots in place by key
-            // without shifting or retitling top-level items when slot counts
-            // already match; fall back to full reconciliation only if AppKit's
-            // mainMenu has not yet materialized the shallow slots.
-            let target_count = base_index + slots.len() as isize;
-            let matches_existing = main_menu.numberOfItems() == target_count;
-            if !matches_existing {
-                while main_menu.numberOfItems() > target_count {
-                    main_menu.removeItemAtIndex(main_menu.numberOfItems() - 1);
-                }
-            }
-            for (idx, slot) in slots.iter().enumerate() {
-                let slot_index = base_index + idx as isize;
-                let submenu = if matches_existing {
-                    main_menu
-                        .itemAtIndex(slot_index)
-                        .and_then(|item| item.submenu())
-                        .unwrap_or_else(|| {
-                            ensure_top_level_slot(
-                                mtm,
-                                delegate,
-                                &main_menu,
-                                slot_index,
-                                &slot.title,
-                            )
-                        })
-                } else {
-                    ensure_top_level_slot(mtm, delegate, &main_menu, slot_index, &slot.title)
-                };
-                submenu.removeAllItems();
-                populate_menu(
-                    mtm,
-                    &submenu,
-                    delegate,
-                    &slot.items,
-                    generation.get(),
-                    *frame_id,
-                    &slot.key,
-                );
-            }
-        }
-        MenuBarSyncPlan::RebuildDeep {
-            generation,
-            frame_id,
-            slots,
-        } => {
+            // GNU `ns_update_menubar` (`src/nsmenu.m:374-416`): every Emacs
+            // slot takes its title and items from the snapshot by index, and
+            // slots beyond it are removed. The slot state has already decided
+            // this list, so AppKit is brought to exactly it.
             let target_count = base_index + slots.len() as isize;
             while main_menu.numberOfItems() > target_count {
                 main_menu.removeItemAtIndex(main_menu.numberOfItems() - 1);
@@ -419,7 +519,7 @@ fn sync_ns_main_menu(
                     &submenu,
                     delegate,
                     &slot.items,
-                    generation.get(),
+                    *generation,
                     *frame_id,
                     &slot.key,
                 );
@@ -494,8 +594,8 @@ fn populate_menu(
     menu: &NSMenu,
     delegate: &NeomacsMenuBarDelegate,
     items: &[NativeMenuBarItem],
-    generation: u64,
-    frame_id: u64,
+    generation: MenuBarGeneration,
+    frame_id: FrameId,
     pane_key: &str,
 ) {
     for entry in items {
@@ -585,13 +685,107 @@ fn populate_menu(
     }
 }
 
-struct MenuUpdateGuard<'a>(&'a Cell<bool>);
+/// Marks `menuNeedsUpdate:` as running for the scope it guards.
+///
+/// Restores the flag's previous value rather than clearing it: the guard
+/// states "the flag is as it was", so a re-entrant call that finds the flag
+/// set returns early and can never leave it cleared behind the outer call.
+/// The identity of an `NSMenu` for the tracking session: its object address,
+/// stable for the object's life and never reused while it is alive.
+fn menu_identity(menu: &NSMenu) -> usize {
+    std::ptr::from_ref(menu) as usize
+}
+
+/// `menuWillOpen:`: from here until the matching close the bar must not
+/// change under the user (GH #983 N2).
+fn handle_menu_will_open(delegate: &NeomacsMenuBarDelegate, menu: &NSMenu) {
+    delegate
+        .ivars()
+        .shared
+        .borrow_mut()
+        .tracking
+        .menu_will_open(menu_identity(menu));
+}
+
+/// `menuDidClose:`. The outermost close hands the recompute plan that waited
+/// to the render loop's normal apply path and wakes it; no Lisp runs here.
+fn handle_menu_did_close(delegate: &NeomacsMenuBarDelegate, menu: &NSMenu) {
+    let ivars = delegate.ivars();
+    let wake = {
+        let mut shared = ivars.shared.borrow_mut();
+        match shared.tracking.menu_did_close(menu_identity(menu)) {
+            TrackingClose::OuterClosed(Some(plan)) => {
+                shared.held_plans.push_back(plan);
+                shared.wake.clone()
+            }
+            TrackingClose::OuterClosed(None) | TrackingClose::InnerClosed => None,
+            TrackingClose::Unbalanced => {
+                tracing::debug!("macOS native menu bar: menuDidClose: without a menuWillOpen:");
+                None
+            }
+        }
+    };
+    if let Some(wake) = wake {
+        let _ = wake.wake_up();
+    }
+}
+
+/// Bring `[NSApp mainMenu]` to `plan`, or hold it while a menu is open.
+fn apply_menu_bar_plan(
+    mtm: MainThreadMarker,
+    delegate: &NeomacsMenuBarDelegate,
+    shared: &Rc<RefCell<MenuBarSharedState>>,
+    plan: MenuBarSyncPlan,
+) {
+    {
+        let mut shared = shared.borrow_mut();
+        if plan.is_recompute() && shared.tracking.is_open() {
+            // The plan waits in the session; it is applied, and reported,
+            // by `apply_held_plans` once the outermost menu has closed.
+            shared.tracking.hold(plan);
+            return;
+        }
+    }
+    let discarded = shared.borrow_mut().slots.note_plan_applied(&plan);
+    sync_ns_main_menu(mtm, delegate, &plan);
+    if let Some(generation) = discarded {
+        // The same blocking send a selection uses: the evaluator must learn
+        // this, in order, before anything else is asked about those items.
+        if let Err(err) = delegate
+            .ivars()
+            .input_tx
+            .send(InputEvent::NativeMenuBarItemsDiscarded { generation })
+        {
+            tracing::debug!(
+                "macOS menu bar discard notice dropped because the input channel disconnected: {:?}",
+                err.0
+            );
+        }
+    }
+}
+
+struct MenuUpdateGuard<'a> {
+    flag: &'a Cell<bool>,
+    previous: bool,
+}
+
+impl<'a> MenuUpdateGuard<'a> {
+    fn raise(flag: &'a Cell<bool>) -> Self {
+        let previous = flag.replace(true);
+        Self { flag, previous }
+    }
+}
 
 impl Drop for MenuUpdateGuard<'_> {
     fn drop(&mut self) {
-        self.0.set(false);
+        self.flag.set(self.previous);
     }
 }
+
+/// Maximum time `menuNeedsUpdate:` waits for the Main evaluator to service a
+/// full-bar deep refresh (all top-level menus + hooks) before falling back to
+/// the last valid cached snapshot.
+const MENU_REFRESH_TIMEOUT: Duration = Duration::from_millis(150);
 
 fn handle_menu_needs_update(delegate: &NeomacsMenuBarDelegate, menu: &NSMenu) {
     let ivars = delegate.ivars();
@@ -616,8 +810,7 @@ fn handle_menu_needs_update(delegate: &NeomacsMenuBarDelegate, menu: &NSMenu) {
         return;
     }
 
-    ivars.in_menu_needs_update.set(true);
-    let _guard = MenuUpdateGuard(&ivars.in_menu_needs_update);
+    let _guard = MenuUpdateGuard::raise(&ivars.in_menu_needs_update);
     let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
     // GNU `menuNeedsUpdate:` (`src/nsmenu.m:505-511`) calls
     // `ns_update_menubar(SELECTED_FRAME(), true)`, refilling every stale
@@ -625,115 +818,92 @@ fn handle_menu_needs_update(delegate: &NeomacsMenuBarDelegate, menu: &NSMenu) {
     let sent = ivars
         .input_tx
         .try_send(InputEvent::NativeMenuBarRefreshRequest {
-            generation: generation.get(),
+            generation,
             frame_id,
             pane_key: None,
             reply_tx,
         })
         .is_ok();
 
-    if sent {
-        let deadline = Instant::now() + MENU_REFRESH_TIMEOUT;
-        let reply_result = loop {
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            if remaining.is_zero() {
-                break Err(crossbeam_channel::RecvTimeoutError::Timeout);
-            }
-            crossbeam_channel::select! {
-                recv(reply_rx) -> res => {
-                    break res.map_err(|_| crossbeam_channel::RecvTimeoutError::Disconnected);
-                }
-                recv(ivars.cmd_rx) -> cmd_res => {
-                    match cmd_res {
-                        Ok(cmd) => match cmd.classify_for_modal_wait() {
-                            ModalWaitCommand::ReplyBearing(reply_cmd) => {
-                                service_reply_bearing_during_menu_wait(ivars, reply_cmd);
-                            }
-                            ModalWaitCommand::FireAndForget(deferred) => {
-                                ivars.shared.borrow_mut().deferred_commands.push_back(deferred);
-                            }
-                        },
-                        Err(_) => {
-                            break reply_rx.recv_timeout(remaining);
-                        }
-                    }
-                }
-                default(remaining) => {
-                    break Err(crossbeam_channel::RecvTimeoutError::Timeout);
-                }
-            }
-        };
-        match reply_result {
-            Ok(fresh_snapshot) => {
-                let plan = ivars
-                    .shared
-                    .borrow_mut()
-                    .slots
-                    .apply_snapshot(&fresh_snapshot);
-                if let Some(plan) = plan {
-                    sync_ns_main_menu(mtm, delegate, &plan);
-                }
-            }
-            Err(err) => {
-                tracing::warn!(
-                    ?err,
-                    timeout_ms = MENU_REFRESH_TIMEOUT.as_millis(),
-                    "macOS native menu bar deep refresh timed out or disconnected"
-                );
-                // Evaluator busy in long Lisp beyond MENU_REFRESH_TIMEOUT:
-                // keep the last cached pane items stamped with their ORIGINAL
-                // build `(generation, frame_id, pane_key)` so stale items can
-                // never masquerade as the current generation.
-                if let Some(cached) = fallback_cached
-                    && menu.numberOfItems() == 0
-                {
-                    populate_menu(
-                        mtm,
-                        menu,
-                        delegate,
-                        &cached.items,
-                        cached.generation.get(),
-                        cached.frame_id,
-                        &cached.pane_key,
-                    );
-                }
-            }
+    if !sent {
+        return;
+    }
+    // The evaluator keeps running Lisp while this wait holds the AppKit
+    // thread, so it may need the clipboard worker (`Edit -> Paste`'s
+    // `:enable` form). Nothing else is serviced: see `wait_for_deep_fill`.
+    let mut service_clipboard = |command: ClipboardCommand| {
+        let sender = ivars.shared.borrow().clipboard.clone();
+        match sender {
+            Some(clipboard) => clipboard.submit(command),
+            None => crate::clipboard::reject_command(
+                command,
+                "clipboard service unavailable during menu refresh".to_owned(),
+            ),
+        }
+    };
+    let mut deferred = VecDeque::new();
+    let reply = wait_for_deep_fill(
+        &reply_rx,
+        &ivars.cmd_rx,
+        &mut service_clipboard,
+        &mut deferred,
+        MENU_REFRESH_TIMEOUT,
+    );
+    {
+        let mut shared = ivars.shared.borrow_mut();
+        shared.deferred_commands.extend(deferred);
+        #[cfg(feature = "gui-test-control")]
+        {
+            shared.last_deep_reply = Some(match reply {
+                DeepReply::Filled(_) => "filled",
+                DeepReply::Aborted => "aborted",
+                DeepReply::TimedOut => "timeout",
+            });
         }
     }
-}
 
-/// Service or unblock every [`ReplyBearingCommand`] received on `cmd_rx` while
-/// `menuNeedsUpdate:` awaits the evaluator's deep-fill reply (F3).
-fn service_reply_bearing_during_menu_wait(
-    ivars: &MenuBarDelegateIvars,
-    command: ReplyBearingCommand,
-) {
-    match command {
-        ReplyBearingCommand::Clipboard(clip_cmd) => {
-            let sender = ivars.shared.borrow().clipboard.clone();
-            match sender {
-                Some(clipboard) => clipboard.submit(clip_cmd),
-                None => crate::clipboard::reject_command(
-                    clip_cmd,
-                    "clipboard service unavailable during menu refresh".to_owned(),
-                ),
+    match reply {
+        DeepReply::Filled(fresh_snapshot) => {
+            let plan = ivars
+                .shared
+                .borrow_mut()
+                .slots
+                .apply_snapshot(&fresh_snapshot);
+            if let Some(plan) = plan {
+                apply_menu_bar_plan(mtm, delegate, &ivars.shared, plan);
             }
         }
-        ReplyBearingCommand::NsRunFilePanel { reply } => {
-            // A modal NSOpenPanel/NSSavePanel cannot nest inside menuNeedsUpdate:.
-            let _ = reply.send(None);
+        DeepReply::Aborted => {
+            // The evaluator left a menu-bar hook by a throw and dropped the
+            // reply without answering. The slots stay Stale, so the next
+            // `menuNeedsUpdate:` asks again; GNU likewise leaves the menu as
+            // the interrupted pass had it.
+            tracing::info!(
+                "macOS native menu bar deep refresh aborted: the evaluator threw out of a menu-bar hook"
+            );
         }
-        ReplyBearingCommand::PublishImageCacheUsage { ack } => {
-            // Unblock `image-cache-size` without re-entering RenderApp mid-AppKit callback.
-            let _ = ack.try_send(());
-        }
-        ReplyBearingCommand::CaptureDisplayDebugState { reply } => {
-            let _ = reply.send(Vec::new());
-        }
-        ReplyBearingCommand::VideoDiagnostics { reply } => {
-            let _ = reply.send(Err(
-                "video diagnostics unavailable during menu refresh".to_owned()
-            ));
+        DeepReply::TimedOut => {
+            tracing::warn!(
+                timeout_ms = MENU_REFRESH_TIMEOUT.as_millis(),
+                "macOS native menu bar deep refresh timed out"
+            );
+            // Evaluator busy in long Lisp beyond MENU_REFRESH_TIMEOUT:
+            // keep the last cached pane items stamped with their ORIGINAL
+            // build `(generation, frame_id, pane_key)` so stale items can
+            // never masquerade as the current generation.
+            if let Some(cached) = fallback_cached
+                && menu.numberOfItems() == 0
+            {
+                populate_menu(
+                    mtm,
+                    menu,
+                    delegate,
+                    &cached.items,
+                    cached.generation,
+                    cached.frame_id,
+                    &cached.pane_key,
+                );
+            }
         }
     }
 }
@@ -815,8 +985,8 @@ impl MacosMenuBarHost {
                 match self.trigger_real_menu_item(mtm, pane_title, path) {
                     Ok((generation, fid, pane_key, tag)) => serde_json::json!({
                         "ok": true,
-                        "generation": generation,
-                        "frame_id": fid,
+                        "generation": generation.get(),
+                        "frame_id": fid.0,
                         "pane_key": pane_key,
                         "tag": tag,
                     })
@@ -840,14 +1010,43 @@ impl MacosMenuBarHost {
                     .unwrap_or(0);
                 let sent = self.input_tx.as_ref().is_some_and(|tx| {
                     tx.send(InputEvent::NativeMenuBarSelection {
-                        generation,
-                        frame_id: fid,
+                        generation: MenuBarGeneration::from_test_index(generation),
+                        frame_id: FrameId(fid),
                         pane_key,
                         item_id: tag,
                     })
                     .is_ok()
                 });
                 format!(r#"{{"ok":{sent}}}"#)
+            }
+            Some("track") => {
+                let pane_title = parts.get(1).copied().unwrap_or("");
+                let item_label = parts.get(2).copied().unwrap_or("");
+                let seconds = parts
+                    .get(3)
+                    .and_then(|s| s.parse::<u64>().ok())
+                    .unwrap_or(2);
+                let scheduled = self.delegate.clone().is_some_and(|delegate| {
+                    let probe = NeomacsMenuTrackingProbe::new(
+                        mtm,
+                        delegate,
+                        pane_title.to_owned(),
+                        item_label.to_owned(),
+                        seconds,
+                    );
+                    // SAFETY: `run` takes no argument. The callout runs on the
+                    // main thread once this event handler has returned.
+                    unsafe {
+                        let _: () = msg_send![
+                            &*probe,
+                            performSelectorOnMainThread: sel!(run),
+                            withObject: Option::<&AnyObject>::None,
+                            waitUntilDone: false
+                        ];
+                    }
+                    true
+                });
+                serde_json::json!({ "ok": scheduled, "scheduled": scheduled }).to_string()
             }
             _ => r#"{"ok":false,"error":"unknown command"}"#.to_owned(),
         }
@@ -858,20 +1057,8 @@ impl MacosMenuBarHost {
         mtm: MainThreadMarker,
         pane_title: &str,
     ) -> Option<(Retained<NeomacsMenuBarDelegate>, Retained<NSMenu>)> {
-        let delegate = self.delegate.clone()?;
-        let app = NSApplication::sharedApplication(mtm);
-        let main_menu = app.mainMenu()?;
-        for idx in 1..main_menu.numberOfItems() {
-            let Some(item) = main_menu.itemAtIndex(idx) else {
-                continue;
-            };
-            if item.title().to_string() == pane_title
-                && let Some(submenu) = item.submenu()
-            {
-                return Some((delegate, submenu));
-            }
-        }
-        None
+        let submenu = top_level_submenu(mtm, pane_title)?;
+        Some((self.delegate.clone()?, submenu))
     }
 
     fn trigger_real_menu_item(
@@ -879,63 +1066,22 @@ impl MacosMenuBarHost {
         mtm: MainThreadMarker,
         pane_title: &str,
         path: &[&str],
-    ) -> Result<(u64, u64, String, u32), String> {
-        let (_delegate, mut current_menu) = self
-            .find_top_level_submenu(mtm, pane_title)
-            .ok_or_else(|| format!("pane not found: {pane_title}"))?;
-        if current_menu.numberOfItems() == 0
-            && let Some(delegate) = current_menu.delegate()
-        {
-            delegate.menuNeedsUpdate(&current_menu);
-        }
-
-        for (depth, target_label) in path.iter().enumerate() {
-            let is_leaf = depth + 1 == path.len();
-            let mut matched_idx = None;
-            for idx in 0..current_menu.numberOfItems() {
-                let Some(item) = current_menu.itemAtIndex(idx) else {
-                    continue;
-                };
-                if item.isSeparatorItem() {
-                    continue;
-                }
-                let full_title = item.title().to_string();
-                let base_title = full_title.split('\t').next().unwrap_or(&full_title);
-                if base_title == *target_label || full_title == *target_label {
-                    matched_idx = Some((idx, item));
-                    break;
-                }
-            }
-            let Some((idx, item)) = matched_idx else {
-                return Err(format!("menu item not found: {target_label}"));
-            };
-            if is_leaf {
-                let (generation, fid, pane_key, tag) = item
-                    .representedObject()
-                    .and_then(|obj| obj.downcast::<NeomacsMenuItemStamp>().ok())
-                    .map(|stamp| {
-                        let iv = stamp.ivars();
-                        (iv.generation, iv.frame_id, iv.pane_key.clone(), iv.item_id)
-                    })
-                    .unwrap_or_else(|| {
-                        (0, 0, String::new(), u32::try_from(item.tag()).unwrap_or(0))
-                    });
-                // Drive the real AppKit target/action path without TCC/CGEvent.
-                current_menu.performActionForItemAtIndex(idx);
-                return Ok((generation, fid, pane_key, tag));
-            }
-            current_menu = item
-                .submenu()
-                .ok_or_else(|| format!("expected submenu at: {target_label}"))?;
-        }
-        Err("empty menu item path".to_owned())
+    ) -> Result<(MenuBarGeneration, FrameId, String, u32), String> {
+        trigger_menu_item(mtm, pane_title, path)
     }
 
     fn inspect_json(&self, mtm: MainThreadMarker) -> String {
-        let (generation, frame_id, enabled, slot_fills) = {
+        let (generation, frame_id, enabled, slot_fills, last_deep_reply, menu_open) = {
             let s = self.shared.borrow();
             let fills: Vec<MenuSlotFill> = s.slots.slots.iter().map(|slot| slot.fill).collect();
-            (s.slots.generation, s.slots.frame_id, s.slots.enabled, fills)
+            (
+                s.slots.generation,
+                s.slots.frame_id,
+                s.slots.enabled,
+                fills,
+                s.last_deep_reply,
+                s.tracking.is_open(),
+            )
         };
         let current_panes_len = slot_fills.len();
         let app = NSApplication::sharedApplication(mtm);
@@ -989,14 +1135,244 @@ impl MacosMenuBarHost {
         serde_json::json!({
             "ok": true,
             "generation": generation.get(),
-            "frame_id": frame_id,
+            "frame_id": frame_id.0,
             "enabled": enabled,
             "current_panes_len": current_panes_len,
             "has_main_menu": has_main_menu,
             "main_menu_count": main_menu_count,
+            "last_deep_reply": last_deep_reply,
+            "menu_open": menu_open,
             "panes": panes_json,
         })
         .to_string()
+    }
+}
+
+/// The submenu of the top-level slot titled `pane_title` on `[NSApp mainMenu]`.
+#[cfg(feature = "gui-test-control")]
+fn top_level_submenu(mtm: MainThreadMarker, pane_title: &str) -> Option<Retained<NSMenu>> {
+    let main_menu = NSApplication::sharedApplication(mtm).mainMenu()?;
+    for idx in 1..main_menu.numberOfItems() {
+        let Some(item) = main_menu.itemAtIndex(idx) else {
+            continue;
+        };
+        if item.title().to_string() == pane_title
+            && let Some(submenu) = item.submenu()
+        {
+            return Some(submenu);
+        }
+    }
+    None
+}
+
+#[cfg(feature = "gui-test-control")]
+fn trigger_menu_item(
+    mtm: MainThreadMarker,
+    pane_title: &str,
+    path: &[&str],
+) -> Result<(MenuBarGeneration, FrameId, String, u32), String> {
+    let mut current_menu = top_level_submenu(mtm, pane_title)
+        .ok_or_else(|| format!("pane not found: {pane_title}"))?;
+    if current_menu.numberOfItems() == 0
+        && let Some(delegate) = current_menu.delegate()
+    {
+        delegate.menuNeedsUpdate(&current_menu);
+    }
+
+    for (depth, target_label) in path.iter().enumerate() {
+        let is_leaf = depth + 1 == path.len();
+        let mut matched_idx = None;
+        for idx in 0..current_menu.numberOfItems() {
+            let Some(item) = current_menu.itemAtIndex(idx) else {
+                continue;
+            };
+            if item.isSeparatorItem() {
+                continue;
+            }
+            let full_title = item.title().to_string();
+            let base_title = full_title.split('\t').next().unwrap_or(&full_title);
+            if base_title == *target_label || full_title == *target_label {
+                matched_idx = Some((idx, item));
+                break;
+            }
+        }
+        let Some((idx, item)) = matched_idx else {
+            return Err(format!("menu item not found: {target_label}"));
+        };
+        if is_leaf {
+            let (generation, fid, pane_key, tag) = item
+                .representedObject()
+                .and_then(|obj| obj.downcast::<NeomacsMenuItemStamp>().ok())
+                .map(|stamp| {
+                    let iv = stamp.ivars();
+                    (iv.generation, iv.frame_id, iv.pane_key.clone(), iv.item_id)
+                })
+                .unwrap_or_else(|| {
+                    (
+                        MenuBarGeneration::ZERO,
+                        FrameId(0),
+                        String::new(),
+                        u32::try_from(item.tag()).unwrap_or(0),
+                    )
+                });
+            // Drive the real AppKit target/action path without TCC/CGEvent.
+            current_menu.performActionForItemAtIndex(idx);
+            return Ok((generation, fid, pane_key, tag));
+        }
+        current_menu = item
+            .submenu()
+            .ok_or_else(|| format!("expected submenu at: {target_label}"))?;
+    }
+    Err("empty menu item path".to_owned())
+}
+
+/// N2 measurement (GH #983): start real AppKit tracking of one top-level
+/// pane's menu, cancel it from the main queue after `seconds`, and report
+/// the menu's items before and after. The caller crosses a recompute
+/// boundary from Lisp while the tracking holds the AppKit thread; then
+/// `item_label` is triggered the way a click on it would be, while the
+/// menu still shows the items the user was looking at.
+
+/// The N2 measurement (GH #983): open one top-level pane's menu under real
+/// AppKit tracking, end it after `seconds`, and report the menu's items
+/// before and after. The caller crosses a recompute boundary from Lisp while
+/// the tracking holds the AppKit thread; then `item_label` is triggered the
+/// way a click on it would be, while the menu still shows the items the user
+/// was looking at. Runs inside the probe's own run loop callout, never in a
+/// winit event handler: `probe` is the stop timer's target.
+#[cfg(feature = "gui-test-control")]
+fn tracking_probe(
+    mtm: MainThreadMarker,
+    probe: &NeomacsMenuTrackingProbe,
+    pane_title: &str,
+    item_label: &str,
+    seconds: u64,
+) -> Result<serde_json::Value, String> {
+    let menu = top_level_submenu(mtm, pane_title)
+        .ok_or_else(|| format!("pane not found: {pane_title}"))?;
+    if menu.numberOfItems() == 0
+        && let Some(delegate) = menu.delegate()
+    {
+        delegate.menuNeedsUpdate(&menu);
+    }
+    let titles = |menu: &NSMenu| -> Vec<String> {
+        (0..menu.numberOfItems())
+            .filter_map(|idx| menu.itemAtIndex(idx))
+            .map(|item| item.title().to_string())
+            .collect()
+    };
+    let before = titles(&menu);
+    // A menu's tracking loop runs the main run loop in the event-tracking
+    // mode. Main-queue blocks and default-mode timers do not run there, so
+    // the cancel is a timer added to that very mode before tracking starts.
+    // SAFETY: `probe` and `menu` are live main-thread objects, and the
+    // selector's argument type matches `stop:`'s `NSTimer` parameter.
+    let stop_timer = unsafe {
+        NSTimer::timerWithTimeInterval_target_selector_userInfo_repeats(
+            seconds as f64,
+            probe,
+            sel!(stop:),
+            Some(&menu),
+            false,
+        )
+    };
+    // SAFETY: called on the main thread; the run loop retains the timer.
+    unsafe {
+        NSRunLoop::mainRunLoop().addTimer_forMode(
+            &stop_timer,
+            &NSString::from_str("NSEventTrackingRunLoopMode"),
+        );
+    }
+    // Belt and braces: one second later a helper thread posts an Escape
+    // key event. A menu's tracking loop takes its events from the
+    // application queue whatever run loop mode it runs in, so this ends
+    // the tracking also where the timer's mode is not the one in use.
+    let escape = NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
+        NSEventType::KeyDown,
+        objc2_foundation::NSPoint::new(240.0, 200.0),
+        NSEventModifierFlags::empty(),
+        0.0,
+        0,
+        None,
+        &NSString::from_str("\x1b"),
+        &NSString::from_str("\x1b"),
+        false,
+        53,
+    );
+    if let Some(escape) = escape {
+        let app_address = Retained::as_ptr(&NSApplication::sharedApplication(mtm)) as usize;
+        let escape_address = Retained::as_ptr(&escape) as usize;
+        let worker = std::thread::Builder::new()
+            .name("macos-menu-track-escape".to_owned())
+            .spawn(move || {
+                // SAFETY: both addresses are live objects, allocated on
+                // the main thread and retained again before any use.
+                unsafe {
+                    let app = Retained::retain(app_address as *mut NSApplication);
+                    let escape = Retained::retain(escape_address as *mut NSEvent);
+                    std::thread::sleep(Duration::from_secs(seconds + 1));
+                    if let (Some(app), Some(escape)) = (app.as_ref(), escape.as_ref()) {
+                        app.postEvent_atStart(escape, false);
+                        track_debug("escape key event posted");
+                    }
+                }
+            });
+        let _ = worker;
+    }
+    if let Some(dir) = std::env::var_os("NEOMACS_MACOS_MENU_TEST_CONTROL") {
+        let _ = std::fs::write(PathBuf::from(dir).join("tracking"), "open");
+    }
+    track_debug("before popUp");
+    // Blocks in AppKit's tracking loop until the stop timer fires.
+    let shown = menu.popUpMenuPositioningItem_atLocation_inView(
+        None,
+        objc2_foundation::NSPoint::new(240.0, 200.0),
+        None,
+    );
+    track_debug("after popUp");
+    let after = titles(&menu);
+    let click = match trigger_menu_item(mtm, pane_title, &[item_label]) {
+        Ok((generation, frame_id, pane_key, tag)) => serde_json::json!({
+            "ok": true,
+            "generation": generation.get(),
+            "frame_id": frame_id.0,
+            "pane_key": pane_key,
+            "tag": tag,
+        }),
+        Err(error) => serde_json::json!({ "ok": false, "error": error }),
+    };
+    Ok(serde_json::json!({
+        "ok": true,
+        "shown": shown,
+        "tracked_seconds": seconds,
+        "before": before,
+        "after": after,
+        "unchanged_during_tracking": before == after,
+        "click": click,
+    }))
+}
+
+/// The probe callout's last step: the report goes to `track-report` beside
+/// the control channel, by a rename so a reader never sees a partial file.
+#[cfg(feature = "gui-test-control")]
+fn run_tracking_probe(mtm: MainThreadMarker, probe: &NeomacsMenuTrackingProbe) {
+    let ivars = probe.ivars();
+    let report = match tracking_probe(
+        mtm,
+        probe,
+        &ivars.pane_title,
+        &ivars.item_label,
+        ivars.seconds,
+    ) {
+        Ok(report) => report,
+        Err(err) => serde_json::json!({ "ok": false, "error": err }),
+    };
+    if let Some(dir) = std::env::var_os("NEOMACS_MACOS_MENU_TEST_CONTROL") {
+        let dir = PathBuf::from(dir);
+        let staged = dir.join("track-report.tmp");
+        if std::fs::write(&staged, report.to_string()).is_ok() {
+            let _ = std::fs::rename(&staged, dir.join("track-report"));
+        }
     }
 }
 
