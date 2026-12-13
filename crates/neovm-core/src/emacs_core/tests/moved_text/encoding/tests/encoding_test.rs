@@ -552,7 +552,8 @@ fn region_encode_into_other_buffer_keeps_previous_coding_system_in_hook() {
 #[test]
 fn region_decode_into_read_only_buffer_keeps_previous_coding_system() {
     crate::test_utils::init_test_tracing();
-    let mut eval = crate::test_utils::new_context();
+    // The form uses `generate-new-buffer` (subr.el), so it needs the loaded runtime.
+    let mut eval = crate::test_utils::runtime_startup_context();
     let got = fmt(&mut eval, REGION_DECODE_OTHER_READONLY);
     assert_eq!(got, REGION_DECODE_OTHER_READONLY_OK);
 }
