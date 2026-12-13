@@ -198,7 +198,19 @@ reads its post-set value."
   (neomacs--sync-modifier-policy))
 
 (when (eq system-type 'darwin)
-  (neomacs--setup-modifier-policy))
+  (neomacs--setup-modifier-policy)
+
+  ;; GNU `lisp/term/ns-win.el:449-456`: the Nextstep port reads user defaults
+  ;; through `ns-get-resource'.  An absent entry is the symbol `unbound',
+  ;; which is truthy.
+  (declare-function ns-get-resource "nsfns.m" (owner name))
+  (defun get-lisp-resource (arg1 arg2)
+    (let ((res (ns-get-resource arg1 arg2)))
+      (cond
+       ((not res) 'unbound)
+       ((string-equal (upcase res) "YES") t)
+       ((string-equal (upcase res) "NO")  nil)
+       (t (read res))))))
 
 (defvar x-invocation-args)
 (defvar x-command-line-resources)
@@ -301,6 +313,14 @@ DISPLAY is the name of the display Emacs should connect to."
 
   ;; Create fontsets specified in X resources "Fontset-N" (N is 0, 1, ...).
   (create-fontset-from-x-resource)
+
+  ;; GNU `lisp/term/ns-win.el:857`: the NS port shows the menu bar in the
+  ;; system menu bar, so window-system initialization turns Menu Bar mode on
+  ;; after early-init, honoring the "Menus" default.  `menu-bar-mode' then
+  ;; sets `menu-bar-lines' on every frame and rewrites an entry that
+  ;; early-init left in `default-frame-alist' (lisp/menu-bar.el:2635-2644).
+  (when (eq system-type 'darwin)
+    (menu-bar-mode (if (get-lisp-resource nil "Menus") 1 -1)))
 
   (add-hook 'suspend-hook #'neomacs-suspend-error)
   (add-hook 'window-setup-hook #'neomacs--window-setup)
