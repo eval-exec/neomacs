@@ -1295,6 +1295,19 @@ fn signal_payload_cars(sig: &SignalData, cap: Option<usize>) -> Vec<Value> {
     }
 }
 
+/// Whether this walk may call `substitute-command-keys`.
+///
+/// GNU calls it from `print_error_message` (print.c:1107-1114). That call
+/// is Lisp-visible: advice on the function runs, and a redefinition can
+/// change the text. The command-loop log is not that walk. A tracing level
+/// must not be able to run Lisp.
+enum ErrorMessageSubstitution {
+    /// The `error-message-string` walk. GNU print.c:1107-1114.
+    Substitute,
+    /// The raw `error-message` property. No function call.
+    RawProperty,
+}
+
 /// GNU `print_error_message` (print.c:1070-1166), minus the echo-area
 /// `message3` return (stream `Qt`), which is not the string or log path.
 ///
@@ -1307,6 +1320,7 @@ fn print_error_message(
     symbol: neovm_value::intern::SymId,
     items: &[Value],
     max_tail_items: Option<usize>,
+    substitution: ErrorMessageSubstitution,
     printer: &mut impl ErrorMessagePrinter,
 ) {
     let error_symbol = intern("error");
@@ -1325,22 +1339,30 @@ fn print_error_message(
             .unwrap_or(Value::NIL);
         // print.c:1107-1114. `safe_funcall` mutes a signal to nil; any other
         // failure also keeps the original property. A nil result is ignored.
-        let substitute_bound = eval
-            .obarray
-            .symbol_function_id(intern("substitute-command-keys"))
-            .is_some();
-        let substituted = if substitute_bound {
-            match eval.safe_funcall(Value::symbol("substitute-command-keys"), vec![raw_message]) {
-                Ok(value) => value,
-                Err(_) => Value::NIL,
+        // The diagnostic arm never reaches that call.
+        errmsg = match substitution {
+            ErrorMessageSubstitution::RawProperty => raw_message,
+            ErrorMessageSubstitution::Substitute => {
+                let substitute_bound = eval
+                    .obarray
+                    .symbol_function_id(intern("substitute-command-keys"))
+                    .is_some();
+                let substituted = if substitute_bound {
+                    match eval
+                        .safe_funcall(Value::symbol("substitute-command-keys"), vec![raw_message])
+                    {
+                        Ok(value) => value,
+                        Err(_) => Value::NIL,
+                    }
+                } else {
+                    Value::NIL
+                };
+                if substituted.is_nil() {
+                    raw_message
+                } else {
+                    substituted
+                }
             }
-        } else {
-            Value::NIL
-        };
-        errmsg = if substituted.is_nil() {
-            raw_message
-        } else {
-            substituted
         };
         file_error = signal_conditions_contain(
             &eval.obarray,
@@ -1390,10 +1412,12 @@ fn print_error_message(
 
 /// Bounded command-loop log line.
 ///
-/// The same `print_error_message` walk as `error-message-string`. The log
-/// passes [`BoundedErrorPrinter`] into that walk, so an 80-level shared
-/// vector stays inside the print-length and byte budget. It does not call
-/// `error-message-string` or the unbounded Lisp printer.
+/// The same `print_error_message` walk as `error-message-string`, with the
+/// raw `error-message` property. The log passes [`BoundedErrorPrinter`] into
+/// that walk, so an 80-level shared vector stays inside the print-length and
+/// byte budget. It does not call `substitute-command-keys`,
+/// `error-message-string`, or the unbounded Lisp printer: a tracing level
+/// must not run advice or allocate through Lisp.
 #[doc(hidden)]
 pub fn diagnostic_command_message(
     eval: &mut crate::emacs_core::eval::Context,
@@ -1405,7 +1429,14 @@ pub fn diagnostic_command_message(
     let mut printer = BoundedErrorPrinter {
         text: String::new(),
     };
-    print_error_message(eval, sig.symbol, &items, Some(cap), &mut printer);
+    print_error_message(
+        eval,
+        sig.symbol,
+        &items,
+        Some(cap),
+        ErrorMessageSubstitution::RawProperty,
+        &mut printer,
+    );
     printer.finish()
 }
 
@@ -1767,7 +1798,14 @@ fn error_message_string_rendered(
         }
     };
     let mut printer = LispErrorPrinter { text: None };
-    print_error_message(eval, symbol, &items, None, &mut printer);
+    print_error_message(
+        eval,
+        symbol,
+        &items,
+        None,
+        ErrorMessageSubstitution::Substitute,
+        &mut printer,
+    );
     Ok(Value::heap_string(printer.finish()))
 }
 

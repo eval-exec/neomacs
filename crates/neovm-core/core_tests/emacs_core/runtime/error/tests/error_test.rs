@@ -378,6 +378,47 @@ fn raw_condition_inheriting_minibuffer_quit_does_not_take_down_session() {
     assert!(eval.shutdown_request().is_none());
 }
 
+/// `(error "100% done")` is logged text, not `message`'s format string.
+///
+/// GNU `command-error-default-function` writes the rendered error through
+/// `print_error_message` (keyboard.c:1100). Passing that text as `message`'s
+/// format signals "Not enough arguments for format string" and leaves
+/// `*Messages*` empty.
+#[test]
+fn command_error_percent_text_is_logged_not_formatted() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = crate::test_utils::new_context();
+    let reported = eval
+        .eval_str(
+            r#"(let ((noninteractive nil))
+                 (command-error-default-function '(error "100% done") "" nil))"#,
+        )
+        .expect("a percent in the error text must not be a format string");
+    assert!(
+        reported.is_nil(),
+        "the reporter returns nil, got {reported:?}"
+    );
+    let messages_id = eval
+        .edit
+        .buffers
+        .find_buffer_by_name("*Messages*")
+        .expect("the report logs to *Messages*");
+    let message = eval
+        .edit
+        .buffers
+        .get(messages_id)
+        .expect("*Messages* live")
+        .buffer_string();
+    assert!(
+        message.contains("100% done"),
+        "GNU logs the error text; *Messages* was {message:?}"
+    );
+    assert!(
+        !message.contains("Not enough arguments"),
+        "the error text was parsed as a format string: {message:?}"
+    );
+}
+
 // ---------------------------------------------------------------------------
 // In-flight signal payload rooting (DIVERGENCES.md 161)
 // ---------------------------------------------------------------------------

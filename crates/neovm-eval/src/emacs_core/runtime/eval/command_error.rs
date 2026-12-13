@@ -125,7 +125,13 @@ impl super::Context {
         }
         let rendered = self.error_data_message(data);
         let text = format!("{context_text}{}", rendered.as_lisp_text());
-        crate::emacs_core::builtins::misc_pure::builtin_message(self, &[Value::string(text)])?;
+        // keyboard.c:1100 writes this text through `print_error_message`.
+        // `message` would treat it as a format string, so `(error "100% done")`
+        // signals "Not enough arguments for format string" and logs nothing.
+        crate::emacs_core::builtins::misc_pure::builtin_message(
+            self,
+            &[Value::string("%s"), Value::string(text)],
+        )?;
         Ok(())
     }
 
