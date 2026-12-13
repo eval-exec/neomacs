@@ -21,6 +21,14 @@ neovm-host-abi.workspace = true
 static_assertions.workspace = true
 thiserror.workspace = true
 
+[dev-dependencies]
+# The elisp compat example forwards printer text into the worker protocol.
+# `into_lisp_text` is public only with neovm-eval's test-support feature,
+# and `cargo check -p neovm-worker --all-targets` does not unify features
+# from another crate. This dev edge covers the example and the worker's
+# tests. A production build of the worker does not enable it.
+neovm-eval = { path = "../neovm-eval", default-features = false, features = ["test-support"] }
+
 [lints.rust]
 # Split-wave class guard (LEAD 11:5xZ): deny accidental self-recursion.
 unconditional_recursion = "deny"

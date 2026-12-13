@@ -146,6 +146,12 @@ neovm-value = { workspace = true, features = ["test-support"] }
 # The buffer-insert test helpers on BufferManagerView are test-support only
 # (the modification-lease seam owns production inserts).
 neovm-edit = { path = "../neovm-edit", default-features = false, features = ["test-support"] }
+# Integration tests compare printer text. `into_lisp_text` is public only
+# when neovm-eval's test-support feature is on. A per-crate
+# `--all-targets` check does not inherit that feature from another crate's
+# dev-dependency, so this edge turns it on for neomacs tests alone.
+# Production builds omit dev-dependencies and keep the extractor private.
+neovm-eval = { path = "../neovm-eval", default-features = false, features = ["test-support"] }
 neomacs-infra.workspace = true
 tempfile.workspace = true
 stacker.workspace = true
