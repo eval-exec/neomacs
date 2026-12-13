@@ -6474,6 +6474,56 @@ test-thread-fallback-heap = ["test-support"]
         &["neovm-value", "test-support"],
     );
 
+    // 9b. Direct mutation: a production `[dependencies]` edge enables
+    // `neovm-value/test-support` itself. The metadata walk flags that feature
+    // on every workspace crate, not only `neovm-eval`.
+    assert_real_cargo_reachability_rejected(
+        "production dependency mutation enabling neovm-value/test-support",
+        &[
+            (
+                "Cargo.toml",
+                r#"
+[workspace]
+resolver = "2"
+members = ["prod", "neovm-eval", "neovm-value"]
+"#,
+            ),
+            (
+                "prod/Cargo.toml",
+                r#"
+[package]
+name = "prod"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+neovm-eval = { path = "../neovm-eval" }
+neovm-value = { path = "../neovm-value", features = ["test-support"] }
+"#,
+            ),
+            ("prod/src/lib.rs", ""),
+            ("neovm-eval/Cargo.toml", EVAL_TOML),
+            ("neovm-eval/src/lib.rs", ""),
+            (
+                "neovm-value/Cargo.toml",
+                r#"
+[package]
+name = "neovm-value"
+version = "0.1.0"
+edition = "2024"
+
+[features]
+test-support = []
+"#,
+            ),
+            ("neovm-value/src/lib.rs", ""),
+        ],
+        &[],
+        false,
+        MetadataSeedMode::DefaultOnly,
+        &["neovm-value", "test-support"],
+    );
+
     // 10. Positive control: `[dev-dependencies]` enabling `neovm-eval/test-support`
     //     is permitted under resolver = "2".
     assert_real_cargo_reachability_allowed(
