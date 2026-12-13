@@ -79,3 +79,14 @@ fn test_custom_colors() {
     assert_eq!(&rgba[0..4], &fg); // bit 0 set -> green
     assert_eq!(&rgba[4..8], &bg); // bit 1 unset -> gray
 }
+
+#[test]
+fn huge_header_xbm_returns_none_without_allocating() {
+    let xbm = b"#define bad_width 4294967295\n\
+                 #define bad_height 16384\n\
+                 static unsigned char bad_bits[] = { 0x01 };\n";
+    assert_eq!(
+        decode_xbm_data(xbm, [0, 0, 0, 255], [255, 255, 255, 255]),
+        None
+    );
+}
