@@ -179,8 +179,13 @@ fn message_log_coalesce(
 /// every older line.  When the log holds fewer than MAX+1 newlines the
 /// scan hits BEG and nothing is deleted.  `FIXNATP` admits only
 /// non-negative integers; `t` and other values never trim.  GNU relies on
-/// `*Messages*` having no undo, and deletes through the same measured,
-/// hook-free path the duplicate coalescing above uses.
+/// `*Messages*` having no undo.  The `nlflag` body, including this trim,
+/// binds `inhibit-modification-hooks` (xdisp.c:12407-12413) and calls
+/// `del_range_both` with PREPARE false (xdisp.c:12458).  Both
+/// `prepare_to_modify_buffer` and `signal_after_change` return immediately
+/// under that binding (insdel.c:2167, insdel.c:2387).  The delete goes
+/// through `delete_message_log_measured`, the `SkipBeforeChange::MessageLog`
+/// owner the duplicate coalescing uses.
 ///
 /// Returns the deleted range so the caller can shift a saved point the way
 /// GNU's `oldpoint` marker does: a position inside the deleted prefix
@@ -231,7 +236,7 @@ fn trim_message_log(
     ) {
         ctx.edit
             .buffers
-            .delete_buffer_measured_region(buf_id, edit)?;
+            .delete_message_log_measured(buf_id, edit)?;
     }
     Some((bob, cut.saturating_offset_from(bob)))
 }
