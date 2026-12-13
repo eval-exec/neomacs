@@ -1395,6 +1395,17 @@ impl Context {
         }
     }
 
+    /// The value currently stored in an updatable root. `Value::NIL` when the
+    /// slot was unwound or replaced, so a caller cannot keep using a stack
+    /// copy the collector has moved away from.
+    #[doc(hidden)]
+    pub fn specpdl_root_value(&self, slot: &SpecpdlRootSlot) -> Value {
+        match self.specpdl.get(slot.index) {
+            Some(SpecBinding::GcRoot { value }) => *value,
+            _ => Value::NIL,
+        }
+    }
+
     #[doc(hidden)]
     pub(crate) fn save_eval_temp_roots(&self) -> EvalTempRootScopeState {
         EvalTempRootScopeState {

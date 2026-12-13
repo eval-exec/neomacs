@@ -386,6 +386,14 @@ pub trait EditHost {
     /// Re-point an updatable root slot at a new value.
     fn set_specpdl_root_slot(&mut self, slot: &Self::RootSlot, value: Value);
 
+    /// Read the value a moving collector wrote back into an updatable root.
+    ///
+    /// `Value` is `Copy`, so the `Value` passed to [`Self::push_specpdl_root_slot`]
+    /// is a different word from the slot. The collector updates the slot
+    /// (`SpecBinding::GcRoot` is visited by copy). Callers that use the object
+    /// after a Lisp hook must read the slot, not the word they pushed.
+    fn specpdl_root_value(&self, slot: &Self::RootSlot) -> Value;
+
     /// Remove only the GcRoot entries above `mark` (error unwinds pop
     /// roots together with the frame).
     fn restore_specpdl_roots(&mut self, mark: Self::RootMark);

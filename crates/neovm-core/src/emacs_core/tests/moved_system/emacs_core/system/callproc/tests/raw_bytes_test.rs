@@ -313,7 +313,7 @@ fn builtin_call_process_region_extracts_byte8_buffer_input_bytes() {
     assert!(eval.edit.buffers.switch_current(buffer_id));
     eval.edit
         .buffers
-        .insert_lisp_string_into_buffer(
+        .insert_lisp_string_into_buffer_for_fixture(
             buffer_id,
             &LispString::from_unibyte(vec![b'I', b':', b' ', 0xC3, 0xA9]),
         )

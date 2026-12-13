@@ -81,7 +81,7 @@ fn eval_upcase_region_preserves_raw_unibyte_bytes() {
         .buffers
         .set_buffer_multibyte_flag(buffer_id, false)
         .expect("set-buffer-multibyte should accept current buffer");
-    ev.edit.buffers.insert_lisp_string_into_buffer(
+    ev.edit.buffers.insert_lisp_string_into_buffer_for_fixture(
         buffer_id,
         &neovm_value::heap_types::LispString::from_unibyte(vec![0xFF, b'a', b'b']),
     );
@@ -104,7 +104,7 @@ fn eval_capitalize_word_preserves_raw_unibyte_bytes() {
         .buffers
         .set_buffer_multibyte_flag(buffer_id, false)
         .expect("set-buffer-multibyte should accept current buffer");
-    ev.edit.buffers.insert_lisp_string_into_buffer(
+    ev.edit.buffers.insert_lisp_string_into_buffer_for_fixture(
         buffer_id,
         &neovm_value::heap_types::LispString::from_unibyte(vec![0xFF, b'a', b'b']),
     );

@@ -4967,12 +4967,18 @@ fn signal_and_delete_file_replace_region(
         byte_range,
     )?;
     if signal_hooks {
-        neovm_edit::emacs_core::editfns::signal_before_text_change(eval, change)?;
+        let permit =
+            neovm_edit::emacs_core::editfns::signal_before_named_buffer(eval, current_id, change)?;
+        eval.edit
+            .buffers
+            .delete_measured(&permit, change.old_range())
+            .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
+    } else {
+        eval.edit
+            .buffers
+            .delete_file_replace_unhooked(current_id, change.old_range())
+            .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
     }
-    eval.edit
-        .buffers
-        .delete_buffer_measured_region(current_id, change.old_range())
-        .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
     if signal_hooks {
         neovm_edit::emacs_core::editfns::signal_after_text_change(eval, change)?;
     }
@@ -4989,28 +4995,44 @@ fn signal_and_insert_file_replace_text(
     if text.is_empty() {
         return Ok(());
     }
+    // The deletion's before-change hook may have selected another buffer.
+    // GNU's `insert_from_buffer` writes that `current_buffer` (fileio.c:4854).
+    // The unhooked arm still writes the buffer the replacement was measured in.
+    let edited = if signal_hooks {
+        eval.edit.buffers.current_buffer_id().unwrap_or(current_id)
+    } else {
+        current_id
+    };
     eval.edit
         .buffers
-        .goto_buffer_emacs_byte_pos(current_id, byte_pos)
+        .goto_buffer_emacs_byte_pos(edited, byte_pos)
         .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
     let change =
         neovm_edit::emacs_core::editfns::text_change_for_lisp_string_replacement_in_manager(
             &eval.edit.buffers,
-            current_id,
+            edited,
             EmacsByteRange::from_start_len(byte_pos, EmacsByteLen::ZERO),
             text,
         )?;
     if signal_hooks {
-        neovm_edit::emacs_core::editfns::signal_before_text_change(eval, change)?;
-    }
-    eval.edit
-        .buffers
+        let permit =
+            neovm_edit::emacs_core::editfns::signal_before_named_buffer(eval, edited, change)?;
         // GNU's `insert-file-contents' REPLACE path performs a deletion and
         // then an ordinary insertion (`insert_from_buffer`), not one atomic
         // `adjust_markers_for_replace` edit.  Markers collapsed to the insert
         // position by the deletion must therefore honor their insertion type.
-        .insert_lisp_string_into_buffer(current_id, text)
+        neovm_edit::emacs_core::editfns::ModificationLease::insert_storage(
+            &mut eval.edit.buffers,
+            &permit,
+            text,
+        )
         .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
+    } else {
+        eval.edit
+            .buffers
+            .insert_file_replace_unhooked(current_id, text)
+            .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
+    }
     if signal_hooks {
         neovm_edit::emacs_core::editfns::signal_after_text_change(eval, change)?;
     }
@@ -5223,9 +5245,17 @@ fn replace_accessible_portion_for_insert_file_contents(
             &insert_text,
             signal_hooks,
         )?;
+        // GNU `SET_PT_BOTH (temp, same_at_start)` (fileio.c:4859) runs in the
+        // buffer the replacement just wrote, which a before-change hook may
+        // have selected.
+        let edited = if signal_hooks {
+            eval.edit.buffers.current_buffer_id().unwrap_or(current_id)
+        } else {
+            current_id
+        };
         restore_point_after_file_replace(
             &mut eval.edit.buffers,
-            current_id,
+            edited,
             old_point_char,
             same_at_start_char,
             same_at_end_char,
@@ -5294,12 +5324,21 @@ fn insert_file_contents_into_current_buffer_in_state(
                 contents,
             )?;
         if signal_hooks && !contents.is_empty() {
-            neovm_edit::emacs_core::editfns::signal_before_text_change(eval, change)?;
-        }
-        eval.edit
-            .buffers
-            .insert_lisp_string_into_buffer(current_id, contents)
+            let permit = neovm_edit::emacs_core::editfns::signal_before_named_buffer(
+                eval, current_id, change,
+            )?;
+            neovm_edit::emacs_core::editfns::ModificationLease::insert_storage(
+                &mut eval.edit.buffers,
+                &permit,
+                contents,
+            )
             .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
+        } else {
+            eval.edit
+                .buffers
+                .insert_file_replace_unhooked(current_id, contents)
+                .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
+        }
         if signal_hooks && !contents.is_empty() {
             neovm_edit::emacs_core::editfns::signal_after_text_change(eval, change)?;
         }
@@ -6317,7 +6356,7 @@ fn insert_prepared_file_contents(
     }
     eval.edit
         .buffers
-        .insert_lisp_string_into_buffer(buffer, text)
+        .insert_prepared_file_storage(buffer, text)
         .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
     // Logical file after-change may be suppressed even after physical output.
     // Capture storage's byte endpoint before restoring the file insertion point.
@@ -6526,7 +6565,7 @@ fn decide_auto_coding_from_probe(
     if !old_range.is_empty() {
         eval.edit
             .buffers
-            .delete_buffer_emacs_byte_range(work_buffer, old_range)
+            .delete_code_conversion_work_bytes(work_buffer, old_range)
             .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
     }
     eval.edit
@@ -6538,7 +6577,7 @@ fn decide_auto_coding_from_probe(
     let raw = neovm_value::heap_types::LispString::from_unibyte(probe.to_vec());
     eval.edit
         .buffers
-        .insert_lisp_string_into_buffer(work_buffer, &raw)
+        .insert_code_conversion_work_lisp(work_buffer, &raw)
         .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
     let _ = eval
         .edit
@@ -6640,8 +6679,8 @@ fn delete_staged_bytes_for_auto_coding_probe_unwind(
         let _ = eval
             .edit
             .buffers
-            .with_preserved_modification_state(buffer_id, |buffers| {
-                buffers.delete_buffer_emacs_byte_range(buffer_id, delete_range)
+            .with_preserved_modification_state(buffer_id, |mut buffers| {
+                buffers.delete_auto_coding_probe(buffer_id, delete_range)
             });
     }
 }

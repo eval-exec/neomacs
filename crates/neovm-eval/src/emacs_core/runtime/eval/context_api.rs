@@ -1654,7 +1654,7 @@ impl Context {
                 // adjustment and panic ("buffer text edit position underflow").
                 // Clear first (with the flag still matching the existing
                 // content), then toggle on the now-empty buffer, then insert.
-                let _ = self.edit.buffers.replace_buffer_contents(id, "");
+                let _ = self.edit.buffers.clear_echo_area(id);
                 let buffer_is_multibyte = self
                     .edit
                     .buffers
@@ -1670,17 +1670,14 @@ impl Context {
                     .edit
                     .buffers
                     .set_buffer_multibyte_flag(id, resolved.buffer_is_multibyte);
-                let _ = self
-                    .edit
-                    .buffers
-                    .replace_buffer_contents_lisp_string(id, &resolved.text);
+                let _ = self.edit.buffers.replace_echo_area_lisp(id, &resolved.text);
                 Some(resolved.text)
             }
             None => {
                 // Clearing the message: only touch the echo buffer if it already
                 // exists; do not materialize it just to empty it.
                 let id = self.echo_area_display_buffer()?;
-                let _ = self.edit.buffers.replace_buffer_contents(id, "");
+                let _ = self.edit.buffers.clear_echo_area(id);
                 None
             }
         }

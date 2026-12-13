@@ -1368,7 +1368,7 @@ fn builtin_call_process_region_impl(
                     let _ = eval
                         .edit
                         .buffers
-                        .delete_buffer_emacs_byte_range(current_id, maybe_delete_range);
+                        .delete_call_process_region(current_id, maybe_delete_range);
                 }
                 text
             }
@@ -1417,7 +1417,7 @@ fn builtin_call_process_region_impl(
                     let _ = eval
                         .edit
                         .buffers
-                        .delete_buffer_emacs_byte_range(current_id, region);
+                        .delete_call_process_region(current_id, region);
                 }
 
                 text

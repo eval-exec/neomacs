@@ -1257,15 +1257,19 @@ fn insert_print_lisp_string_with_hooks(
         super::editfns::lisp_string_text_extent(text),
     )?;
 
-    super::editfns::signal_before_text_change(ctx, change)?;
+    let permit = super::editfns::signal_before_text_change(ctx, change)?;
     let inserted = if before_markers {
-        ctx.edit
-            .buffers
-            .insert_lisp_string_into_buffer_before_markers(buffer_id, text)
+        neovm_edit::emacs_core::editfns::ModificationLease::insert_storage_before_markers(
+            &mut ctx.edit.buffers,
+            &permit,
+            text,
+        )
     } else {
-        ctx.edit
-            .buffers
-            .insert_lisp_string_into_buffer(buffer_id, text)
+        neovm_edit::emacs_core::editfns::ModificationLease::insert_storage(
+            &mut ctx.edit.buffers,
+            &permit,
+            text,
+        )
     };
     inserted.ok_or_else(|| {
         signal(
@@ -1624,7 +1628,7 @@ fn write_terpri_output(eval: &mut super::eval::Context, target: Value) -> Result
                     vec![Value::string("Output buffer no longer exists")],
                 ));
             }
-            let _ = eval.edit.buffers.insert_into_buffer(id, "\n");
+            let _ = eval.edit.buffers.insert_print_newline(id);
             Ok(())
         }
         _other => {
@@ -2582,7 +2586,7 @@ pub(crate) fn finish_write_char_in_eval(
                     ));
                 }
                 let ls = neovm_value::heap_types::LispString::from_emacs_bytes(bytes);
-                let _ = eval.edit.buffers.insert_lisp_string_into_buffer(id, &ls);
+                let _ = eval.edit.buffers.insert_print_char(id, &ls);
             }
         }
         _other => {

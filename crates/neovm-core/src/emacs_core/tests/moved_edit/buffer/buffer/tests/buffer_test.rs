@@ -263,7 +263,7 @@ fn casify_region_records_gnu_undo_shape_when_changed() {
     let (mut mgr, id) = casify_manager_with_text("hello world");
 
     mgr.casify_replace_buffer_region_with_expansions(
-        id,
+        &neovm_edit::buffer::ModificationPermit::fixture(id),
         neovm_edit::buffer::EmacsByteRange::from_usize(0, 5),
         &LispString::from_utf8("HELLO"),
         &[],
@@ -315,7 +315,7 @@ fn casify_region_records_undo_even_when_unchanged() {
     }
 
     mgr.casify_replace_buffer_region_with_expansions(
-        id,
+        &neovm_edit::buffer::ModificationPermit::fixture(id),
         neovm_edit::buffer::EmacsByteRange::from_usize(0, 5),
         &LispString::from_utf8("HELLO"),
         &[],
@@ -3853,7 +3853,7 @@ fn run_shared_insert_policy_script(kind: BufferTextBackendKind) -> SharedInsertP
 
     mgr.goto_buffer_emacs_byte_pos(base_id, neovm_edit::buffer::EmacsBytePos::new(insert_pos))
         .expect("base insert point");
-    mgr.insert_lisp_string_into_buffer(base_id, &insert)
+    mgr.insert_lisp_string_into_buffer_for_fixture(base_id, &insert)
         .expect("normal insert");
 
     let before_markers_pos = buffer_byte_pos_for_char(&mgr, base_id, 3);
@@ -3862,7 +3862,7 @@ fn run_shared_insert_policy_script(kind: BufferTextBackendKind) -> SharedInsertP
         neovm_edit::buffer::EmacsBytePos::new(before_markers_pos),
     )
     .expect("before-markers insert point");
-    mgr.insert_lisp_string_into_buffer_before_markers(base_id, &before_markers_insert)
+    mgr.insert_lisp_string_into_buffer_before_markers_for_fixture(base_id, &before_markers_insert)
         .expect("before-markers insert");
 
     let replace_start = buffer_byte_pos_for_char(&mgr, indirect_id, 1);

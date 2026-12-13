@@ -85,6 +85,7 @@ fn erase_buffer_widens_before_deleting_current_contents() {
         buf.goto_emacs_byte_pos(neovm_edit::buffer::EmacsBytePos::new(4));
     }
 
+    let permit = neovm_edit::buffer::ModificationPermit::fixture(current);
     let result = erase_buffer_impl(
         crate::emacs_core::eval::VariableView::canonical(
             neovm_value::symbol::CanonicalAccess::TEST,
@@ -92,6 +93,7 @@ fn erase_buffer_widens_before_deleting_current_contents() {
         ),
         &dynamic,
         &mut buffers,
+        Some(&permit),
         vec![],
     );
     assert!(result.as_ref().is_ok_and(|v| v.is_nil()));

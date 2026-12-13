@@ -4322,10 +4322,12 @@ pub fn builtin_treesit_parse_string(
     // caller's buffer again BEFORE creating the parser (treesit.c:2874-2879),
     // so a failing parser creation leaves the caller's buffer current. The
     // insertion here names its buffer, so nothing needs selecting at all.
+    // The scratch buffer was created with hook inhibition. The insert is that
+    // decision's continuation, not a second before-change.
     let _ = eval
         .edit
         .buffers
-        .insert_lisp_string_into_buffer(buffer_id, text);
+        .insert_hook_inhibited_lisp(buffer_id, text);
     let parser = builtin_treesit_parser_create(
         eval,
         vec![

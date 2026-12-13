@@ -231,7 +231,7 @@ pub(crate) fn builtin_replace_region_contents(
     // `inhibit-modification-hooks` while issuing the per-run replacements.
     let new_extent = crate::emacs_core::editfns::lisp_string_text_extent(&source_string);
     let change = TextChange::new(old_range, new_extent);
-    crate::emacs_core::editfns::signal_before_text_change(eval, change)?;
+    let permit = crate::emacs_core::editfns::signal_before_text_change(eval, change)?;
 
     // GNU computes every run as `min_a + i` in characters before the
     // callbacks ran, and `replace_range` clamps each one to BEGV..ZV of the
@@ -282,7 +282,7 @@ pub(crate) fn builtin_replace_region_contents(
             buffer_insert_piece_from_string(replacement, target_multibyte)?.into_replacement_text();
         eval.edit
             .buffers
-            .replace_buffer_measured_region_lisp_string(target, del_range, &replacement)
+            .replace_measured(&permit, del_range, &replacement)
             .ok_or_else(|| signal("error", vec![Value::string("Selecting deleted buffer")]))?;
     }
 
@@ -527,8 +527,11 @@ pub(crate) fn builtin_set_buffer_multibyte(
             let new_char = lisp_string_byte_to_char(&new_storage, boundary);
             TextPositionAnchor::new(CharPos0::new(new_char), EmacsBytePos::new(boundary))
         });
-        buffer.replace_lisp_string_with_text_props(&new_storage, new_props);
     }
+    eval.edit
+        .buffers
+        .replace_multibyte_conversion_storage(current_id, &new_storage, new_props)
+        .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
 
     // Set the multibyte flag BEFORE remapping positions. GNU does
     // `bset_enable_multibyte_characters` first ("so that chars_in_text asks the

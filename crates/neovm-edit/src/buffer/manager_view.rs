@@ -244,10 +244,30 @@ impl<'a> BufferManagerMut<'a> {
     }
 
     #[inline]
+    pub fn replace_contents(
+        &mut self,
+        permit: &super::ModificationPermit,
+        text: &str,
+    ) -> Option<()> {
+        self.manager.replace_contents(permit, text)
+    }
+
+    #[inline]
+    pub fn replace_contents_lisp(
+        &mut self,
+        permit: &super::ModificationPermit,
+        text: &LispString,
+    ) -> Option<()> {
+        self.manager.replace_contents_lisp(permit, text)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    #[inline]
     pub fn replace_buffer_contents(&mut self, id: BufferId, text: &str) -> Option<()> {
         self.manager.replace_buffer_contents(id, text)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     #[inline]
     pub fn replace_buffer_contents_lisp_string(
         &mut self,
@@ -534,34 +554,111 @@ impl<'a> BufferManagerMut<'a> {
     }
 
     #[inline]
+    pub fn insert_text(&mut self, permit: &super::ModificationPermit, text: &str) -> Option<()> {
+        self.manager.insert_text(permit, text)
+    }
+
+    #[inline]
+    pub(crate) fn insert_lisp_string_into_buffer(
+        &mut self,
+        permit: &super::ModificationPermit,
+        text: &LispString,
+    ) -> Option<()> {
+        self.manager.insert_lisp_string_into_buffer(permit, text)
+    }
+
+    #[inline]
+    pub fn insert_text_before_markers(
+        &mut self,
+        permit: &super::ModificationPermit,
+        text: &str,
+    ) -> Option<()> {
+        self.manager.insert_text_before_markers(permit, text)
+    }
+
+    #[inline]
+    pub(crate) fn insert_lisp_string_into_buffer_before_markers(
+        &mut self,
+        permit: &super::ModificationPermit,
+        text: &LispString,
+    ) -> Option<()> {
+        self.manager
+            .insert_lisp_string_into_buffer_before_markers(permit, text)
+    }
+
+    #[inline]
+    pub fn delete_emacs_bytes(
+        &mut self,
+        permit: &super::ModificationPermit,
+        byte_range: EmacsByteRange,
+    ) -> Option<()> {
+        self.manager.delete_emacs_bytes(permit, byte_range)
+    }
+
+    #[inline]
+    pub fn delete_measured(
+        &mut self,
+        permit: &super::ModificationPermit,
+        range: TextEditRange,
+    ) -> Option<()> {
+        self.manager.delete_measured(permit, range)
+    }
+
+    #[inline]
+    pub fn replace_emacs_bytes(
+        &mut self,
+        permit: &super::ModificationPermit,
+        byte_range: EmacsByteRange,
+        text: &LispString,
+    ) -> Option<()> {
+        self.manager.replace_emacs_bytes(permit, byte_range, text)
+    }
+
+    #[inline]
+    pub fn replace_measured(
+        &mut self,
+        permit: &super::ModificationPermit,
+        range: TextEditRange,
+        text: &LispString,
+    ) -> Option<TextExtent> {
+        self.manager.replace_measured(permit, range, text)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    #[inline]
     pub fn insert_into_buffer(&mut self, id: BufferId, text: &str) -> Option<()> {
         self.manager.insert_into_buffer(id, text)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     #[inline]
-    pub fn insert_lisp_string_into_buffer(
-        &mut self,
-        id: BufferId,
-        text: &LispString,
-    ) -> Option<()> {
-        self.manager.insert_lisp_string_into_buffer(id, text)
-    }
-
-    #[inline]
-    pub fn insert_into_buffer_before_markers(&mut self, id: BufferId, text: &str) -> Option<()> {
-        self.manager.insert_into_buffer_before_markers(id, text)
-    }
-
-    #[inline]
-    pub fn insert_lisp_string_into_buffer_before_markers(
+    pub fn insert_lisp_string_into_buffer_for_fixture(
         &mut self,
         id: BufferId,
         text: &LispString,
     ) -> Option<()> {
         self.manager
-            .insert_lisp_string_into_buffer_before_markers(id, text)
+            .insert_lisp_string_into_buffer_for_fixture(id, text)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    #[inline]
+    pub fn insert_into_buffer_before_markers(&mut self, id: BufferId, text: &str) -> Option<()> {
+        self.manager.insert_into_buffer_before_markers(id, text)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    #[inline]
+    pub fn insert_lisp_string_into_buffer_before_markers_for_fixture(
+        &mut self,
+        id: BufferId,
+        text: &LispString,
+    ) -> Option<()> {
+        self.manager
+            .insert_lisp_string_into_buffer_before_markers_for_fixture(id, text)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
     #[inline]
     pub fn delete_buffer_emacs_byte_range(
         &mut self,
@@ -571,6 +668,7 @@ impl<'a> BufferManagerMut<'a> {
         self.manager.delete_buffer_emacs_byte_range(id, byte_range)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     #[inline]
     pub fn delete_buffer_measured_region(
         &mut self,
@@ -580,6 +678,7 @@ impl<'a> BufferManagerMut<'a> {
         self.manager.delete_buffer_measured_region(id, range)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     #[inline]
     pub fn replace_buffer_emacs_byte_range_lisp_string(
         &mut self,
@@ -591,6 +690,7 @@ impl<'a> BufferManagerMut<'a> {
             .replace_buffer_emacs_byte_range_lisp_string(id, byte_range, text)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     #[inline]
     pub fn replace_buffer_measured_region_lisp_string(
         &mut self,
@@ -606,7 +706,7 @@ impl<'a> BufferManagerMut<'a> {
     #[inline]
     pub fn casify_replace_buffer_region_with_expansions(
         &mut self,
-        id: BufferId,
+        permit: &super::ModificationPermit,
         byte_range: EmacsByteRange,
         text: &LispString,
         expansions: &[CasifyExpansion],
@@ -614,7 +714,7 @@ impl<'a> BufferManagerMut<'a> {
         properties: &CasingPropertyMode<'_>,
     ) -> Result<(), Flow> {
         self.manager.casify_replace_buffer_region_with_expansions(
-            id,
+            permit,
             byte_range,
             text,
             expansions,
@@ -642,12 +742,12 @@ impl<'a> BufferManagerMut<'a> {
     #[inline]
     pub fn transpose_buffer_regions(
         &mut self,
-        id: BufferId,
+        permit: &super::ModificationPermit,
         transposition: TextTransposition,
         anchor_policy: TranspositionAnchorPolicy,
     ) -> Option<()> {
         self.manager
-            .transpose_buffer_regions(id, transposition, anchor_policy)
+            .transpose_buffer_regions(permit, transposition, anchor_policy)
     }
 
     #[inline]
@@ -679,17 +779,7 @@ impl<'a> BufferManagerMut<'a> {
 
     #[inline]
     pub fn clear_buffer_text_and_reset_point(&mut self, id: BufferId) -> Option<()> {
-        let buf = self.manager.get_mut(id)?;
-        buf.widen();
-        let len = buf.total_emacs_byte_len().get();
-        if len > 0 {
-            buf.delete_emacs_byte_range(EmacsByteRange::new(
-                EmacsBytePos::ZERO,
-                EmacsBytePos::new(len),
-            ));
-        }
-        buf.goto_emacs_byte_pos(EmacsBytePos::ZERO);
-        Some(())
+        super::permit::skip_owners::buffer_reset::clear(self.manager, id)
     }
 
     #[inline]

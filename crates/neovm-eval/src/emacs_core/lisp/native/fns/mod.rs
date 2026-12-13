@@ -433,12 +433,12 @@ fn checked_buffer_hash_lisp_region(
 
 pub(crate) fn replace_buffer_region_lisp_string_in_manager(
     buffers: &mut BufferManager,
-    buffer_id: neovm_edit::buffer::BufferId,
+    permit: &neovm_edit::buffer::ModificationPermit,
     range: TextEditRange,
     replacement: &neovm_value::heap_types::LispString,
 ) -> Result<(), Flow> {
     buffers
-        .replace_buffer_measured_region_lisp_string(buffer_id, range, replacement)
+        .replace_measured(permit, range, replacement)
         .ok_or_else(|| signal("error", vec![Value::string("Selecting deleted buffer")]))?;
     Ok(())
 }

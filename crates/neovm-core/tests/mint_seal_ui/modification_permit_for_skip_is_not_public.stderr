@@ -1,0 +1,13 @@
+error[E0624]: associated function `for_skip` is private
+ --> tests/mint_seal_ui/modification_permit_for_skip_is_not_public.rs:4:53
+  |
+4 |       let _ = neovm_edit::buffer::ModificationPermit::for_skip;
+  |                                                       ^^^^^^^^ private associated function
+  |
+ ::: $WORKSPACE/crates/neovm-edit/src/buffer/permit.rs
+  |
+  | /         pub(in crate::buffer) fn for_skip(
+  | |             buffer_id: BufferId,
+  | |             reason: super::SkipBeforeChange,
+  | |         ) -> Self {
+  | |_________________- private associated function defined here

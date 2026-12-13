@@ -263,7 +263,7 @@ pub(crate) fn erase_expired_minibuffer_buffer_in_state(
     // survived teardown and kept the mini-window measuring as multi-line. Delete
     // the overlays here so the expired buffer is fully reset (text + overlays).
     let _ = buffers.delete_all_buffer_overlays(minibuf_id);
-    let _ = buffers.replace_buffer_contents(minibuf_id, "");
+    let _ = buffers.clear_minibuffer_contents(minibuf_id);
 }
 
 /// Erase the expired minibuffer, run inactive mode, then restore the window.
@@ -416,7 +416,7 @@ pub(crate) fn find_or_create_minibuffer_buffer_in_state(
             // here on the reuse branch: even if a teardown was skipped, the
             // buffer starts clean.
             let _ = eval.edit.buffers.delete_all_buffer_overlays(existing);
-            let _ = eval.edit.buffers.replace_buffer_contents(existing, "");
+            let _ = eval.edit.buffers.clear_minibuffer_contents(existing);
             existing
         }
         None => eval.edit.buffers.create_buffer(&minibuf_name),

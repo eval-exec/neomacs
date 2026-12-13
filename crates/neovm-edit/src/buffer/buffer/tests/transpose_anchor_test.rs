@@ -135,8 +135,9 @@ fn transpose_indirect_point_restores_full_text_anchor_outside_accessible_region(
                         CharRange::from_usize(0, 2),
                         CharRange::from_usize(4, 6),
                     );
+                let permit = crate::buffer::ModificationPermit::fixture(base);
                 manager
-                    .transpose_buffer_regions(base, transposition, policy)
+                    .transpose_buffer_regions(&permit, transposition, policy)
                     .unwrap();
                 let (expected_point, expected_begv) = match policy {
                     FollowText => (TextPositionAnchor::from_usize(1, 1), moved_begv),

@@ -151,7 +151,7 @@ impl CodeConversionWorkspace {
         text: &LispString,
     ) {
         buffers
-            .replace_buffer_contents_lisp_string(lease.buffer_id(), text)
+            .replace_code_conversion_work_lisp(lease.buffer_id(), text)
             .expect("an active code-conversion lease owns a live buffer");
     }
 }
@@ -168,7 +168,7 @@ fn prepare_work_buffer(
         work.set_undo_list(Value::T);
     }
     buffers
-        .replace_buffer_contents(buffer, "")
+        .clear_code_conversion_work(buffer)
         .expect("newly acquired code-conversion buffer must be live");
     buffers
         .set_buffer_multibyte_flag(buffer, multibyte)

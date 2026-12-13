@@ -83,9 +83,13 @@ fn casify_replace_current_buffer_region(
     )?;
     // GNU modify_text precedes prepare_casing_context (casefiddle.c:540-541).
     // A before-change hook can change text, encoding, syntax and case tables.
-    super::editfns::signal_before_text_change(eval, before)?;
-    let (buffer_id, byte_range, text) = {
-        let buf = eval.edit.buffers.current_buffer().ok_or_else(|| {
+    let permit = super::editfns::signal_before_text_change(eval, before)?;
+    // The permit names the buffer current after before-change. GNU
+    // `upcase-region` then cases that buffer (casefiddle.c, via
+    // `prepare_to_modify_buffer` and the following edit of `current_buffer`).
+    let buffer_id = permit.buffer_id();
+    let (byte_range, text) = {
+        let buf = eval.edit.buffers.get(buffer_id).ok_or_else(|| {
             signal(
                 LispCondition::Error,
                 vec![Value::string("No current buffer")],
@@ -115,7 +119,6 @@ fn casify_replace_current_buffer_region(
         }
         let byte_range = buf.edit_range_for_char_range(chars).byte_range();
         (
-            buf.id(),
             byte_range,
             buf.buffer_substring_lisp_string_range(byte_range),
         )
@@ -156,7 +159,7 @@ fn casify_replace_current_buffer_region(
     let properties =
         crate::buffer::text_props::CasingPropertyMode::from_controls(obarray, controls);
     buffers.casify_replace_buffer_region_with_expansions(
-        buffer_id,
+        &permit,
         byte_range,
         replacement.text(),
         replacement.expansions(),

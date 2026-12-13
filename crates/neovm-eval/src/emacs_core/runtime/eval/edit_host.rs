@@ -455,6 +455,10 @@ impl EditHost for Context {
         Context::set_specpdl_root_slot(self, slot, value)
     }
 
+    fn specpdl_root_value(&self, slot: &Self::RootSlot) -> Value {
+        Context::specpdl_root_value(self, slot)
+    }
+
     fn restore_specpdl_roots(&mut self, mark: Self::RootMark) {
         Context::restore_specpdl_roots(self, mark)
     }

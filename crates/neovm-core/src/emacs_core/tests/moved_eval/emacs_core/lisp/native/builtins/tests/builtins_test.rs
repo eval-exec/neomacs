@@ -4043,7 +4043,7 @@ fn replace_buffer_contents_preserves_unibyte_raw_bytes() {
     }
     eval.edit
         .buffers
-        .insert_lisp_string_into_buffer(
+        .insert_lisp_string_into_buffer_for_fixture(
             source_id,
             &neovm_value::heap_types::LispString::from_unibyte(vec![0xFF]),
         )
@@ -4101,14 +4101,14 @@ fn buffer_swap_text_preserves_unibyte_raw_bytes() {
 
     eval.edit
         .buffers
-        .insert_lisp_string_into_buffer(
+        .insert_lisp_string_into_buffer_for_fixture(
             first_id,
             &neovm_value::heap_types::LispString::from_unibyte(vec![0xFE]),
         )
         .expect("first raw insert should succeed");
     eval.edit
         .buffers
-        .insert_lisp_string_into_buffer(
+        .insert_lisp_string_into_buffer_for_fixture(
             second_id,
             &neovm_value::heap_types::LispString::from_unibyte(vec![0xFF]),
         )
