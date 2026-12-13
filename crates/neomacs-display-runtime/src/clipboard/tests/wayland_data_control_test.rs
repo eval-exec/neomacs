@@ -26,3 +26,80 @@ fn stalled_selection_owner_times_out() {
     assert!(started.elapsed() < Duration::from_secs(2));
     drop(writer);
 }
+
+#[test]
+fn stalled_registry_handshake_times_out_at_deadline() {
+    use std::os::unix::net::UnixStream;
+    let (client, _server) = UnixStream::pair().expect("socketpair");
+    let connection = Connection::from_socket(client).expect("connection");
+    let started = Instant::now();
+    let result =
+        DataControlReader::connect_connection(connection, started + Duration::from_millis(50));
+    assert!(matches!(result, Err(ConnectError::TimedOut)));
+    assert!(started.elapsed() < Duration::from_secs(2));
+}
+
+#[test]
+fn registry_handshake_honors_absolute_deadline_across_eintr() {
+    use std::os::unix::net::UnixStream;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static SIG_HITS: AtomicUsize = AtomicUsize::new(0);
+    extern "C" fn handle_sigusr1(_sig: libc::c_int) {
+        SIG_HITS.fetch_add(1, Ordering::Relaxed);
+    }
+
+    struct SigUsr1Guard(libc::sigaction);
+    impl Drop for SigUsr1Guard {
+        fn drop(&mut self) {
+            // SAFETY: restores the previous SIGUSR1 disposition saved by sigaction.
+            unsafe {
+                libc::sigaction(libc::SIGUSR1, &self.0, std::ptr::null_mut());
+            }
+        }
+    }
+
+    SIG_HITS.store(0, Ordering::Relaxed);
+    let mut prev: libc::sigaction = unsafe { std::mem::zeroed() };
+    let mut action: libc::sigaction = unsafe { std::mem::zeroed() };
+    action.sa_sigaction = handle_sigusr1 as *const () as libc::sighandler_t;
+    action.sa_flags = 0; // Omit SA_RESTART so poll() returns EINTR.
+    // SAFETY: valid async-signal-safe handler (only AtomicUsize::fetch_add).
+    assert_eq!(
+        unsafe { libc::sigaction(libc::SIGUSR1, &action, &mut prev) },
+        0
+    );
+    let _guard = SigUsr1Guard(prev);
+
+    // SAFETY: pthread_self returns the current thread handle, kept alive until
+    // the helper joins below.
+    let target = unsafe { libc::pthread_self() };
+    let (client, _server) = UnixStream::pair().expect("socketpair");
+    let connection = Connection::from_socket(client).expect("connection");
+    let kicker = std::thread::spawn(move || {
+        for _ in 0..2 {
+            std::thread::sleep(Duration::from_millis(20));
+            // SAFETY: target is the test thread blocked in connect_connection
+            // and joins this thread before returning.
+            unsafe {
+                libc::pthread_kill(target, libc::SIGUSR1);
+            }
+        }
+    });
+
+    let started = Instant::now();
+    let result =
+        DataControlReader::connect_connection(connection, started + Duration::from_millis(90));
+    let elapsed = started.elapsed();
+    kicker.join().expect("join signal kicker");
+
+    assert!(matches!(result, Err(ConnectError::TimedOut)));
+    assert!(
+        SIG_HITS.load(Ordering::Relaxed) >= 1,
+        "expected at least one SIGUSR1 delivery to exercise EINTR"
+    );
+    assert!(
+        elapsed >= Duration::from_millis(75) && elapsed < Duration::from_secs(2),
+        "EINTR must neither abort early nor reset the deadline: elapsed={elapsed:?}"
+    );
+}
