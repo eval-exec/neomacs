@@ -25,9 +25,9 @@ fn walk_reads_the_live_cdr_after_each_callback() {
     )
     .expect("chain");
     let functions = eval.eval_str("chain").expect("chain value");
-    let mut record = false;
+    let mut record = super::RecordPolicy::SelectionOnly;
     super::walk(&mut eval, &mut record, functions, Value::fixnum(1)).expect("walk");
-    assert!(record);
+    assert_eq!(record, super::RecordPolicy::FramesAndSelection);
     assert!(eval.eval_str("(equal log '(c a))").expect("log").is_t());
 }
 
@@ -42,11 +42,11 @@ fn walk_started_while_dying_calls_nothing() {
     .expect("chain");
     let functions = eval.eval_str("chain").expect("chain value");
     eval.shutdown_phase = ShutdownPhase::Dying;
-    let mut record = false;
+    let mut record = super::RecordPolicy::SelectionOnly;
     let result =
         super::walk(&mut eval, &mut record, functions, Value::fixnum(1)).expect("dying walk");
     assert!(result.is_nil());
-    assert!(!record);
+    assert_eq!(record, super::RecordPolicy::SelectionOnly);
     assert!(eval.eval_str("ran").expect("ran").is_nil());
 }
 
