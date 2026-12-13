@@ -24,21 +24,12 @@ fn callback_and_active_guard_restore_during_rust_unwind() {
         observed.set(true)
     }));
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let pass_id = eval.begin_redisplay_transaction_pass();
-        let binding_count = eval.specpdl.len();
-        let restrictions = eval.edit.buffers.reset_outermost_restrictions();
-        let callback = eval.redisplay_fn.take();
-        eval.set_redisplay_callback_in_progress(true);
-        let _guard = RedisplayTransaction {
-            eval: &mut eval,
-            pass_id,
-            callback_active: true,
-            restrictions: Some(restrictions),
-            callback,
-            preparation: None,
-            binding_count,
-        };
-        panic!("simulated frontend unwind");
+        let _ = eval.with_redisplay_transaction(|tx| {
+            tx.callback = tx.eval.redisplay_fn.take();
+            tx.eval.set_redisplay_callback_in_progress(true);
+            tx.callback_active = true;
+            panic!("simulated frontend unwind");
+        });
     }));
     assert!(outcome.is_err());
     assert!(!eval.gnu_redisplay_hooks.active.is_active());
@@ -453,4 +444,374 @@ fn buffer_window_count_fast_path_handles_regular_and_indirect_buffers() {
         eval.frames.buffer_window_count(&eval.edit.buffers, hidden),
         0
     );
+}
+
+/// Regression (Census G4 #4): `RedisplayTransaction::finish` must propagate a
+/// cleanup signal from a specpdl binding pushed during the pass instead of
+/// swallowing it in `Drop`.
+#[test]
+fn redisplay_transaction_propagates_cleanup_signal_instead_of_swallowing_in_drop() {
+    let mut eval = Context::new(crate::test_utils::unit_runtime());
+    eval.setup_thread_locals();
+    eval.eval_str(
+        "(progn
+           (defvar rt-cleanup-var 'outer)
+           (add-variable-watcher
+            'rt-cleanup-var
+            (lambda (_sym _newval op _where)
+              (if (eq op 'unlet)
+                  (signal 'error '(\"rt-cleanup-boom\")))))
+           t)",
+    )
+    .expect("setup watcher");
+    let sym = neovm_value::intern::intern("rt-cleanup-var");
+    let depth = eval.specpdl.len();
+    let flow = eval
+        .with_redisplay_transaction(|tx| {
+            tx.eval.try_specbind(sym, Value::symbol("inner"))?;
+            Ok(Value::NIL)
+        })
+        .expect_err("cleanup watcher signal must propagate out of with_redisplay_transaction");
+    let sig = flow.as_signal().expect("expected signal flow");
+    assert_eq!(sig.symbol, neovm_value::intern::intern("error"));
+    assert_eq!(sig.data, vec![Value::string("rt-cleanup-boom")]);
+    assert_eq!(eval.specpdl.len(), depth);
+    assert!(!eval.gnu_redisplay_hooks.active.is_active());
+    assert_eq!(crate::emacs_core::eval::specpdl_guard_drop_leak_count(), 0);
+}
+
+/// Closure-scoped contract (GNU `src/eval.c:1423-1460, 3940-3964`):
+/// `with_redisplay_transaction` runs `unwind-protect` + variable watcher on
+/// both `Err(throw)` and `Err(signal)`, preserves the original flow unless
+/// cleanup signals, and keeps `Drop` storage-only on panic.
+#[test]
+fn redisplay_transaction_runs_unwind_protect_and_watcher_on_throw_signal_and_cleanup_precedence() {
+    let mut eval = Context::new(crate::test_utils::unit_runtime());
+    eval.setup_thread_locals();
+    eval.eval_str(
+        "(progn
+           (defvar rt-scope-var 'outer)
+           (setq rt-scope-log nil)
+           (setq rt-cleanup-signal nil)
+           (fset 'rt-scope-cleanup
+                 (lambda ()
+                   (setq rt-scope-log (cons 'unwind-protect rt-scope-log))
+                   (if rt-cleanup-signal
+                       (signal 'error '(\"rt-cleanup-wins\")))))
+           (add-variable-watcher
+            'rt-scope-var
+            (lambda (_sym _newval op _where)
+              (if (eq op 'unlet)
+                  (setq rt-scope-log (cons 'watcher-unlet rt-scope-log)))))
+           t)",
+    )
+    .expect("setup");
+    let sym = neovm_value::intern::intern("rt-scope-var");
+    let depth = eval.specpdl.len();
+
+    // Err(throw)
+    let err_throw = eval
+        .with_redisplay_transaction(|tx| {
+            tx.eval.try_specbind(sym, Value::symbol("inner"))?;
+            let forms = Value::list(vec![Value::list(vec![Value::symbol("rt-scope-cleanup")])]);
+            let lexenv = tx.eval.lexenv;
+            tx.eval.push_specpdl_with(|| SpecBinding::UnwindProtect {
+                forms,
+                lexenv,
+                eval_depth: None,
+            });
+            Err(Flow::throw(Value::symbol("rt-tag"), Value::fixnum(7)))
+        })
+        .expect_err("throw must propagate");
+    let thrown = err_throw.as_throw().expect("expected throw");
+    assert_eq!(thrown.tag, Value::symbol("rt-tag"));
+    assert_eq!(thrown.value, Value::fixnum(7));
+    assert_eq!(
+        eval.eval_str("(nreverse rt-scope-log)").expect("log"),
+        Value::list(vec![
+            Value::symbol("unwind-protect"),
+            Value::symbol("watcher-unlet")
+        ])
+    );
+    assert_eq!(eval.specpdl.len(), depth);
+
+    // Err(signal)
+    eval.eval_str("(setq rt-scope-log nil)").expect("reset");
+    let err_sig = eval
+        .with_redisplay_transaction(|tx| {
+            tx.eval.try_specbind(sym, Value::symbol("inner"))?;
+            let forms = Value::list(vec![Value::list(vec![Value::symbol("rt-scope-cleanup")])]);
+            let lexenv = tx.eval.lexenv;
+            tx.eval.push_specpdl_with(|| SpecBinding::UnwindProtect {
+                forms,
+                lexenv,
+                eval_depth: None,
+            });
+            Err(neovm_value::error::signal(
+                neovm_value::error::LispCondition::Error,
+                vec![Value::string("rt-body-sig")],
+            ))
+        })
+        .expect_err("signal must propagate");
+    assert_eq!(
+        err_sig.as_signal().expect("signal").data,
+        vec![Value::string("rt-body-sig")]
+    );
+    assert_eq!(
+        eval.eval_str("(nreverse rt-scope-log)").expect("log"),
+        Value::list(vec![
+            Value::symbol("unwind-protect"),
+            Value::symbol("watcher-unlet")
+        ])
+    );
+    assert_eq!(eval.specpdl.len(), depth);
+
+    // Cleanup signal supersedes Err(throw) and Err(signal)
+    eval.eval_str("(setq rt-cleanup-signal t)").expect("arm");
+    for body_flow in [
+        Flow::throw(Value::symbol("rt-tag"), Value::fixnum(8)),
+        neovm_value::error::signal(
+            neovm_value::error::LispCondition::Error,
+            vec![Value::string("rt-body-sig")],
+        ),
+    ] {
+        let mut slot = Some(body_flow);
+        eval.eval_str("(setq rt-scope-log nil)").expect("reset");
+        let winning = eval
+            .with_redisplay_transaction(|tx| {
+                tx.eval.try_specbind(sym, Value::symbol("inner"))?;
+                let forms = Value::list(vec![Value::list(vec![Value::symbol("rt-scope-cleanup")])]);
+                let lexenv = tx.eval.lexenv;
+                tx.eval.push_specpdl_with(|| SpecBinding::UnwindProtect {
+                    forms,
+                    lexenv,
+                    eval_depth: None,
+                });
+                Err(slot.take().expect("flow"))
+            })
+            .expect_err("cleanup signal must propagate");
+        assert_eq!(
+            winning.as_signal().expect("cleanup wins").data,
+            vec![Value::string("rt-cleanup-wins")]
+        );
+        assert_eq!(eval.specpdl.len(), depth);
+    }
+
+    assert!(!eval.gnu_redisplay_hooks.active.is_active());
+    assert_eq!(crate::emacs_core::eval::specpdl_guard_drop_leak_count(), 0);
+}
+
+/// Regression (Census G4 #3): a Rust panic inside `MiniDisplaySource` must NOT
+/// invoke variable watchers on `inhibit-read-only` in `Drop`; `Drop` retires
+/// `specpdl` storage-only and restores window, buffer, and roots.
+#[test]
+fn mini_display_source_panic_does_not_run_watcher_in_drop() {
+    let (mut eval, frame, _w1, _w2, b1, _b2) = two_window_context();
+    eval.setup_thread_locals();
+    let echo_buf = eval.edit.buffers.create_buffer(" *Echo Area 0*");
+    let mini = eval
+        .frames
+        .get(frame)
+        .and_then(|f| f.minibuffer_window)
+        .expect("minibuffer window");
+    eval.edit.buffers.set_current(b1);
+    eval.eval_str(
+        "(progn
+           (setq mds-panic-unlet-calls 0)
+           (add-variable-watcher
+            'inhibit-read-only
+            (lambda (_sym _newval op _where)
+              (if (eq op 'unlet)
+                  (setq mds-panic-unlet-calls (1+ mds-panic-unlet-calls)))))
+           t)",
+    )
+    .expect("setup watcher");
+    let request = RedisplayMiniGeometryRequest {
+        frame,
+        window: mini,
+        buffer: echo_buf,
+        source: RedisplayMiniGeometrySource::EchoArea,
+        exact: false,
+    };
+    let depth = eval.specpdl.len();
+    let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _ = eval.with_mini_display_source(request, |_eval| {
+            panic!("simulated mini-display prepare panic");
+        });
+    }));
+    assert!(caught.is_err());
+    assert_eq!(eval.specpdl.len(), depth);
+    assert_eq!(eval.edit.buffers.current_buffer_id(), Some(b1));
+    assert_ne!(echo_buf, b1);
+    assert_eq!(
+        eval.eval_str("mds-panic-unlet-calls").expect("read count"),
+        Value::fixnum(0),
+        "MiniDisplaySource Drop must not invoke watchers while panicking"
+    );
+    assert_eq!(crate::emacs_core::eval::specpdl_guard_drop_leak_count(), 0);
+}
+
+/// Closure-scoped contract (GNU `src/xdisp.c:12963-12998`,
+/// `src/eval.c:1423-1460, 3940-3964`): `with_mini_display_source` runs
+/// `unwind-protect` + variable watcher on `Err(throw)` and `Err(signal)`,
+/// preserves the original flow unless cleanup signals, and disarms cleanly
+/// when `inhibit-read-only` specbind fails during setup.
+#[test]
+fn mini_display_source_runs_unwind_protect_and_watcher_on_throw_signal_and_cleanup_precedence() {
+    let (mut eval, frame, _w1, _w2, b1, _b2) = two_window_context();
+    eval.setup_thread_locals();
+    let echo_buf = eval.edit.buffers.create_buffer(" *Echo Area 0*");
+    let mini = eval
+        .frames
+        .get(frame)
+        .and_then(|f| f.minibuffer_window)
+        .expect("minibuffer window");
+    eval.edit.buffers.set_current(b1);
+    eval.eval_str(
+        "(progn
+           (defvar mds-scope-var 'outer)
+           (setq mds-scope-log nil)
+           (setq mds-cleanup-signal nil)
+           (fset 'mds-scope-cleanup
+                 (lambda ()
+                   (setq mds-scope-log (cons 'unwind-protect mds-scope-log))
+                   (if mds-cleanup-signal
+                       (signal 'error '(\"mds-cleanup-wins\")))))
+           (add-variable-watcher
+            'mds-scope-var
+            (lambda (_sym _newval op _where)
+              (if (eq op 'unlet)
+                  (setq mds-scope-log (cons 'watcher-unlet mds-scope-log)))))
+           (add-variable-watcher
+            'inhibit-read-only
+            (lambda (_sym _newval op _where)
+              (if (eq op 'unlet)
+                  (setq mds-scope-log (cons 'inhibit-ro-unlet mds-scope-log)))))
+           t)",
+    )
+    .expect("setup");
+    let sym = neovm_value::intern::intern("mds-scope-var");
+    let request = RedisplayMiniGeometryRequest {
+        frame,
+        window: mini,
+        buffer: echo_buf,
+        source: RedisplayMiniGeometrySource::EchoArea,
+        exact: false,
+    };
+    let depth = eval.specpdl.len();
+
+    // Err(throw)
+    let err_throw = eval
+        .with_mini_display_source(request, |eval| {
+            eval.try_specbind(sym, Value::symbol("inner"))?;
+            let forms = Value::list(vec![Value::list(vec![Value::symbol("mds-scope-cleanup")])]);
+            let lexenv = eval.lexenv;
+            eval.push_specpdl_with(|| SpecBinding::UnwindProtect {
+                forms,
+                lexenv,
+                eval_depth: None,
+            });
+            Err(Flow::throw(Value::symbol("mds-tag"), Value::fixnum(13)))
+        })
+        .expect_err("throw must propagate");
+    let thrown = err_throw.as_throw().expect("expected throw");
+    assert_eq!(thrown.tag, Value::symbol("mds-tag"));
+    assert_eq!(thrown.value, Value::fixnum(13));
+    assert_eq!(
+        eval.eval_str("(nreverse mds-scope-log)").expect("log"),
+        Value::list(vec![
+            Value::symbol("unwind-protect"),
+            Value::symbol("watcher-unlet"),
+            Value::symbol("inhibit-ro-unlet"),
+        ])
+    );
+    assert_eq!(eval.edit.buffers.current_buffer_id(), Some(b1));
+    assert_eq!(eval.specpdl.len(), depth);
+
+    // Err(signal)
+    eval.eval_str("(setq mds-scope-log nil)").expect("reset");
+    let err_sig = eval
+        .with_mini_display_source(request, |eval| {
+            eval.try_specbind(sym, Value::symbol("inner"))?;
+            let forms = Value::list(vec![Value::list(vec![Value::symbol("mds-scope-cleanup")])]);
+            let lexenv = eval.lexenv;
+            eval.push_specpdl_with(|| SpecBinding::UnwindProtect {
+                forms,
+                lexenv,
+                eval_depth: None,
+            });
+            Err(neovm_value::error::signal(
+                neovm_value::error::LispCondition::Error,
+                vec![Value::string("mds-body-sig")],
+            ))
+        })
+        .expect_err("signal must propagate");
+    assert_eq!(
+        err_sig.as_signal().expect("signal").data,
+        vec![Value::string("mds-body-sig")]
+    );
+    assert_eq!(
+        eval.eval_str("(nreverse mds-scope-log)").expect("log"),
+        Value::list(vec![
+            Value::symbol("unwind-protect"),
+            Value::symbol("watcher-unlet"),
+            Value::symbol("inhibit-ro-unlet"),
+        ])
+    );
+    assert_eq!(eval.specpdl.len(), depth);
+
+    // Cleanup signal supersedes Err(throw) and Err(signal)
+    eval.eval_str("(setq mds-cleanup-signal t)").expect("arm");
+    for body_flow in [
+        Flow::throw(Value::symbol("mds-tag"), Value::fixnum(14)),
+        neovm_value::error::signal(
+            neovm_value::error::LispCondition::Error,
+            vec![Value::string("mds-body-sig")],
+        ),
+    ] {
+        let mut slot = Some(body_flow);
+        eval.eval_str("(setq mds-scope-log nil)").expect("reset");
+        let winning = eval
+            .with_mini_display_source(request, |eval| {
+                eval.try_specbind(sym, Value::symbol("inner"))?;
+                let forms =
+                    Value::list(vec![Value::list(vec![Value::symbol("mds-scope-cleanup")])]);
+                let lexenv = eval.lexenv;
+                eval.push_specpdl_with(|| SpecBinding::UnwindProtect {
+                    forms,
+                    lexenv,
+                    eval_depth: None,
+                });
+                Err(slot.take().expect("flow"))
+            })
+            .expect_err("cleanup signal must propagate");
+        assert_eq!(
+            winning.as_signal().expect("cleanup wins").data,
+            vec![Value::string("mds-cleanup-wins")]
+        );
+        assert_eq!(eval.specpdl.len(), depth);
+        assert_eq!(eval.edit.buffers.current_buffer_id(), Some(b1));
+    }
+
+    // Specbind failure during setup disarms cleanly with zero leaks.
+    eval.eval_str(
+        "(add-variable-watcher
+           'inhibit-read-only
+           (lambda (_sym _newval op _where)
+             (if (eq op 'let)
+                 (signal 'error '(\"mds-enter-fail\")))))",
+    )
+    .expect("setup fail watcher");
+    let enter_err = eval
+        .with_mini_display_source(request, |_eval| {
+            panic!("body must not run when setup fails");
+        })
+        .expect_err("setup failure must propagate");
+    assert_eq!(
+        enter_err.as_signal().expect("setup signal").data,
+        vec![Value::string("mds-enter-fail")]
+    );
+    assert_eq!(eval.specpdl.len(), depth);
+    assert_eq!(eval.edit.buffers.current_buffer_id(), Some(b1));
+    assert_eq!(crate::emacs_core::eval::specpdl_guard_drop_leak_count(), 0);
 }
