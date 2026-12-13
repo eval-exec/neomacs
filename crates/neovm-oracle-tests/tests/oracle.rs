@@ -220,6 +220,9 @@ mod oracle_treesit_node_type;
 #[path = "oracle_treesit_real_node.rs"]
 mod oracle_treesit_real_node;
 
+#[path = "oracle_treewalk_funcall_lambda.rs"]
+mod oracle_treewalk_funcall_lambda;
+
 #[path = "oracle_treewalk_quote_catch.rs"]
 mod oracle_treewalk_quote_catch;
 

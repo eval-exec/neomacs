@@ -19,7 +19,6 @@
 //! `rust_subrs_shadowed_by_lisp_test.rs` is the scan that finds new shadows;
 //! this is the per-name statement for the four that entry 149 deleted.
 
-use crate::emacs_core::eval::Context;
 use crate::test_utils::{runtime_startup_context, runtime_startup_eval_one};
 
 /// The four names, with the `.el` line that owns each and the arity GNU's

@@ -5,6 +5,7 @@ use crate::font_backend::{
 };
 use neomacs_display_protocol::font::{FontFileAsset, FontMemoryAsset, ResolvedFontIdentity};
 use neomacs_display_protocol::geometry::DeviceScale;
+use neovm_core::emacs_core::fontset::StoredFontSize;
 use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},
@@ -604,6 +605,8 @@ fn equal_score_entities_keep_their_own_discovery_order() {
             prefer_monospace: false,
             queried_family: Some("Fixture"),
             size: selection_size(),
+            backend: FontBackendKind::Fontconfig,
+            rescale: std::sync::Arc::new(Default::default()),
         },
         EqualScoreTie::Discovery,
         &[],
@@ -961,6 +964,7 @@ fn an_exact_native_miss_does_not_survive_backend_replacement() {
 #[test]
 fn captured_character_policy_selects_on_a_thread_without_evaluator_state() {
     let mut spec = StoredFontSpec {
+        size: None,
         family: Some(intern("Fixture Sans")),
         registry: None,
         lang: Some(intern("ja")),
@@ -976,6 +980,7 @@ fn captured_character_policy_selects_on_a_thread_without_evaluator_state() {
                 )]),
             ),
         }),
+        ascii_match: Default::default(),
     };
     let policy = CapturedCharacterPolicy::capture(
         "Base Mono",
@@ -2202,6 +2207,8 @@ fn equal_score_request() -> SelectionRequest<'static> {
         prefer_monospace: false,
         queried_family: Some("IBM Plex Mono"),
         size: selection_size(),
+        backend: FontBackendKind::Fontconfig,
+        rescale: std::sync::Arc::new(Default::default()),
     }
 }
 
@@ -3240,4 +3247,85 @@ fn per_face_fontset_follows_gnu_four_stage_priority_and_isolates_cache() {
     assert_eq!(resolve_worker(None, 'γ'), "DefaultFallback");
     assert_eq!(resolve_worker(fs_custom, 'δ'), "DefaultFallback");
     assert!(!worker.worker_policy_missing());
+}
+
+#[test]
+fn fontset_entry_open_size_lifts_a_zero_pixel_size_to_one() {
+    // GNU `font_open_entity` (`src/font.c`) starts at the requested pixel
+    // size and increments until `average_width` and `height` are positive.
+    // A fixnum `:size` 0, a stored points value of exactly 0, and a positive
+    // float whose `POINT_TO_PIXEL` (`src/font.h`) truncates to 0 therefore
+    // open at 1 px. `font_find_for_lface`'s `pixel_size == 0` arm only
+    // selects the entity. Negative sizes stay on the face.
+    // `font_pixel_size_from_points` still returns `None` for a non-positive
+    // conversion; this opener is what turns a true zero into 1.
+    let scale = DeviceScale::new(2.0).expect("device scale");
+    let face = FontSelectionSize::new(19.0, scale);
+    let opened = |size| super::fontset_entry_open_size(face, size, 96.0);
+    let assert_one = |size, label: &str| {
+        let got = opened(size);
+        assert_eq!(got.layout_px(), 1.0, "{label}");
+        assert_eq!(got.device_scale().get(), scale.get(), "{label}");
+    };
+
+    assert_one(Some(StoredFontSize::Pixels(0)), "fixnum 0");
+    assert_one(
+        Some(StoredFontSize::Points {
+            bits: 0.0_f64.to_bits(),
+            dpi: None,
+        }),
+        "points 0",
+    );
+    // 0.3 * 96 / 72.27 + 0.5 truncates to 0 at the frame dpi.
+    assert_one(
+        Some(StoredFontSize::Points {
+            bits: 0.3_f64.to_bits(),
+            dpi: None,
+        }),
+        "0.3 pt at 96 dpi",
+    );
+    // The same truncation with an explicit positive spec dpi.
+    assert_one(
+        Some(StoredFontSize::Points {
+            bits: 0.3_f64.to_bits(),
+            dpi: Some(96),
+        }),
+        "0.3 pt at spec dpi 96",
+    );
+    // 0.5 * 96 / 72.27 + 0.5 truncates to 1, already a positive pixel size.
+    assert_one(
+        Some(StoredFontSize::Points {
+            bits: 0.5_f64.to_bits(),
+            dpi: None,
+        }),
+        "0.5 pt at 96 dpi",
+    );
+
+    let nine = opened(Some(StoredFontSize::Pixels(9)));
+    assert_eq!(nine.layout_px(), 9.0);
+    let nine_points = opened(Some(StoredFontSize::Points {
+        bits: 9.0_f64.to_bits(),
+        dpi: None,
+    }));
+    assert_eq!(nine_points.layout_px(), 12.0, "9 pt at 96 dpi is 12 px");
+
+    let keep_face = |size, label: &str| {
+        assert_eq!(opened(size).layout_px(), face.layout_px(), "{label}");
+    };
+    keep_face(Some(StoredFontSize::Pixels(-3)), "negative fixnum");
+    keep_face(
+        Some(StoredFontSize::Points {
+            bits: (-1.0_f64).to_bits(),
+            dpi: None,
+        }),
+        "negative points",
+    );
+    keep_face(None, "absent size");
+    keep_face(
+        Some(StoredFontSize::Points {
+            bits: 0.0_f64.to_bits(),
+            dpi: Some(0),
+        }),
+        "non-positive spec dpi",
+    );
 }

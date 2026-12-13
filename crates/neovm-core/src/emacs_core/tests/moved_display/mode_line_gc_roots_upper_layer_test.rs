@@ -6,7 +6,6 @@ use neovm_display::test_support::authority::mode_line_gc_assert_accumulated_prop
 use neovm_display::test_utils::mode_line_gc_roots_test_upper_layer_helpers::{
     FormatEntry, PropertySource,
 };
-use neovm_eval::emacs_core::eval::Context;
 
 #[test]
 fn gc_mode_line_copied_spine_survives_later_eval_gen1() {

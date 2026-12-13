@@ -290,7 +290,11 @@ pub struct SymbolFontPolicyInputs {
 #[derive(Clone, Debug, PartialEq)]
 pub struct CharFontQuery {
     pub frame_id: FrameId,
+    /// The requesting frame's backing scale; the host opens strikes for it.
+    pub device_scale: neomacs_display_protocol::geometry::DeviceScale,
     pub character: EmacsChar,
+    /// The `face-font-rescale-alist` binding captured for this open.
+    pub rescale_rules: std::sync::Arc<super::data::font_rescale::FontRescaleRules>,
     pub family: Option<String>,
     pub foundry: Option<String>,
     pub fontset: Option<String>,
@@ -300,6 +304,8 @@ pub struct CharFontQuery {
     pub height: Option<FaceHeight>,
     pub realized_face_id: Option<u32>,
     pub realized_face_epoch: Option<u64>,
+    /// The sealed face uses FRAME_FONT (`realize_default_face`).
+    pub frame_font: bool,
 }
 
 impl CharFontQuery {
@@ -307,7 +313,9 @@ impl CharFontQuery {
     pub fn from_request(request: &FontResolveRequest) -> Self {
         Self {
             frame_id: request.frame_id,
+            device_scale: request.device_scale,
             character: request.character,
+            rescale_rules: std::sync::Arc::clone(&request.rescale_rules),
             family: request.face.family_runtime_string_owned(),
             foundry: request.face.foundry_runtime_string_owned(),
             fontset: request.face.fontset_runtime_string_owned(),
@@ -317,6 +325,7 @@ impl CharFontQuery {
             height: request.face.height.clone(),
             realized_face_id: request.realized_face_id,
             realized_face_epoch: request.realized_face_epoch,
+            frame_font: request.frame_font,
         }
     }
 }
@@ -326,6 +335,10 @@ impl CharFontQuery {
 #[derive(Clone, Debug, PartialEq)]
 pub struct FrameFontQuery {
     pub frame_id: FrameId,
+    /// The requesting frame's backing scale; the host opens strikes for it.
+    pub device_scale: neomacs_display_protocol::geometry::DeviceScale,
+    /// The `face-font-rescale-alist` binding captured for this open.
+    pub rescale_rules: std::sync::Arc<super::data::font_rescale::FontRescaleRules>,
     pub family: Option<String>,
     pub foundry: Option<String>,
     pub weight: Option<neovm_value::display_vocab::FontWeight>,
@@ -336,11 +349,19 @@ pub struct FrameFontQuery {
 }
 
 impl FrameFontQuery {
-    /// The query REQUEST for FRAME_ID asks.
-    pub fn from_request(frame_id: FrameId, request: &FrameFontRequest) -> Self {
+    /// The query REQUEST for FRAME_ID, whose backing scale is DEVICE_SCALE,
+    /// asks. The scale is required: every dispatch path reads it from the
+    /// frame it resolves for, so routed and direct paths cannot disagree.
+    pub fn from_request(
+        frame_id: FrameId,
+        device_scale: neomacs_display_protocol::geometry::DeviceScale,
+        request: &FrameFontRequest,
+    ) -> Self {
         let face = request.face();
         Self {
             frame_id,
+            device_scale,
+            rescale_rules: std::sync::Arc::clone(&request.rescale_rules),
             family: face.family_runtime_string_owned(),
             foundry: face.foundry_runtime_string_owned(),
             weight: face.weight,
@@ -423,6 +444,9 @@ impl GuiResourceQuery {
 #[derive(Clone, Debug)]
 pub struct FontResolveRequest {
     pub frame_id: FrameId,
+    /// Backing-store scale of `frame_id` so the display host selects the
+    /// same bitmap/HiDPI strike as layout.
+    pub device_scale: neomacs_display_protocol::geometry::DeviceScale,
     /// Full GNU Emacs character domain, including raw-byte and non-Unicode
     /// codes. Backends explicitly decide which subset they can encode.
     pub character: EmacsChar,
@@ -434,6 +458,13 @@ pub struct FontResolveRequest {
     pub realized_face_id: Option<u32>,
     /// Arena epoch that keys `realized_face_id`. Absent together with the id.
     pub realized_face_epoch: Option<u64>,
+    /// The `face-font-rescale-alist` binding at this open, captured at the
+    /// evaluator boundary. GNU reads the variable live per open; this is that
+    /// value, never a process-global snapshot.
+    pub rescale_rules: std::sync::Arc<super::data::font_rescale::FontRescaleRules>,
+    /// The sealed face's font is FRAME_FONT (`realize_default_face`), so its
+    /// opened size is final.
+    pub frame_font: bool,
 }
 
 pub trait DisplayHost {
@@ -844,9 +875,12 @@ pub trait DisplayHost {
     ) -> Result<Option<ResolvedFontMatch>, String> {
         Ok(None)
     }
+    /// `device_scale` is FRAME_ID's backing scale, read by the caller from
+    /// the frame it resolves for (there is no default).
     fn resolve_frame_font(
         &mut self,
         _frame_id: FrameId,
+        _device_scale: neomacs_display_protocol::geometry::DeviceScale,
         _request: FrameFontRequest,
     ) -> Result<Option<ResolvedFrameFont>, String> {
         Ok(None)
@@ -1178,6 +1212,8 @@ pub struct FrameFontRequest {
     face: Face,
     size: FrameFontSize,
     selection: FrameFontSelection,
+    /// The `face-font-rescale-alist` binding at this open.
+    rescale_rules: std::sync::Arc<super::data::font_rescale::FontRescaleRules>,
 }
 
 /// Face attributes are preferences; an explicit font specification constrains
@@ -1190,6 +1226,20 @@ pub enum FrameFontSelection {
 }
 
 impl FrameFontRequest {
+    /// Attach the live `face-font-rescale-alist` binding captured at the
+    /// caller's Lisp boundary.
+    pub fn with_rescale_rules(
+        mut self,
+        rules: std::sync::Arc<super::data::font_rescale::FontRescaleRules>,
+    ) -> Self {
+        self.rescale_rules = rules;
+        self
+    }
+
+    pub fn rescale_rules(&self) -> &std::sync::Arc<super::data::font_rescale::FontRescaleRules> {
+        &self.rescale_rules
+    }
+
     pub fn from_face(mut face: Face) -> Self {
         let size = face
             .height
@@ -1200,6 +1250,7 @@ impl FrameFontRequest {
             face,
             size,
             selection: FrameFontSelection::FacePreferences,
+            rescale_rules: std::sync::Arc::new(Default::default()),
         }
     }
 
@@ -1209,7 +1260,41 @@ impl FrameFontRequest {
             face,
             size,
             selection: FrameFontSelection::FacePreferences,
+            rescale_rules: std::sync::Arc::new(Default::default()),
         }
+    }
+
+    /// GNU `font_load_for_lface (f, LFACE, spec)` (`src/font.c:3384-3427`):
+    /// every slot SPEC leaves unspecified comes from LFACE, and a spec
+    /// without a size uses LFACE's `:height`. The request is built from the
+    /// spec alone, so this fills the lface context the frame op
+    /// ([`FrameFontRequest::from_face`]) turns into `FrameFontSize`.
+    pub fn with_lface(mut self, lface: &Face) -> Self {
+        if self.face.family.is_none() {
+            self.face.family = lface.family;
+        }
+        if self.face.foundry.is_none() {
+            self.face.foundry = lface.foundry;
+        }
+        if self.face.weight.is_none() {
+            self.face.weight = lface.weight;
+        }
+        if self.face.slant.is_none() {
+            self.face.slant = lface.slant;
+        }
+        if self.face.width.is_none() {
+            self.face.width = lface.width;
+        }
+        if matches!(self.size, FrameFontSize::Default) {
+            if let Some(size) = lface
+                .height
+                .clone()
+                .and_then(FrameFontSize::from_face_height)
+            {
+                self.size = size;
+            }
+        }
+        self
     }
 
     pub fn for_font_specification(mut self) -> Self {

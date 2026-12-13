@@ -3,6 +3,7 @@
 use super::*;
 
 use crate::test_utils::motion_test_upper_layer_helpers::{eob_overlay_snapshot, row};
+use neovm_edit::emacs_core::display_metrics::FrameColumnWidth;
 
 const BUFFER_END: i64 = 302;
 
@@ -115,7 +116,9 @@ fn overlay_motion(
             window: None,
             origin: LispCharPos1::new(origin),
             rows: lines,
-            goal_column: None,
+            goal_x: None,
+            start_x: None,
+            column_width_px: FrameColumnWidth::new(1),
         },
         AccessibleCharRange::new(CharRange::from_start_len(
             CharPos0::new(0),
@@ -395,7 +398,13 @@ fn vertical_motion_covers_leading_zero_glyph_rows_matching_gnu_952() {
                 window: None,
                 origin: LispCharPos1::new(origin),
                 rows,
-                goal_column,
+                goal_x: goal_column.map(|col| {
+                    FrameColumnWidth::new(1)
+                        .goal_x(col as f64)
+                        .expect("in-range test goal")
+                }),
+                start_x: None,
+                column_width_px: FrameColumnWidth::new(1),
             },
             accessible,
             LineWrap::WordWrap,
@@ -436,7 +445,9 @@ fn wrap_boundary_zero_glyph_gap_resolves_to_continuation_row_while_truncated_sta
         window: None,
         origin: LispCharPos1::new(origin),
         rows,
-        goal_column: None,
+        goal_x: None,
+        start_x: None,
+        column_width_px: FrameColumnWidth::new(1),
     };
 
     // Under WindowWrap / WordWrap (non-truncated): GNU `src/indent.c:2439` does
@@ -544,7 +555,13 @@ fn snapshot_target_pos_on_row_hscroll_does_not_jump_back_to_row_start() {
         window: None,
         origin: LispCharPos1::new(12),
         rows: -1,
-        goal_column: Some(0),
+        goal_x: Some(
+            FrameColumnWidth::new(1)
+                .goal_x(0.0)
+                .expect("in-range test goal"),
+        ),
+        start_x: None,
+        column_width_px: FrameColumnWidth::new(1),
     };
     let make_snapshot = |leading_skip: DisplayRowLeadingSkip| {
         let mut row0 = row(0, 1, 10);
@@ -606,4 +623,57 @@ fn snapshot_target_pos_on_row_hscroll_does_not_jump_back_to_row_start() {
     .settled()
     .expect("invisible-prefix motion must settle");
     assert_eq!((invis_res.moved, invis_res.target.as_i64()), (-1, 1));
+}
+
+/// #985: the goal stop is chosen by PIXEL x, not by the row's integer column
+/// axis. A `(space :align-to ...)` stretch makes the two axes disagree: on
+/// this row `x = 268` sits at column 16, while `x = 170` sits at column 10, so
+/// a goal of 270 px answers position 3 -- a column goal of 15 would answer
+/// position 2.
+#[test]
+fn goal_x_selects_the_stop_by_pixels_not_by_columns() {
+    use crate::window::{DisplayPointRole, DisplayPointSnapshot};
+    use neovm_edit::buffer::{CharLen, CharPos0, CharRange};
+
+    let mut row0 = row(0, 1, 4);
+    row0.start_col = 0;
+    row0.end_col = 28;
+    row0.start_x = 0;
+    row0.end_x = 474;
+    let point = |pos: i64, x: i64, col: i64| DisplayPointSnapshot {
+        role: DisplayPointRole::Glyph,
+        buffer_pos: LispCharPos1::new(pos),
+        x,
+        y: 0,
+        width: 18,
+        height: 16,
+        row: 0,
+        col,
+    };
+    let snapshot = WindowDisplaySnapshot {
+        rows: vec![row0],
+        points: vec![point(1, 0, 0), point(2, 170, 10), point(3, 268, 16)],
+        ..Default::default()
+    };
+    let accessible =
+        AccessibleCharRange::new(CharRange::from_start_len(CharPos0::new(0), CharLen::new(4)));
+    let motion = vertical_motion_on_rows(
+        &snapshot,
+        MotionRequest {
+            buffer: BufferId(1),
+            window: None,
+            origin: LispCharPos1::new(1),
+            rows: 0,
+            // GNU window_column_x (src/indent.c:2176-2186): 15 canonical
+            // columns at an 18-px cell is to_x = 270.
+            goal_x: FrameColumnWidth::new(18).goal_x(15.0),
+            start_x: None,
+            column_width_px: FrameColumnWidth::new(18),
+        },
+        accessible,
+        LineWrap::Truncate,
+    )
+    .settled()
+    .expect("pixel goal motion must settle");
+    assert_eq!(motion.target.as_i64(), 3);
 }

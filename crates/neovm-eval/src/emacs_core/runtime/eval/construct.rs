@@ -1794,7 +1794,7 @@ impl Context {
     /// declared via DEFVAR in GNU C, it must be registered here or elisp
     /// reading or let-binding it gets void-variable.
     #[doc(hidden)]
-    pub fn seed_c_level_defvars(obarray: &mut Obarray, custom: &mut CustomManager) {
+    pub fn seed_c_level_defvars(obarray: &mut Obarray, _custom: &mut CustomManager) {
         // `case-fold-search` is DEFVAR_LISP + Fmake_variable_buffer_local
         // in GNU `buffer.c:5971-5975`. Install it as a LOCALIZED symbol
         // with `local_if_set = 1` at init time so reads/writes route

@@ -325,7 +325,7 @@ mod tests {
                 MappedVeclikeScanItem::Deferred(owner) => {
                     // SAFETY: fixture's stopped owner retains the captured
                     // objects through this scan on the owning thread.
-                    deferred.push(unsafe { owner.value() })
+                    deferred.push({ owner.value() })
                 }
             })
         };

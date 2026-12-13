@@ -6,7 +6,10 @@
 
 #[cfg(not(unix))]
 use super::decode_epoch_secs;
-use super::{CalendarTime, DecodedTime, Flow, TmIsDst, numeric_zone_abbrev, time_error_overflow};
+use super::{
+    CalendarTime, DecodedTime, Flow, TmIsDst, ZoneAbbreviation, numeric_zone_abbrev,
+    time_error_overflow,
+};
 #[cfg(unix)]
 use super::{
     format_fixed_offset_name, tz_string_for_fixed_offset, tz_string_for_named_offset, with_tz_env,
@@ -23,7 +26,9 @@ pub(super) struct LocalInstant {
     pub(super) utcoff: i64,
     /// `< 0`: unknown, `0`: standard time, `> 0`: daylight saving time.
     pub(super) isdst: i32,
-    pub(super) zone_name: String,
+    /// The platform C library's `%Z` for this instant, undecoded. Empty when
+    /// the library reports no name.
+    pub(super) zone_name: ZoneAbbreviation,
 }
 
 impl LocalInstant {
@@ -89,12 +94,10 @@ impl LocalZone {
         }
         let utcoff = tm.tm_gmtoff as i64;
         let zone_name = if tm.tm_zone.is_null() {
-            format_fixed_offset_name(utcoff)
+            ZoneAbbreviation::from(format_fixed_offset_name(utcoff))
         } else {
             // SAFETY: `tm_zone` points at a NUL-terminated string owned by libc.
-            unsafe { std::ffi::CStr::from_ptr(tm.tm_zone) }
-                .to_string_lossy()
-                .into_owned()
+            ZoneAbbreviation::from(unsafe { std::ffi::CStr::from_ptr(tm.tm_zone) }.to_bytes())
         };
         Ok(LocalInstant {
             time: DecodedTime {
@@ -115,7 +118,7 @@ impl LocalZone {
 
     /// GNU's UTC zone abbreviation (`src/timefns.c:198-199, 249-254`):
     /// `utc_tz` is NULL so `gmtime_r` supplies glibc `"GMT"` or Darwin `"UTC"`.
-    pub(super) fn utc_abbreviation(epoch_secs: i64) -> String {
+    pub(super) fn utc_abbreviation(epoch_secs: i64) -> ZoneAbbreviation {
         let value: libc::time_t = epoch_secs as libc::time_t;
         // SAFETY: `libc::tm` is a C POD struct where all-zero bits are valid;
         // `gmtime_r` overwrites every field on success.
@@ -123,14 +126,13 @@ impl LocalZone {
         // SAFETY: `tm` is a valid out-parameter for the call.
         let converted = unsafe { libc::gmtime_r(&value, &mut tm) };
         if converted.is_null() || tm.tm_zone.is_null() {
-            return numeric_zone_abbrev(0);
+            return ZoneAbbreviation::from(numeric_zone_abbrev(0));
         }
         // SAFETY: `tm_zone` points at a NUL-terminated string owned by libc.
-        let name = unsafe { std::ffi::CStr::from_ptr(tm.tm_zone) }
-            .to_string_lossy()
-            .into_owned();
+        let name =
+            ZoneAbbreviation::from(unsafe { std::ffi::CStr::from_ptr(tm.tm_zone) }.to_bytes());
         if name.is_empty() {
-            numeric_zone_abbrev(0)
+            ZoneAbbreviation::from(numeric_zone_abbrev(0))
         } else {
             name
         }
@@ -147,11 +149,10 @@ impl LocalZone {
             Some(abbr) => tz_string_for_named_offset(offset, abbr),
             None => tz_string_for_fixed_offset(offset),
         };
-        let mut instant = with_tz_env(Some(&tz_string), || Self::resolve_local(epoch_secs))?;
-        if instant.zone_name.is_empty() {
-            instant.zone_name = numeric_zone_abbrev(instant.utcoff);
-        }
-        Ok(instant)
+        // libc reports no name for a zone it rejects, an abbreviation under
+        // three characters among them. `Fcurrent_time_zone` is where GNU
+        // turns an empty name into the numeric zone (src/timefns.c:1935-1957).
+        with_tz_env(Some(&tz_string), || Self::resolve_local(epoch_secs))
     }
 
     /// Reverse-convert a broken-down local time honoring DST rules and `isdst`.
@@ -187,6 +188,10 @@ mod win32_impl {
     use std::os::windows::ffi::OsStrExt;
     use std::sync::{Mutex, OnceLock};
     use windows_sys::Win32::Foundation::SYSTEMTIME;
+    use windows_sys::Win32::Globalization::{
+        GetACP, GetLocaleInfoW, GetUserDefaultLCID, LOCALE_IDEFAULTANSICODEPAGE,
+        WC_NO_BEST_FIT_CHARS, WideCharToMultiByte,
+    };
     use windows_sys::Win32::System::Time::{
         DYNAMIC_TIME_ZONE_INFORMATION, GetDynamicTimeZoneInformation, GetTimeZoneInformation,
         GetTimeZoneInformationForYear, SystemTimeToTzSpecificLocalTime,
@@ -198,9 +203,11 @@ mod win32_impl {
     /// - `Some(None)`: mirrored as unset/empty
     /// - `Some(Some(val))`: mirrored as `TZ=val`
     ///
-    /// Caching avoids rewriting the CRT environment block on steady-state
-    /// resolves (which would race with C `getenv` in other threads), while
-    /// still running `_tzset()` + `w32_fix_tzset()` on every call as GNU does.
+    /// `_tzset` runs only when this value changes. GNU calls `tzset` before
+    /// every `localtime` (`src/w32.c:10334`) because the CRT can ignore a
+    /// zone change for up to a minute. This cache invalidates on a `TZ`
+    /// change instead. The system-zone name does not involve the CRT's
+    /// timezone state.
     fn last_mirrored_tz() -> &'static Mutex<Option<Option<OsString>>> {
         static CACHE: OnceLock<Mutex<Option<Option<OsString>>>> = OnceLock::new();
         CACHE.get_or_init(|| Mutex::new(None))
@@ -247,11 +254,6 @@ mod win32_impl {
         wide
     }
 
-    fn decode_utf16_z(buf: &[u16]) -> String {
-        let len = buf.iter().position(|&u| u == 0).unwrap_or(buf.len());
-        String::from_utf16_lossy(&buf[..len])
-    }
-
     /// Synchronize the Win32 `TZ` environment variable into the MS UCRT
     /// environment block (`_environ` / `_wenviron`) only when it changed,
     /// then call `_tzset()` and apply GNU Emacs's `w32_fix_tzset()`
@@ -259,7 +261,7 @@ mod win32_impl {
     ///
     /// Rust's `std::env::set_var` updates Win32 `SetEnvironmentVariableW`,
     /// which UCRT `_tzset()` does not observe until mirrored via `_wputenv_s`.
-    /// Caching the last mirrored value avoids per-call CRT env mutations.
+    /// A steady-state lookup does not call `_tzset` again.
     pub(super) fn sync_ucrt_tz_from_env() {
         const TZ_KEY: [u16; 3] = [b'T' as u16, b'Z' as u16, 0];
         let current = std::env::var_os("TZ").filter(|v| !v.is_empty());
@@ -268,17 +270,19 @@ mod win32_impl {
         let mut cached = last_mirrored_tz()
             .lock()
             .unwrap_or_else(|err| err.into_inner());
-        if cached.as_ref() != Some(&current) {
-            let wide_val = match &current {
-                Some(v) => utf16_nul_terminated(v),
-                None => vec![0u16],
-            };
-            // SAFETY: both pointers are NUL-terminated UTF-16 buffers, and
-            // callers serialize timezone mutations under `tz_env_lock()`.
-            if unsafe { _wputenv_s(TZ_KEY.as_ptr(), wide_val.as_ptr()) } == 0 {
-                *cached = Some(current);
-            }
+        if cached.as_ref() == Some(&current) {
+            return;
         }
+        let wide_val = match &current {
+            Some(v) => utf16_nul_terminated(v),
+            None => vec![0u16],
+        };
+        // SAFETY: both pointers are NUL-terminated UTF-16 buffers, and
+        // callers serialize timezone mutations under `tz_env_lock()`.
+        if unsafe { _wputenv_s(TZ_KEY.as_ptr(), wide_val.as_ptr()) } != 0 {
+            return;
+        }
+        *cached = Some(current);
         drop(cached);
 
         // SAFETY: `_tzset`, `_get_daylight`, `_get_dstbias`, and `__dstbias`
@@ -306,7 +310,9 @@ mod win32_impl {
         }
     }
 
-    fn read_ucrt_tzname(index: c_int) -> String {
+    /// The bytes of UCRT `tzname[index]` while `TZ` is set: the name as it
+    /// stands in the `TZ` string (`EST`, `EDT`, ...).
+    fn read_ucrt_tzname(index: c_int) -> ZoneAbbreviation {
         let mut required: usize = 0;
         let mut buf = [0u8; 128];
         // SAFETY: `buf` is valid for `buf.len()` bytes and `index` is 0 or 1.
@@ -317,7 +323,7 @@ mod win32_impl {
                 .take(required.min(buf.len()))
                 .position(|&b| b == 0)
                 .unwrap_or(required.saturating_sub(1).min(buf.len()));
-            return String::from_utf8_lossy(&buf[..len]).into_owned();
+            return ZoneAbbreviation::from(&buf[..len]);
         }
         if required > buf.len() {
             let mut heap_buf = vec![0u8; required];
@@ -330,10 +336,104 @@ mod win32_impl {
                     .iter()
                     .position(|&b| b == 0)
                     .unwrap_or(heap_buf.len());
-                return String::from_utf8_lossy(&heap_buf[..len]).into_owned();
+                return ZoneAbbreviation::from(&heap_buf[..len]);
             }
         }
-        String::new()
+        ZoneAbbreviation::default()
+    }
+
+    /// The code page of the CRT locale the official GNU Emacs 31.1 Windows
+    /// binary runs in. That binary links `msvcrt.dll`: `setlocale (LC_ALL,
+    /// "")` selects the user's default locale (`src/emacs.c:1653`), whose
+    /// ANSI code page it is named by. `LC_ALL=C` in the environment keeps the
+    /// C locale (`src/emacs.c:1646-1652`), which encodes with the system ANSI
+    /// code page.
+    fn gnu_crt_locale_code_page() -> u32 {
+        if std::env::var_os("LC_ALL").is_some_and(|value| value == *"C") {
+            // SAFETY: process query without arguments.
+            return unsafe { GetACP() };
+        }
+        let mut buffer = [0u16; 16];
+        // SAFETY: the user default LCID names a valid locale and `buffer` is
+        // writable for its whole length.
+        let len = unsafe {
+            GetLocaleInfoW(
+                GetUserDefaultLCID(),
+                LOCALE_IDEFAULTANSICODEPAGE,
+                buffer.as_mut_ptr(),
+                buffer.len() as i32,
+            )
+        };
+        if len > 1
+            && let Ok(page) = String::from_utf16_lossy(&buffer[..len as usize - 1])
+                .trim()
+                .parse::<u32>()
+            && page != 0
+        {
+            return page;
+        }
+        // SAFETY: process query without arguments.
+        unsafe { GetACP() }
+    }
+
+    /// One OS zone name as that CRT's `tzset` reports it (`src/w32.c:10334`):
+    /// encoded with the CRT locale's code page, and empty when a character
+    /// has no byte in it. msvcrt measured on 2026-12-12 with Chinese zone
+    /// names: CP936 gives the GBK names; the C locale, CP1252, CP932 and an
+    /// unsupported UTF-8 locale all give empty names. This process links
+    /// UCRT instead, which fills `?` and names the locale by the system ANSI
+    /// page, so its `tzname` is not the GNU binary's.
+    fn gnu_crt_zone_name(wide: &[u16], code_page: u32) -> ZoneAbbreviation {
+        let len = wide
+            .iter()
+            .position(|&unit| unit == 0)
+            .unwrap_or(wide.len());
+        let mut used_default: i32 = 0;
+        // SAFETY: `wide[..len]` is readable for `len` units, a null output
+        // buffer only sizes the result, and `used_default` is a valid pointer.
+        let needed = unsafe {
+            WideCharToMultiByte(
+                code_page,
+                WC_NO_BEST_FIT_CHARS,
+                wide.as_ptr(),
+                len as i32,
+                std::ptr::null_mut(),
+                0,
+                std::ptr::null(),
+                &mut used_default,
+            )
+        };
+        if needed <= 0 || used_default != 0 {
+            return ZoneAbbreviation::default();
+        }
+        let mut bytes = vec![0u8; needed as usize];
+        // SAFETY: `bytes` has room for `needed` bytes; the other arguments are
+        // as in the sizing call.
+        let wrote = unsafe {
+            WideCharToMultiByte(
+                code_page,
+                WC_NO_BEST_FIT_CHARS,
+                wide.as_ptr(),
+                len as i32,
+                bytes.as_mut_ptr(),
+                needed,
+                std::ptr::null(),
+                &mut used_default,
+            )
+        };
+        if wrote <= 0 || used_default != 0 {
+            return ZoneAbbreviation::default();
+        }
+        bytes.truncate(wrote as usize);
+        ZoneAbbreviation::from(bytes)
+    }
+
+    /// The `%Z` name GNU reports for the system zone (`TZ` unset): the OS
+    /// zone name encoded by the GNU binary's CRT. A name that CRT cannot
+    /// encode is empty, which `Fcurrent_time_zone` turns into the numeric
+    /// zone (`src/timefns.c:1935-1957`).
+    fn gnu_system_zone_name(wide: &[u16]) -> ZoneAbbreviation {
+        gnu_crt_zone_name(wide, gnu_crt_locale_code_page())
     }
 
     /// Resolve `epoch_secs` against MS UCRT when `TZ` is set in the environment
@@ -356,12 +456,7 @@ mod win32_impl {
                 .map_err(|_| time_error_overflow())?
                 .epoch_seconds()?;
             let utcoff = local_as_epoch - epoch_secs;
-            let raw_name = read_ucrt_tzname(if tm.tm_isdst > 0 { 1 } else { 0 });
-            let zone_name = if raw_name.is_empty() {
-                numeric_zone_abbrev(utcoff)
-            } else {
-                raw_name
-            };
+            let zone_name = read_ucrt_tzname(if tm.tm_isdst > 0 { 1 } else { 0 });
             return Ok(LocalInstant {
                 time: DecodedTime {
                     sec,
@@ -395,12 +490,7 @@ mod win32_impl {
             .checked_add(utcoff)
             .ok_or_else(time_error_overflow)?;
         let time = decode_epoch_secs(shifted)?;
-        let raw_name = read_ucrt_tzname(0);
-        let zone_name = if raw_name.is_empty() {
-            numeric_zone_abbrev(utcoff)
-        } else {
-            raw_name
-        };
+        let zone_name = read_ucrt_tzname(0);
         Ok(LocalInstant {
             yday: day_of_year(time.year, time.month, time.day),
             time,
@@ -426,10 +516,12 @@ mod win32_impl {
     /// `GetDynamicTimeZoneInformation` + `SystemTimeToTzSpecificLocalTimeEx` +
     /// `GetTimeZoneInformationForYear` (when `TZ` is unset).
     ///
-    /// This immediately reflects system zone changes (`tzutil /s`), applies
+    /// This immediately reflects system zone changes (`tzutil /s`) and applies
     /// year-specific Windows DST rules across 1601..=30827 (including pre-1970
-    /// timestamps), and decodes UTF-16 `StandardName` / `DaylightName` directly
-    /// to UTF-8 (e.g. `"China Standard Time"`, `"Eastern Daylight Time"`).
+    /// timestamps). The offset comes from that conversion. The zone name is
+    /// GNU `%Z` (`src/timefns.c:1923`, `lib/strftime.c` `get_tm_zone`): the OS
+    /// name encoded by the GNU binary's CRT, not the Win32 UTF-16 display
+    /// name.
     fn resolve_via_win32_system_zone(epoch_secs: i64) -> Result<LocalInstant, Flow> {
         let utc = decode_epoch_secs(epoch_secs)?;
         let mut dtzi = DYNAMIC_TIME_ZONE_INFORMATION::default();
@@ -448,7 +540,7 @@ mod win32_impl {
                     time: utc,
                     utcoff: 0,
                     isdst: 0,
-                    zone_name: "UTC".to_string(),
+                    zone_name: ZoneAbbreviation::from("UTC"),
                 });
             }
             tzi
@@ -515,17 +607,11 @@ mod win32_impl {
                     && tzi.DaylightDate.wMonth != 0
                     && daylight_off != standard_off;
                 let is_dst = has_dst && utcoff == daylight_off;
-
-                let raw_name = if is_dst {
-                    decode_utf16_z(&tzi.DaylightName)
+                let zone_name = gnu_system_zone_name(if is_dst {
+                    &tzi.DaylightName
                 } else {
-                    decode_utf16_z(&tzi.StandardName)
-                };
-                let zone_name = if raw_name.is_empty() {
-                    numeric_zone_abbrev(utcoff)
-                } else {
-                    raw_name
-                };
+                    &tzi.StandardName
+                });
                 return Ok(LocalInstant {
                     time: DecodedTime {
                         sec,
@@ -552,12 +638,7 @@ mod win32_impl {
             .checked_add(standard_off)
             .ok_or_else(time_error_overflow)?;
         let time = decode_epoch_secs(shifted)?;
-        let raw_name = decode_utf16_z(&fallback_tzi.StandardName);
-        let zone_name = if raw_name.is_empty() {
-            numeric_zone_abbrev(standard_off)
-        } else {
-            raw_name
-        };
+        let zone_name = gnu_system_zone_name(&fallback_tzi.StandardName);
         Ok(LocalInstant {
             yday: day_of_year(time.year, time.month, time.day),
             time,
@@ -575,6 +656,68 @@ mod win32_impl {
             resolve_via_win32_system_zone(epoch_secs)
         }
     }
+
+    #[cfg(test)]
+    mod tests {
+        use super::{gnu_crt_zone_name, gnu_system_zone_name};
+        use crate::emacs_core::timefns::ZoneAbbreviation;
+
+        fn wide(text: &str) -> Vec<u16> {
+            text.encode_utf16().chain(std::iter::once(0)).collect()
+        }
+
+        /// The official GNU 31.1 Windows binary's msvcrt, measured 2026-12-12
+        /// with the zone names in Chinese: CP936 gives the GBK bytes; CP1252,
+        /// CP932 and the C locale give empty names.
+        #[test]
+        fn gnu_crt_zone_name_encodes_with_the_locale_code_page_or_stays_empty() {
+            let standard = wide("东部标准时间");
+            assert_eq!(
+                gnu_crt_zone_name(&standard, 936).as_bytes(),
+                [
+                    0xB6, 0xAB, 0xB2, 0xBF, 0xB1, 0xEA, 0xD7, 0xBC, 0xCA, 0xB1, 0xBC, 0xE4
+                ]
+            );
+            assert_eq!(
+                gnu_crt_zone_name(&wide("东部夏令时"), 936).as_bytes(),
+                [0xB6, 0xAB, 0xB2, 0xBF, 0xCF, 0xC4, 0xC1, 0xEE, 0xCA, 0xB1]
+            );
+            for page in [1252u32, 932, 1251] {
+                assert!(gnu_crt_zone_name(&standard, page).is_empty(), "{page}");
+            }
+            // A character without an exact byte is not replaced by a best fit.
+            assert!(gnu_crt_zone_name(&wide("\u{2460}"), 1252).is_empty());
+            // ASCII names cross every code page unchanged.
+            for page in [936u32, 1252, 932, 65001] {
+                assert_eq!(
+                    gnu_crt_zone_name(&wide("Eastern Standard Time"), page).as_bytes(),
+                    b"Eastern Standard Time",
+                    "{page}"
+                );
+            }
+        }
+
+        #[test]
+        fn gnu_system_zone_name_follows_the_host_crt_locale() {
+            let standard = wide("东部标准时间");
+            let name = gnu_system_zone_name(&standard);
+            // CP936 on a zh-CN host; a locale that cannot encode the name
+            // reports none, and the numeric zone is `Fcurrent_time_zone`'s.
+            let expected: &[u8] = if name.is_empty() {
+                b""
+            } else {
+                &[
+                    0xB6, 0xAB, 0xB2, 0xBF, 0xB1, 0xEA, 0xD7, 0xBC, 0xCA, 0xB1, 0xBC, 0xE4,
+                ]
+            };
+            assert_eq!(name.as_bytes(), expected);
+            // ASCII is encodable in every CRT locale, on every host.
+            assert_eq!(
+                gnu_system_zone_name(&wide("Eastern Standard Time")).as_bytes(),
+                b"Eastern Standard Time"
+            );
+        }
+    }
 }
 
 #[cfg(windows)]
@@ -589,8 +732,8 @@ impl LocalZone {
 
     /// GNU 31.1 on Windows (`lib/strftime.c:1101-1102`): `HAVE_STRUCT_TM_TM_ZONE`
     /// is 0 and `utc_tz` is NULL, so `get_tm_zone(0, ...)` returns `"UTC"`.
-    pub(super) fn utc_abbreviation(_epoch_secs: i64) -> String {
-        "UTC".to_string()
+    pub(super) fn utc_abbreviation(_epoch_secs: i64) -> ZoneAbbreviation {
+        ZoneAbbreviation::from("UTC")
     }
 
     pub(super) fn resolve_fixed_offset(
@@ -600,9 +743,13 @@ impl LocalZone {
     ) -> Result<LocalInstant, Flow> {
         let clamped = fixed_offset_clamped(offset);
         let (eff_offset, zone_name) = match name {
-            Some(abbr) if abbr.chars().count() < 3 => (0, numeric_zone_abbrev(0)),
-            Some(abbr) => (clamped, abbr.to_owned()),
-            None => (clamped, numeric_zone_abbrev(clamped)),
+            // A rejected abbreviation leaves the CRT with no name.
+            Some(abbr) if abbr.chars().count() < 3 => (0, ZoneAbbreviation::default()),
+            Some(abbr) => (clamped, ZoneAbbreviation::from(abbr)),
+            None => (
+                clamped,
+                ZoneAbbreviation::from(numeric_zone_abbrev(clamped)),
+            ),
         };
         let shifted = epoch_secs
             .checked_add(eff_offset)
@@ -654,12 +801,12 @@ impl LocalZone {
             time,
             utcoff: 0,
             isdst: 0,
-            zone_name: "UTC".to_string(),
+            zone_name: ZoneAbbreviation::from("UTC"),
         })
     }
 
-    pub(super) fn utc_abbreviation(_epoch_secs: i64) -> String {
-        "UTC".to_string()
+    pub(super) fn utc_abbreviation(_epoch_secs: i64) -> ZoneAbbreviation {
+        ZoneAbbreviation::from("UTC")
     }
 
     pub(super) fn resolve_fixed_offset(
@@ -669,9 +816,13 @@ impl LocalZone {
     ) -> Result<LocalInstant, Flow> {
         let clamped = fixed_offset_clamped(offset);
         let (eff_offset, zone_name) = match name {
-            Some(abbr) if abbr.chars().count() < 3 => (0, numeric_zone_abbrev(0)),
-            Some(abbr) => (clamped, abbr.to_owned()),
-            None => (clamped, numeric_zone_abbrev(clamped)),
+            // A rejected abbreviation leaves the CRT with no name.
+            Some(abbr) if abbr.chars().count() < 3 => (0, ZoneAbbreviation::default()),
+            Some(abbr) => (clamped, ZoneAbbreviation::from(abbr)),
+            None => (
+                clamped,
+                ZoneAbbreviation::from(numeric_zone_abbrev(clamped)),
+            ),
         };
         let shifted = epoch_secs
             .checked_add(eff_offset)

@@ -20,7 +20,6 @@
 //! this is the per-name statement for the two entry 150 deleted, and the
 //! statement that the C one is still here.
 
-use crate::emacs_core::eval::Context;
 use crate::test_utils::{runtime_startup_eval_all, runtime_startup_eval_one};
 use neovm_eval::test_support::authority::lookup_global_subr_entry;
 use neovm_value::intern::intern;

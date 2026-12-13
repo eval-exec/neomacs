@@ -8,19 +8,29 @@
 
 use super::*;
 
-/// Convenience builder: a mid-line centered (default `hscroll-step`) truncated
-/// line (`point_at_eol = false`, so the `text_cols / 2` target applies).
+/// Convenience builder for the pure decision tests: one-pixel cells, no
+/// gutter, `point_col`/`text_cols`/`h_margin` in columns. The trigger flags
+/// reproduce the column form's right-edge approximation.
 fn centered(point_col: i64, text_cols: i64, h_margin: i64, cur_hscroll: i64) -> AutoHscrollInput {
+    let right_edge = text_cols - h_margin;
+    let screen_col = point_col - cur_hscroll;
     AutoHscrollInput {
-        point_col,
-        text_cols,
-        h_margin,
-        cur_hscroll,
-        min_hscroll: 0,
-        // GNU's default `auto-hscroll-mode' is t, not `current-line', so `hscl'
-        // is false in every scenario that does not say otherwise.
-        hscrolling_current_line: false,
-        line_truncated: true,
+        trigger: AutoHscrollTrigger {
+            cursor_x: WindowX::new(screen_col),
+            body_px: text_cols,
+            gutter_px: 0,
+            h_margin_px: h_margin,
+            cur_hscroll,
+            min_hscroll: 0,
+            truncated_right: screen_col >= right_edge,
+            truncated_left: point_col >= right_edge,
+            // GNU's default `auto-hscroll-mode' is t, not `current-line', so
+            // `hscl' is false in every scenario that does not say otherwise.
+            hscrolling_current_line: false,
+            line_truncated: true,
+        },
+        point_x: LineX::new(point_col),
+        column_width: FrameColumnWidth::new(1),
         point_at_eol: false,
         step: HscrollStep::Center,
     }
@@ -106,7 +116,7 @@ fn reset_onto_short_line_back_to_zero() {
 fn reset_respects_min_hscroll_lower_bound() {
     // Same short line but min_hscroll = 30: never go below it.
     let mut input = centered(10, 160, 5, 220);
-    input.min_hscroll = 30;
+    input.trigger.min_hscroll = 30;
     assert_eq!(compute_auto_hscroll(&input), Some(30));
 }
 
@@ -116,7 +126,7 @@ fn eol_target_respects_min_hscroll_floor() {
     // EOL target, the floor wins. C-e on a 300-col line / 160-col window would
     // compute 300 - 156 = 144, but min_hscroll = 200 floors it to 200.
     let mut input = at_eol(300, 160, 5, 0);
-    input.min_hscroll = 200;
+    input.trigger.min_hscroll = 200;
     assert_eq!(compute_auto_hscroll(&input), Some(200));
 }
 
@@ -140,7 +150,7 @@ fn explicit_hscroll_survives_when_only_current_line_mode_would_reset() {
 #[test]
 fn current_line_mode_resets_the_same_short_line() {
     let mut input = centered(9, 40, 0, 2);
-    input.hscrolling_current_line = true;
+    input.trigger.hscrolling_current_line = true;
     assert_eq!(compute_auto_hscroll(&input), Some(0));
 }
 
@@ -181,7 +191,7 @@ fn left_margin_not_triggered_when_not_hscrolled() {
 #[test]
 fn wrapped_line_never_scrolls() {
     let mut input = centered(300, 160, 5, 0);
-    input.line_truncated = false;
+    input.trigger.line_truncated = false;
     assert_eq!(compute_auto_hscroll(&input), None);
 }
 
@@ -288,12 +298,16 @@ fn larger_margin_triggers_earlier() {
 }
 
 // -------------------------------------------------------------------------
-// The redisplay pass: no column scan for a window that wraps lines.
+// The post-layout decision reads the produced rows in pixels.
 // -------------------------------------------------------------------------
 
-/// A visible frame whose selected window shows the current buffer, holding
-/// one 1,000,000-character line with point at its end.
-fn context_with_point_at_the_end_of_a_long_line() -> (Context, neovm_edit::buffer::BufferId) {
+use crate::window::{
+    DisplayFrameTestExt, DisplayPointRole, DisplayPointSnapshot, DisplayRowLeadingSkip,
+};
+use neovm_edit::buffer::LispCharPos1;
+
+/// A visible frame whose selected window shows the current buffer.
+fn post_layout_context() -> (Context, crate::window::FrameId, crate::window::WindowId) {
     let mut ctx = crate::test_utils::xdisp_test_upper_layer_helpers::interactive_context(|| {
         neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime())
     });
@@ -303,90 +317,271 @@ fn context_with_point_at_the_end_of_a_long_line() -> (Context, neovm_edit::buffe
         .current_buffer()
         .expect("current buffer")
         .id();
-    ctx.frame_manager_mut()
-        .create_frame("hscroll-long-line", 800, 480, buffer_id);
+    let frame_id = ctx
+        .frame_manager_mut()
+        .create_frame("hscroll-post-layout", 800, 480, buffer_id);
+    let window_id = ctx
+        .frame_manager()
+        .get(frame_id)
+        .expect("frame")
+        .selected_window;
     ctx.edit
         .buffers
         .get_mut(buffer_id)
         .expect("buffer")
-        .insert(&"a".repeat(1_000_000));
-    (ctx, buffer_id)
+        .insert("aa b\nccccd\n");
+    (ctx, frame_id, window_id)
 }
 
-fn point_column_scans_in_one_pass(ctx: &mut Context) -> usize {
-    let before = POINT_COLUMN_SCANS.load(std::sync::atomic::Ordering::Relaxed);
-    update_auto_hscroll_before_redisplay(ctx);
-    POINT_COLUMN_SCANS.load(std::sync::atomic::Ordering::Relaxed) - before
+/// Publish the rows a redisplay would have produced for the selected window.
+fn publish_rows(
+    ctx: &mut Context,
+    frame_id: crate::window::FrameId,
+    window_id: crate::window::WindowId,
+    points: Vec<DisplayPointSnapshot>,
+    row: crate::window::DisplayRowSnapshot,
+    cursor: (i64, i64),
+) {
+    // GNU reads `w->cursor` from the desired matrix; production snapshots
+    // always publish it for a window whose cursor has a row.
+    let snapshot = crate::window::WindowDisplaySnapshot {
+        window_id,
+        rows: vec![row],
+        points,
+        logical_cursor: Some(crate::window::WindowCursorPos {
+            x: cursor.0,
+            y: 0,
+            row: 0,
+            col: cursor.1,
+        }),
+        ..Default::default()
+    };
+    ctx.frame_manager_mut()
+        .get_mut(frame_id)
+        .expect("frame")
+        .commit_redisplay_cache_for_test(vec![snapshot]);
 }
 
-/// GNU's `hscroll_window_tree` (src/xdisp.c) reads the cursor row it already
-/// has. It only scrolls a row that is truncated, and a window that wraps
-/// lines has none. With `truncate-lines` nil, then, the pass must not walk the
-/// million characters before point to measure a column it cannot use.
-#[test]
-fn wrapped_window_pass_does_not_scan_point_column() {
-    let (mut ctx, _) = context_with_point_at_the_end_of_a_long_line();
-
-    assert_eq!(point_column_scans_in_one_pass(&mut ctx), 0);
+fn point(pos: i64, x: i64) -> DisplayPointSnapshot {
+    DisplayPointSnapshot {
+        role: DisplayPointRole::Glyph,
+        buffer_pos: LispCharPos1::new(pos),
+        x,
+        y: 0,
+        width: 10,
+        height: 16,
+        row: 0,
+        col: pos - 1,
+    }
 }
 
-/// The control: with `truncate-lines` t the same windows do measure point's
-/// column, so the zero above is the wrap check and not a skipped window.
-#[test]
-fn truncated_window_pass_scans_point_column() {
-    let (mut ctx, buffer_id) = context_with_point_at_the_end_of_a_long_line();
-    ctx.edit
-        .buffers
-        .set_buffer_local_property(buffer_id, "truncate-lines", Value::T)
-        .expect("enable truncation");
-
-    assert!(point_column_scans_in_one_pass(&mut ctx) > 0);
-}
-
-/// Character work one redisplay's hscroll pass spends measuring point's
-/// column for a truncated window on a line of `len` characters.
-fn truncated_pass_scan_work(len: usize) -> usize {
-    let mut ctx = crate::test_utils::xdisp_test_upper_layer_helpers::interactive_context(|| {
-        neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime())
-    });
+/// Move point in the current buffer to 1-based Lisp char position `lisp`.
+///
+/// `core::goto-char` belongs to the eval upper layer, which the display unit
+/// runtime does not link; the buffer's own move is the layer this decision
+/// reads anyway.
+fn set_point(ctx: &mut Context, lisp: i64) {
     let buffer_id = ctx
         .edit
         .buffers
         .current_buffer()
         .expect("current buffer")
         .id();
-    ctx.frame_manager_mut()
-        .create_frame("hscroll-flat-line", 800, 480, buffer_id);
     ctx.edit
         .buffers
-        .get_mut(buffer_id)
-        .expect("buffer")
-        .insert(&"a".repeat(len));
-    ctx.edit
-        .buffers
-        .set_buffer_local_property(buffer_id, "truncate-lines", Value::T)
-        .expect("enable truncation");
-
-    neovm_edit::test_support::authority::reset_column_scan_characters();
-    update_auto_hscroll_before_redisplay(&mut ctx);
-    neovm_edit::test_support::authority::column_scan_characters()
+        .goto_buffer_emacs_byte_pos(
+            buffer_id,
+            neovm_edit::buffer::EmacsBytePos::new((lisp - 1) as usize),
+        )
+        .expect("goto point");
 }
 
-/// GNU measures a long hscrolled truncated line with
-/// `fast_move_it_horizontally` (src/xdisp.c:16797-16807, 11676): it reseats at
-/// point and adds `nchars` columns instead of walking the line from its
-/// beginning. The pass's decoded-character count must therefore be flat as the
-/// line grows; a per-character walk grows with it.
+fn set_hscroll(
+    ctx: &mut Context,
+    frame_id: crate::window::FrameId,
+    window_id: crate::window::WindowId,
+    hscroll: usize,
+) {
+    if let Some(crate::window::Window::Leaf { hscroll: slot, .. }) = ctx
+        .frame_manager_mut()
+        .get_mut(frame_id)
+        .and_then(|frame| frame.find_window_mut(window_id))
+    {
+        *slot = hscroll;
+    }
+}
+
+fn window_hscroll(
+    ctx: &Context,
+    frame_id: crate::window::FrameId,
+    window_id: crate::window::WindowId,
+) -> usize {
+    match ctx
+        .frame_manager()
+        .get(frame_id)
+        .and_then(|frame| frame.find_window(window_id))
+    {
+        Some(crate::window::Window::Leaf { hscroll, .. }) => *hscroll,
+        _ => 0,
+    }
+}
+
+/// H1: an explicit hscroll whose point sits far from the left margin is kept.
+///
+/// The produced row puts point's end at window x = 100 px (the line-end cell
+/// after a display stretch, with hscroll 2). GNU compares that PIXEL x against
+/// `hscroll-margin * FRAME_COLUMN_WIDTH` (5 * 10 = 50 px); a logical-column
+/// comparison (`current-column` 4 - hscroll 2 = 2) would wrongly put point
+/// inside the 5-column margin and reset the window to 0.
 #[test]
-fn truncated_window_pass_column_work_is_flat_as_the_line_grows() {
-    let short = truncated_pass_scan_work(200_000);
-    let long = truncated_pass_scan_work(400_000);
-    assert_eq!(
-        long, short,
-        "column-scan work must not grow with the line: {short} -> {long}"
+fn post_layout_decision_keeps_hscroll_when_point_is_far_from_the_margin() {
+    let (mut ctx, frame_id, window_id) = post_layout_context();
+    ctx.frame_manager_mut()
+        .get_mut(frame_id)
+        .expect("frame")
+        .char_width = 10.0;
+    set_hscroll(&mut ctx, frame_id, window_id, 2);
+    set_point(&mut ctx, 5);
+    let mut row = crate::window::DisplayRowSnapshot {
+        row: 0,
+        start_buffer_pos: Some(LispCharPos1::new(1)),
+        end_buffer_pos: Some(LispCharPos1::new(5)),
+        end_x: 100,
+        leading_skip: DisplayRowLeadingSkip::Hscroll,
+        ..Default::default()
+    };
+    row.start_x = 0;
+    publish_rows(
+        &mut ctx,
+        frame_id,
+        window_id,
+        vec![
+            point(1, -20),
+            point(2, -10),
+            point(3, -9),
+            point(4, -1),
+            point(5, 100),
+        ],
+        row,
+        (100, 4),
     );
-    assert!(
-        short <= 8,
-        "the long-line hscroll pass must not walk the line: {short} characters decoded"
+    let changed = update_auto_hscroll_after_layout(&mut ctx, frame_id);
+    assert!(!changed);
+    assert_eq!(window_hscroll(&ctx, frame_id, window_id), 2);
+}
+
+/// The classic `C-e` shape: a right-truncated row whose cursor sits in the
+/// right margin scrolls by `(point_x - wanted_x) / FRAME_COLUMN_WIDTH`.
+#[test]
+fn post_layout_decision_scrolls_a_right_margin_cursor() {
+    let (mut ctx, frame_id, window_id) = post_layout_context();
+    ctx.frame_manager_mut()
+        .get_mut(frame_id)
+        .expect("frame")
+        .char_width = 10.0;
+    set_point(&mut ctx, 3);
+    // Body 800 px, margin 5 cells = 50 px, so 780 is inside the right margin.
+    let mut row = crate::window::DisplayRowSnapshot {
+        row: 0,
+        start_buffer_pos: Some(LispCharPos1::new(1)),
+        end_buffer_pos: Some(LispCharPos1::new(3)),
+        truncated_end_buffer_pos: Some(LispCharPos1::new(60)),
+        end_x: 780,
+        ..Default::default()
+    };
+    row.start_x = 0;
+    publish_rows(
+        &mut ctx,
+        frame_id,
+        window_id,
+        vec![point(1, 0), point(3, 780)],
+        row,
+        (780, 2),
+    );
+    // GNU STEP 7 re-walks the line to an infinite width; the inert
+    // `TextExtent` query answers with point's line x (780 px), not the
+    // matrix cursor's clamped 780. Without this walk the pass must skip the
+    // commit (`layout_busy_walk_keeps_hscroll_until_the_next_redisplay`).
+    let line_end = crate::window::WindowDisplaySnapshot {
+        rows: vec![crate::window::DisplayRowSnapshot {
+            row: 0,
+            start_buffer_pos: Some(LispCharPos1::new(1)),
+            end_buffer_pos: Some(LispCharPos1::new(60)),
+            end_x: 780,
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    ctx.install_window_layout_query(move |_eval, _frame, _window, _scope| {
+        crate::window::WindowLayoutQueryOutcome::Ready(crate::window::WindowLayoutQuery::new(
+            LispCharPos1::new(60),
+            Some(line_end.clone()),
+        ))
+    })
+    .expect("install the STEP 7 walk");
+    let changed = update_auto_hscroll_after_layout(&mut ctx, frame_id);
+    assert!(changed);
+    // Center target = body/2 = 400 px; (780 - 400) / 10 = 38 columns.
+    assert_eq!(window_hscroll(&ctx, frame_id, window_id), 38);
+}
+
+/// A wrapped row (no right truncation, no hscroll) never auto-scrolls.
+#[test]
+fn post_layout_decision_ignores_a_wrapped_row() {
+    let (mut ctx, frame_id, window_id) = post_layout_context();
+    ctx.frame_manager_mut()
+        .get_mut(frame_id)
+        .expect("frame")
+        .char_width = 10.0;
+    set_point(&mut ctx, 5);
+    let mut row = crate::window::DisplayRowSnapshot {
+        row: 0,
+        start_buffer_pos: Some(LispCharPos1::new(1)),
+        end_buffer_pos: Some(LispCharPos1::new(5)),
+        end_x: 40,
+        ..Default::default()
+    };
+    row.start_x = 0;
+    publish_rows(
+        &mut ctx,
+        frame_id,
+        window_id,
+        vec![point(1, 0), point(5, 40)],
+        row,
+        (40, 4),
+    );
+    assert!(!update_auto_hscroll_after_layout(&mut ctx, frame_id));
+    assert_eq!(window_hscroll(&ctx, frame_id, window_id), 0);
+}
+
+/// GNU STEP 7 always walks the line. A frontend whose inert `TextExtent`
+/// query cannot answer this cycle (`LayoutBusy`, `Unavailable`, `Failed`)
+/// must keep the window's hscroll and retry on the next redisplay instead of
+/// committing an amount derived from the clamped matrix cursor x.
+#[test]
+fn layout_busy_walk_keeps_hscroll_until_the_next_redisplay() {
+    let input = at_eol(300, 160, 5, 0);
+    assert!(auto_hscroll_triggered(&input.trigger));
+    // The walk produces GNU's 300 - (160 - 4) = 144 columns.
+    assert_eq!(
+        compute_auto_hscroll_with_walk(
+            &input.trigger,
+            Some(input.point_x),
+            input.column_width,
+            input.point_at_eol,
+            input.step,
+        ),
+        Some(144)
+    );
+    // LayoutBusy/Unavailable/Failed => no measured line x => no commit.
+    assert_eq!(
+        compute_auto_hscroll_with_walk(
+            &input.trigger,
+            None,
+            input.column_width,
+            input.point_at_eol,
+            input.step,
+        ),
+        None
     );
 }

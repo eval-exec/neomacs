@@ -4,12 +4,13 @@
 //! character clones two shared slices; it neither copies nor limits the chain.
 
 use super::{
-    DEFAULT_FONTSET_NAME, FontSpecEntry, FontSpecEntryExt, FontsetData, fontset_name_spelling,
-    registry,
+    DEFAULT_FONTSET_NAME, FontRepertory, FontSpecEntry, FontSpecEntryExt, FontsetData,
+    StoredFontSpec, fontset_name_spelling, registry,
 };
 use crate::emacs_core::fontset::StoredFontSpecExt;
 use crate::face::{FontSlant, FontWeight, FontWidth};
-use neovm_value::intern::{SymId, resolve_sym_lisp_string};
+use neovm_text::emacs_core::charset::char_charset_name;
+use neovm_value::intern::{SymId, resolve_sym, resolve_sym_lisp_string};
 use std::borrow::Cow;
 use std::num::NonZeroU64;
 use std::ops::Deref;
@@ -77,6 +78,9 @@ pub struct FontsetRenderingSpec {
     pub width: Option<FontWidth>,
     /// GNU `:otf` requirement; a detached worker must reject fonts that fail it.
     pub otf: Option<super::StoredOtfSpec>,
+    /// GNU `:size` carried to the detached opener. Integer pixels and point
+    /// sizes stay distinct until the resolver applies `font_pixel_size`.
+    pub size: Option<super::StoredFontSize>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -111,6 +115,7 @@ impl From<FontSpecEntry> for StoredFontsetEntry {
                     slant: spec.slant,
                     width: spec.width,
                     otf: spec.otf.clone(),
+                    size: spec.size,
                 })
             }
             FontSpecEntry::ExplicitNone => FontsetRenderingEntry::ExplicitNone,
@@ -171,6 +176,44 @@ static CHARSET_PREFERENCE: RwLock<CharsetPreference> = RwLock::new(CharsetPrefer
     charsets: Vec::new(),
 });
 
+/// GNU `Vcurrent_iso639_language` (`src/charset.c:2438`): the ISO639 symbols
+/// the current language environment accepts. `reorder_font_vector` reads it
+/// for a spec that names `:lang` without a charset definition, so this is
+/// process-wide like the charset preference (detached native workers read it
+/// too).
+static CURRENT_ISO639_LANGUAGES: RwLock<Vec<SymId>> = RwLock::new(Vec::new());
+
+/// Record `current-iso639-language`. The value is a symbol or a list of
+/// symbols; an empty list means GNU's `nil` (nothing is accepted).
+///
+/// GNU caches the reordered group under `charset_ordered_list_tick`, which
+/// moves when the charset priorities move with a language environment. Bump
+/// the same revision so a language-only change recomputes cached chain orders.
+pub(crate) fn publish_current_iso639_languages(languages: Vec<SymId>) -> bool {
+    let mut slot = CURRENT_ISO639_LANGUAGES
+        .write()
+        .unwrap_or_else(PoisonError::into_inner);
+    if *slot == languages {
+        return false;
+    }
+    *slot = languages;
+    drop(slot);
+    let mut preference = CHARSET_PREFERENCE
+        .write()
+        .unwrap_or_else(PoisonError::into_inner);
+    preference.revision = preference.revision.wrapping_add(1);
+    true
+}
+
+/// GNU's `EQ (lang, Vcurrent_iso639_language)` / `Fmemq` test. A poisoned
+/// lock accepts every language: never penalize on a broken read.
+fn current_language_accepts(lang: SymId) -> bool {
+    CURRENT_ISO639_LANGUAGES
+        .read()
+        .map(|languages| languages.iter().any(|current| *current == lang))
+        .unwrap_or(true)
+}
+
 /// Record a new charset preference.  The preference and the font-selection
 /// revision change under one fontset-registry write lock, so a capture, which
 /// holds the registry read lock, never pairs the new order with the old
@@ -201,16 +244,17 @@ impl SharedFontsetEntries {
     /// The entries in the order GNU's `reorder_font_vector` (src/fontset.c)
     /// tries them: an entry whose encoding charset comes earlier among the
     /// preferred charsets goes first, every non-preferred encoding ranks after
-    /// all preferred ones, and ties keep their definition order.  So with the
-    /// Japanese language environment a `jisx0208` entry is tried before a
-    /// `gb2312` entry listed ahead of it.
+    /// all preferred ones, and ties keep their definition order.
     ///
     /// GNU's `:otf` exemption is applied (a spec with `:otf` takes no
-    /// charset-rank penalty).  Its exemption for a spec that matches the
-    /// face's ASCII font and its `:lang` rule for specs without an encoding
-    /// are not.  An `ExplicitNone` ends the chain, so only the entries before
-    /// it are reordered.  The result is computed once per preference revision
-    /// and shared by every holder of this chain.
+    /// charset-rank penalty). A spec with no encoding keeps its definition
+    /// order unless it names a `:lang` the current language environment does
+    /// not accept, which sets the `0x100` non-preferred bit
+    /// (`src/fontset.c:418-439`); [`Self::in_charset_order_matching`] removes
+    /// that penalty when `font_match_p (spec, face->ascii_face->font)`
+    /// succeeds. An `ExplicitNone` ends the chain, so only the entries before
+    /// it are reordered. The no-match order is computed once per preference
+    /// revision and shared by every holder of this chain.
     pub(super) fn in_charset_order(&self) -> Self {
         let preference = CHARSET_PREFERENCE
             .read()
@@ -225,33 +269,80 @@ impl SharedFontsetEntries {
         {
             return ordered.clone().unwrap_or_else(|| self.clone());
         }
-        let ordered = self.sorted_by(&preference.charsets);
+        let ordered = self.sorted_by(&preference.charsets, &|_| false);
         *cache = Some((preference.revision, ordered.clone()));
         ordered.unwrap_or_else(|| self.clone())
     }
 
-    /// A copy sorted by charset rank, or `None` when already in that order.
-    fn sorted_by(&self, preferred: &[SymId]) -> Option<Self> {
+    /// Same order as [`Self::in_charset_order`], except a penalized spec for
+    /// which `matches` is true takes rank 0, as GNU does when
+    /// `font_match_p (spec, face->ascii_face->font)` succeeds
+    /// (`src/fontset.c:419`).
+    pub(super) fn in_charset_order_matching(
+        &self,
+        matches: &dyn Fn(&StoredFontSpec) -> bool,
+    ) -> Self {
+        let preference = CHARSET_PREFERENCE
+            .read()
+            .unwrap_or_else(PoisonError::into_inner);
+        self.sorted_by(&preference.charsets, matches)
+            .unwrap_or_else(|| self.clone())
+    }
+
+    /// Whether an ASCII font match could change this chain's order (i.e. at
+    /// least two entries precede `ExplicitNone` and some entry takes a
+    /// non-zero penalty). Chains where this is false skip the ASCII-font
+    /// lookup completely.
+    pub(super) fn needs_ascii_font_for_reordering(&self) -> bool {
         let entries = &self.0.entries;
         let end = entries
             .iter()
             .position(|entry| matches!(entry.original(), FontSpecEntry::ExplicitNone))
             .unwrap_or(entries.len());
+        if end <= 1 {
+            return false;
+        }
+        let preference = CHARSET_PREFERENCE
+            .read()
+            .unwrap_or_else(PoisonError::into_inner);
+        let preferred = &preference.charsets;
+        let mut saw_nonzero = false;
+        for entry in &entries[..end] {
+            let base = entry_base_rank(entry.original(), preferred);
+            if base > 0 {
+                saw_nonzero = true;
+                break;
+            }
+        }
+        saw_nonzero
+    }
+
+    /// A copy sorted by GNU `reorder_font_vector` rank, or `None` when
+    /// already in that order.
+    fn sorted_by(
+        &self,
+        preferred: &[SymId],
+        matches: &dyn Fn(&StoredFontSpec) -> bool,
+    ) -> Option<Self> {
+        let entries = &self.0.entries;
+        let end = entries
+            .iter()
+            .position(|entry| matches!(entry.original(), FontSpecEntry::ExplicitNone))
+            .unwrap_or(entries.len());
+        if end <= 1 {
+            return None;
+        }
         let ranks: Vec<usize> = entries[..end]
             .iter()
-            .map(|entry| match entry.original() {
-                // GNU `reorder_font_vector`: a spec with `:otf` is preferable
-                // "regardless of encoding and language", so it takes no
-                // charset-rank penalty (`src/fontset.c:413-416`). It keeps its
-                // definition order ahead of every penalized entry.
-                FontSpecEntry::Font(spec) if spec.otf.is_some() => 0,
-                FontSpecEntry::Font(spec) => spec.definition.as_ref().map_or(0, |definition| {
-                    preferred
-                        .iter()
-                        .position(|charset| *charset == definition.encoding)
-                        .unwrap_or(preferred.len())
-                }),
-                FontSpecEntry::ExplicitNone => 0,
+            .map(|entry| {
+                let base = entry_base_rank(entry.original(), preferred);
+                if base == 0 {
+                    return 0;
+                }
+                match entry.original() {
+                    FontSpecEntry::Font(spec) if matches(spec) => 0,
+                    _ => base,
+                }
             })
             .collect();
         if ranks.is_sorted() {
@@ -265,6 +356,40 @@ impl SharedFontsetEntries {
             .collect();
         ordered.extend_from_slice(&entries[end..]);
         Some(Self::from_stored_entries(ordered))
+    }
+
+    /// GNU `fontset_find_font` (`src/fontset.c:573-615`): scan up to the first
+    /// `nil` (`ExplicitNone`) sentinel for the first reordered spec whose
+    /// `FONT_DEF_REPERTORY` equals the character's charset, and try it first
+    /// while preserving the order of the remaining entries.
+    pub(super) fn with_repertory_first(&self, code: u32) -> Self {
+        let charset = char_charset_name(i64::from(code));
+        let index = self
+            .0
+            .entries
+            .iter()
+            .take_while(|entry| !matches!(entry.original(), FontSpecEntry::ExplicitNone))
+            .position(|entry| match entry.original() {
+                FontSpecEntry::Font(spec) => spec
+                    .definition
+                    .as_ref()
+                    .and_then(|definition| definition.repertory.as_ref())
+                    .is_some_and(|repertory| match repertory {
+                        FontRepertory::Charset(name) => resolve_sym(*name) == charset,
+                        FontRepertory::CharTableRanges(_) => false,
+                    }),
+                FontSpecEntry::ExplicitNone => false,
+            });
+        let Some(index) = index else {
+            return self.clone();
+        };
+        if index == 0 {
+            return self.clone();
+        }
+        let mut entries = self.0.entries.to_vec();
+        let matched = entries.remove(index);
+        entries.insert(0, matched);
+        Self::from_stored_entries(entries)
     }
 
     pub(super) fn as_slice(&self) -> &[StoredFontsetEntry] {
@@ -299,11 +424,29 @@ impl Deref for SharedFontsetEntries {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CapturedFontsetChain {
     revision: FontSelectionRevision,
+    ch: u32,
     specific: SharedFontsetEntries,
     default_specific: SharedFontsetEntries,
     fallback: SharedFontsetEntries,
     default_fallback: SharedFontsetEntries,
+    /// Original definition-order entries retained only when charset/repertory
+    /// reordering produced a distinct slice, so `rendering_stage_groups_matching`
+    /// can recompute `reorder_font_vector` without bumping `Arc` strong counts
+    /// in the common already-ordered case.
+    raw_specific: Option<SharedFontsetEntries>,
+    raw_default_specific: Option<SharedFontsetEntries>,
+    raw_fallback: Option<SharedFontsetEntries>,
+    raw_default_fallback: Option<SharedFontsetEntries>,
     has_separate_default: bool,
+}
+
+fn capture_stage(
+    raw: SharedFontsetEntries,
+    code: u32,
+) -> (SharedFontsetEntries, Option<SharedFontsetEntries>) {
+    let ordered = raw.in_charset_order().with_repertory_first(code);
+    let kept_raw = (!Arc::ptr_eq(&raw.0, &ordered.0)).then_some(raw);
+    (ordered, kept_raw)
 }
 
 impl CapturedFontsetChain {
@@ -318,30 +461,77 @@ impl CapturedFontsetChain {
         ch: char,
     ) -> Self {
         let code = ch as u32;
-        let (default_specific, default_fallback, has_separate_default) = match separate_default {
-            Some(default_data) => (
-                default_data.specific_in_charset_order(code),
-                default_data.fallback_in_charset_order(),
-                true,
-            ),
+        let (specific, raw_specific) = capture_stage(data.raw_specific_entries(code), code);
+        let (fallback, raw_fallback) = capture_stage(data.raw_fallback_entries(), code);
+        let (
+            default_specific,
+            raw_default_specific,
+            default_fallback,
+            raw_default_fallback,
+            has_separate_default,
+        ) = match separate_default {
+            Some(default_data) => {
+                let (ds, raw_ds) = capture_stage(default_data.raw_specific_entries(code), code);
+                let (df, raw_df) = capture_stage(default_data.raw_fallback_entries(), code);
+                (ds, raw_ds, df, raw_df, true)
+            }
             None => (
                 SharedFontsetEntries::default(),
+                None,
                 SharedFontsetEntries::default(),
+                None,
                 false,
             ),
         };
         Self {
             revision,
-            specific: data.specific_in_charset_order(code),
+            ch: code,
+            specific,
             default_specific,
-            fallback: data.fallback_in_charset_order(),
+            fallback,
             default_fallback,
+            raw_specific,
+            raw_default_specific,
+            raw_fallback,
+            raw_default_fallback,
             has_separate_default,
         }
     }
 
+    fn raw_specific(&self) -> &SharedFontsetEntries {
+        self.raw_specific.as_ref().unwrap_or(&self.specific)
+    }
+
+    fn raw_default_specific(&self) -> &SharedFontsetEntries {
+        self.raw_default_specific
+            .as_ref()
+            .unwrap_or(&self.default_specific)
+    }
+
+    fn raw_fallback(&self) -> &SharedFontsetEntries {
+        self.raw_fallback.as_ref().unwrap_or(&self.fallback)
+    }
+
+    fn raw_default_fallback(&self) -> &SharedFontsetEntries {
+        self.raw_default_fallback
+            .as_ref()
+            .unwrap_or(&self.default_fallback)
+    }
+
     pub fn revision(&self) -> FontSelectionRevision {
         self.revision
+    }
+
+    /// Whether an ASCII font match can change the ordering of any captured stage.
+    pub fn needs_ascii_font_for_reordering(&self) -> bool {
+        self.raw_specific().needs_ascii_font_for_reordering()
+            || self
+                .raw_default_specific()
+                .needs_ascii_font_for_reordering()
+            || self.raw_fallback().needs_ascii_font_for_reordering()
+            || self
+                .raw_default_fallback()
+                .needs_ascii_font_for_reordering()
     }
 
     /// Four-stage rendering groups matching GNU `fontset_font`
@@ -352,6 +542,36 @@ impl CapturedFontsetChain {
             default_specific: rendering_view(&self.default_specific),
             base_fallback: rendering_view(&self.fallback),
             default_fallback: rendering_view(&self.default_fallback),
+            has_separate_default: self.has_separate_default,
+        }
+    }
+
+    /// Same four-stage groups as [`Self::rendering_stage_groups`], with GNU
+    /// `reorder_font_vector`'s `font_match_p (spec, face->ascii_face->font)`
+    /// promotion applied identically to the canonical path.
+    pub fn rendering_stage_groups_matching(
+        &self,
+        matches: &dyn Fn(&StoredFontSpec) -> bool,
+    ) -> CapturedFontsetStageGroups {
+        let code = self.ch;
+        let reorder = |entries: &SharedFontsetEntries| {
+            entries
+                .in_charset_order_matching(matches)
+                .with_repertory_first(code)
+        };
+        super::FontsetRenderingGroups {
+            base_specific: rendering_view(&reorder(self.raw_specific())),
+            default_specific: if self.has_separate_default {
+                rendering_view(&reorder(self.raw_default_specific()))
+            } else {
+                Vec::new()
+            },
+            base_fallback: rendering_view(&reorder(self.raw_fallback())),
+            default_fallback: if self.has_separate_default {
+                rendering_view(&reorder(self.raw_default_fallback()))
+            } else {
+                Vec::new()
+            },
             has_separate_default: self.has_separate_default,
         }
     }
@@ -384,6 +604,135 @@ fn rendering_view(entries: &SharedFontsetEntries) -> Vec<(FontSpecEntry, Fontset
             Some((spec, entry.rendering().clone()))
         })
         .collect()
+}
+
+/// GNU `reorder_font_vector` base penalty (`src/fontset.c:413-451`) before
+/// applying the `font_match_p` exemption.
+fn entry_base_rank(entry: &FontSpecEntry, preferred: &[SymId]) -> usize {
+    match entry {
+        // `:otf` is preferable regardless of encoding and language.
+        FontSpecEntry::Font(spec) if spec.otf.is_some() => 0,
+        FontSpecEntry::Font(spec) => match spec.definition.as_ref() {
+            Some(definition) => preferred
+                .iter()
+                .position(|charset| *charset == definition.encoding)
+                .unwrap_or(preferred.len()),
+            None => match spec.lang {
+                Some(lang) if !current_language_accepts(lang) => 1,
+                _ => 0,
+            },
+        },
+        FontSpecEntry::ExplicitNone => 0,
+    }
+}
+
+/// The opened ASCII font (`face->ascii_face->font`) as `font_match_p` sees it
+/// (`src/font.c:2439-2518`).
+pub struct AsciiFontProbe<'a> {
+    pub family: &'a str,
+    pub foundry: Option<&'a str>,
+    pub weight_css: Option<u16>,
+    pub slant: FontSlant,
+    pub width: Option<FontWidth>,
+    /// Realized pixel size. A spec `:size` must score 0 against it.
+    pub pixel_size: Option<u32>,
+    /// Frame resolution (DPI) for converting float point `:size` via GNU
+    /// `font_pixel_size` (`POINT_TO_PIXEL`, `src/font.c:2445-2452`).
+    pub frame_dpi: Option<f64>,
+    pub covers: &'a dyn Fn(u32) -> bool,
+}
+
+/// GNU `font_match_p` (`src/font.c:2433-2537`) for the properties a fontset
+/// spec stores, used to drop the charset/language penalty in
+/// `reorder_font_vector`.
+pub fn stored_spec_matches_ascii_font(spec: &StoredFontSpec, ascii: &AsciiFontProbe<'_>) -> bool {
+    // GNU `EQ (AREF (spec, i), AREF (font, i))` on interned symbols
+    // (`src/font.c:2439-2443`) is case-sensitive.
+    if let Some(family) = spec.family
+        && native_font_name(family) != ascii.family
+    {
+        return false;
+    }
+    if let Some(registry) = spec.registry
+        && native_font_name(registry) != "iso10646-1"
+    {
+        return false;
+    }
+    if let Some(spec_foundry) = spec.ascii_match.foundry
+        && let Some(font_foundry) = ascii.foundry
+        && native_font_name(spec_foundry) != font_foundry
+    {
+        return false;
+    }
+    if let Some(spec_weight) = spec.weight
+        && let Some(font_css) = ascii.weight_css
+    {
+        let font_code = FontWeight::from_css_weight(font_css).gnu_numeric();
+        if reorder_weight_code(spec_weight) != font_code {
+            return false;
+        }
+    }
+    if let Some(slant) = spec.slant
+        && slant.gnu_numeric() != ascii.slant.gnu_numeric()
+    {
+        return false;
+    }
+    if let Some(width) = spec.width
+        && let Some(font_width) = ascii.width
+        && width.gnu_numeric() != font_width.gnu_numeric()
+    {
+        return false;
+    }
+    // Opened ASCII fonts carry no `:lang` extra, so a requested language
+    // fails `assq_no_quit (QClang, font_extra)` (`src/font.c:2463-2467`).
+    if spec.lang.is_some() {
+        return false;
+    }
+    if let Some(size) = spec.size {
+        let Some(pixel_size) = ascii.pixel_size else {
+            return false;
+        };
+        let spec_px = match size {
+            super::StoredFontSize::Pixels(pixels) => pixels,
+            super::StoredFontSize::Points { bits, dpi } => {
+                let Some(res) = dpi.map(|d| d as f64).or(ascii.frame_dpi) else {
+                    return false;
+                };
+                if res <= 0.0 {
+                    return false;
+                }
+                let pt = f64::from_bits(bits);
+                // GNU `POINT_TO_PIXEL` (`src/font.h:572`): `(pt * res / 72.27 + 0.5)`.
+                ((pt * res / 72.27) + 0.5).floor() as i64
+            }
+        };
+        if spec_px != i64::from(pixel_size) {
+            return false;
+        }
+    }
+    match spec
+        .ascii_match
+        .script
+        .as_ref()
+        .map(|script| &script.representative)
+    {
+        None | Some(super::ScriptRepresentativeChars::Unconstrained) => true,
+        Some(super::ScriptRepresentativeChars::All(chars)) => {
+            chars.iter().all(|ch| (ascii.covers)(*ch))
+        }
+        Some(super::ScriptRepresentativeChars::Any(chars)) => {
+            !chars.is_empty() && chars.iter().any(|ch| (ascii.covers)(*ch))
+        }
+    }
+}
+
+/// GNU weight code after `>> 8`. `book` is 75 and `normal` is 80
+/// (`src/font.c` `weight_table`); [`FontWeight::gnu_numeric`] maps both to 80.
+fn reorder_weight_code(weight: FontWeight) -> u16 {
+    match weight {
+        FontWeight::Book => 75,
+        other => other.gnu_numeric(),
+    }
 }
 
 static_assertions::assert_impl_all!(CapturedFontsetChain: Send, Sync, Clone, std::fmt::Debug);

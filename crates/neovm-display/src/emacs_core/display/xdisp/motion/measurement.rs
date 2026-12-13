@@ -335,7 +335,7 @@ pub(super) fn resolve_with_snapshot_min_rows(
         min_rows.map_or(base, |min| base.max(min.get()))
     };
     let mut count = NonZeroUsize::new(initial_rows).expect("nonzero initial row budget");
-    let mut needs_points = request.goal_column.is_some();
+    let mut needs_points = request.goal_x.is_some();
     let mut prev_progress: Option<(LispCharPos1, usize, Option<LispCharPos1>)> = None;
     let mut widened_to_begv = false;
     loop {
@@ -412,7 +412,7 @@ pub(super) fn resolve_with_snapshot_min_rows(
             OriginRowLookup::NeedsWrapInfo | OriginRowLookup::Missing => None,
         };
         let incomplete_eob_tail = request.rows > 0
-            && request.goal_column.is_none()
+            && request.goal_x.is_none()
             && matches!(
                 snapshot.eob_overlay_motion,
                 crate::window::EobOverlayMotionCoverage::Incomplete { anchor }

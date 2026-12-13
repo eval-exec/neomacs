@@ -3,8 +3,6 @@
 use super::position_chrome::{PositionBodyPartition, PositionQueryPartition};
 use super::rows_lifetime::{CertifiedRowsHit, PublicationCandidate, StoredRows};
 use crate::buffer_source::render_attempt::QueryRowCoverage;
-use neovm_core::window::DisplayFrameExt;
-use neovm_core::window::DisplayFrameManagerExt;
 use neovm_core::window::display::{WindowDisplayContextExt, layout_query_plists_are_current};
 use neovm_core::{
     buffer::LispCharPos1,

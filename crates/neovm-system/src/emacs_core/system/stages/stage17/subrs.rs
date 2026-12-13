@@ -36,9 +36,7 @@ neovm_eval::emacs_core::subr::define_subrs! {
         )),
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(
             "current-time-zone",
-            NativeFn::ContextVec(|_ctx, args| {
-                crate::emacs_core::timefns::builtin_current_time_zone(args)
-            }),
+            NativeFn::ContextVec(crate::emacs_core::timefns::builtin_current_time_zone_in_context),
             SubrArity::new(0, Some(2)),
         )),
     neovm_eval::emacs_core::subr::world_subr!(SubrSpec::new(

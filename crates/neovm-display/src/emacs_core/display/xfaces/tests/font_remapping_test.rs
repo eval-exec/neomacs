@@ -1,9 +1,6 @@
-use crate::emacs_core::display_host::FontResolveRequest;
-use crate::face::{FaceHeight, FontSlant, FontWeight, FontWidth};
 use neovm_eval::emacs_core::eval::{
     Context, DisplayHost, FontPxProbeResult, GuiFrameHostRequest, ResolvedFontMatch,
 };
-use neovm_value::value::Value;
 
 /// Harness-bound wrapper over the shared upper-layer helper (one home:
 /// display test_utils); display tests keep their unit-runtime Context.

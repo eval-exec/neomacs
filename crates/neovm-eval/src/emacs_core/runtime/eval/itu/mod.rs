@@ -119,22 +119,39 @@ pub(crate) fn parse_itu_trigger_knob(value: Option<&str>) -> ItuTrigger {
     }
 }
 
-#[inline]
-pub(crate) fn process_itu_mode() -> ItuMode {
-    let raw = ITU_MODE.load(Ordering::Relaxed);
-    let val = if raw == KNOB_UNREAD {
-        let parsed = parse_itu_knob(std::env::var("NEOVM_ITU").ok().as_deref()) as u8;
-        ITU_MODE.store(parsed, Ordering::Relaxed);
-        parsed
-    } else {
-        raw
-    };
+/// Map a stored knob byte to a mode. `0xff` is unread and never stored.
+#[inline(always)]
+fn itu_mode_from_stored(val: u8) -> ItuMode {
     match val {
         1 => ItuMode::Stats,
         2 => ItuMode::On,
         3 => ItuMode::Verify,
         _ => ItuMode::Off,
     }
+}
+
+/// The stored `NEOVM_ITU` knob.
+///
+/// The environment read lives in [`process_itu_mode_from_env`]. Leaving
+/// `std::env::var` in this function made the shipping build reserve that
+/// frame on every call, including after the knob was stored. An interpreted
+/// `funcall` then retired the frame on the idle path (`src/eval.c:3194` has
+/// no such read). Unset stays [`ItuMode::Off`].
+#[inline(always)]
+pub(crate) fn process_itu_mode() -> ItuMode {
+    let raw = ITU_MODE.load(Ordering::Relaxed);
+    if raw == KNOB_UNREAD {
+        return process_itu_mode_from_env();
+    }
+    itu_mode_from_stored(raw)
+}
+
+#[cold]
+#[inline(never)]
+fn process_itu_mode_from_env() -> ItuMode {
+    let parsed = parse_itu_knob(std::env::var("NEOVM_ITU").ok().as_deref()) as u8;
+    ITU_MODE.store(parsed, Ordering::Relaxed);
+    itu_mode_from_stored(parsed)
 }
 
 #[inline]
@@ -216,7 +233,7 @@ impl ItuState {
         }
     }
 
-    #[inline]
+    #[inline(always)]
     pub(crate) fn mode(&self) -> ItuMode {
         #[cfg(any(test, feature = "test-support"))]
         if let Some(m) = self.mode_override {
@@ -234,7 +251,7 @@ impl ItuState {
         process_itu_trigger()
     }
 
-    #[inline]
+    #[inline(always)]
     pub(crate) fn engaged(&self) -> bool {
         self.mode() != ItuMode::Off
     }
@@ -258,6 +275,24 @@ impl ItuState {
     #[inline]
     pub(crate) fn active_frame_mut(&mut self, index: usize) -> Option<&mut ItuActiveFrame> {
         self.active_frames.get_mut(index)
+    }
+
+    /// Drop every activation above `depth`. Panic recovery only.
+    ///
+    /// A Rust unwind that passed through [`Context::with_itu_activation`]
+    /// skipped its pop, so the next Lisp entry would inherit frames owned by
+    /// an extent the panic destroyed. The boundary that recovers a contained
+    /// panic into Lisp truncates to the depth it recorded in its snapshot:
+    /// frames below that boundary belong to scopes the panic did not destroy
+    /// (a module called from Lisp inside an activation), and dropping them
+    /// would corrupt live owners. Normal execution never needs this: the
+    /// scope is the only producer and consumer.
+    pub(crate) fn truncate_activation_stack(&mut self, depth: usize) {
+        debug_assert!(
+            depth <= self.active_frames.len(),
+            "recovery depth must not exceed the live activation stack"
+        );
+        self.active_frames.truncate(depth);
     }
 
     #[inline]
@@ -992,7 +1027,7 @@ impl Context {
             },
         );
 
-        let resume = activation.and_then(|frame| frame.body_resume);
+        let resume = activation.body_resume;
         let result = if let Some(resume) = resume
             && let Some(tail) = resume.pending_tail
         {
@@ -1024,28 +1059,37 @@ impl Context {
     /// Run `body` with exactly one live ITU activation frame.
     ///
     /// The frame is pushed before `body` and popped after it returns, on every
-    /// exit path inside the closure. The popped frame is returned so the
-    /// caller can honor its `body_resume`.
+    /// exit path inside the closure. The frame is returned so the caller can
+    /// honor its `body_resume`; the assertion pins the one-frame extent, so
+    /// the return is not an `Option`.
     ///
     /// This scope is the guard a `Drop` type cannot be: `body` executes the
     /// nested VM through `&mut Context`, so safe Rust cannot also hand it a
     /// guard holding `&mut self.itu`. `active_frames` is private to this
     /// module and this function holds its only push and pop, so no other path
     /// can enter or leave an activation unpaired.
+    ///
+    /// A Rust panic that unwinds through `body` skips the pop. The boundary
+    /// that recovers a contained panic into Lisp calls
+    /// [`ItuState::truncate_activation_stack`], which drops the dead frames.
     fn with_itu_activation<R>(
         &mut self,
         frame: ItuActiveFrame,
         body: impl FnOnce(&mut Self) -> R,
-    ) -> (R, Option<ItuActiveFrame>) {
+    ) -> (R, ItuActiveFrame) {
         let outer = self.itu.active_frames.len();
         self.itu.active_frames.push(frame);
         let result = body(self);
+        // Our frame is at `outer`; a balanced nested scope returns before
+        // this, so the split holds exactly it.
+        let mut tail = self.itu.active_frames.split_off(outer);
         debug_assert_eq!(
-            self.itu.active_frames.len(),
-            outer + 1,
+            tail.len(),
+            1,
             "an ITU activation body must return with exactly its own frame live"
         );
-        (result, self.itu.active_frames.pop())
+        let frame = tail.remove(0);
+        (result, frame)
     }
 
     /// Request a tree-walker continuation after a completed source statement.

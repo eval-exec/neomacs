@@ -32,7 +32,8 @@ struct StubFontDriver {
                 FrameId,
                 neovm_edit::emacs_core::display_metrics::WindowId,
                 i64,
-            ) -> Option<(u32, u64)>,
+            )
+                -> Option<neovm_eval::emacs_core::eval::font_shape::RealizedFaceRef>,
         >,
     >,
 }
@@ -53,7 +54,7 @@ impl StubFontDriver {
             FrameId,
             neovm_edit::emacs_core::display_metrics::WindowId,
             i64,
-        ) -> Option<(u32, u64)>
+        ) -> Option<neovm_eval::emacs_core::eval::font_shape::RealizedFaceRef>
         + 'static,
     ) -> Box<dyn FontDriver> {
         Box::new(Self {
@@ -91,7 +92,7 @@ impl FontDriver for StubFontDriver {
         frame_id: FrameId,
         window_id: neovm_edit::emacs_core::display_metrics::WindowId,
         lisp_pos: i64,
-    ) -> Option<(u32, u64)> {
+    ) -> Option<neovm_eval::emacs_core::eval::font_shape::RealizedFaceRef> {
         self.realized
             .as_mut()
             .and_then(|f| f(eval, frame_id, window_id, lisp_pos))
@@ -1676,7 +1677,13 @@ fn font_at_passes_the_realized_face_redisplay_sealed() {
         last_request: captured.clone(),
     }));
     eval.font_driver = Some(StubFontDriver::realized_fontset(
-        |_eval, _frame, _window, _pos| Some((7, 3)),
+        |_eval, _frame, _window, _pos| {
+            Some(neovm_eval::emacs_core::eval::font_shape::RealizedFaceRef {
+                face_id: 7,
+                epoch: 3,
+                frame_font: false,
+            })
+        },
     ));
     let buffer = eval
         .edit
@@ -2922,7 +2929,7 @@ fn font_shape_gstring_caches_by_header_and_returns_the_cached_gstring() {
     // CACHED gstring (with its ID slot set), not a fresh shaping.
     crate::test_utils::init_test_tracing();
     let mut eval = Context::new(crate::test_utils::unit_runtime());
-    let font = build_font_object(&RuntimeFace::new("default"));
+    let _font = build_font_object(&RuntimeFace::new("default"));
     let build = |eval: &mut Context| {
         neovm_text::emacs_core::composite::composition_get_gstring(
             eval,
@@ -3169,10 +3176,15 @@ fn remapped_default_face_font_observes_face_mutation_and_clear_face_cache() {
         fn resolve_frame_font(
             &mut self,
             frame_id: FrameId,
+            device_scale: neomacs_display_protocol::geometry::DeviceScale,
             request: FrameFontRequest,
         ) -> Result<Option<neovm_eval::emacs_core::eval::ResolvedFrameFont>, String> {
             self.resolve_frame_font_query(
-                neovm_eval::emacs_core::eval::FrameFontQuery::from_request(frame_id, &request),
+                neovm_eval::emacs_core::eval::FrameFontQuery::from_request(
+                    frame_id,
+                    device_scale,
+                    &request,
+                ),
             )
         }
         fn resolve_frame_font_query(
@@ -4863,6 +4875,7 @@ impl DisplayHost for RecordingFaceQueryHost {
     fn resolve_frame_font(
         &mut self,
         _frame_id: FrameId,
+        _device_scale: neomacs_display_protocol::geometry::DeviceScale,
         request: FrameFontRequest,
     ) -> Result<Option<neovm_eval::emacs_core::eval::ResolvedFrameFont>, String> {
         *self.last_frame_font_request.borrow_mut() = Some((request.face().clone(), request.size()));
@@ -5655,6 +5668,7 @@ fn opened_font_objects_expose_backend_driver_type_without_altering_xlfd() {
                 font: opened,
                 height_tenths: 100,
             },
+            None,
         );
 
         for (font, expected_xlfd) in [

@@ -38,6 +38,7 @@ impl DisplayHost for ItalicCapableDisplayHost {
     fn resolve_frame_font(
         &mut self,
         _frame_id: crate::window::FrameId,
+        _device_scale: neomacs_display_protocol::geometry::DeviceScale,
         request: crate::emacs_core::display_host::FrameFontRequest,
     ) -> Result<Option<neovm_eval::emacs_core::eval::ResolvedFrameFont>, String> {
         let face = request.face();
@@ -91,6 +92,7 @@ impl DisplayHost for FreshIdSameFontDisplayHost {
     fn resolve_frame_font(
         &mut self,
         _frame_id: crate::window::FrameId,
+        _device_scale: neomacs_display_protocol::geometry::DeviceScale,
         _request: crate::emacs_core::display_host::FrameFontRequest,
     ) -> Result<Option<neovm_eval::emacs_core::eval::ResolvedFrameFont>, String> {
         let metrics = neovm_eval::emacs_core::eval::FontPxProbeResult {

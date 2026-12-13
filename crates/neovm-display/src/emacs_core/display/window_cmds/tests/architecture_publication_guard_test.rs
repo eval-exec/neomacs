@@ -27,6 +27,7 @@ use architecture_hidden_include_scan::{HiddenIncludeHit, hidden_include_hit};
 const LIVE: &str = "emacs_core::window_cmds::live_geometry";
 const CMDS: &str = "emacs_core::window_cmds";
 const EXT: &str = "window::display_ext";
+const HSCROLL: &str = "emacs_core::hscroll";
 
 const CALLS: &[&str] = &[
     "redisplay_snapshot",
@@ -94,6 +95,15 @@ const ALLOWED: &[Allowed] = &[
         &["ScrollBarFitChrome"],
     ),
     item(CMDS, "", &["scroll_origin"], &["shared_redisplay_snapshot"]),
+    // GNU `hscroll_window_tree` reads `w->current_matrix`, the rows the
+    // redisplay just produced; the shared snapshot IS that matrix for the
+    // window, and the unit only decides when to scroll (src/xdisp.c:16745).
+    item(
+        HSCROLL,
+        "",
+        &["update_auto_hscroll_after_layout"],
+        &["shared_redisplay_snapshot"],
+    ),
     item(
         CMDS,
         "",

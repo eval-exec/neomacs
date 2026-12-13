@@ -1,4 +1,3 @@
-use neovm_eval::emacs_core::eval::Context;
 use neovm_value::heap_types::GnuDeclaredCharacterCount;
 use neovm_value::heap_types::GnuStringCharPos;
 use neovm_value::heap_types::LispString;

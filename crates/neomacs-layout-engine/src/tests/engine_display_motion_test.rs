@@ -8642,7 +8642,7 @@ fn gui_scroll_preserve_x_and_next_line_on_long_wrapped_line_avoids_pos1_rewalk_2
         Vec<RecordedQuery>,
         Vec<RecordedQuery>,
     ) {
-        let (mut eval, frame, window) = position_query_fixture("", 640, 320);
+        let (mut eval, frame, _window) = position_query_fixture("", 640, 320);
         eval.eval_str(
             r##"(progn
                  (erase-buffer)

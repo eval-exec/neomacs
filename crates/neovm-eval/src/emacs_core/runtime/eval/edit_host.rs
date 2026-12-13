@@ -27,8 +27,8 @@ use neovm_edit::buffer::{
 };
 use neovm_edit::emacs_core::bookmark::BookmarkManager;
 use neovm_edit::emacs_core::display_metrics::{
-    InvisibleRunContext, LineNumberDisplayTarget, LineWrap, MeasuredMotion, MotionEngine,
-    MotionRequest, WindowGeometry,
+    FrameColumnWidth, GoalX, InvisibleRunContext, LineNumberDisplayTarget, LineWrap,
+    MeasuredMotion, MotionEngine, MotionRequest, WindowGeometry,
 };
 use neovm_edit::emacs_core::edit_host::EditHost;
 use neovm_value::error::{EvalResult, Flow};
@@ -550,7 +550,9 @@ impl EditHost for Context {
         window: Option<Value>,
         origin: LispCharPos1,
         rows: i64,
-        goal_column: Option<i64>,
+        goal_x: Option<GoalX>,
+        start_x: Option<GoalX>,
+        column_width: FrameColumnWidth,
     ) -> Result<Option<MeasuredMotion>, Flow> {
         super::display_query_hooks::resolve_motion(
             self,
@@ -561,9 +563,22 @@ impl EditHost for Context {
                     .map(neovm_edit::emacs_core::display_metrics::WindowId),
                 origin,
                 rows,
-                goal_column,
+                goal_x,
+                start_x,
+                column_width_px: column_width,
             },
         )
+    }
+
+    fn frame_column_width(&mut self, window: Option<Value>) -> Option<FrameColumnWidth> {
+        let frame_id = match window.and_then(|value| value.as_window_id()) {
+            Some(window_id) => self.frames.find_window_frame_id(
+                neovm_edit::emacs_core::display_metrics::WindowId(window_id),
+            )?,
+            None => self.frames.selected_frame()?.id,
+        };
+        let frame = self.frames.get(frame_id)?;
+        Some(FrameColumnWidth::from_char_width(frame.char_width))
     }
 
     fn window_line_wrap(
@@ -652,11 +667,16 @@ impl EditHost for Context {
                 crate::emacs_core::eval::data::window_state::Window::Internal { .. } => 1,
             }
         };
+        let displayed_pixel_width = frame
+            .redisplay_snapshot(frame.selected_window)
+            .map(|snapshot| snapshot.line_number_pixel_width)
+            .filter(|width| *width > 0);
         Some(LineNumberDisplayTarget {
             buffer,
             char_width,
             visible_lines,
             window_start: window.window_start()?,
+            displayed_pixel_width,
         })
     }
     fn force_mode_line_update(&mut self) -> EvalResult {

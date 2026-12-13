@@ -175,7 +175,7 @@ fn clear_image_cache_holds_toolbar_icons_until_a_post_clear_frame_arrives() {
             cleared_after_presentation: 4,
         }))
         .unwrap();
-    assert!(!app.process_commands());
+    assert!(!app.process_commands_for_test());
     app.toolbar.reconcile(required.clone(), &mut images);
     assert!(
         app.toolbar.textures().is_empty(),
@@ -257,7 +257,7 @@ fn clear_image_cache_ignores_pre_clear_queued_frame_and_reloads_on_post_clear_fr
             cleared_after_presentation: 4,
         }))
         .unwrap();
-    assert!(!app.process_commands());
+    assert!(!app.process_commands_for_test());
     app.poll_frame();
     app.toolbar.reconcile(required.clone(), &mut images);
     assert!(

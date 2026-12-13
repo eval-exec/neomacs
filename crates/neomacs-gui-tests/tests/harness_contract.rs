@@ -481,7 +481,7 @@ fn wayland_session_owns_runtime_below_long_artifact_root() {
 #[cfg(target_os = "linux")]
 #[test]
 fn x11_session_owns_authenticated_tcp_display_below_artifact_root() {
-    let workspace = neomacs_infra::workspace_root();
+    let _workspace = neomacs_infra::workspace_root();
     let root = neomacs_test_env::TestScratchDir::new("gui-harness-contract")
         .expect("create owned GUI scratch");
     assert_eq!(

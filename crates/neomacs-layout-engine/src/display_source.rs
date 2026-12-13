@@ -2244,7 +2244,7 @@ impl DisplaySpaceWidthPolicy {
         matches!(self, Self::Explicit(_) | Self::AlignTo(_))
     }
 
-    fn resolve(
+    pub(crate) fn resolve(
         self,
         pctx: &crate::display_pixel_calc::PixelCalcContext,
         current_x: f32,
@@ -2321,7 +2321,7 @@ impl DisplaySpaceHeightPolicy {
         matches!(self, Self::Explicit(_))
     }
 
-    fn resolve(
+    pub(crate) fn resolve(
         self,
         pctx: &crate::display_pixel_calc::PixelCalcContext,
         default_height: f32,
@@ -2364,7 +2364,7 @@ impl DisplaySpaceAscentPolicy {
         }
     }
 
-    fn resolve(
+    pub(crate) fn resolve(
         self,
         pctx: &crate::display_pixel_calc::PixelCalcContext,
         height: f32,

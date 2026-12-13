@@ -1294,6 +1294,16 @@ impl CharsetRegistry {
         self.charsets.contains_key(&self.resolve_name(name))
     }
 
+    /// GNU `charset->ascii_compatible_p`, the flag `Fset_fontset_font`
+    /// (`src/fontset.c:1619`) reads to decide that an ASCII font changed.
+    fn ascii_compatible(&self, name: &str) -> bool {
+        lookup_interned(name).is_some_and(|id| {
+            self.charsets
+                .get(&self.resolve_name(id))
+                .is_some_and(|info| info.ascii_compatible_p)
+        })
+    }
+
     /// Return the list of all charset names (unordered).
     #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
@@ -2334,6 +2344,12 @@ pub fn set_charset_plist_value(name: SymId, plist: Vec<(SymId, Value)>, lisp: Va
     CHARSET_REGISTRY.with(|slot| {
         slot.borrow_mut().set_plist_keeping(name, plist, Some(lisp));
     });
+}
+
+/// GNU `charset->ascii_compatible_p` for a charset name.
+#[doc(hidden)]
+pub fn charset_ascii_compatible(name: &str) -> bool {
+    CHARSET_REGISTRY.with(|slot| slot.borrow().ascii_compatible(name))
 }
 
 #[doc(hidden)]

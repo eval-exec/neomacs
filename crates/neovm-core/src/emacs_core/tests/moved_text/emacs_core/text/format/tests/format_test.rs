@@ -1,7 +1,7 @@
 use super::*;
 
 use crate::emacs_core::autoload::is_autoload_value;
-use crate::emacs_core::format_time_entries::builtin_format_time_string;
+use crate::emacs_core::format_time_entries::builtin_format_time_string_in_context;
 use neovm_value::value::Value;
 
 use crate::test_utils::{eval_with_ldefs_boot_autoloads, runtime_startup_eval_all};
@@ -45,12 +45,16 @@ fn format_percent_s_uses_recursive_princ_semantics_for_lists() {
 #[test]
 fn format_time_string_epoch() {
     crate::test_utils::init_test_tracing();
+    let mut eval = crate::test_utils::new_context();
     // Unix epoch: 1970-01-01 00:00:00 UTC (Thursday)
-    let result = builtin_format_time_string(vec![
-        Value::string("%Y-%m-%d %H:%M:%S"),
-        Value::fixnum(0),
-        Value::T,
-    ]);
+    let result = builtin_format_time_string_in_context(
+        &mut eval,
+        vec![
+            Value::string("%Y-%m-%d %H:%M:%S"),
+            Value::fixnum(0),
+            Value::T,
+        ],
+    );
     assert_eq!(
         result.unwrap().as_utf8_str().unwrap(),
         "1970-01-01 00:00:00"
@@ -60,27 +64,39 @@ fn format_time_string_epoch() {
 #[test]
 fn format_time_string_day_name() {
     crate::test_utils::init_test_tracing();
+    let mut eval = crate::test_utils::new_context();
     // 1970-01-01 is a Thursday.
-    let result = builtin_format_time_string(vec![Value::string("%A"), Value::fixnum(0), Value::T]);
+    let result = builtin_format_time_string_in_context(
+        &mut eval,
+        vec![Value::string("%A"), Value::fixnum(0), Value::T],
+    );
     assert_eq!(result.unwrap().as_utf8_str().unwrap(), "Thursday");
 }
 
 #[test]
 fn format_time_string_month_name() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_format_time_string(vec![Value::string("%B"), Value::fixnum(0), Value::T]);
+    let mut eval = crate::test_utils::new_context();
+    let result = builtin_format_time_string_in_context(
+        &mut eval,
+        vec![Value::string("%B"), Value::fixnum(0), Value::T],
+    );
     assert_eq!(result.unwrap().as_utf8_str().unwrap(), "January");
 }
 
 #[test]
 fn format_time_string_known_date() {
     crate::test_utils::init_test_tracing();
+    let mut eval = crate::test_utils::new_context();
     // 2000-01-01 00:00:00 UTC = 946684800
-    let result = builtin_format_time_string(vec![
-        Value::string("%Y-%m-%d %A"),
-        Value::fixnum(946684800),
-        Value::T,
-    ]);
+    let result = builtin_format_time_string_in_context(
+        &mut eval,
+        vec![
+            Value::string("%Y-%m-%d %A"),
+            Value::fixnum(946684800),
+            Value::T,
+        ],
+    );
     assert_eq!(
         result.unwrap().as_utf8_str().unwrap(),
         "2000-01-01 Saturday"
@@ -90,26 +106,33 @@ fn format_time_string_known_date() {
 #[test]
 fn format_time_string_literal_percent() {
     crate::test_utils::init_test_tracing();
-    let result =
-        builtin_format_time_string(vec![Value::string("100%%"), Value::fixnum(0), Value::T]);
+    let mut eval = crate::test_utils::new_context();
+    let result = builtin_format_time_string_in_context(
+        &mut eval,
+        vec![Value::string("100%%"), Value::fixnum(0), Value::T],
+    );
     assert_eq!(result.unwrap().as_utf8_str().unwrap(), "100%");
 }
 
 #[test]
 fn format_time_string_epoch_seconds_specifier_matches_gnu() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_format_time_string(vec![
-        Value::string("%s"),
-        Value::fixnum(1704067200),
-        Value::T,
-    ]);
+    let mut eval = crate::test_utils::new_context();
+    let result = builtin_format_time_string_in_context(
+        &mut eval,
+        vec![Value::string("%s"), Value::fixnum(1704067200), Value::T],
+    );
     assert_eq!(result.unwrap().as_utf8_str().unwrap(), "1704067200");
 }
 
 #[test]
 fn format_time_string_timezone() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_format_time_string(vec![Value::string("%Z"), Value::fixnum(0), Value::T]);
+    let mut eval = crate::test_utils::new_context();
+    let result = builtin_format_time_string_in_context(
+        &mut eval,
+        vec![Value::string("%Z"), Value::fixnum(0), Value::T],
+    );
     assert_eq!(
         result.unwrap().as_utf8_str().unwrap(),
         crate::test_utils::host_utc_zone_abbreviation()
@@ -119,11 +142,11 @@ fn format_time_string_timezone() {
 #[test]
 fn format_time_string_iso_format() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_format_time_string(vec![
-        Value::string("%F %T"),
-        Value::fixnum(946684800),
-        Value::T,
-    ]);
+    let mut eval = crate::test_utils::new_context();
+    let result = builtin_format_time_string_in_context(
+        &mut eval,
+        vec![Value::string("%F %T"), Value::fixnum(946684800), Value::T],
+    );
     assert_eq!(
         result.unwrap().as_utf8_str().unwrap(),
         "2000-01-01 00:00:00"
@@ -133,6 +156,7 @@ fn format_time_string_iso_format() {
 #[test]
 fn format_time_string_iso_week_directives_match_gnu() {
     crate::test_utils::init_test_tracing();
+    let mut eval = crate::test_utils::new_context();
     let cases = [
         (1609459200, "2020|20|53|5|2021-01-01"),
         (1609372800, "2020|20|53|4|2020-12-31"),
@@ -141,39 +165,51 @@ fn format_time_string_iso_week_directives_match_gnu() {
         (1767225600, "2026|26|01|4|2026-01-01"),
     ];
     for (timestamp, expected) in cases {
-        let result = builtin_format_time_string(vec![
-            Value::string("%G|%g|%V|%u|%Y-%m-%d"),
-            Value::fixnum(timestamp),
-            Value::T,
-        ]);
+        let result = builtin_format_time_string_in_context(
+            &mut eval,
+            vec![
+                Value::string("%G|%g|%V|%u|%Y-%m-%d"),
+                Value::fixnum(timestamp),
+                Value::T,
+            ],
+        );
         assert_eq!(result.unwrap().as_utf8_str().unwrap(), expected);
     }
 
-    let result = builtin_format_time_string(vec![
-        Value::string("%-V|%-G|%-g"),
-        Value::fixnum(1767225600),
-        Value::T,
-    ]);
+    let result = builtin_format_time_string_in_context(
+        &mut eval,
+        vec![
+            Value::string("%-V|%-G|%-g"),
+            Value::fixnum(1767225600),
+            Value::T,
+        ],
+    );
     assert_eq!(result.unwrap().as_utf8_str().unwrap(), "1|2026|26");
 }
 
 #[test]
 fn format_time_string_ampm() {
     crate::test_utils::init_test_tracing();
+    let mut eval = crate::test_utils::new_context();
     // 2000-01-01 15:30:00 UTC = 946684800 + 15*3600 + 30*60 = 946740600
-    let result = builtin_format_time_string(vec![
-        Value::string("%I:%M %p"),
-        Value::fixnum(946740600),
-        Value::T,
-    ]);
+    let result = builtin_format_time_string_in_context(
+        &mut eval,
+        vec![
+            Value::string("%I:%M %p"),
+            Value::fixnum(946740600),
+            Value::T,
+        ],
+    );
     assert_eq!(result.unwrap().as_utf8_str().unwrap(), "03:30 PM");
 }
 
 #[test]
 fn format_time_string_no_time_uses_current() {
     crate::test_utils::init_test_tracing();
+    let mut eval = crate::test_utils::new_context();
     // Should not error when TIME is nil.
-    let result = builtin_format_time_string(vec![Value::string("%Y"), Value::NIL]);
+    let result =
+        builtin_format_time_string_in_context(&mut eval, vec![Value::string("%Y"), Value::NIL]);
     assert!(result.is_ok());
     // Should return a 4-digit year.
     let year_str = result.unwrap();
@@ -183,11 +219,15 @@ fn format_time_string_no_time_uses_current() {
 #[test]
 fn format_time_string_honors_explicit_zone_argument() {
     crate::test_utils::init_test_tracing();
-    let result = builtin_format_time_string(vec![
-        Value::string("%Y-%m-%d %H:%M:%S %z %Z"),
-        Value::list(vec![Value::fixnum(0), Value::fixnum(0)]),
-        Value::fixnum(3600),
-    ]);
+    let mut eval = crate::test_utils::new_context();
+    let result = builtin_format_time_string_in_context(
+        &mut eval,
+        vec![
+            Value::string("%Y-%m-%d %H:%M:%S %z %Z"),
+            Value::list(vec![Value::fixnum(0), Value::fixnum(0)]),
+            Value::fixnum(3600),
+        ],
+    );
     assert_eq!(
         result.unwrap().as_utf8_str().unwrap(),
         "1970-01-01 01:00:00 +0100 +01"
@@ -502,14 +542,18 @@ fn format_time_string_hash_case_flag_matches_gnu() {
 #[test]
 fn format_time_string_subsecond_flags_match_gnu() {
     crate::test_utils::init_test_tracing();
+    let mut eval = crate::test_utils::new_context();
     // `(1 . 4)` = 1/4 s = 0.25 s, i.e. 250_000_000 ns.
     let quarter = Value::cons(Value::fixnum(1), Value::fixnum(4));
-    let fts_n = |fmt: &str| -> String {
-        builtin_format_time_string(vec![Value::string(fmt), quarter, Value::T])
-            .unwrap()
-            .as_utf8_str()
-            .unwrap()
-            .to_string()
+    let mut fts_n = |fmt: &str| -> String {
+        builtin_format_time_string_in_context(
+            &mut eval,
+            vec![Value::string(fmt), quarter, Value::T],
+        )
+        .unwrap()
+        .as_utf8_str()
+        .unwrap()
+        .to_string()
     };
 
     // Plain %N: 9 digits, zero-padded on the right (GNU default).
@@ -664,11 +708,11 @@ fn bootstrap_eval(src: &str) -> Vec<String> {
 }
 
 fn fts(fmt: &str) -> String {
-    builtin_format_time_string(vec![
-        Value::string(fmt),
-        Value::fixnum(1625402096),
-        Value::T,
-    ])
+    let mut eval = crate::test_utils::new_context();
+    builtin_format_time_string_in_context(
+        &mut eval,
+        vec![Value::string(fmt), Value::fixnum(1625402096), Value::T],
+    )
     .unwrap()
     .as_utf8_str()
     .unwrap()
@@ -677,10 +721,10 @@ fn fts(fmt: &str) -> String {
 
 /// Format `spec` against a fixed UTC instant (2024-04-22 14:32:48).
 fn fts_eo(spec: &str) -> String {
-    let result = builtin_format_time_string(vec![
-        Value::string(spec),
-        Value::fixnum(1_713_796_368),
-        Value::T,
-    ]);
+    let mut eval = crate::test_utils::new_context();
+    let result = builtin_format_time_string_in_context(
+        &mut eval,
+        vec![Value::string(spec), Value::fixnum(1_713_796_368), Value::T],
+    );
     result.unwrap().as_utf8_str().unwrap().to_string()
 }

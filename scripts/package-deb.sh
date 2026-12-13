@@ -24,6 +24,19 @@ get_version() {
   echo "0.0.0-dev"
 }
 
+deb_version_from_release() {
+  local v="$1"
+  # Debian Policy 5.6.12 requires Version to start with a digit. On a
+  # shallow checkout without tags, get_version() returns a 12-char commit
+  # SHA, which dpkg-deb rejects whenever it starts with a-f (and which
+  # would otherwise sort above 0.x releases when it starts with 1-9).
+  if [[ "$v" =~ ^[0-9a-f]{7,40}$ ]] || [[ ! "$v" =~ ^[0-9] ]]; then
+    printf '0.0.0+git.%s\n' "$v"
+  else
+    printf '%s\n' "$v"
+  fi
+}
+
 target_triple="x86_64-unknown-linux-gnu"
 skip_build=0
 smoke=1
@@ -73,8 +86,9 @@ source "$repo_root/scripts/lib/linux-dlopen-runtime.sh"
 
 dist_dir="$repo_root/dist"
 version="$(get_version)"
+deb_version="$(deb_version_from_release "$version")"
 deb_arch="$(arch_from_triple "$target_triple")"
-deb_name="neomacs_${version}_${deb_arch}.deb"
+deb_name="neomacs_${deb_version}_${deb_arch}.deb"
 deb_path="$dist_dir/$deb_name"
 pkg_dir="$dist_dir/deb-staging"
 
@@ -164,7 +178,7 @@ dlopen_recommends="$(linux_dlopen_join_csv \
 
 cat >"$pkg_dir/DEBIAN/control" <<CONTROL
 Package: neomacs
-Version: ${version}
+Version: ${deb_version}
 Section: editors
 Priority: optional
 Architecture: ${deb_arch}

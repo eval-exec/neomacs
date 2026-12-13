@@ -1962,11 +1962,11 @@ pub trait DisplayFrameManagerExt {
     fn set_window_fringes(
         &mut self,
         window_id: WindowId,
-        left_width: Option<i32>,
-        right_width: Option<i32>,
+        left_width: &Value,
+        right_width: &Value,
         outside_margins: bool,
         persistent: bool,
-    ) -> bool;
+    ) -> Result<bool, Flow>;
 
     fn window_scroll_bars(
         &self,
@@ -3246,21 +3246,25 @@ impl DisplayFrameManagerExt for FrameManager {
     fn set_window_fringes(
         &mut self,
         window_id: WindowId,
-        left_width: Option<i32>,
-        right_width: Option<i32>,
+        left_width: &Value,
+        right_width: &Value,
         outside_margins: bool,
         persistent: bool,
-    ) -> bool {
+    ) -> Result<bool, Flow> {
         let previous = self.window_fringes(window_id);
         let Some((frame_id, _)) = self.window_display_location(window_id) else {
-            return false;
+            return Ok(false);
         };
         if self
             .get(frame_id)
             .is_none_or(|frame| frame.effective_window_system().is_none())
         {
-            return false;
+            return Ok(false);
         }
+        let left_width =
+            crate::emacs_core::window_cmds::live_geometry::extract_optional_dimension(left_width)?;
+        let right_width =
+            crate::emacs_core::window_cmds::live_geometry::extract_optional_dimension(right_width)?;
         let (old_left, old_right, old_outside, _) = previous.unwrap_or((0, 0, false, false));
         let fits = crate::emacs_core::window_cmds::live_geometry::fringe_widths_fit(
             self,
@@ -3287,7 +3291,7 @@ impl DisplayFrameManagerExt for FrameManager {
                 changed = true;
             }
         }
-        changed
+        Ok(changed)
     }
 
     /// Return raw window scroll-bar settings plus effective area metrics.
@@ -3502,6 +3506,25 @@ impl DisplayFrameManagerExt for FrameManager {
 /// `pub` trait method cannot name a `pub(crate)` type (`private_interfaces`).
 /// Every caller is in this crate; the cross-crate surface keeps only the
 /// methods whose signatures name public types.
+/// Proof that `set_window_buffer`'s install step ran. Only the bookkeeping
+/// step consumes it, so the fallible chrome setters cannot run before the
+/// display count/time, markers and last-selected bookkeeping GNU performs
+/// inside `set_window_buffer` (src/window.c:4347-4392). The token carries the
+/// buffer the install actually put in the window, so the bookkeeping cannot
+/// be handed a different one.
+pub(crate) struct InstalledWindowBuffer {
+    window: WindowId,
+    buffer: BufferId,
+}
+
+/// Proof that the post-install bookkeeping ran. Only
+/// [`DisplayFrameManagerCrateExt::apply_set_window_buffer_chrome`] consumes
+/// it, which encodes GNU's install -> bookkeeping -> fringes -> scroll bars
+/// -> margins order (src/window.c:4391-4411).
+pub(crate) struct BookkeptWindowBuffer {
+    window: WindowId,
+}
+
 pub(crate) trait DisplayFrameManagerCrateExt {
     fn split_window_with_combination_limit(
         &mut self,
@@ -3534,13 +3557,27 @@ pub(crate) trait DisplayFrameManagerCrateExt {
         update: NewTotalUpdate,
     ) -> Result<WindowTotal, neovm_value::tagged::value::FixnumRangeError>;
 
-    fn apply_set_window_buffer_state(
+    /// `None` means no install happened (the window is gone); the caller must
+    /// not run the bookkeeping or chrome steps.
+    fn install_set_window_buffer_state(
         &mut self,
         window_id: WindowId,
         buffer_id: BufferId,
         window_start: LispCharPos1,
         point: LispCharPos1,
         preserve_display_state: bool,
+    ) -> Result<Option<InstalledWindowBuffer>, Flow>;
+
+    fn complete_set_window_buffer_bookkeeping(
+        &mut self,
+        installed: InstalledWindowBuffer,
+        selected_window: Option<WindowId>,
+        buffers: &mut neovm_edit::buffer::BufferManagerMut<'_>,
+    ) -> Result<BookkeptWindowBuffer, Flow>;
+
+    fn apply_set_window_buffer_chrome(
+        &mut self,
+        bookkept: BookkeptWindowBuffer,
         defaults: WindowBufferDisplayDefaults,
         buffers: &BufferManager,
     ) -> Result<(), Flow>;
@@ -3548,12 +3585,19 @@ pub(crate) trait DisplayFrameManagerCrateExt {
     fn set_window_scroll_bars(
         &mut self,
         window_id: WindowId,
-        width: Option<i32>,
+        width: &Value,
         vertical_type: Value,
         height: &Value,
         horizontal_type: Value,
         persistent: bool,
         chrome: ScrollBarFitChrome,
+    ) -> Result<bool, Flow>;
+
+    fn set_window_margins(
+        &mut self,
+        window_id: WindowId,
+        left_width: &Value,
+        right_width: &Value,
     ) -> Result<bool, Flow>;
 }
 
@@ -3719,28 +3763,21 @@ impl DisplayFrameManagerCrateExt for FrameManager {
         Ok(stored)
     }
 
-    /// Apply the window-owned state changes that GNU performs during
-    /// `set_window_buffer`.
-    fn apply_set_window_buffer_state(
+    /// GNU `set_window_buffer`'s install step (`src/window.c:4347-4392`):
+    /// `wset_buffer` and the window state it resets, before any fallible
+    /// chrome setter. Returns the typestate token the bookkeeping and chrome
+    /// steps consume.
+    fn install_set_window_buffer_state(
         &mut self,
         window_id: WindowId,
         buffer_id: BufferId,
         window_start: LispCharPos1,
         point: LispCharPos1,
         preserve_display_state: bool,
-        defaults: WindowBufferDisplayDefaults,
-        buffers: &BufferManager,
-    ) -> Result<(), Flow> {
+    ) -> Result<Option<InstalledWindowBuffer>, Flow> {
         let Some(frame_id) = self.find_window_frame_id(window_id) else {
-            return Ok(());
+            return Ok(None);
         };
-        let (fringes_persistent, scroll_bars_persistent) = self
-            .get(frame_id)
-            .and_then(|frame| frame.find_window(window_id))
-            .and_then(Window::display)
-            .map(|display| (display.fringes_persistent, display.scroll_bars_persistent))
-            .unwrap_or((false, false));
-
         if let Some(Window::Leaf {
             buffer_id: leaf_buffer_id,
             mode_line_base,
@@ -3754,7 +3791,6 @@ impl DisplayFrameManagerCrateExt for FrameManager {
             suspend_auto_hscroll,
             vscroll,
             preserve_vscroll_p,
-            margins,
             ..
         }) = self
             .get_mut(frame_id)
@@ -3788,44 +3824,98 @@ impl DisplayFrameManagerCrateExt for FrameManager {
                 *vscroll = 0;
                 *preserve_vscroll_p = false;
             }
-            if let Some(next_margins) = defaults.margins {
-                *margins = next_margins;
-            }
         }
+        Ok(Some(InstalledWindowBuffer {
+            window: window_id,
+            buffer: buffer_id,
+        }))
+    }
+
+    /// GNU `set_window_buffer`'s post-install bookkeeping, which must run
+    /// before the fallible chrome setters: display count/time
+    /// (src/window.c:4357-4358), `bset_last_selected_window` (4350) and the
+    /// position markers. `Fset_window_buffer` has already cleared a weak
+    /// dedication and recorded the buffer change (src/window.c:4473-4475).
+    fn complete_set_window_buffer_bookkeeping(
+        &mut self,
+        installed: InstalledWindowBuffer,
+        selected_window: Option<WindowId>,
+        buffers: &mut neovm_edit::buffer::BufferManagerMut<'_>,
+    ) -> Result<BookkeptWindowBuffer, Flow> {
+        let InstalledWindowBuffer {
+            window: window_id,
+            buffer: buffer_id,
+        } = installed;
+        crate::emacs_core::window_cmds::update_buffer_display_metadata_in_state(
+            buffers, buffer_id,
+        )?;
+        if let Some(frame_id) = self.find_window_frame_id(window_id)
+            && let Some(window) = self
+                .get_mut(frame_id)
+                .and_then(|frame| frame.find_window_mut(window_id))
+        {
+            crate::window::window_markers::attach_window_position_markers(buffers, window);
+        }
+        if selected_window == Some(window_id) {
+            let _ = buffers.set_buffer_last_selected_window(buffer_id, Some(window_id));
+        }
+        Ok(BookkeptWindowBuffer { window: window_id })
+    }
+
+    /// GNU `set_window_buffer`'s fallible chrome steps, in order: fringes
+    /// (src/window.c:4402), scroll bars (4406), then margins (4411). A signal
+    /// leaves the later kinds unchanged.
+    fn apply_set_window_buffer_chrome(
+        &mut self,
+        bookkept: BookkeptWindowBuffer,
+        defaults: WindowBufferDisplayDefaults,
+        buffers: &BufferManager,
+    ) -> Result<(), Flow> {
+        let BookkeptWindowBuffer { window: window_id } = bookkept;
+        let Some(frame_id) = self.find_window_frame_id(window_id) else {
+            return Ok(());
+        };
+        let (fringes_persistent, scroll_bars_persistent) = self
+            .get(frame_id)
+            .and_then(|frame| frame.find_window(window_id))
+            .and_then(Window::display)
+            .map(|display| (display.fringes_persistent, display.scroll_bars_persistent))
+            .unwrap_or((false, false));
 
         if let Some(next_fringes) = defaults.fringes
             && !fringes_persistent
         {
             let _ = self.set_window_fringes(
                 window_id,
-                next_fringes.left_width,
-                next_fringes.right_width,
+                &next_fringes.left_width,
+                &next_fringes.right_width,
                 next_fringes.outside_margins,
                 false,
-            );
+            )?;
         }
         if let Some(next_scroll_bars) = defaults.scroll_bars
             && !scroll_bars_persistent
         {
-            // The buffer install above is GNU's `wset_buffer` before
+            // The install above is GNU's `wset_buffer` before
             // `set_window_scroll_bars`, so the chrome sum sees the buffer
             // that is now shown.
             let chrome = crate::emacs_core::window_cmds::live_geometry::scroll_bar_fit_chrome(
                 self, buffers, frame_id, window_id,
             )?;
-            let height = match next_scroll_bars.horizontal_height {
-                Some(height) => Value::fixnum(i64::from(height)),
-                None => Value::NIL,
-            };
             let _ = self.set_window_scroll_bars(
                 window_id,
-                next_scroll_bars.vertical_width,
+                &next_scroll_bars.vertical_width,
                 next_scroll_bars.vertical_type,
-                &height,
+                &next_scroll_bars.horizontal_height,
                 next_scroll_bars.horizontal_type,
                 false,
                 chrome,
             )?;
+        }
+        // GNU applies margins LAST (src/window.c:4411): a fringe or scroll-bar
+        // signal above leaves the margins unchanged.
+        if let Some(next_margins) = defaults.margins {
+            let _ = self.set_window_margins(window_id, &next_margins.left, &next_margins.right)?;
         }
         Ok(())
     }
@@ -3844,7 +3934,7 @@ impl DisplayFrameManagerCrateExt for FrameManager {
     fn set_window_scroll_bars(
         &mut self,
         window_id: WindowId,
-        width: Option<i32>,
+        width: &Value,
         vertical_type: Value,
         height: &Value,
         horizontal_type: Value,
@@ -3861,16 +3951,10 @@ impl DisplayFrameManagerCrateExt for FrameManager {
         {
             return Ok(false);
         }
-        if let Some(width) = width.filter(|width| *width < 0) {
-            return Err(signal(
-                LispCondition::ArgsOutOfRange,
-                vec![
-                    Value::fixnum(i64::from(width)),
-                    Value::fixnum(0),
-                    Value::fixnum(i64::from(i32::MAX)),
-                ],
-            ));
-        }
+        // GNU `set_window_scroll_bars` extracts the width only after the TTY
+        // return (`window.c:8745-8751`).
+        let width =
+            crate::emacs_core::window_cmds::live_geometry::extract_optional_dimension(width)?;
         let mut next_vertical_type = vertical_type;
         if width == Some(0) {
             next_vertical_type = Value::NIL;
@@ -3952,6 +4036,58 @@ impl DisplayFrameManagerCrateExt for FrameManager {
             }
         }
         Ok(changed)
+    }
+
+    /// Set raw window margin widths (GNU `set_window_margins`,
+    /// `src/window.c:8438-8464`).
+    ///
+    /// Not TTY-guarded: GNU extracts both widths on a terminal too, so a
+    /// negative buffer-local margin signals after the buffer is installed.
+    /// Both widths are extracted before either is stored, so a bad right
+    /// width leaves the pair unchanged, and a pair that does not fit also
+    /// leaves it unchanged (no signal).
+    fn set_window_margins(
+        &mut self,
+        window_id: WindowId,
+        left_width: &Value,
+        right_width: &Value,
+    ) -> Result<bool, Flow> {
+        let extract = |value: &Value| -> Result<usize, Flow> {
+            let raw = if value.is_nil() {
+                0
+            } else {
+                crate::emacs_core::window_cmds::live_geometry::extract_dimension(value)?
+            };
+            Ok(raw as usize)
+        };
+        let left = extract(left_width)?;
+        let right = extract(right_width)?;
+        let Some((frame_id, _)) = self.window_display_location(window_id) else {
+            return Ok(false);
+        };
+        let current = match self
+            .get(frame_id)
+            .and_then(|frame| frame.find_window(window_id))
+        {
+            Some(Window::Leaf { margins, .. }) => *margins,
+            _ => return Ok(false),
+        };
+        if current.left() == left && current.right() == right {
+            return Ok(false);
+        }
+        if !crate::emacs_core::window_cmds::live_geometry::margins_fit(
+            self, frame_id, window_id, left, right,
+        ) {
+            return Ok(false);
+        }
+        if let Some(Window::Leaf { margins, .. }) = self
+            .get_mut(frame_id)
+            .and_then(|frame| frame.find_window_mut(window_id))
+        {
+            *margins = WindowMargins::new(left, right);
+            return Ok(true);
+        }
+        Ok(false)
     }
 }
 

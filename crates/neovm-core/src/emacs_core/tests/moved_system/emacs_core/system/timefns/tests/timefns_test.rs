@@ -503,9 +503,10 @@ fn builtin_current_time_string_no_args() {
 #[test]
 fn builtin_current_time_zone_default() {
     crate::test_utils::init_test_tracing();
+    let mut eval = crate::test_utils::new_context();
     let _guard = tz_test_lock();
     reset_tz_rule();
-    let result = builtin_current_time_zone(vec![]).unwrap();
+    let result = builtin_current_time_zone_in_context(&mut eval, vec![]).unwrap();
     let items = list_to_vec(&result).unwrap();
     assert_eq!(items.len(), 2);
     assert!(items[0].is_integer());
@@ -987,12 +988,13 @@ fn builtin_time_convert_float_preserves_gnu_binary_precision() {
 #[test]
 fn builtin_set_time_zone_rule_t() {
     crate::test_utils::init_test_tracing();
+    let mut eval = crate::test_utils::new_context();
     let _guard = tz_test_lock();
     reset_tz_rule();
 
     let result = builtin_set_time_zone_rule(vec![Value::T]).unwrap();
     assert!(result.is_nil());
-    let tz = builtin_current_time_zone(vec![]).unwrap();
+    let tz = builtin_current_time_zone_in_context(&mut eval, vec![]).unwrap();
     assert_eq!(
         tz,
         Value::list(vec![
@@ -1006,25 +1008,26 @@ fn builtin_set_time_zone_rule_t() {
 #[test]
 fn builtin_set_time_zone_rule_fixed_offsets() {
     crate::test_utils::init_test_tracing();
+    let mut eval = crate::test_utils::new_context();
     let _guard = tz_test_lock();
     reset_tz_rule();
 
     builtin_set_time_zone_rule(vec![Value::fixnum(3600)]).unwrap();
-    let plus = builtin_current_time_zone(vec![]).unwrap();
+    let plus = builtin_current_time_zone_in_context(&mut eval, vec![]).unwrap();
     assert_eq!(
         plus,
         Value::list(vec![Value::fixnum(3600), Value::string("+01")])
     );
 
     builtin_set_time_zone_rule(vec![Value::fixnum(-3600)]).unwrap();
-    let minus = builtin_current_time_zone(vec![]).unwrap();
+    let minus = builtin_current_time_zone_in_context(&mut eval, vec![]).unwrap();
     assert_eq!(
         minus,
         Value::list(vec![Value::fixnum(-3600), Value::string("-01")])
     );
 
     builtin_set_time_zone_rule(vec![Value::fixnum(1)]).unwrap();
-    let one = builtin_current_time_zone(vec![]).unwrap();
+    let one = builtin_current_time_zone_in_context(&mut eval, vec![]).unwrap();
     assert_eq!(
         one,
         Value::list(vec![Value::fixnum(1), Value::string("+000001")])
@@ -1035,18 +1038,19 @@ fn builtin_set_time_zone_rule_fixed_offsets() {
 #[test]
 fn builtin_set_time_zone_rule_string_specs() {
     crate::test_utils::init_test_tracing();
+    let mut eval = crate::test_utils::new_context();
     let _guard = tz_test_lock();
     reset_tz_rule();
 
     builtin_set_time_zone_rule(vec![Value::string("UTC")]).unwrap();
-    let utc = builtin_current_time_zone(vec![]).unwrap();
+    let utc = builtin_current_time_zone_in_context(&mut eval, vec![]).unwrap();
     assert_eq!(
         utc,
         Value::list(vec![Value::fixnum(0), Value::string("UTC")])
     );
 
     builtin_set_time_zone_rule(vec![Value::string("JST-9")]).unwrap();
-    let jst = builtin_current_time_zone(vec![]).unwrap();
+    let jst = builtin_current_time_zone_in_context(&mut eval, vec![]).unwrap();
     assert_eq!(
         jst,
         Value::list(vec![Value::fixnum(32400), Value::string("JST")])
@@ -1084,6 +1088,7 @@ fn builtin_set_time_zone_rule_invalid_spec() {
 #[cfg(unix)]
 fn builtin_current_time_zone_validates_and_clamps_explicit_zone() {
     crate::test_utils::init_test_tracing();
+    let mut eval = crate::test_utils::new_context();
     let _guard = tz_test_lock();
     reset_tz_rule();
 
@@ -1136,7 +1141,10 @@ fn builtin_current_time_zone_validates_and_clamps_explicit_zone() {
                 Value::list(vec![Value::fixnum(0), Value::string("Y")]),
             ),
         ] {
-            assert_eq!(builtin_current_time_zone(vec![t, zone]).unwrap(), expected);
+            assert_eq!(
+                builtin_current_time_zone_in_context(&mut eval, vec![t, zone]).unwrap(),
+                expected
+            );
         }
         reset_tz_rule();
         return;
@@ -1146,51 +1154,52 @@ fn builtin_current_time_zone_validates_and_clamps_explicit_zone() {
     // with the numeric "+00" abbreviation (libc empties the zone; GNU
     // synthesizes "+00").
     assert_eq!(
-        builtin_current_time_zone(vec![t, named(5400, "X")]).unwrap(),
+        builtin_current_time_zone_in_context(&mut eval, vec![t, named(5400, "X")]).unwrap(),
         Value::list(vec![Value::fixnum(0), Value::string("+00")]),
     );
 
     // A valid (>=3 char) NAME is kept; its offset still passes through libc.
     assert_eq!(
-        builtin_current_time_zone(vec![t, named(5400, "ABC")]).unwrap(),
+        builtin_current_time_zone_in_context(&mut eval, vec![t, named(5400, "ABC")]).unwrap(),
         Value::list(vec![Value::fixnum(5400), Value::string("ABC")]),
     );
 
     // Named offset beyond +/-24h: the magnitude is clamped, the name retained.
     assert_eq!(
-        builtin_current_time_zone(vec![t, named(90000, "ABC")]).unwrap(),
+        builtin_current_time_zone_in_context(&mut eval, vec![t, named(90000, "ABC")]).unwrap(),
         Value::list(vec![Value::fixnum(86400), Value::string("ABC")]),
     );
 
     // Integer offset clamped to [-86400, 86400]; the numeric abbreviation
     // reflects the *requested* hour count ("+25"/"+48"), not the clamped one.
     assert_eq!(
-        builtin_current_time_zone(vec![t, Value::fixnum(-90000)]).unwrap(),
+        builtin_current_time_zone_in_context(&mut eval, vec![t, Value::fixnum(-90000)]).unwrap(),
         Value::list(vec![Value::fixnum(-86400), Value::string("-25")]),
     );
     assert_eq!(
-        builtin_current_time_zone(vec![t, Value::fixnum(172800)]).unwrap(),
+        builtin_current_time_zone_in_context(&mut eval, vec![t, Value::fixnum(172800)]).unwrap(),
         Value::list(vec![Value::fixnum(86400), Value::string("+48")]),
     );
     assert_eq!(
-        builtin_current_time_zone(vec![t, Value::fixnum(86400)]).unwrap(),
+        builtin_current_time_zone_in_context(&mut eval, vec![t, Value::fixnum(86400)]).unwrap(),
         Value::list(vec![Value::fixnum(86400), Value::string("+24")]),
     );
 
     // Sub-hour integer offsets format the full numeric abbreviation.
     assert_eq!(
-        builtin_current_time_zone(vec![t, Value::fixnum(5400)]).unwrap(),
+        builtin_current_time_zone_in_context(&mut eval, vec![t, Value::fixnum(5400)]).unwrap(),
         Value::list(vec![Value::fixnum(5400), Value::string("+0130")]),
     );
     assert_eq!(
-        builtin_current_time_zone(vec![t, Value::fixnum(3661)]).unwrap(),
+        builtin_current_time_zone_in_context(&mut eval, vec![t, Value::fixnum(3661)]).unwrap(),
         Value::list(vec![Value::fixnum(3661), Value::string("+010101")]),
     );
 
     // A malformed POSIX TZ string falls back to UTC with the "+00" abbreviation
     // (not the empty string libc reports).
     assert_eq!(
-        builtin_current_time_zone(vec![t, Value::string("X1Y,J1,J365")]).unwrap(),
+        builtin_current_time_zone_in_context(&mut eval, vec![t, Value::string("X1Y,J1,J365")])
+            .unwrap(),
         Value::list(vec![Value::fixnum(0), Value::string("+00")]),
     );
 
@@ -1237,10 +1246,11 @@ fn builtin_decode_time_short_named_zone_falls_back_to_utc() {
 #[test]
 fn builtin_current_time_zone_with_zone_arg() {
     crate::test_utils::init_test_tracing();
+    let mut eval = crate::test_utils::new_context();
     let _guard = tz_test_lock();
     reset_tz_rule();
 
-    let gmt = builtin_current_time_zone(vec![Value::NIL, Value::T]).unwrap();
+    let gmt = builtin_current_time_zone_in_context(&mut eval, vec![Value::NIL, Value::T]).unwrap();
     assert_eq!(
         gmt,
         Value::list(vec![
@@ -1249,13 +1259,17 @@ fn builtin_current_time_zone_with_zone_arg() {
         ])
     );
 
-    let plus = builtin_current_time_zone(vec![Value::NIL, Value::fixnum(3600)]).unwrap();
+    let plus =
+        builtin_current_time_zone_in_context(&mut eval, vec![Value::NIL, Value::fixnum(3600)])
+            .unwrap();
     assert_eq!(
         plus,
         Value::list(vec![Value::fixnum(3600), Value::string("+01")])
     );
 
-    match builtin_current_time_zone(vec![Value::NIL, Value::keyword(":x")]).kinded() {
+    match builtin_current_time_zone_in_context(&mut eval, vec![Value::NIL, Value::keyword(":x")])
+        .kinded()
+    {
         Err(FlowKind::Signal(sig)) => {
             assert_eq!(sig.symbol_name(), "error");
             assert_eq!(
@@ -1266,6 +1280,130 @@ fn builtin_current_time_zone_with_zone_arg() {
         other => panic!("expected invalid time zone specification error, got {other:?}"),
     }
     reset_tz_rule();
+}
+
+/// GNU 31.1 (linux-gtk3 oracle, 2026-12-12): a `%Z` name reaches Lisp decoded
+/// with `locale-coding-system` (`format_time_string`, `src/timefns.c:1411`),
+/// and the numeric zone of `Fcurrent_time_zone` is a unibyte string
+/// (`make_string`, `src/timefns.c:1954`). Recorded with
+/// `(let ((locale-coding-system C)) (current-time-zone 0 '(0 "WET")))` for C
+/// in `utf-8-unix`, `cp1252`, `nil` and `no-conversion`: each gives
+/// `(0 "WET")` with a multibyte name. `(current-time-zone 0 '(0 "X"))` gives
+/// `(0 "+00")` with a unibyte name, and `(format-time-string "%Z" 0 '(0 "X"))`
+/// gives `""`. The code pages are Lisp-defined coding systems, so the row
+/// runs on the bootstrapped evaluator.
+#[test]
+fn current_time_zone_name_is_decoded_with_locale_coding_system() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = crate::test_utils::runtime_startup_context();
+    let _guard = tz_test_lock();
+    reset_tz_rule();
+
+    let wet = Value::list(vec![Value::fixnum(0), Value::string("WET")]);
+    let short = Value::list(vec![Value::fixnum(0), Value::string("X")]);
+    for coding in [
+        Value::symbol("utf-8-unix"),
+        Value::symbol("cp1252"),
+        Value::NIL,
+        Value::symbol("no-conversion"),
+    ] {
+        eval.obarray_view_mut()
+            .set_symbol_value("locale-coding-system", coding);
+        let got =
+            builtin_current_time_zone_in_context(&mut eval, vec![Value::fixnum(0), wet.clone()])
+                .unwrap();
+        let items = list_to_vec(&got).unwrap();
+        assert_eq!(items[0], Value::fixnum(0), "{coding:?}");
+        assert_eq!(items[1].as_utf8_str(), Some("WET"), "{coding:?}");
+        assert!(
+            items[1]
+                .as_lisp_string()
+                .is_some_and(|name| name.is_multibyte()),
+            "{coding:?}"
+        );
+
+        let numeric =
+            builtin_current_time_zone_in_context(&mut eval, vec![Value::fixnum(0), short.clone()])
+                .unwrap();
+        let items = list_to_vec(&numeric).unwrap();
+        assert_eq!(items[0], Value::fixnum(0), "{coding:?}");
+        assert_eq!(items[1].as_utf8_str(), Some("+00"), "{coding:?}");
+        assert!(
+            items[1]
+                .as_lisp_string()
+                .is_some_and(|name| !name.is_multibyte()),
+            "{coding:?}"
+        );
+        let formatted =
+            crate::emacs_core::format_time_entries::builtin_format_time_string_in_context(
+                &mut eval,
+                vec![Value::string("[%Z]"), Value::fixnum(0), short.clone()],
+            )
+            .unwrap();
+        assert_eq!(formatted.as_utf8_str(), Some("[]"), "{coding:?}");
+    }
+    reset_tz_rule();
+}
+
+/// The platform reports bytes and `locale-coding-system` only decodes them.
+/// GNU 31.1 on the linux-gtk3 oracle (2026-12-12):
+/// `(decode-coding-string (unibyte-string #xB6 #xAB #xB2 #xBF #xB1 #xEA
+/// #xD7 #xBC #xCA #xB1 #xBC #xE4) C)` has codepoints
+/// `00B6 00AB 00B2 00BF 00B1 00EA 00D7 00BC 00CA 00B1 00BC 00E4` for
+/// `cp1252`, `2562 00BD 2593 2510 2592 03A9 256B 255D 2569 2592 255D 03A3`
+/// for `cp437` and `4E1C 90E8 6807 51C6 65F6 95F4` for `cp936`, all
+/// multibyte; `no-conversion` keeps a unibyte string of the same bytes.
+/// They are the GBK names the official GNU Windows binary reports for
+/// Eastern Standard Time on a zh-CN host.
+#[test]
+fn zone_abbreviation_bytes_are_decoded_by_the_coding_system() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = crate::test_utils::runtime_startup_context();
+    let gbk_winter = ZoneAbbreviation::from(vec![
+        0xB6, 0xAB, 0xB2, 0xBF, 0xB1, 0xEA, 0xD7, 0xBC, 0xCA, 0xB1, 0xBC, 0xE4,
+    ]);
+    let raw: &[u8] = &[
+        0xB6, 0xAB, 0xB2, 0xBF, 0xB1, 0xEA, 0xD7, 0xBC, 0xCA, 0xB1, 0xBC, 0xE4,
+    ];
+    for (coding, codepoints) in [
+        (
+            "cp1252",
+            "\u{00B6}\u{00AB}\u{00B2}\u{00BF}\u{00B1}\u{00EA}\u{00D7}\u{00BC}\u{00CA}\u{00B1}\u{00BC}\u{00E4}",
+        ),
+        (
+            "cp437",
+            "\u{2562}\u{00BD}\u{2593}\u{2510}\u{2592}\u{03A9}\u{256B}\u{255D}\u{2569}\u{2592}\u{255D}\u{03A3}",
+        ),
+        ("cp936", "\u{4E1C}\u{90E8}\u{6807}\u{51C6}\u{65F6}\u{95F4}"),
+    ] {
+        eval.obarray_view_mut()
+            .set_symbol_value("locale-coding-system", Value::from_sym_id(intern(coding)));
+        let decoded = decode_zone_abbreviation(&mut eval, &gbk_winter).unwrap();
+        let name = decoded.as_lisp_string().expect("decoded name is a string");
+        assert!(name.is_multibyte(), "{coding}");
+        assert_eq!(
+            neovm_value::emacs_char::to_utf8_lossy(name.as_bytes()),
+            codepoints,
+            "{coding}"
+        );
+    }
+    for coding in [Value::NIL, Value::symbol("no-conversion")] {
+        eval.obarray_view_mut()
+            .set_symbol_value("locale-coding-system", coding);
+        let decoded = decode_zone_abbreviation(&mut eval, &gbk_winter).unwrap();
+        let name = decoded.as_lisp_string().expect("decoded name is a string");
+        assert!(!name.is_multibyte(), "{coding:?}");
+        assert_eq!(name.as_bytes(), raw, "{coding:?}");
+    }
+    // ASCII takes the identity fast path for every coding system: the
+    // multibyte name GNU's `make_multibyte_string` gives.
+    let ascii = ZoneAbbreviation::from("WET");
+    eval.obarray_view_mut()
+        .set_symbol_value("locale-coding-system", Value::NIL);
+    let decoded = decode_zone_abbreviation(&mut eval, &ascii).unwrap();
+    let name = decoded.as_lisp_string().expect("decoded name is a string");
+    assert!(name.is_multibyte());
+    assert_eq!(name.as_bytes(), b"WET");
 }
 
 #[test]
@@ -1430,6 +1568,7 @@ fn time_zone_symbol_domain_matches_gnu() {
 #[test]
 fn wall_and_set_time_zone_rule_nil_ignore_ambient_tz_env() {
     crate::test_utils::init_test_tracing();
+    let mut eval = crate::test_utils::new_context();
     let _guard = tz_test_lock();
     struct RestoreTz(Option<std::ffi::OsString>);
     fn refresh_host_tz() {
@@ -1462,7 +1601,7 @@ fn wall_and_set_time_zone_rule_nil_ignore_ambient_tz_env() {
     unsafe { std::env::remove_var("TZ") };
     refresh_host_tz();
     reset_timefns_thread_locals();
-    let wall_tz = builtin_current_time_zone(vec![epoch]).unwrap();
+    let wall_tz = builtin_current_time_zone_in_context(&mut eval, vec![epoch]).unwrap();
 
     // Pick a distinct fixed-offset POSIX TZ string that differs from host wall clock.
     let wall_off = list_to_vec(&wall_tz).unwrap()[0].as_int().unwrap();
@@ -1485,19 +1624,23 @@ fn wall_and_set_time_zone_rule_nil_ignore_ambient_tz_env() {
 
     // Startup `ZoneRule::Local` honors ambient process `TZ`.
     assert_eq!(
-        builtin_current_time_zone(vec![epoch]).unwrap(),
+        builtin_current_time_zone_in_context(&mut eval, vec![epoch]).unwrap(),
         expected_ambient
     );
     // Explicit `'wall` bypasses ambient `TZ` and reads system wall-clock time.
     assert_eq!(
-        builtin_current_time_zone(vec![epoch, Value::symbol("wall")]).unwrap(),
+        builtin_current_time_zone_in_context(&mut eval, vec![epoch, Value::symbol("wall")])
+            .unwrap(),
         wall_tz
     );
     // `(set-time-zone-rule nil)` selects `'wall` and unsets process `TZ` once
     // (GNU `src/timefns.c:328-329, 1982`).
     builtin_set_time_zone_rule(vec![Value::NIL]).unwrap();
     assert!(std::env::var_os("TZ").is_none());
-    assert_eq!(builtin_current_time_zone(vec![epoch]).unwrap(), wall_tz);
+    assert_eq!(
+        builtin_current_time_zone_in_context(&mut eval, vec![epoch]).unwrap(),
+        wall_tz
+    );
 }
 
 /// GNU `lisp/env.el:192-193`: `(setenv "TZ" value)` calls

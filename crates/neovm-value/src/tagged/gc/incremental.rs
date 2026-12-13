@@ -3014,7 +3014,9 @@ mod gc_trace_seed_format_tests {
                         heap.sweep_objects_with_reclaim(stopped, |heap, ptr| {
                             assert_eq!(ptr, b_hdr, "only unmarked `b` should be reclaimed");
                             // SAFETY: `ptr` was unlinked from `all_objects` by the sweep.
-                            unsafe { heap.free_gc_object(ptr, ReclamationMode::Explicit) };
+                            {
+                                heap.free_gc_object(ptr, ReclamationMode::Explicit)
+                            };
                             panic!("injected reclaim panic during sweep_objects");
                         });
                     },

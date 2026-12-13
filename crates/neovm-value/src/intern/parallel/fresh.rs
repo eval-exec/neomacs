@@ -146,7 +146,12 @@ fn storage_bytes(registry: &SymbolRegistry) -> RetainedBytes {
             .capacity()
             .saturating_mul(size_of::<SymbolSlot>()),
     )
-    .saturating_add(map_bytes(&registry.canonical_by_name))
+    .saturating_add(RetainedBytes::from(
+        registry
+            .canonical
+            .entry_capacity()
+            .saturating_mul(size_of::<(NameId, SymId)>()),
+    ))
     .saturating_add(map_bytes(&registry.name_values))
     .saturating_add(RetainedBytes::from(
         registry
@@ -225,7 +230,7 @@ impl PreparedData {
             .try_reserve(1)
             .map_err(|_| RegistrationError::Capacity)?;
         registry
-            .canonical_by_name
+            .canonical
             .try_reserve(1)
             .map_err(|_| RegistrationError::Capacity)?;
         registry
@@ -281,6 +286,19 @@ impl<'authority> InitialRegistryWriter<'authority> {
     }
 }
 
+#[cfg(test)]
+pub(in crate::intern) fn commit_fresh_canonical_for_test(value: TaggedValue) -> SymId {
+    let heap = HeapIdentity::issue_for_test();
+    let mut charged = RetainedBytes::default();
+    let mut writer = InitialRegistryWriter::enter_for_test();
+    let prepared = writer
+        .prepare_fresh(value, heap, &mut charged)
+        .expect("fresh canonical prepares");
+    let id = prepared.metadata().id();
+    prepared.commit(&mut charged);
+    id
+}
+
 impl PreparedFreshCanonical<'_, '_> {
     pub(crate) fn metadata(&self) -> ExistingCanonicalSymbol {
         self.data.metadata
@@ -305,13 +323,16 @@ impl PreparedFreshCanonical<'_, '_> {
                 .map
                 .insert(SymbolNameKey(atom), data.metadata.name);
         }
-        registry.symbols.push(SymbolSlot {
-            name: data.metadata.name,
-            canonical: true,
-            name_origin: SymbolNameOrigin::LispObject,
-            state: SymbolSlotState::Live,
-            lifetime: SymbolLifetime::Permanent,
-        });
+        let pushed = registry.symbols.push_unpublished(
+            data.metadata.name,
+            SymbolNameOrigin::LispObject,
+            SymbolSlotState::Live,
+            SymbolLifetime::Permanent,
+        );
+        debug_assert_eq!(
+            pushed, data.metadata.id,
+            "the prepared fresh id must be the next slot"
+        );
         registry.name_values.insert(data.metadata.id, data.exact);
         registry
             .name_value_roots
@@ -321,9 +342,12 @@ impl PreparedFreshCanonical<'_, '_> {
             .entry(SymbolNameObjectId::of(data.exact.word))
             .and_modify(|holders| *holders = holders.saturating_add(1))
             .or_insert(1);
-        registry
-            .canonical_by_name
-            .insert(data.metadata.name, data.metadata.id);
+        registry.canonical.insert_published(
+            data.metadata.name,
+            data.metadata.id,
+            true,
+            &mut registry.symbols,
+        );
         // C5 deliberately publishes one epoch per fresh ID. Serial append's
         // narrower positive-cache invalidation policy remains unchanged.
         data.next_epoch.publish();
@@ -370,7 +394,7 @@ pub(crate) fn fresh_registry_facts_for_test(
         symbols: registry.symbols.len(),
         atoms: registry.names.strings.len(),
         atom_names: registry.names.map.len(),
-        canonical_names: registry.canonical_by_name.len(),
+        canonical_names: registry.canonical.len(),
         name_values: registry.name_values.len(),
         heap_buckets: registry.name_value_roots.by_heap.len(),
         heap_names: roots.map_or(0, |roots| roots.len()),

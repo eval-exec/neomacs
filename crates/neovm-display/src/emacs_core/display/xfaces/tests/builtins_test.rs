@@ -1,7 +1,6 @@
 //! Tests for the xfaces.c builtin surface (moved from font_test.rs).
 
 use super::*;
-use crate::emacs_core::display_host::FontResolveRequest;
 use crate::emacs_core::font::*;
 use crate::face::{Color, FaceAttrValue, FaceHeight};
 
@@ -18,7 +17,7 @@ use crate::test_utils::xfaces_upper_layer_helpers::LiveFrameFontDisplayHost;
 use crate::test_utils::xfaces_upper_layer_helpers::{
     ensure_selected_gui_frame, resolved_frame_font,
 };
-use crate::window::{FRAME_ID_BASE, FrameId, FrameParam};
+use crate::window::{FRAME_ID_BASE, FrameParam};
 use neovm_edit::buffer::{Buffer, CharPos0, CharRange};
 use neovm_eval::emacs_core::eval::data::face_registry::FIRST_DYNAMIC_FACE_ID;
 use neovm_eval::emacs_core::eval::{
@@ -1575,7 +1574,10 @@ fn opened_live_default_font_request_applies_its_stored_geometry() {
     .expect("set an already-opened frame font");
 
     let frame = eval.frame_manager().get(frame_id).expect("selected frame");
-    assert_eq!(frame.parameter("font-parameter"), Some(opened));
+    // GNU's gui_set_font does not write the internal `font-parameter`
+    // itself (src/frame.c:5690); a face-provided font clears it
+    // (src/xfaces.c:3976-3979). The default face owns the opened font.
+    assert_eq!(frame.parameter("font-parameter"), None);
     assert_eq!(frame.font_pixel_size, 23.0);
     assert_eq!(frame.char_width, 13.0);
     assert_eq!(frame.char_height, 31.0);

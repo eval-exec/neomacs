@@ -792,7 +792,7 @@ fn interactive_other_buffer_default(buffers: &mut crate::buffer::BufferManagerMu
 
 fn interactive_last_input_event_with_parameters_in_state(
     vars: VariableView<'_>,
-    dynamic: &[OrderedRuntimeBindingMap],
+    _dynamic: &[OrderedRuntimeBindingMap],
 ) -> Option<Value> {
     let event = dynamic_or_global_symbol_value_fixed(
         vars,
@@ -1236,7 +1236,7 @@ fn interactive_use_region_p_in_vm_runtime(shared: &mut super::eval::Context) -> 
 
 fn interactive_buffer_read_only_active_in_state(
     vars: VariableView<'_>,
-    dynamic: &[OrderedRuntimeBindingMap],
+    _dynamic: &[OrderedRuntimeBindingMap],
     buf: &crate::buffer::Buffer,
 ) -> bool {
     if buf.get_read_only() {

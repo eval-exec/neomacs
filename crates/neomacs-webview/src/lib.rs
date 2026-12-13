@@ -33,7 +33,10 @@ pub use model::{
     WebViewModifiers, WebViewOccurrenceId, WebViewPolicy, WebViewSceneRevision, WebViewScrollDelta,
     WebViewState, WebViewSystemConfig, WebViewWake,
 };
-pub use neomacs_display_protocol::WebViewId;
+pub use neomacs_display_protocol::{
+    WebViewCapabilities, WebViewEngineId, WebViewId, WebViewInputRouting, WebViewPresentationModel,
+    WebViewStackingSlot,
+};
 pub use presentation::{
     ResolvedWebViewPlacement, ResolvedWebViewScene, WebContentOffset, WebViewPlacementError,
     WebViewPresentationEffects, WebViewPresentationError, WebViewSceneError,

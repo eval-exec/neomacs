@@ -311,9 +311,9 @@ fn run_native_scroll_scenario_with_mode(
     resolved: bool,
     force_timing_only: bool,
 ) {
-    let profile = if rich { "rich-v1" } else { "plain" };
+    let _profile = if rich { "rich-v1" } else { "plain" };
     let root = neomacs_infra::workspace_root();
-    let artifact_root = std::env::var_os("CARGO_TARGET_DIR")
+    let _artifact_root = std::env::var_os("CARGO_TARGET_DIR")
         .map(|path| root.join(PathBuf::from(path)))
         .unwrap_or_else(|| root.join("target"))
         .join("neomacs-gui-tests");

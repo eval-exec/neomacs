@@ -102,3 +102,68 @@ fn every_event_reports_its_view_and_generation() {
         (id, generation)
     );
 }
+
+/// Each compiled backend reports its full presentation matrix before any view
+/// exists. A build with no backend must answer `NotBuilt` rather than
+/// pretending a platform default.
+#[test]
+fn compiled_backend_reports_its_full_presentation_matrix() {
+    use crate::{
+        WebViewCapabilities, WebViewEngineId, WebViewInputRouting, WebViewPresentationModel,
+        WebViewStackingSlot,
+    };
+
+    let capabilities = crate::WebViewSystem::compiled_capabilities();
+
+    #[cfg(all(feature = "webview", target_os = "linux"))]
+    {
+        assert_eq!(
+            capabilities,
+            WebViewCapabilities::available(
+                WebViewEngineId::Wpe,
+                WebViewPresentationModel::SampledBuffer,
+                WebViewInputRouting::HostForwarded,
+            )
+        );
+        assert_eq!(capabilities.stacking(), Some(WebViewStackingSlot::Inline));
+    }
+
+    #[cfg(all(feature = "webview", target_os = "macos"))]
+    {
+        assert_eq!(
+            capabilities,
+            WebViewCapabilities::available(
+                WebViewEngineId::WkWebView,
+                WebViewPresentationModel::NativeView,
+                WebViewInputRouting::Native,
+            )
+        );
+        assert_eq!(
+            capabilities.stacking(),
+            Some(WebViewStackingSlot::AboveGpuContent)
+        );
+    }
+
+    #[cfg(all(feature = "webview", target_os = "windows"))]
+    {
+        assert_eq!(
+            capabilities,
+            WebViewCapabilities::available(
+                WebViewEngineId::WebView2,
+                WebViewPresentationModel::CompositionVisual,
+                WebViewInputRouting::Mixed,
+            )
+        );
+        assert_eq!(
+            capabilities.stacking(),
+            Some(WebViewStackingSlot::AboveGpuContent)
+        );
+    }
+
+    #[cfg(not(any(
+        all(feature = "webview", target_os = "linux"),
+        all(feature = "webview", target_os = "macos"),
+        all(feature = "webview", target_os = "windows")
+    )))]
+    assert_eq!(capabilities, WebViewCapabilities::not_built());
+}

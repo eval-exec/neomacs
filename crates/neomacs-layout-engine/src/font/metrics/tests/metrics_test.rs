@@ -7451,3 +7451,110 @@ fn image_font_absence_is_explicit_and_non_image_specs_need_no_font_service() {
         Ok(None)
     );
 }
+
+#[test]
+fn face_px_opened_frame_font_leaves_primary_unscaled_and_rescales_fallbacks() {
+    use neomacs_display_protocol::font::FontBackendKind;
+    use neomacs_display_protocol::geometry::DeviceScale;
+    use neovm_core::emacs_core::fontset::{FontRescaleMatcher, FontRescaleRule, FontRescaleRules};
+
+    let rules = FontRescaleRules::new(vec![FontRescaleRule {
+        matcher: FontRescaleMatcher::Pattern {
+            bytes: b".*".to_vec(),
+            multibyte: true,
+        },
+        ratio: 2.0,
+    }]);
+    let scale = DeviceScale::new(1.0).unwrap();
+    let entity = crate::font_backend::PlatformFontMetadata {
+        family: "FreeSerif".to_owned(),
+        foundry: Some("GNU ".to_owned()),
+        weight: Some(400),
+        slant: neovm_core::face::FontSlant::Normal,
+        width: Some(neovm_core::face::FontWidth::Normal),
+        spacing: None,
+        design_metrics: None,
+        size: crate::font_backend::PlatformFontSize::Scalable,
+    };
+    let opened = OpenedPx::from_opened_font_object_px(16);
+    let frame_font = FacePx::OpenedFrameFont(opened);
+    let font_object = FacePx::OpenedFontObject(opened);
+    let requested = FacePx::Requested(RequestedPx::new(16.0));
+
+    // Primary glyph opening: OpenedFrameFont and OpenedFontObject stay final (16 px),
+    // while Requested applies rescale (32 px).
+    assert_eq!(
+        frame_font.open_primary(scale, Some(&entity), FontBackendKind::Fontconfig, &rules),
+        opened
+    );
+    assert_eq!(
+        font_object.open_primary(scale, Some(&entity), FontBackendKind::Fontconfig, &rules),
+        opened
+    );
+    assert_eq!(
+        requested
+            .open_primary(scale, Some(&entity), FontBackendKind::Fontconfig, &rules)
+            .get()
+            .round() as u32,
+        32
+    );
+
+    // Fontset fallback opening: GNU `fontset_find_font` always rescales
+    // fallbacks through `font_open_for_lface`, even on the default face,
+    // while `OpenedFontObject` stays final unless the spec sets `:size`.
+    assert_eq!(
+        frame_font
+            .fallback_open_size(None)
+            .open_primary(scale, Some(&entity), FontBackendKind::Fontconfig, &rules)
+            .get()
+            .round() as u32,
+        32
+    );
+    assert_eq!(
+        font_object.fallback_open_size(None).open_primary(
+            scale,
+            Some(&entity),
+            FontBackendKind::Fontconfig,
+            &rules
+        ),
+        opened
+    );
+    assert_eq!(
+        font_object
+            .fallback_open_size(Some(20.0))
+            .open_primary(scale, Some(&entity), FontBackendKind::Fontconfig, &rules)
+            .get()
+            .round() as u32,
+        40
+    );
+}
+
+#[test]
+fn with_query_context_restores_device_scale_and_rescale_rules() {
+    use neomacs_display_protocol::geometry::DeviceScale;
+    use neovm_core::emacs_core::fontset::{FontRescaleMatcher, FontRescaleRule, FontRescaleRules};
+    use std::sync::Arc;
+
+    let mut svc = make_svc();
+    let base_scale = DeviceScale::new(1.0).unwrap();
+    let hidpi_scale = DeviceScale::new(1.75).unwrap();
+    let base_rules = Arc::new(FontRescaleRules::default());
+    let custom_rules = Arc::new(FontRescaleRules::new(vec![FontRescaleRule {
+        matcher: FontRescaleMatcher::Pattern {
+            bytes: b"FreeSerif".to_vec(),
+            multibyte: true,
+        },
+        ratio: 1.5,
+    }]));
+
+    svc.set_device_scale(base_scale);
+    svc.set_face_font_rescale_rules(Arc::clone(&base_rules));
+
+    let observed = svc.with_query_context(hidpi_scale, Arc::clone(&custom_rules), |s| {
+        (s.device_scale, Arc::clone(&s.rescale_rules))
+    });
+    assert_eq!(observed.0, hidpi_scale);
+    assert_eq!(observed.1, custom_rules);
+    assert_eq!(svc.device_scale, base_scale);
+    assert_eq!(svc.rescale_rules, base_rules);
+}

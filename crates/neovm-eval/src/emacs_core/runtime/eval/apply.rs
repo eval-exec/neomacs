@@ -430,7 +430,7 @@ impl Context {
         // native argument buffer remains valid throughout the frame's life.
         unsafe {
             let slot = self.specpdl.as_mut_ptr().add(len);
-            let read = |i: usize| unsafe {
+            let read = |i: usize| {
                 /* SAFETY: real Value word */
                 Value::from_bits(*args_ptr.add(i) as usize)
             };
@@ -533,7 +533,7 @@ impl Context {
             // the `nargs` words the entry recorded.
             let read = |i: usize| unsafe {
                 /* SAFETY: real Value word */
-                Value::from_bits(unsafe { *frame_args.add(i) } as usize)
+                Value::from_bits({ *frame_args.add(i) } as usize)
             };
             self.specpdl[index] = match NativeFrameArity::of(nargs) {
                 NativeFrameArity::One => SpecBinding::Backtrace1 {
@@ -994,7 +994,7 @@ impl Context {
                 let args = (0..*nargs as usize)
                     .map(|i| unsafe {
                         /* SAFETY: real Value word */
-                        Value::from_bits(unsafe { *args_ptr.add(i) } as usize)
+                        Value::from_bits({ *args_ptr.add(i) } as usize)
                     })
                     .collect();
                 Some((*function, args, false, false))
@@ -1172,7 +1172,7 @@ impl Context {
                 let values = (0..nargs)
                     .map(|i| unsafe {
                         /* SAFETY: real Value word */
-                        Value::from_bits(unsafe { *args_ptr.add(i) } as usize)
+                        Value::from_bits({ *args_ptr.add(i) } as usize)
                     })
                     .collect::<LispArgVec>();
                 (function, values)
@@ -6361,9 +6361,23 @@ impl Context {
     /// value that is already a closure keeps the env captured when its `let`
     /// frame popped; wrapping that closure as a body is `wrong-type-argument
     /// consp`.
-    #[inline]
+    ///
+    /// A successful value is what GNU `unbind_to` returns unchanged
+    /// (`src/eval.c:3473`). The rewrite is only a `ThreadBlocked` flow, so
+    /// that match stays out of line: the combined function reserved its
+    /// frame on every idle `funcall` return.
+    #[inline(always)]
     #[doc(hidden)]
     pub fn rewrap_thread_blocked_in_lexenv(&mut self, result: EvalResult) -> EvalResult {
+        if result.is_ok() {
+            return result;
+        }
+        self.rewrap_thread_blocked_in_lexenv_cold(result)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn rewrap_thread_blocked_in_lexenv_cold(&mut self, result: EvalResult) -> EvalResult {
         match result.kinded() {
             Err(FlowKind::ThreadBlocked(blocked))
                 if !blocked.remaining_forms.is_nil()
@@ -6488,6 +6502,20 @@ fn walk_lambda_formals(
     args: &[Value],
     bindings: &mut impl FormalBindings,
 ) -> Result<(), Flow> {
+    // GNU's formal loop is `for (; CONSP (syms_left); ...)` (`src/eval.c:3397`).
+    // A nil arglist never enters it, so it never loads `&optional` or `&rest`
+    // and never calls `maybe_quit`. The checks after the loop still apply:
+    // extra arguments are `wrong-number-of-arguments`. A dotted tail is not
+    // nil, so it stays on the walk and becomes `invalid-function`.
+    if arglist.is_nil() {
+        if args.is_empty() {
+            return Ok(());
+        }
+        return Err(signal(
+            LispCondition::WrongNumberOfArguments,
+            vec![fun, Value::fixnum(args.len() as i64)],
+        ));
+    }
     // Two string interns per interpreted lambda application: 423,456 of
     // them on one rust-lsp-typing capture, for two symbols whose ids are
     // fixed for the process. `cached_symbol_id!` is what the other hundred

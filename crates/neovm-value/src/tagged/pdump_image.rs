@@ -93,7 +93,7 @@ pub(crate) unsafe fn for_each_stub_bytecode_child(
     let word_at = |ptr: *const u8| -> TaggedValue {
         unsafe {
             /* SAFETY: value-internal construction from a real Value */
-            TaggedValue::from_bits(unsafe { std::ptr::read_unaligned(ptr.cast::<usize>()) })
+            TaggedValue::from_bits({ std::ptr::read_unaligned(ptr.cast::<usize>()) })
         }
     };
     if header.flags & BC_FLAG_HAS_ARGLIST != 0 {

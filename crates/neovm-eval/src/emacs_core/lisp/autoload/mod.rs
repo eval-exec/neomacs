@@ -20,7 +20,6 @@ use neovm_value::heap_types::LispString;
 use neovm_value::intern::SymId;
 use neovm_value::intern::{intern, resolve_sym};
 use neovm_value::symbol::Obarray;
-use neovm_value::value::ValueKind;
 use neovm_value::value::*;
 
 type ObsoleteInfo = (LispString, LispString);

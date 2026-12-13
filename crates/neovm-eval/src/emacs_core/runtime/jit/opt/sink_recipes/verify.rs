@@ -1940,7 +1940,7 @@ impl<'a> Check<'a> {
     }
     #[doc(hidden)]
     pub fn observations(&mut self) -> Result<(), SinkVerifyError> {
-        for (&(point, owner), _) in &self.table.uses {
+        for (&(_point, owner), _) in &self.table.uses {
             self.owner(owner)?;
             self.work.spend(1, owner)?;
         }

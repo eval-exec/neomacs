@@ -2436,7 +2436,14 @@ fn frame_text_width_ignores_window_local_fringe_overrides_for_gui_frames() {
 
     assert!(
         ev.frame_manager_mut()
-            .set_window_fringes(selected_window, Some(5), Some(5), false, false),
+            .set_window_fringes(
+                selected_window,
+                &Value::fixnum(5),
+                &Value::fixnum(5),
+                false,
+                false,
+            )
+            .expect("fringe widths"),
         "window-local fringes should change"
     );
 
@@ -5531,7 +5538,14 @@ fn modify_frame_parameters_resize_ignores_window_local_fringes_for_gui_frames() 
     };
     assert!(
         ev.frame_manager_mut()
-            .set_window_fringes(selected_window, Some(5), Some(5), false, false),
+            .set_window_fringes(
+                selected_window,
+                &Value::fixnum(5),
+                &Value::fixnum(5),
+                false,
+                false,
+            )
+            .expect("fringe widths"),
         "window-local fringes should change"
     );
 
@@ -6631,13 +6645,14 @@ fn presented_fringe_geometry_and_scrollbar_tuple_keep_live_gnu_configuration() {
     }
     assert!(
         ev.frame_manager_mut()
-            .set_window_fringes(window_id, Some(8), Some(0), true, true)
+            .set_window_fringes(window_id, &Value::fixnum(8), &Value::fixnum(0), true, true)
+            .expect("fringe widths")
     );
     assert!(
         ev.frame_manager_mut()
             .set_window_scroll_bars(
                 window_id,
-                Some(0),
+                &Value::fixnum(0),
                 Value::symbol("left"),
                 &Value::fixnum(0),
                 Value::symbol("bottom"),
@@ -7682,4 +7697,260 @@ fn delete_window_internal_switches_current_buffer_only_on_selected_frame_without
             .expect("w1b use-time stays 0"),
         Value::fixnum(0)
     );
+}
+
+/// r2 MEDIUM 1 + 2: GNU `set_window_buffer` installs the buffer and runs its
+/// bookkeeping (display count/time, weak-dedication clear, markers,
+/// last-selected) BEFORE the fallible chrome setters, and applies margins
+/// LAST (src/window.c:4347-4411, 4473). A fringe signal therefore leaves the
+/// new buffer installed with GNU's bookkeeping, but the margins unchanged.
+#[test]
+fn set_window_buffer_bookkeeping_precedes_a_fallible_chrome_step() {
+    crate::test_utils::init_test_tracing();
+    let mut ev = Context::new(crate::test_utils::unit_runtime());
+    let scratch = ev.edit.buffers.create_buffer("*scratch*");
+    ev.edit.buffers.set_current(scratch);
+    let fid = ev.frame_manager_mut().create_frame("F1", 800, 600, scratch);
+    ev.frame_manager_mut()
+        .get_mut(fid)
+        .expect("frame")
+        .set_window_system(Some(Value::symbol("neo")));
+
+    let name = " *swb-fneg-margin*";
+    let buffer_id = ev.edit.buffers.create_buffer(name);
+    ev.edit
+        .buffers
+        .set_buffer_local_property(buffer_id, "left-fringe-width", Value::fixnum(-5))
+        .expect("left fringe");
+    ev.edit
+        .buffers
+        .set_buffer_local_property(buffer_id, "left-margin-width", Value::fixnum(3))
+        .expect("left margin");
+
+    let pre_margins = ev
+        .eval_str("(window-margins (selected-window))")
+        .map(|value| neovm_eval::emacs_core::print::print_value(&value))
+        .expect("initial margins");
+    let pre_fringes = ev
+        .eval_str("(window-fringes (selected-window))")
+        .map(|value| neovm_eval::emacs_core::print::print_value(&value))
+        .expect("initial fringes");
+    ev.eval_str("(set-window-dedicated-p (selected-window) 'side)")
+        .expect("weak dedication");
+    let error = ev
+        .eval_str(
+            "(condition-case err
+                 (set-window-buffer (selected-window) \" *swb-fneg-margin*\")
+               (error (list (car err) (cdr err))))",
+        )
+        .map(|value| neovm_eval::emacs_core::print::print_value(&value))
+        .expect("set-window-buffer");
+    assert_eq!(
+        error, "(args-out-of-range (-5 0 2147483647))",
+        "the fringe width is extracted after the install"
+    );
+
+    let state = ev
+        .eval_str(
+            "(let ((w (selected-window)))
+               (list (buffer-name (window-buffer w))
+                     (window-margins w)
+                     (window-dedicated-p w)
+                     (buffer-local-value 'buffer-display-count
+                                         (window-buffer w))
+                     (and (buffer-local-value 'buffer-display-time
+                                              (window-buffer w))
+                          t)
+                     (window-fringes w)))",
+        )
+        .map(|value| neovm_eval::emacs_core::print::print_value(&value))
+        .expect("state after the signal");
+    assert_eq!(
+        state,
+        format!("(\" *swb-fneg-margin*\" {pre_margins} nil 1 t {pre_fringes})"),
+        "buffer installed, margins untouched, display count/time set and the weak dedication cleared"
+    );
+
+    // GNU marks the window for redisplay and a mode-line update BEFORE the
+    // fallible chrome setters (src/window.c:4385-4386), so the fringe error
+    // above must not skip either mark.
+    let window_id = ev.frame_manager().get(fid).expect("frame").selected_window;
+    assert!(
+        !ev.gnu_window_needs_no_redisplay(fid, window_id),
+        "a chrome error must not skip the redisplay mark"
+    );
+    assert!(
+        ev.chrome_dirty().is_dirty(window_id),
+        "a chrome error must not skip the mode-line mark"
+    );
+
+    // The horizontal scroll-bar kind takes the same path: the buffer is
+    // installed and the margins stay unchanged.
+    let name = " *swb-hbogus-margin*";
+    let buffer_id = ev.edit.buffers.create_buffer(name);
+    ev.edit
+        .buffers
+        .set_buffer_local_property(buffer_id, "left-margin-width", Value::fixnum(3))
+        .expect("left margin");
+    ev.edit
+        .buffers
+        .set_buffer_local_property(buffer_id, "horizontal-scroll-bar", Value::symbol("bogus"))
+        .expect("horizontal scroll bar");
+    let error = ev
+        .eval_str(
+            "(condition-case err
+                 (set-window-buffer (selected-window) \" *swb-hbogus-margin*\")
+               (error (list (car err) (cdr err))))",
+        )
+        .map(|value| neovm_eval::emacs_core::print::print_value(&value))
+        .expect("set-window-buffer");
+    assert_eq!(error, "(error (\"Invalid type of horizontal scroll bar\"))");
+    let pre_margins = ev
+        .eval_str("(window-margins (selected-window))")
+        .map(|value| neovm_eval::emacs_core::print::print_value(&value))
+        .expect("margins before the horizontal signal");
+    let state = ev
+        .eval_str(
+            "(list (buffer-name (window-buffer (selected-window)))
+                   (window-margins (selected-window)))",
+        )
+        .map(|value| neovm_eval::emacs_core::print::print_value(&value))
+        .expect("state after the horizontal signal");
+    assert_eq!(state, format!("(\" *swb-hbogus-margin*\" {pre_margins})"));
+}
+
+/// r2 LOW 3, batch/TTY half: GNU `set_window_margins` is not TTY-guarded, so
+/// a negative buffer-local margin installs the buffer and then signals
+/// (src/window.c:8438-8443), leaving the margins unchanged.
+#[test]
+fn tty_set_window_buffer_negative_margin_installs_then_signals() {
+    crate::test_utils::init_test_tracing();
+    let mut ev = Context::new(crate::test_utils::unit_runtime());
+    let scratch = ev.edit.buffers.create_buffer("*scratch*");
+    ev.edit.buffers.set_current(scratch);
+    // No `set_window_system`: this is a terminal frame.
+    let name = " *swb-margin-neg-tty*";
+    let buffer_id = ev.edit.buffers.create_buffer(name);
+    ev.edit
+        .buffers
+        .set_buffer_local_property(buffer_id, "left-margin-width", Value::fixnum(-1))
+        .expect("left margin");
+    let error = ev
+        .eval_str(
+            "(condition-case err
+                 (set-window-buffer (selected-window) \" *swb-margin-neg-tty*\")
+               (error (list (car err) (cdr err))))",
+        )
+        .map(|value| neovm_eval::emacs_core::print::print_value(&value))
+        .expect("set-window-buffer");
+    assert_eq!(error, "(args-out-of-range (-1 0 2147483647))");
+    let pre_margins = ev
+        .eval_str("(window-margins (selected-window))")
+        .map(|value| neovm_eval::emacs_core::print::print_value(&value))
+        .expect("initial margins");
+    let state = ev
+        .eval_str(
+            "(list (buffer-name (window-buffer (selected-window)))
+                   (window-margins (selected-window))
+                   (buffer-local-value 'buffer-display-count
+                                       (window-buffer (selected-window))))",
+        )
+        .map(|value| neovm_eval::emacs_core::print::print_value(&value))
+        .expect("state after the signal");
+    assert_eq!(
+        state,
+        format!("(\" *swb-margin-neg-tty*\" {pre_margins} 1)")
+    );
+}
+
+/// r2 LOW 4: GNU `extract_dimension` is `check_integer_range (d, 0, INT_MAX)`;
+/// a bignum is an integer, so it signals `args-out-of-range` with the original
+/// value instead of `wrong-type-argument integerp`.
+#[test]
+fn bignum_dimensions_signal_args_out_of_range_from_both_entry_points() {
+    crate::test_utils::init_test_tracing();
+    let mut ev = Context::new(crate::test_utils::unit_runtime());
+    let scratch = ev.edit.buffers.create_buffer("*scratch*");
+    ev.edit.buffers.set_current(scratch);
+    let fid = ev.frame_manager_mut().create_frame("F1", 800, 600, scratch);
+    ev.frame_manager_mut()
+        .get_mut(fid)
+        .expect("frame")
+        .set_window_system(Some(Value::symbol("neo")));
+    let bignum = Value::bignum(malachite::Integer::from(1u64) << 70u32);
+
+    let name = " *swb-fbig*";
+    let buffer_id = ev.edit.buffers.create_buffer(name);
+    ev.edit
+        .buffers
+        .set_buffer_local_property(buffer_id, "left-fringe-width", bignum)
+        .expect("bignum fringe");
+    let error = ev
+        .eval_str(
+            "(condition-case err
+                 (set-window-buffer (selected-window) \" *swb-fbig*\")
+               (error (list (car err) (cdr err))))",
+        )
+        .map(|value| neovm_eval::emacs_core::print::print_value(&value))
+        .expect("set-window-buffer");
+    assert_eq!(
+        error,
+        "(args-out-of-range (1180591620717411303424 0 2147483647))"
+    );
+
+    let direct = ev
+        .eval_str(
+            "(condition-case err
+                 (set-window-fringes (selected-window) 1180591620717411303424)
+               (error (list (car err) (cdr err))))",
+        )
+        .map(|value| neovm_eval::emacs_core::print::print_value(&value))
+        .expect("set-window-fringes");
+    assert_eq!(
+        direct, "(args-out-of-range (1180591620717411303424 0 2147483647))",
+        "the shared extractor must reject the bignum the same way"
+    );
+}
+
+/// GNU `Fset_window_fringes` passes an omitted RIGHT as nil, which
+/// `extract_dimension` maps to -1 (the frame default width), not a copy of
+/// LEFT (src/window.c:8533-8560).
+#[test]
+fn set_window_fringes_omitted_right_uses_the_frame_default() {
+    crate::test_utils::init_test_tracing();
+    let mut ev = Context::new(crate::test_utils::unit_runtime());
+    let scratch = ev.edit.buffers.create_buffer("*scratch*");
+    ev.edit.buffers.set_current(scratch);
+    let fid = ev.frame_manager_mut().create_frame("F1", 800, 600, scratch);
+    ev.frame_manager_mut()
+        .get_mut(fid)
+        .expect("frame")
+        .set_window_system(Some(Value::symbol("neo")));
+    let default_right = ev
+        .eval_str(
+            "(progn (set-window-fringes (selected-window) nil nil)
+                    (nth 1 (window-fringes (selected-window))))",
+        )
+        .map(|value| neovm_eval::emacs_core::print::print_value(&value))
+        .expect("default fringes");
+    let omitted = ev
+        .eval_str(
+            "(progn (set-window-fringes (selected-window) 5)
+                    (window-fringes (selected-window)))",
+        )
+        .map(|value| neovm_eval::emacs_core::print::print_value(&value))
+        .expect("omitted right");
+    assert_eq!(
+        omitted,
+        format!("(5 {default_right} nil nil)"),
+        "the omitted right width is the frame default, not a copy of the left"
+    );
+    let explicit = ev
+        .eval_str(
+            "(progn (set-window-fringes (selected-window) 5 5)
+                    (window-fringes (selected-window)))",
+        )
+        .map(|value| neovm_eval::emacs_core::print::print_value(&value))
+        .expect("explicit right");
+    assert_eq!(explicit, "(5 5 nil nil)");
 }

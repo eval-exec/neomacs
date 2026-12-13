@@ -348,10 +348,12 @@ impl SymbolRegistry {
             return;
         }
         let has_heap_only_name = entry.heap_only_name.is_some();
-        if let Some(slot) = self.symbols.get_mut(id.0 as usize)
-            && slot.state == SymbolSlotState::Live
-        {
-            slot.lifetime = SymbolLifetime::Permanent;
+        let live = self
+            .symbols
+            .get(id)
+            .is_some_and(|slot| slot.state == SymbolSlotState::Live);
+        if live {
+            self.symbols.set_lifetime(id, SymbolLifetime::Permanent);
             // Keep EVERY pinned collectable symbol (`HeapOnly` and `ReaderAtom`)
             // in `PinnedAwaitingBirthScan` until its birth heap's next locked
             // cycle marks it in `marked_symbols` (preserving both its armed
@@ -360,7 +362,8 @@ impl SymbolRegistry {
             entry.state = BirthState::PinnedAwaitingBirthScan;
             PENDING_PINNED_BIRTH_SCANS.fetch_add(1, Ordering::Release);
             if has_heap_only_name {
-                slot.name_origin = SymbolNameOrigin::LispObject;
+                self.symbols
+                    .set_name_origin(id, SymbolNameOrigin::LispObject);
                 if let Some(name_value) = self.name_values.get(&id).copied() {
                     self.name_value_roots.insert(name_value);
                 }
@@ -449,12 +452,12 @@ impl SymbolRegistry {
             // unmarked `StringObj`s so `name_values` never holds a dangling
             // heap pointer across sweep.
             for &(id, _) in &condemned {
-                if let Some(slot) = self.symbols.get_mut(id.0 as usize)
-                    && slot.state == SymbolSlotState::Live
-                    && slot.name_origin == SymbolNameOrigin::HeapOnly
-                {
+                if self.symbols.get(id).is_some_and(|slot| {
+                    slot.state == SymbolSlotState::Live
+                        && slot.name_origin == SymbolNameOrigin::HeapOnly
+                }) {
                     self.name_values.remove(&id);
-                    slot.state = SymbolSlotState::Condemned;
+                    self.symbols.set_state(id, SymbolSlotState::Condemned);
                 }
             }
         }
@@ -468,28 +471,28 @@ impl SymbolRegistry {
     ) -> Vec<SymId> {
         let mut released = Vec::with_capacity(ids.len());
         for &id in ids {
-            let Some(slot) = self.symbols.get_mut(id.0 as usize) else {
+            let Some(slot) = self.symbols.get(id) else {
                 debug_assert!(false, "released an unknown symbol id {id:?}");
                 continue;
             };
+            let state = slot.state;
+            let canonical = slot.canonical.get();
+            let lifetime = slot.lifetime;
+            let name_origin = slot.name_origin;
             // Only an uninterned symbol is ever condemned, and nothing interns
             // an existing symbol object. Keep a symbol that somehow became
             // canonical rather than free an obarray member.
-            if !matches!(
-                slot.state,
-                SymbolSlotState::Live | SymbolSlotState::Condemned
-            ) || slot.canonical
-            {
+            if !matches!(state, SymbolSlotState::Live | SymbolSlotState::Condemned) || canonical {
                 debug_assert!(false, "released a canonical or free symbol {id:?}");
                 continue;
             }
             debug_assert_eq!(
-                slot.lifetime,
+                lifetime,
                 SymbolLifetime::Collectable,
                 "only collectable symbols may be released"
             );
-            slot.state = SymbolSlotState::Released;
-            match slot.name_origin {
+            self.symbols.set_state(id, SymbolSlotState::Released);
+            match name_origin {
                 SymbolNameOrigin::LispObject => {
                     if let Some(name) = self.name_values.remove(&id) {
                         self.name_value_roots.release(name);
@@ -553,10 +556,12 @@ impl SymbolRegistry {
             LIVE_HEAP_ONLY_SYMBOLS.fetch_sub(removed_heap_only, Ordering::Relaxed);
         }
         for id in dropped_births {
-            if let Some(slot) = self.symbols.get_mut(id.0 as usize)
-                && slot.state == SymbolSlotState::Live
+            if self
+                .symbols
+                .get(id)
+                .is_some_and(|slot| slot.state == SymbolSlotState::Live)
             {
-                slot.lifetime = SymbolLifetime::Permanent;
+                self.symbols.set_lifetime(id, SymbolLifetime::Permanent);
             }
         }
         // Materialize every live atom-less name owned by `heap_id` (including
@@ -567,19 +572,26 @@ impl SymbolRegistry {
         let names = &mut self.names;
         self.name_values.retain(|&id, nv| {
             if nv.heap_id == heap_id {
-                if let Some(slot) = symbols.get_mut(id.0 as usize)
+                if let Some(slot) = symbols.get(id)
                     && matches!(
                         slot.name_origin,
                         SymbolNameOrigin::LispObject | SymbolNameOrigin::HeapOnly
                     )
                 {
-                    if slot.state == SymbolSlotState::Live
-                        && slot.name == NO_NAME_ATOM
-                        && let Some(ls) = nv.word.value().as_lisp_string()
-                    {
-                        slot.name = names.intern_lisp_string(ls);
+                    let needs_atom =
+                        slot.state == SymbolSlotState::Live && slot.name == NO_NAME_ATOM;
+                    let atom = needs_atom
+                        .then(|| {
+                            nv.word
+                                .value()
+                                .as_lisp_string()
+                                .map(|ls| names.intern_lisp_string(ls))
+                        })
+                        .flatten();
+                    if let Some(atom) = atom {
+                        symbols.set_name(id, atom);
                     }
-                    slot.name_origin = SymbolNameOrigin::AtomOnly;
+                    symbols.set_name_origin(id, SymbolNameOrigin::AtomOnly);
                 }
                 false
             } else {
@@ -596,7 +608,7 @@ impl SymbolRegistry {
         for &id in ids {
             debug_assert!(
                 self.symbols
-                    .get(id.0 as usize)
+                    .get(id)
                     .is_some_and(|slot| slot.state == SymbolSlotState::Released),
                 "returning a non-released symbol id {id:?} to the free list"
             );
@@ -616,11 +628,12 @@ impl SymbolRegistry {
     /// `dump_symbol_table`) rather than inventing an empty `""` name.
     fn restore_refused_condemned(&mut self, ids: &[SymId]) {
         for &id in ids {
-            let Some(slot) = self.symbols.get_mut(id.0 as usize) else {
-                continue;
-            };
-            if slot.state == SymbolSlotState::Live {
-                slot.lifetime = SymbolLifetime::Permanent;
+            if self
+                .symbols
+                .get(id)
+                .is_some_and(|slot| slot.state == SymbolSlotState::Live)
+            {
+                self.symbols.set_lifetime(id, SymbolLifetime::Permanent);
             }
         }
     }
@@ -800,6 +813,14 @@ pub fn is_collectable_for_test(id: SymId) -> bool {
 #[doc(hidden)]
 pub fn hold_symbol_registry_read_for_test() -> impl Drop {
     global_symbol_registry().read()
+}
+
+/// Test-only helper that holds the process-global registry write guard.
+/// A collector canonical check must still answer while this guard is held.
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+pub fn hold_symbol_registry_write_for_test() -> impl Drop {
+    global_symbol_registry().write()
 }
 
 #[cfg(test)]

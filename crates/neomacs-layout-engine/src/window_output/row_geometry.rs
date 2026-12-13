@@ -97,6 +97,7 @@ pub(super) struct WindowRowGeometry {
     last_newline_ascent: Option<i64>,
     current_row_line_number_cols: usize,
     line_number_cols: i64,
+    line_number_pixel_width: i64,
     line_number_row_capacity: i64,
     invisible_entry_starts: Vec<LispCharPos1>,
     last_invisible_span_end: Option<LispCharPos1>,
@@ -131,6 +132,7 @@ impl WindowRowGeometry {
             last_newline_ascent: None,
             current_row_line_number_cols: 0,
             line_number_cols: 0,
+            line_number_pixel_width: 0,
             line_number_row_capacity: 0,
             invisible_entry_starts: Vec::new(),
             last_invisible_span_end: None,
@@ -219,6 +221,7 @@ impl WindowRowGeometry {
         );
         prepared.trailing_newline_ascent = self.last_newline_ascent;
         prepared.line_number_cols = self.line_number_cols;
+        prepared.line_number_pixel_width = self.line_number_pixel_width;
         prepared.line_number_row_capacity = self.line_number_row_capacity;
         prepared.invisible_entry_starts = self.invisible_entry_starts;
         prepared
@@ -574,6 +577,15 @@ impl WindowRowGeometry {
 
     pub(super) fn note_window_line_number_cols(&mut self, cols: i64) {
         self.line_number_cols = self.line_number_cols.max(cols.max(0));
+    }
+
+    /// Publish the REALIZED pixel width of the line-number field: the sum of
+    /// the leading prefix glyphs' pixel widths after shaping and the padding
+    /// fit. A scaled line-number face makes this differ from
+    /// `line_number_cols * FRAME_COLUMN_WIDTH` (GNU `it.lnum_pixel_width`).
+    pub(super) fn note_window_line_number_pixels(&mut self, pixels: f32) {
+        let pixels = pixels.max(0.0).round() as i64;
+        self.line_number_pixel_width = self.line_number_pixel_width.max(pixels);
     }
 
     pub(super) fn note_window_line_number_row_capacity(&mut self, rows: i64) {

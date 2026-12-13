@@ -87,7 +87,7 @@ impl SecondaryTtyRegistry {
             return false;
         }
 
-        let presentations = frame_layout::run_tty_layout_tree(eval);
+        let presentations = frame_layout::run_tty_layout_tree_with_auto_hscroll(eval);
         let mut sessions = self
             .sessions
             .lock()

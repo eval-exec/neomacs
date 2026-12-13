@@ -159,50 +159,37 @@ impl WindowScrollUpdate {
 
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct WindowBufferDisplayDefaults {
-    pub margins: Option<WindowMargins>,
+    pub margins: Option<WindowMarginDefaults>,
     pub fringes: Option<WindowFringeDefaults>,
     pub scroll_bars: Option<WindowScrollBarDefaults>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Raw buffer-local margin widths, extracted by the margins setter AFTER the
+/// buffer is installed (GNU `set_window_margins`, src/window.c:8438).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct WindowMarginDefaults {
+    pub left: Value,
+    pub right: Value,
+}
+
+/// Raw buffer-local fringe settings. `right_width` is the buffer-local value,
+/// not a copy of the left width: GNU passes both values to
+/// `set_window_fringes`, where nil means the frame default.
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct WindowFringeDefaults {
-    pub left_width: Option<i32>,
-    pub right_width: Option<i32>,
+    pub left_width: Value,
+    pub right_width: Value,
     pub(crate) outside_margins: bool,
 }
 
-impl WindowFringeDefaults {
-    pub fn new(left_width: Option<i32>, right_width: Option<i32>, outside_margins: bool) -> Self {
-        Self {
-            left_width,
-            right_width,
-            outside_margins,
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Raw buffer-local scroll-bar settings. Width and height are extracted in
+/// GNU `set_window_scroll_bars` order, after the buffer install.
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct WindowScrollBarDefaults {
-    pub(crate) vertical_width: Option<i32>,
+    pub(crate) vertical_width: Value,
     pub vertical_type: Value,
-    pub(crate) horizontal_height: Option<i32>,
+    pub(crate) horizontal_height: Value,
     pub(crate) horizontal_type: Value,
-}
-
-impl WindowScrollBarDefaults {
-    pub fn new(
-        vertical_width: Option<i32>,
-        vertical_type: Value,
-        horizontal_height: Option<i32>,
-        horizontal_type: Value,
-    ) -> Self {
-        Self {
-            vertical_width,
-            vertical_type,
-            horizontal_height,
-            horizontal_type,
-        }
-    }
 }
 
 pub(crate) fn frame_line_height(frame: &Frame) -> i64 {

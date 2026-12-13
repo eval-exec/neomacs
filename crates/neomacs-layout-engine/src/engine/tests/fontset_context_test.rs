@@ -182,7 +182,7 @@ fn font_at_lookup_uses_the_redisplayed_face_id() {
         })
         .expect("the first buffer character is drawn")
         .face_id;
-    let (face, epoch) = engine
+    let realized = engine
         .realized_fontset_for_lisp_pos(&mut ctx, frame, window_id, 1)
         .expect("font-at lookup sees the sealed face");
     let arena_epoch = engine
@@ -192,14 +192,17 @@ fn font_at_lookup_uses_the_redisplayed_face_id() {
         .face_epoch()
         .get();
     assert_eq!(
-        face,
+        realized.face_id,
         drawn.get(),
         "font-at must name the face redisplay drew"
     );
-    assert_eq!(epoch, arena_epoch, "the order key uses the arena epoch");
+    assert_eq!(
+        realized.epoch, arena_epoch,
+        "the order key uses the arena epoch"
+    );
 
     let implicit = crate::font::metrics::selection_for_realized_fontset(
-        "Probe", 400, false, 16.0, frame.0, None, None,
+        "Probe", 400, false, 16.0, frame.0, None, None, false,
     );
     let named = crate::font::metrics::selection_for_realized_fontset(
         "Probe",
@@ -207,8 +210,9 @@ fn font_at_lookup_uses_the_redisplayed_face_id() {
         false,
         16.0,
         frame.0,
-        Some(face),
-        Some(epoch),
+        Some(realized.face_id),
+        Some(realized.epoch),
+        realized.frame_font,
     );
     assert_eq!(
         implicit.fontset_id(),
@@ -219,8 +223,8 @@ fn font_at_lookup_uses_the_redisplayed_face_id() {
         named.fontset_id(),
         crate::font::fallback_order::FaceFontsetId {
             frame: frame.0,
-            face,
-            face_epoch: epoch,
+            face: realized.face_id,
+            face_epoch: realized.epoch,
         },
         "both realized ids name the fontset redisplay moved"
     );

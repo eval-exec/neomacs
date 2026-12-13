@@ -10,6 +10,10 @@ pub(crate) struct UnsupportedPlatform {
 }
 
 impl UnsupportedPlatform {
+    pub(crate) const fn capabilities() -> crate::WebViewCapabilities {
+        crate::WebViewCapabilities::not_built()
+    }
+
     pub(crate) fn new(config: WebViewSystemConfig, wake: WebViewWake) -> Self {
         Self {
             _config: config,

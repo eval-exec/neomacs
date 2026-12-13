@@ -1,13 +1,7 @@
 //! Face-remapping tests that need the core upper layers.
 //!
 //! Re-homed from neovm-display (display upper-layer re-home).
-use crate::emacs_core::display_host::FontResolveRequest;
-use crate::face::{FaceHeight, FontSlant, FontWeight, FontWidth};
 use neovm_display::test_support::authority::xfaces_font_remapping_context_for_test as font_remapping_context;
-use neovm_eval::emacs_core::eval::{
-    Context, DisplayHost, FontPxProbeResult, GuiFrameHostRequest, ResolvedFontMatch,
-};
-use neovm_value::value::Value;
 
 #[test]
 fn font_at_named_face_remapping_uses_the_same_precedence_as_face_font() {

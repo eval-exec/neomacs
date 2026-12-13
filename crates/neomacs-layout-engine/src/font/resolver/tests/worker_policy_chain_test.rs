@@ -25,15 +25,15 @@ fn installed_fontset(scenario: FontsetScenario) -> neovm_core::emacs_core::Conte
         FontsetScenario::LongSpecificAndFallback | FontsetScenario::ExplicitStop => {
             eval.eval_str(
                 r#"(progn
-                   (set-fontset-font t ?好 "font-policy-specific-0")
+                   (set-fontset-font t ?好 (font-spec :family "font-policy-specific-0"))
                    (let ((i 0))
                      (while (< i 39)
-                       (set-fontset-font t ?好 (format "font-policy-specific-%d" (1+ i)) nil 'append)
+                       (set-fontset-font t ?好 (font-spec :family (format "font-policy-specific-%d" (1+ i))) nil 'append)
                        (setq i (1+ i))))
-                   (set-fontset-font t nil "font-policy-fallback-0")
+                   (set-fontset-font t nil (font-spec :family "font-policy-fallback-0"))
                    (let ((i 0))
                      (while (< i 39)
-                       (set-fontset-font t nil (format "font-policy-fallback-%d" (1+ i)) nil 'append)
+                       (set-fontset-font t nil (font-spec :family (format "font-policy-fallback-%d" (1+ i))) nil 'append)
                        (setq i (1+ i)))))"#,
             ).unwrap();
         }

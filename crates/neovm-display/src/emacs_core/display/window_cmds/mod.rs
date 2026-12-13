@@ -21,9 +21,9 @@ use crate::window::{
     FrameDeletionSelectionPolicy, FrameDivider, FrameFocusTracking, FrameFullscreen, FrameId,
     FrameManager, FrameParam, FrameParamKey, FrameVisibility, Rect, SelectedFrameAfterDeletion,
     SplitDirection, SplitPlacement, Window, WindowBufferDisplayDefaults, WindowFringeDefaults,
-    WindowId, WindowMargins, WindowScrollBarDefaults, is_valid_horizontal_scroll_bar_value,
-    is_valid_vertical_scroll_bar_value, window_first_child_id, window_next_sibling_id,
-    window_parent_id, window_prev_sibling_id,
+    WindowId, WindowMarginDefaults, WindowMargins, WindowScrollBarDefaults,
+    is_valid_horizontal_scroll_bar_value, is_valid_vertical_scroll_bar_value,
+    window_first_child_id, window_next_sibling_id, window_parent_id, window_prev_sibling_id,
 };
 use neomacs_display_protocol::TransitionDirection;
 use neovm_edit::buffer::{BufferId, BufferManager, EmacsBytePos, LispCharPos1};
@@ -1151,74 +1151,11 @@ fn expect_number_or_marker(value: &Value) -> Result<f64, Flow> {
     }
 }
 
-/// Parse a window margin argument (`nil` or non-negative integer).
-fn expect_margin_width(value: &Value) -> Result<usize, Flow> {
-    const MAX_MARGIN: i64 = 2_147_483_647;
-    match value.kind() {
-        ValueKind::Nil => Ok(0),
-        ValueKind::Fixnum(n) => {
-            if !(0..=MAX_MARGIN).contains(&n) {
-                return Err(signal(
-                    LispCondition::ArgsOutOfRange,
-                    vec![
-                        Value::fixnum(n),
-                        Value::fixnum(0),
-                        Value::fixnum(MAX_MARGIN),
-                    ],
-                ));
-            }
-            Ok(n as usize)
-        }
-        _other => Err(signal(
-            LispCondition::WrongTypeArgument,
-            vec![Value::symbol("integerp"), *value],
-        )),
-    }
-}
-
-fn buffer_margin_width(
-    buffers: &BufferManager,
-    buffer_id: BufferId,
-    name: &str,
-) -> Result<usize, Flow> {
-    let value = buffers
-        .get(buffer_id)
-        .and_then(|buffer| buffer.buffer_local_value(name))
-        .unwrap_or(Value::NIL);
-    expect_margin_width(&value)
-}
-
 fn buffer_local_value(buffers: &BufferManager, buffer_id: BufferId, name: &str) -> Value {
     buffers
         .get(buffer_id)
         .and_then(|buffer| buffer.buffer_local_value(name))
         .unwrap_or(Value::NIL)
-}
-
-fn buffer_local_optional_dimension(
-    buffers: &BufferManager,
-    buffer_id: BufferId,
-    name: &str,
-) -> Result<Option<i32>, Flow> {
-    let value = buffer_local_value(buffers, buffer_id, name);
-    if value.is_nil() {
-        Ok(None)
-    } else {
-        Ok(Some(i32::try_from(expect_int(&value)?).map_err(|_| {
-            signal(
-                LispCondition::ArgsOutOfRange,
-                vec![value, Value::fixnum(0), Value::fixnum(i64::from(i32::MAX))],
-            )
-        })?))
-    }
-}
-
-fn valid_vertical_scroll_bar_type(value: Value) -> bool {
-    is_valid_vertical_scroll_bar_value(value)
-}
-
-fn valid_horizontal_scroll_bar_type(value: Value) -> bool {
-    is_valid_horizontal_scroll_bar_value(value)
 }
 
 #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
@@ -4216,40 +4153,20 @@ pub fn builtin_set_window_margins(
         args.first(),
         WindowDomain::Live,
     )?;
-    let left = expect_margin_width(&args[1])?;
-    let right = if let Some(arg) = args.get(2) {
-        expect_margin_width(arg)?
-    } else {
-        0
-    };
-
-    let current = match frames.get(fid).and_then(|frame| frame.find_window(wid)) {
-        Some(Window::Leaf { margins, .. }) => *margins,
-        _ => return Ok(Value::NIL),
-    };
-    if current.left() == left && current.right() == right {
+    // GNU `Fset_window_margins` calls `set_window_margins` with the raw
+    // values; that setter extracts both widths and applies the fit check
+    // (`window.c:8438-8464`).
+    let right = args.get(2).copied().unwrap_or(Value::NIL);
+    if !frames.set_window_margins(wid, &args[1], &right)? {
         return Ok(Value::NIL);
     }
-    // GNU `set_window_margins` (window.c:8448-8452) leaves the margins
-    // unchanged when the new pair would leave fewer than two columns.
-    if !live_geometry::margins_fit(frames, fid, wid, left, right) {
-        return Ok(Value::NIL);
+    if let Some(frame) = frames.get_mut(fid) {
+        frame.tty_posn_apply_window_adjustment(wid);
     }
-
-    if let Some(Window::Leaf { margins, .. }) = frames
-        .get_mut(fid)
-        .and_then(|frame| frame.find_window_mut(wid))
-    {
-        *margins = WindowMargins::new(left, right);
-        if let Some(frame) = frames.get_mut(fid) {
-            frame.tty_posn_apply_window_adjustment(wid);
-        }
-        // GNU apply_window_adjustment (window.c:8415-8421).
-        adjust_frame_glyph_matrices(eval, fid);
-        eval.gnu_mark_window_redisplay(wid);
-        return Ok(Value::T);
-    }
-    Ok(Value::NIL)
+    // GNU apply_window_adjustment (window.c:8415-8421).
+    adjust_frame_glyph_matrices(eval, fid);
+    eval.gnu_mark_window_redisplay(wid);
+    Ok(Value::T)
 }
 /// `(window-margins &optional WINDOW)` -> margins pair or nil.
 #[doc(hidden)]
@@ -4292,7 +4209,7 @@ pub fn builtin_window_fringes(
 ) -> EvalResult {
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_max_args("window-fringes", &args, 1)?;
-    let (fid, wid) = resolve_window_id_with_pred_in_state(
+    let (_fid, wid) = resolve_window_id_with_pred_in_state(
         frames,
         &mut buffers,
         args.first(),
@@ -4322,28 +4239,18 @@ pub fn builtin_set_window_fringes(
         args.first(),
         WindowDomain::Live,
     )?;
-    if frames
-        .get(fid)
-        .is_none_or(|frame| frame.effective_window_system().is_none())
-    {
-        return Ok(Value::NIL);
-    }
-    // GNU `extract_dimension` (`window.c:8430`) runs after the TTY return
-    // and rejects a negative width before `set_window_fringes` stores anything.
-    // An omitted right width still copies the left width (`window.c:8592`).
-    let left = live_geometry::extract_optional_dimension(&args[1])?;
-    let right = if let Some(arg) = args.get(2) {
-        live_geometry::extract_optional_dimension(arg)?
-    } else {
-        left
-    };
+    // GNU `Fset_window_fringes` calls `set_window_fringes` with the RAW
+    // arguments; that setter does the TTY return and `extract_dimension`
+    // (`window.c:8430-8434, 8533-8560`). An omitted RIGHT stays nil, which
+    // means the frame default right width, not a copy of LEFT.
+    let right = args.get(2).copied().unwrap_or(Value::NIL);
     let changed = frames.set_window_fringes(
         wid,
-        left,
-        right,
+        &args[1],
+        &right,
         args.get(3).is_some_and(|value| value.is_truthy()),
         args.get(4).is_some_and(|value| value.is_truthy()),
-    );
+    )?;
     let is_gui = frames
         .find_window_frame_id(wid)
         .and_then(|frame| frames.get(frame))
@@ -4402,28 +4309,19 @@ pub fn builtin_set_window_scroll_bars(
         args.first(),
         WindowDomain::Live,
     )?;
-    if frames
-        .get(fid)
-        .is_none_or(|frame| frame.effective_window_system().is_none())
-    {
-        return Ok(Value::NIL);
-    }
-    // Width is `extract_dimension` before any store (`window.c:8751`). Height
-    // stays a Lisp value: GNU extracts it only after the vertical axis is
-    // stored (`window.c:8781`). Type checks live in the setter so a zero
-    // width and a minibuffer can force nil before the type check.
-    let width = if let Some(arg) = args.get(1) {
-        live_geometry::extract_optional_dimension(arg)?
-    } else {
-        None
-    };
+    // GNU `Fset_window_scroll_bars` hands the RAW values to
+    // `set_window_scroll_bars`: width is extracted after the TTY return and
+    // height only after the vertical axis is stored (`window.c:8745-8781`).
+    // Type checks live in the setter so a zero width and a minibuffer can
+    // force nil before the type check.
+    let width = args.get(1).copied().unwrap_or(Value::NIL);
     let vertical_type = args.get(2).copied().unwrap_or(Value::NIL);
     let height = args.get(3).copied().unwrap_or(Value::NIL);
     let horizontal_type = args.get(4).copied().unwrap_or(Value::NIL);
     let chrome = live_geometry::scroll_bar_fit_chrome(frames, &buffers, fid, wid)?;
     let changed = frames.set_window_scroll_bars(
         wid,
-        width,
+        &width,
         vertical_type,
         &height,
         horizontal_type,
@@ -5724,7 +5622,7 @@ fn note_selected_window_buffer_in_state(
     let _ = buffers.set_buffer_last_selected_window(buffer_id, Some(selected_wid));
 }
 
-fn update_buffer_display_metadata_in_state(
+pub(crate) fn update_buffer_display_metadata_in_state(
     buffers: &mut neovm_edit::buffer::BufferManagerMut<'_>,
     buffer_id: BufferId,
 ) -> EvalResult {
@@ -6123,6 +6021,18 @@ pub fn builtin_set_window_buffer(
                     ))],
                 ));
             }
+            // GNU `Fset_window_buffer` clears a weak (non-t) dedication
+            // BEFORE record-window-buffer runs the buffer-list-update hook
+            // (`src/window.c:4473-4475`), so the hook already sees it cleared.
+            if old_buffer_id != buf_id
+                && dedicated != Value::NIL
+                && dedicated != Value::T
+                && let Some(Window::Leaf { dedicated, .. }) = frames
+                    .get_mut(fid)
+                    .and_then(|frame| frame.find_window_mut(wid))
+            {
+                *dedicated = Value::NIL;
+            }
             let _ = buffers.set_buffer_last_window_start(
                 old_buffer_id,
                 old_window_start.max(LispCharPos1::ONE),
@@ -6190,7 +6100,7 @@ pub fn builtin_set_window_buffer(
     if run_buffer_list_hook {
         neovm_eval::emacs_core::builtins::run_buffer_list_update_hook(eval)?;
     }
-    {
+    let pending_chrome = {
         let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
         if buffers.get(buf_id).is_none() {
             return Err(signal(
@@ -6198,47 +6108,26 @@ pub fn builtin_set_window_buffer(
                 vec![Value::string("Attempt to display deleted buffer")],
             ));
         }
-        let next_margins = if keep_margins {
-            None
-        } else {
-            Some(WindowMargins::new(
-                buffer_margin_width(&buffers, buf_id, "left-margin-width")?,
-                buffer_margin_width(&buffers, buf_id, "right-margin-width")?,
-            ))
-        };
-        let next_fringes = if keep_margins {
-            None
-        } else {
-            Some(WindowFringeDefaults::new(
-                buffer_local_optional_dimension(&buffers, buf_id, "left-fringe-width")?,
-                buffer_local_optional_dimension(&buffers, buf_id, "right-fringe-width")?,
-                buffer_local_value(&buffers, buf_id, "fringes-outside-margins").is_truthy(),
-            ))
-        };
-        let next_scroll_bars = if keep_margins {
-            None
-        } else {
-            let vertical_type = buffer_local_value(&buffers, buf_id, "vertical-scroll-bar");
-            if !valid_vertical_scroll_bar_type(vertical_type) {
-                return Err(signal(
-                    "error",
-                    vec![Value::string("Invalid type of vertical scroll bar")],
-                ));
-            }
-            let horizontal_type = buffer_local_value(&buffers, buf_id, "horizontal-scroll-bar");
-            if !valid_horizontal_scroll_bar_type(horizontal_type) {
-                return Err(signal(
-                    "error",
-                    vec![Value::string("Invalid type of horizontal scroll bar")],
-                ));
-            }
-            Some(WindowScrollBarDefaults::new(
-                buffer_local_optional_dimension(&buffers, buf_id, "scroll-bar-width")?,
-                vertical_type,
-                buffer_local_optional_dimension(&buffers, buf_id, "scroll-bar-height")?,
-                horizontal_type,
-            ))
-        };
+        // GNU reads the buffer-local values in `set_window_buffer` and
+        // passes them RAW to the three setters, which extract, validate and
+        // store in GNU's order after the buffer is installed
+        // (src/window.c:4402-4411). Nothing here may extract or validate.
+        let next_margins = (!keep_margins).then(|| WindowMarginDefaults {
+            left: buffer_local_value(&buffers, buf_id, "left-margin-width"),
+            right: buffer_local_value(&buffers, buf_id, "right-margin-width"),
+        });
+        let next_fringes = (!keep_margins).then(|| WindowFringeDefaults {
+            left_width: buffer_local_value(&buffers, buf_id, "left-fringe-width"),
+            right_width: buffer_local_value(&buffers, buf_id, "right-fringe-width"),
+            outside_margins: buffer_local_value(&buffers, buf_id, "fringes-outside-margins")
+                .is_truthy(),
+        });
+        let next_scroll_bars = (!keep_margins).then(|| WindowScrollBarDefaults {
+            vertical_width: buffer_local_value(&buffers, buf_id, "scroll-bar-width"),
+            vertical_type: buffer_local_value(&buffers, buf_id, "vertical-scroll-bar"),
+            horizontal_height: buffer_local_value(&buffers, buf_id, "scroll-bar-height"),
+            horizontal_type: buffer_local_value(&buffers, buf_id, "horizontal-scroll-bar"),
+        });
         let old_state = frames
             .get(fid)
             .and_then(|frame| frame.find_window(wid))
@@ -6276,45 +6165,52 @@ pub fn builtin_set_window_buffer(
                 })
                 .unwrap_or((LispCharPos1::ONE, LispCharPos1::ONE))
         };
-        frames.apply_set_window_buffer_state(
+        // GNU `set_window_buffer` order: install, bookkeeping (display
+        // count/time, markers, last-selected), then the FALLIBLE chrome
+        // setters: fringes, scroll bars, margins LAST (src/window.c:4347-4411).
+        // Only a real install yields the token; a vanished window skips the
+        // bookkeeping and chrome steps but still runs the call tail below.
+        let installed = frames.install_set_window_buffer_state(
             wid,
             buf_id,
             next_window_start,
             next_point,
             same_buffer && keep_margins,
-            WindowBufferDisplayDefaults {
-                margins: next_margins,
-                fringes: next_fringes,
-                scroll_bars: next_scroll_bars,
-            },
-            &buffers,
         )?;
+        installed
+            .map(|installed| {
+                frames
+                    .complete_set_window_buffer_bookkeeping(
+                        installed,
+                        selected_window,
+                        &mut buffers,
+                    )
+                    .map(|bookkept| {
+                        (
+                            bookkept,
+                            WindowBufferDisplayDefaults {
+                                margins: next_margins,
+                                fringes: next_fringes,
+                                scroll_bars: next_scroll_bars,
+                            },
+                        )
+                    })
+            })
+            .transpose()?
+    };
+    if let Some((bookkept, defaults)) = pending_chrome {
+        // GNU `set_window_buffer` marks the window for redisplay and a mode
+        // line update BEFORE the fallible chrome setters (`window.c:4385-4386`),
+        // so a chrome error cannot skip the mark.
+        eval.gnu_mark_window_redisplay(wid);
+        eval.mark_chrome_dirty_window(wid);
+        let (frames, buffers) = eval.frame_manager_and_buffer_view_mut();
+        frames.apply_set_window_buffer_chrome(bookkept, defaults, &buffers)?;
         // GNU clears current rows even for the same buffer when margins are
         // reset. Adjustment can then repopulate only a changed real allocation;
         // the entire operation precedes eager window-scroll-functions.
         if !keep_margins && let Some(frame) = frames.get_mut(fid) {
             frame.tty_posn_apply_window_adjustment(wid);
-        }
-        // Mirror GNU: non-T dedication (side, soft, etc.) is cleared
-        // when the buffer changes (switch-to-buffer / set-window-buffer).
-        if old_state.is_some_and(|(old_buf, _, _, ded)| {
-            old_buf != buf_id && ded != Value::NIL && ded != Value::T
-        }) && let Some(frame) = frames.get_mut(fid)
-            && let Some(Window::Leaf { dedicated, .. }) = frame.find_window_mut(wid)
-        {
-            *dedicated = Value::NIL;
-        }
-        update_buffer_display_metadata_in_state(&mut buffers, buf_id)?;
-        if let Some(frame) = frames.get_mut(fid)
-            && let Some(window) = frame.find_window_mut(wid)
-        {
-            super::super::window::window_markers::attach_window_position_markers(
-                &mut buffers,
-                window,
-            );
-        }
-        if selected_window == Some(wid) {
-            let _ = buffers.set_buffer_last_selected_window(buf_id, Some(wid));
         }
     }
     display_effect.apply(eval);
@@ -7595,12 +7491,25 @@ fn screen_line_motion_with_goal_column_and_viewport(
         }
         None => return Ok((origin, None)),
     };
+    // GNU `window_scroll_line_based` passes the saved `hpos` as an integer
+    // column through `Fvertical_motion` (`src/window.c:6870-6874`), which
+    // converts it with `window_column_x` (src/indent.c:2176-2186) exactly as
+    // it converts a Lisp COLS argument.
+    let column_width = crate::emacs_core::xdisp::motion::frame_column_width(eval, wid);
+    let goal_x = column_width.goal_x(hpos as f64).ok_or_else(|| {
+        signal(
+            LispCondition::ArgsOutOfRange,
+            vec![Value::make_window(wid.0), Value::fixnum(hpos)],
+        )
+    })?;
     let request = neovm_edit::emacs_core::display_metrics::MotionRequest {
         buffer: buffer_id,
         window: Some(wid),
         origin: origin_lisp,
         rows: vpos,
-        goal_column: Some(hpos),
+        goal_x: Some(goal_x),
+        start_x: None,
+        column_width_px: column_width,
     };
     if let Some(snap) = plan_snapshot
         && let Some(motion) =
@@ -7886,7 +7795,11 @@ fn plan_scroll_by_screen_lines(
                         window: Some(wid),
                         origin,
                         rows: lines,
-                        goal_column: None,
+                        goal_x: None,
+                        start_x: None,
+                        column_width_px: crate::emacs_core::xdisp::motion::frame_column_width(
+                            eval, wid,
+                        ),
                     },
                 )?;
                 eval.edit
@@ -7930,7 +7843,11 @@ fn plan_scroll_by_screen_lines(
                     window: Some(wid),
                     origin: origin_lisp,
                     rows: lines,
-                    goal_column: None,
+                    goal_x: None,
+                    start_x: None,
+                    column_width_px: crate::emacs_core::xdisp::motion::frame_column_width(
+                        eval, wid,
+                    ),
                 },
             )?
         } else {
@@ -8081,7 +7998,10 @@ fn plan_scroll_by_screen_lines(
                                 window: Some(wid),
                                 origin: pos_lisp,
                                 rows: visible_height,
-                                goal_column: None,
+                                goal_x: None,
+                                start_x: None,
+                                column_width_px:
+                                    crate::emacs_core::xdisp::motion::frame_column_width(eval, wid),
                             },
                         )?
                     } else {
@@ -9498,6 +9418,11 @@ impl CreationHost<'_> {
                 host.as_deref_mut(),
                 fid,
                 font_value,
+                // Frame creation opens the initial font before Lisp can
+                // evaluate a binding here. The startup default only names
+                // CDAC fonts; any later `set-frame-font` or face
+                // realization captures the live binding.
+                &std::sync::Arc::new(Default::default()),
             ),
             Self::Routed { answers, deferred } => {
                 if let Some(resolution) = answers.explicit_font.as_ref()

@@ -106,7 +106,11 @@ pub(super) enum TextMime {
 
 #[cfg(target_os = "linux")]
 impl TextMime {
-    /// Text MIMEs advertised when Neomacs owns a Wayland selection.
+    /// Every text MIME, in preference order.
+    ///
+    /// Winit advertises this set for `TypeHint::Plaintext`; tests use the list
+    /// to cover all three spellings.
+    #[cfg(test)]
     pub(super) const ALL: [Self; 3] = [Self::TextPlainUtf8, Self::Utf8String, Self::TextPlain];
 
     pub(super) fn as_str(self) -> &'static str {

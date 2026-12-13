@@ -107,6 +107,8 @@ mod issue_913_invisible_ellipsis_cursor_gui_oracle;
 mod issue_941_folded_display_string_cursor_gui_oracle;
 #[path = "issue_941_n4_bidi_cursor_gui_oracle.rs"]
 mod issue_941_n4_bidi_cursor_gui_oracle;
+#[path = "issue_964_fontset_reorder_gui_oracle.rs"]
+mod issue_964_fontset_reorder_gui_oracle;
 #[path = "posn_at_point_gui_oracle.rs"]
 mod posn_at_point_gui_oracle;
 
@@ -132,6 +134,12 @@ mod macos_move_frame_functions_oracle;
 mod monitor_workarea_x11_gui_oracle;
 #[path = "scroll_paging_914_gui_oracle.rs"]
 mod scroll_paging_914_gui_oracle;
+
+#[path = "vertical_motion_pixel_goal_985.rs"]
+mod vertical_motion_pixel_goal_985;
+
+#[path = "set_window_buffer_order_swb.rs"]
+mod set_window_buffer_order_swb;
 
 // Only the Linux desktop-font suites (which pin a Linux font package) use
 // this helper; compiling it on other hosts is dead code.
@@ -198,6 +206,12 @@ mod font_name_pattern_resize;
 
 #[path = "font_open_gui_oracle.rs"]
 mod font_open_gui_oracle;
+
+#[path = "fontset_spec_size_gui_oracle.rs"]
+mod fontset_spec_size_gui_oracle;
+
+#[path = "fontset_rescale_owner_gui_oracle.rs"]
+mod fontset_rescale_owner_gui_oracle;
 
 #[path = "color_resolution_gui_oracle.rs"]
 mod color_resolution_gui_oracle;
@@ -328,6 +342,9 @@ mod native_scrolling;
 #[cfg(all(target_os = "linux", feature = "native-video-validation"))]
 #[path = "native_video_validation.rs"]
 mod native_video_validation;
+
+#[path = "compositor_chosen_size_oracle.rs"]
+mod compositor_chosen_size_oracle;
 
 #[path = "neomacsclient_frames.rs"]
 mod neomacsclient_frames;

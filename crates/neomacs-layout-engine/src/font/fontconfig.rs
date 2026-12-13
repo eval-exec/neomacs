@@ -411,6 +411,7 @@ pub fn find_font_for_spec(
         )
         .map(|family| intern(&family));
     let spec = StoredFontSpec {
+        size: None,
         family: resolved_family,
         registry: registry.map(|registry| intern(&registry.to_ascii_lowercase())),
         lang: lang.map(|lang| intern(&lang.to_ascii_lowercase())),
@@ -419,6 +420,7 @@ pub fn find_font_for_spec(
         width,
         otf: None,
         definition: None,
+        ascii_match: Default::default(),
     };
     let representative = representative_char_for_spec(&spec);
     let query_charset_ranges = query_charset_ranges(&spec, representative);
@@ -907,10 +909,12 @@ fn raw_pattern_string(pattern: PatternRef<'_>, key: &CStr) -> Option<String> {
     }
     // SAFETY: Fontconfig returned `FcResultMatch` with a non-null NUL-terminated
     // string owned by `pattern`, which stays live for this call.
+    // Keep the raw Fontconfig bytes verbatim (do not trim): GNU's `ftfont.c`
+    // interns raw `FcPatternGetString` strings, so 4-byte OpenType vendor IDs
+    // with trailing spaces like FreeSerif's `"GNU "` survive intact.
     unsafe { CStr::from_ptr(raw_value.cast()) }
         .to_str()
         .ok()
-        .map(str::trim)
         .filter(|value| !value.is_empty())
         .map(ToOwned::to_owned)
 }

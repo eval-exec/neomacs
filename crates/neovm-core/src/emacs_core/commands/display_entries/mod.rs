@@ -463,13 +463,21 @@ fn expect_characterp_from_int(value: &Value) -> Result<char, Flow> {
     }
 }
 
-pub(crate) fn builtin_fontset_font(args: Vec<Value>) -> EvalResult {
+pub(crate) fn builtin_fontset_font(
+    eval: &mut super::eval::Context,
+    args: Vec<Value>,
+) -> EvalResult {
     expect_args_range("fontset-font", &args, 2, 3)?;
     let ch = expect_characterp_from_int(&args[1])?;
+    let quoting = crate::emacs_core::coding::effective_text_quoting_style(
+        eval.variables(),
+        eval.symbol_mode(),
+    );
     crate::emacs_core::fontset::fontset_font(
         &args[0],
         ch,
         args.get(2).is_some_and(|value| !value.is_nil()),
+        quoting,
     )
 }
 
@@ -1016,12 +1024,14 @@ pub(crate) fn builtin_new_fontset(eval: &mut super::eval::Context, args: Vec<Val
     let char_script_table = eval.builtin_var_value_by_name("char-script-table");
     let charset_script_alist = eval.builtin_var_value_by_name("charset-script-alist");
     let font_encoding_alist = eval.builtin_var_value_by_name("font-encoding-alist");
-    let registered = crate::emacs_core::fontset::new_fontset(
+    let script_representative_chars = eval.builtin_var_value_by_name("script-representative-chars");
+    let registered = crate::emacs_core::fontset::new_fontset_with_scripts(
         &name,
         &args[1],
         char_script_table.as_ref(),
         charset_script_alist.as_ref(),
         font_encoding_alist.as_ref(),
+        script_representative_chars.as_ref(),
     )?;
     Ok(Value::string(registered))
 }
@@ -1034,15 +1044,28 @@ pub(crate) fn builtin_set_fontset_font(
     let char_script_table = eval.builtin_var_value_by_name("char-script-table");
     let charset_script_alist = eval.builtin_var_value_by_name("charset-script-alist");
     let font_encoding_alist = eval.builtin_var_value_by_name("font-encoding-alist");
-    crate::emacs_core::fontset::set_fontset_font(
-        &args[0],
+    let script_representative_chars = eval.builtin_var_value_by_name("script-representative-chars");
+    let fontset =
+        crate::emacs_core::fontset::fontset_arg_for_set_fontset_font(eval, &args[0], args.get(3))?;
+    let quoting = crate::emacs_core::coding::effective_text_quoting_style(
+        eval.variables(),
+        eval.symbol_mode(),
+    );
+    let ascii_change = crate::emacs_core::fontset::set_fontset_font_quoted_with_scripts(
+        &fontset,
         &args[1],
         &args[2],
         args.get(4),
         char_script_table.as_ref(),
         charset_script_alist.as_ref(),
         font_encoding_alist.as_ref(),
-    )
+        script_representative_chars.as_ref(),
+        quoting,
+    )?;
+    if let Some(change) = ascii_change {
+        crate::emacs_core::fontset::apply_fontset_ascii_change(eval, &change)?;
+    }
+    Ok(Value::NIL)
 }
 
 #[cfg(test)]

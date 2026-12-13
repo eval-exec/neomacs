@@ -10,6 +10,9 @@ mod support;
 
 mod after_string_motion_parity;
 
+#[path = "vertical_motion_float_goal_985_oracle.rs"]
+mod vertical_motion_float_goal_985_oracle;
+
 #[path = "bidi_paragraph_direction_tui_oracle.rs"]
 mod bidi_paragraph_direction_tui_oracle;
 mod buffer_local_completion;

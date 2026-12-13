@@ -2,7 +2,6 @@
 //!
 //! Re-homed from neovm-display (display upper-layer re-home).
 use crate::emacs_core::image_catalog::ImageSpecIdentity;
-use neovm_eval::emacs_core::eval::Context;
 
 #[test]
 fn image_identity_owns_binary_data_across_mutation() {
