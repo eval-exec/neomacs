@@ -51,10 +51,17 @@ pub(super) struct CachedPaneItems {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum MenuBarSyncPlan {
     /// Disable/clear all Emacs top-level slots.
-    Clear,
+    Clear {
+        generation: MenuBarGeneration,
+        frame_id: FrameId,
+    },
     /// Shallow recompute: reconcile top-level slot headings and clear every
     /// submenu (`removeAllItems`).
-    RebuildShallow { headings: Vec<NativeMenuBarHeading> },
+    RebuildShallow {
+        generation: MenuBarGeneration,
+        frame_id: FrameId,
+        headings: Vec<NativeMenuBarHeading>,
+    },
     /// Deep fill: the Emacs top-level slots become exactly `slots`, in order
     /// and under their titles, each submenu populated. Items carry the stamp
     /// `generation` / `frame_id`.
@@ -66,28 +73,33 @@ pub(super) enum MenuBarSyncPlan {
 }
 
 impl MenuBarSyncPlan {
+    /// Every plan names the snapshot it came from, so a plan that waited for
+    /// an open menu can be compared with the newest applied bar (R3-B1).
+    pub(super) fn generation(&self) -> MenuBarGeneration {
+        match self {
+            Self::Clear { generation, .. }
+            | Self::RebuildShallow { generation, .. }
+            | Self::Deep { generation, .. } => *generation,
+        }
+    }
+
     /// Whether applying this plan empties the Emacs submenus: a recompute
     /// marks every slot stale and a cleared bar removes them. Those are the
     /// plans an open menu must not receive.
     pub(super) fn is_recompute(&self) -> bool {
-        matches!(self, Self::Clear | Self::RebuildShallow { .. })
+        matches!(self, Self::Clear { .. } | Self::RebuildShallow { .. })
     }
 }
 
-/// How many menus are open, one inside the other: a submenu opens while its
-/// parent stays open. A count, not a flag, so an inner menu closing is not
-/// mistaken for the end of the session.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) struct TrackingNesting(usize);
+/// An open `NSMenu`'s identity: its object address, stable for the object's
+/// life and never reused while it is alive. A newtype so the session cannot
+/// confuse an identity with a depth or a count.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct MenuIdentity(usize);
 
-impl TrackingNesting {
-    pub(super) fn is_open(self) -> bool {
-        self.0 > 0
-    }
-
-    /// The outermost menu closed; an inner one is still open.
-    pub(super) fn inner_closed(self) -> Self {
-        Self(self.0 - 1)
+impl MenuIdentity {
+    pub(super) const fn new(raw: usize) -> Self {
+        Self(raw)
     }
 }
 
@@ -119,18 +131,18 @@ pub(super) enum TrackingClose {
 /// neither drift nor underflow.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct MenuTrackingSession {
-    open: Vec<usize>,
+    open: Vec<MenuIdentity>,
     held: Option<MenuBarSyncPlan>,
 }
 
 impl MenuTrackingSession {
     /// `menuWillOpen:` for the menu with this identity.
-    pub(super) fn menu_will_open(&mut self, menu: usize) {
+    pub(super) fn menu_will_open(&mut self, menu: MenuIdentity) {
         self.open.push(menu);
     }
 
     /// `menuDidClose:` for the menu with this identity.
-    pub(super) fn menu_did_close(&mut self, menu: usize) -> TrackingClose {
+    pub(super) fn menu_did_close(&mut self, menu: MenuIdentity) -> TrackingClose {
         let Some(position) = self.open.iter().position(|open| *open == menu) else {
             return TrackingClose::Unbalanced;
         };
@@ -143,7 +155,7 @@ impl MenuTrackingSession {
     }
 
     pub(super) fn is_open(&self) -> bool {
-        TrackingNesting(self.open.len()).is_open()
+        !self.open.is_empty()
     }
 
     /// Hold a recompute plan until the outermost menu closes. The latest plan
@@ -212,14 +224,20 @@ impl MenuBarSlotState {
 
         if !snapshot.enabled {
             self.slots.clear();
-            return Some(MenuBarSyncPlan::Clear);
+            return Some(MenuBarSyncPlan::Clear {
+                generation: snapshot.generation,
+                frame_id: snapshot.frame_id,
+            });
         }
 
         match &snapshot.update {
             NativeMenuBarUpdate::Shallow(headings) => {
                 if headings.is_empty() {
                     self.slots.clear();
-                    return Some(MenuBarSyncPlan::Clear);
+                    return Some(MenuBarSyncPlan::Clear {
+                        generation: snapshot.generation,
+                        frame_id: snapshot.frame_id,
+                    });
                 }
                 let prev_keys: Vec<String> =
                     self.slots.iter().map(|slot| slot.key.clone()).collect();
@@ -243,6 +261,8 @@ impl MenuBarSlotState {
                 }
                 self.slots = next_slots;
                 Some(MenuBarSyncPlan::RebuildShallow {
+                    generation: snapshot.generation,
+                    frame_id: snapshot.frame_id,
                     headings: headings.clone(),
                 })
             }
@@ -252,7 +272,10 @@ impl MenuBarSlotState {
                     // No slot is marked filled from an empty answer.
                     self.cached_pane_items.clear();
                     self.slots.clear();
-                    return Some(MenuBarSyncPlan::Clear);
+                    return Some(MenuBarSyncPlan::Clear {
+                        generation: snapshot.generation,
+                        frame_id: snapshot.frame_id,
+                    });
                 }
 
                 let mut next_slots = Vec::with_capacity(panes.len());
@@ -295,10 +318,24 @@ impl MenuBarSlotState {
                 self.displayed = Some(*generation);
                 None
             }
-            MenuBarSyncPlan::RebuildShallow { .. } | MenuBarSyncPlan::Clear => {
+            MenuBarSyncPlan::RebuildShallow { .. } | MenuBarSyncPlan::Clear { .. } => {
                 self.displayed.take()
             }
         }
+    }
+
+    /// Whether a plan that waited for an open menu is still the plan this
+    /// slot state is waiting for.
+    ///
+    /// The state's `generation` advances with every accepted snapshot, even
+    /// when its plan is held. A later deep fill therefore leaves a held
+    /// recompute stamped below the bar that is now on display. Applying it
+    /// would empty every submenu while the slots still say Filled, and the
+    /// next `menuNeedsUpdate:` would return early (GH #983 R3-B1). One rule,
+    /// owned here: a held plan older than the newest applied snapshot is
+    /// dropped; one stamped for that snapshot is still current.
+    pub(super) fn held_plan_is_current(&self, plan: &MenuBarSyncPlan) -> bool {
+        plan.generation() >= self.generation
     }
 
     /// True when the bar is active and at least one `EmacsMenu` slot is
@@ -331,7 +368,10 @@ impl MenuBarSlotState {
             return None;
         }
         if !self.enabled || self.slots.is_empty() {
-            return Some(MenuBarSyncPlan::Clear);
+            return Some(MenuBarSyncPlan::Clear {
+                generation: self.generation,
+                frame_id: self.frame_id,
+            });
         }
         if self
             .slots
@@ -339,6 +379,8 @@ impl MenuBarSlotState {
             .any(|slot| matches!(slot.fill, MenuSlotFill::Stale))
         {
             Some(MenuBarSyncPlan::RebuildShallow {
+                generation: self.generation,
+                frame_id: self.frame_id,
                 headings: self
                     .slots
                     .iter()
@@ -646,7 +688,10 @@ mod tests {
         state.apply_snapshot(&deep(2, 10, &[("file", "File", vec![action(1, "Open")])]));
         assert_eq!(
             state.apply_snapshot(&deep(3, 10, &[])),
-            Some(MenuBarSyncPlan::Clear)
+            Some(MenuBarSyncPlan::Clear {
+                generation: MenuBarGeneration::from_test_index(3),
+                frame_id: FrameId(10),
+            })
         );
         assert!(state.slots.is_empty());
         assert!(!state.needs_deep_fill());
@@ -851,7 +896,7 @@ mod tests {
     fn an_open_menu_holds_recompute_plans_until_the_outermost_menu_closes() {
         let mut session = MenuTrackingSession::default();
         assert!(!session.is_open());
-        session.menu_will_open(0x1000);
+        session.menu_will_open(MenuIdentity::new(0x1000));
         assert!(session.is_open());
         let first = shallow(1, 10, &[("file", "File")]).tap_plan();
         let latest = shallow(2, 10, &[("file", "File"), ("edit", "Edit")]).tap_plan();
@@ -859,13 +904,19 @@ mod tests {
         session.hold(first);
         session.hold(latest.clone());
         // Inner menus open and close inside the outer one: the plan keeps waiting.
-        session.menu_will_open(0x2000);
-        session.menu_will_open(0x3000);
-        assert_eq!(session.menu_did_close(0x3000), TrackingClose::InnerClosed);
-        assert_eq!(session.menu_did_close(0x2000), TrackingClose::InnerClosed);
+        session.menu_will_open(MenuIdentity::new(0x2000));
+        session.menu_will_open(MenuIdentity::new(0x3000));
+        assert_eq!(
+            session.menu_did_close(MenuIdentity::new(0x3000)),
+            TrackingClose::InnerClosed
+        );
+        assert_eq!(
+            session.menu_did_close(MenuIdentity::new(0x2000)),
+            TrackingClose::InnerClosed
+        );
         assert!(session.is_open());
         assert_eq!(
-            session.menu_did_close(0x1000),
+            session.menu_did_close(MenuIdentity::new(0x1000)),
             TrackingClose::OuterClosed(Some(latest))
         );
         assert!(!session.is_open());
@@ -876,15 +927,15 @@ mod tests {
     #[test]
     fn closing_a_menu_closes_the_menus_opened_inside_it() {
         let mut session = MenuTrackingSession::default();
-        session.menu_will_open(0x1000);
-        session.menu_will_open(0x2000);
+        session.menu_will_open(MenuIdentity::new(0x1000));
+        session.menu_will_open(MenuIdentity::new(0x2000));
         assert_eq!(
-            session.menu_did_close(0x1000),
+            session.menu_did_close(MenuIdentity::new(0x1000)),
             TrackingClose::OuterClosed(None)
         );
-        session.menu_will_open(0x2000);
+        session.menu_will_open(MenuIdentity::new(0x2000));
         assert_eq!(
-            session.menu_did_close(0x2000),
+            session.menu_did_close(MenuIdentity::new(0x2000)),
             TrackingClose::OuterClosed(None)
         );
     }
@@ -894,14 +945,20 @@ mod tests {
     #[test]
     fn a_close_without_an_open_is_an_unbalanced_no_op() {
         let mut session = MenuTrackingSession::default();
-        assert_eq!(session.menu_did_close(0x1000), TrackingClose::Unbalanced);
-        assert!(!session.is_open());
-        session.menu_will_open(0x1000);
         assert_eq!(
-            session.menu_did_close(0x1000),
+            session.menu_did_close(MenuIdentity::new(0x1000)),
+            TrackingClose::Unbalanced
+        );
+        assert!(!session.is_open());
+        session.menu_will_open(MenuIdentity::new(0x1000));
+        assert_eq!(
+            session.menu_did_close(MenuIdentity::new(0x1000)),
             TrackingClose::OuterClosed(None)
         );
-        assert_eq!(session.menu_did_close(0x1000), TrackingClose::Unbalanced);
+        assert_eq!(
+            session.menu_did_close(MenuIdentity::new(0x1000)),
+            TrackingClose::Unbalanced
+        );
         assert_eq!(session, MenuTrackingSession::default());
     }
 
@@ -912,6 +969,8 @@ mod tests {
     fn a_plan_reports_the_generation_whose_items_it_removed() {
         let mut state = MenuBarSlotState::default();
         let recompute = MenuBarSyncPlan::RebuildShallow {
+            generation: MenuBarGeneration::from_test_index(1),
+            frame_id: FrameId(10),
             headings: Vec::new(),
         };
         assert_eq!(state.note_plan_applied(&recompute), None);
@@ -922,7 +981,57 @@ mod tests {
             state.note_plan_applied(&recompute),
             Some(MenuBarGeneration::from_test_index(2))
         );
-        assert_eq!(state.note_plan_applied(&MenuBarSyncPlan::Clear), None);
+        assert_eq!(
+            state.note_plan_applied(&MenuBarSyncPlan::Clear {
+                generation: MenuBarGeneration::from_test_index(3),
+                frame_id: FrameId(10),
+            }),
+            None
+        );
+    }
+
+    /// GH #983 R3-B1: a recompute held while a menu was open must not be
+    /// applied after a deep fill landed in the same session. Applying it would
+    /// empty every submenu while the slots still say Filled, and the next
+    /// `menuNeedsUpdate:` would then return early. The slot state owns the
+    /// generation comparison, so the stale plan is dropped.
+    #[test]
+    fn a_held_recompute_is_superseded_by_a_deep_fill_in_the_same_session() {
+        let mut state = MenuBarSlotState::default();
+        let mut session = MenuTrackingSession::default();
+        session.menu_will_open(MenuIdentity::new(0x1000));
+
+        // A recompute arrives while the menu is open: its plan is held.
+        let held = state
+            .apply_snapshot(&shallow(
+                1,
+                10,
+                &[("file", "File"), ("alpha", "AlphaProbe")],
+            ))
+            .expect("the first shallow snapshot is accepted");
+        assert!(held.is_recompute());
+        session.hold(held.clone());
+
+        // A nested submenu opens: a deep fill lands and is applied at once.
+        // Its items are on display, and it owes no discard.
+        let deep_plan = state
+            .apply_snapshot(&deep(2, 10, &[("file", "File", vec![action(1, "Open")])]))
+            .expect("a deep answer newer than the held recompute is accepted");
+        assert_eq!(state.note_plan_applied(&deep_plan), None);
+        assert!(state.slots.iter().all(|slot| slot.fill == filled(2)));
+
+        // The outermost close hands the stale recompute over. The slot state
+        // rejects it, so the displayed items survive and no refill is needed.
+        assert_eq!(
+            session.menu_did_close(MenuIdentity::new(0x1000)),
+            TrackingClose::OuterClosed(Some(held.clone()))
+        );
+        assert!(
+            !state.held_plan_is_current(&held),
+            "a recompute older than the applied deep fill is superseded"
+        );
+        assert!(!state.needs_deep_fill());
+        assert!(state.slots.iter().all(|slot| slot.fill == filled(2)));
     }
 
     /// B2 (review 983-r2): the `menuNeedsUpdate:` wait services clipboard

@@ -846,14 +846,56 @@ mod native_nsmenu_e2e {
 
         // 1. The open menu did not change under the user.
         assert_eq!(report["ok"], true, "the tracking probe must run: {report}");
+        // The protocol's shallow recompute is held, so the item set is intact;
+        // the sibling deep fill this probe deliberately triggers is GNU's
+        // retitle-every-slot pass, so only the dynamic item's version label
+        // may change.
+        let listed = |value: &serde_json::Value| -> Vec<String> {
+            value
+                .as_array()
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(|item| item.as_str())
+                        .map(|title| {
+                            if title.starts_with("Dynamic Item v") {
+                                "Dynamic Item v*".to_owned()
+                            } else {
+                                title.to_owned()
+                            }
+                        })
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
         assert_eq!(
-            report["unchanged_during_tracking"], true,
-            "a recompute must not change a menu the user is reading (boundary {boundary:?}): {report}"
+            listed(&report["after"]),
+            listed(&report["before"]),
+            "the held recompute must not change the menu the user is reading (boundary {boundary:?}): {report}"
         );
         assert_eq!(
             report["before"],
             serde_json::json!(items_before),
             "the menu showed the items of the last deep fill: {report}"
+        );
+        // F3: the probe ends on the observed hand-off, not on the fixed
+        // window; a recompute must actually have been held.
+        assert_eq!(
+            report["plan_held"], true,
+            "a recompute must have been held while the menu was open: {report}"
+        );
+        // R3-B1: the user slid to a sibling heading while the recompute was
+        // held, so that deep fill superseded it. The stale recompute must be
+        // dropped when it is handed over; applying it would empty this menu
+        // while the slots still say Filled. Inspect after the hand-over.
+        let settled = send_ctrl(&dir, "inspect");
+        assert_eq!(
+            settled["menu_open"], false,
+            "the tracking ended before the hand-over check: {settled}"
+        );
+        assert!(
+            !pane_items(&settled).is_empty(),
+            "a superseded recompute emptied the menu after close (R3-B1): {settled}"
         );
 
         // 2. The item the user goes on to click runs its own command, although
@@ -862,8 +904,9 @@ mod native_nsmenu_e2e {
             report["click"]["ok"], true,
             "the displayed item is triggered on the real NSMenuItem path: {report}"
         );
-        assert_eq!(
-            report["click"]["generation"], refreshed["generation"],
+        let clicked_generation = report["click"]["generation"].as_u64().unwrap_or(0);
+        assert!(
+            clicked_generation >= refreshed["generation"].as_u64().unwrap_or(0),
             "the click carries the stamp of the deep fill the menu was built from: {report}"
         );
         let after_click = send_lisp(&dir, "check-hook");
@@ -878,27 +921,24 @@ mod native_nsmenu_e2e {
             "the item's own command ran: {events:?}"
         );
 
-        // 3. The recompute that waited lands once the menu has closed: every
-        //    slot is stale and empty, and the next deep fill refills them.
-        let cap = HangCap::from_secs(10);
-        let landed = loop {
-            let insp = send_ctrl(&dir, "inspect");
-            let all_stale = insp["panes"].as_array().is_some_and(|panes| {
-                !panes.is_empty() && panes.iter().all(|p| p["fill"] == "stale")
-            });
-            if all_stale {
-                break insp;
-            }
-            cap.assert_not_expired(format!(
-                "the held recompute must land after the menu closed: {insp}"
-            ));
-            thread::sleep(Duration::from_millis(25));
-        };
-        assert_eq!(landed["menu_open"], false, "{landed}");
+        // 3. R3-B1: the recompute that waited was superseded by the sibling
+        //    deep fill, so the hand-over drops it. The items stay, the slots
+        //    do not go Stale, and a later recompute boundary is what rebuilds
+        //    the bar.
+        let settled_now = send_ctrl(&dir, "inspect");
+        assert_eq!(settled_now["menu_open"], false, "{settled_now}");
+        let any_stale = settled_now["panes"]
+            .as_array()
+            .is_some_and(|panes| panes.iter().any(|p| p["fill"] == "stale"));
         assert!(
-            pane_items(&landed).is_empty(),
-            "the landed recompute emptied the submenus: {landed}"
+            !any_stale,
+            "a superseded recompute must not land after close (R3-B1): {settled_now}"
         );
+        assert!(
+            !pane_items(&settled_now).is_empty(),
+            "the superseded recompute emptied the submenus (R3-B1): {settled_now}"
+        );
+        let _ = send_lisp(&dir, "boundary");
         let refilled = send_ctrl(&dir, "refresh\tTestMenu");
         assert_eq!(refilled["menu_open"], false, "{refilled}");
         let items_after = pane_items(&refilled);

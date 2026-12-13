@@ -8,8 +8,8 @@
 //! routes `[NSMenuItem]` actions back through `InputEvent::NativeMenuBarSelection`.
 
 use super::macos_menu_bar_slots::{
-    DeepReply, MenuBarSlotState, MenuBarSyncPlan, MenuSlotFill, MenuTrackingSession, TrackingClose,
-    wait_for_deep_fill,
+    DeepReply, MenuBarSlotState, MenuBarSyncPlan, MenuIdentity, MenuSlotFill, MenuTrackingSession,
+    TrackingClose, wait_for_deep_fill,
 };
 use crate::clipboard::ClipboardSender;
 use crate::thread_comm::{ClipboardCommand, InputEvent, RenderCommand};
@@ -189,6 +189,8 @@ struct TrackingProbeIvars {
     pane_title: String,
     item_label: String,
     seconds: u64,
+    /// The observed "a recompute was held" hand-off runs once.
+    hold_handled: std::cell::Cell<bool>,
 }
 
 #[cfg(feature = "gui-test-control")]
@@ -214,6 +216,54 @@ define_class!(
             };
             track_debug("probe callout");
             run_tracking_probe(mtm, self);
+        }
+
+        /// The observed hand-off (GH #983 F3/R3-B1). Once a recompute was
+        /// held for the open menu, the user slides to a sibling heading: its
+        /// submenu asks for a deep fill while the recompute waits. Then the
+        /// tracking ends, so the superseded plan is handed over and must be
+        /// dropped. Runs in `NSEventTrackingRunLoopMode`.
+        #[unsafe(method(holdTick:))]
+        fn hold_tick(&self, _timer: &NSTimer) {
+            let Some(mtm) = MainThreadMarker::new() else {
+                return;
+            };
+            let ivars = self.ivars();
+            if ivars.hold_handled.get() {
+                return;
+            }
+            let shared = ivars.delegate.ivars().shared.clone();
+            if !shared.borrow().plan_held {
+                return;
+            }
+            ivars.hold_handled.set(true);
+            if let Some(dir) = std::env::var_os("NEOMACS_MACOS_MENU_TEST_CONTROL") {
+                let _ = std::fs::write(PathBuf::from(dir).join("plan-held"), "held");
+            }
+            track_debug("plan held observed");
+            // The user slid to a sibling heading: its submenu asks for a deep
+            // fill while the recompute is still waiting in the session.
+            if let Some(main) = NSApplication::sharedApplication(mtm).mainMenu() {
+                for idx in 1..main.numberOfItems() {
+                    let Some(item) = main.itemAtIndex(idx) else {
+                        continue;
+                    };
+                    if item.title().to_string() == ivars.pane_title {
+                        continue;
+                    }
+                    if let Some(submenu) = item.submenu()
+                        && let Some(delegate) = submenu.delegate()
+                    {
+                        delegate.menuNeedsUpdate(&submenu);
+                        track_debug("sibling deep fill requested");
+                        break;
+                    }
+                }
+            }
+            // Ending the tracking hands the held (now superseded) plan over.
+            if let Some(menu) = top_level_submenu(mtm, &ivars.pane_title) {
+                menu.cancelTracking();
+            }
         }
 
         /// The stop timer's action. Its `userInfo` is the menu being tracked.
@@ -268,6 +318,7 @@ impl NeomacsMenuTrackingProbe {
             pane_title,
             item_label,
             seconds,
+            hold_handled: std::cell::Cell::new(false),
         });
         // SAFETY: designated `NSObject` initializer after ivar setup.
         unsafe { msg_send![super(this), init] }
@@ -317,6 +368,10 @@ struct MenuBarSharedState {
     /// read back by the in-process test control only.
     #[cfg(feature = "gui-test-control")]
     last_deep_reply: Option<&'static str>,
+    /// Set when a recompute plan was held for an open menu (test control:
+    /// the tracking probe observes this instead of a fixed tracking window).
+    #[cfg(feature = "gui-test-control")]
+    plan_held: bool,
 }
 
 /// Main-thread owner for the macOS native global menu bar bridge, stored on
@@ -419,12 +474,24 @@ impl MacosMenuBarHost {
 
     /// Apply the recompute plans that waited for an open menu (GH #983 N2).
     /// `RenderApp::process_commands` calls this before it reads new commands.
+    ///
+    /// A plan stamped before the newest snapshot is dropped here: a deep fill
+    /// that landed during the same session has already given the bar newer
+    /// items, and applying an older recompute over it would empty every
+    /// submenu while the slots still report Filled (GH #983 R3-B1). The slot
+    /// state owns the comparison (`held_plan_is_current`).
     pub(super) fn apply_held_plans(&mut self) {
         let plans: Vec<MenuBarSyncPlan> = self.shared.borrow_mut().held_plans.drain(..).collect();
         let Some(mtm) = MainThreadMarker::new() else {
             return;
         };
         for plan in plans {
+            if !self.shared.borrow().slots.held_plan_is_current(&plan) {
+                tracing::debug!(
+                    "macOS native menu bar: dropping a held recompute superseded by a newer snapshot"
+                );
+                continue;
+            }
             self.apply_plan(mtm, plan);
         }
     }
@@ -477,12 +544,12 @@ fn sync_ns_main_menu(
     let base_index: isize = if main_menu.numberOfItems() > 0 { 1 } else { 0 };
 
     match plan {
-        MenuBarSyncPlan::Clear => {
+        MenuBarSyncPlan::Clear { .. } => {
             while main_menu.numberOfItems() > base_index {
                 main_menu.removeItemAtIndex(main_menu.numberOfItems() - 1);
             }
         }
-        MenuBarSyncPlan::RebuildShallow { headings } => {
+        MenuBarSyncPlan::RebuildShallow { headings, .. } => {
             let target_count = base_index + headings.len() as isize;
             while main_menu.numberOfItems() > target_count {
                 main_menu.removeItemAtIndex(main_menu.numberOfItems() - 1);
@@ -687,13 +754,10 @@ fn populate_menu(
 
 /// Marks `menuNeedsUpdate:` as running for the scope it guards.
 ///
-/// Restores the flag's previous value rather than clearing it: the guard
-/// states "the flag is as it was", so a re-entrant call that finds the flag
-/// set returns early and can never leave it cleared behind the outer call.
 /// The identity of an `NSMenu` for the tracking session: its object address,
 /// stable for the object's life and never reused while it is alive.
-fn menu_identity(menu: &NSMenu) -> usize {
-    std::ptr::from_ref(menu) as usize
+fn menu_identity(menu: &NSMenu) -> MenuIdentity {
+    MenuIdentity::new(std::ptr::from_ref(menu) as usize)
 }
 
 /// `menuWillOpen:`: from here until the matching close the bar must not
@@ -742,6 +806,10 @@ fn apply_menu_bar_plan(
         if plan.is_recompute() && shared.tracking.is_open() {
             // The plan waits in the session; it is applied, and reported,
             // by `apply_held_plans` once the outermost menu has closed.
+            #[cfg(feature = "gui-test-control")]
+            {
+                shared.plan_held = true;
+            }
             shared.tracking.hold(plan);
             return;
         }
@@ -764,6 +832,9 @@ fn apply_menu_bar_plan(
     }
 }
 
+/// Restores the flag's previous value rather than clearing it: the guard
+/// states "the flag is as it was", so a re-entrant call that finds the flag
+/// set returns early and can never leave it cleared behind the outer call.
 struct MenuUpdateGuard<'a> {
     flag: &'a Cell<bool>,
     previous: bool,
@@ -1262,6 +1333,24 @@ fn tracking_probe(
             .collect()
     };
     let before = titles(&menu);
+    // The observed hand-off: a tick in tracking mode waits for a recompute to
+    // be held, performs the sibling deep fill, and ends the tracking. The
+    // fixed stop timer below is only a hang backstop.
+    let hold_timer = unsafe {
+        NSTimer::timerWithTimeInterval_target_selector_userInfo_repeats(
+            0.02,
+            probe,
+            sel!(holdTick:),
+            None,
+            true,
+        )
+    };
+    unsafe {
+        NSRunLoop::mainRunLoop().addTimer_forMode(
+            &hold_timer,
+            &NSString::from_str("NSEventTrackingRunLoopMode"),
+        );
+    }
     // A menu's tracking loop runs the main run loop in the event-tracking
     // mode. Main-queue blocks and default-mode timers do not run there, so
     // the cancel is a timer added to that very mode before tracking starts.
@@ -1331,7 +1420,29 @@ fn tracking_probe(
     );
     track_debug("after popUp");
     let after = titles(&menu);
+    // The sibling deep fill retitles the dynamic item (GNU refills every slot
+    // by index), so the user clicks the title they now see. Keep the exact
+    // label first: every caller that did not cross a fill is unaffected.
     let click = match trigger_menu_item(mtm, pane_title, &[item_label]) {
+        Err(first) => {
+            let seen = top_level_submenu(mtm, pane_title).and_then(|menu| {
+                (0..menu.numberOfItems())
+                    .filter_map(|idx| menu.itemAtIndex(idx))
+                    .map(|item| item.title().to_string())
+                    .find(|title| {
+                        item_label
+                            .rsplit_once(" v")
+                            .is_some_and(|(prefix, _)| title.starts_with(&format!("{prefix} v")))
+                    })
+            });
+            match seen {
+                Some(title) => trigger_menu_item(mtm, pane_title, &[title.as_str()]),
+                None => Err(first),
+            }
+        }
+        ok => ok,
+    };
+    let click = match click {
         Ok((generation, frame_id, pane_key, tag)) => serde_json::json!({
             "ok": true,
             "generation": generation.get(),
@@ -1341,9 +1452,11 @@ fn tracking_probe(
         }),
         Err(error) => serde_json::json!({ "ok": false, "error": error }),
     };
+    let plan_held = probe.ivars().delegate.ivars().shared.borrow().plan_held;
     Ok(serde_json::json!({
         "ok": true,
         "shown": shown,
+        "plan_held": plan_held,
         "tracked_seconds": seconds,
         "before": before,
         "after": after,

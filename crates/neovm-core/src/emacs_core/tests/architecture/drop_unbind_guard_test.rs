@@ -38,12 +38,6 @@ const FORBIDDEN_DROP_UNBIND_METHODS: &[&str] = &[
 /// Every entry here must have no Lisp result channel or be tracked by an
 /// explicit follow-up; adding any new `unbind_to(` call fails this guard.
 const ALLOWED_NON_DROP_UNBIND_TO: &[(&str, usize)] = &[
-    // Deferred to platform #983 r3 (splitting native_menu_bar into typed
-    // shallow/deep closure-scoped entry points).
-    (
-        "neovm-display/src/emacs_core/display/menu/native_menu_bar.rs",
-        1,
-    ),
     // Top-level reset boundary with no Lisp caller (`clear_top_level_eval_state`).
     ("neovm-eval/src/emacs_core/runtime/eval/mod.rs", 1),
     // Parallel worker exit after outcome capture (`run_live_owner_thread_body`).
