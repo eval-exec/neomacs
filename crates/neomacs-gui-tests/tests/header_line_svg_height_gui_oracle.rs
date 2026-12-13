@@ -5,7 +5,7 @@
 //! `window-header-line-height` every 30 ms on that build stays on the SVG
 //! height. A pending 1 px extent published for one redisplay moves the body
 //! by the difference.
-#![cfg(target_os = "linux")]
+#![cfg(any(target_os = "linux", target_os = "macos"))]
 
 use neomacs_gui_tests::{
     DisplayHarness, GuiBackend, GuiRunOptions, GuiScenario, GuiTestPlan, ProcessGuiCommandRunner,
@@ -146,7 +146,7 @@ fn header_line_svg_height_matches_gnu(neo_backend: GuiBackend) {
         "native GUI binary stamp does not match this lisp tree: {stamp:?}"
     );
 
-    let gnu_session = DisplayHarness::for_backend(GuiBackend::LinuxX11)
+    let gnu_session = DisplayHarness::for_backend(neo_backend)
         .start_session(&artifacts.join("gnu-session"))
         .unwrap();
     let gnu_scratch = neomacs_test_env::TestScratchDir::new("gui-header-line-svg-height-gnu")
@@ -154,7 +154,7 @@ fn header_line_svg_height_matches_gnu(neo_backend: GuiBackend) {
     let gnu = observe(
         &root,
         &gnu_scratch,
-        GuiBackend::LinuxX11,
+        neo_backend,
         &oracle.executable_path(),
         &gnu_session.env(),
     );
@@ -208,7 +208,14 @@ fn header_line_svg_height_matches_gnu(neo_backend: GuiBackend) {
     );
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn header_line_svg_height_matches_gnu_on_x11() {
     header_line_svg_height_matches_gnu(GuiBackend::LinuxX11);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn header_line_svg_height_matches_gnu_on_macos() {
+    header_line_svg_height_matches_gnu(GuiBackend::Macos);
 }
