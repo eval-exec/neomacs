@@ -41425,10 +41425,14 @@ fn ligature_rule_composes_through_the_font_shape_driver() {
 /// instead, which is what the catalog ledger does.
 #[test]
 fn unchanged_frame_layout_consults_the_image_catalog_once_per_pass() {
-    // The cold frame walks twice and both the content window and the
-    // mini-window look the image up. Later frames stay flat: the host
-    // leaves the image Pending, so each frame still walks, but the count
-    // does not grow.
+    // `RecordingImageDisplayHost` always leaves the image `Pending(Placeholder)`
+    // and answers `resolve_image_sync` with `Unsupported`. Because the mock host
+    // never promotes the slot to `PendingExtent::Resolved`, every redisplay runs
+    // walk 1 (recording the placeholder) -> resolve (`Unsupported`) -> publication
+    // walk 2, so the per-frame lookup count stays pinned at `[4, 2, 2, 2, 2]`
+    // (cold frame includes chrome convergence; steady frames run 2 walks).
+    // The real sized-not-uploaded case (`PendingExtent::Resolved`) is pinned to
+    // ONE walk below in `unchanged_frame_with_resolved_pending_image_walks_once`.
     crate::incremental_layout::set_mini_window_still_for_test(Some(false));
     let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
     let requests = Arc::new(Mutex::new(Vec::new()));
@@ -41488,8 +41492,136 @@ fn unchanged_frame_layout_consults_the_image_catalog_once_per_pass() {
     assert_eq!(
         new_lookups,
         vec![4, 2, 2, 2, 2],
-        "an unchanged frame re-consults its image on each layout pass; the \
-         count stays flat, so a *Messages* line wired to the lookup does not grow"
+        "Placeholder + Unsupported mock host runs 2 walks per steady frame; \
+         count stays flat so diagnostics never grow"
+    );
+}
+
+#[test]
+fn unchanged_frame_with_resolved_pending_image_walks_once() {
+    // When the catalog holds a decoded-but-not-yet-uploaded image
+    // (`PendingImage::resolved`), redisplay already knows the real extent and
+    // must NOT queue a synchronous resolve or run a second walk.
+    struct ResolvedCatalogHost {
+        lookups: Arc<std::sync::atomic::AtomicUsize>,
+        resolves: Arc<std::sync::atomic::AtomicUsize>,
+    }
+    impl neovm_core::emacs_core::eval::DisplayHost for ResolvedCatalogHost {
+        fn realize_gui_frame(
+            &mut self,
+            _: neovm_core::emacs_core::eval::GuiFrameHostRequest,
+        ) -> Result<(), String> {
+            Ok(())
+        }
+        fn resize_gui_frame(
+            &mut self,
+            _: neovm_core::emacs_core::eval::GuiFrameHostRequest,
+        ) -> Result<(), String> {
+            Ok(())
+        }
+        fn image_catalog(
+            &self,
+        ) -> Option<&dyn neovm_core::emacs_core::image_catalog::ImageCatalog> {
+            Some(self)
+        }
+        fn resolve_image_sync(
+            &self,
+            _request: &neovm_core::emacs_core::image_catalog::ImageResolveRequest,
+            _limit: neomacs_display_protocol::ImageSizeLimit,
+            _timeout: std::time::Duration,
+        ) -> neovm_core::emacs_core::image_catalog::ImageSyncResolution {
+            self.resolves
+                .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+            neovm_core::emacs_core::image_catalog::ImageSyncResolution::Unsupported
+        }
+    }
+    impl neovm_core::emacs_core::image_catalog::ImageCatalog for ResolvedCatalogHost {
+        fn lookup(
+            &self,
+            _request: neovm_core::emacs_core::image_catalog::ImageResolveRequest,
+            _limit: neomacs_display_protocol::ImageSizeLimit,
+        ) -> neovm_core::emacs_core::image_catalog::ImageLookup {
+            self.lookups
+                .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+            neovm_core::emacs_core::image_catalog::ImageLookup::Pending(
+                neovm_core::emacs_core::image_catalog::PendingImage::resolved(
+                    neomacs_display_protocol::ImageLoadToken::new(
+                        neomacs_display_protocol::ImageId::new(88),
+                        neomacs_display_protocol::ImageLoadAttempt::new(1).expect("nonzero"),
+                    ),
+                    neomacs_display_protocol::ImageLayoutExtent::new(32, 24),
+                ),
+            )
+        }
+    }
+
+    crate::incremental_layout::set_mini_window_still_for_test(Some(false));
+    let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let lookups = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let resolves = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    eval.set_display_host(Box::new(ResolvedCatalogHost {
+        lookups: Arc::clone(&lookups),
+        resolves: Arc::clone(&resolves),
+    }));
+    let buf_id = eval
+        .buffer_manager()
+        .current_buffer()
+        .expect("current buffer")
+        .id();
+    let frame_id =
+        eval.frame_manager_mut()
+            .create_frame("unchanged-frame-resolved-pending", 640, 200, buf_id);
+    realize_test_gui_frame(&mut eval, frame_id);
+    {
+        let frame = eval.frame_manager_mut().get_mut(frame_id).expect("frame");
+        frame.char_width = 8.0;
+        frame.char_height = 18.0;
+    }
+    let image_spec = Value::list(vec![
+        Value::symbol("image"),
+        Value::keyword("type"),
+        Value::symbol("png"),
+        Value::keyword("file"),
+        Value::string("/tmp/neomacs-unchanged-frame-resolved.png"),
+        Value::keyword("max-width"),
+        Value::fixnum(32),
+        Value::keyword("max-height"),
+        Value::fixnum(24),
+    ]);
+    {
+        let buf = eval.buffer_manager_mut().get_mut(buf_id).expect("buffer");
+        buf.insert("HEAD\nX\nbody line\nTAIL\n");
+        assert!(buf.put_text_property(5, 6, Value::symbol("display"), image_spec));
+    }
+
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+    let mut per_frame_lookups = Vec::new();
+    let mut per_frame_walks = Vec::new();
+    let selected = eval
+        .frame_manager()
+        .get(frame_id)
+        .expect("frame")
+        .selected_window;
+    for _ in 0..5 {
+        let before = lookups.load(std::sync::atomic::Ordering::Acquire);
+        engine.layout_frame_rust(&mut eval, frame_id);
+        let after = lookups.load(std::sync::atomic::Ordering::Acquire);
+        per_frame_lookups.push(after - before);
+        per_frame_walks.push(engine.last_frame_window_layout_attempts(selected));
+    }
+    assert_eq!(
+        resolves.load(std::sync::atomic::Ordering::Acquire),
+        0,
+        "a resolved pending extent must never trigger synchronous image resolution"
+    );
+    assert_eq!(
+        per_frame_lookups,
+        vec![2, 1, 1, 1, 1],
+        "after the initial chrome-convergence frame, a sized-not-uploaded image costs ONE lookup/walk per frame"
+    );
+    assert!(
+        per_frame_walks[1..].iter().all(|&walks| walks <= 1),
+        "steady redisplays must perform at most 1 walk (no second image-retry walk), got {per_frame_walks:?}"
     );
 }
 

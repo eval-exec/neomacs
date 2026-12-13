@@ -381,6 +381,7 @@ impl AsyncImageCatalog {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn resolve_sync(
         &self,
         request: ImageResolveRequest,
@@ -396,12 +397,7 @@ impl AsyncImageCatalog {
         timeout: Duration,
     ) -> ImageSyncResolution {
         let failed_extent = request.failed_extent;
-        let lookup = match self.lookup_inner(request, limit) {
-            neovm_core::emacs_core::image_catalog::DisplayImageLookup::Terminal(lookup) => lookup,
-            neovm_core::emacs_core::image_catalog::DisplayImageLookup::Retry {
-                pending, ..
-            } => ImageLookup::Pending(pending),
-        };
+        let lookup = self.lookup_inner(request, limit);
         let pending = match lookup {
             ImageLookup::Ready(image) => return ImageSyncResolution::Ready(image),
             ImageLookup::Pending(image) => image,
@@ -881,12 +877,7 @@ impl AsyncImageCatalog {
 
 impl ImageCatalog for AsyncImageCatalog {
     fn lookup(&self, request: ImageResolveRequest, limit: ImageSizeLimit) -> ImageLookup {
-        let lookup = match self.lookup_inner(&request, limit) {
-            neovm_core::emacs_core::image_catalog::DisplayImageLookup::Terminal(lookup) => lookup,
-            neovm_core::emacs_core::image_catalog::DisplayImageLookup::Retry {
-                pending, ..
-            } => ImageLookup::Pending(pending),
-        };
+        let lookup = self.lookup_inner(&request, limit);
         // Every return path of the inner lookup funnels through here,
         // including ones added later, so a failed lookup cannot be consumed
         // without the failure being recorded.
@@ -910,17 +901,26 @@ impl ImageCatalog for AsyncImageCatalog {
         request: ImageResolveRequest,
         limit: ImageSizeLimit,
     ) -> neovm_core::emacs_core::image_catalog::DisplayImageLookup {
-        let resolved = self.lookup_inner(&request, limit);
+        let lookup = self.lookup_inner(&request, limit);
         // Every return path of the inner lookup funnels through here,
         // including ones added later, so a failed lookup cannot be consumed
         // without the failure being recorded.
-        if let neovm_core::emacs_core::image_catalog::DisplayImageLookup::Terminal(
-            ImageLookup::Failed(failed),
-        ) = &resolved
-        {
+        if let ImageLookup::Failed(failed) = &lookup {
             self.record_failure(failed);
         }
-        resolved
+        match lookup {
+            ImageLookup::Pending(pending)
+                if pending.extent()
+                    == neovm_core::emacs_core::image_catalog::PendingExtent::Placeholder =>
+            {
+                // Move the owned request directly into `Retry` (no clone).
+                neovm_core::emacs_core::image_catalog::DisplayImageLookup::Retry {
+                    pending,
+                    request,
+                }
+            }
+            other => neovm_core::emacs_core::image_catalog::DisplayImageLookup::Terminal(other),
+        }
     }
 
     fn take_pending_diagnostics(&self) -> Vec<String> {
@@ -1203,11 +1203,7 @@ impl AsyncImageCatalog {
             .push(failed.error.clone());
     }
 
-    fn lookup_inner(
-        &self,
-        request: &ImageResolveRequest,
-        limit: ImageSizeLimit,
-    ) -> neovm_core::emacs_core::image_catalog::DisplayImageLookup {
+    fn lookup_inner(&self, request: &ImageResolveRequest, limit: ImageSizeLimit) -> ImageLookup {
         // Every lookup advances queued ordered work, including one for an
         // existing entry that will not schedule a new load.
         self.try_flush_pending_invalidations();
@@ -1276,11 +1272,9 @@ impl AsyncImageCatalog {
             self.schedule_header_probe(&request, resolution.as_ref(), load);
         }
         let CatalogEntry::Pending(pending) = state else {
-            return neovm_core::emacs_core::image_catalog::DisplayImageLookup::Terminal(
-                state
-                    .as_lookup()
-                    .expect("evicted entry was transitioned above"),
-            );
+            return state
+                .as_lookup()
+                .expect("evicted entry was transitioned above");
         };
         let load = pending.load();
         // Header geometry may have landed since the slot was reserved: adopt it
@@ -1292,59 +1286,33 @@ impl AsyncImageCatalog {
         // frame that shifted. A slot that already holds resolved geometry
         // (renewed from a known layout, or reserved from another frame's
         // answer) finalizes as Unchanged, so a move is counted once per
-        // reservation, not once per lookup.
+        // reservation, not once per lookup. Either way (Moved or Unchanged),
+        // the header probe answered the real extent, so mark the slot
+        // `PendingExtent::Resolved` and stop queuing display retries for it.
         if let Some(layout) = self.header_layout(&request, load) {
             let settled = ProvisionalExtent::new(pending.placement().layout()).finalize(layout);
             if let SlotChange::Moved { from, to } = settled {
                 self.record_slot_move(&request, from, to);
-                *pending = PendingImage::resolved(load, layout);
             }
+            *pending = PendingImage::resolved(load, layout);
             self.remember_geometry(&request, layout);
         }
         let terminal = match self.image_metadata.try_terminal(load) {
             ImageTerminalProbe::Busy => {
-                let lookup = state.as_lookup().expect("pending state is observable");
-                return match lookup {
-                    ImageLookup::Pending(pending)
-                        if pending.extent()
-                            == neovm_core::emacs_core::image_catalog::PendingExtent::Placeholder =>
-                    {
-                        neovm_core::emacs_core::image_catalog::DisplayImageLookup::Retry {
-                            pending,
-                            request: request.to_owned(),
-                        }
-                    }
-                    other => neovm_core::emacs_core::image_catalog::DisplayImageLookup::Terminal(
-                        other,
-                    ),
-                };
+                return state.as_lookup().expect("pending state is observable");
             }
             ImageTerminalProbe::Available(terminal) => terminal,
         };
         let Some(terminal) = terminal else {
-            let lookup = state.as_lookup().expect("pending state is observable");
-            return match lookup {
-                ImageLookup::Pending(pending)
-                    if pending.extent()
-                        == neovm_core::emacs_core::image_catalog::PendingExtent::Placeholder =>
-                {
-                    neovm_core::emacs_core::image_catalog::DisplayImageLookup::Retry {
-                        pending,
-                        request: request.to_owned(),
-                    }
-                }
-                other => neovm_core::emacs_core::image_catalog::DisplayImageLookup::Terminal(other),
-            };
+            return state.as_lookup().expect("pending state is observable");
         };
         self.note_terminal_after_clear(load, &terminal);
         let resolved = image_lookup_from_terminal(pending.clone(), request.failed_extent, terminal);
         self.report_header_disagreement(&request, &resolved);
         *state = CatalogEntry::from_lookup(resolved);
-        neovm_core::emacs_core::image_catalog::DisplayImageLookup::Terminal(
-            state
-                .as_lookup()
-                .expect("terminal state is observable through the catalog"),
-        )
+        state
+            .as_lookup()
+            .expect("terminal state is observable through the catalog")
     }
 }
 

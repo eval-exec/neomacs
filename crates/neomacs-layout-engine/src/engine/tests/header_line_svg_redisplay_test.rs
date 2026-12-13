@@ -81,10 +81,12 @@ impl DisplayHost for PendingHost {
 /// upload remains, so redisplay must NOT owe it a synchronous resolve.
 struct ResolvedPendingCatalog {
     extent: ImageLayoutExtent,
+    lookups: Arc<AtomicUsize>,
 }
 
 impl ImageCatalog for ResolvedPendingCatalog {
     fn lookup(&self, _request: ImageResolveRequest, _limit: ImageSizeLimit) -> ImageLookup {
+        self.lookups.fetch_add(1, Ordering::AcqRel);
         ImageLookup::Pending(PendingImage::resolved(test_load(77), self.extent))
     }
 }
@@ -371,9 +373,11 @@ fn image_resolve_pass_cap_still_publishes() {
 #[test]
 fn resolved_pending_extent_owes_no_second_walk() {
     let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let lookups = Arc::new(AtomicUsize::new(0));
     eval.set_display_host(Box::new(ResolvedPendingHost {
         catalog: Rc::new(ResolvedPendingCatalog {
             extent: ImageLayoutExtent::new(32, 24),
+            lookups: Arc::clone(&lookups),
         }),
     }));
     eval.eval_str(
@@ -407,6 +411,7 @@ fn resolved_pending_extent_owes_no_second_walk() {
             Ok(ImageSyncResolution::Unsupported)
         }
     });
+    // Initial frame converges chrome height once; no image-retry resolve runs.
     engine.layout_frame_rust(&mut eval, frame_id);
     assert!(
         engine.last_frame_display_state.is_some(),
@@ -417,6 +422,105 @@ fn resolved_pending_extent_owes_no_second_walk() {
         0,
         "a decoded-but-not-uploaded slot is never synchronously resolved again"
     );
+    // Steady frame after chrome convergence: forcing a header walk must cost
+    // exactly ONE walk and ONE lookup, with zero image-resolve retries.
+    let win = selected_window(&eval, frame_id);
+    let before = lookups.load(Ordering::Acquire);
+    eval.eval_str("(force-mode-line-update t)")
+        .expect("force-mode-line-update");
+    engine.layout_frame_rust(&mut eval, frame_id);
+    assert_eq!(
+        engine.last_frame_window_layout_attempts(win),
+        1,
+        "a resolved pending extent must take exactly ONE walk per steady redisplay"
+    );
+    assert_eq!(
+        lookups.load(Ordering::Acquire) - before,
+        1,
+        "a resolved pending extent must consult the image catalog once per steady redisplay"
+    );
+    assert_eq!(calls.load(Ordering::Acquire), 0);
+}
+
+#[inline(never)]
+fn header_svg_982_callgrind_twenty_redisplays(
+    engine: &mut LayoutEngine,
+    eval: &mut neovm_core::emacs_core::Context,
+    frame_id: neovm_core::window::FrameId,
+    win: neovm_core::window::WindowId,
+    lookups: &AtomicUsize,
+) {
+    let start_lookups = lookups.load(Ordering::Acquire);
+    for _ in 0..20 {
+        eval.eval_str("(force-mode-line-update t)")
+            .expect("force-mode-line-update");
+        engine.layout_frame_rust(eval, frame_id);
+        assert_eq!(
+            engine.last_frame_window_layout_attempts(win),
+            1,
+            "every steady header-SVG redisplay must take 1 walk"
+        );
+    }
+    assert_eq!(
+        lookups.load(Ordering::Acquire) - start_lookups,
+        20,
+        "twenty steady header-SVG redisplays must perform exactly 20 image lookups"
+    );
+}
+
+#[test]
+fn header_svg_resolved_pending_walks_once_across_twenty_redisplays() {
+    // Narrow Callgrind boundary for #982 N2: initialization and chrome
+    // convergence stay outside `header_svg_982_callgrind_twenty_redisplays`;
+    // the measured loop exercises 20 steady header-SVG redisplays with a
+    // decoded-not-yet-uploaded (`PendingExtent::Resolved`) 80x40 SVG.
+    let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let lookups = Arc::new(AtomicUsize::new(0));
+    eval.set_display_host(Box::new(ResolvedPendingHost {
+        catalog: Rc::new(ResolvedPendingCatalog {
+            extent: ImageLayoutExtent::new(80, 40),
+            lookups: Arc::clone(&lookups),
+        }),
+    }));
+    eval.eval_str(
+        r#"(progn
+             (setq mode-line-format nil tab-line-format nil)
+             (setq header-line-format
+               '(:eval (propertize " "
+                         'display '(image :type svg :data
+                                    "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"80\" height=\"40\"/>")))))"#,
+    )
+    .expect("svg header");
+    let buf_id = eval.buffer_manager().current_buffer().expect("buffer").id();
+    eval.buffer_manager_mut()
+        .get_mut(buf_id)
+        .expect("buffer")
+        .insert("line one\nline two\nline three\n");
+    let frame_id = eval
+        .frame_manager_mut()
+        .create_frame("header-svg-callgrind", 640, 480, buf_id);
+    bind_mini(&mut eval, frame_id);
+    eval.frame_manager_mut()
+        .get_mut(frame_id)
+        .expect("frame")
+        .set_window_system(Some(neovm_core::emacs_core::Value::symbol("neo")));
+
+    let resolves = Arc::new(AtomicUsize::new(0));
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+    engine.set_sync_image_resolve_override_for_test({
+        let resolves = Arc::clone(&resolves);
+        move |_eval, _request| {
+            resolves.fetch_add(1, Ordering::AcqRel);
+            Ok(ImageSyncResolution::Unsupported)
+        }
+    });
+    // Warmup: settle chrome height at 40 px outside the Callgrind boundary.
+    engine.layout_frame_rust(&mut eval, frame_id);
+    assert!(engine.last_frame_display_state.is_some());
+
+    let win = selected_window(&eval, frame_id);
+    header_svg_982_callgrind_twenty_redisplays(&mut engine, &mut eval, frame_id, win, &lookups);
+    assert_eq!(resolves.load(Ordering::Acquire), 0);
 }
 
 #[test]

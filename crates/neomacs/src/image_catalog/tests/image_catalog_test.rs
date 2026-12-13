@@ -964,3 +964,98 @@ fn resolve_sync_records_diagnostics_and_returns_load_failed_on_repeated_queries(
         );
     }
 }
+
+fn minimal_xbm_header(width: u32, height: u32) -> Vec<u8> {
+    format!(
+        "#define test_width {width}\n#define test_height {height}\nstatic unsigned char test_bits[] = {{ 0 }};\n"
+    )
+    .into_bytes()
+}
+
+#[test]
+fn unchanged_header_probe_marks_pending_extent_resolved() {
+    // A header probe whose real dimensions equal the pinned placeholder
+    // finalizes as `SlotChange::Unchanged`. It must still transition the
+    // pending slot to `PendingExtent::Resolved` so display walks do not owe
+    // another synchronous resolve pass.
+    let (cmd_tx, _cmd_rx) = neomacs_display_runtime::thread_comm::RenderCommandSender::unbounded();
+    let metadata = Arc::new(ImageRenderState::default());
+    let catalog = test_catalog(cmd_tx, None, Arc::clone(&metadata), None);
+    let xbm = minimal_xbm_header(10, 20);
+    let _ctx = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let spec = Value::list(vec![
+        Value::symbol("image"),
+        Value::keyword(":type"),
+        Value::symbol("xbm"),
+        Value::keyword(":data"),
+        Value::string("unchanged-probe-10x20"),
+    ]);
+    let items = list_to_vec(&spec).expect("test image spec is a list");
+    let request = ImageResolveRequest {
+        font: neomacs_display_protocol::ImageFontContext::Standalone,
+        spec: ImageSpecIdentity::from_lisp_spec(&spec).expect("test image spec"),
+        identity: image_load_identity(&spec, &items),
+        source: ImageResolveSource::Data(
+            neovm_core::emacs_core::image_catalog::ImageDataSource::Isolated(
+                neovm_core::emacs_core::image_catalog::EncodedBytes::copy_of(&xbm),
+            ),
+        ),
+        // Both axes pinned to match the 10x20 XBM header: placeholder == probed.
+        size: ImageSizeSpec::new(AxisSize::Exact(10), AxisSize::Exact(20)),
+        rotation: Default::default(),
+        colors: ImageColorContext::default(),
+        color_symbols: Default::default(),
+        platform_colors: neomacs_display_protocol::PlatformColorMap::empty_arc(),
+        mask: Default::default(),
+        animation: ImageAnimationPolicy::disabled(),
+        frame: Default::default(),
+        realization: Default::default(),
+        failed_extent: Default::default(),
+    };
+
+    let load = match catalog.lookup_for_display(request.clone(), ImageSizeLimit::UNLIMITED) {
+        neovm_core::emacs_core::image_catalog::DisplayImageLookup::Retry { pending, .. } => {
+            pending.load()
+        }
+        neovm_core::emacs_core::image_catalog::DisplayImageLookup::Terminal(
+            ImageLookup::Pending(pending),
+        ) => pending.load(),
+        other => panic!("initial lookup must be pending, got {other:?}"),
+    };
+
+    // Run the real header probe synchronously (no sleeps, deterministic).
+    run_header_probe(HeaderProbeRequest {
+        request: request.clone(),
+        resolution: None,
+        load,
+        layouts: Arc::clone(&catalog.header_layouts),
+        redisplay_waker: None,
+    });
+    assert_eq!(
+        catalog.header_layout(&request, load),
+        Some(ImageLayoutExtent::new(10, 20)),
+        "header probe must parse the generated 10x20 PNG header"
+    );
+
+    let after_probe = catalog.lookup_for_display(request, ImageSizeLimit::UNLIMITED);
+    match after_probe {
+        neovm_core::emacs_core::image_catalog::DisplayImageLookup::Terminal(
+            ImageLookup::Pending(pending),
+        ) => {
+            assert_eq!(
+                pending.extent(),
+                neovm_core::emacs_core::image_catalog::PendingExtent::Resolved,
+                "an unchanged header probe still resolves the pending extent"
+            );
+            assert_eq!(pending.placement().layout(), ImageLayoutExtent::new(10, 20));
+        }
+        other => panic!(
+            "expected Terminal(Pending(Resolved)) after unchanged header probe, got {other:?}"
+        ),
+    }
+    assert_eq!(
+        catalog.slot_moves(),
+        0,
+        "an unchanged header probe must not count as a slot move"
+    );
+}
