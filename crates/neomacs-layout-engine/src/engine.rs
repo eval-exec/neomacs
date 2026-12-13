@@ -295,13 +295,51 @@ pub enum FrameLayoutAttempt {
     Aborted,
 }
 
+/// Chrome metrics already accepted by a publication.
+///
+/// The inner map is private and the only mutation is [`Self::insert`], which
+/// takes the typed [`SizedChromeMetrics`]. Raw `WindowChromeMetrics` therefore
+/// cannot be inserted anywhere by name; a walk's measured chrome reaches this
+/// map only through `publish`/`accepted`.
+#[derive(Clone, Default, PartialEq)]
+struct AcceptedWindowChromeMetrics(rustc_hash::FxHashMap<DisplayWindowId, WindowChromeMetrics>);
+
+impl AcceptedWindowChromeMetrics {
+    fn insert(&mut self, window: DisplayWindowId, chrome: SizedChromeMetrics) {
+        self.0.insert(window, chrome.metrics());
+    }
+
+    fn get(&self, window: &DisplayWindowId) -> Option<&WindowChromeMetrics> {
+        self.0.get(window)
+    }
+
+    fn as_map(&self) -> &rustc_hash::FxHashMap<DisplayWindowId, WindowChromeMetrics> {
+        &self.0
+    }
+
+    fn clear(&mut self) {
+        self.0.clear();
+    }
+
+    /// Load the map from retained state that a previous publication sealed.
+    /// The values were typed when they were inserted; this is the parking and
+    /// renewal path, not an admission path.
+    fn from_retained(map: rustc_hash::FxHashMap<DisplayWindowId, WindowChromeMetrics>) -> Self {
+        Self(map)
+    }
+
+    fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
 /// Accepted presentation inputs needed by a renderer-inert display query.
 ///
 /// The fields stay private so query clients cannot forge or inspect retained
 /// renderer state; only a presentation engine can produce this seed.
 #[derive(Clone)]
 pub struct WindowLayoutQuerySeed {
-    retained_window_chrome_metrics: rustc_hash::FxHashMap<DisplayWindowId, WindowChromeMetrics>,
+    retained_window_chrome_metrics: AcceptedWindowChromeMetrics,
 }
 
 /// Canonical row producer for GNU stack-local display queries.
@@ -1124,7 +1162,7 @@ pub struct LayoutEngine {
     /// Accepted intrinsic chrome metrics, the Rust equivalent of GNU's
     /// current-matrix tab/header/mode-line heights.  They seed the next
     /// speculative layout and are replaced only by a sealed frame.
-    retained_window_chrome_metrics: rustc_hash::FxHashMap<DisplayWindowId, WindowChromeMetrics>,
+    retained_window_chrome_metrics: AcceptedWindowChromeMetrics,
     /// Monotonic counter minting distinct `body_content_id`s for newly laid-out
     /// text-window bodies so `retained_frame_body_fonts` can verify body reuse.
     next_body_content_id: u64,
@@ -1987,7 +2025,7 @@ enum WindowReuseChoice {
 #[derive(Default)]
 struct RetainedFrameState {
     matrices: rustc_hash::FxHashMap<DisplayWindowId, RetainedWindowMatrix>,
-    chrome_metrics: rustc_hash::FxHashMap<DisplayWindowId, WindowChromeMetrics>,
+    chrome_metrics: AcceptedWindowChromeMetrics,
     scroll_preview_coverage: scroll_preview::ScrollPreviewCoverage,
     auxiliary_base: Option<auxiliary_coverage::AuxiliaryCoverageBase>,
     composition_advances: rustc_hash::FxHashMap<DisplayWindowId, RetainedCompositionAdvances>,
@@ -2835,7 +2873,7 @@ impl LayoutEngine {
             scroll_coverage: scroll_coverage::ScrollCoverage::default(),
             retained_by_frame: rustc_hash::FxHashMap::default(),
             retained_frame: None,
-            retained_window_chrome_metrics: rustc_hash::FxHashMap::default(),
+            retained_window_chrome_metrics: AcceptedWindowChromeMetrics::default(),
             next_body_content_id: 0,
             retained_frame_body_fonts: None,
             cursor_only_window_ids: rustc_hash::FxHashSet::default(),
@@ -2936,7 +2974,7 @@ impl LayoutEngine {
             scroll_coverage: scroll_coverage::ScrollCoverage::default(),
             retained_by_frame: rustc_hash::FxHashMap::default(),
             retained_frame: None,
-            retained_window_chrome_metrics: rustc_hash::FxHashMap::default(),
+            retained_window_chrome_metrics: AcceptedWindowChromeMetrics::default(),
             next_body_content_id: 0,
             retained_frame_body_fonts: None,
             cursor_only_window_ids: rustc_hash::FxHashSet::default(),
@@ -3648,7 +3686,10 @@ impl LayoutEngine {
         };
         let mut window_chrome_metrics = self.retained_window_chrome_metrics.clone();
         if let Some(measured) = position_chrome {
-            window_chrome_metrics.insert(measured.display_window(), measured.metrics());
+            window_chrome_metrics.insert(
+                measured.display_window(),
+                SizedChromeMetrics::accepted(measured.metrics()),
+            );
         }
         // GNU retires every realized face when `face_change` is set
         // (`free_realized_faces`, src/xfaces.c:4889-4954, driven by
@@ -3978,7 +4019,7 @@ impl LayoutEngine {
                     path,
                     default_metrics.map(|metrics| metrics.ascent),
                     self.font_sizing,
-                    &window_chrome_metrics,
+                    window_chrome_metrics.as_map(),
                     layout_walk_purpose,
                     face_resolver.gui_distant_cache(),
                     Some(&self.pending_sync_images),
@@ -4887,7 +4928,7 @@ impl LayoutEngine {
                             window_path,
                             default_metrics.map(|metrics| metrics.ascent),
                             self.font_sizing,
-                            &window_chrome_metrics,
+                            window_chrome_metrics.as_map(),
                             layout_walk_purpose,
                             face_resolver.gui_distant_cache(),
                             Some(&self.pending_sync_images),
@@ -5172,7 +5213,10 @@ impl LayoutEngine {
                             ));
                         self.cursor_only_window_ids.insert(wid);
                         self.gnu_skipped_window_ids.insert(wid);
-                        window_chrome_metrics.insert(wid, retained_layout_box.chrome());
+                        window_chrome_metrics.insert(
+                            wid,
+                            SizedChromeMetrics::accepted(retained_layout_box.chrome()),
+                        );
                         retained_keys[window_index] = (wid, skip.retained_key);
                         if let Some(snapshot) = self
                             .window_snapshots
@@ -5535,7 +5579,7 @@ impl LayoutEngine {
                                 window_path,
                                 default_metrics.map(|metrics| metrics.ascent),
                                 self.font_sizing,
-                                &window_chrome_metrics,
+                                window_chrome_metrics.as_map(),
                                 layout_walk_purpose,
                                 face_resolver.gui_distant_cache(),
                                 Some(&self.pending_sync_images),
@@ -5631,7 +5675,7 @@ impl LayoutEngine {
                                     window_path,
                                     default_metrics.map(|metrics| metrics.ascent),
                                     self.font_sizing,
-                                    &window_chrome_metrics,
+                                    window_chrome_metrics.as_map(),
                                     layout_walk_purpose,
                                     face_resolver.gui_distant_cache(),
                                     Some(&self.pending_sync_images),
@@ -5734,7 +5778,7 @@ impl LayoutEngine {
                                 window_path,
                                 default_metrics.map(|metrics| metrics.ascent),
                                 self.font_sizing,
-                                &window_chrome_metrics,
+                                window_chrome_metrics.as_map(),
                                 layout_walk_purpose,
                                 face_resolver.gui_distant_cache(),
                                 Some(&self.pending_sync_images),
@@ -5799,7 +5843,7 @@ impl LayoutEngine {
                                 window_path,
                                 default_metrics.map(|metrics| metrics.ascent),
                                 self.font_sizing,
-                                &window_chrome_metrics,
+                                window_chrome_metrics.as_map(),
                                 layout_walk_purpose,
                                 face_resolver.gui_distant_cache(),
                                 Some(&self.pending_sync_images),
@@ -5951,7 +5995,7 @@ impl LayoutEngine {
                         chrome,
                     } => {
                         window_chrome_metrics
-                            .insert(DisplayWindowId::new(params.window_id), chrome.metrics());
+                            .insert(DisplayWindowId::new(params.window_id), chrome);
                         (layout_box, Some(effective_default_face))
                     }
                     WindowLayoutOutcome::Skipped => (layout_box, None),
@@ -5975,15 +6019,19 @@ impl LayoutEngine {
                             request,
                         ) {
                             RelayoutDecision::Retry => {
-                                window_chrome_metrics
-                                    .insert(DisplayWindowId::new(params.window_id), measured);
+                                window_chrome_metrics.insert(
+                                    DisplayWindowId::new(params.window_id),
+                                    SizedChromeMetrics::accepted(measured),
+                                );
                                 chrome_remeasured_next_round
                                     .insert(DisplayWindowId::new(params.window_id));
                                 continue 'frame_layout;
                             }
                             RelayoutDecision::EnterExhaustionSnapshot => {
-                                window_chrome_metrics
-                                    .insert(DisplayWindowId::new(params.window_id), measured);
+                                window_chrome_metrics.insert(
+                                    DisplayWindowId::new(params.window_id),
+                                    SizedChromeMetrics::accepted(measured),
+                                );
                                 attempt_mode = FrameAttemptMode::ExhaustionSnapshot;
                                 continue 'frame_layout;
                             }
@@ -6490,19 +6538,18 @@ impl LayoutEngine {
                 });
             }
 
-            let accepted_window_chrome_metrics: rustc_hash::FxHashMap<
-                DisplayWindowId,
-                WindowChromeMetrics,
-            > = window_params_list
-                .iter()
-                .filter_map(|params| {
-                    let window = DisplayWindowId::new(params.window_id);
-                    window_chrome_metrics
-                        .get(&window)
-                        .copied()
-                        .map(|metrics| (window, metrics))
-                })
-                .collect();
+            let accepted_window_chrome_metrics = AcceptedWindowChromeMetrics::from_retained(
+                window_params_list
+                    .iter()
+                    .filter_map(|params| {
+                        let window = DisplayWindowId::new(params.window_id);
+                        window_chrome_metrics
+                            .get(&window)
+                            .copied()
+                            .map(|metrics| (window, metrics))
+                    })
+                    .collect(),
+            );
             // Frame chrome (menu / tool / tab bar) is not a window, so no
             // `(:window …)` `:filtered` predicate may match here. Clear the
             // per-window parameters left over from the window loop above (GNU

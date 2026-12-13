@@ -373,7 +373,7 @@ impl<'run> QueryRun<'run> {
             path,
             fonts.default_metrics.map(|metrics| metrics.ascent),
             self.engine.font_sizing,
-            &accepted,
+            accepted.as_map(),
             purpose,
             fonts.resolver.gui_distant_cache(),
             Some(&self.engine.pending_sync_images),
@@ -407,7 +407,10 @@ impl<'run> QueryRun<'run> {
         let invalid = fonts.resolver.take_invalid_face_references();
         log_invalid_face_references(self.evaluator, &invalid);
         let chrome = measured?;
-        accepted.insert(chrome.display_window(), chrome.metrics());
+        accepted.insert(
+            chrome.display_window(),
+            crate::window_layout::SizedChromeMetrics::accepted(chrome.metrics()),
+        );
         // Any Lisp edits precede the body observation. Recollect from the
         // original path, refusing replacement of the window/buffer owner.
         let inputs = collect_live_window_layout_inputs(
@@ -417,7 +420,7 @@ impl<'run> QueryRun<'run> {
             path,
             fonts.default_metrics.map(|metrics| metrics.ascent),
             self.engine.font_sizing,
-            &accepted,
+            accepted.as_map(),
             purpose,
             fonts.resolver.gui_distant_cache(),
             Some(&self.engine.pending_sync_images),
