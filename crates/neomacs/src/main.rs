@@ -4583,13 +4583,9 @@ fn sync_selected_gui_chrome_state(eval: &mut Context) {
             .is_some_and(|frame| frame.uses_global_macos_menu_bar());
         if uses_global {
             let enabled = menu_enabled && !compact_bar_enabled;
-            let headings: Vec<(String, String)> = menu_items
-                .iter()
-                .map(|item| (item.key.clone(), item.label.clone()))
-                .collect();
             if let Some(snapshot) =
-                neovm_core::emacs_core::menu::native_menu_bar::build_shallow_snapshot_if_changed(
-                    eval, frame_id.0, enabled, &headings,
+                neovm_core::emacs_core::menu::native_menu_bar::update_shallow_snapshot_if_changed(
+                    eval, frame_id.0, enabled,
                 )
             {
                 eval.with_local_display_host(|_ctx, host| {

@@ -148,27 +148,73 @@ pub struct MenuPanelPaint<'a> {
     pub font_face: Option<&'a crate::face::Face>,
 }
 
+/// Monotonic generation identifying one published native macOS menu-bar
+/// snapshot (shallow recompute or deep fill).
+///
+/// Ordered so out-of-order snapshots (e.g. a deferred shallow snapshot on
+/// `cmd_rx` arriving after a newer deep fill on `reply_rx`) are rejected by
+/// construction (`incoming < current`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct MenuBarGeneration(u64);
+
+impl MenuBarGeneration {
+    pub const ZERO: Self = Self(0);
+
+    pub const fn new(value: u64) -> Self {
+        Self(value)
+    }
+
+    pub const fn get(self) -> u64 {
+        self.0
+    }
+
+    pub const fn next(self) -> Self {
+        Self(self.0.saturating_add(1))
+    }
+
+    pub const fn is_zero(self) -> bool {
+        self.0 == 0
+    }
+}
+
+/// Top-level heading in a shallow native macOS menu-bar snapshot.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NativeMenuBarHeading {
+    pub key: String,
+    pub title: String,
+}
+
+/// Payload of a [`NativeMenuBarSnapshot`], typed so shallow recomputes and
+/// deep fills cannot be confused or half-populated.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NativeMenuBarUpdate {
+    /// Shallow recompute (`update_menu_bar`): establishes the ordered
+    /// top-level slot list and invalidates every submenu (`Stale`).
+    Shallow(Vec<NativeMenuBarHeading>),
+    /// Deep fill (`menuNeedsUpdate:`): populates submenus of existing slots
+    /// keyed by `pane.key`, without re-deriving or shifting the slot list.
+    Deep(Vec<NativeMenuBarPane>),
+}
+
 /// Pure-data snapshot of the global macOS menu bar (`[NSApp setMainMenu:]`).
 ///
 /// Built strictly on the Main evaluator thread from active keymaps and sent
-/// to the AppKit main thread as immutable data. Submenu items may be omitted
-/// (`items: None`) during shallow updates and populated lazily on
-/// `menuNeedsUpdate:`.
+/// to the AppKit main thread as immutable data.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NativeMenuBarSnapshot {
-    pub generation: u64,
+    pub generation: MenuBarGeneration,
     pub frame_id: u64,
     pub enabled: bool,
-    pub panes: Vec<NativeMenuBarPane>,
+    pub update: NativeMenuBarUpdate,
 }
 
-/// One top-level Emacs menu bar pane (e.g., `File`, `Edit`, `Options`, `Help`).
+/// One deep-filled top-level Emacs menu bar pane (e.g., `File`, `Edit`,
+/// `Options`, `Help`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NativeMenuBarPane {
     pub key: String,
     pub title: String,
-    /// `None` for shallow updates (headings only); `Some(items)` after deep parse.
-    pub items: Option<Vec<NativeMenuBarItem>>,
+    pub items: Vec<NativeMenuBarItem>,
 }
 
 /// One item inside a native macOS `NSMenu` submenu.
