@@ -562,13 +562,16 @@ strip = "none"
 # proxy lock, reporting a retired offer as `SelectionReceiveError::Retired`.
 # X11 wakes for events buffered by concurrent XCB calls,
 # preserves continuous XI2 units and device identity, routes connection loss
-# through the owned terminal policy, and preserves XDND source/timestamp,
-# error completion, and explicit flushes. Windows retains opt-in precision
-# touchpad panning and named Ctrl+Alt command chords. Native input events keep
-# their backend timestamps. AppKit wakes the run loop after queuing a closure
-# and queries borderless maximize state without changing the style mask.
-# Android preserves named keys, modifier changes, and IME context transitions.
-winit = { git = "https://github.com/neomacs-deps/winit", rev = "79d43f7cc2481d24cf0e14bfbc69bd815dc953db" }
+# through the owned terminal policy, preserves XDND source/timestamp, error
+# completion, and explicit flushes, and supports `WindowType::Popup` as
+# override-redirect windows placed by `WindowPositioner` in the workarea
+# under the anchor, with a pointer and keyboard grab while a menu is open.
+# Windows retains opt-in precision touchpad panning and named Ctrl+Alt command
+# chords. Native input events keep their backend timestamps. AppKit wakes the
+# run loop after queuing a closure and queries borderless maximize state
+# without changing the style mask. Android preserves named keys, modifier
+# changes, and IME context transitions.
+winit = { git = "https://github.com/neomacs-deps/winit", rev = "e8a147ea603f16ce573bad35167779a14fb97616" }
 # `neomacs` branch (based on the 0.12.0 release, 1bddc226).
 # hide() pins the decoration buffer scale to 1 before detaching, so Weston does
 # not reject the coalesced state with wl_surface invalid_size at scale 2 (decorated fullscreen).
