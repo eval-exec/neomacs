@@ -174,6 +174,24 @@ impl WebViewSystem {
         self.inner.service();
     }
 
+    /// Release views and poll native teardown. `true` means the system may be dropped.
+    ///
+    /// The owner event loop must keep pumping until this returns `true`. Drop
+    /// is only the no-pump backstop.
+    pub fn drive_shutdown(&mut self) -> bool {
+        self.inner.drive_shutdown()
+    }
+
+    /// The instant shutdown completes without another owner event.
+    ///
+    /// `Some` means the platform is waiting on native process handles: the
+    /// owner event loop blocks until a platform wake or this deadline instead
+    /// of polling. `None` means no owner wait is pending.
+    #[must_use]
+    pub fn shutdown_deadline(&self) -> Option<std::time::Instant> {
+        self.inner.shutdown_deadline()
+    }
+
     /// Take the newest composited frame for `id`, if this platform presents
     /// web content through renderer-owned textures.
     pub fn take_frame(&mut self, id: WebViewId) -> Option<crate::WebViewFrame> {
@@ -780,6 +798,18 @@ impl<P: Platform> WebViewSystemImpl<P> {
         if let Some(record) = self.views.get_mut(&id) {
             record.lifecycle = lifecycle;
         }
+    }
+
+    pub(crate) fn drive_shutdown(&mut self) -> bool {
+        let ids: Vec<_> = self.views.keys().copied().collect();
+        for id in ids {
+            let _ = self.close(id);
+        }
+        self.platform.drive_shutdown()
+    }
+
+    pub(crate) fn shutdown_deadline(&self) -> Option<std::time::Instant> {
+        self.platform.shutdown_deadline()
     }
 
     pub(crate) fn service(&mut self) {

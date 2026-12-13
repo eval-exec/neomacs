@@ -12,6 +12,7 @@ mod load_state;
 mod model;
 mod platform;
 mod presentation;
+mod profile_slot;
 mod system;
 
 #[cfg(test)]
@@ -25,9 +26,9 @@ mod system_test;
 pub use model::{
     BrowsingRelationship, ButtonState, DeveloperToolsPolicy, DmaBufFrame, DmaBufPlane,
     DmaBufReadiness, FocusIntent, HistoryAction, HostWindowId, JavaScriptPolicy, LoadPhase,
-    NavigationId, NavigationTarget, PixelFrame, PointerButton, PolicyDecisionId, ScriptError,
-    ScriptRequest, ScriptRequestId, ScriptWorld, StoragePartition, WebContentPoint, WebContentSize,
-    WebContentSizeError, WebProcessFailure, WebProfileId, WebValue, WebViewCommand,
+    NavigationId, NavigationTarget, PixelFrame, PointerButton, PolicyDecisionId, ProfileSlotPolicy,
+    ScriptError, ScriptRequest, ScriptRequestId, ScriptWorld, StoragePartition, WebContentPoint,
+    WebContentSize, WebContentSizeError, WebProcessFailure, WebProfileId, WebValue, WebViewCommand,
     WebViewCommandError, WebViewCreate, WebViewEvent, WebViewFrame, WebViewFrameTransport,
     WebViewGeneration, WebViewHost, WebViewInitError, WebViewInput, WebViewInputTarget,
     WebViewModifiers, WebViewOccurrenceId, WebViewPolicy, WebViewSceneRevision, WebViewScrollDelta,

@@ -519,6 +519,18 @@ impl<F: FnOnce(InitialWindowSize) -> RenderApp> ApplicationHandler for StartingA
             matches!(evaluator.try_recv(), Err(TryRecvError::Disconnected))
         }) {
             *self.outcome.borrow_mut() = Outcome::EvaluatorExited;
+            if let Phase::Running(app) = &mut self.phase {
+                // Keep the render app, and the WebView2 environment, alive
+                // until the event loop has observed browser exit or the
+                // deadline. Dropping the phase here would kill the browser
+                // from `Drop` before `BrowserProcessExited` can fire.
+                app.lifecycle_flags
+                    .request_shutdown(super::state::RenderShutdownReason::EvaluatorShutdown);
+                if app.exit_after_webview_shutdown(event_loop) {
+                    self.phase = Phase::Stopped;
+                }
+                return;
+            }
             self.phase = Phase::Stopped;
             event_loop.exit();
             return;
