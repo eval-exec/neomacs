@@ -763,8 +763,10 @@ impl ByteCodeFunction {
     }
 
     /// Test-only forge of the saved-image marker shape: no resident ops and
-    /// the sealed marker set. Callers go through
+    /// the sealed marker set. The one sanctioned caller is
     /// `neovm_value::test_support::authority::forge_pdump_marker_ops_for_test`.
+    /// A production build has no safe way to mint this niche.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn forge_pdump_marker_ops_for_test(&mut self) {
         self.ops.clear();
         self.ops_sealed = true;
