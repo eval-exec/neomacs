@@ -24,59 +24,6 @@ fn scratch_prefix(label: &str) -> String {
     format!("nmts-{label}-")
 }
 
-#[cfg(unix)]
-fn dir_identity(path: &Path) -> io::Result<(u64, u64)> {
-    use std::os::unix::fs::MetadataExt;
-    let metadata = std::fs::symlink_metadata(path)?;
-    Ok((metadata.dev(), metadata.ino()))
-}
-
-#[cfg(unix)]
-fn root_removed_or_replaced(root: &Path, before: (u64, u64)) -> bool {
-    match dir_identity(root) {
-        Ok(after) => after != before,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => true,
-        Err(_) => false,
-    }
-}
-
-const SHARED_ROOT_ATTEMPTS: u32 = 64;
-
-/// Retry a Windows sharing violation on the shared placement root.
-///
-/// A transient `ERROR_ACCESS_DENIED` (5) or `ERROR_SHARING_VIOLATION` (32)
-/// while creating a unique leaf is normally an antivirus or indexer holding
-/// the new directory open; the numeric codes are Win32 values (Unix errno 5
-/// is `EIO`, not this condition). The last attempt returns false so a real
-/// denial is returned unchanged instead of being relabeled.
-#[cfg(windows)]
-const WINDOWS_ERROR_ACCESS_DENIED: i32 = 5;
-#[cfg(windows)]
-const WINDOWS_ERROR_SHARING_VIOLATION: i32 = 32;
-
-fn retry_transient_creation_sharing(error: &io::Error, attempt: u32) -> bool {
-    #[cfg(windows)]
-    {
-        if matches!(
-            error.raw_os_error(),
-            Some(WINDOWS_ERROR_ACCESS_DENIED) | Some(WINDOWS_ERROR_SHARING_VIOLATION)
-        ) && attempt + 1 < SHARED_ROOT_ATTEMPTS
-        {
-            if attempt < 8 {
-                std::thread::yield_now();
-            } else {
-                std::thread::sleep(std::time::Duration::from_millis(1));
-            }
-            return true;
-        }
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = (error, attempt);
-    }
-    false
-}
-
 #[derive(Debug, Clone, Copy)]
 enum Retention {
     Remove,
@@ -103,6 +50,71 @@ enum RootAccess {
     },
 }
 
+/// The base directory one scratch scope lives in.
+///
+/// A single owner creates it exactly once, idempotently, and no scope ever
+/// removes it: scopes create and remove only their own unique leaves, so a
+/// concurrent owner can never remove what another is creating inside. A
+/// missing base is a normal fresh-checkout state, not a race, so it is
+/// created here and a real `NotFound` is returned instead of retried.
+#[derive(Debug)]
+struct ScratchRoot {
+    path: PathBuf,
+}
+
+impl ScratchRoot {
+    fn open(base: &Path) -> io::Result<Self> {
+        std::fs::create_dir_all(base)?;
+        Ok(Self {
+            path: base.to_path_buf(),
+        })
+    }
+
+    fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+/// Create one unique leaf beneath a base that already exists.
+///
+/// The leaf is a fresh random name inside a base no scope removes, so creation
+/// has no race to retry: every error, including `NotFound` and a Windows
+/// sharing denial, is returned unchanged to the caller.
+fn leaf_in(root: &Path, prefix: &str, retention: Retention) -> io::Result<TestScratchDir> {
+    let directory = tempfile::Builder::new()
+        .prefix(prefix)
+        .rand_bytes(RANDOM_SUFFIX_BYTES)
+        .tempdir_in(root)?;
+    Ok(TestScratchDir::from_tempdir(directory, retention))
+}
+
+/// Create a leaf in the private per-uid namespace.
+///
+/// The namespace is created once by the first scope and never removed by any
+/// code, so a scope has no removal race to survive: it validates the
+/// namespace, then creates one unique leaf beneath it with the real error
+/// returned unchanged.
+#[cfg(unix)]
+fn private_leaf(
+    root: PathBuf,
+    access: RootAccess,
+    prefix: &str,
+    retention: Retention,
+) -> io::Result<TestScratchDir> {
+    let RootAccess::PrivateSystem { uid } = access else {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "a private scratch namespace requires its per-uid access",
+        ));
+    };
+    RootAccess::prepare_private(uid, &root)?;
+    let directory = tempfile::Builder::new()
+        .prefix(prefix)
+        .rand_bytes(RANDOM_SUFFIX_BYTES)
+        .tempdir_in(&root)?;
+    Ok(TestScratchDir::from_tempdir(directory, retention))
+}
+
 impl RootAccess {
     fn namespace(self) -> String {
         match self {
@@ -112,36 +124,31 @@ impl RootAccess {
         }
     }
 
-    fn prepare(self, root: &Path) -> io::Result<()> {
-        match self {
-            Self::Placement => std::fs::create_dir_all(root),
-            #[cfg(unix)]
-            Self::PrivateSystem { uid } => {
-                use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+    #[cfg(unix)]
+    fn prepare_private(uid: libc::uid_t, root: &Path) -> io::Result<()> {
+        use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 
-                // Set private permissions in the mkdir itself: there must be
-                // no writable-parent window before a later chmod.
-                match std::fs::DirBuilder::new().mode(0o700).create(root) {
-                    Ok(()) => {}
-                    Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-                    Err(error) => return Err(error),
-                }
-                let metadata = std::fs::symlink_metadata(root)?;
-                if !metadata.file_type().is_dir()
-                    || metadata.uid() != uid
-                    || metadata.permissions().mode() & 0o777 != 0o700
-                {
-                    return Err(io::Error::new(
-                        io::ErrorKind::PermissionDenied,
-                        format!(
-                            "test scratch namespace {} must be a real private directory owned by uid {uid}",
-                            root.display()
-                        ),
-                    ));
-                }
-                Ok(())
-            }
+        // Set private permissions in the mkdir itself: there must be
+        // no writable-parent window before a later chmod.
+        match std::fs::DirBuilder::new().mode(0o700).create(root) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error),
         }
+        let metadata = std::fs::symlink_metadata(root)?;
+        if !metadata.file_type().is_dir()
+            || metadata.uid() != uid
+            || metadata.permissions().mode() & 0o777 != 0o700
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                format!(
+                    "test scratch namespace {} must be a real private directory owned by uid {uid}",
+                    root.display()
+                ),
+            ));
+        }
+        Ok(())
     }
 
     #[cfg(unix)]
@@ -291,86 +298,34 @@ impl TestScratchDir {
         retention: Retention,
         access: RootAccess,
     ) -> io::Result<Self> {
-        // Each scope owns its own directory tree directly in `base` for the
-        // placement layout: there is no shared mutable parent for a
-        // concurrent owner to remove, so create/remove of one scope can never
-        // race another. The private per-uid namespace keeps its validated
-        // inode for the same reason and only scopes unique leaves.
-        let (root, prefix) = match access {
-            RootAccess::Placement => (base.to_path_buf(), scratch_prefix(label)),
+        // Each scope owns exactly one unique leaf. The placement base is
+        // owned by `ScratchRoot`: it is created once, idempotently, by this
+        // constructor and never removed, so two scopes can never race a
+        // parent's creation or removal. The private per-uid namespace keeps
+        // its validated inode for the same reason.
+        let prefix = scratch_prefix(label);
+        match access {
+            RootAccess::Placement => {
+                let root = ScratchRoot::open(base)?;
+                leaf_in(root.path(), &prefix, retention)
+            }
             #[cfg(unix)]
             RootAccess::PrivateSystem { .. } => {
-                (base.join(access.namespace()), scratch_prefix(label))
-            }
-        };
-        for attempt in 0..SHARED_ROOT_ATTEMPTS {
-            if !matches!(access, RootAccess::Placement) {
-                match access.prepare(&root) {
-                    Ok(()) => {}
-                    Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
-                    Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-                        match std::fs::metadata(&root) {
-                            Ok(metadata) if metadata.is_dir() => continue,
-                            Err(missing) if missing.kind() == io::ErrorKind::NotFound => continue,
-                            _ => return Err(error),
-                        }
-                    }
-                    Err(error) => {
-                        if retry_transient_creation_sharing(&error, attempt) {
-                            continue;
-                        }
-                        return Err(error);
-                    }
-                }
-            }
-            #[cfg(unix)]
-            let root_before = match dir_identity(&root) {
-                Ok(id) => id,
-                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
-                Err(error) => return Err(error),
-            };
-            match tempfile::Builder::new()
-                .prefix(&prefix)
-                .rand_bytes(RANDOM_SUFFIX_BYTES)
-                .tempdir_in(&root)
-            {
-                Ok(directory) => {
-                    let path = directory.path().to_path_buf();
-                    return Ok(Self {
-                        owner: Arc::new(ScratchOwner {
-                            directory: Some(directory),
-                            path,
-                            retention,
-                            failed: AtomicBool::new(false),
-                        }),
-                    });
-                }
-                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
-                // On macOS APFS, mkdir inside a parent directory concurrently
-                // unlinked by another owner's remove_dir(&self.root) can fail
-                // with EINVAL (InvalidInput) instead of ENOENT. Only treat it
-                // as the shared-root teardown race when root actually vanished
-                // or was replaced by a different inode, so genuine InvalidInput
-                // errors on an intact root are never hidden.
-                #[cfg(unix)]
-                Err(error)
-                    if error.kind() == io::ErrorKind::InvalidInput
-                        && root_removed_or_replaced(&root, root_before) =>
-                {
-                    continue;
-                }
-                Err(error) => {
-                    if retry_transient_creation_sharing(&error, attempt) {
-                        continue;
-                    }
-                    return Err(error);
-                }
+                private_leaf(base.join(access.namespace()), access, &prefix, retention)
             }
         }
-        Err(io::Error::new(
-            io::ErrorKind::NotFound,
-            "test scratch root repeatedly disappeared during creation",
-        ))
+    }
+
+    fn from_tempdir(directory: tempfile::TempDir, retention: Retention) -> Self {
+        let path = directory.path().to_path_buf();
+        Self {
+            owner: Arc::new(ScratchOwner {
+                directory: Some(directory),
+                path,
+                retention,
+                failed: AtomicBool::new(false),
+            }),
+        }
     }
 
     pub fn path(&self) -> &Path {
@@ -508,8 +463,43 @@ mod tests {
         assert!(!path.exists());
     }
 
+    /// A fresh checkout has no `tmp/` base. The test-env root creates it once
+    /// and no scope removes it; only the scope's own leaf goes away.
     #[test]
-    fn last_owner_removes_nested_artifacts_and_empty_root() {
+    fn a_missing_placement_base_is_created_once_and_survives_leaf_removal() {
+        let container = tempfile::tempdir().unwrap();
+        let base = container.path().join("checkout/tmp");
+        assert!(!base.exists());
+
+        let first = TestScratchDir::new_in(&base, "fresh-checkout").expect("create the base");
+        let first_leaf = first.path().to_path_buf();
+        assert!(base.is_dir(), "the test-env root creates the base");
+
+        let second = TestScratchDir::new_in(&base, "fresh-checkout").expect("reuse the base");
+        assert_ne!(first.path(), second.path(), "scopes own distinct leaves");
+
+        drop(first);
+        assert!(!first_leaf.exists(), "the owner removes its leaf");
+        assert!(base.is_dir(), "no scope removes the base");
+        drop(second);
+        assert!(base.is_dir(), "the base outlives every scope");
+    }
+
+    #[test]
+    fn a_base_that_cannot_be_created_returns_its_own_error() {
+        let container = tempfile::tempdir().unwrap();
+        let file = container.path().join("not-a-directory");
+        std::fs::write(&file, b"occupied").unwrap();
+        let error = TestScratchDir::new_in(file.join("tmp"), "occupied")
+            .expect_err("a file is not a directory");
+        assert!(
+            error.raw_os_error().is_some(),
+            "the underlying creation error is returned unchanged: {error}"
+        );
+    }
+
+    #[test]
+    fn last_owner_removes_nested_artifacts_and_leaves_an_empty_base() {
         let base = tempfile::tempdir().unwrap();
         let scratch = TestScratchDir::new_in(base.path(), "nested").unwrap();
         let path = scratch.path().to_path_buf();
@@ -633,60 +623,6 @@ mod tests {
             }
         });
         assert_eq!(std::fs::read_dir(base.path()).unwrap().count(), 0);
-    }
-
-    #[test]
-    fn transient_creation_denials_retry_only_on_windows() {
-        let denied = io::Error::from_raw_os_error(5);
-        let sharing = io::Error::from_raw_os_error(32);
-        let missing = io::Error::new(io::ErrorKind::NotFound, "gone");
-        let exists = io::Error::from_raw_os_error(183);
-        #[cfg(windows)]
-        {
-            assert!(retry_transient_creation_sharing(&denied, 0));
-            assert!(retry_transient_creation_sharing(&sharing, 0));
-            assert!(!retry_transient_creation_sharing(
-                &denied,
-                SHARED_ROOT_ATTEMPTS - 1
-            ));
-            assert!(!retry_transient_creation_sharing(&missing, 0));
-            assert!(!retry_transient_creation_sharing(&exists, 0));
-        }
-        #[cfg(not(windows))]
-        {
-            assert!(!retry_transient_creation_sharing(&denied, 0));
-            assert!(!retry_transient_creation_sharing(&sharing, 0));
-            assert!(!retry_transient_creation_sharing(&missing, 0));
-            assert!(!retry_transient_creation_sharing(&exists, 0));
-        }
-    }
-
-    #[test]
-    #[cfg(unix)]
-    fn root_removed_or_replaced_distinguishes_intact_removed_and_recreated_roots() {
-        let base = tempfile::tempdir().unwrap();
-        let root = base.path().join("root");
-        std::fs::create_dir(&root).unwrap();
-        let before = dir_identity(&root).unwrap();
-        assert!(!root_removed_or_replaced(&root, before));
-
-        // Two live directories cannot share an inode. Create the sibling while
-        // the original still exists so ext4 and APFS reuse after unlink cannot
-        // make them look identical.
-        let other = base.path().join("other-root");
-        std::fs::create_dir(&other).unwrap();
-        let other_id = dir_identity(&other).unwrap();
-        assert_ne!(other_id, before);
-        assert!(root_removed_or_replaced(&other, before));
-
-        std::fs::remove_dir(&root).unwrap();
-        assert!(root_removed_or_replaced(&root, before));
-
-        std::fs::create_dir(&root).unwrap();
-        let after = dir_identity(&root).unwrap();
-        // Same (dev, ino) is not an observable replacement. APFS and ext4 may
-        // recycle the inode of the directory just removed.
-        assert_eq!(root_removed_or_replaced(&root, before), after != before);
     }
 
     #[test]
