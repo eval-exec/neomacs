@@ -49,9 +49,9 @@ test-threads = 24
 # bootstrap time while still catching real hangs.
 slow-timeout = { period = "600s", terminate-after = 1, grace-period = "0s" }
 
-# Apply memory limit to all tests EXCEPT the real GUI smoke, GUI clients and
-# child-frame animation cases: those spawn a full GUI neomacs (wgpu + Vulkan
-# software rasterizer). llvmpipe's virtual address-space reservations depend on
+# Apply memory limit to all tests EXCEPT the real GUI smoke, GUI clients,
+# child-frame animation, presentation-pacing receipt and kiosk size-oracle
+# cases: those spawn a full GUI neomacs (wgpu + Vulkan software rasterizer). llvmpipe's virtual address-space reservations depend on
 # the ambient driver closure (nextest's LD_LIBRARY_PATH can select a mesa whose
 # per-thread VA reservations blow an 8GB RLIMIT_AS, failing pthread_create
 # with EAGAIN). The guardrail exists for unit-test allocation backtraces,

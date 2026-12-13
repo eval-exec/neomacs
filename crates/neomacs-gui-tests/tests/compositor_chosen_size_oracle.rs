@@ -16,7 +16,8 @@
 
 use crate::neomacsclient_frames::{DisplaySelection, Fixture, named_wayland_environment};
 use neomacs_gui_tests::{
-    GuiBackend, GuiRunOptions, GuiScenario, GuiTestPlan, ProcessGuiCommandRunner,
+    Capability, GuiBackend, GuiRunOptions, GuiRunStatus, GuiScenario, GuiTestPlan,
+    ProcessGuiCommandRunner,
 };
 use neomacs_infra::display::{
     DisplaySession, WestonBenchConfig, WestonBenchSession, WestonDesktop,
@@ -55,7 +56,12 @@ fn kiosk_frame_takes_the_size_the_compositor_chose_like_gnu() {
         },
     )
     .expect("owned kiosk Weston with Xwayland is required");
-    let reference = observe_gnu(&root, &artifacts, &session);
+    // A host without the pinned GNU oracle skips rather than fails: the plan
+    // requires the capability, so the harness names what is missing instead of
+    // this test reporting a Neomacs defect for an absent reference.
+    let Some(reference) = observe_gnu(&root, &artifacts, &session) else {
+        return;
+    };
     // Anchor the reference first. A GNU arm that reported anything other than
     // the kiosk output is a broken oracle rather than a Neomacs defect, and
     // asserting the comparison first would report it as the frame's size.
@@ -74,7 +80,7 @@ fn observe_gnu(
     root: &Path,
     artifacts: &neomacs_test_env::TestScratchDir,
     session: &WestonBenchSession,
-) -> (u32, u32) {
+) -> Option<(u32, u32)> {
     let scratch = neomacs_test_env::TestScratchDir::new("gui-compositor-chosen-size-gnu")
         .expect("create owned GUI run scratch");
     let gnu = neomacs_test_oracle::gnu::gnu_oracle().executable_path();
@@ -101,6 +107,7 @@ fn observe_gnu(
         GuiScenario::new("compositor-chosen-size-gnu", PathBuf::new()),
     )
     .without_paint_proof()
+    .require(Capability::GnuOracle)
     .with_program(gnu)
     .with_args(["-Q".to_string(), "--eval".to_string(), form])
     .with_env("GDK_BACKEND", "x11")
@@ -114,6 +121,9 @@ fn observe_gnu(
             GuiRunOptions::with_timeout(Duration::from_secs(30)),
         )
         .unwrap();
+    if result.status == GuiRunStatus::Unsupported {
+        return None;
+    }
     assert!(!result.timed_out, "GNU timed out: {result:#?}");
     assert_eq!(
         result.exit_code,
@@ -122,7 +132,7 @@ fn observe_gnu(
         artifacts.display()
     );
     let stderr = std::fs::read_to_string(&result.artifacts.stderr).unwrap();
-    parse_reported_size(&stderr, "gnu")
+    Some(parse_reported_size(&stderr, "gnu"))
 }
 
 /// Create a frame and resize it through the server protocol while the first
