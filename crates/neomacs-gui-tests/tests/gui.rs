@@ -42,6 +42,8 @@ mod coding_save;
 
 #[path = "ctxmenu_popup_gui_oracle.rs"]
 mod ctxmenu_popup_gui_oracle;
+#[path = "popup_menu_grab_gui_oracle.rs"]
+mod popup_menu_grab_gui_oracle;
 
 #[path = "colrv1_emoji.rs"]
 mod colrv1_emoji;

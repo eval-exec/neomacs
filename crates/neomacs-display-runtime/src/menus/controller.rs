@@ -26,6 +26,88 @@ pub(crate) struct MenuRequest {
     pub fonts: neomacs_display_protocol::frame_glyphs::FrameGlyphBuffer,
 }
 
+/// Pointer-button state machine for an `x-popup-menu` (`request_id.is_none()`),
+/// matching GNU's toolkit menu contract (attested on linux-gtk3 Xvfb):
+///
+/// - `Idle`: no button is held against the open popup.
+/// - `OpeningHeld { button, moved }`: the button that opened the popup is
+///   still held. Releasing it with `!moved` is ignored so a quick click keeps
+///   the menu open even when the popup maps directly under the pointer (e.g. a
+///   margin press whose popup maps at `dy = -(tab + header)`). Any real
+///   `PointerMoved` sets `moved = true`, after which releasing inside selects
+///   and releasing outside dismisses.
+/// - `ActivePress`: a button was pressed while the popup was open (inside the
+///   popup, on the frame, or on the root window via the X11 grab). Pressing
+///   outside is consumed without dismissing yet; its release decides (activate
+///   if dragged onto an item, otherwise dismiss).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum PopupPointerGesture {
+    #[default]
+    Idle,
+    OpeningHeld {
+        button: winit::event::MouseButton,
+        moved: bool,
+    },
+    ActivePress,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PopupReleaseDecision {
+    IgnoreKeepOpen,
+    ActivateHovered,
+    Dismiss,
+}
+
+impl PopupPointerGesture {
+    fn on_open(held: Option<winit::event::MouseButton>) -> Self {
+        match held {
+            Some(button) => Self::OpeningHeld {
+                button,
+                moved: false,
+            },
+            None => Self::Idle,
+        }
+    }
+
+    fn on_motion(&mut self) {
+        if let Self::OpeningHeld { moved, .. } = self {
+            *moved = true;
+        }
+    }
+
+    fn on_press(&mut self) {
+        *self = Self::ActivePress;
+    }
+
+    fn on_release(
+        &mut self,
+        button: winit::event::MouseButton,
+        inside_popup: bool,
+    ) -> PopupReleaseDecision {
+        let prev = std::mem::take(self);
+        match prev {
+            Self::OpeningHeld {
+                button: open_btn,
+                moved: false,
+            } if open_btn == button => PopupReleaseDecision::IgnoreKeepOpen,
+            Self::OpeningHeld { .. } | Self::ActivePress => {
+                if inside_popup {
+                    PopupReleaseDecision::ActivateHovered
+                } else {
+                    PopupReleaseDecision::Dismiss
+                }
+            }
+            Self::Idle => {
+                if inside_popup {
+                    PopupReleaseDecision::ActivateHovered
+                } else {
+                    PopupReleaseDecision::IgnoreKeepOpen
+                }
+            }
+        }
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct MenuPresentation {
     request: Option<MenuRequest>,
@@ -34,8 +116,13 @@ pub(crate) struct MenuPresentation {
     lifetime: super::session::MenuLifetime,
     menu_bar: super::menu_bar::MenuBarTracking,
     modifiers: winit::keyboard::ModifiersState,
-    // A dismissing press still owns its matching release after the menu closes.
+    // A dismissing menu-bar press still owns its matching release after close.
     release_owner: Option<(WindowId, winit::event::MouseButton)>,
+    // Latest mouse button held on a frame window before a popup opens, so
+    // `open()` knows whether the menu was opened by a held button press
+    // (GNU `src/xmenu.c:1547-1580`).
+    held_frame_button: Option<(WindowId, winit::event::MouseButton)>,
+    popup_gesture: PopupPointerGesture,
     tooltip: crate::tooltips::Tooltips,
     help: super::help::HoverHelp,
 }
@@ -206,8 +293,13 @@ impl MenuPresentation {
         }
         if let Some(id) = request.request_id {
             self.menu_bar.shown(id, request.token);
+            self.popup_gesture = PopupPointerGesture::Idle;
         } else {
             self.menu_bar.clear();
+            let held = self
+                .held_frame_button
+                .and_then(|(owner, button)| (owner == request.parent.id()).then_some(button));
+            self.popup_gesture = PopupPointerGesture::on_open(held);
         }
         self.truncate(0);
         self.request = Some(request);
@@ -217,9 +309,25 @@ impl MenuPresentation {
     pub fn close(&mut self) {
         self.dismiss_help();
         self.menu_bar.clear();
+        self.popup_gesture = PopupPointerGesture::Idle;
         self.lifetime.close();
         self.truncate(0);
         self.request = None;
+    }
+
+    fn is_context_popup(&self) -> bool {
+        self.request
+            .as_ref()
+            .is_some_and(|r| r.request_id.is_none())
+    }
+
+    fn clear_panel_hover(&mut self) {
+        let Some(request) = self.request.as_mut() else {
+            return;
+        };
+        for depth in 0..self.panels.len() {
+            request.session.hover_panel(depth, -1.0, -1.0);
+        }
     }
 
     fn truncate(&mut self, len: usize) {
@@ -374,29 +482,94 @@ impl MenuPresentation {
         }
         if let WindowEvent::PointerButton { state, button, .. } = event {
             if *state == ElementState::Pressed {
+                if self.request.is_none() && self.heading().is_none() {
+                    self.held_frame_button = button.clone().mouse_button().map(|b| (id, b));
+                }
                 // A new press supersedes capture whose release was lost.
                 self.release_owner = None;
-            } else if self
-                .release_owner
-                .is_some_and(|(_, pressed)| button.clone().mouse_button() == Some(pressed))
-            {
-                self.release_owner = None;
-                // Drag-to-select releases must reach the native popup's item
-                // activation, but still retire the original heading press.
-                if self.host.depth(id).is_none() {
-                    return true;
+            } else {
+                if self
+                    .held_frame_button
+                    .is_some_and(|(_, pressed)| button.clone().mouse_button() == Some(pressed))
+                {
+                    self.held_frame_button = None;
+                }
+                if self
+                    .release_owner
+                    .is_some_and(|(_, pressed)| button.clone().mouse_button() == Some(pressed))
+                {
+                    self.release_owner = None;
+                    // Drag-to-select releases must reach the native popup's item
+                    // activation, but still retire the original heading press.
+                    if self.host.depth(id).is_none() {
+                        return true;
+                    }
                 }
             }
         }
-        if matches!(event, WindowEvent::Destroyed)
-            && self.release_owner.is_some_and(|(owner, _)| owner == id)
-        {
-            self.release_owner = None;
+        if matches!(event, WindowEvent::Destroyed) {
+            if self.release_owner.is_some_and(|(owner, _)| owner == id) {
+                self.release_owner = None;
+            }
+            if self.held_frame_button.is_some_and(|(owner, _)| owner == id) {
+                self.held_frame_button = None;
+            }
         }
         if let WindowEvent::ModifiersChanged(modifiers) = event {
             self.modifiers = modifiers.state();
         }
         let Some(depth) = self.host.depth(id) else {
+            if self.is_context_popup() {
+                match event {
+                    WindowEvent::PointerMoved { .. } => {
+                        self.popup_gesture.on_motion();
+                        self.clear_panel_hover();
+                        self.host.request_redraw();
+                        return true;
+                    }
+                    WindowEvent::PointerEntered { .. } => {
+                        self.clear_panel_hover();
+                        return true;
+                    }
+                    WindowEvent::PointerButton {
+                        state: ElementState::Pressed,
+                        ..
+                    } => {
+                        // Pressing outside an `x-popup-menu` consumes the
+                        // press without dismissing yet; its release decides
+                        // (drag onto an item selects, release outside closes).
+                        self.popup_gesture.on_press();
+                        return true;
+                    }
+                    WindowEvent::PointerButton {
+                        state: ElementState::Released,
+                        button,
+                        ..
+                    } => {
+                        if let Some(mouse_button) = button.clone().mouse_button()
+                            && self.popup_gesture.on_release(mouse_button, false)
+                                == PopupReleaseDecision::Dismiss
+                        {
+                            self.cancel();
+                        }
+                        return true;
+                    }
+                    WindowEvent::CloseRequested | WindowEvent::Destroyed
+                        if self.owns_parent(id) =>
+                    {
+                        self.cancel();
+                        return false;
+                    }
+                    WindowEvent::KeyboardInput { event, .. } if self.owns_parent(id) => {
+                        if event.state == ElementState::Pressed {
+                            self.navigate(&event.logical_key);
+                            self.host.request_redraw();
+                        }
+                        return true;
+                    }
+                    _ => return false,
+                }
+            }
             // Some platforms retain keyboard focus on the owner window.
             if self.owns_parent(id) {
                 if matches!(
@@ -438,6 +611,23 @@ impl MenuPresentation {
                     return true;
                 }
             }
+            // An open menu-bar dropdown holds the pointer: a press on another
+            // window dismisses it and is consumed.
+            if self.request.is_some()
+                && matches!(
+                    event,
+                    WindowEvent::PointerButton {
+                        state: ElementState::Pressed,
+                        ..
+                    }
+                )
+            {
+                if let WindowEvent::PointerButton { button, .. } = event {
+                    self.release_owner = button.clone().mouse_button().map(|button| (id, button));
+                }
+                self.cancel();
+                return true;
+            }
             return false;
         };
         if self
@@ -456,34 +646,97 @@ impl MenuPresentation {
             WindowEvent::ScaleFactorChanged { .. } => {
                 self.host.resize(depth, device, None);
             }
-            WindowEvent::PointerMoved { position, .. }
-            | WindowEvent::PointerEntered { position, .. } => {
-                let scale = self.host.geometry(depth).unwrap().device_scale().get();
-                self.request.as_mut().unwrap().session.hover_panel(
-                    depth,
-                    position.x as f32 / scale,
-                    position.y as f32 / scale + self.panels[depth].scroll,
-                );
-                self.select_help(depth);
+            WindowEvent::PointerMoved { position, .. } => {
+                if self.is_context_popup() {
+                    self.popup_gesture.on_motion();
+                }
+                let geometry = self.host.geometry(depth).unwrap();
+                let scale = geometry.device_scale().get();
+                let lx = position.x as f32 / scale;
+                let ly = position.y as f32 / scale;
+                let logical = geometry.logical_size();
+                if lx >= 0.0 && ly >= 0.0 && lx < logical.width() && ly < logical.height() {
+                    self.request.as_mut().unwrap().session.hover_panel(
+                        depth,
+                        lx,
+                        ly + self.panels[depth].scroll,
+                    );
+                    self.select_help(depth);
+                } else {
+                    self.request
+                        .as_mut()
+                        .unwrap()
+                        .session
+                        .hover_panel(depth, -1.0, -1.0);
+                    self.dismiss_help();
+                }
+            }
+            WindowEvent::PointerEntered { position, .. } => {
+                let geometry = self.host.geometry(depth).unwrap();
+                let scale = geometry.device_scale().get();
+                let lx = position.x as f32 / scale;
+                let ly = position.y as f32 / scale;
+                let logical = geometry.logical_size();
+                if lx >= 0.0 && ly >= 0.0 && lx < logical.width() && ly < logical.height() {
+                    self.request.as_mut().unwrap().session.hover_panel(
+                        depth,
+                        lx,
+                        ly + self.panels[depth].scroll,
+                    );
+                    self.select_help(depth);
+                }
             }
             WindowEvent::PointerButton {
                 state,
                 position,
-                primary: true,
                 button,
                 ..
-            } if button.clone().mouse_button() == Some(winit::event::MouseButton::Left) => {
-                let scale = self.host.geometry(depth).unwrap().device_scale().get();
-                let session = &mut self.request.as_mut().unwrap().session;
-                session.hover_panel(
-                    depth,
-                    position.x as f32 / scale,
-                    position.y as f32 / scale + self.panels[depth].scroll,
-                );
-                if *state == ElementState::Released
-                    && let Some(index) = session.activate_panel(depth)
-                {
-                    self.finish(index);
+            } if button.clone().mouse_button().is_some() => {
+                let mouse_button = button.clone().mouse_button().unwrap();
+                let geometry = self.host.geometry(depth).unwrap();
+                let scale = geometry.device_scale().get();
+                let lx = position.x as f32 / scale;
+                let ly = position.y as f32 / scale;
+                let logical = geometry.logical_size();
+                let inside =
+                    lx >= 0.0 && ly >= 0.0 && lx < logical.width() && ly < logical.height();
+                if self.is_context_popup() {
+                    if *state == ElementState::Pressed {
+                        self.popup_gesture.on_press();
+                        if inside {
+                            self.request.as_mut().unwrap().session.hover_panel(
+                                depth,
+                                lx,
+                                ly + self.panels[depth].scroll,
+                            );
+                        } else {
+                            self.clear_panel_hover();
+                        }
+                    } else {
+                        match self.popup_gesture.on_release(mouse_button, inside) {
+                            PopupReleaseDecision::IgnoreKeepOpen => {}
+                            PopupReleaseDecision::Dismiss => self.cancel(),
+                            PopupReleaseDecision::ActivateHovered => {
+                                let session = &mut self.request.as_mut().unwrap().session;
+                                session.hover_panel(depth, lx, ly + self.panels[depth].scroll);
+                                if let Some(index) = session.activate_panel(depth) {
+                                    self.finish(index);
+                                }
+                            }
+                        }
+                    }
+                } else if !inside {
+                    if *state == ElementState::Pressed {
+                        self.cancel();
+                    }
+                } else {
+                    let session = &mut self.request.as_mut().unwrap().session;
+                    session.hover_panel(depth, lx, ly + self.panels[depth].scroll);
+                    if *state == ElementState::Released
+                        && let Some(index) = session.activate_panel(depth)
+                    {
+                        self.finish(index);
+                    }
                 }
             }
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
