@@ -66,6 +66,8 @@ mod time_discipline_test;
 mod toolbar;
 mod transitions;
 mod ui_commands;
+#[cfg(any(target_os = "linux", test))]
+mod wayland_monitors;
 mod window_commands;
 mod window_events;
 #[cfg(any(target_os = "linux", test))]

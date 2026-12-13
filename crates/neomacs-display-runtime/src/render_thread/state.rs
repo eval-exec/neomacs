@@ -1069,12 +1069,15 @@ pub(super) struct RenderApp {
     /// Non-blocking handle to the clipboard worker that owns its display.
     pub(super) clipboard: Result<ClipboardService, String>,
 
-    /// Text this process last stored on each Wayland selection, keyed by the
-    /// token Winit returned. A read is served from here only while Winit
-    /// reports that exact token as the owner, matching GNU
-    /// `pgtk_get_local_selection` (`src/pgtkselect.c:1606`).
+    /// Per-selection Wayland ownership and burst-coalescing state, keyed by
+    /// Winit's unforgeable [`SelectionToken`](winit::platform::wayland::SelectionToken).
+    /// Serves local reads (`pgtk_get_local_selection`, `src/pgtkselect.c:1606`)
+    /// and live pull-based pastes immediately while coalescing rapid bursts
+    /// into one trailing-edge `set_selection` re-announcement.
     #[cfg(target_os = "linux")]
-    pub(super) wayland_owned_text: crate::clipboard::WaylandOwnedText,
+    pub(super) wayland_selections: crate::clipboard::wayland_selection::WaylandSelectionState<
+        winit::platform::wayland::SelectionToken,
+    >,
     /// PRIMARY stand-in for compositors that advertise no primary-selection
     /// protocol (for example Weston), matching GTK3 / GNU `pgtkselect.c` on
     /// the same compositor.
@@ -1193,10 +1196,9 @@ pub(super) struct RenderApp {
     pub(super) extra_letter_spacing: f32,
 
     pub(super) shared_monitors: Option<SharedMonitorInfo>,
-    pub(super) monitors_populated: bool,
-    pub(super) last_monitor_snapshot: Vec<MonitorInfo>,
+    pub(super) last_monitor_snapshot: Option<Vec<MonitorInfo>>,
     #[cfg(target_os = "linux")]
-    pub(super) x11_monitor_tracker: Option<super::x11_monitors::X11MonitorTracker>,
+    pub(super) linux_monitor_tracker: super::lifecycle::LinuxMonitorTracker,
     pub(super) debug_first_frame_readback_pending: bool,
     pub(super) debug_surface_readback_frames_remaining: u32,
     pub(super) lifecycle_flags: RenderLifecycle,
@@ -1349,7 +1351,7 @@ impl RenderApp {
             presentation_observer: crate::presentation_feedback::PresentationObserver::new(),
             clipboard: Err("clipboard is unavailable before display initialization".to_owned()),
             #[cfg(target_os = "linux")]
-            wayland_owned_text: Default::default(),
+            wayland_selections: Default::default(),
             #[cfg(target_os = "linux")]
             wayland_private_primary: Default::default(),
             gpu: None,
@@ -1413,10 +1415,9 @@ impl RenderApp {
             extra_line_spacing: 0.0,
             extra_letter_spacing: 0.0,
             shared_monitors: Some(shared_monitors),
-            monitors_populated: false,
-            last_monitor_snapshot: Vec::new(),
+            last_monitor_snapshot: None,
             #[cfg(target_os = "linux")]
-            x11_monitor_tracker: None,
+            linux_monitor_tracker: super::lifecycle::LinuxMonitorTracker::default(),
             debug_first_frame_readback_pending: std::env::var_os(
                 "NEOMACS_DEBUG_FIRST_FRAME_READBACK",
             )

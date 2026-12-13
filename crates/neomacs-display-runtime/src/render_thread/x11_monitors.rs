@@ -565,8 +565,8 @@ mod native {
         }
     }
 
-    /// One-shot metadata query used only during initial startup before
-    /// `RenderApp` owns its persistent [`X11MonitorTracker`] (and in tests).
+    /// One-shot metadata query used in tests.
+    #[cfg(test)]
     pub(crate) fn query_x11_monitor_metadata_once(
         display_name: Option<&str>,
     ) -> X11MonitorMetadata {
@@ -577,9 +577,11 @@ mod native {
 }
 
 #[cfg(target_os = "linux")]
-pub use native::X11MonitorTracker;
+pub(crate) use native::X11MonitorMetadata;
 #[cfg(target_os = "linux")]
-pub(crate) use native::{X11MonitorMetadata, query_x11_monitor_metadata_once};
+pub use native::X11MonitorTracker;
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) use native::query_x11_monitor_metadata_once;
 
 #[cfg(test)]
 mod tests {

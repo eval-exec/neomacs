@@ -20,6 +20,8 @@ mod wayland_clipboard;
 pub(crate) use wayland_clipboard::WinitWaylandClient;
 #[cfg(target_os = "linux")]
 mod wayland_data_control;
+#[cfg(any(target_os = "linux", test))]
+pub(crate) mod wayland_selection;
 
 const WORKER_SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(250);
 const REQUEST_QUEUE_CAPACITY: usize = 32;
@@ -335,56 +337,6 @@ impl PrivateSelection {
     /// The evaluator-facing answer: the stored text, or `None` for absence.
     pub(crate) fn load_option(&self) -> Option<SelectionValue> {
         self.load().into_option()
-    }
-}
-
-/// The single local text value this process stored on each Wayland selection
-/// (matching GNU `LOCAL_SELECTION`, `pgtkselect.c:176-200`, `:1644-1655`).
-///
-/// Winit owns the outgoing source channels and reports ownership via
-/// [`SelectionOwnership`](winit::platform::wayland::SelectionOwnership).
-/// The stored value is served while Winit reports this process as the focused
-/// seat's owner; any non-owned state falls through to the compositor's offer.
-#[cfg(target_os = "linux")]
-#[derive(Debug, Default)]
-pub(crate) struct WaylandOwnedText {
-    clipboard: Option<String>,
-    primary: Option<String>,
-}
-
-#[cfg(target_os = "linux")]
-impl WaylandOwnedText {
-    fn slot(&self, selection: ClipboardSelection) -> &Option<String> {
-        match selection {
-            ClipboardSelection::Clipboard => &self.clipboard,
-            ClipboardSelection::Primary => &self.primary,
-        }
-    }
-
-    fn slot_mut(&mut self, selection: ClipboardSelection) -> &mut Option<String> {
-        match selection {
-            ClipboardSelection::Clipboard => &mut self.clipboard,
-            ClipboardSelection::Primary => &mut self.primary,
-        }
-    }
-
-    /// Remember `text` as the local value of `selection`.
-    ///
-    /// GNU keeps one local value per selection (`pgtkselect.c:176-200`,
-    /// `:1644-1655`). Winit's sources are only channels that serve this value,
-    /// so an own read never depends on which source the compositor accepted.
-    pub(crate) fn record(&mut self, selection: ClipboardSelection, text: &str) {
-        *self.slot_mut(selection) = Some(text.to_owned());
-    }
-
-    /// Forget the local value after a disown.
-    pub(crate) fn clear(&mut self, selection: ClipboardSelection) {
-        *self.slot_mut(selection) = None;
-    }
-
-    /// The local value of `selection`, while this process owns it.
-    pub(crate) fn text_for(&self, selection: ClipboardSelection) -> Option<&str> {
-        self.slot(selection).as_deref()
     }
 }
 

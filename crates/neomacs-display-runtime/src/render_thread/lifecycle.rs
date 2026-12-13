@@ -38,7 +38,7 @@ fn physical_sizes_from_x11_meta(
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(test, target_os = "linux"))]
 fn query_x11_monitor_mm_on(display_name: Option<&std::ffi::CStr>) -> PhysicalMonitorSizes {
     let display_str = display_name.and_then(|name| name.to_str().ok());
     physical_sizes_from_x11_meta(super::x11_monitors::query_x11_monitor_metadata_once(
@@ -46,87 +46,49 @@ fn query_x11_monitor_mm_on(display_name: Option<&std::ffi::CStr>) -> PhysicalMon
     ))
 }
 
+/// Persistent Linux monitor metadata tracker: exactly one active backend
+/// (Wayland or X11), or `Unavailable` if the display provides neither.
+///
+/// Encoding the four lifecycle states as an enum prevents re-opening
+/// throwaway Wayland/X11 connections on every `about_to_wait` wakeup and
+/// prevents repeatedly retrying an unavailable backend.
 #[cfg(target_os = "linux")]
-fn query_wayland_monitor_mm() -> PhysicalMonitorSizes {
-    use wayland_client::globals::{GlobalListContents, registry_queue_init};
-    use wayland_client::protocol::{wl_output, wl_registry};
-    use wayland_client::{Connection, Dispatch, Proxy, QueueHandle};
+#[derive(Default)]
+pub(super) enum LinuxMonitorTracker {
+    #[default]
+    Uninitialized,
+    Wayland(super::wayland_monitors::WaylandMonitorTracker),
+    X11(super::x11_monitors::X11MonitorTracker),
+    Unavailable,
+}
 
-    #[derive(Default)]
-    struct OutputMmCollector {
-        by_global_name: HashMap<u64, (i32, i32)>,
-    }
+#[cfg(target_os = "linux")]
+impl LinuxMonitorTracker {
+    fn connect(event_loop: &dyn ActiveEventLoop) -> Self {
+        use winit::platform::wayland::ActiveEventLoopExtWayland;
 
-    impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for OutputMmCollector {
-        fn event(
-            _state: &mut Self,
-            _proxy: &wl_registry::WlRegistry,
-            _event: wl_registry::Event,
-            _data: &GlobalListContents,
-            _conn: &Connection,
-            _qh: &QueueHandle<Self>,
-        ) {
+        if event_loop.is_wayland() {
+            super::wayland_monitors::WaylandMonitorTracker::connect()
+                .map_or(Self::Unavailable, Self::Wayland)
+        } else {
+            super::x11_monitors::X11MonitorTracker::connect(None)
+                .map_or(Self::Unavailable, Self::X11)
         }
     }
 
-    impl Dispatch<wl_output::WlOutput, u32> for OutputMmCollector {
-        fn event(
-            state: &mut Self,
-            _proxy: &wl_output::WlOutput,
-            event: wl_output::Event,
-            &global_name: &u32,
-            _conn: &Connection,
-            _qh: &QueueHandle<Self>,
-        ) {
-            if let wl_output::Event::Geometry {
-                physical_width,
-                physical_height,
-                ..
-            } = event
-                && physical_width > 0
-                && physical_height > 0
-            {
-                state
-                    .by_global_name
-                    .insert(u64::from(global_name), (physical_width, physical_height));
-            }
+    fn query_physical_sizes(&mut self, event_loop: &dyn ActiveEventLoop) -> PhysicalMonitorSizes {
+        if matches!(self, Self::Uninitialized) {
+            *self = Self::connect(event_loop);
+        }
+        match self {
+            Self::Wayland(tracker) => PhysicalMonitorSizes {
+                by_native_id: tracker.by_native_id(),
+                ..Default::default()
+            },
+            Self::X11(tracker) => physical_sizes_from_x11_meta(tracker.metadata_snapshot()),
+            Self::Uninitialized | Self::Unavailable => PhysicalMonitorSizes::default(),
         }
     }
-
-    let mut result = PhysicalMonitorSizes::default();
-    let Ok(conn) = Connection::connect_to_env() else {
-        return result;
-    };
-    let Ok((globals, mut queue)) = registry_queue_init::<OutputMmCollector>(&conn) else {
-        return result;
-    };
-    let qh = queue.handle();
-    let mut bound_outputs = Vec::new();
-    globals.contents().with_list(|list| {
-        for global in list {
-            if global.interface == "wl_output" {
-                let version = global.version.min(4);
-                let output: wl_output::WlOutput =
-                    globals
-                        .registry()
-                        .bind(global.name, version, &qh, global.name);
-                bound_outputs.push(output);
-            }
-        }
-    });
-    if bound_outputs.is_empty() {
-        return result;
-    }
-    let mut state = OutputMmCollector::default();
-    let _ = queue.roundtrip(&mut state);
-    for output in bound_outputs {
-        if output.version() >= 3 {
-            output.release();
-        }
-    }
-    let _ = conn.flush();
-    result.by_native_id = state.by_global_name;
-    result
 }
 
 #[cfg(target_os = "macos")]
@@ -151,25 +113,11 @@ pub(super) fn query_macos_monitor_mm(native_id: u64) -> Option<(i32, i32)> {
 
 fn query_physical_monitor_sizes(
     event_loop: &dyn ActiveEventLoop,
-    #[cfg(target_os = "linux")] x11_tracker: Option<
-        &mut Option<super::x11_monitors::X11MonitorTracker>,
-    >,
+    #[cfg(target_os = "linux")] tracker: &mut LinuxMonitorTracker,
 ) -> PhysicalMonitorSizes {
     #[cfg(target_os = "linux")]
     {
-        use winit::platform::wayland::ActiveEventLoopExtWayland;
-        if event_loop.is_wayland() {
-            query_wayland_monitor_mm()
-        } else if let Some(slot) = x11_tracker {
-            if slot.is_none() {
-                *slot = super::x11_monitors::X11MonitorTracker::connect(None);
-            }
-            slot.as_mut()
-                .map(|tracker| physical_sizes_from_x11_meta(tracker.metadata_snapshot()))
-                .unwrap_or_default()
-        } else {
-            query_x11_monitor_mm_on(None)
-        }
+        tracker.query_physical_sizes(event_loop)
     }
     #[cfg(not(target_os = "linux"))]
     {
@@ -242,21 +190,9 @@ impl<'a> PopupCommit<'a> {
 impl RenderApp {
     /// Display metadata is available from the native event loop independently
     /// of any editor window, surface permission, or GPU allocation.
-    pub(super) fn collect_monitor_snapshot(
+    pub(super) fn collect_monitor_snapshot_with_tracker(
         event_loop: &dyn ActiveEventLoop,
-    ) -> Vec<crate::thread_comm::MonitorInfo> {
-        Self::collect_monitor_snapshot_with_tracker(
-            event_loop,
-            #[cfg(target_os = "linux")]
-            None,
-        )
-    }
-
-    fn collect_monitor_snapshot_with_tracker(
-        event_loop: &dyn ActiveEventLoop,
-        #[cfg(target_os = "linux")] x11_tracker: Option<
-            &mut Option<super::x11_monitors::X11MonitorTracker>,
-        >,
+        #[cfg(target_os = "linux")] tracker: &mut LinuxMonitorTracker,
     ) -> Vec<crate::thread_comm::MonitorInfo> {
         #[cfg(target_os = "macos")]
         {
@@ -270,7 +206,7 @@ impl RenderApp {
         let physical = query_physical_monitor_sizes(
             event_loop,
             #[cfg(target_os = "linux")]
-            x11_tracker,
+            tracker,
         );
         let winit_primary_id = event_loop.primary_monitor().map(|m| m.native_id());
         #[cfg(target_os = "linux")]
@@ -346,26 +282,25 @@ impl RenderApp {
         let snapshot = Self::collect_monitor_snapshot_with_tracker(
             event_loop,
             #[cfg(target_os = "linux")]
-            Some(&mut self.x11_monitor_tracker),
+            &mut self.linux_monitor_tracker,
         );
-        let had_snapshot = self.monitors_populated;
-        let changed = !had_snapshot || self.last_monitor_snapshot != snapshot;
+        let changed = self
+            .last_monitor_snapshot
+            .as_ref()
+            .is_none_or(|previous| previous != &snapshot);
 
         if !changed {
             return;
         }
 
         #[cfg(target_os = "linux")]
-        let notify_monitors_changed = had_snapshot
-            && super::x11_monitors::monitor_topology_changed(
-                &self.last_monitor_snapshot,
-                &snapshot,
-            );
+        let notify_monitors_changed = self.last_monitor_snapshot.as_ref().is_some_and(|previous| {
+            super::x11_monitors::monitor_topology_changed(previous, &snapshot)
+        });
         #[cfg(not(target_os = "linux"))]
-        let notify_monitors_changed = had_snapshot;
+        let notify_monitors_changed = self.last_monitor_snapshot.is_some();
 
-        self.last_monitor_snapshot = snapshot.clone();
-        self.monitors_populated = true;
+        self.last_monitor_snapshot = Some(snapshot.clone());
 
         for monitor in &snapshot {
             tracing::info!(
@@ -702,11 +637,13 @@ impl RenderApp {
                     .map(|native| (&native.surface, native.surface_generation))
             },
         );
-        if self.process_commands(event_loop) {
+        if self.process_commands(event_loop, now) {
             self.handle_exiting();
             event_loop.exit();
             return;
         }
+        #[cfg(target_os = "linux")]
+        self.flush_pending_wayland_selections(event_loop, now.into_instant());
         #[cfg(target_os = "macos")]
         {
             self.macos_menu_bar.service_test_control();
@@ -923,6 +860,10 @@ impl RenderApp {
         }
         if let Some(watch) = self.startup_watch_deadline() {
             deadline = Some(deadline.map_or(watch, |existing| existing.min(watch)));
+        }
+        #[cfg(target_os = "linux")]
+        if let Some(selection_flush) = self.wayland_selections.next_flush_deadline() {
+            deadline = Some(deadline.map_or(selection_flush, |d| d.min(selection_flush)));
         }
         // A deferred application Quit must not wait for an unrelated event:
         // keep a bounded retry deadline until the queue has room.

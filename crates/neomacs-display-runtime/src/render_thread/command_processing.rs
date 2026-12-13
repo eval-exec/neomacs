@@ -2,12 +2,17 @@ use super::RenderApp;
 use crate::thread_comm::{
     ClipboardCommand, ClipboardSelection, LifecycleCommand, RenderCommand, WindowCommand,
 };
+use neomacs_display_protocol::frame_time::EventTime;
 use winit::event_loop::ActiveEventLoop;
 
 impl RenderApp {
     /// Process pending commands from Emacs.
-    pub(super) fn process_commands(&mut self, event_loop: &dyn ActiveEventLoop) -> bool {
-        self.process_commands_impl(Some(event_loop))
+    pub(super) fn process_commands(
+        &mut self,
+        event_loop: &dyn ActiveEventLoop,
+        now: EventTime,
+    ) -> bool {
+        self.process_commands_impl(Some((event_loop, now)))
     }
 
     /// Process pending commands outside an event loop.
@@ -18,7 +23,10 @@ impl RenderApp {
         self.process_commands_impl(None)
     }
 
-    fn process_commands_impl(&mut self, event_loop: Option<&dyn ActiveEventLoop>) -> bool {
+    fn process_commands_impl(
+        &mut self,
+        event_loop_now: Option<(&dyn ActiveEventLoop, EventTime)>,
+    ) -> bool {
         let mut should_exit = false;
 
         while let Some(cmd) = self
@@ -49,7 +57,7 @@ impl RenderApp {
                 RenderCommand::Terminal(c) => self.handle_terminal(c),
                 RenderCommand::Ui(c) => self.handle_ui(c),
                 RenderCommand::Config(c) => self.handle_config(c),
-                RenderCommand::Clipboard(c) => self.handle_clipboard(c, event_loop),
+                RenderCommand::Clipboard(c) => self.handle_clipboard(c, event_loop_now),
             }
         }
 
@@ -59,7 +67,7 @@ impl RenderApp {
     fn handle_clipboard(
         &mut self,
         command: ClipboardCommand,
-        event_loop: Option<&dyn ActiveEventLoop>,
+        event_loop_now: Option<(&dyn ActiveEventLoop, EventTime)>,
     ) {
         #[cfg(target_os = "linux")]
         if let Some(reader) = self
@@ -68,7 +76,7 @@ impl RenderApp {
             .ok()
             .and_then(|c| c.wayland_reader())
         {
-            self.handle_wayland_selection(command, event_loop, &reader);
+            self.handle_wayland_selection(command, event_loop_now, &reader);
             return;
         }
         match &self.clipboard {
@@ -87,7 +95,7 @@ impl RenderApp {
     fn handle_wayland_selection(
         &mut self,
         command: ClipboardCommand,
-        event_loop: Option<&dyn ActiveEventLoop>,
+        event_loop_now: Option<(&dyn ActiveEventLoop, EventTime)>,
         reader: &crate::clipboard::WinitWaylandClient,
     ) {
         if command.is_expired() {
@@ -97,7 +105,7 @@ impl RenderApp {
             );
             return;
         }
-        let Some(event_loop) = event_loop else {
+        let Some((event_loop, now)) = event_loop_now else {
             crate::clipboard::reject_command(
                 command,
                 "Wayland selection command requires the event loop".to_owned(),
@@ -111,7 +119,12 @@ impl RenderApp {
                 reply,
                 ..
             } => {
-                let result = self.wayland_store_selection(event_loop, selection, text.as_deref());
+                let result = self.wayland_store_selection(
+                    event_loop,
+                    selection,
+                    text.as_deref(),
+                    now.into_instant(),
+                );
                 let _ = reply.send(result);
             }
             ClipboardCommand::GetText {
@@ -131,16 +144,18 @@ impl RenderApp {
     }
 
     /// Store or disown `selection` through Winit. Ownership of the candidate
-    /// source comes back as a token; the text is served locally only while
-    /// that token is the reported owner.
+    /// source comes back as an unforgeable token; rapid bursts swap the shared
+    /// live payload in place and coalesce protocol re-announcements into one
+    /// trailing-edge `set_selection` once the burst settles.
     #[cfg(target_os = "linux")]
     fn wayland_store_selection(
         &mut self,
         event_loop: &dyn ActiveEventLoop,
         selection: ClipboardSelection,
         text: Option<&str>,
+        now: std::time::Instant,
     ) -> Result<(), String> {
-        use winit::data_transfer::{DataTransferSendBuilder, SendData, TypeHint};
+        use crate::clipboard::wayland_selection::StorePlan;
         use winit::platform::wayland::{ActiveEventLoopExtWayland, SelectionError};
 
         if self.uses_private_primary(event_loop, selection) {
@@ -150,26 +165,36 @@ impl RenderApp {
         let kind = wayland_selection(selection);
         match text {
             Some(text) => {
-                let bytes: std::sync::Arc<[u8]> = std::sync::Arc::from(text.as_bytes());
-                let send_data = DataTransferSendBuilder::new(bytes)
-                    .with_type(TypeHint::Plaintext, |bytes: &std::sync::Arc<[u8]>, _| {
-                        Some(SendData::SharedBytes(std::sync::Arc::clone(bytes)))
-                    })
-                    .build();
-                match event_loop.set_selection(kind, send_data) {
-                    Ok(_token) => {
-                        self.wayland_owned_text.record(selection, text);
-                        Ok(())
+                let ownership = live_wayland_ownership(event_loop, kind);
+                match self
+                    .wayland_selections
+                    .prepare_store(selection, text, ownership, now)
+                {
+                    StorePlan::Unchanged | StorePlan::CoalescedInPlace => Ok(()),
+                    StorePlan::AnnounceNow { payload } => {
+                        let send_data = build_wayland_send_data(payload.clone());
+                        match event_loop.set_selection(kind, send_data) {
+                            Ok(token) => {
+                                self.wayland_selections.commit_announced(
+                                    selection,
+                                    token,
+                                    text.to_owned(),
+                                    payload,
+                                    now,
+                                );
+                                Ok(())
+                            }
+                            Err(SelectionError::NoFocus) => {
+                                // Wayland forbids owning a selection without seat
+                                // input; background Lisp kills must not signal.
+                                tracing::debug!(
+                                    "Wayland selection store skipped: no focused seat input serial yet"
+                                );
+                                Ok(())
+                            }
+                            Err(err) => Err(format!("Wayland selection store: {err}")),
+                        }
                     }
-                    Err(SelectionError::NoFocus) => {
-                        // Wayland forbids owning a selection without seat
-                        // input; background Lisp kills must not signal.
-                        tracing::debug!(
-                            "Wayland selection store skipped: no focused seat input serial yet"
-                        );
-                        Ok(())
-                    }
-                    Err(err) => Err(format!("Wayland selection store: {err}")),
                 }
             }
             None => match event_loop.clear_selection(kind) {
@@ -177,11 +202,63 @@ impl RenderApp {
                 // value is cleared even while unfocused; only clearing the
                 // compositor's selection needs focus.
                 Ok(_released) => {
-                    self.wayland_owned_text.clear(selection);
+                    self.wayland_selections.clear(selection);
                     Ok(())
                 }
                 Err(err) => Err(format!("Wayland selection disown: {err}")),
             },
+        }
+    }
+
+    /// Emit any due trailing-edge Wayland `set_selection` re-announcement so
+    /// clipboard managers and XWayland observe the settled value after a burst.
+    #[cfg(target_os = "linux")]
+    pub(super) fn flush_pending_wayland_selections(
+        &mut self,
+        event_loop: &dyn ActiveEventLoop,
+        now: std::time::Instant,
+    ) {
+        use crate::clipboard::wayland_selection::FlushPlan;
+        use winit::platform::wayland::{ActiveEventLoopExtWayland, SelectionError};
+
+        if !self
+            .wayland_selections
+            .next_flush_deadline()
+            .is_some_and(|deadline| now >= deadline)
+        {
+            return;
+        }
+        for selection in [ClipboardSelection::Clipboard, ClipboardSelection::Primary] {
+            if self.uses_private_primary(event_loop, selection) {
+                continue;
+            }
+            let kind = wayland_selection(selection);
+            let ownership = live_wayland_ownership(event_loop, kind);
+            let FlushPlan::Announce { text, payload } = self
+                .wayland_selections
+                .prepare_flush(selection, ownership, now)
+            else {
+                continue;
+            };
+            let send_data = build_wayland_send_data(payload.clone());
+            match event_loop.set_selection(kind, send_data) {
+                Ok(token) => {
+                    self.wayland_selections
+                        .commit_announced(selection, token, text, payload, now);
+                }
+                Err(SelectionError::NoFocus) => {
+                    self.wayland_selections
+                        .settle_unfocused_flush(selection, now);
+                }
+                Err(err) => {
+                    tracing::debug!(
+                        ?selection,
+                        "Wayland trailing selection announce skipped: {err}"
+                    );
+                    self.wayland_selections
+                        .settle_unfocused_flush(selection, now);
+                }
+            }
         }
     }
 
@@ -207,16 +284,15 @@ impl RenderApp {
         >,
     ) {
         use neomacs_display_protocol::SelectionValue;
-        use winit::platform::wayland::{ActiveEventLoopExtWayland, SelectionOwnership};
+        use winit::platform::wayland::ActiveEventLoopExtWayland;
 
         if self.uses_private_primary(event_loop, selection) {
             let _ = reply.send(Ok(self.wayland_private_primary.load_option()));
             return;
         }
         let kind = wayland_selection(selection);
-        if let SelectionOwnership::Owned(_token) = event_loop.selection_ownership(kind)
-            && let Some(text) = self.wayland_owned_text.text_for(selection)
-        {
+        let ownership = live_wayland_ownership(event_loop, kind);
+        if let Some(text) = self.wayland_selections.local_text(selection, ownership) {
             let _ = reply.send(Ok(Some(SelectionValue::Decoded(text.to_owned()))));
             return;
         }
@@ -271,4 +347,33 @@ fn wayland_selection(selection: ClipboardSelection) -> winit::platform::wayland:
         ClipboardSelection::Clipboard => Selection::Clipboard,
         ClipboardSelection::Primary => Selection::Primary,
     }
+}
+
+#[cfg(target_os = "linux")]
+fn live_wayland_ownership(
+    event_loop: &dyn ActiveEventLoop,
+    kind: winit::platform::wayland::Selection,
+) -> crate::clipboard::wayland_selection::LiveOwnership<winit::platform::wayland::SelectionToken> {
+    use crate::clipboard::wayland_selection::LiveOwnership;
+    use winit::platform::wayland::{ActiveEventLoopExtWayland, SelectionOwnership};
+
+    match event_loop.selection_ownership(kind) {
+        SelectionOwnership::Owned(token) => LiveOwnership::Owned(token),
+        SelectionOwnership::Foreign | SelectionOwnership::None => LiveOwnership::NotOwned,
+        SelectionOwnership::Unobservable => LiveOwnership::Unobservable,
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn build_wayland_send_data(
+    payload: crate::clipboard::wayland_selection::LiveSelectionPayload,
+) -> Box<dyn winit::data_transfer::DataTransferSend> {
+    use crate::clipboard::wayland_selection::LiveSelectionPayload;
+    use winit::data_transfer::{DataTransferSendBuilder, SendData, TypeHint};
+
+    DataTransferSendBuilder::new(payload)
+        .with_type(TypeHint::Plaintext, |payload: &LiveSelectionPayload, _| {
+            Some(SendData::SharedBytes(payload.snapshot()))
+        })
+        .build()
 }

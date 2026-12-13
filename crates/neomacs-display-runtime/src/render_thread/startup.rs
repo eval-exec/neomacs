@@ -342,6 +342,8 @@ pub(super) fn render_error_for_gpu_startup(error: GpuStartupError) -> RenderLoop
 struct StartingApp<F> {
     phase: Phase<F>,
     shared_monitors: SharedMonitorInfo,
+    #[cfg(target_os = "linux")]
+    linux_monitor_tracker: super::lifecycle::LinuxMonitorTracker,
     #[cfg(target_os = "macos")]
     screen_parameters_observer: Option<super::macos_monitors::ScreenParametersObserverHandle>,
     can_create_surfaces: bool,
@@ -405,7 +407,11 @@ impl<F: FnOnce(InitialWindowSize) -> RenderApp> ApplicationHandler for StartingA
                 .lock()
                 .is_ok_and(|monitors| monitors.is_empty())
             {
-                let snapshot = RenderApp::collect_monitor_snapshot(event_loop);
+                let snapshot = RenderApp::collect_monitor_snapshot_with_tracker(
+                    event_loop,
+                    #[cfg(target_os = "linux")]
+                    &mut self.linux_monitor_tracker,
+                );
                 super::lifecycle::publish_monitor_snapshot(&self.shared_monitors, &snapshot);
             }
             if let InitialWindow::Waiting(receiver) = initial {
@@ -490,6 +496,10 @@ impl<F: FnOnce(InitialWindowSize) -> RenderApp> ApplicationHandler for StartingA
                 primary.set_visibility(preparation.visibility);
                 primary.set_decorations(preparation.decorated);
                 app.gpu_startup_cancelled = self.gpu_cancelled.clone();
+                #[cfg(target_os = "linux")]
+                {
+                    app.linux_monitor_tracker = std::mem::take(&mut self.linux_monitor_tracker);
+                }
                 app.can_create_surfaces(event_loop);
                 self.evaluator = evaluator;
                 self.phase = Phase::Running(app);
@@ -546,6 +556,8 @@ pub(super) fn run(
             commands: PreparingCommands::default(),
         },
         shared_monitors,
+        #[cfg(target_os = "linux")]
+        linux_monitor_tracker: super::lifecycle::LinuxMonitorTracker::default(),
         #[cfg(target_os = "macos")]
         screen_parameters_observer: None,
         can_create_surfaces: false,
