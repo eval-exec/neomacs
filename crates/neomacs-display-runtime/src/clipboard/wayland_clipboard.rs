@@ -521,6 +521,10 @@ impl ReaderState {
         {
             self.retire_connector(handle);
         }
+        // Join any already-finished connector handles; any handle still
+        // unwinding is dropped (detached) here and exits by its bounded
+        // connect deadline (<= DATA_CONTROL_CONNECT_TIMEOUT) while holding
+        // only its shared `Arc<OwnedDisplayHandle>`.
         self.reap_finished_connectors();
     }
 }
@@ -670,6 +674,7 @@ fn run_worker(
         if matches!(state.data_control, DataControl::Connecting { .. })
             || state.active_fallback.is_some()
             || !state.deferred_fallbacks.is_empty()
+            || !state.exiting_connectors.is_empty()
         {
             timeout =
                 Some(timeout.map_or(DATA_CONTROL_TICK, |current| current.min(DATA_CONTROL_TICK)));
