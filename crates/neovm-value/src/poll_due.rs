@@ -37,6 +37,9 @@
 //!   no Lisp and had no side effect a quit could have interrupted, so
 //!   running them together at its end is unobservable. Its constructor,
 //!   [`PollDue::pure_span`], takes the [`PureSpanProof`] the producer names.
+//!   The proof's cross-crate mint is [`PureSpanProof::mint`], and only the
+//!   `pure-span-mint` feature exposes it. `neovm-eval` is the one crate
+//!   that enables that feature.
 //!
 //! [`PollDue::resume`] debug-asserts the rule.
 //!
@@ -87,9 +90,10 @@ mod sealed {
     impl Sealed for super::PureSpan {}
 
     /// The only mint of a [`super::PureSpanProof`]. The module is private, so
-    /// another crate cannot name this path. `pub(crate)` keeps the proof
-    /// inside neovm-value; [`super::PollDue::after_pure_span`] is the one
-    /// function other crates can call.
+    /// another crate cannot name this path. `pub(crate)` keeps
+    /// [`super::PureSpanProof::span_ran_no_lisp_and_stored_nothing`] inside
+    /// neovm-value. The `pure-span-mint` feature exposes
+    /// [`super::PureSpanProof::mint`] for the evaluator's atom lookup.
     #[inline(always)]
     pub(crate) const fn pure_span_proof() -> super::PureSpanProof {
         super::PureSpanProof(())
@@ -109,6 +113,18 @@ impl PureSpanProof {
     /// Crate-private. The sealed mint is [`sealed::pure_span_proof`].
     #[inline(always)]
     pub(crate) const fn span_ran_no_lisp_and_stored_nothing() -> Self {
+        sealed::pure_span_proof()
+    }
+
+    /// Cross-crate mint for the evaluator's atom-lookup producer.
+    ///
+    /// Only `neovm-eval` enables `pure-span-mint`. Cargo unifies features
+    /// inside one build, so the symbol is visible to other crates once that
+    /// dependency is on; the producer guard rejects every other caller.
+    /// No other crate may enable the feature.
+    #[cfg(feature = "pure-span-mint")]
+    #[inline(always)]
+    pub const fn mint() -> Self {
         sealed::pure_span_proof()
     }
 }
@@ -150,13 +166,8 @@ impl<T> PollDue<T, EachPoint> {
 }
 
 impl<T> PollDue<T, PureSpan> {
-    /// DUE polls, deferred to the end of a span PROOF says is pure, are due
-    /// before the computation goes on with NEXT.
-    ///
-    /// Crate-private. Callers outside this crate use [`Self::after_pure_span`],
-    /// which mints the proof itself.
     #[inline(always)]
-    pub(crate) fn pure_span(next: T, due: core::num::NonZeroU32, proof: PureSpanProof) -> Self {
+    fn from_proof(next: T, due: core::num::NonZeroU32, proof: PureSpanProof) -> Self {
         let PureSpanProof(()) = proof;
         Self {
             next,
@@ -165,16 +176,24 @@ impl<T> PollDue<T, PureSpan> {
         }
     }
 
-    /// DUE polls at the end of a pure span, before the computation goes on
-    /// with NEXT. This is the one cross-crate mint: the proof constructor
-    /// stays in [`sealed`].
+    /// DUE polls, deferred to the end of a span PROOF says is pure, are due
+    /// before the computation goes on with NEXT.
+    ///
+    /// Public only while `pure-span-mint` is on. That feature exists so
+    /// `neovm-eval` can mint a span. Without the feature this stays
+    /// crate-private for spans built inside neovm-value.
+    #[cfg(feature = "pure-span-mint")]
     #[inline(always)]
-    pub fn after_pure_span(next: T, due: core::num::NonZeroU32) -> Self {
-        Self::pure_span(
-            next,
-            due,
-            PureSpanProof::span_ran_no_lisp_and_stored_nothing(),
-        )
+    pub fn pure_span(next: T, due: core::num::NonZeroU32, proof: PureSpanProof) -> Self {
+        Self::from_proof(next, due, proof)
+    }
+
+    /// DUE polls, deferred to the end of a span PROOF says is pure, are due
+    /// before the computation goes on with NEXT.
+    #[cfg(not(feature = "pure-span-mint"))]
+    #[inline(always)]
+    pub(crate) fn pure_span(next: T, due: core::num::NonZeroU32, proof: PureSpanProof) -> Self {
+        Self::from_proof(next, due, proof)
     }
 }
 
@@ -189,6 +208,16 @@ impl<T, S: PollSpan> PollDue<T, S> {
     #[inline(always)]
     pub fn live(&self) -> &T {
         &self.next
+    }
+
+    /// The carried value, without running the due polls.
+    ///
+    /// The caller has already run them. [`Self::resume`] runs them and then
+    /// yields this same value, so a caller that drops the value after a slow
+    /// poll uses this instead of calling `resume` a second time.
+    #[inline(always)]
+    pub fn into_next(self) -> T {
+        self.next
     }
 
     /// Main's resolution: RUN the due polls through Q, then yield the value.
