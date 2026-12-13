@@ -16,8 +16,7 @@
 
 use crate::neomacsclient_frames::{DisplaySelection, Fixture, named_wayland_environment};
 use neomacs_gui_tests::{
-    Capability, GuiBackend, GuiRunOptions, GuiRunStatus, GuiScenario, GuiTestPlan,
-    ProcessGuiCommandRunner,
+    GuiBackend, GuiRunOptions, GuiScenario, GuiTestPlan, ProcessGuiCommandRunner,
 };
 use neomacs_infra::display::{
     DisplaySession, WestonBenchConfig, WestonBenchSession, WestonDesktop,
@@ -83,7 +82,16 @@ fn observe_gnu(
 ) -> Option<(u32, u32)> {
     let scratch = neomacs_test_env::TestScratchDir::new("gui-compositor-chosen-size-gnu")
         .expect("create owned GUI run scratch");
-    let gnu = neomacs_test_oracle::gnu::gnu_oracle().executable_path();
+    // This arm always compares against a live GNU, so the question is whether
+    // an oracle resolves at all — not the harness's `Capability::GnuOracle`,
+    // which follows `NEOVM_ORACLE_MODE` and reports none in `snapshot`, the
+    // default. Requiring that capability would skip the comparison in the
+    // default invocation, and a skipped comparison passes while running
+    // neither editor.
+    let Ok(oracle) = neomacs_test_oracle::gnu::try_gnu_oracle() else {
+        return None;
+    };
+    let gnu = oracle.executable_path();
     // The frame is created on the current display, then asked for 80x24 while
     // the compositor keeps the size it chose; the wait covers mapping latency.
     let form = format!(
@@ -107,7 +115,6 @@ fn observe_gnu(
         GuiScenario::new("compositor-chosen-size-gnu", PathBuf::new()),
     )
     .without_paint_proof()
-    .require(Capability::GnuOracle)
     .with_program(gnu)
     .with_args(["-Q".to_string(), "--eval".to_string(), form])
     .with_env("GDK_BACKEND", "x11")
@@ -121,9 +128,6 @@ fn observe_gnu(
             GuiRunOptions::with_timeout(Duration::from_secs(30)),
         )
         .unwrap();
-    if result.status == GuiRunStatus::Unsupported {
-        return None;
-    }
     assert!(!result.timed_out, "GNU timed out: {result:#?}");
     assert_eq!(
         result.exit_code,
