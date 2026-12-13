@@ -102,6 +102,18 @@ pub struct WebViewSystem {
 }
 
 impl WebViewSystem {
+    /// What the compiled backend can present and how it stacks.
+    ///
+    /// This is a property of the build, not of an instance: it answers before
+    /// any view exists, so callers can decide whether host-drawn overlays may
+    /// cover web content. Runtime failures are reported separately: `new`
+    /// returns `WebViewInitError`, and a view that fails later reports
+    /// `WebViewEvent::Failed`.
+    #[must_use]
+    pub const fn compiled_capabilities() -> crate::WebViewCapabilities {
+        CurrentPlatform::capabilities()
+    }
+
     /// Update transport support after the receiving GPU device is replaced.
     pub fn set_dma_buf_import_formats(
         &mut self,

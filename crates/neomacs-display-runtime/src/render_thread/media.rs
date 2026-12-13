@@ -395,7 +395,7 @@ impl RenderApp {
             // SAFETY: `fds`, `strides`, `offsets`, dimensions, `fourcc`, and
             // `modifier` come directly from the ready WPE `DmaBufFrame`, whose
             // rendering fence already signalled above and whose native lease
-            // stays alive until the renderer's GPU copy retires.
+            // stays alive until the cache retires the imported texture.
             let buffer = unsafe {
                 DmaBufBuffer::new(
                     fds, strides, offsets, num_planes, width, height, fourcc, modifier,
@@ -403,8 +403,9 @@ impl RenderApp {
             };
 
             // Ownership of the complete frame crosses into the renderer. Its
-            // opaque WPE lease cannot be released until the exact GPU copy
-            // submission retires on the renderer's retirement worker.
+            // opaque WPE lease stays with the imported texture and cannot be
+            // released until the cache entry is replaced or removed and the
+            // retirement submission proves the GPU stopped sampling it.
             match renderer.update_webview_dmabuf(view_id, buffer, dmabuf) {
                 Ok(()) => true,
                 Err(frame) => {

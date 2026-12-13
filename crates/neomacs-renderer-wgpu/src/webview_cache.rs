@@ -1,4 +1,13 @@
 //! WebView texture cache for wgpu rendering.
+//!
+//! A DMA-BUF frame is imported as a wgpu texture that aliases the browser's
+//! buffer; the cache holds the buffer and its native lease with the texture,
+//! so WPE cannot recycle memory the GPU may still read. Replacing or removing
+//! an entry enqueues one empty submission and releases the old entry only
+//! after that submission retires: an empty submission is ordered after every
+//! earlier submission, so polling it proves the GPU stopped sampling.
+//!
+//! The pixel fallback owns its texture bytes and has no lease.
 
 use std::collections::HashMap;
 use std::time::Instant;
@@ -6,14 +15,24 @@ use std::time::Instant;
 use neomacs_display_protocol::types::WebViewId;
 
 use crate::external_buffer::DmaBufBuffer;
-use crate::submission_retirement::SubmissionRetirementQueue;
+use crate::submission_retirement::{RetainedSubmission, SubmissionRetirementQueue};
 
-#[derive(Debug)]
-struct CacheOwnedTexture;
+/// Where a cached WebView texture gets its memory.
+enum CachedTexture {
+    /// Imported from a browser buffer. The lease is declared after the
+    /// texture so the texture handle drops first, and both are released only
+    /// after the retirement submission proves the GPU stopped sampling.
+    Imported {
+        texture: wgpu::Texture,
+        _lease: Box<dyn RetainedSubmission>,
+    },
+    /// Uploaded from pixels; the texture owns its memory.
+    Owned { texture: wgpu::Texture },
+}
 
 /// Cached WebView texture.
 pub struct CachedWebView {
-    pub texture: wgpu::Texture,
+    texture: CachedTexture,
     pub view: wgpu::TextureView,
     pub bind_group: wgpu::BindGroup,
     pub width: u32,
@@ -25,10 +44,15 @@ pub struct CachedWebView {
     /// in a frame's visuals is dated to it, and the updates that stamp it
     /// arrive on the webview's own schedule, not on a frame boundary.
     pub last_updated: Instant,
-    // This marker is private so a browser-owned external texture cannot be
-    // represented as a `CachedWebView` outside this module.
-    _ownership: CacheOwnedTexture,
 }
+
+// The retirement queue moves entries across threads. Keep that requirement
+// compiler-checked: a future non-Send field fails here instead of at the
+// `retire_after` call site.
+const _: fn() = || {
+    fn assert_send<T: Send>() {}
+    assert_send::<CachedWebView>();
+};
 
 /// Cache of WebView textures for wgpu rendering.
 ///
@@ -45,12 +69,15 @@ pub struct WgpuWebViewCache {
     views: HashMap<WebViewId, CachedWebView>,
     bind_group_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
+    /// Kept to order foreign-buffer release after the GPU work that may still
+    /// sample the texture.
+    queue: wgpu::Queue,
     retirement: SubmissionRetirementQueue<wgpu::SubmissionIndex>,
 }
 
 impl WgpuWebViewCache {
     /// Create a new WebView cache.
-    pub fn new(device: &wgpu::Device) -> Self {
+    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
         let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("WebView Bind Group Layout"),
             entries: &[
@@ -88,7 +115,30 @@ impl WgpuWebViewCache {
             views: HashMap::new(),
             bind_group_layout,
             sampler,
+            queue: queue.clone(),
             retirement: SubmissionRetirementQueue::for_device(device.clone()),
+        }
+    }
+
+    /// Release one cache entry after the GPU has finished sampling it.
+    ///
+    /// An empty submission is ordered after every earlier submission, so
+    /// polling it proves that work which could still read this texture has
+    /// retired. The entry (texture, imported foreign buffer, and the browser's
+    /// native lease) is then dropped on the retirement worker.
+    fn retire(&self, entry: CachedWebView) {
+        self.retire_all([entry]);
+    }
+
+    /// Release several entries behind one ordering submission.
+    fn retire_all(&self, entries: impl IntoIterator<Item = CachedWebView>) {
+        let entries: Vec<_> = entries.into_iter().collect();
+        if entries.is_empty() {
+            return;
+        }
+        let submission = self.queue.submit(std::iter::empty::<wgpu::CommandBuffer>());
+        for entry in entries {
+            self.retirement.retire_after(submission.clone(), entry);
         }
     }
 
@@ -122,51 +172,18 @@ impl WgpuWebViewCache {
         {
             return Err(retained_frame);
         }
-        let source = match buffer.to_external_wgpu_texture(device, queue) {
-            Some(t) => t,
+        let texture = match buffer.to_external_wgpu_texture(device, queue) {
+            Some(texture) => texture,
             None => {
                 tracing::warn!("Failed to import DMA-BUF for view {}", view_id);
                 return Err(retained_frame);
             }
         };
 
-        // WPE may recycle the DMA-BUF after the next platform frame. Cache an
-        // ordinary wgpu allocation instead of retaining a texture that aliases
-        // browser-owned memory.
+        // The imported texture aliases WPE-owned memory. Keep the buffer and
+        // its native lease with the cache entry, and release them only after a
+        // submission that proves the GPU has stopped sampling this texture.
         let (width, height) = buffer.dimensions();
-        let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("WebView Cache-Owned Texture"),
-            size: wgpu::Extent3d {
-                width,
-                height,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: source.format(),
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-        });
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("WebView Browser Frame Copy"),
-        });
-        encoder.copy_texture_to_texture(
-            source.as_image_copy(),
-            texture.as_image_copy(),
-            wgpu::Extent3d {
-                width,
-                height,
-                depth_or_array_layers: 1,
-            },
-        );
-        let submission = queue.submit(Some(encoder.finish()));
-        // `source`, its descriptor-owned file handles, and WPE's native frame
-        // lease all remain alive until this exact copy retires. Waiting happens
-        // on the cache's FIFO worker, never on the render or WPE reactor thread.
-        self.retirement
-            .retire_after(submission, (source, buffer, retained_frame));
-
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
 
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -190,18 +207,30 @@ impl WgpuWebViewCache {
                 id: view_id.get(),
                 size_bytes: (width as usize) * (height as usize) * 4,
             });
-        self.views.insert(
+        let replaced = self.views.insert(
             view_id,
             CachedWebView {
-                texture,
+                texture: CachedTexture::Imported {
+                    texture,
+                    _lease: Box::new((buffer, retained_frame)),
+                },
                 view,
                 bind_group,
                 width,
                 height,
                 // Wall clock on purpose: see the field's doc comment.
                 last_updated: Instant::now(),
-                _ownership: CacheOwnedTexture,
             },
+        );
+        if let Some(replaced) = replaced {
+            self.retire(replaced);
+        }
+        tracing::debug!(
+            view = view_id.get(),
+            width,
+            height,
+            zero_copy = true,
+            "imported WebView DMA-BUF frame"
         );
 
         Ok(())
@@ -275,25 +304,28 @@ impl WgpuWebViewCache {
                 id: view_id.get(),
                 size_bytes: (width as usize) * (height as usize) * 4,
             });
-        self.views.insert(
+        let replaced = self.views.insert(
             view_id,
             CachedWebView {
-                texture,
+                texture: CachedTexture::Owned { texture },
                 view,
                 bind_group,
                 width,
                 height,
                 // Wall clock on purpose: see the field's doc comment.
                 last_updated: Instant::now(),
-                _ownership: CacheOwnedTexture,
             },
         );
+        if let Some(replaced) = replaced {
+            self.retire(replaced);
+        }
 
         tracing::info!(
-            "update_view_from_pixels: successfully uploaded {}x{} texture for view {}",
+            view = view_id.get(),
             width,
             height,
-            view_id
+            zero_copy = false,
+            "uploaded WebView pixel frame"
         );
         true
     }
@@ -310,12 +342,13 @@ impl WgpuWebViewCache {
 
     /// Remove a view.
     pub fn remove(&mut self, view_id: WebViewId) {
-        if self.views.remove(&view_id).is_some() {
+        if let Some(entry) = self.views.remove(&view_id) {
             self.accounting
                 .push(crate::media_budget::MediaAccounting::Freed {
                     media_type: crate::media_budget::MediaType::WebKit,
                     id: view_id.get(),
                 });
+            self.retire(entry);
         }
     }
 
@@ -326,6 +359,17 @@ impl WgpuWebViewCache {
 
     /// Clear all cached views.
     pub fn clear(&mut self) {
-        self.views.clear();
+        let entries: Vec<_> = self.views.drain().map(|(_, entry)| entry).collect();
+        self.retire_all(entries);
+    }
+}
+
+impl Drop for WgpuWebViewCache {
+    fn drop(&mut self) {
+        // Best effort: order every remaining foreign buffer's release after
+        // any in-flight sampling. If the device is already lost, no GPU work
+        // can still read it, so the retirement poll is harmless either way.
+        let entries: Vec<_> = self.views.drain().map(|(_, entry)| entry).collect();
+        self.retire_all(entries);
     }
 }
