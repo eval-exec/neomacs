@@ -121,6 +121,15 @@ impl<'a> FrameRenderPass<'a> {
         }
     }
 
+    /// Only the `video` feature's stencil-masked paths (content.rs, child_frames.rs) call this.
+    #[cfg(feature = "video")]
+    pub(crate) fn set_stencil_reference(&mut self, reference: u32) {
+        match self {
+            Self::Plain(pass) => pass.set_stencil_reference(reference),
+            Self::Video(pass) => pass.set_stencil_reference(reference),
+        }
+    }
+
     pub(crate) fn draw(&mut self, vertices: std::ops::Range<u32>, instances: std::ops::Range<u32>) {
         match self {
             Self::Plain(pass) => pass.draw(vertices, instances),
