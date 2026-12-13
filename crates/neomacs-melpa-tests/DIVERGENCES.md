@@ -48463,3 +48463,27 @@ Twelve assertions cover: absolute, `@loader_path`, `@rpath` via `LC_RPATH`, fram
 - **"Fontconfig is dead code on macOS."** No -- three live call sites, found by making the compiler check rather than by reading.
 - **"The Windows failure is the known aarch64 ownership-contract flake."** No. Both Windows jobs failed at `Package .exe installer`, one step earlier, for a reason I introduced.
 - **"The macOS artifact was self-contained before this change."** No. It was satisfied by co-location inside the GStreamer SDK's lib directory, which is why removing GStreamer -- a change about *video* -- broke *fonts*.
+
+## 220. Two GNU coding-object gap bugs are not a contract
+
+`encode_coding_object` and in-place `decode_coding_object` each read a buffer position that a before-change hook has already invalidated. Neomacs does not copy either result. Neither has an oracle row.
+
+### Encode into another buffer, before-change switches buffers (coding.c:8416-8423)
+
+Read at `a360712c9d272d950d8d8255ef74570f7e90b7d9`. When the destination is a different buffer, GNU does `set_buffer_internal (dst); prepare_to_modify_buffer (PT, PT, NULL); coding->dst_pos = PT; move_gap_both (...)`. `PT` is the point of whichever buffer the hook left current, and `move_gap_both` moves that buffer's gap. The bytes are then written into the destination at that stale gap.
+
+The r3 probe of `encode-coding-region` and `encode-coding-string` with a before-change hook that switches buffers printed GNU `:btext "0123456ab9  "` and Neomacs `"01ab23456789"`. The two garbage bytes are a GNU memory bug. Neomacs keeps the destination text `"01ab23456789"`. Do not match the garbage. No oracle row.
+
+A second pinned run (2026-12-13), destination `"0123456789"` with point at 3, source region 1..3 `"ab"`, hook `(set-buffer other)` and other `"XYZUVW"`, `encode-coding-region` with `utf-8`: GNU `string-to-list` is `(48 49 50 51 52 53 97 98 56 57 0 0)` and point is 3, so the destination is `"012345ab89\0\0"`. Other is unchanged at point 7. That is the same stale gap, measured on this setup. No oracle row.
+
+### In-place decode deletes the pre-hook range (coding.c:8117-8118)
+
+The same commit. In-place decode is `prepare_to_modify_buffer (from, to, NULL)` and then `del_range_2 (from, from_byte, to, to_byte, false)`. `from` is not the preserve pointer, so a before-change insertion inside the region does not move the delete. In-place encode passes `&from` (`coding.c:8386`) and does follow the insertion.
+
+Pinned oracle (`tmp/gnu-emacs-oracle/bin/emacs`, Emacs 31.1, checked 2026-12-13), buffer `"abcdef"`, region 2 4. `message` drops a raw NUL, so the result is the character codes from `string-to-list`:
+
+- Hook `(goto-char 2) (insert "Z")`, `decode-coding-region` with `utf-8`, `emacs-mule`, `latin-1`, and `undecided`: `(97 0 98 99 100 101 102)`, which is `"a\0bcdef"`.
+- Hook `(save-excursion (goto-char (point-max)) (insert "Z"))`, `decode-coding-region` with `utf-8`: `(97 0 98 100 101 102 90)`, which is `"a\0bdefZ"`.
+- `encode-coding-region` with `utf-8` and the insert-at-2 hook printed `"aZbcdef"`.
+
+The encode result is an oracle row. The decode results are not: the NUL is a gap byte, and an oracle row must not expect it. The coding owner re-reads the range after the hook, on the generic door and on the sink, and keeps an insertion at 2 (`"aZbcdef"`). That is the text the hook wrote. Matching GNU's stale delete would copy the gap.

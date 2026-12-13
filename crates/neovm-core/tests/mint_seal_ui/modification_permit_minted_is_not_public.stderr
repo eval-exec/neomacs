@@ -1,0 +1,11 @@
+error[E0599]: no associated function or constant named `minted` found for struct `ModificationPermit` in the current scope
+ --> tests/mint_seal_ui/modification_permit_minted_is_not_public.rs:4:53
+  |
+4 |     let _ = neovm_edit::buffer::ModificationPermit::minted;
+  |                                                     ^^^^^^ associated function or constant not found in `ModificationPermit`
+  |
+help: there is a method `into` with a similar name
+ --> $RUST/core/src/convert/mod.rs
+  |
+  |     fn into(self) -> T;
+  |     ^^^^^^^^^^^^^^^^^^^

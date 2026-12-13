@@ -3755,12 +3755,10 @@ pub fn builtin_transpose_regions(
     )?;
     let measured_at = neovm_edit::buffer::TextMeasurement::of(&eval.edit.buffers, current_id);
     let permit = neovm_edit::emacs_core::editfns::signal_before_text_change(eval, change)?;
-    // The permit names the buffer that was current when before-change started.
-    // GNU `Ftranspose_regions` runs `modify_text (start1, end2)` and then
-    // keeps using the positions it computed before (editfns.c), which reads
-    // stale bytes once a before-change function edited the buffer. Measure
-    // the same character positions in that buffer, and reject them as
-    // `validate_region` would when they no longer fit.
+    // The permit names the buffer current after before-change. GNU
+    // `Ftranspose_regions` then transposes `current_buffer`. The positions
+    // were computed before the hook (editfns.c) and are re-measured here
+    // when that buffer's text changed.
     let target = permit.buffer_id();
     let (transposition, change) =
         if neovm_edit::buffer::TextMeasurement::of(&eval.edit.buffers, target) == measured_at {

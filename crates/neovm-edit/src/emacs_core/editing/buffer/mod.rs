@@ -3128,18 +3128,24 @@ fn insert_one_pending<H: EditHost>(
     marker_placement: InsertPieceMarkerPlacement,
     property_mode: InsertPiecePropertyMode,
 ) -> EvalResult {
-    let (current_id, insert_pos) = {
+    // GNU `insert_from_string` captures `opoint = PT` before
+    // `prepare_to_modify_buffer`, then signals
+    // `signal_after_change (opoint, 0, PT - opoint)` (insdel.c:984-991).
+    // `opoint` is the original buffer's point. After a hook switches
+    // buffers, `PT` is the other buffer's point, so the reported length
+    // is not the number of characters inserted.
+    let (opoint, insert_pos) = {
         let (edit, _) = host.edit_and_vars();
         let current_id = edit
             .buffers
             .current_buffer_id()
             .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
-        let insert_pos = edit
+        let point = edit
             .buffers
             .get(current_id)
-            .map(Buffer::point_emacs_byte_pos)
-            .unwrap_or(EmacsBytePos::ZERO);
-        (current_id, insert_pos)
+            .map(|buf| (buf.point_char_pos(), buf.point_emacs_byte_pos()));
+        let (opoint, insert_pos) = point.unwrap_or((CharPos0::ZERO, EmacsBytePos::ZERO));
+        (opoint, insert_pos)
     };
 
     // Root the SOURCE, which is the only thing that has to survive the hook,
@@ -3169,9 +3175,18 @@ fn insert_one_pending<H: EditHost>(
     let permit = super::editfns::signal_before_insertion_at_emacs_byte_pos(host, insert_pos)?;
 
     // Past the safepoint: re-read the rooted object, then its bytes and intervals.
+    // Multibyteness is the buffer the insertion will land in. A hook may have
+    // selected it.
     let pending = match source_slot.as_ref() {
         Some(slot) => pending.reread(host.specpdl_root_value(slot)),
         None => pending,
+    };
+    let target_multibyte = {
+        let (edit, _) = host.edit_and_vars();
+        edit.buffers
+            .get(permit.buffer_id())
+            .map(Buffer::get_multibyte)
+            .unwrap_or(target_multibyte)
     };
     let pieces = vec![pending.materialize(target_multibyte)?];
     let insert_extent = insert_pieces_extent(&pieces);
@@ -3182,15 +3197,6 @@ fn insert_one_pending<H: EditHost>(
         host.restore_specpdl_roots(piece_root_scope);
         return Ok(Value::NIL);
     }
-    let change = {
-        let (edit, _) = host.edit_and_vars();
-        current_empty_text_change_at_emacs_byte_pos(
-            &edit.buffers,
-            current_id,
-            insert_pos,
-            insert_extent,
-        )?
-    };
     let mode = host.symbol_mode();
     // Edit phase: `mode` (Copy, captured above as before) and the moved
     // `pieces` cross the boundary; the rooted source stays rooted by the
@@ -3208,7 +3214,21 @@ fn insert_one_pending<H: EditHost>(
             mode,
         )?;
     }
-    super::editfns::signal_after_text_change(host, change)?;
+    let lenins = {
+        let (edit, _) = host.edit_and_vars();
+        let pt = edit
+            .buffers
+            .get(permit.buffer_id())
+            .map(Buffer::point_char_pos)
+            .unwrap_or(opoint);
+        pt.get() as i64 - opoint.get() as i64
+    };
+    super::editfns::signal_after_change_chars(
+        host,
+        opoint,
+        CharLen::ZERO,
+        CharLen::new(lenins.max(0) as usize),
+    )?;
     host.restore_specpdl_roots(piece_root_scope);
     Ok(Value::NIL)
 }
@@ -3270,9 +3290,10 @@ fn insert_pieces_in_state<'a, Vars: EditVariableRead<'a>>(
         return Ok(Value::NIL);
     }
 
-    let current_id = buffers
-        .current_buffer_id()
-        .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
+    // Point, properties, and the bytes share the permit's buffer. That is
+    // the buffer current after before-change, or the destination a named
+    // edit re-selected.
+    let current_id = permit.buffer_id();
     if buffers
         .get(current_id)
         .is_some_and(|buf| super::editfns::buffer_read_only_active_in_state(vars, dynamic, buf))

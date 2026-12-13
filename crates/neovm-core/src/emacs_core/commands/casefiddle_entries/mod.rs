@@ -84,8 +84,9 @@ fn casify_replace_current_buffer_region(
     // GNU modify_text precedes prepare_casing_context (casefiddle.c:540-541).
     // A before-change hook can change text, encoding, syntax and case tables.
     let permit = super::editfns::signal_before_text_change(eval, before)?;
-    // The permit names the buffer that was current when before-change started.
-    // A hook that switches buffers does not retarget the casing edit.
+    // The permit names the buffer current after before-change. GNU
+    // `upcase-region` then cases that buffer (casefiddle.c, via
+    // `prepare_to_modify_buffer` and the following edit of `current_buffer`).
     let buffer_id = permit.buffer_id();
     let (byte_range, text) = {
         let buf = eval.edit.buffers.get(buffer_id).ok_or_else(|| {
