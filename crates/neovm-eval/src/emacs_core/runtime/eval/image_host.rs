@@ -200,8 +200,7 @@ impl Context {
                     .with_reclaim_suspended_for_display_host(
                         "image_host::resolve_image_sync",
                         |host| {
-                            let resolution =
-                                host.resolve_image_sync(request, limit, timeout);
+                            let resolution = host.resolve_image_sync(request, limit, timeout);
                             let diagnostics = host
                                 .image_catalog()
                                 .map(|catalog| catalog.take_pending_diagnostics())

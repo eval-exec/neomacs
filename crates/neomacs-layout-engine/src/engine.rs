@@ -1466,6 +1466,19 @@ enum RedisplayImageWait {
     Interrupt(neovm_core::Flow),
 }
 
+/// Whether this frame has already waited for a cold load and lost.
+///
+/// A load that missed a frame's deadline is probed with a zero wait on the
+/// next frame, so a decoder that is still slow cannot consume the frame
+/// budget again.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ImageWaitProbe {
+    /// First attempt in this frame: slice the frame budget and poll quit.
+    Fresh,
+    /// The token carried a TimedOut receipt from an earlier frame.
+    RetryAfterTimeout,
+}
+
 fn redisplay_image_flow_is_quit(
     evaluator: &neovm_core::emacs_core::Context,
     flow: &neovm_core::Flow,
@@ -2439,13 +2452,17 @@ impl LayoutEngine {
         let mut frame_budget = SYNC_IMAGE_FRAME_DEADLINE;
         let mut still_timed_out = rustc_hash::FxHashSet::default();
         for (load, request, limit) in batch {
-            let previously_timed_out = self.timed_out_image_loads.contains(&load);
+            let probe = if self.timed_out_image_loads.contains(&load) {
+                ImageWaitProbe::RetryAfterTimeout
+            } else {
+                ImageWaitProbe::Fresh
+            };
             match self.wait_for_redisplay_image(
                 evaluator,
                 &request,
                 limit,
                 &mut frame_budget,
-                previously_timed_out,
+                probe,
             ) {
                 RedisplayImageWait::Interrupt(flow) => {
                     evaluator.defer_redisplay_hook_flow(flow);
@@ -2493,7 +2510,7 @@ impl LayoutEngine {
         request: &neovm_core::emacs_core::image_catalog::ImageResolveRequest,
         limit: neomacs_display_protocol::ImageSizeLimit,
         frame_budget: &mut std::time::Duration,
-        previously_timed_out: bool,
+        probe: ImageWaitProbe,
     ) -> RedisplayImageWait {
         #[cfg(test)]
         if self.sync_image_resolve_override.is_some() {
@@ -2510,12 +2527,15 @@ impl LayoutEngine {
         if let Err(flow) = evaluator.maybe_quit() {
             return RedisplayImageWait::Interrupt(flow);
         }
-        if previously_timed_out {
-            return RedisplayImageWait::Resolved(evaluator.image_host_resolve_sync_within(
-                request.clone(),
-                limit,
-                std::time::Duration::ZERO,
-            ));
+        match probe {
+            ImageWaitProbe::RetryAfterTimeout => {
+                return RedisplayImageWait::Resolved(evaluator.image_host_resolve_sync_within(
+                    request.clone(),
+                    limit,
+                    std::time::Duration::ZERO,
+                ));
+            }
+            ImageWaitProbe::Fresh => {}
         }
         loop {
             let slice = std::cmp::min(*frame_budget, SYNC_IMAGE_QUIT_POLL);
