@@ -74,13 +74,19 @@ fn registry_handshake_honors_absolute_deadline_across_eintr() {
     // SAFETY: pthread_self returns the current thread handle, kept alive until
     // the helper joins below.
     let target = unsafe { libc::pthread_self() };
+    let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let done_kicker = std::sync::Arc::clone(&done);
     let (client, _server) = UnixStream::pair().expect("socketpair");
     let connection = Connection::from_socket(client).expect("connection");
     let kicker = std::thread::spawn(move || {
-        for _ in 0..2 {
-            std::thread::sleep(Duration::from_millis(20));
+        let cap = Instant::now() + Duration::from_secs(2);
+        while !done_kicker.load(Ordering::Acquire) && Instant::now() < cap {
+            std::thread::sleep(Duration::from_millis(10));
+            if done_kicker.load(Ordering::Acquire) {
+                break;
+            }
             // SAFETY: target is the test thread blocked in connect_connection
-            // and joins this thread before returning.
+            // and sets `done` + joins this thread before returning.
             unsafe {
                 libc::pthread_kill(target, libc::SIGUSR1);
             }
@@ -91,15 +97,16 @@ fn registry_handshake_honors_absolute_deadline_across_eintr() {
     let result =
         DataControlReader::connect_connection(connection, started + Duration::from_millis(90));
     let elapsed = started.elapsed();
+    done.store(true, Ordering::Release);
     kicker.join().expect("join signal kicker");
 
     assert!(matches!(result, Err(ConnectError::TimedOut)));
     assert!(
-        SIG_HITS.load(Ordering::Relaxed) >= 1,
-        "expected at least one SIGUSR1 delivery to exercise EINTR"
+        SIG_HITS.load(Ordering::Relaxed) >= 3,
+        "expected continuous SIGUSR1 deliveries across poll() to exercise EINTR"
     );
     assert!(
-        elapsed >= Duration::from_millis(75) && elapsed < Duration::from_secs(2),
-        "EINTR must neither abort early nor reset the deadline: elapsed={elapsed:?}"
+        elapsed >= Duration::from_millis(75) && elapsed < Duration::from_secs(1),
+        "EINTR must neither abort early nor reset the per-poll deadline: elapsed={elapsed:?}"
     );
 }
