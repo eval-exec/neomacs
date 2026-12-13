@@ -9232,26 +9232,17 @@ impl crate::emacs_core::eval::Context {
             }
             crate::emacs_core::eval::data::window_state::WindowCoordinate::Buffer {
                 part,
-                window_x,
-                window_y,
                 at,
+                ..
             } => {
-                // Which click the posn reports depends on the part: the text
-                // area, the margins and the fringes report Y relative to the
-                // top of the TEXT area, everything else relative to the
-                // window's own corner (src/keyboard.c:5878-5975).
-                let (report_x, report_y) = match part {
-                    crate::emacs_core::eval::data::window_state::WindowPart::Text => {
-                        (at.text_area_x(), at.text_area_y())
-                    }
-                    crate::emacs_core::eval::data::window_state::WindowPart::LeftMargin
-                    | crate::emacs_core::eval::data::window_state::WindowPart::RightMargin
-                    | crate::emacs_core::eval::data::window_state::WindowPart::LeftFringe
-                    | crate::emacs_core::eval::data::window_state::WindowPart::RightFringe => {
-                        (window_x, at.text_area_y())
-                    }
-                    _ => (window_x, window_y),
-                };
+                // Single posn-space table shared with `make_presented_mouse_position`,
+                // `posn-at-x-y`, and `x-popup-menu` (`WindowPart::posn_coordinate`).
+                let (report_x, report_y) = part
+                    .posn_coordinate(
+                        (frame_x as f32, frame_y as f32),
+                        hit.geometry.posn_origins(),
+                    )
+                    .xy();
                 if let Some(snapshot) = frame.redisplay_snapshot(window_id)
                     && let Some(point) = snapshot.point_at_coords(at)
                 {
@@ -9364,9 +9355,9 @@ impl crate::emacs_core::eval::Context {
         // Delegated, not re-derived: `WindowPart::posn` is GNU's own table
         // (src/keyboard.c:5900-5990), and the hand-written copy that used to
         // live here had drifted from it on both dividers.
-        let area = match crate::emacs_core::eval::data::posn_object_extent::window_part_of_region(
-            region.kind(),
-        ) {
+        let part =
+            crate::emacs_core::eval::data::posn_object_extent::window_part_of_region(region.kind());
+        let area = match part {
             Some(part) => part.area_symbol(),
             // Not part of a window at all — the frame bars replace the window
             // in GNU's posn, so they name themselves.
@@ -9415,12 +9406,17 @@ impl crate::emacs_core::eval::Context {
             window_id,
         )?;
         let outer = regions.outer();
-        let coordinate_origin =
-            if region.kind() == neomacs_display_protocol::PresentedRegionKind::TextBody {
-                regions.text_body().origin()
-            } else {
-                outer.origin()
-            };
+        let origins =
+            crate::emacs_core::eval::data::window_state::PosnOrigins::from_regions(&regions);
+        let (posn_x, posn_y) = match part {
+            // The click stays in the publication's units; `posn_coordinate`
+            // rounds the composed difference once.
+            Some(part) => part.posn_coordinate((x, y), origins).xy(),
+            None => (
+                (x - outer.origin().x().get()).round() as i64,
+                (y - outer.origin().y().get()).round() as i64,
+            ),
+        };
         let fallback_point = frame.find_window(window_id).and_then(Self::window_point);
         // A presented text position is only a position in the window's own
         // buffer for the `LiveWindow` variant. An inactive mini-window's
@@ -9525,8 +9521,8 @@ impl crate::emacs_core::eval::Context {
         let position = Self::mouse_posn_descriptor_value(MousePosnDescriptor {
             window_or_frame: Value::make_window(window_id.0),
             area,
-            x: (x - coordinate_origin.x().get()).round() as i64,
-            y: (y - coordinate_origin.y().get()).round() as i64,
+            x: posn_x,
+            y: posn_y,
             metrics,
         });
         let posn_string = Self::presented_string_position_value(eval, frame, window_id, hit)

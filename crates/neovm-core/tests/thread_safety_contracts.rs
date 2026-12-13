@@ -182,3 +182,15 @@ fn split_t2_storage_compile_contracts() {
         cases.compile_fail("tests/split_t2_ui/*.rs");
     });
 }
+
+/// GH #986: a Lisp posn payload becomes a typed pixel only through
+/// `from_lisp_payload`, and a number in a publication's own units becomes a
+/// frame pixel only through `FramePx::round`.
+#[cfg(feature = "contract-fixtures")]
+#[test]
+fn posn_pixel_space_compile_contracts() {
+    trybuild_lock::with_cases(|cases| {
+        cases.pass("tests/posn_pixel_space_pass/*.rs");
+        cases.compile_fail("tests/posn_pixel_space_ui/*.rs");
+    });
+}

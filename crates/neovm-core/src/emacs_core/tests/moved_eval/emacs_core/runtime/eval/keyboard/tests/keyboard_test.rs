@@ -473,6 +473,141 @@ fn presented_tab_line_hit_joins_renderer_string_index_with_rooted_lisp_value() {
 }
 
 #[test]
+fn presented_fringe_and_margin_mouse_position_reports_window_x_and_text_area_y() {
+    use crate::window::WindowDisplaySnapshot;
+    use neomacs_display_protocol::frame_glyphs::PresentedWindowRegions;
+    use neomacs_display_protocol::{
+        DisplayWindowId, FrameRect, PresentationId, PresentedHitIndex, PresentedHitQuery,
+        PresentedHitRegion, PresentedRegionKind, Rect,
+    };
+
+    let mut eval = crate::test_utils::new_context();
+    let buffer = eval
+        .buffer_manager_mut()
+        .create_buffer("presented-fringe-margin-posn");
+    let frame_id =
+        eval.frame_manager_mut()
+            .create_frame("presented-fringe-margin-posn", 400, 300, buffer);
+    let window_id = eval
+        .frame_manager()
+        .get(frame_id)
+        .expect("frame")
+        .selected_window;
+    let presentation = crate::window::geometry::PresentationId::new(19);
+    let protocol_presentation = PresentationId::new(19);
+    // Window outer at (100, 50, 300, 200), top chrome 34px (tab 16 + header 18),
+    // left margin 10px, left fringe 10px -> text_body origin (120, 84).
+    let regions = PresentedWindowRegions {
+        outer: Rect::new(100.0, 50.0, 300.0, 200.0),
+        text_body: Rect::new(120.0, 84.0, 280.0, 146.0),
+        tab_line: Some(Rect::new(100.0, 50.0, 300.0, 16.0)),
+        header_line: Some(Rect::new(100.0, 66.0, 300.0, 18.0)),
+        left_margin: Some(Rect::new(100.0, 84.0, 10.0, 146.0)),
+        left_fringe: Some(Rect::new(110.0, 84.0, 10.0, 146.0)),
+        mode_line: Some(Rect::new(100.0, 230.0, 300.0, 20.0)),
+        ..Default::default()
+    };
+    let wid = Some(DisplayWindowId::new(window_id.0 as i64));
+    let hit_index = PresentedHitIndex::from_parts(
+        protocol_presentation,
+        vec![
+            PresentedHitRegion::new(
+                wid,
+                PresentedRegionKind::LeftMargin,
+                FrameRect::new(100.0, 84.0, 10.0, 146.0).unwrap(),
+                10,
+            ),
+            PresentedHitRegion::new(
+                wid,
+                PresentedRegionKind::LeftFringe,
+                FrameRect::new(110.0, 84.0, 10.0, 146.0).unwrap(),
+                10,
+            ),
+            PresentedHitRegion::new(
+                wid,
+                PresentedRegionKind::TextBody,
+                FrameRect::new(120.0, 84.0, 280.0, 146.0).unwrap(),
+                10,
+            ),
+            PresentedHitRegion::new(
+                wid,
+                PresentedRegionKind::ModeLine,
+                FrameRect::new(100.0, 230.0, 300.0, 20.0).unwrap(),
+                10,
+            ),
+        ],
+        Vec::new(),
+    )
+    .unwrap();
+    {
+        let frame = eval.frame_manager_mut().get_mut(frame_id).unwrap();
+        frame.set_window_system(Some(Value::symbol("neo")));
+        neovm_display::test_support::authority::prepare_and_activate_display_presentation_for_test(
+            frame,
+            presentation,
+            vec![WindowDisplaySnapshot {
+                point_rows: None,
+                window_id,
+                regions,
+                regions_materialized: true,
+                text_area_left_offset: 20,
+                tab_line_height: 16,
+                header_line_height: 18,
+                mode_line_height: 20,
+                ..Default::default()
+            }],
+        )
+        .unwrap();
+    }
+
+    let query = |eval: &mut crate::emacs_core::Context, x: f32, y: f32| {
+        let hit = hit_index
+            .resolve(PresentedHitQuery::new(settled_point(
+                protocol_presentation,
+                x,
+                y,
+            )))
+            .unwrap()
+            .unwrap();
+        eval.command_loop_mut()
+            .keyboard
+            .kboard
+            .presented_mouse_observation = Some(PresentedMouseObservation {
+            presentation: 19,
+            hit: Some(hit),
+            x,
+            y,
+            frame_id: frame_id.0,
+        });
+        let posn = crate::emacs_core::Context::make_mouse_position(x, y, frame_id.0, eval);
+        let parts = neovm_value::value::list_to_vec(&posn).expect("posn");
+        let xy = (
+            parts[2].cons_car().as_fixnum().unwrap(),
+            parts[2].cons_cdr().as_fixnum().unwrap(),
+        );
+        (parts[1].as_bare_symbol_name(), xy)
+    };
+
+    // GNU make_lispy_position (src/keyboard.c:5918-5959): margins and fringes
+    // report X from outer left (100) and Y from text body top (84).
+    assert_eq!(
+        query(&mut eval, 105.0, 120.0),
+        (Some("left-margin"), (5, 36))
+    );
+    assert_eq!(
+        query(&mut eval, 112.0, 120.0),
+        (Some("left-fringe"), (12, 36))
+    );
+    // Text body reports both from text body origin (120, 84).
+    assert_eq!(query(&mut eval, 150.0, 120.0), (None, (30, 36)));
+    // Mode line reports both from window outer origin (100, 50).
+    assert_eq!(
+        query(&mut eval, 150.0, 240.0),
+        (Some("mode-line"), (50, 190))
+    );
+}
+
+#[test]
 fn presented_region_drives_exact_gnu_mouse_position_and_rejects_stale_observation() {
     let mut eval = crate::test_utils::new_context();
     let buffer = eval.buffer_manager_mut().create_buffer("presented-region");

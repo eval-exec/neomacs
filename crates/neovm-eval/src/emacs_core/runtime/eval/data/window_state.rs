@@ -2066,6 +2066,210 @@ pub struct TextAreaCoordinate {
     pub(crate) text_area_y: i64,
 }
 
+/// Pixels from a window's outer corner: where a chrome line, divider, scroll
+/// bar, margin or fringe posn reports its X.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WindowPx(i64);
+
+/// Pixels from a window's text body corner: where a text posn reports both
+/// coordinates, and a margin or fringe posn reports its Y.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TextAreaPx(i64);
+
+/// Pixels from the frame's corner: the space of popup placement.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FramePx(i64);
+
+macro_rules! posn_pixel {
+    ($($name:ident),* $(,)?) => {$(
+        impl $name {
+            /// The integer this space counts. Every pixel space is an integer
+            /// count of its own origin; the type is what keeps two spaces
+            /// from being added together by accident.
+            pub const fn get(self) -> i64 {
+                self.0
+            }
+        }
+    )*};
+}
+
+posn_pixel!(WindowPx, TextAreaPx, FramePx);
+
+macro_rules! lisp_payload {
+    ($($name:ident),* $(,)?) => {$(
+        impl $name {
+            /// Wrap an integer a Lisp posn cell already carries in this space.
+            /// The decoder has established the space from the event's shape;
+            /// this is the one place a raw integer becomes a typed pixel.
+            pub const fn from_lisp_payload(value: i64) -> Self {
+                Self(value)
+            }
+        }
+    )*};
+}
+
+lisp_payload!(WindowPx, TextAreaPx);
+
+impl FramePx {
+    /// The one way a number in a publication's own units becomes a frame
+    /// pixel: round to the nearest whole pixel, half away from zero.
+    pub fn round(value: f32) -> Self {
+        Self(if value.is_finite() {
+            value.round() as i64
+        } else {
+            0
+        })
+    }
+
+    /// This frame pixel as a count from a window's outer corner. The posn
+    /// producer ([`WindowPart::posn_coordinate`]) is the only caller: a
+    /// consumer cannot turn a frame pixel into a window pixel without the
+    /// producer's rounding.
+    pub(crate) const fn from_window(self) -> WindowPx {
+        WindowPx(self.0)
+    }
+
+    /// This frame pixel as a count from a window's text body corner. As with
+    /// [`Self::from_window`], the posn producer is the only caller.
+    pub(crate) const fn from_text_body(self) -> TextAreaPx {
+        TextAreaPx(self.0)
+    }
+}
+
+/// The payload of a window posn, in the space GNU's `make_lispy_position`
+/// wrote it (src/keyboard.c:5878-5975). A bare pair cannot say which space it
+/// is in, which is how a window-relative posn once reached a popup as a frame
+/// coordinate (GH #986).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PosnCoordinate {
+    /// POSN_POSN is a buffer position: the click was in the text area.
+    TextBody { x: TextAreaPx, y: TextAreaPx },
+    /// POSN_POSN names a margin or a fringe. GNU reports these from the
+    /// window's left edge but the text body's top (src/keyboard.c:5918-5959).
+    MarginOrFringe { x: WindowPx, y: TextAreaPx },
+    /// POSN_POSN names a mode, tab or header line, a divider or a scroll bar.
+    Window { x: WindowPx, y: WindowPx },
+}
+
+/// The two frame-space corners a window's posn payloads count from, kept in
+/// the publication's own units.
+///
+/// A publication may place a window at a fractional logical pixel (a
+/// fractional scale). Both directions of a posn compose in those units and
+/// round once, at the end: [`WindowPart::posn_coordinate`] rounds the
+/// difference `click - corner`, and [`PosnCoordinate::in_frame`] rounds the
+/// sum `payload + corner`. Rounding the two terms separately can move a
+/// payload by a pixel (20.4 - 10.5 is 10; 20 - 11 is 9).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PosnOrigins {
+    /// `WINDOW_LEFT_EDGE_X` / `WINDOW_TOP_EDGE_Y`.
+    outer: (f32, f32),
+    /// `window_box_left (w, TEXT_AREA)`, and `WINDOW_TOP_EDGE_Y` below the
+    /// tab and header lines.
+    text_body: (f32, f32),
+}
+
+impl PosnOrigins {
+    /// The corners of a window exactly as a publication wrote them.
+    pub fn from_points(
+        outer: PixelPoint<FrameLogicalSpace>,
+        text_body: PixelPoint<FrameLogicalSpace>,
+    ) -> Self {
+        Self {
+            outer: (outer.x.get(), outer.y.get()),
+            text_body: (text_body.x.get(), text_body.y.get()),
+        }
+    }
+
+    /// The corners of a window whose layout is integral, as `struct window`
+    /// holds them.
+    pub const fn from_integral(outer: (i64, i64), text_body: (i64, i64)) -> Self {
+        Self {
+            outer: (outer.0 as f32, outer.1 as f32),
+            text_body: (text_body.0 as f32, text_body.1 as f32),
+        }
+    }
+
+    /// The corners of a window as a publication published it.
+    pub fn from_regions(regions: &WindowRegions) -> Self {
+        Self::from_points(regions.outer.origin, regions.text_body.origin)
+    }
+
+    /// The outer corner in the publication's own units.
+    pub const fn outer(&self) -> (f32, f32) {
+        self.outer
+    }
+
+    /// The text body corner in the publication's own units.
+    pub const fn text_body(&self) -> (f32, f32) {
+        self.text_body
+    }
+
+    /// The text body corner rounded to whole frame pixels.
+    pub fn rounded_text_body(&self) -> (FramePx, FramePx) {
+        (
+            FramePx::round(self.text_body.0),
+            FramePx::round(self.text_body.1),
+        )
+    }
+}
+
+impl PosnCoordinate {
+    /// Raw `(X, Y)` payload written into a Lisp posn cell.
+    pub const fn xy(self) -> (i64, i64) {
+        match self {
+            Self::TextBody { x, y } => (x.get(), y.get()),
+            Self::MarginOrFringe { x, y } => (x.get(), y.get()),
+            Self::Window { x, y } => (x.get(), y.get()),
+        }
+    }
+
+    /// GNU `x_popup_menu_1` (src/menu.c:1239-1268): a text-area posn adds the
+    /// text body's corner, every other window posn the window's own, and it
+    /// adds one corner to both coordinates alike. This is the one conversion
+    /// from a posn payload to frame pixels. The sum is rounded once, as the
+    /// difference that produced the payload was.
+    pub fn in_frame(self, origins: PosnOrigins) -> (FramePx, FramePx) {
+        let (x, y) = self.xy();
+        let corner = match self {
+            // GNU's test is FIXNUMP (POSN_POSN) (src/menu.c:1252).
+            Self::TextBody { .. } => origins.text_body,
+            // GNU does not tell a margin or fringe payload from a chrome one
+            // (src/menu.c:1256-1259). A margin or fringe payload counts its Y
+            // from the text body's top, so its menu rises by the tab and
+            // header lines above the click. Measured on the linux-gtk3
+            // oracle: 34 px for a 17 px tab line over a 17 px header line.
+            Self::MarginOrFringe { .. } | Self::Window { .. } => origins.outer,
+        };
+        (
+            FramePx::round(x as f32 + corner.0),
+            FramePx::round(y as f32 + corner.1),
+        )
+    }
+}
+
+/// A window and a posn payload in one of its pixel spaces: what an event's
+/// posn and `((X Y) WINDOW)` both decode to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PosnAnchor {
+    window: WindowId,
+    coordinate: PosnCoordinate,
+}
+
+impl PosnAnchor {
+    pub const fn new(window: WindowId, coordinate: PosnCoordinate) -> Self {
+        Self { window, coordinate }
+    }
+
+    pub const fn window(self) -> WindowId {
+        self.window
+    }
+
+    pub const fn coordinate(self) -> PosnCoordinate {
+        self.coordinate
+    }
+}
+
 /// What `make_lispy_position` does with a coordinate once it is classified.
 ///
 /// The two arms are GNU's own and they are exclusive there: the chrome branch
@@ -6493,6 +6697,38 @@ impl WindowChromeLine {
 }
 
 impl WindowPart {
+    /// The posn payload `make_lispy_position` writes for a click on this part
+    /// at frame point `click` (src/keyboard.c:5878-5975). `click` and the
+    /// corners stay in the publication's own units; the difference is rounded
+    /// once, after it is composed, so a fractional-scale corner cannot move
+    /// the payload by a pixel.
+    pub fn posn_coordinate(self, click: (f32, f32), origins: PosnOrigins) -> PosnCoordinate {
+        let (x, y) = click;
+        let ((outer_x, outer_y), (body_x, body_y)) = (origins.outer, origins.text_body);
+        match self {
+            Self::Text => PosnCoordinate::TextBody {
+                x: FramePx::round(x - body_x).from_text_body(),
+                y: FramePx::round(y - body_y).from_text_body(),
+            },
+            Self::LeftMargin | Self::RightMargin | Self::LeftFringe | Self::RightFringe => {
+                PosnCoordinate::MarginOrFringe {
+                    x: FramePx::round(x - outer_x).from_window(),
+                    y: FramePx::round(y - body_y).from_text_body(),
+                }
+            }
+            Self::ModeLine
+            | Self::VerticalBorder
+            | Self::HeaderLine
+            | Self::TabLine
+            | Self::VerticalScrollBar
+            | Self::HorizontalScrollBar
+            | Self::RightDivider
+            | Self::BottomDivider => PosnCoordinate::Window {
+                x: FramePx::round(x - outer_x).from_window(),
+                y: FramePx::round(y - outer_y).from_window(),
+            },
+        }
+    }
     /// The chrome line this part is, if it is one.
     pub(crate) const fn chrome_line(self) -> Option<WindowChromeLine> {
         match self {
@@ -6650,6 +6886,19 @@ impl WindowPartGeometry {
     /// window-relative Y and a text-area-relative one.
     pub const fn top_chrome_height(self) -> i64 {
         self.tab_line_height + self.header_line_height
+    }
+
+    /// The corners a posn payload counts from, as `coordinates_in_window`
+    /// reads them (src/window.c:1348-1489). `struct window` holds integral
+    /// frame pixels, so these corners are exact.
+    pub const fn posn_origins(self) -> PosnOrigins {
+        PosnOrigins::from_integral(
+            (self.left_x, self.top_y),
+            (
+                self.left_x + self.text_area_left_offset,
+                self.top_y + self.top_chrome_height(),
+            ),
+        )
     }
 
     /// GNU `coordinates_in_window` (src/window.c:1348-1489). X and Y are
@@ -8894,7 +9143,33 @@ impl Frame {
                 (bounds, tab_h, header_h, mode_h, left_offset, body_width)
             }
         };
+        // GNU `coordinates_in_window` (src/window.c:1455-1489) classifies a
+        // margin from `WINDOW_LEFT_MARGIN_COLS (w) * FRAME_COLUMN_WIDTH`
+        // on every frame that has a window system. A published margin
+        // rectangle is the same extent; a window-system frame without one
+        // has no margins.
+        let margin_width = |columns: i64, published: Option<neomacs_display_protocol::Rect>| {
+            published
+                .map_or(0, |rect| rect.width.round().max(0.0) as i64)
+                .max(if self.effective_window_system().is_some() {
+                    columns.max(0) * self.char_width.max(1.0).round() as i64
+                } else {
+                    0
+                })
+        };
         let terminal = self.effective_window_system().is_none();
+        let left_margin = if terminal {
+            text_area_left_offset
+        } else {
+            margin_width(
+                snapshot.map_or(0, |snapshot| snapshot.regions.left_margin_columns),
+                snapshot.and_then(|snapshot| snapshot.regions.left_margin),
+            )
+        };
+        let right_margin = margin_width(
+            snapshot.map_or(0, |snapshot| snapshot.regions.right_margin_columns),
+            snapshot.and_then(|snapshot| snapshot.regions.right_margin),
+        );
         Some(WindowPartGeometry::new(
             bounds,
             tab_line_height,
@@ -8902,8 +9177,8 @@ impl Frame {
             mode_line_height,
             text_area_left_offset,
             text_area_width,
-            if terminal { text_area_left_offset } else { 0 },
-            0,
+            left_margin,
+            right_margin,
             self.char_width.max(1.0).round() as i64,
             bounds.right().round() as i64 >= self.width as i64,
         ))

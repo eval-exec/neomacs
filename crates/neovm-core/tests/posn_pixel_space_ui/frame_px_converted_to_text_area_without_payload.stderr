@@ -1,0 +1,10 @@
+error[E0624]: method `from_text_body` is private
+ --> tests/posn_pixel_space_ui/frame_px_converted_to_text_area_without_payload.rs:7:35
+  |
+7 |     let _y = FramePx::round(14.5).from_text_body();
+  |                                   ^^^^^^^^^^^^^^ private method
+  |
+ ::: $WORKSPACE/crates/neovm-eval/src/emacs_core/runtime/eval/data/window_state.rs
+  |
+  |     pub(crate) const fn from_text_body(self) -> TextAreaPx {
+  |     ------------------------------------------------------ private method defined here

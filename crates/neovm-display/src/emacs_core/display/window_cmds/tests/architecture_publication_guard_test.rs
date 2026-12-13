@@ -269,6 +269,24 @@ const ALLOWED: &[Allowed] = &[
         &["text_body_origin_in_window"],
         &["regions"],
     ),
+    // x_popup_menu_1 needs the publication the posn was written against; a
+    // window the frame has not published yet falls back to the geometry
+    // `coordinates_in_window` reads (src/window.c:1455-1462).
+    item(
+        "emacs_core::display",
+        "PopupPosition",
+        &["frame_point"],
+        &["redisplay_snapshot"],
+    ),
+    // The posn producer composes a payload from both corners of this
+    // publication geometry and rounds once (make_lispy_position,
+    // src/keyboard.c:5878-5975).
+    item(
+        "window::geometry",
+        "SnapshotWindowGeometry<a>",
+        &["posn_origins"],
+        &["regions"],
+    ),
 ];
 
 #[test]
