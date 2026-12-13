@@ -2524,7 +2524,10 @@ impl LayoutEngine {
                 result.map(|resolution| Some((resolution, Vec::new()))),
             );
         }
-        if let Err(flow) = evaluator.maybe_quit() {
+        if let Err(flow) = evaluator
+            .maybe_quit(&neovm_core::emacs_core::eval::RootedScope::current())
+            .and_then(neovm_core::emacs_core::eval::QuitOutcome::into_result)
+        {
             return RedisplayImageWait::Interrupt(flow);
         }
         match probe {
@@ -2552,7 +2555,10 @@ impl LayoutEngine {
                     neovm_core::emacs_core::image_catalog::ImageSyncResolution::TimedOut { .. },
                     _,
                 ))) if !frame_budget.is_zero() => {
-                    if let Err(flow) = evaluator.maybe_quit() {
+                    if let Err(flow) = evaluator
+                        .maybe_quit(&neovm_core::emacs_core::eval::RootedScope::current())
+                        .and_then(neovm_core::emacs_core::eval::QuitOutcome::into_result)
+                    {
                         return RedisplayImageWait::Interrupt(flow);
                     }
                 }
