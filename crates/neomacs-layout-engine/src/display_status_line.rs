@@ -1759,8 +1759,21 @@ impl<'state, 'services, 'face> WindowChromeRowsRenderState<'state, 'services, 'f
                 pending_sync_images: Some(queue),
                 ..
             } => queue.len(),
-            _ => 0,
+            WindowChromeEvalMode::Converging { .. }
+            | WindowChromeEvalMode::ReplayOrCapture { .. }
+            | WindowChromeEvalMode::ExhaustionSnapshot { .. } => 0,
         }
+    }
+
+    /// The protocol identity of a chrome row's raw Emacs window id.
+    ///
+    /// Emacs hands out window ids from a monotonic positive counter, so the
+    /// protocol's `i64` carrier holds the same value; this is the one named
+    /// conversion, not an `as` cast at each key construction.
+    fn chrome_window_identity(window_id: u64) -> neomacs_display_protocol::types::DisplayWindowId {
+        neomacs_display_protocol::types::DisplayWindowId::new(
+            i64::try_from(window_id).expect("Emacs window ids fit i64"),
+        )
     }
 
     /// Whether this converging row can still be rooted for an image retry.
@@ -1774,10 +1787,7 @@ impl<'state, 'services, 'face> WindowChromeRowsRenderState<'state, 'services, 'f
         else {
             return false;
         };
-        let key = (
-            neomacs_display_protocol::types::DisplayWindowId::new(window_id as i64),
-            kind,
-        );
+        let key = (Self::chrome_window_identity(window_id), kind);
         captured.get(&key).is_none()
     }
 
@@ -1803,15 +1813,13 @@ impl<'state, 'services, 'face> WindowChromeRowsRenderState<'state, 'services, 'f
                 }
                 *count_capture
             }
-            _ => return,
+            WindowChromeEvalMode::ReplayOrCapture { .. }
+            | WindowChromeEvalMode::ExhaustionSnapshot { .. } => return,
         };
         if self.evaluator.has_mode_line_display_flow() {
             return;
         }
-        let key = (
-            neomacs_display_protocol::types::DisplayWindowId::new(window_id as i64),
-            kind,
-        );
+        let key = (Self::chrome_window_identity(window_id), kind);
         let retainer = self.evaluator.owned_root_retainer();
         let WindowChromeEvalMode::Converging {
             captured: Some(captured),
