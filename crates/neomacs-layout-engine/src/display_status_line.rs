@@ -1316,6 +1316,7 @@ impl<'face> WindowChromeDisplayRowRequest<'face> {
         .with_tty_glyphless_char_display(self.tty_glyphless_char_display)
     }
 
+    #[cfg(test)]
     fn into_render_request(
         self,
         face_ids: &mut FrameFaceAttempt,
@@ -1329,9 +1330,9 @@ impl<'face> WindowChromeDisplayRowRequest<'face> {
             .map(|(request, _formatted)| request)
     }
 
-    /// Like [`Self::into_render_request`], and also returns the formatted
-    /// chrome so the caller can root it when glyph production queued an image.
-    /// Moving it is not a clone: an image-free row drops it.
+    /// Build the render request and return the formatted chrome so the caller
+    /// can root it when glyph production queued an image. Moving it is not a
+    /// clone: an image-free row drops it.
     fn into_render_request_keeping_format(
         self,
         face_ids: &mut FrameFaceAttempt,

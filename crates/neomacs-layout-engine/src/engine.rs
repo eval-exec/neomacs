@@ -131,8 +131,8 @@ use crate::viewport_resolution::{
     ForwardViewportMeasurement, ModifiedBeforeStartGate, ViewportDecision,
 };
 use crate::window_layout::{
-    ResolvePass, SizedChromeMetrics, UnsizableImage, WindowChromeMetrics, WindowDividerLayout,
-    WindowLayoutBox, WindowLayoutOutcome,
+    PendingImageSettlement, ResolvePass, SizedChromeMetrics, UnsizableImage, WindowChromeMetrics,
+    WindowDividerLayout, WindowLayoutBox, WindowLayoutOutcome,
 };
 use neomacs_display_protocol::frame_chrome::{
     ChromeBandRequest, FrameChromeContent, FrameChromeKind as ProtocolFrameChromeKind,
@@ -297,37 +297,35 @@ pub enum FrameLayoutAttempt {
 
 /// Chrome metrics already accepted by a publication.
 ///
-/// The inner map is private and the only mutation is [`Self::insert`], which
-/// takes the typed [`SizedChromeMetrics`]. Raw `WindowChromeMetrics` therefore
-/// cannot be inserted anywhere by name; a walk's measured chrome reaches this
-/// map only through `publish`/`accepted`.
+/// The inner map is private, stores only sealed [`SizedChromeMetrics`], and
+/// the only mutation is [`Self::insert`]. Raw `WindowChromeMetrics` therefore
+/// cannot be admitted anywhere by name; a walk's measured chrome reaches this
+/// map only through `window_layout`'s private `publish`/`exhaustion` seam.
 #[derive(Clone, Default, PartialEq)]
-struct AcceptedWindowChromeMetrics(rustc_hash::FxHashMap<DisplayWindowId, WindowChromeMetrics>);
+struct AcceptedWindowChromeMetrics(rustc_hash::FxHashMap<DisplayWindowId, SizedChromeMetrics>);
 
 impl AcceptedWindowChromeMetrics {
     fn insert(&mut self, window: DisplayWindowId, chrome: SizedChromeMetrics) {
-        self.0.insert(window, chrome.metrics());
+        self.0.insert(window, chrome);
     }
 
-    fn get(&self, window: &DisplayWindowId) -> Option<&WindowChromeMetrics> {
-        self.0.get(window)
+    fn get(&self, window: &DisplayWindowId) -> Option<SizedChromeMetrics> {
+        self.0.get(window).copied()
     }
 
-    fn as_map(&self) -> &rustc_hash::FxHashMap<DisplayWindowId, WindowChromeMetrics> {
-        &self.0
+    fn retain_windows(&self, windows: impl IntoIterator<Item = DisplayWindowId>) -> Self {
+        let map = windows
+            .into_iter()
+            .filter_map(|window| self.0.get(&window).copied().map(|chrome| (window, chrome)))
+            .collect();
+        Self(map)
     }
 
     fn clear(&mut self) {
         self.0.clear();
     }
 
-    /// Load the map from retained state that a previous publication sealed.
-    /// The values were typed when they were inserted; this is the parking and
-    /// renewal path, not an admission path.
-    fn from_retained(map: rustc_hash::FxHashMap<DisplayWindowId, WindowChromeMetrics>) -> Self {
-        Self(map)
-    }
-
+    #[cfg(test)]
     fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
@@ -904,7 +902,8 @@ fn collect_live_window_layout_inputs(
     window_path: &WindowTreePath,
     default_font_ascent: Option<f32>,
     font_sizing: FontSizing,
-    accepted_chrome: &rustc_hash::FxHashMap<DisplayWindowId, WindowChromeMetrics>,
+    accepted_chrome: &AcceptedWindowChromeMetrics,
+    position_chrome: Option<position_chrome::PositionChromeMetrics>,
     purpose: WindowLayoutWalkPurpose,
     gui_distant_cache: &std::sync::Arc<crate::neovm_bridge::GuiDistantPaintCache>,
     pending_sync_images: Option<&crate::types::PendingSyncImageQueue>,
@@ -987,7 +986,16 @@ fn collect_live_window_layout_inputs(
             super::neovm_bridge::divider_corner_at_path(live_frame, window_path)?,
         )
     };
-    if let Some(metrics) = accepted_chrome.get(&DisplayWindowId::new(window.window_id)) {
+    let display_wid = DisplayWindowId::new(window.window_id);
+    if let Some(metrics) = position_chrome
+        .filter(|chrome| chrome.display_window() == display_wid)
+        .map(position_chrome::PositionChromeMetrics::metrics)
+        .or_else(|| {
+            accepted_chrome
+                .get(&display_wid)
+                .map(SizedChromeMetrics::metrics)
+        })
+    {
         metrics.seed_params(&mut window);
     }
     let source = match window_input_ownership::mode() {
@@ -1805,10 +1813,10 @@ struct RedisplayLispLedger {
     /// may include them only because the receipt names the placeholder.
     unsizable_sync_images:
         rustc_hash::FxHashMap<neomacs_display_protocol::ImageLoadToken, UnsizableImage>,
-    /// True while this frame or synchronous query still has an image-resolve
+    /// Whether this frame or synchronous query still has an image-resolve
     /// retry left. A walk that records an unattempted `Pending` image is
-    /// discarded and retried after host resolution.
-    query_pass_allows_sync_image_retry: bool,
+    /// discarded and retried after host resolution while `RetryAllowed`.
+    sync_image_resolve_pass: ResolvePass,
 }
 
 /// A rejected body-source projection cannot retain its speculative end.
@@ -1824,24 +1832,38 @@ fn reject_changed_cursor_sources(
 }
 
 impl RedisplayLispLedger {
-    /// Every queued load is decoded or carries a typed receipt.
+    /// Whether every queued load is decoded or carries a typed receipt.
     ///
-    /// This is the ONE settled-queue predicate: [`SizedChromeMetrics::publish`]
+    /// This is the ONE settled-queue predicate: `SizedChromeMetrics::publish`
     /// and [`Self::query_pass_will_retry_for_pending_images`] both derive from
     /// it, so the gate that skips the post-walk passes and the gate that
     /// admits the height cannot disagree.
-    fn pending_images_settled(&self, pending: &crate::types::PendingSyncImageQueue) -> bool {
-        pending.load_tokens().into_iter().all(|load| {
+    fn pending_image_settlement(
+        &self,
+        pending: &crate::types::PendingSyncImageQueue,
+    ) -> PendingImageSettlement {
+        let all_settled = pending.load_tokens().into_iter().all(|load| {
             self.resolved_sync_images.contains(&load)
                 || self.unsizable_sync_images.contains_key(&load)
-        })
+        });
+        if all_settled {
+            PendingImageSettlement::Settled
+        } else {
+            PendingImageSettlement::Unsettled
+        }
     }
 
     fn query_pass_will_retry_for_pending_images(
         &self,
         pending: &crate::types::PendingSyncImageQueue,
     ) -> bool {
-        self.query_pass_allows_sync_image_retry && !self.pending_images_settled(pending)
+        matches!(
+            (
+                self.sync_image_resolve_pass,
+                self.pending_image_settlement(pending)
+            ),
+            (ResolvePass::RetryAllowed, PendingImageSettlement::Unsettled)
+        )
     }
 
     fn publication_for_site(
@@ -2523,7 +2545,7 @@ impl LayoutEngine {
     ) -> PendingImageDecodeRetry {
         if !matches!(purpose, LayoutPurpose::Redisplay | LayoutPurpose::Snapshot)
             || attempt_mode != FrameAttemptMode::Converging
-            || !lisp_ledger.query_pass_allows_sync_image_retry
+            || lisp_ledger.sync_image_resolve_pass != ResolvePass::RetryAllowed
         {
             return PendingImageDecodeRetry::NotNeeded;
         }
@@ -3738,12 +3760,8 @@ impl LayoutEngine {
                 .expect("local RedisplayLispLedger initialized when external is None"),
         };
         let mut window_chrome_metrics = self.retained_window_chrome_metrics.clone();
-        if let Some(measured) = position_chrome {
-            window_chrome_metrics.insert(
-                measured.display_window(),
-                SizedChromeMetrics::accepted(measured.metrics()),
-            );
-        }
+        let position_chrome_override =
+            position_chrome.map(position_chrome::MeasuredPositionChrome::position_metrics);
         // GNU retires every realized face when `face_change` is set
         // (`free_realized_faces`, src/xfaces.c:4889-4954, driven by
         // `face_change_count`, src/xfaces.c:3098-3105). Do the same at the
@@ -3836,9 +3854,10 @@ impl LayoutEngine {
                 // Record only the loads this attempt walks. Tokens already
                 // handed to `image_host_resolve_sync` stay on the ledger.
                 self.pending_sync_images.clear();
-                lisp_ledger.query_pass_allows_sync_image_retry =
-                    usize::from(lisp_ledger.sync_image_resolve_passes) + 1
-                        < MAX_SYNC_IMAGE_RESOLVE_PASSES;
+                lisp_ledger.sync_image_resolve_pass = ResolvePass::for_completed_passes(
+                    usize::from(lisp_ledger.sync_image_resolve_passes),
+                    MAX_SYNC_IMAGE_RESOLVE_PASSES,
+                );
             }
             let chrome_remeasured = std::mem::take(&mut chrome_remeasured_next_round);
             // Re-entering this loop means the preceding physical frame walk
@@ -4072,7 +4091,8 @@ impl LayoutEngine {
                     path,
                     default_metrics.map(|metrics| metrics.ascent),
                     self.font_sizing,
-                    window_chrome_metrics.as_map(),
+                    &window_chrome_metrics,
+                    position_chrome_override,
                     layout_walk_purpose,
                     face_resolver.gui_distant_cache(),
                     Some(&self.pending_sync_images),
@@ -4142,8 +4162,15 @@ impl LayoutEngine {
             // row is new.  Apply the same single authority before cache
             // classification, body allocation, and chrome shaping.
             for params in &mut window_params_list {
-                if let Some(metrics) =
-                    window_chrome_metrics.get(&DisplayWindowId::new(params.window_id))
+                let display_wid = DisplayWindowId::new(params.window_id);
+                if let Some(metrics) = position_chrome_override
+                    .filter(|chrome| chrome.display_window() == display_wid)
+                    .map(position_chrome::PositionChromeMetrics::metrics)
+                    .or_else(|| {
+                        window_chrome_metrics
+                            .get(&display_wid)
+                            .map(SizedChromeMetrics::metrics)
+                    })
                 {
                     metrics.seed_params(params);
                 }
@@ -4515,10 +4542,11 @@ impl LayoutEngine {
                         .get(buf_id)
                         .is_some_and(|buffer| buffer.is_modified() == prev.chrome_modified_flag)
                     && RetainedWindowKey::gnu_no_redisplay_eligible(&prev.key, key)
-                    && let Some(skip) = prev.gnu_no_redisplay_skip()
+                    && let Some(retained_chrome) = self.retained_window_chrome_metrics.get(&wid)
+                    && let Some(skip) = prev.gnu_no_redisplay_skip(retained_chrome)
                     && WindowLayoutBox::resolve(
                         params,
-                        skip.retained_chrome_metrics,
+                        skip.retained_chrome_metrics.metrics(),
                         WindowDividerLayout::resolve(params, &frame_params, *window_geometry),
                     )
                     .regions()
@@ -4981,7 +5009,8 @@ impl LayoutEngine {
                             window_path,
                             default_metrics.map(|metrics| metrics.ascent),
                             self.font_sizing,
-                            window_chrome_metrics.as_map(),
+                            &window_chrome_metrics,
+                            position_chrome_override,
                             layout_walk_purpose,
                             face_resolver.gui_distant_cache(),
                             Some(&self.pending_sync_images),
@@ -5069,9 +5098,10 @@ impl LayoutEngine {
                 };
                 if let Some(skip) = plan.gnu_skip.take() {
                     let live_buf_id = neovm_core::buffer::BufferId(live_inputs.window.buffer_id);
+                    let retained_chrome = skip.retained_chrome_metrics.metrics();
                     let retained_layout_box = WindowLayoutBox::resolve(
                         &live_inputs.window,
-                        skip.retained_chrome_metrics,
+                        retained_chrome,
                         WindowDividerLayout::resolve(
                             &live_inputs.window,
                             &live_inputs.frame,
@@ -5093,12 +5123,9 @@ impl LayoutEngine {
                         && retained_layout_box.regions() == skip.display_snapshot.regions;
                     if skip_still_valid {
                         let mut retained_params = live_inputs.window.clone();
-                        retained_params.tab_line_height =
-                            skip.retained_chrome_metrics.tab_line_height;
-                        retained_params.header_line_height =
-                            skip.retained_chrome_metrics.header_line_height;
-                        retained_params.mode_line_height =
-                            skip.retained_chrome_metrics.mode_line_height;
+                        retained_params.tab_line_height = retained_chrome.tab_line_height;
+                        retained_params.header_line_height = retained_chrome.header_line_height;
+                        retained_params.mode_line_height = retained_chrome.mode_line_height;
                         let wid = DisplayWindowId::new(retained_params.window_id);
                         face_resolver.set_current_window_id(Some(window_id.0));
                         let (effective_default_face, line_number_field) = {
@@ -5266,10 +5293,7 @@ impl LayoutEngine {
                             ));
                         self.cursor_only_window_ids.insert(wid);
                         self.gnu_skipped_window_ids.insert(wid);
-                        window_chrome_metrics.insert(
-                            wid,
-                            SizedChromeMetrics::accepted(retained_layout_box.chrome()),
-                        );
+                        window_chrome_metrics.insert(wid, skip.retained_chrome_metrics);
                         retained_keys[window_index] = (wid, skip.retained_key);
                         if let Some(snapshot) = self
                             .window_snapshots
@@ -5632,7 +5656,8 @@ impl LayoutEngine {
                                 window_path,
                                 default_metrics.map(|metrics| metrics.ascent),
                                 self.font_sizing,
-                                window_chrome_metrics.as_map(),
+                                &window_chrome_metrics,
+                                position_chrome_override,
                                 layout_walk_purpose,
                                 face_resolver.gui_distant_cache(),
                                 Some(&self.pending_sync_images),
@@ -5728,7 +5753,8 @@ impl LayoutEngine {
                                     window_path,
                                     default_metrics.map(|metrics| metrics.ascent),
                                     self.font_sizing,
-                                    window_chrome_metrics.as_map(),
+                                    &window_chrome_metrics,
+                                    position_chrome_override,
                                     layout_walk_purpose,
                                     face_resolver.gui_distant_cache(),
                                     Some(&self.pending_sync_images),
@@ -5831,7 +5857,8 @@ impl LayoutEngine {
                                 window_path,
                                 default_metrics.map(|metrics| metrics.ascent),
                                 self.font_sizing,
-                                window_chrome_metrics.as_map(),
+                                &window_chrome_metrics,
+                                position_chrome_override,
                                 layout_walk_purpose,
                                 face_resolver.gui_distant_cache(),
                                 Some(&self.pending_sync_images),
@@ -5896,7 +5923,8 @@ impl LayoutEngine {
                                 window_path,
                                 default_metrics.map(|metrics| metrics.ascent),
                                 self.font_sizing,
-                                window_chrome_metrics.as_map(),
+                                &window_chrome_metrics,
+                                position_chrome_override,
                                 layout_walk_purpose,
                                 face_resolver.gui_distant_cache(),
                                 Some(&self.pending_sync_images),
@@ -6059,7 +6087,7 @@ impl LayoutEngine {
                         let request = FrameRelayoutRequest::WindowChrome {
                             window_id: DisplayWindowId::new(params.window_id),
                             assumed,
-                            measured,
+                            measured: measured.metrics(),
                         };
                         match self.decide_frame_relayout(
                             &mut layout_coordinator,
@@ -6072,19 +6100,15 @@ impl LayoutEngine {
                             request,
                         ) {
                             RelayoutDecision::Retry => {
-                                window_chrome_metrics.insert(
-                                    DisplayWindowId::new(params.window_id),
-                                    SizedChromeMetrics::accepted(measured),
-                                );
+                                window_chrome_metrics
+                                    .insert(DisplayWindowId::new(params.window_id), measured);
                                 chrome_remeasured_next_round
                                     .insert(DisplayWindowId::new(params.window_id));
                                 continue 'frame_layout;
                             }
                             RelayoutDecision::EnterExhaustionSnapshot => {
-                                window_chrome_metrics.insert(
-                                    DisplayWindowId::new(params.window_id),
-                                    SizedChromeMetrics::accepted(measured),
-                                );
+                                window_chrome_metrics
+                                    .insert(DisplayWindowId::new(params.window_id), measured);
                                 attempt_mode = FrameAttemptMode::ExhaustionSnapshot;
                                 continue 'frame_layout;
                             }
@@ -6591,17 +6615,10 @@ impl LayoutEngine {
                 });
             }
 
-            let accepted_window_chrome_metrics = AcceptedWindowChromeMetrics::from_retained(
+            let accepted_window_chrome_metrics = window_chrome_metrics.retain_windows(
                 window_params_list
                     .iter()
-                    .filter_map(|params| {
-                        let window = DisplayWindowId::new(params.window_id);
-                        window_chrome_metrics
-                            .get(&window)
-                            .copied()
-                            .map(|metrics| (window, metrics))
-                    })
-                    .collect(),
+                    .map(|params| DisplayWindowId::new(params.window_id)),
             );
             // Frame chrome (menu / tool / tab bar) is not a window, so no
             // `(:window …)` `:filtered` predicate may match here. Clear the
@@ -8115,8 +8132,8 @@ impl LayoutEngine {
         let (query, mut collections, lifetime, pending_survived) = {
             let mut pass = 0usize;
             loop {
-                query_lisp_ledger.query_pass_allows_sync_image_retry =
-                    pass + 1 < MAX_SYNC_IMAGE_RESOLVE_PASSES;
+                query_lisp_ledger.sync_image_resolve_pass =
+                    ResolvePass::for_completed_passes(pass, MAX_SYNC_IMAGE_RESOLVE_PASSES);
                 self.pending_sync_images.clear();
                 self.query_body_cache_state = QueryBodyCacheState::Produced;
                 self.query_restart_rows.clear();
@@ -10579,7 +10596,8 @@ impl LayoutEngine {
             FrameAttemptMode::Converging => {
                 let count_capture = capture_chrome_for_exhaustion;
                 crate::display_status_line::WindowChromeEvalMode::Converging {
-                    captured: (count_capture || lisp_ledger.query_pass_allows_sync_image_retry)
+                    captured: (count_capture
+                        || lisp_ledger.sync_image_resolve_pass == ResolvePass::RetryAllowed)
                         .then_some(&mut lisp_ledger.captured_chrome_outputs),
                     count_capture,
                     pending_sync_images: Some(&self.pending_sync_images),
@@ -11271,20 +11289,14 @@ impl LayoutEngine {
                 if let Some(attempt) = window_end_attempt.take() {
                     evaluator.reject_redisplay_window_end_attempt(attempt);
                 }
-                if lisp_ledger.query_pass_will_retry_for_pending_images(&self.pending_sync_images) {
-                    return LeafLayoutAttempt::Completed {
-                        outcome: WindowLayoutOutcome::ProvisionalImageExtent,
-                        window_end_attempt: None,
-                        snapshot: window_snapshot,
-                        produced_key: None,
-                        reused_body_face_ids: None,
-                    };
-                }
+                let outcome = WindowLayoutOutcome::from_empty_body_measurement(
+                    layout_box.chrome(),
+                    measured,
+                    lisp_ledger.sync_image_resolve_pass,
+                    lisp_ledger.pending_image_settlement(&self.pending_sync_images),
+                );
                 return LeafLayoutAttempt::Completed {
-                    outcome: WindowLayoutOutcome::NeedsRelayout {
-                        assumed: layout_box.chrome(),
-                        measured,
-                    },
+                    outcome,
                     window_end_attempt: None,
                     snapshot: window_snapshot,
                     produced_key: None,
@@ -11696,35 +11708,20 @@ impl LayoutEngine {
             .map(WindowChromeMetrics::from_snapshot)
             .unwrap_or(assumed);
         let outcome = if attempt_mode == FrameAttemptMode::ExhaustionSnapshot {
-            WindowLayoutOutcome::Stable {
-                layout_box: *layout_box,
-                effective_default_face,
-                chrome: SizedChromeMetrics::exhaustion(layout_box.chrome()),
-            }
+            WindowLayoutOutcome::exhaustion(*layout_box, effective_default_face)
         } else {
             // The chrome metrics are publishable only when every image this
             // walk measured is decoded, or the frame is at its resolve pass
-            // cap. `publish` is the one place that decision is made; the
-            // gates above read the same predicate, so a walk that skipped
-            // them can never publish a placeholder height.
-            let pass = if lisp_ledger.query_pass_allows_sync_image_retry {
-                ResolvePass::RetryAllowed
-            } else {
-                ResolvePass::Final
-            };
-            match SizedChromeMetrics::publish(
-                layout_box.chrome(),
-                pass,
-                lisp_ledger.pending_images_settled(&self.pending_sync_images),
-            ) {
-                Some(chrome) => WindowLayoutOutcome::from_measurement(
-                    *layout_box,
-                    measured,
-                    effective_default_face,
-                    chrome,
-                ),
-                None => WindowLayoutOutcome::ProvisionalImageExtent,
-            }
+            // cap. `window_layout`'s private `publish` is the one place that
+            // decision is made; the gates above read the same predicate, so a
+            // walk that skipped them can never publish a placeholder height.
+            WindowLayoutOutcome::from_walk_measurement(
+                *layout_box,
+                measured,
+                effective_default_face,
+                lisp_ledger.sync_image_resolve_pass,
+                lisp_ledger.pending_image_settlement(&self.pending_sync_images),
+            )
         };
         if matches!(
             outcome,
