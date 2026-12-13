@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! Cargo feature hygiene (LEAD 03:5xZ, peer suggestion 03:5xZ): no crate
 //! may depend on a sibling `neovm-*` crate with default features enabled.
 //! Every intra-workspace `neovm-*` dependency — normal, dev and build,

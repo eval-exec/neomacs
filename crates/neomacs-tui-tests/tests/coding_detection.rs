@@ -1,5 +1,8 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! Language/coding preferences govern real terminal file opening and saving.
 #![cfg(unix)]
+
 use neomacs_tui_tests::{TuiLaunch, TuiSession, TuiTempDirectory, TuiTerminalConfig};
 use std::{fs, path::Path, time::Duration};
 

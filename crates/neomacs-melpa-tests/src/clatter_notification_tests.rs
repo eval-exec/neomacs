@@ -1,3 +1,7 @@
+#![expect(
+    clippy::disallowed_methods,
+    reason = "test-support harness stimulus: fixtures, logs, and scratch trees this test-only crate creates; not a published artifact."
+)]
 //! Real Clatter process filters deliver notifications over an isolated D-Bus.
 
 use crate::{EmacsRuntime, PreparedPackageSet};

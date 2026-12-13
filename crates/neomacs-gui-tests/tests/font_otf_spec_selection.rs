@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! #785: `:otf` font-spec selection and rendering, with the attested oracle.
 //!
 //! Linux Fontconfig/X11 coverage. The Fontconfig catalog is pinned to the

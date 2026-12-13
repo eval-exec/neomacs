@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 use super::*;
 use crate::emacs_core::bytecode::ByteCodeFunctionExt;
 use crate::emacs_core::bytecode::value_api::TaggedValueBytecodeExt;

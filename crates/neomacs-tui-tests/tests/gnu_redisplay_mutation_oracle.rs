@@ -1,3 +1,4 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 #![cfg(unix)]
 //! Source-backed mutation owners, refreshed against live GNU31.1 per test.
 //! Only object identity is normalized; hook sequence/context, pre arguments,

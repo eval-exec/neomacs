@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! Pinned font catalog for the desktop-font suites.
 //!
 //! The desktop-font fixtures capture pixel grids from the Linux GUI CI job's

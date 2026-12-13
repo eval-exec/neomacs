@@ -1,3 +1,4 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 #![cfg(target_os = "linux")]
 //! GNU oracle coverage for `read-symbol-shorthands` in `eval-buffer` and
 //! `eval-region` on a graphical frame.

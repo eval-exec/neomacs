@@ -1,5 +1,5 @@
 #![cfg(target_os = "linux")]
-
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 use neomacs_gui_tests::{DisplayHarness, GuiBackend, StabilityHold};
 use std::{
     fs,

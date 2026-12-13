@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! AOT entry credit, cached-call reach and replacement publication (P4.2 A5).
 #![cfg(target_os = "linux")]
 

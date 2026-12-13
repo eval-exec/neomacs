@@ -1,3 +1,4 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 use super::*;
 
 #[test]
@@ -509,7 +510,12 @@ fn generation_owner_rejects_consumer_publication_alias_and_dangling_alias() {
     )
     .unwrap();
     let alias = directory.path().join("publication-alias");
-    std::os::unix::fs::symlink(paths.generation_target(), &alias).unwrap();
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "test stimulus: the alias symlink is the condition under test; it is created in a fresh tempdir, not published."
+    )]
+    let created = std::os::unix::fs::symlink(paths.generation_target(), &alias);
+    created.unwrap();
     options.bin_dir = alias.join("release-pgo");
     assert!(owner.validate_generation(&paths, &options).is_err());
     fs::create_dir(paths.generation_target()).unwrap();

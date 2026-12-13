@@ -1,3 +1,4 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 #![cfg(target_os = "linux")]
 //! GNU Emacs 31.1 GUI oracle for motion/position snapshot admission across
 //! point-dependent and Lisp-dependent display classes (`(when ...)` display

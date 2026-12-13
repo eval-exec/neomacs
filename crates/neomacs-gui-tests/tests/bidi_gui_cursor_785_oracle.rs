@@ -1,3 +1,4 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 #![cfg(target_os = "linux")]
 //! GNU oracle for the GUI cursor's x position on right-to-left rows (issue
 //! #785 follow-up N-gui-rtl-cursor).

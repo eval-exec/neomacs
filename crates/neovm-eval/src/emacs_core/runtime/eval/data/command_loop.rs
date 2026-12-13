@@ -526,8 +526,13 @@ impl KBoard {
     ///   if (! dribble) report_file_error ("Opening dribble", file);
     ///
     /// Keyboard audit Finding 11.
+
     pub fn open_dribble_file(&mut self, path: &std::path::Path) -> std::io::Result<()> {
         self.close_dribble_file();
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "Emacs dribble file the user asked for; GNU file primitive, not the artifact seam."
+        )]
         let file = std::fs::OpenOptions::new()
             .create(true)
             .write(true)

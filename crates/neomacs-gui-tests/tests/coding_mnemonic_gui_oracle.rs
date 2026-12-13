@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! Full-range coding mnemonics through the real graphical mode-line formatter.
 //!
 //! GNU 31.1 a360712c9d: coding.c:11005-11011,11531-11538 retains the

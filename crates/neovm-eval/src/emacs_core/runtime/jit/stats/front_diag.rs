@@ -272,6 +272,7 @@ fn render(b: &Buffer, out: &mut impl Write) -> io::Result<()> {
 
 /// Explicit final-report flush; caller must be outside the timed workload/active compile.
 /// Each independent mutator flushes its own buffer. No reporting knobs are enabled.
+
 pub(crate) fn flush_at_exit() {
     let Some(path) = path() else {
         return;
@@ -279,10 +280,7 @@ pub(crate) fn flush_at_exit() {
     let _writer = FLUSH_LOCK.lock().unwrap_or_else(|p| p.into_inner());
     BUFFER.with(|buffer| {
         let b = buffer.borrow();
-        let result = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(path)
+        let result = neomacs_atomic_publish::open_diagnostic_log(path)
             .and_then(|mut file| render(&b, &mut file));
         if let Err(error) = result {
             tracing::warn!(target: "neovm_jit", %error, "NEOVM_JIT_FRONT_DIAGNOSTIC incomplete");

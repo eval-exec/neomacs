@@ -98,6 +98,7 @@ impl DoomEnvironment {
 
     /// Bootstrap the fixture with GNU Emacs and seal it.  Safe to re-run:
     /// an already-sealed fixture for the pinned revision is reused.
+
     pub fn materialize(source: DoomSource) -> Result<Self, String> {
         let spec = DoomSpec::load()?;
         let root = common::fixture_root("doom", &spec.revision);
@@ -157,6 +158,10 @@ impl DoomEnvironment {
             fs::create_dir_all(&versions_dir)
                 .map_err(|error| format!("create {}: {error}", versions_dir.display()))?;
             let lockfile = versions_dir.join("default.el");
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "Doom fixture content written into a new tree before seal. The seal records use write_atomically."
+            )]
             fs::write(
                 &lockfile,
                 super::package_state::format_straight_lockfile(&spec.straight_pins),
@@ -204,6 +209,10 @@ impl DoomEnvironment {
         // INVENTORY covers the record itself, and this is the only honest
         // moment to observe what the bootstrap actually produced.
         let packages = super::package_state::PackageStateIdentity::from_fixture(&root)?;
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "Doom fixture content written into a new tree before seal. The seal records use write_atomically."
+        )]
         fs::write(root.join(common::PACKAGES_FILE), packages.to_record())
             .map_err(|error| format!("write {}: {error}", common::PACKAGES_FILE))?;
         common::manifest_and_seal(&root, "doom", &source_note)?;

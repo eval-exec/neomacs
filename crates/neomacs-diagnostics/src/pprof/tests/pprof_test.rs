@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 use crate::pprof::folded_to_pprof;
 
 fn contains(haystack: &[u8], needle: &[u8]) -> bool {

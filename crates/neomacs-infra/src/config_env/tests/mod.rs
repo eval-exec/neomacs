@@ -1,3 +1,4 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 //! Synthetic-fixture tests for the seal/inventory contract: the
 //! materialization tail exercised on a hand-built root, no bootstrap
 //! needed.

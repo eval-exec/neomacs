@@ -1,3 +1,4 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 #![cfg(unix)]
 //! GNU oracle for WHEN redisplay evaluates the mode line (P3.5 C9/E1).
 //!

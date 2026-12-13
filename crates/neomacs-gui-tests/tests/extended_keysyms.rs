@@ -1,3 +1,4 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 //! #398: real compositor/X11 key events must dispatch GNU-compatible bindings.
 //! Requires Xvfb, xdotool and xkbcomp; Wayland also needs Sway and wtype.
 #![cfg(target_os = "linux")]

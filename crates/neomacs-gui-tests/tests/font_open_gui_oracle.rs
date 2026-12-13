@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! GNU `open-font' contract, checked against the attested oracle.
 //!
 //! Both engines open the same pinned DejaVu Sans Mono entity on the same

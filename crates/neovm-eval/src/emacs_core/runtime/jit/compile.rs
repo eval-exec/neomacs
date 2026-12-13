@@ -620,6 +620,10 @@ fn jit_profile_emit(
         mir_verdict,
     ));
     use std::io::Write;
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "JIT diagnostic report, profile, or generated-code cache; not the artifact publication seam."
+    )]
     if let Ok(mut file) = std::fs::OpenOptions::new()
         .create(true)
         .append(true)

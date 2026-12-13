@@ -1,8 +1,11 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! GNU31.1 retains the global label index with continuous numbering and a
 //! nonnil table, including a newly supplied empty table (print.c:1296-1312).
 //! Repeated objects and continuous gensyms increment it (print.c:1448-1461).
 //! The original legacy forms are retained unchanged. Every Context and its
 //! existing thread-local printer counters are owned by the running test thread.
+
 use std::path::PathBuf;
 
 fn oracle(

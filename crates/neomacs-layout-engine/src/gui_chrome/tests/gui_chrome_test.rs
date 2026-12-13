@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 use super::*;
 use neomacs_display_protocol::frame_chrome::ChromeAction;
 use neomacs_display_protocol::types::Color;

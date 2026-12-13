@@ -1,3 +1,7 @@
+#![cfg_attr(
+    unix,
+    expect(clippy::disallowed_methods, reason = "test scratch under tempdir")
+)]
 //! Real display-free editor/client lifecycle regressions. No mock server and
 //! no installed runtime: Cargo's matching binaries run on disposable HOME/XDG
 //! data, and the bootstrap runtime image they boot from is provisioned beside

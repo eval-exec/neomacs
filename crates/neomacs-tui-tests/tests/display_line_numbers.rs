@@ -1,3 +1,4 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 #![cfg(unix)]
 //! Regression coverage for issue #441: `global-display-line-numbers-mode`
 //! with `display-line-numbers-type` set to `absolute` must light the gutter

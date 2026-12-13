@@ -1,3 +1,4 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 //! S3b hosted-Green lift-gate GUI integration rows (CUT4C-PLAN §1 items 6–7).
 //!
 //! Each row runs the real Neomacs GUI binary under `NEOVM_THREADS=green` on a

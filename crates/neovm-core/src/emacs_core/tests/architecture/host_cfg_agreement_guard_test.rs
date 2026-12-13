@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! Cross-crate host-cfg agreement and shared-probe wiring (LEAD 04:1xZ
 //! guard (b); peer 04:1xZ).
 //!

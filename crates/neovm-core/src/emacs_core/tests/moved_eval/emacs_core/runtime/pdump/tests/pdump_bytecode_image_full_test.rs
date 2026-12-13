@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! The bytecode-image pdump oracles: reader-constructed bytecode is
 //! arena-resident before the dump and image-resident after it, GNU bytecode
 //! stays cold until first execution, a corrupted stub-layout witness is
@@ -12,6 +14,7 @@
 // `load_from_dump` lives in core's load_boot, the header-size probe rides
 // the mmap test-support facade, and tagged-heap probes go through the
 // `tagged_heap()` accessor.
+
 use crate::emacs_core::bytecode::chunk::{ByteCodeFunction, GnuByteOffsetMapEntry};
 use crate::emacs_core::bytecode::opcode::Op;
 use crate::emacs_core::bytecode::value_api::TaggedValueBytecodeExt;

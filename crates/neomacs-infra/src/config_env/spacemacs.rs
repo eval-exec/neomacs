@@ -92,6 +92,10 @@ impl SpacemacsEnvironment {
         // The deterministic dotfile suppresses the first-run wizard; the
         // bootstrap overlay mirrors the session layout so the bootstrap
         // sees exactly what sessions see.
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "User configuration materialization into the config tree; not the artifact publication seam."
+        )]
         fs::copy(
             crate::crate_root!().join("fixtures/spacemacs-dotfile.el"),
             home.join(".spacemacs"),
@@ -99,6 +103,10 @@ impl SpacemacsEnvironment {
         .map_err(|error| format!("install fixture dotfile: {error}"))?;
         let bootstrap = root.join("bootstrap-home");
         overlay_emacs_d(&tree, &bootstrap, None)?;
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "User configuration materialization into the config tree; not the artifact publication seam."
+        )]
         fs::copy(home.join(".spacemacs"), bootstrap.join(".spacemacs"))
             .map_err(|error| format!("install bootstrap dotfile: {error}"))?;
 
@@ -162,6 +170,10 @@ impl SpacemacsEnvironment {
         // INVENTORY covers the record itself, and this is the only honest
         // moment to observe what the bootstrap actually produced.
         let packages = super::package_state::PackageStateIdentity::from_fixture(&root)?;
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "User configuration materialization into the config tree; not the artifact publication seam."
+        )]
         fs::write(root.join(common::PACKAGES_FILE), packages.to_record())
             .map_err(|error| format!("write {}: {error}", common::PACKAGES_FILE))?;
         common::manifest_and_seal(&root, "spacemacs", &source_note)?;

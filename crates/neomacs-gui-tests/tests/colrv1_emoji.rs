@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! Issue #542: emoji from a COLRv1 color font must be *drawn*, not just
 //! selected.
 //!

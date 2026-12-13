@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! Regression probes run in sandboxed children: an unmapped callback crashes.
 
 use neovm_system::emacs_core::dynamic_module::*;

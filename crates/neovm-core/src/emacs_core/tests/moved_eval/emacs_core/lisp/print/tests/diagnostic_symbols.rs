@@ -1,4 +1,7 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! JIT fingerprints retain GNU print.c:2470-2530 symbol spelling and escapes.
+
 use crate::emacs_core::print::{
     diagnostic_symbol_string, print_call_depth_for_test, print_number_index_for_test, print_value,
 };

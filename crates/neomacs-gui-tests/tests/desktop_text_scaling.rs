@@ -1,3 +1,4 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 //! GNOME text scaling is font DPI, independent of compositor backing scale.
 //!
 //! GNU's X11 oracle observes the effective Xft DPI produced by GNOME's

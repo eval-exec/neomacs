@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! GNU emacs.c:3017-3021 dispatches interactive kill hooks through the Lisp
 //! symbol, preserving overrides and subr.el's query/continuation behavior.
 #![cfg(unix)]

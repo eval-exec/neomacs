@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 use super::*;
 use crate::emacs_core::format_time_entries::builtin_format_time_string_in_context;
 use neovm_value::value::Value;

@@ -1,3 +1,4 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 //! Repeated image properties must select the first key before decoding values.
 //! API outcomes come from the live checked GNU oracle; painted numeric image
 //! bounds independently cover the layout parser, including evaluator-only fixes.

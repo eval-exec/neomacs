@@ -1,3 +1,7 @@
+#![expect(
+    clippy::disallowed_methods,
+    reason = "test-support harness stimulus: fixtures, logs, and scratch trees this test-only crate creates; not a published artifact."
+)]
 //! Per-case filesystem and subprocess configuration for oracle evaluations.
 //!
 //! `OracleSandbox` is the single seam through which both GNU Emacs and

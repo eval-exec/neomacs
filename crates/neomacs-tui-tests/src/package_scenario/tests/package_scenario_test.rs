@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 use std::ffi::OsStr;
 #[cfg(unix)]
 use std::fs;

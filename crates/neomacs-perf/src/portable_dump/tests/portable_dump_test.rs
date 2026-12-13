@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;

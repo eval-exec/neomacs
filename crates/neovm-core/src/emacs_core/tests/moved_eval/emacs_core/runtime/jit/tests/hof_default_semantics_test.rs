@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! GNU semantics of a `mapc`/`mapcar` callback loop inlined by the default
 //! profile's HOF-only front, observed after an ordinary heat tier-up: a
 //! mid-callback error caught two frames out, a throw from `debugger` under

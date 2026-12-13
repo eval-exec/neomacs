@@ -2223,6 +2223,7 @@ fn staged_sibling(final_path: &std::path::Path, extension: &str) -> std::path::P
 /// bundle must opt into late binding with `-undefined dynamic_lookup`, and a
 /// bundle (`-bundle`) is the macOS shape for a dlopen'd plugin.
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
+
 pub(crate) fn link_object_to_so(
     obj_bytes: &[u8],
     so_path: &std::path::Path,
@@ -2231,6 +2232,10 @@ pub(crate) fn link_object_to_so(
     // Write the `.o` beside the target `.so` under a unique staged name: two
     // concurrent links of the same final name must not share an object file.
     let o_path = staged_sibling(so_path, "o");
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "JIT diagnostic report, profile, or generated-code cache; not the artifact publication seam."
+    )]
     std::fs::File::create(&o_path)
         .and_then(|mut f| f.write_all(obj_bytes))
         .map_err(|e| module_init_err(format!("write .o: {e}")))?;

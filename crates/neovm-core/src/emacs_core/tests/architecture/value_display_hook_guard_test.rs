@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! Architecture guard: the value Display hook installs only at its two seams.
 //!
 //! `Display for TaggedValue` lives in the value layer and delegates through a

@@ -447,6 +447,10 @@ fn create_lock_file(lock_path: &Path, contents: &str, force: bool) -> io::Result
 
     #[cfg(unix)]
     {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "Emacs lock file: coordination content, not a published artifact."
+        )]
         match std::os::unix::fs::symlink(contents, lock_path) {
             Ok(()) => return Ok(()),
             Err(err)
@@ -464,6 +468,10 @@ fn create_lock_file(lock_path: &Path, contents: &str, force: bool) -> io::Result
     // ownership check, reintroducing a check/create race.
     let mut options = fs::OpenOptions::new();
     options.write(true).create_new(true);
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Emacs lock file: coordination content, not a published artifact."
+    )]
     let mut file = options.open(lock_path)?;
     io::Write::write_all(&mut file, contents.as_bytes())
 }

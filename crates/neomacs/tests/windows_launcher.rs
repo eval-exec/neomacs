@@ -1,4 +1,8 @@
 #![cfg(windows)]
+#![expect(
+    clippy::disallowed_methods,
+    reason = "windows launcher test fixture: writes the stub launcher copy and its invocation record under the test's tempdir; not a published artifact."
+)]
 
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::{

@@ -330,10 +330,18 @@ pub(super) fn prepare_magit_repository(
     }
     match MagitRepositoryShape::of(scenario) {
         MagitRepositoryShape::Minimal => {
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "Magit fixture files written into a repository this prepare creates."
+            )]
             fs::write(repository.join("README.md"), "# neomacs-perf\n")
                 .map_err(|error| format!("failed to write Magit fixture: {error}"))?;
             run_git(&repository, &["add", "README.md"])?;
             git_commit(&repository, "fixture")?;
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "Magit fixture files written into a repository this prepare creates."
+            )]
             fs::write(repository.join("README.md"), "# neomacs-perf\nmodified\n")
                 .map_err(|error| format!("failed to modify Magit fixture: {error}"))?;
         }
@@ -353,6 +361,7 @@ pub(super) fn prepare_magit_repository(
 /// changes, stashes, and the recent-commit log. Each is filled here, so
 /// `magit-refresh` runs the section machinery it runs in a session instead of
 /// short-circuiting on empty output.
+
 fn prepare_working_magit_repository(repository: &Path) -> Result<(), String> {
     let name_of = |index: u32| format!("src/module_{index:02}.rs");
     fs::create_dir_all(repository.join("src"))
@@ -361,6 +370,10 @@ fn prepare_working_magit_repository(repository: &Path) -> Result<(), String> {
     // History. The first commit lands every file; the rest each rewrite a
     // scattered slice of a rotating few, so the log has real diffs behind it.
     for index in 0..MAGIT_HEAVY_FILES {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "Magit working-tree fixture written into a repository this prepare creates."
+        )]
         fs::write(
             repository.join(name_of(index)),
             magit_fixture_file(&format!("module_{index:02}"), 0, MAGIT_HEAVY_FILE_LINES),
@@ -372,6 +385,10 @@ fn prepare_working_magit_repository(repository: &Path) -> Result<(), String> {
     for commit in 1..=MAGIT_HEAVY_COMMITS {
         for slot in 0..3 {
             let index = (commit * 3 + slot) % MAGIT_HEAVY_FILES;
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "Magit working-tree fixture written into a repository this prepare creates."
+            )]
             fs::write(
                 repository.join(name_of(index)),
                 magit_fixture_file(
@@ -388,6 +405,10 @@ fn prepare_working_magit_repository(repository: &Path) -> Result<(), String> {
 
     // A stash, so the stash section is non-empty. Made from a change that is
     // then put away, which is what a stash is.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Magit working-tree fixture written into a repository this prepare creates."
+    )]
     fs::write(
         repository.join(name_of(0)),
         magit_fixture_file(
@@ -404,6 +425,10 @@ fn prepare_working_magit_repository(repository: &Path) -> Result<(), String> {
 
     // Staged changes.
     for index in 0..MAGIT_HEAVY_STAGED {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "Magit working-tree fixture written into a repository this prepare creates."
+        )]
         fs::write(
             repository.join(name_of(index)),
             magit_fixture_file(
@@ -419,6 +444,10 @@ fn prepare_working_magit_repository(repository: &Path) -> Result<(), String> {
     // Unstaged changes, on a disjoint set so both sections stay populated.
     for offset in 0..MAGIT_HEAVY_UNSTAGED {
         let index = MAGIT_HEAVY_STAGED + offset;
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "Magit working-tree fixture written into a repository this prepare creates."
+        )]
         fs::write(
             repository.join(name_of(index)),
             magit_fixture_file(
@@ -432,6 +461,10 @@ fn prepare_working_magit_repository(repository: &Path) -> Result<(), String> {
 
     // Untracked files.
     for index in 0..MAGIT_HEAVY_UNTRACKED {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "Magit working-tree fixture written into a repository this prepare creates."
+        )]
         fs::write(
             repository.join(format!("src/scratch_{index:02}.rs")),
             magit_fixture_file(&format!("scratch_{index:02}"), 0, 60),

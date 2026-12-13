@@ -1,3 +1,4 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 #![cfg(target_os = "linux")]
 //! GNU oracle for point-dependent `display (when FORM . SPEC)` properties in
 //! `vertical-motion` (`src/indent.c:2315-2319`, `src/xdisp.c:6134`) and

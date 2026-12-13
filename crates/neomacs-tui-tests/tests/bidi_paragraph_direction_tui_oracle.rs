@@ -1,3 +1,4 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 #![cfg(unix)]
 //! GNU authority for the TTY painting of the reporter's R2L rows (issue #785
 //! follow-up).

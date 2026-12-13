@@ -1,3 +1,4 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 //! GNU font.c:3115,3219 and xfaces.c:3956,6008 distinguish requested
 //! family preferences from mandatory specs and realized families.
 #![cfg(target_os = "linux")]

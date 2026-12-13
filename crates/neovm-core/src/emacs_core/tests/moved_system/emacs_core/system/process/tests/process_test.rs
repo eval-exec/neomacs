@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 use crate::emacs_core::process::NetworkAddressFamily;
 use crate::emacs_core::process::ProcessOutputServiceOutcome;
 use crate::emacs_core::process::ProcessOutputServiceRequest;

@@ -4,6 +4,7 @@
 //! input parity. Set NEOVM_FORCE_ORACLE_PATH to the pinned GNU 31.1 executable
 //! and select `test(word_wrap_cursor::)` in the existing `gui` nextest target.
 #![cfg(target_os = "linux")]
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 
 use neomacs_gui_tests::{
     DisplayHarness, GuiBackend, GuiRunOptions, GuiScenario, GuiTestPlan, ProcessGuiCommandRunner,

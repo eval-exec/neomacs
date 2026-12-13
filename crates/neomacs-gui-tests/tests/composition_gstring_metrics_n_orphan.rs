@@ -1,3 +1,4 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 #![cfg(target_os = "linux")]
 //! GNU oracle for N-orphan-combining-advance: the automatic-composition
 //! gstring of a lone combining mark must carry the font driver's unshaped

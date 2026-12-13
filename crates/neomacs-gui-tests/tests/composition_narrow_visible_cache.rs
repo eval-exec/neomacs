@@ -1,3 +1,4 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 #![cfg(target_os = "linux")]
 //! GNU oracle for GH #840 Wave 2 (W2-2a) narrowing invalidation:
 //! `Buffer::automatic_composition_spans_visible_with_symbols` must key its

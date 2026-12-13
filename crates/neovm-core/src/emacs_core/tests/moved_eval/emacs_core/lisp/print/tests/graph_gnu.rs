@@ -1,7 +1,10 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! GNU 31.1 printer graph regressions. Refresh with UPDATE_EXPECT=1.
 //! Each evaluator and its graph belong to the calling mutator.
 //! Campaign probes run the containing nextest driver through sandbox-run.sh;
 //! NEOMACS_PROBE_SANDBOX optionally also wraps the GNU refresh subprocess.
+
 use crate::emacs_core::print::print_value;
 use std::path::PathBuf;
 

@@ -1,3 +1,7 @@
+#![expect(
+    clippy::disallowed_methods,
+    reason = "test-support harness stimulus: fixtures, logs, and scratch trees this test-only crate creates; not a published artifact."
+)]
 //! GNU src/dired.c:186-213, 297-371, 790-791 consumes the complete host stream.
 //! Expected transcripts must be generated with UPDATE_EXPECT=1 from GNU 31.1.
 

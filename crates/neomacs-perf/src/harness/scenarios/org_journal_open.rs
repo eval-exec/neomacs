@@ -37,6 +37,10 @@ pub(crate) fn prepare(
         ));
     }
     let fixture = run_directory.join("org-journal-open.el");
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Benchmark fixture input: copies workspace input data for a perf scenario; not a published artifact."
+    )]
     fs::copy(&fixture_source, &fixture).map_err(|error| {
         format!(
             "failed to copy performance fixture {} to {}: {error}",
@@ -99,6 +103,10 @@ pub(crate) fn prepare(
     };
     let provenance_json = serde_json::to_vec_pretty(&provenance_manifest)
         .map_err(|error| format!("failed to serialize input provenance: {error}"))?;
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Benchmark fixture input: copies workspace input data for a perf scenario; not a published artifact."
+    )]
     fs::write(&provenance, provenance_json).map_err(|error| {
         format!(
             "failed to write input provenance {}: {error}",
@@ -158,6 +166,7 @@ struct JournalInputProvenance {
 /// With `journal_file` the caller's file is **copied** in and the source is
 /// never opened for writing; `verify_external_journal_unchanged` re-checks
 /// that after the run.
+
 fn prepare_org_journal_repository(
     run_directory: &Path,
     journal_file: Option<&Path>,
@@ -181,6 +190,10 @@ fn prepare_org_journal_repository(
     let journal_path = journal_directory.join(&journal_name);
     let (external, provenance) = match journal_file {
         Some(source) => {
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "Benchmark fixture input: copies workspace input data for a perf scenario; not a published artifact."
+            )]
             fs::copy(source, &journal_path).map_err(|error| {
                 format!(
                     "failed to copy journal input {} to {}: {error}",
@@ -217,6 +230,10 @@ fn prepare_org_journal_repository(
             // already contain today's entry.
             let (content, entries) =
                 generate_synthetic_journal(year, day_of_year.saturating_sub(1));
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "Benchmark fixture input: copies workspace input data for a perf scenario; not a published artifact."
+            )]
             fs::write(&journal_path, &content).map_err(|error| {
                 format!(
                     "failed to write synthetic journal {}: {error}",

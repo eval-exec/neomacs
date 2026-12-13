@@ -1,3 +1,4 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 #![cfg(unix)]
 //! Live GNU Emacs 31.1 oracle for `Fredisplay` -> `swallow_events (true)`
 //! (`src/dispnew.c:7021-7034`, `src/keyboard.c:4675-4686`, `:8049-8063`,

@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! File completion compares decoded characters through the buffer case table.
 
 use super::super::*;

@@ -1,3 +1,4 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 //! GNU ftcrfont.c:156-163,255 and :99-103 use the selected hinting policy.
 #![cfg(target_os = "linux")]
 

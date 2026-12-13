@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! Green select tests that need the system wait loop and process backend.
 //!
 //! They used to live in neovm-eval, which cannot name this crate. The

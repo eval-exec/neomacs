@@ -1382,8 +1382,16 @@ fn generate_inner(
         "scope": "all source configurations; installed coverage is checked separately",
         "entries": json_entries,
     });
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "build-script output in generate_inner: this build writes generated sources into its own OUT_DIR; no other process publishes them."
+    )]
     fs::write(out.join("pentry_inventory.rs"), generated)
         .map_err(|error| format!("write generated Rust inventory: {error}"))?;
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "build-script output in generate_inner: this build writes generated sources into its own OUT_DIR; no other process publishes them."
+    )]
     fs::write(
         out.join("pentry-inventory.json"),
         serde_json::to_vec_pretty(&json)

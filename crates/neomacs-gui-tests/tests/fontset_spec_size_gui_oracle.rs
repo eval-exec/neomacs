@@ -1,3 +1,4 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 //! `set-fontset-font` must open a font-spec `:size`, not the face size.
 //!
 //! GNU `font_pixel_size` (`src/font.c`) keeps a fixnum as pixels and converts

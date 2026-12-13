@@ -1,3 +1,4 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 use std::path::PathBuf;
 #[cfg(target_os = "linux")]
 use std::process::Command;

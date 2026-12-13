@@ -1,3 +1,7 @@
+#![expect(
+    clippy::disallowed_methods,
+    reason = "test-support harness stimulus: fixtures, logs, and scratch trees this test-only crate creates; not a published artifact."
+)]
 //! Client for the pre-booted Neomacs batch `fork()` zygote pool.
 //!
 //! Routes eligible Neomacs oracle evaluations (default-environment batch runs
@@ -1372,6 +1376,10 @@ mod unix_impl {
     }
 
     #[cfg(test)]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "test module: scratch files under a tempdir"
+    )]
     mod tests {
         use super::*;
         use std::thread;

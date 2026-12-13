@@ -1,3 +1,4 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 #![cfg(target_os = "linux")]
 //! GNU oracle for GH #840 Wave 2 (W2-1) `clear-face-cache` font survival and
 //! realized-face rebuild semantics (`src/xfaces.c:754-803`,

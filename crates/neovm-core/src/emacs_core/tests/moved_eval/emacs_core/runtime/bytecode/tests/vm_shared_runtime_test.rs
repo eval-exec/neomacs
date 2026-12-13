@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! VM shared-runtime tests re-homed from neovm-eval's VM test module.
 //!
 //! Eval's `new_vm_runtime_harness` delegates to full `Context::new`.

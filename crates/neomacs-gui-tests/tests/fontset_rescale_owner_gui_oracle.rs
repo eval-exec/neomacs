@@ -1,3 +1,4 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 //! The opened size belongs to the font open, and the default face owns
 //! FRAME_FONT (#966 review items R1-R6).
 //!

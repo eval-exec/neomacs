@@ -258,6 +258,10 @@ pub(crate) fn lstat_identity(path: &Path) -> Option<W32LstatIdentity> {
         FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, GetFileInformationByHandle,
     };
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Windows file-identity probe: opens the user-named path with no data access to read BY_HANDLE_FILE_INFORMATION; not a publication."
+    )]
     let file = fs::OpenOptions::new()
         .access_mode(0)
         .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)

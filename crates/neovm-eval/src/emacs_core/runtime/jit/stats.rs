@@ -346,15 +346,12 @@ impl ReportSink {
     /// or stderr when the knob is unset or the path cannot be opened (one
     /// `tracing::warn!`, never a panic — a report must not kill a run).
     #[doc(hidden)]
+
     pub fn choose(path: Option<&std::ffi::OsStr>) -> ReportSink {
         let Some(path) = path else {
             return ReportSink::Stderr;
         };
-        match std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(path)
-        {
+        match neomacs_atomic_publish::open_diagnostic_log(path) {
             Ok(file) => ReportSink::File(std::sync::Mutex::new(file)),
             Err(err) => {
                 tracing::warn!(
@@ -911,6 +908,7 @@ pub(crate) fn naming_enabled() -> bool {
 /// unless a report knob is set. MUST run on the eval thread: it reads the
 /// thread-local compile aggregates and caches. Read-only on `ctx`: no
 /// interning, no Lisp allocation, no safepoint.
+
 pub fn report_at_exit(ctx: &crate::emacs_core::eval::Context) {
     front_diag::flush_at_exit();
     exit_snapshot::report_at_exit(&STATS.with(Cell::get));
@@ -934,11 +932,7 @@ pub fn report_at_exit(ctx: &crate::emacs_core::eval::Context) {
     if let Some(path) = super::compile::jit_profile_path() {
         let rows = report.profile_leaf_rows();
         if !rows.is_empty() {
-            let mut file = match std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(path)
-            {
+            let mut file = match neomacs_atomic_publish::open_diagnostic_log(path) {
                 Ok(file) => file,
                 Err(err) => {
                     tracing::warn!(target: "neovm_jit", path, %err, "NEOVM_JIT_PROFILE cannot be opened");

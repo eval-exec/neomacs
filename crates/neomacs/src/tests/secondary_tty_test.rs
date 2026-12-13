@@ -1,3 +1,8 @@
+#![cfg_attr(
+    unix,
+    expect(clippy::disallowed_methods, reason = "test scratch under tempdir")
+)]
+
 #[cfg(unix)]
 #[test]
 fn opened_secondary_tty_reads_bytes_for_its_own_frame_and_uses_device_size() {

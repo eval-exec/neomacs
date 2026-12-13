@@ -1,3 +1,7 @@
+#![expect(
+    clippy::disallowed_methods,
+    reason = "test-support harness stimulus: fixtures, logs, and scratch trees this test-only crate creates; not a published artifact."
+)]
 use crate::common::oracle_sandbox::OracleSandbox;
 use crate::common::{
     assert_oracle_parity_under_envs_expect, return_if_neovm_enable_oracle_proptest_not_set,

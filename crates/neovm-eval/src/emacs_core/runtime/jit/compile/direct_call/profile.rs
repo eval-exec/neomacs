@@ -106,6 +106,10 @@ fn export_counter_addresses(site: &SiteProfile) {
     }) else {
         return;
     };
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "JIT direct-call profile diagnostic appended only when its env knob names a file; not a shipped product."
+    )]
     let write = || -> std::io::Result<()> {
         let mut file = std::fs::OpenOptions::new()
             .create(true)

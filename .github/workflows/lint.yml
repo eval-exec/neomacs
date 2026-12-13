@@ -220,3 +220,194 @@ jobs:
         run: >-
           cargo metadata --no-deps --format-version 1
           | python3 -I scripts/ci/check-test-targets.py
+
+  publication-lint:
+    name: publication seam (clippy disallowed_methods)
+    if: ${{ github.event_name != 'schedule' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - *checkout
+
+      - uses: ./.github/actions/install-build-deps
+
+      - name: Set up Rust tooling
+        uses: ./.github/actions/setup-rust
+        with:
+          cache-key: ci-publication-lint
+
+      # Ubuntu 24.04 publishes no wpewebkit package, and neomacs-webview's
+      # Linux backend requires WebKit WPE 2.0 from build.rs. The pinned WPE
+      # 2.52 toolchain comes from the flake, so every Linux compilation runs in
+      # that shell (the same setup the GUI webview job uses).
+      - name: Set up Nix for the pinned WPE WebKit toolchain
+        uses: ./.github/actions/setup-nix
+
+      # The windows-gnu steps link zlib through mingw's gcc (libz-sys builds
+      # its C code with the target linker).
+      - name: Install clippy, the Windows target, and the mingw linker
+        run: |
+          rustup component add clippy
+          rustup target add x86_64-pc-windows-gnu
+          sudo apt-get install -y --no-install-recommends \
+            gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64
+
+      # Type-resolved replacement for the removed syn walker: rustc resolves
+      # imports, module aliases, bound builders, function values, and macro
+      # expansions, so a publication call cannot hide behind one of them.
+      # No --all-features: neomacs declares platform-allocator, mimalloc, and
+      # jemalloc mutually exclusive, so the union cannot be compiled. This
+      # matches the workspace check the review ran (default features).
+      - name: Publication calls outside the seam
+        run: |
+          nix develop --accept-flake-config --command bash -c "
+            set -euo pipefail
+            CC=gcc CXX=g++ cargo clippy --workspace --all-targets -- \
+              -A clippy::all \
+              -D clippy::disallowed_methods \
+              -D clippy::disallowed_types \
+              -D unfulfilled_lint_expectations
+          "
+
+      # The webview cfg is not in the workspace defaults. Compile it on Linux
+      # in the WPE shell and on Windows (next step with mingw).
+      - name: Publication calls with the Linux webview feature
+        run: |
+          nix develop --accept-flake-config --command bash -c "
+            set -euo pipefail
+            CC=gcc CXX=g++ cargo clippy -p neomacs-webview \
+              -p neomacs-display-runtime -p neomacs-renderer-wgpu \
+              --all-targets --features webview -- \
+              -A clippy::all \
+              -D clippy::disallowed_methods \
+              -D clippy::disallowed_types \
+              -D unfulfilled_lint_expectations
+          "
+
+      # The webview crate's Windows code is not compiled by the Linux target.
+      - name: Publication calls in the Windows webview crate
+        run: |
+          cargo clippy --target x86_64-pc-windows-gnu -p neomacs-webview \
+            --all-targets --features webview -- \
+            -A clippy::all \
+            -D clippy::disallowed_methods \
+            -D clippy::disallowed_types \
+            -D unfulfilled_lint_expectations
+
+      # The allocator features are mutually exclusive; run the ones that are
+      # not in the default set one at a time. jemalloc-profiling implies
+      # jemalloc and enables a different code path.
+      - name: Publication calls with the alternate allocators
+        run: |
+          for allocator in mimalloc jemalloc jemalloc-profiling; do
+            nix develop --accept-flake-config --command bash -c "
+              set -euo pipefail
+              CC=gcc CXX=g++ cargo clippy -p neomacs --all-targets \
+                --no-default-features \
+                --features jit,neo-term,sqlite,$allocator -- \
+                -A clippy::all \
+                -D clippy::disallowed_methods \
+                -D clippy::disallowed_types \
+                -D unfulfilled_lint_expectations
+            "
+          done
+
+      - name: Publication calls with release-pdump-tests
+        run: |
+          nix develop --accept-flake-config --command bash -c "
+            set -euo pipefail
+            CC=gcc CXX=g++ cargo clippy -p neomacs --all-targets \
+              --features release-pdump-tests -- \
+              -A clippy::all \
+              -D clippy::disallowed_methods \
+              -D clippy::disallowed_types \
+              -D unfulfilled_lint_expectations
+          "
+
+      - name: Publication calls with the Windows tooling feature
+        run: |
+          cargo clippy --target x86_64-pc-windows-gnu -p neomacs --all-targets \
+            --features windows-tools -- \
+            -A clippy::all \
+            -D clippy::disallowed_methods \
+            -D clippy::disallowed_types \
+            -D unfulfilled_lint_expectations
+
+      # neomacs is the only crate whose features are mutually exclusive; its
+      # remaining optional features are not allocator variants, so one run
+      # compiles them together. webview needs the WPE shell.
+      - name: Publication calls with neomacs's remaining optional features
+        run: |
+          nix develop --accept-flake-config --command bash -c "
+            set -euo pipefail
+            CC=gcc CXX=g++ cargo clippy -p neomacs --all-targets \
+              --features dbus-vendored,gc-memory-telemetry,gui-test-control,video,vm-profile,webview,xwidgets -- \
+              -A clippy::all \
+              -D clippy::disallowed_methods \
+              -D clippy::disallowed_types \
+              -D unfulfilled_lint_expectations
+          "
+
+      # Every other crate's complete feature set compiles in one run. The
+      # webview crates' Linux backend needs the WPE shell, so each clippy
+      # invocation runs there; cargo metadata only needs the host toolchain.
+      - name: Publication calls with each crate's full feature set
+        run: |
+          packages=$(cargo metadata --no-deps --format-version 1 |
+            python3 -c 'import json,sys; print(" ".join(p["name"] for p in json.load(sys.stdin)["packages"] if p["name"] != "neomacs"))')
+          for package in $packages; do
+            nix develop --accept-flake-config --command bash -c "
+              set -euo pipefail
+              CC=gcc CXX=g++ cargo clippy -p $package --all-targets --all-features -- \
+                -A clippy::all \
+                -D clippy::disallowed_methods \
+                -D clippy::disallowed_types \
+                -D unfulfilled_lint_expectations
+            "
+          done
+
+      - name: Fail when a Cargo feature is not compiled by a lint job
+        run: ./scripts/ci/check-publication-lint-features.sh
+
+      # Every direct shape (alias, bound builder, function value, macro body,
+      # temp-looking destination) must be rejected, and a stale committed
+      # expectation must fail.
+      - name: Publication lint fails closed
+        run: ./scripts/ci/check-publication-lint-shapes.sh
+
+      # A fn- or impl-level expectation is fulfilled by any one call inside
+      # it, so a second publication call hides. Site-level expectations are
+      # the approved form; module- and file-level stay for test modules.
+      - name: Publication expectations are site-level
+        run: ./scripts/ci/check-publication-expects.py crates
+
+  # neomacs-webview's macOS backend is cfg(target_os = "macos"), so neither the
+  # Linux nor the Windows clippy run above compiles it. The publication seam
+  # must hold there too.
+  publication-lint-macos:
+    name: publication seam on the macOS backend
+    if: ${{ github.event_name != 'schedule' }}
+    runs-on: macos-latest
+    timeout-minutes: 120
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - *checkout
+
+      - name: Set up Rust tooling
+        uses: ./.github/actions/setup-rust
+        with:
+          cache-key: ci-publication-lint-macos
+
+      - name: Install clippy
+        run: rustup component add clippy
+
+      - name: Publication calls in the macOS webview crate
+        run: |
+          cargo clippy -p neomacs-webview --all-targets --features webview -- \
+            -A clippy::all \
+            -D clippy::disallowed_methods \
+            -D clippy::disallowed_types \
+            -D unfulfilled_lint_expectations

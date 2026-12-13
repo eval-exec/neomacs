@@ -561,6 +561,10 @@ pub(crate) fn write_image(path: &Path, sections: &[ImageSection<'_>]) -> Result<
     if existing.is_some() {
         // Match GNU's O_RDWR permission gate without truncating; the
         // rename below would otherwise replace a file GNU refuses to open.
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "GNU-compatible O_RDWR permission probe; the image itself is staged and renamed, not written in place."
+        )]
         std::fs::OpenOptions::new()
             .read(true)
             .write(true)
@@ -692,6 +696,7 @@ pub(crate) fn header_size_for_test() -> usize {
 /// invalid relocation shapes at write time (by design), and re-writing an
 /// already-baked heap would double-bake — so they corrupt the file directly.
 #[cfg(test)]
+
 pub(crate) fn corrupt_section_on_disk_for_test(
     path: &Path,
     kind: DumpSectionKind,
@@ -710,6 +715,10 @@ pub(crate) fn corrupt_section_on_disk_for_test(
             let payload_start = section.offset as usize;
             let payload_end = payload_start + section.len as usize;
             bytes[payload_start..payload_end].fill(0xFF);
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "direct fn in corrupt_section_on_disk_for_test: run-owned diagnostic, cache, fixture, or lock data, not a shipped artifact."
+            )]
             std::fs::write(path, &bytes)?;
             return Ok(());
         }

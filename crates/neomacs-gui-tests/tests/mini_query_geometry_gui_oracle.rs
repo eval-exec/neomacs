@@ -1,3 +1,4 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 //! Same-height echo messages from a synchronous window-end fontifier.
 //!
 //! GNU 31.1 at a360712c uses a stack-local iterator for Fwindow_end

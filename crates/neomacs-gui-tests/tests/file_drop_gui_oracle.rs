@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! #875: X11 XDND file and directory drops open regular files in buffers and
 //! directories in `dired-mode`, matching attested GNU Emacs 31.1 on X11.
 #![cfg(target_os = "linux")]

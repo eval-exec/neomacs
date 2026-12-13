@@ -811,6 +811,10 @@ pub(super) fn validate(
 }
 
 #[cfg(test)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test module: scratch files under a tempdir"
+)]
 mod tests {
     use super::*;
     use syn::parse::Parser;

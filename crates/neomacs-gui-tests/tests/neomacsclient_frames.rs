@@ -1,3 +1,4 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 //! #688: exercise real client/server GUI creation, including client lifetimes.
 #![cfg(target_os = "linux")]
 

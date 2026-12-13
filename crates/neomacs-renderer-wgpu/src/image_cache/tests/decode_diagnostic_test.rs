@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! What a failed decode says about itself.
 //!
 //! The decode chain answers `Option` and each of its fallbacks — banded attempt,

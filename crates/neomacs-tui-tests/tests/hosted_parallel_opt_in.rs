@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! Step 11 P3 hosted TUI end-to-end tests (zero `NEOVM_PARALLEL_HOSTED` env):
 //! 1. Condition 2 (zero-opt-in identity): a real hosted `-nw -Q` TUI session
 //!    that runs `make-thread` (and never calls `neomacs-make-parallel-thread`)

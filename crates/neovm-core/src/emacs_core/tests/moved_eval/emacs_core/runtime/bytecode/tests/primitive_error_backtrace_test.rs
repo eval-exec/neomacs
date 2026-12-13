@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! GNU bytecode.c records primitive frames only at its explicit cold-error
 //! sites. Fixtures are refreshed exclusively from GNU with UPDATE_EXPECT=1.
 //! Threading: each test owns its evaluator, roots, and debugger observations.

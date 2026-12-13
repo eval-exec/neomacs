@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! #927: Derived `org-mode` buffer with `org-startup-indented t`,
 //! `visual-line-mode`, `header-line-format`, and `org-modern`-style font-lock
 //! `display` properties must converge without `LayoutConvergenceError` and

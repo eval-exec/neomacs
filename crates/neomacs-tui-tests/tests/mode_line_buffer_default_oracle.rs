@@ -1,3 +1,4 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 #![cfg(unix)]
 //! GH #954: `format-mode-line` with omitted `BUFFER` defaults to `WINDOW`'s
 //! buffer (where `WINDOW` defaults to the selected window), matching GNU

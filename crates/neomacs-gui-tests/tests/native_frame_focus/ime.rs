@@ -1,4 +1,6 @@
 //! Issue #458: real fcitx5 commits must stay text, including keysym collisions.
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 use super::*;
 use std::io::{BufRead, BufReader};
 use std::os::unix::fs::PermissionsExt;

@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 use super::*;
 use crate::emacs_core::error::FlowKind;
 use crate::emacs_core::value::ValueKind;

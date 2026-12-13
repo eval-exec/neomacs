@@ -265,9 +265,14 @@ impl PreserveAllTrampoline {
 
 /// Append one symbol range to `/tmp/perf-<pid>.map` for `perf record -g`
 /// (`JIT-MODERN-r1` Q3). Best-effort diagnostic; ignores I/O failures.
+
 pub(crate) fn append_perf_map_entry(addr: usize, len: usize, name: &str) {
     use std::io::Write;
     let path = format!("/tmp/perf-{}.map", std::process::id());
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "JIT diagnostic report, profile, or generated-code cache; not the artifact publication seam."
+    )]
     if let Ok(mut file) = std::fs::OpenOptions::new()
         .create(true)
         .append(true)

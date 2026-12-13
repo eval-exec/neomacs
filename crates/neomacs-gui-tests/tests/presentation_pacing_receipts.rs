@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! #607 Stage 2A receipt-driven Wayland presentation & pacing acceptance tests.
 //!
 //! Split into two independent rows so software-only CI runners can never report

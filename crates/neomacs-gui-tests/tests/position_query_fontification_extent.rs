@@ -1,3 +1,4 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 #![cfg(target_os = "linux")]
 //! GNU oracle for GH #840 Wave 3 (W3-6b) `pos-visible-in-window-p` /
 //! `posn-at-point` fontification extent (`src/keyboard.c:13059-13102`,

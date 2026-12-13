@@ -1,3 +1,4 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 #![cfg(target_os = "linux")]
 //! GNU oracle coverage for killing the buffer displayed in the minibuffer
 //! window on a graphical frame.

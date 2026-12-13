@@ -13841,6 +13841,7 @@ pub fn builtin_neomacs_frame_snapshot(
 /// `(neomacs--write-frame-snapshot PATH &optional FRAME FORMAT)` — like
 /// `neomacs--frame-snapshot` but write the result to PATH and return t.
 #[doc(hidden)]
+
 pub fn builtin_neomacs_write_frame_snapshot(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
@@ -13860,6 +13861,10 @@ pub fn builtin_neomacs_write_frame_snapshot(
     };
     let request = snapshot_request_from_args(eval, &args[1..])?;
     let snapshot = run_frame_snapshot(eval, &request)?;
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Debug frame snapshot written to the path the caller named. It is a one-shot dump, not artifact publication."
+    )]
     std::fs::write(&path, snapshot).map_err(|error| {
         signal(
             "error",

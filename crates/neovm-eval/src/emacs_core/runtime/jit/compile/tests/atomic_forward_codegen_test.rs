@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! Compile-only native probes of the actual descriptor publication seam.
 //! These never execute generated code or evaluate Lisp. Optional artifacts
 //! retain optimized CLIF, regallocated VCode and the final emitted buffer.

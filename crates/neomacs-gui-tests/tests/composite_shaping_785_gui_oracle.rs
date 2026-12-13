@@ -1,3 +1,4 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 #![cfg(target_os = "linux")]
 //! GNU oracle coverage for automatic composition spans, shaped gstrings and
 //! the one-width contract of issue #785 on a graphical frame.

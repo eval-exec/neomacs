@@ -913,19 +913,14 @@ fn prepare_tool_checkout(
             root.display()
         )
     })?;
-    let lock = fs::OpenOptions::new()
-        .create(true)
-        .read(true)
-        .write(true)
-        .truncate(false)
-        .open(root.join("prepare.lock"))
-        .map_err(|error| {
+    let lock =
+        neomacs_atomic_publish::open_lock_file(&root.join("prepare.lock")).map_err(|error| {
             format!(
                 "failed to open source-build tool cache lock {}: {error}",
                 root.display()
             )
         })?;
-    fs4::FileExt::lock(&lock).map_err(|error| {
+    fs4::FileExt::lock(lock.file()).map_err(|error| {
         format!(
             "failed to lock source-build tool cache {}: {error}",
             root.display()
@@ -1138,6 +1133,10 @@ fn prepare_auctex_runtime_tree(checkout: &Path) -> Result<(), String> {
                 "generated pinned AUCTeX runtime file {file} has SHA-256 {actual_sha256}, expected {expected_sha256}"
             ));
         }
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "generated AUCTeX runtime files written into a cache tree this function creates; the cache root is private, not a shipped artifact."
+        )]
         fs::write(latex.join(file), generated).map_err(|error| {
             format!(
                 "failed to generate pinned AUCTeX runtime file {}: {error}",
@@ -1390,19 +1389,14 @@ fn prepare_cached_source_artifact_with_tools<'a>(
             root.display()
         )
     })?;
-    let lock = fs::OpenOptions::new()
-        .create(true)
-        .read(true)
-        .write(true)
-        .truncate(false)
-        .open(root.join("prepare.lock"))
-        .map_err(|error| {
+    let lock =
+        neomacs_atomic_publish::open_lock_file(&root.join("prepare.lock")).map_err(|error| {
             format!(
                 "failed to open source package cache lock {}: {error}",
                 root.display()
             )
         })?;
-    fs4::FileExt::lock(&lock).map_err(|error| {
+    fs4::FileExt::lock(lock.file()).map_err(|error| {
         format!(
             "failed to lock source package cache {}: {error}",
             root.display()
@@ -1505,6 +1499,10 @@ fn prepare_cached_source_artifact_with_tools<'a>(
             SourceBuild::MelpaRecipe => melpa.join("recipes"),
             SourceBuild::DefaultFiles | SourceBuild::AuctexRuntime | SourceBuild::Files(_) => {
                 let recipes = root.join("recipes");
+                #[expect(
+                    clippy::disallowed_methods,
+                    reason = "Generated source-build inputs inside a cache tree. The ready and origin markers are published through the seam."
+                )]
                 fs::write(
                     recipes.join(source.name),
                     synthetic_recipe(source, &working)?,
@@ -1586,6 +1584,10 @@ fn prepare_cached_source_artifact_with_tools<'a>(
     // ready marker.  The artifact is authenticated by the revision sha, so
     // the origin is provenance, not part of the cache identity.
     let origin_tmp = root.join(format!("source-origin.{}.tmp", std::process::id()));
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Generated source-build inputs inside a cache tree. The ready and origin markers are published through the seam."
+    )]
     fs::write(&origin_tmp, format!("{source_origin}\n")).map_err(|error| {
         format!(
             "failed to write source origin marker {}: {error}",
@@ -1602,6 +1604,10 @@ fn prepare_cached_source_artifact_with_tools<'a>(
     )?;
 
     let marker_tmp = root.join(format!("ready.{}.tmp", std::process::id()));
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Generated source-build inputs inside a cache tree. The ready and origin markers are published through the seam."
+    )]
     fs::write(&marker_tmp, &expected).map_err(|error| {
         format!(
             "failed to write source package marker {}: {error}",
@@ -1899,6 +1905,10 @@ fn publish_cache_marker(marker: &Path, contents: &str, label: &str) -> Result<()
             )
         })?;
     let temporary = marker.with_file_name(format!("{file_name}.{}.tmp", std::process::id()));
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "private cache, lock, or generated build input in publish_cache_marker: a run-owned path, not a shipped artifact."
+    )]
     fs::write(&temporary, contents)
         .map_err(|error| format!("failed to write {label} {}: {error}", temporary.display()))?;
     neomacs_atomic_publish::publish_staged_path(&temporary, marker)
@@ -1941,19 +1951,14 @@ pub fn prepare_cached_locked_package_plan(
             root.display()
         )
     })?;
-    let lock = fs::OpenOptions::new()
-        .create(true)
-        .read(true)
-        .write(true)
-        .truncate(false)
-        .open(root.join("prepare.lock"))
-        .map_err(|error| {
+    let lock =
+        neomacs_atomic_publish::open_lock_file(&root.join("prepare.lock")).map_err(|error| {
             format!(
                 "failed to open source install cache lock {}: {error}",
                 root.display()
             )
         })?;
-    fs4::FileExt::lock(&lock).map_err(|error| {
+    fs4::FileExt::lock(lock.file()).map_err(|error| {
         format!(
             "failed to lock source install cache {}: {error}",
             root.display()
@@ -2066,6 +2071,10 @@ pub fn prepare_cached_locked_package_plan(
                 format!("source artifact {} has no file name", artifact.display())
             })?;
             let private = install_dir.join(file_name);
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "Package or pinned-fixture cache population; not a published artifact."
+            )]
             fs::copy(artifact, &private).map_err(|error| {
                 format!(
                     "failed to stage source artifact {} for install: {error}",

@@ -1,3 +1,4 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 //! Applied native allocations retire sent intent before a later font resize.
 use neomacs_gui_tests::{
     GuiArtifactSet, GuiBackend, GuiCommandRunner, GuiRunOptions, GuiScenario, GuiTestPlan,

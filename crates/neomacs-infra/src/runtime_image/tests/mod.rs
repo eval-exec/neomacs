@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! Unit tests for the pure half of provisioning.
 //!
 //! A real bootstrap needs the editor binary and minutes of Lisp loading, and

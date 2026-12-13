@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! GNU Emacs 31.1 `gif_load` disposal, transparency, and bounds parity (F6).
 //!
 //! GNU `gif_load` (`src/image.c:10013-10263`) checks all subimage bounds up

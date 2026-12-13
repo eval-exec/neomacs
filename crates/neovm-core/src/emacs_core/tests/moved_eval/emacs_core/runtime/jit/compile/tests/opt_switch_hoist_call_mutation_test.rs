@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! Switch-hoist call mutation against the GNU fixture.
 //!
 //! The plan and the lower stay in eval. This test owns the startup context,

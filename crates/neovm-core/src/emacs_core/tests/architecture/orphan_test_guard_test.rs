@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! Fail when a test `.rs` file is reachable from no crate root.
 //!
 //! Roots are Cargo targets (`src/lib.rs`, `src/main.rs`, explicit and

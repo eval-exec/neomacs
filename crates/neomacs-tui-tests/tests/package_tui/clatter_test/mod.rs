@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! Account-free real Clatter notifications from a live package process filter.
 #![cfg(target_os = "linux")]
 

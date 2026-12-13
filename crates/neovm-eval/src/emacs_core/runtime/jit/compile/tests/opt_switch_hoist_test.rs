@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! Native epoch witnesses, cold rematerialization, and exact serviced-poll replay.
 //! Hand-assembled controls compare to Tier-0; Lisp-visible oracle cases are in
 //! switch_dispatch tests. Compiler settings and roots belong to this test only.

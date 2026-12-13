@@ -11,6 +11,7 @@
 //! Forbidden idents inside macro bodies (`format!`, `matches!`, `macro_rules`
 //! that call `redisplay_snapshot`) are not scanned. That token walk is a
 //! follow-up.
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 
 use std::fs;
 use std::path::{Component, Path, PathBuf};

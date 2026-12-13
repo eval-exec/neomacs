@@ -1,6 +1,9 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! GNU-backed circular traversal regressions. Fixtures are refreshed only
 //! from GNU with UPDATE_EXPECT=1. The binary oracle twin additionally uses
 //! NEOVM_ORACLE_MODE=refresh to refresh its inline GNU expectations.
+
 use crate::test_utils::runtime_startup_eval_one;
 
 fn gnu_fixture(

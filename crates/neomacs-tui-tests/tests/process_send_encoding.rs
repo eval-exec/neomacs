@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! Process string and region sends preserve configured Japanese encodings.
 
 use neomacs_tui_tests::{TuiLaunch, TuiSession};
