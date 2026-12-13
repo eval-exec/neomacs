@@ -659,3 +659,7 @@ mod architecture_wait_minimum_drain_guard_test;
 #[cfg(test)]
 #[path = "tests/architecture/sym_id_map_guard_test.rs"]
 mod architecture_sym_id_map_guard_test;
+
+#[cfg(test)]
+#[path = "tests/architecture/chrome_metrics_seal_guard_test.rs"]
+mod architecture_chrome_metrics_seal_guard_test;

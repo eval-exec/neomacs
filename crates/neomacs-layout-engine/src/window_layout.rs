@@ -396,60 +396,94 @@ pub(crate) enum UnsizableImage {
     HostFault,
 }
 
-/// Chrome metrics that are allowed to seed the next frame.
-///
-/// `publish` is the only constructor for a walk that might have seen a cold
-/// image. It refuses a queue that still holds an unsized load while another
-/// resolve pass is allowed, so a placeholder header height cannot be inserted
-/// and then retried into a different height.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct SizedChromeMetrics {
-    metrics: WindowChromeMetrics,
-}
-
 /// Whether the frame's resolve budget still allows this walk to be discarded.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum ResolvePass {
     /// A resolve pass remains: an unsettled load must be resolved and the
     /// frame re-walked before any chrome height is kept.
     RetryAllowed,
-    /// Pass cap reached: publish what this walk measured.
+    /// Pass cap reached (or retries disabled for this walk): publish what
+    /// this walk measured.
+    #[default]
     Final,
 }
 
-impl SizedChromeMetrics {
-    /// Chrome geometry accepted by an earlier publication: a measured
-    /// position chrome or a retained matrix. No pending image load
-    /// contributed to it, so it needs no settled-queue proof.
-    pub(crate) const fn accepted(metrics: WindowChromeMetrics) -> Self {
-        Self { metrics }
-    }
-
-    /// Give-up snapshot after the frame retry budget is exhausted. The walk
-    /// is no longer speculative: publishing the measured chrome is the point.
-    pub(crate) const fn exhaustion(metrics: WindowChromeMetrics) -> Self {
-        Self { metrics }
-    }
-
-    /// The one admission decision for a walk's measured metrics.
-    ///
-    /// `loads_settled` is the ledger's single settled-queue predicate — every
-    /// queued load decoded or carrying an [`UnsizableImage`] receipt — which
-    /// is also what the post-walk gate reads. `None` means this walk still
-    /// owes a resolve and a re-walk: its measured height contains a
-    /// placeholder and must not be inserted.
-    pub(crate) fn publish(
-        metrics: WindowChromeMetrics,
-        pass: ResolvePass,
-        loads_settled: bool,
-    ) -> Option<Self> {
-        (loads_settled || pass == ResolvePass::Final).then_some(Self { metrics })
-    }
-
-    pub(crate) const fn metrics(self) -> WindowChromeMetrics {
-        self.metrics
+impl ResolvePass {
+    pub(crate) const fn for_completed_passes(completed_passes: usize, max_passes: usize) -> Self {
+        if completed_passes + 1 < max_passes {
+            Self::RetryAllowed
+        } else {
+            Self::Final
+        }
     }
 }
+
+/// Whether every queued cold image load in the current walk already has a
+/// decoded extent or a typed [`UnsizableImage`] receipt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PendingImageSettlement {
+    /// Every queued load is decoded or carries an [`UnsizableImage`] receipt.
+    Settled,
+    /// At least one queued load still carries only a placeholder extent.
+    Unsettled,
+}
+
+mod chrome_seal {
+    use super::{PendingImageSettlement, ResolvePass, WindowChromeMetrics};
+
+    /// Chrome metrics that are allowed to seed the next frame.
+    ///
+    /// Both constructors are module-private to `window_layout.rs`, reachable
+    /// only through [`super::WindowLayoutOutcome`]: `publish` refuses a queue
+    /// that still holds an unsettled load while another resolve pass is
+    /// allowed, so a placeholder header height cannot enter
+    /// `AcceptedWindowChromeMetrics`.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub(crate) struct SizedChromeMetrics {
+        metrics: WindowChromeMetrics,
+    }
+
+    impl SizedChromeMetrics {
+        /// The one admission decision for a walk's measured metrics.
+        ///
+        /// `settlement` is derived from the ledger's single settled-queue
+        /// predicate — every queued load decoded or carrying an
+        /// [`super::UnsizableImage`] receipt — which is also what the post-walk
+        /// gate reads. `None` means this walk still owes a resolve and a
+        /// re-walk: its measured height contains a placeholder and must not be
+        /// inserted.
+        pub(super) fn publish(
+            metrics: WindowChromeMetrics,
+            pass: ResolvePass,
+            settlement: PendingImageSettlement,
+        ) -> Option<Self> {
+            match (pass, settlement) {
+                (_, PendingImageSettlement::Settled) | (ResolvePass::Final, _) => {
+                    Some(Self { metrics })
+                }
+                (ResolvePass::RetryAllowed, PendingImageSettlement::Unsettled) => None,
+            }
+        }
+
+        /// Give-up snapshot after the frame retry budget is exhausted. The walk
+        /// is no longer speculative: publishing the measured chrome is the point.
+        pub(super) const fn exhaustion(metrics: WindowChromeMetrics) -> Self {
+            Self { metrics }
+        }
+
+        /// Test-only helper for seeding retained chrome in unit tests.
+        #[cfg(test)]
+        pub(crate) const fn for_test(metrics: WindowChromeMetrics) -> Self {
+            Self { metrics }
+        }
+
+        pub(crate) const fn metrics(self) -> WindowChromeMetrics {
+            self.metrics
+        }
+    }
+}
+
+pub(crate) use chrome_seal::SizedChromeMetrics;
 
 /// Publication outcome for one leaf-window attempt.
 #[derive(Debug, PartialEq)]
@@ -458,18 +492,19 @@ pub(crate) enum WindowLayoutOutcome {
     /// The window had no materializable body for this attempt.
     Skipped,
     /// Body, chrome, cursor, and spatial geometry use the same metrics.
-    /// `chrome` was built by [`SizedChromeMetrics::publish`] or
-    /// [`SizedChromeMetrics::exhaustion`].
+    /// `chrome` was sealed by `window_layout`'s private `publish` or
+    /// `exhaustion` constructor.
     Stable {
         layout_box: WindowLayoutBox,
         effective_default_face: EffectiveWindowDefaultFace,
         chrome: SizedChromeMetrics,
     },
-    /// Shaping discovered different intrinsic metrics.  The containing frame
-    /// must discard the attempt and immediately relayout with `measured`.
+    /// Shaping discovered different intrinsic metrics on a settled walk. The
+    /// containing frame must discard the attempt and immediately relayout with
+    /// the already-sealed `measured` chrome metrics.
     NeedsRelayout {
         assumed: WindowChromeMetrics,
-        measured: WindowChromeMetrics,
+        measured: SizedChromeMetrics,
     },
     /// The walk recorded a load it could not size and another resolve pass is
     /// still allowed. The measured height is the placeholder extent. Callers
@@ -478,21 +513,51 @@ pub(crate) enum WindowLayoutOutcome {
 }
 
 impl WindowLayoutOutcome {
-    pub(crate) fn from_measurement(
+    pub(crate) fn exhaustion(
+        layout_box: WindowLayoutBox,
+        effective_default_face: EffectiveWindowDefaultFace,
+    ) -> Self {
+        Self::Stable {
+            layout_box,
+            effective_default_face,
+            chrome: SizedChromeMetrics::exhaustion(layout_box.chrome()),
+        }
+    }
+
+    pub(crate) fn from_walk_measurement(
         layout_box: WindowLayoutBox,
         measured: WindowChromeMetrics,
         effective_default_face: EffectiveWindowDefaultFace,
-        chrome: SizedChromeMetrics,
+        pass: ResolvePass,
+        settlement: PendingImageSettlement,
     ) -> Self {
+        let Some(sized_measured) = SizedChromeMetrics::publish(measured, pass, settlement) else {
+            return Self::ProvisionalImageExtent;
+        };
         let assumed = layout_box.chrome();
         if assumed.is_stable_with(measured) {
             Self::Stable {
                 layout_box,
                 effective_default_face,
-                chrome,
+                chrome: sized_measured,
             }
         } else {
-            Self::NeedsRelayout { assumed, measured }
+            Self::NeedsRelayout {
+                assumed,
+                measured: sized_measured,
+            }
+        }
+    }
+
+    pub(crate) fn from_empty_body_measurement(
+        assumed: WindowChromeMetrics,
+        measured: WindowChromeMetrics,
+        pass: ResolvePass,
+        settlement: PendingImageSettlement,
+    ) -> Self {
+        match SizedChromeMetrics::publish(measured, pass, settlement) {
+            Some(measured) => Self::NeedsRelayout { assumed, measured },
+            None => Self::ProvisionalImageExtent,
         }
     }
 }

@@ -226,7 +226,7 @@ fn position_query_remeasures_chrome_when_retained_height_leaves_no_body() {
     // the leaf below that height while leaving room for the shorter header.
     engine.retained_window_chrome_metrics.insert(
         neomacs_display_protocol::types::DisplayWindowId::new(window.0 as i64),
-        crate::window_layout::SizedChromeMetrics::accepted(retained),
+        crate::window_layout::SizedChromeMetrics::for_test(retained),
     );
     let leaf = eval
         .frame_manager_mut()

@@ -1178,7 +1178,7 @@ pub(crate) struct GnuNoRedisplaySkip {
     pub(crate) presented_cursor: Option<PhysCursor>,
     pub(crate) retained_key: RetainedWindowKey,
     pub(crate) retained_accuracy: neovm_core::window::GnuWindowAccuracy,
-    pub(crate) retained_chrome_metrics: crate::window_layout::WindowChromeMetrics,
+    pub(crate) retained_chrome_metrics: crate::window_layout::SizedChromeMetrics,
     pub(crate) chrome_modified_flag: bool,
     pub(crate) face_generation: FrameFaceGeneration,
 }
@@ -1557,8 +1557,16 @@ impl RetainedWindowMatrix {
     /// Harvest the complete retained window (every enabled body and chrome row,
     /// presented cursor, snapshot, key, and GNU accuracy record) for verbatim
     /// replay when GNU's `needs_no_redisplay` gate skips this window.
-    pub(crate) fn gnu_no_redisplay_skip(&self) -> Option<GnuNoRedisplaySkip> {
+    pub(crate) fn gnu_no_redisplay_skip(
+        &self,
+        retained_chrome_metrics: crate::window_layout::SizedChromeMetrics,
+    ) -> Option<GnuNoRedisplaySkip> {
         if self.validity != MatrixValidity::Valid || !self.display_snapshot.regions_materialized {
+            return None;
+        }
+        let snapshot_chrome =
+            crate::window_layout::WindowChromeMetrics::from_snapshot(&self.display_snapshot);
+        if retained_chrome_metrics.metrics() != snapshot_chrome {
             return None;
         }
         let retained_accuracy = self.gnu_accuracy.clone()?;
@@ -1587,9 +1595,7 @@ impl RetainedWindowMatrix {
             presented_cursor: self.presented_cursor.clone(),
             retained_key: self.key.clone(),
             retained_accuracy,
-            retained_chrome_metrics: crate::window_layout::WindowChromeMetrics::from_snapshot(
-                &self.display_snapshot,
-            ),
+            retained_chrome_metrics,
             chrome_modified_flag: self.chrome_modified_flag,
             face_generation: self.face_generation,
         })

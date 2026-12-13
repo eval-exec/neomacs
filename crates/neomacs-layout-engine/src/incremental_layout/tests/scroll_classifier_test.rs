@@ -1100,11 +1100,14 @@ fn cursor_only_and_gnu_skip_cached_face_ids_match_raw_glyph_scan() {
         ),
         redisplay_optimizations: neovm_core::window::RedisplayOptimizationsRevision::default(),
     });
+    let chrome = crate::window_layout::SizedChromeMetrics::for_test(
+        crate::window_layout::WindowChromeMetrics::from_snapshot(&retained.display_snapshot),
+    );
     let skip1 = retained
-        .gnu_no_redisplay_skip()
+        .gnu_no_redisplay_skip(chrome)
         .expect("gnu_no_redisplay_skip 1");
     let skip2 = retained
-        .gnu_no_redisplay_skip()
+        .gnu_no_redisplay_skip(chrome)
         .expect("gnu_no_redisplay_skip 2");
     assert!(
         std::sync::Arc::ptr_eq(&skip1.cached_face_ids, &skip2.cached_face_ids),
