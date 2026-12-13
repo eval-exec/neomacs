@@ -179,6 +179,12 @@ fn trim_bytes(b: &[u8]) -> &[u8] {
     &b[start..end]
 }
 
+/// Upper bound on one decoded XPM RGBA buffer (256 MiB, matching a safe cap
+/// well below allocator exhaustion alongside GNU `check_image_size` in
+/// `src/image.c:6394`). Every pixel row is also validated against `width * cpp`
+/// BEFORE allocating so a crafted header cannot trigger an out-of-memory abort.
+const MAX_XPM_RGBA_BYTES: usize = 256 * 1024 * 1024;
+
 fn decode_from_strings(
     strings: &[&[u8]],
     fallback: [u8; 3],
@@ -190,8 +196,12 @@ fn decode_from_strings(
     }
 
     let header = parse_header(strings[0])?;
-    let cpp = header.chars_per_pixel as usize;
-    let expected_strings = 1 + header.ncolors as usize + header.height as usize;
+    let w = usize::try_from(header.width).ok()?;
+    let h = usize::try_from(header.height).ok()?;
+    let ncolors = usize::try_from(header.ncolors).ok()?;
+    let cpp = usize::try_from(header.chars_per_pixel).ok()?;
+    let pixel_start = 1usize.checked_add(ncolors)?;
+    let expected_strings = pixel_start.checked_add(h)?;
     if strings.len() < expected_strings {
         tracing::warn!(
             "XPM: expected {} strings, got {}",
@@ -201,12 +211,39 @@ fn decode_from_strings(
         return None;
     }
 
+    // Validate header dimensions against row byte lengths and allocation bounds
+    // BEFORE allocating the RGBA buffer (GNU `xpm_load_image` checks
+    // `check_image_size`, `src/image.c:6394`; never abort on a huge header).
+    let row_bytes = w.checked_mul(cpp)?;
+    let rgba_bytes = w.checked_mul(h)?.checked_mul(4)?;
+    if rgba_bytes > MAX_XPM_RGBA_BYTES {
+        tracing::warn!(
+            "XPM: decoded size {}x{} ({} bytes) exceeds limit ({} bytes)",
+            header.width,
+            header.height,
+            rgba_bytes,
+            MAX_XPM_RGBA_BYTES
+        );
+        return None;
+    }
+    let pixel_rows = &strings[pixel_start..expected_strings];
+    for (y, row) in pixel_rows.iter().enumerate() {
+        if row.len() < row_bytes {
+            tracing::warn!(
+                "XPM: row {} too short (need {} bytes, have {})",
+                y,
+                row_bytes,
+                row.len()
+            );
+            return None;
+        }
+    }
+
     // Parse color table. GNU fails the whole image for a malformed line
     // (`goto failure`, src/image.c:6440-6516) but keeps walking for a line
     // whose color merely does not resolve: that key stays out of the table.
-    let mut colors: HashMap<Vec<u8>, XpmColorValue> =
-        HashMap::with_capacity(header.ncolors as usize);
-    for i in 0..header.ncolors as usize {
+    let mut colors: HashMap<Vec<u8>, XpmColorValue> = HashMap::with_capacity(ncolors);
+    for i in 0..ncolors {
         let line = strings[1 + i];
         // `len <= chars_per_pixel` is GNU's failure test: a color line must
         // carry definitions after its pixel key (src/image.c:6448).
@@ -227,27 +264,14 @@ fn decode_from_strings(
         }
     }
 
-    // Parse pixel data
-    let w = header.width as usize;
-    let h = header.height as usize;
-    let mut rgba = vec![0u8; w * h * 4];
+    // Parse pixel data (every row length was validated above).
+    let mut rgba = vec![0u8; rgba_bytes];
     let fallback = XpmColorValue::Rgb(fallback);
 
-    for y in 0..h {
-        let row = strings[1 + header.ncolors as usize + y];
+    for (y, row) in pixel_rows.iter().enumerate() {
         for x in 0..w {
             let start = x * cpp;
-            let end = start + cpp;
-            if end > row.len() {
-                tracing::warn!(
-                    "XPM: row {} too short (need {} bytes, have {})",
-                    y,
-                    end,
-                    row.len()
-                );
-                return None;
-            }
-            let pixel_key = &row[start..end];
+            let pixel_key = &row[start..start + cpp];
             let color = colors.get(pixel_key).copied().unwrap_or(fallback).rgba8();
             let idx = (y * w + x) * 4;
             rgba[idx] = color[0];
