@@ -28,8 +28,7 @@ impl ApplicationHandler for RenderApp {
                     .send_input(crate::thread_comm::InputEvent::WindowClose { emacs_frame_id: 0 });
                 self.lifecycle_flags
                     .request_shutdown(super::state::RenderShutdownReason::StartupCancelled);
-                self.handle_exiting();
-                event_loop.exit();
+                self.exit_after_webview_shutdown(event_loop);
                 return;
             }
             // GPU initialization must not consume native input. Keep its

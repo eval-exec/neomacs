@@ -281,8 +281,7 @@ impl RenderApp {
                     self.lifecycle_flags.request_shutdown(
                         super::state::RenderShutdownReason::NativeWindowDestroyed,
                     );
-                    self.handle_exiting();
-                    event_loop.exit();
+                    self.exit_after_webview_shutdown(event_loop);
                 } else {
                     self.frame_windows.request_destroy(emacs_fid);
                 }

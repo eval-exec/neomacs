@@ -428,6 +428,9 @@ struct WpeRuntime {
     // Must drop after views, profiles, and native leases so the thread-default
     // GLib context remains alive for all WPE/GObject destruction.
     backend: WpeBackend,
+    /// Released after every view and website-data session has dropped, so the
+    /// next instance can lease this slot only once our tree is gone.
+    profile_slot: Option<crate::profile_slot::ProfileSlot>,
 }
 
 /// Pick the DRM render node the WPE display and WebKit's processes use.
@@ -552,6 +555,15 @@ unsafe fn configure_before_threads_with(
 }
 
 impl WpeRuntime {
+    /// The owner record's liveness stamp matters only to another host on a
+    /// network filesystem; the platform loop drives it every iteration and the
+    /// slot debounces to one write per minute.
+    fn refresh_profile_heartbeat(&self) {
+        if let Some(slot) = self.profile_slot.as_ref() {
+            slot.refresh_heartbeat();
+        }
+    }
+
     unsafe fn new(
         config: WebViewSystemConfig,
         sender: ReactorSender,
@@ -591,10 +603,24 @@ impl WpeRuntime {
             }
         }
         .map_err(|error| error.to_string())?;
+        // Lease one profile slot for this webview system; WebKit's website
+        // data directories live under the slot so two instances never share
+        // a persistent store.
+        let profile_slot = match config.profile_root.as_deref() {
+            Some(root) => Some(
+                crate::profile_slot::ProfileSlot::acquire(root, config.profile_slot_policy)
+                    .map_err(|error| error.to_string())?,
+            ),
+            None => None,
+        };
+        let profile_root = profile_slot
+            .as_ref()
+            .map(|slot| slot.directory().to_path_buf())
+            .or(config.profile_root);
         let frame_transport =
             WpeFrameTransport::resolve(config.frame_transport, config.dma_buf_import_formats);
         Ok(Self {
-            profile_root: config.profile_root,
+            profile_root,
             transport_preference: config.frame_transport,
             frame_transport,
             profiles: HashMap::new(),
@@ -606,6 +632,7 @@ impl WpeRuntime {
             mailbox,
             wake,
             backend,
+            profile_slot,
         })
     }
 
@@ -1007,6 +1034,7 @@ fn run_reactor(
             }
         }
         runtime.service_views();
+        runtime.refresh_profile_heartbeat();
         // SAFETY: `context` is owned by this thread. A command calls
         // `g_main_context_wakeup`, so this blocks only until real WebKit/GLib
         // work or a typed reactor command exists. Per-frame retirement never

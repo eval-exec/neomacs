@@ -2043,10 +2043,10 @@ pub(crate) fn build_and_link_preload(
     // a concurrent/stale reader never observes a partially written library
     // (the same rule the PGO drain path applies to its unit `.so` files).
     let staged = staged_sibling(&so_path, "tmp");
-    let linked = ctx.with_reclaim_suspended_for_os_wait(
-        "jit::aot::build_and_link_preload",
-        |_token| link_object_to_so(&obj, &staged),
-    );
+    let linked = ctx
+        .with_reclaim_suspended_for_os_wait("jit::aot::build_and_link_preload", |_token| {
+            link_object_to_so(&obj, &staged)
+        });
     if let Err(error) = linked {
         let _ = std::fs::remove_file(&staged);
         return Err(error);

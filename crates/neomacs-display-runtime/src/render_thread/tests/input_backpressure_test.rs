@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! Row 1: real native command dispatch and core publication, without a GPU.
 //! Ordinary key conversion uses the same public converter as input_bridge.
 //! This does not exercise its upper quit/resize/font multiplexing policies.

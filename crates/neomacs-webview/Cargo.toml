@@ -14,9 +14,12 @@ webview = ["dep:bindgen", "dep:glib", "dep:pkg-config", "dep:udev"]
 
 [dependencies]
 bitflags.workspace = true
+fs4.workspace = true
 libc.workspace = true
 neomacs-display-protocol.workspace = true
+neomacs-atomic-publish.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 url.workspace = true
@@ -40,8 +43,12 @@ raw-window-handle.workspace = true
 webview2-com.workspace = true
 windows = { workspace = true, features = [
     "Win32_Foundation",
+    "Win32_Storage_FileSystem",
     "Win32_Graphics_DirectComposition",
     "Win32_System_Com",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_Threading",
+    "Win32_System_WindowsProgramming",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_WindowsAndMessaging",
 ] }

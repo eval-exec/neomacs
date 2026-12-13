@@ -31,6 +31,12 @@ pub(crate) struct MacPlatform {
     ephemeral_stores: HashMap<WebProfileId, Retained<WKWebsiteDataStore>>,
     _config: WebViewSystemConfig,
     wake: WebViewWake,
+    /// The exclusive slot leased for this webview system. WKWebView has no
+    /// arbitrary-directory data store on macOS <14; where named stores exist
+    /// (14+), the store identifier is derived from this slot so two instances
+    /// can never map to one persistent store.
+    profile_slot: Option<crate::profile_slot::ProfileSlot>,
+    slot_error: Option<String>,
 }
 
 impl MacPlatform {
@@ -45,6 +51,15 @@ impl MacPlatform {
     }
 
     pub(crate) fn new(config: WebViewSystemConfig, wake: WebViewWake) -> Self {
+        let (profile_slot, slot_error) = match config.profile_root.as_deref() {
+            Some(root) => {
+                match crate::profile_slot::ProfileSlot::acquire(root, config.profile_slot_policy) {
+                    Ok(slot) => (Some(slot), None),
+                    Err(error) => (None, Some(error.to_string())),
+                }
+            }
+            None => (None, None),
+        };
         Self {
             mtm: MainThreadMarker::new(),
             hosts: HashMap::new(),
@@ -52,6 +67,8 @@ impl MacPlatform {
             ephemeral_stores: HashMap::new(),
             _config: config,
             wake,
+            profile_slot,
+            slot_error,
         }
     }
 
@@ -64,6 +81,9 @@ impl MacPlatform {
         })?;
         match *storage {
             StoragePartition::Persistent(profile) => {
+                if let Some(error) = &self.slot_error {
+                    return Err(format!("webview profile slot unavailable: {error}"));
+                }
                 if let Some(store) = self.persistent_stores.get(&profile) {
                     return Ok(store.clone());
                 }
@@ -72,8 +92,12 @@ impl MacPlatform {
                 // profile remains stable but cannot be physically isolated by
                 // the OS API on those releases.
                 let store = if objc2::available!(macos = 14.0) {
-                    let high = profile.get() >> 48;
-                    let low = profile.get() & 0x0000_ffff_ffff_ffff;
+                    // Slot 1 keeps the legacy identifier exactly (existing
+                    // users keep their store); later slots use a fixed
+                    // derivation over the slot index and profile, so two
+                    // instances never share one persistent store.
+                    let index = self.profile_slot.as_ref().map_or(1, |slot| slot.index());
+                    let (high, low) = crate::profile_slot::store_uuid_parts(index, profile.get());
                     let uuid = format!("4e454f4d-4143-5300-{high:04x}-{low:012x}");
                     let uuid =
                         NSUUID::initWithUUIDString(NSUUID::alloc(), &NSString::from_str(&uuid))
@@ -181,6 +205,9 @@ impl Platform for MacPlatform {
     }
 
     fn drain_events(&mut self) -> Vec<BackendEvent<Self::View>> {
+        if let Some(slot) = self.profile_slot.as_ref() {
+            slot.refresh_heartbeat();
+        }
         Vec::new()
     }
 

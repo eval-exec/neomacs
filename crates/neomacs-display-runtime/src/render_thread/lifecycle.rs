@@ -565,8 +565,7 @@ impl RenderApp {
             self.lifecycle_flags.about_to_wait_seen = true;
         }
         if self.lifecycle_flags.is_shutting_down() {
-            self.handle_exiting();
-            event_loop.exit();
+            self.exit_after_webview_shutdown(event_loop);
             return;
         }
         if let Some(pending) = self.gpu_startup.take() {
@@ -611,7 +610,7 @@ impl RenderApp {
                 ) {
                     self.lifecycle_flags
                         .request_shutdown(super::state::RenderShutdownReason::EvaluatorShutdown);
-                    event_loop.exit();
+                    self.exit_after_webview_shutdown(event_loop);
                     return;
                 }
                 self.startup_commands.push_back(command);
@@ -653,8 +652,7 @@ impl RenderApp {
             },
         );
         if self.process_commands(event_loop, now) {
-            self.handle_exiting();
-            event_loop.exit();
+            self.exit_after_webview_shutdown(event_loop);
             return;
         }
         #[cfg(target_os = "linux")]
@@ -1487,6 +1485,51 @@ impl RenderApp {
             self.gpu_startup_cancelled
                 .store(true, std::sync::atomic::Ordering::Relaxed);
             drop(pending);
+        }
+    }
+
+    /// Keep the event loop alive until WebView2 shutdown finishes.
+    ///
+    /// The platform wakes this loop when a tracked process exits; the loop
+    /// then runs `drive_shutdown` on the real pump. The platform's own
+    /// deadline is the backstop, not a fixed poll interval. Drop does not
+    /// nest a message pump.
+    pub(super) fn exit_after_webview_shutdown(&mut self, event_loop: &dyn ActiveEventLoop) -> bool {
+        if !self.webview_shutdown_done() {
+            event_loop.set_control_flow(self.webview_shutdown_wait());
+            return false;
+        }
+        self.handle_exiting();
+        event_loop.exit();
+        true
+    }
+
+    /// How long the exit path may block while native teardown is in flight.
+    fn webview_shutdown_wait(&self) -> ControlFlow {
+        #[cfg(feature = "webview")]
+        {
+            if let Some(deadline) = self
+                .webview_system
+                .as_ref()
+                .and_then(|system| system.shutdown_deadline())
+            {
+                return ControlFlow::WaitUntil(deadline);
+            }
+        }
+        ControlFlow::Wait
+    }
+
+    fn webview_shutdown_done(&mut self) -> bool {
+        #[cfg(feature = "webview")]
+        {
+            match self.webview_system.as_mut() {
+                Some(system) => system.drive_shutdown(),
+                None => true,
+            }
+        }
+        #[cfg(not(feature = "webview"))]
+        {
+            true
         }
     }
 

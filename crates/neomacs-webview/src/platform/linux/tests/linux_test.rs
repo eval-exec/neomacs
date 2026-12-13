@@ -33,6 +33,7 @@ fn webview_create_destroy_cycle_exits_clean_under_fatal_criticals() {
     let mut system = WebViewSystem::new(
         WebViewSystemConfig {
             profile_root: None,
+            profile_slot_policy: Default::default(),
             frame_transport: WebViewFrameTransport::SoftwarePixels,
             dma_buf_import_formats: Default::default(),
         },
@@ -106,6 +107,7 @@ fn reactor_startup_does_not_mutate_process_environment() {
     let system = WebViewSystem::new(
         WebViewSystemConfig {
             profile_root: None,
+            profile_slot_policy: Default::default(),
             frame_transport: WebViewFrameTransport::SoftwarePixels,
             dma_buf_import_formats: Default::default(),
         },

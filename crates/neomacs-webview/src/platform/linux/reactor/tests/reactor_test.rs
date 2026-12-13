@@ -145,6 +145,7 @@ fn runtime_init_with_discovered_device_does_not_mutate_process_environment() {
         WpeRuntime::new_with_device_selector(
             WebViewSystemConfig {
                 profile_root: None,
+                profile_slot_policy: Default::default(),
                 frame_transport: WebViewFrameTransport::SoftwarePixels,
                 dma_buf_import_formats: Default::default(),
             },
