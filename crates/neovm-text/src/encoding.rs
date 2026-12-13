@@ -4230,6 +4230,43 @@ fn run_post_read_conversion<H: TextHost>(
     Ok((result, produced_chars))
 }
 
+/// GNU `safe_calln` of a buffer `:post-read-conversion` (coding.c:8191).
+///
+/// The handler is `Qt`, so a signal becomes nil and a throw still escapes.
+/// `CHECK_FIXNAT` runs after that handler (coding.c:8193). A hook that
+/// signals therefore reaches the caller as `wrong-type-argument`, and
+/// `decode_coding_object` does not restore `Vdeactivate_mark` (coding.c:8260).
+fn post_read_safe_call_form(hook: SymId, produced: i64) -> Value {
+    let call = Value::list(vec![
+        Value::symbol("funcall"),
+        quote_value(Value::from_sym_id(hook)),
+        Value::fixnum(produced),
+    ]);
+    Value::list(vec![
+        Value::symbol("condition-case"),
+        Value::NIL,
+        call,
+        Value::list(vec![Value::T, Value::NIL]),
+    ])
+}
+
+/// Evaluate [`post_read_safe_call_form`] and apply `CHECK_FIXNAT`.
+fn eval_post_read_hook<H: TextHost>(
+    ctx: &mut H,
+    hook: SymId,
+    produced: i64,
+) -> Result<(), neovm_value::error::Flow> {
+    let form = post_read_safe_call_form(hook, produced);
+    let value = ctx.eval_sub(form)?;
+    if !matches!(value.as_fixnum(), Some(n) if n >= 0) {
+        return Err(signal(
+            LispCondition::WrongTypeArgument,
+            vec![Value::symbol("wholenump"), value],
+        ));
+    }
+    Ok(())
+}
+
 /// `:post-read-conversion` in the buffer after-change left current.
 ///
 /// GNU calls the hook with `coding->produced_char`, point at the insertion
@@ -4255,18 +4292,7 @@ fn run_post_read_in_current_buffer<H: TextHost>(
         .set_buffer_undo_list(buffer_id, Value::T)
         .ok_or_else(|| signal("error", vec![Value::string("Selecting deleted buffer")]))?;
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let form = Value::list(vec![
-            Value::symbol("funcall"),
-            quote_value(Value::from_sym_id(hook)),
-            Value::fixnum(produced),
-        ]);
-        let value = ctx.eval_sub(form)?;
-        if !matches!(value.as_fixnum(), Some(n) if n >= 0) {
-            return Err(signal(
-                LispCondition::WrongTypeArgument,
-                vec![Value::symbol("wholenump"), value],
-            ));
-        }
+        eval_post_read_hook(ctx, hook, produced)?;
         let measured = ctx
             .buffers()
             .current_buffer()

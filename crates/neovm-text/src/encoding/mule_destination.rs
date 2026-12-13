@@ -463,20 +463,11 @@ impl Written {
             ctx.buffers_view_mut()
                 .goto_buffer_emacs_byte_pos(current, origin)
                 .ok_or_else(deleted)?;
-            let form = Value::list(vec![
-                Value::symbol("funcall"),
-                quote_value(Value::from_sym_id(hook)),
-                Value::fixnum(produced),
-            ]);
             // Production's inhibit binding has ended. Hook edits run their
             // ordinary modification callbacks; only undo is disabled here.
-            let value = ctx.eval_sub(form)?;
-            if !matches!(value.as_fixnum(), Some(n) if n >= 0) {
-                return Err(signal(
-                    LispCondition::WrongTypeArgument,
-                    vec![Value::symbol("wholenump"), value],
-                ));
-            }
+            // `safe_calln` then `CHECK_FIXNAT` is shared with the other
+            // buffer door (coding.c:8191-8193).
+            super::eval_post_read_hook(ctx, hook, produced)?;
             let measured = ctx.buffers().current_buffer().ok_or_else(deleted)?;
             let char_delta = measured.total_char_len().get() as i64 - old_chars;
             let byte_delta = measured.total_emacs_byte_len().get() as i64 - old_bytes;
