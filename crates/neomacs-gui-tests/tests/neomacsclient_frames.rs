@@ -268,7 +268,7 @@ fn expected_vulkan_environment(
 }
 
 #[derive(Clone, Copy)]
-enum DisplaySelection {
+pub(crate) enum DisplaySelection {
     PinnedX11,
     FromEnvironment,
 }
@@ -312,7 +312,7 @@ impl Drop for InheritedWaylandDescriptor<'_> {
     }
 }
 
-struct Fixture<'a> {
+pub(crate) struct Fixture<'a> {
     daemon: OwnedChild,
     display: &'a DisplaySession,
     display_environment: Vec<(String, String)>,
@@ -320,7 +320,7 @@ struct Fixture<'a> {
     environment: CanonicalEnvironment,
     runtime: PathBuf,
     client_binary: PathBuf,
-    artifacts: neomacs_test_env::TestScratchDir,
+    pub(crate) artifacts: neomacs_test_env::TestScratchDir,
 }
 
 impl<'a> Fixture<'a> {
@@ -341,7 +341,7 @@ impl<'a> Fixture<'a> {
         )
     }
 
-    fn with_display_environment(
+    pub(crate) fn with_display_environment(
         display: &'a DisplaySession,
         isolation: &Path,
         artifacts: neomacs_test_env::TestScratchDir,
@@ -521,13 +521,17 @@ impl<'a> Fixture<'a> {
 
     /// Evaluate through the real server protocol, preserving diagnostics on
     /// failure and bounding both the protocol reply and child lifetime.
-    fn evaluate(&self, form: &str) -> String {
+    pub(crate) fn evaluate(&self, form: &str) -> String {
         self.evaluate_within(form, &neomacs_gui_tests::HangCap::new(DEADLINE))
     }
 
     /// [`Self::evaluate`] on a deadline the caller already owns, so a polling
     /// loop cannot outlast its hang cap inside this helper.
-    fn evaluate_within(&self, form: &str, deadline: &neomacs_gui_tests::HangCap) -> String {
+    pub(crate) fn evaluate_within(
+        &self,
+        form: &str,
+        deadline: &neomacs_gui_tests::HangCap,
+    ) -> String {
         let ordinal = EVALUATE_ORDINAL.fetch_add(1, Ordering::Relaxed);
         let wall_ns = || Some(neomacs_gui_tests::diagnostic_unix_ns_label());
         let started_unix_ns = wall_ns();
@@ -634,7 +638,7 @@ impl<'a> Fixture<'a> {
         observed
     }
 
-    fn wait_for_socket(&mut self) {
+    pub(crate) fn wait_for_socket(&mut self) {
         self.wait_for("daemon socket", |fixture| {
             fixture.runtime.join("emacs/gui-client-test").exists()
         });
@@ -1059,7 +1063,9 @@ fn owned_display_value(session: &DisplaySession, key: &str) -> String {
         .clone()
 }
 
-fn named_wayland_environment(session: &DisplaySession) -> (Vec<(String, String)>, String) {
+pub(crate) fn named_wayland_environment(
+    session: &DisplaySession,
+) -> (Vec<(String, String)>, String) {
     let name = PathBuf::from(owned_display_value(session, "WAYLAND_DISPLAY"));
     let socket = if name.is_absolute() {
         name
