@@ -8932,7 +8932,10 @@ pub use variable_access::{
 mod specpdl;
 mod thread_projection;
 #[doc(hidden)]
-pub use specpdl::{CurrentBufferScope, ExcursionScope, RestrictionScope};
+pub use specpdl::{
+    CurrentBufferScope, ExcursionScope, RestrictionScope, record_specpdl_guard_drop_leak,
+    specpdl_guard_drop_leak_count,
+};
 
 mod builtin_vars;
 pub(crate) use builtin_vars::builtin_frontend_on;

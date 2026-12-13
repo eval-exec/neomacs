@@ -1768,10 +1768,9 @@ impl Context {
     }
 
     #[doc(hidden)]
-    pub fn push_eval_result_roots(&mut self, result: &EvalResult) {
-        match result.kinded_ref() {
-            Ok(value) => self.push_vm_frame_root(*value),
-            Err(FlowRef::Signal(sig)) => {
+    pub fn push_flow_roots(&mut self, flow: &Flow) {
+        match flow.kind() {
+            FlowRef::Signal(sig) => {
                 for value in sig.data.iter().copied() {
                     self.push_vm_frame_root(value);
                 }
@@ -1779,16 +1778,24 @@ impl Context {
                     self.push_vm_frame_root(raw_data);
                 }
             }
-            Err(FlowRef::Throw(thrown)) => {
+            FlowRef::Throw(thrown) => {
                 self.push_vm_frame_root(thrown.tag);
                 self.push_vm_frame_root(thrown.value);
             }
-            Err(FlowRef::ThreadBlocked(blocked)) => {
+            FlowRef::ThreadBlocked(blocked) => {
                 self.push_vm_frame_root(blocked.blocker);
                 self.push_vm_frame_root(blocked.remaining_forms);
             }
             // No Lisp values to root.
-            Err(FlowRef::Shutdown(_)) => {}
+            FlowRef::Shutdown(_) => {}
+        }
+    }
+
+    #[doc(hidden)]
+    pub fn push_eval_result_roots(&mut self, result: &EvalResult) {
+        match result {
+            Ok(value) => self.push_vm_frame_root(*value),
+            Err(flow) => self.push_flow_roots(flow),
         }
     }
 
@@ -2020,6 +2027,48 @@ impl Context {
         // threshold: +248M Ir (+0.96%). The cost is in `Let` restores, not in
         // reaching them.
         self.unbind_to_with_result_slow(count, result)
+    }
+
+    /// Unwind `specpdl` back to `count`, carrying a generic `Result<R, Flow>`.
+    ///
+    /// Matches GNU `src/eval.c:1423-1460, 3940-3964`: cleanup forms and
+    /// variable watchers run on both `Ok` and `Err` under GNU's `quit-flag`
+    /// bracket while keeping `Flow` payloads rooted across cleanup; a cleanup
+    /// signal or throw supersedes the incoming result.
+    #[inline]
+    #[doc(hidden)]
+    pub fn unbind_to_with_generic_result<R>(
+        &mut self,
+        count: usize,
+        result: Result<R, Flow>,
+    ) -> Result<R, Flow> {
+        match result {
+            Ok(value) => self
+                .unbind_to_with_result(count, Ok(Value::NIL))
+                .map(|_| value),
+            Err(flow) => {
+                if self.specpdl.len() == count
+                    || (flow.is_thread_blocked()
+                        && self.threads.current_thread_id() != 0
+                        && !self.green_threads_running())
+                {
+                    return Err(flow);
+                }
+                let mut roots = super::specpdl::UnwindVmRootsScope::enter(self);
+                let context = roots.context();
+                context.push_flow_roots(&flow);
+                let cleanup = if !context.quit_flag_value().is_nil() {
+                    context.unbind_suffix_suspending_quit(count, Ok(Value::NIL))
+                } else {
+                    context.unbind_suffix_to(count, Ok(Value::NIL))
+                };
+                roots.finish();
+                match cleanup {
+                    Ok(_) => Err(flow),
+                    Err(cleanup_flow) => Err(cleanup_flow),
+                }
+            }
+        }
     }
 
     #[inline(never)]
