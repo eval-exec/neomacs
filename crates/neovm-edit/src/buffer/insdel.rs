@@ -99,7 +99,7 @@ impl Buffer {
     }
 
     #[cfg(not(any(test, feature = "test-support")))]
-    pub(crate) fn insert(&mut self, text: &str) -> TextInsertion {
+    pub(in crate::buffer) fn insert(&mut self, text: &str) -> TextInsertion {
         self.insert_internal(text, InsertMarkerPlacement::AfterMarkers)
     }
 
@@ -187,7 +187,7 @@ impl Buffer {
     }
 
     #[cfg(not(any(test, feature = "test-support")))]
-    pub(crate) fn replace_emacs_byte_range_lisp_string(
+    pub(in crate::buffer) fn replace_emacs_byte_range_lisp_string(
         &mut self,
         byte_range: EmacsByteRange,
         text: &LispString,
@@ -233,7 +233,10 @@ impl Buffer {
     }
 
     #[cfg(not(any(test, feature = "test-support")))]
-    pub(crate) fn delete_emacs_byte_range(&mut self, byte_range: EmacsByteRange) -> TextEditRange {
+    pub(in crate::buffer) fn delete_emacs_byte_range(
+        &mut self,
+        byte_range: EmacsByteRange,
+    ) -> TextEditRange {
         self.delete_emacs_byte_range_storage(byte_range)
     }
 
@@ -474,8 +477,9 @@ impl BufferManager {
         })
     }
 
-    /// Storage insert for `permit.buffer_id()`. The permit is the before-change
-    /// capability; callers outside this crate reach it through `ModificationLease`.
+    /// Storage insert for `permit.buffer_id()`. The permit names the buffer
+    /// current after before-change, or the destination a named edit re-selected.
+    /// Callers outside this crate reach it through `ModificationLease`.
     pub(crate) fn insert_lisp_string_into_buffer(
         &mut self,
         permit: &crate::buffer::ModificationPermit,

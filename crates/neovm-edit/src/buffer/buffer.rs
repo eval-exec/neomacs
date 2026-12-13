@@ -7,9 +7,6 @@
 #[path = "insdel.rs"]
 mod insdel;
 
-#[path = "skip_owners.rs"]
-mod skip_owners;
-
 #[path = "buffer_list_cursor.rs"]
 mod buffer_list_cursor;
 
@@ -4778,7 +4775,7 @@ impl Buffer {
     }
 
     #[cfg(not(any(test, feature = "test-support")))]
-    pub(crate) fn replace_lisp_string_with_text_props(
+    pub(in crate::buffer) fn replace_lisp_string_with_text_props(
         &mut self,
         text: &neovm_value::heap_types::LispString,
         text_props: TextPropertyTable,

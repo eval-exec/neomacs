@@ -779,17 +779,7 @@ impl<'a> BufferManagerMut<'a> {
 
     #[inline]
     pub fn clear_buffer_text_and_reset_point(&mut self, id: BufferId) -> Option<()> {
-        let buf = self.manager.get_mut(id)?;
-        buf.widen();
-        let len = buf.total_emacs_byte_len().get();
-        if len > 0 {
-            buf.delete_emacs_byte_range(EmacsByteRange::new(
-                EmacsBytePos::ZERO,
-                EmacsBytePos::new(len),
-            ));
-        }
-        buf.goto_emacs_byte_pos(EmacsBytePos::ZERO);
-        Some(())
+        super::permit::skip_owners::buffer_reset::clear(self.manager, id)
     }
 
     #[inline]

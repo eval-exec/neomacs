@@ -263,3 +263,117 @@ fn in_place_encode_keeps_a_before_change_insert_inside_the_region() {
         attested(IN_PLACE_ENCODE_KEEPS_HOOK_INSERT_OK),
     );
 }
+
+#[test]
+fn in_place_mule_decode_hooks_see_the_previous_coding_system_and_mark() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    common::assert_oracle_parity_expect(
+        IN_PLACE_MULE_DECODE_HOOKS,
+        attested(IN_PLACE_MULE_DECODE_HOOKS_OK),
+    );
+}
+
+#[test]
+fn in_place_post_read_sees_t_and_the_caller_mark_is_restored() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    common::assert_oracle_parity_expect(
+        IN_PLACE_POST_READ_MARK_ORDER,
+        attested(IN_PLACE_POST_READ_MARK_ORDER_OK),
+    );
+}
+
+#[test]
+fn before_change_switch_insert_edits_the_hook_buffer() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    common::assert_oracle_parity_expect(SWITCH_HOOK_INSERT, attested(SWITCH_HOOK_INSERT_OK));
+}
+
+#[test]
+fn before_change_switch_upcase_region_edits_the_hook_buffer() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    common::assert_oracle_parity_expect(SWITCH_HOOK_UPCASE, attested(SWITCH_HOOK_UPCASE_OK));
+}
+
+#[test]
+fn before_change_switch_transpose_regions_edits_the_hook_buffer() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    common::assert_oracle_parity_expect(SWITCH_HOOK_TRANSPOSE, attested(SWITCH_HOOK_TRANSPOSE_OK));
+}
+
+#[test]
+fn before_change_switch_erase_buffer_edits_the_hook_buffer() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    common::assert_oracle_parity_expect(SWITCH_HOOK_ERASE, attested(SWITCH_HOOK_ERASE_OK));
+}
+
+#[test]
+fn before_change_switch_replace_match_edits_the_hook_buffer() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    common::assert_oracle_parity_expect(
+        SWITCH_HOOK_REPLACE_MATCH,
+        attested(SWITCH_HOOK_REPLACE_MATCH_OK),
+    );
+}
+
+#[test]
+fn before_change_switch_insert_file_contents_replace_edits_the_hook_buffer() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    common::assert_oracle_parity_expect(
+        SWITCH_HOOK_INSERT_FILE,
+        attested(SWITCH_HOOK_INSERT_FILE_OK),
+    );
+}
+
+#[test]
+fn insert_file_contents_post_read_keeps_deactivate_mark_nil() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    common::assert_oracle_parity_expect(
+        INSERT_FILE_POST_READ_MARK,
+        attested(INSERT_FILE_POST_READ_MARK_OK),
+    );
+}
+
+#[test]
+fn in_place_encode_pre_write_runs_delete_hooks_before_the_hook() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    common::assert_oracle_parity_expect(
+        IN_PLACE_ENCODE_PRE_WRITE_HOOKS,
+        attested(IN_PLACE_ENCODE_PRE_WRITE_HOOKS_OK),
+    );
+}
+
+#[test]
+fn post_read_error_leaves_destination_deactivate_mark() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    common::assert_oracle_parity_expect(
+        POST_READ_ERROR_LEAVES_DESTINATION_MARK,
+        attested(POST_READ_ERROR_LEAVES_DESTINATION_MARK_OK),
+    );
+}
+
+#[test]
+fn post_read_error_in_place_emacs_mule_leaves_deactivate_mark() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    common::assert_oracle_parity_expect(
+        POST_READ_ERROR_IN_PLACE_MULE_MARK,
+        attested(POST_READ_ERROR_IN_PLACE_MULE_MARK_OK),
+    );
+}
+
+#[test]
+fn post_read_after_change_switch_inserts_in_the_current_buffer() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    common::assert_oracle_parity_expect(
+        POST_READ_AFTER_SWITCH_INSERTS_IN_THE_CURRENT_BUFFER,
+        attested(POST_READ_AFTER_SWITCH_INSERTS_IN_THE_CURRENT_BUFFER_OK),
+    );
+}
+
+#[test]
+fn other_buffer_encode_and_decode_relocate_after_before_change() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    common::assert_oracle_parity_expect(
+        OTHER_BUFFER_CODING_RELOCATION,
+        attested(OTHER_BUFFER_CODING_RELOCATION_OK),
+    );
+}

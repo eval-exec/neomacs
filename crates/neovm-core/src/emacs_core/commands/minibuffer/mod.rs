@@ -195,64 +195,42 @@ pub(crate) fn install_minibuffer_buffer_contents(
     buffers
         .restore_buffer_emacs_byte_restriction(buffer_id, old_text_range)
         .expect("minibuffer buffer widen");
-    let prompt_end = buffers.with_minibuffer_install_edit(buffer_id, |buffers, permit| {
-        if !old_text_range.is_empty() {
-            buffers
-                .delete_emacs_bytes(permit, old_text_range)
-                .expect("minibuffer buffer delete");
-        }
+    let prompt_end = buffers
+        .install_minibuffer_prompt(buffer_id, old_text_range, prompt)
+        .expect("minibuffer buffer");
+    if prompt_end.get() != 0 {
+        let prompt_range = EmacsByteRange::new(EmacsBytePos::new(0), prompt_end);
         buffers
-            .goto_buffer_emacs_byte_pos(buffer_id, EmacsBytePos::new(0))
-            .expect("minibuffer buffer goto");
-
-        neovm_edit::emacs_core::editfns::ModificationLease::insert_storage_in_view(
-            buffers, permit, prompt,
-        )
-        .expect("minibuffer prompt insert");
-        let prompt_end = buffers
-            .get(buffer_id)
-            .expect("minibuffer buffer")
-            .full_emacs_byte_range()
-            .end();
-        if prompt_end.get() > 0 {
-            let prompt_range = EmacsByteRange::new(EmacsBytePos::new(0), prompt_end);
-            buffers
-                .put_buffer_text_property_in_emacs_byte_range(
-                    buffer_id,
-                    prompt_range,
-                    Value::symbol("field"),
-                    Value::T,
-                )
-                .expect("minibuffer buffer");
-            buffers
-                .put_buffer_text_property_in_emacs_byte_range(
-                    buffer_id,
-                    prompt_range,
-                    StickinessProperty::FrontSticky.value(),
-                    Value::T,
-                )
-                .expect("minibuffer buffer");
-            buffers
-                .put_buffer_text_property_in_emacs_byte_range(
-                    buffer_id,
-                    prompt_range,
-                    StickinessProperty::RearNonsticky.value(),
-                    Value::T,
-                )
-                .expect("minibuffer buffer");
-            apply_minibuffer_prompt_properties(buffers, buffer_id, prompt_end, prompt_properties);
-        }
-
-        if let Some(initial) = initial {
-            neovm_edit::emacs_core::editfns::ModificationLease::insert_storage_in_view(
-                buffers,
-                permit,
-                initial.text(),
+            .put_buffer_text_property_in_emacs_byte_range(
+                buffer_id,
+                prompt_range,
+                Value::symbol("field"),
+                Value::T,
             )
-            .expect("minibuffer initial input insert");
-        }
-        prompt_end
-    });
+            .expect("minibuffer buffer");
+        buffers
+            .put_buffer_text_property_in_emacs_byte_range(
+                buffer_id,
+                prompt_range,
+                StickinessProperty::FrontSticky.value(),
+                Value::T,
+            )
+            .expect("minibuffer buffer");
+        buffers
+            .put_buffer_text_property_in_emacs_byte_range(
+                buffer_id,
+                prompt_range,
+                StickinessProperty::RearNonsticky.value(),
+                Value::T,
+            )
+            .expect("minibuffer buffer");
+        apply_minibuffer_prompt_properties(buffers, buffer_id, prompt_end, prompt_properties);
+    }
+    if let Some(contents) = initial {
+        buffers
+            .insert_minibuffer_initial(buffer_id, contents.text())
+            .expect("minibuffer buffer");
+    }
 
     let full_end = buffers
         .get(buffer_id)

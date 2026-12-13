@@ -4980,7 +4980,8 @@ fn signal_and_delete_file_replace_region(
         byte_range,
     )?;
     if signal_hooks {
-        let permit = neovm_edit::emacs_core::editfns::signal_before_text_change(eval, change)?;
+        let permit =
+            neovm_edit::emacs_core::editfns::signal_before_named_buffer(eval, current_id, change)?;
         eval.edit
             .buffers
             .delete_measured(&permit, change.old_range())
@@ -5007,19 +5008,28 @@ fn signal_and_insert_file_replace_text(
     if text.is_empty() {
         return Ok(());
     }
+    // The deletion's before-change hook may have selected another buffer.
+    // GNU's `insert_from_buffer` writes that `current_buffer` (fileio.c:4854).
+    // The unhooked arm still writes the buffer the replacement was measured in.
+    let edited = if signal_hooks {
+        eval.edit.buffers.current_buffer_id().unwrap_or(current_id)
+    } else {
+        current_id
+    };
     eval.edit
         .buffers
-        .goto_buffer_emacs_byte_pos(current_id, byte_pos)
+        .goto_buffer_emacs_byte_pos(edited, byte_pos)
         .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
     let change =
         neovm_edit::emacs_core::editfns::text_change_for_lisp_string_replacement_in_manager(
             &eval.edit.buffers,
-            current_id,
+            edited,
             EmacsByteRange::from_start_len(byte_pos, EmacsByteLen::ZERO),
             text,
         )?;
     if signal_hooks {
-        let permit = neovm_edit::emacs_core::editfns::signal_before_text_change(eval, change)?;
+        let permit =
+            neovm_edit::emacs_core::editfns::signal_before_named_buffer(eval, edited, change)?;
         // GNU's `insert-file-contents' REPLACE path performs a deletion and
         // then an ordinary insertion (`insert_from_buffer`), not one atomic
         // `adjust_markers_for_replace` edit.  Markers collapsed to the insert
@@ -5248,9 +5258,17 @@ fn replace_accessible_portion_for_insert_file_contents(
             &insert_text,
             signal_hooks,
         )?;
+        // GNU `SET_PT_BOTH (temp, same_at_start)` (fileio.c:4859) runs in the
+        // buffer the replacement just wrote, which a before-change hook may
+        // have selected.
+        let edited = if signal_hooks {
+            eval.edit.buffers.current_buffer_id().unwrap_or(current_id)
+        } else {
+            current_id
+        };
         restore_point_after_file_replace(
             &mut eval.edit.buffers,
-            current_id,
+            edited,
             old_point_char,
             same_at_start_char,
             same_at_end_char,
@@ -5319,7 +5337,9 @@ fn insert_file_contents_into_current_buffer_in_state(
                 contents,
             )?;
         if signal_hooks && !contents.is_empty() {
-            let permit = neovm_edit::emacs_core::editfns::signal_before_text_change(eval, change)?;
+            let permit = neovm_edit::emacs_core::editfns::signal_before_named_buffer(
+                eval, current_id, change,
+            )?;
             neovm_edit::emacs_core::editfns::ModificationLease::insert_storage(
                 &mut eval.edit.buffers,
                 &permit,

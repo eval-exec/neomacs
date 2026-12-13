@@ -1,0 +1,22 @@
+error[E0603]: struct `AfterPrepare` is private
+ --> tests/mint_seal_ui/after_prepare_is_not_public.rs:4:46
+  |
+4 |     let _ = neovm_edit::emacs_core::editfns::AfterPrepare::new;
+  |                                              ^^^^^^^^^^^^ private struct
+  |
+note: the struct `AfterPrepare` is defined here
+ --> $WORKSPACE/crates/neovm-edit/src/emacs_core/editing/editfns/mod.rs
+  |
+  | pub(crate) struct AfterPrepare {
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error[E0624]: associated function `new` is private
+ --> tests/mint_seal_ui/after_prepare_is_not_public.rs:4:60
+  |
+4 |     let _ = neovm_edit::emacs_core::editfns::AfterPrepare::new;
+  |                                                            ^^^ private associated function
+  |
+ ::: $WORKSPACE/crates/neovm-edit/src/emacs_core/editing/editfns/mod.rs
+  |
+  |     fn new() -> Self {
+  |     ---------------- private associated function defined here

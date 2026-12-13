@@ -2102,6 +2102,7 @@ fn transformed_region_string_in_context<H: TextHost>(
         Option<i64>,
         Option<mule_destination::Written>,
         Option<SymId>,
+        Option<SymId>,
     ),
     neovm_value::error::Flow,
 > {
@@ -2142,7 +2143,15 @@ fn transformed_region_string_in_context<H: TextHost>(
         run.produced_chars(),
         written,
         run.deferred_post_read.take(),
+        run.take_region_result(),
     ))
+}
+
+fn publish_region_coding_result<H: TextHost>(ctx: &mut H, symbol: Option<SymId>) {
+    // coding.c:9496. One write, after the object function's hooks.
+    if let Some(symbol) = symbol {
+        ctx.set_variable_by_name("last-coding-system-used", Value::from_sym_id(symbol));
+    }
 }
 
 fn insert_coding_result<H, After>(
@@ -2584,6 +2593,11 @@ pub(crate) struct CodingRun<'a> {
     /// path keeps the with-temp-buffer form.
     defer_post_read: bool,
     deferred_post_read: Option<SymId>,
+    /// Resolved coding name for `code_convert_region`. The string engine
+    /// must not publish it: `code_convert_region` writes
+    /// `Vlast_coding_system_used` only after the object function, so
+    /// change hooks still see the previous value (coding.c:9496).
+    region_result: Option<SymId>,
 }
 
 enum MuleDestination {
@@ -2605,6 +2619,7 @@ impl<'a> CodingRun<'a> {
             mule_destination: None,
             defer_post_read: false,
             deferred_post_read: None,
+            region_result: None,
         }
     }
 
@@ -2623,6 +2638,7 @@ impl<'a> CodingRun<'a> {
             mule_destination: None,
             defer_post_read: false,
             deferred_post_read: None,
+            region_result: None,
         }
     }
 
@@ -2637,6 +2653,10 @@ impl<'a> CodingRun<'a> {
 
     fn produced_chars(&self) -> Option<i64> {
         self.produced_chars
+    }
+
+    fn take_region_result(&mut self) -> Option<SymId> {
+        self.region_result.take()
     }
 
     /// Whether the tail no decoder consumed is flushed here or waits for the
@@ -3910,6 +3930,25 @@ fn is_emacs_mule<H: TextHost>(ctx: &H, coding: RuntimeCodingSystem) -> bool {
     ctx.coding_systems()
         .registered_coding(coding)
         .is_some_and(|view| view.coding_type() == intern("emacs-mule"))
+}
+
+/// True when an in-place encode runs a Lisp `:pre-write-conversion`.
+///
+/// The built-in utf-7, HZ, and is13194 hook symbols are implemented by the
+/// native codec, so those encodes stay one replacement. Any other hook is
+/// the Lisp function `encode_coding_object` runs between the deleting
+/// after-change and the insertion after-change (coding.c:8349-8358, 8466).
+fn in_place_encode_runs_lisp_pre_write<H: TextHost>(ctx: &H, coding: RuntimeCodingSystem) -> bool {
+    let Some((hook, _)) = coding_conversion_hook(ctx, coding, true) else {
+        return false;
+    };
+    !matches!(
+        resolve_sym(hook),
+        "utf-7-pre-write-conversion"
+            | "utf-7-imap-pre-write-conversion"
+            | "pre-write-encode-hz"
+            | "in-is13194-pre-write-conversion"
+    )
 }
 
 /// Return the `:pre-write-conversion` (when `encode`) or `:post-read-conversion`
@@ -5775,6 +5814,9 @@ fn decoded_core_text_for_destination(
 ) -> DecodedCoreText {
     if dst_multibyte {
         decode_eol_bytes_and_adjust_runs(&mut bytes, &mut runs, eol, true);
+        // Same count the unibyte arm records. A later `str_as_unibyte` of
+        // this text is longer, and that byte length is not `produced_char`.
+        run.record_produced_chars(neovm_value::emacs_char::chars_in_multibyte(&bytes) as i64);
         if runs.is_empty() {
             DecodedCoreText::Owned(neovm_value::heap_types::LispString::from_emacs_bytes(bytes))
         } else {
@@ -7589,13 +7631,22 @@ fn builtin_coding_string_in_context_body<H: TextHost>(
         ));
     }
     let Some(buffer_id) = destination else {
-        // No buffer hooks run on the string-return path. GNU still publishes
-        // last-coding-system-used after the conversion (coding.c:9643).
         if entry.reports_coding_result() {
-            ctx.set_variable_by_name(
-                "last-coding-system-used",
-                Value::from_sym_id(reported_coding.symbol()),
-            );
+            if entry == CodingEntry::CodeConvertRegion {
+                // The region door publishes after its own hooks (coding.c:9496).
+                // Writing here would make those hooks see this name, and a
+                // pre-write's `setq` of the same variable would be overwritten
+                // before the insertion's after-change.
+                run.region_result = Some(reported_coding.symbol());
+            } else {
+                // No buffer hooks run on the string-return path. GNU still
+                // publishes last-coding-system-used after the conversion
+                // (coding.c:9643).
+                ctx.set_variable_by_name(
+                    "last-coding-system-used",
+                    Value::from_sym_id(reported_coding.symbol()),
+                );
+            }
         }
         return Ok(result);
     };
@@ -7630,14 +7681,11 @@ fn builtin_coding_string_in_context_body<H: TextHost>(
     let produced = std::cell::Cell::new(run.produced_chars().unwrap_or(fallback_chars as i64));
     insert_coding_result(ctx, buffer_id, result, direction.gap_role(), |ctx, at| {
         if let Some(hook) = deferred_post_read {
-            // coding.c:8190 sets point back to the insertion origin
-            // before the hook. Skip that when after-change selected
-            // another buffer: GNU's TEMP_SET_PT then lands in that buffer,
-            // which is the stale-gap class this owner does not copy.
-            if ctx.buffers().current_buffer_id() == Some(buffer_id) {
-                let _ = ctx
-                    .buffers_view_mut()
-                    .set_buffer_point_anchor(buffer_id, at);
+            // coding.c:8190 sets the current buffer's point to the insertion
+            // origin before the hook, including when after-change selected
+            // another buffer (`TEMP_SET_PT_BOTH (dst_pos, dst_pos_byte)`).
+            if let Some(current) = ctx.buffers().current_buffer_id() {
+                let _ = ctx.buffers_view_mut().set_buffer_point_anchor(current, at);
             }
             produced.set(run_post_read_in_current_buffer(ctx, hook, produced.get())?);
         }
@@ -8451,11 +8499,27 @@ fn builtin_coding_region<H: TextHost>(
     if generic_in_place {
         let deferred = std::rc::Rc::new(std::cell::Cell::new(None));
         let deferred_for_produce = std::rc::Rc::clone(&deferred);
+        // `code_convert_region` publishes this name only after the object
+        // function's hooks (coding.c:9496). The produce closure records it.
+        let region_symbol = std::rc::Rc::new(std::cell::Cell::new(None));
+        let region_symbol_for_produce = std::rc::Rc::clone(&region_symbol);
+        // A same-buffer encode with a Lisp pre-write deletes through both
+        // hooks before the hook runs (coding.c:8349-8353). The native utf-7
+        // and HZ codecs subsume their built-in hook symbols and keep the
+        // single replacement.
+        let protocol = if direction == CodingDirection::Encode
+            && in_place_encode_runs_lisp_pre_write(ctx, coding)
+        {
+            neovm_edit::emacs_core::editfns::InPlaceWrite::PreWriteDelete
+        } else {
+            neovm_edit::emacs_core::editfns::InPlaceWrite::Replace
+        };
         let produced = neovm_edit::emacs_core::editfns::ModificationLease::replace_coding_region(
             ctx,
             current_id,
             byte_range,
             direction.gap_role(),
+            protocol,
             |ctx, source| {
                 let text = source
                     .as_lisp_string()
@@ -8471,44 +8535,53 @@ fn builtin_coding_region<H: TextHost>(
                     .get(current_id)
                     .map(|buf| buf.get_multibyte())
                     .unwrap_or(true);
-                let (result, _produced, written, hook) = transformed_region_string_in_context(
-                    ctx,
-                    text,
-                    coding,
-                    direction,
-                    target_multibyte,
-                    None,
-                    direction == CodingDirection::Decode,
-                )?;
+                let (result, produced, written, hook, resolved) =
+                    transformed_region_string_in_context(
+                        ctx,
+                        text,
+                        coding,
+                        direction,
+                        target_multibyte,
+                        None,
+                        direction == CodingDirection::Decode,
+                    )?;
                 let _written = written;
                 deferred_for_produce.set(hook);
-                let stored = coding_result_for_buffer_multibyte(
-                    result.as_lisp_string().ok_or_else(|| {
-                        signal(
-                            LispCondition::WrongTypeArgument,
-                            vec![Value::symbol("stringp"), result],
-                        )
-                    })?,
-                    target_multibyte,
-                );
-                Ok(Value::heap_string(stored))
+                region_symbol_for_produce.set(resolved);
+                let decoded = result.as_lisp_string().ok_or_else(|| {
+                    signal(
+                        LispCondition::WrongTypeArgument,
+                        vec![Value::symbol("stringp"), result],
+                    )
+                })?;
+                // `produced` is `coding->produced_char`. `decoded.schars()` is
+                // that count when the core stayed multibyte (a deferred
+                // post-read forces that) and the stored byte length when the
+                // core already wrote unibyte. Never substitute the stored
+                // length for the character count.
+                let logical = produced.unwrap_or(decoded.schars() as i64);
+                let stored = coding_result_for_buffer_multibyte(decoded, target_multibyte);
+                Ok(neovm_edit::emacs_core::editfns::CodingReplacement {
+                    text: Value::heap_string(stored),
+                    produced: neovm_edit::emacs_core::editfns::ProducedChars::new(logical),
+                })
             },
             |ctx, at, inserted| {
                 let Some(hook) = deferred.take() else {
                     return Ok(inserted);
                 };
-                // coding.c:8190 sets point back to the insertion origin
-                // before post-read. Skip that when after-change selected
-                // another buffer: GNU's TEMP_SET_PT then lands there, which
-                // is the stale-gap class this owner does not copy.
-                if ctx.buffers().current_buffer_id() == Some(current_id) {
-                    let _ = ctx
-                        .buffers_view_mut()
-                        .set_buffer_point_anchor(current_id, at);
+                // coding.c:8190 sets the current buffer's point to `dst_pos`
+                // before post-read, including when after-change selected
+                // another buffer.
+                if let Some(current) = ctx.buffers().current_buffer_id() {
+                    let _ = ctx.buffers_view_mut().set_buffer_point_anchor(current, at);
                 }
                 run_post_read_in_current_buffer(ctx, hook, inserted)
             },
         )?;
+        // After the object function, including a pre-write's `setq` of this
+        // variable and both after-change hooks (coding.c:9496).
+        publish_region_coding_result(ctx, region_symbol.take());
         return Ok(Value::fixnum(produced));
     }
     let source = ctx
@@ -8556,26 +8629,14 @@ fn builtin_coding_region<H: TextHost>(
     } else {
         None
     };
-    // GNU `code_convert_region` publishes `last-coding-system-used` only after
-    // `decode_coding_object` / `encode_coding_object` returns (coding.c:9496).
-    // The inner conversion writes the name as it finishes; hold that write
-    // back across the other-buffer insert so the destination's hooks still
-    // see the previous value. The value is any Lisp object, so it lives in a
-    // specpdl slot for the whole conversion: a post-read hook can drop the
-    // binding and collect before the insert's before-change reads it back.
-    // Generic in-place does this inside `replace_coding_region`. emacs-mule
-    // in-place runs its hooks inside the sink, before this write.
-    let other_buffer = matches!(destination, Some(Some(_)));
-    let coding_roots = other_buffer.then(|| ctx.save_specpdl_roots());
-    let saved_coding_slot = if other_buffer {
-        let saved = ctx.visible_variable_value_or_nil(intern("last-coding-system-used"));
-        Some(ctx.push_specpdl_root_slot(saved))
-    } else {
-        None
-    };
+    // GNU publishes `last-coding-system-used` once, after the object function
+    // returns (coding.c:9496). The conversion writes that name. Restoring the
+    // previous value across the destination insert made hooks see the old
+    // symbol and ran the variable's watcher an extra time.
     // Other-buffer decode runs `:post-read-conversion` after after-change, in
     // the buffer that hook left current (coding.c:8178-8195). emacs-mule does
     // that inside the sink. String-return still uses the temp buffer.
+    let other_buffer = matches!(destination, Some(Some(_)));
     let defer_post_read =
         other_buffer && direction == CodingDirection::Decode && !is_emacs_mule(ctx, coding);
     let conversion = transformed_region_string_in_context(
@@ -8587,28 +8648,32 @@ fn builtin_coding_region<H: TextHost>(
         mule_destination,
         defer_post_read,
     );
-    let (result, hook_produced_chars, direct_written, deferred_hook) = match conversion {
-        Ok((result, hook_produced_chars, direct_written, deferred_hook)) => {
-            if let Some(lease) = workspace_lease.as_ref()
-                && let Some(text) = result.as_lisp_string()
-            {
-                ctx.set_code_conversion_buffer_contents(lease, text);
+    let (result, hook_produced_chars, direct_written, deferred_hook, region_symbol) =
+        match conversion {
+            Ok((result, hook_produced_chars, direct_written, deferred_hook, region_symbol)) => {
+                if let Some(lease) = workspace_lease.as_ref()
+                    && let Some(text) = result.as_lisp_string()
+                {
+                    ctx.set_code_conversion_buffer_contents(lease, text);
+                }
+                if let Some(lease) = workspace_lease {
+                    ctx.release_code_conversion_buffer(lease);
+                }
+                (
+                    result,
+                    hook_produced_chars,
+                    direct_written,
+                    deferred_hook,
+                    region_symbol,
+                )
             }
-            if let Some(lease) = workspace_lease {
-                ctx.release_code_conversion_buffer(lease);
+            Err(flow) => {
+                if let Some(lease) = workspace_lease {
+                    ctx.release_code_conversion_buffer(lease);
+                }
+                return Err(flow);
             }
-            (result, hook_produced_chars, direct_written, deferred_hook)
-        }
-        Err(flow) => {
-            if let Some(lease) = workspace_lease {
-                ctx.release_code_conversion_buffer(lease);
-            }
-            if let Some(mark) = coding_roots {
-                ctx.restore_specpdl_roots(mark);
-            }
-            return Err(flow);
-        }
-    };
+        };
     // Keep the converted Lisp object rooted for the whole function instead of
     // cloning it into a Rust-owned `LispString`. Both branches below run change
     // hooks that can `garbage-collect`; a hook must not be able to collect the
@@ -8616,9 +8681,6 @@ fn builtin_coding_region<H: TextHost>(
     let result_chars = match result.as_lisp_string() {
         Some(text) => text.schars(),
         None => {
-            if let Some(mark) = coding_roots {
-                ctx.restore_specpdl_roots(mark);
-            }
             return Err(signal(
                 LispCondition::WrongTypeArgument,
                 vec![Value::symbol("stringp"), result],
@@ -8626,15 +8688,17 @@ fn builtin_coding_region<H: TextHost>(
         }
     };
     let _result_root = neovm_value::error::RetainedLispValue::from(result);
-    // `last-coding-system-used' is NOT re-set here.  GNU's `code_convert_region`
-    // records `CODING_ID_NAME (coding.id)` (src/coding.c:9497) -- the coding
-    // system as the conversion left it, which for an undecided end-of-line type
-    // is the subsidiary `decode_eol` detected (src/coding.c:6806).  The inner
-    // conversion above already wrote that name; overwriting it with the
-    // ARGUMENT's name here reported `undecided' where GNU reports
-    // `undecided-dos'.
+    // `code_convert_region` writes `Vlast_coding_system_used` once, after the
+    // object function returns (coding.c:9496). The inner conversion recorded
+    // `CODING_ID_NAME` — the system as detection left it, so an undecided
+    // end-of-line type is the subsidiary `decode_eol` found (coding.c:6806) —
+    // and did not publish it. Hooks therefore still saw the previous value.
+    // A signalled conversion never reaches this write.
     match destination {
-        None => Ok(result),
+        None => {
+            publish_region_coding_result(ctx, region_symbol);
+            Ok(result)
+        }
         Some(None) => {
             neovm_edit::emacs_core::editfns::ensure_current_buffer_writable_in_state(
                 ctx.variables(),
@@ -8718,72 +8782,45 @@ fn builtin_coding_region<H: TextHost>(
                     .buffers_view_mut()
                     .goto_buffer_emacs_byte_pos(current_id, byte_pos);
             }
+            publish_region_coding_result(ctx, region_symbol);
             Ok(Value::fixnum(produced_chars))
         }
         Some(Some(buffer_id)) => {
-            let inserted = (|| {
-                let Some(saved_slot) = saved_coding_slot.as_ref() else {
-                    return Err(signal(
-                        "error",
-                        vec![Value::string("internal coding root missing")],
-                    ));
-                };
-                // The conversion just published the resolved name. Root it,
-                // put the previous value back for the destination's hooks,
-                // and publish again after post-read (coding.c:9496).
-                let published =
-                    ctx.visible_variable_value_or_nil(intern("last-coding-system-used"));
-                let published_slot = ctx.push_specpdl_root_slot(published);
-                let saved_coding = ctx.specpdl_root_value(saved_slot);
-                ctx.set_variable_by_name("last-coding-system-used", saved_coding);
-                let inserted = if let Some(written) = direct_written {
-                    written.finish(ctx, false)?;
-                    Ok(Value::fixnum(
-                        hook_produced_chars.unwrap_or(result_chars as i64),
-                    ))
-                } else if ctx.buffers().get(buffer_id).is_none() {
-                    Err(signal(
-                        "error",
-                        vec![Value::string("Selecting deleted buffer")],
-                    ))
-                } else {
-                    let produced = std::rc::Rc::new(std::cell::Cell::new(
-                        hook_produced_chars.unwrap_or(result_chars as i64),
-                    ));
-                    let produced_for_hook = std::rc::Rc::clone(&produced);
-                    insert_coding_result(
-                        ctx,
-                        buffer_id,
-                        result,
-                        direction.gap_role(),
-                        |ctx, at| {
-                            if let Some(hook) = deferred_hook {
-                                if ctx.buffers().current_buffer_id() == Some(buffer_id) {
-                                    let _ = ctx
-                                        .buffers_view_mut()
-                                        .set_buffer_point_anchor(buffer_id, at);
-                                }
-                                produced_for_hook.set(run_post_read_in_current_buffer(
-                                    ctx,
-                                    hook,
-                                    produced_for_hook.get(),
-                                )?);
-                            }
-                            Ok(())
-                        },
-                    )?;
-                    Ok(Value::fixnum(produced.get()))
-                };
-                if inserted.is_ok() {
-                    let published = ctx.specpdl_root_value(&published_slot);
-                    ctx.set_variable_by_name("last-coding-system-used", published);
-                }
-                inserted
-            })();
-            if let Some(mark) = coding_roots {
-                ctx.restore_specpdl_roots(mark);
+            if let Some(written) = direct_written {
+                written.finish(ctx, false)?;
+                publish_region_coding_result(ctx, region_symbol);
+                Ok(Value::fixnum(
+                    hook_produced_chars.unwrap_or(result_chars as i64),
+                ))
+            } else if ctx.buffers().get(buffer_id).is_none() {
+                Err(signal(
+                    "error",
+                    vec![Value::string("Selecting deleted buffer")],
+                ))
+            } else {
+                let produced = std::rc::Rc::new(std::cell::Cell::new(
+                    hook_produced_chars.unwrap_or(result_chars as i64),
+                ));
+                let produced_for_hook = std::rc::Rc::clone(&produced);
+                insert_coding_result(ctx, buffer_id, result, direction.gap_role(), |ctx, at| {
+                    if let Some(hook) = deferred_hook {
+                        // coding.c:8190. The origin is the destination's
+                        // point; the buffer is whichever after-change left
+                        // current.
+                        if let Some(current) = ctx.buffers().current_buffer_id() {
+                            let _ = ctx.buffers_view_mut().set_buffer_point_anchor(current, at);
+                        }
+                        produced_for_hook.set(run_post_read_in_current_buffer(
+                            ctx,
+                            hook,
+                            produced_for_hook.get(),
+                        )?);
+                    }
+                    Ok(())
+                })?;
+                publish_region_coding_result(ctx, region_symbol);
+                Ok(Value::fixnum(produced.get()))
             }
-            inserted
         }
     }
 }
