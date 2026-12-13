@@ -5,6 +5,31 @@
 
 use super::*;
 use neovm_value::symbol::CanonicalAccess;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+static SPECPDL_GUARD_DROP_LEAKS: AtomicUsize = AtomicUsize::new(0);
+
+/// Record a non-panicking `Drop` of an armed specpdl scope guard that bypassed
+/// its explicit `finish` seam. Release profiles strip `debug_assert!`, so this
+/// counter remains test-observable across all profiles.
+#[cold]
+#[inline(never)]
+#[doc(hidden)]
+pub fn record_specpdl_guard_drop_leak(guard_name: &'static str) {
+    SPECPDL_GUARD_DROP_LEAKS.fetch_add(1, Ordering::Relaxed);
+    tracing::error!(
+        guard = guard_name,
+        "specpdl scope guard dropped without calling finish()"
+    );
+    debug_assert!(false, "{guard_name} dropped without calling finish()");
+}
+
+/// Number of armed specpdl scope guards dropped outside a Rust panic without
+/// calling `finish()`.
+#[doc(hidden)]
+pub fn specpdl_guard_drop_leak_count() -> usize {
+    SPECPDL_GUARD_DROP_LEAKS.load(Ordering::Relaxed)
+}
 
 /// Push the entry MAKE builds onto SPECPDL, constructed in its final slot.
 ///
