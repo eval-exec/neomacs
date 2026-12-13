@@ -571,7 +571,12 @@ fn bounded_temp_base_resolves_a_symlinked_root() {
     let target = tempfile::tempdir_in("/tmp").expect("short canonical target");
     let link_parent = tempfile::tempdir_in("/tmp").expect("short link parent");
     let link = link_parent.path().join("link");
-    std::os::unix::fs::symlink(target.path(), &link).expect("create base symlink");
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "test stimulus: the symlinked base is the condition under test; it is created inside a fresh tempdir, not published."
+    )]
+    let created = std::os::unix::fs::symlink(target.path(), &link);
+    created.expect("create base symlink");
     let base = bounded_temp_base_for(&link);
     let canonical = std::fs::canonicalize(target.path()).expect("canonical target");
     assert_eq!(base, canonical);

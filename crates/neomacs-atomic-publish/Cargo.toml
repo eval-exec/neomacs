@@ -11,6 +11,3 @@ tempfile.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows-sys.workspace = true
-
-[dev-dependencies]
-syn = { version = "3.0.3", features = ["full", "visit"] }

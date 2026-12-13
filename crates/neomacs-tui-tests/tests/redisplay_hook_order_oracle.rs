@@ -1,3 +1,4 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 #![cfg(unix)]
 //! Exact interactive GNU oracle for redisplay callback ordering and context.
 //!

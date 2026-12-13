@@ -1,3 +1,4 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 #![cfg(target_os = "linux")]
 //! Issue #971 GNU oracle: `mouse-absolute-pixel-position` must follow the
 //! host pointer so `mouse-drag-line` can resize windows by dragging a divider.

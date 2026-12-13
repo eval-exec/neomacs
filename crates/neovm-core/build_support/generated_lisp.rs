@@ -322,6 +322,7 @@ impl AwkGeneratedLisp {
     /// identical file would move its mtime past the `.elc` compiled from it,
     /// and ledger 202's refusal would -- correctly -- stop every in-process
     /// test in the tree.
+
     pub fn regenerate(&self, roots: &GeneratedLispRoots) -> Result<Regenerated, String> {
         let generated = self.generate(roots)?;
         let output = self.output_path(roots);
@@ -332,6 +333,10 @@ impl AwkGeneratedLisp {
             std::fs::create_dir_all(parent)
                 .map_err(|err| format!("create {}: {err}", parent.display()))?;
         }
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "build-script output in regenerate: this build writes generated sources into its own OUT_DIR; no other process publishes them."
+        )]
         std::fs::write(&output, &generated)
             .map_err(|err| format!("write {}: {err}", output.display()))?;
         Ok(Regenerated::Written)
@@ -461,6 +466,7 @@ impl CharsetTranslationLisp {
     }
 
     /// Generate, and write only if the bytes differ ([`AwkGeneratedLisp::regenerate`]).
+
     pub fn regenerate(&self, roots: &GeneratedLispRoots) -> Result<Regenerated, String> {
         let generated = self.generate(roots)?;
         let output = self.output_path(roots);
@@ -471,6 +477,10 @@ impl CharsetTranslationLisp {
             std::fs::create_dir_all(parent)
                 .map_err(|err| format!("create {}: {err}", parent.display()))?;
         }
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "build-script output in regenerate: this build writes generated sources into its own OUT_DIR; no other process publishes them."
+        )]
         std::fs::write(&output, &generated)
             .map_err(|err| format!("write {}: {err}", output.display()))?;
         Ok(Regenerated::Written)

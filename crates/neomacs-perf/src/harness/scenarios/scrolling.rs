@@ -49,6 +49,10 @@ pub(crate) fn prepare(
         ));
     }
     let fixture = run_directory.join(fixture_name);
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Benchmark fixture input: copies workspace input data for a perf scenario; not a published artifact."
+    )]
     fs::copy(&fixture_source, &fixture).map_err(|error| {
         format!(
             "failed to copy performance fixture {} to {}: {error}",
@@ -58,6 +62,10 @@ pub(crate) fn prepare(
     })?;
     let content_source_sha256 = if let Some(content_rel) = content_rel {
         let content_source = workspace_root.join(content_rel);
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "Benchmark fixture input: copies workspace input data for a perf scenario; not a published artifact."
+        )]
         fs::copy(&content_source, run_directory.join("scrolling-content.el"))
             .map_err(|error| format!("failed to copy scrolling content fixture: {error}"))?;
         Some(sha256_file(&content_source)?)
@@ -80,6 +88,10 @@ pub(crate) fn prepare(
     };
     let provenance_json = serde_json::to_vec_pretty(&provenance_manifest)
         .map_err(|error| format!("failed to serialize input provenance: {error}"))?;
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Benchmark fixture input: copies workspace input data for a perf scenario; not a published artifact."
+    )]
     fs::write(&provenance, provenance_json).map_err(|error| {
         format!(
             "failed to write input provenance {}: {error}",

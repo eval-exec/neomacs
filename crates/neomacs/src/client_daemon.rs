@@ -150,6 +150,10 @@ pub(super) fn start_and_connect(
 }
 
 fn open_startup_lock(prog: &str, path: &Path, create: bool) -> Result<Option<fs::File>, String> {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Daemon/TTY lock, log, or device open; not published content."
+    )]
     let lock = match fs::OpenOptions::new()
         .read(true)
         .write(create)

@@ -1,7 +1,10 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! Same-traversal closure slots: GNU print.c:2285-2300, 2611-2613,
 //! 2781-2801. Raw escaped strings: print.c:2375-2474.
 //! Refresh the saved GNU fixtures with UPDATE_EXPECT=1. Campaign runs wrap
 //! the driver with sandbox-run.sh; NEOMACS_PROBE_SANDBOX may wrap refresh too.
+
 use crate::emacs_core::print::{
     PrintOptions, print_value, print_value_bytes, print_value_bytes_with_options,
     print_value_with_options,

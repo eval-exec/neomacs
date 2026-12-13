@@ -1,5 +1,8 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! Category word wrapping in a real test-owned terminal, including kinsoku.
 #![cfg(unix)]
+
 use crate::common;
 use common::return_if_neovm_enable_oracle_proptest_not_set;
 use neomacs_test_env::{CanonicalEnvironment, CanonicalPin, CanonicalProfile};

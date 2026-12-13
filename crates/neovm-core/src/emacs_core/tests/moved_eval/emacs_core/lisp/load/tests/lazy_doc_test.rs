@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! GNU `load-force-doc-strings` tests, derived from GNU 31.1 probes
 //! (`--batch` runs recorded in `tmp/jitcall12/gnu/`): the dotted-completion
 //! conversion, its identity requirement, absolute/negative positions,

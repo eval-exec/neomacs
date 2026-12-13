@@ -2,6 +2,7 @@
 //! Requires `fresh-build` and its matching final runtime image; the test never
 //! provisions an image or substitutes a mock network listener.
 #![cfg(feature = "release-pdump-tests")]
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 
 use std::fs;
 use std::path::{Path, PathBuf};

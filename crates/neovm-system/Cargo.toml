@@ -22,6 +22,7 @@ test-support = ["neovm-value/test-support", "neovm-text/test-support", "neovm-ev
 # B3 TEST-SUPPORT-VIS: pub only in the test-support build; product visibility
 # is unchanged (peer-signed mechanism V1-V6).
 visibility = { version = "0.1.1", optional = true }
+neomacs-atomic-publish.workspace = true
 neovm-value = { path = "../neovm-value", default-features = false }
 neovm-edit = { path = "../neovm-edit", default-features = false }
 neovm-text = { path = "../neovm-text", default-features = false }

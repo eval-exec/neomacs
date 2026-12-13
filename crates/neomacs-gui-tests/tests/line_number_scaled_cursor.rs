@@ -1,3 +1,4 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 //! #265: scaled cursor geometry against GNU; Neo paint edges.
 #![cfg(target_os = "linux")]
 use neomacs_gui_tests::{

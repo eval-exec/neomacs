@@ -1,5 +1,6 @@
 #![cfg(unix)]
 //! Issue #835: `tty-mode-reset-strings` and `tty-mode-set-strings` terminal
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 //! parameters must be emitted on TTY exit, suspend, and resume in GNU's byte
 //! order.
 //!

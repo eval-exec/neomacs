@@ -70,6 +70,10 @@ pub(crate) fn builtin_redirect_debugging_output(
         eval.expect_lisp_string(expanded)?,
     );
     let append = args.get(1).is_some_and(|value| value.is_truthy());
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "GNU redirect-debugging-output: writes the user-named file in place as GNU does."
+    )]
     let file = std::fs::OpenOptions::new()
         .write(true)
         .create(true)

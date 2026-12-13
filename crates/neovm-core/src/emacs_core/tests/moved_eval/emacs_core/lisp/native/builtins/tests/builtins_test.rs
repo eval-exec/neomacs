@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 use crate::emacs_core::builtins::*;
 use neovm_edit::buffer::{CharRange, EmacsByteRange, LispCharPos1};
 use neovm_eval::emacs_core::bytecode::value_api::TaggedValueBytecodeExt;

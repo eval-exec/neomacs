@@ -1,3 +1,4 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 //! #914: 40+40, burst, and 8/8/8/8 GUI paging parity against attested
 //! GNU Emacs 31.1 on X11 (default, `display-line-numbers-mode`, and
 //! `scroll-preserve-screen-position`).

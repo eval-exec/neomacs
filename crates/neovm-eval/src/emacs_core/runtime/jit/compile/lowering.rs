@@ -5095,6 +5095,10 @@ pub(crate) fn force_clif_dump_for_test(path: Option<String>) {
 
 fn append_clif_record(path: &str, func: &cranelift_codegen::ir::Function, header: &str) {
     use std::io::Write;
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "JIT diagnostic report, profile, or generated-code cache; not the artifact publication seam."
+    )]
     if let Ok(mut f) = std::fs::OpenOptions::new()
         .create(true)
         .append(true)

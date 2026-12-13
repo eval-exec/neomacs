@@ -1,3 +1,7 @@
+#![expect(
+    clippy::disallowed_methods,
+    reason = "test-support harness stimulus: fixtures, logs, and scratch trees this test-only crate creates; not a published artifact."
+)]
 //! GUI visual test harness for Neomacs.
 //!
 //! The crate keeps GUI checks text-first for automation: each scenario has an

@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 use neovm_system::emacs_core::callproc::*;
 use neovm_value::heap_types::LispString;
 use neovm_value::value::Value;

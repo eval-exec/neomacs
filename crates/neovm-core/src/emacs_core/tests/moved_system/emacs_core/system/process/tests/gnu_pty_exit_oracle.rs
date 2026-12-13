@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! GNU process.c:7896-7911 drains output before updating status at :7914-7915
 //! and invoking the sentinel at :7937. Refresh expectations only from GNU.
 

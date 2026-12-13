@@ -259,10 +259,15 @@ pub fn init(target: LogTarget) -> LoggingGuard {
 /// synchronously (no tracing, no allocator surprises) before chaining
 /// to the default hook ensures we always have the first panic's site
 /// on disk.
+
 fn install_first_panic_capture() {
     use std::io::Write as _;
     let default_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "Diagnostic log, census, or telemetry file; not published content."
+        )]
         if let Ok(mut f) = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
@@ -452,6 +457,10 @@ fn open_file_layer(
     Option<BoxedLayer>,
     Option<tracing_appender::non_blocking::WorkerGuard>,
 ) {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Diagnostic log, census, or telemetry file; not published content."
+    )]
     match std::fs::OpenOptions::new()
         .create(true)
         .append(true)

@@ -1,3 +1,4 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 //! Real GUI startup identities come from the owned native connection, not the cached image.
 #![cfg(target_os = "linux")]
 

@@ -232,19 +232,13 @@ fn prepare_cached_package(
         )
     })?;
     let lock_path = root.join("prepare.lock");
-    let lock = fs::OpenOptions::new()
-        .create(true)
-        .read(true)
-        .write(true)
-        .truncate(false)
-        .open(&lock_path)
-        .map_err(|error| {
-            format!(
-                "failed to open package cache lock {}: {error}",
-                lock_path.display()
-            )
-        })?;
-    fs4::FileExt::lock(&lock)
+    let lock = neomacs_atomic_publish::open_lock_file(&lock_path).map_err(|error| {
+        format!(
+            "failed to open package cache lock {}: {error}",
+            lock_path.display()
+        )
+    })?;
+    fs4::FileExt::lock(lock.file())
         .map_err(|error| format!("failed to lock package cache {}: {error}", root.display()))?;
 
     let home = root.join("home");
@@ -403,6 +397,10 @@ fn prepare_cached_package(
     }
 
     let marker_tmp = root.join(format!("ready.{}.tmp", std::process::id()));
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Package or pinned-fixture cache population; not a published artifact."
+    )]
     fs::write(&marker_tmp, &identity).map_err(|error| {
         format!(
             "failed to write package cache marker {}: {error}",
@@ -438,6 +436,7 @@ fn validate_identity(name: &str, version: &str) -> Result<(), String> {
 
 /// Publish a tarball into the cache atomically, so a crashed install never
 /// leaves a partial file for a later run to hand to GNU Emacs.
+
 fn publish_tarball(directory: &Path, path: &Path, bytes: &[u8]) -> Result<(), String> {
     if fs::read(path).is_ok_and(|existing| existing == bytes) {
         return Ok(());
@@ -451,6 +450,10 @@ fn publish_tarball(directory: &Path, path: &Path, bytes: &[u8]) -> Result<(), St
                 directory.display()
             )
         })?;
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "private cache, lock, or generated build input in publish_tarball: a run-owned path, not a shipped artifact."
+    )]
     fs::write(staged.path(), bytes).map_err(|error| {
         format!(
             "failed to write staged vendored tarball for {}: {error}",

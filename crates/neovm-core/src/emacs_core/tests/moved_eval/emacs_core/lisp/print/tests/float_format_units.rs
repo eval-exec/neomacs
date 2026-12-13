@@ -1,4 +1,7 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! GNU print.c:1193-1209, 1222-1284: validated domains and readable output.
+
 use crate::emacs_core::print::{
     FloatNotation, FloatOutputFormat, FloatPrecision, format_float_with_output_format,
 };

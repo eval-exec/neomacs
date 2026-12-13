@@ -1,3 +1,4 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 #![cfg(unix)]
 //! Issue #952: Motion and position lookup across lines beginning with a
 //! character mapped to an empty display-table vector `[]` (such as `\r` under

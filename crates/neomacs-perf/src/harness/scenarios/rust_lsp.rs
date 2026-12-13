@@ -47,6 +47,7 @@ const fn replay_fixture(scenario: ScenarioId) -> (&'static str, u64) {
         _ => ("rust-lsp-diagnostics.json", 4),
     }
 }
+
 pub(crate) fn prepare(
     workspace_root: &Path,
     request: &RunRequest,
@@ -88,6 +89,10 @@ pub(crate) fn prepare(
         (&source_source, &source),
         (&replay_source, &replay),
     ] {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "Benchmark fixture input: copies workspace input data for a perf scenario; not a published artifact."
+        )]
         fs::copy(input, output).map_err(|error| {
             format!(
                 "failed to copy performance fixture {} to {}: {error}",
@@ -125,6 +130,10 @@ pub(crate) fn prepare(
     };
     let provenance_json = serde_json::to_vec_pretty(&provenance_manifest)
         .map_err(|error| format!("failed to serialize input provenance: {error}"))?;
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Benchmark fixture input: copies workspace input data for a perf scenario; not a published artifact."
+    )]
     fs::write(&provenance, provenance_json).map_err(|error| {
         format!(
             "failed to write input provenance {}: {error}",
@@ -400,6 +409,10 @@ fn copy_grammar_libraries(
             continue;
         }
         let destination = run_directory.join(entry.file_name());
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "Benchmark fixture input: copies workspace input data for a perf scenario; not a published artifact."
+        )]
         fs::copy(entry.path(), &destination).map_err(|error| {
             format!(
                 "failed to copy Tree-sitter grammar {} to {}: {error}",

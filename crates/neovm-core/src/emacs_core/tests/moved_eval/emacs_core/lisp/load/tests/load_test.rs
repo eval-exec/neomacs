@@ -1,3 +1,4 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 use crate::emacs_core::eval::VariableView;
 use crate::emacs_core::keyboard::CommandLoopHost;
 use crate::emacs_core::load::*;

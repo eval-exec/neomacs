@@ -1,3 +1,7 @@
+#![expect(
+    clippy::disallowed_methods,
+    reason = "test-support harness stimulus: fixtures, logs, and scratch trees this test-only crate creates; not a published artifact."
+)]
 //! Regression tests for the source install cache's readiness contract.
 //!
 //! A scenario hands one prepared package tree to more than one editor at a

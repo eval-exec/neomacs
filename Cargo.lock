@@ -3867,7 +3867,6 @@ dependencies = [
 name = "neomacs-atomic-publish"
 version = "0.0.22"
 dependencies = [
- "syn 3.0.9",
  "tempfile",
  "windows-sys 0.61.2",
 ]
@@ -4479,6 +4478,7 @@ dependencies = [
  "libc",
  "malachite",
  "memchr",
+ "neomacs-atomic-publish",
  "neomacs-test-env",
  "neovm-value",
  "num_enum",
@@ -4609,6 +4609,7 @@ dependencies = [
  "libc",
  "libloading 0.9.0",
  "malachite",
+ "neomacs-atomic-publish",
  "neomacs-test-env",
  "neovm-edit",
  "neovm-eval",

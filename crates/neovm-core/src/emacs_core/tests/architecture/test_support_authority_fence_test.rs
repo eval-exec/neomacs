@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! TA2 authority fence: a test-support route cannot reach product callers.
 //!
 //! Each signed `test_support::authority` fence (`neovm-value`, `neovm-eval`,

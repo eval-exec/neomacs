@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 use crate::emacs_core::keyboard::input_entries::{builtin_read_char_exclusive, builtin_read_event};
 use crate::emacs_core::minibuffer::read_entries::{
     builtin_read_coding_system, builtin_read_non_nil_coding_system,

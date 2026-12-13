@@ -373,6 +373,10 @@ impl TtyDevice {
         use std::os::fd::AsRawFd;
         use std::os::unix::fs::OpenOptionsExt;
 
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "Daemon/TTY lock, log, or device open; not published content."
+        )]
         let file = std::fs::OpenOptions::new()
             .read(true)
             .write(true)
@@ -520,6 +524,10 @@ impl SecondaryTtySession {
         // Input has its own nonblocking open-file description.  A `dup`/clone
         // would share O_NONBLOCK with renderer output and could make redraws
         // fail spuriously; a blocking reader could hang terminal teardown.
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "Daemon/TTY lock, log, or device open; not published content."
+        )]
         let input = std::fs::OpenOptions::new()
             .read(true)
             .custom_flags(libc::O_NOCTTY | libc::O_NONBLOCK)

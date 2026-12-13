@@ -630,6 +630,7 @@ fn dynamic_l_file_deep_recursion_ends_in_a_clean_lisp_error() {
     );
     std::fs::create_dir_all(&dir).expect("temp dir");
     let probe = dir.join("probe.el");
+    #[expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
     std::fs::write(
         &probe,
         "(progn

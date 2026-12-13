@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! A golden sheet for COLRv1 emoji: one cell average per glyph, compared
 //! against a committed reference.
 //!

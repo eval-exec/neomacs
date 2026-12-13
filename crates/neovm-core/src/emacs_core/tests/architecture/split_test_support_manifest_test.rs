@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! A2: a provider's test surface is enabled only from above, by a package
 //! `[dev-dependencies]` edge or by the enabling crate's own `test-support`
 //! feature forwarding to a lower provider's `test-support`. Enabling through
@@ -5,6 +7,7 @@
 //! workspace dependencies (including core's) carry no test-support feature.
 //! This is test-side tooling: all Cargo targets/features are inspected, not
 //! merely the dependencies selected by this test process's configuration.
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;

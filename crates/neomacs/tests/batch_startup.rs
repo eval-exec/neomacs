@@ -1,3 +1,4 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 use std::{path::PathBuf, process::Command};
 
 /// The release binary the release-pdump integration tests drive.  The feature

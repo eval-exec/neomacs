@@ -751,6 +751,10 @@ fn write_output_target_in_state(
             };
             let path_buf = lisp_string_to_output_path(path);
             if append {
+                #[expect(
+                    clippy::disallowed_methods,
+                    reason = "Elisp process output file. GNU writes the bytes the process produced to the path the user named."
+                )]
                 let mut file = OpenOptions::new()
                     .create(true)
                     .append(true)
@@ -758,7 +762,7 @@ fn write_output_target_in_state(
                     .map_err(file_error)?;
                 file.write_all(output).map_err(file_error)
             } else {
-                std::fs::write(&path_buf, output).map_err(file_error)
+                neomacs_atomic_publish::gnu_user_file_write(&path_buf, output).map_err(file_error)
             }
         }
     }
@@ -926,6 +930,10 @@ fn run_process_command_in_state(
                     signal("error", vec![Value::string("Missing stderr file target")])
                 })?;
                 let path_buf = lisp_string_to_output_path(path);
+                #[expect(
+                    clippy::disallowed_methods,
+                    reason = "GNU file or process primitive: writes, copies, or moves the user-named destination with GNU semantics; not the artifact seam."
+                )]
                 let file = OpenOptions::new()
                     .create(true)
                     .truncate(true)
@@ -1495,6 +1503,10 @@ fn builtin_call_process_region_impl(
                 let path = destination_spec.stderr_file.as_ref().ok_or_else(|| {
                     signal("error", vec![Value::string("Missing stderr file target")])
                 })?;
+                #[expect(
+                    clippy::disallowed_methods,
+                    reason = "GNU file or process primitive: writes, copies, or moves the user-named destination with GNU semantics; not the artifact seam."
+                )]
                 let file = OpenOptions::new()
                     .create(true)
                     .truncate(true)

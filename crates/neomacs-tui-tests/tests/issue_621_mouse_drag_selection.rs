@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! Issue #621: a tty mouse drag must leave the dragged region active.
 //!
 //! The editors load a fixture that enables `xterm-mouse-mode` before the

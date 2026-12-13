@@ -100,6 +100,10 @@ pub(crate) fn prepare(
         ));
     }
     let fixture = run_directory.join("sustained-native-video.el");
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Benchmark fixture input: copies workspace input data for a perf scenario; not a published artifact."
+    )]
     fs::copy(&fixture_source, &fixture).map_err(|error| {
         format!(
             "failed to copy performance fixture {} to {}: {error}",
@@ -147,6 +151,10 @@ pub(crate) fn prepare(
     };
     let provenance_json = serde_json::to_vec_pretty(&provenance_manifest)
         .map_err(|error| format!("failed to serialize input provenance: {error}"))?;
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Benchmark fixture input: copies workspace input data for a perf scenario; not a published artifact."
+    )]
     fs::write(&provenance, provenance_json).map_err(|error| {
         format!(
             "failed to write input provenance {}: {error}",

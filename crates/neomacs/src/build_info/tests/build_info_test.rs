@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 use super::{
     BuildProfile, BuildProfileEpoch, BuildProvenance, PgoInstrumentation, SourceRevision,
     WorktreeState, usable_embedded_value,

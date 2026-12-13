@@ -4065,6 +4065,10 @@ fn open_bootstrap_lock_file(lock_path: &Path) -> Result<std::fs::File, String> {
         })?;
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Bootstrap load lock file; coordination, not published content."
+    )]
     std::fs::OpenOptions::new()
         .create(true)
         .truncate(false)

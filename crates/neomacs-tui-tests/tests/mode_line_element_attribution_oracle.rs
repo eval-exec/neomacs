@@ -1,3 +1,4 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 #![cfg(unix)]
 //! GNU authority after the original D29 W100 TTY scene; raw outputs are retained.
 //! Every property value is compared raw against the canonical GNU build.

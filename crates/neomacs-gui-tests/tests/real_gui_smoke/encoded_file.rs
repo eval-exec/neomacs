@@ -1,5 +1,7 @@
 //! Load raw compiled bytes, then prove native input reaches a painted buffer.
 #![cfg(target_os = "linux")]
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 use neomacs_gui_tests::{
     DisplayHarness, GuiArtifactSet, GuiBackend, GuiRunOptions, GuiRunStatus, GuiScenario,
     GuiTestPlan, ProcessGuiCommandRunner,

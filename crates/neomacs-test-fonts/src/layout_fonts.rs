@@ -1,3 +1,7 @@
+#![expect(
+    clippy::disallowed_methods,
+    reason = "test-support harness stimulus: fixtures, logs, and scratch trees this test-only crate creates; not a published artifact."
+)]
 //! Exact immutable font assets for hermetic layout and GUI tests.
 //! Release files are pinned by SHA-256. Font families are never aliased to
 //! an unrelated fixture; consumers load these exact faces into an owned catalog.

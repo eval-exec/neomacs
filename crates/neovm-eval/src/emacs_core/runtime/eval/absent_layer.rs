@@ -93,6 +93,10 @@ macro_rules! eval_absent_layer_slots {
                 let enabled = std::env::var_os("NEOVM_ABSENT_LAYER_LOG");
                 if let Some(path) = enabled {
                     let log = HIT_LOG.get_or_init(|| {
+                        #[expect(
+                            clippy::disallowed_methods,
+                            reason = "direct fn in record_hit: run-owned diagnostic log, not a shipped artifact. The macro body must not name a crate the expanding crates do not depend on."
+                        )]
                         let file = std::fs::OpenOptions::new()
                             .create(true)
                             .append(true)

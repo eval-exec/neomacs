@@ -1,3 +1,7 @@
+#![expect(
+    clippy::disallowed_methods,
+    reason = "test-support harness stimulus: fixtures, logs, and scratch trees this test-only crate creates; not a published artifact."
+)]
 //! Behavioural parity for the pinned `etaf-video-studio` CLI boundary.
 //!
 //! A small shell fixture written by this test stands in for `pi-skill`.  It

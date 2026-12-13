@@ -1,5 +1,8 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! Real dual-width font layout, including a fixed-pitch backend classification.
 #![cfg(target_os = "linux")]
+
 use neomacs_gui_tests::{
     CommandSpec, DisplayHarness, GuiArtifactSet, GuiBackend, GuiCommandRunner, GuiRunOptions,
     GuiRunStatus, GuiScenario, GuiTestPlan, ProcessGuiCommandRunner,

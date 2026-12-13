@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! Real timer and subprocess wakeups preserve the command loop's idle epoch.
 
 use neomacs_tui_tests::{QUIET_NATIVE_COMP_EVAL, TuiLaunch, TuiSession};

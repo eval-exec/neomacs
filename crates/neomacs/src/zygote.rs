@@ -962,6 +962,10 @@ mod unix_impl {
             std::process::exit(1);
         });
         let _ = std::fs::set_permissions(&tmp_socket, std::fs::Permissions::from_mode(0o600));
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "batch-zygote socket publication: hard_link publishes the freshly bound socket path without replacing an existing one; not a file artifact."
+        )]
         let publish_res = std::fs::hard_link(&tmp_socket, socket_path);
         let _ = std::fs::remove_file(&tmp_socket);
         if let Err(err) = publish_res {

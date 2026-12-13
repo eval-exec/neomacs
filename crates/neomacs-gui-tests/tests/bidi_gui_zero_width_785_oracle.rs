@@ -1,3 +1,4 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 #![cfg(target_os = "linux")]
 //! GNU oracle for the GUI ink of zero-width characters (issue #785 follow-up
 //! N-gui-zero-width-ink).

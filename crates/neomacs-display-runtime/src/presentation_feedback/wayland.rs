@@ -90,6 +90,7 @@ impl Receipts {
 
     // Raw submissions cannot cross this interface. Only the native Presented
     // event constructs a confirmation with the compositor's timestamp.
+
     fn publish(&mut self, confirmed: ConfirmedPresentation) {
         tracing::debug!(?confirmed, "native presentation confirmed");
         let ConfirmedPresentation {
@@ -135,6 +136,10 @@ impl Receipts {
             timestamp.nanoseconds
         );
         let temporary = self.path.with_extension("pending");
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "direct fn in publish: run-owned diagnostic, cache, fixture, or lock data, not a shipped artifact."
+        )]
         match fs::write(&temporary, receipt).and_then(|()| {
             neomacs_atomic_publish::publish_staged_path(&temporary, &self.path).map_err(Into::into)
         }) {

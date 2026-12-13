@@ -1,3 +1,4 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 #![cfg(unix)]
 //! Min-width end-of-run decisions from live GNU display_string. In particular,
 //! decoded percent fields do not handle display properties, and literal slices

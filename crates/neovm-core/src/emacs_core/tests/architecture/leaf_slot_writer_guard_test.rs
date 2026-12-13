@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! Architecture guard: every MINT writer has one production call site.
 //!
 //! T1 privacy ledger A1 (`set_leaf_slot_word`) and A2 (`set_compiled_id_word`)

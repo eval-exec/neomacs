@@ -1,6 +1,9 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! The public opened-font operation can use an exact file outside its catalog
 //! when its native policy provider is unavailable. This exercises that backend
 //! contract, not a claim that the default Fontconfig backend misses such files.
+
 use super::*;
 use crate::font::fontconfig::test_config::TestFontconfig;
 use crate::font::probe::{DeviceFaceCache, ExactDeviceFontRequest};

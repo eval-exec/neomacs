@@ -1,3 +1,4 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 //! Issue #574: real GPU gutters must follow buffer lines through replacements.
 #![cfg(target_os = "linux")]
 

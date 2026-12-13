@@ -1,3 +1,7 @@
+#![expect(
+    clippy::disallowed_methods,
+    reason = "test-support harness stimulus: fixtures, logs, and scratch trees this test-only crate creates; not a published artifact."
+)]
 //! #359 diagnostic evidence at the backend boundary: attested GNU
 //! GTK3/XWayland versus native Neo Wayland. Stop non-zero on the first
 //! difference; do not choose a new product reference or change policy to

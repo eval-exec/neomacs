@@ -103,6 +103,7 @@ pub(crate) struct AsmLeafInfo<'a> {
 
 /// Append the stashed disassembly for the leaf just finalized at
 /// `info.entry`. A no-op when nothing was stashed (the knob is off).
+
 pub(crate) fn flush(info: &AsmLeafInfo<'_>) {
     let Some(pending) = PENDING.with(|p| p.borrow_mut().take()) else {
         return;
@@ -111,11 +112,7 @@ pub(crate) fn flush(info: &AsmLeafInfo<'_>) {
         return;
     };
     let text = render(info, &pending);
-    match std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&path)
-    {
+    match neomacs_atomic_publish::open_diagnostic_log(&path) {
         Ok(mut file) => {
             let _ = file.write_all(text.as_bytes());
         }

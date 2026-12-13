@@ -1,4 +1,7 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! Paint completion is independent of whether the resulting pixels hold ink.
+
 use super::super::test_support::{asset, rasterize_at_result};
 use super::*;
 

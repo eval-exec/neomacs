@@ -1,3 +1,4 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 //! Paired GNU 31.1 / Neomacs GUI oracle rows for Option A (`quit_char` single
 //! representation, `src/keyboard.c:3787-3836, 2794-2838`):
 //!

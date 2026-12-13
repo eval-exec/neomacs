@@ -512,6 +512,7 @@ pub fn render_bootstrap_source(rows: &[BootstrapVarRow]) -> Result<String, Strin
 /// Parse the upper sources and the four production binders, then write (or,
 /// with `check`, compare) the checked-in snapshots and the generated
 /// bootstrap source.
+
 pub fn generate(repo_root: &Path, check: bool) -> Result<(), String> {
     let read = |relative: &str| {
         std::fs::read_to_string(repo_root.join(relative))
@@ -558,6 +559,10 @@ pub fn generate(repo_root: &Path, check: bool) -> Result<(), String> {
                 ));
             }
         } else {
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "build-script output in generate: this build writes generated sources into its own OUT_DIR; no other process publishes them."
+            )]
             std::fs::write(&path, rendered)
                 .map_err(|error| format!("write {relative}: {error}"))?;
         }

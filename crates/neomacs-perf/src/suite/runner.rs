@@ -75,6 +75,10 @@ impl PerfHarness {
             Some(path) => {
                 let (link, bytes) = read_history(path)?;
                 let retained = directory.join(&link.retained_path);
+                #[expect(
+                    clippy::disallowed_methods,
+                    reason = "Copy of the previous suite artifact into a directory this call just created."
+                )]
                 fs::write(&retained, &bytes).map_err(|source| PerfError::WriteArtifact {
                     path: retained,
                     source,

@@ -1,3 +1,4 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 #![cfg(unix)]
 //! Fresh live GNU31.1 expectations for the TTY current-matrix posn contract.
 //! Boundary, stale-tail and split cases compare the new sidecar's TEXT

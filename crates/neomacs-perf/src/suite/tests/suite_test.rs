@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs;

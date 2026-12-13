@@ -2226,6 +2226,7 @@ pub fn rendered(repo_root: &Path) -> Result<(String, String), String> {
 
 /// Build the two artifacts and either write them or (with `check`) compare
 /// them against the checked-in copies.
+
 pub fn generate(repo_root: &Path, check: bool) -> Result<(), String> {
     let (names, plan) = rendered(repo_root)?;
     let artifacts = [(NAMES_TSV, names), (PLAN_TSV, plan)];
@@ -2240,6 +2241,10 @@ pub fn generate(repo_root: &Path, check: bool) -> Result<(), String> {
                 ));
             }
         } else {
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "build-script output in generate: this build writes generated sources into its own OUT_DIR; no other process publishes them."
+            )]
             std::fs::write(&path, rendered)
                 .map_err(|error| format!("write {relative}: {error}"))?;
         }
@@ -2248,6 +2253,10 @@ pub fn generate(repo_root: &Path, check: bool) -> Result<(), String> {
 }
 
 #[cfg(test)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test module: scratch files under a tempdir"
+)]
 mod provider_tests {
     use super::*;
 

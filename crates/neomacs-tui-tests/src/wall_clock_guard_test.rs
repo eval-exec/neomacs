@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! Wall-clock regrowth tripwire for `crates/neomacs-tui-tests`.
 //!
 //! # Enforcement and tripwire

@@ -1,3 +1,8 @@
+#![cfg_attr(
+    unix,
+    expect(clippy::disallowed_methods, reason = "test scratch under tempdir")
+)]
+
 use super::super::frame_layout::{
     current_layout_frame_id, install_tty_redisplay_callback as maybe_install_tty_redisplay_callback,
 };

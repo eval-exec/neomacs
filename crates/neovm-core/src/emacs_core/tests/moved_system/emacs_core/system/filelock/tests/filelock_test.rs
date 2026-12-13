@@ -1,3 +1,4 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 use crate::emacs_core::filelock::process_is_alive;
 use neovm_system::emacs_core::filelock::*;
 use neovm_value::heap_types::LispString;

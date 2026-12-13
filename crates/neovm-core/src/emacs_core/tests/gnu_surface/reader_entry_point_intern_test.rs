@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! Peer 5833 (c): every reader entry point interns the symbol tokens it
 //! reads, with the obarray membership the token needs.
 //!
@@ -25,6 +27,7 @@
 //! operation under test makes `intern-soft` answer.
 
 /// Embed a filesystem path in an Elisp string literal.
+
 fn elisp_string(text: &str) -> String {
     let mut out = String::with_capacity(text.len() + 2);
     out.push('"');

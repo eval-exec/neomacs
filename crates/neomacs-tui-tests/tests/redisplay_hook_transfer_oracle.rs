@@ -1,3 +1,4 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 #![cfg(unix)]
 //! Live GNU callback-transfer oracle for the owned redisplay transaction.
 //! Each case compares actual callback order, context, nonlocal result and the

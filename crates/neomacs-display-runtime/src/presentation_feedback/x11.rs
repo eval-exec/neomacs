@@ -142,6 +142,10 @@ impl Observer {
                     pending.serial, frame, pending.layout.get(), pending.size.0, pending.size.1, pending.scale,
                     observation.uncertainty_ns, time.clock_id, time.nanoseconds / 1_000_000_000, time.nanoseconds % 1_000_000_000);
                 let temporary = path.with_extension("pending");
+                #[expect(
+                    clippy::disallowed_methods,
+                    reason = "direct fn in dispatch: run-owned diagnostic, cache, fixture, or lock data, not a shipped artifact."
+                )]
                 match std::fs::write(&temporary, receipt).and_then(|()| {
                     neomacs_atomic_publish::publish_staged_path(&temporary, path)
                         .map_err(Into::into)

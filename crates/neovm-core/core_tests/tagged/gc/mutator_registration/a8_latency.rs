@@ -1,3 +1,7 @@
+#![expect(
+    clippy::disallowed_methods,
+    reason = "test-support harness stimulus: fixtures, logs, and scratch trees this test-only crate creates; not a published artifact."
+)]
 //! A8 cold-latency qualification rows (design §7.2): per-interval stop
 //! protocol latency from instrumented probes, for 2/3/4 owners, allocating
 //! and non-allocating loops, refill collision, and one NativeStopped owner.

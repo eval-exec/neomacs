@@ -1,4 +1,7 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! GNU 31.1-backed stream and raw-character printing regressions.
+
 use crate::test_utils::runtime_startup_context;
 
 fn assert_gnu(test_spawn: &crate::test_utils::CanonicalTestSpawn, name: &str, form: &str) {

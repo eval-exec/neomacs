@@ -1,3 +1,7 @@
+#![expect(
+    clippy::disallowed_methods,
+    reason = "test-support harness stimulus: fixtures, logs, and scratch trees this test-only crate creates; not a published artifact."
+)]
 //! Attestation that a Neomacs binary and the Lisp tree it loads came from the
 //! same `cargo xtask fresh-build` run.
 //!
@@ -750,18 +754,13 @@ fn write_cache(
 
 fn with_verification_lock<T>(binary: &Path, check: impl FnOnce() -> T) -> T {
     let path = verification_lock_path(binary);
-    let file = fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(&path)
-        .ok();
+    let file = neomacs_atomic_publish::open_lock_file(&path).ok();
     #[cfg(unix)]
     if let Some(file) = &file {
         use std::os::unix::io::AsRawFd;
         // SAFETY: `file` owns a valid descriptor for the duration of the call.
         unsafe {
-            libc::flock(file.as_raw_fd(), libc::LOCK_EX);
+            libc::flock(file.file().as_raw_fd(), libc::LOCK_EX);
         }
     }
     let result = check();
@@ -770,7 +769,7 @@ fn with_verification_lock<T>(binary: &Path, check: impl FnOnce() -> T) -> T {
         use std::os::unix::io::AsRawFd;
         // SAFETY: `file` owns a valid descriptor for the duration of the call.
         unsafe {
-            libc::flock(file.as_raw_fd(), libc::LOCK_UN);
+            libc::flock(file.file().as_raw_fd(), libc::LOCK_UN);
         }
     }
     let _ = file;
@@ -778,6 +777,10 @@ fn with_verification_lock<T>(binary: &Path, check: impl FnOnce() -> T) -> T {
 }
 
 #[cfg(test)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test module: scratch files under a tempdir"
+)]
 mod tests {
     use super::*;
 

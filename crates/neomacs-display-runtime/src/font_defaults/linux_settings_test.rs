@@ -1,5 +1,11 @@
+#![expect(
+    clippy::disallowed_methods,
+    reason = "test scratch under tempdir"
+)]
+
 //! Private schemas and a private backend exercise the real subscription callback
 //! without reading or mutating the process's desktop settings backend.
+
 
 use super::*;
 use gio::glib::variant::ToVariant;

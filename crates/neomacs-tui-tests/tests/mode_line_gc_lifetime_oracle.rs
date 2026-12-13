@@ -1,3 +1,4 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 #![cfg(unix)]
 //! Live GNU oracle for GC ownership during mode-line formatting and display.
 //! Each test starts fresh 40x120 TTY editors and compares runtime GNU values.

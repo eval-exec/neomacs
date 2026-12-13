@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! GNU keyboard.c:2693-2721 redisplays before the expired-deadline check
 //! at :2336-2337. Normal --batch skips the initial frame (xdisp.c:17372-17387);
 //! redisplay-skip-initial-frame=nil exposes the ordering in the GNU oracle.

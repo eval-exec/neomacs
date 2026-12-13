@@ -161,6 +161,7 @@ pub(crate) static ROUTE_SKIPPED_COUNT: std::sync::atomic::AtomicUsize =
 
 /// The cumulative telemetry line for this process, or `None` when the stats
 /// file env is unset. Appended by the engine once per accepted frame.
+
 pub(crate) fn route_stats_append_report() {
     use std::io::Write as _;
     let Some(path) = route_stats_file() else {
@@ -189,6 +190,10 @@ pub(crate) fn route_stats_append_report() {
             counter.load(std::sync::atomic::Ordering::Relaxed)
         ));
     }
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "per-frame layout-stats diagnostic appended only when NEOMACS_LAYOUT_STATS_FILE names a path; not published content."
+    )]
     if let Ok(mut f) = std::fs::OpenOptions::new()
         .create(true)
         .append(true)

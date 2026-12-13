@@ -1853,6 +1853,7 @@ pub fn rendered(repo_root: &Path) -> Result<String, String> {
 }
 
 /// Write (or `--check`) the ledger and generated table.
+
 pub fn generate(repo_root: &Path, check: bool, source: Option<&Path>) -> Result<(), String> {
     let ledger_path = repo_root.join(LEDGER);
     let generated_path = repo_root.join(GENERATED);
@@ -1908,10 +1909,22 @@ pub fn generate(repo_root: &Path, check: bool, source: Option<&Path>) -> Result<
                 ));
             }
         } else {
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "Build-time ledger source generated into the crate. It is not a runtime published artifact."
+            )]
             fs::write(&ledger_path, &extracted_ledger)
                 .map_err(|error| format!("write {}: {error}", ledger_path.display()))?;
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "Build-time ledger source generated into the crate. It is not a runtime published artifact."
+            )]
             fs::write(&c_intern_path, &extracted_c_ledger)
                 .map_err(|error| format!("write {}: {error}", c_intern_path.display()))?;
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "Build-time ledger source generated into the crate. It is not a runtime published artifact."
+            )]
             fs::write(&c_defun_path, &extracted_d_ledger)
                 .map_err(|error| format!("write {}: {error}", c_defun_path.display()))?;
         }
@@ -1953,6 +1966,10 @@ pub fn generate(repo_root: &Path, check: bool, source: Option<&Path>) -> Result<
             ));
         }
     } else {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "Build-time ledger source generated into the crate. It is not a runtime published artifact."
+        )]
         fs::write(&generated_path, &generated)
             .map_err(|error| format!("write {}: {error}", generated_path.display()))?;
     }

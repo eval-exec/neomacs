@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! Regression: an automatic (shaped) Arabic composition whose default face
 //! has no Arabic coverage must still draw ink.
 //!

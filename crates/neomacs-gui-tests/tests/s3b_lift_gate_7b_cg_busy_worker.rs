@@ -1,3 +1,4 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 //! S3b hosted-Green lift-gate GUI row 7(b): `C-g` while a worker is BUSY
 //! (CUT4C-PLAN §1 item 7(b), twinned from `tmp/v10x/r5-gnu-oracle/forms/cg-busy-worker.el`).
 //!

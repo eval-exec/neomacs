@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! Standing check: this build cannot read bytecode older than its source and
 //! report what it found as behaviour.
 //!

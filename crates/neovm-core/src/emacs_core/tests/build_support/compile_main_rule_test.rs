@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! Standing check: **this build ships no `.el` that GNU would have compiled.**
 //!
 //! Ledger 202 gave this tree a refusal for bytecode *older* than its source.

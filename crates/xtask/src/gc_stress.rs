@@ -227,7 +227,15 @@ fn collect_probes(options: &Options) -> Result<Vec<Probe>> {
 fn run_probe(options: &Options, probe: &Probe) -> Result<()> {
     let stdout_path = options.out_dir.join(format!("{}.out", probe.name));
     let stderr_path = options.out_dir.join(format!("{}.err", probe.name));
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "GC stress probe output written by xtask; test data, not published content."
+    )]
     let stdout_file = std::fs::File::create(&stdout_path)?;
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "GC stress probe output written by xtask; test data, not published content."
+    )]
     let stderr_file = std::fs::File::create(&stderr_path)?;
 
     // A probe that calls `make-temp-file` / `with-temp-file` writes wherever

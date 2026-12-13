@@ -1,3 +1,4 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 #![cfg(unix)]
 //! Startup on a terminal that auto-enables xterm mouse tracking still runs `-l`.
 //!

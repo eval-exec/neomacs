@@ -1,6 +1,8 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 #![cfg(unix)]
 //! Fresh live GNU31.1 full posns for the explicit window-buffer adjustment.
 //! Each TTY child owns its own evaluator. The test does not share Lisp state.
+
 use neomacs_tui_tests::{TuiLaunch, TuiProcessOutcome, TuiSession, TuiTerminalConfig};
 use std::path::PathBuf;
 use std::time::Duration;

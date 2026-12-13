@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 use super::*;
 
 fn fixture() -> (tempfile::TempDir, Vec<PathBuf>) {

@@ -1,4 +1,7 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! Hash-test names use the same byte-safe symbol protocol as all printed symbols.
+
 use crate::emacs_core::print::{
     PrintOptions, print_value, print_value_bytes_with_options,
     print_value_stateful_bytes_with_buffers,

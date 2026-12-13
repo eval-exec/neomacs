@@ -1,3 +1,4 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 //! Step 11 P3 hosted-GUI opt-in parallel-era E2E rows.
 //!
 //! Launches the real Neomacs GUI binary on a private headless Xvfb display

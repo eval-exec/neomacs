@@ -1,3 +1,4 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 #![cfg(unix)]
 //! Live attested GNU 31.1 oracle for deferred TTY bar-line resizes.
 //!

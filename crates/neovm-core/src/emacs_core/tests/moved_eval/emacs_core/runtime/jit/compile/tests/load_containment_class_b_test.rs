@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 use crate::emacs_core::bytecode::Op;
 use crate::emacs_core::jit::compile::{NativeRun, lower_nullary_leaf, take_pending_flow};
 use neovm_value::error::FlowKind;

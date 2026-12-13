@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! Forbid borrowed variable-slot readers after the P7.4 copied-value cutover.
 //!
 //! All five old reader call counts are zero across shipping workspace crates.

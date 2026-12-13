@@ -1,5 +1,8 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! GNU source_function_get/unget (lread.c:486-515) and invalid_syntax_lisp
 //! (lread.c:636-652). Fixtures are refreshed exclusively from GNU 31.1.
+
 use crate::test_utils::runtime_startup_eval_one;
 use std::path::PathBuf;
 

@@ -367,13 +367,14 @@ fn apply_environment(command: &mut Command, environment: &[(OsString, OsString)]
 ///
 /// On failure the error carries the tail of that file, because the editor's
 /// diagnostics for a broken tree are in its output, not in the exit status.
+
 fn run_bounded(
     command: &mut Command,
     output_path: &Path,
     deadline: Duration,
     what: &str,
 ) -> Result<(), String> {
-    let output = fs::File::create(output_path)
+    let output = neomacs_atomic_publish::create_diagnostic_log(output_path)
         .map_err(|error| format!("{what}: cannot create {}: {error}", output_path.display()))?;
     let errors = output
         .try_clone()
@@ -420,26 +421,21 @@ fn output_tail(path: &Path) -> String {
 ///
 /// The lock file is separate from the image because the bootstrap deletes
 /// and rewrites the image itself; the lock must outlive that.
-fn lock_beside(image: &Path) -> Result<fs::File, String> {
+
+fn lock_beside(image: &Path) -> Result<neomacs_atomic_publish::LockFile, String> {
     let mut lock_name = image
         .file_name()
         .map(OsString::from)
         .unwrap_or_else(|| OsString::from("bootstrap-image"));
     lock_name.push(".lock");
     let lock_path = image.with_file_name(lock_name);
-    let lock = fs::OpenOptions::new()
-        .create(true)
-        .read(true)
-        .write(true)
-        .truncate(false)
-        .open(&lock_path)
-        .map_err(|error| {
-            format!(
-                "failed to open the runtime-image lock {}: {error}",
-                lock_path.display()
-            )
-        })?;
-    fs4::FileExt::lock(&lock).map_err(|error| {
+    let lock = neomacs_atomic_publish::open_lock_file(&lock_path).map_err(|error| {
+        format!(
+            "failed to open the runtime-image lock {}: {error}",
+            lock_path.display()
+        )
+    })?;
+    fs4::FileExt::lock(lock.file()).map_err(|error| {
         format!(
             "failed to lock runtime-image provisioning at {}: {error}",
             lock_path.display()

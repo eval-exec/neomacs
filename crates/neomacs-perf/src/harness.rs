@@ -452,6 +452,7 @@ impl PerfHarness {
     /// it. Keeping validation and artifact publication together prevents an
     /// adapter from turning a mismatch into a valid sample.
     #[cfg(test)]
+
     pub(crate) fn record_fixture_result(
         &self,
         request: &RunRequest,
@@ -466,6 +467,10 @@ impl PerfHarness {
         let context = RunContext::create(&self.workspace_root, request)?;
 
         let scenario_result_path = context.directory.join("scenario-result.json");
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "scenario fixture result recorded in this run's own artifact directory; not a published product."
+        )]
         fs::write(&scenario_result_path, raw_result).map_err(|source| {
             PerfError::WriteArtifact {
                 path: scenario_result_path.clone(),

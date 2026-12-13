@@ -1,7 +1,10 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 //! Compare the real NeoVM helper with GNU's actual help-echo event dispatch.
 //! GNU keyboard.c:2221-2228 inspects character zero only when nonempty;
 //! keyboard.c:3346-3358 dispatches a help-echo event through show_help_echo.
 //! The fixture is refreshed exclusively from GNU stdout with UPDATE_EXPECT=1.
+
 use neovm_value::value::Value;
 
 const GNU_HELP_ECHO_FORM: &str = r#"(progn

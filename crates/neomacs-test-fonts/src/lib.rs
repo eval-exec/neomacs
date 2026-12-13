@@ -1,3 +1,7 @@
+#![expect(
+    clippy::disallowed_methods,
+    reason = "test-support harness stimulus: fixtures, logs, and scratch trees this test-only crate creates; not a published artifact."
+)]
 //! Downloaded, integrity-checked font assets used only by tests.
 //!
 //! The source archive is pinned by both release URL and SHA-256. Verified

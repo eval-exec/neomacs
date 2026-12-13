@@ -1,3 +1,5 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
+
 use crate::emacs_core::eval::*;
 mod moved_eval_prelude {
     #![allow(unused_imports, ambiguous_glob_reexports)]
