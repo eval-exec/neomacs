@@ -1002,6 +1002,22 @@ const TLS_CLASSIFICATION: &[(&str, &str, TlsClass)] = &[
         "LIVE_QUIT_POLL_VIEW_TLS",
         TlsClass::OwnerCarried,
     ),
+    // OwnerCarried: the evaluator root install (depth, generation, suspend).
+    // Value-free. `rooted_scope::park_carrier_tls` zeroes depth and bumps the
+    // generation so a token from the retired owner cannot authorize Lisp.
+    (
+        "neovm-eval/src/emacs_core/runtime/eval/rooted_scope.rs",
+        "INSTALL",
+        TlsClass::OwnerCarried,
+    ),
+    // OwnerCarried: the quit a GC-free shim stashed. It holds a Lisp `Value`
+    // traced by `collect_unsearched_quit_root`. Park disarms and drops it so
+    // the next owner does not dispatch the retired owner's quit.
+    (
+        "neovm-eval/src/emacs_core/runtime/eval/rooted_scope.rs",
+        "UNSEARCHED_QUIT",
+        TlsClass::OwnerCarried,
+    ),
     // test_utils.rs UNIT_TTY_ESCAPE_HOOK: test-support-only scoped
     // emergency-escape hook under `unit_runtime()`, RAII-restored and holding
     // no Lisp Values (#18052 r10).

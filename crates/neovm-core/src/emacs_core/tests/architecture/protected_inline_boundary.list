@@ -495,6 +495,8 @@ always	emacs_core/lisp/native/builtins/higher_order.rs	apply1	MapCallee::call,in
 always	emacs_core/runtime/eval/native_stack.rs	maybe_grow_tracking_jit_limit	MapCallee::call,inline
 exempt	emacs_core/runtime/eval/apply.rs	Context::apply1_resolved_subr	MapCallee::call,inline	# outside the verified protected-neutral subset; retain no inline attribute; extending the subset needs all protected pre-LTO bodies, inline trees and level-3 contracts to pass
 exempt	emacs_core/runtime/eval/command_loop.rs	Context::maybe_quit_before_gc	MapCallee::call,inline	# outside the verified protected-neutral subset; retain no inline attribute; extending the subset needs all protected pre-LTO bodies, inline trees and level-3 contracts to pass
+exempt	emacs_core/runtime/eval/command_loop.rs	Context::dispatch_consumed_quit_flag	run_loop,MapCallee::call	# called from the always-inlined maybe_quit; no inline hint until a protected pre-LTO comparison is neutral
+exempt	emacs_core/runtime/eval/command_loop.rs	Context::outcome_from_poll	run_loop,MapCallee::call	# called from the always-inlined maybe_quit; no inline hint until a protected pre-LTO comparison is neutral
 exempt	emacs_core/runtime/eval/mod.rs	Context::maybe_grow_eval_stack	MapCallee::call	# inlined at the protected site, called out of line by 2 other functions: always would re-tune them
 never	emacs_core/lisp/native/builtins/higher_order.rs	builtin_mapc_2	root
 never	emacs_core/lisp/native/builtins/higher_order.rs	builtin_mapcar_2	root

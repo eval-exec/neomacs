@@ -231,6 +231,39 @@ pub(crate) fn take_unsearched_quit() -> Option<Value> {
     })
 }
 
+/// Carrier park. The install generation and the stashed quit belong to the
+/// owner who polled. A reused thread must not keep either: a stale
+/// [`RootedScope`] would authorize Lisp, and the flag is a heap root.
+pub(crate) fn park_carrier_tls() {
+    INSTALL.with(|cell| {
+        let install = cell.get();
+        cell.set(Install {
+            depth: 0,
+            generation: install.generation.wrapping_add(1),
+            suspended: 0,
+        });
+    });
+    UNSEARCHED_QUIT.with(|slot| {
+        if let Some(mut quit) = slot.borrow_mut().take() {
+            quit.armed = false;
+        }
+    });
+}
+
+/// Debug-only fingerprint of the install counters and whether a quit is stashed.
+#[cfg(debug_assertions)]
+pub(crate) fn carrier_tls_fingerprint(h: &mut u64) {
+    INSTALL.with(|cell| {
+        let install = cell.get();
+        neovm_value::tls_fingerprint::mix(h, install.depth as u64);
+        neovm_value::tls_fingerprint::mix(h, install.generation);
+        neovm_value::tls_fingerprint::mix(h, install.suspended as u64);
+    });
+    UNSEARCHED_QUIT.with(|slot| {
+        neovm_value::tls_fingerprint::mix(h, u64::from(slot.borrow().is_some()));
+    });
+}
+
 /// Trace the stashed flag when it is a heap object of this collection.
 pub(crate) fn collect_unsearched_quit_root(heap_id: usize, roots: &mut Vec<Value>) {
     UNSEARCHED_QUIT.with(|slot| {
