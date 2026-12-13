@@ -772,6 +772,10 @@ impl Context {
 
     #[doc(hidden)]
     pub fn effective_gc_threshold_bytes(&mut self) -> usize {
+        self.effective_gc_threshold_with_since(self.tagged_heap.bytes_since_gc())
+    }
+
+    fn effective_gc_threshold_with_since(&mut self, allocated_since_gc: usize) -> usize {
         if self.gc_runtime_settings_cache.memory_full.is_full() {
             return self.tagged_heap.gc_threshold();
         }
@@ -780,7 +784,7 @@ impl Context {
             self.gc_runtime_settings_cache.gc_cons_threshold_bytes,
             self.gc_runtime_settings_cache.gc_cons_percentage,
             self.gc_cons_percentage_live_bytes(),
-            self.tagged_heap.bytes_since_gc(),
+            allocated_since_gc,
         );
         if self
             .gc_runtime_settings_cache
@@ -794,15 +798,29 @@ impl Context {
 
     #[doc(hidden)]
     pub fn sync_gc_threshold_from_runtime_settings(&mut self) {
-        // Read the Lisp variables LIVE here, like GNU's `garbage_collect` end
-        // (`consing_until_gc = consing_threshold (gc_cons_threshold,
-        // Vgc_cons_percentage, 0)`), instead of trusting a cache that only the
-        // setter paths routed through `refresh_gc_runtime_settings_after_
-        // change_by_id` keep current: any write that bypasses them (a direct
-        // forwarder store, a future setter) is then honored at the next GC,
-        // which is exactly GNU's contract for a changed threshold.
+        // Read the Lisp variables LIVE here, instead of trusting a cache
+        // that only the setter paths routed through
+        // `refresh_gc_runtime_settings_after_change_by_id` keep current:
+        // any write that bypasses them (a direct forwarder store, a future
+        // setter) is then honored at the next GC, which is GNU's contract
+        // for a changed threshold. The byte argument is the live counter,
+        // so this is `bump_consing_until_gc`, not the post-sweep assignment.
         self.refresh_gc_runtime_settings_cache();
         let threshold = self.effective_gc_threshold_bytes();
+        if self.tagged_heap.gc_threshold() != threshold {
+            self.tagged_heap.set_gc_threshold_from_runtime(threshold);
+        }
+    }
+
+    /// Post-sweep budget. GNU `garbage_collect` assigns
+    /// `consing_until_gc = consing_threshold(..., 0)` after the sweep
+    /// (`src/alloc.c`). Consing that a concurrent mark kept in the counter
+    /// is the next cycle's consing; folding it into this threshold would
+    /// raise the budget by half of a load-dependent window.
+    #[doc(hidden)]
+    pub fn sync_gc_threshold_after_collection(&mut self) {
+        self.refresh_gc_runtime_settings_cache();
+        let threshold = self.effective_gc_threshold_with_since(0);
         if self.tagged_heap.gc_threshold() != threshold {
             self.tagged_heap.set_gc_threshold_from_runtime(threshold);
         }
