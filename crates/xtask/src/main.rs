@@ -2861,6 +2861,10 @@ fn leim_list_generation_args(leim_dir: &Path) -> Vec<OsString> {
 fn append_leim_ext(output: &Path, leim_ext: &Path) -> Result<()> {
     let contents = fs::read_to_string(leim_ext)?;
     let append = leim_ext_append_contents(&contents);
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Build-tooling in-place step on a generated build input or output; shipped artifacts are published through the seam."
+    )]
     let mut file = fs::OpenOptions::new()
         .append(true)
         .create(true)
@@ -3059,6 +3063,10 @@ fn run_sed_unicode_data_to_output(
     }
 
     let input_file = fs::File::open(input)?;
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Build-tooling in-place step on a generated build input or output; shipped artifacts are published through the seam."
+    )]
     let output_file = fs::File::create(output)?;
     let status = Command::new(&sed)
         .args(args.iter().map(OsString::as_os_str))
@@ -3336,6 +3344,7 @@ impl UnchangedSourceMtimes {
     ///
     /// Returns the number of files restored -- which is the number of
     /// pointless rewrites this build performed, and worth printing.
+
     fn restore_unchanged(&self) -> Result<usize> {
         let restored = self
             .entries
@@ -3351,6 +3360,7 @@ impl UnchangedSourceMtimes {
                 if file_content_digest(path).ok().as_ref() != Some(digest) {
                     return false;
                 }
+                #[expect(clippy::disallowed_methods, reason = "Build-tooling in-place step on a generated build input or output; shipped artifacts are published through the seam.")]
                 fs::File::options()
                     .write(true)
                     .open(path)
@@ -3668,13 +3678,13 @@ fn patch_primary_executable_fingerprint(
     }
     let image = load_executable_fingerprint_image(&paths.final_bin)?;
     let fingerprint = executable_fingerprint_from_image(&image);
-    // Patch a staged copy and publish it: the linked binary is a shipped
-    // artifact, so a reader must never observe a half-patched fingerprint.
-    let mut patched = image.normalized;
-    for slot in &image.slots {
-        patched[*slot..*slot + fingerprint.len()].copy_from_slice(&fingerprint);
-    }
-    neomacs_atomic_publish::rewrite_atomically(&paths.final_bin, &patched)?;
+    // Cargo publishes `target/<profile>/neomacs` as a hard link to its
+    // deps/<name>-<hash> artifact and re-links that path on every build of the
+    // bin unit. Patch the image in place through its inode, before any
+    // consumer runs: a rename-replace would give this path a new inode, and
+    // the next plain `cargo build` would restore the unpatched deps artifact
+    // over it, leaving an executable that does not match its pdump.
+    patch_executable_fingerprint_slots(&paths.final_bin, &image.slots, &fingerprint)?;
     println!(
         "  INFO  patched pdump fingerprint {}",
         uppercase_hex(&fingerprint)
@@ -3758,6 +3768,10 @@ fn patch_executable_fingerprint_slots(
     slots: &[usize],
     fingerprint: &[u8; 32],
 ) -> Result<()> {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Cargo owns this inode (target/<profile>/neomacs is a hard link to deps/<name>-<hash>); the fingerprint is patched in place before any consumer runs, and renaming the path would break cargo's link."
+    )]
     let mut file = fs::OpenOptions::new().write(true).open(path)?;
     for slot in slots {
         file.seek(SeekFrom::Start((*slot).try_into()?))?;
@@ -4335,6 +4349,10 @@ fn update_subdirs_file(dir: &Path) -> Result<UpdateSubdirsChange> {
         Err(err) if err.kind() == ErrorKind::NotFound => {}
         Err(err) => return Err(format!("remove {}: {err}", temp.display()).into()),
     }
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "build-tooling step in update_subdirs_file: writes a run-owned build tree, command log, or staged input; shipped artifacts publish through the seam."
+    )]
     fs::write(&temp, contents.as_bytes())
         .map_err(|err| format!("write {}: {err}", temp.display()))?;
 
@@ -4598,6 +4616,7 @@ fn compile_main_jobs() -> usize {
 
 /// Run `compile-deps.el` with the final binary to list the files each of
 /// `sources` loads while it is byte-compiled, as edges between `sources`.
+
 fn scan_compile_main_load_dependencies(
     options: &FreshBuildOptions,
     paths: &PipelinePaths,
@@ -4610,6 +4629,10 @@ fn scan_compile_main_load_dependencies(
     let program = scratch.path().join("compile-deps.el");
     let input = scratch.path().join("sources");
     let output = scratch.path().join("edges");
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Load-scan program and source list written into a tempdir. Those paths are not published."
+    )]
     fs::write(&program, compile_wave::LOAD_SCAN_PROGRAM)?;
     let mut listing = String::new();
     for source in sources {
@@ -4619,6 +4642,10 @@ fn scan_compile_main_load_dependencies(
         listing.push_str(source);
         listing.push('\n');
     }
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Load-scan program and source list written into a tempdir. Those paths are not published."
+    )]
     fs::write(&input, listing)?;
 
     let args = [
