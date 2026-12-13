@@ -193,12 +193,14 @@ fn minibuffer_cg_aborts_once_and_matches_gnu() {
     send_both_raw(&mut gnu, &mut neo, b"\x03m");
     wait_for_file(&mut gnu, &mut neo, READY_FILE, Duration::from_secs(10));
     let prompt_seen = |grid: &[String]| grid.iter().any(|row| row.contains("CG-MB: "));
-    gnu.read_until(Duration::from_secs(6), prompt_seen);
-    neo.read_until(Duration::from_secs(6), prompt_seen);
+    gnu.read_until(Duration::from_secs(6), prompt_seen)
+        .require();
+    neo.read_until(Duration::from_secs(6), prompt_seen)
+        .require();
     send_both_raw(&mut gnu, &mut neo, b"abc");
     let abc_seen = |grid: &[String]| grid.iter().any(|row| row.contains("CG-MB: abc"));
-    gnu.read_until(Duration::from_secs(6), abc_seen);
-    neo.read_until(Duration::from_secs(6), abc_seen);
+    gnu.read_until(Duration::from_secs(6), abc_seen).require();
+    neo.read_until(Duration::from_secs(6), abc_seen).require();
     // Single C-g aborts minibuffer cleanly.
     send_both_raw(&mut gnu, &mut neo, b"\x07");
     wait_for_file(&mut gnu, &mut neo, CAUGHT_FILE, Duration::from_secs(10));
@@ -474,8 +476,10 @@ fn minibuffer_coalesced_cg_and_followup_key_matches_gnu() {
     send_both_raw(&mut gnu, &mut neo, b"\x03c");
     wait_for_file(&mut gnu, &mut neo, READY_FILE, Duration::from_secs(10));
     let prompt_seen = |grid: &[String]| grid.iter().any(|row| row.contains("CG-COAL: "));
-    gnu.read_until(Duration::from_secs(6), prompt_seen);
-    neo.read_until(Duration::from_secs(6), prompt_seen);
+    gnu.read_until(Duration::from_secs(6), prompt_seen)
+        .require();
+    neo.read_until(Duration::from_secs(6), prompt_seen)
+        .require();
     // Coalesced C-g + follow-up ordinary key in a single PTY write: C-g must
     // abort the minibuffer first, then `y` self-inserts into `*scratch*`.
     send_both_raw(&mut gnu, &mut neo, b"\x07y");
@@ -530,8 +534,10 @@ fn minibuffer_coalesced_cg_and_eval_expression_matches_gnu() {
     send_both_raw(&mut gnu, &mut neo, b"\x03e");
     wait_for_file(&mut gnu, &mut neo, READY_FILE, Duration::from_secs(10));
     let prompt_seen = |grid: &[String]| grid.iter().any(|row| row.contains("CG-EV: "));
-    gnu.read_until(Duration::from_secs(6), prompt_seen);
-    neo.read_until(Duration::from_secs(6), prompt_seen);
+    gnu.read_until(Duration::from_secs(6), prompt_seen)
+        .require();
+    neo.read_until(Duration::from_secs(6), prompt_seen)
+        .require();
     // Coalesced C-g + M-: eval-expression in a single PTY write (the exact
     // helm_gitignore_test shape): C-g must abort the minibuffer first so M-:
     // evaluates at top level instead of typing into the prompt.

@@ -28,8 +28,8 @@ fn mark_sexp_via_cmeta_spc_then_kill_region() {
         grid.iter().any(|row| row.contains("! gamma"))
             && !grid.iter().any(|row| row.contains("(alpha beta) gamma"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display("mark_sexp_via_cmeta_spc_then_kill_region", &gnu, &neo);
@@ -58,8 +58,8 @@ fn mark_defun_via_cmeta_h_then_kill_region() {
             && grid.iter().any(|row| row.contains("after"))
             && !grid.iter().any(|row| row.contains("defun second"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display("mark_defun_via_cmeta_h_then_kill_region", &gnu, &neo);
@@ -85,8 +85,8 @@ fn pop_global_mark_via_cx_cspc_returns_to_marked_buffer_position() {
             && grid.iter().any(|row| row.contains("!beta two"))
             && grid.iter().any(|row| row.contains("gamma three"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display(
@@ -123,8 +123,8 @@ fn pop_local_mark_via_cu_cspc_returns_to_current_buffer_mark() {
             && grid.iter().any(|row| row.contains("!beta two"))
             && grid.iter().any(|row| row.contains("gamma three"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display(
@@ -168,8 +168,8 @@ fn set_mark_command_repeat_pop_repeats_local_mark_pop_like_gnu() {
             && grid.iter().any(|row| row.contains("gamma three"))
             && grid.iter().any(|row| row.contains("delta four"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display(
@@ -204,8 +204,10 @@ fn pop_global_mark_widens_to_reach_mark_outside_narrowing_like_gnu() {
                 .iter()
                 .any(|row| row.contains("disabled command narrow-to-region"))
     };
-    gnu.read_until(Duration::from_secs(8), prompt_ready);
-    neo.read_until(Duration::from_secs(12), prompt_ready);
+    gnu.read_until(Duration::from_secs(8), prompt_ready)
+        .require();
+    neo.read_until(Duration::from_secs(12), prompt_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
         let grid = session.text_grid();
@@ -226,8 +228,10 @@ fn pop_global_mark_widens_to_reach_mark_outside_narrowing_like_gnu() {
             && grid.iter().any(|row| row.contains("gamma three"))
             && grid.iter().any(|row| row.contains("delta four"))
     };
-    gnu.read_until(Duration::from_secs(6), narrowed_ready);
-    neo.read_until(Duration::from_secs(8), narrowed_ready);
+    gnu.read_until(Duration::from_secs(6), narrowed_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), narrowed_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     send_both(&mut gnu, &mut neo, "C-x C-SPC");
@@ -240,8 +244,8 @@ fn pop_global_mark_widens_to_reach_mark_outside_narrowing_like_gnu() {
             && grid.iter().any(|row| row.contains("gamma three"))
             && grid.iter().any(|row| row.contains("delta four"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display(
@@ -276,8 +280,10 @@ fn narrow_to_defun_once_then_widen_via_cx_n_d_w() {
             && !grid.iter().any(|row| row.contains("(defun first ()"))
             && !grid.iter().any(|row| row.contains("after"))
     };
-    gnu.read_until(Duration::from_secs(8), narrowed_ready);
-    neo.read_until(Duration::from_secs(12), narrowed_ready);
+    gnu.read_until(Duration::from_secs(8), narrowed_ready)
+        .require();
+    neo.read_until(Duration::from_secs(12), narrowed_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
     assert_pair_exact_display(
         "narrow_to_defun_once_then_widen_via_cx_n_d_w/narrowed",
@@ -291,8 +297,10 @@ fn narrow_to_defun_once_then_widen_via_cx_n_d_w() {
             && grid.iter().any(|row| row.contains("(defun second ()"))
             && grid.iter().any(|row| row.contains("after"))
     };
-    gnu.read_until(Duration::from_secs(6), widened_ready);
-    neo.read_until(Duration::from_secs(8), widened_ready);
+    gnu.read_until(Duration::from_secs(6), widened_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), widened_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display("narrow_to_defun_once_then_widen_via_cx_n_d_w", &gnu, &neo);
@@ -314,8 +322,10 @@ fn set_fill_column_then_fill_paragraph_via_cx_f_mq() {
         grid.iter()
             .any(|row| row.contains("Change fill-column from"))
     };
-    gnu.read_until(Duration::from_secs(6), prompt_ready);
-    neo.read_until(Duration::from_secs(8), prompt_ready);
+    gnu.read_until(Duration::from_secs(6), prompt_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display(
@@ -336,8 +346,8 @@ fn set_fill_column_then_fill_paragraph_via_cx_f_mq() {
             && grid.iter().any(|row| row.contains("delta epsilon zeta"))
             && grid.iter().any(|row| row.contains("eta theta iota kappa"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display(
@@ -363,8 +373,10 @@ fn set_fill_column_empty_prompt_multiple_del_keeps_prompt() {
         grid.iter()
             .any(|row| row.contains("Change fill-column from"))
     };
-    gnu.read_until(Duration::from_secs(6), prompt_ready);
-    neo.read_until(Duration::from_secs(8), prompt_ready);
+    gnu.read_until(Duration::from_secs(6), prompt_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
 
     send_both(&mut gnu, &mut neo, "DEL DEL DEL");
@@ -374,8 +386,10 @@ fn set_fill_column_empty_prompt_multiple_del_keeps_prompt() {
             .any(|row| row.contains("Change fill-column from"))
             && !grid.iter().any(|row| row.contains("*Help*"))
     };
-    gnu.read_until(Duration::from_secs(6), prompt_intact);
-    neo.read_until(Duration::from_secs(8), prompt_intact);
+    gnu.read_until(Duration::from_secs(6), prompt_intact)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_intact)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -406,8 +420,10 @@ fn auto_fill_mode_wraps_inserted_text_after_fill_column() {
         grid.iter()
             .any(|row| row.contains("Change fill-column from"))
     };
-    gnu.read_until(Duration::from_secs(6), fill_prompt);
-    neo.read_until(Duration::from_secs(8), fill_prompt);
+    gnu.read_until(Duration::from_secs(6), fill_prompt)
+        .require();
+    neo.read_until(Duration::from_secs(8), fill_prompt)
+        .require();
     for session in [&mut gnu, &mut neo] {
         session.send(b"20");
     }
@@ -419,8 +435,8 @@ fn auto_fill_mode_wraps_inserted_text_after_fill_column() {
         grid.iter()
             .any(|row| row.contains("Auto-Fill mode enabled"))
     };
-    gnu.read_until(Duration::from_secs(6), enabled);
-    neo.read_until(Duration::from_secs(8), enabled);
+    gnu.read_until(Duration::from_secs(6), enabled).require();
+    neo.read_until(Duration::from_secs(8), enabled).require();
     assert!(
         enabled(&gnu.text_grid()),
         "GNU should report Auto Fill mode enabled\n{}",
@@ -441,8 +457,8 @@ fn auto_fill_mode_wraps_inserted_text_after_fill_column() {
         grid.iter().any(|row| row.contains("alpha beta gamma"))
             && grid.iter().any(|row| row.contains("delta epsilon zeta"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     assert!(
         ready(&gnu.text_grid()),
         "GNU should auto-fill inserted text\n{}",
@@ -478,8 +494,10 @@ fn set_fill_prefix_then_fill_paragraph_via_cx_dot_mq() {
         grid.iter()
             .any(|row| row.contains("Change fill-column from"))
     };
-    gnu.read_until(Duration::from_secs(6), fill_prompt);
-    neo.read_until(Duration::from_secs(8), fill_prompt);
+    gnu.read_until(Duration::from_secs(6), fill_prompt)
+        .require();
+    neo.read_until(Duration::from_secs(8), fill_prompt)
+        .require();
     for session in [&mut gnu, &mut neo] {
         session.send(b"26");
     }
@@ -488,8 +506,10 @@ fn set_fill_prefix_then_fill_paragraph_via_cx_dot_mq() {
 
     send_both(&mut gnu, &mut neo, "M-< C-f C-f C-x .");
     let prefix_ready = |grid: &[String]| grid.iter().any(|row| row.contains("fill-prefix:"));
-    gnu.read_until(Duration::from_secs(6), prefix_ready);
-    neo.read_until(Duration::from_secs(8), prefix_ready);
+    gnu.read_until(Duration::from_secs(6), prefix_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), prefix_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(500));
 
     send_both(&mut gnu, &mut neo, "M-q");
@@ -501,8 +521,8 @@ fn set_fill_prefix_then_fill_paragraph_via_cx_dot_mq() {
                 .any(|row| row.contains("> eta theta iota kappa"))
             && grid.iter().any(|row| row.contains("> lambda"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display(
@@ -522,8 +542,10 @@ fn center_line_via_mx_uses_fill_column() {
         grid.iter()
             .any(|row| row.contains("Change fill-column from"))
     };
-    gnu.read_until(Duration::from_secs(6), prompt_ready);
-    neo.read_until(Duration::from_secs(8), prompt_ready);
+    gnu.read_until(Duration::from_secs(6), prompt_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_ready)
+        .require();
     for session in [&mut gnu, &mut neo] {
         session.send(b"20");
     }
@@ -535,8 +557,8 @@ fn center_line_via_mx_uses_fill_column() {
     invoke_mx_command(&mut gnu, &mut neo, "center-line");
 
     let ready = |grid: &[String]| grid.iter().any(|row| row.starts_with("       title"));
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display("center_line_via_mx_uses_fill_column", &gnu, &neo);
@@ -565,8 +587,10 @@ fn fill_region_via_mx_wraps_active_region() {
         grid.iter()
             .any(|row| row.contains("Change fill-column from"))
     };
-    gnu.read_until(Duration::from_secs(6), prompt_ready);
-    neo.read_until(Duration::from_secs(8), prompt_ready);
+    gnu.read_until(Duration::from_secs(6), prompt_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_ready)
+        .require();
     for session in [&mut gnu, &mut neo] {
         session.send(b"20");
     }
@@ -585,8 +609,8 @@ fn fill_region_via_mx_wraps_active_region() {
                 .iter()
                 .any(|row| row.contains("alpha beta gamma delta"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display("fill_region_via_mx_wraps_active_region", &gnu, &neo);
@@ -605,8 +629,10 @@ fn set_variable_fill_column_via_mx_updates_buffer_local_value() {
 
     invoke_mx_command(&mut gnu, &mut neo, "set-variable");
     let variable_prompt = |grid: &[String]| grid.iter().any(|row| row.contains("Set variable"));
-    gnu.read_until(Duration::from_secs(6), variable_prompt);
-    neo.read_until(Duration::from_secs(8), variable_prompt);
+    gnu.read_until(Duration::from_secs(6), variable_prompt)
+        .require();
+    neo.read_until(Duration::from_secs(8), variable_prompt)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
     assert_pair_exact_display(
         "set_variable_fill_column_via_mx_updates_buffer_local_value/variable_prompt",
@@ -623,8 +649,10 @@ fn set_variable_fill_column_via_mx_updates_buffer_local_value() {
         grid.iter()
             .any(|row| row.contains("Set fill-column") && row.contains("to value"))
     };
-    gnu.read_until(Duration::from_secs(6), value_prompt);
-    neo.read_until(Duration::from_secs(8), value_prompt);
+    gnu.read_until(Duration::from_secs(6), value_prompt)
+        .require();
+    neo.read_until(Duration::from_secs(8), value_prompt)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
         let grid = session.text_grid();
@@ -644,8 +672,10 @@ fn set_variable_fill_column_via_mx_updates_buffer_local_value() {
 
     send_both(&mut gnu, &mut neo, "M-:");
     let eval_prompt = |grid: &[String]| grid.iter().any(|row| row.contains("Eval:"));
-    gnu.read_until(Duration::from_secs(6), eval_prompt);
-    neo.read_until(Duration::from_secs(8), eval_prompt);
+    gnu.read_until(Duration::from_secs(6), eval_prompt)
+        .require();
+    neo.read_until(Duration::from_secs(8), eval_prompt)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
     for session in [&mut gnu, &mut neo] {
         session.send(br#"(message "fill-column=%S" fill-column)"#);
@@ -658,8 +688,8 @@ fn set_variable_fill_column_via_mx_updates_buffer_local_value() {
             .take(4)
             .any(|row| row.contains("fill-column=55"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display(
@@ -702,8 +732,8 @@ fn assert_recenter_top_bottom_cycle_via_cl(scenario: &str, prefix: &str) {
     send_both(&mut gnu, &mut neo, "RET");
 
     let found = |grid: &[String]| grid.iter().any(|row| row.contains("recenter line 100"));
-    gnu.read_until(Duration::from_secs(6), found);
-    neo.read_until(Duration::from_secs(8), found);
+    gnu.read_until(Duration::from_secs(6), found).require();
+    neo.read_until(Duration::from_secs(8), found).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     let gnu_column = gnu.screen().cursor_position().1;
@@ -754,8 +784,8 @@ fn delete_trailing_whitespace_via_mx_cleans_buffer_before_save() {
                 .iter()
                 .any(|row| row.contains("delete-trailing-whitespace.txt"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     save_current_file_and_assert_contents(
@@ -791,8 +821,8 @@ fn untabify_region_via_mx_expands_tabs_before_save() {
         grid.iter().any(|row| row.contains("a       b"))
             && grid.iter().any(|row| row.contains("        indent"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     save_current_file_and_assert_contents(
@@ -828,8 +858,8 @@ fn tabify_region_via_mx_converts_spaces_before_save() {
         grid.iter().any(|row| row.contains("a       b"))
             && grid.iter().any(|row| row.contains("        indent"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     save_current_file_and_assert_contents(
@@ -865,8 +895,8 @@ fn indent_rigidly_with_prefix_via_mx_indents_region() {
         grid.iter().any(|row| row.contains("    alpha"))
             && grid.iter().any(|row| row.contains("    beta"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display(
@@ -906,8 +936,8 @@ fn indent_region_elisp_via_cmeta_backslash() {
                 .iter()
                 .any(|row| row.contains("    (message \"beta\")"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     save_current_file_and_assert_contents(
@@ -941,8 +971,8 @@ fn set_mark_command_then_kill_region_via_cspc_mf_cw() {
         grid.iter().any(|row| row.contains(" beta gamma"))
             && !grid.iter().any(|row| row.contains("alpha beta gamma"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display(
@@ -968,14 +998,14 @@ fn mark_word_then_kill_region_via_mat_cw() {
         grid.iter().any(|row| row.contains(" beta gamma"))
             && !grid.iter().any(|row| row.contains("alpha beta gamma"))
     };
-    gnu.read_until(Duration::from_secs(6), killed);
-    neo.read_until(Duration::from_secs(8), killed);
+    gnu.read_until(Duration::from_secs(6), killed).require();
+    neo.read_until(Duration::from_secs(8), killed).require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(500));
 
     send_both(&mut gnu, &mut neo, "C-e SPC C-y");
     let yanked = |grid: &[String]| grid.iter().any(|row| row.contains(" beta gamma alpha"));
-    gnu.read_until(Duration::from_secs(6), yanked);
-    neo.read_until(Duration::from_secs(8), yanked);
+    gnu.read_until(Duration::from_secs(6), yanked).require();
+    neo.read_until(Duration::from_secs(8), yanked).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display("mark_word_then_kill_region_via_mat_cw", &gnu, &neo);
@@ -1000,8 +1030,8 @@ fn mark_whole_buffer_then_kill_and_yank_via_cx_h_cw_cy() {
         !grid.iter().any(|row| row.contains("alpha line"))
             && !grid.iter().any(|row| row.contains("beta line"))
     };
-    gnu.read_until(Duration::from_secs(6), killed);
-    neo.read_until(Duration::from_secs(8), killed);
+    gnu.read_until(Duration::from_secs(6), killed).require();
+    neo.read_until(Duration::from_secs(8), killed).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     send_both(&mut gnu, &mut neo, "C-y");
@@ -1009,8 +1039,8 @@ fn mark_whole_buffer_then_kill_and_yank_via_cx_h_cw_cy() {
         grid.iter().any(|row| row.contains("alpha line"))
             && grid.iter().any(|row| row.contains("beta line"))
     };
-    gnu.read_until(Duration::from_secs(6), restored);
-    neo.read_until(Duration::from_secs(8), restored);
+    gnu.read_until(Duration::from_secs(6), restored).require();
+    neo.read_until(Duration::from_secs(8), restored).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display(
@@ -1041,8 +1071,8 @@ fn mark_page_then_kill_region_via_cx_cp_cw() {
             && !grid.iter().any(|row| row.contains("second-a"))
             && !grid.iter().any(|row| row.contains("second-b"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display("mark_page_then_kill_region_via_cx_cp_cw", &gnu, &neo);
@@ -1066,8 +1096,10 @@ fn narrow_to_region_once_then_widen_via_cx_n_n_w() {
                 .iter()
                 .any(|row| row.contains("disabled command narrow-to-region"))
     };
-    gnu.read_until(Duration::from_secs(8), prompt_ready);
-    neo.read_until(Duration::from_secs(12), prompt_ready);
+    gnu.read_until(Duration::from_secs(8), prompt_ready)
+        .require();
+    neo.read_until(Duration::from_secs(12), prompt_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
         let grid = session.text_grid();
@@ -1087,8 +1119,10 @@ fn narrow_to_region_once_then_widen_via_cx_n_n_w() {
             && !grid.iter().any(|row| row.contains("top line"))
             && !grid.iter().any(|row| row.contains("bottom line"))
     };
-    gnu.read_until(Duration::from_secs(8), narrowed_ready);
-    neo.read_until(Duration::from_secs(12), narrowed_ready);
+    gnu.read_until(Duration::from_secs(8), narrowed_ready)
+        .require();
+    neo.read_until(Duration::from_secs(12), narrowed_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
     assert_pair_exact_display(
         "narrow_to_region_once_then_widen_via_cx_n_n_w/narrowed",
@@ -1102,8 +1136,10 @@ fn narrow_to_region_once_then_widen_via_cx_n_n_w() {
             && grid.iter().any(|row| row.contains("middle visible"))
             && grid.iter().any(|row| row.contains("bottom line"))
     };
-    gnu.read_until(Duration::from_secs(6), widened_ready);
-    neo.read_until(Duration::from_secs(8), widened_ready);
+    gnu.read_until(Duration::from_secs(6), widened_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), widened_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display("narrow_to_region_once_then_widen_via_cx_n_n_w", &gnu, &neo);
@@ -1127,8 +1163,10 @@ fn narrow_to_page_once_then_widen_via_cx_n_p_w() {
                 .iter()
                 .any(|row| row.contains("disabled command narrow-to-page"))
     };
-    gnu.read_until(Duration::from_secs(8), prompt_ready);
-    neo.read_until(Duration::from_secs(12), prompt_ready);
+    gnu.read_until(Duration::from_secs(8), prompt_ready)
+        .require();
+    neo.read_until(Duration::from_secs(12), prompt_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
         let grid = session.text_grid();
@@ -1149,8 +1187,10 @@ fn narrow_to_page_once_then_widen_via_cx_n_p_w() {
             && !grid.iter().any(|row| row.contains("first page a"))
             && !grid.iter().any(|row| row.contains("third page a"))
     };
-    gnu.read_until(Duration::from_secs(8), narrowed_ready);
-    neo.read_until(Duration::from_secs(12), narrowed_ready);
+    gnu.read_until(Duration::from_secs(8), narrowed_ready)
+        .require();
+    neo.read_until(Duration::from_secs(12), narrowed_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
     assert_pair_exact_display(
         "narrow_to_page_once_then_widen_via_cx_n_p_w/narrowed",
@@ -1165,8 +1205,10 @@ fn narrow_to_page_once_then_widen_via_cx_n_p_w() {
             && grid.iter().any(|row| row.contains("second page a"))
             && grid.iter().any(|row| row.contains("third page a"))
     };
-    gnu.read_until(Duration::from_secs(6), widened_ready);
-    neo.read_until(Duration::from_secs(8), widened_ready);
+    gnu.read_until(Duration::from_secs(6), widened_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), widened_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display("narrow_to_page_once_then_widen_via_cx_n_p_w", &gnu, &neo);

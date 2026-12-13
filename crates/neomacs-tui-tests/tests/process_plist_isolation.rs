@@ -42,7 +42,9 @@ fn accepted_tcp_process_plists_match_gnu_shallow_isolation() {
                 line.contains("PROCESS-PLIST-PASSED") || line.contains("PROCESS-PLIST-FAILED")
             })
         };
-        session.read_until(Duration::from_secs(20), finished);
+        session
+            .read_until(Duration::from_secs(20), finished)
+            .require();
         fs::write(control.join("terminal.log"), session.recent_output()).unwrap();
         assert!(
             finished(&session.text_grid()),

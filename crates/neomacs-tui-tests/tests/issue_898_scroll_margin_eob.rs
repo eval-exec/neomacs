@@ -34,7 +34,7 @@ fn resize_and_wait(gnu: &mut TuiSession, neo: &mut TuiSession, rows: u16, cols: 
                 .get(mode_line_row)
                 .is_some_and(|row| row.contains("*scratch*"))
     };
-    wait_for_both(gnu, neo, Duration::from_secs(10), resized);
+    wait_for_both(gnu, neo, Duration::from_secs(10), resized).require();
     for (label, session) in [("GNU", &*gnu), ("Neomacs", &*neo)] {
         let grid = session.text_grid();
         assert!(
@@ -67,7 +67,7 @@ fn eval_and_wait_result(
     eval_expression_within(gnu, neo, expression, timeout);
     let needle = format!("\"{tag}=(");
     let done = |grid: &[String]| grid.last().is_some_and(|row| row.contains(needle.as_str()));
-    wait_for_both(gnu, neo, timeout, done);
+    wait_for_both(gnu, neo, timeout, done).require();
     for (label, session) in [("GNU", &*gnu), ("Neomacs", &*neo)] {
         let grid = session.text_grid();
         assert!(

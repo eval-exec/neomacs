@@ -176,7 +176,8 @@ fn issue_937_dead_frame_primitives_and_frameset_restore_match_gnu_on_tty() {
     eval_expression(&mut gnu, &mut neo, script);
     wait_for_both(&mut gnu, &mut neo, Duration::from_secs(15), |grid| {
         grid.iter().any(|row| row.contains("DEAD-FRAME-937-DONE"))
-    });
+    })
+    .require();
     assert_pair_exact_display(
         "issue-937-dead-frame-tty-after-frameset-restore",
         &gnu,
@@ -202,7 +203,8 @@ fn issue_937_dead_frame_primitives_and_frameset_restore_match_gnu_on_tty() {
     eval_expression_one(&mut neo, &dump_neo);
     wait_for_both(&mut gnu, &mut neo, Duration::from_secs(10), |grid| {
         grid.iter().any(|row| row.contains("DUMPED-937"))
-    });
+    })
+    .require();
 
     let gnu_rows = std::fs::read_to_string(&gnu_path).expect("gnu 937 output");
     let neo_rows = std::fs::read_to_string(&neo_path).expect("neo 937 output");

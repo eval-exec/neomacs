@@ -1,4 +1,9 @@
 #![cfg(unix)]
+// An ignored `WaitOutcome` / `ScreenWait` is an unfinished screen reaching an
+// assertion. The type is `#[must_use]`; this crate turns that warning into a
+// compile error. `let _ =` is not a sanctioned way to tolerate expiry: match
+// `Expired`, or call `require` / `require_both`.
+#![deny(unused_must_use)]
 
 //! TUI comparison test harness for Neomacs vs GNU Emacs.
 //!
@@ -53,6 +58,8 @@ mod pty_output;
 mod recording;
 pub mod startup;
 pub mod timing;
+mod wait_outcome;
+pub use wait_outcome::{ScreenWait, WaitOutcome};
 #[cfg(test)]
 mod wall_clock_guard_test;
 
@@ -864,8 +871,10 @@ impl TuiSession {
     }
 
     /// Like [`TuiSession::read`] but keep reading past idle gaps until
-    /// `predicate` returns true on some row of the rendered grid, or
-    /// `max_timeout` elapses. Useful when a command's legitimate
+    /// `predicate` returns true on some row of the rendered grid.
+    /// `max_timeout` is a hang cap ([`MIN_HANG_CAP`]): when it ends first
+    /// the result is [`ScreenWait::Expired`], which the caller must match
+    /// or pass to [`ScreenWait::require`]. Useful when a command's legitimate
     /// render pipeline has mid-burst pauses longer than
     /// `IDLE_CUTOFF` (e.g. `view-hello-file` running format-decode →
     /// enriched-decode → view-mode setup) so plain idle-detection
@@ -879,12 +888,12 @@ impl TuiSession {
     /// went quiet pays the bound, while its noisier peer sails through on
     /// the idle cut-off.)
     #[track_caller]
-    pub fn read_until<F>(&mut self, max_timeout: Duration, predicate: F)
+    pub fn read_until<F>(&mut self, max_timeout: Duration, predicate: F) -> ScreenWait
     where
         F: Fn(&[String]) -> bool,
     {
         let cap = HangCap::new(max_timeout);
-        self.read_until_screen_within(&cap, |grid, _screen| predicate(grid));
+        self.read_until_screen_within(&cap, |grid, _screen| predicate(grid))
     }
 
     /// [`Self::read_until`] with the parsed screen as well as the text grid.
@@ -894,17 +903,21 @@ impl TuiSession {
     /// assertion will read.  A frame caught between two paints can satisfy a
     /// text-only predicate while still showing the previous highlight.
     #[track_caller]
-    pub fn read_until_screen<F>(&mut self, max_timeout: Duration, predicate: F)
+    pub fn read_until_screen<F>(&mut self, max_timeout: Duration, predicate: F) -> ScreenWait
     where
         F: Fn(&[String], &vt100::Screen) -> bool,
     {
         let cap = HangCap::new(max_timeout);
-        self.read_until_screen_within(&cap, predicate);
+        self.read_until_screen_within(&cap, predicate)
     }
 
     /// [`Self::read_until_screen`] bounded by a caller-owned [`HangCap`], so
     /// several consecutive waits can share one budget.
-    pub fn read_until_screen_within<F>(&mut self, cap: &HangCap, predicate: F)
+    ///
+    /// A predicate that already holds is [`ScreenWait::Matched`] without
+    /// burning the cap. When the cap ends first the outcome is
+    /// [`ScreenWait::Expired`]; it does not look like success.
+    pub fn read_until_screen_within<F>(&mut self, cap: &HangCap, predicate: F) -> ScreenWait
     where
         F: Fn(&[String], &vt100::Screen) -> bool,
     {
@@ -913,11 +926,15 @@ impl TuiSession {
         /// promptly, large enough not to spin on grid snapshots.
         const PREDICATE_POLL: Duration = Duration::from_millis(50);
 
-        while let Some(slice) = cap.poll_slice(PREDICATE_POLL) {
-            self.read(slice);
-            if predicate(&self.text_grid(), self.screen()) {
-                break;
+        loop {
+            let grid = self.text_grid();
+            if predicate(&grid, self.screen()) {
+                return ScreenWait::Matched(grid);
             }
+            let Some(slice) = cap.poll_slice(PREDICATE_POLL) else {
+                return ScreenWait::Expired(grid);
+            };
+            self.read(slice);
             assert!(
                 !self.finished,
                 "{} exited while waiting for a screen state:\n{}",

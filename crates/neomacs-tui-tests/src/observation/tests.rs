@@ -12,10 +12,12 @@ fn fenced_terminal_observes_the_shell_screen_through_the_existing_projection() {
     let mut session = TuiSession::spawn_launch(launch, "FENCED-SHELL");
     // Waiting is driven by real PTY observations. The fake owner's canonical
     // controls separately prove queued-before-request ordering deterministically.
-    session.read_until(Duration::from_secs(5), |grid| {
-        grid.iter()
-            .any(|row| row.contains("Query replace alpha with: omega"))
-    });
+    session
+        .read_until(Duration::from_secs(5), |grid| {
+            grid.iter()
+                .any(|row| row.contains("Query replace alpha with: omega"))
+        })
+        .require();
     {
         let fenced = session
             .observe_at_fence()

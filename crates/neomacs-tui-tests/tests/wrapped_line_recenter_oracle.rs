@@ -72,7 +72,7 @@ fn window_start_changes(line_chars: usize) -> (String, String) {
 fn published_result(session: &mut TuiSession, path: &Path, editor: &str) -> String {
     const DEADLINE: Duration = Duration::from_secs(120);
     if !path.exists() {
-        session.read_until(DEADLINE, |_| path.exists());
+        session.read_until(DEADLINE, |_| path.exists()).require();
     }
     std::fs::read_to_string(path).unwrap_or_else(|error| {
         panic!(

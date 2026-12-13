@@ -96,9 +96,11 @@ DONE\tt\tnormal
 ";
 
 fn expect_prompt(session: &mut TuiSession, prompt: &str, role: &str) {
-    session.read_until(Duration::from_secs(15), |grid| {
-        grid.iter().any(|row| row.contains(prompt))
-    });
+    session
+        .read_until(Duration::from_secs(15), |grid| {
+            grid.iter().any(|row| row.contains(prompt))
+        })
+        .require();
     let seen = session.text_grid().iter().any(|row| row.contains(prompt));
     assert!(
         seen,

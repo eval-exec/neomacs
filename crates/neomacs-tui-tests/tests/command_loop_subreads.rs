@@ -49,8 +49,8 @@ fn kbd_macro_define_and_replay_with_cx_e_then_e() {
     send_both(&mut gnu, &mut neo, "a b c");
     send_both(&mut gnu, &mut neo, "C-x )");
     let defined = |grid: &[String]| grid.iter().any(|row| row.contains("abc"));
-    gnu.read_until(Duration::from_secs(6), defined);
-    neo.read_until(Duration::from_secs(8), defined);
+    gnu.read_until(Duration::from_secs(6), defined).require();
+    neo.read_until(Duration::from_secs(8), defined).require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(400));
 
     // Replay once with C-x e, then again with bare e (e repeats the macro).
@@ -59,8 +59,8 @@ fn kbd_macro_define_and_replay_with_cx_e_then_e() {
     send_both(&mut gnu, &mut neo, "e");
 
     let replayed = |grid: &[String]| grid.iter().any(|row| row.contains("abcabcabc"));
-    gnu.read_until(Duration::from_secs(6), replayed);
-    neo.read_until(Duration::from_secs(8), replayed);
+    gnu.read_until(Duration::from_secs(6), replayed).require();
+    neo.read_until(Duration::from_secs(8), replayed).require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(400));
 
     assert_pair_exact_display("kbd_macro_define_and_replay_with_cx_e_then_e", &gnu, &neo);
@@ -84,22 +84,26 @@ fn kbd_macro_containing_zap_to_char_replays_recorded_char() {
     // M-z reads a char from the minibuffer ("Zap to char:"); send x.
     send_both(&mut gnu, &mut neo, "M-z");
     let zap_prompt = |grid: &[String]| grid.iter().any(|row| row.contains("Zap to char:"));
-    gnu.read_until(Duration::from_secs(6), zap_prompt);
-    neo.read_until(Duration::from_secs(8), zap_prompt);
+    gnu.read_until(Duration::from_secs(6), zap_prompt).require();
+    neo.read_until(Duration::from_secs(8), zap_prompt).require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
     send_both(&mut gnu, &mut neo, "x");
     send_both(&mut gnu, &mut neo, "C-x )");
     // After defining: "axbxcxd" -> first M-z x kills "ax", leaving "bxcxd".
     let after_define = |grid: &[String]| grid.iter().any(|row| row.contains("bxcxd"));
-    gnu.read_until(Duration::from_secs(6), after_define);
-    neo.read_until(Duration::from_secs(8), after_define);
+    gnu.read_until(Duration::from_secs(6), after_define)
+        .require();
+    neo.read_until(Duration::from_secs(8), after_define)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(400));
 
     // Replay: should zap to the next recorded 'x', killing "bx" -> "cxd".
     send_both(&mut gnu, &mut neo, "C-x e");
     let after_replay = |grid: &[String]| grid.iter().any(|row| row.contains("cxd"));
-    gnu.read_until(Duration::from_secs(6), after_replay);
-    neo.read_until(Duration::from_secs(8), after_replay);
+    gnu.read_until(Duration::from_secs(6), after_replay)
+        .require();
+    neo.read_until(Duration::from_secs(8), after_replay)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(400));
 
     assert_pair_exact_display(
@@ -124,8 +128,8 @@ fn zap_to_char_reads_target_char() {
     send_both(&mut gnu, &mut neo, "M-<");
     send_both(&mut gnu, &mut neo, "M-z");
     let zap_prompt = |grid: &[String]| grid.iter().any(|row| row.contains("Zap to char:"));
-    gnu.read_until(Duration::from_secs(6), zap_prompt);
-    neo.read_until(Duration::from_secs(8), zap_prompt);
+    gnu.read_until(Duration::from_secs(6), zap_prompt).require();
+    neo.read_until(Duration::from_secs(8), zap_prompt).require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
     send_both(&mut gnu, &mut neo, "-");
 
@@ -133,8 +137,8 @@ fn zap_to_char_reads_target_char() {
         grid.iter().any(|row| row.trim() == "bar-baz")
             || grid.iter().any(|row| row.contains("bar-baz"))
     };
-    gnu.read_until(Duration::from_secs(6), zapped);
-    neo.read_until(Duration::from_secs(8), zapped);
+    gnu.read_until(Duration::from_secs(6), zapped).require();
+    neo.read_until(Duration::from_secs(8), zapped).require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(400));
 
     assert_pair_exact_display("zap_to_char_reads_target_char", &gnu, &neo);
@@ -158,8 +162,8 @@ fn quoted_insert_octal_code_inserts_character() {
 
     send_both(&mut gnu, &mut neo, "RET");
     let inserted = |grid: &[String]| grid.iter().any(|row| row.trim() == "A");
-    gnu.read_until(Duration::from_secs(6), inserted);
-    neo.read_until(Duration::from_secs(8), inserted);
+    gnu.read_until(Duration::from_secs(6), inserted).require();
+    neo.read_until(Duration::from_secs(8), inserted).require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(400));
 
     assert_pair_exact_display("quoted_insert_octal_code_completed", &gnu, &neo);
@@ -202,8 +206,8 @@ fn isearch_forward_repeat_and_exit() {
     send_both(&mut gnu, &mut neo, "M-<");
     send_both(&mut gnu, &mut neo, "C-s");
     let prompt = |grid: &[String]| grid.iter().any(|row| row.contains("I-search:"));
-    gnu.read_until(Duration::from_secs(6), prompt);
-    neo.read_until(Duration::from_secs(8), prompt);
+    gnu.read_until(Duration::from_secs(6), prompt).require();
+    neo.read_until(Duration::from_secs(8), prompt).require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
 
     // Type the search term, then repeat the search (next match) with C-s.
@@ -238,8 +242,8 @@ fn isearch_abort_with_keyboard_quit() {
     send_both(&mut gnu, &mut neo, "M-<");
     send_both(&mut gnu, &mut neo, "C-s");
     let prompt = |grid: &[String]| grid.iter().any(|row| row.contains("I-search:"));
-    gnu.read_until(Duration::from_secs(6), prompt);
-    neo.read_until(Duration::from_secs(8), prompt);
+    gnu.read_until(Duration::from_secs(6), prompt).require();
+    neo.read_until(Duration::from_secs(8), prompt).require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
 
     gnu.send(b"beta");
@@ -252,8 +256,8 @@ fn isearch_abort_with_keyboard_quit() {
         // Echo area no longer shows the I-search prompt.
         !grid.iter().any(|row| row.contains("I-search:"))
     };
-    gnu.read_until(Duration::from_secs(6), aborted);
-    neo.read_until(Duration::from_secs(8), aborted);
+    gnu.read_until(Duration::from_secs(6), aborted).require();
+    neo.read_until(Duration::from_secs(8), aborted).require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(500));
 
     // The buffer must be unchanged (no leaked "beta" self-insert), and both
@@ -277,13 +281,13 @@ fn recursive_minibuffer_eval_then_mx() {
     // Open M-: (Eval:) ...
     send_both(&mut gnu, &mut neo, "M-:");
     let eval_prompt = |grid: &[String]| grid.last().is_some_and(|row| row.contains("Eval:"));
-    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(8), eval_prompt);
+    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(8), eval_prompt).require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
 
     // ... then open a nested M-x inside the Eval minibuffer.
     send_both(&mut gnu, &mut neo, "M-x");
     let mx_prompt = |grid: &[String]| grid.last().is_some_and(|row| row.contains("M-x"));
-    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(8), mx_prompt);
+    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(8), mx_prompt).require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(400));
 
     // Both editors should show the nested M-x minibuffer prompt.
@@ -294,8 +298,10 @@ fn recursive_minibuffer_eval_then_mx() {
     send_both(&mut gnu, &mut neo, "C-g");
     read_both(&mut gnu, &mut neo, Duration::from_millis(400));
     send_both(&mut gnu, &mut neo, "C-g");
-    gnu.read_until(Duration::from_secs(6), scratch_ready);
-    neo.read_until(Duration::from_secs(8), scratch_ready);
+    gnu.read_until(Duration::from_secs(6), scratch_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), scratch_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(500));
 
     assert_pair_exact_display("recursive_minibuffer_eval_then_mx/unwound", &gnu, &neo);
@@ -325,7 +331,8 @@ fn rejected_nested_mx_keeps_outer_mx_usable() {
         &mut neo,
         Duration::from_secs(8),
         recursion_disabled,
-    );
+    )
+    .require();
     send_both(&mut gnu, &mut neo, "M-<");
     read_both(&mut gnu, &mut neo, Duration::from_millis(500));
 
@@ -336,7 +343,7 @@ fn rejected_nested_mx_keeps_outer_mx_usable() {
 
     send_both(&mut gnu, &mut neo, "M-x");
     let outer_mx = |grid: &[String]| grid.last().is_some_and(|row| row.contains("M-x"));
-    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(8), outer_mx);
+    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(8), outer_mx).require();
 
     // A second M-x must report GNU's rejection without changing the selected
     // window, current buffer, minibuffer contents, or minibuffer depth.
@@ -345,14 +352,14 @@ fn rejected_nested_mx_keeps_outer_mx_usable() {
         grid.iter()
             .any(|row| row.contains("Command attempted to use minibuffer while in minibuffer"))
     };
-    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(8), rejected);
+    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(8), rejected).require();
 
     send_both_raw(&mut gnu, &mut neo, b"forward-char");
     send_both(&mut gnu, &mut neo, "RET");
     send_both_raw(&mut gnu, &mut neo, b"X");
 
     let recovered = |grid: &[String]| grid.iter().any(|row| row.contains("aXb"));
-    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(8), recovered);
+    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(8), recovered).require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(500));
 
     assert!(
@@ -384,8 +391,8 @@ fn prefix_arg_quoted_insert_repeats() {
     send_both(&mut gnu, &mut neo, "A");
 
     let inserted = |grid: &[String]| grid.iter().any(|row| row.contains("AAAA"));
-    gnu.read_until(Duration::from_secs(6), inserted);
-    neo.read_until(Duration::from_secs(8), inserted);
+    gnu.read_until(Duration::from_secs(6), inserted).require();
+    neo.read_until(Duration::from_secs(8), inserted).require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(400));
 
     assert_pair_exact_display("prefix_arg_quoted_insert_repeats", &gnu, &neo);
@@ -411,8 +418,8 @@ fn prefix_arg_repeats_kbd_macro_replay() {
     send_both(&mut gnu, &mut neo, "C-x e");
 
     let replayed = |grid: &[String]| grid.iter().any(|row| row.contains("zzzzzz"));
-    gnu.read_until(Duration::from_secs(6), replayed);
-    neo.read_until(Duration::from_secs(8), replayed);
+    gnu.read_until(Duration::from_secs(6), replayed).require();
+    neo.read_until(Duration::from_secs(8), replayed).require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(400));
 
     assert_pair_exact_display("prefix_arg_repeats_kbd_macro_replay", &gnu, &neo);
@@ -438,8 +445,8 @@ fn repeat_command_with_cx_z() {
     send_both(&mut gnu, &mut neo, "z");
 
     let repeated = |grid: &[String]| grid.iter().any(|row| row.contains("qqqq"));
-    gnu.read_until(Duration::from_secs(6), repeated);
-    neo.read_until(Duration::from_secs(8), repeated);
+    gnu.read_until(Duration::from_secs(6), repeated).require();
+    neo.read_until(Duration::from_secs(8), repeated).require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(400));
 
     assert_pair_exact_display("repeat_command_with_cx_z", &gnu, &neo);
@@ -463,8 +470,8 @@ fn unbound_key_mid_sequence_echoes_is_undefined() {
     send_both(&mut gnu, &mut neo, "c");
 
     let undefined = |grid: &[String]| grid.iter().any(|row| row.contains("is undefined"));
-    gnu.read_until(Duration::from_secs(6), undefined);
-    neo.read_until(Duration::from_secs(8), undefined);
+    gnu.read_until(Duration::from_secs(6), undefined).require();
+    neo.read_until(Duration::from_secs(8), undefined).require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(400));
 
     assert_pair_exact_display("unbound_key_mid_sequence_echoes_is_undefined", &gnu, &neo);
@@ -488,8 +495,8 @@ fn single_keyboard_quit_aborts_zap_char_read() {
     send_both(&mut gnu, &mut neo, "M-<");
     send_both(&mut gnu, &mut neo, "M-z");
     let zap_prompt = |grid: &[String]| grid.iter().any(|row| row.contains("Zap to char:"));
-    gnu.read_until(Duration::from_secs(6), zap_prompt);
-    neo.read_until(Duration::from_secs(8), zap_prompt);
+    gnu.read_until(Duration::from_secs(6), zap_prompt).require();
+    neo.read_until(Duration::from_secs(8), zap_prompt).require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
 
     // One C-g aborts the char read; the buffer must be unchanged ("hello world"
@@ -499,8 +506,8 @@ fn single_keyboard_quit_aborts_zap_char_read() {
         grid.iter().any(|row| row.contains("hello world"))
             && !grid.iter().any(|row| row.contains("Zap to char:"))
     };
-    gnu.read_until(Duration::from_secs(6), restored);
-    neo.read_until(Duration::from_secs(8), restored);
+    gnu.read_until(Duration::from_secs(6), restored).require();
+    neo.read_until(Duration::from_secs(8), restored).require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(500));
 
     assert_pair_exact_display("single_keyboard_quit_aborts_zap_char_read", &gnu, &neo);
@@ -540,14 +547,16 @@ fn read_string_in_window_state_change_functions_continues_like_gnu() {
 
     send_both(&mut gnu, &mut neo, "C-c r");
     let prompt_visible = |grid: &[String]| grid.iter().any(|row| row.contains("WSC-PROMPT:"));
-    gnu.read_until(Duration::from_secs(6), prompt_visible);
-    neo.read_until(Duration::from_secs(8), prompt_visible);
+    gnu.read_until(Duration::from_secs(6), prompt_visible)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_visible)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(200));
 
     send_both(&mut gnu, &mut neo, "o k RET");
     let finished = |grid: &[String]| grid.iter().any(|row| row.contains("DONE:"));
-    gnu.read_until(Duration::from_secs(6), finished);
-    neo.read_until(Duration::from_secs(8), finished);
+    gnu.read_until(Duration::from_secs(6), finished).require();
+    neo.read_until(Duration::from_secs(8), finished).require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
 
     let gnu_grid = gnu.text_grid();
@@ -606,8 +615,8 @@ fn fontification_throw_unwinds_immediately_like_gnu() {
 
     send_both(&mut gnu, &mut neo, "C-c f");
     let finished = |grid: &[String]| grid.iter().any(|row| row.contains("F1-RESULT:"));
-    gnu.read_until(Duration::from_secs(6), finished);
-    neo.read_until(Duration::from_secs(8), finished);
+    gnu.read_until(Duration::from_secs(6), finished).require();
+    neo.read_until(Duration::from_secs(8), finished).require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(200));
 
     let gnu_grid = gnu.text_grid();
@@ -700,8 +709,8 @@ fn sync_queries_propagate_fontification_and_display_when_throws_like_gnu() {
 
     send_both(&mut gnu, &mut neo, "C-c q");
     let finished = |grid: &[String]| grid.iter().any(|row| row.contains("B2-RESULTS:"));
-    gnu.read_until(Duration::from_secs(6), finished);
-    neo.read_until(Duration::from_secs(8), finished);
+    gnu.read_until(Duration::from_secs(6), finished).require();
+    neo.read_until(Duration::from_secs(8), finished).require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(200));
 
     assert_pair_exact_display(

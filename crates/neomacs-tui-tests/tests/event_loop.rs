@@ -42,7 +42,8 @@ fn boot_neo(extra_args: &str) -> TuiSession {
                 .iter()
                 .any(|row| row.contains("This buffer is for text that is not saved"))
     };
-    neo.read_until(Duration::from_secs(20), startup_ready);
+    neo.read_until(Duration::from_secs(20), startup_ready)
+        .require();
     settle_session(&mut neo);
     neo
 }
@@ -53,7 +54,7 @@ fn boot_neo(extra_args: &str) -> TuiSession {
 fn assert_eval_echoes(neo: &mut TuiSession, expression: &str, expected: &str) {
     eval_expression_one(neo, expression);
     let shows = |grid: &[String]| grid.iter().any(|row| row.contains(expected));
-    neo.read_until(Duration::from_secs(8), shows);
+    neo.read_until(Duration::from_secs(8), shows).require();
     assert!(
         shows(&neo.text_grid()),
         "expected `{expected}` from evaluating `{expression}`:\n{}",
@@ -76,7 +77,7 @@ fn keyboard_input_echoes_into_scratch() {
         grid.iter()
             .any(|row| row.contains("event-loop-typed-probe"))
     };
-    neo.read_until(Duration::from_secs(5), typed);
+    neo.read_until(Duration::from_secs(5), typed).require();
 
     assert!(
         typed(&neo.text_grid()),
@@ -100,7 +101,7 @@ fn timer_fires_and_redisplays_while_idle() {
     );
 
     let fired = |grid: &[String]| grid.iter().any(|row| row.contains("timer-fired-probe"));
-    neo.read_until(Duration::from_secs(5), fired);
+    neo.read_until(Duration::from_secs(5), fired).require();
 
     assert!(
         fired(&neo.text_grid()),
@@ -120,7 +121,8 @@ fn async_subprocess_output_drives_redisplay() {
     neo.send_key("M-&");
     let prompt_ready =
         |grid: &[String]| grid.iter().any(|row| row.contains("Async shell command:"));
-    neo.read_until(Duration::from_secs(8), prompt_ready);
+    neo.read_until(Duration::from_secs(8), prompt_ready)
+        .require();
     neo.read(Duration::from_millis(300));
 
     neo.send(b"printf neo-async-probe");
@@ -130,7 +132,7 @@ fn async_subprocess_output_drives_redisplay() {
         grid.iter().any(|row| row.contains("*Async Shell Command*"))
             && grid.iter().any(|row| row.contains("neo-async-probe"))
     };
-    neo.read_until(Duration::from_secs(12), appeared);
+    neo.read_until(Duration::from_secs(12), appeared).require();
 
     assert!(
         appeared(&neo.text_grid()),
@@ -151,13 +153,14 @@ fn synchronous_shell_command_completes_and_editor_stays_responsive() {
 
     neo.send_key("M-!");
     let prompt_ready = |grid: &[String]| grid.iter().any(|row| row.contains("Shell command:"));
-    neo.read_until(Duration::from_secs(8), prompt_ready);
+    neo.read_until(Duration::from_secs(8), prompt_ready)
+        .require();
     neo.read(Duration::from_millis(300));
     neo.send(b"printf neo-sync-probe");
     neo.send_key("RET");
 
     let output = |grid: &[String]| grid.iter().any(|row| row.contains("neo-sync-probe"));
-    neo.read_until(Duration::from_secs(8), output);
+    neo.read_until(Duration::from_secs(8), output).require();
     assert!(
         output(&neo.text_grid()),
         "synchronous shell command output should appear:\n{}",
@@ -186,7 +189,8 @@ fn interactive_switch_synchronous_shell_command_stays_responsive() {
 
     neo.send_key("M-!");
     let prompt_ready = |grid: &[String]| grid.iter().any(|row| row.contains("Shell command:"));
-    neo.read_until(Duration::from_secs(8), prompt_ready);
+    neo.read_until(Duration::from_secs(8), prompt_ready)
+        .require();
     neo.read(Duration::from_millis(300));
     neo.send(b"true");
     neo.send_key("RET");
@@ -217,7 +221,8 @@ fn keyboard_quit_interrupts_blocking_sleep_for() {
     // rather than letting it run to normal completion.
     neo.send_key("M-:");
     let prompt_ready = |grid: &[String]| grid.last().is_some_and(|row| row.contains("Eval:"));
-    neo.read_until(Duration::from_secs(8), prompt_ready);
+    neo.read_until(Duration::from_secs(8), prompt_ready)
+        .require();
     neo.read(Duration::from_millis(300));
     neo.paste(r#"(progn (sleep-for 60) (message "SLEEP-COMPLETED-WITHOUT-QUIT"))"#);
     neo.send_key("RET");
@@ -228,7 +233,8 @@ fn keyboard_quit_interrupts_blocking_sleep_for() {
 
     // Hang-avoidance cap (15 s) while waiting for the `Quit` echo state.
     let quit_shown = |grid: &[String]| grid.iter().any(|row| row.contains("Quit"));
-    neo.read_until(Duration::from_secs(15), quit_shown);
+    neo.read_until(Duration::from_secs(15), quit_shown)
+        .require();
 
     let grid = neo.text_grid();
     assert!(
@@ -313,7 +319,7 @@ fn accept_process_output_drains_while_command_input_pending() {
     // Open the eval minibuffer and send the synchronous-wait form.
     send_both(&mut gnu, &mut neo, "M-:");
     let prompt_ready = |grid: &[String]| grid.last().is_some_and(|row| row.contains("Eval:"));
-    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(8), prompt_ready);
+    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(8), prompt_ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
 
     gnu.paste(APO_DRAIN_FORM);
@@ -335,7 +341,7 @@ fn accept_process_output_drains_while_command_input_pending() {
 
     // The marker is inserted only after the payload is drained by the filter.
     let drained = |grid: &[String]| grid.iter().any(|row| row.contains("APO-DRAIN-DONE"));
-    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(12), drained);
+    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(12), drained).require();
 
     // The type-ahead letters self-insert only after the synchronous wait
     // returns, so they are the last observable effect of the scenario. Wait
@@ -344,7 +350,7 @@ fn accept_process_output_drains_while_command_input_pending() {
     // catch one editor still one redisplay behind the other (the shard-09
     // run compared a stale screen and reported 1173 differing cells).
     let typeahead = |grid: &[String]| grid.iter().any(|row| row.contains("apotypeahead"));
-    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(8), typeahead);
+    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(8), typeahead).require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(500));
 
     assert!(
@@ -384,7 +390,7 @@ fn unbound_key_echoes_is_undefined() {
     neo.send_key("c");
 
     let undefined = |grid: &[String]| grid.iter().any(|row| row.contains("is undefined"));
-    neo.read_until(Duration::from_secs(6), undefined);
+    neo.read_until(Duration::from_secs(6), undefined).require();
     assert!(
         undefined(&neo.text_grid()),
         "an unbound key (C-c c) should echo \"... is undefined\":\n{}",
@@ -408,8 +414,8 @@ fn single_keyboard_quit_echoes_quit_once_and_stays_responsive() {
     send_both_raw(&mut gnu, &mut neo, b"\x07"); // a single C-g
 
     let quit_shown = |grid: &[String]| grid.iter().any(|row| row.contains("Quit"));
-    gnu.read_until(Duration::from_secs(6), quit_shown);
-    neo.read_until(Duration::from_secs(6), quit_shown);
+    gnu.read_until(Duration::from_secs(6), quit_shown).require();
+    neo.read_until(Duration::from_secs(6), quit_shown).require();
     assert!(
         quit_shown(&gnu.text_grid()),
         "GNU Emacs should echo `Quit':\n{}",
@@ -483,7 +489,7 @@ fn assert_timer_queued_input_wakes_read(editor: TimerInputEditor) {
         .arg(TIMER_INPUT_COMMAND);
     let mut session = TuiSession::spawn_launch(launch, name);
     let ready = |grid: &[String]| grid.iter().any(|row| row.contains("TIMER-INPUT-READY"));
-    session.read_until(Duration::from_secs(20), ready);
+    session.read_until(Duration::from_secs(20), ready).require();
     assert!(
         ready(&session.text_grid()),
         "{name}: timer-input command was not installed:\n{}",
@@ -495,7 +501,9 @@ fn assert_timer_queued_input_wakes_read(editor: TimerInputEditor) {
     // read-event is the deadline result; x must come from the callback while
     // the read's dynamic active binding is true, then leave no unread tail.
     let completed = |grid: &[String]| grid.iter().any(|row| row.contains("TIMER-INPUT-RESULT"));
-    session.read_until(Duration::from_secs(8), completed);
+    session
+        .read_until(Duration::from_secs(8), completed)
+        .require();
     let grid = session.text_grid();
     session
         .finish()

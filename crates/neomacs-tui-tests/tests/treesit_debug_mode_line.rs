@@ -35,13 +35,15 @@ fn go_grammar_loads_and_multibyte_mode_line_renders_with_debug_logging() {
             name,
             TuiTerminalConfig::new("screen-256color", 30, 200),
         );
-        session.read_until(Duration::from_secs(30), |grid| {
-            ready.exists()
-                && grid
-                    .iter()
-                    .any(|row| row.contains("Parsed go: source_file"))
-                && grid.iter().any(|row| row.contains("…END"))
-        });
+        session
+            .read_until(Duration::from_secs(30), |grid| {
+                ready.exists()
+                    && grid
+                        .iter()
+                        .any(|row| row.contains("Parsed go: source_file"))
+                    && grid.iter().any(|row| row.contains("…END"))
+            })
+            .require();
         let grid = session.text_grid();
         assert!(ready.exists(), "{name}: {}", grid.join("\n"));
         assert!(

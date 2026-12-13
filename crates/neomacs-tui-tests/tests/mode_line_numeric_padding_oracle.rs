@@ -67,7 +67,9 @@ fn run_probe(name: &str, program: PathBuf, kind: &str, gnu: bool) -> String {
         name,
         TuiTerminalConfig::new("xterm-256color", 40, 120),
     );
-    session.read_until(Duration::from_secs(60), |_| ready.exists());
+    session
+        .read_until(Duration::from_secs(60), |_| ready.exists())
+        .require();
     assert!(
         ready.exists(),
         "{name} numeric-padding {kind} not ready; grid:\n{}",

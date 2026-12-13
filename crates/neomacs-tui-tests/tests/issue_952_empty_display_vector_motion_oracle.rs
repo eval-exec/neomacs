@@ -66,9 +66,11 @@ fn run_motion_probe(binary: PathBuf, elisp_body: &str, cols: u16, rows: u16) -> 
         "ISSUE952-READY",
         TuiTerminalConfig::new("xterm-256color", rows, cols),
     );
-    session.read_until_screen(Duration::from_secs(15), |_lines, screen| {
-        screen.contents().contains("ISSUE952-READY")
-    });
+    session
+        .read_until_screen(Duration::from_secs(15), |_lines, screen| {
+            screen.contents().contains("ISSUE952-READY")
+        })
+        .require();
     session.send_key("C-x");
     session.send_key("C-c");
     let _ = session.run_to_completion(Duration::from_secs(5));

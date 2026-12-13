@@ -40,7 +40,8 @@ fn doom_space_line_prefix_centers_buffer_text() {
 
     wait_for_both(&mut gnu, &mut neo, Duration::from_secs(12), |grid| {
         grid.iter().any(|row| row.contains(SENTINEL))
-    });
+    })
+    .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(500));
 
     let expected_column = (usize::from(TARGET_COLS) - SENTINEL.chars().count()) / 2;

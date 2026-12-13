@@ -12,16 +12,20 @@ fn file_name_shadow_overlay_does_not_leak_into_occur_prompt() {
 
     send_both(&mut gnu, &mut neo, "C-x C-f");
     let file_prompt = |grid: &[String]| grid.iter().any(|row| row.contains("Find file:"));
-    gnu.read_until(Duration::from_secs(6), file_prompt);
-    neo.read_until(Duration::from_secs(8), file_prompt);
+    gnu.read_until(Duration::from_secs(6), file_prompt)
+        .require();
+    neo.read_until(Duration::from_secs(8), file_prompt)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
 
     for session in [&mut gnu, &mut neo] {
         session.send(b"/tmp//shadow-probe");
     }
     let shadow_ready = |grid: &[String]| grid.iter().any(|row| row.contains("}"));
-    gnu.read_until(Duration::from_secs(6), shadow_ready);
-    neo.read_until(Duration::from_secs(8), shadow_ready);
+    gnu.read_until(Duration::from_secs(6), shadow_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), shadow_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
 
     abort_minibuffer_and_wait_for_scratch(&mut gnu, &mut neo);
@@ -31,8 +35,10 @@ fn file_name_shadow_overlay_does_not_leak_into_occur_prompt() {
         grid.iter()
             .any(|row| row.contains("List lines matching regexp"))
     };
-    gnu.read_until(Duration::from_secs(6), occur_prompt);
-    neo.read_until(Duration::from_secs(8), occur_prompt);
+    gnu.read_until(Duration::from_secs(6), occur_prompt)
+        .require();
+    neo.read_until(Duration::from_secs(8), occur_prompt)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
 
     for (label, session) in [("GNU", &gnu), ("Neomacs", &neo)] {
@@ -70,8 +76,10 @@ fn occur_via_ms_o_lists_matching_lines() {
         grid.iter()
             .any(|row| row.contains("List lines matching regexp"))
     };
-    gnu.read_until(Duration::from_secs(6), occur_prompt);
-    neo.read_until(Duration::from_secs(8), occur_prompt);
+    gnu.read_until(Duration::from_secs(6), occur_prompt)
+        .require();
+    neo.read_until(Duration::from_secs(8), occur_prompt)
+        .require();
     for session in [&mut gnu, &mut neo] {
         session.send(b"needle");
     }
@@ -84,8 +92,8 @@ fn occur_via_ms_o_lists_matching_lines() {
             && grid.iter().any(|row| row.contains("gamma needle two"))
             && grid.iter().any(|row| row.contains("needle three"))
     };
-    gnu.read_until(Duration::from_secs(8), ready);
-    neo.read_until(Duration::from_secs(12), ready);
+    gnu.read_until(Duration::from_secs(8), ready).require();
+    neo.read_until(Duration::from_secs(12), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display("occur_via_ms_o_lists_matching_lines", &gnu, &neo);
@@ -107,8 +115,10 @@ fn occur_prompt_ctrl_h_preserves_regexp_text() {
         grid.iter()
             .any(|row| row.contains("List lines matching regexp"))
     };
-    gnu.read_until(Duration::from_secs(6), occur_prompt);
-    neo.read_until(Duration::from_secs(8), occur_prompt);
+    gnu.read_until(Duration::from_secs(6), occur_prompt)
+        .require();
+    neo.read_until(Duration::from_secs(8), occur_prompt)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
 
     for session in [&mut gnu, &mut neo] {
@@ -117,8 +127,10 @@ fn occur_prompt_ctrl_h_preserves_regexp_text() {
     send_both(&mut gnu, &mut neo, "BS");
 
     let regexp_preserved = |grid: &[String]| grid.iter().any(|row| row.contains("needleX"));
-    gnu.read_until(Duration::from_secs(6), regexp_preserved);
-    neo.read_until(Duration::from_secs(8), regexp_preserved);
+    gnu.read_until(Duration::from_secs(6), regexp_preserved)
+        .require();
+    neo.read_until(Duration::from_secs(8), regexp_preserved)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -149,8 +161,10 @@ fn occur_prompt_del_deletes_previous_regexp_character() {
         grid.iter()
             .any(|row| row.contains("List lines matching regexp"))
     };
-    gnu.read_until(Duration::from_secs(6), occur_prompt);
-    neo.read_until(Duration::from_secs(8), occur_prompt);
+    gnu.read_until(Duration::from_secs(6), occur_prompt)
+        .require();
+    neo.read_until(Duration::from_secs(8), occur_prompt)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
 
     for session in [&mut gnu, &mut neo] {
@@ -164,8 +178,8 @@ fn occur_prompt_del_deletes_previous_regexp_character() {
             && grid.iter().any(|row| row.contains("alpha needle"))
             && !grid.iter().any(|row| row.contains("No matches"))
     };
-    gnu.read_until(Duration::from_secs(8), ready);
-    neo.read_until(Duration::from_secs(12), ready);
+    gnu.read_until(Duration::from_secs(8), ready).require();
+    neo.read_until(Duration::from_secs(12), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -200,8 +214,10 @@ fn occur_empty_prompt_multiple_del_keeps_prompt() {
         grid.iter()
             .any(|row| row.contains("List lines matching regexp"))
     };
-    gnu.read_until(Duration::from_secs(6), occur_prompt);
-    neo.read_until(Duration::from_secs(8), occur_prompt);
+    gnu.read_until(Duration::from_secs(6), occur_prompt)
+        .require();
+    neo.read_until(Duration::from_secs(8), occur_prompt)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
 
     send_both(&mut gnu, &mut neo, "DEL DEL DEL");
@@ -211,8 +227,10 @@ fn occur_empty_prompt_multiple_del_keeps_prompt() {
             .any(|row| row.contains("List lines matching regexp"))
             && !grid.iter().any(|row| row.contains("*Help*"))
     };
-    gnu.read_until(Duration::from_secs(6), prompt_intact);
-    neo.read_until(Duration::from_secs(8), prompt_intact);
+    gnu.read_until(Duration::from_secs(6), prompt_intact)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_intact)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -250,8 +268,8 @@ fn isearch_forward_via_cs() {
         grid.iter().any(|row| row.contains("search-usage.txt"))
             && grid.iter().any(|row| row.contains("beta target"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display("isearch_forward_via_cs", &gnu, &neo);
@@ -270,8 +288,10 @@ fn isearch_repeat_forward_via_cs_cs_moves_to_next_match() {
 
     send_both(&mut gnu, &mut neo, "C-s");
     let prompt_ready = |grid: &[String]| grid.iter().any(|row| row.contains("I-search"));
-    gnu.read_until(Duration::from_secs(6), prompt_ready);
-    neo.read_until(Duration::from_secs(8), prompt_ready);
+    gnu.read_until(Duration::from_secs(6), prompt_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
 
     for session in [&mut gnu, &mut neo] {
@@ -286,8 +306,8 @@ fn isearch_repeat_forward_via_cs_cs_moves_to_next_match() {
         grid.iter().any(|row| row.contains("needle first"))
             && grid.iter().any(|row| row.contains("needleX second"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display(
@@ -310,16 +330,20 @@ fn isearch_delete_char_recovers_from_failed_search() {
 
     send_both(&mut gnu, &mut neo, "C-s");
     let prompt_ready = |grid: &[String]| grid.iter().any(|row| row.contains("I-search"));
-    gnu.read_until(Duration::from_secs(6), prompt_ready);
-    neo.read_until(Duration::from_secs(8), prompt_ready);
+    gnu.read_until(Duration::from_secs(6), prompt_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
 
     for session in [&mut gnu, &mut neo] {
         session.send(b"targetx");
     }
     let failing_search = |grid: &[String]| grid.iter().any(|row| row.contains("Failing I-search"));
-    gnu.read_until(Duration::from_secs(6), failing_search);
-    neo.read_until(Duration::from_secs(8), failing_search);
+    gnu.read_until(Duration::from_secs(6), failing_search)
+        .require();
+    neo.read_until(Duration::from_secs(8), failing_search)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
 
     send_both(&mut gnu, &mut neo, "DEL RET");
@@ -330,8 +354,8 @@ fn isearch_delete_char_recovers_from_failed_search() {
         grid.iter().any(|row| row.contains("alpha target!"))
             && grid.iter().any(|row| row.contains("omega line"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display(
@@ -354,16 +378,20 @@ fn isearch_ctrl_h_enters_isearch_help() {
 
     send_both(&mut gnu, &mut neo, "C-s");
     let prompt_ready = |grid: &[String]| grid.iter().any(|row| row.contains("I-search"));
-    gnu.read_until(Duration::from_secs(6), prompt_ready);
-    neo.read_until(Duration::from_secs(8), prompt_ready);
+    gnu.read_until(Duration::from_secs(6), prompt_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
 
     for session in [&mut gnu, &mut neo] {
         session.send(b"targetx");
     }
     let failing_search = |grid: &[String]| grid.iter().any(|row| row.contains("Failing I-search"));
-    gnu.read_until(Duration::from_secs(6), failing_search);
-    neo.read_until(Duration::from_secs(8), failing_search);
+    gnu.read_until(Duration::from_secs(6), failing_search)
+        .require();
+    neo.read_until(Duration::from_secs(8), failing_search)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
 
     send_both(&mut gnu, &mut neo, "BS");
@@ -371,8 +399,8 @@ fn isearch_ctrl_h_enters_isearch_help() {
         grid.iter()
             .any(|row| row.contains("Type ? for further options"))
     };
-    gnu.read_until(Duration::from_secs(6), help_ready);
-    neo.read_until(Duration::from_secs(8), help_ready);
+    gnu.read_until(Duration::from_secs(6), help_ready).require();
+    neo.read_until(Duration::from_secs(8), help_ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -418,8 +446,8 @@ fn isearch_backward_via_cr() {
     send_both(&mut gnu, &mut neo, "RET");
 
     let ready = |grid: &[String]| grid.iter().any(|row| row.contains("needle target"));
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display("isearch_backward_via_cr", &gnu, &neo);
@@ -438,8 +466,10 @@ fn isearch_forward_word_via_ms_w_matches_words_across_whitespace() {
 
     send_both(&mut gnu, &mut neo, "M-s w");
     let prompt_ready = |grid: &[String]| grid.iter().any(|row| row.contains("word I-search"));
-    gnu.read_until(Duration::from_secs(6), prompt_ready);
-    neo.read_until(Duration::from_secs(8), prompt_ready);
+    gnu.read_until(Duration::from_secs(6), prompt_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
     for session in [&mut gnu, &mut neo] {
         session.send(b"alpha beta");
@@ -453,8 +483,8 @@ fn isearch_forward_word_via_ms_w_matches_words_across_whitespace() {
         grid.iter().any(|row| row.contains("beta! target"))
             && grid.iter().any(|row| row.contains("alpha-x beta miss"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display(
@@ -477,8 +507,10 @@ fn isearch_forward_symbol_via_ms_underscore_respects_symbol_boundaries() {
 
     send_both(&mut gnu, &mut neo, "M-s _");
     let prompt_ready = |grid: &[String]| grid.iter().any(|row| row.contains("symbol I-search"));
-    gnu.read_until(Duration::from_secs(6), prompt_ready);
-    neo.read_until(Duration::from_secs(8), prompt_ready);
+    gnu.read_until(Duration::from_secs(6), prompt_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
     for session in [&mut gnu, &mut neo] {
         session.send(b"foo");
@@ -492,8 +524,8 @@ fn isearch_forward_symbol_via_ms_underscore_respects_symbol_boundaries() {
         grid.iter().any(|row| row.contains("foo_bar"))
             && grid.iter().any(|row| row.contains("foo! done"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display(
@@ -516,8 +548,10 @@ fn isearch_forward_regexp_via_cmeta_s_matches_pattern() {
 
     send_both(&mut gnu, &mut neo, "C-M-s");
     let prompt_ready = |grid: &[String]| grid.iter().any(|row| row.contains("Regexp I-search"));
-    gnu.read_until(Duration::from_secs(6), prompt_ready);
-    neo.read_until(Duration::from_secs(8), prompt_ready);
+    gnu.read_until(Duration::from_secs(6), prompt_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
     for session in [&mut gnu, &mut neo] {
         session.send(br"alpha [0-9]+ target");
@@ -531,8 +565,8 @@ fn isearch_forward_regexp_via_cmeta_s_matches_pattern() {
         grid.iter().any(|row| row.contains("alpha 123! target"))
             && grid.iter().any(|row| row.contains("alpha abc target"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display(
@@ -558,8 +592,10 @@ fn isearch_backward_regexp_via_cmeta_r_matches_previous_pattern() {
         grid.iter()
             .any(|row| row.contains("Regexp I-search backward"))
     };
-    gnu.read_until(Duration::from_secs(6), prompt_ready);
-    neo.read_until(Duration::from_secs(8), prompt_ready);
+    gnu.read_until(Duration::from_secs(6), prompt_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
     for session in [&mut gnu, &mut neo] {
         session.send(br"item .+");
@@ -570,8 +606,8 @@ fn isearch_backward_regexp_via_cmeta_r_matches_previous_pattern() {
         grid.iter().any(|row| row.contains("item alpha"))
             && grid.iter().any(|row| row.contains("item beta"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display(
@@ -597,8 +633,10 @@ fn occur_next_error_via_mg_n_visits_match() {
         grid.iter()
             .any(|row| row.contains("List lines matching regexp"))
     };
-    gnu.read_until(Duration::from_secs(6), occur_prompt);
-    neo.read_until(Duration::from_secs(8), occur_prompt);
+    gnu.read_until(Duration::from_secs(6), occur_prompt)
+        .require();
+    neo.read_until(Duration::from_secs(8), occur_prompt)
+        .require();
     for session in [&mut gnu, &mut neo] {
         session.send(b"needle");
     }
@@ -611,8 +649,10 @@ fn occur_next_error_via_mg_n_visits_match() {
             && grid.iter().any(|row| row.contains("gamma needle two"))
             && grid.iter().any(|row| row.contains("needle three"))
     };
-    gnu.read_until(Duration::from_secs(8), occur_ready);
-    neo.read_until(Duration::from_secs(12), occur_ready);
+    gnu.read_until(Duration::from_secs(8), occur_ready)
+        .require();
+    neo.read_until(Duration::from_secs(12), occur_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     send_both(&mut gnu, &mut neo, "M-g n");
@@ -621,8 +661,10 @@ fn occur_next_error_via_mg_n_visits_match() {
             && grid.iter().any(|row| row.contains("alpha needle one"))
             && grid.iter().any(|row| row.contains("beta plain"))
     };
-    gnu.read_until(Duration::from_secs(6), jumped_to_source);
-    neo.read_until(Duration::from_secs(8), jumped_to_source);
+    gnu.read_until(Duration::from_secs(6), jumped_to_source)
+        .require();
+    neo.read_until(Duration::from_secs(8), jumped_to_source)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     send_both_raw(&mut gnu, &mut neo, b"X");
@@ -631,8 +673,10 @@ fn occur_next_error_via_mg_n_visits_match() {
             && grid.iter().any(|row| row.contains("beta plain"))
             && grid.iter().any(|row| row.contains("Xneedle"))
     };
-    gnu.read_until(Duration::from_secs(6), edited_ready);
-    neo.read_until(Duration::from_secs(8), edited_ready);
+    gnu.read_until(Duration::from_secs(6), edited_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), edited_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     if !edited_ready(&gnu.text_grid()) || !edited_ready(&neo.text_grid()) {
@@ -658,8 +702,10 @@ fn occur_next_and_previous_error_via_cx_backtick_mg_p() {
         grid.iter()
             .any(|row| row.contains("List lines matching regexp"))
     };
-    gnu.read_until(Duration::from_secs(6), occur_prompt);
-    neo.read_until(Duration::from_secs(8), occur_prompt);
+    gnu.read_until(Duration::from_secs(6), occur_prompt)
+        .require();
+    neo.read_until(Duration::from_secs(8), occur_prompt)
+        .require();
     for session in [&mut gnu, &mut neo] {
         session.send(b"needle");
     }
@@ -671,8 +717,10 @@ fn occur_next_and_previous_error_via_cx_backtick_mg_p() {
             && grid.iter().any(|row| row.contains("needle first"))
             && grid.iter().any(|row| row.contains("needle second"))
     };
-    gnu.read_until(Duration::from_secs(8), occur_ready);
-    neo.read_until(Duration::from_secs(12), occur_ready);
+    gnu.read_until(Duration::from_secs(8), occur_ready)
+        .require();
+    neo.read_until(Duration::from_secs(12), occur_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     send_both(&mut gnu, &mut neo, "C-x `");
@@ -681,8 +729,10 @@ fn occur_next_and_previous_error_via_cx_backtick_mg_p() {
             && grid.iter().any(|row| row.contains("needle first"))
             && grid.iter().any(|row| row.contains("plain middle"))
     };
-    gnu.read_until(Duration::from_secs(6), first_match);
-    neo.read_until(Duration::from_secs(8), first_match);
+    gnu.read_until(Duration::from_secs(6), first_match)
+        .require();
+    neo.read_until(Duration::from_secs(8), first_match)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(500));
 
     send_both(&mut gnu, &mut neo, "M-g n");
@@ -690,13 +740,17 @@ fn occur_next_and_previous_error_via_cx_backtick_mg_p() {
         grid.iter().any(|row| row.contains("plain middle"))
             && grid.iter().any(|row| row.contains("needle second"))
     };
-    gnu.read_until(Duration::from_secs(6), second_match);
-    neo.read_until(Duration::from_secs(8), second_match);
+    gnu.read_until(Duration::from_secs(6), second_match)
+        .require();
+    neo.read_until(Duration::from_secs(8), second_match)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(500));
 
     send_both(&mut gnu, &mut neo, "M-g p");
-    gnu.read_until(Duration::from_secs(6), first_match);
-    neo.read_until(Duration::from_secs(8), first_match);
+    gnu.read_until(Duration::from_secs(6), first_match)
+        .require();
+    neo.read_until(Duration::from_secs(8), first_match)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(500));
     send_both_raw(&mut gnu, &mut neo, b"!");
 
@@ -704,8 +758,10 @@ fn occur_next_and_previous_error_via_cx_backtick_mg_p() {
         grid.iter().any(|row| row.contains("!needle first"))
             && grid.iter().any(|row| row.contains("needle second"))
     };
-    gnu.read_until(Duration::from_secs(6), edited_ready);
-    neo.read_until(Duration::from_secs(8), edited_ready);
+    gnu.read_until(Duration::from_secs(6), edited_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), edited_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display(
@@ -723,8 +779,10 @@ fn isearch_forward() {
         grid.last()
             .is_some_and(|row| row.contains("search") || row.contains("I-search"))
     };
-    gnu.read_until(Duration::from_secs(6), prompt_ready);
-    neo.read_until(Duration::from_secs(6), prompt_ready);
+    gnu.read_until(Duration::from_secs(6), prompt_ready)
+        .require();
+    neo.read_until(Duration::from_secs(6), prompt_ready)
+        .require();
     for s in [&mut gnu, &mut neo] {
         s.send(b"buffer");
     }
@@ -732,8 +790,10 @@ fn isearch_forward() {
         grid.last()
             .is_some_and(|row| row.contains("search") || row.contains("buffer"))
     };
-    gnu.read_until(Duration::from_secs(6), query_ready);
-    neo.read_until(Duration::from_secs(6), query_ready);
+    gnu.read_until(Duration::from_secs(6), query_ready)
+        .require();
+    neo.read_until(Duration::from_secs(6), query_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(500));
 
     let gl = gnu.text_grid();
@@ -784,8 +844,8 @@ fn isearch_yank_word_via_cs_cw_appends_word_at_point_to_search() {
         grid.iter()
             .any(|row| row.contains("beta") && row.contains("I-search"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(500));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {

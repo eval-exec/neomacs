@@ -108,7 +108,9 @@ fn a_tty_mouse_drag_leaves_the_region_active_like_gnu() {
         (&mut gnu, &gnu_ready, "GNU"),
         (&mut neo, &neo_ready, "Neomacs"),
     ] {
-        session.read_until(Duration::from_secs(20), |_| ready.exists());
+        session
+            .read_until(Duration::from_secs(20), |_| ready.exists())
+            .require();
         assert!(
             ready.exists(),
             "{label} drag fixture did not become ready; grid:\n{}",

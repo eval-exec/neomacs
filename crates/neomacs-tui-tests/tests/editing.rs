@@ -61,8 +61,10 @@ fn scratch_self_insert_ret_creates_three_visible_lines() {
             .iter()
             .all(|line| grid.iter().any(|row| row.contains(line)))
     };
-    gnu.read_until(Duration::from_secs(6), typed_lines_visible);
-    neo.read_until(Duration::from_secs(8), typed_lines_visible);
+    gnu.read_until(Duration::from_secs(6), typed_lines_visible)
+        .require();
+    neo.read_until(Duration::from_secs(8), typed_lines_visible)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     let gnu_rows = visible_rows_for_typed_lines("GNU", &gnu);
@@ -148,14 +150,14 @@ fn next_line_preserves_interactive_goal_column_like_gnu() {
             && grid.iter().any(|row| row.contains("123456"))
             && grid.iter().any(|row| row.contains("uvwxyz"))
     };
-    gnu.read_until(Duration::from_secs(6), prepared);
-    neo.read_until(Duration::from_secs(8), prepared);
+    gnu.read_until(Duration::from_secs(6), prepared).require();
+    neo.read_until(Duration::from_secs(8), prepared).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     send_both(&mut gnu, &mut neo, "C-n");
     let moved = |grid: &[String]| grid.iter().any(|row| row.contains("123456"));
-    gnu.read_until(Duration::from_secs(6), moved);
-    neo.read_until(Duration::from_secs(8), moved);
+    gnu.read_until(Duration::from_secs(6), moved).require();
+    neo.read_until(Duration::from_secs(8), moved).require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(500));
 
     eval_expression(
@@ -170,8 +172,8 @@ fn next_line_preserves_interactive_goal_column_like_gnu() {
             .take(4)
             .any(|row| row.contains("linegoal:(12 4)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -227,7 +229,8 @@ fn fullwidth_punctuation_self_inserts_like_gnu() {
     neo.send(expected.as_bytes());
     wait_for_both(&mut gnu, &mut neo, Duration::from_secs(8), |grid| {
         grid.iter().any(|row| row.contains(expected.trim_end()))
-    });
+    })
+    .require();
     save_current_file_and_assert_contents(
         "fullwidth_punctuation_self_inserts_like_gnu",
         &mut gnu,

@@ -284,7 +284,8 @@ fn window_end_update_matches_gnu_across_display_boundaries() {
     wait_for_both(&mut gnu, &mut neo, Duration::from_secs(10), |grid| {
         grid.iter()
             .any(|row| row.contains("candidate-") || row.contains("Oracle:"))
-    });
+    })
+    .require();
     send_both(&mut gnu, &mut neo, "RET");
     let (gnu_result, neo_result) = wait_for_results(&mut gnu, &mut neo);
 

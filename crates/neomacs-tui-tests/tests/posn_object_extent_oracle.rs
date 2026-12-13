@@ -268,7 +268,9 @@ fn run_probe(program: PathBuf, case: &str, gnu: bool, setting: &str) -> ProbeCap
         TuiTerminalConfig::new("xterm-256color", 40, 120),
     );
     if case == "mouse" {
-        session.read_until(Duration::from_secs(60), |_| ready.exists());
+        session
+            .read_until(Duration::from_secs(60), |_| ready.exists())
+            .require();
         assert!(
             ready.exists(),
             "{} mouse probe did not publish coordinates; grid:\n{}",

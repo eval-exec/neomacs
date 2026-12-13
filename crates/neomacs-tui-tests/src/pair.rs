@@ -186,16 +186,20 @@ pub fn resize_both(gnu: &mut TuiSession, neo: &mut TuiSession, rows: u16, cols: 
     neo.resize(rows, cols);
 }
 
-/// Wait until `predicate` is satisfied on both sessions or `timeout`
-/// elapses. Polls both PTYs concurrently in short interleaved slices,
-/// same strategy as `boot_pair` phase 1.
+/// Wait until `predicate` holds on both text grids.
 ///
-/// On timeout this returns normally (the loop breaks) and does not panic:
-/// callers that depend on the postcondition must assert it themselves, as
-/// [`eval_expression`] does for the minibuffer exit barrier. `timeout` is a
-/// hang cap and must be at least [`MIN_HANG_CAP`].
+/// Polls both PTYs in short interleaved slices, same strategy as
+/// [`boot_pair`] phase 1. `timeout` is a hang cap and must be at least
+/// [`MIN_HANG_CAP`]. The cap ending first is [`WaitOutcome::Expired`], not
+/// success: callers match that variant or pass the outcome to
+/// [`WaitOutcome::require`] / [`require_both`].
 #[track_caller]
-pub fn wait_for_both<F>(gnu: &mut TuiSession, neo: &mut TuiSession, timeout: Duration, predicate: F)
+pub fn wait_for_both<F>(
+    gnu: &mut TuiSession,
+    neo: &mut TuiSession,
+    timeout: Duration,
+    predicate: F,
+) -> WaitOutcome
 where
     F: Fn(&[String]) -> bool + Copy,
 {
@@ -204,7 +208,10 @@ where
     let mut neo_ok = predicate(&neo.text_grid());
     while !gnu_ok || !neo_ok {
         let Some(cap) = hang_cap.poll_slice(POLL_SLICE) else {
-            break;
+            return WaitOutcome::Expired {
+                gnu: gnu.text_grid(),
+                neo: neo.text_grid(),
+            };
         };
         if !gnu_ok {
             gnu.read(cap);
@@ -215,6 +222,22 @@ where
             neo_ok = predicate(&neo.text_grid());
         }
     }
+    WaitOutcome::Matched {
+        gnu: gnu.text_grid(),
+        neo: neo.text_grid(),
+    }
+}
+
+/// [`wait_for_both`], panicking with both grids when the hang cap expires.
+///
+/// This is the only helper that turns [`WaitOutcome::Expired`] into a panic.
+/// A caller that tolerates expiry matches the variant itself.
+#[track_caller]
+pub fn require_both<F>(gnu: &mut TuiSession, neo: &mut TuiSession, timeout: Duration, predicate: F)
+where
+    F: Fn(&[String]) -> bool + Copy,
+{
+    wait_for_both(gnu, neo, timeout, predicate).require();
 }
 
 // ── Higher-level workflow helpers ──────────────────────────────────────
@@ -222,7 +245,7 @@ where
 pub fn invoke_mx_command(gnu: &mut TuiSession, neo: &mut TuiSession, command: &str) {
     send_both(gnu, neo, "M-x");
     let mx_prompt = |grid: &[String]| grid.last().is_some_and(|row| row.contains("M-x"));
-    wait_for_both(gnu, neo, Duration::from_secs(8), mx_prompt);
+    wait_for_both(gnu, neo, Duration::from_secs(8), mx_prompt).require();
     read_both(gnu, neo, Duration::from_millis(300));
 
     gnu.send(command.as_bytes());
@@ -249,15 +272,7 @@ pub fn wait_for_both_mx_suggestion(
                 && row.contains(" with ")
         })
     };
-    wait_for_both(gnu, neo, timeout, suggestion_ready);
-
-    for (label, session) in [("GNU", gnu), ("Neomacs", neo)] {
-        assert!(
-            suggestion_ready(&session.text_grid()),
-            "{label} did not display the M-x suggestion for {command:?}:\n{}",
-            session.text_grid().join("\n")
-        );
-    }
+    require_both(gnu, neo, timeout, suggestion_ready);
 }
 
 /// The TTY menu bar's stable prefix.  The trailing items depend on the
@@ -318,7 +333,7 @@ fn minibuffer_exited(grid: &[String], expression: &str) -> bool {
 fn type_expression(gnu: &mut TuiSession, neo: &mut TuiSession, expression: &str) {
     send_both(gnu, neo, "M-:");
     let prompt_ready = |grid: &[String]| grid.last().is_some_and(|row| row.contains("Eval:"));
-    wait_for_both(gnu, neo, Duration::from_secs(8), prompt_ready);
+    wait_for_both(gnu, neo, Duration::from_secs(8), prompt_ready).require();
     read_both(gnu, neo, Duration::from_millis(300));
     gnu.paste(expression);
     neo.paste(expression);
@@ -328,7 +343,9 @@ fn type_expression(gnu: &mut TuiSession, neo: &mut TuiSession, expression: &str)
 fn type_expression_one(session: &mut TuiSession, expression: &str) {
     session.send_key("M-:");
     let prompt_ready = |grid: &[String]| grid.last().is_some_and(|row| row.contains("Eval:"));
-    session.read_until(Duration::from_secs(8), prompt_ready);
+    session
+        .read_until(Duration::from_secs(8), prompt_ready)
+        .require();
     session.read(Duration::from_millis(300));
     session.paste(expression);
     session.send_key("RET");
@@ -367,21 +384,17 @@ pub fn eval_expression_within(
 ) {
     type_expression(gnu, neo, expression);
     let exited = |grid: &[String]| minibuffer_exited(grid, expression);
-    wait_for_both(gnu, neo, timeout, exited);
-    // wait_for_both returns on timeout; a barrier that times out must fail
-    // loudly with both grids instead of letting the caller race the editor.
-    let gnu_grid = gnu.text_grid();
-    let neo_grid = neo.text_grid();
-    if !minibuffer_exited(&gnu_grid, expression) || !minibuffer_exited(&neo_grid, expression) {
+    // Expiry is not a returned screen. A form that keeps a minibuffer open
+    // belongs to `eval_expression_enters_minibuffer`.
+    if let WaitOutcome::Expired { gnu, neo } = wait_for_both(gnu, neo, timeout, exited) {
         panic!(
-            "eval_expression timed out waiting for the minibuffer to exit \
-             (wait_for_both returns on timeout). Use \
-             eval_expression_enters_minibuffer for a form that keeps a \
+            "eval_expression timed out waiting for the minibuffer to exit. \
+             Use eval_expression_enters_minibuffer for a form that keeps a \
              minibuffer open. expression={:?}\nGNU grid:\n{}\n\
              Neomacs grid:\n{}",
             expression.lines().next().unwrap_or(expression),
-            gnu_grid.join("\n"),
-            neo_grid.join("\n"),
+            gnu.join("\n"),
+            neo.join("\n"),
         );
     }
 }
@@ -398,17 +411,14 @@ pub fn eval_expression_one_within(session: &mut TuiSession, expression: &str, ti
     let _ = HangCap::new(timeout);
     type_expression_one(session, expression);
     let exited = |grid: &[String]| minibuffer_exited(grid, expression);
-    session.read_until(timeout, exited);
-    // read_until is silent on timeout; fail loudly here, as in
-    // `eval_expression`.
-    let grid = session.text_grid();
-    assert!(
-        minibuffer_exited(&grid, expression),
-        "eval_expression_one timed out waiting for the minibuffer to exit; \
-         expression={:?}:\n{}",
-        expression.lines().next().unwrap_or(expression),
-        grid.join("\n"),
-    );
+    if let ScreenWait::Expired(grid) = session.read_until(timeout, exited) {
+        panic!(
+            "eval_expression_one timed out waiting for the minibuffer to exit; \
+             expression={:?}:\n{}",
+            expression.lines().next().unwrap_or(expression),
+            grid.join("\n"),
+        );
+    }
 }
 
 /// Evaluate EXPRESSION whose evaluation enters a minibuffer of its own
@@ -580,7 +590,7 @@ pub fn open_home_file(
                     .is_some_and(|line| row.contains(line))
             })
     };
-    wait_for_both(gnu, neo, Duration::from_secs(20), ready);
+    wait_for_both(gnu, neo, Duration::from_secs(20), ready).require();
     read_both(gnu, neo, Duration::from_secs(1));
 }
 
@@ -606,7 +616,7 @@ pub fn open_file_path(
         grid.iter().any(|row| row.contains(&file_name))
             && grid.iter().any(|row| row.contains(first_line))
     };
-    wait_for_both(gnu, neo, Duration::from_secs(20), ready);
+    wait_for_both(gnu, neo, Duration::from_secs(20), ready).require();
     read_both(gnu, neo, Duration::from_secs(1));
 }
 
@@ -774,8 +784,10 @@ pub fn send_help_sequence(gnu: &mut TuiSession, neo: &mut TuiSession, key: &str)
                 || row.contains("C-h (Type C-h for more help")
         })
     };
-    gnu.read_until(Duration::from_secs(6), prefix_ready);
-    neo.read_until(Duration::from_secs(8), prefix_ready);
+    gnu.read_until(Duration::from_secs(6), prefix_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), prefix_ready)
+        .require();
     read_both(gnu, neo, Duration::from_millis(300));
     send_both(gnu, neo, key);
 }
@@ -783,8 +795,10 @@ pub fn send_help_sequence(gnu: &mut TuiSession, neo: &mut TuiSession, key: &str)
 /// Send `C-g` (keyboard-quit) and wait until `*scratch*` is visible again.
 pub fn abort_minibuffer_and_wait_for_scratch(gnu: &mut TuiSession, neo: &mut TuiSession) {
     send_both(gnu, neo, "C-g");
-    gnu.read_until(Duration::from_secs(6), scratch_ready);
-    neo.read_until(Duration::from_secs(8), scratch_ready);
+    gnu.read_until(Duration::from_secs(6), scratch_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), scratch_ready)
+        .require();
     read_both(gnu, neo, Duration::from_secs(1));
 }
 
@@ -958,6 +972,6 @@ pub fn open_shared_file(gnu: &mut TuiSession, neo: &mut TuiSession, path: &Path,
         grid.iter().any(|row| row.contains(name.as_ref()))
             && grid.iter().any(|row| row.contains(first_line))
     };
-    wait_for_both(gnu, neo, Duration::from_secs(20), ready);
+    wait_for_both(gnu, neo, Duration::from_secs(20), ready).require();
     read_both(gnu, neo, Duration::from_secs(1));
 }

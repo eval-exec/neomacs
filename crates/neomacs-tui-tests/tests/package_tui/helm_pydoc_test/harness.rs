@@ -9,17 +9,20 @@ pub(super) fn wait_for_both<F>(pair: &mut PackageTuiPair, timeout: Duration, pre
 where
     F: Fn(&[String]) -> bool + Copy,
 {
-    pair.gnu.read_until(timeout, predicate);
-    assert!(
-        predicate(&pair.gnu.text_grid()),
-        "GNU Helm Pydoc screen did not reach the expected state:\n{}",
-        pair.gnu.text_grid().join("\n")
+    // The pair helper used to return when `read_until` hit its cap and then
+    // assert. Expiry is now `ScreenWait`, consumed by the shared one-session
+    // wait so a Helm screen cannot be checked before the predicate holds.
+    neomacs_tui_tests::package_harness::wait_for(
+        &mut pair.gnu,
+        timeout,
+        "the expected Helm Pydoc screen",
+        &predicate,
     );
-    pair.neo.read_until(timeout, predicate);
-    assert!(
-        predicate(&pair.neo.text_grid()),
-        "Neomacs Helm Pydoc screen did not reach the expected state:\n{}",
-        pair.neo.text_grid().join("\n")
+    neomacs_tui_tests::package_harness::wait_for(
+        &mut pair.neo,
+        timeout,
+        "the expected Helm Pydoc screen",
+        &predicate,
     );
 }
 

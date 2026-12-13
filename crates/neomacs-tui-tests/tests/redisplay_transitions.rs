@@ -66,7 +66,8 @@ fn pair() -> (TuiSession, TuiSession, TuiTempDirectory) {
         grid.first()
             .is_some_and(|row| row.starts_with("TTY-REPAINT-ANCHOR"))
             && grid.iter().any(|row| row.contains("STATE:Idle|BODY"))
-    });
+    })
+    .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
     (gnu, neo, files)
 }
@@ -119,7 +120,8 @@ fn keyboard_macro_mode_line_transitions_match_gnu_with_shipping_policy() {
     send_both(&mut gnu, &mut neo, "C-x (");
     wait_for_both(&mut gnu, &mut neo, Duration::from_secs(8), |grid| {
         grid.iter().any(|row| row.contains("STATE:Def|BODY"))
-    });
+    })
+    .require();
     assert_mode_line(&gnu, &neo, "STATE:Def|BODY");
     send_both(&mut gnu, &mut neo, "a");
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
@@ -127,7 +129,8 @@ fn keyboard_macro_mode_line_transitions_match_gnu_with_shipping_policy() {
     send_both(&mut gnu, &mut neo, "C-x )");
     wait_for_both(&mut gnu, &mut neo, Duration::from_secs(8), |grid| {
         grid.iter().any(|row| row.contains("STATE:Idle|BODY"))
-    });
+    })
+    .require();
     assert_mode_line(&gnu, &neo, "STATE:Idle|BODY");
 }
 
@@ -137,12 +140,14 @@ fn recursive_edit_mode_line_transitions_match_gnu_with_shipping_policy() {
     send_both(&mut gnu, &mut neo, "C-c e");
     wait_for_both(&mut gnu, &mut neo, Duration::from_secs(8), |grid| {
         grid.iter().any(|row| row.contains("STATE:Idle|[BODY]"))
-    });
+    })
+    .require();
     assert_mode_line(&gnu, &neo, "STATE:Idle|[BODY]");
     send_both(&mut gnu, &mut neo, "C-M-c");
     wait_for_both(&mut gnu, &mut neo, Duration::from_secs(8), |grid| {
         grid.iter().any(|row| row.contains("STATE:Idle|BODY"))
-    });
+    })
+    .require();
     assert_mode_line(&gnu, &neo, "STATE:Idle|BODY");
 }
 
@@ -153,7 +158,8 @@ fn explicit_redraw_repairs_external_tty_damage_with_silent_output() {
         send_both(&mut gnu, &mut neo, "C-c g");
         wait_for_both(&mut gnu, &mut neo, Duration::from_secs(8), |grid| {
             grid.first().is_some_and(|row| row.starts_with("GARBAGE"))
-        });
+        })
+        .require();
         for session in [&gnu, &neo] {
             assert!(
                 session.text_grid()[0].starts_with("GARBAGE"),
@@ -165,7 +171,8 @@ fn explicit_redraw_repairs_external_tty_damage_with_silent_output() {
         wait_for_both(&mut gnu, &mut neo, Duration::from_secs(8), |grid| {
             grid.first()
                 .is_some_and(|row| row.starts_with("TTY-REPAINT-ANCHOR"))
-        });
+        })
+        .require();
         let gnu_grid = gnu.text_grid();
         let neo_grid = neo.text_grid();
         assert!(

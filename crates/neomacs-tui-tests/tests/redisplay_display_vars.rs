@@ -47,7 +47,7 @@ fn seed_long_line(gnu: &mut TuiSession, neo: &mut TuiSession) {
         grid.iter().any(|row| row.contains("xxxxxxxxxx"))
             && grid.iter().any(|row| row.contains("TABBED-CELL"))
     };
-    wait_for_both(gnu, neo, Duration::from_secs(10), ready);
+    wait_for_both(gnu, neo, Duration::from_secs(10), ready).require();
     read_both(gnu, neo, Duration::from_millis(500));
 }
 

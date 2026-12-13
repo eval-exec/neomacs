@@ -74,7 +74,8 @@ fn vertical_motion_float_cols_rounds_like_gnu_on_a_terminal() {
     );
     wait_for_both(&mut gnu, &mut neo, Duration::from_secs(5), |grid| {
         grid.iter().filter(|row| row.starts_with(PREFIX)).count() == 9
-    });
+    })
+    .require();
     let oracle = result(&gnu);
     assert_eq!(oracle.len(), 9, "GNU motion result rows: {oracle:?}");
     assert_eq!(

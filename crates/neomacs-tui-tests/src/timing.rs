@@ -266,13 +266,17 @@ mod tests {
         #[test]
         #[should_panic(expected = "HangCap requires timeout >=")]
         fn read_until() {
-            idle_shell("FLOOR-READ-UNTIL").read_until(SHORT, |_| true);
+            idle_shell("FLOOR-READ-UNTIL")
+                .read_until(SHORT, |_| true)
+                .require();
         }
 
         #[test]
         #[should_panic(expected = "HangCap requires timeout >=")]
         fn read_until_screen() {
-            idle_shell("FLOOR-READ-UNTIL-SCREEN").read_until_screen(SHORT, |_, _| true);
+            idle_shell("FLOOR-READ-UNTIL-SCREEN")
+                .read_until_screen(SHORT, |_, _| true)
+                .require();
         }
 
         #[test]
@@ -310,8 +314,48 @@ mod tests {
         fn wait_for_both() {
             let mut gnu = idle_shell("FLOOR-BOTH-A");
             let mut neo = idle_shell("FLOOR-BOTH-B");
-            pair::wait_for_both(&mut gnu, &mut neo, SHORT, |_| true);
+            pair::wait_for_both(&mut gnu, &mut neo, SHORT, |_| true).require();
         }
+    }
+
+    /// A predicate that never holds must come back as `Expired` inside the
+    /// hang cap, and `require` / `require_both` must panic instead of handing
+    /// those grids to a comparison.
+    #[test]
+    fn never_true_predicate_expires_inside_the_cap_and_returns_no_grid() {
+        use crate::{ScreenWait, TuiLaunch, TuiSession, WaitOutcome, pair};
+        use std::panic::{AssertUnwindSafe, catch_unwind};
+
+        fn idle(name: &str) -> TuiSession {
+            TuiSession::spawn_launch(TuiLaunch::new("sh").args(["-c", "sleep 30"]), name)
+        }
+
+        let mut gnu = idle("WAIT-NEVER-GNU");
+        let mut neo = idle("WAIT-NEVER-NEO");
+        let outcome = pair::wait_for_both(&mut gnu, &mut neo, MIN_HANG_CAP, |_| false);
+        assert!(
+            matches!(outcome, WaitOutcome::Expired { .. }),
+            "a never-true pair predicate must expire inside the hang cap"
+        );
+        let panicked = catch_unwind(AssertUnwindSafe(|| outcome.require()));
+        assert!(
+            panicked.is_err(),
+            "require must not return the expired grids for comparison"
+        );
+
+        let mut one = idle("WAIT-NEVER-ONE");
+        let screen = one.read_until(MIN_HANG_CAP, |_| false);
+        assert!(
+            matches!(screen, ScreenWait::Expired(_)),
+            "a never-true read_until must expire inside the hang cap"
+        );
+        let panicked = catch_unwind(AssertUnwindSafe(|| {
+            let _grid = screen.require();
+        }));
+        assert!(
+            panicked.is_err(),
+            "ScreenWait::require must not return a grid when the cap expired"
+        );
     }
 
     #[test]

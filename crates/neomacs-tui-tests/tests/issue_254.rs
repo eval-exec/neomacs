@@ -30,7 +30,8 @@ fn assert_keyboard_quit_dismisses_mx_completions_window(extra_args: &str, label:
     send_both(&mut gnu, &mut neo, "M-x");
     wait_for_both(&mut gnu, &mut neo, Duration::from_secs(8), |grid| {
         grid.last().is_some_and(|row| row.contains("M-x"))
-    });
+    })
+    .require();
 
     gnu.send(b"find-f");
     neo.send(b"find-f");
@@ -42,7 +43,8 @@ fn assert_keyboard_quit_dismisses_mx_completions_window(extra_args: &str, label:
         &mut neo,
         Duration::from_secs(8),
         completions_visible,
-    );
+    )
+    .require();
     if !completions_visible(&gnu.text_grid()) || !completions_visible(&neo.text_grid()) {
         dump_pair_grids(&format!("{label}/after-tab"), &gnu, &neo);
     }
@@ -56,8 +58,10 @@ fn assert_keyboard_quit_dismisses_mx_completions_window(extra_args: &str, label:
     );
 
     send_both(&mut gnu, &mut neo, "C-g");
-    gnu.read_until(Duration::from_secs(6), scratch_ready);
-    neo.read_until(Duration::from_secs(8), scratch_ready);
+    gnu.read_until(Duration::from_secs(6), scratch_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), scratch_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     let gnu_still_visible = completions_visible(&gnu.text_grid());

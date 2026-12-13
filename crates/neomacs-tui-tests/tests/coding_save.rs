@@ -19,9 +19,11 @@ fn save_in_terminal(binary: PathBuf) -> Vec<u8> {
         "Shift_JIS save",
         TuiTerminalConfig::new("xterm-256color", 30, 100),
     );
-    session.read_until(Duration::from_secs(20), |grid| {
-        grid.iter().any(|row| row.contains("cp932.txt"))
-    });
+    session
+        .read_until(Duration::from_secs(20), |grid| {
+            grid.iter().any(|row| row.contains("cp932.txt"))
+        })
+        .require();
     assert!(
         session
             .text_grid()
@@ -31,17 +33,21 @@ fn save_in_terminal(binary: PathBuf) -> Vec<u8> {
     );
     session.send_keys("M->");
     session.send(b"abc\r");
-    session.read_until(Duration::from_secs(10), |grid| {
-        grid.iter().any(|row| row.contains("abc"))
-    });
+    session
+        .read_until(Duration::from_secs(10), |grid| {
+            grid.iter().any(|row| row.contains("abc"))
+        })
+        .require();
     assert!(
         session.text_grid().iter().any(|row| row.contains("abc")),
         "edit did not appear"
     );
     session.send_keys("C-x C-s");
-    session.read_until(Duration::from_secs(10), |grid| {
-        grid.iter().any(|row| row.contains("Wrote "))
-    });
+    session
+        .read_until(Duration::from_secs(10), |grid| {
+            grid.iter().any(|row| row.contains("Wrote "))
+        })
+        .require();
     let bytes = fs::read(file).unwrap();
     session.send_keys("C-x C-c");
     bytes

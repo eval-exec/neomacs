@@ -19,7 +19,7 @@ use support::*;
 #[test]
 fn space_fill_column_stipple_preserves_terminal_display() {
     let (mut gnu, mut neo) = boot_pair("");
-    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(30), scratch_ready);
+    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(30), scratch_ready).require();
     eval_expression(
         &mut gnu,
         &mut neo,
@@ -39,7 +39,8 @@ fn space_fill_column_stipple_preserves_terminal_display() {
     );
     wait_for_both(&mut gnu, &mut neo, Duration::from_secs(10), |grid| {
         grid.iter().any(|row| row.contains("stipple terminal"))
-    });
+    })
+    .require();
     assert_pair_exact_display("space fill-column stipple on terminal", &gnu, &neo);
 }
 
@@ -48,7 +49,7 @@ fn space_fill_column_stipple_preserves_terminal_display() {
 #[test]
 fn font_lock_elisp_faces_match_gnu() {
     let (mut gnu, mut neo) = boot_pair("");
-    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(30), scratch_ready);
+    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(30), scratch_ready).require();
 
     eval_expression(
         &mut gnu,
@@ -76,7 +77,7 @@ fn font_lock_elisp_faces_match_gnu() {
 #[test]
 fn region_highlight_matches_gnu() {
     let (mut gnu, mut neo) = boot_pair("");
-    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(30), scratch_ready);
+    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(30), scratch_ready).require();
 
     eval_expression(
         &mut gnu,
@@ -86,7 +87,7 @@ fn region_highlight_matches_gnu() {
          (goto-char (point-min)) nil)",
     );
     let ready = |grid: &[String]| grid.iter().any(|row| row.contains("alpha beta gamma"));
-    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(10), ready);
+    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(10), ready).require();
 
     // Activate the mark and extend the region across a line boundary.
     send_both(&mut gnu, &mut neo, "C-SPC");
@@ -102,7 +103,7 @@ fn region_highlight_matches_gnu() {
 #[test]
 fn isearch_highlight_matches_gnu() {
     let (mut gnu, mut neo) = boot_pair("");
-    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(30), scratch_ready);
+    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(30), scratch_ready).require();
 
     eval_expression(
         &mut gnu,
@@ -113,7 +114,7 @@ fn isearch_highlight_matches_gnu() {
          (goto-char (point-min)) nil)",
     );
     let ready = |grid: &[String]| grid.iter().any(|row| row.contains("needle in a haystack"));
-    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(10), ready);
+    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(10), ready).require();
 
     send_both(&mut gnu, &mut neo, "C-s");
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
@@ -123,7 +124,7 @@ fn isearch_highlight_matches_gnu() {
     // Wait for the echo area to show the search prompt in both, then let
     // lazy-highlight settle.
     let searching = |grid: &[String]| grid.iter().any(|row| row.contains("I-search: needle"));
-    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(5), searching);
+    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(5), searching).require();
 
     assert_pair_exact_display("isearch highlight", &gnu, &neo);
 }
@@ -142,7 +143,7 @@ fn isearch_highlight_matches_gnu() {
 #[test]
 fn mode_line_face_matches_gnu() {
     let (mut gnu, mut neo) = boot_pair("");
-    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(30), scratch_ready);
+    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(30), scratch_ready).require();
 
     assert_pair_exact_display("mode line", &gnu, &neo);
 }
@@ -155,11 +156,11 @@ fn mode_line_face_matches_gnu() {
 #[test]
 fn minibuffer_prompt_face_matches_gnu() {
     let (mut gnu, mut neo) = boot_pair("");
-    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(30), scratch_ready);
+    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(30), scratch_ready).require();
 
     send_both(&mut gnu, &mut neo, "M-x");
     let prompting = |grid: &[String]| grid.iter().any(|row| row.trim_start().starts_with("M-x"));
-    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(5), prompting);
+    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(5), prompting).require();
 
     assert_pair_exact_display("minibuffer prompt", &gnu, &neo);
 
@@ -171,7 +172,7 @@ fn minibuffer_prompt_face_matches_gnu() {
 #[test]
 fn show_paren_highlight_matches_gnu() {
     let (mut gnu, mut neo) = boot_pair("");
-    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(30), scratch_ready);
+    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(30), scratch_ready).require();
 
     eval_expression(
         &mut gnu,
@@ -182,7 +183,7 @@ fn show_paren_highlight_matches_gnu() {
          (goto-char (point-min)) nil)",
     );
     let ready = |grid: &[String]| grid.iter().any(|row| row.contains("(defun outer ()"));
-    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(10), ready);
+    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(10), ready).require();
 
     // Sitting on the opening paren highlights its match on line 2.
     read_both(&mut gnu, &mut neo, Duration::from_millis(700));
@@ -193,7 +194,7 @@ fn show_paren_highlight_matches_gnu() {
 #[test]
 fn hl_line_highlight_matches_gnu() {
     let (mut gnu, mut neo) = boot_pair("");
-    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(30), scratch_ready);
+    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(30), scratch_ready).require();
 
     eval_expression(
         &mut gnu,
@@ -203,7 +204,7 @@ fn hl_line_highlight_matches_gnu() {
          (goto-char (point-min)) (forward-line 1) (hl-line-mode 1) nil)",
     );
     let ready = |grid: &[String]| grid.iter().any(|row| row.contains("second line"));
-    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(10), ready);
+    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(10), ready).require();
 
     read_both(&mut gnu, &mut neo, Duration::from_millis(500));
     assert_pair_exact_display("hl-line", &gnu, &neo);
@@ -218,7 +219,7 @@ fn hl_line_highlight_matches_gnu() {
 #[test]
 fn distant_foreground_is_not_applied_on_a_terminal() {
     let (mut gnu, mut neo) = boot_pair("");
-    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(30), scratch_ready);
+    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(30), scratch_ready).require();
 
     eval_expression(
         &mut gnu,
@@ -234,7 +235,7 @@ fn distant_foreground_is_not_applied_on_a_terminal() {
          (goto-char (point-max)) nil)",
     );
     let ready = |grid: &[String]| grid.iter().any(|row| row.contains("distant same pair"));
-    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(10), ready);
+    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(10), ready).require();
 
     read_both(&mut gnu, &mut neo, Duration::from_millis(500));
     assert_pair_exact_display("distant-foreground on a terminal", &gnu, &neo);
@@ -245,7 +246,7 @@ fn distant_foreground_is_not_applied_on_a_terminal() {
 #[test]
 fn font_lock_c_faces_match_gnu() {
     let (mut gnu, mut neo) = boot_pair("");
-    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(30), scratch_ready);
+    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(30), scratch_ready).require();
 
     eval_expression(
         &mut gnu,
@@ -309,7 +310,7 @@ fn wait_for_font_lock_fixture(
     timeout: Duration,
 ) {
     let rendered = |grid: &[String]| fixture.observe(grid) == FontLockObservation::Rendered;
-    wait_for_both(gnu, neo, timeout, rendered);
+    wait_for_both(gnu, neo, timeout, rendered).require();
     for session in [gnu, neo] {
         assert!(
             rendered(&session.text_grid()),
@@ -334,7 +335,7 @@ fn dired_faces_match_gnu() {
     fs::write(directory.join("beta.el"), "b\n").expect("write beta fixture");
 
     let (mut gnu, mut neo) = boot_pair("");
-    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(30), scratch_ready);
+    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(30), scratch_ready).require();
 
     send_both(&mut gnu, &mut neo, "C-x d");
     let path = format!("{}/", directory.display());
@@ -344,7 +345,7 @@ fn dired_faces_match_gnu() {
         grid.iter().any(|row| row.contains("alpha.txt"))
             && grid.iter().any(|row| row.contains("sub"))
     };
-    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(10), ready);
+    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(10), ready).require();
 
     read_both(&mut gnu, &mut neo, Duration::from_millis(500));
     assert_pair_exact_display("dired", &gnu, &neo);
@@ -367,7 +368,7 @@ fn dired_faces_match_gnu() {
 #[test]
 fn inactive_mode_line_face_matches_gnu() {
     let (mut gnu, mut neo) = boot_pair("");
-    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(30), scratch_ready);
+    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(30), scratch_ready).require();
 
     send_both(&mut gnu, &mut neo, "C-x 2");
     read_both(&mut gnu, &mut neo, Duration::from_millis(700));
@@ -387,7 +388,7 @@ fn inactive_mode_line_face_matches_gnu() {
 #[test]
 fn line_and_wrap_prefix_named_face_remapping_match_gnu() {
     let (mut gnu, mut neo) = boot_pair("");
-    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(30), scratch_ready);
+    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(30), scratch_ready).require();
 
     eval_expression(
         &mut gnu,
@@ -410,7 +411,7 @@ fn line_and_wrap_prefix_named_face_remapping_match_gnu() {
     let ready = |grid: &[String]| {
         grid.iter().any(|row| row.contains("Lxxxx")) && grid.iter().any(|row| row.contains("Wxxxx"))
     };
-    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(10), ready);
+    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(10), ready).require();
     assert!(
         ready(&gnu.text_grid()),
         "GNU did not render the prefix probe"
@@ -429,7 +430,7 @@ fn line_and_wrap_prefix_named_face_remapping_match_gnu() {
 #[test]
 fn eob_overlay_after_string_named_face_matches_gnu() {
     let (mut gnu, mut neo) = boot_pair("");
-    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(30), scratch_ready);
+    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(30), scratch_ready).require();
 
     eval_expression(
         &mut gnu,
@@ -443,7 +444,7 @@ fn eob_overlay_after_string_named_face_matches_gnu() {
          (goto-char (point-min)) nil)",
     );
     let ready = |grid: &[String]| grid.iter().any(|row| row.contains("anchor [diagnostic]"));
-    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(10), ready);
+    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(10), ready).require();
 
     assert_pair_exact_display("EOB overlay after-string named face", &gnu, &neo);
 }
@@ -455,7 +456,7 @@ fn eob_overlay_after_string_named_face_matches_gnu() {
 #[test]
 fn absent_to_present_category_bold_face_matches_gnu() {
     let (mut gnu, mut neo) = boot_pair("");
-    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(30), scratch_ready);
+    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(30), scratch_ready).require();
 
     eval_expression(
         &mut gnu,
@@ -473,7 +474,8 @@ fn absent_to_present_category_bold_face_matches_gnu() {
     wait_for_both(&mut gnu, &mut neo, Duration::from_secs(10), |grid| {
         grid.iter().any(|row| row.contains("xxxxxxxx"))
             && grid.iter().any(|row| row.contains("CAT-GUARD-WARM"))
-    });
+    })
+    .require();
     assert_pair_exact_display("category guard before transition", &gnu, &neo);
     let text_row = gnu
         .text_grid()
@@ -493,7 +495,8 @@ fn absent_to_present_category_bold_face_matches_gnu() {
     );
     wait_for_both(&mut gnu, &mut neo, Duration::from_secs(10), |grid| {
         grid.iter().any(|row| row.contains("CAT-GUARD-APPLIED"))
-    });
+    })
+    .require();
     assert_pair_exact_display(
         "category guard after absent->present transition",
         &gnu,

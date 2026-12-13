@@ -18,7 +18,7 @@ fn font_get_glyphs_rejects_the_absent_terminal_font() {
     eval_expression(&mut gnu, &mut neo, expression);
     let expected = "\"FONT-GLYPHS:(nil nil nil (wrong-type-argument font-object nil))\"";
     let completed = |grid: &[String]| grid.iter().any(|row| row.trim() == expected);
-    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(10), completed);
+    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(10), completed).require();
     for session in [&gnu, &neo] {
         assert!(
             completed(&session.text_grid()),
@@ -57,9 +57,11 @@ fn font_coverage_validates_non_unicode_characters_before_frame_in_terminal() {
             TuiTerminalConfig::new("xterm-256color", 30, 100),
         );
         let expected = "FONT-COVERAGE: ((framep 1) (framep 1) (framep 1))";
-        session.read_until(Duration::from_secs(20), |grid| {
-            grid.iter().any(|row| row.contains(expected))
-        });
+        session
+            .read_until(Duration::from_secs(20), |grid| {
+                grid.iter().any(|row| row.contains(expected))
+            })
+            .require();
         assert!(
             session.text_grid().iter().any(|row| row.contains(expected)),
             "{}: {:?}",

@@ -15,8 +15,10 @@ fn f10_opens_tty_menu_bar_file_menu_and_cg_closes_it() {
     let (mut gnu, mut neo) = boot_pair("");
 
     send_both(&mut gnu, &mut neo, "F10");
-    gnu.read_until(Duration::from_secs(8), file_menu_ready);
-    neo.read_until(Duration::from_secs(12), file_menu_ready);
+    gnu.read_until(Duration::from_secs(8), file_menu_ready)
+        .require();
+    neo.read_until(Duration::from_secs(12), file_menu_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     if !file_menu_ready(&gnu.text_grid()) || !file_menu_ready(&neo.text_grid()) {
@@ -37,8 +39,8 @@ fn f10_opens_tty_menu_bar_file_menu_and_cg_closes_it() {
 
     send_both(&mut gnu, &mut neo, "C-g");
     let closed = |grid: &[String]| scratch_ready(grid) && !file_menu_ready(grid);
-    gnu.read_until(Duration::from_secs(8), closed);
-    neo.read_until(Duration::from_secs(12), closed);
+    gnu.read_until(Duration::from_secs(8), closed).require();
+    neo.read_until(Duration::from_secs(12), closed).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     if !closed(&gnu.text_grid()) || !closed(&neo.text_grid()) {
@@ -69,8 +71,10 @@ fn f10_can_navigate_to_help_menu_and_open_about_emacs() {
     use_deterministic_emacs_version(&mut gnu, &mut neo);
 
     send_both(&mut gnu, &mut neo, "F10");
-    gnu.read_until(Duration::from_secs(8), file_menu_ready);
-    neo.read_until(Duration::from_secs(12), file_menu_ready);
+    gnu.read_until(Duration::from_secs(8), file_menu_ready)
+        .require();
+    neo.read_until(Duration::from_secs(12), file_menu_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(500));
 
     send_both(&mut gnu, &mut neo, "RIGHT RIGHT RIGHT RIGHT RIGHT RIGHT");
@@ -78,8 +82,10 @@ fn f10_can_navigate_to_help_menu_and_open_about_emacs() {
         grid.iter().any(|row| row.contains("About Emacs"))
             && grid.iter().any(|row| row.contains("About GNU"))
     };
-    gnu.read_until(Duration::from_secs(8), help_menu_ready);
-    neo.read_until(Duration::from_secs(12), help_menu_ready);
+    gnu.read_until(Duration::from_secs(8), help_menu_ready)
+        .require();
+    neo.read_until(Duration::from_secs(12), help_menu_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     if !help_menu_ready(&gnu.text_grid()) || !help_menu_ready(&neo.text_grid()) {
@@ -109,8 +115,10 @@ fn f10_can_navigate_to_help_menu_and_open_about_emacs() {
             || grid.iter().any(|row| row.contains("GNU Emacs"))
                 && grid.iter().any(|row| row.contains("Copyright"))
     };
-    gnu.read_until(Duration::from_secs(8), about_ready);
-    neo.read_until(Duration::from_secs(12), about_ready);
+    gnu.read_until(Duration::from_secs(8), about_ready)
+        .require();
+    neo.read_until(Duration::from_secs(12), about_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     if !about_ready(&gnu.text_grid()) || !about_ready(&neo.text_grid()) {

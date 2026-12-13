@@ -66,8 +66,8 @@ fn strict_font_locked_elisp_matches_gnu() {
     let mut gnu = TuiSession::gnu_emacs(&path_str);
     let mut neo = TuiSession::neomacs(&path_str);
     let loaded = |g: &[String]| g.iter().any(|r| r.contains("ends here"));
-    gnu.read_until(Duration::from_secs(10), loaded);
-    neo.read_until(Duration::from_secs(15), loaded);
+    gnu.read_until(Duration::from_secs(10), loaded).require();
+    neo.read_until(Duration::from_secs(15), loaded).require();
     // Let jit-lock fontify the visible region on both.
     gnu.read(Duration::from_secs(2));
     neo.read(Duration::from_secs(2));

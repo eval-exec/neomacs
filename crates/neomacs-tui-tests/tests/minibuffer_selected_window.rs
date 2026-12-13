@@ -18,16 +18,18 @@ fn completion_renders_and_accepts_after_the_invoking_window_is_deleted() {
             .arg(fixture.as_os_str())
             .env("NEOMACS_TEST_COMPLETION_READY", ready.as_os_str());
         let mut session = TuiSession::spawn_launch(launch, label);
-        session.read_until(Duration::from_secs(30), |grid| {
-            ready.exists()
-                && grid.iter().any(|row| row.contains("Choose: "))
-                && grid
-                    .iter()
-                    .any(|row| row.contains("Alpha") && row.contains("checked"))
-                && grid
-                    .iter()
-                    .any(|row| row.contains("Beta") && row.contains("checked"))
-        });
+        session
+            .read_until(Duration::from_secs(30), |grid| {
+                ready.exists()
+                    && grid.iter().any(|row| row.contains("Choose: "))
+                    && grid
+                        .iter()
+                        .any(|row| row.contains("Alpha") && row.contains("checked"))
+                    && grid
+                        .iter()
+                        .any(|row| row.contains("Beta") && row.contains("checked"))
+            })
+            .require();
         let grid = session.text_grid();
         assert!(
             ready.exists(),
@@ -43,9 +45,11 @@ fn completion_renders_and_accepts_after_the_invoking_window_is_deleted() {
             );
         }
         session.send(b"Beta\r");
-        session.read_until(Duration::from_secs(8), |grid| {
-            grid.iter().any(|row| row.starts_with("Selected Beta"))
-        });
+        session
+            .read_until(Duration::from_secs(8), |grid| {
+                grid.iter().any(|row| row.starts_with("Selected Beta"))
+            })
+            .require();
         assert!(
             session
                 .text_grid()

@@ -17,8 +17,8 @@ fn family_only_fontset_ranges_preserve_cjk_terminal_text() {
     };
     // This case permits a debug Neomacs startup without altering the shared
     // pair harness or masking a GNU launch failure behind the longer budget.
-    gnu.read_until(Duration::from_secs(15), startup);
-    neo.read_until(Duration::from_secs(120), startup);
+    gnu.read_until(Duration::from_secs(15), startup).require();
+    neo.read_until(Duration::from_secs(120), startup).require();
     for (label, session) in [("GNU", &gnu), ("Neomacs", &neo)] {
         assert!(
             startup(&session.text_grid()),
@@ -53,8 +53,8 @@ nil)"#,
                 .any(|row| row.contains("range: 中文 / 日本語 / 한글"))
             && grid.iter().any(|row| row.contains("FONTSET 中 한글"))
     };
-    gnu.read_until(Duration::from_secs(8), rendered);
-    neo.read_until(Duration::from_secs(12), rendered);
+    gnu.read_until(Duration::from_secs(8), rendered).require();
+    neo.read_until(Duration::from_secs(12), rendered).require();
     for (label, session) in [("GNU", &gnu), ("Neomacs", &neo)] {
         assert!(
             rendered(&session.text_grid()),

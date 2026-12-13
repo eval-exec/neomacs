@@ -26,8 +26,8 @@ fn configured_terminal_sequences_dispatch_extended_function_keys() {
              (insert "issue398-tty-ready\n"))"#,
     );
     let ready = |grid: &[String]| grid.iter().any(|row| row.trim() == "issue398-tty-ready");
-    gnu.read_until(Duration::from_secs(8), ready);
-    neo.read_until(Duration::from_secs(12), ready);
+    gnu.read_until(Duration::from_secs(8), ready).require();
+    neo.read_until(Duration::from_secs(12), ready).require();
     for (label, session) in [("GNU", &gnu), ("Neomacs", &neo)] {
         assert!(
             ready(&session.text_grid()),
@@ -40,8 +40,8 @@ fn configured_terminal_sequences_dispatch_extended_function_keys() {
     ] {
         send_both_raw(&mut gnu, &mut neo, bytes);
         let received = |grid: &[String]| grid.iter().any(|row| row.trim() == marker);
-        gnu.read_until(Duration::from_secs(8), received);
-        neo.read_until(Duration::from_secs(12), received);
+        gnu.read_until(Duration::from_secs(8), received).require();
+        neo.read_until(Duration::from_secs(12), received).require();
         for (label, session) in [("GNU", &gnu), ("Neomacs", &neo)] {
             assert!(
                 received(&session.text_grid()),

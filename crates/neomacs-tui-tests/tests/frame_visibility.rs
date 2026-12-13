@@ -102,7 +102,7 @@ fn assert_visibility_probe(probe: VisibilityProbe) {
         grid.last()
             .is_some_and(|row| row.trim() == expected.as_str())
     };
-    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(10), completed);
+    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(10), completed).require();
     // wait_for_both is a bounded observation, not an assertion. Require each
     // editor's actual result before comparing the rest of the terminal.
     for session in [&gnu, &neo] {

@@ -22,16 +22,18 @@ fn query_replace_via_mx_accepts_all_matches_and_saves() {
         grid.iter()
             .any(|row| row.contains("Query replace") && !row.contains("with:"))
     };
-    gnu.read_until(Duration::from_secs(6), from_prompt);
-    neo.read_until(Duration::from_secs(8), from_prompt);
+    gnu.read_until(Duration::from_secs(6), from_prompt)
+        .require();
+    neo.read_until(Duration::from_secs(8), from_prompt)
+        .require();
     for session in [&mut gnu, &mut neo] {
         session.send(b"foo");
     }
     send_both(&mut gnu, &mut neo, "RET");
 
     let to_prompt = |grid: &[String]| grid.iter().any(|row| row.contains("with:"));
-    gnu.read_until(Duration::from_secs(6), to_prompt);
-    neo.read_until(Duration::from_secs(8), to_prompt);
+    gnu.read_until(Duration::from_secs(6), to_prompt).require();
+    neo.read_until(Duration::from_secs(8), to_prompt).require();
     for session in [&mut gnu, &mut neo] {
         session.send(b"baz");
     }
@@ -41,16 +43,18 @@ fn query_replace_via_mx_accepts_all_matches_and_saves() {
         grid.iter()
             .any(|row| row.contains("Query replacing") || row.contains("Replace"))
     };
-    gnu.read_until(Duration::from_secs(6), replacement_prompt);
-    neo.read_until(Duration::from_secs(8), replacement_prompt);
+    gnu.read_until(Duration::from_secs(6), replacement_prompt)
+        .require();
+    neo.read_until(Duration::from_secs(8), replacement_prompt)
+        .require();
     send_both_raw(&mut gnu, &mut neo, b"!");
 
     let replaced = |grid: &[String]| {
         grid.iter().any(|row| row.contains("baz one"))
             && grid.iter().any(|row| row.contains("baz two"))
     };
-    gnu.read_until(Duration::from_secs(6), replaced);
-    neo.read_until(Duration::from_secs(8), replaced);
+    gnu.read_until(Duration::from_secs(6), replaced).require();
+    neo.read_until(Duration::from_secs(8), replaced).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
     assert_pair_exact_display(
         "query_replace_via_mx_accepts_all_matches_and_saves",
@@ -81,8 +85,8 @@ fn query_replace_via_mpercent_bang() {
 
     send_both(&mut gnu, &mut neo, "M-%");
     let from_ready = |grid: &[String]| grid.iter().any(|row| row.contains("Query replace"));
-    gnu.read_until(Duration::from_secs(6), from_ready);
-    neo.read_until(Duration::from_secs(8), from_ready);
+    gnu.read_until(Duration::from_secs(6), from_ready).require();
+    neo.read_until(Duration::from_secs(8), from_ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for session in [&mut gnu, &mut neo] {
@@ -92,8 +96,8 @@ fn query_replace_via_mpercent_bang() {
     let to_ready = |grid: &[String]| {
         grid.iter().any(|row| row.contains("with:")) || grid.iter().any(|row| row.contains("with "))
     };
-    gnu.read_until(Duration::from_secs(6), to_ready);
-    neo.read_until(Duration::from_secs(8), to_ready);
+    gnu.read_until(Duration::from_secs(6), to_ready).require();
+    neo.read_until(Duration::from_secs(8), to_ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for session in [&mut gnu, &mut neo] {
@@ -104,8 +108,10 @@ fn query_replace_via_mpercent_bang() {
         grid.iter().any(|row| row.contains("Query replacing"))
             && grid.iter().any(|row| row.contains("(y/n/!/q/?)"))
     };
-    gnu.read_until(Duration::from_secs(6), query_ready);
-    neo.read_until(Duration::from_secs(8), query_ready);
+    gnu.read_until(Duration::from_secs(6), query_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), query_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
     send_both(&mut gnu, &mut neo, "!");
 
@@ -115,8 +121,8 @@ fn query_replace_via_mpercent_bang() {
             && grid.iter().any(|row| row.contains("omega three"))
             && !grid.iter().any(|row| row.contains("alpha one"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display("query_replace_via_mpercent_bang", &gnu, &neo);
@@ -135,8 +141,8 @@ fn query_replace_empty_from_prompt_multiple_del_keeps_prompt() {
 
     send_both(&mut gnu, &mut neo, "M-%");
     let from_ready = |grid: &[String]| grid.iter().any(|row| row.contains("Query replace"));
-    gnu.read_until(Duration::from_secs(6), from_ready);
-    neo.read_until(Duration::from_secs(8), from_ready);
+    gnu.read_until(Duration::from_secs(6), from_ready).require();
+    neo.read_until(Duration::from_secs(8), from_ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
 
     send_both(&mut gnu, &mut neo, "DEL DEL DEL");
@@ -145,8 +151,10 @@ fn query_replace_empty_from_prompt_multiple_del_keeps_prompt() {
         grid.iter().any(|row| row.contains("Query replace"))
             && !grid.iter().any(|row| row.contains("*Help*"))
     };
-    gnu.read_until(Duration::from_secs(6), prompt_intact);
-    neo.read_until(Duration::from_secs(8), prompt_intact);
+    gnu.read_until(Duration::from_secs(6), prompt_intact)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_intact)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -178,8 +186,8 @@ fn query_replace_question_mark_shows_query_help_without_replacing() {
 
     send_both(&mut gnu, &mut neo, "M-%");
     let from_ready = |grid: &[String]| grid.iter().any(|row| row.contains("Query replace"));
-    gnu.read_until(Duration::from_secs(6), from_ready);
-    neo.read_until(Duration::from_secs(8), from_ready);
+    gnu.read_until(Duration::from_secs(6), from_ready).require();
+    neo.read_until(Duration::from_secs(8), from_ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
 
     for session in [&mut gnu, &mut neo] {
@@ -189,8 +197,8 @@ fn query_replace_question_mark_shows_query_help_without_replacing() {
     let to_ready = |grid: &[String]| {
         grid.iter().any(|row| row.contains("with:")) || grid.iter().any(|row| row.contains("with "))
     };
-    gnu.read_until(Duration::from_secs(6), to_ready);
-    neo.read_until(Duration::from_secs(8), to_ready);
+    gnu.read_until(Duration::from_secs(6), to_ready).require();
+    neo.read_until(Duration::from_secs(8), to_ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
 
     for session in [&mut gnu, &mut neo] {
@@ -201,8 +209,10 @@ fn query_replace_question_mark_shows_query_help_without_replacing() {
         grid.iter().any(|row| row.contains("Query replacing"))
             && grid.iter().any(|row| row.contains("(y/n/!/q/?)"))
     };
-    gnu.read_until(Duration::from_secs(6), query_ready);
-    neo.read_until(Duration::from_secs(8), query_ready);
+    gnu.read_until(Duration::from_secs(6), query_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), query_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
 
     send_both(&mut gnu, &mut neo, "?");
@@ -213,8 +223,8 @@ fn query_replace_question_mark_shows_query_help_without_replacing() {
                 .iter()
                 .any(|row| row.contains("Delete or n to skip to next"))
     };
-    gnu.read_until(Duration::from_secs(6), help_ready);
-    neo.read_until(Duration::from_secs(8), help_ready);
+    gnu.read_until(Duration::from_secs(6), help_ready).require();
+    neo.read_until(Duration::from_secs(8), help_ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -269,8 +279,8 @@ fn query_replace_keyboard_quit_leaves_buffer_unchanged() {
 
     send_both(&mut gnu, &mut neo, "M-%");
     let from_ready = |grid: &[String]| grid.iter().any(|row| row.contains("Query replace"));
-    gnu.read_until(Duration::from_secs(6), from_ready);
-    neo.read_until(Duration::from_secs(8), from_ready);
+    gnu.read_until(Duration::from_secs(6), from_ready).require();
+    neo.read_until(Duration::from_secs(8), from_ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
 
     for session in [&mut gnu, &mut neo] {
@@ -280,8 +290,8 @@ fn query_replace_keyboard_quit_leaves_buffer_unchanged() {
     let to_ready = |grid: &[String]| {
         grid.iter().any(|row| row.contains("with:")) || grid.iter().any(|row| row.contains("with "))
     };
-    gnu.read_until(Duration::from_secs(6), to_ready);
-    neo.read_until(Duration::from_secs(8), to_ready);
+    gnu.read_until(Duration::from_secs(6), to_ready).require();
+    neo.read_until(Duration::from_secs(8), to_ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
 
     for session in [&mut gnu, &mut neo] {
@@ -326,8 +336,8 @@ fn query_replace_keyboard_quit_leaves_buffer_unchanged() {
                 .iter()
                 .all(|row| !row.contains("Query replace") && !row.contains("with:"))
     };
-    gnu.read_until(Duration::from_secs(6), unchanged);
-    neo.read_until(Duration::from_secs(8), unchanged);
+    gnu.read_until(Duration::from_secs(6), unchanged).require();
+    neo.read_until(Duration::from_secs(8), unchanged).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display(
@@ -360,8 +370,10 @@ fn replace_string_via_mx_replaces_from_point_to_end() {
     invoke_mx_command(&mut gnu, &mut neo, "replace-string");
 
     let from_prompt = |grid: &[String]| grid.iter().any(|row| row.contains("Replace string"));
-    gnu.read_until(Duration::from_secs(6), from_prompt);
-    neo.read_until(Duration::from_secs(8), from_prompt);
+    gnu.read_until(Duration::from_secs(6), from_prompt)
+        .require();
+    neo.read_until(Duration::from_secs(8), from_prompt)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
 
     for session in [&mut gnu, &mut neo] {
@@ -371,8 +383,8 @@ fn replace_string_via_mx_replaces_from_point_to_end() {
     let to_prompt = |grid: &[String]| {
         grid.iter().any(|row| row.contains("with:")) || grid.iter().any(|row| row.contains("with "))
     };
-    gnu.read_until(Duration::from_secs(6), to_prompt);
-    neo.read_until(Duration::from_secs(8), to_prompt);
+    gnu.read_until(Duration::from_secs(6), to_prompt).require();
+    neo.read_until(Duration::from_secs(8), to_prompt).require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
 
     for session in [&mut gnu, &mut neo] {
@@ -387,8 +399,8 @@ fn replace_string_via_mx_replaces_from_point_to_end() {
             && !grid.iter().any(|row| row.contains("alpha one"))
             && !grid.iter().any(|row| row.contains("beta one"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display(
@@ -411,8 +423,8 @@ fn replace_string_empty_prompt_multiple_del_keeps_prompt() {
 
     invoke_mx_command(&mut gnu, &mut neo, "replace-string");
     let prompt = |grid: &[String]| grid.iter().any(|row| row.contains("Replace string"));
-    gnu.read_until(Duration::from_secs(6), prompt);
-    neo.read_until(Duration::from_secs(8), prompt);
+    gnu.read_until(Duration::from_secs(6), prompt).require();
+    neo.read_until(Duration::from_secs(8), prompt).require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
 
     send_both(&mut gnu, &mut neo, "DEL DEL DEL");
@@ -421,8 +433,10 @@ fn replace_string_empty_prompt_multiple_del_keeps_prompt() {
         grid.iter().any(|row| row.contains("Replace string"))
             && !grid.iter().any(|row| row.contains("*Help*"))
     };
-    gnu.read_until(Duration::from_secs(6), prompt_intact);
-    neo.read_until(Duration::from_secs(8), prompt_intact);
+    gnu.read_until(Duration::from_secs(6), prompt_intact)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_intact)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -457,8 +471,10 @@ fn replace_regexp_via_mx_replaces_numbers_from_point_to_end() {
     invoke_mx_command(&mut gnu, &mut neo, "replace-regexp");
 
     let from_prompt = |grid: &[String]| grid.iter().any(|row| row.contains("Replace regexp"));
-    gnu.read_until(Duration::from_secs(6), from_prompt);
-    neo.read_until(Duration::from_secs(8), from_prompt);
+    gnu.read_until(Duration::from_secs(6), from_prompt)
+        .require();
+    neo.read_until(Duration::from_secs(8), from_prompt)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
 
     for session in [&mut gnu, &mut neo] {
@@ -468,8 +484,8 @@ fn replace_regexp_via_mx_replaces_numbers_from_point_to_end() {
     let to_prompt = |grid: &[String]| {
         grid.iter().any(|row| row.contains("with:")) || grid.iter().any(|row| row.contains("with "))
     };
-    gnu.read_until(Duration::from_secs(6), to_prompt);
-    neo.read_until(Duration::from_secs(8), to_prompt);
+    gnu.read_until(Duration::from_secs(6), to_prompt).require();
+    neo.read_until(Duration::from_secs(8), to_prompt).require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
 
     for session in [&mut gnu, &mut neo] {
@@ -483,8 +499,8 @@ fn replace_regexp_via_mx_replaces_numbers_from_point_to_end() {
             && !grid.iter().any(|row| row.contains("item-101"))
             && !grid.iter().any(|row| row.contains("item-202"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display(
@@ -507,8 +523,8 @@ fn replace_regexp_empty_prompt_multiple_del_keeps_prompt() {
 
     invoke_mx_command(&mut gnu, &mut neo, "replace-regexp");
     let prompt = |grid: &[String]| grid.iter().any(|row| row.contains("Replace regexp"));
-    gnu.read_until(Duration::from_secs(6), prompt);
-    neo.read_until(Duration::from_secs(8), prompt);
+    gnu.read_until(Duration::from_secs(6), prompt).require();
+    neo.read_until(Duration::from_secs(8), prompt).require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
 
     send_both(&mut gnu, &mut neo, "DEL DEL DEL");
@@ -517,8 +533,10 @@ fn replace_regexp_empty_prompt_multiple_del_keeps_prompt() {
         grid.iter().any(|row| row.contains("Replace regexp"))
             && !grid.iter().any(|row| row.contains("*Help*"))
     };
-    gnu.read_until(Duration::from_secs(6), prompt_intact);
-    neo.read_until(Duration::from_secs(8), prompt_intact);
+    gnu.read_until(Duration::from_secs(6), prompt_intact)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_intact)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -553,8 +571,8 @@ fn align_regexp_via_mx_aligns_equals_in_region() {
     invoke_mx_command(&mut gnu, &mut neo, "align-regexp");
 
     let prompt = |grid: &[String]| grid.iter().any(|row| row.contains("Align regexp:"));
-    gnu.read_until(Duration::from_secs(6), prompt);
-    neo.read_until(Duration::from_secs(8), prompt);
+    gnu.read_until(Duration::from_secs(6), prompt).require();
+    neo.read_until(Duration::from_secs(8), prompt).require();
     for session in [&mut gnu, &mut neo] {
         session.send(b"=");
     }
@@ -565,8 +583,8 @@ fn align_regexp_via_mx_aligns_equals_in_region() {
             && grid.iter().any(|row| row.contains("long =2"))
             && grid.iter().any(|row| row.contains("b    =3"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display("align_regexp_via_mx_aligns_equals_in_region", &gnu, &neo);
@@ -595,8 +613,8 @@ fn align_regexp_empty_prompt_multiple_del_keeps_prompt() {
     invoke_mx_command(&mut gnu, &mut neo, "align-regexp");
 
     let prompt = |grid: &[String]| grid.iter().any(|row| row.contains("Align regexp:"));
-    gnu.read_until(Duration::from_secs(6), prompt);
-    neo.read_until(Duration::from_secs(8), prompt);
+    gnu.read_until(Duration::from_secs(6), prompt).require();
+    neo.read_until(Duration::from_secs(8), prompt).require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
 
     send_both(&mut gnu, &mut neo, "DEL DEL DEL");
@@ -605,8 +623,10 @@ fn align_regexp_empty_prompt_multiple_del_keeps_prompt() {
         grid.iter().any(|row| row.contains("Align regexp:"))
             && !grid.iter().any(|row| row.contains("*Help*"))
     };
-    gnu.read_until(Duration::from_secs(6), prompt_intact);
-    neo.read_until(Duration::from_secs(8), prompt_intact);
+    gnu.read_until(Duration::from_secs(6), prompt_intact)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_intact)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -656,8 +676,8 @@ fn sort_lines_region_via_mx_orders_lines() {
         };
         alpha < bravo && bravo < charlie && charlie < delta
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display("sort_lines_region_via_mx_orders_lines", &gnu, &neo);
@@ -691,8 +711,8 @@ fn sort_pages_region_via_mx_orders_pages() {
         };
         alpha < mango && mango < zeta
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display("sort_pages_region_via_mx_orders_pages", &gnu, &neo);
@@ -724,8 +744,10 @@ fn sort_regexp_fields_via_mx_orders_lines_by_numeric_text_key() {
         grid.iter()
             .any(|row| row.contains("Regexp specifying records to sort:"))
     };
-    gnu.read_until(Duration::from_secs(6), record_prompt);
-    neo.read_until(Duration::from_secs(8), record_prompt);
+    gnu.read_until(Duration::from_secs(6), record_prompt)
+        .require();
+    neo.read_until(Duration::from_secs(8), record_prompt)
+        .require();
     for session in [&mut gnu, &mut neo] {
         session.send(b"^.*$");
     }
@@ -735,8 +757,8 @@ fn sort_regexp_fields_via_mx_orders_lines_by_numeric_text_key() {
         grid.iter()
             .any(|row| row.contains("Regexp specifying key within record:"))
     };
-    gnu.read_until(Duration::from_secs(6), key_prompt);
-    neo.read_until(Duration::from_secs(8), key_prompt);
+    gnu.read_until(Duration::from_secs(6), key_prompt).require();
+    neo.read_until(Duration::from_secs(8), key_prompt).require();
     for session in [&mut gnu, &mut neo] {
         session.send(br#"\([0-9][0-9]\)"#);
     }
@@ -755,8 +777,8 @@ fn sort_regexp_fields_via_mx_orders_lines_by_numeric_text_key() {
         };
         three < eleven && eleven < twenty
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display(
@@ -801,8 +823,8 @@ fn reverse_region_via_mx_reverses_lines() {
         };
         three < two && two < one
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display("reverse_region_via_mx_reverses_lines", &gnu, &neo);
@@ -843,8 +865,8 @@ fn sort_fields_second_field_via_prefix_orders_lines() {
         };
         apple < banana && banana < cherry
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display(
@@ -889,8 +911,8 @@ fn sort_numeric_fields_second_field_via_prefix_orders_lines() {
         };
         two < seven && seven < ten
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display(
@@ -935,8 +957,8 @@ fn sort_columns_via_mx_orders_lines_by_marked_columns() {
         };
         three < eleven && eleven < twenty
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display(
@@ -981,8 +1003,8 @@ fn sort_paragraphs_via_mx_orders_paragraph_blocks() {
         };
         alpha < gamma && gamma < zeta
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display("sort_paragraphs_via_mx_orders_paragraph_blocks", &gnu, &neo);
@@ -1019,8 +1041,8 @@ fn delete_duplicate_lines_via_mx_keeps_first_occurrences() {
                 .iter()
                 .any(|row| row.contains("Deleted 2 duplicate lines"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display(
@@ -1056,8 +1078,10 @@ fn flush_lines_via_mx_deletes_matching_lines() {
         grid.iter()
             .any(|row| row.contains("Flush lines containing match"))
     };
-    gnu.read_until(Duration::from_secs(6), regexp_prompt);
-    neo.read_until(Duration::from_secs(8), regexp_prompt);
+    gnu.read_until(Duration::from_secs(6), regexp_prompt)
+        .require();
+    neo.read_until(Duration::from_secs(8), regexp_prompt)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
 
     for session in [&mut gnu, &mut neo] {
@@ -1071,8 +1095,8 @@ fn flush_lines_via_mx_deletes_matching_lines() {
             && !grid.iter().any(|row| row.contains("drop beta"))
             && !grid.iter().any(|row| row.contains("drop delta"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display("flush_lines_via_mx_deletes_matching_lines", &gnu, &neo);
@@ -1097,8 +1121,10 @@ fn delete_matching_lines_via_mx_alias_deletes_matching_lines() {
         grid.iter()
             .any(|row| row.contains("Flush lines containing match"))
     };
-    gnu.read_until(Duration::from_secs(6), regexp_prompt);
-    neo.read_until(Duration::from_secs(8), regexp_prompt);
+    gnu.read_until(Duration::from_secs(6), regexp_prompt)
+        .require();
+    neo.read_until(Duration::from_secs(8), regexp_prompt)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
 
     for session in [&mut gnu, &mut neo] {
@@ -1117,8 +1143,8 @@ fn delete_matching_lines_via_mx_alias_deletes_matching_lines() {
                 .take(4)
                 .any(|row| row.contains("Deleted 2 matching lines"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display(
@@ -1147,8 +1173,10 @@ fn keep_lines_via_mx_preserves_matching_lines() {
         grid.iter()
             .any(|row| row.contains("Keep lines containing match"))
     };
-    gnu.read_until(Duration::from_secs(6), regexp_prompt);
-    neo.read_until(Duration::from_secs(8), regexp_prompt);
+    gnu.read_until(Duration::from_secs(6), regexp_prompt)
+        .require();
+    neo.read_until(Duration::from_secs(8), regexp_prompt)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
 
     for session in [&mut gnu, &mut neo] {
@@ -1162,8 +1190,8 @@ fn keep_lines_via_mx_preserves_matching_lines() {
             && !grid.iter().any(|row| row.contains("drop beta"))
             && !grid.iter().any(|row| row.contains("drop delta"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display("keep_lines_via_mx_preserves_matching_lines", &gnu, &neo);
@@ -1188,8 +1216,10 @@ fn delete_non_matching_lines_via_mx_alias_preserves_matching_lines() {
         grid.iter()
             .any(|row| row.contains("Keep lines containing match"))
     };
-    gnu.read_until(Duration::from_secs(6), regexp_prompt);
-    neo.read_until(Duration::from_secs(8), regexp_prompt);
+    gnu.read_until(Duration::from_secs(6), regexp_prompt)
+        .require();
+    neo.read_until(Duration::from_secs(8), regexp_prompt)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
 
     for session in [&mut gnu, &mut neo] {
@@ -1203,8 +1233,8 @@ fn delete_non_matching_lines_via_mx_alias_preserves_matching_lines() {
             && !grid.iter().any(|row| row.contains("drop beta"))
             && !grid.iter().any(|row| row.contains("drop delta"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display(
@@ -1233,8 +1263,10 @@ fn kill_matching_lines_via_mx_deletes_and_accumulates_for_yank() {
         grid.iter()
             .any(|row| row.contains("Kill lines containing match"))
     };
-    gnu.read_until(Duration::from_secs(6), regexp_prompt);
-    neo.read_until(Duration::from_secs(8), regexp_prompt);
+    gnu.read_until(Duration::from_secs(6), regexp_prompt)
+        .require();
+    neo.read_until(Duration::from_secs(8), regexp_prompt)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
 
     for session in [&mut gnu, &mut neo] {
@@ -1253,8 +1285,10 @@ fn kill_matching_lines_via_mx_deletes_and_accumulates_for_yank() {
                 .take(4)
                 .any(|row| row.contains("Killed 2 matching lines"))
     };
-    gnu.read_until(Duration::from_secs(6), source_ready);
-    neo.read_until(Duration::from_secs(8), source_ready);
+    gnu.read_until(Duration::from_secs(6), source_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), source_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     send_both(&mut gnu, &mut neo, "C-x b");
@@ -1262,8 +1296,10 @@ fn kill_matching_lines_via_mx_deletes_and_accumulates_for_yank() {
         grid.last()
             .is_some_and(|row| row.contains("Switch to buffer:"))
     };
-    gnu.read_until(Duration::from_secs(6), switch_prompt);
-    neo.read_until(Duration::from_secs(8), switch_prompt);
+    gnu.read_until(Duration::from_secs(6), switch_prompt)
+        .require();
+    neo.read_until(Duration::from_secs(8), switch_prompt)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
     for session in [&mut gnu, &mut neo] {
         session.send(b"kill-matching-yank");
@@ -1271,8 +1307,10 @@ fn kill_matching_lines_via_mx_deletes_and_accumulates_for_yank() {
     send_both(&mut gnu, &mut neo, "RET");
 
     let yank_buffer = |grid: &[String]| grid.iter().any(|row| row.contains("kill-matching-yank"));
-    gnu.read_until(Duration::from_secs(6), yank_buffer);
-    neo.read_until(Duration::from_secs(8), yank_buffer);
+    gnu.read_until(Duration::from_secs(6), yank_buffer)
+        .require();
+    neo.read_until(Duration::from_secs(8), yank_buffer)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     send_both(&mut gnu, &mut neo, "C-y");
@@ -1282,8 +1320,8 @@ fn kill_matching_lines_via_mx_deletes_and_accumulates_for_yank() {
             && !grid.iter().any(|row| row.contains("keep alpha"))
             && !grid.iter().any(|row| row.contains("keep gamma"))
     };
-    gnu.read_until(Duration::from_secs(6), yanked);
-    neo.read_until(Duration::from_secs(8), yanked);
+    gnu.read_until(Duration::from_secs(6), yanked).require();
+    neo.read_until(Duration::from_secs(8), yanked).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display(
@@ -1312,8 +1350,10 @@ fn copy_matching_lines_via_mx_accumulates_matches_for_yank() {
         grid.iter()
             .any(|row| row.contains("Copy lines containing match"))
     };
-    gnu.read_until(Duration::from_secs(6), regexp_prompt);
-    neo.read_until(Duration::from_secs(8), regexp_prompt);
+    gnu.read_until(Duration::from_secs(6), regexp_prompt)
+        .require();
+    neo.read_until(Duration::from_secs(8), regexp_prompt)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
 
     for session in [&mut gnu, &mut neo] {
@@ -1327,8 +1367,8 @@ fn copy_matching_lines_via_mx_accumulates_matches_for_yank() {
             .take(4)
             .any(|row| row.contains("Copied 2 matching lines"))
     };
-    gnu.read_until(Duration::from_secs(6), copied);
-    neo.read_until(Duration::from_secs(8), copied);
+    gnu.read_until(Duration::from_secs(6), copied).require();
+    neo.read_until(Duration::from_secs(8), copied).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     send_both(&mut gnu, &mut neo, "C-x b");
@@ -1336,8 +1376,10 @@ fn copy_matching_lines_via_mx_accumulates_matches_for_yank() {
         grid.last()
             .is_some_and(|row| row.contains("Switch to buffer:"))
     };
-    gnu.read_until(Duration::from_secs(6), switch_prompt);
-    neo.read_until(Duration::from_secs(8), switch_prompt);
+    gnu.read_until(Duration::from_secs(6), switch_prompt)
+        .require();
+    neo.read_until(Duration::from_secs(8), switch_prompt)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
     for session in [&mut gnu, &mut neo] {
         session.send(b"copy-matching-yank");
@@ -1345,8 +1387,10 @@ fn copy_matching_lines_via_mx_accumulates_matches_for_yank() {
     send_both(&mut gnu, &mut neo, "RET");
 
     let yank_buffer = |grid: &[String]| grid.iter().any(|row| row.contains("copy-matching-yank"));
-    gnu.read_until(Duration::from_secs(6), yank_buffer);
-    neo.read_until(Duration::from_secs(8), yank_buffer);
+    gnu.read_until(Duration::from_secs(6), yank_buffer)
+        .require();
+    neo.read_until(Duration::from_secs(8), yank_buffer)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     send_both(&mut gnu, &mut neo, "C-y");
@@ -1356,8 +1400,8 @@ fn copy_matching_lines_via_mx_accumulates_matches_for_yank() {
             && !grid.iter().any(|row| row.contains("drop beta"))
             && !grid.iter().any(|row| row.contains("drop delta"))
     };
-    gnu.read_until(Duration::from_secs(6), yanked);
-    neo.read_until(Duration::from_secs(8), yanked);
+    gnu.read_until(Duration::from_secs(6), yanked).require();
+    neo.read_until(Duration::from_secs(8), yanked).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display(
@@ -1385,8 +1429,10 @@ fn how_many_via_mx_reports_regexp_match_count() {
         grid.iter()
             .any(|row| row.contains("How many matches for regexp"))
     };
-    gnu.read_until(Duration::from_secs(6), prompt_ready);
-    neo.read_until(Duration::from_secs(8), prompt_ready);
+    gnu.read_until(Duration::from_secs(6), prompt_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for session in [&mut gnu, &mut neo] {
@@ -1400,8 +1446,8 @@ fn how_many_via_mx_reports_regexp_match_count() {
             .take(4)
             .any(|row| row.contains("3 occurrences"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -1435,8 +1481,10 @@ fn count_matches_via_mx_alias_reports_regexp_match_count() {
         grid.iter()
             .any(|row| row.contains("How many matches for regexp"))
     };
-    gnu.read_until(Duration::from_secs(6), prompt_ready);
-    neo.read_until(Duration::from_secs(8), prompt_ready);
+    gnu.read_until(Duration::from_secs(6), prompt_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for session in [&mut gnu, &mut neo] {
@@ -1450,8 +1498,8 @@ fn count_matches_via_mx_alias_reports_regexp_match_count() {
             .take(4)
             .any(|row| row.contains("3 occurrences"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {

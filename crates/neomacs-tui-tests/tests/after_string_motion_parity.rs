@@ -77,7 +77,8 @@ fn vertical_motion_across_after_strings_matches_gnu() {
     );
     wait_for_both(&mut gnu, &mut neo, Duration::from_secs(5), |grid| {
         grid.iter().filter(|row| row.starts_with(PREFIX)).count() == 13
-    });
+    })
+    .require();
     let result = |session: &TuiSession| {
         session
             .text_grid()

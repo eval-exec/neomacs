@@ -84,9 +84,11 @@ fn start(label: &str) -> PackageTuiPair {
 fn expect_state(pair: &mut PackageTuiPair, expected: &str) {
     pair.send_keys_both("C-c i");
     pair.drive_both(|session| {
-        session.read_until(Duration::from_secs(10), |grid| {
-            grid.iter().any(|row| row.contains(expected))
-        });
+        session
+            .read_until(Duration::from_secs(10), |grid| {
+                grid.iter().any(|row| row.contains(expected))
+            })
+            .require();
         assert!(
             session.text_grid().iter().any(|row| row.contains(expected)),
             "{}: expected {expected:?}\n{}",

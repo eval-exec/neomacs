@@ -41,7 +41,7 @@ fn idle_timer_fires_amid_ordinary_timers_and_subprocess_output() {
             grid.iter()
                 .any(|line| line.contains("IDLE-WAITING") || line.contains("IDLE-FIRED"))
         };
-        session.read_until(Duration::from_secs(20), ready);
+        session.read_until(Duration::from_secs(20), ready).require();
         fs::write(
             control.join("startup-terminal.log"),
             session.recent_output(),
@@ -53,7 +53,7 @@ fn idle_timer_fires_amid_ordinary_timers_and_subprocess_output() {
             String::from_utf8_lossy(session.recent_output())
         );
         let fired = |grid: &[String]| grid.iter().any(|line| line.contains("IDLE-FIRED"));
-        session.read_until(Duration::from_secs(5), fired);
+        session.read_until(Duration::from_secs(5), fired).require();
         fs::write(control.join("terminal.log"), session.recent_output()).unwrap();
         assert!(
             fired(&session.text_grid()),

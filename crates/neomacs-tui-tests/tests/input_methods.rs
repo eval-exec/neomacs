@@ -13,7 +13,8 @@ fn boot_tex_pair() -> (TuiSession, TuiSession) {
     );
     wait_for_both(&mut gnu, &mut neo, Duration::from_secs(8), |grid| {
         grid.last().is_some_and(|row| row.contains("TeX ready"))
-    });
+    })
+    .require();
     for (name, editor) in [("GNU", &gnu), ("Neomacs", &neo)] {
         assert!(
             editor
@@ -36,7 +37,8 @@ fn tex_pending_hyphen_is_visible_while_reading_translation() {
     send_both(&mut gnu, &mut neo, "-");
     wait_for_both(&mut gnu, &mut neo, Duration::from_secs(5), |grid| {
         grid.get(1).is_some_and(|row| row.trim() == "-")
-    });
+    })
+    .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(400));
 
     assert_eq!(
@@ -62,7 +64,8 @@ fn tex_hyphen_commits_before_following_text() {
     send_both(&mut gnu, &mut neo, "SPC x");
     wait_for_both(&mut gnu, &mut neo, Duration::from_secs(5), |grid| {
         grid.get(1).is_some_and(|row| row.trim() == "- x")
-    });
+    })
+    .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(400));
     assert_eq!(gnu.text_grid()[1].trim(), "- x");
     assert_pair_exact_display("tex_hyphen_commits_before_following_text", &gnu, &neo);
@@ -73,7 +76,8 @@ fn assert_tex_committed_text(label: &str, keys: &str, expected: &str) {
     send_both(&mut gnu, &mut neo, keys);
     wait_for_both(&mut gnu, &mut neo, Duration::from_secs(5), |grid| {
         grid.get(1).is_some_and(|row| row.trim() == expected)
-    });
+    })
+    .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(400));
     assert_eq!(
         gnu.text_grid()[1].trim(),
@@ -130,7 +134,8 @@ fn tex_keyboard_macro_records_physical_keys_once_and_replays() {
     send_both(&mut gnu, &mut neo, "- - SPC x");
     wait_for_both(&mut gnu, &mut neo, Duration::from_secs(5), |grid| {
         grid.get(1).is_some_and(|row| row.trim() == "– x")
-    });
+    })
+    .require();
     send_both(&mut gnu, &mut neo, "C-x )");
     read_both(&mut gnu, &mut neo, Duration::from_millis(400));
     eval_expression(
@@ -141,7 +146,8 @@ fn tex_keyboard_macro_records_physical_keys_once_and_replays() {
     let expected = "macro:(45 45 32 120)";
     wait_for_both(&mut gnu, &mut neo, Duration::from_secs(5), |grid| {
         grid.iter().any(|row| row.contains(expected))
-    });
+    })
+    .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(400));
     assert!(
         gnu.text_grid().iter().any(|row| row.contains(expected)),
@@ -153,7 +159,8 @@ fn tex_keyboard_macro_records_physical_keys_once_and_replays() {
     send_both(&mut gnu, &mut neo, "C-x e");
     wait_for_both(&mut gnu, &mut neo, Duration::from_secs(5), |grid| {
         grid.get(1).is_some_and(|row| row.trim() == "– x– x")
-    });
+    })
+    .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(400));
     assert_eq!(gnu.text_grid()[1].trim(), "– x– x");
     assert_pair_exact_display("tex_keyboard_macro_replayed", &gnu, &neo);
@@ -198,7 +205,8 @@ fn unread_input_events_preserve_translation_and_history_policy() {
         "history:(([46] (46) 46) ([46] (46) 46) ([46] nil 46) ([46] (46) 46) ([45] nil 45))";
     wait_for_both(&mut gnu, &mut neo, Duration::from_secs(5), |grid| {
         grid.iter().any(|row| row.contains(expected))
-    });
+    })
+    .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(400));
     assert!(
         gnu.text_grid().iter().any(|row| row.contains(expected)),
@@ -235,11 +243,13 @@ fn physical_input_history_does_not_publish_last_input_event_early() {
     wait_for_both(&mut gnu, &mut neo, Duration::from_secs(5), |grid| {
         grid.last()
             .is_some_and(|row| row.contains("Input observer ready"))
-    });
+    })
+    .require();
     send_both(&mut gnu, &mut neo, "a");
     wait_for_both(&mut gnu, &mut neo, Duration::from_secs(5), |grid| {
         grid.get(1).is_some_and(|row| row.trim() == "b")
-    });
+    })
+    .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(400));
     assert_eq!(gnu.text_grid()[1].trim(), "b");
     assert_pair_exact_display("physical_input_translated_text", &gnu, &neo);
@@ -251,7 +261,8 @@ fn physical_input_history_does_not_publish_last_input_event_early() {
     let expected = "physical:(97 777 97)";
     wait_for_both(&mut gnu, &mut neo, Duration::from_secs(5), |grid| {
         grid.iter().any(|row| row.contains(expected))
-    });
+    })
+    .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(400));
     assert!(
         gnu.text_grid().iter().any(|row| row.contains(expected)),

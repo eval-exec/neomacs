@@ -29,8 +29,10 @@ fn write_file_after_edit_via_cx_cw() {
 
     send_both(&mut gnu, &mut neo, "C-x C-w");
     let prompt_ready = |grid: &[String]| grid.iter().any(|row| row.contains("Write file:"));
-    gnu.read_until(Duration::from_secs(6), prompt_ready);
-    neo.read_until(Duration::from_secs(8), prompt_ready);
+    gnu.read_until(Duration::from_secs(6), prompt_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for session in [&mut gnu, &mut neo] {
@@ -42,8 +44,8 @@ fn write_file_after_edit_via_cx_cw() {
         grid.iter().any(|row| row.contains("write-file-dest.txt"))
             && grid.iter().any(|row| row.contains("omega line"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     let expected_dest = "alpha line\nomega line\n";
     let gnu_dest = gnu.home_dir().join("write-file-dest.txt");
     let neo_dest = neo.home_dir().join("write-file-dest.txt");
@@ -94,8 +96,8 @@ fn write_file_after_edit_via_cx_cw() {
         grid.iter().any(|row| row.contains("write-file-dest.txt"))
             && grid.iter().any(|row| row.contains("omega line"))
     };
-    gnu.read_until(Duration::from_secs(6), recentered);
-    neo.read_until(Duration::from_secs(8), recentered);
+    gnu.read_until(Duration::from_secs(6), recentered).require();
+    neo.read_until(Duration::from_secs(8), recentered).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
     assert_pair_exact_display("write_file_after_edit_via_cx_cw", &gnu, &neo);
 }
@@ -113,8 +115,10 @@ fn write_file_empty_prompt_multiple_del_keeps_prompt() {
 
     send_both(&mut gnu, &mut neo, "C-x C-w");
     let prompt_ready = |grid: &[String]| grid.iter().any(|row| row.contains("Write file:"));
-    gnu.read_until(Duration::from_secs(6), prompt_ready);
-    neo.read_until(Duration::from_secs(8), prompt_ready);
+    gnu.read_until(Duration::from_secs(6), prompt_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
 
     send_both(&mut gnu, &mut neo, "C-a C-k DEL DEL DEL");
@@ -123,8 +127,10 @@ fn write_file_empty_prompt_multiple_del_keeps_prompt() {
         grid.iter().any(|row| row.contains("Write file:"))
             && !grid.iter().any(|row| row.contains("*Help*"))
     };
-    gnu.read_until(Duration::from_secs(6), prompt_intact);
-    neo.read_until(Duration::from_secs(8), prompt_intact);
+    gnu.read_until(Duration::from_secs(6), prompt_intact)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_intact)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -174,8 +180,8 @@ fn read_only_mode_via_cx_cq_blocks_then_allows_insertion() {
     send_both_raw(&mut gnu, &mut neo, b"X");
 
     let inserted = |grid: &[String]| grid.iter().any(|row| row.contains("Xalpha beta"));
-    gnu.read_until(Duration::from_secs(6), inserted);
-    neo.read_until(Duration::from_secs(8), inserted);
+    gnu.read_until(Duration::from_secs(6), inserted).require();
+    neo.read_until(Duration::from_secs(8), inserted).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -210,8 +216,10 @@ fn set_visited_file_name_via_mx_saves_current_buffer_under_new_name() {
         grid.iter()
             .any(|row| row.contains("Set visited file name:"))
     };
-    gnu.read_until(Duration::from_secs(6), prompt_ready);
-    neo.read_until(Duration::from_secs(8), prompt_ready);
+    gnu.read_until(Duration::from_secs(6), prompt_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for session in [&mut gnu, &mut neo] {
@@ -223,8 +231,10 @@ fn set_visited_file_name_via_mx_saves_current_buffer_under_new_name() {
         grid.iter().any(|row| row.contains("set-visited-dest.txt"))
             && grid.iter().any(|row| row.contains("visited file body"))
     };
-    gnu.read_until(Duration::from_secs(6), renamed_ready);
-    neo.read_until(Duration::from_secs(8), renamed_ready);
+    gnu.read_until(Duration::from_secs(6), renamed_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), renamed_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     save_current_file_and_assert_contents(
@@ -259,8 +269,10 @@ fn rename_visited_file_via_mx_moves_file_and_updates_buffer() {
         grid.iter()
             .any(|row| row.contains("Rename visited file to:"))
     };
-    gnu.read_until(Duration::from_secs(6), prompt_ready);
-    neo.read_until(Duration::from_secs(8), prompt_ready);
+    gnu.read_until(Duration::from_secs(6), prompt_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for session in [&mut gnu, &mut neo] {
@@ -310,8 +322,10 @@ fn rename_visited_file_via_mx_moves_file_and_updates_buffer() {
     );
 
     send_both(&mut gnu, &mut neo, "C-l");
-    gnu.read_until(Duration::from_secs(6), renamed_ready);
-    neo.read_until(Duration::from_secs(8), renamed_ready);
+    gnu.read_until(Duration::from_secs(6), renamed_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), renamed_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display(
@@ -344,8 +358,8 @@ fn save_buffer_after_edit_via_cx_cs() {
         grid.iter().any(|row| row.contains("save-usage.txt"))
             && grid.iter().any(|row| row.contains("omega line"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_eq!(
@@ -365,15 +379,19 @@ fn save_unnamed_buffer_via_cx_cs_prompts_for_file() {
 
     send_both(&mut gnu, &mut neo, "C-x b");
     let switch_prompt = |grid: &[String]| grid.iter().any(|row| row.contains("Switch to buffer:"));
-    gnu.read_until(Duration::from_secs(6), switch_prompt);
-    neo.read_until(Duration::from_secs(8), switch_prompt);
+    gnu.read_until(Duration::from_secs(6), switch_prompt)
+        .require();
+    neo.read_until(Duration::from_secs(8), switch_prompt)
+        .require();
     for session in [&mut gnu, &mut neo] {
         session.send(b"unnamed-save-buffer");
     }
     send_both(&mut gnu, &mut neo, "RET");
     let buffer_ready = |grid: &[String]| grid.iter().any(|row| row.contains("unnamed-save-buffer"));
-    gnu.read_until(Duration::from_secs(6), buffer_ready);
-    neo.read_until(Duration::from_secs(8), buffer_ready);
+    gnu.read_until(Duration::from_secs(6), buffer_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), buffer_ready)
+        .require();
 
     for session in [&mut gnu, &mut neo] {
         session.send(b"unnamed save line\n");
@@ -382,8 +400,10 @@ fn save_unnamed_buffer_via_cx_cs_prompts_for_file() {
 
     send_both(&mut gnu, &mut neo, "C-x C-s");
     let save_prompt = |grid: &[String]| grid.iter().any(|row| row.contains("File to save in:"));
-    gnu.read_until(Duration::from_secs(6), save_prompt);
-    neo.read_until(Duration::from_secs(8), save_prompt);
+    gnu.read_until(Duration::from_secs(6), save_prompt)
+        .require();
+    neo.read_until(Duration::from_secs(8), save_prompt)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
     assert_pair_exact_display(
         "save_unnamed_buffer_via_cx_cs_prompts_for_file/after-cx-cs",
@@ -398,8 +418,8 @@ fn save_unnamed_buffer_via_cx_cs_prompts_for_file() {
         grid.iter()
             .any(|row| row.contains("unnamed-save-buffer.txt"))
     };
-    gnu.read_until(Duration::from_secs(6), typed_path);
-    neo.read_until(Duration::from_secs(8), typed_path);
+    gnu.read_until(Duration::from_secs(6), typed_path).require();
+    neo.read_until(Duration::from_secs(8), typed_path).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
     assert_pair_exact_display(
         "save_unnamed_buffer_via_cx_cs_prompts_for_file/before-ret",
@@ -414,8 +434,8 @@ fn save_unnamed_buffer_via_cx_cs_prompts_for_file() {
             .any(|row| row.contains("unnamed-save-buffer.txt"))
             && grid.iter().any(|row| row.contains("unnamed save line"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
     assert_pair_exact_display(
         "save_unnamed_buffer_via_cx_cs_prompts_for_file/after-ret",
@@ -466,8 +486,10 @@ fn save_some_buffers_after_edit_via_cx_s() {
 
     send_both(&mut gnu, &mut neo, "C-x s");
     let prompt_ready = |grid: &[String]| grid.iter().any(|row| row.contains("Save file"));
-    gnu.read_until(Duration::from_secs(6), prompt_ready);
-    neo.read_until(Duration::from_secs(8), prompt_ready);
+    gnu.read_until(Duration::from_secs(6), prompt_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     send_both(&mut gnu, &mut neo, "SPC");
@@ -475,8 +497,8 @@ fn save_some_buffers_after_edit_via_cx_s() {
         grid.iter().any(|row| row.contains("save-some-usage.txt"))
             && grid.iter().any(|row| row.contains("omega line"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     let expected = "alpha line\nomega line\n";
     let gnu_path = gnu.home_dir().join("save-some-usage.txt");
     let neo_path = neo.home_dir().join("save-some-usage.txt");
@@ -524,8 +546,10 @@ fn insert_file_via_cx_i_inserts_contents_at_point() {
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
     send_both(&mut gnu, &mut neo, "C-x i");
     let prompt_ready = |grid: &[String]| grid.iter().any(|row| row.contains("Insert file:"));
-    gnu.read_until(Duration::from_secs(6), prompt_ready);
-    neo.read_until(Duration::from_secs(8), prompt_ready);
+    gnu.read_until(Duration::from_secs(6), prompt_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_ready)
+        .require();
     for session in [&mut gnu, &mut neo] {
         session.send(b"~/insert-source.txt");
     }
@@ -537,8 +561,8 @@ fn insert_file_via_cx_i_inserts_contents_at_point() {
             && grid.iter().any(|row| row.contains("inserted beta"))
             && grid.iter().any(|row| row.contains("insert-target.txt"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display("insert_file_via_cx_i_inserts_contents_at_point", &gnu, &neo);
@@ -557,8 +581,10 @@ fn insert_file_empty_prompt_multiple_del_keeps_prompt() {
 
     send_both(&mut gnu, &mut neo, "M-> C-x i");
     let prompt_ready = |grid: &[String]| grid.iter().any(|row| row.contains("Insert file:"));
-    gnu.read_until(Duration::from_secs(6), prompt_ready);
-    neo.read_until(Duration::from_secs(8), prompt_ready);
+    gnu.read_until(Duration::from_secs(6), prompt_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
 
     send_both(&mut gnu, &mut neo, "DEL DEL DEL");
@@ -567,8 +593,10 @@ fn insert_file_empty_prompt_multiple_del_keeps_prompt() {
         grid.iter().any(|row| row.contains("Insert file:"))
             && !grid.iter().any(|row| row.contains("*Help*"))
     };
-    gnu.read_until(Duration::from_secs(6), prompt_intact);
-    neo.read_until(Duration::from_secs(8), prompt_intact);
+    gnu.read_until(Duration::from_secs(6), prompt_intact)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_intact)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -607,8 +635,10 @@ fn insert_file_literally_via_mx_inserts_contents_at_point() {
         grid.iter()
             .any(|row| row.contains("Insert file literally:"))
     };
-    gnu.read_until(Duration::from_secs(6), prompt_ready);
-    neo.read_until(Duration::from_secs(8), prompt_ready);
+    gnu.read_until(Duration::from_secs(6), prompt_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_ready)
+        .require();
     for session in [&mut gnu, &mut neo] {
         session.send(b"~/literal-source.txt");
     }
@@ -620,8 +650,8 @@ fn insert_file_literally_via_mx_inserts_contents_at_point() {
             && grid.iter().any(|row| row.contains("literal beta"))
             && grid.iter().any(|row| row.contains("literal-target.txt"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display(
@@ -641,16 +671,18 @@ fn insert_char_hex_via_cx8ret_inserts_named_character() {
         grid.iter()
             .any(|row| row.contains("Insert character (Unicode name or hex):"))
     };
-    gnu.read_until(Duration::from_secs(6), prompt_ready);
-    neo.read_until(Duration::from_secs(8), prompt_ready);
+    gnu.read_until(Duration::from_secs(6), prompt_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_ready)
+        .require();
     for session in [&mut gnu, &mut neo] {
         session.send(b"41");
     }
     send_both(&mut gnu, &mut neo, "RET");
 
     let ready = |grid: &[String]| grid.iter().any(|row| row.contains("alphaA"));
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display(
@@ -683,8 +715,10 @@ fn insert_char_empty_prompt_multiple_del_keeps_prompt() {
         grid.iter()
             .any(|row| row.contains("Insert character (Unicode name or hex):"))
     };
-    gnu.read_until(Duration::from_secs(6), prompt_ready);
-    neo.read_until(Duration::from_secs(8), prompt_ready);
+    gnu.read_until(Duration::from_secs(6), prompt_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
 
     send_both(&mut gnu, &mut neo, "DEL DEL DEL");
@@ -694,8 +728,10 @@ fn insert_char_empty_prompt_multiple_del_keeps_prompt() {
             .any(|row| row.contains("Insert character (Unicode name or hex):"))
             && !grid.iter().any(|row| row.contains("*Help*"))
     };
-    gnu.read_until(Duration::from_secs(6), prompt_intact);
-    neo.read_until(Duration::from_secs(8), prompt_intact);
+    gnu.read_until(Duration::from_secs(6), prompt_intact)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_intact)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -730,8 +766,10 @@ fn view_file_via_mx_opens_view_mode_and_q_quits() {
 
     invoke_mx_command(&mut gnu, &mut neo, "view-file");
     let prompt_ready = |grid: &[String]| grid.iter().any(|row| row.contains("View file:"));
-    gnu.read_until(Duration::from_secs(6), prompt_ready);
-    neo.read_until(Duration::from_secs(8), prompt_ready);
+    gnu.read_until(Duration::from_secs(6), prompt_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
     assert_pair_exact_display(
         "view_file_via_mx_opens_view_mode_and_q_quits/prompt",
@@ -749,8 +787,8 @@ fn view_file_via_mx_opens_view_mode_and_q_quits() {
             && grid.iter().any(|row| row.contains("view mode first line"))
             && grid.iter().any(|row| row.contains("View"))
     };
-    gnu.read_until(Duration::from_secs(8), ready);
-    neo.read_until(Duration::from_secs(12), ready);
+    gnu.read_until(Duration::from_secs(8), ready).require();
+    neo.read_until(Duration::from_secs(12), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
     assert_pair_exact_display(
         "view_file_via_mx_opens_view_mode_and_q_quits/view",
@@ -763,8 +801,10 @@ fn view_file_via_mx_opens_view_mode_and_q_quits() {
         grid.iter().any(|row| row.contains("*scratch*"))
             && !grid.iter().any(|row| row.contains("view-file.txt"))
     };
-    gnu.read_until(Duration::from_secs(6), scratch_ready);
-    neo.read_until(Duration::from_secs(8), scratch_ready);
+    gnu.read_until(Duration::from_secs(6), scratch_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), scratch_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display(
@@ -780,8 +820,10 @@ fn view_file_empty_prompt_multiple_del_keeps_prompt() {
 
     invoke_mx_command(&mut gnu, &mut neo, "view-file");
     let prompt_ready = |grid: &[String]| grid.iter().any(|row| row.contains("View file:"));
-    gnu.read_until(Duration::from_secs(6), prompt_ready);
-    neo.read_until(Duration::from_secs(8), prompt_ready);
+    gnu.read_until(Duration::from_secs(6), prompt_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
 
     send_both(&mut gnu, &mut neo, "DEL DEL DEL");
@@ -790,8 +832,10 @@ fn view_file_empty_prompt_multiple_del_keeps_prompt() {
         grid.iter().any(|row| row.contains("View file:"))
             && !grid.iter().any(|row| row.contains("*Help*"))
     };
-    gnu.read_until(Duration::from_secs(6), prompt_intact);
-    neo.read_until(Duration::from_secs(8), prompt_intact);
+    gnu.read_until(Duration::from_secs(6), prompt_intact)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_intact)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -823,8 +867,10 @@ fn about_emacs_via_ch_ca_opens_about_buffer() {
                 .iter()
                 .any(|row| row.contains("ABSOLUTELY NO WARRANTY"))
     };
-    gnu.read_until(Duration::from_secs(8), about_ready);
-    neo.read_until(Duration::from_secs(12), about_ready);
+    gnu.read_until(Duration::from_secs(8), about_ready)
+        .require();
+    neo.read_until(Duration::from_secs(12), about_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -863,8 +909,10 @@ fn append_to_file_via_mx_appends_region_to_existing_file() {
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
     invoke_mx_command(&mut gnu, &mut neo, "append-to-file");
     let prompt_ready = |grid: &[String]| grid.iter().any(|row| row.contains("Append to file:"));
-    gnu.read_until(Duration::from_secs(6), prompt_ready);
-    neo.read_until(Duration::from_secs(8), prompt_ready);
+    gnu.read_until(Duration::from_secs(6), prompt_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for session in [&mut gnu, &mut neo] {
@@ -914,8 +962,10 @@ fn append_to_file_empty_prompt_multiple_del_keeps_prompt() {
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
     invoke_mx_command(&mut gnu, &mut neo, "append-to-file");
     let prompt_ready = |grid: &[String]| grid.iter().any(|row| row.contains("Append to file:"));
-    gnu.read_until(Duration::from_secs(6), prompt_ready);
-    neo.read_until(Duration::from_secs(8), prompt_ready);
+    gnu.read_until(Duration::from_secs(6), prompt_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
 
     send_both(&mut gnu, &mut neo, "DEL DEL DEL");
@@ -924,8 +974,10 @@ fn append_to_file_empty_prompt_multiple_del_keeps_prompt() {
         grid.iter().any(|row| row.contains("Append to file:"))
             && !grid.iter().any(|row| row.contains("*Help*"))
     };
-    gnu.read_until(Duration::from_secs(6), prompt_intact);
-    neo.read_until(Duration::from_secs(8), prompt_intact);
+    gnu.read_until(Duration::from_secs(6), prompt_intact)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_intact)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -959,8 +1011,10 @@ fn copy_to_buffer_via_mx_replaces_target_buffer_contents() {
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
     invoke_mx_command(&mut gnu, &mut neo, "copy-to-buffer");
     let prompt_ready = |grid: &[String]| grid.iter().any(|row| row.contains("Copy to buffer"));
-    gnu.read_until(Duration::from_secs(6), prompt_ready);
-    neo.read_until(Duration::from_secs(8), prompt_ready);
+    gnu.read_until(Duration::from_secs(6), prompt_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_ready)
+        .require();
     for session in [&mut gnu, &mut neo] {
         session.send(b"copy-to-buffer-target");
     }
@@ -979,8 +1033,8 @@ fn copy_to_buffer_via_mx_replaces_target_buffer_contents() {
             && grid.iter().any(|row| row.contains("copy alpha"))
             && grid.iter().any(|row| row.contains("copy beta"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
     assert_pair_exact_display(
         "copy_to_buffer_via_mx_replaces_target_buffer_contents",
@@ -1004,8 +1058,10 @@ fn copy_to_buffer_empty_prompt_multiple_del_keeps_prompt() {
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
     invoke_mx_command(&mut gnu, &mut neo, "copy-to-buffer");
     let prompt_ready = |grid: &[String]| grid.iter().any(|row| row.contains("Copy to buffer"));
-    gnu.read_until(Duration::from_secs(6), prompt_ready);
-    neo.read_until(Duration::from_secs(8), prompt_ready);
+    gnu.read_until(Duration::from_secs(6), prompt_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
 
     send_both(&mut gnu, &mut neo, "DEL DEL DEL");
@@ -1014,8 +1070,10 @@ fn copy_to_buffer_empty_prompt_multiple_del_keeps_prompt() {
         grid.iter().any(|row| row.contains("Copy to buffer"))
             && !grid.iter().any(|row| row.contains("*Help*"))
     };
-    gnu.read_until(Duration::from_secs(6), prompt_intact);
-    neo.read_until(Duration::from_secs(8), prompt_intact);
+    gnu.read_until(Duration::from_secs(6), prompt_intact)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_intact)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -1055,8 +1113,10 @@ fn append_to_buffer_via_mx_inserts_region_at_target_point() {
         grid.iter()
             .any(|row| row.contains("append-to-buffer-target"))
     };
-    gnu.read_until(Duration::from_secs(6), target_ready);
-    neo.read_until(Duration::from_secs(8), target_ready);
+    gnu.read_until(Duration::from_secs(6), target_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), target_ready)
+        .require();
     for session in [&mut gnu, &mut neo] {
         session.send(b"target header\n");
     }
@@ -1070,17 +1130,21 @@ fn append_to_buffer_via_mx_inserts_region_at_target_point() {
     send_both(&mut gnu, &mut neo, "RET");
     gnu.read_until(Duration::from_secs(6), |grid| {
         grid.iter().any(|row| row.contains("append alpha"))
-    });
+    })
+    .require();
     neo.read_until(Duration::from_secs(8), |grid| {
         grid.iter().any(|row| row.contains("append alpha"))
-    });
+    })
+    .require();
 
     send_both(&mut gnu, &mut neo, "C-x h");
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
     invoke_mx_command(&mut gnu, &mut neo, "append-to-buffer");
     let prompt_ready = |grid: &[String]| grid.iter().any(|row| row.contains("Append to buffer:"));
-    gnu.read_until(Duration::from_secs(6), prompt_ready);
-    neo.read_until(Duration::from_secs(8), prompt_ready);
+    gnu.read_until(Duration::from_secs(6), prompt_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_ready)
+        .require();
     for session in [&mut gnu, &mut neo] {
         session.send(b"append-to-buffer-target");
     }
@@ -1099,8 +1163,8 @@ fn append_to_buffer_via_mx_inserts_region_at_target_point() {
             && grid.iter().any(|row| row.contains("append alpha"))
             && grid.iter().any(|row| row.contains("append beta"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
     assert_pair_exact_display(
         "append_to_buffer_via_mx_inserts_region_at_target_point",
@@ -1124,8 +1188,10 @@ fn append_to_buffer_empty_prompt_multiple_del_keeps_prompt() {
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
     invoke_mx_command(&mut gnu, &mut neo, "append-to-buffer");
     let prompt_ready = |grid: &[String]| grid.iter().any(|row| row.contains("Append to buffer"));
-    gnu.read_until(Duration::from_secs(6), prompt_ready);
-    neo.read_until(Duration::from_secs(8), prompt_ready);
+    gnu.read_until(Duration::from_secs(6), prompt_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
 
     send_both(&mut gnu, &mut neo, "DEL DEL DEL");
@@ -1134,8 +1200,10 @@ fn append_to_buffer_empty_prompt_multiple_del_keeps_prompt() {
         grid.iter().any(|row| row.contains("Append to buffer"))
             && !grid.iter().any(|row| row.contains("*Help*"))
     };
-    gnu.read_until(Duration::from_secs(6), prompt_intact);
-    neo.read_until(Duration::from_secs(8), prompt_intact);
+    gnu.read_until(Duration::from_secs(6), prompt_intact)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_intact)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -1175,8 +1243,10 @@ fn prepend_to_buffer_via_mx_inserts_region_before_target_text() {
         grid.iter()
             .any(|row| row.contains("prepend-to-buffer-target"))
     };
-    gnu.read_until(Duration::from_secs(6), target_ready);
-    neo.read_until(Duration::from_secs(8), target_ready);
+    gnu.read_until(Duration::from_secs(6), target_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), target_ready)
+        .require();
     for session in [&mut gnu, &mut neo] {
         session.send(b"target footer\n");
     }
@@ -1191,17 +1261,21 @@ fn prepend_to_buffer_via_mx_inserts_region_before_target_text() {
     send_both(&mut gnu, &mut neo, "RET");
     gnu.read_until(Duration::from_secs(6), |grid| {
         grid.iter().any(|row| row.contains("prepend alpha"))
-    });
+    })
+    .require();
     neo.read_until(Duration::from_secs(8), |grid| {
         grid.iter().any(|row| row.contains("prepend alpha"))
-    });
+    })
+    .require();
 
     send_both(&mut gnu, &mut neo, "C-x h");
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
     invoke_mx_command(&mut gnu, &mut neo, "prepend-to-buffer");
     let prompt_ready = |grid: &[String]| grid.iter().any(|row| row.contains("Prepend to buffer:"));
-    gnu.read_until(Duration::from_secs(6), prompt_ready);
-    neo.read_until(Duration::from_secs(8), prompt_ready);
+    gnu.read_until(Duration::from_secs(6), prompt_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_ready)
+        .require();
     for session in [&mut gnu, &mut neo] {
         session.send(b"prepend-to-buffer-target");
     }
@@ -1220,8 +1294,8 @@ fn prepend_to_buffer_via_mx_inserts_region_before_target_text() {
             && grid.iter().any(|row| row.contains("prepend beta"))
             && grid.iter().any(|row| row.contains("target footer"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
     assert_pair_exact_display(
         "prepend_to_buffer_via_mx_inserts_region_before_target_text",
@@ -1242,8 +1316,10 @@ fn insert_buffer_via_cx_x_i_inserts_named_buffer_contents() {
     send_both(&mut gnu, &mut neo, "RET");
     let source_ready =
         |grid: &[String]| grid.iter().any(|row| row.contains("insert-buffer-source"));
-    gnu.read_until(Duration::from_secs(6), source_ready);
-    neo.read_until(Duration::from_secs(8), source_ready);
+    gnu.read_until(Duration::from_secs(6), source_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), source_ready)
+        .require();
     for session in [&mut gnu, &mut neo] {
         session.send(b"source alpha\nsource beta\n");
     }
@@ -1257,8 +1333,10 @@ fn insert_buffer_via_cx_x_i_inserts_named_buffer_contents() {
     send_both(&mut gnu, &mut neo, "RET");
     let target_ready =
         |grid: &[String]| grid.iter().any(|row| row.contains("insert-buffer-target"));
-    gnu.read_until(Duration::from_secs(6), target_ready);
-    neo.read_until(Duration::from_secs(8), target_ready);
+    gnu.read_until(Duration::from_secs(6), target_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), target_ready)
+        .require();
     for session in [&mut gnu, &mut neo] {
         session.send(b"target header\n");
     }
@@ -1266,8 +1344,10 @@ fn insert_buffer_via_cx_x_i_inserts_named_buffer_contents() {
 
     send_both(&mut gnu, &mut neo, "C-x x i");
     let prompt_ready = |grid: &[String]| grid.iter().any(|row| row.contains("Insert buffer:"));
-    gnu.read_until(Duration::from_secs(6), prompt_ready);
-    neo.read_until(Duration::from_secs(8), prompt_ready);
+    gnu.read_until(Duration::from_secs(6), prompt_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_ready)
+        .require();
     for session in [&mut gnu, &mut neo] {
         session.send(b"insert-buffer-source");
     }
@@ -1279,8 +1359,8 @@ fn insert_buffer_via_cx_x_i_inserts_named_buffer_contents() {
             && grid.iter().any(|row| row.contains("source alpha"))
             && grid.iter().any(|row| row.contains("source beta"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
     assert_pair_exact_display(
         "insert_buffer_via_cx_x_i_inserts_named_buffer_contents",
@@ -1312,8 +1392,8 @@ fn revert_buffer_via_mx_rereads_file_from_disk() {
 
     send_both(&mut gnu, &mut neo, "M-x");
     let mx_prompt = |grid: &[String]| grid.last().is_some_and(|row| row.contains("M-x"));
-    gnu.read_until(Duration::from_secs(6), mx_prompt);
-    neo.read_until(Duration::from_secs(8), mx_prompt);
+    gnu.read_until(Duration::from_secs(6), mx_prompt).require();
+    neo.read_until(Duration::from_secs(8), mx_prompt).require();
     for session in [&mut gnu, &mut neo] {
         session.send(b"revert-buffer");
     }
@@ -1322,8 +1402,10 @@ fn revert_buffer_via_mx_rereads_file_from_disk() {
         grid.iter()
             .any(|row| row.contains("Revert buffer from file"))
     };
-    gnu.read_until(Duration::from_secs(6), revert_prompt);
-    neo.read_until(Duration::from_secs(8), revert_prompt);
+    gnu.read_until(Duration::from_secs(6), revert_prompt)
+        .require();
+    neo.read_until(Duration::from_secs(8), revert_prompt)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for session in [&mut gnu, &mut neo] {
@@ -1336,8 +1418,8 @@ fn revert_buffer_via_mx_rereads_file_from_disk() {
             && grid.iter().any(|row| row.contains("updated disk line"))
             && !grid.iter().any(|row| row.contains("original disk line"))
     };
-    gnu.read_until(Duration::from_secs(8), ready);
-    neo.read_until(Duration::from_secs(12), ready);
+    gnu.read_until(Duration::from_secs(8), ready).require();
+    neo.read_until(Duration::from_secs(12), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display("revert_buffer_via_mx_rereads_file_from_disk", &gnu, &neo);
@@ -1356,16 +1438,16 @@ fn not_modified_via_mtilde_prevents_next_save_from_writing_edit() {
 
     send_both_raw(&mut gnu, &mut neo, b"changed ");
     let edited = |grid: &[String]| grid.iter().any(|row| row.contains("changed original text"));
-    gnu.read_until(Duration::from_secs(6), edited);
-    neo.read_until(Duration::from_secs(8), edited);
+    gnu.read_until(Duration::from_secs(6), edited).require();
+    neo.read_until(Duration::from_secs(8), edited).require();
 
     send_both(&mut gnu, &mut neo, "M-~ C-x C-s");
     let saved = |grid: &[String]| {
         grid.iter()
             .any(|row| row.contains("No changes need to be saved"))
     };
-    gnu.read_until(Duration::from_secs(6), saved);
-    neo.read_until(Duration::from_secs(8), saved);
+    gnu.read_until(Duration::from_secs(6), saved).require();
+    neo.read_until(Duration::from_secs(8), saved).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display(
@@ -1385,19 +1467,26 @@ fn mx_view_hello_file() {
     disable_vc_backends(&mut gnu, &mut neo);
 
     send_both(&mut gnu, &mut neo, "M-x");
-    read_both(&mut gnu, &mut neo, Duration::from_secs(3));
+    require_both(&mut gnu, &mut neo, Duration::from_secs(8), |grid| {
+        grid.last().is_some_and(|row| row.contains("M-x"))
+    });
     for s in [&mut gnu, &mut neo] {
         s.send(b"view-hello-file");
     }
-    read_both(&mut gnu, &mut neo, Duration::from_secs(1));
+    require_both(&mut gnu, &mut neo, Duration::from_secs(8), |grid| {
+        grid.last()
+            .is_some_and(|row| row.contains("view-hello-file"))
+    });
     send_both(&mut gnu, &mut neo, "RET");
     // `view-hello-file` runs format-decode → enriched-decode → view-mode
     // setup with pauses between stages, which can exceed the idle-detect
     // threshold. Wait explicitly for the buffer switch (mode-line shows
     // "HELLO") instead of relying on a plain timeout.
     let wants_hello = |rows: &[String]| rows.iter().any(|r| r.contains("HELLO"));
-    gnu.read_until(Duration::from_secs(5), wants_hello);
-    neo.read_until(Duration::from_secs(5), wants_hello);
+    gnu.read_until(Duration::from_secs(5), wants_hello)
+        .require();
+    neo.read_until(Duration::from_secs(5), wants_hello)
+        .require();
 
     let gl = gnu.text_grid();
     let nl = neo.text_grid();
@@ -1448,16 +1537,23 @@ fn mx_view_hello_file_page_scroll_repaints_cleanly() {
     disable_vc_backends(&mut gnu, &mut neo);
 
     send_both(&mut gnu, &mut neo, "M-x");
-    read_both(&mut gnu, &mut neo, Duration::from_secs(3));
+    require_both(&mut gnu, &mut neo, Duration::from_secs(8), |grid| {
+        grid.last().is_some_and(|row| row.contains("M-x"))
+    });
     for session in [&mut gnu, &mut neo] {
         session.send(b"view-hello-file");
     }
-    read_both(&mut gnu, &mut neo, Duration::from_secs(1));
+    require_both(&mut gnu, &mut neo, Duration::from_secs(8), |grid| {
+        grid.last()
+            .is_some_and(|row| row.contains("view-hello-file"))
+    });
     send_both(&mut gnu, &mut neo, "RET");
 
     let wants_hello = |rows: &[String]| rows.iter().any(|row| row.contains("HELLO"));
-    gnu.read_until(Duration::from_secs(5), wants_hello);
-    neo.read_until(Duration::from_secs(5), wants_hello);
+    gnu.read_until(Duration::from_secs(5), wants_hello)
+        .require();
+    neo.read_until(Duration::from_secs(5), wants_hello)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     send_both(&mut gnu, &mut neo, "C-v");
@@ -1465,8 +1561,8 @@ fn mx_view_hello_file_page_scroll_repaints_cleanly() {
         rows.iter()
             .any(|row| row.contains("Greek") || row.contains("Cyrillic") || row.contains("Hebrew"))
     };
-    gnu.read_until(Duration::from_secs(6), paged_down);
-    neo.read_until(Duration::from_secs(8), paged_down);
+    gnu.read_until(Duration::from_secs(6), paged_down).require();
+    neo.read_until(Duration::from_secs(8), paged_down).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display(
@@ -1480,8 +1576,8 @@ fn mx_view_hello_file_page_scroll_repaints_cleanly() {
         rows.iter().any(|row| row.contains("HELLO"))
             && rows.iter().any(|row| row.to_lowercase().contains("hello"))
     };
-    gnu.read_until(Duration::from_secs(6), paged_up);
-    neo.read_until(Duration::from_secs(8), paged_up);
+    gnu.read_until(Duration::from_secs(6), paged_up).require();
+    neo.read_until(Duration::from_secs(8), paged_up).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     let neo_rows = neo.text_grid();
@@ -1544,8 +1640,10 @@ fn find_file_in_git_repo_shows_git_backend() {
         rows.iter()
             .any(|r| r.contains("vc-hello.txt") && r.contains(" Git "))
     };
-    gnu.read_until(Duration::from_secs(8), wants_repo_mode_line);
-    neo.read_until(Duration::from_secs(8), wants_repo_mode_line);
+    gnu.read_until(Duration::from_secs(8), wants_repo_mode_line)
+        .require();
+    neo.read_until(Duration::from_secs(8), wants_repo_mode_line)
+        .require();
 
     let gl = gnu.text_grid();
     let nl = neo.text_grid();

@@ -70,7 +70,8 @@ fn invisible_collapse_retry_reaches_a_trailing_overlay_and_its_update() {
 
     wait_for_both(&mut gnu, &mut neo, Duration::from_secs(20), |grid| {
         grid.iter().any(|row| row.contains("TRAILING"))
-    });
+    })
+    .require();
     assert!(
         gnu.text_grid().iter().any(|row| row.contains("TRAILING")),
         "GNU oracle did not render the collapsed view; grid:\n{}",
@@ -90,7 +91,8 @@ fn invisible_collapse_retry_reaches_a_trailing_overlay_and_its_update() {
     );
     wait_for_both(&mut gnu, &mut neo, Duration::from_secs(20), |grid| {
         grid.iter().any(|row| row.contains("UPDATED"))
-    });
+    })
+    .require();
     assert!(
         neo.text_grid().iter().any(|row| row.contains("UPDATED")),
         "the changed trailing overlay did not reach the display; grid:\n{}",

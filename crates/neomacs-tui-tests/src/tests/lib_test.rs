@@ -37,9 +37,11 @@ fn structured_launch_preserves_spaces_in_arguments_and_environment() {
         .env("NEOMACS_TUI_STRUCTURED_VALUE", "alpha beta");
     let mut session = TuiSession::spawn_launch(launch, "STRUCTURED");
 
-    session.read_until(Duration::from_secs(5), |grid| {
-        grid.iter().any(|row| row.contains("alpha beta"))
-    });
+    session
+        .read_until(Duration::from_secs(5), |grid| {
+            grid.iter().any(|row| row.contains("alpha beta"))
+        })
+        .require();
 
     assert!(
         session
@@ -104,9 +106,11 @@ fn tui_session_drains_nonblocking_output_between_client_observations() {
         ])
         .env(NONBLOCKING_PTY_FIXTURE, "1");
     let mut session = TuiSession::spawn_launch(launch, "NONBLOCKING-OUTPUT");
-    session.read_until(Duration::from_secs(5), |grid| {
-        grid.iter().any(|row| row.contains("fixture-ready"))
-    });
+    session
+        .read_until(Duration::from_secs(5), |grid| {
+            grid.iter().any(|row| row.contains("fixture-ready"))
+        })
+        .require();
     session.clear_recent_output();
 
     session.send(b"x\n");

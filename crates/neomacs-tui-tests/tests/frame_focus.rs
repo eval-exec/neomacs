@@ -59,7 +59,7 @@ fn tty_new_and_reselected_frames_route_keys_to_their_own_buffers() {
 
 fn expect_line(gnu: &mut TuiSession, neo: &mut TuiSession, expected: &str) {
     let received = |grid: &[String]| grid.iter().any(|row| row.trim() == expected);
-    wait_for_both(gnu, neo, Duration::from_secs(12), received);
+    wait_for_both(gnu, neo, Duration::from_secs(12), received).require();
     for (label, session) in [("GNU", gnu), ("Neomacs", neo)] {
         assert!(
             received(&session.text_grid()),

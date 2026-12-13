@@ -26,7 +26,7 @@ fn terminal_image_property_preserves_multiline_text_banner() {
     // line, so a `contains` predicate is also satisfied while the editor is
     // still displaying `Eval: (progn ...)` and has not run the switch.
     let banner_visible = |grid: &[String]| grid.iter().any(|row| row.trim_end() == "⣿  Emacs  ⣿");
-    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(5), banner_visible);
+    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(5), banner_visible).require();
     for (label, session) in [("GNU", &gnu), ("Neomacs", &neo)] {
         let grid = session.text_grid();
         assert!(
@@ -70,7 +70,8 @@ fn terminal_image_specs_leave_text_and_later_display_alternatives_available() {
     // embedded in `(insert "BANNER-END")`.
     wait_for_both(&mut gnu, &mut neo, Duration::from_secs(5), |grid| {
         grid.iter().any(|row| row.trim_end() == "BANNER-END")
-    });
+    })
+    .require();
     for (label, session) in [("GNU", &gnu), ("Neomacs", &neo)] {
         let grid = session.text_grid();
         for expected in [

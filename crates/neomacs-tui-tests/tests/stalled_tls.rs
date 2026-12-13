@@ -20,9 +20,11 @@ fn stalled_tls_keeps_timers_and_terminal_redisplay_alive() {
         "stalled TLS",
         TuiTerminalConfig::new("xterm-256color", 30, 100),
     );
-    session.read_until(Duration::from_secs(12), |grid| {
-        grid.iter().any(|row| row.contains("TLS-TIMEOUT-CLOSED"))
-    });
+    session
+        .read_until(Duration::from_secs(12), |grid| {
+            grid.iter().any(|row| row.contains("TLS-TIMEOUT-CLOSED"))
+        })
+        .require();
     // Capture the alternate screen before normal editor exit restores the
     // terminal's startup screen.
     let painted = session.text_grid().join("\n");

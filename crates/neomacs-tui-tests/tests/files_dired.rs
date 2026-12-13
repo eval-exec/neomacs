@@ -40,8 +40,8 @@ fn open_shared_dired(gnu: &mut TuiSession, neo: &mut TuiSession, dir: &std::path
                 .iter()
                 .all(|name| grid.iter().any(|row| row.contains(name)))
     };
-    gnu.read_until(Duration::from_secs(10), ready);
-    neo.read_until(Duration::from_secs(20), ready);
+    gnu.read_until(Duration::from_secs(10), ready).require();
+    neo.read_until(Duration::from_secs(20), ready).require();
     // read_until is silent on timeout. Sending the next key into a listing
     // that never rendered makes the following steps act on whatever buffer
     // is on screen instead, and the failure then surfaces as an unrelated
@@ -58,8 +58,10 @@ fn open_shared_dired(gnu: &mut TuiSession, neo: &mut TuiSession, dir: &std::path
 fn dired_goto_file(gnu: &mut TuiSession, neo: &mut TuiSession, file: &std::path::Path) {
     send_both(gnu, neo, "j");
     let prompt_ready = |grid: &[String]| grid.last().is_some_and(|row| row.contains("Goto file:"));
-    gnu.read_until(Duration::from_secs(6), prompt_ready);
-    neo.read_until(Duration::from_secs(8), prompt_ready);
+    gnu.read_until(Duration::from_secs(6), prompt_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_ready)
+        .require();
     let file_name = file
         .file_name()
         .and_then(|name| name.to_str())
@@ -73,8 +75,8 @@ fn dired_goto_file(gnu: &mut TuiSession, neo: &mut TuiSession, file: &std::path:
         grid.iter().any(|row| row.contains(&file_name))
             && grid.last().is_none_or(|row| !row.contains("Goto file:"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     // Same silent-timeout guard as open_shared_dired: the next RET decides
     // which buffer is visited, so the goto must have completed first.
     assert!(
@@ -109,8 +111,10 @@ fn find_file_literally_via_mx_visits_file_without_modes() {
     invoke_mx_command(&mut gnu, &mut neo, "find-file-literally");
     let prompt_ready =
         |grid: &[String]| grid.iter().any(|row| row.contains("Find file literally:"));
-    gnu.read_until(Duration::from_secs(6), prompt_ready);
-    neo.read_until(Duration::from_secs(8), prompt_ready);
+    gnu.read_until(Duration::from_secs(6), prompt_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for session in [&mut gnu, &mut neo] {
@@ -123,8 +127,8 @@ fn find_file_literally_via_mx_visits_file_without_modes() {
             && grid.iter().any(|row| row.contains("literal visit body"))
             && grid.iter().any(|row| row.contains("Fundamental"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display(
@@ -141,8 +145,10 @@ fn find_file_literally_empty_prompt_multiple_del_keeps_prompt() {
     invoke_mx_command(&mut gnu, &mut neo, "find-file-literally");
     let prompt_ready =
         |grid: &[String]| grid.iter().any(|row| row.contains("Find file literally:"));
-    gnu.read_until(Duration::from_secs(6), prompt_ready);
-    neo.read_until(Duration::from_secs(8), prompt_ready);
+    gnu.read_until(Duration::from_secs(6), prompt_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
 
     send_both(&mut gnu, &mut neo, "DEL DEL DEL");
@@ -151,8 +157,10 @@ fn find_file_literally_empty_prompt_multiple_del_keeps_prompt() {
         grid.iter().any(|row| row.contains("Find file literally:"))
             && !grid.iter().any(|row| row.contains("*Help*"))
     };
-    gnu.read_until(Duration::from_secs(6), prompt_intact);
-    neo.read_until(Duration::from_secs(8), prompt_intact);
+    gnu.read_until(Duration::from_secs(6), prompt_intact)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_intact)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -187,8 +195,10 @@ fn find_file_tab_completion_via_cx_cf_completes_unique_home_file() {
 
     send_both(&mut gnu, &mut neo, "C-x C-f");
     let prompt_ready = |grid: &[String]| grid.iter().any(|row| row.contains("Find file:"));
-    gnu.read_until(Duration::from_secs(6), prompt_ready);
-    neo.read_until(Duration::from_secs(8), prompt_ready);
+    gnu.read_until(Duration::from_secs(6), prompt_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
     assert_pair_exact_display(
         "find_file_tab_completion_via_cx_cf_completes_unique_home_file/prompt",
@@ -204,8 +214,8 @@ fn find_file_tab_completion_via_cx_cf_completes_unique_home_file() {
         grid.iter()
             .any(|row| row.contains("completion-unique-target.txt"))
     };
-    gnu.read_until(Duration::from_secs(6), completed);
-    neo.read_until(Duration::from_secs(8), completed);
+    gnu.read_until(Duration::from_secs(6), completed).require();
+    neo.read_until(Duration::from_secs(8), completed).require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
     assert_pair_exact_display(
         "find_file_tab_completion_via_cx_cf_completes_unique_home_file/completed",
@@ -219,8 +229,8 @@ fn find_file_tab_completion_via_cx_cf_completes_unique_home_file() {
             .any(|row| row.contains("completion-unique-target.txt"))
             && grid.iter().any(|row| row.contains("completed file body"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
     assert_pair_exact_display(
         "find_file_tab_completion_via_cx_cf_completes_unique_home_file",
@@ -237,8 +247,10 @@ fn find_file_minibuffer_del_deletes_previous_character() {
 
     send_both(&mut gnu, &mut neo, "C-x C-f");
     let prompt_ready = |grid: &[String]| grid.iter().any(|row| row.contains("Find file:"));
-    gnu.read_until(Duration::from_secs(6), prompt_ready);
-    neo.read_until(Duration::from_secs(8), prompt_ready);
+    gnu.read_until(Duration::from_secs(6), prompt_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
 
     for session in [&mut gnu, &mut neo] {
@@ -256,8 +268,8 @@ fn find_file_minibuffer_del_deletes_previous_character() {
             && grid.iter().any(|row| row.contains("minibuffer del body"))
             && !grid.iter().any(|row| row.contains("*Help*"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display(
@@ -273,8 +285,10 @@ fn find_file_empty_minibuffer_multiple_del_keeps_prompt() {
 
     send_both(&mut gnu, &mut neo, "C-x C-f");
     let prompt_ready = |grid: &[String]| grid.iter().any(|row| row.contains("Find file:"));
-    gnu.read_until(Duration::from_secs(6), prompt_ready);
-    neo.read_until(Duration::from_secs(8), prompt_ready);
+    gnu.read_until(Duration::from_secs(6), prompt_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
 
     send_both(&mut gnu, &mut neo, "DEL DEL DEL");
@@ -283,8 +297,10 @@ fn find_file_empty_minibuffer_multiple_del_keeps_prompt() {
         grid.iter().any(|row| row.contains("Find file:"))
             && !grid.iter().any(|row| row.contains("*Help*"))
     };
-    gnu.read_until(Duration::from_secs(6), prompt_intact);
-    neo.read_until(Duration::from_secs(8), prompt_intact);
+    gnu.read_until(Duration::from_secs(6), prompt_intact)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_intact)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -309,8 +325,10 @@ fn find_file_minibuffer_ctrl_h_does_not_delete_previous_character() {
 
     send_both(&mut gnu, &mut neo, "C-x C-f");
     let prompt_ready = |grid: &[String]| grid.iter().any(|row| row.contains("Find file:"));
-    gnu.read_until(Duration::from_secs(6), prompt_ready);
-    neo.read_until(Duration::from_secs(8), prompt_ready);
+    gnu.read_until(Duration::from_secs(6), prompt_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
 
     for session in [&mut gnu, &mut neo] {
@@ -319,8 +337,10 @@ fn find_file_minibuffer_ctrl_h_does_not_delete_previous_character() {
     send_both(&mut gnu, &mut neo, "BS");
 
     let path_preserved = |grid: &[String]| grid.iter().any(|row| row.contains("~/ctrl-h-probeX"));
-    gnu.read_until(Duration::from_secs(6), path_preserved);
-    neo.read_until(Duration::from_secs(8), path_preserved);
+    gnu.read_until(Duration::from_secs(6), path_preserved)
+        .require();
+    neo.read_until(Duration::from_secs(8), path_preserved)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -345,8 +365,10 @@ fn keyboard_quit_after_find_file_ctrl_h_returns_to_scratch() {
 
     send_both(&mut gnu, &mut neo, "C-x C-f");
     let prompt_ready = |grid: &[String]| grid.iter().any(|row| row.contains("Find file:"));
-    gnu.read_until(Duration::from_secs(6), prompt_ready);
-    neo.read_until(Duration::from_secs(8), prompt_ready);
+    gnu.read_until(Duration::from_secs(6), prompt_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
 
     for session in [&mut gnu, &mut neo] {
@@ -356,8 +378,10 @@ fn keyboard_quit_after_find_file_ctrl_h_returns_to_scratch() {
 
     let scratch_only =
         |grid: &[String]| scratch_ready(grid) && !grid.iter().any(|row| row.contains("Find file:"));
-    gnu.read_until(Duration::from_secs(6), scratch_only);
-    neo.read_until(Duration::from_secs(8), scratch_only);
+    gnu.read_until(Duration::from_secs(6), scratch_only)
+        .require();
+    neo.read_until(Duration::from_secs(8), scratch_only)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display(
@@ -381,8 +405,10 @@ fn list_directory_via_cx_cd_lists_entries() {
         grid.iter()
             .any(|row| row.contains("List directory (brief):"))
     };
-    gnu.read_until(Duration::from_secs(6), prompt_ready);
-    neo.read_until(Duration::from_secs(8), prompt_ready);
+    gnu.read_until(Duration::from_secs(6), prompt_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_ready)
+        .require();
     let list_path = format!("{}/", dir.display());
     gnu.send(list_path.as_bytes());
     neo.send(list_path.as_bytes());
@@ -395,8 +421,8 @@ fn list_directory_via_cx_cd_lists_entries() {
                 .iter()
                 .all(|name| grid.iter().any(|row| row.contains(name)))
     };
-    gnu.read_until(Duration::from_secs(10), ready);
-    neo.read_until(Duration::from_secs(20), ready);
+    gnu.read_until(Duration::from_secs(10), ready).require();
+    neo.read_until(Duration::from_secs(20), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display("list_directory_via_cx_cd_lists_entries", &gnu, &neo);
@@ -426,8 +452,10 @@ fn dired_mark_flag_and_unmark_current_file() {
         grid.iter()
             .any(|row| row.starts_with('*') && row.contains("alpha.txt"))
     };
-    gnu.read_until(Duration::from_secs(6), alpha_marked);
-    neo.read_until(Duration::from_secs(8), alpha_marked);
+    gnu.read_until(Duration::from_secs(6), alpha_marked)
+        .require();
+    neo.read_until(Duration::from_secs(8), alpha_marked)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
     assert_pair_exact_display("dired_mark_flag_and_unmark_current_file/mark", &gnu, &neo);
 
@@ -439,8 +467,10 @@ fn dired_mark_flag_and_unmark_current_file() {
                 .iter()
                 .any(|row| row.starts_with('*') && row.contains("alpha.txt"))
     };
-    gnu.read_until(Duration::from_secs(6), alpha_unmarked);
-    neo.read_until(Duration::from_secs(8), alpha_unmarked);
+    gnu.read_until(Duration::from_secs(6), alpha_unmarked)
+        .require();
+    neo.read_until(Duration::from_secs(8), alpha_unmarked)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
     assert_pair_exact_display("dired_mark_flag_and_unmark_current_file/unmark", &gnu, &neo);
 
@@ -450,8 +480,10 @@ fn dired_mark_flag_and_unmark_current_file() {
         grid.iter()
             .any(|row| row.starts_with('D') && row.contains("beta.org"))
     };
-    gnu.read_until(Duration::from_secs(6), beta_flagged);
-    neo.read_until(Duration::from_secs(8), beta_flagged);
+    gnu.read_until(Duration::from_secs(6), beta_flagged)
+        .require();
+    neo.read_until(Duration::from_secs(8), beta_flagged)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
     assert_pair_exact_display("dired_mark_flag_and_unmark_current_file/flag", &gnu, &neo);
 
@@ -463,8 +495,10 @@ fn dired_mark_flag_and_unmark_current_file() {
                 .iter()
                 .any(|row| row.starts_with('D') && row.contains("beta.org"))
     };
-    gnu.read_until(Duration::from_secs(6), beta_unflagged);
-    neo.read_until(Duration::from_secs(8), beta_unflagged);
+    gnu.read_until(Duration::from_secs(6), beta_unflagged)
+        .require();
+    neo.read_until(Duration::from_secs(8), beta_unflagged)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
     assert_pair_exact_display("dired_mark_flag_and_unmark_current_file/unflag", &gnu, &neo);
 }
@@ -483,8 +517,8 @@ fn dired_find_file_via_ret_visits_current_file() {
             && grid.iter().any(|row| row.contains("beta.org"))
             && !grid.iter().any(|row| row.contains("Dired by name"))
     };
-    gnu.read_until(Duration::from_secs(60), ready);
-    neo.read_until(Duration::from_secs(60), ready);
+    gnu.read_until(Duration::from_secs(60), ready).require();
+    neo.read_until(Duration::from_secs(60), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display("dired_find_file_via_ret_visits_current_file", &gnu, &neo);
@@ -506,8 +540,8 @@ fn dired_jump_via_cx_cj_opens_parent_listing_on_current_file() {
         grid.iter().any(|row| row.contains("beta heading"))
             && grid.iter().any(|row| row.contains("beta.org"))
     };
-    gnu.read_until(Duration::from_secs(6), file_ready);
-    neo.read_until(Duration::from_secs(8), file_ready);
+    gnu.read_until(Duration::from_secs(6), file_ready).require();
+    neo.read_until(Duration::from_secs(8), file_ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     send_both(&mut gnu, &mut neo, "C-x C-j");
@@ -517,8 +551,10 @@ fn dired_jump_via_cx_cj_opens_parent_listing_on_current_file() {
                 .iter()
                 .all(|name| grid.iter().any(|row| row.contains(name)))
     };
-    gnu.read_until(Duration::from_secs(10), dired_ready);
-    neo.read_until(Duration::from_secs(20), dired_ready);
+    gnu.read_until(Duration::from_secs(10), dired_ready)
+        .require();
+    neo.read_until(Duration::from_secs(20), dired_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
     assert_pair_exact_display(
         "dired_jump_via_cx_cj_opens_parent_listing_on_current_file/dired",
@@ -527,8 +563,8 @@ fn dired_jump_via_cx_cj_opens_parent_listing_on_current_file() {
     );
 
     send_both(&mut gnu, &mut neo, "RET");
-    gnu.read_until(Duration::from_secs(6), file_ready);
-    neo.read_until(Duration::from_secs(8), file_ready);
+    gnu.read_until(Duration::from_secs(6), file_ready).require();
+    neo.read_until(Duration::from_secs(8), file_ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display(
@@ -554,8 +590,8 @@ fn dired_jump_other_window_via_cx4_cj_keeps_file_and_listing_visible() {
         grid.iter().any(|row| row.contains("beta heading"))
             && grid.iter().any(|row| row.contains("beta.org"))
     };
-    gnu.read_until(Duration::from_secs(6), file_ready);
-    neo.read_until(Duration::from_secs(8), file_ready);
+    gnu.read_until(Duration::from_secs(6), file_ready).require();
+    neo.read_until(Duration::from_secs(8), file_ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     send_both(&mut gnu, &mut neo, "C-x 4 C-j");
@@ -566,8 +602,10 @@ fn dired_jump_other_window_via_cx4_cj_keeps_file_and_listing_visible() {
                 .iter()
                 .all(|name| grid.iter().any(|row| row.contains(name)))
     };
-    gnu.read_until(Duration::from_secs(10), jump_ready);
-    neo.read_until(Duration::from_secs(20), jump_ready);
+    gnu.read_until(Duration::from_secs(10), jump_ready)
+        .require();
+    neo.read_until(Duration::from_secs(20), jump_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display(
@@ -593,11 +631,13 @@ fn dired_copy_current_file_via_c_copies_file_and_updates_listing() {
         grid.iter()
             .any(|row| row.contains("Copy") && row.contains("alpha.txt") && row.contains("to:"))
     };
-    gnu.read_until(Duration::from_secs(6), copy_prompt);
+    gnu.read_until(Duration::from_secs(6), copy_prompt)
+        .require();
     gnu.send(alpha_copy_path.as_bytes());
     gnu.send_keys("RET");
     let copy_ready = |grid: &[String]| grid.iter().any(|row| row.contains("alpha-copy.txt"));
-    gnu.read_until(Duration::from_secs(10), copy_ready);
+    gnu.read_until(Duration::from_secs(10), copy_ready)
+        .require();
     gnu.read(Duration::from_secs(1));
     assert_eq!(
         fs::read_to_string(&alpha_copy).expect("GNU should copy dired file"),
@@ -607,10 +647,12 @@ fn dired_copy_current_file_via_c_copies_file_and_updates_listing() {
     fs::remove_file(&alpha_copy).expect("reset copied file before Neomacs operation");
 
     neo.send_keys("C");
-    neo.read_until(Duration::from_secs(8), copy_prompt);
+    neo.read_until(Duration::from_secs(8), copy_prompt)
+        .require();
     neo.send(alpha_copy_path.as_bytes());
     neo.send_keys("RET");
-    neo.read_until(Duration::from_secs(12), copy_ready);
+    neo.read_until(Duration::from_secs(12), copy_ready)
+        .require();
     neo.read(Duration::from_secs(1));
     assert_eq!(
         fs::read_to_string(&alpha_copy).expect("Neomacs should copy dired file"),
@@ -640,11 +682,13 @@ fn dired_rename_current_file_via_r_moves_file_and_updates_listing() {
         grid.iter()
             .any(|row| row.contains("Rename") && row.contains("beta.org") && row.contains("to:"))
     };
-    gnu.read_until(Duration::from_secs(6), rename_prompt);
+    gnu.read_until(Duration::from_secs(6), rename_prompt)
+        .require();
     gnu.send(beta_renamed_path.as_bytes());
     gnu.send_keys("RET");
     let rename_ready = |grid: &[String]| grid.iter().any(|row| row.contains("beta-renamed.org"));
-    gnu.read_until(Duration::from_secs(10), rename_ready);
+    gnu.read_until(Duration::from_secs(10), rename_ready)
+        .require();
     gnu.read(Duration::from_secs(1));
     assert!(
         beta_renamed.exists() && !beta.exists(),
@@ -654,10 +698,12 @@ fn dired_rename_current_file_via_r_moves_file_and_updates_listing() {
     fs::rename(&beta_renamed, &beta).expect("reset renamed file before Neomacs operation");
 
     neo.send_keys("R");
-    neo.read_until(Duration::from_secs(8), rename_prompt);
+    neo.read_until(Duration::from_secs(8), rename_prompt)
+        .require();
     neo.send(beta_renamed_path.as_bytes());
     neo.send_keys("RET");
-    neo.read_until(Duration::from_secs(12), rename_ready);
+    neo.read_until(Duration::from_secs(12), rename_ready)
+        .require();
     neo.read(Duration::from_secs(1));
     assert!(
         beta_renamed.exists() && !beta.exists(),
@@ -685,21 +731,25 @@ fn dired_delete_current_file_via_d_confirms_and_removes_listing() {
         grid.iter()
             .any(|row| row.contains("Delete") && row.contains("zeta.log"))
     };
-    gnu.read_until(Duration::from_secs(6), delete_prompt);
+    gnu.read_until(Duration::from_secs(6), delete_prompt)
+        .require();
     gnu.send(b"yes");
     gnu.send_keys("RET");
     let delete_ready = |grid: &[String]| !grid.iter().any(|row| row.contains("zeta.log"));
-    gnu.read_until(Duration::from_secs(10), delete_ready);
+    gnu.read_until(Duration::from_secs(10), delete_ready)
+        .require();
     gnu.read(Duration::from_secs(1));
     assert!(!zeta.exists(), "GNU should delete zeta.log from disk");
 
     fs::write(&zeta, "zeta body\n").expect("reset deleted file before Neomacs operation");
 
     neo.send_keys("D");
-    neo.read_until(Duration::from_secs(8), delete_prompt);
+    neo.read_until(Duration::from_secs(8), delete_prompt)
+        .require();
     neo.send(b"yes");
     neo.send_keys("RET");
-    neo.read_until(Duration::from_secs(12), delete_ready);
+    neo.read_until(Duration::from_secs(12), delete_ready)
+        .require();
     neo.read(Duration::from_secs(1));
     assert!(!zeta.exists(), "Neomacs should delete zeta.log from disk");
 
@@ -716,8 +766,10 @@ fn make_directory_via_mx_creates_directory_on_disk() {
 
     invoke_mx_command(&mut gnu, &mut neo, "make-directory");
     let prompt_ready = |grid: &[String]| grid.iter().any(|row| row.contains("Make directory:"));
-    gnu.read_until(Duration::from_secs(6), prompt_ready);
-    neo.read_until(Duration::from_secs(8), prompt_ready);
+    gnu.read_until(Duration::from_secs(6), prompt_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
     assert_pair_exact_display(
         "make_directory_via_mx_creates_directory_on_disk/prompt",
@@ -729,8 +781,10 @@ fn make_directory_via_mx_creates_directory_on_disk() {
         session.send(b"~/mx-made-dir");
     }
     let typed_ready = |grid: &[String]| grid.iter().any(|row| row.contains("mx-made-dir"));
-    gnu.read_until(Duration::from_secs(6), typed_ready);
-    neo.read_until(Duration::from_secs(8), typed_ready);
+    gnu.read_until(Duration::from_secs(6), typed_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), typed_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
     assert_pair_exact_display(
         "make_directory_via_mx_creates_directory_on_disk/before-ret",
@@ -758,8 +812,10 @@ fn make_directory_via_mx_creates_directory_on_disk() {
     );
 
     send_both(&mut gnu, &mut neo, "C-l");
-    gnu.read_until(Duration::from_secs(6), scratch_ready);
-    neo.read_until(Duration::from_secs(8), scratch_ready);
+    gnu.read_until(Duration::from_secs(6), scratch_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), scratch_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
     assert_pair_exact_display(
         "make_directory_via_mx_creates_directory_on_disk",
@@ -774,8 +830,10 @@ fn make_directory_empty_prompt_multiple_del_keeps_prompt() {
 
     invoke_mx_command(&mut gnu, &mut neo, "make-directory");
     let prompt_ready = |grid: &[String]| grid.iter().any(|row| row.contains("Make directory:"));
-    gnu.read_until(Duration::from_secs(6), prompt_ready);
-    neo.read_until(Duration::from_secs(8), prompt_ready);
+    gnu.read_until(Duration::from_secs(6), prompt_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
 
     send_both(&mut gnu, &mut neo, "DEL DEL DEL");
@@ -784,8 +842,10 @@ fn make_directory_empty_prompt_multiple_del_keeps_prompt() {
         grid.iter().any(|row| row.contains("Make directory:"))
             && !grid.iter().any(|row| row.contains("*Help*"))
     };
-    gnu.read_until(Duration::from_secs(6), prompt_intact);
-    neo.read_until(Duration::from_secs(8), prompt_intact);
+    gnu.read_until(Duration::from_secs(6), prompt_intact)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_intact)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -812,8 +872,10 @@ fn rename_file_via_mx_moves_file_on_disk() {
 
     invoke_mx_command(&mut gnu, &mut neo, "rename-file");
     let source_prompt = |grid: &[String]| grid.iter().any(|row| row.contains("Rename file:"));
-    gnu.read_until(Duration::from_secs(6), source_prompt);
-    neo.read_until(Duration::from_secs(8), source_prompt);
+    gnu.read_until(Duration::from_secs(6), source_prompt)
+        .require();
+    neo.read_until(Duration::from_secs(8), source_prompt)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
     assert_pair_exact_display(
         "rename_file_via_mx_moves_file_on_disk/source-prompt",
@@ -825,8 +887,10 @@ fn rename_file_via_mx_moves_file_on_disk() {
         session.send(b"~/rename-source.txt");
     }
     let source_typed = |grid: &[String]| grid.iter().any(|row| row.contains("rename-source.txt"));
-    gnu.read_until(Duration::from_secs(6), source_typed);
-    neo.read_until(Duration::from_secs(8), source_typed);
+    gnu.read_until(Duration::from_secs(6), source_typed)
+        .require();
+    neo.read_until(Duration::from_secs(8), source_typed)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
     assert_pair_exact_display(
         "rename_file_via_mx_moves_file_on_disk/source-before-ret",
@@ -836,8 +900,10 @@ fn rename_file_via_mx_moves_file_on_disk() {
     send_both(&mut gnu, &mut neo, "RET");
 
     let dest_prompt = |grid: &[String]| grid.iter().any(|row| row.contains("to file:"));
-    gnu.read_until(Duration::from_secs(6), dest_prompt);
-    neo.read_until(Duration::from_secs(8), dest_prompt);
+    gnu.read_until(Duration::from_secs(6), dest_prompt)
+        .require();
+    neo.read_until(Duration::from_secs(8), dest_prompt)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
     assert_pair_exact_display(
         "rename_file_via_mx_moves_file_on_disk/dest-prompt",
@@ -849,8 +915,8 @@ fn rename_file_via_mx_moves_file_on_disk() {
         session.send(b"~/rename-dest.txt");
     }
     let dest_typed = |grid: &[String]| grid.iter().any(|row| row.contains("rename-dest.txt"));
-    gnu.read_until(Duration::from_secs(6), dest_typed);
-    neo.read_until(Duration::from_secs(8), dest_typed);
+    gnu.read_until(Duration::from_secs(6), dest_typed).require();
+    neo.read_until(Duration::from_secs(8), dest_typed).require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
     assert_pair_exact_display(
         "rename_file_via_mx_moves_file_on_disk/dest-before-ret",
@@ -888,8 +954,10 @@ fn rename_file_via_mx_moves_file_on_disk() {
     );
 
     send_both(&mut gnu, &mut neo, "C-l");
-    gnu.read_until(Duration::from_secs(6), scratch_ready);
-    neo.read_until(Duration::from_secs(8), scratch_ready);
+    gnu.read_until(Duration::from_secs(6), scratch_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), scratch_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
     assert_pair_exact_display("rename_file_via_mx_moves_file_on_disk", &gnu, &neo);
 }
@@ -902,8 +970,10 @@ fn rename_file_empty_source_prompt_multiple_del_keeps_prompt() {
 
     invoke_mx_command(&mut gnu, &mut neo, "rename-file");
     let prompt_ready = |grid: &[String]| grid.iter().any(|row| row.contains("Rename file:"));
-    gnu.read_until(Duration::from_secs(6), prompt_ready);
-    neo.read_until(Duration::from_secs(8), prompt_ready);
+    gnu.read_until(Duration::from_secs(6), prompt_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
 
     send_both(&mut gnu, &mut neo, "DEL DEL DEL");
@@ -912,8 +982,10 @@ fn rename_file_empty_source_prompt_multiple_del_keeps_prompt() {
         grid.iter().any(|row| row.contains("Rename file:"))
             && !grid.iter().any(|row| row.contains("*Help*"))
     };
-    gnu.read_until(Duration::from_secs(6), prompt_intact);
-    neo.read_until(Duration::from_secs(8), prompt_intact);
+    gnu.read_until(Duration::from_secs(6), prompt_intact)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_intact)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -940,8 +1012,10 @@ fn delete_file_via_mx_removes_file_from_disk() {
 
     invoke_mx_command(&mut gnu, &mut neo, "delete-file");
     let prompt_ready = |grid: &[String]| grid.iter().any(|row| row.contains("Delete file:"));
-    gnu.read_until(Duration::from_secs(6), prompt_ready);
-    neo.read_until(Duration::from_secs(8), prompt_ready);
+    gnu.read_until(Duration::from_secs(6), prompt_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
     assert_pair_exact_display(
         "delete_file_via_mx_removes_file_from_disk/prompt",
@@ -953,8 +1027,10 @@ fn delete_file_via_mx_removes_file_from_disk() {
         session.send(b"~/delete-direct.txt");
     }
     let typed_ready = |grid: &[String]| grid.iter().any(|row| row.contains("delete-direct.txt"));
-    gnu.read_until(Duration::from_secs(6), typed_ready);
-    neo.read_until(Duration::from_secs(8), typed_ready);
+    gnu.read_until(Duration::from_secs(6), typed_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), typed_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
     assert_pair_exact_display(
         "delete_file_via_mx_removes_file_from_disk/before-ret",
@@ -982,8 +1058,10 @@ fn delete_file_via_mx_removes_file_from_disk() {
     );
 
     send_both(&mut gnu, &mut neo, "C-l");
-    gnu.read_until(Duration::from_secs(6), scratch_ready);
-    neo.read_until(Duration::from_secs(8), scratch_ready);
+    gnu.read_until(Duration::from_secs(6), scratch_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), scratch_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
     assert_pair_exact_display("delete_file_via_mx_removes_file_from_disk", &gnu, &neo);
 }
@@ -996,8 +1074,10 @@ fn delete_file_empty_prompt_multiple_del_keeps_prompt() {
 
     invoke_mx_command(&mut gnu, &mut neo, "delete-file");
     let prompt_ready = |grid: &[String]| grid.iter().any(|row| row.contains("Delete file:"));
-    gnu.read_until(Duration::from_secs(6), prompt_ready);
-    neo.read_until(Duration::from_secs(8), prompt_ready);
+    gnu.read_until(Duration::from_secs(6), prompt_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
 
     send_both(&mut gnu, &mut neo, "DEL DEL DEL");
@@ -1006,8 +1086,10 @@ fn delete_file_empty_prompt_multiple_del_keeps_prompt() {
         grid.iter().any(|row| row.contains("Delete file:"))
             && !grid.iter().any(|row| row.contains("*Help*"))
     };
-    gnu.read_until(Duration::from_secs(6), prompt_intact);
-    neo.read_until(Duration::from_secs(8), prompt_intact);
+    gnu.read_until(Duration::from_secs(6), prompt_intact)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_intact)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -1036,8 +1118,10 @@ fn delete_directory_via_mx_removes_empty_directory() {
 
     invoke_mx_command(&mut gnu, &mut neo, "delete-directory");
     let prompt_ready = |grid: &[String]| grid.iter().any(|row| row.contains("Delete directory:"));
-    gnu.read_until(Duration::from_secs(6), prompt_ready);
-    neo.read_until(Duration::from_secs(8), prompt_ready);
+    gnu.read_until(Duration::from_secs(6), prompt_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
     assert_pair_exact_display(
         "delete_directory_via_mx_removes_empty_directory/prompt",
@@ -1049,8 +1133,10 @@ fn delete_directory_via_mx_removes_empty_directory() {
         session.send(b"~/delete-empty-dir");
     }
     let typed_ready = |grid: &[String]| grid.iter().any(|row| row.contains("delete-empty-dir"));
-    gnu.read_until(Duration::from_secs(6), typed_ready);
-    neo.read_until(Duration::from_secs(8), typed_ready);
+    gnu.read_until(Duration::from_secs(6), typed_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), typed_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
     assert_pair_exact_display(
         "delete_directory_via_mx_removes_empty_directory/before-ret",
@@ -1076,8 +1162,10 @@ fn delete_directory_via_mx_removes_empty_directory() {
     );
 
     send_both(&mut gnu, &mut neo, "C-l");
-    gnu.read_until(Duration::from_secs(6), scratch_ready);
-    neo.read_until(Duration::from_secs(8), scratch_ready);
+    gnu.read_until(Duration::from_secs(6), scratch_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), scratch_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
     assert_pair_exact_display(
         "delete_directory_via_mx_removes_empty_directory",
@@ -1096,8 +1184,10 @@ fn delete_directory_empty_prompt_multiple_del_keeps_prompt() {
 
     invoke_mx_command(&mut gnu, &mut neo, "delete-directory");
     let prompt_ready = |grid: &[String]| grid.iter().any(|row| row.contains("Delete directory:"));
-    gnu.read_until(Duration::from_secs(6), prompt_ready);
-    neo.read_until(Duration::from_secs(8), prompt_ready);
+    gnu.read_until(Duration::from_secs(6), prompt_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
 
     send_both(&mut gnu, &mut neo, "DEL DEL DEL");
@@ -1106,8 +1196,10 @@ fn delete_directory_empty_prompt_multiple_del_keeps_prompt() {
         grid.iter().any(|row| row.contains("Delete directory:"))
             && !grid.iter().any(|row| row.contains("*Help*"))
     };
-    gnu.read_until(Duration::from_secs(6), prompt_intact);
-    neo.read_until(Duration::from_secs(8), prompt_intact);
+    gnu.read_until(Duration::from_secs(6), prompt_intact)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_intact)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -1139,8 +1231,10 @@ fn copy_directory_via_mx_copies_nested_tree() {
 
     invoke_mx_command(&mut gnu, &mut neo, "copy-directory");
     let source_prompt = |grid: &[String]| grid.iter().any(|row| row.contains("Copy directory:"));
-    gnu.read_until(Duration::from_secs(6), source_prompt);
-    neo.read_until(Duration::from_secs(8), source_prompt);
+    gnu.read_until(Duration::from_secs(6), source_prompt)
+        .require();
+    neo.read_until(Duration::from_secs(8), source_prompt)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
     assert_pair_exact_display(
         "copy_directory_via_mx_copies_nested_tree/source-prompt",
@@ -1157,8 +1251,10 @@ fn copy_directory_via_mx_copies_nested_tree() {
         grid.iter()
             .any(|row| row.contains("Copy directory") && row.contains(" to:"))
     };
-    gnu.read_until(Duration::from_secs(6), dest_prompt);
-    neo.read_until(Duration::from_secs(8), dest_prompt);
+    gnu.read_until(Duration::from_secs(6), dest_prompt)
+        .require();
+    neo.read_until(Duration::from_secs(8), dest_prompt)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
 
     for session in [&mut gnu, &mut neo] {
@@ -1199,8 +1295,10 @@ fn copy_directory_via_mx_copies_nested_tree() {
     );
 
     send_both(&mut gnu, &mut neo, "C-l");
-    gnu.read_until(Duration::from_secs(6), scratch_ready);
-    neo.read_until(Duration::from_secs(8), scratch_ready);
+    gnu.read_until(Duration::from_secs(6), scratch_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), scratch_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
     assert_pair_exact_display("copy_directory_via_mx_copies_nested_tree", &gnu, &neo);
 }
@@ -1216,8 +1314,10 @@ fn copy_directory_empty_source_prompt_multiple_del_keeps_prompt() {
 
     invoke_mx_command(&mut gnu, &mut neo, "copy-directory");
     let prompt_ready = |grid: &[String]| grid.iter().any(|row| row.contains("Copy directory:"));
-    gnu.read_until(Duration::from_secs(6), prompt_ready);
-    neo.read_until(Duration::from_secs(8), prompt_ready);
+    gnu.read_until(Duration::from_secs(6), prompt_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
 
     send_both(&mut gnu, &mut neo, "DEL DEL DEL");
@@ -1226,8 +1326,10 @@ fn copy_directory_empty_source_prompt_multiple_del_keeps_prompt() {
         grid.iter().any(|row| row.contains("Copy directory:"))
             && !grid.iter().any(|row| row.contains("*Help*"))
     };
-    gnu.read_until(Duration::from_secs(6), prompt_intact);
-    neo.read_until(Duration::from_secs(8), prompt_intact);
+    gnu.read_until(Duration::from_secs(6), prompt_intact)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_intact)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -1262,8 +1364,8 @@ fn find_file_other_window_via_cx4_cf() {
             && grid.iter().any(|row| row.contains("other-window.txt"))
             && grid.iter().any(|row| row.contains("window line 1"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display("find_file_other_window_via_cx4_cf", &gnu, &neo);
@@ -1281,14 +1383,18 @@ fn find_file_read_only_then_toggle_and_save_via_cx_cr_cx_cq() {
     );
 
     send_both(&mut gnu, &mut neo, "M-:");
-    read_both(&mut gnu, &mut neo, Duration::from_secs(1));
+    require_both(&mut gnu, &mut neo, Duration::from_secs(8), |grid| {
+        grid.last().is_some_and(|row| row.contains("Eval:"))
+    });
     for session in [&mut gnu, &mut neo] {
         session.send(br#"(message "readonly:%S" buffer-read-only)"#);
     }
     send_both(&mut gnu, &mut neo, "RET");
     let readonly_ready = |grid: &[String]| grid.iter().any(|row| row.contains("readonly:t"));
-    gnu.read_until(Duration::from_secs(6), readonly_ready);
-    neo.read_until(Duration::from_secs(8), readonly_ready);
+    gnu.read_until(Duration::from_secs(6), readonly_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), readonly_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
     assert_pair_exact_display(
         "find_file_read_only_then_toggle_and_save_via_cx_cr_cx_cq/readonly",
@@ -1335,8 +1441,10 @@ fn find_alternate_file_via_cx_cv_replaces_buffer() {
     send_both(&mut gnu, &mut neo, "C-x C-v");
     let prompt_ready =
         |grid: &[String]| grid.iter().any(|row| row.contains("Find alternate file:"));
-    gnu.read_until(Duration::from_secs(6), prompt_ready);
-    neo.read_until(Duration::from_secs(8), prompt_ready);
+    gnu.read_until(Duration::from_secs(6), prompt_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
     assert_pair_exact_display(
         "find_alternate_file_via_cx_cv_replaces_buffer/prompt",
@@ -1350,8 +1458,8 @@ fn find_alternate_file_via_cx_cv_replaces_buffer() {
         session.send(b"~/alternate-new.txt");
     }
     let typed_path = |grid: &[String]| grid.iter().any(|row| row.contains("alternate-new.txt"));
-    gnu.read_until(Duration::from_secs(6), typed_path);
-    neo.read_until(Duration::from_secs(8), typed_path);
+    gnu.read_until(Duration::from_secs(6), typed_path).require();
+    neo.read_until(Duration::from_secs(8), typed_path).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
     assert_pair_exact_display(
         "find_alternate_file_via_cx_cv_replaces_buffer/before-ret",
@@ -1366,8 +1474,8 @@ fn find_alternate_file_via_cx_cv_replaces_buffer() {
             && grid.iter().any(|row| row.contains("new alternate body"))
             && !grid.iter().any(|row| row.contains("old alternate body"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display("find_alternate_file_via_cx_cv_replaces_buffer", &gnu, &neo);
@@ -1389,8 +1497,10 @@ fn find_alternate_file_empty_prompt_multiple_del_keeps_prompt() {
     send_both(&mut gnu, &mut neo, "C-x C-v");
     let prompt_ready =
         |grid: &[String]| grid.iter().any(|row| row.contains("Find alternate file:"));
-    gnu.read_until(Duration::from_secs(6), prompt_ready);
-    neo.read_until(Duration::from_secs(8), prompt_ready);
+    gnu.read_until(Duration::from_secs(6), prompt_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
 
     send_both(&mut gnu, &mut neo, "C-a C-k DEL DEL DEL");
@@ -1399,8 +1509,10 @@ fn find_alternate_file_empty_prompt_multiple_del_keeps_prompt() {
         grid.iter().any(|row| row.contains("Find alternate file:"))
             && !grid.iter().any(|row| row.contains("*Help*"))
     };
-    gnu.read_until(Duration::from_secs(6), prompt_intact);
-    neo.read_until(Duration::from_secs(8), prompt_intact);
+    gnu.read_until(Duration::from_secs(6), prompt_intact)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_intact)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {

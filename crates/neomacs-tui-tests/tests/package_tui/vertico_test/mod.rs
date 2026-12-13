@@ -118,15 +118,19 @@ fn vertico_real_minibuffer_candidates_and_selection_match_gnu_grid() {
 
     pair.send_keys_both("C-x b");
     for session in [&mut pair.gnu, &mut pair.neo] {
-        session.read_until(Duration::from_secs(8), |grid| {
-            grid.iter().any(|row| row.contains("Switch to buffer"))
-        });
+        session
+            .read_until(Duration::from_secs(8), |grid| {
+                grid.iter().any(|row| row.contains("Switch to buffer"))
+            })
+            .require();
     }
     pair.send_both(b"project-");
     for session in [&mut pair.gnu, &mut pair.neo] {
-        session.read_until(Duration::from_secs(8), |grid| {
-            candidate_rows(grid, "project-").len() >= 3
-        });
+        session
+            .read_until(Duration::from_secs(8), |grid| {
+                candidate_rows(grid, "project-").len() >= 3
+            })
+            .require();
     }
 
     let gnu_rows = candidate_rows(&pair.gnu.text_grid(), "project-");
@@ -147,9 +151,11 @@ fn vertico_real_minibuffer_candidates_and_selection_match_gnu_grid() {
     pair.send_both(b"beta");
     pair.send_key_both("RET");
     for session in [&mut pair.gnu, &mut pair.neo] {
-        session.read_until(Duration::from_secs(8), |grid| {
-            grid.iter().any(|row| row.contains("BETA BUFFER"))
-        });
+        session
+            .read_until(Duration::from_secs(8), |grid| {
+                grid.iter().any(|row| row.contains("BETA BUFFER"))
+            })
+            .require();
         assert!(
             session
                 .text_grid()

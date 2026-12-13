@@ -22,7 +22,8 @@ fn force_window_update_repaints_mutated_display_spec_like_gnu() {
     );
     wait_for_both(&mut gnu, &mut neo, Duration::from_secs(12), |grid| {
         grid.iter().any(|row| row.starts_with("  FORCED-BODY"))
-    });
+    })
+    .require();
     for (name, session) in [("GNU", &gnu), ("Neomacs", &neo)] {
         assert!(
             session
@@ -43,7 +44,8 @@ fn force_window_update_repaints_mutated_display_spec_like_gnu() {
     );
     wait_for_both(&mut gnu, &mut neo, Duration::from_secs(12), |grid| {
         grid.iter().any(|row| row.starts_with("      FORCED-BODY"))
-    });
+    })
+    .require();
     for (name, session) in [("GNU", &gnu), ("Neomacs", &neo)] {
         assert!(
             session

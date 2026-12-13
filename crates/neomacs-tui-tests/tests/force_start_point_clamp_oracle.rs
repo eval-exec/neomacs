@@ -67,9 +67,11 @@ fn run_force_start_case(
         "RC1-ORACLE-READY",
         TuiTerminalConfig::new("xterm-256color", 24, 80),
     );
-    session.read_until_screen(Duration::from_secs(30), |_lines, screen| {
-        screen.contents().contains("RC1-ORACLE-READY")
-    });
+    session
+        .read_until_screen(Duration::from_secs(30), |_lines, screen| {
+            screen.contents().contains("RC1-ORACLE-READY")
+        })
+        .require();
     // Capture rows 0..22 (header + body; exclude mode-line row 22 and echo row 23)
     // as a full cell snapshot plus cursor position.
     let snap = RawTerminalSnapshot::capture_rows(session.screen(), 0..22);

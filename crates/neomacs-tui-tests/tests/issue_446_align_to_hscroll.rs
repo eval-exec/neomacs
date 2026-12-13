@@ -106,8 +106,8 @@ fn boot_align_fixture() -> (TuiSession, TuiSession, TuiTempFile) {
 
 /// Wait for `predicate` on both editors, then drain the frame it paints.
 fn step(gnu: &mut TuiSession, neo: &mut TuiSession, predicate: impl Fn(&[String]) -> bool + Copy) {
-    gnu.read_until(Duration::from_secs(8), predicate);
-    neo.read_until(Duration::from_secs(12), predicate);
+    gnu.read_until(Duration::from_secs(8), predicate).require();
+    neo.read_until(Duration::from_secs(12), predicate).require();
     read_both(gnu, neo, Duration::from_millis(500));
 }
 
@@ -123,7 +123,7 @@ fn open_align_fixture() -> (TuiSession, TuiSession, TuiTempFile) {
         grid.last()
             .is_some_and(|row| row.contains("Switch to buffer"))
     };
-    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(8), prompt);
+    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(8), prompt).require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
     for session in [&mut gnu, &mut neo] {
         session.send(b"*align-test*");

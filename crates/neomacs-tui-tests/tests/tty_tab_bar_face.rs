@@ -25,7 +25,8 @@ fn eval_and_wait_message(gnu: &mut TuiSession, neo: &mut TuiSession, form: &str,
     eval_expression(gnu, neo, &expr);
     wait_for_both(gnu, neo, WAIT_CAP, |grid| {
         grid.last().is_some_and(|row| row.contains(marker))
-    });
+    })
+    .require();
     assert!(
         gnu.text_grid()
             .last()

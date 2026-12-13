@@ -9,7 +9,9 @@
 use crate::support;
 use neomacs_tui_tests::*;
 use std::time::Duration;
-use support::{assert_pair_exact_display, boot_pair, eval_expression, read_both, send_both};
+use support::{
+    assert_pair_exact_display, boot_pair, eval_expression, read_both, require_both, send_both,
+};
 
 /// Elisp helper loaded via `-l` at boot. Defines `cf--make-child` for
 /// concise child-frame creation in tests.
@@ -137,7 +139,12 @@ fn child_frame_displays_buffer() {
         (select-frame (frame-parent cf))
         cf)"#;
     eval_expression(&mut gnu, &mut neo, expr);
-    read_both(&mut gnu, &mut neo, Duration::from_secs(3));
+    require_both(&mut gnu, &mut neo, Duration::from_secs(8), |grid| {
+        grid.get(3..7).is_some_and(|rows| {
+            rows.iter()
+                .any(|row| row.contains("Hello from child frame!"))
+        })
+    });
 
     // GNU: the child frame region (rows 3-7) should contain our text.
     assert_region_contains(&gnu, 3, 7, "Hello from child frame!");
@@ -202,7 +209,12 @@ fn display_buffer_in_child_frame() {
           (sit-for 0)
           (select-frame (frame-parent cf))))"#;
     eval_expression(&mut gnu, &mut neo, expr);
-    read_both(&mut gnu, &mut neo, Duration::from_secs(3));
+    require_both(&mut gnu, &mut neo, Duration::from_secs(8), |grid| {
+        grid.get(2..8).is_some_and(|rows| {
+            rows.iter()
+                .any(|row| row.contains("Displayed in child frame"))
+        })
+    });
 
     // GNU: the child frame area (rows ~2-7) should show our text.
     assert_region_contains(&gnu, 2, 8, "Displayed in child frame");
@@ -223,7 +235,9 @@ fn minibuffer_child_frame() {
 
     // Use M-x forward-line RET — the minibuffer should work.
     send_both(&mut gnu, &mut neo, "M-x");
-    read_both(&mut gnu, &mut neo, Duration::from_secs(2));
+    require_both(&mut gnu, &mut neo, Duration::from_secs(8), |grid| {
+        grid.last().is_some_and(|row| row.contains("M-x"))
+    });
     gnu.send(b"forward-line");
     neo.send(b"forward-line");
     send_both(&mut gnu, &mut neo, "RET");
@@ -309,7 +323,10 @@ fn make_frame_invisible_hides_tty_child_frame_and_restores_parent_pixels() {
 
     let setup = r#"(progn (switch-to-buffer "*scratch*") (erase-buffer) (dotimes (i 10) (insert (format "PARENT-HIDE-L%d\n" (1+ i)))) (goto-char (point-min)) (setq cf--last-child (cf--make-child '(width . 30) '(height . 4) '(left . 5) '(top . 2))) (select-frame cf--last-child) (switch-to-buffer (get-buffer-create "*cf-hide-child*")) (erase-buffer) (insert "CHILD-HIDE-VISIBLE\n") (sit-for 0) (select-frame (frame-parent cf--last-child)) (message "CHILD:%S" (frame-visible-p cf--last-child)))"#;
     eval_expression(&mut gnu, &mut neo, setup);
-    read_both(&mut gnu, &mut neo, Duration::from_secs(3));
+    require_both(&mut gnu, &mut neo, Duration::from_secs(8), |grid| {
+        grid.get(2..7)
+            .is_some_and(|rows| rows.iter().any(|row| row.contains("CHILD-HIDE-VISIBLE")))
+    });
 
     assert_region_contains(&gnu, 2, 7, "CHILD-HIDE-VISIBLE");
     assert_region_contains(&neo, 2, 7, "CHILD-HIDE-VISIBLE");
@@ -417,7 +434,10 @@ fn child_frame_move_right() {
         (select-frame (frame-parent cf))
         cf)"#;
     eval_expression(&mut gnu, &mut neo, make_expr);
-    read_both(&mut gnu, &mut neo, Duration::from_secs(3));
+    require_both(&mut gnu, &mut neo, Duration::from_secs(8), |grid| {
+        grid.get(3..7)
+            .is_some_and(|rows| rows.iter().any(|row| row.contains("MOVE-RIGHT-TEST")))
+    });
 
     // Verify initial position is visible in default area.
     assert_region_contains(&gnu, 3, 7, "MOVE-RIGHT-TEST");
@@ -462,7 +482,10 @@ fn child_frame_move_down() {
         (select-frame (frame-parent cf))
         cf)"#;
     eval_expression(&mut gnu, &mut neo, make_expr);
-    read_both(&mut gnu, &mut neo, Duration::from_secs(3));
+    require_both(&mut gnu, &mut neo, Duration::from_secs(8), |grid| {
+        grid.get(3..7)
+            .is_some_and(|rows| rows.iter().any(|row| row.contains("MOVE-DOWN-TEST")))
+    });
 
     assert_region_contains(&gnu, 3, 7, "MOVE-DOWN-TEST");
 
@@ -472,7 +495,10 @@ fn child_frame_move_down() {
         &mut neo,
         &format!("(set-frame-position {CF_FIND_EXPR} 5 13)"),
     );
-    read_both(&mut gnu, &mut neo, Duration::from_secs(3));
+    require_both(&mut gnu, &mut neo, Duration::from_secs(8), |grid| {
+        grid.get(13..17)
+            .is_some_and(|rows| rows.iter().any(|row| row.contains("MOVE-DOWN-TEST")))
+    });
 
     // Content should now appear in rows 13-16, not rows 3-6.
     assert_region_contains(&gnu, 13, 17, "MOVE-DOWN-TEST");
@@ -508,7 +534,10 @@ fn child_frame_move_multiple_steps() {
         (select-frame (frame-parent cf))
         cf)"#;
     eval_expression(&mut gnu, &mut neo, make_expr);
-    read_both(&mut gnu, &mut neo, Duration::from_secs(3));
+    require_both(&mut gnu, &mut neo, Duration::from_secs(8), |grid| {
+        grid.get(3..7)
+            .is_some_and(|rows| rows.iter().any(|row| row.contains("STEP-TEST")))
+    });
 
     assert_region_contains(&gnu, 3, 7, "STEP-TEST");
 
@@ -539,7 +568,10 @@ fn child_frame_move_multiple_steps() {
         &mut neo,
         &format!("(set-frame-position {CF_FIND_EXPR} 5 3)"),
     );
-    read_both(&mut gnu, &mut neo, Duration::from_secs(3));
+    require_both(&mut gnu, &mut neo, Duration::from_secs(8), |grid| {
+        grid.get(3..7)
+            .is_some_and(|rows| rows.iter().any(|row| row.contains("STEP-TEST")))
+    });
 
     // Content should be back at original position.
     assert_region_contains(&gnu, 3, 7, "STEP-TEST");
@@ -575,7 +607,10 @@ fn child_frame_move_after_resize() {
         (select-frame (frame-parent cf))
         cf)"#;
     eval_expression(&mut gnu, &mut neo, make_expr);
-    read_both(&mut gnu, &mut neo, Duration::from_secs(3));
+    require_both(&mut gnu, &mut neo, Duration::from_secs(8), |grid| {
+        grid.get(2..8)
+            .is_some_and(|rows| rows.iter().any(|row| row.contains("RESIZE-MOVE-TEST")))
+    });
 
     assert_region_contains(&gnu, 2, 8, "RESIZE-MOVE-TEST");
 
@@ -707,7 +742,10 @@ fn moved_and_resized_child_frame_matches_gnu_while_shown() {
         (select-frame (frame-parent cf))
         nil)"#;
     eval_expression(&mut gnu, &mut neo, make_expr);
-    read_both(&mut gnu, &mut neo, Duration::from_secs(3));
+    require_both(&mut gnu, &mut neo, Duration::from_secs(8), |grid| {
+        grid.get(3..7)
+            .is_some_and(|rows| rows.iter().any(|row| row.contains("SHOWN-CHILD-TEXT")))
+    });
     assert_region_contains(&gnu, 3, 7, "SHOWN-CHILD-TEXT");
     assert_same_text("child frame before the move", &gnu, &neo);
 
@@ -716,7 +754,10 @@ fn moved_and_resized_child_frame_matches_gnu_while_shown() {
         &mut neo,
         &format!("(set-frame-position {CF_FIND_EXPR} 5 13)"),
     );
-    read_both(&mut gnu, &mut neo, Duration::from_secs(3));
+    require_both(&mut gnu, &mut neo, Duration::from_secs(8), |grid| {
+        grid.get(13..17)
+            .is_some_and(|rows| rows.iter().any(|row| row.contains("SHOWN-CHILD-TEXT")))
+    });
     assert_region_contains(&gnu, 13, 17, "SHOWN-CHILD-TEXT");
     assert_same_text("child frame moved down", &gnu, &neo);
 

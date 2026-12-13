@@ -28,8 +28,8 @@ fn pair_on_fixture(fixture: &TuiTempFile, needle: &str) -> (TuiSession, TuiSessi
     let mut gnu = TuiSession::gnu_emacs(&arg);
     let mut neo = TuiSession::neomacs(&arg);
     let loaded = |rows: &[String]| rows.iter().any(|row| row.contains(needle));
-    gnu.read_until(Duration::from_secs(10), loaded);
-    neo.read_until(Duration::from_secs(15), loaded);
+    gnu.read_until(Duration::from_secs(10), loaded).require();
+    neo.read_until(Duration::from_secs(15), loaded).require();
     // Let the first full redisplay settle on both sides.
     gnu.read(Duration::from_secs(1));
     neo.read(Duration::from_secs(1));

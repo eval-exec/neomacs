@@ -215,9 +215,11 @@ fn selection_is_drawn(grid: &[String], screen: &vt100::Screen, prefix: &str) -> 
 /// updated: the indicator can repaint before the highlight moves, so a
 /// text-only wait is not enough for [`current_candidate`] to be unambiguous.
 pub(super) fn wait_for_drawn_selection(session: &mut TuiSession, prefix: &str, timeout: Duration) {
-    session.read_until_screen(timeout, |grid, screen| {
-        selection_is_drawn(grid, screen, prefix)
-    });
+    session
+        .read_until_screen(timeout, |grid, screen| {
+            selection_is_drawn(grid, screen, prefix)
+        })
+        .require();
     let grid = session.text_grid();
     assert!(
         selection_is_drawn(&grid, session.screen(), prefix),

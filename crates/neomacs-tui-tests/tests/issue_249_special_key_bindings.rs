@@ -23,7 +23,7 @@ fn disabled_command_declines_on_n_without_inserting_it() {
 
     send_both(&mut gnu, &mut neo, "ABC");
     let typed = |grid: &[String]| grid.iter().any(|row| row.contains("ABC"));
-    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(8), typed);
+    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(8), typed).require();
     for (label, session) in [("GNU", &gnu), ("Neomacs", &neo)] {
         assert!(
             typed(&session.text_grid()),
@@ -34,7 +34,7 @@ fn disabled_command_declines_on_n_without_inserting_it() {
 
     send_both(&mut gnu, &mut neo, "C-x C-l");
     let prompted = |grid: &[String]| grid.iter().any(|row| row.contains("Use this command?"));
-    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(8), prompted);
+    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(8), prompted).require();
     for (label, session) in [("GNU", &gnu), ("Neomacs", &neo)] {
         assert!(
             prompted(&session.text_grid()),
@@ -48,7 +48,7 @@ fn disabled_command_declines_on_n_without_inserting_it() {
         grid.iter().any(|row| row.contains("*scratch*"))
             && !grid.iter().any(|row| row.contains("Use this command?"))
     };
-    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(8), declined);
+    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(8), declined).require();
     for (label, session) in [("GNU", &gnu), ("Neomacs", &neo)] {
         assert!(
             declined(&session.text_grid()),
@@ -99,14 +99,14 @@ fn meta_down_moves_completions_point_to_the_first_candidate() {
 
     send_both(&mut gnu, &mut neo, "M-x find");
     let prompt = |grid: &[String]| grid.iter().any(|row| row.contains("M-x find"));
-    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(8), prompt);
+    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(8), prompt).require();
 
     send_both(&mut gnu, &mut neo, "TAB");
     let completions = |grid: &[String]| {
         grid.iter().any(|row| row.contains("*Completions*"))
             && grid.iter().any(|row| row.contains("find-grep"))
     };
-    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(8), completions);
+    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(8), completions).require();
     for (label, session) in [("GNU", &gnu), ("Neomacs", &neo)] {
         assert!(
             completions(&session.text_grid()),
@@ -124,7 +124,7 @@ fn meta_down_moves_completions_point_to_the_first_candidate() {
         grid.iter()
             .any(|row| row.contains("*Completions*") && row.contains("All L5"))
     };
-    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(8), first_candidate);
+    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(8), first_candidate).require();
     for (label, session) in [("GNU", &gnu), ("Neomacs", &neo)] {
         let grid = session.text_grid();
         assert!(

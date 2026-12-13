@@ -55,7 +55,8 @@ fn issue_941_folded_display_string_cursor_matches_gnu_tty() {
     wait_for_both(&mut gnu, &mut neo, Duration::from_secs(6), |grid| {
         grid.iter().any(|row| row.contains("*t-941-fold*"))
             && grid.iter().any(|row| row.contains(";; ** vterm..."))
-    });
+    })
+    .require();
     settle_both(&mut gnu, &mut neo);
     assert_pair_exact_display("941-fold-setup", &gnu, &neo);
 
@@ -78,7 +79,8 @@ fn issue_941_folded_display_string_cursor_matches_gnu_tty() {
     );
     wait_for_both(&mut gnu, &mut neo, Duration::from_secs(6), |grid| {
         grid.iter().any(|row| row.contains("(+ 1 2)"))
-    });
+    })
+    .require();
     settle_both(&mut gnu, &mut neo);
     assert_pair_exact_display("941-fold-body", &gnu, &neo);
 
@@ -101,7 +103,8 @@ fn issue_941_folded_display_string_cursor_matches_gnu_tty() {
     wait_for_both(&mut gnu, &mut neo, Duration::from_secs(6), |grid| {
         grid.iter().any(|row| row.contains("*t-941-nl*"))
             && grid.iter().any(|row| row.contains("hello  | | |"))
-    });
+    })
+    .require();
     settle_both(&mut gnu, &mut neo);
     assert_pair_exact_display("941-plain-disp-nl-setup", &gnu, &neo);
 
@@ -125,7 +128,8 @@ fn issue_941_folded_display_string_cursor_matches_gnu_tty() {
     wait_for_both(&mut gnu, &mut neo, Duration::from_secs(6), |grid| {
         grid.iter().any(|row| row.contains("*t-941-ovb*"))
             && grid.iter().any(|row| row.contains("PRE"))
-    });
+    })
+    .require();
     settle_both(&mut gnu, &mut neo);
     assert_pair_exact_display("941-ov-before-setup", &gnu, &neo);
 
@@ -149,7 +153,8 @@ fn issue_941_folded_display_string_cursor_matches_gnu_tty() {
     wait_for_both(&mut gnu, &mut neo, Duration::from_secs(6), |grid| {
         grid.iter().any(|row| row.contains("*t-941-ova*"))
             && grid.iter().any(|row| row.contains("helloPOST"))
-    });
+    })
+    .require();
     settle_both(&mut gnu, &mut neo);
     assert_pair_exact_display("941-ov-after-setup", &gnu, &neo);
 

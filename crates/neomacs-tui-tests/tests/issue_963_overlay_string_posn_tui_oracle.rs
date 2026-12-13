@@ -133,7 +133,8 @@ fn issue_963_overlay_string_posn_and_keymap_match_gnu_on_tui() {
     );
     wait_for_both(&mut gnu, &mut neo, Duration::from_secs(5), |grid| {
         grid.iter().filter(|row| row.starts_with(PREFIX)).count() == 18
-    });
+    })
+    .require();
     let collect = |session: &TuiSession| {
         session
             .text_grid()

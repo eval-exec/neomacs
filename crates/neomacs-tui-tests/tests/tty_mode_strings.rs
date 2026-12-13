@@ -238,7 +238,7 @@ fn spawn_editor_with(
                 .iter()
                 .any(|row| row.contains("This buffer is for text that is not saved"))
     };
-    session.read_until(Duration::from_secs(20), ready);
+    session.read_until(Duration::from_secs(20), ready).require();
     assert!(
         ready(&session.text_grid()),
         "{label}: editor did not reach *scratch*:\n{}",
@@ -871,7 +871,9 @@ fn check_cannot_suspend_real_subshell_survives_sigint(program: &Path, label: &st
     // minibuffer exit, because the subshell owns the terminal until it exits.
     session.send_key("M-:");
     let prompt_ready = |grid: &[String]| grid.last().is_some_and(|row| row.contains("Eval:"));
-    session.read_until(Duration::from_secs(8), prompt_ready);
+    session
+        .read_until(Duration::from_secs(8), prompt_ready)
+        .require();
     session.read(Duration::from_millis(200));
     session.paste("(let ((cannot-suspend t)) (suspend-emacs))");
     session.send_key("RET");

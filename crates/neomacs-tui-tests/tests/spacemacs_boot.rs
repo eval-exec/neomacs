@@ -71,7 +71,7 @@ fn spacemacs_boot_reaches_home_buffer_in_both_editors() {
             .any(|row| row.contains("SPC") && row.contains("Find File"))
             || grid.iter().any(|row| row.contains("spacemacs"))
     };
-    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(90), home_visible);
+    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(90), home_visible).require();
 
     // Settle past deferred startup before comparing or touching input.
     read_both(&mut gnu, &mut neo, Duration::from_secs(4));
@@ -139,14 +139,16 @@ fn spacemacs_paste_into_eval_minibuffer_evaluates_in_both_editors() {
             .any(|row| row.contains("SPC") && row.contains("Find File"))
             || grid.iter().any(|row| row.contains("spacemacs"))
     };
-    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(90), home_visible);
+    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(90), home_visible).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(4));
     read_both(&mut gnu, &mut neo, Duration::from_secs(2));
 
     send_both(&mut gnu, &mut neo, "M-:");
     let eval_prompt = |grid: &[String]| grid.iter().any(|row| row.contains("Eval:"));
-    gnu.read_until(Duration::from_secs(6), eval_prompt);
-    neo.read_until(Duration::from_secs(8), eval_prompt);
+    gnu.read_until(Duration::from_secs(6), eval_prompt)
+        .require();
+    neo.read_until(Duration::from_secs(8), eval_prompt)
+        .require();
 
     let expression = "(setq spacemacs-paste-probe 42)";
     gnu.paste(expression);
@@ -154,8 +156,10 @@ fn spacemacs_paste_into_eval_minibuffer_evaluates_in_both_editors() {
     send_both(&mut gnu, &mut neo, "RET");
 
     let minibuffer_closed = |grid: &[String]| !grid.iter().any(|row| row.contains("Eval:"));
-    gnu.read_until(Duration::from_secs(6), minibuffer_closed);
-    neo.read_until(Duration::from_secs(8), minibuffer_closed);
+    gnu.read_until(Duration::from_secs(6), minibuffer_closed)
+        .require();
+    neo.read_until(Duration::from_secs(8), minibuffer_closed)
+        .require();
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
         let grid = session.text_grid();

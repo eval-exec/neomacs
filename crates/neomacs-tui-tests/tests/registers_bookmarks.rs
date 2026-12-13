@@ -19,8 +19,10 @@ fn copy_to_register_and_insert_register_via_cx_r_s_i() {
 
     send_both(&mut gnu, &mut neo, "C-SPC C-e C-x r s");
     let copy_prompt = |grid: &[String]| grid.iter().any(|row| row.contains("Copy to register:"));
-    gnu.read_until(Duration::from_secs(6), copy_prompt);
-    neo.read_until(Duration::from_secs(8), copy_prompt);
+    gnu.read_until(Duration::from_secs(6), copy_prompt)
+        .require();
+    neo.read_until(Duration::from_secs(8), copy_prompt)
+        .require();
     for session in [&mut gnu, &mut neo] {
         session.send(b"a");
     }
@@ -28,8 +30,10 @@ fn copy_to_register_and_insert_register_via_cx_r_s_i() {
 
     send_both(&mut gnu, &mut neo, "M-> C-x r i");
     let insert_prompt = |grid: &[String]| grid.iter().any(|row| row.contains("Insert register:"));
-    gnu.read_until(Duration::from_secs(6), insert_prompt);
-    neo.read_until(Duration::from_secs(8), insert_prompt);
+    gnu.read_until(Duration::from_secs(6), insert_prompt)
+        .require();
+    neo.read_until(Duration::from_secs(8), insert_prompt)
+        .require();
     for session in [&mut gnu, &mut neo] {
         session.send(b"a");
     }
@@ -42,8 +46,8 @@ fn copy_to_register_and_insert_register_via_cx_r_s_i() {
                 .count()
                 >= 2
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display(
@@ -70,8 +74,8 @@ fn kill_and_yank_rectangle_via_cx_r_k_y() {
             && grid.iter().any(|row| row.contains("bbyy"))
             && grid.iter().any(|row| row.contains("cczz"))
     };
-    gnu.read_until(Duration::from_secs(6), killed);
-    neo.read_until(Duration::from_secs(8), killed);
+    gnu.read_until(Duration::from_secs(6), killed).require();
+    neo.read_until(Duration::from_secs(8), killed).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
     assert_pair_exact_display("kill_and_yank_rectangle_via_cx_r_k_y/kill", &gnu, &neo);
 
@@ -81,8 +85,8 @@ fn kill_and_yank_rectangle_via_cx_r_k_y() {
             && grid.iter().any(|row| row.contains("bb22yy"))
             && grid.iter().any(|row| row.contains("cc33zz"))
     };
-    gnu.read_until(Duration::from_secs(6), yanked);
-    neo.read_until(Duration::from_secs(8), yanked);
+    gnu.read_until(Duration::from_secs(6), yanked).require();
+    neo.read_until(Duration::from_secs(8), yanked).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display("kill_and_yank_rectangle_via_cx_r_k_y/yank", &gnu, &neo);
@@ -108,8 +112,8 @@ fn copy_rectangle_as_kill_then_yank_via_cx_r_mw_y() {
             && grid.iter().any(|row| row.contains("bb2211yy"))
             && grid.iter().any(|row| row.contains("--  22"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display("copy_rectangle_as_kill_then_yank_via_cx_r_mw_y", &gnu, &neo);
@@ -140,8 +144,8 @@ fn open_rectangle_via_cx_r_o_shifts_text_right() {
             && grid.iter().any(|row| row.contains("cd  34"))
             && grid.iter().any(|row| row.contains("ef  56"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display("open_rectangle_via_cx_r_o_shifts_text_right", &gnu, &neo);
@@ -172,8 +176,8 @@ fn clear_rectangle_via_cx_r_c_blanks_selected_columns() {
             && grid.iter().any(|row| row.contains("cd  zz"))
             && grid.iter().any(|row| row.contains("ef  zz"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display(
@@ -208,8 +212,8 @@ fn delete_rectangle_via_cx_r_d_shifts_suffix_left() {
             && grid.iter().any(|row| row.contains("cdzz"))
             && grid.iter().any(|row| row.contains("efzz"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display("delete_rectangle_via_cx_r_d_shifts_suffix_left", &gnu, &neo);
@@ -241,8 +245,8 @@ fn delete_whitespace_rectangle_via_mx_closes_gaps_from_column() {
             && grid.iter().any(|row| row.contains("bbyy"))
             && grid.iter().any(|row| row.contains("cczz"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display(
@@ -272,8 +276,10 @@ fn string_rectangle_via_cx_r_t_replaces_columns() {
 
     send_both(&mut gnu, &mut neo, "C-SPC C-n C-f C-f C-f C-f C-x r t");
     let prompt_ready = |grid: &[String]| grid.iter().any(|row| row.contains("String rectangle"));
-    gnu.read_until(Duration::from_secs(8), prompt_ready);
-    neo.read_until(Duration::from_secs(10), prompt_ready);
+    gnu.read_until(Duration::from_secs(8), prompt_ready)
+        .require();
+    neo.read_until(Duration::from_secs(10), prompt_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
 
     for session in [&mut gnu, &mut neo] {
@@ -288,8 +294,8 @@ fn string_rectangle_via_cx_r_t_replaces_columns() {
             && !grid.iter().any(|row| row.contains("abcd 1"))
             && !grid.iter().any(|row| row.contains("efgh 2"))
     };
-    gnu.read_until(Duration::from_secs(8), ready);
-    neo.read_until(Duration::from_secs(10), ready);
+    gnu.read_until(Duration::from_secs(8), ready).require();
+    neo.read_until(Duration::from_secs(10), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display("string_rectangle_via_cx_r_t_replaces_columns", &gnu, &neo);
@@ -313,8 +319,8 @@ fn rectangle_number_lines_via_cx_r_n_numbers_selected_lines() {
             && grid.iter().any(|row| row.contains("2 banana"))
             && grid.iter().any(|row| row.contains("3 cherry"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display(
@@ -348,8 +354,10 @@ fn point_to_register_and_jump_to_register_via_cx_r_spc_j() {
 
     send_both(&mut gnu, &mut neo, "C-x r SPC");
     let point_prompt = |grid: &[String]| grid.iter().any(|row| row.contains("Point to register:"));
-    gnu.read_until(Duration::from_secs(6), point_prompt);
-    neo.read_until(Duration::from_secs(8), point_prompt);
+    gnu.read_until(Duration::from_secs(6), point_prompt)
+        .require();
+    neo.read_until(Duration::from_secs(8), point_prompt)
+        .require();
     for session in [&mut gnu, &mut neo] {
         session.send(b"a");
     }
@@ -357,21 +365,23 @@ fn point_to_register_and_jump_to_register_via_cx_r_spc_j() {
 
     send_both(&mut gnu, &mut neo, "M->");
     let at_end = |grid: &[String]| grid.iter().any(|row| row.contains("register jump line 70"));
-    gnu.read_until(Duration::from_secs(6), at_end);
-    neo.read_until(Duration::from_secs(8), at_end);
+    gnu.read_until(Duration::from_secs(6), at_end).require();
+    neo.read_until(Duration::from_secs(8), at_end).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     send_both(&mut gnu, &mut neo, "C-x r j");
     let jump_prompt = |grid: &[String]| grid.iter().any(|row| row.contains("Jump to register:"));
-    gnu.read_until(Duration::from_secs(6), jump_prompt);
-    neo.read_until(Duration::from_secs(8), jump_prompt);
+    gnu.read_until(Duration::from_secs(6), jump_prompt)
+        .require();
+    neo.read_until(Duration::from_secs(8), jump_prompt)
+        .require();
     for session in [&mut gnu, &mut neo] {
         session.send(b"a");
     }
 
     let at_start = |grid: &[String]| grid.iter().any(|row| row.contains("register jump line 01"));
-    gnu.read_until(Duration::from_secs(6), at_start);
-    neo.read_until(Duration::from_secs(8), at_start);
+    gnu.read_until(Duration::from_secs(6), at_start).require();
+    neo.read_until(Duration::from_secs(8), at_start).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display(
@@ -386,19 +396,25 @@ fn view_register_via_mx_displays_saved_text() {
     let (mut gnu, mut neo) = boot_pair("");
 
     send_both(&mut gnu, &mut neo, "M-:");
-    read_both(&mut gnu, &mut neo, Duration::from_secs(1));
+    require_both(&mut gnu, &mut neo, Duration::from_secs(8), |grid| {
+        grid.last().is_some_and(|row| row.contains("Eval:"))
+    });
     for session in [&mut gnu, &mut neo] {
         session.send(br#"(progn (set-register ?a "registered text") (message "register ready"))"#);
     }
     send_both(&mut gnu, &mut neo, "RET");
     let setup_ready = |grid: &[String]| grid.iter().any(|row| row.contains("register ready"));
-    gnu.read_until(Duration::from_secs(6), setup_ready);
-    neo.read_until(Duration::from_secs(8), setup_ready);
+    gnu.read_until(Duration::from_secs(6), setup_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), setup_ready)
+        .require();
 
     invoke_mx_command(&mut gnu, &mut neo, "view-register");
     let view_prompt = |grid: &[String]| grid.iter().any(|row| row.contains("View register:"));
-    gnu.read_until(Duration::from_secs(6), view_prompt);
-    neo.read_until(Duration::from_secs(8), view_prompt);
+    gnu.read_until(Duration::from_secs(6), view_prompt)
+        .require();
+    neo.read_until(Duration::from_secs(8), view_prompt)
+        .require();
     for session in [&mut gnu, &mut neo] {
         session.send(b"a");
     }
@@ -408,8 +424,10 @@ fn view_register_via_mx_displays_saved_text() {
             && grid.iter().any(|row| row.contains("Register a contains"))
             && grid.iter().any(|row| row.contains("registered text"))
     };
-    gnu.read_until(Duration::from_secs(8), output_ready);
-    neo.read_until(Duration::from_secs(12), output_ready);
+    gnu.read_until(Duration::from_secs(8), output_ready)
+        .require();
+    neo.read_until(Duration::from_secs(12), output_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display("view_register_via_mx_displays_saved_text", &gnu, &neo);
@@ -420,14 +438,18 @@ fn list_registers_via_mx_displays_nonempty_register() {
     let (mut gnu, mut neo) = boot_pair("");
 
     send_both(&mut gnu, &mut neo, "M-:");
-    read_both(&mut gnu, &mut neo, Duration::from_secs(1));
+    require_both(&mut gnu, &mut neo, Duration::from_secs(8), |grid| {
+        grid.last().is_some_and(|row| row.contains("Eval:"))
+    });
     for session in [&mut gnu, &mut neo] {
         session.send(br#"(progn (set-register ?b "listed text") (message "register list ready"))"#);
     }
     send_both(&mut gnu, &mut neo, "RET");
     let setup_ready = |grid: &[String]| grid.iter().any(|row| row.contains("register list ready"));
-    gnu.read_until(Duration::from_secs(6), setup_ready);
-    neo.read_until(Duration::from_secs(8), setup_ready);
+    gnu.read_until(Duration::from_secs(6), setup_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), setup_ready)
+        .require();
 
     invoke_mx_command(&mut gnu, &mut neo, "list-registers");
 
@@ -436,8 +458,10 @@ fn list_registers_via_mx_displays_nonempty_register() {
             && grid.iter().any(|row| row.contains("Register b contains"))
             && grid.iter().any(|row| row.contains("listed text"))
     };
-    gnu.read_until(Duration::from_secs(8), output_ready);
-    neo.read_until(Duration::from_secs(12), output_ready);
+    gnu.read_until(Duration::from_secs(8), output_ready)
+        .require();
+    neo.read_until(Duration::from_secs(12), output_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display(
@@ -455,8 +479,10 @@ fn number_to_register_and_increment_register_via_cx_r_n_plus() {
     send_both(&mut gnu, &mut neo, "C-x r n");
     let number_prompt =
         |grid: &[String]| grid.iter().any(|row| row.contains("Number to register:"));
-    gnu.read_until(Duration::from_secs(6), number_prompt);
-    neo.read_until(Duration::from_secs(8), number_prompt);
+    gnu.read_until(Duration::from_secs(6), number_prompt)
+        .require();
+    neo.read_until(Duration::from_secs(8), number_prompt)
+        .require();
     for session in [&mut gnu, &mut neo] {
         session.send(b"n");
     }
@@ -465,8 +491,10 @@ fn number_to_register_and_increment_register_via_cx_r_n_plus() {
     send_both(&mut gnu, &mut neo, "C-u 5 C-x r +");
     let increment_prompt =
         |grid: &[String]| grid.iter().any(|row| row.contains("Increment register:"));
-    gnu.read_until(Duration::from_secs(6), increment_prompt);
-    neo.read_until(Duration::from_secs(8), increment_prompt);
+    gnu.read_until(Duration::from_secs(6), increment_prompt)
+        .require();
+    neo.read_until(Duration::from_secs(8), increment_prompt)
+        .require();
     for session in [&mut gnu, &mut neo] {
         session.send(b"n");
     }
@@ -474,8 +502,10 @@ fn number_to_register_and_increment_register_via_cx_r_n_plus() {
 
     invoke_mx_command(&mut gnu, &mut neo, "view-register");
     let view_prompt = |grid: &[String]| grid.iter().any(|row| row.contains("View register:"));
-    gnu.read_until(Duration::from_secs(6), view_prompt);
-    neo.read_until(Duration::from_secs(8), view_prompt);
+    gnu.read_until(Duration::from_secs(6), view_prompt)
+        .require();
+    neo.read_until(Duration::from_secs(8), view_prompt)
+        .require();
     for session in [&mut gnu, &mut neo] {
         session.send(b"n");
     }
@@ -486,8 +516,10 @@ fn number_to_register_and_increment_register_via_cx_r_n_plus() {
                 .iter()
                 .any(|row| row.contains("Register n contains 12"))
     };
-    gnu.read_until(Duration::from_secs(8), output_ready);
-    neo.read_until(Duration::from_secs(12), output_ready);
+    gnu.read_until(Duration::from_secs(8), output_ready)
+        .require();
+    neo.read_until(Duration::from_secs(12), output_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display(
@@ -512,8 +544,10 @@ fn append_and_prepend_to_register_then_insert_via_mx() {
     invoke_mx_command(&mut gnu, &mut neo, "append-to-register");
     let append_prompt =
         |grid: &[String]| grid.iter().any(|row| row.contains("Append to register:"));
-    gnu.read_until(Duration::from_secs(6), append_prompt);
-    neo.read_until(Duration::from_secs(8), append_prompt);
+    gnu.read_until(Duration::from_secs(6), append_prompt)
+        .require();
+    neo.read_until(Duration::from_secs(8), append_prompt)
+        .require();
     for session in [&mut gnu, &mut neo] {
         session.send(b"r");
     }
@@ -523,8 +557,10 @@ fn append_and_prepend_to_register_then_insert_via_mx() {
     invoke_mx_command(&mut gnu, &mut neo, "prepend-to-register");
     let prepend_prompt =
         |grid: &[String]| grid.iter().any(|row| row.contains("Prepend to register:"));
-    gnu.read_until(Duration::from_secs(6), prepend_prompt);
-    neo.read_until(Duration::from_secs(8), prepend_prompt);
+    gnu.read_until(Duration::from_secs(6), prepend_prompt)
+        .require();
+    neo.read_until(Duration::from_secs(8), prepend_prompt)
+        .require();
     for session in [&mut gnu, &mut neo] {
         session.send(b"r");
     }
@@ -532,8 +568,10 @@ fn append_and_prepend_to_register_then_insert_via_mx() {
 
     send_both(&mut gnu, &mut neo, "M-> RET C-x r i");
     let insert_prompt = |grid: &[String]| grid.iter().any(|row| row.contains("Insert register:"));
-    gnu.read_until(Duration::from_secs(6), insert_prompt);
-    neo.read_until(Duration::from_secs(8), insert_prompt);
+    gnu.read_until(Duration::from_secs(6), insert_prompt)
+        .require();
+    neo.read_until(Duration::from_secs(8), insert_prompt)
+        .require();
     for session in [&mut gnu, &mut neo] {
         session.send(b"r");
     }
@@ -542,8 +580,8 @@ fn append_and_prepend_to_register_then_insert_via_mx() {
         grid.iter().any(|row| row.contains("endmiddle"))
             && grid.iter().filter(|row| row.contains("middle")).count() >= 2
     };
-    gnu.read_until(Duration::from_secs(8), ready);
-    neo.read_until(Duration::from_secs(12), ready);
+    gnu.read_until(Duration::from_secs(8), ready).require();
+    neo.read_until(Duration::from_secs(12), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display(
@@ -566,8 +604,9 @@ fn bookmark_set_and_jump_via_cx_r_m_b() {
 
     send_both(&mut gnu, &mut neo, "C-n C-x r m");
     let set_prompt = |grid: &[String]| grid.iter().any(|row| row.contains("Set bookmark named"));
-    gnu.read_until(Duration::from_secs(8), set_prompt);
-    neo.read_until(Duration::from_secs(10), set_prompt);
+    gnu.read_until(Duration::from_secs(8), set_prompt).require();
+    neo.read_until(Duration::from_secs(10), set_prompt)
+        .require();
     assert!(
         set_prompt(&gnu.text_grid()),
         "GNU should prompt to set bookmark"
@@ -598,8 +637,10 @@ fn bookmark_set_and_jump_via_cx_r_m_b() {
 
     send_both(&mut gnu, &mut neo, "M-< C-x r b");
     let jump_prompt = |grid: &[String]| grid.iter().any(|row| row.contains("Jump to bookmark"));
-    gnu.read_until(Duration::from_secs(8), jump_prompt);
-    neo.read_until(Duration::from_secs(10), jump_prompt);
+    gnu.read_until(Duration::from_secs(8), jump_prompt)
+        .require();
+    neo.read_until(Duration::from_secs(10), jump_prompt)
+        .require();
     let gnu_grid = gnu.text_grid();
     let neo_grid = neo.text_grid();
     assert!(
@@ -626,8 +667,8 @@ fn bookmark_set_and_jump_via_cx_r_m_b() {
             && grid.iter().any(|row| row.contains("Xbeta line"))
             && grid.iter().any(|row| row.contains("gamma line"))
     };
-    gnu.read_until(Duration::from_secs(8), ready);
-    neo.read_until(Duration::from_secs(10), ready);
+    gnu.read_until(Duration::from_secs(8), ready).require();
+    neo.read_until(Duration::from_secs(10), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display("bookmark_set_and_jump_via_cx_r_m_b", &gnu, &neo);
@@ -646,8 +687,9 @@ fn bookmark_list_via_cx_r_l_shows_saved_bookmark() {
 
     send_both(&mut gnu, &mut neo, "C-n C-x r m");
     let set_prompt = |grid: &[String]| grid.iter().any(|row| row.contains("Set bookmark named"));
-    gnu.read_until(Duration::from_secs(8), set_prompt);
-    neo.read_until(Duration::from_secs(10), set_prompt);
+    gnu.read_until(Duration::from_secs(8), set_prompt).require();
+    neo.read_until(Duration::from_secs(10), set_prompt)
+        .require();
     for session in [&mut gnu, &mut neo] {
         session.send(b"list-spot");
     }
@@ -661,8 +703,9 @@ fn bookmark_list_via_cx_r_l_shows_saved_bookmark() {
             && grid.iter().any(|row| row.contains("list-spot"))
             && grid.iter().any(|row| row.contains("bookmark-list.txt"))
     };
-    gnu.read_until(Duration::from_secs(8), list_ready);
-    neo.read_until(Duration::from_secs(10), list_ready);
+    gnu.read_until(Duration::from_secs(8), list_ready).require();
+    neo.read_until(Duration::from_secs(10), list_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     if !list_ready(&gnu.text_grid()) || !list_ready(&neo.text_grid()) {
@@ -694,8 +737,10 @@ fn bookmark_list_via_cx_r_l_shows_saved_bookmark() {
         grid.iter().any(|row| row.contains("bookmark-list.txt"))
             && grid.iter().any(|row| row.contains("beta line"))
     };
-    gnu.read_until(Duration::from_secs(6), source_ready);
-    neo.read_until(Duration::from_secs(8), source_ready);
+    gnu.read_until(Duration::from_secs(6), source_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), source_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
     assert_pair_exact_display(
         "bookmark_list_via_cx_r_l_shows_saved_bookmark/quit",
@@ -728,8 +773,9 @@ fn bookmark_rename_and_delete_via_mx_updates_bookmark_list() {
 
     send_both(&mut gnu, &mut neo, "C-n C-x r m");
     let set_prompt = |grid: &[String]| grid.iter().any(|row| row.contains("Set bookmark named"));
-    gnu.read_until(Duration::from_secs(8), set_prompt);
-    neo.read_until(Duration::from_secs(10), set_prompt);
+    gnu.read_until(Duration::from_secs(8), set_prompt).require();
+    neo.read_until(Duration::from_secs(10), set_prompt)
+        .require();
     for session in [&mut gnu, &mut neo] {
         session.send(b"old-bookmark");
     }
@@ -739,8 +785,10 @@ fn bookmark_rename_and_delete_via_mx_updates_bookmark_list() {
     invoke_mx_command(&mut gnu, &mut neo, "bookmark-rename");
     let old_name_prompt =
         |grid: &[String]| grid.iter().any(|row| row.contains("Old bookmark name"));
-    gnu.read_until(Duration::from_secs(8), old_name_prompt);
-    neo.read_until(Duration::from_secs(10), old_name_prompt);
+    gnu.read_until(Duration::from_secs(8), old_name_prompt)
+        .require();
+    neo.read_until(Duration::from_secs(10), old_name_prompt)
+        .require();
     assert!(
         old_name_prompt(&gnu.text_grid()),
         "GNU should prompt for old bookmark name:\n{}",
@@ -760,8 +808,10 @@ fn bookmark_rename_and_delete_via_mx_updates_bookmark_list() {
         grid.iter()
             .any(|row| row.contains("Rename") && row.contains("old-bookmark"))
     };
-    gnu.read_until(Duration::from_secs(8), new_name_prompt);
-    neo.read_until(Duration::from_secs(10), new_name_prompt);
+    gnu.read_until(Duration::from_secs(8), new_name_prompt)
+        .require();
+    neo.read_until(Duration::from_secs(10), new_name_prompt)
+        .require();
     assert!(
         new_name_prompt(&gnu.text_grid()),
         "GNU should prompt for new bookmark name:\n{}",
@@ -784,8 +834,10 @@ fn bookmark_rename_and_delete_via_mx_updates_bookmark_list() {
             && grid.iter().any(|row| row.contains("new-bookmark"))
             && !grid.iter().any(|row| row.contains("old-bookmark"))
     };
-    gnu.read_until(Duration::from_secs(8), renamed_list_ready);
-    neo.read_until(Duration::from_secs(10), renamed_list_ready);
+    gnu.read_until(Duration::from_secs(8), renamed_list_ready)
+        .require();
+    neo.read_until(Duration::from_secs(10), renamed_list_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
     assert_pair_exact_display(
         "bookmark_rename_and_delete_via_mx_updates_bookmark_list/renamed",
@@ -799,14 +851,18 @@ fn bookmark_rename_and_delete_via_mx_updates_bookmark_list() {
             .any(|row| row.contains("bookmark-rename-delete.txt"))
             && grid.iter().any(|row| row.contains("beta line"))
     };
-    gnu.read_until(Duration::from_secs(6), source_ready);
-    neo.read_until(Duration::from_secs(8), source_ready);
+    gnu.read_until(Duration::from_secs(6), source_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), source_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     invoke_mx_command(&mut gnu, &mut neo, "bookmark-delete");
     let delete_prompt = |grid: &[String]| grid.iter().any(|row| row.contains("Delete bookmark"));
-    gnu.read_until(Duration::from_secs(8), delete_prompt);
-    neo.read_until(Duration::from_secs(10), delete_prompt);
+    gnu.read_until(Duration::from_secs(8), delete_prompt)
+        .require();
+    neo.read_until(Duration::from_secs(10), delete_prompt)
+        .require();
     assert!(
         delete_prompt(&gnu.text_grid()),
         "GNU should prompt to delete bookmark:\n{}",
@@ -826,8 +882,10 @@ fn bookmark_rename_and_delete_via_mx_updates_bookmark_list() {
     send_both(&mut gnu, &mut neo, "C-x r l");
     let deleted_list_ready =
         |grid: &[String]| grid.iter().any(|row| row.contains("*Bookmark List*"));
-    gnu.read_until(Duration::from_secs(8), deleted_list_ready);
-    neo.read_until(Duration::from_secs(10), deleted_list_ready);
+    gnu.read_until(Duration::from_secs(8), deleted_list_ready)
+        .require();
+    neo.read_until(Duration::from_secs(10), deleted_list_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -874,8 +932,10 @@ fn recentf_mode_tracks_opened_files_and_lists_them_via_mx() {
             && grid.iter().any(|row| row.contains("recentf-first.txt"))
             && grid.iter().any(|row| row.contains("recentf-second.txt"))
     };
-    gnu.read_until(Duration::from_secs(8), recentf_ready);
-    neo.read_until(Duration::from_secs(12), recentf_ready);
+    gnu.read_until(Duration::from_secs(8), recentf_ready)
+        .require();
+    neo.read_until(Duration::from_secs(12), recentf_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert!(

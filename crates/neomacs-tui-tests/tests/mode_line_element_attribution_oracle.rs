@@ -611,7 +611,9 @@ struct Observation {
 }
 
 fn wait_for_file(session: &mut TuiSession, path: &Path) {
-    session.read_until(Duration::from_secs(60), |_| path.exists());
+    session
+        .read_until(Duration::from_secs(60), |_| path.exists())
+        .require();
     assert!(
         path.exists(),
         "owned fixture did not reach {}: {:?}",
@@ -698,9 +700,11 @@ fn run_probe(
         assert!(!deadline.is_expired(), "bounded W100 deadline expired");
         session.send(if sequence % 2 == 1 { b"x" } else { b"\x7f" });
         let expected = format!("{sequence}\n");
-        session.read_until(Duration::from_secs(5), |_| {
-            std::fs::read_to_string(&ack).is_ok_and(|actual| actual == expected)
-        });
+        session
+            .read_until(Duration::from_secs(5), |_| {
+                std::fs::read_to_string(&ack).is_ok_and(|actual| actual == expected)
+            })
+            .require();
         assert_eq!(
             std::fs::read_to_string(&ack).ok().as_deref(),
             Some(expected.as_str()),

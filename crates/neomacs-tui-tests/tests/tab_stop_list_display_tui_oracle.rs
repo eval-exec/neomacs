@@ -39,7 +39,7 @@ fn assert_tab_case_matches_gnu(
         grid.last()
             .is_some_and(|row| row.trim() == expected.as_str())
     };
-    wait_for_both(gnu, neo, Duration::from_secs(10), completed);
+    wait_for_both(gnu, neo, Duration::from_secs(10), completed).require();
     // Drain any post-eval redraw burst until both screens stabilize, so
     // exact-display comparison never observes a half-flushed GNU or Neo frame.
     std::thread::scope(|scope| {

@@ -13,12 +13,13 @@ fn tab_completion_observes_a_buffer_local_case_policy() {
     );
     wait_for_both(&mut gnu, &mut neo, Duration::from_secs(8), |grid| {
         grid.iter().any(|row| row.contains("Case: "))
-    });
+    })
+    .require();
     gnu.send(b"*mes");
     neo.send(b"*mes");
     send_both(&mut gnu, &mut neo, "TAB");
     let completed = |grid: &[String]| grid.iter().any(|row| row.contains("Case: *Messages*"));
-    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(8), completed);
+    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(8), completed).require();
     for (label, session) in [("GNU", &gnu), ("Neomacs", &neo)] {
         let grid = session.text_grid();
         assert!(
@@ -32,7 +33,7 @@ fn tab_completion_observes_a_buffer_local_case_policy() {
         grid.last()
             .is_some_and(|row| row.contains("\"*Messages*\"") && !row.contains("Case:"))
     };
-    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(8), returned);
+    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(8), returned).require();
     for (label, session) in [("GNU", &gnu), ("Neomacs", &neo)] {
         assert!(
             returned(&session.text_grid()),

@@ -45,7 +45,9 @@ fn run_probe(name: &str, program: PathBuf, gnu: bool) -> Observation {
         name,
         TuiTerminalConfig::new("xterm-256color", 40, 120),
     );
-    session.read_until(Duration::from_secs(60), |_| ready.exists());
+    session
+        .read_until(Duration::from_secs(60), |_| ready.exists())
+        .require();
     assert!(
         ready.exists(),
         "{name} percent-input probe did not reach READY; grid:\n{}",

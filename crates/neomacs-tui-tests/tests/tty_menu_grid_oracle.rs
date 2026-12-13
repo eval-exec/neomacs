@@ -57,13 +57,17 @@ fn tty_help_menu_dropdown_grid_matches_gnu() {
     let (mut gnu, mut neo) = boot_pair("");
 
     send_both(&mut gnu, &mut neo, "F10");
-    gnu.read_until(Duration::from_secs(8), file_menu_ready);
-    neo.read_until(Duration::from_secs(12), file_menu_ready);
+    gnu.read_until(Duration::from_secs(8), file_menu_ready)
+        .require();
+    neo.read_until(Duration::from_secs(12), file_menu_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(500));
 
     send_both(&mut gnu, &mut neo, "RIGHT RIGHT RIGHT RIGHT RIGHT RIGHT");
-    gnu.read_until(Duration::from_secs(8), help_menu_ready);
-    neo.read_until(Duration::from_secs(12), help_menu_ready);
+    gnu.read_until(Duration::from_secs(8), help_menu_ready)
+        .require();
+    neo.read_until(Duration::from_secs(12), help_menu_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     let gnu_grid = gnu.text_grid();
@@ -150,8 +154,8 @@ fn tty_help_menu_dropdown_grid_matches_gnu() {
 
     send_both(&mut gnu, &mut neo, "C-g");
     let closed = |grid: &[String]| scratch_ready(grid) && !help_menu_ready(grid);
-    gnu.read_until(Duration::from_secs(8), closed);
-    neo.read_until(Duration::from_secs(12), closed);
+    gnu.read_until(Duration::from_secs(8), closed).require();
+    neo.read_until(Duration::from_secs(12), closed).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
     assert!(
         closed(&gnu.text_grid()),

@@ -14,8 +14,10 @@ fn grid_has_two_scratch_windows(grid: &[String]) -> bool {
 
 fn wait_for_split_window_below(gnu: &mut TuiSession, neo: &mut TuiSession) {
     let timeout = Duration::from_secs(5);
-    gnu.read_until(timeout, grid_has_two_scratch_windows);
-    neo.read_until(timeout, grid_has_two_scratch_windows);
+    gnu.read_until(timeout, grid_has_two_scratch_windows)
+        .require();
+    neo.read_until(timeout, grid_has_two_scratch_windows)
+        .require();
 }
 
 fn wait_for_other_window_after_split(gnu: &mut TuiSession, neo: &mut TuiSession) {
@@ -25,13 +27,15 @@ fn wait_for_other_window_after_split(gnu: &mut TuiSession, neo: &mut TuiSession)
             && grid
                 .last()
                 .is_some_and(|row| !row.contains("No other window to select"))
-    });
+    })
+    .require();
     neo.read_until(timeout, |grid| {
         grid_has_two_scratch_windows(grid)
             && grid
                 .last()
                 .is_some_and(|row| !row.contains("No other window to select"))
-    });
+    })
+    .require();
 }
 
 fn screen_cells_for_text(
@@ -138,8 +142,8 @@ fn kill_buffer_and_window_via_cx4_0_restores_single_window() {
                 .iter()
                 .any(|row| row.contains("temporary other-window file"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display(
@@ -162,8 +166,10 @@ fn tab_bar_new_next_and_close_via_cx_t_prefix() {
 
     send_both(&mut gnu, &mut neo, "C-x t 2");
     let new_tab_ready = |grid: &[String]| grid.iter().any(|row| row.contains("*scratch*"));
-    gnu.read_until(Duration::from_secs(6), new_tab_ready);
-    neo.read_until(Duration::from_secs(8), new_tab_ready);
+    gnu.read_until(Duration::from_secs(6), new_tab_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), new_tab_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     open_home_file(
@@ -179,8 +185,10 @@ fn tab_bar_new_next_and_close_via_cx_t_prefix() {
         grid.iter().any(|row| row.contains("tab-one.txt"))
             && grid.iter().any(|row| row.contains("tab one body"))
     };
-    gnu.read_until(Duration::from_secs(6), first_tab_ready);
-    neo.read_until(Duration::from_secs(8), first_tab_ready);
+    gnu.read_until(Duration::from_secs(6), first_tab_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), first_tab_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     send_both(&mut gnu, &mut neo, "C-x t o");
@@ -188,13 +196,17 @@ fn tab_bar_new_next_and_close_via_cx_t_prefix() {
         grid.iter().any(|row| row.contains("tab-two.txt"))
             && grid.iter().any(|row| row.contains("tab two body"))
     };
-    gnu.read_until(Duration::from_secs(6), second_tab_ready);
-    neo.read_until(Duration::from_secs(8), second_tab_ready);
+    gnu.read_until(Duration::from_secs(6), second_tab_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), second_tab_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     send_both(&mut gnu, &mut neo, "C-x t 0");
-    gnu.read_until(Duration::from_secs(6), first_tab_ready);
-    neo.read_until(Duration::from_secs(8), first_tab_ready);
+    gnu.read_until(Duration::from_secs(6), first_tab_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), first_tab_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display("tab_bar_new_next_and_close_via_cx_t_prefix", &gnu, &neo);
@@ -216,7 +228,8 @@ fn default_face_remap_renders_same_buffer_consistently_after_cx3_split() {
         &mut neo,
         Duration::from_secs(8),
         remapped_text_ready,
-    );
+    )
+    .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     send_both(&mut gnu, &mut neo, "C-x 3");
@@ -227,7 +240,7 @@ fn default_face_remap_renders_same_buffer_consistently_after_cx3_split() {
             >= 1
             && grid_has_two_scratch_windows(grid)
     };
-    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(8), split_ready);
+    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(8), split_ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_split_buffer_text_has_same_face(&gnu, "REMAPPED-SPLIT");
@@ -251,7 +264,7 @@ fn scratch_comment_face_renders_same_buffer_consistently_after_cx3_split() {
             >= 1
             && grid_has_two_scratch_windows(grid)
     };
-    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(8), split_ready);
+    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(8), split_ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_split_buffer_text_has_same_face(&gnu, "This buffer is for text");
@@ -287,8 +300,8 @@ fn split_window_then_open_file_in_other_window_via_cx2_cxo_cx_cf() {
             && grid.iter().any(|row| row.contains("split-window.txt"))
             && grid.iter().any(|row| row.contains("*scratch*"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display(
@@ -330,8 +343,8 @@ fn split_window_right_then_open_file_in_other_window_via_cx3_cxo_cx_cf() {
                 .any(|row| row.contains("split-window-right.txt"))
             && grid.iter().any(|row| row.contains("*scratch*"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display(
@@ -374,23 +387,29 @@ fn compare_windows_via_mx_advances_both_points_to_first_difference() {
         grid.iter().any(|row| row.contains("left side differs"))
             && grid.iter().any(|row| row.contains("right side differs"))
     };
-    gnu.read_until(Duration::from_secs(6), both_files_ready);
-    neo.read_until(Duration::from_secs(8), both_files_ready);
+    gnu.read_until(Duration::from_secs(6), both_files_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), both_files_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     invoke_mx_command(&mut gnu, &mut neo, "compare-windows");
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     send_both(&mut gnu, &mut neo, "M-:");
-    read_both(&mut gnu, &mut neo, Duration::from_secs(1));
+    require_both(&mut gnu, &mut neo, Duration::from_secs(8), |grid| {
+        grid.last().is_some_and(|row| row.contains("Eval:"))
+    });
     for session in [&mut gnu, &mut neo] {
         session.send(br#"(message "compare-points %S/%S" (point) (window-point (next-window)))"#);
     }
     send_both(&mut gnu, &mut neo, "RET");
 
     let point_ready = |grid: &[String]| grid.iter().any(|row| row.contains("compare-points 13/13"));
-    gnu.read_until(Duration::from_secs(6), point_ready);
-    neo.read_until(Duration::from_secs(8), point_ready);
+    gnu.read_until(Duration::from_secs(6), point_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), point_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -439,8 +458,8 @@ fn other_window_via_cxo() {
             .any(|row| row.contains("TOP ;; This buffer is for text that is not saved"))
             && grid.iter().any(|row| row.contains("BOTTOM window body"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display("other_window_via_cxo", &gnu, &neo);
@@ -468,8 +487,10 @@ fn other_window_numeric_prefix_skips_windows_in_cycle_order() {
         grid.iter().any(|row| row.contains("window cycle A"))
             && grid.iter().any(|row| row.contains("window cycle B"))
     };
-    gnu.read_until(Duration::from_secs(6), two_windows_ready);
-    neo.read_until(Duration::from_secs(8), two_windows_ready);
+    gnu.read_until(Duration::from_secs(6), two_windows_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), two_windows_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     send_both(&mut gnu, &mut neo, "C-x 3 C-x o C-x C-f");
@@ -485,8 +506,10 @@ fn other_window_numeric_prefix_skips_windows_in_cycle_order() {
             && grid.iter().any(|row| row.contains("window cycle B"))
             && grid.iter().any(|row| row.contains("window cycle C"))
     };
-    gnu.read_until(Duration::from_secs(6), three_windows_ready);
-    neo.read_until(Duration::from_secs(8), three_windows_ready);
+    gnu.read_until(Duration::from_secs(6), three_windows_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), three_windows_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     send_both(&mut gnu, &mut neo, "C-u 2 C-x o");
@@ -507,8 +530,10 @@ fn other_window_numeric_prefix_skips_windows_in_cycle_order() {
                 .iter()
                 .any(|row| row.contains("SELECTED window cycle C"))
     };
-    gnu.read_until(Duration::from_secs(6), selected_ready);
-    neo.read_until(Duration::from_secs(8), selected_ready);
+    gnu.read_until(Duration::from_secs(6), selected_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), selected_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -543,8 +568,8 @@ fn delete_other_windows_after_find_file_other_window_via_cx1() {
             && grid.iter().any(|row| row.contains("window collapse"))
             && grid.iter().filter(|row| row.contains("*scratch*")).count() == 0
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display(
@@ -574,8 +599,8 @@ fn delete_selected_other_window_via_cx0() {
             && !grid.iter().any(|row| row.contains("delete-window.txt"))
             && !grid.iter().any(|row| row.contains("delete me window"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display("delete_selected_other_window_via_cx0", &gnu, &neo);
@@ -599,14 +624,18 @@ fn enlarge_then_balance_windows_via_cx_caret_and_plus() {
             .count()
             >= 2
     };
-    gnu.read_until(Duration::from_secs(6), split_ready);
-    neo.read_until(Duration::from_secs(8), split_ready);
+    gnu.read_until(Duration::from_secs(6), split_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), split_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     send_both(&mut gnu, &mut neo, "C-x ^");
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
     send_both(&mut gnu, &mut neo, "M-:");
-    read_both(&mut gnu, &mut neo, Duration::from_secs(1));
+    require_both(&mut gnu, &mut neo, Duration::from_secs(8), |grid| {
+        grid.last().is_some_and(|row| row.contains("Eval:"))
+    });
     for session in [&mut gnu, &mut neo] {
         session.send(
             br#"(message "resize-window-taller %S" (> (window-total-height) (window-total-height (next-window))))"#,
@@ -618,8 +647,10 @@ fn enlarge_then_balance_windows_via_cx_caret_and_plus() {
         grid.iter()
             .any(|row| row.contains("resize-window-taller t"))
     };
-    gnu.read_until(Duration::from_secs(6), taller_ready);
-    neo.read_until(Duration::from_secs(8), taller_ready);
+    gnu.read_until(Duration::from_secs(6), taller_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), taller_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -634,7 +665,9 @@ fn enlarge_then_balance_windows_via_cx_caret_and_plus() {
     send_both(&mut gnu, &mut neo, "C-x +");
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
     send_both(&mut gnu, &mut neo, "M-:");
-    read_both(&mut gnu, &mut neo, Duration::from_secs(1));
+    require_both(&mut gnu, &mut neo, Duration::from_secs(8), |grid| {
+        grid.last().is_some_and(|row| row.contains("Eval:"))
+    });
     for session in [&mut gnu, &mut neo] {
         session.send(
             br#"(message "resize-window-balanced %S" (<= (abs (- (window-total-height) (window-total-height (next-window)))) 1))"#,
@@ -646,8 +679,10 @@ fn enlarge_then_balance_windows_via_cx_caret_and_plus() {
         grid.iter()
             .any(|row| row.contains("resize-window-balanced t"))
     };
-    gnu.read_until(Duration::from_secs(6), balanced_ready);
-    neo.read_until(Duration::from_secs(8), balanced_ready);
+    gnu.read_until(Duration::from_secs(6), balanced_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), balanced_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -683,8 +718,10 @@ fn window_configuration_to_register_and_jump_via_cx_r_w_j() {
             .count()
             >= 2
     };
-    gnu.read_until(Duration::from_secs(6), split_ready);
-    neo.read_until(Duration::from_secs(8), split_ready);
+    gnu.read_until(Duration::from_secs(6), split_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), split_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     send_both(&mut gnu, &mut neo, "C-x r w");
@@ -692,8 +729,10 @@ fn window_configuration_to_register_and_jump_via_cx_r_w_j() {
         grid.iter()
             .any(|row| row.contains("Window configuration to register:"))
     };
-    gnu.read_until(Duration::from_secs(6), window_register_prompt);
-    neo.read_until(Duration::from_secs(8), window_register_prompt);
+    gnu.read_until(Duration::from_secs(6), window_register_prompt)
+        .require();
+    neo.read_until(Duration::from_secs(8), window_register_prompt)
+        .require();
     for session in [&mut gnu, &mut neo] {
         session.send(b"a");
     }
@@ -708,21 +747,27 @@ fn window_configuration_to_register_and_jump_via_cx_r_w_j() {
                 .count()
                 == 1
     };
-    gnu.read_until(Duration::from_secs(6), single_ready);
-    neo.read_until(Duration::from_secs(8), single_ready);
+    gnu.read_until(Duration::from_secs(6), single_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), single_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     send_both(&mut gnu, &mut neo, "C-x r j");
     let jump_register_prompt =
         |grid: &[String]| grid.iter().any(|row| row.contains("Jump to register:"));
-    gnu.read_until(Duration::from_secs(6), jump_register_prompt);
-    neo.read_until(Duration::from_secs(8), jump_register_prompt);
+    gnu.read_until(Duration::from_secs(6), jump_register_prompt)
+        .require();
+    neo.read_until(Duration::from_secs(8), jump_register_prompt)
+        .require();
     for session in [&mut gnu, &mut neo] {
         session.send(b"a");
     }
 
-    gnu.read_until(Duration::from_secs(6), split_ready);
-    neo.read_until(Duration::from_secs(8), split_ready);
+    gnu.read_until(Duration::from_secs(6), split_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), split_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display(
@@ -756,8 +801,8 @@ fn scroll_other_window_via_cmv() {
         grid.iter().any(|row| row.contains("other scroll 01"))
             && grid.iter().any(|row| row.contains("*scratch*"))
     };
-    gnu.read_until(Duration::from_secs(6), opened);
-    neo.read_until(Duration::from_secs(8), opened);
+    gnu.read_until(Duration::from_secs(6), opened).require();
+    neo.read_until(Duration::from_secs(8), opened).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     send_both(&mut gnu, &mut neo, "C-x o");
@@ -768,8 +813,8 @@ fn scroll_other_window_via_cmv() {
         grid.iter().any(|row| row.contains("*scratch*"))
             && grid.iter().any(|row| row.contains("other scroll 20"))
     };
-    gnu.read_until(Duration::from_secs(6), scrolled);
-    neo.read_until(Duration::from_secs(8), scrolled);
+    gnu.read_until(Duration::from_secs(6), scrolled).require();
+    neo.read_until(Duration::from_secs(8), scrolled).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display("scroll_other_window_via_cmv", &gnu, &neo);
@@ -1002,7 +1047,8 @@ fn global_tab_line_from_init_survives_startup_and_visiting_a_new_buffer() {
     wait_for_both(&mut gnu, &mut neo, Duration::from_secs(20), |grid| {
         grid.iter()
             .any(|row| row.contains("*scratch*") && row.contains("(Fundamental)"))
-    });
+    })
+    .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for session in [&gnu, &neo] {
@@ -1064,7 +1110,7 @@ fn global_tab_line_shows_each_window_its_own_buffer() {
     let content_ready = |grid: &[String]| {
         grid.iter().any(|r| r.contains("ACONTENT")) && grid.iter().any(|r| r.contains("BCONTENT"))
     };
-    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(10), content_ready);
+    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(10), content_ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     fn assert_per_window_tab_lines(label: &str, gnu: &TuiSession, neo: &TuiSession) {

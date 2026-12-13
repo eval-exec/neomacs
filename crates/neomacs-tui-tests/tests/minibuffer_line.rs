@@ -46,8 +46,10 @@ fn minibuffer_line_mode_displays_the_format_in_the_miniwindow() {
     // time (no waiting for the 60s refresh timer), so the marker must appear
     // without any further input.
     let marker_ready = |grid: &[String]| grid.iter().any(|row| row.contains("MBL-STATUS-MARKER"));
-    gnu.read_until(Duration::from_secs(6), marker_ready);
-    neo.read_until(Duration::from_secs(8), marker_ready);
+    gnu.read_until(Duration::from_secs(6), marker_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), marker_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(400));
 
     assert_pair_exact_display(
@@ -77,14 +79,16 @@ fn minibuffer_line_updates_on_its_refresh_timer() {
     // The first update runs at enable time (TICK1); the refresh timer must
     // push the count upward without any user input.
     let tick_ready = |grid: &[String]| grid.iter().any(|row| row.contains("TICK1"));
-    gnu.read_until(Duration::from_secs(6), tick_ready);
-    neo.read_until(Duration::from_secs(8), tick_ready);
+    gnu.read_until(Duration::from_secs(6), tick_ready).require();
+    neo.read_until(Duration::from_secs(8), tick_ready).require();
     let tick_bumped = |grid: &[String]| {
         grid.iter()
             .any(|row| row.contains("TICK2") || row.contains("TICK3"))
     };
-    gnu.read_until(Duration::from_secs(8), tick_bumped);
-    neo.read_until(Duration::from_secs(10), tick_bumped);
+    gnu.read_until(Duration::from_secs(8), tick_bumped)
+        .require();
+    neo.read_until(Duration::from_secs(10), tick_bumped)
+        .require();
 
     // Live counters make an exact cross-engine grid comparison racy, so
     // settle both engines into the same static state: stop the refresh
@@ -100,8 +104,10 @@ fn minibuffer_line_updates_on_its_refresh_timer() {
  (minibuffer-line--update))",
     );
     let settled_ready = |grid: &[String]| grid.iter().any(|row| row.contains("MBL-SETTLED-MARKER"));
-    gnu.read_until(Duration::from_secs(6), settled_ready);
-    neo.read_until(Duration::from_secs(8), settled_ready);
+    gnu.read_until(Duration::from_secs(6), settled_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), settled_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(400));
 
     assert_pair_exact_display("minibuffer_line_updates_on_its_refresh_timer", &gnu, &neo);

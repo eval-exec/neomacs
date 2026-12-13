@@ -67,9 +67,11 @@ fn hosted_tui_make_thread_only_keeps_parallel_era_inactive() {
         .arg("-l")
         .arg(init_el.into_os_string());
     let mut session = TuiSession::spawn_launch(launch, "NEO-P3-ZERO-OPTIN");
-    session.read_until(Duration::from_secs(20), |grid| {
-        grid.iter().any(|line| line.contains("P3-TUI-READY"))
-    });
+    session
+        .read_until(Duration::from_secs(20), |grid| {
+            grid.iter().any(|line| line.contains("P3-TUI-READY"))
+        })
+        .require();
     assert!(
         session
             .text_grid()
@@ -80,10 +82,12 @@ fn hosted_tui_make_thread_only_keeps_parallel_era_inactive() {
     );
 
     session.send_key("a");
-    session.read_until(Duration::from_secs(20), |grid| {
-        grid.iter()
-            .any(|line| line.contains("P3-TUI-ZERO-OPTIN-DONE"))
-    });
+    session
+        .read_until(Duration::from_secs(20), |grid| {
+            grid.iter()
+                .any(|line| line.contains("P3-TUI-ZERO-OPTIN-DONE"))
+        })
+        .require();
     assert!(
         session
             .text_grid()
@@ -241,9 +245,11 @@ fn hosted_tui_opt_in_parallel_thread_admits_without_env_and_runs_process_wait() 
         .arg("-l")
         .arg(init_el.into_os_string());
     let mut session = TuiSession::spawn_launch(launch, "NEO-P3-OPTIN");
-    session.read_until(Duration::from_secs(20), |grid| {
-        grid.iter().any(|line| line.contains("P3-TUI-READY"))
-    });
+    session
+        .read_until(Duration::from_secs(20), |grid| {
+            grid.iter().any(|line| line.contains("P3-TUI-READY"))
+        })
+        .require();
     assert!(
         session
             .text_grid()
@@ -254,9 +260,11 @@ fn hosted_tui_opt_in_parallel_thread_admits_without_env_and_runs_process_wait() 
     );
 
     session.send_key("a");
-    session.read_until(Duration::from_secs(20), |grid| {
-        grid.iter().any(|line| line.contains("P3-TUI-ARMED"))
-    });
+    session
+        .read_until(Duration::from_secs(20), |grid| {
+            grid.iter().any(|line| line.contains("P3-TUI-ARMED"))
+        })
+        .require();
     assert!(
         session
             .text_grid()
@@ -267,9 +275,11 @@ fn hosted_tui_opt_in_parallel_thread_admits_without_env_and_runs_process_wait() 
     );
 
     session.send_key("b");
-    session.read_until(Duration::from_secs(20), |grid| {
-        grid.iter().any(|line| line.contains("P3-TUI-OPTIN-DONE"))
-    });
+    session
+        .read_until(Duration::from_secs(20), |grid| {
+            grid.iter().any(|line| line.contains("P3-TUI-OPTIN-DONE"))
+        })
+        .require();
     assert!(
         session
             .text_grid()
@@ -290,16 +300,20 @@ fn hosted_tui_opt_in_parallel_thread_admits_without_env_and_runs_process_wait() 
     // 2) Hosted timer firing inside sit-for on a parallel owner
     // 3) Real-key read-event and read-from-minibuffer (recursive-edit) on a parallel owner
     session.send_key("c");
-    session.read_until(Duration::from_secs(20), |_| wait_key_path.exists());
+    session
+        .read_until(Duration::from_secs(20), |_| wait_key_path.exists())
+        .require();
     assert!(
         wait_key_path.exists(),
         "parallel owner failed to reach read-event\n{}",
         String::from_utf8_lossy(session.recent_output())
     );
     session.send_key("z");
-    session.read_until(Duration::from_secs(20), |grid| {
-        wait_mini_path.exists() && grid.iter().any(|line| line.contains("P3>"))
-    });
+    session
+        .read_until(Duration::from_secs(20), |grid| {
+            wait_mini_path.exists() && grid.iter().any(|line| line.contains("P3>"))
+        })
+        .require();
     assert!(
         wait_mini_path.exists(),
         "parallel owner failed to reach read-from-minibuffer\n{}",
@@ -308,9 +322,11 @@ fn hosted_tui_opt_in_parallel_thread_admits_without_env_and_runs_process_wait() 
     session.send_key("h");
     session.send_key("i");
     session.send_key("Enter");
-    session.read_until(Duration::from_secs(20), |grid| {
-        grid.iter().any(|line| line.contains("P3-TUI-GAPS-DONE"))
-    });
+    session
+        .read_until(Duration::from_secs(20), |grid| {
+            grid.iter().any(|line| line.contains("P3-TUI-GAPS-DONE"))
+        })
+        .require();
     assert!(
         session
             .text_grid()

@@ -95,7 +95,7 @@ fn the_tty_menu_bar_shows_minibuf_only_while_a_minibuffer_is_active() {
     assert_menu_bar_row_matches_gnu_cells("tty menu bar at rest", &gnu, &neo);
     send_both(&mut gnu, &mut neo, "M-:");
     let prompt_ready = |grid: &[String]| grid.last().is_some_and(|row| row.contains("Eval:"));
-    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(8), prompt_ready);
+    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(8), prompt_ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
     for (label, session) in [("GNU", &gnu), ("Neomacs", &neo)] {
         assert!(
@@ -105,7 +105,7 @@ fn the_tty_menu_bar_shows_minibuf_only_while_a_minibuffer_is_active() {
     }
     assert_menu_bar_row_matches_gnu_cells("tty menu bar with active minibuffer", &gnu, &neo);
     send_both(&mut gnu, &mut neo, "C-g");
-    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(8), minibuf_gone);
+    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(8), minibuf_gone).require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
     for (label, session) in [("GNU", &gnu), ("Neomacs", &neo)] {
         assert!(

@@ -89,9 +89,11 @@ fn corfu_real_tty_popup_candidates_navigation_and_insertion_match_gnu() {
 
     for session in [&mut pair.gnu, &mut pair.neo] {
         session.send_keys("C-c c");
-        session.read_until(Duration::from_secs(8), |grid| {
-            candidate_rows(grid).len() == 3
-        });
+        session
+            .read_until(Duration::from_secs(8), |grid| {
+                candidate_rows(grid).len() == 3
+            })
+            .require();
     }
 
     let gnu_candidates = candidate_rows(&pair.gnu.text_grid())
@@ -133,12 +135,14 @@ fn corfu_real_tty_popup_candidates_navigation_and_insertion_match_gnu() {
 
     for session in [&mut pair.gnu, &mut pair.neo] {
         session.send_key("DOWN");
-        session.read_until(Duration::from_secs(8), |grid| {
-            candidate_rows(grid).len() == 3
-                && grid
-                    .iter()
-                    .any(|row| row.contains("Documentation for café 界"))
-        });
+        session
+            .read_until(Duration::from_secs(8), |grid| {
+                candidate_rows(grid).len() == 3
+                    && grid
+                        .iter()
+                        .any(|row| row.contains("Documentation for café 界"))
+            })
+            .require();
         assert!(
             session
                 .text_grid()
@@ -169,10 +173,12 @@ fn corfu_real_tty_popup_candidates_navigation_and_insertion_match_gnu() {
 
     for session in [&mut pair.gnu, &mut pair.neo] {
         session.send_key("RET");
-        session.read_until(Duration::from_secs(8), |grid| {
-            grid.iter().any(|row| row.trim_start().starts_with("café"))
-                && candidate_rows(grid).len() < 3
-        });
+        session
+            .read_until(Duration::from_secs(8), |grid| {
+                grid.iter().any(|row| row.trim_start().starts_with("café"))
+                    && candidate_rows(grid).len() < 3
+            })
+            .require();
         assert!(
             session
                 .text_grid()

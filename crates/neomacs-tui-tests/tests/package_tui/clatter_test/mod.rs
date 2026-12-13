@@ -43,7 +43,9 @@ fn clatter_process_filter_notification_completes_and_remains_visible() {
                     || line.contains("CLATTER-NOTIFICATION-FAILED")
             })
         };
-        session.read_until(Duration::from_secs(120), finished);
+        session
+            .read_until(Duration::from_secs(120), finished)
+            .require();
         fs::write(
             service.control().join("terminal.log"),
             session.recent_output(),

@@ -187,16 +187,18 @@ fn index_org_has_face_colours() {
             .any(|row| row.contains("Emoji images not available"));
         if prompting {
             session.send(b"n");
-            session.read_until(Duration::from_secs(5), |grid| {
-                !grid
-                    .iter()
-                    .any(|row| row.contains("Emoji images not available"))
-            });
+            session
+                .read_until(Duration::from_secs(5), |grid| {
+                    !grid
+                        .iter()
+                        .any(|row| row.contains("Emoji images not available"))
+                })
+                .require();
         }
     };
     dismiss_emojify_prompt(&mut gnu);
     dismiss_emojify_prompt(&mut neo);
-    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(20), has_index);
+    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(20), has_index).require();
     if !has_index(&gnu.text_grid()) || !has_index(&neo.text_grid()) {
         dump_pair_grids("opening Doom index.org", &gnu, &neo);
     }
@@ -227,7 +229,7 @@ fn index_org_has_face_colours() {
         grid.iter()
             .any(|row| row.contains("Doom Emacs Documentation"))
     };
-    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(10), has_help_title);
+    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(10), has_help_title).require();
     if !has_help_title(&gnu.text_grid()) || !has_help_title(&neo.text_grid()) {
         dump_pair_grids("positioning Doom index.org", &gnu, &neo);
     }

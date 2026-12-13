@@ -103,8 +103,8 @@ fn boot_ibuffer_fixture() -> (TuiSession, TuiSession, TuiTempFile) {
 
 /// Wait for `predicate` on both editors, then drain the frame it paints.
 fn step(gnu: &mut TuiSession, neo: &mut TuiSession, predicate: impl Fn(&[String]) -> bool + Copy) {
-    gnu.read_until(Duration::from_secs(8), predicate);
-    neo.read_until(Duration::from_secs(12), predicate);
+    gnu.read_until(Duration::from_secs(8), predicate).require();
+    neo.read_until(Duration::from_secs(12), predicate).require();
     read_both(gnu, neo, Duration::from_millis(500));
 }
 

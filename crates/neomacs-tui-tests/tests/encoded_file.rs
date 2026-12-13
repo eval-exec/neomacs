@@ -18,7 +18,9 @@ fn visible(grid: &[String], marker: &str) -> bool {
 }
 
 fn assert_visible(session: &mut TuiSession, marker: &str) {
-    session.read_until(Duration::from_secs(15), |grid| visible(grid, marker));
+    session
+        .read_until(Duration::from_secs(15), |grid| visible(grid, marker))
+        .require();
     assert!(
         visible(&session.text_grid(), marker),
         "{marker} absent from terminal:\n{}",

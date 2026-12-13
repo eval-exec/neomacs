@@ -42,7 +42,9 @@ fn japanese_process_string_and_region_sends_match_gnu_bytes() {
                 line.contains("PROCESS-ENCODING-PASSED") || line.contains("PROCESS-ENCODING-FAILED")
             })
         };
-        session.read_until(Duration::from_secs(20), finished);
+        session
+            .read_until(Duration::from_secs(20), finished)
+            .require();
         fs::write(control.join("terminal.log"), session.recent_output()).unwrap();
         assert!(
             finished(&session.text_grid()),

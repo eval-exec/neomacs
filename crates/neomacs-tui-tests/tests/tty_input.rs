@@ -50,18 +50,22 @@ fn standalone_escape_and_csi_up_reach_distinct_commands() {
     eval_expression(&mut gnu, &mut neo, &setup);
 
     let setup_ready = |grid: &[String]| probe_visible(grid, "tty-input-probe-ready");
-    gnu.read_until(Duration::from_secs(8), setup_ready);
-    neo.read_until(Duration::from_secs(12), setup_ready);
+    gnu.read_until(Duration::from_secs(8), setup_ready)
+        .require();
+    neo.read_until(Duration::from_secs(12), setup_ready)
+        .require();
 
     // Send exactly one raw ESC byte.  Do not use a named/key-event helper:
     // preserving this transport fact is the behavior under test.
     send_both_raw(&mut gnu, &mut neo, b"\x1b");
     gnu.read_until(Duration::from_secs(8), |grid| {
         probe_visible(grid, ESCAPE_RECEIVED)
-    });
+    })
+    .require();
     neo.read_until(Duration::from_secs(12), |grid| {
         probe_visible(grid, ESCAPE_RECEIVED)
-    });
+    })
+    .require();
 
     for (label, session) in [("GNU", &gnu), ("Neomacs", &neo)] {
         assert!(
@@ -77,10 +81,12 @@ fn standalone_escape_and_csi_up_reach_distinct_commands() {
     send_both_raw(&mut gnu, &mut neo, b"\x1b[A");
     gnu.read_until(Duration::from_secs(8), |grid| {
         probe_visible(grid, UP_RECEIVED)
-    });
+    })
+    .require();
     neo.read_until(Duration::from_secs(12), |grid| {
         probe_visible(grid, UP_RECEIVED)
-    });
+    })
+    .require();
 
     for (label, session) in [("GNU", &gnu), ("Neomacs", &neo)] {
         assert!(

@@ -21,7 +21,8 @@ fn indent_for_tab_command_indents_current_elisp_line() {
     send_both(&mut gnu, &mut neo, "C-n TAB");
     wait_for_both(&mut gnu, &mut neo, Duration::from_secs(5), |grid| {
         grid.iter().any(|row| row.contains("  (message \"alpha\")"))
-    });
+    })
+    .require();
 
     save_current_file_and_assert_contents(
         "indent-for-tab-command",
@@ -48,7 +49,8 @@ fn comment_dwim_on_blank_elisp_line_inserts_indented_comment() {
     send_both(&mut gnu, &mut neo, "C-n M-;");
     wait_for_both(&mut gnu, &mut neo, Duration::from_secs(5), |grid| {
         grid.iter().any(|row| row.contains("  ;;"))
-    });
+    })
+    .require();
 
     save_current_file_and_assert_contents("comment-dwim", &mut gnu, &mut neo, name, expected);
     assert_pair_exact_display(
@@ -82,7 +84,7 @@ fn eval_defun_via_cmeta_x_defines_current_elisp_function() {
         grid.last()
             .is_some_and(|row| row.trim() == "\"value-from-eval-defun\"")
     };
-    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(6), returned);
+    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(6), returned).require();
     for session in [&gnu, &neo] {
         assert!(
             returned(&session.text_grid()),
@@ -111,7 +113,8 @@ fn imenu_via_mx_jumps_to_named_elisp_defun() {
     invoke_mx_command(&mut gnu, &mut neo, "imenu");
     wait_for_both(&mut gnu, &mut neo, Duration::from_secs(6), |grid| {
         grid.last().is_some_and(|row| row.contains("Index item:"))
-    });
+    })
+    .require();
     gnu.send(b"neo-imenu-beta");
     neo.send(b"neo-imenu-beta");
     send_both(&mut gnu, &mut neo, "RET");
@@ -124,7 +127,8 @@ fn imenu_via_mx_jumps_to_named_elisp_defun() {
     );
     wait_for_both(&mut gnu, &mut neo, Duration::from_secs(6), |grid| {
         grid.iter().any(|row| row.contains("imenu-at-beta t"))
-    });
+    })
+    .require();
     assert_pair_exact_display("imenu_via_mx_jumps_to_named_elisp_defun", &gnu, &neo);
 }
 

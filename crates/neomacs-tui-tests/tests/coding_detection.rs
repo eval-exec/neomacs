@@ -21,9 +21,11 @@ fn open_edit_save(binary: &Path, preference: &str, initial: &[u8], text: &str) {
         "coding detection",
         TuiTerminalConfig::new("xterm-256color", 30, 100),
     );
-    session.read_until(Duration::from_secs(20), |grid| {
-        grid.iter().any(|row| row.contains("coding-detection.txt"))
-    });
+    session
+        .read_until(Duration::from_secs(20), |grid| {
+            grid.iter().any(|row| row.contains("coding-detection.txt"))
+        })
+        .require();
     assert!(
         session.text_grid().iter().any(|row| row.contains(text)),
         "incorrectly decoded text: {:?}",
@@ -31,14 +33,18 @@ fn open_edit_save(binary: &Path, preference: &str, initial: &[u8], text: &str) {
     );
     session.send_keys("M->");
     session.send(b"abc\r");
-    session.read_until(Duration::from_secs(10), |grid| {
-        grid.iter().any(|row| row.contains("abc"))
-    });
+    session
+        .read_until(Duration::from_secs(10), |grid| {
+            grid.iter().any(|row| row.contains("abc"))
+        })
+        .require();
     assert!(session.text_grid().iter().any(|row| row.contains("abc")));
     session.send_keys("C-x C-s");
-    session.read_until(Duration::from_secs(10), |grid| {
-        grid.iter().any(|row| row.contains("Wrote "))
-    });
+    session
+        .read_until(Duration::from_secs(10), |grid| {
+            grid.iter().any(|row| row.contains("Wrote "))
+        })
+        .require();
     assert!(session.text_grid().iter().any(|row| row.contains("Wrote ")));
     let mut expected = initial.to_vec();
     expected.extend_from_slice(b"abc\n");

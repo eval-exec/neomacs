@@ -266,7 +266,9 @@ fn run_probe(
         TuiTerminalConfig::new("xterm-256color", 24, 80),
     );
     if let Some(bytes) = send_pty_key {
-        session.read_until(Duration::from_secs(20), |_| ready.exists());
+        session
+            .read_until(Duration::from_secs(20), |_| ready.exists())
+            .require();
         assert!(
             ready.exists(),
             "{name} {scenario} never signaled readiness; grid:\n{}",

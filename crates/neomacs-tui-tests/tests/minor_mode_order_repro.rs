@@ -193,7 +193,7 @@ fn doom_minor_mode_order_matches_gnu() {
                 .iter()
                 .any(|row| row.contains("Emoji images not available"))
     };
-    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(45), startup);
+    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(45), startup).require();
 
     // Decline Doom's emojify download prompt so it cannot swallow the keys.
     for session in [&mut gnu, &mut neo] {
@@ -204,11 +204,13 @@ fn doom_minor_mode_order_matches_gnu() {
             .any(|row| row.contains("Emoji images not available"))
         {
             session.send(b"n");
-            session.read_until(Duration::from_secs(5), |grid| {
-                !grid
-                    .iter()
-                    .any(|row| row.contains("Emoji images not available"))
-            });
+            session
+                .read_until(Duration::from_secs(5), |grid| {
+                    !grid
+                        .iter()
+                        .any(|row| row.contains("Emoji images not available"))
+                })
+                .require();
         }
     }
 

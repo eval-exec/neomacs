@@ -211,9 +211,11 @@ fn capture(program: &Path, engine: &str, case: Case, extend: bool) -> RowSnapsho
         &format!("{engine} {}", case.label()),
         TuiTerminalConfig::new("xterm-256color", 24, 80),
     );
-    session.read_until(Duration::from_secs(20), |grid| {
-        grid.iter().any(|row| row.chars().any(is_arabic))
-    });
+    session
+        .read_until(Duration::from_secs(20), |grid| {
+            grid.iter().any(|row| row.chars().any(is_arabic))
+        })
+        .require();
     neomacs_tui_tests::pair::settle_session(&mut session);
 
     let snapshot = {

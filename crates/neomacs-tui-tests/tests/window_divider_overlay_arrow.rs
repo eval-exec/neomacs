@@ -32,7 +32,7 @@ use support::*;
 #[test]
 fn overlay_arrow_matches_gnu() {
     let (mut gnu, mut neo) = boot_pair("");
-    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(30), scratch_ready);
+    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(30), scratch_ready).require();
 
     eval_expression(
         &mut gnu,
@@ -46,8 +46,10 @@ fn overlay_arrow_matches_gnu() {
     // The arrow is the point of the test: wait for GNU to actually draw it
     // rather than sampling a half-rendered frame.
     let arrow_drawn = |grid: &[String]| grid.iter().any(|row| row.contains("=>"));
-    gnu.read_until(Duration::from_secs(10), arrow_drawn);
-    neo.read_until(Duration::from_secs(12), arrow_drawn);
+    gnu.read_until(Duration::from_secs(10), arrow_drawn)
+        .require();
+    neo.read_until(Duration::from_secs(12), arrow_drawn)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     if !arrow_drawn(&gnu.text_grid()) {
@@ -70,7 +72,7 @@ fn overlay_arrow_matches_gnu() {
 #[test]
 fn overlay_arrow_reads_a_buffer_local_position_matches_gnu() {
     let (mut gnu, mut neo) = boot_pair("");
-    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(30), scratch_ready);
+    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(30), scratch_ready).require();
 
     eval_expression(
         &mut gnu,
@@ -82,8 +84,10 @@ fn overlay_arrow_reads_a_buffer_local_position_matches_gnu() {
     );
 
     let arrow_drawn = |grid: &[String]| grid.iter().any(|row| row.contains("=>"));
-    gnu.read_until(Duration::from_secs(10), arrow_drawn);
-    neo.read_until(Duration::from_secs(12), arrow_drawn);
+    gnu.read_until(Duration::from_secs(10), arrow_drawn)
+        .require();
+    neo.read_until(Duration::from_secs(12), arrow_drawn)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     if !arrow_drawn(&gnu.text_grid()) {
@@ -105,7 +109,7 @@ fn overlay_arrow_reads_a_buffer_local_position_matches_gnu() {
 #[test]
 fn overlay_arrow_on_empty_line_matches_gnu() {
     let (mut gnu, mut neo) = boot_pair("");
-    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(30), scratch_ready);
+    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(30), scratch_ready).require();
 
     eval_expression(
         &mut gnu,
@@ -117,8 +121,10 @@ fn overlay_arrow_on_empty_line_matches_gnu() {
     );
 
     let arrow_drawn = |grid: &[String]| grid.iter().any(|row| row.contains("=>"));
-    gnu.read_until(Duration::from_secs(10), arrow_drawn);
-    neo.read_until(Duration::from_secs(12), arrow_drawn);
+    gnu.read_until(Duration::from_secs(10), arrow_drawn)
+        .require();
+    neo.read_until(Duration::from_secs(12), arrow_drawn)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     if !arrow_drawn(&gnu.text_grid()) {

@@ -66,9 +66,11 @@ fn render_truncated_margin_rows(
         "ISSUE702-READY",
         TuiTerminalConfig::new("xterm-256color", 24, 80),
     );
-    session.read_until_screen(Duration::from_secs(15), |_lines, screen| {
-        screen.contents().contains("ISSUE702-READY")
-    });
+    session
+        .read_until_screen(Duration::from_secs(15), |_lines, screen| {
+            screen.contents().contains("ISSUE702-READY")
+        })
+        .require();
     let rows = vec![session.row_text(0), session.row_text(1)];
     session.send_key("C-x");
     session.send_key("C-c");

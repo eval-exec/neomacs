@@ -23,7 +23,9 @@ pub(super) fn wait_for_editor<F>(session: &mut TuiSession, timeout: Duration, pr
 where
     F: Fn(&[String]) -> bool,
 {
-    session.read_until(timeout, |grid| predicate(grid));
+    session
+        .read_until(timeout, |grid| predicate(grid))
+        .require();
     predicate(&session.text_grid())
 }
 

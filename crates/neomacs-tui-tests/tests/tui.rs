@@ -1,4 +1,5 @@
 //! Every TUI pair test in one binary.
+#![deny(unused_must_use)]
 //!
 //! Each former per-file integration binary became a module here: 37 separate
 //! static links of neovm-core + Cranelift bought nothing that nextest needs -

@@ -49,8 +49,8 @@ fn printer_quit_is_caught_before_returning_to_interactive_evaluation() {
             .take(4)
             .any(|row| row.contains("(caught inside printer)"))
     };
-    gnu.read_until(Duration::from_secs(6), caught);
-    neo.read_until(Duration::from_secs(8), caught);
+    gnu.read_until(Duration::from_secs(6), caught).require();
+    neo.read_until(Duration::from_secs(8), caught).require();
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
         assert!(
             caught(&session.text_grid()),
@@ -61,8 +61,8 @@ fn printer_quit_is_caught_before_returning_to_interactive_evaluation() {
 
     support::eval_expression(&mut gnu, &mut neo, "(list (not quit-flag) (+ 40 2))");
     let responsive = |grid: &[String]| grid.iter().rev().take(4).any(|row| row.contains("(t 42)"));
-    gnu.read_until(Duration::from_secs(6), responsive);
-    neo.read_until(Duration::from_secs(8), responsive);
+    gnu.read_until(Duration::from_secs(6), responsive).require();
+    neo.read_until(Duration::from_secs(8), responsive).require();
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
         assert!(
             responsive(&session.text_grid()),
@@ -92,8 +92,8 @@ fn integer_width_overflow_returns_to_interactive_evaluation() {
             .take(4)
             .any(|row| row.contains("(overflow-error)"))
     };
-    gnu.read_until(Duration::from_secs(6), overflow);
-    neo.read_until(Duration::from_secs(8), overflow);
+    gnu.read_until(Duration::from_secs(6), overflow).require();
+    neo.read_until(Duration::from_secs(8), overflow).require();
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
         assert!(
             overflow(&session.text_grid()),
@@ -108,8 +108,8 @@ fn integer_width_overflow_returns_to_interactive_evaluation() {
             .take(4)
             .any(|row| row.contains("(65536 42)"))
     };
-    gnu.read_until(Duration::from_secs(6), restored);
-    neo.read_until(Duration::from_secs(8), restored);
+    gnu.read_until(Duration::from_secs(6), restored).require();
+    neo.read_until(Duration::from_secs(8), restored).require();
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
         assert!(
             restored(&session.text_grid()),
@@ -134,8 +134,8 @@ fn eval_last_sexp_via_cx_ce_prints_echo_area_value() {
     send_both(&mut gnu, &mut neo, "C-x C-e");
 
     let ready = |grid: &[String]| grid.iter().rev().take(4).any(|row| row.contains("42"));
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -165,8 +165,10 @@ fn eval_last_sexp_error_via_cx_ce_opens_backtrace() {
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
     send_both(&mut gnu, &mut neo, "C-x C-e");
 
-    gnu.read_until(Duration::from_secs(6), backtrace_ready);
-    neo.read_until(Duration::from_secs(8), backtrace_ready);
+    gnu.read_until(Duration::from_secs(6), backtrace_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), backtrace_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     if !backtrace_ready(&gnu.text_grid()) || !backtrace_ready(&neo.text_grid()) {
@@ -197,8 +199,10 @@ fn eval_expression_minibuffer_ctrl_h_does_not_delete_previous_character() {
 
     send_both(&mut gnu, &mut neo, "M-:");
     let eval_prompt = |grid: &[String]| grid.iter().any(|row| row.contains("Eval:"));
-    gnu.read_until(Duration::from_secs(6), eval_prompt);
-    neo.read_until(Duration::from_secs(8), eval_prompt);
+    gnu.read_until(Duration::from_secs(6), eval_prompt)
+        .require();
+    neo.read_until(Duration::from_secs(8), eval_prompt)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
 
     for session in [&mut gnu, &mut neo] {
@@ -207,8 +211,10 @@ fn eval_expression_minibuffer_ctrl_h_does_not_delete_previous_character() {
     send_both(&mut gnu, &mut neo, "BS");
 
     let expression_preserved = |grid: &[String]| grid.iter().any(|row| row.contains("(+ 1 2)X"));
-    gnu.read_until(Duration::from_secs(6), expression_preserved);
-    neo.read_until(Duration::from_secs(8), expression_preserved);
+    gnu.read_until(Duration::from_secs(6), expression_preserved)
+        .require();
+    neo.read_until(Duration::from_secs(8), expression_preserved)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -233,8 +239,10 @@ fn eval_expression_minibuffer_del_deletes_previous_character() {
 
     send_both(&mut gnu, &mut neo, "M-:");
     let eval_prompt = |grid: &[String]| grid.iter().any(|row| row.contains("Eval:"));
-    gnu.read_until(Duration::from_secs(6), eval_prompt);
-    neo.read_until(Duration::from_secs(8), eval_prompt);
+    gnu.read_until(Duration::from_secs(6), eval_prompt)
+        .require();
+    neo.read_until(Duration::from_secs(8), eval_prompt)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
 
     for session in [&mut gnu, &mut neo] {
@@ -243,8 +251,10 @@ fn eval_expression_minibuffer_del_deletes_previous_character() {
     send_both(&mut gnu, &mut neo, "DEL RET");
 
     let result_ready = |grid: &[String]| grid.iter().rev().take(4).any(|row| row.contains("3"));
-    gnu.read_until(Duration::from_secs(6), result_ready);
-    neo.read_until(Duration::from_secs(8), result_ready);
+    gnu.read_until(Duration::from_secs(6), result_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), result_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -278,8 +288,10 @@ fn next_line_key_preserves_goal_column_like_gnu() {
             .take(4)
             .any(|row| row.contains("nlready:(1 4)"))
     };
-    gnu.read_until(Duration::from_secs(6), setup_ready);
-    neo.read_until(Duration::from_secs(8), setup_ready);
+    gnu.read_until(Duration::from_secs(6), setup_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), setup_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -302,8 +314,8 @@ fn next_line_key_preserves_goal_column_like_gnu() {
             row.contains("nextkey:") && row.contains(r#"\"*nl*\""#) && row.contains("2 4 121")
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -333,8 +345,8 @@ fn next_line_ignores_invisible_newlines_like_gnu() {
             .take(4)
             .any(|row| row.contains("invmove:(3 2 13 99)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -364,8 +376,8 @@ fn previous_line_ignores_invisible_newlines_like_gnu() {
             .take(4)
             .any(|row| row.contains("previnv:(1 2 3 97)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -399,8 +411,8 @@ fn previous_line_without_ignore_invisible_matches_gnu_position() {
             .take(4)
             .any(|row| row.contains("previnv2:(2 0 10 10)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -425,8 +437,10 @@ fn eval_expression_empty_minibuffer_multiple_del_keeps_prompt() {
 
     send_both(&mut gnu, &mut neo, "M-:");
     let eval_prompt = |grid: &[String]| grid.iter().any(|row| row.contains("Eval:"));
-    gnu.read_until(Duration::from_secs(6), eval_prompt);
-    neo.read_until(Duration::from_secs(8), eval_prompt);
+    gnu.read_until(Duration::from_secs(6), eval_prompt)
+        .require();
+    neo.read_until(Duration::from_secs(8), eval_prompt)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
 
     send_both(&mut gnu, &mut neo, "DEL DEL DEL");
@@ -436,8 +450,10 @@ fn eval_expression_empty_minibuffer_multiple_del_keeps_prompt() {
             && !grid.iter().any(|row| row.contains("*Help*"))
             && !grid.iter().any(|row| row.contains("*Backtrace*"))
     };
-    gnu.read_until(Duration::from_secs(6), prompt_intact);
-    neo.read_until(Duration::from_secs(8), prompt_intact);
+    gnu.read_until(Duration::from_secs(6), prompt_intact)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_intact)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -462,8 +478,8 @@ fn execute_extended_command_minibuffer_ctrl_h_preserves_command_text() {
 
     send_both(&mut gnu, &mut neo, "M-x");
     let mx_prompt = |grid: &[String]| grid.iter().any(|row| row.contains("M-x"));
-    gnu.read_until(Duration::from_secs(6), mx_prompt);
-    neo.read_until(Duration::from_secs(8), mx_prompt);
+    gnu.read_until(Duration::from_secs(6), mx_prompt).require();
+    neo.read_until(Duration::from_secs(8), mx_prompt).require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
 
     for session in [&mut gnu, &mut neo] {
@@ -472,8 +488,10 @@ fn execute_extended_command_minibuffer_ctrl_h_preserves_command_text() {
     send_both(&mut gnu, &mut neo, "BS");
 
     let command_preserved = |grid: &[String]| grid.iter().any(|row| row.contains("forward-charX"));
-    gnu.read_until(Duration::from_secs(6), command_preserved);
-    neo.read_until(Duration::from_secs(8), command_preserved);
+    gnu.read_until(Duration::from_secs(6), command_preserved)
+        .require();
+    neo.read_until(Duration::from_secs(8), command_preserved)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -498,8 +516,8 @@ fn execute_extended_command_minibuffer_del_deletes_previous_character() {
 
     send_both(&mut gnu, &mut neo, "M-x");
     let mx_prompt = |grid: &[String]| grid.iter().any(|row| row.contains("M-x"));
-    gnu.read_until(Duration::from_secs(6), mx_prompt);
-    neo.read_until(Duration::from_secs(8), mx_prompt);
+    gnu.read_until(Duration::from_secs(6), mx_prompt).require();
+    neo.read_until(Duration::from_secs(8), mx_prompt).require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
 
     for session in [&mut gnu, &mut neo] {
@@ -513,8 +531,8 @@ fn execute_extended_command_minibuffer_del_deletes_previous_character() {
     }
 
     let inserted = |grid: &[String]| grid.iter().any(|row| row.trim_end() == "Z");
-    gnu.read_until(Duration::from_secs(6), inserted);
-    neo.read_until(Duration::from_secs(8), inserted);
+    gnu.read_until(Duration::from_secs(6), inserted).require();
+    neo.read_until(Duration::from_secs(8), inserted).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -539,8 +557,8 @@ fn execute_extended_command_minibuffer_multiple_del_keyhits() {
 
     send_both(&mut gnu, &mut neo, "M-x");
     let mx_prompt = |grid: &[String]| grid.iter().any(|row| row.contains("M-x"));
-    gnu.read_until(Duration::from_secs(6), mx_prompt);
-    neo.read_until(Duration::from_secs(8), mx_prompt);
+    gnu.read_until(Duration::from_secs(6), mx_prompt).require();
+    neo.read_until(Duration::from_secs(8), mx_prompt).require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
 
     for session in [&mut gnu, &mut neo] {
@@ -553,8 +571,8 @@ fn execute_extended_command_minibuffer_multiple_del_keyhits() {
     }
 
     let inserted = |grid: &[String]| grid.iter().any(|row| row.trim_end() == "Z");
-    gnu.read_until(Duration::from_secs(6), inserted);
-    neo.read_until(Duration::from_secs(8), inserted);
+    gnu.read_until(Duration::from_secs(6), inserted).require();
+    neo.read_until(Duration::from_secs(8), inserted).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -579,8 +597,8 @@ fn execute_extended_command_empty_minibuffer_multiple_del_keeps_prompt() {
 
     send_both(&mut gnu, &mut neo, "M-x");
     let mx_prompt = |grid: &[String]| grid.iter().any(|row| row.contains("M-x"));
-    gnu.read_until(Duration::from_secs(6), mx_prompt);
-    neo.read_until(Duration::from_secs(8), mx_prompt);
+    gnu.read_until(Duration::from_secs(6), mx_prompt).require();
+    neo.read_until(Duration::from_secs(8), mx_prompt).require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
 
     send_both(&mut gnu, &mut neo, "DEL DEL DEL");
@@ -590,8 +608,10 @@ fn execute_extended_command_empty_minibuffer_multiple_del_keeps_prompt() {
             && !grid.iter().any(|row| row.contains("No match"))
             && !grid.iter().any(|row| row.contains("*Help*"))
     };
-    gnu.read_until(Duration::from_secs(6), prompt_intact);
-    neo.read_until(Duration::from_secs(8), prompt_intact);
+    gnu.read_until(Duration::from_secs(6), prompt_intact)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_intact)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -616,8 +636,10 @@ fn trace_function_background_writes_trace_output_buffer() {
 
     send_both(&mut gnu, &mut neo, "M-:");
     let eval_prompt = |grid: &[String]| grid.iter().any(|row| row.contains("Eval:"));
-    gnu.read_until(Duration::from_secs(6), eval_prompt);
-    neo.read_until(Duration::from_secs(8), eval_prompt);
+    gnu.read_until(Duration::from_secs(6), eval_prompt)
+        .require();
+    neo.read_until(Duration::from_secs(8), eval_prompt)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
 
     for session in [&mut gnu, &mut neo] {
@@ -628,14 +650,16 @@ fn trace_function_background_writes_trace_output_buffer() {
     send_both(&mut gnu, &mut neo, "RET");
 
     let eval_ready = |grid: &[String]| grid.iter().rev().take(4).any(|row| row.contains("42"));
-    gnu.read_until(Duration::from_secs(6), eval_ready);
-    neo.read_until(Duration::from_secs(8), eval_ready);
+    gnu.read_until(Duration::from_secs(6), eval_ready).require();
+    neo.read_until(Duration::from_secs(8), eval_ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     send_both(&mut gnu, &mut neo, "C-x b");
     let switch_prompt = |grid: &[String]| grid.iter().any(|row| row.contains("Switch to buffer:"));
-    gnu.read_until(Duration::from_secs(6), switch_prompt);
-    neo.read_until(Duration::from_secs(8), switch_prompt);
+    gnu.read_until(Duration::from_secs(6), switch_prompt)
+        .require();
+    neo.read_until(Duration::from_secs(8), switch_prompt)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
     for session in [&mut gnu, &mut neo] {
         session.send(b"*trace-output*");
@@ -647,8 +671,10 @@ fn trace_function_background_writes_trace_output_buffer() {
             && grid.iter().any(|row| row.contains("1 -> (trace-probe 41)"))
             && grid.iter().any(|row| row.contains("1 <- trace-probe: 42"))
     };
-    gnu.read_until(Duration::from_secs(6), trace_ready);
-    neo.read_until(Duration::from_secs(8), trace_ready);
+    gnu.read_until(Duration::from_secs(6), trace_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), trace_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -694,8 +720,8 @@ fn completion_at_point_in_elisp_buffer_completes_function_name() {
             .any(|row| row.contains("completion-at-point.el"))
             && grid.iter().any(|row| row.contains("(forward-char"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -719,8 +745,10 @@ fn eval_expression_via_mcolon_prints_echo_area_value() {
 
     send_both(&mut gnu, &mut neo, "M-:");
     let prompt_ready = |grid: &[String]| grid.iter().any(|row| row.contains("Eval:"));
-    gnu.read_until(Duration::from_secs(6), prompt_ready);
-    neo.read_until(Duration::from_secs(8), prompt_ready);
+    gnu.read_until(Duration::from_secs(6), prompt_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
     assert_pair_exact_display(
         "eval_expression_via_mcolon_prints_echo_area_value/prompt",
@@ -739,8 +767,8 @@ fn eval_expression_via_mcolon_prints_echo_area_value() {
             .take(4)
             .any(|row| row.contains("5 (#o5, #x5"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -766,8 +794,10 @@ fn eval_expression_history_via_mcolon_mp_recalls_previous_expression() {
 
     send_both(&mut gnu, &mut neo, "M-:");
     let prompt_ready = |grid: &[String]| grid.iter().any(|row| row.contains("Eval:"));
-    gnu.read_until(Duration::from_secs(6), prompt_ready);
-    neo.read_until(Duration::from_secs(8), prompt_ready);
+    gnu.read_until(Duration::from_secs(6), prompt_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
     assert_pair_exact_display(
         "eval_expression_history_via_mcolon_mp_recalls_previous_expression/prompt-1",
@@ -780,8 +810,10 @@ fn eval_expression_history_via_mcolon_mp_recalls_previous_expression() {
     }
     let first_expr_typed =
         |grid: &[String]| grid.last().is_some_and(|row| row.contains("Eval: (+ 1 2)"));
-    gnu.read_until(Duration::from_secs(6), first_expr_typed);
-    neo.read_until(Duration::from_secs(8), first_expr_typed);
+    gnu.read_until(Duration::from_secs(6), first_expr_typed)
+        .require();
+    neo.read_until(Duration::from_secs(8), first_expr_typed)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
     assert_pair_exact_display(
         "eval_expression_history_via_mcolon_mp_recalls_previous_expression/typed-1",
@@ -791,8 +823,10 @@ fn eval_expression_history_via_mcolon_mp_recalls_previous_expression() {
 
     send_both(&mut gnu, &mut neo, "RET");
     let first_result = |grid: &[String]| grid.iter().rev().take(4).any(|row| row.contains("3"));
-    gnu.read_until(Duration::from_secs(6), first_result);
-    neo.read_until(Duration::from_secs(8), first_result);
+    gnu.read_until(Duration::from_secs(6), first_result)
+        .require();
+    neo.read_until(Duration::from_secs(8), first_result)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
     assert_pair_exact_display(
         "eval_expression_history_via_mcolon_mp_recalls_previous_expression/result-1",
@@ -801,8 +835,10 @@ fn eval_expression_history_via_mcolon_mp_recalls_previous_expression() {
     );
 
     send_both(&mut gnu, &mut neo, "M-:");
-    gnu.read_until(Duration::from_secs(6), prompt_ready);
-    neo.read_until(Duration::from_secs(8), prompt_ready);
+    gnu.read_until(Duration::from_secs(6), prompt_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
     assert_pair_exact_display(
         "eval_expression_history_via_mcolon_mp_recalls_previous_expression/prompt-2",
@@ -812,8 +848,8 @@ fn eval_expression_history_via_mcolon_mp_recalls_previous_expression() {
 
     send_both(&mut gnu, &mut neo, "M-p");
     let recalled = |grid: &[String]| grid.last().is_some_and(|row| row.contains("Eval: (+ 1 2)"));
-    gnu.read_until(Duration::from_secs(6), recalled);
-    neo.read_until(Duration::from_secs(8), recalled);
+    gnu.read_until(Duration::from_secs(6), recalled).require();
+    neo.read_until(Duration::from_secs(8), recalled).require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
     assert_pair_exact_display(
         "eval_expression_history_via_mcolon_mp_recalls_previous_expression/recalled",
@@ -824,8 +860,8 @@ fn eval_expression_history_via_mcolon_mp_recalls_previous_expression() {
     send_both(&mut gnu, &mut neo, "DEL DEL");
     send_both_raw(&mut gnu, &mut neo, b"5)");
     let edited = |grid: &[String]| grid.last().is_some_and(|row| row.contains("Eval: (+ 1 5)"));
-    gnu.read_until(Duration::from_secs(6), edited);
-    neo.read_until(Duration::from_secs(8), edited);
+    gnu.read_until(Duration::from_secs(6), edited).require();
+    neo.read_until(Duration::from_secs(8), edited).require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
     assert_pair_exact_display(
         "eval_expression_history_via_mcolon_mp_recalls_previous_expression/edited",
@@ -835,8 +871,10 @@ fn eval_expression_history_via_mcolon_mp_recalls_previous_expression() {
 
     send_both(&mut gnu, &mut neo, "RET");
     let second_result = |grid: &[String]| grid.iter().rev().take(4).any(|row| row.contains("6"));
-    gnu.read_until(Duration::from_secs(6), second_result);
-    neo.read_until(Duration::from_secs(8), second_result);
+    gnu.read_until(Duration::from_secs(6), second_result)
+        .require();
+    neo.read_until(Duration::from_secs(8), second_result)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
     assert_pair_exact_display(
         "eval_expression_history_via_mcolon_mp_recalls_previous_expression/result-2",
@@ -852,8 +890,10 @@ fn eval_expression_error_via_mcolon_opens_backtrace() {
 
     send_both(&mut gnu, &mut neo, "M-:");
     let prompt_ready = |grid: &[String]| grid.iter().any(|row| row.contains("Eval:"));
-    gnu.read_until(Duration::from_secs(6), prompt_ready);
-    neo.read_until(Duration::from_secs(8), prompt_ready);
+    gnu.read_until(Duration::from_secs(6), prompt_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
     assert_pair_exact_display(
         "eval_expression_error_via_mcolon_opens_backtrace/prompt",
@@ -866,8 +906,10 @@ fn eval_expression_error_via_mcolon_opens_backtrace() {
     }
     send_both(&mut gnu, &mut neo, "RET");
 
-    gnu.read_until(Duration::from_secs(6), backtrace_ready);
-    neo.read_until(Duration::from_secs(8), backtrace_ready);
+    gnu.read_until(Duration::from_secs(6), backtrace_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), backtrace_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     if !backtrace_ready(&gnu.text_grid()) || !backtrace_ready(&neo.text_grid()) {
@@ -904,15 +946,22 @@ fn eval_expression_error_via_mcolon_opens_backtrace() {
 fn eval_expression() {
     let (mut gnu, mut neo) = boot_pair("");
     send_both(&mut gnu, &mut neo, "M-:");
-    read_both(&mut gnu, &mut neo, Duration::from_secs(2));
+    require_both(&mut gnu, &mut neo, Duration::from_secs(8), |grid| {
+        grid.last().is_some_and(|row| row.contains("Eval:"))
+    });
 
     // Type (+ 1 2) RET
     for s in [&mut gnu, &mut neo] {
         s.send(b"(+ 1 2)");
     }
-    read_both(&mut gnu, &mut neo, Duration::from_millis(500));
+    require_both(&mut gnu, &mut neo, Duration::from_secs(8), |grid| {
+        grid.last().is_some_and(|row| row.contains("(+ 1 2)"))
+    });
     send_both(&mut gnu, &mut neo, "RET");
-    read_both(&mut gnu, &mut neo, Duration::from_secs(2));
+    require_both(&mut gnu, &mut neo, Duration::from_secs(8), |grid| {
+        grid.last()
+            .is_some_and(|row| row.contains('3') && !row.contains("Eval:"))
+    });
 
     // Echo area (last row) should show "3"
     let gl = gnu.text_grid();
@@ -954,8 +1003,10 @@ fn visited_file_modtime_returns_cons_after_file_visit() {
     // Evaluate (visited-file-modtime) — should return a cons, not 0
     send_both(&mut gnu, &mut neo, "M-:");
     let prompt_ready = |grid: &[String]| grid.iter().any(|row| row.contains("Eval:"));
-    gnu.read_until(Duration::from_secs(6), prompt_ready);
-    neo.read_until(Duration::from_secs(8), prompt_ready);
+    gnu.read_until(Duration::from_secs(6), prompt_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
 
     for session in [&mut gnu, &mut neo] {
@@ -968,8 +1019,8 @@ fn visited_file_modtime_returns_cons_after_file_visit() {
     // round the value to make the screen comparison pass.
     let expected = "(25939 61696 123456 789000)";
     let ready = |grid: &[String]| grid.last().is_some_and(|row| row.trim() == expected);
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -1004,8 +1055,10 @@ fn verify_visited_file_modtime_returns_t_for_unmodified_file() {
     // Evaluate (verify-visited-file-modtime) — should return t
     send_both(&mut gnu, &mut neo, "M-:");
     let prompt_ready = |grid: &[String]| grid.iter().any(|row| row.contains("Eval:"));
-    gnu.read_until(Duration::from_secs(6), prompt_ready);
-    neo.read_until(Duration::from_secs(8), prompt_ready);
+    gnu.read_until(Duration::from_secs(6), prompt_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
 
     for session in [&mut gnu, &mut neo] {
@@ -1014,8 +1067,8 @@ fn verify_visited_file_modtime_returns_t_for_unmodified_file() {
     send_both(&mut gnu, &mut neo, "RET");
 
     let ready = |grid: &[String]| grid.iter().rev().take(4).any(|row| row.contains('t'));
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -1138,8 +1191,8 @@ fn defconst_sets_local_binding_like_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("defconstlocal:") && row.contains("(1 3)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -1330,8 +1383,8 @@ fn sequence_mutation_elisp_functions_match_gnu_semantics() {
                 && row.contains("(3 2 1)")
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -1365,8 +1418,8 @@ fn aset_unibyte_string_non_byte_error_matches_gnu_semantics() {
                 && !row.contains("wrong-type-argument")
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -1399,8 +1452,8 @@ fn aset_multibyte_string_non_ascii_replacement_error_matches_gnu_semantics() {
                 && row.contains("Attempt to replace non-ASCII char in multibyte string")
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -1443,8 +1496,8 @@ fn store_substring_preserves_aset_multibyte_errors_like_gnu() {
                 .count()
                 >= 2
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -1476,8 +1529,8 @@ fn nconc_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("nconc:") && row.contains("((1 2 3) (1 2 3) (3))"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -1508,8 +1561,8 @@ fn nconc_circular_nonfinal_list_error_matches_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("nconccycle:(circular-list)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -1545,8 +1598,8 @@ fn equal_circular_list_behavior_matches_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("equalcycle:(t t nil)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -1578,8 +1631,8 @@ fn vector_sort_compare_strings_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("sortseq:") && row.contains("([1 2 3] -3 t)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -1611,8 +1664,8 @@ fn compare_strings_reversed_range_errors_like_gnu() {
 
     let expected = r#"cmpstrrange:(args-out-of-range \"abc\" 3)"#;
     let ready = |grid: &[String]| grid.iter().any(|row| row.contains(expected));
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -1644,8 +1697,8 @@ fn sort_keyword_error_semantics_match_gnu() {
                 && row.contains(r#"((error \"Invalid keyword argument\") (void-function :lessp))"#)
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -1673,8 +1726,8 @@ fn sort_detects_circular_lists_like_gnu() {
         grid.iter()
             .any(|row| row.contains("sortcycle:") && row.contains("circular-list"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -1704,8 +1757,8 @@ fn sort_rejects_records_like_gnu() {
             .take(4)
             .any(|row| row.contains("sortrec:(wrong-type-argument list-or-vector-p)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -1735,8 +1788,8 @@ fn copy_tree_elisp_functions_match_gnu_semantics() {
                 && row.contains("nil nil")
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -1767,8 +1820,8 @@ fn property_list_elisp_functions_match_gnu_semantics() {
                 && row.contains(":a 9")
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -1802,8 +1855,8 @@ fn property_list_edge_elisp_functions_match_gnu_semantics() {
                 && row.contains("nil")
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -1833,8 +1886,8 @@ fn plist_get_circular_missing_property_matches_gnu_semantics() {
     support::eval_expression(&mut gnu, &mut neo, expr);
 
     let ready = |grid: &[String]| grid.iter().any(|row| row.contains("pgcycle:nil"));
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -1869,8 +1922,8 @@ fn symbol_property_elisp_functions_match_gnu_semantics() {
                 && row.contains("(gamma 3 delta 4)")
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -1898,8 +1951,8 @@ fn overriding_plist_environment_elisp_functions_match_gnu_semantics() {
 
     let expected = "overplist:(override real new override new (p new q real))";
     let ready = |grid: &[String]| grid.iter().rev().take(4).any(|row| row.contains(expected));
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -1939,8 +1992,8 @@ fn string_search_replace_elisp_functions_match_gnu_semantics() {
                 && row.contains("bar-123")
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -1974,8 +2027,8 @@ fn string_case_predicate_elisp_functions_match_gnu_semantics() {
                 && row.contains("t t 2")
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -2009,8 +2062,8 @@ fn subst_char_in_string_elisp_functions_match_gnu_semantics() {
                 && row.contains("banana")
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -2042,8 +2095,8 @@ fn remove_delq_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("remove:") && row.contains("((a c) (a b c b) (a c) (a c))"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -2077,8 +2130,8 @@ fn alist_lookup_elisp_functions_match_gnu_semantics() {
                 && row.contains(". 2)")
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -2111,8 +2164,8 @@ fn assq_delete_all_elisp_functions_match_gnu_semantics() {
                 && row.contains("((x . 1) (y . 2))")
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -2144,8 +2197,8 @@ fn member_predicate_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("member:") && row.contains("nil") && row.contains("1.0"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -2178,8 +2231,8 @@ fn assoc_detects_circular_alists_like_gnu() {
         grid.iter()
             .any(|row| row.contains("assoccycle:") && row.contains("circular-list"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -2210,8 +2263,8 @@ fn memq_circular_list_error_matches_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("memqcycle:(circular-list)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -2242,8 +2295,8 @@ fn copy_sequence_circular_list_error_matches_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("copyseqcycle:(circular-list)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -2278,8 +2331,8 @@ fn append_circular_list_error_matches_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("appendcycle:(circular-list)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -2314,8 +2367,8 @@ fn vconcat_circular_list_error_matches_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("vconcatcycle:(circular-list)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -2349,8 +2402,8 @@ fn vconcat_rejects_records_like_gnu() {
             .take(4)
             .any(|row| row.contains("vconcatrec:(wrong-type-argument sequencep)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -2377,8 +2430,8 @@ fn elt_rejects_records_even_though_length_accepts_them_like_gnu() {
 
     let expected = "eltrec:(3 (wrong-type-argument sequencep) #s(foo a b))";
     let ready = |grid: &[String]| grid.iter().rev().take(4).any(|row| row.contains(expected));
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -2412,8 +2465,8 @@ fn vector_array_elisp_functions_match_gnu_semantics() {
                 && row.contains("(x y z)")
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -2445,8 +2498,8 @@ fn vector_subseq_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("vectorresize:") && row.contains("(t [1 2 3 4] (1 2 3) [2 3])"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -2480,8 +2533,8 @@ fn fillarray_elisp_functions_match_gnu_semantics() {
                 && row.contains("wrong-type-argument")
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -2518,8 +2571,8 @@ fn fillarray_and_clear_string_multibyte_match_gnu_semantics() {
                 == 2
             && recent.contains("((0 0) nil 2 2 nil)")
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -2550,8 +2603,8 @@ fn fillarray_multibyte_string_preserves_character_codepoints_like_gnu() {
 
     let expected = "fillmb:((256 256) t 2 4)";
     let ready = |grid: &[String]| grid.iter().any(|row| row.contains(expected));
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -2586,8 +2639,8 @@ fn reverse_circular_list_error_matches_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("revcycle:") && row.contains("(5 nil circular-list)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -2620,8 +2673,8 @@ fn delq_detects_circular_lists_like_gnu() {
         grid.iter()
             .any(|row| row.contains("delqcycle:") && row.contains("circular-list"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -2650,8 +2703,8 @@ fn delete_dups_detects_circular_lists_like_gnu() {
         grid.iter()
             .any(|row| row.contains("dupscycle:") && row.contains("circular-list"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -2679,8 +2732,8 @@ fn mapcar_detects_circular_lists_like_gnu() {
         grid.iter()
             .any(|row| row.contains("mapcycle:") && row.contains("circular-list"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -2708,8 +2761,8 @@ fn mapconcat_detects_circular_lists_like_gnu() {
         grid.iter()
             .any(|row| row.contains("mapconcatcycle:") && row.contains("circular-list"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -2737,8 +2790,8 @@ fn mapc_detects_circular_lists_like_gnu() {
         grid.iter()
             .any(|row| row.contains("mapccycle:") && row.contains("circular-list"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -2766,8 +2819,8 @@ fn mapcan_detects_circular_lists_like_gnu() {
         grid.iter()
             .any(|row| row.contains("mapcancycle:") && row.contains("circular-list"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -2797,8 +2850,8 @@ fn copy_alist_detects_circular_lists_like_gnu() {
             .take(4)
             .any(|row| row.contains("copyalistcycle:(circular-list)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -2825,8 +2878,8 @@ fn mapcar_rejects_char_tables_like_gnu() {
 
     let expected = "mct:(wrong-type-argument listp)";
     let ready = |grid: &[String]| grid.iter().any(|row| row.contains(expected));
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -2856,8 +2909,8 @@ fn mapcar_rejects_records_like_gnu() {
             .take(4)
             .any(|row| row.contains("mapcarrec:(wrong-type-argument sequencep)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -2888,8 +2941,8 @@ fn length_predicates_large_circular_lists_match_gnu() {
                 && row.contains("(circular-list circular-list circular-list)")
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -2921,8 +2974,8 @@ fn bool_vector_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("boolvec:") && row.contains("(t nil t [nil t nil t])"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -2955,8 +3008,8 @@ fn make_bool_vector_negative_length_error_matches_gnu_semantics() {
                 && row.contains("wholenump")
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -2991,8 +3044,8 @@ fn bool_vector_destination_return_value_matches_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("boolopret:") && row.contains("(nil t [t t t] [t t t])"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -3029,8 +3082,8 @@ fn bool_vector_reader_size_validation_matches_gnu_semantics() {
                 && row.contains("(invalid-read-syntax \\\"#&\\\")")
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -3062,8 +3115,8 @@ fn record_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("record:") && row.contains("(t foo foo 9 3)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -3091,8 +3144,8 @@ fn hash_table_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("hashfun:") && row.contains("(1 missing 1)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -3120,8 +3173,8 @@ fn hash_table_copy_maphash_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("hashcopy:") && row.contains("(1 9 2 2)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -3153,8 +3206,8 @@ fn maphash_mutation_visits_live_entries_like_gnu() {
 
     let expected = "maphashmut:((a c) 2 missing 3)";
     let ready = |grid: &[String]| grid.iter().any(|row| row.contains(expected));
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -3181,8 +3234,8 @@ fn hash_table_key_test_elisp_functions_match_gnu_semantics() {
             row.contains("hashtest:") && row.contains("(missing equal-string float int)")
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -3214,8 +3267,8 @@ fn equal_hash_table_overlay_keys_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("hashoverlay:(overlay-hit 1)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -3247,8 +3300,8 @@ fn hash_table_custom_test_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("hashtestdef:") && row.contains("(1 missing neo-len-test)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -3280,8 +3333,8 @@ fn hash_table_weakness_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("weakhash:") && row.contains("(key 1)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -3315,8 +3368,8 @@ fn make_hash_table_invalid_keyword_error_matches_gnu_semantics() {
                 && !row.contains("Invalid argument list")
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -3350,8 +3403,8 @@ fn make_hash_table_obsolete_keywords_and_odd_args_match_gnu_semantics() {
                 && !row.contains("Invalid argument list")
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -3382,8 +3435,8 @@ fn marker_elisp_functions_match_gnu_semantics() {
             row.contains("marker:") && row.contains("aXb") && row.contains("2 nil 3 t t nil nil")
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -3407,8 +3460,8 @@ fn insert_before_markers_elisp_functions_match_gnu_semantics() {
 
     let expected = r#"ibmarkers:(\"aXb\" 3 nil 3 t)"#;
     let ready = |grid: &[String]| grid.iter().rev().take(4).any(|row| row.contains(expected));
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -3436,8 +3489,8 @@ fn delete_region_marker_adjustment_elisp_functions_match_gnu_semantics() {
 
     let expected = r#"delmark:(\"aef\" 2 2 2 4)"#;
     let ready = |grid: &[String]| grid.iter().rev().take(4).any(|row| row.contains(expected));
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -3469,8 +3522,8 @@ fn marker_cross_buffer_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("markx:") && row.contains(r#"(t 3 (\"heXllo\" 3) t nil nil)"#))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -3502,8 +3555,8 @@ fn set_marker_buffer_type_error_uses_bufferp_like_gnu() {
 
     let expected = "setmarkbuf:(wrong-type-argument bufferp)";
     let ready = |grid: &[String]| grid.iter().rev().take(4).any(|row| row.contains(expected));
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -3535,8 +3588,8 @@ fn marker_insertion_type_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("marktype:") && row.contains("(3 4"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -3567,8 +3620,8 @@ fn marker_last_position_after_kill_elisp_functions_match_gnu_semantics() {
             row.contains("marklast:") && row.contains("((3 3 #<killed buffer>) nil 3 nil)")
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -3607,8 +3660,8 @@ fn narrowing_elisp_functions_match_gnu_semantics() {
             && tail.contains("beta")
             && tail.contains("(1 18 17)")
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -3636,8 +3689,8 @@ fn narrowing_point_clamp_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("narrowpt:((3 5 3) (2 4 4) 3 5 4)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -3669,8 +3722,8 @@ fn overlay_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("overlay:") && row.contains("(1 2 7 1 nil)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -3701,8 +3754,8 @@ fn overlay_accessors_after_buffer_kill_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("ovdead:(nil nil nil nil)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -3734,8 +3787,8 @@ fn overlay_move_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("ovmove:") && row.contains("(3 6 t 1)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -3767,8 +3820,8 @@ fn overlay_advance_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains(r#"ovadv:(\"aXb\" (2 2 nil nil) (3 3 nil nil))"#))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -3800,8 +3853,8 @@ fn overlay_overlap_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("ovprio:") && row.contains("((1 9) 2 t)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -3833,8 +3886,8 @@ fn overlay_change_respects_narrowing_like_gnu() {
             .take(4)
             .any(|row| row.contains("ovchangenarrow:") && row.contains("(2 t t nil 2 4 6 4 4 2)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -3864,8 +3917,8 @@ fn get_char_property_window_object_matches_gnu_overlay_semantics() {
             row.contains("wincharprop:") && row.contains("(win-face win-face (win-face . #<overlay")
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -3900,8 +3953,8 @@ fn single_char_property_change_sees_overlay_boundaries_like_gnu() {
             .take(4)
             .any(|row| row.contains("singlecharprop:") && row.contains("(2 4 6 6 4 2)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -3936,8 +3989,8 @@ fn overlay_intangible_motion_matches_gnu_point_semantics() {
             .take(4)
             .any(|row| row.contains("ovintang:") && row.contains("(5 3 4)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -3972,8 +4025,8 @@ fn text_property_elisp_functions_match_gnu_semantics() {
                 && row.contains("3 2")
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -4012,8 +4065,8 @@ fn reversed_text_property_ranges_match_gnu_semantics() {
             && recent.contains("(nil (mouse-face highlight) (mouse-face highlight) nil)")
             && recent.contains("((face bold) nil nil (face bold))")
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -4052,8 +4105,8 @@ fn text_property_plist_validation_matches_gnu_semantics() {
             && recent.contains("Odd length text property list")
             && recent.contains("((face nil) (face nil) nil)")
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -4085,8 +4138,8 @@ fn next_property_change_limit_t_matches_gnu_interval_boundary_semantics() {
             .take(4)
             .any(|row| row.contains("tpnextt:") && row.contains("(5 3 5 4 1 1 2 2)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -4125,8 +4178,8 @@ fn text_property_change_out_of_range_errors_match_gnu_semantics() {
             && recent.contains("(args-out-of-range 4)")
             && recent.contains("(args-out-of-range -1)")
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -4165,8 +4218,8 @@ fn buffer_text_property_change_respects_narrowing_like_gnu() {
             && recent.contains("(args-out-of-range 1)")
             && recent.contains("(args-out-of-range 7)")
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -4199,8 +4252,8 @@ fn text_properties_at_out_of_range_matches_gnu_semantics() {
                 && row.contains("((face bold) bold (args-out-of-range 4) (args-out-of-range 4))")
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -4240,8 +4293,8 @@ fn text_property_mutation_out_of_range_errors_match_gnu_semantics() {
             && recent.contains("(args-out-of-range 1 9)")
             && recent.contains("(args-out-of-range 9 1)")
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -4275,8 +4328,8 @@ fn text_property_equality_elisp_functions_match_gnu_semantics() {
                 && row.contains("t nil")
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -4317,8 +4370,8 @@ fn case_conversion_preserves_string_text_properties_like_gnu() {
             && recent.contains("Abc")
             && recent.matches("face").count() >= 6
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -4350,8 +4403,8 @@ fn sxhash_equal_including_properties_hashes_string_intervals_like_gnu() {
             .take(4)
             .any(|row| row.contains("sxhashprop:(t nil)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -4383,8 +4436,8 @@ fn marker_and_overlay_equal_hash_semantics_match_gnu() {
             .take(4)
             .any(|row| row.contains("eqhashobj:((t nil) (nil nil t t))"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -4417,8 +4470,8 @@ fn text_property_copy_sequence_and_substring_independence_match_gnu_semantics() 
                 && row.contains("(face bold) nil nil)")
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -4457,8 +4510,8 @@ fn display_property_substring_elisp_functions_match_gnu_semantics() {
             && recent.contains("display")
             && recent.contains("x")
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -4492,8 +4545,8 @@ fn text_read_only_property_elisp_functions_match_gnu_semantics() {
                 && row.contains("read-only")
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -4532,8 +4585,8 @@ fn category_read_only_property_protects_text_like_gnu() {
             && recent.contains("abcd")
             && recent.contains("acd")
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -4570,8 +4623,8 @@ fn text_property_modification_hooks_run_like_gnu() {
                 && row.contains("abcd")
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -4604,8 +4657,8 @@ fn text_property_insert_hooks_run_like_gnu() {
                 && row.contains("front 2 3")
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -4632,8 +4685,8 @@ fn text_property_removal_elisp_functions_match_gnu_semantics() {
             row.contains("tprop2:") && row.contains("(face bold)") && row.contains("nil 1 3")
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -4668,8 +4721,8 @@ fn text_property_stickiness_elisp_functions_match_gnu_semantics() {
                 && row.contains("nil nil")
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -4701,8 +4754,8 @@ fn text_property_search_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("tpropsearch:") && row.contains("(1 nil nil 0)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -4734,8 +4787,8 @@ fn text_property_change_limit_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("tproplimit:(3 5 3 1 0 6)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -4770,8 +4823,8 @@ fn button_elisp_functions_match_gnu_semantics() {
                 && row.contains("nil")
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -4809,8 +4862,8 @@ fn field_property_elisp_functions_match_gnu_semantics() {
             && recent.contains("field f")
             && recent.contains("bb")
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -4842,8 +4895,8 @@ fn buffer_substring_property_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("bufsub:") && row.contains("face bold") && row.contains("nil"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -4875,8 +4928,8 @@ fn buffer_local_variable_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("buflocal:") && row.contains("(33 t 70)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -4908,8 +4961,8 @@ fn local_variable_if_set_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("lvif:") && row.contains("(nil t (t t 9) (nil t t))"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -4941,8 +4994,8 @@ fn variable_binding_locus_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("locus:") && row.contains("(t nil (nil (t t t nil)))"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -4974,8 +5027,8 @@ fn default_local_variable_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("deflocal:") && row.contains("(33 71 71)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -5007,8 +5060,8 @@ fn permanent_local_variable_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("permlocal:") && row.contains("(nil t nil t 2)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -5040,8 +5093,8 @@ fn hook_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("hook:") && row.contains("((a b) 0)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -5072,8 +5125,8 @@ fn condition_object_elisp_functions_match_gnu_semantics() {
                 && row.contains("boom 7")
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -5101,8 +5154,8 @@ fn condition_case_success_elisp_functions_match_gnu_semantics() {
 
     let expected = r#"condsucc:((:ok 3) (:err error (\"bad\")) :ok)"#;
     let ready = |grid: &[String]| grid.iter().rev().take(4).any(|row| row.contains(expected));
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -5133,8 +5186,8 @@ fn nonlocal_exit_elisp_functions_match_gnu_semantics() {
             row.contains("nonlocal:") && row.contains("(7 b") && row.contains("(body cleanup)")
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -5166,8 +5219,8 @@ fn timer_object_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("timerobj:") && row.contains("(t t nil nil)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -5195,8 +5248,8 @@ fn unwind_protect_cleanup_error_elisp_functions_match_gnu_semantics() {
 
     let expected = r#"unwinderr:((error (\"cleanup\")) (:caught error (\"cleanup\")))"#;
     let ready = |grid: &[String]| grid.iter().rev().take(4).any(|row| row.contains(expected));
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -5231,8 +5284,8 @@ fn define_error_elisp_functions_match_gnu_semantics() {
                 && row.contains("payload")
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -5266,8 +5319,8 @@ fn read_from_string_elisp_functions_match_gnu_semantics() {
                 && row.contains("end-of-file")
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -5298,8 +5351,8 @@ fn circular_read_print_elisp_functions_match_gnu_semantics() {
             row.contains("circle:") && row.contains("(t t") && row.contains("#1=(a . #1#)")
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -5331,8 +5384,8 @@ fn invalid_read_label_error_matches_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("readlabel:(invalid-read-syntax \\\"#1#\\\")"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -5363,8 +5416,8 @@ fn read_circle_nil_rejects_read_label_like_gnu() {
             .take(4)
             .any(|row| row.contains("readlabelnil:(invalid-read-syntax \\\"#1=\\\")"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -5399,8 +5452,8 @@ fn hash_table_reader_constructor_errors_match_gnu_semantics() {
                 && row.contains("(equal 1 2)")
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -5432,8 +5485,8 @@ fn radix_reader_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("radix:") && row.contains("(10 10 10 35 invalid-read-syntax)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -5465,8 +5518,8 @@ fn character_reader_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("charread:") && row.contains("(65 10 1 134217825 65)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -5499,8 +5552,8 @@ fn incomplete_character_reader_errors_match_gnu_semantics() {
             row.contains("chareof:((end-of-file nil) (end-of-file nil) (end-of-file nil))")
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -5533,8 +5586,8 @@ fn malformed_unicode_character_escape_error_matches_gnu() {
                 && row.contains("Non-hex character used for Unicode escape")
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -5571,8 +5624,8 @@ fn unicode_character_reader_error_payloads_match_gnu() {
             && recent.contains("escape: x (120)")
             && recent.contains("Non-Unicode character")
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -5608,8 +5661,8 @@ fn hex_character_reader_error_payloads_match_gnu() {
             && recent.contains("Invalid escape char syntax")
             && recent.contains("Hex character out of range")
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -5637,8 +5690,8 @@ fn provide_eval_after_load_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("feature:(nil nil neo-feature t (after))"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -5670,8 +5723,8 @@ fn match_data_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("match:") && row.contains("(0 1"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -5697,8 +5750,8 @@ fn invalid_regexp_error_payload_matches_gnu_semantics() {
 
     let expected = r#"badre:(invalid-regexp \"Unmatched ( or \\\\(\")"#;
     let ready = |grid: &[String]| grid.iter().rev().take(4).any(|row| row.contains(expected));
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -5728,8 +5781,8 @@ fn string_match_start_type_error_matches_gnu_fixnump_semantics() {
 
     let expected = "matchstart:((wrong-type-argument fixnump) (wrong-type-argument fixnump))";
     let ready = |grid: &[String]| grid.iter().rev().take(4).any(|row| row.contains(expected));
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -5766,8 +5819,8 @@ fn match_data_reuse_and_reseat_match_gnu_semantics() {
                 && row.contains(" t 5)")
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -5800,8 +5853,8 @@ fn inhibit_changing_match_data_elisp_functions_match_gnu_semantics() {
                 && row.contains(r#"\"a\""#)
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -5833,8 +5886,8 @@ fn match_data_reuse_list_is_destructively_updated_like_gnu() {
                 && row.contains(r#"((1 3 1 2 \" *temp*\") (1 3 1 2 \" *temp*\") t 5)"#)
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -5862,8 +5915,8 @@ fn looking_at_p_match_data_elisp_functions_match_gnu_semantics() {
 
     let expected = r#"lookp:(t nil (0 1 0 1) (0 1 0 1) (0 1 0 1) \"a\")"#;
     let ready = |grid: &[String]| grid.iter().rev().take(4).any(|row| row.contains(expected));
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -5891,8 +5944,8 @@ fn posix_looking_at_elisp_functions_match_gnu_semantics() {
 
     let expected = r#"poslook:(t \"a\" 2 t \"aaa\" 4)"#;
     let ready = |grid: &[String]| grid.iter().rev().take(4).any(|row| row.contains(expected));
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -5923,8 +5976,8 @@ fn optional_submatch_elisp_functions_match_gnu_semantics() {
             row.contains("submatch:") && row.contains("(nil nil nil") && row.contains("b")
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -5959,8 +6012,8 @@ fn match_string_source_type_error_matches_gnu_substring_semantics() {
             .take(4)
             .any(|row| row.contains("matchsrc:(wrong-type-argument arrayp)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -5992,8 +6045,8 @@ fn failed_match_data_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("matchfail:") && row.contains("(0 0 (0 1))"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -6025,8 +6078,8 @@ fn obarray_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("ob:") && row.contains("(nil") && row.contains("t t nil"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -6057,8 +6110,8 @@ fn vector_obarray_slot_zero_conversion_matches_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("obslot:(nil 0 \\\"x\\\" t t)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -6091,8 +6144,8 @@ fn invalid_obarray_argument_errors_match_gnu_semantics() {
                 && row.contains("obarrayp")
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -6124,8 +6177,8 @@ fn mapatoms_obarray_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("mapatoms:") && row.contains("a") && row.contains("b"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -6160,8 +6213,8 @@ fn symbol_keyword_elisp_functions_match_gnu_semantics() {
                 && row.contains("nil nil")
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -6193,8 +6246,8 @@ fn abbrev_table_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("abbrev:") && row.contains("(t") && row.contains("by the way"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -6226,8 +6279,8 @@ fn face_attribute_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("face:") && row.contains("bold") && row.contains("italic"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -6259,8 +6312,8 @@ fn symbol_value_cell_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("symbind:") && row.contains("(nil t 7 nil)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -6292,8 +6345,8 @@ fn variable_watcher_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("watch:") && row.contains("((1 set nil) (2 set nil))"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -6325,8 +6378,8 @@ fn symbol_function_cell_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("funbind:") && row.contains("(nil t 5 nil)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -6359,8 +6412,8 @@ fn symbol_with_pos_type_and_negative_position_semantics_match_gnu() {
 
     let expected = "sympos:(t t (a -1 t) t)";
     let ready = |grid: &[String]| grid.iter().rev().take(4).any(|row| row.contains(expected));
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -6391,8 +6444,8 @@ fn symbol_with_pos_is_not_transparent_to_symbol_cell_apis_like_gnu() {
 
     let expected = "symposcells:(nil nil nil t t t t)";
     let ready = |grid: &[String]| grid.iter().rev().take(4).any(|row| row.contains(expected));
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -6423,8 +6476,8 @@ fn symbol_with_pos_is_not_transparent_to_binding_apis_like_gnu() {
 
     let expected = "symposbinding:(t t t t t)";
     let ready = |grid: &[String]| grid.iter().rev().take(4).any(|row| row.contains(expected));
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -6455,8 +6508,8 @@ fn symbol_with_pos_print_symbols_bare_semantics_match_gnu() {
 
     let expected = "symposprint:(t t t t t)";
     let ready = |grid: &[String]| grid.iter().rev().take(4).any(|row| row.contains(expected));
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -6488,8 +6541,8 @@ fn read_positioning_symbols_print_and_cell_semantics_match_gnu() {
 
     let expected = "readpos:(t t t t)";
     let ready = |grid: &[String]| grid.iter().rev().take(4).any(|row| row.contains(expected));
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -6521,8 +6574,8 @@ fn function_predicate_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("funpred:") && row.contains("(t t t t t)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -6557,8 +6610,8 @@ fn function_arity_elisp_functions_match_gnu_semantics() {
                 && row.contains("(arg1 arg2)")
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -6590,8 +6643,8 @@ fn interactive_form_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("interactive:") && row.contains("(t (interactive"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -6629,8 +6682,8 @@ fn commandp_interactive_form_property_error_matches_gnu_semantics() {
                 && row.contains("nil)")
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -6665,8 +6718,8 @@ fn interactive_form_command_alias_matches_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("aliasiform:") && row.contains("((interactive nil) t)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -6698,8 +6751,8 @@ fn autoload_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("auto:") && row.contains("(t t") && row.contains("doc"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -6732,8 +6785,8 @@ fn interactive_form_unloaded_autoload_matches_gnu_semantics() {
                 && row.contains("t t)")
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -6765,8 +6818,8 @@ fn documentation_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("doc:") && row.contains("DOCSTR") && row.contains("nil"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -6801,8 +6854,8 @@ fn documentation_property_overrides_function_docstring_like_gnu() {
             .take(4)
             .any(|row| row.contains("docp:") && row.contains(r#"\"P\" \"P\""#))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -6836,8 +6889,8 @@ fn documentation_property_accepts_non_symbol_properties_like_gnu() {
             .take(4)
             .any(|row| row.contains("docpn:") && row.contains(r#"\"Doc\" \"Doc\""#))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -6869,8 +6922,8 @@ fn advice_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("advice:") && row.contains("(30 t)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -6898,8 +6951,8 @@ fn lambda_binding_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("dynlex:") && row.contains("(1 3)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -6931,8 +6984,8 @@ fn let_sequence_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("letseq:") && row.contains("((2 1) (2 2) 1)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -6964,8 +7017,8 @@ fn boolean_short_circuit_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("bool:") && row.contains("(nil 0 t nil)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -6997,8 +7050,8 @@ fn cond_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("condform:") && row.contains("(ok (x y))"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -7026,8 +7079,8 @@ fn loop_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("loop:") && row.contains("nil") && row.contains("done"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -7055,8 +7108,8 @@ fn pcase_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("pcase:") && row.contains("(3 2 (a b))"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -7084,8 +7137,8 @@ fn cl_lib_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("cl:") && row.contains("(3 3 3 str)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -7113,8 +7166,8 @@ fn cl_defstruct_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("clstruct:") && row.contains("(t 1 9 neo-point 3)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -7146,8 +7199,8 @@ fn cl_symbol_macrolet_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("symmac:") && row.contains("((7) y)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -7179,8 +7232,8 @@ fn seq_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("seq:") && row.contains("((1 2) (2 3) 1)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -7208,8 +7261,8 @@ fn byte_compile_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("byte:") && row.contains("(t 5)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -7241,8 +7294,8 @@ fn rx_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("rx:") && row.contains("[ab]") && row.contains("0"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -7270,8 +7323,8 @@ fn regexp_opt_depth_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("regexp:") && row.contains("ca[rt]") && row.contains("1 0"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -7313,8 +7366,8 @@ fn regexp_quote_words_elisp_functions_match_gnu_semantics() {
             && recent.contains("a[+?b]")
             && recent.contains(" 1)")
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -7346,8 +7399,8 @@ fn ring_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("ring:") && row.contains("(3 d b nil)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -7377,8 +7430,8 @@ fn subr_x_elisp_functions_match_gnu_semantics() {
                 && row.contains("7 fallback")
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -7406,8 +7459,8 @@ fn thread_macro_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("thread:") && row.contains("(8 9)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -7439,8 +7492,8 @@ fn eieio_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("eieio:") && row.contains("(t 5 7)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -7471,8 +7524,8 @@ fn cl_generic_elisp_functions_match_gnu_semantics() {
                 && row.contains("cl-no-applicable-method")
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -7502,8 +7555,8 @@ fn define_minor_mode_elisp_functions_match_gnu_semantics() {
                 && row.contains("t")
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -7537,8 +7590,8 @@ fn define_derived_mode_elisp_functions_match_gnu_semantics() {
                 && row.contains("nil")
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -7570,8 +7623,8 @@ fn map_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("map:") && row.contains("(1 2 1 (x y))"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -7598,8 +7651,8 @@ fn macroexpand_elisp_functions_match_gnu_semantics() {
             row.contains("macro:") && row.contains("(if t") && row.contains("(progn 1 2)")
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -7633,8 +7686,8 @@ fn macroexp_elisp_functions_match_gnu_semantics() {
                 && row.contains("(setq b 2)")
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -7662,8 +7715,8 @@ fn syntax_table_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("syntax:") && row.contains("(119 60 119)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -7695,8 +7748,8 @@ fn syntax_table_copy_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("syntcopy:") && row.contains("(119 95 (2))"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -7728,8 +7781,8 @@ fn syntax_table_regexp_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("synre:") && row.contains("(119 46 0 0)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -7761,8 +7814,8 @@ fn syntax_property_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("synprop:(2 3 95)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -7794,8 +7847,8 @@ fn syntax_table_comment_flags_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("syntaxextra:") && row.contains("((2818049) 46 46)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -7827,8 +7880,8 @@ fn skip_syntax_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("syntaxclass:") && row.contains("(0 4 95 119)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -7860,8 +7913,8 @@ fn category_table_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("category:") && row.contains("X category") && row.contains("x"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -7893,8 +7946,8 @@ fn char_table_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("chartab:") && row.contains("(9 4 9 0)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -7930,8 +7983,8 @@ fn char_table_range_error_and_reversed_range_match_gnu_semantics() {
             && recent.contains("set-char-table-range")
             && recent.contains(" 9)")
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -7962,8 +8015,8 @@ fn set_char_table_reversed_range_returns_value_like_gnu() {
 
     let expected = "chartabrev:(bad 0 0)";
     let ready = |grid: &[String]| grid.iter().any(|row| row.contains(expected));
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -7996,8 +8049,8 @@ fn make_char_table_purpose_type_error_matches_gnu_semantics() {
                 && row.contains("symbolp")
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -8030,8 +8083,8 @@ fn make_char_table_extra_slots_property_type_error_matches_gnu() {
     let expected =
         "chartabextraslots:((wrong-type-argument wholenump) (wrong-type-argument wholenump))";
     let ready = |grid: &[String]| grid.iter().rev().take(4).any(|row| row.contains(expected));
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -8063,8 +8116,8 @@ fn case_table_fillarray_preserves_gnu_extra_slot_semantics() {
             .take(4)
             .any(|row| row.contains("casefill:") && row.contains("(t base x wrong-type-argument)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -8099,8 +8152,8 @@ fn char_table_extra_slots_initialize_like_gnu() {
             .take(4)
             .any(|row| row.contains("chartabextra:(neo-extra-purpose slot0 0 args-out-of-range)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -8127,8 +8180,8 @@ fn char_table_extra_slot_index_type_errors_use_fixnump_like_gnu() {
 
     let expected = "chartabextraidx:((wrong-type-argument fixnump) (wrong-type-argument fixnump))";
     let ready = |grid: &[String]| grid.iter().rev().take(4).any(|row| row.contains(expected));
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -8160,8 +8213,8 @@ fn char_table_map_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("chartabmap:") && row.contains("((97 . 1) (98 . 2))"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -8193,8 +8246,8 @@ fn map_char_table_parent_inheritance_ranges_match_gnu() {
 
     let expected = "chartabparentmap:((97 . 1) (98 . 2) ((99 . 4194303) . 1))";
     let ready = |grid: &[String]| grid.iter().rev().take(4).any(|row| row.contains(expected));
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -8226,8 +8279,8 @@ fn display_table_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("disptab:") && row.contains("(nil t [65] nil 4194304)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -8260,8 +8313,8 @@ fn char_table_printer_includes_initialized_standard_slots_like_gnu() {
 
     let expected = "chartabprint:(143 13 nil)";
     let ready = |grid: &[String]| grid.iter().rev().take(4).any(|row| row.contains(expected));
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -8296,8 +8349,8 @@ fn display_table_width_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains(r#"dispwidth:(3 7 \"xo\")"#))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -8328,8 +8381,8 @@ fn string_width_reversed_range_errors_like_gnu() {
 
     let expected = r#"widthrange:(args-out-of-range \"abc\" 3)"#;
     let ready = |grid: &[String]| grid.iter().any(|row| row.contains(expected));
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -8357,8 +8410,8 @@ fn save_excursion_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("saveexc:") && row.contains(r#"(2 5 2 (3 2 \"aXb\"))"#))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -8386,8 +8439,8 @@ fn save_excursion_killed_buffer_elisp_functions_match_gnu_semantics() {
 
     let expected = r#"savekill:((:body nil \"*Messages*\") t nil nil)"#;
     let ready = |grid: &[String]| grid.iter().rev().take(4).any(|row| row.contains(expected));
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -8419,8 +8472,8 @@ fn save_mark_and_excursion_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("savemark:") && row.contains("((1 3 nil) 2 4 t)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -8452,8 +8505,8 @@ fn save_current_buffer_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("savebuf:") && row.contains("t t"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -8487,8 +8540,8 @@ fn generate_buffer_name_elisp_functions_match_gnu_semantics() {
                 && row.contains("nil")
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -8522,8 +8575,8 @@ fn rename_buffer_elisp_functions_match_gnu_semantics() {
                 && row.contains("neo-renamed<2>")
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -8551,8 +8604,8 @@ fn buffer_last_name_elisp_functions_match_gnu_semantics() {
 
     let expected = r#"buflast:((\"neo-last-renamed\" \"neo-last\") nil nil \"neo-last-renamed\")"#;
     let ready = |grid: &[String]| grid.iter().rev().take(4).any(|row| row.contains(expected));
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -8605,9 +8658,9 @@ fn set_visited_file_name_elisp_functions_match_gnu_semantics() {
     // `set-visited-file-name`; drive this oracle serially so the two
     // compared editors do not contend for the same real lock file.
     eval_expression_one(&mut gnu, &expr);
-    gnu.read_until(Duration::from_secs(6), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
     eval_expression_one(&mut neo, &expr);
-    neo.read_until(Duration::from_secs(8), ready);
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -8639,8 +8692,8 @@ fn indirect_buffer_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains(r#"indirect:(t t (\"abc\" 2 nil) error)"#))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -8672,8 +8725,8 @@ fn killed_buffer_local_value_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("killlocals:((t 33 44) nil 70 nil)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -8701,8 +8754,8 @@ fn killed_buffer_file_name_elisp_functions_match_gnu_semantics() {
 
     let expected = r#"deadbuf:(nil nil \"neo-dead\" \"/tmp/dead.txt\" nil error)"#;
     let ready = |grid: &[String]| grid.iter().rev().take(4).any(|row| row.contains(expected));
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -8734,8 +8787,8 @@ fn kill_buffer_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("killbuf:") && row.contains("(t t nil)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -8763,8 +8816,8 @@ fn kill_current_buffer_elisp_functions_match_gnu_semantics() {
 
     let expected = r#"killcur:(t nil \"*Messages*\" nil)"#;
     let ready = |grid: &[String]| grid.iter().rev().take(4).any(|row| row.contains(expected));
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -8792,8 +8845,8 @@ fn other_buffer_visible_preference_elisp_functions_match_gnu_semantics() {
 
     let expected = r#"otherbuf:(\"*Messages*\" \"*scratch*\" \"*scratch*\")"#;
     let ready = |grid: &[String]| grid.iter().rev().take(4).any(|row| row.contains(expected));
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -8821,8 +8874,8 @@ fn buffer_list_startup_elisp_functions_match_gnu_semantics() {
 
     let expected = r#"buflist:(t nil (\"*scratch*\" \" *Minibuf-1*\" \" *Minibuf-0*\" \"*Messages*\" \" *Echo Area 0*\" \" *Echo Area 1*\" \" *code-conversion-work*\"))"#;
     let ready = |grid: &[String]| grid.iter().rev().take(4).any(|row| row.contains(expected));
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -8854,8 +8907,8 @@ fn buffer_modified_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("mod:") && row.contains("(nil t nil t)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -8887,8 +8940,8 @@ fn buffer_modified_tick_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("modtick:(autosaved t t t t nil)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -8916,8 +8969,8 @@ fn text_property_modified_tick_elisp_functions_match_gnu_semantics() {
 
     let expected = "tpropmodtick:(t t t (face bold))";
     let ready = |grid: &[String]| grid.iter().rev().take(4).any(|row| row.contains(expected));
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -8945,8 +8998,8 @@ fn overlay_property_modified_tick_elisp_functions_match_gnu_semantics() {
 
     let expected = "ovmodtick:(nil t t bold)";
     let ready = |grid: &[String]| grid.iter().rev().take(4).any(|row| row.contains(expected));
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -8974,8 +9027,8 @@ fn subst_char_in_region_noundo_tick_elisp_functions_match_gnu_semantics() {
 
     let expected = r#"substnoundo:(\"zbc\" t t t nil)"#;
     let ready = |grid: &[String]| grid.iter().rev().take(4).any(|row| row.contains(expected));
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -9009,8 +9062,8 @@ fn transpose_regions_moves_text_properties_and_markers_like_gnu() {
                 && row.contains("((face r2) (face r2) nil nil (face r1) (face r1))")
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -9038,8 +9091,8 @@ fn delete_and_extract_empty_region_elisp_functions_match_gnu_semantics() {
 
     let expected = r#"delxempty:(\"\" nil 0 \"abc\" nil t t)"#;
     let ready = |grid: &[String]| grid.iter().rev().take(4).any(|row| row.contains(expected));
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -9067,8 +9120,8 @@ fn delete_and_extract_region_properties_elisp_functions_match_gnu_semantics() {
 
     let expected = r#"delxprop:(#(\"bc\" 0 2 (face bold)) (face bold) (face bold) \"ad\" t)"#;
     let ready = |grid: &[String]| grid.iter().rev().take(4).any(|row| row.contains(expected));
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -9096,8 +9149,8 @@ fn delete_and_extract_region_narrowing_elisp_functions_match_gnu_semantics() {
 
     let expected = r#"delxnarrow:((args-out-of-range 3) \"cd\" 3 5)"#;
     let ready = |grid: &[String]| grid.iter().rev().take(4).any(|row| row.contains(expected));
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -9125,8 +9178,8 @@ fn erase_buffer_narrowing_elisp_functions_match_gnu_semantics() {
 
     let expected = r#"erasenarrow:(\"\" 1 1 0 1)"#;
     let ready = |grid: &[String]| grid.iter().rev().take(4).any(|row| row.contains(expected));
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -9161,8 +9214,8 @@ fn buffer_undo_list_elisp_functions_match_gnu_semantics() {
                 && row.contains("abc")
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -9190,8 +9243,8 @@ fn primitive_undo_narrowing_elisp_functions_match_gnu_semantics() {
 
     let expected = r#"undonarrow:((error \"Changes to be undone are outside visible portion of buffer\") \"\" 1 1)"#;
     let ready = |grid: &[String]| grid.iter().rev().take(4).any(|row| row.contains(expected));
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -9223,8 +9276,8 @@ fn buffer_disable_undo_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains(r#"undodisable:(t t t \"ab\")"#))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -9256,8 +9309,8 @@ fn column_motion_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("column:done"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -9307,8 +9360,8 @@ fn thing_at_point_elisp_functions_match_gnu_semantics() {
                 && row.contains("baz")
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -9340,8 +9393,8 @@ fn point_motion_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("move:") && row.contains("(3 2 end-of-buffer)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -9373,8 +9426,8 @@ fn point_character_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("bufferchars:") && row.contains("(97 0 (98 97) 99)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -9406,8 +9459,8 @@ fn save_window_excursion_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("savewin:") && row.contains("((2 t nil) (1 t))"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -9435,8 +9488,8 @@ fn window_visibility_elisp_functions_match_gnu_semantics() {
 
     let expected = r#"winvis:(\"*scratch*\" t t 1 2)"#;
     let ready = |grid: &[String]| grid.iter().rev().take(4).any(|row| row.contains(expected));
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -9468,8 +9521,8 @@ fn split_window_order_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("winsplit:(t t t (t nil) (nil t) 2 3)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -9512,8 +9565,8 @@ fn window_defvar_lisp_variables_match_gnu_semantics() {
                 && row.contains("(dyn-restore dyn-limit)")
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -9545,8 +9598,8 @@ fn line_position_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("bufferpos:") && row.contains("(7 9 (3 7 9 3))"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -9578,8 +9631,8 @@ fn line_position_field_constraints_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("field-linepos:") && row.contains("(1 3 7 5 (1 7))"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -9622,8 +9675,8 @@ fn editfns_defvar_lisp_variables_match_gnu_semantics() {
                 && row.contains("(buffer-access-fontified-property t nil t)) dyn")
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -9671,8 +9724,8 @@ fn core_c_defvar_variables_match_gnu_semantics() {
             && text.contains("core-c-defvar-var:(inhibit-redisplay t nil t)")
             && text.contains("core-c-defvar-dyn:(7 nil 170001 270001 t t)")
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -9760,8 +9813,8 @@ fn true_default_c_defvar_variables_are_special_like_gnu() {
         let text = grid.join("\n");
         expected.iter().all(|needle| text.contains(needle))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -9789,8 +9842,8 @@ fn select_active_regions_default_matches_gnu_keyboard_defvar() {
 
     let expected = "select-active-regions-default:(t t t t)";
     let ready = |grid: &[String]| grid.iter().any(|line| line.contains(expected));
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -9824,8 +9877,8 @@ fn display_fill_column_indicator_column_matches_gnu_xdisp_defvar_semantics() {
         let text = grid.join("\n");
         expected.iter().all(|needle| text.contains(needle))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -9907,8 +9960,8 @@ fn c_bootstrap_defvars_match_gnu_defaults_and_specialness() {
         let text = grid.join("\n");
         expected.iter().all(|needle| text.contains(needle))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -9957,8 +10010,8 @@ fn eval_depth_limit_variables_match_gnu_semantics() {
             && text.contains(r#"eval-limit:(max-specpdl-size t 2500 t (nil nil "29.1"))"#)
             && text.contains(r#"eval-limit-dyn:(42 43 44)"#)
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -9986,8 +10039,8 @@ fn move_beginning_of_line_field_constraints_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("field-mbol:") && row.contains("(3 7 1 7)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -10019,8 +10072,8 @@ fn line_boundary_predicate_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("bolp:") && row.contains("(t nil (nil t) (t nil))"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -10054,8 +10107,8 @@ fn sort_lines_elisp_functions_match_gnu_semantics() {
                 && row.contains("c")
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -10085,8 +10138,8 @@ fn delete_text_elisp_functions_match_gnu_semantics() {
                 && row.contains("aef")
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -10118,8 +10171,8 @@ fn kill_ring_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("killring:") && row.contains("b") && row.contains("a"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -10148,8 +10201,8 @@ fn change_hook_elisp_functions_match_gnu_semantics() {
                 && row.contains("(after 1 3 0)")
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -10188,8 +10241,8 @@ fn combine_after_change_calls_coalesces_events_like_gnu() {
                 && !row.contains("(1 1 1")
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -10221,8 +10274,8 @@ fn char_at_point_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("charpos:") && row.contains("(97 nil (97 98) nil)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -10254,8 +10307,8 @@ fn line_motion_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("linepos:") && row.contains("(3 4 7 4)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -10287,8 +10340,8 @@ fn sexp_motion_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("sexp:") && row.contains("(10 9 4 nil)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -10320,8 +10373,8 @@ fn scan_lists_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("scanlists:") && row.contains("(10 7 nil)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -10351,8 +10404,8 @@ fn parse_partial_sexp_elisp_functions_match_gnu_semantics() {
                 && row.contains("0 nil t")
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -10381,8 +10434,8 @@ fn parse_partial_sexp_comment_stop_elisp_functions_match_gnu_semantics() {
     let expected =
         "ppstop:((0 nil 1 nil t nil 0 nil 5 nil nil) (0 nil 1 nil t nil 0 nil 5 nil nil))";
     let ready = |grid: &[String]| grid.iter().rev().take(4).any(|row| row.contains(expected));
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -10418,8 +10471,8 @@ fn emacs_lisp_indent_region_elisp_functions_match_gnu_semantics() {
             .join("\n");
         recent.contains("indent:") && recent.contains("(progn") && recent.contains("(+ 1 2))")
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -10451,8 +10504,8 @@ fn case_fold_search_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("casefold:") && row.contains("(4 nil)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -10484,8 +10537,8 @@ fn case_fold_regexp_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("casefre:") && row.contains("(0 nil 0 nil)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -10517,8 +10570,8 @@ fn replace_match_literal_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("repl:") && row.contains("Xfoo"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -10549,8 +10602,8 @@ fn replace_match_buffer_elisp_functions_match_gnu_semantics() {
             row.contains("matchreplace:") && row.contains("abcNUMdef") && row.contains("4 7")
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -10578,8 +10631,8 @@ fn replace_match_case_transfer_elisp_functions_match_gnu_semantics() {
 
     let expected = r#"replmatchcase:(\"bar\" \"Bar\" \"BAR\" \"bar\")"#;
     let ready = |grid: &[String]| grid.iter().rev().take(4).any(|row| row.contains(expected));
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -10607,8 +10660,8 @@ fn replace_match_subexp_elisp_functions_match_gnu_semantics() {
 
     let expected = r#"subrepl:((\"foo-X-bar\" (0 11 0 3 4 7 8 11)) (\"foo-XX-bar\" 1 11 1 4 5 7 8 11) error \"[]\")"#;
     let ready = |grid: &[String]| grid.iter().rev().take(4).any(|row| row.contains(expected));
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -10647,8 +10700,8 @@ fn replace_match_string_text_properties_match_gnu_semantics() {
             && recent.contains("((face a) (face x) (face x) (face b) (face b))")
             && recent.contains("((face a) (face a) (face b) (face b) (face b))")
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -10680,8 +10733,8 @@ fn replace_regexp_in_string_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("replcase:") && row.contains("AB") && row.contains("Bar"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -10721,8 +10774,8 @@ fn replace_regexp_in_string_text_properties_match_gnu_semantics() {
             && recent.matches("(face x)").count() >= 2
             && recent.matches("(face b)").count() >= 5
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -10754,8 +10807,8 @@ fn equality_predicate_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("eqs:") && row.contains("(t t nil t nil)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -10787,8 +10840,8 @@ fn substring_sequence_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("substr:") && row.contains("bcd") && row.contains("[b c]"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -10820,8 +10873,8 @@ fn ignore_errors_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("ignerr:") && row.contains("(3 nil") && row.contains("bad 9"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -10856,8 +10909,8 @@ fn completion_table_elisp_functions_match_gnu_semantics() {
                 && row.contains("t nil")
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -10892,8 +10945,8 @@ fn completion_ignore_case_elisp_functions_match_gnu_semantics() {
                 && row.contains("t")
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -10925,8 +10978,8 @@ fn add_to_history_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("history:") && row.contains("a") && row.contains("b"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -10958,8 +11011,8 @@ fn add_to_history_keep_all_and_limits_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("history-corners:((\\\"\\\") nil"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -10991,8 +11044,8 @@ fn numeric_rounding_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("round:") && row.contains("(-1 -2 -1 2 -2)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -11024,8 +11077,8 @@ fn arithmetic_remainder_elisp_functions_match_gnu_semantics() {
             row.contains("arith:") && row.contains("(2 2.333") && row.contains("2 -1 -2 1")
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -11059,8 +11112,8 @@ fn substring_list_type_error_matches_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("subtype:(wrong-type-argument arrayp)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -11091,8 +11144,8 @@ fn string_number_conversion_elisp_functions_match_gnu_semantics() {
             row.contains("strnum:") && row.contains("(10 8 255 12") && row.contains("1.5")
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -11129,8 +11182,8 @@ fn string_to_number_special_float_exponents_match_gnu_semantics() {
                 && row.contains("1 100.0 1)")
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -11165,8 +11218,8 @@ fn string_to_number_base_type_error_matches_gnu_fixnump_semantics() {
             .take(4)
             .any(|row| row.contains("strbase:(wrong-type-argument fixnump)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -11198,8 +11251,8 @@ fn integer_bit_arithmetic_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("numedge:") && row.contains("(-2 -1 -1 2 -2 1 -4 8)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -11231,8 +11284,8 @@ fn time_value_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("time:") && row.contains("(t (0 3 0 0) 3.0)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -11261,8 +11314,8 @@ fn parse_time_elisp_functions_match_gnu_semantics() {
                 && row.contains("2026-05-08 15:22:33 +0000")
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -11289,8 +11342,8 @@ fn split_string_elisp_functions_match_gnu_semantics() {
             row.contains("split:") && row.contains("\\\"a\\\"") && row.contains("\\\"b\\\"")
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -11324,8 +11377,8 @@ fn file_name_elisp_functions_match_gnu_semantics() {
                 && row.contains("gz")
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -11360,8 +11413,8 @@ fn write_region_inhibit_fsync_matches_gnu_fileio_semantics() {
             .take(4)
             .any(|row| row.contains("write-fsync:(t t t nil)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -11400,8 +11453,8 @@ fn temporary_file_directory_matches_gnu_filelock_defvar_semantics() {
             .take(4)
             .any(|row| row.contains("tempdir:(t t t t)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -11440,8 +11493,8 @@ fn create_lockfiles_matches_gnu_filelock_defvar_semantics() {
             .take(4)
             .any(|row| row.contains("createlock:(t t t t)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -11485,8 +11538,8 @@ fn file_name_coding_system_variables_match_gnu_fileio_defvar_semantics() {
             .take(4)
             .any(|row| row.contains("fnamecoding:(t nil t t t utf-8-unix t t)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -11522,8 +11575,8 @@ fn file_name_edge_elisp_functions_match_gnu_semantics() {
                 && row.contains("nil")
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -11553,8 +11606,8 @@ fn expand_file_name_preserves_double_slash_root_like_gnu() {
 
     let expected = r#"expanddbl:(\"//server/x\" \"/server/x\")"#;
     let ready = |grid: &[String]| grid.iter().any(|row| row.contains(expected));
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -11585,8 +11638,8 @@ fn expand_file_name_preserves_posix_superroot_parent_like_gnu() {
 
     let expected = r#"expandsuper:(\"/../x\" \"/x\")"#;
     let ready = |grid: &[String]| grid.iter().any(|row| row.contains(expected));
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -11618,8 +11671,8 @@ fn file_name_handler_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("handler:(nil t t nil)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -11653,8 +11706,8 @@ fn file_mode_elisp_functions_match_gnu_semantics() {
                 && row.contains("-rwxr-xr-x")
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -11682,8 +11735,8 @@ fn invisible_p_buffer_invisibility_spec_matches_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("invis:") && row.contains("(t t t (nil t t) 2 t)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -11718,8 +11771,8 @@ fn invisible_p_overlay_invisibility_matches_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("ovinvis:") && row.contains("((t t nil) (2 2 nil) t)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -11754,8 +11807,8 @@ fn invisible_p_category_invisibility_matches_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("catinvis:") && row.contains("(hide (t nil) 2)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -11791,8 +11844,8 @@ fn invisible_p_default_text_properties_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("defaultprops:") && row.contains("(dfault dfault t 2)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -11824,8 +11877,8 @@ fn character_string_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("chars:") && row.contains("(97") && row.contains("1 2 t"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -11860,8 +11913,8 @@ fn characterp_ignored_second_arg_matches_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("charp2:(t nil nil)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -11897,8 +11950,8 @@ fn unibyte_char_to_multibyte_rejects_negative_chars_like_gnu() {
                 && row.contains("(wrong-type-argument characterp))")
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -11933,8 +11986,8 @@ fn encode_char_rejects_negative_chars_like_gnu() {
             .take(4)
             .any(|row| row.contains("encchar:(65 nil (wrong-type-argument characterp))"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -11965,8 +12018,8 @@ fn coding_string_elisp_functions_match_gnu_semantics() {
                 && row.contains("251")
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -12008,8 +12061,8 @@ fn url_util_elisp_functions_match_gnu_semantics() {
             && recent.contains("\\351")
             && recent.contains("%21%2A%28%29")
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -12043,8 +12096,8 @@ fn url_parse_elisp_functions_match_gnu_semantics() {
                 && row.contains("frag")
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -12076,8 +12129,8 @@ fn url_network_support_elisp_functions_match_gnu_semantics() {
             .join("\n");
         recent.contains("urlnet:") && recent.contains("(t t t t (t nil))")
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -12109,8 +12162,8 @@ fn url_file_handler_elisp_functions_match_gnu_semantics() {
             .take(5)
             .any(|row| row.contains("urlhandler:t"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -12138,8 +12191,8 @@ fn split_string_trim_elisp_functions_match_gnu_semantics() {
 
     let expected = r#"splittrim:((\"a\" \"\" \"b\") (\"a\" \"b\") (\"\") nil)"#;
     let ready = |grid: &[String]| grid.iter().rev().take(4).any(|row| row.contains(expected));
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -12174,8 +12227,8 @@ fn char_code_property_elisp_functions_match_gnu_semantics() {
                 && row.contains("LATIN SMALL LETTER E WITH ACUTE")
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -12207,8 +12260,8 @@ fn string_compare_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("cmp:") && row.contains("(t nil -3 t)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -12243,8 +12296,8 @@ fn string_comparison_functions_accept_symbols_like_gnu() {
             .take(4)
             .any(|row| row.contains("cmpsym:(t t t t)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -12277,8 +12330,8 @@ fn string_comparison_positioned_symbol_designators_match_gnu() {
 
     let expected = "cmpsympos:((nil (wrong-type-argument stringp) (wrong-type-argument stringp)) (t t t t t t t t t t t (t t)) (t t t))";
     let ready = |grid: &[String]| grid.iter().rev().take(4).any(|row| row.contains(expected));
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -12312,8 +12365,8 @@ fn compare_strings_bounds_and_ignore_case_match_gnu_semantics() {
                 && row.contains("t 1)")
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -12345,8 +12398,8 @@ fn string_algorithm_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("stralg:") && row.contains("(t nil 3 0)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -12380,8 +12433,8 @@ fn string_distance_unibyte_inputs_use_byte_compare_like_gnu() {
             .take(4)
             .any(|row| row.contains("strdistuni:(0 0 2 1 nil)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -12420,8 +12473,8 @@ fn format_print_elisp_functions_match_gnu_semantics() {
             && recent.contains("(a")
             && recent.contains("b")
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -12473,8 +12526,8 @@ fn float_output_format_matches_gnu_print_semantics() {
             && text.contains(r#"float-output:(zero-g "1.25")"#)
             && text.contains(r#"float-output:(dynamic "%.1f")"#)
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -12506,8 +12559,8 @@ fn format_percent_c_preserves_large_character_like_gnu() {
 
     let expected = "fmtchar:((1114112) 1 4 t)";
     let ready = |grid: &[String]| grid.iter().any(|row| row.contains(expected));
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -12547,8 +12600,8 @@ fn format_copies_format_string_text_properties_match_gnu_semantics() {
             && recent.contains("(face italic)")
             && recent.contains("nil nil")
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -12587,8 +12640,8 @@ fn format_preserves_format_and_string_argument_properties_like_gnu() {
             && recent.matches("(face arg)").count() >= 2
             && recent.matches("(face fmt)").count() >= 20
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -12627,8 +12680,8 @@ fn format_message_preserves_text_properties_like_gnu() {
             && recent.matches("(face fmt)").count() >= 4
             && recent.matches("(face arg)").count() >= 2
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -12664,8 +12717,8 @@ fn format_message_text_quoting_style_matches_gnu_semantics() {
             .join("\n");
         recent.contains("fmtquote:") && recent.contains("'x'") && recent.matches("‘x’").count() >= 2
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -12703,8 +12756,8 @@ fn format_left_aligned_precision_extends_string_properties_match_gnu_semantics()
             && recent.contains("abc")
             && recent.contains("(nil (face bold) (face bold) (face bold) (face bold) nil)")
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -12735,8 +12788,8 @@ fn format_string_precision_uses_display_width_like_gnu() {
 
     let expected = r#"fmtwideprec:(\"\" \"中\" \"中x\")"#;
     let ready = |grid: &[String]| grid.iter().any(|row| row.contains(expected));
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -12772,8 +12825,8 @@ fn format_numeric_precision_and_prefixes_match_gnu_semantics() {
             .join("\n");
         recent.contains(r#"fmtnum:(\"0\" \"0\" \"\" \"  007\" \"7    \" \"+0007\" \" 0007\" \"0x00001f\" \"0b000101\")"#)
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -12804,8 +12857,8 @@ fn format_integer_conversion_accepts_nonfinite_floats_like_gnu() {
 
     let expected = r#"fmtdfloat:(\"inf\" \"-inf\" \"nan\")"#;
     let ready = |grid: &[String]| grid.iter().any(|row| row.contains(expected));
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -12844,8 +12897,8 @@ fn format_huge_field_width_overflows_like_gnu() {
             .join("\n");
         recent.contains("fmtwidth:") && recent.matches("Maximum string size exceeded").count() >= 2
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -12879,8 +12932,8 @@ fn format_print_level_notation_matches_gnu_semantics() {
             .join("\n");
         recent.contains(r#"fmtlevel:\"(... ...)\""#)
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -12919,8 +12972,8 @@ fn with_output_to_string_elisp_functions_match_gnu_semantics() {
             && recent.contains("(a . b)")
             && recent.contains("[1 2]")
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -12952,8 +13005,8 @@ fn print_circle_nil_bounded_cycle_matches_gnu_semantics() {
             && recent.contains(r##"\"#1=(1 2 . #1#)\""##)
             && recent.contains(r##"\"(1 2 1 2 . #2)\""##)
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -12986,8 +13039,8 @@ fn print_circle_nil_tail_cycle_matches_gnu_semantics() {
         grid.iter()
             .any(|row| row.contains("printtailn:") && row.contains("(a b c b . #2)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -13023,8 +13076,8 @@ fn print_level_vectorlike_notation_matches_gnu_semantics() {
             && recent.contains(r##"\"#s(foo ... [c d])\""##)
             && recent.contains(r##"\"[1 2 ...]\""##)
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -13064,8 +13117,8 @@ fn process_output_elisp_functions_match_gnu_semantics() {
             && recent.contains("(0")
             && recent.contains("abc")
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -13101,8 +13154,8 @@ fn process_signal_status_elisp_functions_match_gnu_semantics() {
             .join("\n");
         recent.contains("psig:") && recent.contains("Terminated")
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -13141,8 +13194,8 @@ fn call_process_region_elisp_functions_match_gnu_semantics() {
             && recent.contains("Terminated")
             && recent.contains("abc")
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -13182,8 +13235,8 @@ fn call_process_exec_path_elisp_functions_match_gnu_semantics() {
             && recent.contains("wrong-type-argument")
             && recent.contains("stringp")
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -13218,8 +13271,8 @@ fn async_process_exec_path_elisp_functions_match_gnu_semantics() {
             && text.contains("stringp")
             && text.contains(r#"(t (\"cat\"))"#)
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -13252,8 +13305,8 @@ fn async_shell_process_wrappers_use_dynamic_shell_file_name_like_gnu() {
             && text.contains("file-missing")
             && text.contains("Searching for program")
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -13288,8 +13341,8 @@ fn callproc_directory_variables_are_special_like_gnu() {
             && text.contains("(configure-info-directory t t)")
             && text.contains("(shared-game-score-directory t t)")
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -13324,8 +13377,8 @@ fn hash_base64_elisp_functions_match_gnu_semantics() {
                 && row.contains("abc")
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -13367,8 +13420,8 @@ fn json_elisp_functions_match_gnu_semantics() {
             && recent.contains("é")
             && recent.contains("\\\\n")
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -13400,8 +13453,8 @@ fn xml_elisp_functions_match_gnu_semantics() {
                 && row.contains("é")
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -13432,8 +13485,8 @@ fn dom_elisp_functions_match_gnu_semantics() {
                 && row.contains("Beta")
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -13584,8 +13637,8 @@ fn key_description_elisp_functions_match_gnu_semantics() {
                 && row.contains("<f5>")
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -13620,8 +13673,8 @@ fn event_conversion_elisp_functions_match_gnu_semantics() {
                 && row.contains("97")
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -13653,8 +13706,8 @@ fn command_remapping_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("remap:") && row.contains("(forward-line forward-line nil)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -13686,8 +13739,8 @@ fn sparse_keymap_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("keymap:") && row.contains("(t ignore nil)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -13719,8 +13772,8 @@ fn local_keymap_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("localmap:") && row.contains("(t ignore ignore)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -13752,8 +13805,8 @@ fn full_keymap_prompt_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("keyprompt:") && row.contains("(t keymap ignore nil)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -13785,8 +13838,8 @@ fn keymap_parent_elisp_functions_match_gnu_semantics() {
             .take(4)
             .any(|row| row.contains("keyparent:") && row.contains("(next-line previous-line t)"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -13820,8 +13873,8 @@ fn substitute_command_keys_elisp_functions_match_gnu_semantics() {
                 && row.contains("Go: C-c n")
         })
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -14184,8 +14237,8 @@ fn where_is_internal_returns_key_bindings_for_commands() {
     support::eval_expression(&mut gnu, &mut neo, expr);
 
     let ready = |grid: &[String]| grid.iter().any(|r| r.contains("wi="));
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -14213,8 +14266,8 @@ fn where_is_internal_firstonly_preserves_keymap_order_like_gnu() {
     support::eval_expression(&mut gnu, &mut neo, expr);
 
     let ready = |grid: &[String]| grid.iter().any(|r| r.contains("wif:"));
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     let expected = "wif:[32 104 100 104]";
@@ -14249,8 +14302,8 @@ fn apropos_command_includes_key_binding_for_find_file() {
     support::eval_expression(&mut gnu, &mut neo, expr);
 
     let ready = |grid: &[String]| grid.iter().any(|r| r.contains("*Apropos*"));
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -14276,8 +14329,8 @@ fn recent_keys_includes_command_after_self_insert() {
 
     send_both(&mut gnu, &mut neo, "M-:");
     let p = |g: &[String]| g.iter().any(|r| r.contains("Eval:"));
-    gnu.read_until(Duration::from_secs(6), p);
-    neo.read_until(Duration::from_secs(8), p);
+    gnu.read_until(Duration::from_secs(6), p).require();
+    neo.read_until(Duration::from_secs(8), p).require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
 
     // Short expression

@@ -134,7 +134,8 @@ fn scroll_paging_914_40x40_burst_and_8x8x8x8_match_gnu_on_tty() {
     );
     wait_for_both(&mut gnu, &mut neo, Duration::from_secs(30), |grid| {
         grid.iter().any(|line| line.contains("SCROLL-914-TTY-DONE"))
-    });
+    })
+    .require();
     assert_pair_exact_display("issue-914-scroll-paging-40x100", &gnu, &neo);
 }
 
@@ -226,7 +227,8 @@ fn scroll_burst_914_redisplay_count_matches_gnu_on_tty() {
     eval_expression(&mut gnu, &mut neo, &setup_form);
     wait_for_both(&mut gnu, &mut neo, Duration::from_secs(15), |grid| {
         grid.iter().any(|line| line.contains("BURST-914-TTY-READY"))
-    });
+    })
+    .require();
 
     // Send C-a alone first (so both read_char calls pop C-a with empty queue
     // -> input_was_pending = false), wait until both editors signal their arm
@@ -268,6 +270,7 @@ fn scroll_burst_914_redisplay_count_matches_gnu_on_tty() {
 
     wait_for_both(&mut gnu, &mut neo, Duration::from_secs(15), |grid| {
         grid.iter().any(|line| line.contains("BURST-914-TTY-DONE"))
-    });
+    })
+    .require();
     assert_pair_exact_display("issue-914-scroll-burst-40x100", &gnu, &neo);
 }

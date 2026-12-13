@@ -310,7 +310,7 @@ fn wait_session_until<F>(session: &mut TuiSession, timeout: Duration, predicate:
 where
     F: Fn(&[String]) -> bool,
 {
-    session.read_until(timeout, predicate);
+    session.read_until(timeout, predicate).require();
 }
 
 impl PackageTuiPair {

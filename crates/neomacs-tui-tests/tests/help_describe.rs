@@ -57,7 +57,7 @@ fn check_prefix_help_session(sequence: &str) {
     let (mut gnu, mut neo) = boot_pair("");
     send_both(&mut gnu, &mut neo, sequence);
     let help = |grid: &[String]| grid.iter().any(|row| row.contains("*Help*"));
-    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(8), help);
+    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(8), help).require();
     for (editor, session) in [("GNU", &gnu), ("NEO", &neo)] {
         assert!(
             help(&session.text_grid()),
@@ -76,7 +76,7 @@ fn check_prefix_help_session(sequence: &str) {
         grid.iter()
             .any(|row| row.trim() == "prefix-help-session-alive")
     };
-    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(8), alive);
+    wait_for_both(&mut gnu, &mut neo, Duration::from_secs(8), alive).require();
     for (editor, session) in [("GNU", &gnu), ("NEO", &neo)] {
         assert!(
             alive(&session.text_grid()),
@@ -112,8 +112,8 @@ fn describe_mode_on_scratch_via_ch_m() {
         grid.iter().any(|row| row.contains("*Help*"))
             && grid.iter().any(|row| row.contains("Fundamental mode"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_describe_mode_help_content("describe_mode_on_scratch_via_ch_m", &gnu, &neo);
@@ -130,8 +130,8 @@ fn describe_mode_outline_heading_via_ch_m() {
                 .iter()
                 .any(|row| row.contains("Major mode fundamental-mode"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_describe_mode_help_content("describe_mode_outline_heading_via_ch_m", &gnu, &neo);
@@ -143,8 +143,10 @@ fn quit_help_buffer_via_q() {
     let (mut gnu, mut neo) = boot_pair("");
     send_help_sequence(&mut gnu, &mut neo, "m");
     let help_ready = |grid: &[String]| grid.iter().any(|row| row.contains("*Help*"));
-    gnu.read_until(Duration::from_secs(10), help_ready);
-    neo.read_until(Duration::from_secs(20), help_ready);
+    gnu.read_until(Duration::from_secs(10), help_ready)
+        .require();
+    neo.read_until(Duration::from_secs(20), help_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     send_both(&mut gnu, &mut neo, "C-x o");
@@ -152,8 +154,10 @@ fn quit_help_buffer_via_q() {
     send_both(&mut gnu, &mut neo, "q");
     let scratch_only_ready =
         |grid: &[String]| scratch_ready(grid) && !grid.iter().any(|row| row.contains("*Help*"));
-    gnu.read_until(Duration::from_secs(6), scratch_only_ready);
-    neo.read_until(Duration::from_secs(8), scratch_only_ready);
+    gnu.read_until(Duration::from_secs(6), scratch_only_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), scratch_only_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display("quit_help_buffer_via_q", &gnu, &neo);
@@ -171,8 +175,8 @@ fn help_for_help_via_ch_ch_lists_help_options() {
             && grid.iter().any(|row| row.contains("Show help for key"))
             && grid.iter().any(|row| row.contains("Show all key bindings"))
     };
-    gnu.read_until(Duration::from_secs(8), ready);
-    neo.read_until(Duration::from_secs(12), ready);
+    gnu.read_until(Duration::from_secs(8), ready).require();
+    neo.read_until(Duration::from_secs(12), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
     if !ready(&gnu.text_grid()) || !ready(&neo.text_grid()) {
         dump_pair_grids(
@@ -195,8 +199,8 @@ fn describe_key_find_file_via_chk() {
         grid.iter().any(|row| row.contains("*Help*"))
             && grid.iter().any(|row| row.contains("find-file"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -227,8 +231,8 @@ fn help_with_tutorial_via_ch_t_opens_tutorial_buffer() {
             && grid.iter().any(|row| row.contains("Emacs tutorial"))
             && grid.iter().any(|row| row.contains("CONTROL key"))
     };
-    gnu.read_until(Duration::from_secs(8), ready);
-    neo.read_until(Duration::from_secs(12), ready);
+    gnu.read_until(Duration::from_secs(8), ready).require();
+    neo.read_until(Duration::from_secs(12), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -297,8 +301,8 @@ fn info_directory_via_ch_i_opens_info_buffer() {
                 .any(|row| row.contains("INFO tree") || row.contains("Directory node"))
             && grid.iter().any(|row| row.contains("Emacs"))
     };
-    gnu.read_until(Duration::from_secs(12), ready);
-    neo.read_until(Duration::from_secs(20), ready);
+    gnu.read_until(Duration::from_secs(12), ready).require();
+    neo.read_until(Duration::from_secs(20), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     if !ready(&gnu.text_grid()) || !ready(&neo.text_grid()) {
@@ -339,8 +343,10 @@ fn calendar_via_mx_opens_calendar_and_q_quits() {
     let calendar_ready = |grid: &[String]| {
         grid.iter().any(|row| row.contains("Calendar")) && day_header_count(grid) >= 3
     };
-    gnu.read_until(Duration::from_secs(8), calendar_ready);
-    neo.read_until(Duration::from_secs(10), calendar_ready);
+    gnu.read_until(Duration::from_secs(8), calendar_ready)
+        .require();
+    neo.read_until(Duration::from_secs(10), calendar_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     if !calendar_ready(&gnu.text_grid()) || !calendar_ready(&neo.text_grid()) {
@@ -368,8 +374,10 @@ fn calendar_via_mx_opens_calendar_and_q_quits() {
     );
 
     send_both_raw(&mut gnu, &mut neo, b"q");
-    gnu.read_until(Duration::from_secs(6), scratch_ready);
-    neo.read_until(Duration::from_secs(8), scratch_ready);
+    gnu.read_until(Duration::from_secs(6), scratch_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), scratch_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
     assert_pair_exact_display(
         "calendar_via_mx_opens_calendar_and_q_quits/quit",
@@ -389,8 +397,10 @@ fn view_hello_file_pages_down_and_up_via_cv_mv() {
             .any(|row| row.contains("This is a list of ways"))
             && grid.iter().any(|row| row.contains("HELLO"))
     };
-    gnu.read_until(Duration::from_secs(8), hello_ready);
-    neo.read_until(Duration::from_secs(12), hello_ready);
+    gnu.read_until(Duration::from_secs(8), hello_ready)
+        .require();
+    neo.read_until(Duration::from_secs(12), hello_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
     assert_pair_exact_display(
         "view_hello_file_pages_down_and_up_via_cv_mv/open",
@@ -404,8 +414,9 @@ fn view_hello_file_pages_down_and_up_via_cv_mv() {
             || grid.iter().any(|row| row.contains("Adlam"))
             || grid.iter().any(|row| row.contains("Braille"))
     };
-    gnu.read_until(Duration::from_secs(8), paged_down);
-    neo.read_until(Duration::from_secs(12), paged_down);
+    gnu.read_until(Duration::from_secs(8), paged_down).require();
+    neo.read_until(Duration::from_secs(12), paged_down)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
     assert_pair_exact_display(
         "view_hello_file_pages_down_and_up_via_cv_mv/page-down",
@@ -414,8 +425,10 @@ fn view_hello_file_pages_down_and_up_via_cv_mv() {
     );
 
     send_both(&mut gnu, &mut neo, "M-v");
-    gnu.read_until(Duration::from_secs(8), hello_ready);
-    neo.read_until(Duration::from_secs(12), hello_ready);
+    gnu.read_until(Duration::from_secs(8), hello_ready)
+        .require();
+    neo.read_until(Duration::from_secs(12), hello_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
     assert_pair_exact_display(
         "view_hello_file_pages_down_and_up_via_cv_mv/page-up",
@@ -435,8 +448,10 @@ fn view_hello_file_via_ch_h_opens_hello_buffer() {
             .any(|row| row.contains("This is a list of ways"))
             && grid.iter().any(|row| row.contains("HELLO"))
     };
-    gnu.read_until(Duration::from_secs(8), hello_ready);
-    neo.read_until(Duration::from_secs(12), hello_ready);
+    gnu.read_until(Duration::from_secs(8), hello_ready)
+        .require();
+    neo.read_until(Duration::from_secs(12), hello_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display("view_hello_file_via_ch_h_opens_hello_buffer", &gnu, &neo);
@@ -460,8 +475,10 @@ fn describe_copying_via_ch_cc_opens_copying_file() {
                 .iter()
                 .any(|row| row.contains("GNU GENERAL PUBLIC LICENSE"))
     };
-    gnu.read_until(Duration::from_secs(8), copying_ready);
-    neo.read_until(Duration::from_secs(12), copying_ready);
+    gnu.read_until(Duration::from_secs(8), copying_ready)
+        .require();
+    neo.read_until(Duration::from_secs(12), copying_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -497,8 +514,10 @@ fn describe_no_warranty_via_ch_cw_jumps_to_warranty_section() {
                 .iter()
                 .any(|row| row.contains("THERE IS NO WARRANTY FOR THE PROGRAM"))
     };
-    gnu.read_until(Duration::from_secs(8), warranty_ready);
-    neo.read_until(Duration::from_secs(12), warranty_ready);
+    gnu.read_until(Duration::from_secs(8), warranty_ready)
+        .require();
+    neo.read_until(Duration::from_secs(12), warranty_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -537,8 +556,8 @@ fn describe_bindings_via_ch_b() {
                     || row.contains("lisp-interaction-mode")
             })
     };
-    gnu.read_until(Duration::from_secs(15), ready);
-    neo.read_until(Duration::from_secs(30), ready);
+    gnu.read_until(Duration::from_secs(15), ready).require();
+    neo.read_until(Duration::from_secs(30), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -571,8 +590,10 @@ fn quit_describe_bindings_via_q() {
                     || row.contains("lisp-interaction-mode")
             })
     };
-    gnu.read_until(Duration::from_secs(15), help_ready);
-    neo.read_until(Duration::from_secs(30), help_ready);
+    gnu.read_until(Duration::from_secs(15), help_ready)
+        .require();
+    neo.read_until(Duration::from_secs(30), help_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     send_both(&mut gnu, &mut neo, "q");
@@ -582,8 +603,10 @@ fn quit_describe_bindings_via_q() {
                 .iter()
                 .any(|row| row.contains("This buffer is for text that is not saved"))
     };
-    gnu.read_until(Duration::from_secs(6), scratch_ready);
-    neo.read_until(Duration::from_secs(8), scratch_ready);
+    gnu.read_until(Duration::from_secs(6), scratch_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), scratch_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -606,8 +629,10 @@ fn apropos_command_find_file_via_ch_a_lists_matches() {
     let (mut gnu, mut neo) = boot_pair("");
     send_help_sequence(&mut gnu, &mut neo, "a");
     let prompt_ready = |grid: &[String]| grid.iter().any(|row| row.contains("Search for command"));
-    gnu.read_until(Duration::from_secs(6), prompt_ready);
-    neo.read_until(Duration::from_secs(8), prompt_ready);
+    gnu.read_until(Duration::from_secs(6), prompt_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
     assert_pair_exact_display(
         "apropos_command_find_file_via_ch_a_lists_matches/prompt",
@@ -625,8 +650,8 @@ fn apropos_command_find_file_via_ch_a_lists_matches() {
             && grid.iter().any(|row| row.contains("find-file"))
             && grid.iter().any(|row| row.contains("C-x C-f"))
     };
-    gnu.read_until(Duration::from_secs(10), ready);
-    neo.read_until(Duration::from_secs(15), ready);
+    gnu.read_until(Duration::from_secs(10), ready).require();
+    neo.read_until(Duration::from_secs(15), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -656,8 +681,10 @@ fn describe_function_find_file_via_ch_f() {
     let (mut gnu, mut neo) = boot_pair("");
     send_help_sequence(&mut gnu, &mut neo, "f");
     let prompt_ready = |grid: &[String]| grid.iter().any(|row| row.contains("Describe function"));
-    gnu.read_until(Duration::from_secs(6), prompt_ready);
-    neo.read_until(Duration::from_secs(8), prompt_ready);
+    gnu.read_until(Duration::from_secs(6), prompt_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
     for session in [&mut gnu, &mut neo] {
         session.send(b"find-file");
@@ -668,8 +695,8 @@ fn describe_function_find_file_via_ch_f() {
         grid.iter().any(|row| row.contains("*Help*"))
             && grid.iter().any(|row| row.contains("find-file is"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -695,8 +722,10 @@ fn describe_variable_fill_column_via_ch_v() {
     let (mut gnu, mut neo) = boot_pair("");
     send_help_sequence(&mut gnu, &mut neo, "v");
     let prompt_ready = |grid: &[String]| grid.iter().any(|row| row.contains("Describe variable"));
-    gnu.read_until(Duration::from_secs(6), prompt_ready);
-    neo.read_until(Duration::from_secs(8), prompt_ready);
+    gnu.read_until(Duration::from_secs(6), prompt_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
     assert_pair_exact_display("describe_variable_fill_column_via_ch_v/prompt", &gnu, &neo);
 
@@ -711,8 +740,8 @@ fn describe_variable_fill_column_via_ch_v() {
                 .iter()
                 .any(|row| row.contains("fill-column is a variable"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -739,8 +768,10 @@ fn describe_symbol_fill_column_via_ch_o() {
     let (mut gnu, mut neo) = boot_pair("");
     send_help_sequence(&mut gnu, &mut neo, "o");
     let prompt_ready = |grid: &[String]| grid.iter().any(|row| row.contains("Describe symbol"));
-    gnu.read_until(Duration::from_secs(6), prompt_ready);
-    neo.read_until(Duration::from_secs(8), prompt_ready);
+    gnu.read_until(Duration::from_secs(6), prompt_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
     assert_pair_exact_display("describe_symbol_fill_column_via_ch_o/prompt", &gnu, &neo);
 
@@ -758,8 +789,8 @@ fn describe_symbol_fill_column_via_ch_o() {
                 .iter()
                 .any(|row| row.contains("Automatically becomes buffer-local"))
     };
-    gnu.read_until(Duration::from_secs(8), ready);
-    neo.read_until(Duration::from_secs(12), ready);
+    gnu.read_until(Duration::from_secs(8), ready).require();
+    neo.read_until(Duration::from_secs(12), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
     if !ready(&gnu.text_grid()) || !ready(&neo.text_grid()) {
         dump_pair_grids("describe_symbol_fill_column_via_ch_o/not-ready", &gnu, &neo);
@@ -779,8 +810,8 @@ fn describe_syntax_via_ch_s_shows_syntax_table() {
             && grid.iter().any(|row| row.contains("whitespace"))
             && grid.iter().any(|row| row.contains("word"))
     };
-    gnu.read_until(Duration::from_secs(8), ready);
-    neo.read_until(Duration::from_secs(12), ready);
+    gnu.read_until(Duration::from_secs(8), ready).require();
+    neo.read_until(Duration::from_secs(12), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
     if !ready(&gnu.text_grid()) || !ready(&neo.text_grid()) {
         dump_pair_grids(
@@ -799,8 +830,10 @@ fn describe_face_default_via_mx_shows_face_attributes() {
 
     invoke_mx_command(&mut gnu, &mut neo, "describe-face");
     let prompt_ready = |grid: &[String]| grid.iter().any(|row| row.contains("Describe face"));
-    gnu.read_until(Duration::from_secs(6), prompt_ready);
-    neo.read_until(Duration::from_secs(8), prompt_ready);
+    gnu.read_until(Duration::from_secs(6), prompt_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
     assert_pair_exact_display(
         "describe_face_default_via_mx_shows_face_attributes/prompt",
@@ -820,8 +853,8 @@ fn describe_face_default_via_mx_shows_face_attributes() {
             && grid.iter().any(|row| row.contains("Family"))
             && grid.iter().any(|row| row.contains("Foreground"))
     };
-    gnu.read_until(Duration::from_secs(8), ready);
-    neo.read_until(Duration::from_secs(12), ready);
+    gnu.read_until(Duration::from_secs(8), ready).require();
+    neo.read_until(Duration::from_secs(12), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
     if !ready(&gnu.text_grid()) || !ready(&neo.text_grid()) {
         dump_pair_grids(
@@ -848,8 +881,8 @@ fn describe_key_briefly_find_file_via_ch_c() {
         grid.iter().any(|row| row.contains("C-x C-f"))
             && grid.iter().any(|row| row.contains("find-file"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -871,8 +904,10 @@ fn where_is_find_file_via_ch_w_reports_key_binding() {
     let (mut gnu, mut neo) = boot_pair("");
     send_help_sequence(&mut gnu, &mut neo, "w");
     let prompt_ready = |grid: &[String]| grid.iter().any(|row| row.contains("Where is command"));
-    gnu.read_until(Duration::from_secs(6), prompt_ready);
-    neo.read_until(Duration::from_secs(8), prompt_ready);
+    gnu.read_until(Duration::from_secs(6), prompt_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
     assert_pair_exact_display(
         "where_is_find_file_via_ch_w_reports_key_binding/prompt",
@@ -891,8 +926,8 @@ fn where_is_find_file_via_ch_w_reports_key_binding() {
             .take(4)
             .any(|row| row.contains("find-file is on") && row.contains("C-x C-f"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -917,8 +952,10 @@ fn where_is_prompt_ctrl_h_preserves_command_text() {
     let (mut gnu, mut neo) = boot_pair("");
     send_help_sequence(&mut gnu, &mut neo, "w");
     let prompt_ready = |grid: &[String]| grid.iter().any(|row| row.contains("Where is command"));
-    gnu.read_until(Duration::from_secs(6), prompt_ready);
-    neo.read_until(Duration::from_secs(8), prompt_ready);
+    gnu.read_until(Duration::from_secs(6), prompt_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
 
     for session in [&mut gnu, &mut neo] {
@@ -927,8 +964,10 @@ fn where_is_prompt_ctrl_h_preserves_command_text() {
     send_both(&mut gnu, &mut neo, "BS");
 
     let command_preserved = |grid: &[String]| grid.iter().any(|row| row.contains("find-fileX"));
-    gnu.read_until(Duration::from_secs(6), command_preserved);
-    neo.read_until(Duration::from_secs(8), command_preserved);
+    gnu.read_until(Duration::from_secs(6), command_preserved)
+        .require();
+    neo.read_until(Duration::from_secs(8), command_preserved)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -948,8 +987,10 @@ fn where_is_prompt_del_deletes_previous_command_character() {
     let (mut gnu, mut neo) = boot_pair("");
     send_help_sequence(&mut gnu, &mut neo, "w");
     let prompt_ready = |grid: &[String]| grid.iter().any(|row| row.contains("Where is command"));
-    gnu.read_until(Duration::from_secs(6), prompt_ready);
-    neo.read_until(Duration::from_secs(8), prompt_ready);
+    gnu.read_until(Duration::from_secs(6), prompt_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
 
     for session in [&mut gnu, &mut neo] {
@@ -963,8 +1004,8 @@ fn where_is_prompt_del_deletes_previous_command_character() {
             .take(4)
             .any(|row| row.contains("find-file is on") && row.contains("C-x C-f"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -988,8 +1029,10 @@ fn where_is_empty_prompt_multiple_del_keeps_prompt() {
     let (mut gnu, mut neo) = boot_pair("");
     send_help_sequence(&mut gnu, &mut neo, "w");
     let prompt_ready = |grid: &[String]| grid.iter().any(|row| row.contains("Where is command"));
-    gnu.read_until(Duration::from_secs(6), prompt_ready);
-    neo.read_until(Duration::from_secs(8), prompt_ready);
+    gnu.read_until(Duration::from_secs(6), prompt_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
 
     send_both(&mut gnu, &mut neo, "DEL DEL DEL");
@@ -998,8 +1041,10 @@ fn where_is_empty_prompt_multiple_del_keeps_prompt() {
         grid.iter().any(|row| row.contains("Where is command"))
             && !grid.iter().any(|row| row.contains("*Help*"))
     };
-    gnu.read_until(Duration::from_secs(6), prompt_intact);
-    neo.read_until(Duration::from_secs(8), prompt_intact);
+    gnu.read_until(Duration::from_secs(6), prompt_intact)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_intact)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -1032,8 +1077,8 @@ fn view_lossage_via_ch_l_shows_recent_keys_and_commands() {
             && grid.iter().any(|row| row.contains("C-h l"))
             && grid.iter().any(|row| row.contains("view-lossage"))
     };
-    gnu.read_until(Duration::from_secs(8), ready);
-    neo.read_until(Duration::from_secs(12), ready);
+    gnu.read_until(Duration::from_secs(8), ready).require();
+    neo.read_until(Duration::from_secs(12), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
     if !ready(&gnu.text_grid()) || !ready(&neo.text_grid()) {
         dump_pair_grids(
@@ -1071,8 +1116,8 @@ fn describe_char_on_ascii_character_matches_gnu_help_buffer() {
                 .iter()
                 .any(|row| row.contains("LATIN CAPITAL LETTER A"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -1119,8 +1164,8 @@ fn describe_variable_fill_column_via_ch_v_shows_docstring() {
         grid.iter().any(|row| row.contains("*Help*"))
             && grid.iter().any(|row| row.contains("fill-column"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -1155,8 +1200,8 @@ fn describe_function_forward_char_via_ch_f_shows_docstring() {
         grid.iter().any(|row| row.contains("*Help*"))
             && grid.iter().any(|row| row.contains("forward-char"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -1187,8 +1232,8 @@ fn describe_mode_via_ch_m_shows_lisp_interaction_bindings() {
         grid.iter().any(|row| row.contains("*Help*"))
             && grid.iter().any(|row| row.contains("Lisp Interaction"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -1226,8 +1271,8 @@ fn describe_key_cx_cf_via_ch_k_shows_find_file_doc() {
         grid.iter().any(|row| row.contains("*Help*"))
             && grid.iter().any(|row| row.contains("find-file"))
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {

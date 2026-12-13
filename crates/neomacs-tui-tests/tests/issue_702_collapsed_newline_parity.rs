@@ -55,9 +55,11 @@ fn run_collapsed_newline_probe(
         "ISSUE702-COLLAPSE-READY",
         TuiTerminalConfig::new("xterm-256color", 50, 200),
     );
-    session.read_until_screen(Duration::from_secs(15), |_lines, screen| {
-        screen.contents().contains("ISSUE702-COLLAPSE-READY")
-    });
+    session
+        .read_until_screen(Duration::from_secs(15), |_lines, screen| {
+            screen.contents().contains("ISSUE702-COLLAPSE-READY")
+        })
+        .require();
     let snap = RawTerminalSnapshot::capture_rows(session.screen(), 0..47);
     let rows: Vec<String> = (0..47).map(|r| session.row_text(r)).collect();
     session.send_key("C-x");

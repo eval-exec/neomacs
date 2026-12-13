@@ -72,7 +72,7 @@ fn boot() -> TuiSession {
                 .iter()
                 .any(|row| row.contains("This buffer is for text that is not saved"))
     };
-    editor.read_until(DEADLOCK_CAP, ready);
+    editor.read_until(DEADLOCK_CAP, ready).require();
     assert!(ready(&editor.text_grid()), "TTY startup did not complete");
     editor
 }
@@ -80,7 +80,7 @@ fn boot() -> TuiSession {
 fn evaluate(editor: &mut TuiSession, form: &str) {
     editor.send_key("M-:");
     let ready = |grid: &[String]| grid.last().is_some_and(|row| row.contains("Eval:"));
-    editor.read_until(DEADLOCK_CAP, ready);
+    editor.read_until(DEADLOCK_CAP, ready).require();
     assert!(ready(&editor.text_grid()), "eval minibuffer did not open");
     editor.paste(form);
     editor.send_key("RET");

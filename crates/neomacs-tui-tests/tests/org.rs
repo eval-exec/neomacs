@@ -44,7 +44,8 @@ fn org_region_survives_silent_emphasis_visibility_updates() {
     );
     wait_for_both(&mut gnu, &mut neo, Duration::from_secs(10), |grid| {
         grid.iter().any(|row| row.contains("bold and italic"))
-    });
+    })
+    .require();
     send_both(&mut gnu, &mut neo, "C-SPC C-n C-n");
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
     for session in [&gnu, &neo] {
@@ -123,7 +124,8 @@ fn org_block_background_extends_over_blank_source_rows() {
     );
     wait_for_both(&mut gnu, &mut neo, Duration::from_secs(8), |grid| {
         grid.iter().any(|row| row.contains("nil"))
-    });
+    })
+    .require();
 
     open_home_file(
         &mut gnu,
@@ -138,7 +140,8 @@ fn org_block_background_extends_over_blank_source_rows() {
     );
     wait_for_both(&mut gnu, &mut neo, Duration::from_secs(12), |grid| {
         grid.iter().any(|row| row.contains("(message \"block\")"))
-    });
+    })
+    .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_org_block_blank_line_extends_block_background(&gnu);
@@ -161,11 +164,13 @@ fn org_todo_via_cc_ct_cycles_heading_keyword() {
     send_both(&mut gnu, &mut neo, "C-c C-t");
     wait_for_both(&mut gnu, &mut neo, Duration::from_secs(8), |grid| {
         grid.iter().any(|row| row.contains("* TODO Task"))
-    });
+    })
+    .require();
     send_both(&mut gnu, &mut neo, "C-c C-t");
     wait_for_both(&mut gnu, &mut neo, Duration::from_secs(8), |grid| {
         grid.iter().any(|row| row.contains("* DONE Task"))
-    });
+    })
+    .require();
 
     save_current_file_and_assert_contents("org-todo", &mut gnu, &mut neo, name, expected);
     assert_pair_exact_display("org_todo_via_cc_ct_cycles_heading_keyword", &gnu, &neo);
@@ -184,7 +189,8 @@ fn org_meta_return_inserts_same_level_heading() {
     neo.send(b"Inserted");
     wait_for_both(&mut gnu, &mut neo, Duration::from_secs(8), |grid| {
         grid.iter().any(|row| row.contains("* Inserted"))
-    });
+    })
+    .require();
 
     save_current_file_and_assert_contents("org-meta-return", &mut gnu, &mut neo, name, expected);
     assert_pair_exact_display("org_meta_return_inserts_same_level_heading", &gnu, &neo);
@@ -218,7 +224,8 @@ fn org_tab_local_cycle_folds_and_reveals_subtree() {
         grid.iter().any(|row| row.contains("body line"))
             && grid.iter().any(|row| row.contains("** Child"))
             && grid.iter().any(|row| row.contains("child body"))
-    });
+    })
+    .require();
     assert_pair_exact_display("org_tab_local_cycle_folds_and_reveals_subtree", &gnu, &neo);
 }
 
@@ -234,7 +241,8 @@ fn org_table_ctrl_c_ctrl_c_aligns_columns() {
     wait_for_both(&mut gnu, &mut neo, Duration::from_secs(8), |grid| {
         grid.iter().any(|row| row.contains("| Name   | Qty |"))
             && grid.iter().any(|row| row.contains("| banana |  10 |"))
-    });
+    })
+    .require();
 
     if !grid_contains(&gnu, "| banana |  10 |") || !grid_contains(&neo, "| banana |  10 |") {
         dump_pair_grids("org-table-align", &gnu, &neo);
@@ -271,12 +279,14 @@ fn org_table_tblfm_ctrl_c_ctrl_c_recalculates_sum() {
     );
     wait_for_both(&mut gnu, &mut neo, Duration::from_secs(8), |grid| {
         grid.iter().any(|row| row.contains("nil"))
-    });
+    })
+    .require();
 
     send_both(&mut gnu, &mut neo, "C-c C-c");
     wait_for_both(&mut gnu, &mut neo, Duration::from_secs(12), |grid| {
         grid.iter().any(|row| row.contains("| total |     5 |"))
-    });
+    })
+    .require();
 
     if !grid_contains(&gnu, "| total |     5 |") || !grid_contains(&neo, "| total |     5 |") {
         dump_pair_grids("org-table-tblfm", &gnu, &neo);
@@ -309,13 +319,15 @@ fn org_babel_python_source_block_inserts_output_results() {
     );
     wait_for_both(&mut gnu, &mut neo, Duration::from_secs(8), |grid| {
         grid.iter().any(|row| row.contains("nil"))
-    });
+    })
+    .require();
 
     send_both(&mut gnu, &mut neo, "C-c C-c");
     wait_for_both(&mut gnu, &mut neo, Duration::from_secs(20), |grid| {
         grid.iter().any(|row| row.contains("#+RESULTS:"))
             && grid.iter().any(|row| row.contains("hello world"))
-    });
+    })
+    .require();
 
     if !grid_contains(&gnu, "#+RESULTS:") || !grid_contains(&neo, "#+RESULTS:") {
         dump_pair_grids("org-babel-python-hello", &gnu, &neo);

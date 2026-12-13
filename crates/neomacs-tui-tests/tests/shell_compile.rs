@@ -13,8 +13,10 @@ fn shell_command_via_mbang_displays_short_output() {
 
     send_both(&mut gnu, &mut neo, "M-!");
     let prompt_ready = |grid: &[String]| grid.iter().any(|row| row.contains("Shell command:"));
-    gnu.read_until(Duration::from_secs(6), prompt_ready);
-    neo.read_until(Duration::from_secs(8), prompt_ready);
+    gnu.read_until(Duration::from_secs(6), prompt_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
     assert_pair_exact_display(
         "shell_command_via_mbang_displays_short_output/prompt",
@@ -28,8 +30,8 @@ fn shell_command_via_mbang_displays_short_output() {
     send_both(&mut gnu, &mut neo, "RET");
 
     let ready = |grid: &[String]| grid.iter().any(|row| row.contains("tui-shell-ok"));
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display("shell_command_via_mbang_displays_short_output", &gnu, &neo);
@@ -42,8 +44,10 @@ fn shell_command_empty_prompt_multiple_del_keeps_prompt() {
 
     send_both(&mut gnu, &mut neo, "M-!");
     let prompt_ready = |grid: &[String]| grid.iter().any(|row| row.contains("Shell command:"));
-    gnu.read_until(Duration::from_secs(6), prompt_ready);
-    neo.read_until(Duration::from_secs(8), prompt_ready);
+    gnu.read_until(Duration::from_secs(6), prompt_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
 
     let baseline = trace.mark();
@@ -54,8 +58,10 @@ fn shell_command_empty_prompt_multiple_del_keeps_prompt() {
         grid.iter().any(|row| row.contains("Shell command:"))
             && !grid.iter().any(|row| row.contains("*Help*"))
     };
-    gnu.read_until(Duration::from_secs(6), prompt_intact);
-    neo.read_until(Duration::from_secs(8), prompt_intact);
+    gnu.read_until(Duration::from_secs(6), prompt_intact)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_intact)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -87,8 +93,10 @@ fn shell_command_with_prefix_inserts_output_at_point_via_cu_mbang() {
 
     send_both(&mut gnu, &mut neo, "M-< C-e C-u M-!");
     let prompt_ready = |grid: &[String]| grid.iter().any(|row| row.contains("Shell command:"));
-    gnu.read_until(Duration::from_secs(6), prompt_ready);
-    neo.read_until(Duration::from_secs(8), prompt_ready);
+    gnu.read_until(Duration::from_secs(6), prompt_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
     assert_pair_exact_display(
         "shell_command_with_prefix_inserts_output_at_point_via_cu_mbang/prompt",
@@ -105,8 +113,8 @@ fn shell_command_with_prefix_inserts_output_at_point_via_cu_mbang() {
         grid.iter().any(|row| row.contains("startshell-out"))
             && grid.iter().any(|row| row.contains("end"))
     };
-    gnu.read_until(Duration::from_secs(8), ready);
-    neo.read_until(Duration::from_secs(12), ready);
+    gnu.read_until(Duration::from_secs(8), ready).require();
+    neo.read_until(Duration::from_secs(12), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display(
@@ -123,8 +131,10 @@ fn async_shell_command_via_mampersand_displays_output_buffer() {
     send_both(&mut gnu, &mut neo, "M-&");
     let prompt_ready =
         |grid: &[String]| grid.iter().any(|row| row.contains("Async shell command:"));
-    gnu.read_until(Duration::from_secs(6), prompt_ready);
-    neo.read_until(Duration::from_secs(8), prompt_ready);
+    gnu.read_until(Duration::from_secs(6), prompt_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
     assert_pair_exact_display(
         "async_shell_command_via_mampersand_displays_output_buffer/prompt",
@@ -141,8 +151,8 @@ fn async_shell_command_via_mampersand_displays_output_buffer() {
         grid.iter().any(|row| row.contains("*Async Shell Command*"))
             && grid.iter().any(|row| row.contains("tui-async-ok"))
     };
-    gnu.read_until(Duration::from_secs(8), ready);
-    neo.read_until(Duration::from_secs(12), ready);
+    gnu.read_until(Duration::from_secs(8), ready).require();
+    neo.read_until(Duration::from_secs(12), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -168,8 +178,10 @@ fn async_shell_command_empty_prompt_multiple_del_keeps_prompt() {
     send_both(&mut gnu, &mut neo, "M-&");
     let prompt_ready =
         |grid: &[String]| grid.iter().any(|row| row.contains("Async shell command:"));
-    gnu.read_until(Duration::from_secs(6), prompt_ready);
-    neo.read_until(Duration::from_secs(8), prompt_ready);
+    gnu.read_until(Duration::from_secs(6), prompt_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
 
     let baseline = trace.mark();
@@ -180,8 +192,10 @@ fn async_shell_command_empty_prompt_multiple_del_keeps_prompt() {
         grid.iter().any(|row| row.contains("Async shell command:"))
             && !grid.iter().any(|row| row.contains("*Help*"))
     };
-    gnu.read_until(Duration::from_secs(6), prompt_intact);
-    neo.read_until(Duration::from_secs(8), prompt_intact);
+    gnu.read_until(Duration::from_secs(6), prompt_intact)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_intact)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -216,8 +230,10 @@ fn shell_command_on_region_with_prefix_replaces_region_via_mbar() {
         grid.iter()
             .any(|row| row.contains("Shell command on region:"))
     };
-    gnu.read_until(Duration::from_secs(6), prompt_ready);
-    neo.read_until(Duration::from_secs(8), prompt_ready);
+    gnu.read_until(Duration::from_secs(6), prompt_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
     assert_pair_exact_display(
         "shell_command_on_region_with_prefix_replaces_region_via_mbar/prompt",
@@ -236,8 +252,8 @@ fn shell_command_on_region_with_prefix_replaces_region_via_mbar() {
             && !grid.iter().any(|row| row.contains("alpha"))
             && !grid.iter().any(|row| row.contains("beta"))
     };
-    gnu.read_until(Duration::from_secs(8), ready);
-    neo.read_until(Duration::from_secs(12), ready);
+    gnu.read_until(Duration::from_secs(8), ready).require();
+    neo.read_until(Duration::from_secs(12), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     assert_pair_exact_display(
@@ -266,8 +282,10 @@ fn shell_command_on_region_without_prefix_displays_output_buffer_via_mbar() {
         grid.iter().any(|row| row.contains(&file_name))
             && grid.iter().any(|row| row.contains("alpha"))
     };
-    gnu.read_until(Duration::from_secs(10), file_ready);
-    neo.read_until(Duration::from_secs(16), file_ready);
+    gnu.read_until(Duration::from_secs(10), file_ready)
+        .require();
+    neo.read_until(Duration::from_secs(16), file_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(500));
 
     send_both(&mut gnu, &mut neo, "C-x h M-|");
@@ -275,8 +293,10 @@ fn shell_command_on_region_without_prefix_displays_output_buffer_via_mbar() {
         grid.iter()
             .any(|row| row.contains("Shell command on region:"))
     };
-    gnu.read_until(Duration::from_secs(6), prompt_ready);
-    neo.read_until(Duration::from_secs(8), prompt_ready);
+    gnu.read_until(Duration::from_secs(6), prompt_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
     assert_pair_exact_display(
         "shell_command_on_region_without_prefix_displays_output_buffer_via_mbar/prompt",
@@ -293,8 +313,8 @@ fn shell_command_on_region_without_prefix_displays_output_buffer_via_mbar() {
         grid.iter().any(|row| row.trim_end() == "ALPHA")
             && grid.iter().any(|row| row.trim_end() == "BETA")
     };
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(500));
     if !ready(&gnu.text_grid()) || !ready(&neo.text_grid()) {
         dump_pair_grids(
@@ -331,8 +351,10 @@ fn shell_via_mx_runs_interactive_command_in_comint_buffer() {
         grid.iter().any(|row| row.contains("*shell*"))
             && grid.iter().any(|row| row.contains("tui-sh>"))
     };
-    gnu.read_until(Duration::from_secs(10), shell_ready);
-    neo.read_until(Duration::from_secs(14), shell_ready);
+    gnu.read_until(Duration::from_secs(10), shell_ready)
+        .require();
+    neo.read_until(Duration::from_secs(14), shell_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     if !shell_ready(&gnu.text_grid()) || !shell_ready(&neo.text_grid()) {
@@ -358,8 +380,10 @@ fn shell_via_mx_runs_interactive_command_in_comint_buffer() {
             .any(|row| row.contains("tui-interactive-shell-ok"))
             && grid.iter().filter(|row| row.contains("tui-sh>")).count() >= 2
     };
-    gnu.read_until(Duration::from_secs(10), command_ready);
-    neo.read_until(Duration::from_secs(14), command_ready);
+    gnu.read_until(Duration::from_secs(10), command_ready)
+        .require();
+    neo.read_until(Duration::from_secs(14), command_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     if !command_ready(&gnu.text_grid()) || !command_ready(&neo.text_grid()) {
@@ -395,8 +419,10 @@ fn compile_via_mx_runs_command_in_compilation_buffer() {
 
     invoke_mx_command(&mut gnu, &mut neo, "compile");
     let prompt_ready = |grid: &[String]| grid.iter().any(|row| row.contains("Compile command:"));
-    gnu.read_until(Duration::from_secs(8), prompt_ready);
-    neo.read_until(Duration::from_secs(10), prompt_ready);
+    gnu.read_until(Duration::from_secs(8), prompt_ready)
+        .require();
+    neo.read_until(Duration::from_secs(10), prompt_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
     assert_pair_exact_display(
         "compile_via_mx_runs_command_in_compilation_buffer/prompt",
@@ -417,8 +443,8 @@ fn compile_via_mx_runs_command_in_compilation_buffer() {
                 .iter()
                 .any(|row| row.contains("finished") || row.contains("exited"))
     };
-    gnu.read_until(Duration::from_secs(12), ready);
-    neo.read_until(Duration::from_secs(14), ready);
+    gnu.read_until(Duration::from_secs(12), ready).require();
+    neo.read_until(Duration::from_secs(14), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     if !ready(&gnu.text_grid()) || !ready(&neo.text_grid()) {
@@ -453,8 +479,10 @@ fn compile_empty_prompt_multiple_del_keeps_prompt() {
 
     invoke_mx_command(&mut gnu, &mut neo, "compile");
     let prompt_ready = |grid: &[String]| grid.iter().any(|row| row.contains("Compile command:"));
-    gnu.read_until(Duration::from_secs(8), prompt_ready);
-    neo.read_until(Duration::from_secs(10), prompt_ready);
+    gnu.read_until(Duration::from_secs(8), prompt_ready)
+        .require();
+    neo.read_until(Duration::from_secs(10), prompt_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
 
     let baseline = trace.mark();
@@ -465,8 +493,10 @@ fn compile_empty_prompt_multiple_del_keeps_prompt() {
         grid.iter().any(|row| row.contains("Compile command:"))
             && !grid.iter().any(|row| row.contains("*Help*"))
     };
-    gnu.read_until(Duration::from_secs(6), prompt_intact);
-    neo.read_until(Duration::from_secs(8), prompt_intact);
+    gnu.read_until(Duration::from_secs(6), prompt_intact)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_intact)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -496,8 +526,10 @@ fn grep_via_mx_lists_matching_file_lines() {
     invoke_mx_command(&mut gnu, &mut neo, "grep");
     let prompt_ready =
         |grid: &[String]| grid.iter().any(|row| row.contains("Run grep (like this):"));
-    gnu.read_until(Duration::from_secs(8), prompt_ready);
-    neo.read_until(Duration::from_secs(10), prompt_ready);
+    gnu.read_until(Duration::from_secs(8), prompt_ready)
+        .require();
+    neo.read_until(Duration::from_secs(10), prompt_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
     assert_pair_exact_display("grep_via_mx_lists_matching_file_lines/prompt", &gnu, &neo);
 
@@ -512,8 +544,8 @@ fn grep_via_mx_lists_matching_file_lines() {
             && grid.iter().any(|row| row.contains("1:alpha needle one"))
             && grid.iter().any(|row| row.contains("3:gamma needle two"))
     };
-    gnu.read_until(Duration::from_secs(12), ready);
-    neo.read_until(Duration::from_secs(14), ready);
+    gnu.read_until(Duration::from_secs(12), ready).require();
+    neo.read_until(Duration::from_secs(14), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     if !ready(&gnu.text_grid()) || !ready(&neo.text_grid()) {
@@ -549,8 +581,10 @@ fn grep_empty_prompt_multiple_del_keeps_prompt() {
     invoke_mx_command(&mut gnu, &mut neo, "grep");
     let prompt_ready =
         |grid: &[String]| grid.iter().any(|row| row.contains("Run grep (like this):"));
-    gnu.read_until(Duration::from_secs(8), prompt_ready);
-    neo.read_until(Duration::from_secs(10), prompt_ready);
+    gnu.read_until(Duration::from_secs(8), prompt_ready)
+        .require();
+    neo.read_until(Duration::from_secs(10), prompt_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
 
     let baseline = trace.mark();
@@ -561,8 +595,10 @@ fn grep_empty_prompt_multiple_del_keeps_prompt() {
         grid.iter().any(|row| row.contains("Run grep (like this):"))
             && !grid.iter().any(|row| row.contains("*Help*"))
     };
-    gnu.read_until(Duration::from_secs(6), prompt_intact);
-    neo.read_until(Duration::from_secs(8), prompt_intact);
+    gnu.read_until(Duration::from_secs(6), prompt_intact)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_intact)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -618,13 +654,15 @@ fn diff_buffer_with_file_via_mx_shows_unsaved_changes() {
 
     send_both_raw(&mut gnu, &mut neo, b"changed\n");
     let edited = |grid: &[String]| grid.iter().any(|row| row.contains("changed"));
-    gnu.read_until(Duration::from_secs(6), edited);
-    neo.read_until(Duration::from_secs(8), edited);
+    gnu.read_until(Duration::from_secs(6), edited).require();
+    neo.read_until(Duration::from_secs(8), edited).require();
 
     invoke_mx_command(&mut gnu, &mut neo, "diff-buffer-with-file");
     let buffer_prompt = |grid: &[String]| grid.iter().any(|row| row.contains("Buffer (default"));
-    gnu.read_until(Duration::from_secs(6), buffer_prompt);
-    neo.read_until(Duration::from_secs(8), buffer_prompt);
+    gnu.read_until(Duration::from_secs(6), buffer_prompt)
+        .require();
+    neo.read_until(Duration::from_secs(8), buffer_prompt)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
     send_both(&mut gnu, &mut neo, "RET");
 
@@ -633,8 +671,10 @@ fn diff_buffer_with_file_via_mx_shows_unsaved_changes() {
             && grid.iter().any(|row| row.contains("+changed"))
             && grid.iter().any(|row| row.contains(" alpha"))
     };
-    gnu.read_until(Duration::from_secs(10), diff_ready);
-    neo.read_until(Duration::from_secs(14), diff_ready);
+    gnu.read_until(Duration::from_secs(10), diff_ready)
+        .require();
+    neo.read_until(Duration::from_secs(14), diff_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     if !diff_ready(&gnu.text_grid()) || !diff_ready(&neo.text_grid()) {
@@ -719,8 +759,10 @@ fn diff_buffer_with_file_empty_prompt_multiple_del_keeps_prompt() {
 
     invoke_mx_command(&mut gnu, &mut neo, "diff-buffer-with-file");
     let prompt_ready = |grid: &[String]| grid.iter().any(|row| row.contains("Buffer (default"));
-    gnu.read_until(Duration::from_secs(6), prompt_ready);
-    neo.read_until(Duration::from_secs(8), prompt_ready);
+    gnu.read_until(Duration::from_secs(6), prompt_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
 
     let baseline = trace.mark();
@@ -731,8 +773,10 @@ fn diff_buffer_with_file_empty_prompt_multiple_del_keeps_prompt() {
         grid.iter().any(|row| row.contains("Buffer (default"))
             && !grid.iter().any(|row| row.contains("*Help*"))
     };
-    gnu.read_until(Duration::from_secs(6), prompt_intact);
-    neo.read_until(Duration::from_secs(8), prompt_intact);
+    gnu.read_until(Duration::from_secs(6), prompt_intact)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_intact)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -769,8 +813,10 @@ fn shell_command_on_region_via_mbar_with_cat_preserves_text() {
         grid.iter()
             .any(|row| row.contains("Shell command on region:"))
     };
-    gnu.read_until(Duration::from_secs(6), prompt_ready);
-    neo.read_until(Duration::from_secs(8), prompt_ready);
+    gnu.read_until(Duration::from_secs(6), prompt_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(500));
 
     for session in [&mut gnu, &mut neo] {
@@ -781,8 +827,8 @@ fn shell_command_on_region_via_mbar_with_cat_preserves_text() {
     // After cat (with no prefix), output goes to *Shell Command Output* buffer
     // but the original region text should remain in the buffer
     let ready = |grid: &[String]| grid.iter().any(|row| row.contains("hello world"));
-    gnu.read_until(Duration::from_secs(8), ready);
-    neo.read_until(Duration::from_secs(12), ready);
+    gnu.read_until(Duration::from_secs(8), ready).require();
+    neo.read_until(Duration::from_secs(12), ready).require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {
@@ -818,8 +864,10 @@ fn shell_command_on_region_empty_prompt_multiple_del_keeps_prompt() {
         grid.iter()
             .any(|row| row.contains("Shell command on region:"))
     };
-    gnu.read_until(Duration::from_secs(6), prompt_ready);
-    neo.read_until(Duration::from_secs(8), prompt_ready);
+    gnu.read_until(Duration::from_secs(6), prompt_ready)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_ready)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
 
     let baseline = trace.mark();
@@ -831,8 +879,10 @@ fn shell_command_on_region_empty_prompt_multiple_del_keeps_prompt() {
             .any(|row| row.contains("Shell command on region:"))
             && !grid.iter().any(|row| row.contains("*Help*"))
     };
-    gnu.read_until(Duration::from_secs(6), prompt_intact);
-    neo.read_until(Duration::from_secs(8), prompt_intact);
+    gnu.read_until(Duration::from_secs(6), prompt_intact)
+        .require();
+    neo.read_until(Duration::from_secs(8), prompt_intact)
+        .require();
     read_both(&mut gnu, &mut neo, Duration::from_secs(1));
 
     for (label, session) in [("GNU", &gnu), ("NEO", &neo)] {

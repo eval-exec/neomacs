@@ -69,7 +69,9 @@ fn observe_dot_command(gnu: &mut TuiSession, neo: &mut TuiSession, command: DotM
             .is_some_and(|row| row.trim() == expected.as_str())
     };
     for session in [gnu, neo] {
-        session.read_until(Duration::from_secs(8), completed);
+        session
+            .read_until(Duration::from_secs(8), completed)
+            .require();
         let grid = session.text_grid();
         // The full result is absent from the expression's input, and differs
         // for installation and every round, so an older frame cannot pass.

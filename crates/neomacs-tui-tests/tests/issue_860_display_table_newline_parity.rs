@@ -69,9 +69,11 @@ fn run_display_table_probe(
         "ISSUE860-READY",
         TuiTerminalConfig::new("xterm-256color", rows, cols),
     );
-    session.read_until_screen(Duration::from_secs(15), |_lines, screen| {
-        screen.contents().contains("ISSUE860-READY")
-    });
+    session
+        .read_until_screen(Duration::from_secs(15), |_lines, screen| {
+            screen.contents().contains("ISSUE860-READY")
+        })
+        .require();
     let snap = RawTerminalSnapshot::capture_rows(session.screen(), 0..capture_rows);
     session.send_key("C-x");
     session.send_key("C-c");

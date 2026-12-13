@@ -33,13 +33,15 @@ fn xref_find_definitions_and_go_back_from_elisp_symbol() {
     wait_for_both(&mut gnu, &mut neo, Duration::from_secs(12), |grid| {
         grid.iter().any(|row| row.contains("newcomment.el"))
             && grid.iter().any(|row| row.contains("(defun comment-dwim"))
-    });
+    })
+    .require();
 
     send_both(&mut gnu, &mut neo, "M-,");
     wait_for_both(&mut gnu, &mut neo, Duration::from_secs(8), |grid| {
         grid.iter().any(|row| row.contains(name))
             && grid.iter().any(|row| row.contains("(comment-dwim nil)"))
-    });
+    })
+    .require();
     assert_pair_exact_display(
         "xref_find_definitions_and_go_back_from_elisp_symbol",
         &gnu,
@@ -56,7 +58,8 @@ fn find_function_via_mx_opens_lisp_definition() {
     wait_for_both(&mut gnu, &mut neo, Duration::from_secs(8), |grid| {
         grid.last()
             .is_some_and(|row| row.contains("Find function:"))
-    });
+    })
+    .require();
     gnu.send(b"comment-dwim");
     neo.send(b"comment-dwim");
     send_both(&mut gnu, &mut neo, "RET");
@@ -64,7 +67,8 @@ fn find_function_via_mx_opens_lisp_definition() {
     wait_for_both(&mut gnu, &mut neo, Duration::from_secs(12), |grid| {
         grid.iter().any(|row| row.contains("newcomment.el"))
             && grid.iter().any(|row| row.contains("(defun comment-dwim"))
-    });
+    })
+    .require();
     // ECE's binding suggestion is an asynchronous four-second echo transient;
     // this test is about find-function navigation, and mx_suggestion is the
     // dedicated oracle for the suggestion phases, so no grid here waits for it.

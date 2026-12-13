@@ -48,7 +48,8 @@ fn mx_of_an_unbound_command_that_messages_matches_gnu_through_the_suggestion_pha
     wait_for_both(&mut gnu, &mut neo, Duration::from_secs(10), |grid| {
         grid.last()
             .is_some_and(|row| row.contains("Whitespace mode enabled in current buffer"))
-    });
+    })
+    .require();
     read_both(&mut gnu, &mut neo, Duration::from_millis(300));
     assert_pair_exact_display("mx_unbound_message_command_restored_message", &gnu, &neo);
 }

@@ -13,8 +13,8 @@
 //! follows a heavy screen -- so a suite can be patient where it has reason to
 //! be without forking the helper.
 
-use crate::TuiSession;
 use crate::package_scenario::PackageTuiPair;
+use crate::{ScreenWait, TuiSession};
 use std::any::{Any, TypeId};
 use std::cell::RefCell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -31,14 +31,13 @@ pub fn wait_for(
     description: &str,
     predicate: impl Fn(&[String]) -> bool,
 ) {
-    session.read_until(timeout, |grid| predicate(grid));
-    let grid = session.text_grid();
-    assert!(
-        predicate(&grid),
-        "{} timed out waiting for {description}:\n{}",
-        session.name,
-        grid.join("\n")
-    );
+    if let ScreenWait::Expired(grid) = session.read_until(timeout, |grid| predicate(grid)) {
+        panic!(
+            "{} timed out waiting for {description}:\n{}",
+            session.name,
+            grid.join("\n")
+        );
+    }
 }
 
 /// Type `M-x <command> RET` into `session` and wait for the `ready` marker.

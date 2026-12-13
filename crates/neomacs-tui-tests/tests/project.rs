@@ -88,7 +88,8 @@ fn project_find_file_via_mx_opens_file_relative_to_git_root() {
     invoke_mx_command(&mut gnu, &mut neo, "project-find-file");
     wait_for_both(&mut gnu, &mut neo, Duration::from_secs(8), |grid| {
         grid.last().is_some_and(|row| row.contains("Find file"))
-    });
+    })
+    .require();
     gnu.send(b"src/beta.el");
     neo.send(b"src/beta.el");
     send_both(&mut gnu, &mut neo, "RET");
@@ -98,7 +99,8 @@ fn project_find_file_via_mx_opens_file_relative_to_git_root() {
             && grid
                 .iter()
                 .any(|row| row.contains("(defun neo-project-beta"))
-    });
+    })
+    .require();
     // `show-paren-mode` paints through GNU's `show-paren-delay` idle timer.
     // File contents becoming visible is therefore not yet a stable display
     // boundary: allow both editors to reach the same post-idle presentation
@@ -130,7 +132,8 @@ fn project_dired_via_mx_opens_project_root_listing() {
         grid.iter().any(|row| row.contains("Dired by name"))
             && grid.iter().any(|row| row.contains("README.md"))
             && grid.iter().any(|row| row.contains("src"))
-    });
+    })
+    .require();
     assert_pair_exact_display(
         "project_dired_via_mx_opens_project_root_listing",
         &gnu,

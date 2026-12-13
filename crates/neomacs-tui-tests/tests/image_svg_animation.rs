@@ -13,8 +13,8 @@ fn static_svg_explicit_nil_animation_preserves_frame_selection() {
     );
     let expected = "svg-static (image svg nil 19 nil)";
     let ready = |grid: &[String]| grid.iter().any(|row| row.contains(expected));
-    gnu.read_until(Duration::from_secs(6), ready);
-    neo.read_until(Duration::from_secs(8), ready);
+    gnu.read_until(Duration::from_secs(6), ready).require();
+    neo.read_until(Duration::from_secs(8), ready).require();
     for (label, session) in [("GNU", &gnu), ("Neomacs", &neo)] {
         assert!(
             ready(&session.text_grid()),
