@@ -3809,6 +3809,13 @@ fn eval_level_abort_for_pending_os_signal_signals_quit_via_double_maybe_quit() {
     let mut ctx = crate::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
     ctx.setup_thread_locals();
     ctx.eval_str("(setq debug-on-event 'sigusr1)").unwrap();
+    // The drain hook arms `debug-on-quit`, so GNU enters the debugger
+    // (`src/eval.c:2225-2234`) before `quit()` can unwind. The unit runtime's
+    // default `debug-early` is not fbound. This debugger signals a
+    // non-continuable quit, which is the error the row asserts; a debugger
+    // that returns would continue the caller instead.
+    ctx.eval_str("(setq debugger (lambda (&rest _) (signal 'quit nil)))")
+        .unwrap();
 
     crate::test_utils::with_unit_os_signal_hooks(
         poll_abort_on_sigusr1,
