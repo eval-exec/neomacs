@@ -1,5 +1,15 @@
 ;;; Frame-local chrome regression for issue #519. -*- lexical-binding: t; -*-
 (defvar frame-bars-log nil)
+(defun frame-bars-sync-step (tag)
+  (let ((step-dir (getenv "NEOMACS_FRAME_BAR_STEP_DIR")))
+    (when (and step-dir (not (string-empty-p step-dir)))
+      (let ((ready (expand-file-name (concat "ready." tag) step-dir))
+            (ack (expand-file-name (concat "ack." tag) step-dir)))
+        (with-temp-file ready (insert tag))
+        (let ((deadline (+ (float-time) 15.0)))
+          (while (and (not (file-exists-p ack))
+                      (< (float-time) deadline))
+            (sit-for 0.02)))))))
 (defun frame-bars-snapshot (tag)
   (redisplay t)
   (let ((path (getenv "NEOMACS_GUI_FRAME_SNAPSHOT_JSON")))
@@ -10,7 +20,8 @@
                 (frame-parameter nil 'tool-bar-lines)
                 (if menu-bar-mode "true" "false")
                 (window-pixel-top (frame-root-window)))
-        frame-bars-log))
+        frame-bars-log)
+  (frame-bars-sync-step tag))
 (add-hook 'window-setup-hook (lambda () (frame-bars-snapshot "setup")))
 (run-with-timer
  2 nil
