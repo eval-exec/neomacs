@@ -1489,9 +1489,16 @@ fn path_is(path: &syn::Path, expected: &[&str]) -> bool {
 /// event, in source order.
 fn manifest_events(repo_root: &Path) -> Result<(Vec<Event>, String), String> {
     let source = read(repo_root, CORE_MANIFEST)?;
-    let fn_at = source
-        .find("pub(crate) fn register_subrs(")
-        .ok_or_else(|| "core manifest has no register_subrs".to_owned())?;
+    // Visibility is not part of the contract (807e10d4bd widened it to `pub`):
+    // the manifest must define exactly one `register_subrs`.
+    let mut defs = source.match_indices("fn register_subrs(");
+    let fn_at = match (defs.next(), defs.next()) {
+        (Some((at, _)), None) => at,
+        (None, _) => return Err("core manifest has no register_subrs".to_owned()),
+        (Some(_), Some(_)) => {
+            return Err("core manifest defines register_subrs more than once".to_owned());
+        }
+    };
     let body = brace_block_after(&source, fn_at)?;
     let body_start = body.as_ptr() as usize - source.as_ptr() as usize;
     let mut events = Vec::new();

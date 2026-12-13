@@ -100,7 +100,16 @@ fn type_key(ty: &syn::Type) -> Option<String> {
 
 fn signature_key(method: &syn::ImplItemFn) -> Option<String> {
     let sig = &method.sig;
-    if !matches!(method.vis, syn::Visibility::Public(_))
+    // `pub` or `pub(crate)`: 9d5f90d179 narrowed observers whose types are
+    // crate-private (private_interfaces). Any other visibility is drift.
+    let crate_visible = match &method.vis {
+        syn::Visibility::Public(_) => true,
+        syn::Visibility::Restricted(restricted) => {
+            restricted.in_token.is_none() && restricted.path.is_ident("crate")
+        }
+        syn::Visibility::Inherited => false,
+    };
+    if !crate_visible
         || method.modifiers.defaultness.is_some()
         || method.attrs.iter().any(|attr| !attr.path().is_ident("doc"))
         || sig.constness.is_none()
