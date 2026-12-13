@@ -263,6 +263,8 @@ pub(crate) use neovm_system::emacs_core::sqlite;
 pub use neovm_system::emacs_core::timefns;
 pub use neovm_system::emacs_core::timer;
 pub(crate) use neovm_system::emacs_core::tls;
+#[cfg(windows)]
+pub(crate) use neovm_system::emacs_core::w32;
 pub(crate) use neovm_system::emacs_core::wait;
 
 // Character representation, coding, syntax, search, and structured text.

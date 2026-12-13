@@ -311,6 +311,14 @@ impl ReclaimRegistry {
         })
     }
 
+    /// The arm64 pin-fence litmus row (`arm64_qsbr_pin_litmus`) drives the
+    /// core directly; it is the only caller, and it compiles only on aarch64.
+    #[cfg(all(test, target_arch = "aarch64"))]
+    #[inline(always)]
+    pub(crate) fn core(&self) -> &ReclaimCore {
+        &self.core
+    }
+
     #[cfg(any(test, feature = "test-support"))]
     #[inline]
     pub fn f6_fault_skip_count_for_test(&self) -> u64 {

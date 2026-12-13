@@ -196,7 +196,7 @@ pub fn system_configuration() -> String {
 }
 
 /// The build's own triple, spelled the way `config.guess` spells this host.
-#[cfg(not(any(all(target_os = "linux", target_arch = "x86_64"), target_os = "macos")))]
+#[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
 fn build_target_triple() -> String {
     option_env!("TARGET").map(str::to_owned).unwrap_or_else(|| {
         let os = match std::env::consts::OS {
