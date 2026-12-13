@@ -3,13 +3,17 @@
 //! Parses XBM format image data and produces RGBA pixel buffers.
 //! XBM is a monochrome bitmap format using C source code syntax.
 
+/// Upper bound on one decoded XBM RGBA buffer (256 MiB) so crafted headers
+/// never trigger an out-of-memory abort.
+const MAX_XBM_RGBA_BYTES: usize = 256 * 1024 * 1024;
+
 /// Decode XBM image from in-memory data, returning (width, height, rgba_pixels).
 ///
 /// `fg` and `bg` are RGBA colors for set (1) and unset (0) bits respectively.
 pub fn decode_xbm_data(data: &[u8], fg: [u8; 4], bg: [u8; 4]) -> Option<(u32, u32, Vec<u8>)> {
     let text = std::str::from_utf8(data).ok()?;
     let (width, height, bits) = parse_xbm(text)?;
-    let rgba = render_xbm(width, height, &bits, fg, bg);
+    let rgba = render_xbm(width, height, &bits, fg, bg)?;
     constrain_and_return(width, height, rgba)
 }
 
@@ -79,9 +83,23 @@ fn parse_xbm(text: &str) -> Option<(u32, u32, Vec<u8>)> {
         }
     }
 
-    // Validate: need at least (width+7)/8 * height bytes
-    let bytes_per_line = width.div_ceil(8) as usize;
-    let expected = bytes_per_line * height as usize;
+    // Validate: need at least (width+7)/8 * height bytes, using checked math
+    // so huge header dimensions cannot wrap or allocate unbounded buffers.
+    let w = usize::try_from(width).ok()?;
+    let h = usize::try_from(height).ok()?;
+    let rgba_bytes = w.checked_mul(h)?.checked_mul(4)?;
+    if rgba_bytes > MAX_XBM_RGBA_BYTES {
+        tracing::warn!(
+            "XBM: decoded size {}x{} ({} bytes) exceeds limit ({} bytes)",
+            width,
+            height,
+            rgba_bytes,
+            MAX_XBM_RGBA_BYTES
+        );
+        return None;
+    }
+    let bytes_per_line = w.div_ceil(8);
+    let expected = bytes_per_line.checked_mul(h)?;
     if bytes.len() < expected {
         tracing::warn!(
             "XBM: expected {} bytes for {}x{}, got {}",
@@ -111,11 +129,15 @@ fn parse_c_integer(s: &str) -> Option<u32> {
 /// Render XBM bit data to RGBA pixels.
 /// XBM format: 1 bit per pixel, LSB first within each byte.
 /// Set bits (1) get `fg` color, unset bits (0) get `bg` color.
-fn render_xbm(width: u32, height: u32, bits: &[u8], fg: [u8; 4], bg: [u8; 4]) -> Vec<u8> {
-    let w = width as usize;
-    let h = height as usize;
+fn render_xbm(width: u32, height: u32, bits: &[u8], fg: [u8; 4], bg: [u8; 4]) -> Option<Vec<u8>> {
+    let w = usize::try_from(width).ok()?;
+    let h = usize::try_from(height).ok()?;
+    let rgba_bytes = w.checked_mul(h)?.checked_mul(4)?;
+    if rgba_bytes > MAX_XBM_RGBA_BYTES {
+        return None;
+    }
     let bytes_per_line = w.div_ceil(8);
-    let mut rgba = vec![0u8; w * h * 4];
+    let mut rgba = vec![0u8; rgba_bytes];
 
     for y in 0..h {
         for x in 0..w {
@@ -131,7 +153,7 @@ fn render_xbm(width: u32, height: u32, bits: &[u8], fg: [u8; 4], bg: [u8; 4]) ->
         }
     }
 
-    rgba
+    Some(rgba)
 }
 
 /// XBM decodes at its native size; `ImageSizeSpec::desired` sizes it later.

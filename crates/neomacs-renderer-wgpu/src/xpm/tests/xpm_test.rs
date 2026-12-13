@@ -381,3 +381,28 @@ static char *win[] = {
     assert_eq!(&x11_rgba[4..8], &[0x01, 0x02, 0x03, 255]);
     assert_eq!(&x11_rgba[8..12], &[0xaa, 0xbb, 0xcc, 255]);
 }
+
+#[test]
+fn huge_header_xpm3_and_xpm2_return_none_before_allocating() {
+    // Repro for B1: header claims width 4294967295 x 16384 (~281 TB RGBA) with
+    // short 1-byte pixel rows. Must reject cleanly without aborting.
+    let mut xpm3 = String::from(
+        "/* XPM */\nstatic char * evil[] = {\n\"4294967295 16384 1 1\",\n\". c #ff0000\",\n",
+    );
+    for _ in 0..16384 {
+        xpm3.push_str("\".\",\n");
+    }
+    xpm3.push_str("};\n");
+    assert_eq!(decode_xpm_data(xpm3.as_bytes(), FALLBACK), None);
+
+    // Same shape in XPM2 format.
+    let mut xpm2 = String::from("! XPM2\n4294967295 64 1 1\n. c #ff0000\n");
+    for _ in 0..64 {
+        xpm2.push_str(".\n");
+    }
+    assert_eq!(decode_xpm_data(xpm2.as_bytes(), FALLBACK), None);
+
+    // Overflow in width * cpp or 1 + ncolors + height must also return None.
+    let overflow_xpm = b"/* XPM */\nstatic char * ov[] = {\n\"4294967295 1 1 4294967295\",\n\". c #000000\",\n\".\"};\n";
+    assert_eq!(decode_xpm_data(overflow_xpm, FALLBACK), None);
+}
