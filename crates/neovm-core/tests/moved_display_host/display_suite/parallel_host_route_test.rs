@@ -416,6 +416,7 @@ impl DisplayHost for ParallelHostSuite {
         &self,
         request: ImageResolveRequest,
         limit: ImageSizeLimit,
+        _timeout: std::time::Duration,
     ) -> ImageSyncResolution {
         self.0.note("resolve_image_sync");
         match self.0.catalog.lookup(request, limit) {

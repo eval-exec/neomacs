@@ -1346,15 +1346,17 @@ fn resolve_image_display_property(
     );
     let limit = params.image_scale_environment.size_limit();
     let catalog = params.display_host.image_catalog()?;
-    let lookup = if let Some(queue) = params.pending_sync_images {
-        let lookup = catalog.lookup(request.clone(), limit);
-        if let neovm_core::emacs_core::image_catalog::ImageLookup::Pending(pending) = &lookup {
-            queue.record(pending.load(), request, limit);
-        }
-        lookup
+    let (lookup, pending_request) = if params.pending_sync_images.is_some() {
+        catalog.lookup_for_display(request, limit)
     } else {
-        catalog.lookup(request, limit)
+        (catalog.lookup(request, limit), None)
     };
+    if let Some(queue) = params.pending_sync_images
+        && let Some(request) = pending_request
+        && let neovm_core::emacs_core::image_catalog::ImageLookup::Pending(pending) = &lookup
+    {
+        queue.record(pending.load(), request, limit);
+    }
     let (
         image_id,
         full_width,

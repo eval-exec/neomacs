@@ -2180,8 +2180,12 @@ impl DisplayHost for RecordingImageDisplayHost {
         &self,
         _request: ImageResolveRequest,
         _limit: neovm_core::emacs_core::image_catalog::ImageSizeLimit,
+        _timeout: std::time::Duration,
     ) -> neovm_core::emacs_core::image_catalog::ImageSyncResolution {
-        panic!("layout must not use synchronous image resolution");
+        // The walk records `Pending`. Redisplay then asks the host to size
+        // the image before the row is kept. This host has no decoder, so the
+        // publication walk keeps the placeholder extent.
+        neovm_core::emacs_core::image_catalog::ImageSyncResolution::Unsupported
     }
 
     fn image_catalog(&self) -> Option<&dyn ImageCatalog> {
@@ -18149,7 +18153,9 @@ fn layout_frame_rust_emits_inline_image_glyphs_for_display_image_specs() {
     assert_eq!(i64::from(slot_id.col), replacement.col);
 
     let requests = requests.lock().expect("requests lock");
-    assert_eq!(requests.len(), 1);
+    // The first walk records the cold image. The publication walk looks it
+    // up again after the host has sized it.
+    assert_eq!(requests.len(), 2);
     assert_eq!(
         requests[0].size,
         ImageSizeSpec::new(AxisSize::AtMost(32), AxisSize::AtMost(24))
@@ -18217,7 +18223,9 @@ fn layout_frame_rust_resolves_platform_logical_colors_in_inline_image_specs() {
 
     {
         let requests = requests.lock().expect("requests lock");
-        assert_eq!(requests.len(), 1);
+        // Cold image: record on the first walk, look up again on the
+        // publication walk.
+        assert_eq!(requests.len(), 2);
         assert_eq!(requests[0].colors.foreground().rgb24(), 0x0c2238);
         assert_eq!(requests[0].colors.background().rgb24(), 0xd2dce6);
         assert_eq!(
@@ -18255,7 +18263,7 @@ fn layout_frame_rust_resolves_platform_logical_colors_in_inline_image_specs() {
     engine.layout_frame_rust(&mut eval, frame_id);
 
     let requests = requests.lock().expect("requests lock");
-    assert_eq!(requests.len(), 1);
+    assert_eq!(requests.len(), 2);
     assert_eq!(requests[0].colors.foreground().rgb24(), 0x112233);
     assert_eq!(requests[0].colors.background().rgb24(), 0x445566);
     assert_eq!(
@@ -24612,6 +24620,146 @@ fn layout_frame_rust_places_window_chrome_images_inside_each_window_clip() {
             clip.x + clip.width,
         );
     }
+}
+
+/// A header-line image that is still `Pending` at lookup must be sized before
+/// the row is kept. GNU `lookup_image` loads a cache miss inside `block_input`
+/// before `display_line` keeps the row (`src/image.c`). Publishing the 1×1
+/// placeholder, or the text-line fallback, is the jump in GitHub #982.
+#[test]
+fn header_line_cold_image_keeps_decoded_height_on_first_redisplay() {
+    use neomacs_display_protocol::{
+        ImageEmbeddedMetadata, ImageId, ImageLayoutExtent, ImageLoadAttempt, ImageLoadToken,
+        ImageMaskKind, ImageReportedExtent,
+    };
+    use neovm_core::emacs_core::image_catalog::{ImageSyncResolution, ResolvedImageMetadata};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    struct ColdHeaderCatalog {
+        resolved: AtomicBool,
+    }
+    impl ImageCatalog for ColdHeaderCatalog {
+        fn lookup(&self, _request: ImageResolveRequest, _limit: ImageSizeLimit) -> ImageLookup {
+            let load = ImageLoadToken::new(
+                ImageId::new(91),
+                ImageLoadAttempt::new(1).expect("nonzero test attempt"),
+            );
+            if self.resolved.load(Ordering::Acquire) {
+                let extent = ImageLayoutExtent::new(80, 40);
+                ImageLookup::Ready(ReadyImage {
+                    load,
+                    metadata: ResolvedImageMetadata {
+                        layout: extent,
+                        reported: ImageReportedExtent::new(80, 40),
+                        background: 0,
+                        background_transparent: true,
+                        mask: ImageMaskKind::None,
+                        embedded: ImageEmbeddedMetadata::EMPTY,
+                    },
+                })
+            } else {
+                ImageLookup::Pending(PendingImage::new(load, ImageLayoutExtent::new(1, 1)))
+            }
+        }
+    }
+
+    struct ColdHeaderHost {
+        catalog: std::rc::Rc<ColdHeaderCatalog>,
+        calls: std::sync::Arc<AtomicUsize>,
+    }
+    impl DisplayHost for ColdHeaderHost {
+        fn realize_gui_frame(&mut self, _: GuiFrameHostRequest) -> Result<(), String> {
+            Ok(())
+        }
+        fn resize_gui_frame(&mut self, _: GuiFrameHostRequest) -> Result<(), String> {
+            Ok(())
+        }
+        fn image_catalog(&self) -> Option<&dyn ImageCatalog> {
+            Some(self.catalog.as_ref())
+        }
+        fn image_catalog_shared(&self) -> Option<std::rc::Rc<dyn ImageCatalog>> {
+            Some(std::rc::Rc::clone(&self.catalog) as std::rc::Rc<dyn ImageCatalog>)
+        }
+        fn resolve_image_sync(
+            &self,
+            _request: ImageResolveRequest,
+            _limit: ImageSizeLimit,
+            _timeout: std::time::Duration,
+        ) -> ImageSyncResolution {
+            self.calls.fetch_add(1, Ordering::AcqRel);
+            self.catalog.resolved.store(true, Ordering::Release);
+            let load = ImageLoadToken::new(
+                ImageId::new(91),
+                ImageLoadAttempt::new(1).expect("nonzero test attempt"),
+            );
+            let extent = ImageLayoutExtent::new(80, 40);
+            ImageSyncResolution::Ready(ReadyImage {
+                load,
+                metadata: ResolvedImageMetadata {
+                    layout: extent,
+                    reported: ImageReportedExtent::new(80, 40),
+                    background: 0,
+                    background_transparent: true,
+                    mask: ImageMaskKind::None,
+                    embedded: ImageEmbeddedMetadata::EMPTY,
+                },
+            })
+        }
+    }
+
+    let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let calls = std::sync::Arc::new(AtomicUsize::new(0));
+    let catalog = std::rc::Rc::new(ColdHeaderCatalog {
+        resolved: AtomicBool::new(false),
+    });
+    eval.set_display_host(Box::new(ColdHeaderHost {
+        catalog,
+        calls: std::sync::Arc::clone(&calls),
+    }));
+    eval.eval_str(
+        r#"(progn
+             (setq mode-line-format nil tab-line-format nil)
+             (setq header-line-format
+               '(:eval (propertize " "
+                         'display '(image :type svg :data
+                                    "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"80\" height=\"40\"/>")))))"#,
+    )
+    .expect("header-line image spec");
+    let buf_id = eval.buffer_manager().current_buffer().expect("buffer").id();
+    eval.buffer_manager_mut()
+        .get_mut(buf_id)
+        .expect("buffer")
+        .insert("body\n");
+    let frame_id = eval
+        .frame_manager_mut()
+        .create_frame("header-cold-image", 640, 400, buf_id);
+    bind_minibuffer_buffer(&mut eval, frame_id);
+    eval.frame_manager_mut()
+        .get_mut(frame_id)
+        .expect("frame")
+        .set_window_system(Some(Value::symbol("neo")));
+
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+    engine.layout_frame_rust(&mut eval, frame_id);
+
+    let heights: Vec<f32> = engine
+        .last_frame_display_state
+        .as_ref()
+        .expect("the sized header must be published on the first redisplay")
+        .window_matrices
+        .iter()
+        .flat_map(|window| window.matrix.rows.iter())
+        .filter(|row| row.enabled && row.role == GlyphRowRole::HeaderLine)
+        .map(|row| row.height_px)
+        .collect();
+    assert!(
+        calls.load(Ordering::Acquire) >= 1,
+        "redisplay must size a cold header image before keeping the row"
+    );
+    assert!(
+        !heights.is_empty() && heights.iter().all(|height| *height >= 40.0),
+        "header row must use the decoded 80x40 image, got {heights:?}"
+    );
 }
 
 #[test]
@@ -41264,8 +41412,9 @@ fn ligature_rule_composes_through_the_font_shape_driver() {
 ///
 /// Measured, not assumed, because the two candidates behave very differently in
 /// a user's `*Messages*`.  Repeated layout of an *unchanged* frame consults the
-/// catalog on every pass — the counts below are one extra lookup per pass, all
-/// of them the same request — while GNU's display iterator does not run at all
+/// catalog on every pass — the cold frame looks the image up four times and
+/// each later frame twice, all of them the same request — while GNU's display
+/// iterator does not run at all
 /// between glyph regenerations, so `image_error` fires three times for the first
 /// display of a failing image and never again while the frame merely redisplays
 /// (GNU 31.1 under Xvfb, `tmp/imgmsg/`).
@@ -41276,8 +41425,10 @@ fn ligature_rule_composes_through_the_font_shape_driver() {
 /// instead, which is what the catalog ledger does.
 #[test]
 fn unchanged_frame_layout_consults_the_image_catalog_once_per_pass() {
-    // This pins the historical full-walk cadence: the fixture shares its
-    // image buffer with the mini-window, whose retained replay avoids a lookup.
+    // The cold frame walks twice and both the content window and the
+    // mini-window look the image up. Later frames stay flat: the host
+    // leaves the image Pending, so each frame still walks, but the count
+    // does not grow.
     crate::incremental_layout::set_mini_window_still_for_test(Some(false));
     let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
     let requests = Arc::new(Mutex::new(Vec::new()));
@@ -41336,9 +41487,9 @@ fn unchanged_frame_layout_consults_the_image_catalog_once_per_pass() {
     );
     assert_eq!(
         new_lookups,
-        vec![2, 1, 1, 1, 1],
-        "an unchanged frame re-consults its image once per layout pass; a \
-         *Messages* line wired to the lookup would grow on every redisplay"
+        vec![4, 2, 2, 2, 2],
+        "an unchanged frame re-consults its image on each layout pass; the \
+         count stays flat, so a *Messages* line wired to the lookup does not grow"
     );
 }
 

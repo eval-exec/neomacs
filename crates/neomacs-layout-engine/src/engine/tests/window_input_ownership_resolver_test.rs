@@ -374,6 +374,7 @@ fn f2_synchronous_layout_query_resolves_cold_image_outside_layout_while_unpinned
             &self,
             _request: ImageResolveRequest,
             _limit: ImageSizeLimit,
+            _timeout: std::time::Duration,
         ) -> ImageSyncResolution {
             self.sync_calls.fetch_add(1, Ordering::AcqRel);
             let (lock, cv) = &*self.release;
@@ -583,6 +584,7 @@ fn f2_synchronous_position_query_cold_image_evaluates_lisp_callbacks_once() {
             &self,
             _request: ImageResolveRequest,
             _limit: ImageSizeLimit,
+            _timeout: std::time::Duration,
         ) -> ImageSyncResolution {
             self.sync_calls.fetch_add(1, Ordering::AcqRel);
             self.catalog.resolved.store(true, Ordering::Release);
@@ -863,6 +865,7 @@ fn f2_synchronous_query_cold_tall_image_does_not_over_fontify_or_refontify() {
             &self,
             _request: ImageResolveRequest,
             _limit: ImageSizeLimit,
+            _timeout: std::time::Duration,
         ) -> ImageSyncResolution {
             self.sync_calls.fetch_add(1, Ordering::AcqRel);
             self.catalog.resolved.store(true, Ordering::Release);
@@ -1242,6 +1245,7 @@ fn f2_synchronous_query_skips_query_cache_on_surviving_pending_timeout_and_cap()
             &self,
             _request: ImageResolveRequest,
             _limit: ImageSizeLimit,
+            _timeout: std::time::Duration,
         ) -> ImageSyncResolution {
             self.sync_calls.fetch_add(1, Ordering::AcqRel);
             if !self.catalog.allow_ready.load(Ordering::Acquire) {
@@ -1375,6 +1379,7 @@ fn f2_synchronous_query_skips_query_cache_on_surviving_pending_timeout_and_cap()
             &self,
             _request: ImageResolveRequest,
             _limit: ImageSizeLimit,
+            _timeout: std::time::Duration,
         ) -> ImageSyncResolution {
             self.sync_calls.fetch_add(1, Ordering::AcqRel);
             ImageSyncResolution::TimedOut {
@@ -1478,6 +1483,7 @@ fn f2_synchronous_viewport_query_gc_between_passes_preserves_replayed_chrome() {
             &self,
             _request: ImageResolveRequest,
             _limit: ImageSizeLimit,
+            _timeout: std::time::Duration,
         ) -> ImageSyncResolution {
             self.sync_calls.fetch_add(1, Ordering::AcqRel);
             self.catalog.resolved.store(true, Ordering::Release);
