@@ -46,6 +46,17 @@ fn allowlist() -> BTreeMap<&'static str, &'static str> {
              begin_fps_cpu_span; the frame sample is the same for both ends of \
              that span, so it cannot measure it.",
         ),
+        (
+            "src/render_thread/macos_menu_bar_slots.rs",
+            "wait_for_deep_fill is a modal hang bound on the AppKit thread \
+             (menuNeedsUpdate: blocks in a crossbeam select until the evaluator \
+             answers, aborts, or the bound expires), not an event-loop wake. \
+             FutureDeadline's only constructor is \
+             FrameCoordinator::service_deadlines in the render loop, and no \
+             EventTime or FutureDeadline exists on the AppKit thread. The \
+             inline tests measure that bound (elapsed < / >= backstop) and the \
+             abort/reply timing, which needs the same clock.",
+        ),
     ])
 }
 
