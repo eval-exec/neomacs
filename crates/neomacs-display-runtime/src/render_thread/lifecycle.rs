@@ -401,8 +401,11 @@ impl RenderApp {
         #[cfg(target_os = "macos")]
         {
             super::macos_quit_redirect::install(&self.comms.input_tx);
-            self.macos_menu_bar
-                .install(&self.comms.input_tx, event_loop.create_proxy());
+            self.macos_menu_bar.install(
+                &self.comms.input_tx,
+                &self.comms.cmd_rx,
+                event_loop.create_proxy(),
+            );
             self.frame_windows
                 .install_macos_tool_bar(&self.comms.input_tx, event_loop.create_proxy());
             self.frame_windows
@@ -490,6 +493,10 @@ impl RenderApp {
                         if let Err(err) = &self.clipboard {
                             tracing::error!("Failed to initialize clipboard service: {err}");
                         }
+                    }
+                    #[cfg(target_os = "macos")]
+                    if let Ok(clipboard) = &self.clipboard {
+                        self.macos_menu_bar.set_clipboard_sender(clipboard.sender());
                     }
                     self.presentation_observer
                         .attach_display(event_loop.owned_display_handle());

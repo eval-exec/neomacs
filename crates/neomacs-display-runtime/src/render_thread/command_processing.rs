@@ -9,6 +9,16 @@ impl RenderApp {
         while let Some(cmd) = self
             .startup_commands
             .pop_front()
+            .or_else(|| {
+                #[cfg(target_os = "macos")]
+                {
+                    self.macos_menu_bar.pop_deferred_command()
+                }
+                #[cfg(not(target_os = "macos"))]
+                {
+                    None
+                }
+            })
             .or_else(|| self.comms.cmd_rx.try_recv().ok())
         {
             match cmd {

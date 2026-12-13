@@ -365,8 +365,10 @@ mod native_nsmenu_e2e {
 (defvar mac-e2e-events nil)
 (defvar mac-e2e-alt-count 0)
 (defvar mac-e2e-in-geom nil)
+(defvar mac-e2e-in-mode-line-eval nil)
 (defvar mac-e2e-in-redisplay nil)
 (defvar mac-e2e-reentrant-geom 0)
+(defvar mac-e2e-reentrant-mode-line 0)
 (defvar mac-e2e-reentrant-redisplay 0)
 (defvar mac-e2e-frame-a nil)
 (defvar mac-e2e-frame-b nil)
@@ -427,6 +429,8 @@ mod native_nsmenu_e2e {
             (setq mac-e2e-hook-count (1+ mac-e2e-hook-count))
             (when mac-e2e-in-geom
               (setq mac-e2e-reentrant-geom (1+ mac-e2e-reentrant-geom)))
+            (when mac-e2e-in-mode-line-eval
+              (setq mac-e2e-reentrant-mode-line (1+ mac-e2e-reentrant-mode-line)))
             (when mac-e2e-in-redisplay
               (setq mac-e2e-reentrant-redisplay (1+ mac-e2e-reentrant-redisplay)))
             (when (eq menu-updating-frame (selected-frame))
@@ -463,7 +467,7 @@ mod native_nsmenu_e2e {
                          (format "re-geom=%d" mac-e2e-reentrant-geom)))
          ((string= cmd "redisplay-loop")
           (let ((mode-line-format
-                 '((:eval (let ((mac-e2e-in-redisplay t))
+                 '((:eval (let ((mac-e2e-in-mode-line-eval t))
                             (unless (file-exists-p (expand-file-name "redisp-started" mac-e2e-dir))
                               (mac-e2e-write "redisp-started" "go"))
                             (let ((deadline (+ (float-time) 0.01)))
@@ -474,7 +478,9 @@ mod native_nsmenu_e2e {
                 (force-mode-line-update t)
                 (redisplay t))))
           (mac-e2e-write "lisp-reply"
-                         (format "re-redisp=%d" mac-e2e-reentrant-redisplay)))
+                         (format "re-ml=%d re-redisp=%d"
+                                 mac-e2e-reentrant-mode-line
+                                 mac-e2e-reentrant-redisplay)))
          ((string= cmd "switch-to-zero-mb-frame")
           (setq mac-e2e-frame-b (selected-frame))
           (setq mac-e2e-frame-a (make-frame '((menu-bar-lines . 0) (width . 40) (height . 15))))
@@ -769,7 +775,12 @@ mod native_nsmenu_e2e {
             "menu-bar-update-hook must NOT run re-entrantly inside (frame-pixel-height): {geom_reply}"
         );
 
-        // B1b: trigger menuNeedsUpdate: while Lisp is inside (redisplay t).
+        // B1b: trigger menuNeedsUpdate: while Lisp is inside 12x (force-mode-line-update t)
+        //      (redisplay t) with a mode-line (:eval ...).
+        //      GNU `update_menu_bar` (`xdisp.c:14423-14467`, attested on macos-ns) runs
+        //      `menu-bar-update-hook` once per (force-mode-line-update t) (redisplay t)
+        //      boundary (12 times), while a background menuNeedsUpdate: must NEVER
+        //      re-enter mode-line (:eval ...) evaluation (`re-ml=0`).
         let dir_bg = dir.clone();
         let redisp_started = dir.join("redisp-started");
         let _ = fs::remove_file(&redisp_started);
@@ -780,8 +791,8 @@ mod native_nsmenu_e2e {
         let redisp_reply = send_lisp(&dir, "redisplay-loop");
         let _ = bg.join().expect("redisplay refresh thread");
         assert_eq!(
-            redisp_reply, "re-redisp=0",
-            "menu-bar-update-hook must NOT run re-entrantly inside (redisplay t): {redisp_reply}"
+            redisp_reply, "re-ml=0 re-redisp=12",
+            "menu-bar-update-hook must run once per recompute boundary like GNU and never re-enter mode-line eval: {redisp_reply}"
         );
 
         let _ = fs::write(dir.join("lisp-cmd"), "quit");
@@ -857,6 +868,403 @@ mod native_nsmenu_e2e {
         while !cap.is_expired() && editor.0.try_wait().ok().flatten().is_none() {
             thread::sleep(Duration::from_millis(20));
         }
+    }
+
+    const NSMENU_DEEP_FILL_983_EL: &str = r#";;; -*- lexical-binding: t; -*-
+(setq inhibit-startup-screen t
+      initial-scratch-message nil)
+(defvar mac-983-dir (getenv "NEOMACS_MAC_983_DIR"))
+
+(defun mac-983-write (name content)
+  (let ((tmp (expand-file-name (concat name ".tmp") mac-983-dir))
+        (dst (expand-file-name name mac-983-dir)))
+    (with-temp-file tmp (insert content))
+    (rename-file tmp dst t)))
+
+(defun mac-983-noop () (interactive))
+
+(defvar alpha-probe-mode-map
+  (let ((map (make-sparse-keymap))
+        (menu (make-sparse-keymap "AlphaProbe")))
+    (define-key menu [alpha-item] '("Alpha Item" . mac-983-noop))
+    (define-key map [menu-bar probe] (cons "AlphaProbe" menu))
+    map))
+
+(define-derived-mode alpha-probe-mode fundamental-mode "AlphaProbe"
+  "Major mode with AlphaProbe menu at [menu-bar probe].")
+
+(defvar beta-probe-mode-map
+  (let ((map (make-sparse-keymap))
+        (menu (make-sparse-keymap "BetaProbe")))
+    (define-key menu [beta-item] '("Beta Item" . mac-983-noop))
+    (define-key map [menu-bar probe] (cons "BetaProbe" menu))
+    map))
+
+(define-derived-mode beta-probe-mode fundamental-mode "BetaProbe"
+  "Major mode with BetaProbe menu at [menu-bar probe].")
+
+(defvar minor-probe-mode-map
+  (let ((map (make-sparse-keymap))
+        (menu (make-sparse-keymap "MinorProbe")))
+    (define-key menu [minor-item] '("Minor Item" . mac-983-noop))
+    (define-key map [menu-bar minor-probe] (cons "MinorProbe" menu))
+    map))
+
+(define-minor-mode minor-probe-mode
+  "Minor mode adding MinorProbe menu."
+  :lighter " MP"
+  :keymap minor-probe-mode-map)
+
+(defvar mac-983-alpha-buf (get-buffer-create "*alpha-probe*"))
+(defvar mac-983-beta-buf (get-buffer-create "*beta-probe*"))
+(with-current-buffer mac-983-alpha-buf (alpha-probe-mode))
+(with-current-buffer mac-983-beta-buf (beta-probe-mode))
+(switch-to-buffer mac-983-alpha-buf)
+
+(defun mac-983-poll ()
+  (let ((cmd-file (expand-file-name "lisp-cmd" mac-983-dir)))
+    (when (file-exists-p cmd-file)
+      (let ((cmd (with-temp-buffer
+                   (insert-file-contents cmd-file)
+                   (string-trim (buffer-string)))))
+        (delete-file cmd-file)
+        (cond
+         ((string= cmd "to-beta")
+          (switch-to-buffer mac-983-beta-buf)
+          (redisplay t)
+          (mac-983-write "lisp-reply" "beta-ok"))
+         ((string= cmd "add-hidden-and-empty")
+          (let ((hidden-map (make-sparse-keymap "HiddenPane"))
+                (empty-map (make-sparse-keymap "EmptyPane")))
+            (define-key hidden-map [h] '("Hidden Item" . mac-983-noop))
+            (define-key global-map [menu-bar r983-hidden]
+              `(menu-item "HiddenPane" ,hidden-map :visible nil))
+            (define-key global-map [menu-bar r983-empty]
+              (cons "EmptyPane" empty-map)))
+          (force-mode-line-update t)
+          (redisplay t)
+          (mac-983-write "lisp-reply" "hidden-empty-ok"))
+         ((string= cmd "to-alpha-with-minor")
+          (switch-to-buffer mac-983-alpha-buf)
+          (with-current-buffer (window-buffer)
+            (minor-probe-mode 1))
+          (redisplay t)
+          (mac-983-write "lisp-reply" "alpha-minor-ok"))
+         ((string= cmd "quit")
+          (kill-emacs 0)))))))
+
+(run-with-timer 0.05 0.03 #'mac-983-poll)
+(run-at-time 0.4 nil (lambda ()
+                       (redisplay t)
+                       (mac-983-write "ready" "ok")))
+"#;
+
+    /// Issue #983: deep fill every stale NSMenu slot on recompute (GNU
+    /// `src/nsmenu.m:374-404, 505-511, 595, 726`; `src/xdisp.c:14423-14467`;
+    /// `src/keyboard.c:8638-9091`).
+    ///
+    /// Waits on visible heading titles (never on the internal `fill` field) so
+    /// the test fails behaviourally on unfixed builds rather than on missing
+    /// harness fields:
+    /// 1. `switch-to-buffer` into `beta-probe-mode` -> first open of the
+    ///    retitled slot `BetaProbe` shows `Beta Item` (not `Alpha Item`).
+    /// 2. Adding a top-level `:visible nil` pane (`HiddenPane`) and an empty
+    ///    keymap pane (`EmptyPane`) before `File` -> `HiddenPane` never appears
+    ///    on the bar, `EmptyPane` stays as an empty heading without shifting
+    ///    `File` onto `Edit`, and opening `File` populates `File` with File
+    ///    items (`Quit`) rather than `Edit`'s items (`Copy`).
+    /// 3. Opening `File` after a recompute fills EVERY other stale menu
+    ///    (`Edit`, `Options`, `Buffers`, `Tools`, `Help`, `AlphaProbe`,
+    ///    `MinorProbe`) in one pass without opening them.
+    #[test]
+    fn macos_native_nsmenu_deep_fill_on_major_minor_mode_and_recompute() {
+        let root = neomacs_infra::workspace_root();
+        let dir = neomacs_test_env::TestScratchDir::new("gui-macos-nsmenu-983")
+            .expect("create owned GUI scratch");
+        let script = dir.join("deep-fill-983.el");
+        fs::write(&script, NSMENU_DEEP_FILL_983_EL).expect("write #983 probe");
+
+        let binary = neo_binary(&root);
+        let mut editor = ChildGuard(
+            Command::new(&binary)
+                .args(["-Q", "-l"])
+                .arg(&script)
+                .env("NEOMACS_MAC_983_DIR", &dir)
+                .env("NEOMACS_MACOS_MENU_TEST_CONTROL", &dir)
+                .env("NEOMACS_LOG_FILE", dir.join("neomacs.log"))
+                .stdout(fs::File::create(dir.join("stdout.log")).unwrap())
+                .stderr(fs::File::create(dir.join("stderr.log")).unwrap())
+                .stdin(Stdio::null())
+                .spawn()
+                .expect("spawn neomacs"),
+        );
+
+        let _ = wait_for_file(&dir.join("ready"), "editor ready");
+
+        let pane_titles = |insp: &serde_json::Value| -> Vec<String> {
+            insp["panes"]
+                .as_array()
+                .map(|panes| {
+                    panes
+                        .iter()
+                        .filter_map(|p| p["title"].as_str())
+                        .map(ToOwned::to_owned)
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+
+        let pane_item_titles = |insp: &serde_json::Value, title: &str| -> Vec<String> {
+            insp["panes"]
+                .as_array()
+                .and_then(|panes| panes.iter().find(|p| p["title"] == title))
+                .and_then(|p| p["items"].as_array())
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(|i| i["title"].as_str())
+                        .map(|t| t.split('\t').next().unwrap_or(t).to_owned())
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+
+        let wait_for_heading = |title: &str| -> serde_json::Value {
+            let cap = HangCap::from_secs(10);
+            loop {
+                let insp = send_ctrl(&dir, "inspect");
+                let found = insp["panes"]
+                    .as_array()
+                    .is_some_and(|panes| panes.iter().any(|p| p["title"] == title));
+                if found {
+                    return insp;
+                }
+                cap.assert_not_expired(format!(
+                    "waiting for heading {title:?} in [NSApp mainMenu]; last={insp}"
+                ));
+                thread::sleep(Duration::from_millis(25));
+            }
+        };
+
+        // Baseline: open AlphaProbe once so all slots start filled.
+        let _ = wait_for_heading("AlphaProbe");
+        let r0 = send_ctrl(&dir, "refresh\tAlphaProbe");
+        assert!(
+            pane_item_titles(&r0, "AlphaProbe").contains(&"Alpha Item".to_owned()),
+            "baseline AlphaProbe missing Alpha Item: {r0}"
+        );
+
+        // Row 1: switch-to-buffer into beta-probe-mode -> first open of
+        // retitled slot BetaProbe shows Beta Item (and not Alpha Item).
+        assert_eq!(send_lisp(&dir, "to-beta"), "beta-ok");
+        let _ = wait_for_heading("BetaProbe");
+        let r1 = send_ctrl(&dir, "refresh\tBetaProbe");
+        let beta_items = pane_item_titles(&r1, "BetaProbe");
+        assert!(
+            beta_items.contains(&"Beta Item".to_owned())
+                && !beta_items.contains(&"Alpha Item".to_owned()),
+            "Row 1: first open of BetaProbe must show Beta Item and not Alpha Item; items={beta_items:?} full={r1}"
+        );
+
+        // Row 2 (F1): top-level `:visible nil` pane (`HiddenPane`) and empty
+        // keymap pane (`EmptyPane`) before `File`. `HiddenPane` must not appear
+        // at all, `EmptyPane` must remain with an empty submenu, and opening
+        // `File` must populate `File` with File's items without shifting slots.
+        assert_eq!(send_lisp(&dir, "add-hidden-and-empty"), "hidden-empty-ok");
+        let before_open = wait_for_heading("EmptyPane");
+        let titles_before = pane_titles(&before_open);
+        assert!(
+            !titles_before.contains(&"HiddenPane".to_owned()),
+            "Row 2: top-level :visible nil pane HiddenPane must not appear on bar: {titles_before:?}"
+        );
+        let r2 = send_ctrl(&dir, "refresh\tFile");
+        let titles_after = pane_titles(&r2);
+        assert!(
+            !titles_after.contains(&"HiddenPane".to_owned()),
+            "Row 2: HiddenPane must remain absent after deep fill: {titles_after:?}"
+        );
+        assert!(
+            titles_after.contains(&"EmptyPane".to_owned()),
+            "Row 2: empty top-level pane EmptyPane must stay on bar after deep fill: {titles_after:?}"
+        );
+        assert!(
+            pane_item_titles(&r2, "EmptyPane").is_empty(),
+            "Row 2: EmptyPane submenu must be empty: {r2}"
+        );
+        let file_items = pane_item_titles(&r2, "File");
+        assert!(
+            file_items.contains(&"Quit".to_owned()) && !file_items.contains(&"Copy".to_owned()),
+            "Row 2: File slot must keep File's own items (not shifted onto Edit); items={file_items:?} full={r2}"
+        );
+        let edit_items = pane_item_titles(&r2, "Edit");
+        assert!(
+            edit_items.contains(&"Copy".to_owned()),
+            "Row 2: Edit slot must be filled with Edit's items after opening File; items={edit_items:?}"
+        );
+
+        // Row 3: recompute marks all slots Stale; opening File alone fills
+        // EVERY other menu (AlphaProbe, MinorProbe, Edit, Options, Buffers,
+        // Tools, Help) in one pass without opening them individually.
+        assert_eq!(send_lisp(&dir, "to-alpha-with-minor"), "alpha-minor-ok");
+        let _ = wait_for_heading("MinorProbe");
+        let r3 = send_ctrl(&dir, "refresh\tFile");
+        let alpha_items = pane_item_titles(&r3, "AlphaProbe");
+        let minor_after_file = pane_item_titles(&r3, "MinorProbe");
+        assert!(
+            alpha_items.contains(&"Alpha Item".to_owned()),
+            "Row 3: opening File after recompute must also fill AlphaProbe; items={alpha_items:?} full={r3}"
+        );
+        assert!(
+            minor_after_file.contains(&"Minor Item".to_owned()),
+            "Row 3: opening File after recompute must also fill MinorProbe; items={minor_after_file:?} full={r3}"
+        );
+        for std_pane in ["File", "Edit", "Options", "Buffers", "Tools", "Help"] {
+            let items = pane_item_titles(&r3, std_pane);
+            assert!(
+                !items.is_empty(),
+                "Row 3: standard pane {std_pane:?} must be filled by one deep pass after opening File; full={r3}"
+            );
+        }
+
+        let _ = fs::write(dir.join("lisp-cmd"), "quit");
+        let cap = HangCap::from_secs(5);
+        while !cap.is_expired() && editor.0.try_wait().ok().flatten().is_none() {
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    const HOOK_BOUNDARY_PROBE_EL: &str = r#";;; -*- lexical-binding: t; -*-
+(setq inhibit-startup-screen t
+      initial-scratch-message nil)
+(defvar p983-hook-count 0)
+(defvar p983-results nil)
+(defvar p983-b1 (get-buffer-create "*p983-b1*"))
+(defvar p983-b2 (get-buffer-create "*p983-b2*"))
+
+(defun p983-step (name thunk)
+  (let ((before p983-hook-count))
+    (funcall thunk)
+    (redisplay t)
+    (push (format "%s=%d" name (- p983-hook-count before)) p983-results)))
+
+(run-at-time 0.4 nil
+  (lambda ()
+    (switch-to-buffer p983-b1)
+    (redisplay t)
+    (add-hook 'menu-bar-update-hook
+              (lambda () (setq p983-hook-count (1+ p983-hook-count))))
+    (p983-step "idle-1" #'ignore)
+    (p983-step "idle-2" #'ignore)
+    (p983-step "switch-to-buffer" (lambda () (switch-to-buffer p983-b2)))
+    (p983-step "keep-margins" (lambda () (set-window-buffer nil p983-b1 t)))
+    (p983-step "define-key-top"
+               (lambda ()
+                 (define-key global-map [menu-bar p983x]
+                   (cons "P983X" (make-sparse-keymap "P983X")))))
+    (p983-step "define-key-file"
+               (lambda ()
+                 (define-key global-map [menu-bar file p983f]
+                   '("P983F" . ignore))))
+    (p983-step "force-mode-line" (lambda () (force-mode-line-update t)))
+    (p983-step "minor-toggle"
+               (lambda ()
+                 (with-current-buffer (window-buffer)
+                   (abbrev-mode 1))))
+    (p983-step "major-change"
+               (lambda ()
+                 (with-current-buffer (window-buffer)
+                   (text-mode))))
+    (p983-step "first-mod"
+               (lambda ()
+                 (with-current-buffer (window-buffer)
+                   (insert "a"))))
+    (p983-step "second-mod"
+               (lambda ()
+                 (with-current-buffer (window-buffer)
+                   (insert "b"))))
+    (with-temp-file (getenv "NEOMACS_P983_HOOK_OUT")
+      (insert (mapconcat #'identity (nreverse p983-results) "\n") "\n"))
+    (kill-emacs 0)))
+"#;
+
+    fn observe_hook_boundary(root: &Path, label: &str, program: &Path) -> Vec<String> {
+        let dir = neomacs_test_env::TestScratchDir::new(label).expect("create owned GUI scratch");
+        let script = dir.join("hook-boundary.el");
+        let out_path = dir.join("hook-boundary.txt");
+        fs::write(&script, HOOK_BOUNDARY_PROBE_EL).expect("write hook-boundary probe");
+        let plan = GuiTestPlan::new(
+            GuiBackend::Macos,
+            root,
+            &dir,
+            GuiScenario::new(label, &script),
+        )
+        .without_paint_proof()
+        .with_program(program.to_path_buf())
+        .with_args([
+            "-Q".to_string(),
+            "-l".to_string(),
+            script.display().to_string(),
+        ])
+        .with_env(
+            "NEOMACS_P983_HOOK_OUT",
+            out_path.to_string_lossy().into_owned(),
+        );
+        let result = plan
+            .run_with(
+                &mut ProcessGuiCommandRunner,
+                GuiRunOptions::with_timeout(Duration::from_secs(30)),
+            )
+            .unwrap();
+        assert!(!result.timed_out, "{result:#?}");
+        assert_eq!(result.exit_code, Some(0), "{result:#?}");
+        fs::read_to_string(&out_path)
+            .expect("read hook-boundary output")
+            .lines()
+            .map(ToOwned::to_owned)
+            .collect()
+    }
+
+    /// Issue #983 F4: `menu-bar-update-hook` runs at GNU `update_menu_bar`'s
+    /// redisplay recompute boundary (`src/xdisp.c:14398-14467`), attested
+    /// directly against the pinned `macos-ns` GNU Emacs 31.1 oracle.
+    #[test]
+    fn macos_menu_bar_update_hook_boundary_matches_gnu() {
+        let root = neomacs_infra::workspace_root();
+        let oracle = neomacs_test_oracle::gnu::gnu_oracle();
+        assert!(
+            oracle.is_attested(),
+            "set NEOVM_FORCE_ORACLE_PATH to the pinned macos-ns GNU Emacs 31.1 oracle"
+        );
+        let gnu = observe_hook_boundary(
+            &root,
+            "gui-macos-hook-boundary-gnu",
+            &oracle.executable_path(),
+        );
+        let expected: Vec<String> = [
+            "idle-1=0",
+            "idle-2=0",
+            "switch-to-buffer=1",
+            "keep-margins=0",
+            "define-key-top=0",
+            "define-key-file=0",
+            "force-mode-line=1",
+            "minor-toggle=1",
+            "major-change=1",
+            "first-mod=1",
+            "second-mod=0",
+        ]
+        .into_iter()
+        .map(ToOwned::to_owned)
+        .collect();
+        assert_eq!(
+            gnu, expected,
+            "pinned GNU macos-ns hook boundary contract changed unexpectedly"
+        );
+        let neo = observe_hook_boundary(&root, "gui-macos-hook-boundary-neo", &neo_binary(&root));
+        assert_eq!(
+            neo, gnu,
+            "menu-bar-update-hook recompute boundary mismatch vs attested GNU macos-ns"
+        );
     }
 }
 

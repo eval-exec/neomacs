@@ -933,6 +933,162 @@ pub enum RenderCommand {
     Clipboard(ClipboardCommand),
 }
 
+/// Reply-bearing commands that the evaluator thread may be blocked awaiting.
+///
+/// Any modal main-thread wait (such as macOS `-[NSMenuDelegate menuNeedsUpdate:]`)
+/// must service or answer every variant here rather than deferring it, or the
+/// evaluator will deadlock until the modal wait times out (F3).
+#[derive(Debug)]
+pub enum ReplyBearingCommand {
+    Clipboard(ClipboardCommand),
+    NsRunFilePanel {
+        reply: crossbeam_channel::Sender<Option<String>>,
+    },
+    PublishImageCacheUsage {
+        ack: std::sync::mpsc::SyncSender<()>,
+    },
+    CaptureDisplayDebugState {
+        reply:
+            crossbeam_channel::Sender<Vec<neomacs_display_protocol::PresentedFrameDebugSnapshot>>,
+    },
+    VideoDiagnostics {
+        reply: Sender<Result<VideoDiagnostics, String>>,
+    },
+}
+
+/// Exhaustive classification of [`RenderCommand`] during a modal main-thread
+/// wait. Every variant is matched explicitly with no wildcard fallthrough so a
+/// newly added reply-bearing command must choose a class at compile time.
+#[derive(Debug)]
+pub enum ModalWaitCommand {
+    ReplyBearing(ReplyBearingCommand),
+    FireAndForget(RenderCommand),
+}
+
+impl RenderCommand {
+    pub fn classify_for_modal_wait(self) -> ModalWaitCommand {
+        match self {
+            Self::Clipboard(cmd) => {
+                ModalWaitCommand::ReplyBearing(ReplyBearingCommand::Clipboard(cmd))
+            }
+            Self::Lifecycle(cmd) => match cmd {
+                LifecycleCommand::Shutdown
+                | LifecycleCommand::SuspendTty
+                | LifecycleCommand::ResumeTty => {
+                    ModalWaitCommand::FireAndForget(Self::Lifecycle(cmd))
+                }
+            },
+            Self::Window(cmd) => match cmd {
+                WindowCommand::NsRunFilePanel { reply, .. } => {
+                    ModalWaitCommand::ReplyBearing(ReplyBearingCommand::NsRunFilePanel { reply })
+                }
+                WindowCommand::RefreshFrameOpacity
+                | WindowCommand::PublishScrollCoverage { .. }
+                | WindowCommand::ScrollPreview(_)
+                | WindowCommand::ScrollBlit { .. }
+                | WindowCommand::SetMouseCursor { .. }
+                | WindowCommand::WarpMouse { .. }
+                | WindowCommand::SetWindowTitle { .. }
+                | WindowCommand::SetFrameWindowTitle { .. }
+                | WindowCommand::SetWindowFullscreen { .. }
+                | WindowCommand::SetWindowDecorations { .. }
+                | WindowCommand::SetFramePointerVisible { .. }
+                | WindowCommand::SetWindowVisibility { .. }
+                | WindowCommand::NsHideApplication { .. }
+                | WindowCommand::NsShowPanel { .. }
+                | WindowCommand::UpdateNativeMenuBar { .. }
+                | WindowCommand::UpdateNativeToolBar { .. }
+                | WindowCommand::SetWindowPosition { .. }
+                | WindowCommand::SetWindowSize { .. }
+                | WindowCommand::ResizeWindow { .. }
+                | WindowCommand::SetFrameGeometryHints { .. }
+                | WindowCommand::SetWindowDecorated { .. }
+                | WindowCommand::CreateWindow { .. }
+                | WindowCommand::AdoptPrimaryFrame { .. }
+                | WindowCommand::DestroyWindow { .. }
+                | WindowCommand::ShowChildFrame { .. }
+                | WindowCommand::RemoveChildFrame { .. }
+                | WindowCommand::RequestAttention { .. }
+                | WindowCommand::FocusWindow { .. } => {
+                    ModalWaitCommand::FireAndForget(Self::Window(cmd))
+                }
+            },
+            Self::Asset(cmd) => {
+                match cmd {
+                    AssetCommand::PublishImageCacheUsage { ack } => ModalWaitCommand::ReplyBearing(
+                        ReplyBearingCommand::PublishImageCacheUsage { ack },
+                    ),
+                    AssetCommand::CaptureDisplayDebugState { reply } => {
+                        ModalWaitCommand::ReplyBearing(
+                            ReplyBearingCommand::CaptureDisplayDebugState { reply },
+                        )
+                    }
+                    AssetCommand::Video(video_cmd) => match video_cmd {
+                        VideoSessionCommand::Diagnostics { reply }
+                        | VideoSessionCommand::BeginMeasurementEpoch { reply } => {
+                            ModalWaitCommand::ReplyBearing(ReplyBearingCommand::VideoDiagnostics {
+                                reply,
+                            })
+                        }
+                        VideoSessionCommand::Open { .. }
+                        | VideoSessionCommand::Control { .. }
+                        | VideoSessionCommand::Close { .. } => ModalWaitCommand::FireAndForget(
+                            Self::Asset(AssetCommand::Video(video_cmd)),
+                        ),
+                    },
+                    AssetCommand::ImageLoadFile { .. }
+                    | AssetCommand::ImageLoadData { .. }
+                    | AssetCommand::ImageLoadArgb32 { .. }
+                    | AssetCommand::ImageLoadRgb24 { .. }
+                    | AssetCommand::ImageRetire { .. }
+                    | AssetCommand::ImageFlush { .. }
+                    | AssetCommand::ClearImageCache { .. }
+                    | AssetCommand::ImageSequenceRetire { .. }
+                    | AssetCommand::DebugSimulateDeviceLoss
+                    | AssetCommand::WebView(_)
+                    | AssetCommand::SurfaceCreate { .. }
+                    | AssetCommand::SurfaceSetUniform { .. }
+                    | AssetCommand::SurfaceFree { .. }
+                    | AssetCommand::FrameShaderSet { .. }
+                    | AssetCommand::FrameShaderSetUniform { .. } => {
+                        ModalWaitCommand::FireAndForget(Self::Asset(cmd))
+                    }
+                }
+            }
+            #[cfg(feature = "neo-term")]
+            Self::Terminal(cmd) => match cmd {
+                TerminalCommand::TerminalCreate { .. }
+                | TerminalCommand::TerminalWrite { .. }
+                | TerminalCommand::TerminalResize { .. }
+                | TerminalCommand::TerminalDestroy { .. }
+                | TerminalCommand::TerminalSetFloat { .. } => {
+                    ModalWaitCommand::FireAndForget(Self::Terminal(cmd))
+                }
+            },
+            Self::Ui(cmd) => match cmd {
+                UiCommand::PresentTooltip { .. }
+                | UiCommand::DismissTooltip { .. }
+                | UiCommand::ShowPopupMenu { .. }
+                | UiCommand::HidePopupMenu { .. }
+                | UiCommand::VisualBell { .. } => ModalWaitCommand::FireAndForget(Self::Ui(cmd)),
+            },
+            Self::Config(cmd) => match cmd {
+                ConfigCommand::SetFontRenderOptions(_)
+                | ConfigCommand::SetVisualConfig(_)
+                | ConfigCommand::SetModifierPolicy(_)
+                | ConfigCommand::SetScrollIndicators { .. }
+                | ConfigCommand::SetTitlebarHeight { .. }
+                | ConfigCommand::SetShowFps { .. }
+                | ConfigCommand::SetCornerRadius { .. }
+                | ConfigCommand::SetExtraSpacing { .. }
+                | ConfigCommand::SetChildFrameStyle { .. } => {
+                    ModalWaitCommand::FireAndForget(Self::Config(cmd))
+                }
+            },
+        }
+    }
+}
+
 /// Channel capacities
 // Frame channel: unbounded so try_send never drops frames.
 // The render thread drains all queued frames and keeps only the latest

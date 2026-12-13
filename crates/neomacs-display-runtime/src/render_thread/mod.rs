@@ -29,6 +29,8 @@ mod lifecycle;
 #[cfg(target_os = "macos")]
 mod macos_menu_bar;
 #[cfg(any(target_os = "macos", test))]
+mod macos_menu_bar_slots;
+#[cfg(any(target_os = "macos", test))]
 mod macos_monitors;
 #[cfg(target_os = "macos")]
 mod macos_quit_redirect;

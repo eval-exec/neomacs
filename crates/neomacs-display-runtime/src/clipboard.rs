@@ -36,6 +36,36 @@ enum ServiceCommand {
     Shutdown { acknowledged: Sender<()> },
 }
 
+/// Cloneable handle for forwarding [`ClipboardCommand`]s to the background
+/// clipboard worker without borrowing `RenderApp` (e.g. while macOS AppKit's
+/// `menuNeedsUpdate:` waits for a deep menu-bar refresh that evaluates
+/// `Edit -> Paste`'s `gui-backend-selection-exists-p`).
+#[cfg(target_os = "macos")]
+#[derive(Clone)]
+pub(crate) struct ClipboardSender {
+    commands: Sender<ServiceCommand>,
+}
+
+#[cfg(target_os = "macos")]
+impl ClipboardSender {
+    pub(crate) fn submit(&self, command: ClipboardCommand) {
+        submit_to_sender(&self.commands, command);
+    }
+}
+
+fn submit_to_sender(commands: &Sender<ServiceCommand>, command: ClipboardCommand) {
+    match commands.try_send(ServiceCommand::Request(command)) {
+        Ok(()) => {}
+        Err(crossbeam_channel::TrySendError::Full(ServiceCommand::Request(command))) => {
+            reject_command(command, "clipboard worker queue is full".to_owned());
+        }
+        Err(crossbeam_channel::TrySendError::Disconnected(ServiceCommand::Request(command))) => {
+            reject_command(command, "clipboard worker is unavailable".to_owned());
+        }
+        Err(_) => unreachable!("submit only sends clipboard requests"),
+    }
+}
+
 /// A non-blocking handle to the serialized, display-owned clipboard worker.
 ///
 /// Native clipboard calls never run on Winit's event-loop thread.  In
@@ -94,19 +124,15 @@ impl ClipboardService {
         Self::start(backend).expect("clipboard worker should start")
     }
 
-    pub(crate) fn submit(&self, command: ClipboardCommand) {
-        match self.commands.try_send(ServiceCommand::Request(command)) {
-            Ok(()) => {}
-            Err(crossbeam_channel::TrySendError::Full(ServiceCommand::Request(command))) => {
-                reject_command(command, "clipboard worker queue is full".to_owned());
-            }
-            Err(crossbeam_channel::TrySendError::Disconnected(ServiceCommand::Request(
-                command,
-            ))) => {
-                reject_command(command, "clipboard worker is unavailable".to_owned());
-            }
-            Err(_) => unreachable!("submit only sends clipboard requests"),
+    #[cfg(target_os = "macos")]
+    pub(crate) fn sender(&self) -> ClipboardSender {
+        ClipboardSender {
+            commands: self.commands.clone(),
         }
+    }
+
+    pub(crate) fn submit(&self, command: ClipboardCommand) {
+        submit_to_sender(&self.commands, command);
     }
 }
 

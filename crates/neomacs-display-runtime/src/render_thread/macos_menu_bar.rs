@@ -7,11 +7,12 @@
 //! against the Main evaluator thread (bounded timeout, zero Lisp off Main), and
 //! routes `[NSMenuItem]` actions back through `InputEvent::NativeMenuBarSelection`.
 
-use crate::thread_comm::InputEvent;
-use crossbeam_channel::Sender;
+use super::macos_menu_bar_slots::{MenuBarSlotState, MenuBarSyncPlan, MenuSlotFill};
+use crate::clipboard::ClipboardSender;
+use crate::thread_comm::{InputEvent, ModalWaitCommand, RenderCommand, ReplyBearingCommand};
+use crossbeam_channel::{Receiver, Sender};
 use neomacs_display_protocol::menu::{
-    MenuCheckState, NativeMenuBarItem, NativeMenuBarItemKind, NativeMenuBarPane,
-    NativeMenuBarSnapshot,
+    MenuCheckState, NativeMenuBarItem, NativeMenuBarItemKind, NativeMenuBarSnapshot,
 };
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
@@ -22,13 +23,11 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{NSObject, NSObjectProtocol, NSString, ns_string};
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::VecDeque;
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use winit::event_loop::EventLoopProxy;
 
-#[cfg(feature = "gui-test-control")]
-use crossbeam_channel::Receiver;
 #[cfg(feature = "gui-test-control")]
 use neomacs_display_protocol::menu::{NativeMenuBarInspectItem, NativeMenuBarInspectPane};
 #[cfg(feature = "gui-test-control")]
@@ -37,7 +36,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex};
 
 /// Maximum time `menuNeedsUpdate:` waits for the Main evaluator to service a
-/// lazy refresh before falling back to the last valid cached snapshot.
+/// full-bar deep refresh (all top-level menus + hooks) before falling back to
+/// the last valid cached snapshot.
 const MENU_REFRESH_TIMEOUT: Duration = Duration::from_millis(150);
 
 struct MenuItemStampIvars {
@@ -82,6 +82,7 @@ impl NeomacsMenuItemStamp {
 
 struct MenuBarDelegateIvars {
     input_tx: Sender<InputEvent>,
+    cmd_rx: Receiver<RenderCommand>,
     shared: Rc<RefCell<MenuBarSharedState>>,
     in_menu_needs_update: Cell<bool>,
 }
@@ -152,24 +153,18 @@ impl NeomacsMenuBarDelegate {
     fn new(
         mtm: MainThreadMarker,
         input_tx: Sender<InputEvent>,
+        cmd_rx: Receiver<RenderCommand>,
         shared: Rc<RefCell<MenuBarSharedState>>,
     ) -> Retained<Self> {
         let this = Self::alloc(mtm).set_ivars(MenuBarDelegateIvars {
             input_tx,
+            cmd_rx,
             shared,
             in_menu_needs_update: Cell::new(false),
         });
         // SAFETY: designated `NSObject` initializer after ivar setup.
         unsafe { msg_send![super(this), init] }
     }
-}
-
-#[derive(Clone)]
-struct CachedPaneItems {
-    generation: u64,
-    frame_id: u64,
-    pane_key: String,
-    items: Vec<NativeMenuBarItem>,
 }
 
 #[cfg(feature = "gui-test-control")]
@@ -197,18 +192,12 @@ impl Drop for MenuBarTestControlState {
 
 #[derive(Default)]
 struct MenuBarSharedState {
-    generation: u64,
-    frame_id: u64,
-    enabled: bool,
-    needs_update: bool,
-    /// Last applied snapshot panes (shallow or deep), used to detect top-level
-    /// heading identity changes at each slot and resolve pane keys.
-    current_panes: Vec<NativeMenuBarPane>,
-    /// Last per-pane resolved items cached with their original build
-    /// `(generation, frame_id, pane_key)` for fallback when the evaluator is
-    /// busy in long Lisp past `MENU_REFRESH_TIMEOUT` (deliberate divergence
-    /// from single-threaded GNU, tracked in `LOCAL-ISSUES.md`).
-    cached_pane_items: HashMap<String, CachedPaneItems>,
+    slots: MenuBarSlotState,
+    clipboard: Option<ClipboardSender>,
+    /// Non-clipboard commands received on `cmd_rx` while `menuNeedsUpdate:`
+    /// forwards clipboard queries during a deep menu refresh, drained FIFO by
+    /// `RenderApp::process_commands` before reading new channel items.
+    deferred_commands: VecDeque<RenderCommand>,
 }
 
 /// Main-thread owner for the macOS native global menu bar bridge, stored on
@@ -232,7 +221,12 @@ pub(super) struct MacosMenuBarHost {
 
 impl MacosMenuBarHost {
     /// Install the macOS native menu-bar bridge on the AppKit main thread.
-    pub(super) fn install(&mut self, input_tx: &Sender<InputEvent>, proxy: EventLoopProxy) {
+    pub(super) fn install(
+        &mut self,
+        input_tx: &Sender<InputEvent>,
+        cmd_rx: &Receiver<RenderCommand>,
+        proxy: EventLoopProxy,
+    ) {
         if self.installed {
             return;
         }
@@ -240,7 +234,12 @@ impl MacosMenuBarHost {
             tracing::warn!("macOS native menu bar setup skipped: not on AppKit main thread");
             return;
         };
-        let delegate = NeomacsMenuBarDelegate::new(mtm, input_tx.clone(), Rc::clone(&self.shared));
+        let delegate = NeomacsMenuBarDelegate::new(
+            mtm,
+            input_tx.clone(),
+            cmd_rx.clone(),
+            Rc::clone(&self.shared),
+        );
         #[cfg(feature = "gui-test-control")]
         let test_control = spawn_test_control_watcher(proxy);
         #[cfg(not(feature = "gui-test-control"))]
@@ -251,23 +250,27 @@ impl MacosMenuBarHost {
         {
             self.test_control = test_control;
         }
-        let pending = {
-            let state = self.shared.borrow();
-            if state.generation > 0 {
-                Some(NativeMenuBarSnapshot {
-                    generation: state.generation,
-                    frame_id: state.frame_id,
-                    enabled: state.enabled,
-                    panes: state.current_panes.clone(),
-                })
-            } else {
-                None
-            }
-        };
+        let pending = self.shared.borrow().slots.pending_sync_plan();
         self.installed = true;
-        if let Some(snapshot) = pending {
-            self.apply_snapshot(snapshot);
+        if let Some(plan) = pending
+            && let Some(delegate) = self.delegate.clone()
+        {
+            sync_ns_main_menu(mtm, &delegate, &plan);
         }
+    }
+
+    /// Attach the background clipboard worker sender so `menuNeedsUpdate:` can
+    /// service clipboard `:enable` queries (e.g. `Edit -> Paste`'s
+    /// `gui-backend-selection-exists-p`) without deadlocking the AppKit thread.
+    pub(super) fn set_clipboard_sender(&mut self, sender: ClipboardSender) {
+        self.shared.borrow_mut().clipboard = Some(sender);
+    }
+
+    /// Pop the next non-clipboard `RenderCommand` deferred during a
+    /// `menuNeedsUpdate:` wait so `RenderApp::process_commands` preserves FIFO
+    /// ordering without re-entering `RenderApp` inside AppKit callbacks.
+    pub(super) fn pop_deferred_command(&mut self) -> Option<RenderCommand> {
+        self.shared.borrow_mut().deferred_commands.pop_front()
     }
 
     /// Apply a shallow or deep [`NativeMenuBarSnapshot`] to `[NSApp mainMenu]`.
@@ -275,42 +278,13 @@ impl MacosMenuBarHost {
         let Some(mtm) = MainThreadMarker::new() else {
             return;
         };
-        let prev_pane_keys = {
-            let mut state = self.shared.borrow_mut();
-            let prev_keys: Vec<String> =
-                state.current_panes.iter().map(|p| p.key.clone()).collect();
-            let is_deep = snapshot.panes.iter().any(|p| p.items.is_some());
-            if state.frame_id != snapshot.frame_id || !snapshot.enabled {
-                state.cached_pane_items.clear();
-            }
-            state.generation = snapshot.generation;
-            state.frame_id = snapshot.frame_id;
-            state.enabled = snapshot.enabled;
-            state.current_panes = snapshot.panes.clone();
-            if is_deep {
-                state.needs_update = false;
-                for pane in &snapshot.panes {
-                    if let Some(items) = &pane.items {
-                        state.cached_pane_items.insert(
-                            pane.key.clone(),
-                            CachedPaneItems {
-                                generation: snapshot.generation,
-                                frame_id: snapshot.frame_id,
-                                pane_key: pane.key.clone(),
-                                items: items.clone(),
-                            },
-                        );
-                    }
-                }
-            } else {
-                state.needs_update = snapshot.enabled && !snapshot.panes.is_empty();
-            }
-            prev_keys
+        let Some(plan) = self.shared.borrow_mut().slots.apply_snapshot(&snapshot) else {
+            return;
         };
         let Some(delegate) = self.delegate.clone() else {
             return;
         };
-        sync_ns_main_menu(mtm, &delegate, &snapshot, &prev_pane_keys);
+        sync_ns_main_menu(mtm, &delegate, &plan);
     }
 
     /// Service any pending in-process macOS menu test-control commands on the
@@ -350,8 +324,7 @@ impl MacosMenuBarHost {
 fn sync_ns_main_menu(
     mtm: MainThreadMarker,
     delegate: &NeomacsMenuBarDelegate,
-    snapshot: &NativeMenuBarSnapshot,
-    prev_pane_keys: &[String],
+    plan: &MenuBarSyncPlan,
 ) {
     let app = NSApplication::sharedApplication(mtm);
     let Some(main_menu) = app.mainMenu() else {
@@ -361,67 +334,129 @@ fn sync_ns_main_menu(
     // Preserve index 0 (macOS Application menu with Quit redirect).
     let base_index: isize = if main_menu.numberOfItems() > 0 { 1 } else { 0 };
 
-    if !snapshot.enabled || snapshot.panes.is_empty() {
-        while main_menu.numberOfItems() > base_index {
-            main_menu.removeItemAtIndex(main_menu.numberOfItems() - 1);
+    match plan {
+        MenuBarSyncPlan::Clear => {
+            while main_menu.numberOfItems() > base_index {
+                main_menu.removeItemAtIndex(main_menu.numberOfItems() - 1);
+            }
         }
-        return;
-    }
-
-    let target_count = base_index + snapshot.panes.len() as isize;
-    while main_menu.numberOfItems() > target_count {
-        main_menu.removeItemAtIndex(main_menu.numberOfItems() - 1);
-    }
-
-    for (idx, pane) in snapshot.panes.iter().enumerate() {
-        let slot_index = base_index + idx as isize;
-        let title_ns = NSString::from_str(&pane.title);
-        let slot_identity_changed = prev_pane_keys
-            .get(idx)
-            .is_some_and(|prev_key| prev_key != &pane.key);
-
-        let top_item = if slot_index < main_menu.numberOfItems() {
-            let item = main_menu.itemAtIndex(slot_index);
-            if let Some(item) = item {
-                item.setTitle(&title_ns);
-                item
-            } else {
-                create_top_level_item(mtm, &title_ns, delegate, &main_menu)
+        MenuBarSyncPlan::RebuildShallow { headings } => {
+            let target_count = base_index + headings.len() as isize;
+            while main_menu.numberOfItems() > target_count {
+                main_menu.removeItemAtIndex(main_menu.numberOfItems() - 1);
             }
+            for (idx, heading) in headings.iter().enumerate() {
+                let slot_index = base_index + idx as isize;
+                let submenu =
+                    ensure_top_level_slot(mtm, delegate, &main_menu, slot_index, &heading.title);
+                // Mirrors GNU `ns_update_menubar(f, false)` (`src/nsmenu.m:390, 595`):
+                // every slot is cleared on shallow update (`needsUpdate = YES` / `Stale`).
+                submenu.removeAllItems();
+            }
+        }
+        MenuBarSyncPlan::FillExistingByKey {
+            generation,
+            frame_id,
+            slots,
+        } => {
+            // Structural F1 invariant: populate existing slots in place by key
+            // without shifting or retitling top-level items when slot counts
+            // already match; fall back to full reconciliation only if AppKit's
+            // mainMenu has not yet materialized the shallow slots.
+            let target_count = base_index + slots.len() as isize;
+            let matches_existing = main_menu.numberOfItems() == target_count;
+            if !matches_existing {
+                while main_menu.numberOfItems() > target_count {
+                    main_menu.removeItemAtIndex(main_menu.numberOfItems() - 1);
+                }
+            }
+            for (idx, slot) in slots.iter().enumerate() {
+                let slot_index = base_index + idx as isize;
+                let submenu = if matches_existing {
+                    main_menu
+                        .itemAtIndex(slot_index)
+                        .and_then(|item| item.submenu())
+                        .unwrap_or_else(|| {
+                            ensure_top_level_slot(
+                                mtm,
+                                delegate,
+                                &main_menu,
+                                slot_index,
+                                &slot.title,
+                            )
+                        })
+                } else {
+                    ensure_top_level_slot(mtm, delegate, &main_menu, slot_index, &slot.title)
+                };
+                submenu.removeAllItems();
+                populate_menu(
+                    mtm,
+                    &submenu,
+                    delegate,
+                    &slot.items,
+                    generation.get(),
+                    *frame_id,
+                    &slot.key,
+                );
+            }
+        }
+        MenuBarSyncPlan::RebuildDeep {
+            generation,
+            frame_id,
+            slots,
+        } => {
+            let target_count = base_index + slots.len() as isize;
+            while main_menu.numberOfItems() > target_count {
+                main_menu.removeItemAtIndex(main_menu.numberOfItems() - 1);
+            }
+            for (idx, slot) in slots.iter().enumerate() {
+                let slot_index = base_index + idx as isize;
+                let submenu =
+                    ensure_top_level_slot(mtm, delegate, &main_menu, slot_index, &slot.title);
+                submenu.removeAllItems();
+                populate_menu(
+                    mtm,
+                    &submenu,
+                    delegate,
+                    &slot.items,
+                    generation.get(),
+                    *frame_id,
+                    &slot.key,
+                );
+            }
+        }
+    }
+}
+
+fn ensure_top_level_slot(
+    mtm: MainThreadMarker,
+    delegate: &NeomacsMenuBarDelegate,
+    main_menu: &NSMenu,
+    slot_index: isize,
+    title: &str,
+) -> Retained<NSMenu> {
+    let title_ns = NSString::from_str(title);
+    let top_item = if slot_index < main_menu.numberOfItems() {
+        if let Some(item) = main_menu.itemAtIndex(slot_index) {
+            item.setTitle(&title_ns);
+            item
         } else {
-            create_top_level_item(mtm, &title_ns, delegate, &main_menu)
-        };
-
-        let submenu = match top_item.submenu() {
-            Some(existing) => {
-                existing.setTitle(&title_ns);
-                existing.setAutoenablesItems(false);
-                existing.setDelegate(Some(ProtocolObject::from_ref(delegate)));
-                existing
-            }
-            None => {
-                let menu = create_submenu(mtm, &title_ns, delegate);
-                top_item.setSubmenu(Some(&menu));
-                menu
-            }
-        };
-
-        if let Some(items) = &pane.items {
-            submenu.removeAllItems();
-            populate_menu(
-                mtm,
-                &submenu,
-                delegate,
-                items,
-                snapshot.generation,
-                snapshot.frame_id,
-                &pane.key,
-            );
-        } else if slot_identity_changed {
-            // Heading at this slot changed identity (e.g. a pane was inserted
-            // before it): clear the previous pane's items so a busy-timeout
-            // fallback cannot display another pane's contents under this title.
-            submenu.removeAllItems();
+            create_top_level_item(mtm, &title_ns, delegate, main_menu)
+        }
+    } else {
+        create_top_level_item(mtm, &title_ns, delegate, main_menu)
+    };
+    match top_item.submenu() {
+        Some(existing) => {
+            existing.setTitle(&title_ns);
+            existing.setAutoenablesItems(false);
+            existing.setDelegate(Some(ProtocolObject::from_ref(delegate)));
+            existing
+        }
+        None => {
+            let menu = create_submenu(mtm, &title_ns, delegate);
+            top_item.setSubmenu(Some(&menu));
+            menu
         }
     }
 }
@@ -484,8 +519,10 @@ fn populate_menu(
                 if let Some(help) = &entry.help {
                     item.setToolTip(Some(&NSString::from_str(help)));
                 }
-                let child_menu = NSMenu::initWithTitle(mtm.alloc(), &title);
-                child_menu.setAutoenablesItems(false);
+                // GNU `nsmenu.m:467`: every EmacsMenu (including nested
+                // submenus) installs the delegate so lazy fill works at every
+                // depth (F5).
+                let child_menu = create_submenu(mtm, &title, delegate);
                 populate_menu(
                     mtm,
                     &child_menu,
@@ -564,23 +601,14 @@ fn handle_menu_needs_update(delegate: &NeomacsMenuBarDelegate, menu: &NSMenu) {
     let Some(mtm) = MainThreadMarker::new() else {
         return;
     };
-    let (should_refresh, generation, frame_id, pane_key, fallback_cached) = {
+    let (should_refresh, generation, frame_id, fallback_cached) = {
         let state = ivars.shared.borrow();
         let title = menu.title().to_string();
-        let pane_key = state
-            .current_panes
-            .iter()
-            .find(|p| p.title == title)
-            .map(|p| p.key.clone());
-        let fallback_cached = pane_key
-            .as_deref()
-            .and_then(|key| state.cached_pane_items.get(key))
-            .cloned();
+        let fallback_cached = state.slots.fallback_cached_for_title(&title);
         (
-            state.enabled && !state.current_panes.is_empty(),
-            state.generation,
-            state.frame_id,
-            pane_key,
+            state.slots.needs_deep_fill(),
+            state.slots.generation,
+            state.slots.frame_id,
             fallback_cached,
         )
     };
@@ -591,46 +619,67 @@ fn handle_menu_needs_update(delegate: &NeomacsMenuBarDelegate, menu: &NSMenu) {
     ivars.in_menu_needs_update.set(true);
     let _guard = MenuUpdateGuard(&ivars.in_menu_needs_update);
     let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
+    // GNU `menuNeedsUpdate:` (`src/nsmenu.m:505-511`) calls
+    // `ns_update_menubar(SELECTED_FRAME(), true)`, refilling every stale
+    // submenu in the bar in one deep pass (`pane_key: None`).
     let sent = ivars
         .input_tx
         .try_send(InputEvent::NativeMenuBarRefreshRequest {
-            generation,
+            generation: generation.get(),
             frame_id,
-            pane_key,
+            pane_key: None,
             reply_tx,
         })
         .is_ok();
 
     if sent {
-        match reply_rx.recv_timeout(MENU_REFRESH_TIMEOUT) {
-            Ok(fresh_snapshot) => {
-                let prev_pane_keys = {
-                    let mut state = ivars.shared.borrow_mut();
-                    let prev_keys: Vec<String> =
-                        state.current_panes.iter().map(|p| p.key.clone()).collect();
-                    state.generation = fresh_snapshot.generation;
-                    state.frame_id = fresh_snapshot.frame_id;
-                    state.enabled = fresh_snapshot.enabled;
-                    state.needs_update = false;
-                    state.current_panes = fresh_snapshot.panes.clone();
-                    for pane in &fresh_snapshot.panes {
-                        if let Some(items) = &pane.items {
-                            state.cached_pane_items.insert(
-                                pane.key.clone(),
-                                CachedPaneItems {
-                                    generation: fresh_snapshot.generation,
-                                    frame_id: fresh_snapshot.frame_id,
-                                    pane_key: pane.key.clone(),
-                                    items: items.clone(),
-                                },
-                            );
+        let deadline = Instant::now() + MENU_REFRESH_TIMEOUT;
+        let reply_result = loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                break Err(crossbeam_channel::RecvTimeoutError::Timeout);
+            }
+            crossbeam_channel::select! {
+                recv(reply_rx) -> res => {
+                    break res.map_err(|_| crossbeam_channel::RecvTimeoutError::Disconnected);
+                }
+                recv(ivars.cmd_rx) -> cmd_res => {
+                    match cmd_res {
+                        Ok(cmd) => match cmd.classify_for_modal_wait() {
+                            ModalWaitCommand::ReplyBearing(reply_cmd) => {
+                                service_reply_bearing_during_menu_wait(ivars, reply_cmd);
+                            }
+                            ModalWaitCommand::FireAndForget(deferred) => {
+                                ivars.shared.borrow_mut().deferred_commands.push_back(deferred);
+                            }
+                        },
+                        Err(_) => {
+                            break reply_rx.recv_timeout(remaining);
                         }
                     }
-                    prev_keys
-                };
-                sync_ns_main_menu(mtm, delegate, &fresh_snapshot, &prev_pane_keys);
+                }
+                default(remaining) => {
+                    break Err(crossbeam_channel::RecvTimeoutError::Timeout);
+                }
             }
-            Err(_) => {
+        };
+        match reply_result {
+            Ok(fresh_snapshot) => {
+                let plan = ivars
+                    .shared
+                    .borrow_mut()
+                    .slots
+                    .apply_snapshot(&fresh_snapshot);
+                if let Some(plan) = plan {
+                    sync_ns_main_menu(mtm, delegate, &plan);
+                }
+            }
+            Err(err) => {
+                tracing::warn!(
+                    ?err,
+                    timeout_ms = MENU_REFRESH_TIMEOUT.as_millis(),
+                    "macOS native menu bar deep refresh timed out or disconnected"
+                );
                 // Evaluator busy in long Lisp beyond MENU_REFRESH_TIMEOUT:
                 // keep the last cached pane items stamped with their ORIGINAL
                 // build `(generation, frame_id, pane_key)` so stale items can
@@ -643,12 +692,48 @@ fn handle_menu_needs_update(delegate: &NeomacsMenuBarDelegate, menu: &NSMenu) {
                         menu,
                         delegate,
                         &cached.items,
-                        cached.generation,
+                        cached.generation.get(),
                         cached.frame_id,
                         &cached.pane_key,
                     );
                 }
             }
+        }
+    }
+}
+
+/// Service or unblock every [`ReplyBearingCommand`] received on `cmd_rx` while
+/// `menuNeedsUpdate:` awaits the evaluator's deep-fill reply (F3).
+fn service_reply_bearing_during_menu_wait(
+    ivars: &MenuBarDelegateIvars,
+    command: ReplyBearingCommand,
+) {
+    match command {
+        ReplyBearingCommand::Clipboard(clip_cmd) => {
+            let sender = ivars.shared.borrow().clipboard.clone();
+            match sender {
+                Some(clipboard) => clipboard.submit(clip_cmd),
+                None => crate::clipboard::reject_command(
+                    clip_cmd,
+                    "clipboard service unavailable during menu refresh".to_owned(),
+                ),
+            }
+        }
+        ReplyBearingCommand::NsRunFilePanel { reply } => {
+            // A modal NSOpenPanel/NSSavePanel cannot nest inside menuNeedsUpdate:.
+            let _ = reply.send(None);
+        }
+        ReplyBearingCommand::PublishImageCacheUsage { ack } => {
+            // Unblock `image-cache-size` without re-entering RenderApp mid-AppKit callback.
+            let _ = ack.try_send(());
+        }
+        ReplyBearingCommand::CaptureDisplayDebugState { reply } => {
+            let _ = reply.send(Vec::new());
+        }
+        ReplyBearingCommand::VideoDiagnostics { reply } => {
+            let _ = reply.send(Err(
+                "video diagnostics unavailable during menu refresh".to_owned()
+            ));
         }
     }
 }
@@ -710,8 +795,9 @@ impl MacosMenuBarHost {
                 let pane_title = parts.get(1).copied().unwrap_or("");
                 if let Some((_delegate, menu)) = self.find_top_level_submenu(mtm, pane_title) {
                     // Exercise AppKit's real Objective-C `-[NSMenuDelegate menuNeedsUpdate:]`
-                    // selector dispatch through the live `menu.delegate()` installed on AppKit.
-                    self.shared.borrow_mut().needs_update = true;
+                    // selector dispatch through the live `menu.delegate()` installed on AppKit,
+                    // honoring the live typed `MenuSlotFill` state (Stale | Filled) without
+                    // artificially forcing staleness.
                     if let Some(delegate) = menu.delegate() {
                         delegate.menuNeedsUpdate(&menu);
                     }
@@ -846,10 +932,12 @@ impl MacosMenuBarHost {
     }
 
     fn inspect_json(&self, mtm: MainThreadMarker) -> String {
-        let (generation, frame_id, enabled, current_panes_len) = {
+        let (generation, frame_id, enabled, slot_fills) = {
             let s = self.shared.borrow();
-            (s.generation, s.frame_id, s.enabled, s.current_panes.len())
+            let fills: Vec<MenuSlotFill> = s.slots.slots.iter().map(|slot| slot.fill).collect();
+            (s.slots.generation, s.slots.frame_id, s.slots.enabled, fills)
         };
+        let current_panes_len = slot_fills.len();
         let app = NSApplication::sharedApplication(mtm);
         let mut panes = Vec::new();
         let (has_main_menu, main_menu_count) = if let Some(main_menu) = app.mainMenu() {
@@ -882,16 +970,25 @@ impl MacosMenuBarHost {
         }
         let panes_json: Vec<serde_json::Value> = panes
             .iter()
-            .map(|pane| {
+            .enumerate()
+            .map(|(idx, pane)| {
+                let (fill_name, filled_gen) = match slot_fills.get(idx).copied() {
+                    Some(MenuSlotFill::Filled(filled_generation)) => {
+                        ("filled", Some(filled_generation.get()))
+                    }
+                    Some(MenuSlotFill::Stale) | None => ("stale", None),
+                };
                 serde_json::json!({
                     "title": pane.title,
+                    "fill": fill_name,
+                    "filled_generation": filled_gen,
                     "items": pane.items.iter().map(item_to_json).collect::<Vec<_>>(),
                 })
             })
             .collect();
         serde_json::json!({
             "ok": true,
-            "generation": generation,
+            "generation": generation.get(),
             "frame_id": frame_id,
             "enabled": enabled,
             "current_panes_len": current_panes_len,
