@@ -45,6 +45,8 @@ use neovm_value::value::Value;
 use neovm_eval::emacs_core::eval::Context;
 #[cfg(windows)]
 use neovm_value::error::{EvalResult, Flow, LispCondition, signal};
+#[cfg(windows)]
+use neovm_value::value::ValueKind;
 
 #[cfg(windows)]
 thread_local! {

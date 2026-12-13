@@ -109,6 +109,13 @@ fn every_event_reports_its_view_and_generation() {
 #[test]
 fn compiled_backend_reports_its_full_presentation_matrix() {
     use crate::WebViewCapabilities;
+    #[cfg(all(
+        feature = "webview",
+        any(target_os = "linux", target_os = "macos", target_os = "windows")
+    ))]
+    use crate::{
+        WebViewEngineId, WebViewInputRouting, WebViewPresentationModel, WebViewStackingSlot,
+    };
 
     let capabilities = crate::WebViewSystem::compiled_capabilities();
 
