@@ -389,7 +389,7 @@ impl<'a> VariableView<'a> {
     /// without an owner).
     #[inline]
     #[doc(hidden)]
-    pub fn owner_default_slot(self, projection: &ThreadProjectionDescriptor) -> SlotState {
+    pub(crate) fn owner_default_slot(self, projection: &ThreadProjectionDescriptor) -> SlotState {
         match self.owner.slab() {
             Some(slab) => slab.slot(projection.index(), Channel::Default),
             None => {

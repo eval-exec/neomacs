@@ -1745,7 +1745,8 @@ pub enum DisplayPointRowsMode {
 /// Process-wide numeric policy published by OnceLock; readers share no cursor or Lisp state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) enum PointRowIterMode {
+#[doc(hidden)]
+pub enum PointRowIterMode {
     Off,
     On,
 }
@@ -1783,7 +1784,8 @@ pub(crate) enum Cells {
 
 #[derive(Clone)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) enum PointOrder {
+#[doc(hidden)]
+pub enum PointOrder {
     /// Emission order already satisfies the exact stable index key. This proof
     /// belongs to immutable row data and needs no allocated permutation.
     Identity {
@@ -6900,7 +6902,8 @@ pub enum GeometryError {
 /// Contains no Lisp values, live window references, or mutable evaluator state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) enum GeometryPositionsMode {
+#[doc(hidden)]
+pub enum GeometryPositionsMode {
     Off,
     On,
 }

@@ -44,7 +44,7 @@ impl<'a> FontFamilySource<'a> {
 
 /// Owned family policy. Native alias resolution is intentionally deferred.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum CapturedFontFamilyPolicy {
+pub(crate) enum CapturedFontFamilyPolicy {
     Explicit(String),
     Inherited(FrozenFontFamilies),
 }

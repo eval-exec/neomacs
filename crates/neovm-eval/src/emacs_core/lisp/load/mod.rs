@@ -2678,6 +2678,7 @@ impl CompiledFreshness {
 /// does not.
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
+#[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
 pub(crate) struct StaleBytecode {
     pub(crate) compiled: PathBuf,
     pub(crate) source: PathBuf,
@@ -2903,7 +2904,8 @@ impl StaleBytecodePolicy {
     /// The refusal text for STALE, or `None` when this policy never refuses or
     /// there is nothing to refuse over.
     #[doc(hidden)]
-    pub fn report(self, stale: &[StaleBytecode]) -> Option<String> {
+    #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
+    pub(crate) fn report(self, stale: &[StaleBytecode]) -> Option<String> {
         if self == Self::Warn || stale.is_empty() {
             return None;
         }
@@ -4301,7 +4303,7 @@ struct LoaddefsKeymapReplayForm {
 
 #[derive(Default)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-struct SourceFileSurfaceState {
+pub(crate) struct SourceFileSurfaceState {
     function_names: std::collections::BTreeSet<String>,
     variable_names: std::collections::BTreeSet<String>,
     face_names: std::collections::BTreeSet<String>,
@@ -4893,7 +4895,7 @@ fn runtime_loaded_source_restore_state(
 }
 
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) fn runtime_source_bootstrap_surface_state(
+pub(super) fn runtime_source_bootstrap_surface_state(
     project_root: &Path,
 ) -> Result<SourceFileSurfaceState, EvalError> {
     collect_source_surface_from_paths(

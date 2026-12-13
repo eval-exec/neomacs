@@ -328,7 +328,7 @@ macro_rules! step_families {
                     Self::ContractInjected(record) => OwnerFrameRecordSlot::from_reference(record),
                 }
             }
-            pub(crate) fn association(&self) -> ResultAssociation {
+            fn association(&self) -> ResultAssociation {
                 match self {
                     $(Self::$variant(_) => ResultAssociation::Family(OwnerStepFamily::$variant),)+
                     Self::Flow(_) => ResultAssociation::OwnerFlow,

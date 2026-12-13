@@ -57,6 +57,7 @@ pub(super) const PAGE_NONE: usize = usize::MAX;
 /// offset 0, and fits its slot with room for the trailing free-list link
 /// word (`size_of::<Self>() + 8 <= SLOT_BYTES`) — const-checked in
 /// `ObjectPage::<Self>::LAYOUT_OK`, evaluated at every page creation.
+#[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(super) trait PagedObject: Sized {
     /// Slot stride in bytes; a page holds `OBJECT_PAGE_BYTES / SLOT_BYTES`
     /// slots. The trailing 8 bytes of a slot hold the page-local free-list

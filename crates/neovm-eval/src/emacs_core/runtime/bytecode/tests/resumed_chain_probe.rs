@@ -304,7 +304,7 @@ impl<'a> Vm<'a> {
     /// The per-op probe (module doc). `Some` when it took the driver's
     /// frames over: the driver returns that result as its entry frame's.
     #[doc(hidden)]
-    pub fn resumed_chain_probe(
+    pub(super) fn resumed_chain_probe(
         &mut self,
         callers: &mut InterpreterCallerStack,
         aux_stack: &mut InterpreterFrameAuxStack,
@@ -359,7 +359,7 @@ impl<'a> Vm<'a> {
     /// The driver's frames, entry first, plus the entry frame's specpdl and
     /// condition-stack bases.
     #[doc(hidden)]
-    pub fn snapshot_chain(
+    fn snapshot_chain(
         &self,
         callers: &InterpreterCallerStack,
         aux_stack: &InterpreterFrameAuxStack,
@@ -481,7 +481,7 @@ impl<'a> Vm<'a> {
     /// the driver's frames without unwinding them, and finish the call as a
     /// resumed chain.
     #[doc(hidden)]
-    pub fn resume_snapshot(
+    fn resume_snapshot(
         &mut self,
         callers: &mut InterpreterCallerStack,
         aux_stack: &mut InterpreterFrameAuxStack,

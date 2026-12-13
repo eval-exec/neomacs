@@ -520,7 +520,7 @@ impl Context {
     /// would drop it and trip the fence.
     #[cold]
     #[inline(never)]
-    pub(crate) fn new_green_owner_after_carrier_reset(
+    pub(super) fn new_green_owner_after_carrier_reset(
         baton: &super::world::Baton,
         cleared: carrier_tls::ClearedNativeTables,
     ) -> Context {
@@ -572,7 +572,7 @@ impl Context {
     /// [`Self::new_green_owner_after_carrier_reset`].
     #[cold]
     #[inline(never)]
-    pub(crate) fn new_green_owner_with_turn_after_carrier_reset(
+    pub(super) fn new_green_owner_with_turn_after_carrier_reset(
         turn: &super::world::TurnRight,
         cleared: carrier_tls::ClearedNativeTables,
     ) -> Context {

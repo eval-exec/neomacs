@@ -367,7 +367,7 @@ pub struct CompiledPattern {
     /// The rewind view of the bytecode, for the engines that step every
     /// thread one position at a time (the Pike VM, the existence DFA): see
     /// [`RewindView`].  Computed for every pattern at compile time.
-    pub rewind: RewindView,
+    pub(crate) rewind: RewindView,
 
     /// Multi-literal SIMD prefilter that AUGMENTS (never replaces) the
     /// backtracker's search skip loop.  When `Some`, `re_search`'s forward
@@ -390,7 +390,7 @@ pub struct CompiledPattern {
     /// ever match short strings, and building the scanner cost the byte
     /// compiler 6M instructions per file for 100 patterns that never
     /// searched a buffer.
-    pub prefilter: std::cell::OnceCell<Option<LiteralPrefilter>>,
+    pub(crate) prefilter: std::cell::OnceCell<Option<LiteralPrefilter>>,
 
     /// Immutable whole-literal codes for bounded folded searches (CL2 knob).
     short_literal: Option<short_literal::Literal>,
@@ -399,7 +399,7 @@ pub struct CompiledPattern {
     /// consumes anything ([`start_anchor`]), when that is more than the first
     /// opcode shows (`\(?:^a\|^b\)`).  Computed only under
     /// `NEOVM_REGEX_ANCHOR_ALT` ([`anchor_alt_enabled`]); `None` otherwise.
-    pub start_anchor: StartAnchor,
+    pub(crate) start_anchor: StartAnchor,
 
     /// The existence DFA's slot (`NEOVM_REGEX_DFA`, [`dfa::DfaCell`]): built
     /// lazily by the searches that use it; a clone starts cold.
@@ -545,7 +545,7 @@ pub struct CompiledPattern {
     /// The rewind view of the bytecode, for the engines that step every
     /// thread one position at a time (the Pike VM, the existence DFA): see
     /// [`RewindView`].  Computed for every pattern at compile time.
-    pub rewind: RewindView,
+    pub(crate) rewind: RewindView,
 
     /// Multi-literal SIMD prefilter that AUGMENTS (never replaces) the
     /// backtracker's search skip loop.  When `Some`, `re_search`'s forward
@@ -4755,8 +4755,8 @@ fn compile_interval(
 /// on `modify-syntax-entry`: bumping it strands every entry baked
 /// against the old table contents.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) enum SyntaxCacheKey {
+#[doc(hidden)]
+pub enum SyntaxCacheKey {
     /// The immutable built-in standard mapping (`DefaultSyntaxLookup`).
     Standard,
     /// A live Lisp syntax char-table: actual Value bits + the global
@@ -5051,7 +5051,8 @@ impl BoundarySyntaxCharacter {
 /// end assertion whose current physical character is absent. Threading:
 /// immutable physical input metadata, valid for one opcode evaluation.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct BoundarySyntaxRequest {
+#[doc(hidden)]
+pub struct BoundarySyntaxRequest {
     pub(crate) kind: SyntaxAssertion,
     pub(crate) current_byte: neovm_edit::buffer::EmacsBytePos,
     pub(crate) previous: Option<BoundarySyntaxCharacter>,
@@ -5159,7 +5160,8 @@ impl BoundarySyntaxRequest {
 /// Classes retain their request's decoded characters; independent character
 /// identities cannot be attached to a returned class. Threading: plain data.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct BoundarySyntaxClasses {
+#[doc(hidden)]
+pub struct BoundarySyntaxClasses {
     previous: Option<(emacs_char::EmacsChar, SyntaxClass)>,
     current: Option<(emacs_char::EmacsChar, SyntaxClass)>,
 }
@@ -5178,10 +5180,10 @@ static_assertions::assert_impl_all!(BoundarySyntaxCharacter: Send, Sync, Copy);
 static_assertions::assert_impl_all!(BoundarySyntaxRequest: Send, Sync, Copy);
 static_assertions::assert_impl_all!(BoundarySyntaxClasses: Send, Sync, Copy);
 
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
 /// Boundary coordinates selected once for one match/search invocation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum BoundarySyntaxMode {
+#[doc(hidden)]
+pub enum BoundarySyntaxMode {
     Physical,
     Supplied,
 }
@@ -5352,7 +5354,8 @@ pub trait SyntaxLookup {
 /// The identity of a syntax lookup's tables (see
 /// [`SyntaxLookup::class_cache_key`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum LookupClassKey {
+#[doc(hidden)]
+pub enum LookupClassKey {
     /// GNU's standard classification and the default categories: constant.
     Standard,
     /// A syntax table and a category table (0: the default categories), by
@@ -5850,7 +5853,8 @@ fn ascii_translated_leading_code(table: &CaseTranslation, byte: u8) -> usize {
 /// method copies the span being searched; [`Haystack::window`] may copy a
 /// small bounded window (at most one compiled literal run) when a caller
 /// needs a slice that crosses the boundary.
-pub(crate) trait Haystack {
+#[doc(hidden)]
+pub trait Haystack {
     fn len(&self) -> usize;
     fn byte(&self, i: usize) -> u8;
     fn get(&self, i: usize) -> Option<u8>;

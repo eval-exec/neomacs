@@ -74,7 +74,7 @@ pub(in crate::emacs_core::eval::green) type FixtureSemanticDriver = Box<
 /// Cleanup callbacks can produce native work only: their reply type has no
 /// inhabited RequiresOwner arm. They never materialize a Lisp value.
 #[cfg(test)]
-pub(super) enum FixtureCleanupEvent {
+pub(in super::super) enum FixtureCleanupEvent {
     OwnerEnded {
         key: HostRequestKey,
         step: StepKey,
@@ -668,7 +668,7 @@ impl MainNativePump {
     }
 
     #[doc(hidden)]
-    pub fn advance(
+    fn advance(
         &mut self,
         step: ServiceStep,
         continuation: SemanticContinuation,
@@ -823,7 +823,7 @@ impl MainNativePump {
     }
 
     #[doc(hidden)]
-    pub fn run(
+    fn run(
         &mut self,
         mut turn: DriverTurn,
         control: &Control,
@@ -1421,7 +1421,7 @@ impl OwnerReceive {
 
     /// N1 abort seam: extract an unfinished main-local host call from main's
     /// pump (`pending` / `ready` / `owner_attempts`).
-    pub(crate) fn abort_local_native_request(
+    pub(super) fn abort_local_native_request(
         &mut self,
         key: HostRequestKey,
     ) -> Option<(ReservedServiceSlice, DispatchTicket)> {

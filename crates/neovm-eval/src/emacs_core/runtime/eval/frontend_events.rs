@@ -175,7 +175,7 @@ impl FrontendEventQueue {
     }
 
     #[doc(hidden)]
-    pub fn take_leading_internal(&mut self) -> Option<InternalFrontendEvent> {
+    pub(crate) fn take_leading_internal(&mut self) -> Option<InternalFrontendEvent> {
         let FrontendEventSemantics::Internal(action) = semantics(self.events.front()?) else {
             return None;
         };

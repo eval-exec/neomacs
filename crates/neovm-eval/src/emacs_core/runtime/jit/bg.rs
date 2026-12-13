@@ -682,7 +682,7 @@ impl PendingJob {
     }
 
     #[doc(hidden)]
-    pub fn settle(&self, outcome: Settled) {
+    fn settle(&self, outcome: Settled) {
         self.settled.set(true);
         let class = self.class as usize;
         let latency_us = self.enqueued_at.elapsed().as_micros() as u64;

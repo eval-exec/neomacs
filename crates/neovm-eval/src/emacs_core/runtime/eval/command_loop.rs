@@ -803,7 +803,7 @@ impl Context {
     /// still exits, because the request is what the evaluator acts on.  See
     /// [`LispExecution`].
     #[doc(hidden)]
-    pub fn lisp_execution(&self) -> LispExecution {
+    pub(crate) fn lisp_execution(&self) -> LispExecution {
         match self.shutdown_request {
             None => LispExecution::Live,
             Some(_) => LispExecution::ExitedAlready,
@@ -939,7 +939,7 @@ impl Context {
     }
 
     #[doc(hidden)]
-    pub fn finish_executing_kbd_macro_runtime_scope(
+    pub(super) fn finish_executing_kbd_macro_runtime_scope(
         &mut self,
         scope: ExecutingKbdMacroRuntimeScope,
     ) -> EvalResult {
@@ -1535,7 +1535,8 @@ impl Context {
     }
 
     #[doc(hidden)]
-    pub fn redisplay_signature(&self) -> RedisplaySignature {
+    #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
+    pub(crate) fn redisplay_signature(&self) -> RedisplaySignature {
         let _memo_guard = self.enter_display_var_fingerprint_memo();
         let selected_frame_id = self.frames.selected_frame().map(|frame| frame.id);
         let selected_frame = selected_frame_id.map(|id| id.0);
@@ -1597,7 +1598,8 @@ impl Context {
     }
 
     #[doc(hidden)]
-    pub fn redisplay_buffer_signature(
+    #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
+    pub(crate) fn redisplay_buffer_signature(
         &self,
         id: neovm_edit::buffer::BufferId,
     ) -> Option<RedisplayBufferSignature> {

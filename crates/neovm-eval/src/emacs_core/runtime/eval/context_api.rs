@@ -38,7 +38,7 @@ impl Context {
     /// Load a file with a typed caller policy, converting EvalError back to
     /// Flow for use in special forms.
     #[doc(hidden)]
-    pub fn load_file_internal_with_options(
+    pub(crate) fn load_file_internal_with_options(
         &mut self,
         path: &std::path::Path,
         options: super::super::load::LoadOptions,
@@ -62,7 +62,7 @@ impl Context {
     }
 
     #[doc(hidden)]
-    pub fn begin_lambda_call(
+    pub(crate) fn begin_lambda_call(
         &mut self,
         fun: Value,
         arglist: Value,
@@ -97,7 +97,7 @@ impl Context {
     }
 
     #[doc(hidden)]
-    pub fn finish_lambda_call(
+    pub(crate) fn finish_lambda_call(
         &mut self,
         state: ActiveLambdaCallState,
         result: EvalResult,

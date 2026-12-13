@@ -126,7 +126,7 @@ pub(crate) struct CompileStats {
     /// Per-[`CompileOrigin`] compile counts, successes and stall µs. Unlike
     /// `total_compiles` this includes OSR compiles (origin `osr`), so the
     /// rows sum to `total_compiles`/`total_us` plus the OSR row.
-    pub origins: [phases::OriginStats; <CompileOrigin as strum::EnumCount>::COUNT],
+    pub(crate) origins: [phases::OriginStats; <CompileOrigin as strum::EnumCount>::COUNT],
     /// Per-[`CompilePhase`] ns of every compile timed under the phase split
     /// (`NEOVM_JIT_COMPILE_STATS`); zero when the split was off. Sums to the
     /// origin rows' µs of those compiles.

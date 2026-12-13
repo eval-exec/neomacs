@@ -99,12 +99,6 @@ pub trait ScrollContextExt {
         window: crate::window::WindowId,
     );
 
-    fn scroll_variable(
-        &self,
-        window: crate::window::WindowId,
-        variable: &ScrollSymbol,
-    ) -> Option<Value>;
-
     fn compositor_scrolling_enabled(&self, window: crate::window::WindowId) -> bool;
 
     fn permits_compositor_pixel_scroll(&self, window: crate::window::WindowId) -> bool;
@@ -134,6 +128,31 @@ fn scroll_bound_variable(
     (!value.is_unbound()).then_some(value)
 }
 
+fn scroll_variable(
+    ctx: &Context,
+    window: crate::window::WindowId,
+    variable: &ScrollSymbol,
+) -> Option<Value> {
+    let symbol_mode = ctx.symbol_mode();
+    let frame = ctx.frame_manager().selected_frame()?;
+    let buffer = frame
+        .find_window(window)
+        .and_then(|window| window.buffer_id())
+        .and_then(|id| ctx.buffer_manager().get(id))?;
+    let symbol = neovm_eval::emacs_core::builtins::symbols::resolve_variable_alias_id_in_obarray(
+        ctx.obarray(),
+        variable.value().as_symbol_id(symbol_mode)?,
+    )
+    .ok()?;
+    let value = ctx
+        .obarray()
+        .read_localized_in_buffer(symbol, buffer)
+        .or_else(|| buffer.buffer_local_value_id(symbol))
+        .or_else(|| ctx.builtin_var_value(symbol))
+        .unwrap_or(Value::NIL);
+    (!value.is_unbound()).then_some(value)
+}
+
 impl ScrollContextExt for Context {
     fn publish_committed_scroll_preview(
         &mut self,
@@ -154,34 +173,8 @@ impl ScrollContextExt for Context {
         self.scroll_preview_fn = Some(observer);
     }
 
-    fn scroll_variable(
-        &self,
-        window: crate::window::WindowId,
-        variable: &ScrollSymbol,
-    ) -> Option<Value> {
-        let symbol_mode = self.symbol_mode();
-        let frame = self.frame_manager().selected_frame()?;
-        let buffer = frame
-            .find_window(window)
-            .and_then(|window| window.buffer_id())
-            .and_then(|id| self.buffer_manager().get(id))?;
-        let symbol =
-            neovm_eval::emacs_core::builtins::symbols::resolve_variable_alias_id_in_obarray(
-                self.obarray(),
-                variable.value().as_symbol_id(symbol_mode)?,
-            )
-            .ok()?;
-        let value = self
-            .obarray()
-            .read_localized_in_buffer(symbol, buffer)
-            .or_else(|| buffer.buffer_local_value_id(symbol))
-            .or_else(|| self.builtin_var_value(symbol))
-            .unwrap_or(Value::NIL);
-        (!value.is_unbound()).then_some(value)
-    }
-
     fn compositor_scrolling_enabled(&self, window: crate::window::WindowId) -> bool {
-        self.scroll_variable(window, &NEOMACS_COMPOSITOR_SCROLLING)
+        scroll_variable(self, window, &NEOMACS_COMPOSITOR_SCROLLING)
             .is_some_and(|value| !value.is_nil())
     }
 
@@ -199,7 +192,7 @@ impl ScrollContextExt for Context {
         }
         // Timer redisplay may run with another current buffer. Policy belongs
         // to the displayed buffer and must not use that callback's locals.
-        let variable = |symbol: &ScrollSymbol| self.scroll_variable(window, symbol);
+        let variable = |symbol: &ScrollSymbol| scroll_variable(self, window, symbol);
         if variable(&NEOMACS_COMPOSITOR_SCROLLING).is_none_or(|value| value.is_nil())
             || variable(&PIXEL_SCROLL_PRECISION_MODE).is_none_or(|value| value.is_nil())
         {

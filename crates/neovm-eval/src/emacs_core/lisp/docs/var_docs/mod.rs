@@ -91,7 +91,7 @@ pub mod gnu_table;
 /// `make-docfile` writes `^A` escapes for the three bytes that would be
 /// ambiguous in a text file, and [`gnu_table`] is Rust source carrying the
 /// unescaped text already.
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
+#[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
 pub(crate) struct DocImage {
     bytes: &'static [u8],
     /// Byte offset of each `GNU_VAR_DOCS` row's text, parallel to the table.
@@ -102,7 +102,7 @@ static DOC_IMAGE: OnceLock<DocImage> = OnceLock::new();
 
 /// The image, built once per process on the first `Snarf-documentation`
 /// (`lisp/loadup.el:448`) and read from afterwards.
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
+#[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
 pub(crate) fn doc_image() -> &'static DocImage {
     DOC_IMAGE.get_or_init(DocImage::build)
 }
@@ -281,7 +281,8 @@ pub(crate) fn lookup(variable: SnarfedVariable<'_>) -> Option<SnarfedDoc<'_>> {
 /// (`lisp/loadup.el:251` writes, `:476` overwrites) and the one this port had
 /// backwards.
 #[derive(Debug)]
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
+#[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
+#[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
 pub(crate) struct SnarfedDoc<'a> {
     position: usize,
     gate: PhantomData<SnarfedVariable<'a>>,
@@ -343,7 +344,8 @@ impl SnarfedDoc<'_> {
 /// It is not reachable from this table: no C `DEFVAR` name is on
 /// `custom-delayed-init-variables`, which is exactly why the 751/130 split
 /// above has no exceptions.
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
+#[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
+#[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
 pub(crate) struct SnarfedVariable<'a> {
     name: &'a str,
 }

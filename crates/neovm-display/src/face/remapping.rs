@@ -205,21 +205,62 @@ pub trait FaceTableRemappingExt {
     fn resolve_with_remapping(&self, name: &str, remapping: &FaceRemapping) -> Face;
 
     fn merge_faces_with_remapping(&self, face_names: &[&str], remapping: &FaceRemapping) -> Face;
+}
 
-    fn resolve_remapped(
-        &self,
-        name: &str,
-        remapping: &FaceRemapping,
-        seen: &mut HashSet<Value>,
-        depth: usize,
-        base: RemappingBase,
-    ) -> Face;
+fn resolve_remapped(
+    table: &FaceTable,
+    name: &str,
+    remapping: &FaceRemapping,
+    seen: &mut HashSet<Value>,
+    depth: usize,
+    base: RemappingBase,
+) -> Face {
+    if depth > 20 {
+        return Face::new(name);
+    }
+    let key = face_symbol_value(name);
+    if !seen.contains(&key)
+        && let Some(entries) = remapping.get(name)
+    {
+        seen.insert(key);
+        let mut result = match base {
+            RemappingBase::DefaultAndInherited => table.resolve("default"),
+            RemappingBase::SpecifiedOnly => Face::new(name),
+        };
+        // GNU xfaces.c merge_face_ref merges the tail first: the first
+        // entry wins, and a trailing self-reference supplies the original
+        // definition without overwriting higher-priority relative heights.
+        for entry in entries.iter().rev() {
+            let contribution = match entry {
+                FaceRemapEntry::RemapFace(target) => {
+                    let Some(target_name) = target.as_bare_symbol_name() else {
+                        continue;
+                    };
+                    resolve_remapped(table, target_name, remapping, seen, depth + 1, base)
+                }
+                FaceRemapEntry::RemapAttrs(attrs) => attrs.clone(),
+            };
+            result = result.merge(&contribution);
+        }
+        seen.remove(&key);
+        return result;
+    }
+    match base {
+        RemappingBase::DefaultAndInherited => table.resolve_depth(name, 0),
+        RemappingBase::SpecifiedOnly => table
+            .faces
+            .map
+            .get(&key)
+            .cloned()
+            .unwrap_or_else(|| Face::new(name)),
+    }
 }
 
 impl FaceTableRemappingExt for FaceTable {
     /// Resolve a named face with GNU's highest-priority-first remapping list.
     fn resolve_with_remapping(&self, name: &str, remapping: &FaceRemapping) -> Face {
-        self.resolve_remapped(
+        resolve_remapped(
+            self,
             name,
             remapping,
             &mut HashSet::new(),
@@ -234,7 +275,8 @@ impl FaceTableRemappingExt for FaceTable {
     fn merge_faces_with_remapping(&self, face_names: &[&str], remapping: &FaceRemapping) -> Face {
         let mut result = self.resolve_with_remapping("default", remapping);
         for name in face_names {
-            let resolved = self.resolve_remapped(
+            let resolved = resolve_remapped(
+                self,
                 name,
                 remapping,
                 &mut HashSet::new(),
@@ -244,55 +286,6 @@ impl FaceTableRemappingExt for FaceTable {
             result = result.merge(&resolved);
         }
         result
-    }
-
-    fn resolve_remapped(
-        &self,
-        name: &str,
-        remapping: &FaceRemapping,
-        seen: &mut HashSet<Value>,
-        depth: usize,
-        base: RemappingBase,
-    ) -> Face {
-        if depth > 20 {
-            return Face::new(name);
-        }
-        let key = face_symbol_value(name);
-        if !seen.contains(&key)
-            && let Some(entries) = remapping.get(name)
-        {
-            seen.insert(key);
-            let mut result = match base {
-                RemappingBase::DefaultAndInherited => self.resolve("default"),
-                RemappingBase::SpecifiedOnly => Face::new(name),
-            };
-            // GNU xfaces.c merge_face_ref merges the tail first: the first
-            // entry wins, and a trailing self-reference supplies the original
-            // definition without overwriting higher-priority relative heights.
-            for entry in entries.iter().rev() {
-                let contribution = match entry {
-                    FaceRemapEntry::RemapFace(target) => {
-                        let Some(target_name) = target.as_bare_symbol_name() else {
-                            continue;
-                        };
-                        self.resolve_remapped(target_name, remapping, seen, depth + 1, base)
-                    }
-                    FaceRemapEntry::RemapAttrs(attrs) => attrs.clone(),
-                };
-                result = result.merge(&contribution);
-            }
-            seen.remove(&key);
-            return result;
-        }
-        match base {
-            RemappingBase::DefaultAndInherited => self.resolve_depth(name, 0),
-            RemappingBase::SpecifiedOnly => self
-                .faces
-                .map
-                .get(&key)
-                .cloned()
-                .unwrap_or_else(|| Face::new(name)),
-        }
     }
 }
 

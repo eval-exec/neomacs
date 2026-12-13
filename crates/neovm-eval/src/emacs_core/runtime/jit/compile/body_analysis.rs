@@ -212,7 +212,7 @@ impl<'s> CompileBody<'s> {
 
     /// Runs the existing first prefix mask at the same frontend frontier.
     #[doc(hidden)]
-    pub fn for_function(view: FunctionView<'s>, shape: JitParamShape) -> Self {
+    pub(super) fn for_function(view: FunctionView<'s>, shape: JitParamShape) -> Self {
         let function = view.function;
         let prefix = function.jit_runtime().patched_prefix();
         let constants: Cow<'s, [Value]> = if prefix > 0 {
@@ -287,7 +287,7 @@ impl<'s> CompileBody<'s> {
     /// Preserve the second lower-seam prefix mask. A new mask is a new owner,
     /// even when the effective values happen to compare equal.
     #[doc(hidden)]
-    pub fn for_lowering(&self) -> LowerBody<'_, 's> {
+    pub(super) fn for_lowering(&self) -> LowerBody<'_, 's> {
         match self.prefix {
             ConstantPrefix::Unpatched => LowerBody::Unchanged(self),
             ConstantPrefix::Captured(slots) => LowerBody::Remasked(CompileBody {

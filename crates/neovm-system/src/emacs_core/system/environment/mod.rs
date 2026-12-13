@@ -84,8 +84,8 @@ pub fn install_host_environment_snapshot(eval: &mut Context) {
 }
 
 #[derive(Clone, Debug)]
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) struct ChildEnvironment {
+#[doc(hidden)]
+pub struct ChildEnvironment {
     /// Shared so that handing the list to a command (possibly more than
     /// once, on a retry) copies no variable.
     entries: std::sync::Arc<[(OsString, OsString)]>,

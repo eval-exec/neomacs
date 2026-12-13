@@ -285,7 +285,7 @@ impl Context {
 
     /// Build the snapshot from the current function cells.
     #[doc(hidden)]
-    pub fn build_trusted_set(&self) -> Result<(Vec<(SymId, Value)>, Value), TrustRefusal> {
+    pub(crate) fn build_trusted_set(&self) -> Result<(Vec<(SymId, Value)>, Value), TrustRefusal> {
         let trusted: FxHashMap<SymId, &'static str> = TRUSTED_LISP
             .iter()
             .map(|name| (intern(name), *name))

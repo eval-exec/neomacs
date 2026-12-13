@@ -572,7 +572,7 @@ impl SubrSpec {
     }
 
     #[doc(hidden)]
-    pub const fn command_default(self) -> CommandDefault {
+    pub(crate) const fn command_default(self) -> CommandDefault {
         self.command_default
     }
 

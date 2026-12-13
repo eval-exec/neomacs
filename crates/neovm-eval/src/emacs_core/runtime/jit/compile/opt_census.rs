@@ -216,7 +216,7 @@ impl CompiledLeaf {
     #[cold]
     #[inline(never)]
     #[doc(hidden)]
-    pub fn selected_tier(&self) -> SelectedTier {
+    pub(crate) fn selected_tier(&self) -> SelectedTier {
         match self.tier() {
             LeafTier::Baseline if is_opt_leaf(self) => SelectedTier::Opt,
             LeafTier::Baseline => SelectedTier::Baseline,

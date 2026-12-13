@@ -39,7 +39,7 @@ fn autoload_symbol_id() -> SymId {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
+#[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
 pub(crate) struct AfterLoadKey(LispString);
 
 impl AfterLoadKey {
@@ -71,7 +71,7 @@ impl AfterLoadKey {
 
 /// The kind of definition an autoload stands for.
 #[derive(Clone, Debug, PartialEq, Eq)]
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
+#[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
 pub(crate) enum AutoloadType {
     /// Normal function (default).
     Function,
@@ -106,7 +106,7 @@ impl AutoloadType {
 
 /// An entry in the autoload table.
 #[derive(Clone, Debug)]
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
+#[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
 pub(crate) struct AutoloadEntry {
     /// The file to load when the function is first called.
     pub file: LispString,
@@ -123,7 +123,8 @@ pub(crate) struct AutoloadEntry {
 // ---------------------------------------------------------------------------
 
 /// Central registry of autoloaded functions and eval-after-load callbacks.
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
+#[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
+#[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
 pub(crate) struct AutoloadManager {
     /// Map from function name to autoload entry.
     entries: HashMap<SymId, AutoloadEntry>,
@@ -163,7 +164,7 @@ impl AutoloadManager {
         self.register_symbol(intern(name), entry);
     }
 
-    #[cfg_attr(feature = "test-support", visibility::make(pub))]
+    #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
     pub(crate) fn register_symbol(&mut self, name: SymId, entry: AutoloadEntry) {
         if !neovm_value::intern::is_canonical_id(name) {
             self.has_non_canonical_keys = true;
@@ -172,12 +173,12 @@ impl AutoloadManager {
     }
 
     /// Check whether a function name has an autoload entry.
-    #[cfg_attr(feature = "test-support", visibility::make(pub))]
+    #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
     pub(crate) fn is_autoloaded(&self, name: &str) -> bool {
         self.is_autoloaded_symbol(intern(name))
     }
 
-    #[cfg_attr(feature = "test-support", visibility::make(pub))]
+    #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
     pub(crate) fn is_autoloaded_symbol(&self, name: SymId) -> bool {
         self.entries.contains_key(&name)
     }
@@ -187,7 +188,7 @@ impl AutoloadManager {
         self.get_entry_symbol(intern(name))
     }
 
-    #[cfg_attr(feature = "test-support", visibility::make(pub))]
+    #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
     pub(crate) fn get_entry_symbol(&self, name: SymId) -> Option<&AutoloadEntry> {
         self.entries.get(&name)
     }
@@ -212,7 +213,7 @@ impl AutoloadManager {
     }
 
     /// Register a form to evaluate after a given file/feature is loaded.
-    #[cfg_attr(feature = "test-support", visibility::make(pub))]
+    #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
     pub(crate) fn add_after_load(&mut self, file: &str, form: Value) {
         self.add_after_load_key(AfterLoadKey::from_runtime(file), form);
     }
@@ -223,7 +224,7 @@ impl AutoloadManager {
     }
 
     /// Get the after-load forms for a file (if any).
-    #[cfg_attr(feature = "test-support", visibility::make(pub))]
+    #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
     pub(crate) fn take_after_load_forms(&mut self, file: &str) -> Vec<Value> {
         self.take_after_load_forms_key(&AfterLoadKey::from_runtime(file))
     }
@@ -234,7 +235,7 @@ impl AutoloadManager {
     }
 
     /// Record that a file has been loaded.
-    #[cfg_attr(feature = "test-support", visibility::make(pub))]
+    #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
     pub(crate) fn mark_loaded(&mut self, file: &str) {
         let file = runtime_string_to_autoload_string(file);
         if !self.loaded_files.contains(&file) {
@@ -243,14 +244,14 @@ impl AutoloadManager {
     }
 
     /// Check if a file has already been loaded.
-    #[cfg_attr(feature = "test-support", visibility::make(pub))]
+    #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
     pub(crate) fn is_loaded(&self, file: &str) -> bool {
         let file = runtime_string_to_autoload_string(file);
         self.loaded_files.contains(&file)
     }
 
     /// Mark a function as obsolete.
-    #[cfg_attr(feature = "test-support", visibility::make(pub))]
+    #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
     pub(crate) fn make_obsolete(&mut self, old_name: &str, new_name: &str, when: &str) {
         self.make_obsolete_symbol(
             intern(old_name),
@@ -259,7 +260,7 @@ impl AutoloadManager {
         );
     }
 
-    #[cfg_attr(feature = "test-support", visibility::make(pub))]
+    #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
     pub(crate) fn make_obsolete_symbol(
         &mut self,
         old_name: SymId,
@@ -273,18 +274,18 @@ impl AutoloadManager {
     }
 
     /// Check if a function is marked obsolete.
-    #[cfg_attr(feature = "test-support", visibility::make(pub))]
+    #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
     pub(crate) fn is_function_obsolete(&self, name: &str) -> bool {
         self.is_function_obsolete_symbol(intern(name))
     }
 
-    #[cfg_attr(feature = "test-support", visibility::make(pub))]
+    #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
     pub(crate) fn is_function_obsolete_symbol(&self, name: SymId) -> bool {
         self.obsolete_functions.contains_key(&name)
     }
 
     /// Get obsolete function info: (new-name, when).
-    #[cfg_attr(feature = "test-support", visibility::make(pub))]
+    #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
     pub(crate) fn get_obsolete_function(&self, name: &str) -> Option<(LispString, LispString)> {
         self.get_obsolete_function_symbol(intern(name))
     }
@@ -299,7 +300,7 @@ impl AutoloadManager {
     }
 
     /// Mark a variable as obsolete.
-    #[cfg_attr(feature = "test-support", visibility::make(pub))]
+    #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
     pub(crate) fn make_variable_obsolete(&mut self, old_name: &str, new_name: &str, when: &str) {
         self.make_variable_obsolete_symbol(
             intern(old_name),
@@ -308,7 +309,7 @@ impl AutoloadManager {
         );
     }
 
-    #[cfg_attr(feature = "test-support", visibility::make(pub))]
+    #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
     pub(crate) fn make_variable_obsolete_symbol(
         &mut self,
         old_name: SymId,
@@ -322,7 +323,7 @@ impl AutoloadManager {
     }
 
     /// Check if a variable is marked obsolete.
-    #[cfg_attr(feature = "test-support", visibility::make(pub))]
+    #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
     pub(crate) fn is_variable_obsolete(&self, name: &str) -> bool {
         self.is_variable_obsolete_symbol(intern(name))
     }
@@ -332,7 +333,7 @@ impl AutoloadManager {
     }
 
     /// Get obsolete variable info: (new-name, when).
-    #[cfg_attr(feature = "test-support", visibility::make(pub))]
+    #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
     pub(crate) fn get_obsolete_variable(&self, name: &str) -> Option<(LispString, LispString)> {
         self.get_obsolete_variable_symbol(intern(name))
     }
@@ -424,7 +425,7 @@ pub(crate) fn autoload_symbol_value_bits() -> i64 {
 /// `(autoload-do-load FUNDEF &optional FUNNAME MACRO-ONLY)` — trigger autoload.
 /// If FUNDEF is an autoload form, load the file and return the new definition.
 /// Otherwise return FUNDEF unchanged.
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
+#[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
 pub(crate) enum AutoloadDoLoadPlan {
     Return(Value),
     Load {
@@ -435,7 +436,7 @@ pub(crate) enum AutoloadDoLoadPlan {
 
 /// Check GNU's autoload argument order and choose a returned override or a
 /// deferred file load. Resolving the file and invoking Lisp happen afterward.
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
+#[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
 pub(crate) fn plan_autoload_do_load_in_state(
     vars: crate::emacs_core::eval::VariableView<'_>,
     args: &[Value],

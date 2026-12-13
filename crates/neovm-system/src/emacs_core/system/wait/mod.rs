@@ -85,8 +85,8 @@ pub(crate) const MAX_MINIMUM_DRAIN_PASSES: usize = 4096;
 /// record was drained at the wrong safe point" is not rejected by a check --
 /// it is a sentence with no grammar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) struct WaitStatusNotifySite {
+#[doc(hidden)]
+pub struct WaitStatusNotifySite {
     gnu: &'static str,
 }
 
@@ -400,8 +400,8 @@ impl WaitQuitPolicy {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-struct WaitRequest {
+#[doc(hidden)]
+pub struct WaitRequest {
     deadline: WaitDeadline,
     keyboard: KeyboardWaitPolicy,
     processes: ProcessWaitPolicy,
@@ -899,8 +899,8 @@ impl WaitRequest {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-enum WaitCompletion {
+#[doc(hidden)]
+pub enum WaitCompletion {
     DisplayActivity,
     ProcessActivity,
     CommandInputPending,
@@ -930,8 +930,8 @@ fn command_input_outcome_from_completion(completion: WaitCompletion) -> CommandI
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) enum ProcessOutputWaitOutcome {
+#[doc(hidden)]
+pub enum ProcessOutputWaitOutcome {
     ProcessActivity,
     NoProcessActivity,
 }
@@ -1028,8 +1028,8 @@ enum WaitTargetDrain {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-struct WaitServiceOutcome {
+#[doc(hidden)]
+pub struct WaitServiceOutcome {
     handshake_ready: bool,
     target_drain: WaitTargetDrain,
     process_activity: WaitProcessActivity,
@@ -1158,8 +1158,8 @@ enum WaitProcessPass {
 pub(super) struct WaitMinimumDrain(());
 
 #[derive(Debug, PartialEq, Eq)]
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-struct WaitBlockActivity {
+#[doc(hidden)]
+pub struct WaitBlockActivity {
     notification_wakeup: bool,
     process_service: WaitProcessService,
 }
@@ -1258,8 +1258,8 @@ impl WaitBlockActivity {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-struct WaitTimeoutChoice {
+#[doc(hidden)]
+pub struct WaitTimeoutChoice {
     pub(crate) duration: Duration,
     pub(crate) finite_deadline_timeout: bool,
     pub(crate) shortened_by_timer: bool,
@@ -1400,13 +1400,13 @@ pub trait WaitContextExt {
     -> Option<Duration>;
 
     fn next_wait_request_timeout(&self, request: &WaitRequest, now: Instant) -> WaitTimeoutChoice;
-
-    fn wait_block(&self, request: &WaitRequest, wait_time: Duration) -> WaitBlock;
 }
 
 // A phase can defer status publication only inside the wait loop that will
 // perform the corresponding MINIMUM turn.
 trait WaitProcessLoopExt {
+    fn wait_block(&self, request: &WaitRequest, wait_time: Duration) -> WaitBlock;
+
     fn service_wait_request_first_pass(
         &mut self,
         request: &WaitRequest,
@@ -2163,7 +2163,12 @@ impl WaitContextExt for neovm_eval::emacs_core::eval::Context {
             shortened_by_timer,
         }
     }
+}
 
+// The default bodies above are the implementation; this binds them to the
+// upper-layer type that owns the state.
+
+impl WaitProcessLoopExt for neovm_eval::emacs_core::eval::Context {
     /// Choose how to block for one wait-loop iteration. See [`WaitBlock`].
     ///
     /// With a poller present (the normal case) this is GNU's single `pselect`:
@@ -2221,12 +2226,7 @@ impl WaitContextExt for neovm_eval::emacs_core::eval::Context {
             WaitBlock::Sleep
         }
     }
-}
 
-// The default bodies above are the implementation; this binds them to the
-// upper-layer type that owns the state.
-
-impl WaitProcessLoopExt for neovm_eval::emacs_core::eval::Context {
     /// First pass of `wait_reading_process_output`: GNU runs `timer_check`
     /// (process.c:5490) BEFORE the `status_notify` of :5554, so a ripe timer
     /// fires ahead of the sentinel (and the output it drains) of a child that

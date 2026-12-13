@@ -6598,7 +6598,8 @@ pub(crate) fn set_mode_line_plain_field_for_test(
     MODE_LINE_PLAIN_FIELD_OVERRIDE.with(|cell| cell.replace(path))
 }
 
-pub(crate) fn append_mode_line_percent_string_spec(
+#[cfg_attr(any(test, feature = "test-support"), visibility::make(pub(crate)))]
+fn append_mode_line_percent_string_spec(
     result: &mut ModeLineRendered,
     spec: &str,
     props_at_percent: &[(Value, Value)],
@@ -6709,6 +6710,7 @@ impl From<bool> for ModeLineLiteral {
 /// Parsed native percent minimum width, before a stored target applies its
 /// character/column budget. Construction preserves the nonnegative i64 domain.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
 struct ModeLineNativeFieldWidth(i64);
 
 static_assertions::assert_eq_size!(ModeLineNativeFieldWidth, i64);
@@ -6897,7 +6899,7 @@ impl ModeLineTailCycle {
 /// - `(:eval FORM)`: evaluate FORM, use result as format
 /// - `(:propertize ELT PROPS...)`: process ELT and apply text properties
 /// - A cons `(SYMBOL . REST)`: if SYMBOL's value is non-nil, process REST
-pub(crate) fn format_mode_line_for_target<T: mode_line_walk::WalkPolicy>(
+fn format_mode_line_for_target<T: mode_line_walk::WalkPolicy>(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     pctx: &ModeLinePercentContext<T>,
     format: &Value,
@@ -6916,6 +6918,18 @@ pub(crate) fn format_mode_line_for_target<T: mode_line_walk::WalkPolicy>(
         selection,
     )
     .map(|_| ())
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn format_mode_line_for_stored_target(
+    eval: &mut neovm_eval::emacs_core::eval::Context,
+    pctx: &ModeLinePercentContext,
+    format: &Value,
+    result: &mut ModeLineRendered,
+    depth: mode_line_string::ElementDepth,
+    risk: mode_line_string::Risk,
+) -> Result<(), Flow> {
+    format_mode_line_for_target(eval, pctx, format, result, depth, risk, None)
 }
 
 #[allow(dead_code, clippy::too_many_arguments)] // split-state mode-line compatibility seam

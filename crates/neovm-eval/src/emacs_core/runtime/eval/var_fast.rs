@@ -397,7 +397,7 @@ impl Context {
     /// and forwarder rules remain the sole authority for a cached answer.
     #[inline(never)]
     #[doc(hidden)]
-    pub fn read_var_cached_symbol(
+    pub(super) fn read_var_cached_symbol(
         &self,
         id: SymId,
         sym: &LispSymbol,
@@ -774,7 +774,7 @@ impl Context {
     /// rule refuses, and when the `unbind` tier is off.
     #[inline(never)]
     #[doc(hidden)]
-    pub fn pop_forwarded_let_cached(&mut self, id: SymId, old: SavedBindingValue) -> bool {
+    pub(crate) fn pop_forwarded_let_cached(&mut self, id: SymId, old: SavedBindingValue) -> bool {
         if !var_cache_tier_on(VarCacheTier::Unbind) {
             return false;
         }
@@ -887,13 +887,13 @@ impl Context {
     /// the `unbind` tier is off.
     #[inline(never)]
     #[doc(hidden)]
-    pub fn pop_let_default_cached(&mut self, id: SymId, old: SavedBindingValue) -> bool {
+    pub(crate) fn pop_let_default_cached(&mut self, id: SymId, old: SavedBindingValue) -> bool {
         self.pop_let_default_cached_impl::<false>(id, old)
     }
 
     #[inline(always)]
     #[doc(hidden)]
-    pub fn pop_let_default_cached_impl<const COMPILED: bool>(
+    pub(crate) fn pop_let_default_cached_impl<const COMPILED: bool>(
         &mut self,
         id: SymId,
         old: SavedBindingValue,

@@ -184,7 +184,7 @@ impl<'a> HostOwnerAuthority<'a> {
         }
     }
 
-    pub(crate) fn verify(&self, expected_heap: HeapIdentity) -> Result<(), HostRootError> {
+    pub(super) fn verify(&self, expected_heap: HeapIdentity) -> Result<(), HostRootError> {
         let held_here = match self {
             Self::Baton(baton) => baton.held_here(),
             Self::Serial { world, .. } => world.world_held_here(),
@@ -214,7 +214,7 @@ enum ParallelRecordState {
 #[derive(Debug)]
 pub(super) struct ParallelRegisteredSlot {
     pub(super) kind: RecordKind,
-    pub(super) slot: RootSlot,
+    slot: RootSlot,
     pub(super) payload: RegisteredPayload,
 }
 
@@ -1039,7 +1039,7 @@ impl WorldRootRegistry {
     /// (every prepared host record carries at least one lease) into
     /// `self.retained` (kept traced by GC and drained at the next safe
     /// retirement point) so the `HostRegistry` record itself never leaks.
-    pub(crate) fn retire_aborted_host_record<'owner>(
+    fn retire_aborted_host_record<'owner>(
         &mut self,
         ack: OwnerAcknowledged<'owner>,
         allow_finish: bool,
@@ -1097,7 +1097,7 @@ impl WorldRootRegistry {
     }
 
     /// Issue Ready only after the ordinary owner census has committed.
-    pub(crate) fn publish_host(
+    pub(super) fn publish_host(
         &mut self,
         prepared: PreparedHostCall,
     ) -> Result<HostRequestKey, HostRootError> {
@@ -1128,7 +1128,7 @@ impl WorldRootRegistry {
 
     /// Native settlement precedes collector-authorized dead-owner root drain.
     /// Refusal preserves the entire registry and its existing World retention.
-    pub(crate) fn close_and_drain(
+    pub(super) fn close_and_drain(
         &mut self,
         collector: &QuiescentCollector<'_>,
     ) -> Result<DrainReceipt, HostRootError> {
@@ -1138,7 +1138,7 @@ impl WorldRootRegistry {
         Ok(receipt)
     }
 
-    pub(crate) fn hosts(&mut self) -> &mut HostRegistry {
+    pub(super) fn hosts(&mut self) -> &mut HostRegistry {
         &mut self.hosts
     }
 
@@ -1231,7 +1231,7 @@ impl HostRegistry {
         }
     }
 
-    pub(crate) fn record_mut(&mut self, key: HostRequestKey) -> Result<&mut Record, HostRootError> {
+    fn record_mut(&mut self, key: HostRequestKey) -> Result<&mut Record, HostRootError> {
         self.records
             .get_mut(&key)
             .ok_or(HostRootError::UnknownRequest)
@@ -1698,7 +1698,7 @@ impl HostRegistry {
         retired.map_err(|error| RetirementBlocked { ack, error })
     }
 
-    pub(crate) fn finish_roots(record: &mut Record) -> Result<(), HostRootError> {
+    fn finish_roots(record: &mut Record) -> Result<(), HostRootError> {
         while let Some(lease) = record.roots.pop() {
             match super::root_registry::finish(lease) {
                 Ok(()) => {}

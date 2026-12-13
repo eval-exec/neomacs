@@ -11,7 +11,8 @@ use std::cell::{Cell, RefCell};
 ///
 /// Every variant means "stay on the Tier-0 interpreter"; none is fatal.
 #[derive(Debug)]
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
+#[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
+#[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
 pub(crate) enum CompileError {
     /// The function's parameter list is unsupported: `&optional`/`&rest`, or
     /// required params that are dynamically bound (not on the operand stack).
@@ -147,7 +148,8 @@ const _: () = {
 /// cached, since the leaf's `entry` points into the library's code. Shared via
 /// `Arc` so several leaves emitted into one unit can share a single `dlopen`.
 ///
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
+#[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
+#[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
 pub(crate) struct LoadedUnit {
     /// The open dynamic library. Dropping it `dlclose`s the `.so` and unmaps its
     /// code, so it must outlive every leaf whose `entry` points into it. Read via
@@ -940,7 +942,8 @@ impl core::fmt::Debug for CompiledLeaf {
 
 /// Outcome of executing a compiled function.
 #[derive(Debug, PartialEq, Eq)]
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
+#[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
+#[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
 pub(crate) enum NativeRun {
     /// Native code produced a result (the raw tagged [`Value`] bits).
     Ok(usize),
@@ -1270,7 +1273,8 @@ impl CompiledLeaf {
     /// # Safety
     /// `vmctx` must be null (only for bodies performing no runtime re-entry)
     /// or point to the dormant owner-thread [`Context`] alive for the call.
-    pub unsafe fn call(&self, vmctx: *mut u8, args: &[Value]) -> NativeRun {
+    #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
+    pub(crate) unsafe fn call(&self, vmctx: *mut u8, args: &[Value]) -> NativeRun {
         // SAFETY: caller guarantees `vmctx`, `args`/`args_ptr`, and `consts` satisfy this leaf's native ABI contract.
         unsafe { self.call_consts(vmctx, core::ptr::null(), args) }
     }
@@ -1283,7 +1287,7 @@ impl CompiledLeaf {
     /// # Safety
     /// `vmctx` must satisfy [`Self::call`], and `consts` must be null (for
     /// unpatched leaves) or point to the executing callee's constant table.
-    #[cfg_attr(feature = "test-support", visibility::make(pub))]
+    #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
     pub(crate) unsafe fn call_consts(
         &self,
         vmctx: *mut u8,
@@ -1471,7 +1475,11 @@ impl CompiledLeaf {
     /// `args_ptr` must address `self.arity` valid tagged words.
     #[cfg(test)]
     #[doc(hidden)]
-    pub unsafe fn call_premarshaled(&self, vmctx: *mut u8, args_ptr: *const i64) -> NativeRun {
+    pub(crate) unsafe fn call_premarshaled(
+        &self,
+        vmctx: *mut u8,
+        args_ptr: *const i64,
+    ) -> NativeRun {
         debug_assert!(!vmctx.is_null(), "native-to-native requires a Context");
         // SAFETY: caller guarantees `vmctx`, `args`/`args_ptr`, and `consts` satisfy this leaf's native ABI contract.
         unsafe { self.invoke_native(vmctx, args_ptr, core::ptr::null()) }
@@ -1497,7 +1505,7 @@ impl CompiledLeaf {
     /// memory ABI (`LeafAbi::for_build`), so it runs the memory entry with no
     /// ABI test.
     #[doc(hidden)]
-    pub unsafe fn call_premarshaled_consts(
+    pub(crate) unsafe fn call_premarshaled_consts(
         &self,
         vmctx: *mut u8,
         consts: *const Value,
@@ -1524,7 +1532,7 @@ impl CompiledLeaf {
     /// `vmctx`, `args_ptr`, and `consts` must satisfy [`Self::invoke_native_frame`].
     #[inline(always)]
     #[doc(hidden)]
-    pub unsafe fn invoke_native(
+    pub(crate) unsafe fn invoke_native(
         &self,
         vmctx: *mut u8,
         args_ptr: *const i64,
@@ -1551,7 +1559,7 @@ impl CompiledLeaf {
     /// `vmctx`, `args_ptr`, and `consts` must satisfy [`Self::invoke_native_frame`].
     #[inline]
     #[doc(hidden)]
-    pub unsafe fn invoke_osr(
+    pub(crate) unsafe fn invoke_osr(
         &self,
         vmctx: *mut u8,
         args_ptr: *const i64,
@@ -1572,7 +1580,7 @@ impl CompiledLeaf {
     /// dormant owner-thread [`Context`], `args_ptr` must address `self.arity`
     /// valid tagged words, and `consts` must be valid when `dynamic_prefix > 0`.
     #[doc(hidden)]
-    pub unsafe fn invoke_native_frame<const OSR: bool, const REGISTER: bool>(
+    pub(crate) unsafe fn invoke_native_frame<const OSR: bool, const REGISTER: bool>(
         &self,
         vmctx: *mut u8,
         args_ptr: *const i64,
@@ -1823,7 +1831,7 @@ impl CompiledLeaf {
     #[cold]
     #[inline(never)]
     #[doc(hidden)]
-    pub unsafe fn deopt_at_outcome(
+    pub(crate) unsafe fn deopt_at_outcome(
         &self,
         vmctx: *mut u8,
         bind_frame: Option<(usize, usize)>,

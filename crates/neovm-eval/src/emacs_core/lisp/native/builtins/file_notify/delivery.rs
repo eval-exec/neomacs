@@ -178,7 +178,7 @@ impl<T, Control> DeliverySender<T, Control> {
     }
 
     #[doc(hidden)]
-    pub fn lock_publication_order(&self) -> MutexGuard<'_, PublicationOrder> {
+    fn lock_publication_order(&self) -> MutexGuard<'_, PublicationOrder> {
         self.publication_order
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)

@@ -9,7 +9,7 @@ use neovm_value::display_vocab::text_prop_means_invisible;
 impl Context {
     #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
     #[doc(hidden)]
-    pub fn begin_eval_with_lexical_arg(
+    pub(crate) fn begin_eval_with_lexical_arg(
         &mut self,
         lexical_arg: Option<Value>,
     ) -> Result<ActiveEvalLexicalArgState, Flow> {
@@ -18,12 +18,15 @@ impl Context {
 
     #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
     #[doc(hidden)]
-    pub fn finish_eval_with_lexical_arg(&mut self, state: ActiveEvalLexicalArgState) {
+    pub(crate) fn finish_eval_with_lexical_arg(&mut self, state: ActiveEvalLexicalArgState) {
         finish_eval_with_lexical_arg_in_state(&mut self.lexenv, &mut self.specpdl, state);
     }
 
     #[doc(hidden)]
-    pub fn begin_macro_expansion_scope(&mut self) -> Result<ActiveMacroExpansionScopeState, Flow> {
+    #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
+    pub(crate) fn begin_macro_expansion_scope(
+        &mut self,
+    ) -> Result<ActiveMacroExpansionScopeState, Flow> {
         self.macro_expansion_scope_depth += 1;
         match self.begin_macro_expansion_scope_frame() {
             Ok(state) => Ok(state),
@@ -36,7 +39,8 @@ impl Context {
     }
 
     #[doc(hidden)]
-    pub fn finish_macro_expansion_scope(
+    #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
+    pub(crate) fn finish_macro_expansion_scope(
         &mut self,
         state: ActiveMacroExpansionScopeState,
         result: EvalResult,

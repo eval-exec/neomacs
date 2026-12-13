@@ -149,7 +149,7 @@ impl Context {
     #[cold]
     #[inline(never)]
     #[doc(hidden)]
-    pub fn apply_buffered_sort_body_on_sampled_stack(
+    fn apply_buffered_sort_body_on_sampled_stack(
         &mut self,
         body: VerifiedBufferedSortBody,
         left: Value,
@@ -246,7 +246,7 @@ impl Context {
     // comparison site so native begin and finish can retain the same runtime.
     #[inline(always)]
     #[doc(hidden)]
-    pub fn begin_buffered_native_sort_call(
+    pub(crate) fn begin_buffered_native_sort_call(
         &mut self,
         predicate: SortPredicate,
         left: Value,
@@ -324,7 +324,7 @@ impl Context {
     /// and frame removal; finish_traced_call also preserves signal-hook order.
     #[inline]
     #[doc(hidden)]
-    pub fn finish_buffered_native_sort_call(&mut self, call: NativeSortCall) -> EvalResult {
+    pub(crate) fn finish_buffered_native_sort_call(&mut self, call: NativeSortCall) -> EvalResult {
         self.depth -= 1;
         self.finish_traced_call(call.frame_base, call.result)
     }

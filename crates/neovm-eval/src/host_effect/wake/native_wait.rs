@@ -285,8 +285,7 @@ impl PreparedNativeWait {
         self.registration.poll()
     }
 
-    #[doc(hidden)]
-    pub fn wait_with<H: NativeWaitHandoff>(
+    pub(crate) fn wait_with<H: NativeWaitHandoff>(
         &mut self,
         handoff: &mut H,
     ) -> io::Result<ControlWakeOutcome> {
@@ -294,8 +293,7 @@ impl PreparedNativeWait {
         self.wait_with_events(&mut events, handoff)
     }
 
-    #[doc(hidden)]
-    pub fn wait_with_events<H: NativeWaitHandoff>(
+    pub(crate) fn wait_with_events<H: NativeWaitHandoff>(
         &mut self,
         events: &mut polling::Events,
         handoff: &mut H,

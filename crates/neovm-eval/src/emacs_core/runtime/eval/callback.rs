@@ -103,7 +103,7 @@ impl Context {
     /// the cached body contains no Lisp values and native subrs are static.
     #[inline(always)]
     #[doc(hidden)]
-    pub fn apply1_checked_subr(
+    pub(crate) fn apply1_checked_subr(
         &mut self,
         designator: Value,
         subr: Value,
@@ -119,7 +119,7 @@ impl Context {
     /// and maphash retain the original designator and therefore live cells.
     #[inline]
     #[doc(hidden)]
-    pub fn apply2_checked_subr(
+    pub(crate) fn apply2_checked_subr(
         &mut self,
         designator: Value,
         subr: Value,
@@ -133,7 +133,7 @@ impl Context {
 
     #[inline(never)]
     #[doc(hidden)]
-    pub fn apply_checked_subr(
+    pub(crate) fn apply_checked_subr(
         &mut self,
         designator: Value,
         subr: Value,

@@ -444,7 +444,7 @@ impl ControlWake {
         self.lock().host_session = None;
     }
 
-    pub(crate) fn revoke_exact_host_session(&self, identity: &Arc<HostSessionIdentity>) {
+    fn revoke_exact_host_session(&self, identity: &Arc<HostSessionIdentity>) {
         let mut metadata = self.lock();
         if metadata
             .host_session
@@ -455,8 +455,7 @@ impl ControlWake {
         }
     }
 
-    #[doc(hidden)]
-    pub fn lock(&self) -> MutexGuard<'_, Metadata> {
+    fn lock(&self) -> MutexGuard<'_, Metadata> {
         self.metadata.lock().unwrap_or_else(|e| e.into_inner())
     }
 
@@ -632,7 +631,7 @@ impl HostSessionControl {
 }
 
 impl ControlWake {
-    pub(crate) fn publish_nudge(
+    fn publish_nudge(
         &self,
         destination: ControlDestination,
         reason: ControlNudge,
@@ -698,11 +697,7 @@ pub struct WaitRegistration {
 
 impl WaitRegistration {
     #[cfg(test)]
-    pub(crate) fn report_fallback_stage(
-        &self,
-        metadata: &Metadata,
-        reported: &mut Option<ControlWakeEpoch>,
-    ) {
+    fn report_fallback_stage(&self, metadata: &Metadata, reported: &mut Option<ControlWakeEpoch>) {
         let epoch = metadata.destinations[self.destination.index()]
             .publication
             .epoch();
@@ -712,8 +707,7 @@ impl WaitRegistration {
         }
     }
 
-    #[doc(hidden)]
-    pub fn observe(&self, metadata: &Metadata) -> Option<ControlWakeOutcome> {
+    fn observe(&self, metadata: &Metadata) -> Option<ControlWakeOutcome> {
         if let Some(closed) = metadata.closed {
             return Some(ControlWakeOutcome::HostClosed(closed));
         }
@@ -742,8 +736,7 @@ impl WaitRegistration {
         self.wait_with(deadline, &mut InlineNativeWait)
     }
 
-    #[doc(hidden)]
-    pub fn wait_with<H: NativeWaitHandoff>(
+    pub(crate) fn wait_with<H: NativeWaitHandoff>(
         &self,
         deadline: ReadDeadline,
         handoff: &mut H,
@@ -840,8 +833,7 @@ impl NativePollLease {
         self.wait_with(registration, events, deadline, &mut InlineNativeWait)
     }
 
-    #[doc(hidden)]
-    pub fn wait_with<H: NativeWaitHandoff>(
+    pub(crate) fn wait_with<H: NativeWaitHandoff>(
         &mut self,
         registration: &WaitRegistration,
         events: &mut polling::Events,

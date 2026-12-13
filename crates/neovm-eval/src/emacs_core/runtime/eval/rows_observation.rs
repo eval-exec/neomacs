@@ -224,7 +224,7 @@ impl Context {
     }
 
     #[doc(hidden)]
-    pub fn capture_rows_epoch(
+    fn capture_rows_epoch(
         &self,
         frame: FrameId,
         frame_authority: RowsFrameAuthority,

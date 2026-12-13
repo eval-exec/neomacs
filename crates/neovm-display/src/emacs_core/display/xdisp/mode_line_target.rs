@@ -10,12 +10,14 @@ mod sealed {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
 pub(super) enum PointFieldPolicy {
     Live,
     Suppressed,
 }
 
 #[derive(Clone, Copy, Debug)]
+#[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
 pub(super) enum PropertyApplication {
     OverlayThenDisplayWidths,
     MaterializeThenOverlay,

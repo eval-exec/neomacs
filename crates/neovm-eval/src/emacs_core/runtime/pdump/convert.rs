@@ -95,7 +95,7 @@ thread_local! {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-struct TaggedHeapRef {
+pub(crate) struct TaggedHeapRef {
     index: u32,
 }
 
@@ -257,7 +257,7 @@ impl DumpEncoder {
     }
 
     #[doc(hidden)]
-    pub fn value_to_heap_ref(&mut self, v: &Value) -> TaggedHeapRef {
+    pub(crate) fn value_to_heap_ref(&mut self, v: &Value) -> TaggedHeapRef {
         debug_assert!(v.is_heap_object());
         let bits = v.bits();
         if let Some(id) = self.state.object_ids.get(&bits).copied() {
@@ -574,7 +574,7 @@ impl LoadDecoder<'_> {
     }
 
     #[doc(hidden)]
-    pub fn new_with_mapped_heap(
+    pub(crate) fn new_with_mapped_heap(
         heap: &DumpTaggedHeap,
         mapped_heap: Option<MappedHeapView>,
     ) -> Self {
@@ -582,7 +582,7 @@ impl LoadDecoder<'_> {
     }
 
     #[doc(hidden)]
-    pub fn new_with_mapped_heap_and_fixups(
+    pub(crate) fn new_with_mapped_heap_and_fixups(
         heap: &DumpTaggedHeap,
         mapped_heap: Option<MappedHeapView>,
         value_fixups: Vec<RawValueFixup>,
@@ -595,7 +595,7 @@ impl LoadDecoder<'_> {
 
 impl<'a> LoadDecoder<'a> {
     #[doc(hidden)]
-    pub fn from_file_descriptors_and_spans_with_mapped_heap_and_fixups(
+    pub(crate) fn from_file_descriptors_and_spans_with_mapped_heap_and_fixups(
         objects: FileObjectDescriptors,
         spans: LoadedSpans<'a>,
         mapped_heap: Option<MappedHeapView>,
@@ -791,7 +791,7 @@ impl<'a> LoadDecoder<'a> {
     /// `load_sym_id`'s per-call thread-local borrow was a large share of the
     /// ~50 Ir/fixup this class used to cost across ~113K entries.
     #[doc(hidden)]
-    pub fn apply_symbol_offset_fixups(
+    pub(crate) fn apply_symbol_offset_fixups(
         &mut self,
         batch: &crate::emacs_core::pdump::mapped_heap::ValueWordBatch,
         offsets_le: &[u8],
@@ -852,7 +852,7 @@ impl<'a> LoadDecoder<'a> {
     }
 
     #[doc(hidden)]
-    pub fn apply_mapped_value_fixup(
+    pub(crate) fn apply_mapped_value_fixup(
         &mut self,
         mapped_heap: MappedHeapView,
         fixup: RawValueFixup,
@@ -1057,7 +1057,7 @@ impl<'a> LoadDecoder<'a> {
     }
 
     #[doc(hidden)]
-    pub fn allocate_mapped_self_contained_veclike(
+    pub(crate) fn allocate_mapped_self_contained_veclike(
         &mut self,
         id: TaggedHeapRef,
     ) -> Result<Option<Value>, DumpError> {
@@ -1291,7 +1291,7 @@ impl<'a> LoadDecoder<'a> {
     }
 
     #[doc(hidden)]
-    pub fn heap_ref_to_value(&mut self, id: TaggedHeapRef) -> Value {
+    pub(crate) fn heap_ref_to_value(&mut self, id: TaggedHeapRef) -> Value {
         self.allocate_tagged_placeholder(id)
             .expect("pdump placeholder allocation should succeed")
     }
@@ -1431,7 +1431,7 @@ impl<'a> LoadDecoder<'a> {
     }
 
     #[doc(hidden)]
-    pub fn mapped_slots_for_object(
+    pub(crate) fn mapped_slots_for_object(
         &self,
         id: TaggedHeapRef,
         slots: &[Value],
@@ -1453,7 +1453,7 @@ impl<'a> LoadDecoder<'a> {
     }
 
     #[doc(hidden)]
-    pub fn mapped_slots_for_object_without_copy(
+    pub(crate) fn mapped_slots_for_object_without_copy(
         &self,
         id: TaggedHeapRef,
         expected_len: usize,
@@ -1470,7 +1470,7 @@ impl<'a> LoadDecoder<'a> {
     }
 
     #[doc(hidden)]
-    pub fn mapped_slot_count_or(
+    pub(crate) fn mapped_slot_count_or(
         &self,
         id: TaggedHeapRef,
         fallback_len: usize,
@@ -1484,7 +1484,7 @@ impl<'a> LoadDecoder<'a> {
     }
 
     #[doc(hidden)]
-    pub fn mapped_slots_ptr_for_object(
+    pub(crate) fn mapped_slots_ptr_for_object(
         &self,
         id: TaggedHeapRef,
         expected_len: usize,
@@ -1501,7 +1501,7 @@ impl<'a> LoadDecoder<'a> {
     }
 
     #[doc(hidden)]
-    pub fn mapped_float_obj_for_object(
+    pub(crate) fn mapped_float_obj_for_object(
         &self,
         id: TaggedHeapRef,
     ) -> Result<Option<*mut FloatObj>, DumpError> {
@@ -1525,7 +1525,7 @@ impl<'a> LoadDecoder<'a> {
     /// relocated (`write_raw_string_obj`); the only load-time work is allocating
     /// the storage-sidecar box that marks the bytes as mapped.
     #[doc(hidden)]
-    pub fn allocate_mapped_self_contained_string(
+    pub(crate) fn allocate_mapped_self_contained_string(
         &mut self,
         id: TaggedHeapRef,
     ) -> Result<Option<Value>, DumpError> {
@@ -1560,7 +1560,7 @@ impl<'a> LoadDecoder<'a> {
     }
 
     #[doc(hidden)]
-    pub fn mapped_string_obj_for_object(
+    pub(crate) fn mapped_string_obj_for_object(
         &self,
         id: TaggedHeapRef,
     ) -> Result<Option<*mut StringObj>, DumpError> {
@@ -1576,7 +1576,7 @@ impl<'a> LoadDecoder<'a> {
     }
 
     #[doc(hidden)]
-    pub fn mapped_typed_object_for_object<T: 'static>(
+    pub(crate) fn mapped_typed_object_for_object<T: 'static>(
         &self,
         id: TaggedHeapRef,
         label: &'static str,
@@ -1720,7 +1720,7 @@ impl<'a> LoadDecoder<'a> {
     }
 
     #[doc(hidden)]
-    pub fn mapped_cons_has_raw_words(
+    pub(crate) fn mapped_cons_has_raw_words(
         &self,
         id: TaggedHeapRef,
         _car: &DumpValue,
@@ -1733,7 +1733,7 @@ impl<'a> LoadDecoder<'a> {
     }
 
     #[doc(hidden)]
-    pub fn mapped_slots_exist(&self, id: TaggedHeapRef) -> bool {
+    pub(crate) fn mapped_slots_exist(&self, id: TaggedHeapRef) -> bool {
         self.state.spans.slots(id.index as usize).is_some()
     }
 
@@ -1810,7 +1810,10 @@ impl<'a> LoadDecoder<'a> {
     }
 
     #[doc(hidden)]
-    pub fn allocate_tagged_placeholder(&mut self, id: TaggedHeapRef) -> Result<Value, DumpError> {
+    pub(crate) fn allocate_tagged_placeholder(
+        &mut self,
+        id: TaggedHeapRef,
+    ) -> Result<Value, DumpError> {
         if let Some(value) = self.state.cached_value(id.index as usize) {
             return Ok(value);
         }
@@ -2167,7 +2170,10 @@ impl<'a> LoadDecoder<'a> {
     /// The extras span of a self-contained bytecode object (the veclike
     /// span's tail past `ByteCodeObj`), or `None`.
     #[doc(hidden)]
-    pub fn bytecode_extras_span(&self, id: TaggedHeapRef) -> Option<super::types::DumpByteSpan> {
+    pub(crate) fn bytecode_extras_span(
+        &self,
+        id: TaggedHeapRef,
+    ) -> Option<super::types::DumpByteSpan> {
         let span = self.state.spans.vectorlike(id.index as usize)?;
         let obj_len = std::mem::size_of::<ByteCodeObj>() as u64;
         if span.len <= obj_len {

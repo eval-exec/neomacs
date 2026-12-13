@@ -156,7 +156,7 @@ pub(crate) fn pool() -> &'static Pool {
 
 impl Pool {
     #[doc(hidden)]
-    pub fn lock(&self) -> MutexGuard<'_, PoolState> {
+    fn lock(&self) -> MutexGuard<'_, PoolState> {
         // Poison-tolerant: a worker's backend panics inside `catch_unwind`,
         // never while holding this lock.
         self.state.lock().unwrap_or_else(|p| p.into_inner())

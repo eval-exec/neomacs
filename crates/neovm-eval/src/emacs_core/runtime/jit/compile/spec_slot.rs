@@ -651,7 +651,7 @@ impl CompiledLeaf {
     /// This leaf's [`SpecSlotKind::Source`] slots (closure source sites,
     /// whose `leaf` word may hold a direct entry's leaf).
     #[doc(hidden)]
-    pub fn source_spec_slots(&self) -> impl Iterator<Item = &SpecSlot> {
+    pub(crate) fn source_spec_slots(&self) -> impl Iterator<Item = &SpecSlot> {
         self.spec_slots
             .iter()
             .zip(self.spec_slot_kinds.iter())
@@ -663,7 +663,7 @@ impl CompiledLeaf {
     /// words name a callee leaf, and so the only ones a walker (retiring a
     /// leaf, a redefinition firing) may clear.
     #[doc(hidden)]
-    pub fn bytecode_spec_slots(&self) -> impl Iterator<Item = &SpecSlot> {
+    pub(crate) fn bytecode_spec_slots(&self) -> impl Iterator<Item = &SpecSlot> {
         debug_assert_eq!(self.spec_slots.len(), self.spec_slot_kinds.len());
         self.spec_slots
             .iter()

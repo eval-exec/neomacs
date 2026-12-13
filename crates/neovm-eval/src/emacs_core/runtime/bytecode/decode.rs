@@ -21,7 +21,8 @@ use neovm_value::value::{Value, ValueKind};
 
 /// Errors that can occur during GNU bytecode decoding.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
+#[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
+#[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
 pub(crate) enum DecodeError {
     /// Unknown or unimplemented opcode byte.
     UnknownOpcode(u8, usize),
@@ -77,7 +78,7 @@ impl std::error::Error for DecodeError {}
 /// GNU bytecode strings are unibyte — each char maps to one byte (0–255).
 /// After NeoVM's parser processes octal escapes, each char in the Rust string
 /// can be directly cast to `u8`.
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
+#[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
 pub(crate) fn string_value_to_bytes(s: &str) -> Vec<u8> {
     s.chars().map(|c| c as u8).collect()
 }
@@ -90,7 +91,7 @@ pub(crate) fn string_value_to_bytes(s: &str) -> Vec<u8> {
 ///
 /// Returns the decoded instruction sequence with jump targets resolved
 /// to instruction indices.
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
+#[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
 pub(crate) fn decode_gnu_bytecode(
     bytecodes: &[u8],
     constants: &mut Vec<Value>,
@@ -105,7 +106,7 @@ pub(crate) fn decode_gnu_bytecode(
 /// constants. NeoVM executes decoded bytecode by instruction index, so
 /// GNU-decoded functions must preserve the original byte-offset ->
 /// instruction-index map for runtime translation of `Bswitch`.
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
+#[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
 pub(crate) fn decode_gnu_bytecode_with_offset_map(
     bytecodes: &[u8],
     constants: &mut Vec<Value>,
@@ -1404,13 +1405,13 @@ fn buffer_op_info(byte: u8) -> (&'static str, u8) {
 /// Preserve GNU's full signed integer descriptor without allocating names.
 /// Mandatory is bits0..6, rest is bit7, and nonrest is the full signed value
 /// shifted right by8. Host-sized stack shape is checked only when needed.
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
+#[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
 pub(crate) fn parse_arglist_descriptor(descriptor: i64) -> super::FunctionParams {
     super::FunctionParams::Stack(descriptor.into())
 }
 
 /// Validate the outer slot domain. GNU defers cons contents to invocation.
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
+#[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
 pub(crate) fn parse_arglist_value(
     arglist: &Value,
 ) -> Result<super::FunctionParams, super::BytecodeSlotError> {

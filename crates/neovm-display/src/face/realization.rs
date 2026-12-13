@@ -107,12 +107,6 @@ pub trait FrameFaceRealizationCacheExt {
 
     fn prepare(&mut self, generation: u64, table: FaceTable);
 
-    fn replace_recorded_definitions(
-        &mut self,
-        table: FaceTable,
-        _refresh: RecordedDefinitionsRefresh,
-    );
-
     #[cfg(test)]
     fn replace_definitions(&mut self, table: FaceTable);
 
@@ -149,6 +143,33 @@ pub trait FrameFaceRealizationCacheExt {
     fn insert(&mut self, attributes: Face, realized: Face);
 }
 
+/// Crate-internal recorded definition refresh on [`FrameFaceRealizationCache`].
+pub(crate) trait FrameFaceRealizationCacheInternalExt {
+    fn replace_recorded_definitions(
+        &mut self,
+        table: FaceTable,
+        _refresh: RecordedDefinitionsRefresh,
+    );
+}
+
+impl FrameFaceRealizationCacheInternalExt for FrameFaceRealizationCache {
+    /// Refresh definitions through the two audited recorded realization paths.
+    /// The opaque consumed permit is minted inline only in xfaces realization;
+    /// it adds no state, checks, counter writes or allocation. This cannot
+    /// revive an invalid generation: only prepare publishes one.
+    fn replace_recorded_definitions(
+        &mut self,
+        table: FaceTable,
+        _refresh: RecordedDefinitionsRefresh,
+    ) {
+        self.table = Some(table);
+        self.root_lease = None;
+        self.dirty_definitions.clear();
+        self.definitions_all_dirty = false;
+        self.opened_font_objects.clear();
+    }
+}
+
 impl FrameFaceRealizationCacheExt for FrameFaceRealizationCache {
     fn generation_matches(&self, generation: u64) -> bool {
         self.generation == Some(generation)
@@ -166,22 +187,6 @@ impl FrameFaceRealizationCacheExt for FrameFaceRealizationCache {
         self.default_lface = None;
         self.default_predecessor = None;
         self.default_lookup_position = DefaultLookupPosition::Shadowed;
-        self.opened_font_objects.clear();
-    }
-
-    /// Refresh definitions through the two audited recorded realization paths.
-    /// The opaque consumed permit is minted inline only in xfaces realization;
-    /// it adds no state, checks, counter writes or allocation. This cannot
-    /// revive an invalid generation: only prepare publishes one.
-    fn replace_recorded_definitions(
-        &mut self,
-        table: FaceTable,
-        _refresh: RecordedDefinitionsRefresh,
-    ) {
-        self.table = Some(table);
-        self.root_lease = None;
-        self.dirty_definitions.clear();
-        self.definitions_all_dirty = false;
         self.opened_font_objects.clear();
     }
 

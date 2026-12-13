@@ -109,7 +109,8 @@ pub(crate) fn note_function_cell_unchanged() {
 
 /// A copy of this thread's epoch counters (the report's data).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
+#[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
+#[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
 pub(crate) struct EpochCounters {
     /// Indexed by `FunctionEpochBump as usize`, thread admission excepted:
     /// it is a process-wide count ([`Self::bumps_for`]), so this copy -- kept
@@ -168,7 +169,7 @@ impl EpochCounters {
 
     /// Re-validations with one outcome.
     #[doc(hidden)]
-    pub fn spec_for(&self, kind: SpecRevalidation) -> u64 {
+    pub(crate) fn spec_for(&self, kind: SpecRevalidation) -> u64 {
         self.spec[kind as usize]
     }
 

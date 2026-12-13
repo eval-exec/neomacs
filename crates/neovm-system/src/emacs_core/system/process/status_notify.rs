@@ -85,6 +85,7 @@
 //! retirement has made them unreachable through `get`.  The ordering is not
 //! checked; it is the only order that compiles.
 
+use super::types::SystemProcessInternalExt;
 use super::{
     ExitedProcessDisposition, Process, ProcessId, ProcessIoTeardown, ProcessManager, Value,
     gnu_process_status_message_for_process, process_status_is_terminal_for_notify,

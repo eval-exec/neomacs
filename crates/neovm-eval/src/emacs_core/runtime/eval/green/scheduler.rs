@@ -732,7 +732,7 @@ pub(super) enum IntermediateReturn {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum NextOwner {
+pub(super) enum NextOwner {
     Resume(ThreadKey),
     Native(NativeTurn),
 }
@@ -751,13 +751,13 @@ enum EraIdleWait {
 /// predicate evaluated inside the same critical section that found no owner;
 /// a check taken after the lock is dropped could see a state a later
 /// transition has already re-synced.
-enum PickNext {
+pub(super) enum PickNext {
     Owner(NextOwner),
     NoRunnable(Result<(), SchedulerIndexInconsistency>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum NativeTurn {
+pub(super) enum NativeTurn {
     Service {
         key: HostRequestKey,
         tier: ServiceTier,
@@ -2370,7 +2370,7 @@ impl Control {
     /// lock to deterministically force the `Reserved -> Serving` transition
     /// before a concurrent `abort_unstarted_parallel_host_request`.
     #[cfg(test)]
-    pub(crate) fn pick_reserved_service_for_test(
+    pub(super) fn pick_reserved_service_for_test(
         &self,
     ) -> Option<(HostRequestKey, ServiceKind, ServiceTier)> {
         let mut state = self.state();
@@ -2759,7 +2759,7 @@ impl Control {
         }
     }
 
-    pub(crate) fn reserve_service(
+    pub(super) fn reserve_service(
         &self,
         registration: &HostParkRegistration,
     ) -> Result<ReservedServiceSlice, ServiceRefusal> {
@@ -2844,7 +2844,7 @@ impl Control {
     }
 
     /// Sealed local-owner admission. Routed admission still refuses main.
-    pub(crate) fn reserve_local_service(
+    pub(super) fn reserve_local_service(
         &self,
         registration: &HostParkRegistration,
     ) -> Result<ReservedServiceSlice, ServiceRefusal> {
@@ -2879,7 +2879,7 @@ impl Control {
         })
     }
 
-    pub(crate) fn transfer_local_metadata(
+    pub(super) fn transfer_local_metadata(
         state: &mut ControlState,
         key: HostRequestKey,
         requester: ThreadKey,
@@ -2908,7 +2908,7 @@ impl Control {
     }
 
     /// Enter local native service after canonical owner/root publication.
-    pub(crate) fn transfer_local_service(
+    pub(super) fn transfer_local_service(
         &self,
         slice: &ReservedServiceSlice,
         baton: TurnRight,
@@ -2931,7 +2931,7 @@ impl Control {
 
     /// Consume the plan only after all registry/actor borrows have ended.
     /// Local service never sends to or receives from main's own channel.
-    pub(crate) fn transfer_prepared_local_service(
+    pub(super) fn transfer_prepared_local_service(
         &self,
         plan: ServiceTransferPlan,
         baton: TurnRight,
@@ -2952,14 +2952,14 @@ impl Control {
         }
     }
 
-    pub(crate) fn intermediate_metadata(
+    pub(super) fn intermediate_metadata(
         state: &mut ControlState,
         slice: &ReservedServiceSlice,
     ) -> Result<(), ServiceRefusal> {
         Self::intermediate_metadata_for(state, slice.key, slice.requester)
     }
 
-    pub(crate) fn intermediate_metadata_for(
+    pub(super) fn intermediate_metadata_for(
         state: &mut ControlState,
         key: HostRequestKey,
         requester: ThreadKey,
@@ -3005,7 +3005,7 @@ impl Control {
 
     /// The caller retains the linear slice beside its published owner step.
     /// Neither this hop nor its wake creates FIFO or signal eligibility.
-    pub(crate) fn return_to_requester_intermediate(
+    pub(super) fn return_to_requester_intermediate(
         &self,
         slice: &ReservedServiceSlice,
         baton: TurnRight,
@@ -3017,7 +3017,7 @@ impl Control {
         self.return_prepared_intermediate(plan, baton)
     }
 
-    pub(crate) fn prepare_intermediate_return(
+    pub(super) fn prepare_intermediate_return(
         &self,
         slice: &ReservedServiceSlice,
     ) -> Result<IntermediateReturnPlan, ServiceRefusal> {
@@ -3047,7 +3047,7 @@ impl Control {
         })
     }
 
-    pub(crate) fn return_prepared_intermediate(
+    pub(super) fn return_prepared_intermediate(
         &self,
         plan: IntermediateReturnPlan,
         baton: TurnRight,
@@ -3088,14 +3088,14 @@ impl Control {
         }
     }
 
-    pub(crate) fn resume_owner_metadata(
+    pub(super) fn resume_owner_metadata(
         state: &mut ControlState,
         slice: &ReservedServiceSlice,
     ) -> Result<(), ServiceRefusal> {
         Self::resume_owner_metadata_for(state, slice.key, slice.requester)
     }
 
-    pub(crate) fn resume_owner_metadata_for(
+    pub(super) fn resume_owner_metadata_for(
         state: &mut ControlState,
         key: HostRequestKey,
         requester: ThreadKey,
@@ -3133,7 +3133,7 @@ impl Control {
 
     /// Continue an existing parent even after close; no new actor publication.
     /// A native main first reacquires physically before accepting this Baton.
-    pub(crate) fn resume_owner_step(
+    pub(super) fn resume_owner_step(
         &self,
         slice: &ReservedServiceSlice,
         baton: TurnRight,
@@ -3145,7 +3145,7 @@ impl Control {
         self.resume_prepared_owner_step(plan, baton)
     }
 
-    pub(crate) fn prepare_owner_resume(
+    pub(super) fn prepare_owner_resume(
         &self,
         slice: &ReservedServiceSlice,
     ) -> Result<OwnerResumePlan, ServiceRefusal> {
@@ -3166,7 +3166,7 @@ impl Control {
         })
     }
 
-    pub(crate) fn resume_prepared_owner_step(
+    pub(super) fn resume_prepared_owner_step(
         &self,
         plan: OwnerResumePlan,
         baton: TurnRight,
@@ -3214,14 +3214,14 @@ impl Control {
         }
     }
 
-    pub(crate) fn resume_local_metadata(
+    pub(super) fn resume_local_metadata(
         state: &mut ControlState,
         slice: &ReservedServiceSlice,
     ) -> Result<(), ServiceRefusal> {
         Self::resume_local_metadata_for(state, slice.key, slice.requester)
     }
 
-    pub(crate) fn resume_local_metadata_for(
+    pub(super) fn resume_local_metadata_for(
         state: &mut ControlState,
         key: HostRequestKey,
         requester: ThreadKey,
@@ -3255,7 +3255,7 @@ impl Control {
         Ok(())
     }
 
-    pub(crate) fn resume_local_owner_step(
+    pub(super) fn resume_local_owner_step(
         &self,
         slice: &ReservedServiceSlice,
         baton: TurnRight,
@@ -3267,7 +3267,7 @@ impl Control {
         self.resume_prepared_local_owner_step(plan, baton)
     }
 
-    pub(crate) fn resume_prepared_local_owner_step(
+    pub(super) fn resume_prepared_local_owner_step(
         &self,
         plan: OwnerResumePlan,
         baton: TurnRight,
@@ -3300,7 +3300,7 @@ impl Control {
     }
 
     /// Only a semantically final local result clears the parent's reservation.
-    pub(crate) fn return_from_local_service(
+    pub(super) fn return_from_local_service(
         &self,
         slice: ReservedServiceSlice,
         baton: TurnRight,
@@ -3338,7 +3338,7 @@ impl Control {
 
     /// Native settlement does not acknowledge a dead owner. It only removes
     /// the exact ended continuation's scheduler reservation before quiescent drain.
-    pub(crate) fn ended_service_owner(
+    pub(super) fn ended_service_owner(
         &self,
         slice: &ReservedServiceSlice,
         baton: &TurnRight,
@@ -3360,7 +3360,7 @@ impl Control {
     }
 
     #[cfg(test)]
-    pub(crate) fn ended_service_owner_for_test(
+    pub(super) fn ended_service_owner_for_test(
         key: HostRequestKey,
         requester: ThreadKey,
         baton: &TurnRight,
@@ -3388,7 +3388,7 @@ impl Control {
         control.ended_service_owner(&slice, baton).unwrap()
     }
 
-    pub(crate) fn finish_ended_continuation(
+    pub(super) fn finish_ended_continuation(
         &self,
         slice: ReservedServiceSlice,
         settled: SettledHostCall,
@@ -3415,7 +3415,7 @@ impl Control {
         Ok(())
     }
 
-    pub(crate) fn finish_ended_continuation_metadata(
+    pub(super) fn finish_ended_continuation_metadata(
         state: &mut ControlState,
         slice: &ReservedServiceSlice,
     ) -> Result<(), ServiceRefusal> {
@@ -3427,7 +3427,7 @@ impl Control {
         Ok(())
     }
 
-    pub(crate) fn validate_ended_continuation(
+    pub(super) fn validate_ended_continuation(
         state: &ControlState,
         slice: &ReservedServiceSlice,
     ) -> Result<(), ServiceRefusal> {
@@ -3443,7 +3443,7 @@ impl Control {
 
     /// GNU-real waits release every active parent in this owner's nested
     /// continuation ancestry. Artificial service/owner hops never call this.
-    pub(crate) fn note_continuation_release(state: &mut ControlState, requester: ThreadKey) {
+    pub(super) fn note_continuation_release(state: &mut ControlState, requester: ThreadKey) {
         for metadata in state.services.values_mut() {
             if metadata.requester == requester {
                 if let ServicePhase::Continuing(eligibility) = &mut metadata.phase {
@@ -3453,7 +3453,7 @@ impl Control {
         }
     }
 
-    pub(crate) fn prepare_service_transfer(
+    pub(super) fn prepare_service_transfer(
         &self,
         slice: &ReservedServiceSlice,
     ) -> Result<ServiceTransferPlan, ServiceRefusal> {
@@ -3473,7 +3473,7 @@ impl Control {
         })
     }
 
-    pub(crate) fn transfer_prepared_service(
+    pub(super) fn transfer_prepared_service(
         &self,
         slice: ServiceTransferPlan,
         baton: TurnRight,
@@ -3558,7 +3558,7 @@ impl Control {
     /// The service result was committed to the registry first. An immediate
     /// service returns its reserved slice; a real release completes through
     /// ordinary FIFO eligibility. Main's original Wait stays intact.
-    pub(crate) fn return_from_service(
+    pub(super) fn return_from_service(
         &self,
         slice: ReservedServiceSlice,
         baton: TurnRight,
@@ -3857,7 +3857,7 @@ impl Control {
 
     /// The owned native wrapper has reached a genuine GNU release point.
     /// The requester remains parked; only this permit admits ordinary peers.
-    pub(crate) fn release_service(
+    pub(super) fn release_service(
         &self,
         slice: &ReservedServiceSlice,
         _permit: RealWaitPermit,
@@ -3891,7 +3891,7 @@ impl Control {
 
     /// Called after the native wrapper returns. Main reacquires for native
     /// completion only; its suspended Lisp Wait is neither consumed nor read.
-    pub(crate) fn reacquire_service(
+    pub(super) fn reacquire_service(
         &self,
         slice: &ReservedServiceSlice,
         release: NativeRelease,
@@ -3993,7 +3993,7 @@ impl Control {
 
     /// Preserve this request's linear reservation while the owned driver
     /// serves another request. Deferral alone admits no ordinary Lisp owner.
-    pub(crate) fn defer_native_service(
+    pub(super) fn defer_native_service(
         &self,
         slice: &ReservedServiceSlice,
         baton: TurnRight,
@@ -4010,7 +4010,7 @@ impl Control {
         }
     }
 
-    pub(crate) fn defer_native_metadata(
+    pub(super) fn defer_native_metadata(
         state: &mut ControlState,
         slice: &ReservedServiceSlice,
     ) -> Result<(), ServiceRefusal> {
@@ -4043,7 +4043,7 @@ impl Control {
 
     /// Called only after the owned native record has an actual completion.
     /// The record retains the request's dispatch and cancellation obligations.
-    pub(crate) fn enter_native_completion(
+    pub(super) fn enter_native_completion(
         &self,
         slice: &ReservedServiceSlice,
         baton: TurnRight,
@@ -4060,7 +4060,7 @@ impl Control {
         }
     }
 
-    pub(crate) fn enter_native_completion_metadata(
+    pub(super) fn enter_native_completion_metadata(
         state: &mut ControlState,
         slice: &ReservedServiceSlice,
     ) -> Result<(), ServiceRefusal> {
@@ -4093,7 +4093,7 @@ impl Control {
 
     /// The sole physical executor lends ordinary eligibility to every newly
     /// pending call together. The driver owns one release, never one per key.
-    pub(crate) fn release_native_pump(
+    pub(super) fn release_native_pump(
         &self,
         _permit: RealWaitPermit,
         baton: TurnRight,
@@ -4134,7 +4134,7 @@ impl Control {
 
     /// Physical completion first reacquires the native driver, not whichever
     /// request happened to arm the poll. A service wake for another key is valid.
-    pub(crate) fn reacquire_native_pump(
+    pub(super) fn reacquire_native_pump(
         &self,
         release: NativeRelease,
         receiver: &mpsc::Receiver<Wake>,
@@ -4195,7 +4195,7 @@ impl Control {
 
     /// Service-only choices preserve main's original wait. A still-reserved
     /// PendingNative call cannot admit main's unrelated Lisp continuation.
-    pub(crate) fn choose_native_pump_turn(
+    pub(super) fn choose_native_pump_turn(
         &self,
         baton: TurnRight,
         purpose: NativePumpPurpose,
@@ -4217,7 +4217,7 @@ impl Control {
         }
     }
 
-    pub(crate) fn choose_native_metadata(
+    fn choose_native_metadata(
         state: &mut ControlState,
         purpose: NativePumpPurpose,
     ) -> NativePumpChoice {
@@ -4280,7 +4280,7 @@ impl Control {
     }
 
     /// Existing owned process source; no host object or World borrow escapes.
-    pub(crate) fn native_pump_source(
+    pub(super) fn native_pump_source(
         &self,
     ) -> Result<std::sync::Arc<crate::host_effect::wake::ControlWake>, ServiceRefusal> {
         self.select
@@ -4293,7 +4293,7 @@ impl Control {
     }
 
     /// Recheck after registration, before committing to an actual OS wait.
-    pub(crate) fn native_service_queued(&self) -> NativeWork {
+    pub(super) fn native_service_queued(&self) -> NativeWork {
         if Self::queued_native_pump_work(&self.state()) == NativeWork::Ready {
             NativeWork::Ready
         } else {
@@ -4303,7 +4303,7 @@ impl Control {
 
     /// The requester keeps the Baton while main finishes an earlier native
     /// release. This metadata-only wait cannot run unrelated Lisp.
-    pub(crate) fn wait_queued_prepared(
+    pub(super) fn wait_queued_prepared(
         &self,
         slice: ServiceTransferPlan,
         baton: TurnRight,
@@ -4341,7 +4341,7 @@ impl Control {
     /// Test-only helper announcing Main's physical release without altering
     /// its semantic Wait or making a peer runnable.
     #[cfg(test)]
-    pub(crate) fn main_native_released(&self) -> Result<(), ServiceRefusal> {
+    pub(super) fn main_native_released(&self) -> Result<(), ServiceRefusal> {
         let mut state = self.state();
         if state.main_os_thread != Some(std::thread::current().id()) {
             return Err(ServiceRefusal::WrongMainThread);
@@ -4358,7 +4358,7 @@ impl Control {
     /// Main has published its canonical parked roots and reached an actual
     /// native wait. Its Select remains distinct from its physical location:
     /// peers may run, but cannot resume main before the native observer returns.
-    pub(crate) fn release_main_wait(
+    pub(super) fn release_main_wait(
         &self,
         _permit: RealWaitPermit,
         baton: TurnRight,
@@ -4388,7 +4388,7 @@ impl Control {
 
     /// The physical wait has returned. Publish main's readiness before waking
     /// an idle scheduler; owner restoration and all Lisp remain in switch.rs.
-    pub(crate) fn reacquire_main_wait(
+    pub(super) fn reacquire_main_wait(
         &self,
         release: NativeRelease,
         receiver: &mpsc::Receiver<Wake>,
@@ -4441,7 +4441,7 @@ impl Control {
         }
     }
 
-    pub(crate) fn finish_idle_main_acquire(state: &mut ControlState) {
+    pub(super) fn finish_idle_main_acquire(state: &mut ControlState) {
         Self::set_wait(state, ThreadKey::Main, Wait::Runnable);
         // Readiness may have queued main while the physical wait excluded it.
         // Returning its idle Baton consumes that turn without selecting a peer.
@@ -4491,7 +4491,7 @@ impl Control {
     /// Cancellation before dispatch must first commit a durable terminal
     /// result in the World registry. In-flight native service keeps its
     /// reserved return path until main has finished with the owned request.
-    pub(crate) fn cancel_before_service(
+    pub(super) fn cancel_before_service(
         &self,
         slice: ReservedServiceSlice,
         settled: SettledHostCall,
@@ -4501,7 +4501,7 @@ impl Control {
 
     /// A refused/queued transfer left the requester holding the Baton. Its
     /// existing restore path resumes directly, without another FIFO turn.
-    pub(crate) fn cancel_current_service(
+    pub(super) fn cancel_current_service(
         &self,
         slice: ReservedServiceSlice,
         settled: SettledHostCall,
@@ -4510,7 +4510,7 @@ impl Control {
         self.cancel_service(slice, settled, CancelPlacement::CurrentBatonOwner)
     }
 
-    pub(crate) fn cancel_service(
+    fn cancel_service(
         &self,
         slice: ReservedServiceSlice,
         settled: SettledHostCall,
@@ -4724,7 +4724,7 @@ impl Control {
     }
 
     /// Register the main thread, which holds the Baton: its channel.
-    pub(crate) fn register_main(&self) -> mpsc::Receiver<Wake> {
+    pub(super) fn register_main(&self) -> mpsc::Receiver<Wake> {
         let (sender, receiver) = mpsc::sync_channel(1);
         let (signal_tx, signal_rx) = mpsc::channel();
         {
@@ -4748,7 +4748,7 @@ impl Control {
     }
 
     /// Register the new thread KEY, ready to run in its turn: its channel.
-    pub(crate) fn register_worker(&self, key: ThreadKey) -> mpsc::Receiver<Wake> {
+    pub(super) fn register_worker(&self, key: ThreadKey) -> mpsc::Receiver<Wake> {
         let (sender, receiver) = mpsc::sync_channel(1);
         let (signal_tx, signal_rx) = mpsc::channel();
         {
@@ -5635,12 +5635,12 @@ impl Control {
     }
 
     /// `Wait::Runnable` entries other than ME's own contribution.
-    pub(crate) fn runnable_excluding(state: &ControlState, me: ThreadKey) -> usize {
+    pub(super) fn runnable_excluding(state: &ControlState, me: ThreadKey) -> usize {
         state.waits.runnable_count() - usize::from(state.waits.get(&me) == Some(&Wait::Runnable))
     }
 
     /// Select waits other than ME's own contribution.
-    pub(crate) fn selects_excluding(state: &ControlState, me: ThreadKey) -> usize {
+    pub(super) fn selects_excluding(state: &ControlState, me: ThreadKey) -> usize {
         state.waits.select_len()
             - usize::from(matches!(state.waits.get(&me), Some(Wait::Select { .. })))
     }
@@ -5648,10 +5648,7 @@ impl Control {
     /// The earliest Select deadline other than ME's, in `(wait_end, key)`
     /// order. One index entry per key, so peeking at most two entries is the
     /// old skip-`me` scan.
-    pub(crate) fn earliest_other_select(
-        state: &ControlState,
-        me: ThreadKey,
-    ) -> Option<DeadlineKey> {
+    fn earliest_other_select(state: &ControlState, me: ThreadKey) -> Option<DeadlineKey> {
         let mut index = state.waits.select_index.keys();
         let first = index.next()?;
         if first.key == me {
@@ -5662,7 +5659,7 @@ impl Control {
     }
 
     /// Queued ready turns other than ME's own contribution.
-    pub(crate) fn ready_valid_excluding(state: &ControlState, me: ThreadKey) -> usize {
+    pub(super) fn ready_valid_excluding(state: &ControlState, me: ThreadKey) -> usize {
         state.ready.valid_excluding(&me)
     }
 
@@ -5705,7 +5702,7 @@ impl Control {
     /// holder's `maybe_quit` drains the press, keyboard.c:3836). A parked
     /// owner (`Mutex`, `Condition`, `Join`, `ParallelSelect`, `Native`,
     /// `HostRequest`) is not: it polls nothing until woken.
-    pub(crate) fn first_runnable_excluding_offered(
+    pub(super) fn first_runnable_excluding_offered(
         state: &ControlState,
         me: ThreadKey,
         offered: &[ThreadKey],
@@ -5721,7 +5718,7 @@ impl Control {
             .map(|(key, _)| *key)
     }
 
-    pub(crate) fn first_runnable_excluding(
+    pub(super) fn first_runnable_excluding(
         state: &ControlState,
         me: ThreadKey,
     ) -> Option<ThreadKey> {
@@ -6123,7 +6120,7 @@ impl Control {
 
     /// Returns `true` if waking `key` in an open era transitioned `GroupTurn`
     /// from `Idle -> Requested` (so the caller should notify waiters/select).
-    pub(crate) fn wake_locked(state: &mut ControlState, key: ThreadKey) -> bool {
+    pub(super) fn wake_locked(state: &mut ControlState, key: ThreadKey) -> bool {
         match state.participants.get(&key) {
             Some(Participant::Parallel(parallel)) => match state.waits.get(&key) {
                 Some(Wait::Join(_) | Wait::Mutex(_) | Wait::Condition(_)) => {
@@ -6193,7 +6190,7 @@ impl Control {
 
     /// Whether any registered parallel owner is currently parked in
     /// `Wait::ParallelSelect`.
-    pub(crate) fn has_parallel_select_locked(state: &ControlState) -> bool {
+    pub(super) fn has_parallel_select_locked(state: &ControlState) -> bool {
         state.participants.iter().any(|(key, participant)| {
             participant.is_parallel()
                 && matches!(state.waits.get(key), Some(Wait::ParallelSelect { .. }))
@@ -6202,7 +6199,7 @@ impl Control {
 
     /// Earliest deadline among registered parallel owners parked in
     /// `Wait::ParallelSelect`, if any.
-    pub(crate) fn earliest_parallel_select_locked(state: &ControlState) -> Option<Instant> {
+    pub(super) fn earliest_parallel_select_locked(state: &ControlState) -> Option<Instant> {
         state
             .participants
             .iter()
@@ -6278,7 +6275,7 @@ impl Control {
     /// expired set comes out in exactly the order the independent per-thread
     /// timers would have produced; simultaneous deadlines keep `ThreadKey`
     /// order (the b262 pin).
-    pub(crate) fn expire_deadlines(state: &mut ControlState, now: Instant) {
+    pub(super) fn expire_deadlines(state: &mut ControlState, now: Instant) {
         while let Some(deadline) = state.waits.select_index.keys().next().copied() {
             if deadline.wait_end > now {
                 break;
@@ -6305,7 +6302,7 @@ impl Control {
     /// withhold their level-triggered read interest on the OS poller outside
     /// `Control.state` (Ruling 2: zero idle-scheduler busy-spin).
     #[must_use = "returned (pid, seq) pairs must be applied via withhold_processes_on_select outside Control.state"]
-    pub(crate) fn wake_selects_for_activity(
+    pub(super) fn wake_selects_for_activity(
         state: &mut ControlState,
         now: Instant,
         activity: &super::super::green_select::SelectWakeActivity,
@@ -6443,19 +6440,19 @@ impl Control {
     /// Expires deadlines and wakes Baton `Wait::Select` keys; never broadcasts
     /// to parked `Wait::ParallelSelect` owners.
     #[cfg_attr(not(test), allow(dead_code))]
-    pub(crate) fn wake_selects(state: &mut ControlState) {
+    pub(super) fn wake_selects(state: &mut ControlState) {
         Self::wake_selects_at(state, Instant::now());
     }
 
     #[cfg_attr(not(test), allow(dead_code))]
-    pub(crate) fn wake_selects_at(state: &mut ControlState, now: Instant) {
+    pub(super) fn wake_selects_at(state: &mut ControlState, now: Instant) {
         Self::expire_deadlines(state, now);
         while let Some(key) = state.waits.select_keys.first().copied() {
             Self::wake_locked(state, key);
         }
     }
 
-    pub(crate) fn pick_acquire(state: &mut ControlState) -> Option<NativeTurn> {
+    fn pick_acquire(state: &mut ControlState) -> Option<NativeTurn> {
         while let Some(acquire) = state.pending_acquires.pop_front() {
             match acquire {
                 NativeAcquire::Pump => {
@@ -6541,7 +6538,7 @@ impl Control {
         })
     }
 
-    pub(crate) fn pick_reserved_service(state: &mut ControlState) -> Option<NativeTurn> {
+    fn pick_reserved_service(state: &mut ControlState) -> Option<NativeTurn> {
         Self::pick_reserved_service_with_filter(state, Self::main_job_dispatch_eligible(state))
     }
 
@@ -6644,7 +6641,7 @@ impl Control {
         Self::pick_acquire(state).or_else(|| Self::pick_reserved_native_service(state))
     }
 
-    pub(crate) fn continuation_progress(
+    fn continuation_progress(
         waits: &BTreeMap<ThreadKey, Wait>,
         metadata: &ServiceMetadata,
     ) -> ContinuationProgress {
@@ -6677,7 +6674,7 @@ impl Control {
         }
     }
 
-    pub(crate) fn pending_native(state: &ControlState) -> NativeWork {
+    pub(super) fn pending_native(state: &ControlState) -> NativeWork {
         if state.services.values().any(|metadata| {
             matches!(
                 metadata.phase,
@@ -6700,7 +6697,7 @@ impl Control {
             .any(|metadata| metadata.phase == ServicePhase::ModalRealWait)
     }
 
-    pub(crate) fn pick_queued_service(state: &mut ControlState) -> Option<NativeTurn> {
+    fn pick_queued_service(state: &mut ControlState) -> Option<NativeTurn> {
         if state.physical.get(&ThreadKey::Main) != Some(&OwnerLocation::Receiving) {
             return None;
         }
@@ -6708,7 +6705,7 @@ impl Control {
     }
 
     /// Native acquire/service turns never complete main's semantic Wait.
-    pub(crate) fn pick_service(state: &mut ControlState) -> Option<NativeTurn> {
+    pub(super) fn pick_service(state: &mut ControlState) -> Option<NativeTurn> {
         if let Some(turn) = Self::pick_queued_service(state) {
             return Some(turn);
         }
@@ -6726,7 +6723,7 @@ impl Control {
     }
 
     #[inline(always)]
-    pub(crate) fn queued_native_work(state: &ControlState) -> NativeWork {
+    pub(super) fn queued_native_work(state: &ControlState) -> NativeWork {
         // Fast path (Step 11 P3 M6 + Green20): inline the empty-queue check
         // and keep the non-empty scan out-of-line so empty unlocks/checks
         // never pay the slow-path prologue.
@@ -6770,7 +6767,7 @@ impl Control {
         }
     }
 
-    pub(crate) fn service_ready(state: &ControlState) -> bool {
+    pub(super) fn service_ready(state: &ControlState) -> bool {
         state.physical.get(&ThreadKey::Main) == Some(&OwnerLocation::Receiving)
             && Self::queued_native_work(state) == NativeWork::Ready
     }
@@ -6779,7 +6776,7 @@ impl Control {
         Self::queued_native_work(state)
     }
 
-    pub(crate) fn native_wake(turn: NativeTurn, baton: TurnRight) -> Wake {
+    fn native_wake(turn: NativeTurn, baton: TurnRight) -> Wake {
         match turn {
             NativeTurn::Service { key, tier } => Wake::ServiceTurn { key, tier, baton },
             NativeTurn::Continuation(key) => Wake::ContinuationTurn { key, baton },
@@ -6788,14 +6785,14 @@ impl Control {
         }
     }
 
-    pub(crate) fn wake_for(next: NextOwner, baton: TurnRight) -> (ThreadKey, Wake) {
+    pub(super) fn wake_for(next: NextOwner, baton: TurnRight) -> (ThreadKey, Wake) {
         match next {
             NextOwner::Resume(key) => (key, Wake::Resume(baton)),
             NextOwner::Native(turn) => (ThreadKey::Main, Self::native_wake(turn, baton)),
         }
     }
 
-    pub(crate) fn intercept_ready(state: &mut ControlState, me: ThreadKey) -> Option<NativeTurn> {
+    fn intercept_ready(state: &mut ControlState, me: ThreadKey) -> Option<NativeTurn> {
         if me == ThreadKey::Main {
             state.physical.insert(me, OwnerLocation::Receiving);
         }
@@ -6820,7 +6817,7 @@ impl Control {
     /// A Resume may already be in flight when main announces its native
     /// acquire. Run that service first, before restoring any Context/JIT state.
     /// The loop holds scheduler metadata only while forwarding the Baton.
-    pub(crate) fn intercept_acquire(
+    pub(super) fn intercept_acquire(
         &self,
         me: ThreadKey,
         mut wake: Wake,
@@ -7715,7 +7712,7 @@ impl Control {
     /// `target`. Returns `Err((wake, error))` without sending if the `Wake`
     /// carries the wrong `TurnRight` variant (e.g. `TurnRight::Solo` while an
     /// era is open).
-    pub(crate) fn try_send_wake(
+    pub(super) fn try_send_wake(
         &self,
         target: ThreadKey,
         wake: Wake,
@@ -7785,7 +7782,7 @@ impl Control {
         Ok(())
     }
 
-    pub(crate) fn send_wake(&self, target: ThreadKey, wake: Wake) {
+    pub(super) fn send_wake(&self, target: ThreadKey, wake: Wake) {
         if let Err((_wake, error)) = self.try_send_wake(target, wake) {
             debug_assert!(
                 false,
@@ -7802,7 +7799,7 @@ impl Control {
 
     /// Choose an owner, blocking only while every owner is parked. The
     /// Baton stays local and no World cell is read during this OS wait.
-    pub(crate) fn pick_next(&self) -> PickNext {
+    pub(super) fn pick_next(&self) -> PickNext {
         loop {
             // Register BEFORE checking scheduler predicates. A transition
             // between this check and the OS block advances the same snapshot;
@@ -7902,7 +7899,7 @@ impl Control {
     /// `set_wait` moves KEY's wait and every wait-derived index together. A
     /// transition away from `Runnable` also makes KEY's queued turn stale;
     /// a later `Runnable` transition queues a fresh turn via `enqueue_ready`.
-    pub(crate) fn set_wait(state: &mut ControlState, key: ThreadKey, wait: Wait) {
+    pub(super) fn set_wait(state: &mut ControlState, key: ThreadKey, wait: Wait) {
         state.waits.insert(key, wait);
         if !matches!(wait, Wait::Runnable) {
             state.ready.invalidate(key);
@@ -7920,7 +7917,7 @@ impl Control {
     /// counts, the sender and the physical location together. Before discarding
     /// an observed exit, retain in-flight continuation authority in its service
     /// record. Arbitrary absence cannot authorize native cleanup.
-    pub(crate) fn remove_key<'a>(
+    pub(super) fn remove_key<'a>(
         &self,
         state: &mut ControlStateGuard<'a>,
         key: ThreadKey,
@@ -7975,7 +7972,7 @@ impl Control {
 
     /// Queue KEY's ready turn at the back if it has none. The caller already
     /// made KEY `Runnable` through [`Self::set_wait`].
-    pub(crate) fn enqueue_ready(state: &mut ControlState, key: ThreadKey) {
+    pub(super) fn enqueue_ready(state: &mut ControlState, key: ThreadKey) {
         debug_assert!(
             !state
                 .participants
@@ -7989,7 +7986,7 @@ impl Control {
 
     /// Queue KEY's ready turn at the front if it has none (the native
     /// interception requeue preserves the turn it is about to use).
-    pub(crate) fn enqueue_ready_front(state: &mut ControlState, key: ThreadKey) {
+    pub(super) fn enqueue_ready_front(state: &mut ControlState, key: ThreadKey) {
         debug_assert!(
             !state
                 .participants
@@ -8001,10 +7998,7 @@ impl Control {
         Self::check_invariants(state);
     }
 
-    pub(crate) fn pop_ready(
-        state: &mut ControlState,
-        selection: ReadySelection,
-    ) -> Option<ThreadKey> {
+    fn pop_ready(state: &mut ControlState, selection: ReadySelection) -> Option<ThreadKey> {
         match selection {
             ReadySelection::NativeMainAcquire => return state.ready.pop_main(),
             ReadySelection::NextEligible => {}
@@ -8024,7 +8018,7 @@ impl Control {
 
     /// Whether main's ordinary ready turn is ineligible: its physical wait
     /// owns the Baton until native completion.
-    pub(crate) fn main_excluded(state: &ControlState) -> bool {
+    pub(super) fn main_excluded(state: &ControlState) -> bool {
         matches!(
             state.physical.get(&ThreadKey::Main),
             Some(
@@ -8037,13 +8031,13 @@ impl Control {
 
     /// The next thread to hold the Baton, if any can run; with no ready
     /// thread but one waiting for a deadline, the earliest deadline.
-    pub(crate) fn pick(state: &mut ControlState) -> Option<(ThreadKey, Option<Instant>)> {
+    pub(super) fn pick(state: &mut ControlState) -> Option<(ThreadKey, Option<Instant>)> {
         Self::pick_at(state, Instant::now())
     }
 
     /// `pick` at an explicit clock instant (the differential harness drives
     /// the same instants through both the reference scans and this code).
-    pub(crate) fn pick_at(
+    pub(super) fn pick_at(
         state: &mut ControlState,
         now: Instant,
     ) -> Option<(ThreadKey, Option<Instant>)> {
@@ -8064,7 +8058,7 @@ impl Control {
     /// Debug per-transition contract: the same predicate the release deadlock
     /// verdict runs, so both builds agree on what an inconsistent index is.
     #[cfg(debug_assertions)]
-    pub(crate) fn check_invariants(state: &ControlState) {
+    pub(super) fn check_invariants(state: &ControlState) {
         if let Err(error) = state.verify_invariants() {
             panic!("scheduler wait-index invariant violated: {error}");
         }
@@ -8082,7 +8076,9 @@ impl Control {
     #[cold]
     #[inline(never)]
     #[doc(hidden)]
-    pub fn verify_invariants(state: &ControlState) -> Result<(), SchedulerIndexInconsistency> {
+    pub(super) fn verify_invariants(
+        state: &ControlState,
+    ) -> Result<(), SchedulerIndexInconsistency> {
         state.verify_invariants()
     }
 
@@ -8166,7 +8162,7 @@ impl Control {
     /// Hand the Baton on from ME, which waits for WAIT, and block until it
     /// comes back. Returns it at once when ME is the next to run.
     #[doc(hidden)]
-    pub fn transfer(
+    pub(super) fn transfer(
         &self,
         me: ThreadKey,
         wait: Wait,
@@ -8292,7 +8288,7 @@ impl Control {
     ///   Main's loop never consumes would end every window. Owner tickets,
     ///   reserve grants and collections do not end it: with the group Idle
     ///   the keeper serves them without Main.
-    pub(crate) fn transfer_era_idle_window(
+    pub(super) fn transfer_era_idle_window(
         &self,
         me: ThreadKey,
         baton: TurnRight,

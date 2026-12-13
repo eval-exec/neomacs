@@ -1751,7 +1751,8 @@ impl Context {
     }
 
     #[doc(hidden)]
-    pub fn suspend_dynamic_bindings_for_thread_switch(
+    #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
+    pub(crate) fn suspend_dynamic_bindings_for_thread_switch(
         &mut self,
     ) -> Result<ThreadDynamicBindingToken, Flow> {
         let lexenv = std::mem::replace(&mut self.lexenv, Value::NIL);
@@ -1826,7 +1827,7 @@ impl Context {
     /// Removing a frame that sits below TOKEN's caller shifts that caller.
     /// TOKEN's index moves with it so the matching exit still pops the caller.
     #[doc(hidden)]
-    pub fn restore_sim_worker_bindings(
+    pub(crate) fn restore_sim_worker_bindings(
         &mut self,
         thread_id: u64,
         token: &mut ThreadDynamicBindingToken,
@@ -1861,7 +1862,8 @@ impl Context {
     }
 
     #[doc(hidden)]
-    pub fn resume_dynamic_bindings_for_thread_switch(
+    #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
+    pub(crate) fn resume_dynamic_bindings_for_thread_switch(
         &mut self,
         token: ThreadDynamicBindingToken,
     ) -> Result<(), Flow> {
@@ -1939,7 +1941,7 @@ impl Context {
     #[inline]
     #[deny(clippy::wildcard_enum_match_arm)]
     #[doc(hidden)]
-    pub fn next_popped_binding_policy(&self) -> PoppedBindingPolicy {
+    fn next_popped_binding_policy(&self) -> PoppedBindingPolicy {
         match self.specpdl.last() {
             Some(
                 SpecBinding::Let { sym_id, .. }
@@ -2014,7 +2016,7 @@ impl Context {
     // is empty for a let entry; do not look it up a second time on that path.
     #[inline(always)]
     #[doc(hidden)]
-    pub fn unbind_popped_binding(
+    fn unbind_popped_binding(
         &mut self,
         binding: SpecBinding,
         policy: PoppedBindingPolicy,
@@ -2274,7 +2276,7 @@ impl Context {
     /// no Lisp object allocation, callback or GC point occurs during restore.
     #[inline]
     #[doc(hidden)]
-    pub fn restore_excursion_in_current_buffer(
+    pub(super) fn restore_excursion_in_current_buffer(
         &mut self,
         marker: Value,
         saved_window: ExcursionWindow,
@@ -2314,13 +2316,13 @@ impl Context {
     /// policy so switching buffers cannot seed lazy runtime tables.
     #[inline]
     #[doc(hidden)]
-    pub fn restore_save_excursion(&mut self, marker: Value, saved_window: ExcursionWindow) {
+    pub(crate) fn restore_save_excursion(&mut self, marker: Value, saved_window: ExcursionWindow) {
         self.restore_save_excursion_with_policy(marker, saved_window, SavedBufferRestore::Runtime);
     }
 
     #[inline(always)]
     #[doc(hidden)]
-    pub fn restore_save_excursion_with_policy(
+    fn restore_save_excursion_with_policy(
         &mut self,
         marker: Value,
         saved_window: ExcursionWindow,

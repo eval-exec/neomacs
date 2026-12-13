@@ -409,7 +409,7 @@ impl OwnerSlab {
     /// The slot of the variable INDEX names on CHANNEL.
     #[inline]
     #[doc(hidden)]
-    pub fn slot(&self, index: TlsIndex, channel: Channel) -> SlotState {
+    pub(crate) fn slot(&self, index: TlsIndex, channel: Channel) -> SlotState {
         match channel {
             Channel::Default => {
                 let slot = index.slot();
@@ -428,7 +428,7 @@ impl OwnerSlab {
     /// Replace the slot of INDEX on CHANNEL, noting the value it held.
     #[inline]
     #[doc(hidden)]
-    pub fn set_slot(&mut self, index: TlsIndex, channel: Channel, state: SlotState) {
+    pub(crate) fn set_slot(&mut self, index: TlsIndex, channel: Channel, state: SlotState) {
         let old = match channel {
             Channel::Default => {
                 let slot = index.slot();
@@ -697,7 +697,7 @@ impl OwnerSlab {
     /// The live record ID names, if any.
     #[inline]
     #[doc(hidden)]
-    pub fn record(&self, id: OwnerRecordId) -> Option<&OwnerBindingRecord> {
+    pub(crate) fn record(&self, id: OwnerRecordId) -> Option<&OwnerBindingRecord> {
         self.records
             .get(id.position())?
             .as_ref()

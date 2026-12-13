@@ -4754,6 +4754,7 @@ pub struct SyntaxPropRange<'a> {
 /// without moving any tick. The parse cache keeps each cons's car and cdr as
 /// read and compares them before reusing a state that read it.
 #[derive(Debug, Default)]
+#[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(super) struct DescriptorLog {
     /// Distinct descriptor conses, each with the first position it was read
     /// at.

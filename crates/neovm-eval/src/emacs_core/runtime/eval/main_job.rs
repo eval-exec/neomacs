@@ -318,7 +318,7 @@ fn perform_test_probe(
         }
         MainJobTestProbe::ProbeForeignKeyRegistration { foreign_key } => {
             let foreign_refused = ctx
-                .register_main_job_result(foreign_key, &[Value::T])
+                .register_main_job_result(foreign_key.into_key(), &[Value::T])
                 .is_err();
             MainJobTestReply::ForeignKeyRegistrationProbed { foreign_refused }
         }

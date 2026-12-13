@@ -6,7 +6,8 @@ use neovm_value::intern::{SymId, intern};
 use neovm_value::value::ValueKind;
 use neovm_value::value::*;
 
-pub(crate) trait HookRuntime {
+#[doc(hidden)]
+pub trait HookRuntime {
     fn hook_context(&self) -> &Context;
     fn hook_context_mut(&mut self) -> &mut Context;
     fn call_hook_callable(
@@ -184,7 +185,8 @@ fn run_hooks_disabled<R: HookRuntime>(runtime: &R) -> bool {
 /// [`with_hook_walk`], so a caller cannot store the token and use it for
 /// a later walk. Crate-private: a cross-crate walker uses
 /// [`with_live_hook_walk`] and keeps its own iteration.
-pub(crate) struct HookWalkAuthorization<'walk> {
+#[doc(hidden)]
+pub struct HookWalkAuthorization<'walk> {
     _scope: &'walk WalkScope,
 }
 

@@ -135,7 +135,7 @@ impl Worker {
     }
 
     #[doc(hidden)]
-    pub fn send_command(&self, command: Command) -> Result<(), ErrorDetail> {
+    fn send_command(&self, command: Command) -> Result<(), ErrorDetail> {
         self.commands
             .send(command)
             .map_err(|_| ErrorDetail::Message("inotify worker exited"))?;

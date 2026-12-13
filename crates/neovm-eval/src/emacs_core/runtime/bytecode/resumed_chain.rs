@@ -149,7 +149,7 @@ impl<'a> Vm<'a> {
     #[cold]
     #[inline(never)]
     #[doc(hidden)]
-    pub fn run_resumed_chain(
+    pub(crate) fn run_resumed_chain(
         &mut self,
         physical_code: &ByteCodeFunction,
         physical: ChainFrame<'_>,
@@ -192,7 +192,7 @@ impl<'a> Vm<'a> {
     #[cold]
     #[inline(never)]
     #[doc(hidden)]
-    pub fn run_resumed_chain_in_place(
+    pub(crate) fn run_resumed_chain_in_place(
         &mut self,
         physical_code: &ByteCodeFunction,
         physical: ChainFrame<'_>,
@@ -229,7 +229,7 @@ impl<'a> Vm<'a> {
     #[cold]
     #[inline(never)]
     #[doc(hidden)]
-    pub fn resume_inner_chain(
+    fn resume_inner_chain(
         &mut self,
         physical_code: &ByteCodeFunction,
         physical: &ChainFrame<'_>,
@@ -406,7 +406,7 @@ impl<'a> Vm<'a> {
     /// frame. Returns each frame's code, physical first.
     #[cold]
     #[doc(hidden)]
-    pub fn validate_chain<'c>(
+    pub(crate) fn validate_chain<'c>(
         physical_code: &'c ByteCodeFunction,
         physical: &ChainFrame<'_>,
         inlined: &[InlinedChainFrame<'_>],
@@ -484,7 +484,7 @@ impl<'a> Vm<'a> {
     #[cold]
     #[inline(never)]
     #[doc(hidden)]
-    pub fn run_chain_frame(
+    fn run_chain_frame(
         &mut self,
         code: &ByteCodeFunction,
         frame: &ChainFrame<'_>,

@@ -24,7 +24,7 @@ impl Ledger {
 /// Caller-supplied World root walk. The value crate does not name `Baton`.
 /// The bound is higher-ranked so a `Copy` fn item (the eval baton walker)
 /// satisfies it at the core call site.
-pub(super) trait WorldRoots<K>:
+pub(crate) trait WorldRoots<K>:
     Copy
     + for<'k, 's, 'e, 'o> Fn(
         &'k K,

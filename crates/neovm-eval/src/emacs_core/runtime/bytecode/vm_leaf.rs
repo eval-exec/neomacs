@@ -155,7 +155,7 @@ impl Vm<'_> {
     /// `bc_buf[args_start..args_start + nargs]` is in range. An empty
     /// span (`nargs == 0`) requires `args_start <= bc_buf.len()` and no
     /// overflow. The caller staged that span.
-    pub unsafe fn call_builtin_leaf_from_stack_args(
+    pub(crate) unsafe fn call_builtin_leaf_from_stack_args(
         ctx: &mut crate::emacs_core::eval::Context,
         func_val: Value,
         args_start: usize,
@@ -218,7 +218,7 @@ impl Vm<'_> {
     /// `bc_buf[args_start..args_start + nargs]` is in range. An empty
     /// span (`nargs == 0`) requires `args_start <= bc_buf.len()` and no
     /// overflow. The caller staged that span.
-    pub unsafe fn leaf_declined(
+    pub(crate) unsafe fn leaf_declined(
         ctx: &mut crate::emacs_core::eval::Context,
         func_val: Value,
         args_start: usize,

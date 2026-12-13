@@ -38,6 +38,7 @@ impl Drop for ModeLineDisplayScope {
 /// The scope owns the shared state across callbacks; this handle cannot outlive
 /// that scope and copies the live authority rather than an ordinal snapshot.
 #[derive(Clone, Copy, Debug)]
+#[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
 pub(super) struct ModeLineStringTarget<'scope>(&'scope ModeLineOutputOwner);
 
 static_assertions::assert_not_impl_any!(ModeLineStringTarget<'static>: Send, Sync);

@@ -243,8 +243,7 @@ impl<'heap, K: EraKeeper> ProofEra<'heap, K> {
         .map(|(core, witness)| Self { core, witness })
     }
 
-    #[doc(hidden)]
-    pub fn registry(&self) -> &Registry {
+    pub(super) fn registry(&self) -> &Registry {
         self.core.registry()
     }
 

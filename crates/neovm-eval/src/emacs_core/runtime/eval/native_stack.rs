@@ -301,7 +301,7 @@ impl Context {
     /// The adaptive probe state [`maybe_grow_tracking_jit_limit`] measures
     /// the inter-probe stack consumption into (see [`NativeStackProbe`]).
     #[doc(hidden)]
-    pub fn native_stack_probe_mut(&mut self) -> &mut NativeStackProbe {
+    pub(crate) fn native_stack_probe_mut(&mut self) -> &mut NativeStackProbe {
         &mut self.native_stack_probe
     }
 }

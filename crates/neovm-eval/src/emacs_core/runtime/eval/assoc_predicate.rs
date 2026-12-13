@@ -90,7 +90,10 @@ impl Context {
     /// including deferred errors when no cons entry is visited. Resolution
     /// itself never executes Lisp.
     #[doc(hidden)]
-    pub fn resolve_assoc_predicate(&self, designator: Value) -> Option<ResolvedAssocPredicate> {
+    pub(crate) fn resolve_assoc_predicate(
+        &self,
+        designator: Value,
+    ) -> Option<ResolvedAssocPredicate> {
         let symbol_mode = self.symbol_mode();
         if self.compiler_function_overrides_active() {
             return None;
@@ -148,7 +151,7 @@ impl Context {
     /// Text properties and symbols-with-pos use the ordinary primitive body.
     #[inline]
     #[doc(hidden)]
-    pub fn apply2_assoc_predicate(
+    pub(crate) fn apply2_assoc_predicate(
         &mut self,
         designator: Value,
         predicate: &ResolvedAssocPredicate,

@@ -39,7 +39,11 @@ impl Context {
 
     #[inline(always)]
     #[doc(hidden)]
-    pub fn pop_let_default_cached_compiled(&mut self, id: SymId, old: SavedBindingValue) -> bool {
+    pub(crate) fn pop_let_default_cached_compiled(
+        &mut self,
+        id: SymId,
+        old: SavedBindingValue,
+    ) -> bool {
         self.pop_let_default_cached(id, old)
     }
 

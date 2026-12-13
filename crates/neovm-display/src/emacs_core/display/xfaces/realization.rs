@@ -9,8 +9,10 @@ use neovm_value::error::Flow;
 use neovm_value::gc_trace::GcTrace;
 use strum::IntoEnumIterator;
 
-use crate::face::realization::FrameFaceRealizationCacheExt;
 pub(crate) use crate::face::realization::{BasicFace, FaceChangeScope};
+use crate::face::realization::{
+    FrameFaceRealizationCacheExt, FrameFaceRealizationCacheInternalExt,
+};
 
 /// Consumed authority for the two recorded same-epoch definition installers.
 ///
@@ -395,8 +397,6 @@ enum RealizationLookup {
 pub trait XfacesRealizationContextExt {
     fn frame_is_tty_face_target(&self, frame: FrameId) -> bool;
 
-    fn frame_face_class(&self, frame: FrameId) -> Option<crate::face::realization::FrameFaceClass>;
-
     fn initialize_display_faces_for_frame(&mut self, frame: FrameId);
 
     fn display_face_source_table_is_current(
@@ -429,7 +429,13 @@ pub trait XfacesRealizationContextExt {
     ) -> Option<(Face, Face)>;
 
     fn realize_display_face_for_frame(&mut self, frame: FrameId, attributes: &Face) -> Face;
+}
 
+pub(crate) trait XfacesRealizationInternalExt {
+    fn frame_face_class(&self, frame: FrameId) -> Option<crate::face::realization::FrameFaceClass>;
+}
+
+trait XfacesRealizationPrivateExt {
     fn realize_display_face_with_lookup(
         &mut self,
         frame: FrameId,
@@ -445,18 +451,6 @@ impl XfacesRealizationContextExt for neovm_eval::emacs_core::eval::Context {
         self.frame_manager()
             .get(frame)
             .is_some_and(crate::face::realization::frame_is_tty_target)
-    }
-
-    /// GNU's frame output class for the face subsystem (frame.h:932-933).
-    ///
-    /// The default-face global merge takes a different path per class: termcap
-    /// frames refresh their realized cache, window-system frames publish the
-    /// global string colors to the frame parameters, and initial/batch frames
-    /// do neither.
-    fn frame_face_class(&self, frame: FrameId) -> Option<crate::face::realization::FrameFaceClass> {
-        self.frame_manager()
-            .get(frame)
-            .and_then(crate::face::realization::frame_face_class)
     }
 
     /// Initialize the frame cache and basic faces at the creation boundary.
@@ -582,7 +576,23 @@ impl XfacesRealizationContextExt for neovm_eval::emacs_core::eval::Context {
             }
         }
     }
+}
 
+impl XfacesRealizationInternalExt for neovm_eval::emacs_core::eval::Context {
+    /// GNU's frame output class for the face subsystem (frame.h:932-933).
+    ///
+    /// The default-face global merge takes a different path per class: termcap
+    /// frames refresh their realized cache, window-system frames publish the
+    /// global string colors to the frame parameters, and initial/batch frames
+    /// do neither.
+    fn frame_face_class(&self, frame: FrameId) -> Option<crate::face::realization::FrameFaceClass> {
+        self.frame_manager()
+            .get(frame)
+            .and_then(crate::face::realization::frame_face_class)
+    }
+}
+
+impl XfacesRealizationPrivateExt for neovm_eval::emacs_core::eval::Context {
     fn realize_display_face_with_lookup(
         &mut self,
         frame: FrameId,

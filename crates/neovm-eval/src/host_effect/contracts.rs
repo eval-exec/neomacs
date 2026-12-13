@@ -160,8 +160,7 @@ impl<K: RegisteredRecord> RegisteredRootRef<'_, K> {
         }
     }
 
-    #[doc(hidden)]
-    pub fn matches(&self, key: HostRequestKey) -> bool {
+    pub(crate) fn matches(&self, key: HostRequestKey) -> bool {
         self.binding.session == key.session
             && self.binding.request == key.request
             && self.binding.generation == key.generation
@@ -1263,6 +1262,23 @@ pub enum OpenTtyMainJobOutcome {
     ExistingTerminal { terminal_id: u64 },
 }
 
+/// Opaque test-only wrapper around a crate-private [`HostRequestKey`] so
+/// [`MainJobTestProbe`] does not leak `HostRequestKey` into the public surface.
+#[cfg(any(test, feature = "test-support"))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProbeForeignKey(HostRequestKey);
+
+#[cfg(any(test, feature = "test-support"))]
+impl ProbeForeignKey {
+    pub(crate) const fn new(key: HostRequestKey) -> Self {
+        Self(key)
+    }
+
+    pub(crate) const fn into_key(self) -> HostRequestKey {
+        self.0
+    }
+}
+
 /// Test-only probe requests for S3b.3 Step 1 mechanism verification.
 #[cfg(any(test, feature = "test-support"))]
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1290,7 +1306,7 @@ pub enum MainJobTestProbe {
     ProbeWorldSeatRefusals,
     /// Attempt `Context::register_main_job_result` against another owner's live
     /// `Published` host record key while this `MainJob` is active (F7).
-    ProbeForeignKeyRegistration { foreign_key: HostRequestKey },
+    ProbeForeignKeyRegistration { foreign_key: ProbeForeignKey },
     /// Pin main's `ReturnMainJob` re-park (`finish_retained_parked_roots`) so
     /// `green_park_impl` hits `abort_main_job_repark!` cleanly (F6 / N1).
     FailRepark,

@@ -88,7 +88,7 @@ impl ConditionSnapshotTable {
     }
 }
 
-struct ConditionPayload {
+pub(crate) struct ConditionPayload {
     table: Box<ConditionSnapshotTable>,
 }
 

@@ -72,7 +72,7 @@ impl ConsStoreProbeOrder {
     }
 
     #[doc(hidden)]
-    pub fn probes(self) -> [ConsStoreProbe; 2] {
+    fn probes(self) -> [ConsStoreProbe; 2] {
         match self {
             Self::RangeFirst => [ConsStoreProbe::Range, ConsStoreProbe::Exact],
             Self::ExactFirst => [ConsStoreProbe::Exact, ConsStoreProbe::Range],

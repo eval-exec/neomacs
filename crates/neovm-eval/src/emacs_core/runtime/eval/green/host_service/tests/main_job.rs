@@ -454,7 +454,9 @@ fn subr_main_job_probe_foreign_key(ctx: &mut Context) -> EvalResult {
         .unwrap()
         .expect("F7_FOREIGN_KEY must be set before calling main-job-probe-foreign-key");
     let result = ctx.green_main_job_with(
-        MainJobRequest::TestProbe(MainJobTestProbe::ProbeForeignKeyRegistration { foreign_key }),
+        MainJobRequest::TestProbe(MainJobTestProbe::ProbeForeignKeyRegistration {
+            foreign_key: crate::host_effect::contracts::ProbeForeignKey::new(foreign_key),
+        }),
         |_reader, reply| match reply {
             MainJobReply::TestProbe(MainJobTestReply::ForeignKeyRegistrationProbed {
                 foreign_refused,
@@ -2711,7 +2713,9 @@ fn subr_p4_probe_foreign_parallel_key(c: &mut Context) -> EvalResult {
         .unwrap()
         .expect("P4_F7_FOREIGN_KEY initialized");
     c.green_main_job_with(
-        MainJobRequest::TestProbe(MainJobTestProbe::ProbeForeignKeyRegistration { foreign_key }),
+        MainJobRequest::TestProbe(MainJobTestProbe::ProbeForeignKeyRegistration {
+            foreign_key: crate::host_effect::contracts::ProbeForeignKey::new(foreign_key),
+        }),
         |_reader, reply| match reply {
             MainJobReply::TestProbe(MainJobTestReply::ForeignKeyRegistrationProbed {
                 foreign_refused,

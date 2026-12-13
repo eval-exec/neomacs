@@ -301,7 +301,7 @@ impl LeafSpec {
     /// A leaf is never MAY_GC, MAY_REENTER, MAY_DEOPT or WRITE_BINDINGS:
     /// checked here at compile time (declarations are consts).
     #[doc(hidden)]
-    pub const fn new(
+    pub(crate) const fn new(
         id: LeafId,
         name: &'static str,
         entry: LeafEntry,

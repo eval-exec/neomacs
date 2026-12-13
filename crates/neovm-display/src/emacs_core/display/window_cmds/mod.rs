@@ -9504,7 +9504,7 @@ fn creation_metrics(
         .unwrap_or_else(|| current_gui_frame_metrics_in_state(frames))
 }
 
-pub(crate) fn x_create_frame_impl_prepared(
+fn x_create_frame_impl_prepared(
     frames: &mut FrameManager,
     buffers: &mut neovm_edit::buffer::BufferManagerMut<'_>,
     mut host: CreationHost<'_>,

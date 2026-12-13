@@ -461,7 +461,10 @@ impl Context {
     }
 
     #[doc(hidden)]
-    pub fn install_pdump_image(&mut self, image: super::super::pdump::mmap_image::LoadedMmapImage) {
+    pub(crate) fn install_pdump_image(
+        &mut self,
+        image: super::super::pdump::mmap_image::LoadedMmapImage,
+    ) {
         // Leak: see the field doc — global interner aliases and mapped heap
         // objects reference the image for the remainder of the process.
         self.pdump_image = Some(&*Box::leak(Box::new(image)));

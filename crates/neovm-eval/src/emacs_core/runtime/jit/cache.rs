@@ -48,7 +48,7 @@ pub(crate) mod source_detachment;
 
 /// Why a body is interpreted for now although it is hot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum DeferReason {
+pub(crate) enum DeferReason {
     /// The profitability gate refused the body; its runtime carries the heat
     /// at which the compile is retried with the gate bypassed.
     NotProfitable,
@@ -69,7 +69,7 @@ enum DeferReason {
 }
 
 /// One thread's knowledge of a function's compiled state.
-enum CacheEntry {
+pub(crate) enum CacheEntry {
     /// Native code, ready to run. `Rc` so execution can happen *outside* the
     /// cache borrow — compiled code can `Call` back into elisp, and a hot callee
     /// re-enters this cache (a nested `borrow_mut` would panic).
@@ -94,7 +94,7 @@ enum CacheEntry {
 /// A pending upgrade owned by one mutator. Boxing the pair keeps ordinary
 /// dense-cache slots at two words; only the job's atomic backend cell is shared.
 /// Both leaves stay rooted, and dropping the job still cancels its backend.
-struct PendingUpgrade {
+pub(crate) struct PendingUpgrade {
     old: Rc<CompiledLeaf>,
     job: Box<super::bg::PendingJob>,
 }
@@ -148,7 +148,7 @@ pub struct DenseCache {
 
 impl DenseCache {
     #[doc(hidden)]
-    pub fn get(&self, id: u64) -> Option<&CacheEntry> {
+    pub(crate) fn get(&self, id: u64) -> Option<&CacheEntry> {
         self.slots.get(id as usize).and_then(|s| s.as_ref())
     }
 
@@ -183,7 +183,7 @@ impl DenseCache {
     /// leaf-slot epoch bump: the caller disarms the one leaf slot that can
     /// hold this source's leaf (`RuntimeState::disarm_leaf_slot`).
     #[doc(hidden)]
-    pub fn retire_and_replace(&mut self, id: u64, next: Option<CacheEntry>) {
+    pub(crate) fn retire_and_replace(&mut self, id: u64, next: Option<CacheEntry>) {
         let Some(slot) = self.slots.get_mut(id as usize) else {
             return;
         };
@@ -204,7 +204,7 @@ impl DenseCache {
     }
 
     #[doc(hidden)]
-    pub fn insert(&mut self, id: u64, entry: CacheEntry) {
+    pub(crate) fn insert(&mut self, id: u64, entry: CacheEntry) {
         record_compiled_heap();
         let idx = id as usize;
         if self.slots.len() <= idx {
@@ -230,7 +230,7 @@ impl DenseCache {
     /// Take `id`'s entry out, leaving the slot empty (no retire: the caller
     /// owns what it took).
     #[doc(hidden)]
-    pub fn take(&mut self, id: u64) -> Option<CacheEntry> {
+    pub(crate) fn take(&mut self, id: u64) -> Option<CacheEntry> {
         self.slots.get_mut(id as usize).and_then(Option::take)
     }
 
@@ -240,7 +240,7 @@ impl DenseCache {
     /// while the caller already holds the mut borrow. `f` must not insert
     /// `id`; the slot is still empty when `f` runs.
     #[doc(hidden)]
-    pub fn get_or_insert_with(
+    pub(crate) fn get_or_insert_with(
         &mut self,
         id: u64,
         f: impl FnOnce(&mut Self) -> CacheEntry,
@@ -264,7 +264,7 @@ impl DenseCache {
 
     /// Occupied entries (id, entry) — skips empty slots.
     #[doc(hidden)]
-    pub fn iter(&self) -> impl Iterator<Item = (u64, &CacheEntry)> {
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (u64, &CacheEntry)> {
         self.slots
             .iter()
             .enumerate()
@@ -272,7 +272,7 @@ impl DenseCache {
     }
 
     #[doc(hidden)]
-    pub fn values(&self) -> impl Iterator<Item = &CacheEntry> {
+    pub(crate) fn values(&self) -> impl Iterator<Item = &CacheEntry> {
         self.slots.iter().filter_map(|s| s.as_ref())
     }
 

@@ -608,7 +608,8 @@ impl EchoAreaMessageText {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-struct RedisplaySignature {
+#[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
+pub(crate) struct RedisplaySignature {
     fontset_generation: u64,
     compositor_scrolling_enabled: bool,
     compositor_pixel_scroll: bool,
@@ -792,7 +793,8 @@ struct RedisplayWindowSignature {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-struct RedisplayBufferSignature {
+#[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
+pub(crate) struct RedisplayBufferSignature {
     layout: crate::emacs_core::eval::data::layout_input::BufferLayoutInputState,
     display_vars: crate::emacs_core::eval::data::layout_input::SkipDisplayVarFingerprint,
     save_modified_tick: i64,
@@ -1305,7 +1307,8 @@ struct ExecutingKbdMacroRuntimeScope {
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) struct SavedBindingValue(Value);
+#[doc(hidden)]
+pub struct SavedBindingValue(Value);
 
 impl SavedBindingValue {
     #[inline]
@@ -1349,7 +1352,8 @@ impl SavedBindingValue {
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) struct SavedBufferId(Option<std::num::NonZeroU64>);
+#[doc(hidden)]
+pub struct SavedBufferId(Option<std::num::NonZeroU64>);
 
 impl SavedBufferId {
     #[inline]
@@ -1376,7 +1380,8 @@ impl SavedBufferId {
 /// (`jit_layout.rs` `ENTRY_WORDS`) is unchanged.
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct ExcursionWindow(u64);
+#[doc(hidden)]
+pub struct ExcursionWindow(u64);
 
 impl ExcursionWindow {
     /// GNU's `Qnil`: no window was recorded at capture time.
@@ -1576,7 +1581,8 @@ pub enum SpecBinding {
 /// [`SpecBinding::save_restriction`] while retaining exhaustive typed unwind
 /// handling.
 #[derive(Clone, Debug)]
-pub(crate) struct SavedRestrictionUnwind(Box<neovm_edit::buffer::SavedRestrictionState>);
+#[doc(hidden)]
+pub struct SavedRestrictionUnwind(Box<neovm_edit::buffer::SavedRestrictionState>);
 
 impl SavedRestrictionUnwind {
     #[doc(hidden)]
@@ -1827,6 +1833,7 @@ impl BytecodeBacktraceSpan {
 /// Decoded view of the one-word backtrace argument descriptor.
 #[derive(Clone, Copy, Debug)]
 #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
+#[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
 pub(crate) enum BacktraceArgsView {
     Unevalled(Value),
     Evaluated0,
@@ -1846,7 +1853,8 @@ pub(crate) enum BacktraceArgsView {
 #[repr(transparent)]
 #[derive(Clone, Copy)]
 #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
-pub(crate) struct BacktraceArgs(usize);
+#[doc(hidden)]
+pub struct BacktraceArgs(usize);
 
 impl BacktraceArgs {
     #[doc(hidden)]
@@ -1937,7 +1945,7 @@ impl BacktraceArgs {
 
     #[inline(always)]
     #[doc(hidden)]
-    pub fn evaluated_bc_stack(span: BytecodeBacktraceSpan) -> Self {
+    pub(crate) fn evaluated_bc_stack(span: BytecodeBacktraceSpan) -> Self {
         Self::descriptor(Self::BYTECODE_STACK_KIND, span.0)
     }
 
@@ -1951,7 +1959,8 @@ impl BacktraceArgs {
 
     #[inline]
     #[doc(hidden)]
-    pub fn view(self) -> BacktraceArgsView {
+    #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
+    pub(crate) fn view(self) -> BacktraceArgsView {
         if self.0 & Self::TAG_MASK != Self::DESCRIPTOR_TAG {
             return BacktraceArgsView::Unevalled(unsafe {
                 /* SAFETY: real Value word */
@@ -1981,7 +1990,7 @@ impl BacktraceArgs {
     /// The operand-stack span of an EVALD frame whose arguments lie there.
     #[inline]
     #[doc(hidden)]
-    pub fn as_bc_stack_span(self) -> Option<BytecodeBacktraceSpan> {
+    pub(crate) fn as_bc_stack_span(self) -> Option<BytecodeBacktraceSpan> {
         let is_descriptor = self.0 & Self::TAG_MASK == Self::DESCRIPTOR_TAG;
         let kind = (self.0 >> Self::KIND_SHIFT) & Self::KIND_MASK;
         (is_descriptor && kind == Self::BYTECODE_STACK_KIND)
@@ -2031,6 +2040,7 @@ const _: () = {
 #[must_use = "a pushed bytecode backtrace frame must be consumed by a matching pop"]
 #[repr(transparent)]
 #[derive(Debug)]
+#[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
 #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
 pub(crate) struct BytecodeBacktraceFrame(usize);
 
@@ -2130,6 +2140,7 @@ const _: () =
 /// tripping `BytecodeBacktraceFrame`'s own `#[must_use]`.
 #[must_use = "a refused fast pop leaves the frame on the specpdl owing a debugger entry"]
 #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
+#[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
 pub(crate) enum FastBytecodePop {
     /// The frame is gone: GNU's `specpdl_ptr--`.
     Popped,
@@ -2159,6 +2170,7 @@ struct ThreadDynamicBindingState {
 
 #[derive(Debug)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
+#[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
 pub(crate) struct ThreadDynamicBindingToken {
     suspended_depth: usize,
 }
@@ -2247,6 +2259,7 @@ mod timer_timestamp;
 pub use timer_timestamp::GnuTimerTimestamp;
 
 #[derive(Clone, Debug)]
+#[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
 #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
 pub(crate) enum NamedCallTarget {
     Obarray(Value),
@@ -5326,6 +5339,7 @@ pub(crate) struct ActiveLambdaCallState {
 }
 
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
+#[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
 pub(crate) struct ActiveMacroExpansionScopeState {
     saved_specpdl_len: usize,
 }

@@ -361,7 +361,7 @@ impl Shim {
     /// `(params, returns a status/value word)`. The cold observation gate
     /// returns an I8 predicate; every other non-void result is I64.
     #[doc(hidden)]
-    pub fn shape(self) -> (&'static [P], bool) {
+    fn shape(self) -> (&'static [P], bool) {
         use P::{F64, I64, Ptr};
         match self {
             Shim::SqrtBindingValid => (&[Ptr, I64, I64, I64], true),

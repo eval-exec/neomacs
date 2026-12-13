@@ -181,7 +181,10 @@ impl SavedDocBlocks {
     /// holds it. GNU's saved-block rules are tolerant of unknown `^A` escapes;
     /// only a structurally malformed block is an error.
     #[doc(hidden)]
-    pub fn unquoted(&self, position: DocBytePosition) -> Option<Result<Vec<u8>, DocUnquoteError>> {
+    pub(crate) fn unquoted(
+        &self,
+        position: DocBytePosition,
+    ) -> Option<Result<Vec<u8>, DocUnquoteError>> {
         self.find(position).map(unquote_saved_doc_block)
     }
 }

@@ -54,7 +54,7 @@ pub(crate) struct ActivePrintBuffer {
 /// One saved accumulator state: `print_prepare`'s
 /// `make_string_from_bytes (buffer, pos, pos_byte)`.
 #[derive(Debug, Default)]
-struct PrintBufferSave {
+pub(crate) struct PrintBufferSave {
     /// Bytes `0..pos_byte` of the accumulator at save time.
     bytes: Vec<u8>,
     /// `SCHARS (saved)` -- the CHARACTER count at save time. `print_unwind`

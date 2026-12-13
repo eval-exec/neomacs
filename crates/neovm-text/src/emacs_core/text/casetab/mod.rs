@@ -340,7 +340,8 @@ pub enum CaseTableOverride {
 /// Mutator-local heap handles borrowed from the current buffer's case table.
 /// The buffer owns their roots throughout a synchronous casing operation.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct InstalledCaseTables {
+#[doc(hidden)]
+pub struct InstalledCaseTables {
     down: Value,
     up: Value,
     canon: Value,

@@ -515,7 +515,7 @@ impl Context {
     /// slot (accessor-owned fields have no Context slot of their own).
     #[inline]
     #[doc(hidden)]
-    pub fn global_state(&self) -> &GlobalState {
+    pub(crate) fn global_state(&self) -> &GlobalState {
         let field = self.quit_char.cell().as_ptr();
         // SAFETY: every slot points at a field of the World's one
         // `GlobalState` with the allocation's provenance (`GlobalSlots::over`),
@@ -531,7 +531,7 @@ impl Context {
 
     #[inline]
     #[doc(hidden)]
-    pub fn global_state_mut(&mut self) -> &mut GlobalState {
+    pub(crate) fn global_state_mut(&mut self) -> &mut GlobalState {
         let field = self.quit_char.cell().as_ptr();
         // SAFETY: as `global_state`, with this owner borrowed exclusively.
         unsafe {

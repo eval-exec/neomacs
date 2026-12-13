@@ -2846,7 +2846,7 @@ pub mod mode_line_min_width_boundary_test_upper_layer_helpers {
 pub mod mode_line_dynamic_symbols_test_upper_layer_helpers {
     use crate::emacs_core::xdisp::ModeLinePercentContext;
     use crate::emacs_core::xdisp::ModeLineRendered;
-    use crate::emacs_core::xdisp::format_mode_line_for_target;
+    use crate::emacs_core::xdisp::format_mode_line_for_stored_target;
     use crate::emacs_core::xdisp::format_mode_line_recursive_in_state;
     use crate::emacs_core::xdisp::format_mode_line_recursive_in_state_with_eval_rooted;
     use crate::emacs_core::xdisp::mode_line_gc;
@@ -2897,14 +2897,13 @@ pub mod mode_line_dynamic_symbols_test_upper_layer_helpers {
     ) {
         match walker {
             Walker::Context => {
-                format_mode_line_for_target(
+                format_mode_line_for_stored_target(
                     ctx,
                     pctx,
                     &format,
                     rendered,
                     0.into(),
                     Risk::Trusted,
-                    None,
                 )
                 .expect("context walk");
             }

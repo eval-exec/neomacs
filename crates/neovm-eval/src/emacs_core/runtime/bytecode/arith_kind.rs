@@ -127,7 +127,7 @@ impl ArithGenericKind {
     /// `/`, `%`, `max`, `min` and one-operand `-` always take the builtin.
     #[inline(always)]
     #[doc(hidden)]
-    pub fn integer_op(self) -> Option<IntegerOp> {
+    pub(crate) fn integer_op(self) -> Option<IntegerOp> {
         Some(match self {
             Self::Add => IntegerOp::Binary(IntegerBinaryOp::Add),
             Self::Sub => IntegerOp::Binary(IntegerBinaryOp::Sub),

@@ -333,7 +333,7 @@ impl PrintOptions {
     /// protocol. Callable streams ignore print-escape-nonascii (print.c:525).
     #[inline]
     #[doc(hidden)]
-    pub fn princ_string_output(&self) -> PrincStringOutput {
+    pub(crate) fn princ_string_output(&self) -> PrincStringOutput {
         match self.print_string_destination {
             PrincStringDestination::Callable => PrincStringOutput::CallbackCharacters,
             PrincStringDestination::Text => {

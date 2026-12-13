@@ -609,7 +609,8 @@ impl Context {
 
     #[inline(always)]
     #[doc(hidden)]
-    pub fn push_backtrace_frame_from_bc_stack(
+    #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
+    pub(crate) fn push_backtrace_frame_from_bc_stack(
         &mut self,
         function: Value,
         args_start: usize,
@@ -657,7 +658,7 @@ impl Context {
     #[cold]
     #[inline(never)]
     #[doc(hidden)]
-    pub fn push_oversized_backtrace_frame_from_bc_stack(
+    pub(crate) fn push_oversized_backtrace_frame_from_bc_stack(
         &mut self,
         function: Value,
         args_start: usize,
@@ -680,7 +681,7 @@ impl Context {
     #[cold]
     #[inline(never)]
     #[doc(hidden)]
-    pub fn backtrace_args_from_oversized_bc_stack(
+    pub(crate) fn backtrace_args_from_oversized_bc_stack(
         &mut self,
         args_start: usize,
         nargs: usize,
@@ -736,7 +737,7 @@ impl Context {
 
     #[inline]
     #[doc(hidden)]
-    pub fn backtrace_args_from_slice(&mut self, args: &[Value]) -> BacktraceArgs {
+    pub(crate) fn backtrace_args_from_slice(&mut self, args: &[Value]) -> BacktraceArgs {
         match args {
             [] => BacktraceArgs::evaluated0(),
             _ => BacktraceArgs::evaluated(self.store_backtrace_args(LispArgVec::from_slice(args))),
@@ -745,7 +746,7 @@ impl Context {
 
     #[inline]
     #[doc(hidden)]
-    pub fn backtrace_args_from_owned(&mut self, args: LispArgVec) -> BacktraceArgs {
+    pub(crate) fn backtrace_args_from_owned(&mut self, args: LispArgVec) -> BacktraceArgs {
         if args.is_empty() {
             BacktraceArgs::evaluated0()
         } else {
@@ -852,7 +853,7 @@ impl Context {
 
     #[inline(always)]
     #[doc(hidden)]
-    pub fn release_backtrace_args(&mut self, args: &BacktraceArgs) {
+    pub(crate) fn release_backtrace_args(&mut self, args: &BacktraceArgs) {
         let Some(index) = args.owned_index() else {
             return;
         };
@@ -889,7 +890,8 @@ impl Context {
     }
 
     #[doc(hidden)]
-    pub fn backtrace_args_values(&self, args: &BacktraceArgs) -> LispArgVec {
+    #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
+    pub(crate) fn backtrace_args_values(&self, args: &BacktraceArgs) -> LispArgVec {
         match args.view() {
             BacktraceArgsView::Unevalled(value) => smallvec::smallvec![value],
             BacktraceArgsView::Evaluated0 => LispArgVec::new(),
@@ -1208,7 +1210,7 @@ impl Context {
 
     #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
     #[doc(hidden)]
-    pub fn backtrace_args_len(&self, args: &BacktraceArgs) -> usize {
+    pub(crate) fn backtrace_args_len(&self, args: &BacktraceArgs) -> usize {
         match args.view() {
             BacktraceArgsView::Unevalled(_) => 1,
             BacktraceArgsView::Evaluated0 => 0,
@@ -1221,7 +1223,7 @@ impl Context {
     }
 
     #[doc(hidden)]
-    pub fn trace_backtrace_args(&self, args: &BacktraceArgs, visit: &mut dyn FnMut(Value)) {
+    pub(crate) fn trace_backtrace_args(&self, args: &BacktraceArgs, visit: &mut dyn FnMut(Value)) {
         match args.view() {
             BacktraceArgsView::Unevalled(value) => visit(value),
             BacktraceArgsView::Evaluated0 => {}
@@ -1394,7 +1396,7 @@ impl Context {
     }
 
     #[doc(hidden)]
-    pub fn save_eval_temp_roots(&self) -> EvalTempRootScopeState {
+    pub(crate) fn save_eval_temp_roots(&self) -> EvalTempRootScopeState {
         EvalTempRootScopeState {
             saved_len: self.eval_temp_roots.len(),
         }
@@ -1402,7 +1404,7 @@ impl Context {
 
     #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
     #[doc(hidden)]
-    pub fn restore_eval_temp_roots(&mut self, scope: EvalTempRootScopeState) {
+    pub(crate) fn restore_eval_temp_roots(&mut self, scope: EvalTempRootScopeState) {
         self.eval_temp_roots.truncate(scope.saved_len);
     }
 
@@ -1422,7 +1424,7 @@ impl Context {
     /// the dead run is blanked in place instead: same un-rooting, stable
     /// indices.
     #[doc(hidden)]
-    pub fn restore_eval_temp_roots_to_sequence(&mut self, scope: EvalTempRootScopeState) {
+    pub(crate) fn restore_eval_temp_roots_to_sequence(&mut self, scope: EvalTempRootScopeState) {
         let current_len = self.eval_temp_roots.len();
         let base = scope.saved_len.min(current_len);
         let keep = current_len - base;
@@ -1482,7 +1484,7 @@ impl Context {
     /// enclosing sequence scope releases it on every exit.
     #[inline]
     #[doc(hidden)]
-    pub fn set_saved_continuation(&mut self, root: SavedContinuationRoot, value: Value) {
+    pub(super) fn set_saved_continuation(&mut self, root: SavedContinuationRoot, value: Value) {
         self.set_eval_temp_root_slot(root.slot(), value);
     }
 
@@ -1496,7 +1498,7 @@ impl Context {
     /// success, error and thread-block returns.
     #[inline]
     #[doc(hidden)]
-    pub fn push_saved_continuation(&mut self, value: Value) -> SavedContinuationRoot {
+    pub(super) fn push_saved_continuation(&mut self, value: Value) -> SavedContinuationRoot {
         SavedContinuationRoot::new(self.push_eval_temp_root_slot(value))
     }
 
@@ -1511,7 +1513,7 @@ impl Context {
     }
 
     #[doc(hidden)]
-    pub fn save_sequence_temp_roots(&mut self) -> SequenceTempRootScopeState {
+    pub(crate) fn save_sequence_temp_roots(&mut self) -> SequenceTempRootScopeState {
         let eval_base = self.eval_temp_roots.len();
         let call_base = self.eval_call_roots.len();
         self.sequence_temp_root_frames.push(SequenceTempRootFrame {
@@ -1527,7 +1529,7 @@ impl Context {
     }
 
     #[doc(hidden)]
-    pub fn restore_sequence_temp_roots(&mut self, scope: SequenceTempRootScopeState) {
+    pub(crate) fn restore_sequence_temp_roots(&mut self, scope: SequenceTempRootScopeState) {
         let frame = self
             .sequence_temp_root_frames
             .pop()
@@ -2428,7 +2430,7 @@ impl Context {
 
     #[inline]
     #[doc(hidden)]
-    pub fn pop_bytecode_backtrace_token_with_result(
+    pub(crate) fn pop_bytecode_backtrace_token_with_result(
         &mut self,
         frame: BytecodeBacktraceFrame,
         result: EvalResult,
@@ -2443,7 +2445,7 @@ impl Context {
     /// already unwound past the frame) the general unwind-to-base path runs.
     #[inline]
     #[doc(hidden)]
-    pub fn pop_bytecode_backtrace_token_fast_or_slow(
+    pub(crate) fn pop_bytecode_backtrace_token_fast_or_slow(
         &mut self,
         frame: BytecodeBacktraceFrame,
         result: EvalResult,
@@ -2472,7 +2474,7 @@ impl Context {
     /// cold helper, which runs the same two steps as before.
     #[inline(always)]
     #[doc(hidden)]
-    pub fn finish_traced_builtin_call(
+    pub(crate) fn finish_traced_builtin_call(
         &mut self,
         frame: BytecodeBacktraceFrame,
         result: EvalResult,
@@ -2492,7 +2494,7 @@ impl Context {
     #[cold]
     #[inline(never)]
     #[doc(hidden)]
-    pub fn finish_traced_builtin_call_slow(
+    pub(crate) fn finish_traced_builtin_call_slow(
         &mut self,
         frame: BytecodeBacktraceFrame,
         result: EvalResult,
@@ -2520,7 +2522,8 @@ impl Context {
     /// agreed in both editors.
     #[inline(always)]
     #[doc(hidden)]
-    pub fn pop_fast_bytecode_backtrace_frame(
+    #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
+    pub(crate) fn pop_fast_bytecode_backtrace_frame(
         &mut self,
         frame: BytecodeBacktraceFrame,
     ) -> FastBytecodePop {
@@ -2542,7 +2545,10 @@ impl Context {
     /// fixes, which is why the proof is named at the call site.
     #[inline(always)]
     #[doc(hidden)]
-    pub fn pop_fast_bytecode_backtrace_frame_unchecked(&mut self, frame: BytecodeBacktraceFrame) {
+    pub(crate) fn pop_fast_bytecode_backtrace_frame_unchecked(
+        &mut self,
+        frame: BytecodeBacktraceFrame,
+    ) {
         debug_assert!(
             !self.backtrace_frame_wants_debug_on_exit(frame.base()),
             "the unchecked bytecode pop was handed a frame owing a debugger entry"
@@ -4978,7 +4984,7 @@ impl Context {
     /// either returned or raised a flow.
     #[inline(never)]
     #[doc(hidden)]
-    pub fn dispatch_bytecode_call_from_stack(
+    pub(crate) fn dispatch_bytecode_call_from_stack(
         &mut self,
         bc_data: &super::super::bytecode::ByteCodeFunction,
         args_start: usize,
@@ -5101,7 +5107,7 @@ impl Context {
     #[cfg(feature = "jit")]
     #[inline]
     #[doc(hidden)]
-    pub fn stack_call_dispatch_from_native(
+    pub(crate) fn stack_call_dispatch_from_native(
         native: Result<Option<usize>, Flow>,
     ) -> BytecodeStackCallDispatch {
         match native {
@@ -5130,7 +5136,7 @@ impl Context {
     /// a GC-traced carrier; lambda, macro and cons-lambda callees skip the
     /// specpdl `GcRoot` and run through [`Self::apply_lambda`].
     #[doc(hidden)]
-    pub fn funcall_general_with_root(
+    pub(crate) fn funcall_general_with_root(
         &mut self,
         root: CallableRoot<'_>,
         function: Value,
@@ -5436,7 +5442,7 @@ impl Context {
     }
 
     #[doc(hidden)]
-    pub fn dispatch_subr_entry_internal(
+    pub(crate) fn dispatch_subr_entry_internal(
         &mut self,
         entry: SubrEntry,
         args: &[Value],
@@ -5463,7 +5469,7 @@ impl Context {
 
     #[inline]
     #[doc(hidden)]
-    pub fn dispatch_subr_entry_unchecked(
+    pub(crate) fn dispatch_subr_entry_unchecked(
         &mut self,
         entry: SubrEntry,
         args: &[Value],
@@ -5474,7 +5480,7 @@ impl Context {
 
     #[inline]
     #[doc(hidden)]
-    pub fn subr_entry_uses_fixed_value_call(entry: SubrEntry) -> bool {
+    pub(crate) fn subr_entry_uses_fixed_value_call(entry: SubrEntry) -> bool {
         entry.dispatch_kind == SubrDispatchKind::Builtin
             && matches!(
                 entry.function,
@@ -5500,7 +5506,7 @@ impl Context {
     /// builtin shape.
     #[inline(never)]
     #[doc(hidden)]
-    pub fn dispatch_subr_fn_from_bc_stack(
+    pub(crate) fn dispatch_subr_fn_from_bc_stack(
         &mut self,
         function: crate::emacs_core::eval::subr_abi::SubrFn,
         args_start: usize,
@@ -5562,7 +5568,7 @@ impl Context {
     /// missing optionals are nil, as GNU `eval_sub` fills `argvals` with
     /// `Qnil` up to `maxargs`.
     #[doc(hidden)]
-    pub fn dispatch_subr_entry_from_bc_stack(
+    pub(crate) fn dispatch_subr_entry_from_bc_stack(
         &mut self,
         entry: SubrEntry,
         args_start: usize,
@@ -5575,7 +5581,7 @@ impl Context {
     /// `None` for a `&rest` function.
     #[inline]
     #[doc(hidden)]
-    pub fn dispatch_fixed_subr_fn_from_bc_stack(
+    pub(crate) fn dispatch_fixed_subr_fn_from_bc_stack(
         &mut self,
         function: crate::emacs_core::eval::subr_abi::SubrFn,
         args_start: usize,
@@ -5658,7 +5664,7 @@ impl Context {
 
     #[inline]
     #[doc(hidden)]
-    pub fn dispatch_subr_func_unchecked(
+    pub(crate) fn dispatch_subr_func_unchecked(
         &mut self,
         func: crate::emacs_core::eval::subr_abi::SubrFn,
         max_args: Option<u16>,
@@ -5759,7 +5765,7 @@ impl Context {
 
     #[inline]
     #[doc(hidden)]
-    pub fn apply_subr_object_with_entry(
+    pub(crate) fn apply_subr_object_with_entry(
         &mut self,
         sym_id: SymId,
         function: Value,
@@ -5796,7 +5802,8 @@ impl Context {
 
     #[inline]
     #[doc(hidden)]
-    pub fn resolve_named_call_target_by_id(&mut self, sym_id: SymId) -> NamedCallTarget {
+    #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
+    pub(crate) fn resolve_named_call_target_by_id(&mut self, sym_id: SymId) -> NamedCallTarget {
         let compiler_overrides_active = self.compiler_function_overrides_active();
         let function_epoch = self.dispatch_projection().function_epoch();
         if !compiler_overrides_active {
@@ -5859,14 +5866,14 @@ impl Context {
     #[inline]
     #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
     #[doc(hidden)]
-    pub fn resolve_named_call_target(&mut self, name: &str) -> NamedCallTarget {
+    pub(crate) fn resolve_named_call_target(&mut self, name: &str) -> NamedCallTarget {
         self.resolve_named_call_target_by_id(intern(name))
     }
 
     #[inline]
     #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
     #[doc(hidden)]
-    pub fn store_named_call_cache(&mut self, symbol: SymId, target: NamedCallTarget) {
+    pub(crate) fn store_named_call_cache(&mut self, symbol: SymId, target: NamedCallTarget) {
         let function_epoch = self.dispatch_projection().function_epoch();
         if self.named_call_cache.len() < NAMED_CALL_CACHE_CAPACITY {
             self.named_call_cache.insert(
@@ -6097,7 +6104,7 @@ impl Context {
     }
 
     #[doc(hidden)]
-    pub fn load_named_autoload_call_step(
+    pub(super) fn load_named_autoload_call_step(
         &mut self,
         sym_id: SymId,
         autoload_form: Value,
@@ -6174,7 +6181,7 @@ impl Context {
     /// out of release code.
     #[inline(always)]
     #[doc(hidden)]
-    pub fn unwind_call_root(
+    pub(crate) fn unwind_call_root(
         &mut self,
         root: CallableRoot<'_>,
         count: usize,
@@ -6205,7 +6212,7 @@ impl Context {
     /// ([`CallableRoot::Witnessed`]), in which case none is pushed.
     #[inline(never)]
     #[doc(hidden)]
-    pub fn apply_lambda(
+    pub(crate) fn apply_lambda(
         &mut self,
         root: CallableRoot<'_>,
         func_value: Value,

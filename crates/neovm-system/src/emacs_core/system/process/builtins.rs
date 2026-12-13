@@ -4,6 +4,7 @@
 //! parent's view of its private items (`use super::*`).
 
 use super::reap::ChildOwnershipIo;
+use super::types::SystemProcessInternalExt;
 use super::*;
 use crate::emacs_core::process::{ChildPipePollerExt, SystemProcessExt};
 use crate::emacs_core::wait::WaitContextExt;

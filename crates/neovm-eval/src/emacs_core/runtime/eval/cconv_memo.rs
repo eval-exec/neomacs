@@ -399,6 +399,7 @@ impl CconvMemoStats {
 /// its return value (see the module docs).  Compared, never interpreted.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
+#[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
 pub(crate) struct EffectSnapshot {
     loads: u64,
     outputs: u64,
@@ -760,6 +761,7 @@ const ALIAS_HOP_CAP: usize = 100;
 /// far as the memo cares (see the module docs).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
+#[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
 pub(crate) enum HeadVerdict {
     /// Not a macro, not an autoloaded macro, no compiler macro: the form is
     /// left as it is.
@@ -907,7 +909,8 @@ impl Context {
     /// The current [`EffectSnapshot`].  Walks the live buffers, so it is
     /// taken around a recorded run, never on a hit.
     #[doc(hidden)]
-    pub fn cconv_effect_snapshot(&self) -> EffectSnapshot {
+    #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
+    pub(crate) fn cconv_effect_snapshot(&self) -> EffectSnapshot {
         let buffer_ticks = self
             .edit
             .buffers
@@ -979,7 +982,8 @@ impl Context {
     /// memo refuses to run when `overriding-plist-environment` could make
     /// `get` answer otherwise.
     #[doc(hidden)]
-    pub fn cconv_head_verdict(&self, id: SymId) -> HeadVerdict {
+    #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
+    pub(crate) fn cconv_head_verdict(&self, id: SymId) -> HeadVerdict {
         let symbol_mode = self.symbol_mode();
         if let Some(def) = self.cconv_fbound_cell(id) {
             if autoload_of_macro(def) {
@@ -1019,11 +1023,7 @@ impl Context {
     /// The memo's view of a trimming call's source: its shape and facts,
     /// or the first refusal.
     #[doc(hidden)]
-    pub fn cconv_analyze_source(
-        &self,
-        params: Value,
-        body: Value,
-    ) -> Result<Analysis, CconvMemoEvent> {
+    fn cconv_analyze_source(&self, params: Value, body: Value) -> Result<Analysis, CconvMemoEvent> {
         let shape = ClosureShape::of(params, body).map_err(|_| CconvMemoEvent::RefuseShape)?;
         if shape.mentions_interactive {
             return Err(CconvMemoEvent::RefuseInteractive);
@@ -1060,7 +1060,7 @@ impl Context {
 
     /// Why the memo must not run now, if it must not.
     #[doc(hidden)]
-    pub fn cconv_bypass(&self) -> Option<CconvMemoEvent> {
+    pub(crate) fn cconv_bypass(&self) -> Option<CconvMemoEvent> {
         if self.debug_on_next_call_is_armed() {
             return Some(CconvMemoEvent::BypassDebug);
         }
@@ -1117,7 +1117,7 @@ impl Context {
 
     /// Find and validate (V2-V7) an entry for this call.
     #[doc(hidden)]
-    pub fn cconv_memo_lookup(
+    fn cconv_memo_lookup(
         &self,
         params: Value,
         body: Value,
@@ -1154,7 +1154,7 @@ impl Context {
 
     /// Build the closure cconv.el:966-972 would return for an analysis.
     #[doc(hidden)]
-    pub fn cconv_memo_build(
+    fn cconv_memo_build(
         &mut self,
         params: Value,
         body: Value,
@@ -1310,7 +1310,7 @@ impl Context {
     /// `function_epoch` inside a verify run).  They still run before the
     /// filter returns, as if the collection had completed a moment later.
     #[doc(hidden)]
-    pub fn cconv_observe_lisp(
+    fn cconv_observe_lisp(
         &mut self,
         closure_hook: Value,
         params: Value,
@@ -1557,7 +1557,7 @@ impl Context {
     }
 
     #[doc(hidden)]
-    pub fn cconv_memo_insert(&mut self, body: Value, entry: MemoEntry) {
+    fn cconv_memo_insert(&mut self, body: Value, entry: MemoEntry) {
         let memo = &mut self.cconv_memo;
         if memo.entry_count >= MEMO_ENTRY_CAP {
             memo.clear_entries();

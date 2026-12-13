@@ -91,8 +91,8 @@ impl ProcessOutputWaitTiming {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) struct ProcessOutputWaitRequest {
+#[doc(hidden)]
+pub struct ProcessOutputWaitRequest {
     pub(super) timing: ProcessOutputWaitTiming,
     pub(super) target_process: Option<ProcessId>,
     pub(super) just_this_one: bool,
@@ -133,8 +133,8 @@ impl ProcessOutputWaitRequest {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) struct ProcessOutputServiceRequest {
+#[doc(hidden)]
+pub struct ProcessOutputServiceRequest {
     scope: ProcessOutputServiceScope,
     minimum_drain: Option<WaitMinimumDrain>,
 }
@@ -246,8 +246,8 @@ impl ProcessOutputServiceActivity {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) struct ProcessOutputServiceOutcome {
+#[doc(hidden)]
+pub struct ProcessOutputServiceOutcome {
     pub(super) activity: ProcessOutputServiceActivity,
     /// Non-output servicing happened: a connect completed, a server accepted a
     /// connection, a sentinel/status notification ran, or an EOF was handled.
@@ -313,8 +313,8 @@ impl ProcessOutputServiceOutcome {
 /// `make-serial-process` came to build process records for ports that were
 /// never opened.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) enum ProcessKindWithoutDevice {
+#[doc(hidden)]
+pub enum ProcessKindWithoutDevice {
     Real,
     Network,
     Pipe,
@@ -1108,7 +1108,8 @@ impl ResolvedProcessDecoding {
 /// write-back.
 #[derive(Debug)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) struct PendingProcessRun {
+#[doc(hidden)]
+pub struct PendingProcessRun {
     pub(super) coding: ResolvedProcessDecoding,
     /// The previous read's carryover followed by this read's bytes, which is
     /// GNU's `chars` buffer after `nbytes += carryover` (src/process.c:6331).
@@ -1934,16 +1935,16 @@ pub(super) fn process_status_connect_value() -> Value {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(super) enum ProcessWriteFlush {
+#[doc(hidden)]
+pub enum ProcessWriteFlush {
     Drained,
     Blocked,
     NoSource,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(super) enum ProcessWriteAttempt {
+#[doc(hidden)]
+pub enum ProcessWriteAttempt {
     Written(usize),
     WouldBlock,
     NoSource,
@@ -2166,8 +2167,8 @@ pub(super) fn gnu_process_status_message_for_status(proc: &Process, status: Valu
 /// instead, so the 127/126 split is GNU's comparison rather than a substring
 /// match on a platform's phrasing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) enum ChildSpawnOutcome {
+#[doc(hidden)]
+pub enum ChildSpawnOutcome {
     /// The child exists and its fds are installed on the process record.
     Spawned,
     /// No child exists: `execvp` failed with this errno.
@@ -3155,8 +3156,8 @@ pub(super) fn apply_serial_settings(
 /// decoder nor a missing write-back: the stages are separated by types, not by
 /// a convention.
 #[derive(Debug)]
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(super) enum ProcessBytesRead {
+#[doc(hidden)]
+pub enum ProcessBytesRead {
     Data {
         run: PendingProcessRun,
         bytes_read: usize,
@@ -3221,8 +3222,8 @@ pub(super) enum ProcessOutputRead {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(super) enum ProcessOutputDrainDisposition {
+#[doc(hidden)]
+pub enum ProcessOutputDrainDisposition {
     Output,
     Blocked,
     Terminal,
@@ -4436,7 +4437,6 @@ pub trait SystemProcessExt {
     fn set_process_output_read_interest(&self, id: ProcessId, enabled: bool);
     fn unregister_process_poll_sources(proc: &Process);
     fn deactivate_terminal_process_io(&mut self, id: ProcessId);
-    fn apply_process_io_teardown(&mut self, id: ProcessId, teardown: ProcessIoTeardown);
     #[cfg(any(test, feature = "test-support"))]
     fn create_process(
         &mut self,
@@ -4514,11 +4514,6 @@ pub trait SystemProcessExt {
         child_environment: Option<&super::super::environment::ChildEnvironment>,
         env_overrides: &[(LispString, Option<LispString>)],
     ) -> Result<ChildSpawnOutcome, String>;
-    fn take_stderr_pipe_writer(
-        &mut self,
-        main_id: ProcessId,
-        stderr_pipe_id: Option<ProcessId>,
-    ) -> StderrPipeWriterTransfer<'_>;
     #[cfg(unix)]
     fn spawn_child_pty(
         &mut self,
@@ -4621,7 +4616,6 @@ pub trait SystemProcessExt {
     fn register_socket_fd(&self, id: ProcessId) -> Result<(), String>;
     fn register_serial_read_fd(&self, id: ProcessId);
     fn register_socket_writable_fd(&self, id: ProcessId) -> Result<(), String>;
-    fn update_process_write_interest(&self, id: ProcessId, interest: ProcessWriteInterest);
     fn update_tcp_client_contact(
         proc: &mut Process,
         remote_addr: SocketAddr,
@@ -4633,25 +4627,6 @@ pub trait SystemProcessExt {
         addrs: Vec<SocketAddr>,
         options: &[NetworkSocketOptionSpec],
     ) -> Result<Option<i32>, Flow>;
-    fn complete_pending_network_connect(
-        &mut self,
-        id: ProcessId,
-        mode: SymbolMode,
-    ) -> Result<PendingNetworkConnectCompletion, Flow>;
-    fn complete_pending_dns_network_connect(
-        &mut self,
-        id: ProcessId,
-    ) -> Result<PendingNetworkConnectCompletion, Flow>;
-    fn create_accepted_network_client(
-        &mut self,
-        buffers: &mut neovm_edit::buffer::BufferManagerMut<'_>,
-        spec: AcceptedNetworkClientSpec,
-    ) -> ProcessId;
-    fn accept_network_server_connections(
-        &mut self,
-        buffers: &mut neovm_edit::buffer::BufferManagerMut<'_>,
-        id: ProcessId,
-    ) -> Result<Vec<AcceptedNetworkConnection>, Flow>;
     fn read_process_output_result(
         &mut self,
         id: ProcessId,
@@ -4708,12 +4683,6 @@ pub trait SystemProcessExt {
         &mut self,
         site: crate::emacs_core::wait::WaitStatusNotifySite,
     ) -> usize;
-    /// GNU's `update_status` at `site`, then the read.
-    ///
-    /// Returns `None` for an id that names no process at all, live or
-    /// retired -- the analogue of `get_process` having answered `nil` before
-    /// any of these sites was reached.
-    fn observe(&mut self, site: UpdateStatusSite, id: ProcessId) -> Option<ObservedProcess<'_>>;
     /// GNU's `handle_child_signal` body for ONE child, run at an observation
     /// because this port has no SIGCHLD handler: the per-pid
     /// `child_status_changed` probe and the record, never the notification.
@@ -4722,16 +4691,6 @@ pub trait SystemProcessExt {
     /// `process-attributes` and a numeric `signal-process` start from an OS
     /// pid; GNU's handler reached the process by `p->pid`.
     fn process_with_os_pid(&self, pid: i64) -> Option<ProcessId>;
-    /// Read a Lisp-visible status at one of the enumerated holes, WITHOUT
-    /// GNU's recording having been made here.
-    ///
-    /// The `site` argument is not used at run time; it exists so the call
-    /// cannot be written without naming which hole it is.
-    fn read_status_without_recording(
-        &self,
-        site: UnrecordedStatusRead,
-        id: ProcessId,
-    ) -> Option<ObservedProcess<'_>>;
     /// GNU `p->tick = ++process_tick;` at `site`.
     ///
     /// The `site` argument is not used at run time; it exists so the call
@@ -4748,6 +4707,51 @@ pub trait SystemProcessExt {
     /// a split `:stderr` pipe, which is created BEFORE the process that owns
     /// it and therefore notified AFTER it (ledger 54).
     fn processes_with_unnotified_status_change(&self) -> Vec<ProcessId>;
+}
+
+pub(super) trait SystemProcessInternalExt {
+    fn apply_process_io_teardown(&mut self, id: ProcessId, teardown: ProcessIoTeardown);
+    fn take_stderr_pipe_writer(
+        &mut self,
+        main_id: ProcessId,
+        stderr_pipe_id: Option<ProcessId>,
+    ) -> StderrPipeWriterTransfer<'_>;
+    fn update_process_write_interest(&self, id: ProcessId, interest: ProcessWriteInterest);
+    fn complete_pending_network_connect(
+        &mut self,
+        id: ProcessId,
+        mode: SymbolMode,
+    ) -> Result<PendingNetworkConnectCompletion, Flow>;
+    fn complete_pending_dns_network_connect(
+        &mut self,
+        id: ProcessId,
+    ) -> Result<PendingNetworkConnectCompletion, Flow>;
+    fn create_accepted_network_client(
+        &mut self,
+        buffers: &mut neovm_edit::buffer::BufferManagerMut<'_>,
+        spec: AcceptedNetworkClientSpec,
+    ) -> ProcessId;
+    fn accept_network_server_connections(
+        &mut self,
+        buffers: &mut neovm_edit::buffer::BufferManagerMut<'_>,
+        id: ProcessId,
+    ) -> Result<Vec<AcceptedNetworkConnection>, Flow>;
+    /// GNU's `update_status` at `site`, then the read.
+    ///
+    /// Returns `None` for an id that names no process at all, live or
+    /// retired -- the analogue of `get_process` having answered `nil` before
+    /// any of these sites was reached.
+    fn observe(&mut self, site: UpdateStatusSite, id: ProcessId) -> Option<ObservedProcess<'_>>;
+    /// Read a Lisp-visible status at one of the enumerated holes, WITHOUT
+    /// GNU's recording having been made here.
+    ///
+    /// The `site` argument is not used at run time; it exists so the call
+    /// cannot be written without naming which hole it is.
+    fn read_status_without_recording(
+        &self,
+        site: UnrecordedStatusRead,
+        id: ProcessId,
+    ) -> Option<ObservedProcess<'_>>;
 }
 
 /// Drop read interest for skipping adaptive-read channels for one wait.
@@ -5040,15 +5044,6 @@ impl SystemProcessExt for ProcessManager {
             Self::deactivate_process_io(proc);
         }
         self.deactivate_process_fd_wait(id);
-    }
-
-    /// GNU `deactivate_process` (src/process.c:4812), dispatched on what this
-    /// port's `Process::live_io` actually holds.  See [`ProcessIoTeardown`].
-    fn apply_process_io_teardown(&mut self, id: ProcessId, teardown: ProcessIoTeardown) {
-        match teardown {
-            ProcessIoTeardown::Terminal => self.deactivate_terminal_process_io(id),
-            ProcessIoTeardown::Network => self.deactivate_network_process_io(id),
-        }
     }
 
     /// Create a new process record.  Returns the process id.
@@ -5399,34 +5394,6 @@ impl SystemProcessExt for ProcessManager {
         }
 
         Ok(ChildSpawnOutcome::Spawned)
-    }
-
-    fn take_stderr_pipe_writer(
-        &mut self,
-        main_id: ProcessId,
-        stderr_pipe_id: Option<ProcessId>,
-    ) -> StderrPipeWriterTransfer<'_> {
-        let transferable_id = stderr_pipe_id.filter(|stderr_id| {
-            *stderr_id != main_id
-                && self
-                    .get(*stderr_id)
-                    .is_some_and(|proc| proc.kind == ProcessKind::Pipe)
-        });
-        let writer = transferable_id
-            .and_then(|stderr_id| self.get_mut(stderr_id))
-            .and_then(|stderr_proc| {
-                #[cfg(windows)]
-                {}
-                stderr_proc.take_module_pipe_writer()
-            });
-        let transferred_id = writer.as_ref().and(transferable_id);
-        StderrPipeWriterTransfer {
-            processes: self,
-            owner_id: main_id,
-            stderr_pipe_id: transferred_id,
-            writer,
-            committed: false,
-        }
     }
 
     /// PTY-based child spawn: allocates the master/slave pair via `portable-pty`
@@ -7188,36 +7155,6 @@ impl SystemProcessExt for ProcessManager {
         Ok(())
     }
 
-    fn update_process_write_interest(&self, id: ProcessId, interest: ProcessWriteInterest) {
-        let Some(poller) = self.wait_backend.poller_arc() else {
-            return;
-        };
-        let Some(proc) = self.get(id) else {
-            return;
-        };
-
-        if let Some(stdin) = proc.live_io().child().stdin() {
-            match interest {
-                ProcessWriteInterest::Readable => {
-                    Self::unregister_child_stdin_writable_from_poller(stdin);
-                }
-                ProcessWriteInterest::ReadableAndWritable => {
-                    Self::register_child_stdin_writable_with_poller(
-                        &poller,
-                        self.scheduler_withhold_table(),
-                        stdin,
-                        id,
-                    );
-                }
-            }
-            return;
-        }
-
-        let accepts_output = process_filter_accepts_output(proc);
-        let _ = proc;
-        self.set_process_output_read_interest(id, accepts_output);
-    }
-
     fn update_tcp_client_contact(
         proc: &mut Process,
         remote_addr: SocketAddr,
@@ -7262,6 +7199,329 @@ impl SystemProcessExt for ProcessManager {
         }
         self.register_socket_writable_fd(id).ok();
         Ok(None)
+    }
+
+    /// Read available output from a process — child stdout or network socket.
+    /// Returns `Some(data)` with available data (possibly empty on WouldBlock),
+    /// or `None` on EOF / connection closed.
+    fn read_process_output_result(
+        &mut self,
+        id: ProcessId,
+        destination: ProcessOutputDestination,
+        coding_systems: &neovm_text::emacs_core::coding::CodingSystemManager,
+        mode: SymbolMode,
+        global_null_inhibition: bool,
+    ) -> ProcessBytesRead {
+        if self
+            .get(id)
+            .is_some_and(|process| !process_filter_accepts_output(process))
+        {
+            return ProcessBytesRead::WouldBlock;
+        }
+        let source = self.get(id).and_then(process_output_source);
+
+        match source {
+            Some(ProcessOutputSource::Pty) => self.read_pty_output_result(
+                id,
+                destination,
+                coding_systems,
+                mode,
+                global_null_inhibition,
+            ),
+            Some(ProcessOutputSource::ChildStdout) => self.read_child_stdout_result(
+                id,
+                destination,
+                coding_systems,
+                mode,
+                global_null_inhibition,
+            ),
+            Some(ProcessOutputSource::Network) => self.read_network_output_result(
+                id,
+                destination,
+                coding_systems,
+                mode,
+                global_null_inhibition,
+            ),
+            Some(ProcessOutputSource::Serial) => self.read_serial_output_result(
+                id,
+                destination,
+                coding_systems,
+                mode,
+                global_null_inhibition,
+            ),
+            None => ProcessBytesRead::NoSource,
+        }
+    }
+
+    /// Read available output from a process WITHOUT decoding it.
+    ///
+    /// The name says what it skips, and the return type enforces it.  Decoding
+    /// is `decode_coding_object`'s (src/coding.h:750-755), which evaluates the
+    /// coding system's `:post-read-conversion` (src/coding.c:8180-8194) and
+    /// therefore needs the `Context` that owns this `ProcessManager`; and GNU
+    /// then runs `read_process_output_set_last_coding_system`
+    /// (src/process.c:6417-6425) after every decoded run, which needs the same
+    /// `Context` to write `last-coding-system-used` into.  This entry point has
+    /// neither, so it hands back the undecoded [`PendingProcessRun`] and lets
+    /// the caller say out loud that it is not decoding.  Every path that serves
+    /// real Lisp goes through [`Context::read_process_output_recording_coding`]
+    /// instead; this one exists for unit fixtures that drive a `ProcessManager`
+    /// on its own.
+    ///
+    /// The `CodingSystemManager` is still a REQUIRED argument, because
+    /// `detect_coding` reads it and a fixture that skipped it would resolve the
+    /// coding system by a different rule than the editor does.  A fixture with
+    /// no `Context` in reach can pass `&CodingSystemManager::new()`, which is
+    /// the honest statement that no coding system is defined and therefore
+    /// nothing detects -- not a silent inheritance of one.
+    #[cfg(any(test, feature = "test-support"))]
+    fn read_process_output_without_decoding(
+        &mut self,
+        id: ProcessId,
+        destination: ProcessOutputDestination,
+        coding_systems: &neovm_text::emacs_core::coding::CodingSystemManager,
+    ) -> Option<PendingProcessRun> {
+        match self.read_process_output_result(
+            id,
+            destination,
+            coding_systems,
+            SymbolMode::Bare,
+            false,
+        ) {
+            ProcessBytesRead::Data { run, .. } | ProcessBytesRead::EofAfterLastBlock { run } => {
+                Some(run)
+            }
+            // A discarded read has no run by construction, and this entry
+            // point's only caller passes `to_filter()`, which never discards.
+            ProcessBytesRead::Discarded { .. }
+            | ProcessBytesRead::WouldBlock
+            | ProcessBytesRead::Failed
+            | ProcessBytesRead::Eof
+            | ProcessBytesRead::NoSource => None,
+        }
+    }
+
+    /// The half of GNU's `read_process_output_set_last_coding_system`
+    /// (src/process.c:6417-6459) that belongs to the process record rather than
+    /// to the evaluator: the carryover the decoder could not consume, and the
+    /// decoder state it ended in.
+    ///
+    /// Both happen AFTER the decode, which is GNU's order and not an
+    /// arrangement of convenience -- see [`PendingProcessRun::carryover`].
+    fn finish_process_run(
+        &mut self,
+        id: ProcessId,
+        carryover: Vec<u8>,
+        decoder: neovm_text::encoding::CodingDecoderState,
+    ) {
+        let Some(proc) = self.get_mut(id) else {
+            return;
+        };
+        proc.coding_state.store_carryover(carryover);
+        proc.coding_state.store_decoder(decoder);
+    }
+
+    // Child-status methods (A3b-3); green-select capture is inherent in eval.
+    /// GNU `handle_child_signal`'s `FOR_EACH_PROCESS` arm (src/process.c:
+    /// 7734-7763), run at a safe point instead of in the handler.
+    ///
+    /// The walk order is GNU's: `FOR_EACH_PROCESS` is
+    /// `FOR_EACH_ALIST_VALUE (Vprocess_alist, ...)` (:343) and `make_process`
+    /// conses onto the front (:953), so the alist is newest-first and a
+    /// descending `ProcessId` reproduces it -- the same identity
+    /// `list_processes` and `live_process_ids` already use (ledger 175 §3).
+    /// Order does not change what is recorded, since each child is harvested
+    /// independently; it is matched so that a future reader does not have to
+    /// wonder.
+    ///
+    /// `check_child_status_change` is GNU's per-process body: the
+    /// `child_status_changed` probe (:7742), the `delete_read_fd` on a
+    /// terminal status (:7760, spelled here as unregistering the child's
+    /// status source from the poller), and the `raw_status`/`raw_status_new`
+    /// stamp (:7746-7747, spelled `pending_status`/`status_notify_pending`).
+    /// The `site` argument is the whole point, and it is not used at run time.
+    /// See [`WaitStatusNotifySite`](crate::emacs_core::wait::WaitStatusNotifySite):
+    /// it has no public constructor, so this walk is reachable only from
+    /// `wait.rs` -- `Context::maybe_quit` cannot spell the call.
+    ///
+    /// Returns only a COUNT, for the engagement counters.  **Which processes
+    /// `status_notify` then visits is not this walk's answer to give**: it is
+    /// GNU's per-process tick pair, read by
+    /// [`ProcessManager::processes_with_unnotified_status_change`], because
+    /// seven of GNU's eight `p->tick = ++process_tick;` sites are not this walk
+    /// (see [`StatusChangeSite`]).  Returning the stamped ids is what made the
+    /// visit set the SIGCHLD record's, which is the defect this shape closes.
+    fn record_child_status_changes(
+        &mut self,
+        site: crate::emacs_core::wait::WaitStatusNotifySite,
+    ) -> usize {
+        let _ = site;
+        // On Unix, when `note_child_signal` is installed on `SIGCHLD` (without
+        // `SA_NOCLDSTOP`), every child exit, stop, or continue sets
+        // `CHILD_SIGNAL_SEEN` before the kernel exposes the status to
+        // `waitpid`. Skip the unconditional `HashMap` walk and `waitpid`
+        // syscalls when neither a `SIGCHLD` nor a deferred fallback child is
+        // pending. Unit tests that never call `os_signal::install()` keep the
+        // unconditional poll.
+        #[cfg(unix)]
+        if crate::emacs_core::os_signal::child_signal_handler_installed()
+            && !crate::emacs_core::os_signal::child_signal_seen()
+            && !super::reap::has_safe_point_fallback()
+        {
+            return 0;
+        }
+        // The full walk covers every live child, so it is the point that
+        // consumes the SIGCHLD latch. Clear before polling: a delivery during
+        // the walk sets it again and stays visible to the next observation.
+        crate::emacs_core::os_signal::clear_child_signal_seen();
+        super::reap::collect_deferred_child_status_changes();
+        STATUS_NOTIFY_WALKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let mut population: Vec<SweepableChild> = self
+            .process_map()
+            .iter()
+            .filter_map(|(id, proc)| SweepableChild::of(*id, proc))
+            .collect();
+        if population.is_empty() {
+            return 0;
+        }
+        population.sort_unstable_by_key(|child| std::cmp::Reverse(child.id()));
+        let mut stamped = 0;
+        let mut rearm_signal_latch = false;
+        for child in population {
+            // `poll_child_status_change` skips children that already have a
+            // transition awaiting sentinel publication (`status_notify_pending`).
+            // If a second SIGCHLD (e.g. SIGCONT or SIGKILL after SIGSTOP)
+            // coalesced into `CHILD_SIGNAL_SEEN == true` before we cleared the
+            // latch above, re-arm the latch so the next iteration of
+            // `record_and_notify_status_changes` reaps it once `status_notify`
+            // publishes the first transition.
+            let already_pending = self
+                .get(child.id())
+                .is_some_and(|proc| proc.status_notify_pending);
+            if already_pending {
+                rearm_signal_latch = true;
+                continue;
+            }
+            if self.check_child_status_change(child.id()) {
+                stamped += 1;
+                // A non-terminal transition (stop/continue) leaves the child
+                // alive and may sit in front of a second coalesced transition
+                // already queued in the kernel; re-arm once so the follow-up
+                // pass drains it after `status_notify` publishes this one.
+                if self.get(child.id()).is_some_and(|proc| {
+                    !process_status_is_terminal_for_notify(&proc.pending_status)
+                }) {
+                    rearm_signal_latch = true;
+                }
+            }
+        }
+        if rearm_signal_latch {
+            crate::emacs_core::os_signal::mark_child_signal_seen();
+        }
+        STATUS_NOTIFY_STAMPED.fetch_add(stamped as u64, std::sync::atomic::Ordering::Relaxed);
+        stamped
+    }
+
+    /// GNU `p->tick = ++process_tick;` at `site`.
+    ///
+    /// The `site` argument is not used at run time; it exists so the call
+    /// cannot be written without naming which of GNU's eight lines it is.
+
+    /// GNU `p->update_tick = p->tick;` (src/process.c:7894 and :7935).
+    fn mark_status_change_notified(&mut self, id: ProcessId) {
+        if let Some(proc) = self.get_mut(id) {
+            proc.status_ticks.mark_notified();
+        }
+    }
+
+    /// GNU `status_notify`'s visit set: `FOR_EACH_PROCESS` filtered by
+    /// `p->tick != p->update_tick` (src/process.c:7887-7892).
+    ///
+    /// The order is GNU's alist order -- `FOR_EACH_PROCESS` is
+    /// `FOR_EACH_ALIST_VALUE (Vprocess_alist, ...)` (:343) and `make_process`
+    /// conses onto the front (:953), so the list is newest-first and a
+    /// descending [`ProcessId`] reproduces it.  That order is Lisp-visible for
+    /// a split `:stderr` pipe, which is created BEFORE the process that owns
+    /// it and therefore notified AFTER it (ledger 54).
+    fn processes_with_unnotified_status_change(&self) -> Vec<ProcessId> {
+        let mut ids: Vec<ProcessId> = self
+            .process_map()
+            .iter()
+            .filter_map(|(id, proc)| proc.status_ticks.is_unnotified().then_some(*id))
+            .collect();
+        ids.sort_unstable_by(|a, b| b.cmp(a));
+        ids
+    }
+}
+
+impl SystemProcessInternalExt
+    for neovm_eval::emacs_core::eval::data::process_state::ProcessManager
+{
+    /// GNU `deactivate_process` (src/process.c:4812), dispatched on what this
+    /// port's `Process::live_io` actually holds.  See [`ProcessIoTeardown`].
+    fn apply_process_io_teardown(&mut self, id: ProcessId, teardown: ProcessIoTeardown) {
+        match teardown {
+            ProcessIoTeardown::Terminal => self.deactivate_terminal_process_io(id),
+            ProcessIoTeardown::Network => self.deactivate_network_process_io(id),
+        }
+    }
+
+    fn take_stderr_pipe_writer(
+        &mut self,
+        main_id: ProcessId,
+        stderr_pipe_id: Option<ProcessId>,
+    ) -> StderrPipeWriterTransfer<'_> {
+        let transferable_id = stderr_pipe_id.filter(|stderr_id| {
+            *stderr_id != main_id
+                && self
+                    .get(*stderr_id)
+                    .is_some_and(|proc| proc.kind == ProcessKind::Pipe)
+        });
+        let writer = transferable_id
+            .and_then(|stderr_id| self.get_mut(stderr_id))
+            .and_then(|stderr_proc| {
+                #[cfg(windows)]
+                {}
+                stderr_proc.take_module_pipe_writer()
+            });
+        let transferred_id = writer.as_ref().and(transferable_id);
+        StderrPipeWriterTransfer {
+            processes: self,
+            owner_id: main_id,
+            stderr_pipe_id: transferred_id,
+            writer,
+            committed: false,
+        }
+    }
+
+    fn update_process_write_interest(&self, id: ProcessId, interest: ProcessWriteInterest) {
+        let Some(poller) = self.wait_backend.poller_arc() else {
+            return;
+        };
+        let Some(proc) = self.get(id) else {
+            return;
+        };
+
+        if let Some(stdin) = proc.live_io().child().stdin() {
+            match interest {
+                ProcessWriteInterest::Readable => {
+                    Self::unregister_child_stdin_writable_from_poller(stdin);
+                }
+                ProcessWriteInterest::ReadableAndWritable => {
+                    Self::register_child_stdin_writable_with_poller(
+                        &poller,
+                        self.scheduler_withhold_table(),
+                        stdin,
+                        id,
+                    );
+                }
+            }
+            return;
+        }
+
+        let accepts_output = process_filter_accepts_output(proc);
+        let _ = proc;
+        self.set_process_output_read_interest(id, accepts_output);
     }
 
     fn complete_pending_network_connect(
@@ -7865,227 +8125,6 @@ impl SystemProcessExt for ProcessManager {
         Ok(accepted)
     }
 
-    /// Read available output from a process — child stdout or network socket.
-    /// Returns `Some(data)` with available data (possibly empty on WouldBlock),
-    /// or `None` on EOF / connection closed.
-    fn read_process_output_result(
-        &mut self,
-        id: ProcessId,
-        destination: ProcessOutputDestination,
-        coding_systems: &neovm_text::emacs_core::coding::CodingSystemManager,
-        mode: SymbolMode,
-        global_null_inhibition: bool,
-    ) -> ProcessBytesRead {
-        if self
-            .get(id)
-            .is_some_and(|process| !process_filter_accepts_output(process))
-        {
-            return ProcessBytesRead::WouldBlock;
-        }
-        let source = self.get(id).and_then(process_output_source);
-
-        match source {
-            Some(ProcessOutputSource::Pty) => self.read_pty_output_result(
-                id,
-                destination,
-                coding_systems,
-                mode,
-                global_null_inhibition,
-            ),
-            Some(ProcessOutputSource::ChildStdout) => self.read_child_stdout_result(
-                id,
-                destination,
-                coding_systems,
-                mode,
-                global_null_inhibition,
-            ),
-            Some(ProcessOutputSource::Network) => self.read_network_output_result(
-                id,
-                destination,
-                coding_systems,
-                mode,
-                global_null_inhibition,
-            ),
-            Some(ProcessOutputSource::Serial) => self.read_serial_output_result(
-                id,
-                destination,
-                coding_systems,
-                mode,
-                global_null_inhibition,
-            ),
-            None => ProcessBytesRead::NoSource,
-        }
-    }
-
-    /// Read available output from a process WITHOUT decoding it.
-    ///
-    /// The name says what it skips, and the return type enforces it.  Decoding
-    /// is `decode_coding_object`'s (src/coding.h:750-755), which evaluates the
-    /// coding system's `:post-read-conversion` (src/coding.c:8180-8194) and
-    /// therefore needs the `Context` that owns this `ProcessManager`; and GNU
-    /// then runs `read_process_output_set_last_coding_system`
-    /// (src/process.c:6417-6425) after every decoded run, which needs the same
-    /// `Context` to write `last-coding-system-used` into.  This entry point has
-    /// neither, so it hands back the undecoded [`PendingProcessRun`] and lets
-    /// the caller say out loud that it is not decoding.  Every path that serves
-    /// real Lisp goes through [`Context::read_process_output_recording_coding`]
-    /// instead; this one exists for unit fixtures that drive a `ProcessManager`
-    /// on its own.
-    ///
-    /// The `CodingSystemManager` is still a REQUIRED argument, because
-    /// `detect_coding` reads it and a fixture that skipped it would resolve the
-    /// coding system by a different rule than the editor does.  A fixture with
-    /// no `Context` in reach can pass `&CodingSystemManager::new()`, which is
-    /// the honest statement that no coding system is defined and therefore
-    /// nothing detects -- not a silent inheritance of one.
-    #[cfg(any(test, feature = "test-support"))]
-    fn read_process_output_without_decoding(
-        &mut self,
-        id: ProcessId,
-        destination: ProcessOutputDestination,
-        coding_systems: &neovm_text::emacs_core::coding::CodingSystemManager,
-    ) -> Option<PendingProcessRun> {
-        match self.read_process_output_result(
-            id,
-            destination,
-            coding_systems,
-            SymbolMode::Bare,
-            false,
-        ) {
-            ProcessBytesRead::Data { run, .. } | ProcessBytesRead::EofAfterLastBlock { run } => {
-                Some(run)
-            }
-            // A discarded read has no run by construction, and this entry
-            // point's only caller passes `to_filter()`, which never discards.
-            ProcessBytesRead::Discarded { .. }
-            | ProcessBytesRead::WouldBlock
-            | ProcessBytesRead::Failed
-            | ProcessBytesRead::Eof
-            | ProcessBytesRead::NoSource => None,
-        }
-    }
-
-    /// The half of GNU's `read_process_output_set_last_coding_system`
-    /// (src/process.c:6417-6459) that belongs to the process record rather than
-    /// to the evaluator: the carryover the decoder could not consume, and the
-    /// decoder state it ended in.
-    ///
-    /// Both happen AFTER the decode, which is GNU's order and not an
-    /// arrangement of convenience -- see [`PendingProcessRun::carryover`].
-    fn finish_process_run(
-        &mut self,
-        id: ProcessId,
-        carryover: Vec<u8>,
-        decoder: neovm_text::encoding::CodingDecoderState,
-    ) {
-        let Some(proc) = self.get_mut(id) else {
-            return;
-        };
-        proc.coding_state.store_carryover(carryover);
-        proc.coding_state.store_decoder(decoder);
-    }
-
-    // Child-status methods (A3b-3); green-select capture is inherent in eval.
-    /// GNU `handle_child_signal`'s `FOR_EACH_PROCESS` arm (src/process.c:
-    /// 7734-7763), run at a safe point instead of in the handler.
-    ///
-    /// The walk order is GNU's: `FOR_EACH_PROCESS` is
-    /// `FOR_EACH_ALIST_VALUE (Vprocess_alist, ...)` (:343) and `make_process`
-    /// conses onto the front (:953), so the alist is newest-first and a
-    /// descending `ProcessId` reproduces it -- the same identity
-    /// `list_processes` and `live_process_ids` already use (ledger 175 §3).
-    /// Order does not change what is recorded, since each child is harvested
-    /// independently; it is matched so that a future reader does not have to
-    /// wonder.
-    ///
-    /// `check_child_status_change` is GNU's per-process body: the
-    /// `child_status_changed` probe (:7742), the `delete_read_fd` on a
-    /// terminal status (:7760, spelled here as unregistering the child's
-    /// status source from the poller), and the `raw_status`/`raw_status_new`
-    /// stamp (:7746-7747, spelled `pending_status`/`status_notify_pending`).
-    /// The `site` argument is the whole point, and it is not used at run time.
-    /// See [`WaitStatusNotifySite`](crate::emacs_core::wait::WaitStatusNotifySite):
-    /// it has no public constructor, so this walk is reachable only from
-    /// `wait.rs` -- `Context::maybe_quit` cannot spell the call.
-    ///
-    /// Returns only a COUNT, for the engagement counters.  **Which processes
-    /// `status_notify` then visits is not this walk's answer to give**: it is
-    /// GNU's per-process tick pair, read by
-    /// [`ProcessManager::processes_with_unnotified_status_change`], because
-    /// seven of GNU's eight `p->tick = ++process_tick;` sites are not this walk
-    /// (see [`StatusChangeSite`]).  Returning the stamped ids is what made the
-    /// visit set the SIGCHLD record's, which is the defect this shape closes.
-    fn record_child_status_changes(
-        &mut self,
-        site: crate::emacs_core::wait::WaitStatusNotifySite,
-    ) -> usize {
-        let _ = site;
-        // On Unix, when `note_child_signal` is installed on `SIGCHLD` (without
-        // `SA_NOCLDSTOP`), every child exit, stop, or continue sets
-        // `CHILD_SIGNAL_SEEN` before the kernel exposes the status to
-        // `waitpid`. Skip the unconditional `HashMap` walk and `waitpid`
-        // syscalls when neither a `SIGCHLD` nor a deferred fallback child is
-        // pending. Unit tests that never call `os_signal::install()` keep the
-        // unconditional poll.
-        #[cfg(unix)]
-        if crate::emacs_core::os_signal::child_signal_handler_installed()
-            && !crate::emacs_core::os_signal::child_signal_seen()
-            && !super::reap::has_safe_point_fallback()
-        {
-            return 0;
-        }
-        // The full walk covers every live child, so it is the point that
-        // consumes the SIGCHLD latch. Clear before polling: a delivery during
-        // the walk sets it again and stays visible to the next observation.
-        crate::emacs_core::os_signal::clear_child_signal_seen();
-        super::reap::collect_deferred_child_status_changes();
-        STATUS_NOTIFY_WALKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let mut population: Vec<SweepableChild> = self
-            .process_map()
-            .iter()
-            .filter_map(|(id, proc)| SweepableChild::of(*id, proc))
-            .collect();
-        if population.is_empty() {
-            return 0;
-        }
-        population.sort_unstable_by_key(|child| std::cmp::Reverse(child.id()));
-        let mut stamped = 0;
-        let mut rearm_signal_latch = false;
-        for child in population {
-            // `poll_child_status_change` skips children that already have a
-            // transition awaiting sentinel publication (`status_notify_pending`).
-            // If a second SIGCHLD (e.g. SIGCONT or SIGKILL after SIGSTOP)
-            // coalesced into `CHILD_SIGNAL_SEEN == true` before we cleared the
-            // latch above, re-arm the latch so the next iteration of
-            // `record_and_notify_status_changes` reaps it once `status_notify`
-            // publishes the first transition.
-            let already_pending = self
-                .get(child.id())
-                .is_some_and(|proc| proc.status_notify_pending);
-            if already_pending {
-                rearm_signal_latch = true;
-                continue;
-            }
-            if self.check_child_status_change(child.id()) {
-                stamped += 1;
-                // A non-terminal transition (stop/continue) leaves the child
-                // alive and may sit in front of a second coalesced transition
-                // already queued in the kernel; re-arm once so the follow-up
-                // pass drains it after `status_notify` publishes this one.
-                if self.get(child.id()).is_some_and(|proc| {
-                    !process_status_is_terminal_for_notify(&proc.pending_status)
-                }) {
-                    rearm_signal_latch = true;
-                }
-            }
-        }
-        if rearm_signal_latch {
-            crate::emacs_core::os_signal::mark_child_signal_seen();
-        }
-        STATUS_NOTIFY_STAMPED.fetch_add(stamped as u64, std::sync::atomic::Ordering::Relaxed);
-        stamped
-    }
-
     /// GNU's `update_status` at `site`, then the read.
     ///
     /// Returns `None` for an id that names no process at all, live or
@@ -8105,6 +8144,7 @@ impl SystemProcessExt for ProcessManager {
         }
         self.get_any(id).map(ObservedProcess::new)
     }
+
     /// Read a Lisp-visible status at one of the enumerated holes, WITHOUT
     /// GNU's recording having been made here.
     ///
@@ -8117,36 +8157,6 @@ impl SystemProcessExt for ProcessManager {
     ) -> Option<ObservedProcess<'_>> {
         let _ = site;
         self.get_any(id).map(ObservedProcess::new)
-    }
-    /// GNU `p->tick = ++process_tick;` at `site`.
-    ///
-    /// The `site` argument is not used at run time; it exists so the call
-    /// cannot be written without naming which of GNU's eight lines it is.
-
-    /// GNU `p->update_tick = p->tick;` (src/process.c:7894 and :7935).
-    fn mark_status_change_notified(&mut self, id: ProcessId) {
-        if let Some(proc) = self.get_mut(id) {
-            proc.status_ticks.mark_notified();
-        }
-    }
-
-    /// GNU `status_notify`'s visit set: `FOR_EACH_PROCESS` filtered by
-    /// `p->tick != p->update_tick` (src/process.c:7887-7892).
-    ///
-    /// The order is GNU's alist order -- `FOR_EACH_PROCESS` is
-    /// `FOR_EACH_ALIST_VALUE (Vprocess_alist, ...)` (:343) and `make_process`
-    /// conses onto the front (:953), so the list is newest-first and a
-    /// descending [`ProcessId`] reproduces it.  That order is Lisp-visible for
-    /// a split `:stderr` pipe, which is created BEFORE the process that owns
-    /// it and therefore notified AFTER it (ledger 54).
-    fn processes_with_unnotified_status_change(&self) -> Vec<ProcessId> {
-        let mut ids: Vec<ProcessId> = self
-            .process_map()
-            .iter()
-            .filter_map(|(id, proc)| proc.status_ticks.is_unnotified().then_some(*id))
-            .collect();
-        ids.sort_unstable_by(|a, b| b.cmp(a));
-        ids
     }
 }
 
@@ -8226,8 +8236,8 @@ pub(super) fn order_pending_status_notifications_newest_first(
 /// is caught by timer.el's own `condition-case-unless-debug` and merely
 /// messaged (timer.el:332-338), so batch survives it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) enum AsyncCallbackKind {
+#[doc(hidden)]
+pub enum AsyncCallbackKind {
     /// GNU `read_process_output_error_handler` (process.c:6208).
     ProcessFilter,
     /// GNU `exec_sentinel_error_handler` (process.c:7791).
@@ -8282,7 +8292,6 @@ pub trait ProcessContextExt {
     fn setup_process_output_descriptor(&mut self, id: ProcessId) -> Result<(), Flow>;
     fn visible_process_read_config(&self) -> ProcessReadConfig;
     fn sync_process_read_config_from_visible_variables(&mut self);
-    fn exited_process_disposition(&self) -> ExitedProcessDisposition;
     fn kill_buffer_processes(&mut self, buffer_id: BufferId) -> Result<(), Flow>;
     fn shutdown_processes_for_exit(&mut self) -> Result<(), Flow>;
     fn run_async_process_callback_preserving_state(
@@ -8310,22 +8319,6 @@ pub trait ProcessContextExt {
     ) -> Result<bool, Flow>;
     fn process_output_sink(&self, id: ProcessId) -> ProcessOutputDestination;
     fn fast_read_process_output_enabled(&self) -> bool;
-    fn read_process_output_recording_coding(
-        &mut self,
-        id: ProcessId,
-        destination: ProcessOutputDestination,
-    ) -> Result<ProcessOutputRead, Flow>;
-    fn decode_pending_process_run(
-        &mut self,
-        run: PendingProcessRun,
-    ) -> Result<DecodedPendingProcessRun, Flow>;
-    fn record_process_run_coding(&mut self, id: ProcessId, coding: ProcessRunCoding);
-    fn drain_associated_stderr_output_without_notifying(
-        &mut self,
-        stderr_id: ProcessId,
-        target_process: Option<ProcessId>,
-        policy: ProcessOutputReadPolicy,
-    ) -> Result<ProcessOutputServiceOutcome, Flow>;
     fn poll_process_stdout_output_without_status_detailed(
         &mut self,
         pid: ProcessId,
@@ -8341,10 +8334,6 @@ pub trait ProcessContextExt {
         pid: ProcessId,
         sentinel: Value,
         message: &str,
-    ) -> Result<(), Flow>;
-    fn run_status_notification_sentinel(
-        &mut self,
-        notification: ProcessStatusNotification,
     ) -> Result<(), Flow>;
     fn notify_process_status_sentinel(&mut self, pid: ProcessId) -> Result<(), Flow>;
     fn delete_process_running_its_sentinel(
@@ -8399,6 +8388,35 @@ pub trait ProcessContextExt {
         target_process: Option<ProcessId>,
         publish_status_before_readable_output: bool,
     ) -> Result<ProcessOutputServiceOutcome, Flow>;
+    fn run_process_status_notification(
+        &mut self,
+        pid: ProcessId,
+        target_process: Option<ProcessId>,
+    ) -> Result<ProcessOutputServiceOutcome, Flow>;
+}
+
+trait ProcessContextInternalExt {
+    fn exited_process_disposition(&self) -> ExitedProcessDisposition;
+    fn read_process_output_recording_coding(
+        &mut self,
+        id: ProcessId,
+        destination: ProcessOutputDestination,
+    ) -> Result<ProcessOutputRead, Flow>;
+    fn decode_pending_process_run(
+        &mut self,
+        run: PendingProcessRun,
+    ) -> Result<DecodedPendingProcessRun, Flow>;
+    fn record_process_run_coding(&mut self, id: ProcessId, coding: ProcessRunCoding);
+    fn drain_associated_stderr_output_without_notifying(
+        &mut self,
+        stderr_id: ProcessId,
+        target_process: Option<ProcessId>,
+        policy: ProcessOutputReadPolicy,
+    ) -> Result<ProcessOutputServiceOutcome, Flow>;
+    fn run_status_notification_sentinel(
+        &mut self,
+        notification: ProcessStatusNotification,
+    ) -> Result<(), Flow>;
     fn service_process_output_for_ids(
         &mut self,
         proc_ids: Vec<ProcessId>,
@@ -8406,11 +8424,6 @@ pub trait ProcessContextExt {
         just_this_one_target: Option<ProcessId>,
         publish_status_before_readable_output: bool,
         pass: ProcessOutputServicePass<'_>,
-    ) -> Result<ProcessOutputServiceOutcome, Flow>;
-    fn run_process_status_notification(
-        &mut self,
-        pid: ProcessId,
-        target_process: Option<ProcessId>,
     ) -> Result<ProcessOutputServiceOutcome, Flow>;
 }
 
@@ -8815,18 +8828,6 @@ impl ProcessContextExt for neovm_eval::emacs_core::eval::Context {
         self.processes_mut().set_default_read_config(config);
     }
 
-    /// GNU `status_notify`'s branch on `delete_exited_processes`
-    /// (src/process.c:7926-7929); the variable is `DEFVAR_BOOL`'d at :8916 with
-    /// default 1.  Read once per notification, as GNU reads the C variable, so
-    /// a sentinel that rebinds it cannot change the decision already taken for
-    /// its own process.
-    fn exited_process_disposition(&self) -> ExitedProcessDisposition {
-        ExitedProcessDisposition::from_delete_exited_processes(
-            self.visible_variable_value_or_nil("delete-exited-processes")
-                .is_truthy(),
-        )
-    }
-
     /// GNU kill_buffer_processes(nil), called after sentinel inhibition.
     #[cold]
     fn shutdown_processes_for_exit(&mut self) -> Result<(), Flow> {
@@ -9147,261 +9148,6 @@ impl ProcessContextExt for neovm_eval::emacs_core::eval::Context {
             .is_nil()
     }
 
-    /// Read one run of a process's output and record the coding system it was
-    /// decoded with -- GNU's `read_process_output_set_last_coding_system`
-    /// (src/process.c:6417-6446), which runs after EVERY decoded run, buffer
-    /// destination and Lisp filter alike (:6506 and :6565).
-    ///
-    /// It does three things with one answer, and all three are observable:
-    ///
-    /// * `Vlast_coding_system_used` becomes `CODING_ID_NAME (coding->id)` --
-    ///   the id BOTH of GNU's rewrites have had their turn at, so it carries
-    ///   the character code `detect_coding` chose (src/coding.c:6751) as well
-    ///   as the end-of-line type `adjust_coding_eol_type` chose (:6805).
-    /// * When that differs from the process's own decode coding system, the
-    ///   process's slot is REPLACED by it (`pset_decode_coding_system`, :6425).
-    ///   That is how both detections become sticky: GNU decodes a subprocess
-    ///   through ONE `struct coding_system`, so the second chunk of output is
-    ///   decoded by whatever the first chunk resolved to.  Measured under GNU
-    ///   31.0.90, a child writing `a CRLF b CRLF` and then, after a pause,
-    ///   `x CR y CR` reads as `(97 10 98 10 120 13 121 13)` -- the second
-    ///   chunk's bare CRs survive because the process is dos by then, where
-    ///   re-detecting per chunk would call them `mac` and eat them.  The two
-    ///   axes go sticky INDEPENDENTLY, because `undecided-dos` is still type
-    ///   `Qundecided`: a first chunk of `a CRLF b CRLF` under `undecided`
-    ///   reports `undecided-dos`, and a later chunk of `caf <c3> <a9> CR LF`
-    ///   moves it on to `utf-8-dos`.
-    /// * When the process's ENCODE coding system is still nil, it is completed
-    ///   from the decode answer with `coding_inherit_eol_type` (:6442-6444).
-    ///
-    /// This is the only way to turn a [`ProcessBytesRead`] into a
-    /// [`ProcessOutputRead`], so no driver on this side can consume process
-    /// output without the write-back having happened.
-    fn read_process_output_recording_coding(
-        &mut self,
-        id: ProcessId,
-        destination: ProcessOutputDestination,
-    ) -> Result<ProcessOutputRead, Flow> {
-        let symbol_mode = self.symbol_mode();
-        // GNU detect_coding reads the live DEFVAR_BOOL when output arrives,
-        // independently of the binding at process creation or any lexenv.
-        let global_null_inhibition = self
-            .forwarded_variable_value(sym_inhibit_null_byte_detection())
-            .unwrap_or(Value::NIL)
-            .is_truthy();
-        // Stage one: the read.  It borrows the `ProcessManager` mutably out of
-        // `self` and gives it back with a [`PendingProcessRun`] -- bytes and a
-        // settled coding system, no text.  It no longer needs
-        // `inhibit-eol-conversion': the trailing-CR lookahead that made it
-        // matter is `eol_dos`, and `eol_dos` is the DECODER's, as it is in GNU
-        // (src/coding.c:1250-1251).
-        let reader_id = self.threads().current_thread_id();
-        let (processes, coding_systems) = self.processes_and_coding_systems_mut();
-        let (run, bytes_read, last_block) = match processes.read_process_output_result(
-            id,
-            destination,
-            coding_systems,
-            symbol_mode,
-            global_null_inhibition,
-        ) {
-            ProcessBytesRead::Data { run, bytes_read } => {
-                if bytes_read > 0 {
-                    processes.record_process_bytes_read(id, bytes_read as u64, reader_id);
-                }
-                (run, bytes_read, false)
-            }
-            ProcessBytesRead::EofAfterLastBlock { run } => (run, 0, true),
-            // `read_and_insert_process_output` returned at :6464 without
-            // decoding, so stages two and three below have nothing to do:
-            // no text for a filter, no `last-coding-system-used', no
-            // sticky rewrite of the process's coding system.  The count
-            // still travels, because GNU's caller counts the read as
-            // activity whether or not anything was made of it.
-            ProcessBytesRead::Discarded { bytes_read } => {
-                if bytes_read > 0 {
-                    processes.record_process_bytes_read(id, bytes_read as u64, reader_id);
-                }
-                return Ok(ProcessOutputRead::Data {
-                    data: LispString::from_utf8(""),
-                    bytes_read,
-                });
-            }
-            ProcessBytesRead::WouldBlock => return Ok(ProcessOutputRead::WouldBlock),
-            ProcessBytesRead::Failed => return Ok(ProcessOutputRead::Failed),
-            ProcessBytesRead::Eof => return Ok(ProcessOutputRead::Eof),
-            ProcessBytesRead::NoSource => return Ok(ProcessOutputRead::NoSource),
-        };
-        // Stage two: the decode, with the whole `Context` in hand because GNU's
-        // decoder needs the whole editor -- ISO-2022's designations, CCL
-        // programs and charset lists live in the evaluator, and
-        // `:post-read-conversion` IS the evaluator.
-        let decoded = self.decode_pending_process_run(run)?;
-        // Stage three: GNU's `read_process_output_set_last_coding_system`
-        // (src/process.c:6417-6459), which runs after EVERY decoded run.
-        self.record_process_run_coding(id, decoded.run.coding);
-        self.processes_mut()
-            .finish_process_run(id, decoded.run.carryover, decoded.decoder);
-        if last_block {
-            // GNU's zero-byte last block is delivered from INSIDE the read --
-            // `read_and_dispose_of_process_output` calls the filter itself
-            // (src/process.c:6567-6572) -- and `read_process_output` then
-            // returns 0, which is the end of file its caller acts on (:6345).
-            // Doing both here is what keeps the two from being separable: the
-            // only variant that can carry a last block is consumed here, so no
-            // drain loop can see an EOF whose last block was never decoded.
-            // The text is empty unless a `:post-read-conversion` inserted some
-            // of its own, which GNU counts into `coding->produced_char`
-            // (src/coding.c:8194) and hands to the filter like any other run.
-            if !decoded.run.text.is_empty() {
-                let filter = self
-                    .processes()
-                    .get(id)
-                    .map(|p| p.filter)
-                    .unwrap_or(Value::NIL);
-                self.run_process_filter_callback(id, filter, decoded.run.text)?;
-            }
-            return Ok(ProcessOutputRead::Eof);
-        }
-        Ok(ProcessOutputRead::Data {
-            data: decoded.run.text,
-            bytes_read,
-        })
-    }
-
-    /// Run one [`PendingProcessRun`] through the shared decoder.
-    ///
-    /// GNU protects the decode, not only the filter: `specbind (Qinhibit_quit,
-    /// Qt)` and `specbind (Qlast_nonmenu_event, Qt)` are at
-    /// src/process.c:6537-6538, BEFORE either branch's
-    /// `decode_coding_c_string` (:6502 through `read_and_insert_process_output`,
-    /// :6562 for the filter), and the nonrecursive match-data save is at
-    /// :6541-6556.  Once the decode evaluates Lisp those bindings stop being a
-    /// filter-only concern, so they are taken here rather than only in
-    /// [`Self::run_process_filter_callback`].
-    ///
-    /// What is NOT taken here is `inhibit-modification-hooks`.  GNU binds it in
-    /// `read_and_insert_process_output` alone (:6501), around a decode that
-    /// writes straight into the process buffer, "because that might modify the
-    /// buffer, while we rely on process_coding.produced".  This port's decode
-    /// produces a string in a work buffer -- which is GNU's own shape for the
-    /// filter branch, `dst_object` `Qt` (src/coding.c:8133-8137) -- and the
-    /// process buffer is written afterwards by the insertion path, with the
-    /// change hooks GNU's `signal_after_change` (:6510) runs.
-    fn decode_pending_process_run(
-        &mut self,
-        run: PendingProcessRun,
-    ) -> Result<DecodedPendingProcessRun, Flow> {
-        let PendingProcessRun {
-            coding,
-            bytes,
-            mut decoder,
-            block,
-        } = run;
-        let saved_match_data = self.match_data.clone();
-        let specpdl_count = self.specpdl().len();
-        let decoded = (|| {
-            self.try_specbind_or_unwind_to(specpdl_count, sym_inhibit_quit(), Value::T)?;
-            self.try_specbind_or_unwind_to(specpdl_count, sym_last_nonmenu_event(), Value::T)?;
-            coding.decode_in_context(self, &bytes, &mut decoder, block)
-        })();
-        // The `?` is deliberately AFTER the unwind, not on the call: a
-        // `:post-read-conversion` that signals must still leave the bindings
-        // popped and the match data restored, which is what GNU's specpdl does
-        // for it.  The bytes of a run whose decode signalled are lost in both
-        // editors -- GNU's error escapes `read_process_output` before
-        // `read_process_output_set_last_coding_system` can store the carryover.
-        let decoded = match decoded {
-            Ok(decoded) => self
-                .unbind_to_with_result(specpdl_count, Ok(Value::NIL))
-                .map(|_| decoded),
-            Err(flow) => match self.unbind_to_with_result(specpdl_count, Err(flow)) {
-                Err(flow) => Err(flow),
-                Ok(_) => unreachable!("unwinding an error cannot produce a value"),
-            },
-        };
-        self.match_data = saved_match_data;
-        Ok(DecodedPendingProcessRun {
-            run: decoded?,
-            decoder,
-        })
-    }
-
-    /// The write-back itself.
-    fn record_process_run_coding(&mut self, id: ProcessId, coding: ProcessRunCoding) {
-        let used = coding.used;
-        let used_symbol = Value::from_sym_id(used.symbol());
-        self.set_variable("last-coding-system-used", used_symbol);
-
-        // `if (!EQ (p->decode_coding_system, Vlast_coding_system_used))`, :6423.
-        let Some(proc) = self.processes_mut().get_mut(id) else {
-            return;
-        };
-        if neovm_value::value::eq_value(&proc.coding_decode, &used_symbol) {
-            return;
-        }
-        proc.coding_decode = used_symbol;
-        if !proc.coding_encode.is_nil() {
-            return;
-        }
-        // "If a coding system for encoding is not yet decided, we set it as the
-        // same as coding-system for decoding" (:6431-6433).
-        let coding = used.inherit_unix_eol_type(&self.coding_systems());
-        // Inheritance was derived from a registered decoder coding above.
-        let state = ProcessEncodingState::initialized(
-            coding,
-            &self.coding_systems(),
-            self.eol_conversion(),
-        )
-        .expect("inherited coding is registered");
-        if let Some(proc) = self.processes_mut().get_mut(id) {
-            proc.coding_encode = Value::from_sym_id(coding.symbol());
-            proc.encoding_state = state;
-        }
-    }
-
-    fn drain_associated_stderr_output_without_notifying(
-        &mut self,
-        stderr_id: ProcessId,
-        target_process: Option<ProcessId>,
-        policy: ProcessOutputReadPolicy,
-    ) -> Result<ProcessOutputServiceOutcome, Flow> {
-        let mut outcome = ProcessOutputServiceOutcome::default();
-        let is_target = target_process.is_none_or(|target| target == stderr_id);
-
-        loop {
-            let sink = self.process_output_sink(stderr_id);
-            match self.read_process_output_recording_coding(stderr_id, sink)? {
-                ProcessOutputRead::Data { data, bytes_read } => {
-                    if bytes_read > 0 {
-                        outcome.record_activity(is_target);
-                    }
-                    if !data.is_empty() {
-                        let filter = self
-                            .processes()
-                            .get(stderr_id)
-                            .map(|p| p.filter)
-                            .unwrap_or(Value::NIL);
-                        self.run_process_filter_callback(stderr_id, filter, data)?;
-                    }
-                    if policy == ProcessOutputReadPolicy::Live {
-                        return Ok(outcome);
-                    }
-                }
-                ProcessOutputRead::Eof | ProcessOutputRead::NoSource => {
-                    self.processes_mut()
-                        .retire_pipe_process_at_read_eof(stderr_id);
-                    return Ok(outcome);
-                }
-                ProcessOutputRead::Failed => {
-                    self.processes_mut()
-                        .retire_process_at_read_failure(stderr_id);
-                    return Ok(outcome);
-                }
-                ProcessOutputRead::WouldBlock => return Ok(outcome),
-            }
-        }
-    }
-
     fn poll_process_stdout_output_without_status_detailed(
         &mut self,
         pid: ProcessId,
@@ -9485,21 +9231,6 @@ impl ProcessContextExt for neovm_eval::emacs_core::eval::Context {
             sentinel,
             vec![Value::make_process(pid), Value::string(message)],
             AsyncCallbackKind::ProcessSentinel,
-        )
-    }
-
-    /// GNU `exec_sentinel` (src/process.c:7800), driven from a
-    /// [`ProcessStatusNotification`] -- i.e. from arguments captured before the
-    /// process was retired, never from a lookup that the retirement has
-    /// invalidated.
-    fn run_status_notification_sentinel(
-        &mut self,
-        notification: ProcessStatusNotification,
-    ) -> Result<(), Flow> {
-        self.run_process_sentinel_callback(
-            notification.id(),
-            notification.sentinel(),
-            notification.message(),
         )
     }
 
@@ -9992,6 +9723,380 @@ impl ProcessContextExt for neovm_eval::emacs_core::eval::Context {
             None,
             publish_status_before_readable_output,
             ProcessOutputServicePass::Readiness(None),
+        )
+    }
+
+    /// GNU `status_notify` drains the terminated process's complete output
+    /// topology before publishing its status and running its sentinel.  Return
+    /// the resulting wait activity so output completes only a wait whose
+    /// target admits that stream; running the sentinel merely services it.
+    fn run_process_status_notification(
+        &mut self,
+        pid: ProcessId,
+        target_process: Option<ProcessId>,
+    ) -> Result<ProcessOutputServiceOutcome, Flow> {
+        let mut outcome = ProcessOutputServiceOutcome::default();
+        let owner_is_target = target_process.is_none_or(|target| target == pid);
+
+        // GNU's `status_notify` calls `bset_update_mode_line` on the process's
+        // buffer when its status changed (process.c:7940), because
+        // `mode-line-process` renders that status. This is the one trigger
+        // whose staleness is invisible to the editing user until the process
+        // exits, so it must not depend on some later edit to repaint.
+        self.mark_chrome_dirty_all();
+
+        // Drain the owner's primary stream before exposing its terminal
+        // status.  In GNU this happens while `status_notify` walks every
+        // process whose tick changed.
+        let mut saw_owner_output = false;
+        while let ProcessOutputRead::Data { data, bytes_read } = {
+            let sink = self.process_output_sink(pid);
+            self.read_process_output_recording_coding(pid, sink)?
+        } {
+            if bytes_read > 0 {
+                saw_owner_output = true;
+                outcome.record_activity(owner_is_target);
+            }
+            if !data.is_empty() {
+                let filter = self
+                    .processes()
+                    .get(pid)
+                    .map(|p| p.filter)
+                    .unwrap_or(Value::NIL);
+                self.run_process_filter_callback(pid, filter, data)?;
+            }
+        }
+        if let Some(proc) = self.processes_mut().get_mut(pid)
+            && process_should_defer_explicit_coding_status_after_output(proc, saw_owner_output)
+        {
+            proc.explicit_coding_status_deferred_once = true;
+            return Ok(outcome);
+        }
+
+        // A `:stderr` destination is represented by an implicit pipe process,
+        // but it is still part of this child's output topology.  The child has
+        // exited, so every byte it wrote is now readable before EOF.  Drain
+        // those bytes through the stderr process's own filter before the main
+        // sentinel runs; asynchronous clients commonly inspect that buffer in
+        // the sentinel.  Keep wait accounting attached to the stderr process,
+        // as GNU does when WAIT_PROC names only the owner.
+        let stderr_id = self
+            .processes()
+            .get(pid)
+            .and_then(|proc| process_value_to_id(&proc.stderrproc));
+        if let Some(stderr_id) = stderr_id.filter(|id| self.processes().get(*id).is_some()) {
+            outcome.absorb(self.drain_associated_stderr_output_without_notifying(
+                stderr_id,
+                target_process,
+                ProcessOutputReadPolicy::FinalDrain,
+            )?);
+        }
+
+        // GNU `status_notify` settles the status, builds the message and takes
+        // the `delete-exited-processes' removal decision (src/process.c:
+        // 7914-7929) BEFORE `exec_sentinel' (:7937), so an exit sentinel sees
+        // its own process already gone from `process-list'/`get-process'/
+        // `get-buffer-process'.  This port had the two halves the other way
+        // round (ledger 165, found and not fixed; ledger 169, fixed).  The
+        // ordering is now the type's, not this function's: the notification
+        // cannot be built without the retirement having happened, and it
+        // carries the sentinel arguments that a post-retirement `get` could no
+        // longer supply.
+        let disposition = self.exited_process_disposition();
+        let notification = ProcessStatusNotification::settle_status_and_retire(
+            self.processes_mut(),
+            pid,
+            ProcessIoTeardown::Terminal,
+            disposition,
+        );
+        if let Some(notification) = notification {
+            self.run_status_notification_sentinel(notification)?;
+        }
+        outcome.record_serviced();
+        Ok(outcome)
+    }
+}
+
+impl ProcessContextInternalExt for neovm_eval::emacs_core::eval::Context {
+    /// GNU `status_notify`'s branch on `delete_exited_processes`
+    /// (src/process.c:7926-7929); the variable is `DEFVAR_BOOL`'d at :8916 with
+    /// default 1.  Read once per notification, as GNU reads the C variable, so
+    /// a sentinel that rebinds it cannot change the decision already taken for
+    /// its own process.
+    fn exited_process_disposition(&self) -> ExitedProcessDisposition {
+        ExitedProcessDisposition::from_delete_exited_processes(
+            self.visible_variable_value_or_nil("delete-exited-processes")
+                .is_truthy(),
+        )
+    }
+
+    /// Read one run of a process's output and record the coding system it was
+    /// decoded with -- GNU's `read_process_output_set_last_coding_system`
+    /// (src/process.c:6417-6446), which runs after EVERY decoded run, buffer
+    /// destination and Lisp filter alike (:6506 and :6565).
+    ///
+    /// It does three things with one answer, and all three are observable:
+    ///
+    /// * `Vlast_coding_system_used` becomes `CODING_ID_NAME (coding->id)` --
+    ///   the id BOTH of GNU's rewrites have had their turn at, so it carries
+    ///   the character code `detect_coding` chose (src/coding.c:6751) as well
+    ///   as the end-of-line type `adjust_coding_eol_type` chose (:6805).
+    /// * When that differs from the process's own decode coding system, the
+    ///   process's slot is REPLACED by it (`pset_decode_coding_system`, :6425).
+    ///   That is how both detections become sticky: GNU decodes a subprocess
+    ///   through ONE `struct coding_system`, so the second chunk of output is
+    ///   decoded by whatever the first chunk resolved to.  Measured under GNU
+    ///   31.0.90, a child writing `a CRLF b CRLF` and then, after a pause,
+    ///   `x CR y CR` reads as `(97 10 98 10 120 13 121 13)` -- the second
+    ///   chunk's bare CRs survive because the process is dos by then, where
+    ///   re-detecting per chunk would call them `mac` and eat them.  The two
+    ///   axes go sticky INDEPENDENTLY, because `undecided-dos` is still type
+    ///   `Qundecided`: a first chunk of `a CRLF b CRLF` under `undecided`
+    ///   reports `undecided-dos`, and a later chunk of `caf <c3> <a9> CR LF`
+    ///   moves it on to `utf-8-dos`.
+    /// * When the process's ENCODE coding system is still nil, it is completed
+    ///   from the decode answer with `coding_inherit_eol_type` (:6442-6444).
+    ///
+    /// This is the only way to turn a [`ProcessBytesRead`] into a
+    /// [`ProcessOutputRead`], so no driver on this side can consume process
+    /// output without the write-back having happened.
+    fn read_process_output_recording_coding(
+        &mut self,
+        id: ProcessId,
+        destination: ProcessOutputDestination,
+    ) -> Result<ProcessOutputRead, Flow> {
+        let symbol_mode = self.symbol_mode();
+        // GNU detect_coding reads the live DEFVAR_BOOL when output arrives,
+        // independently of the binding at process creation or any lexenv.
+        let global_null_inhibition = self
+            .forwarded_variable_value(sym_inhibit_null_byte_detection())
+            .unwrap_or(Value::NIL)
+            .is_truthy();
+        // Stage one: the read.  It borrows the `ProcessManager` mutably out of
+        // `self` and gives it back with a [`PendingProcessRun`] -- bytes and a
+        // settled coding system, no text.  It no longer needs
+        // `inhibit-eol-conversion': the trailing-CR lookahead that made it
+        // matter is `eol_dos`, and `eol_dos` is the DECODER's, as it is in GNU
+        // (src/coding.c:1250-1251).
+        let reader_id = self.threads().current_thread_id();
+        let (processes, coding_systems) = self.processes_and_coding_systems_mut();
+        let (run, bytes_read, last_block) = match processes.read_process_output_result(
+            id,
+            destination,
+            coding_systems,
+            symbol_mode,
+            global_null_inhibition,
+        ) {
+            ProcessBytesRead::Data { run, bytes_read } => {
+                if bytes_read > 0 {
+                    processes.record_process_bytes_read(id, bytes_read as u64, reader_id);
+                }
+                (run, bytes_read, false)
+            }
+            ProcessBytesRead::EofAfterLastBlock { run } => (run, 0, true),
+            // `read_and_insert_process_output` returned at :6464 without
+            // decoding, so stages two and three below have nothing to do:
+            // no text for a filter, no `last-coding-system-used', no
+            // sticky rewrite of the process's coding system.  The count
+            // still travels, because GNU's caller counts the read as
+            // activity whether or not anything was made of it.
+            ProcessBytesRead::Discarded { bytes_read } => {
+                if bytes_read > 0 {
+                    processes.record_process_bytes_read(id, bytes_read as u64, reader_id);
+                }
+                return Ok(ProcessOutputRead::Data {
+                    data: LispString::from_utf8(""),
+                    bytes_read,
+                });
+            }
+            ProcessBytesRead::WouldBlock => return Ok(ProcessOutputRead::WouldBlock),
+            ProcessBytesRead::Failed => return Ok(ProcessOutputRead::Failed),
+            ProcessBytesRead::Eof => return Ok(ProcessOutputRead::Eof),
+            ProcessBytesRead::NoSource => return Ok(ProcessOutputRead::NoSource),
+        };
+        // Stage two: the decode, with the whole `Context` in hand because GNU's
+        // decoder needs the whole editor -- ISO-2022's designations, CCL
+        // programs and charset lists live in the evaluator, and
+        // `:post-read-conversion` IS the evaluator.
+        let decoded = self.decode_pending_process_run(run)?;
+        // Stage three: GNU's `read_process_output_set_last_coding_system`
+        // (src/process.c:6417-6459), which runs after EVERY decoded run.
+        self.record_process_run_coding(id, decoded.run.coding);
+        self.processes_mut()
+            .finish_process_run(id, decoded.run.carryover, decoded.decoder);
+        if last_block {
+            // GNU's zero-byte last block is delivered from INSIDE the read --
+            // `read_and_dispose_of_process_output` calls the filter itself
+            // (src/process.c:6567-6572) -- and `read_process_output` then
+            // returns 0, which is the end of file its caller acts on (:6345).
+            // Doing both here is what keeps the two from being separable: the
+            // only variant that can carry a last block is consumed here, so no
+            // drain loop can see an EOF whose last block was never decoded.
+            // The text is empty unless a `:post-read-conversion` inserted some
+            // of its own, which GNU counts into `coding->produced_char`
+            // (src/coding.c:8194) and hands to the filter like any other run.
+            if !decoded.run.text.is_empty() {
+                let filter = self
+                    .processes()
+                    .get(id)
+                    .map(|p| p.filter)
+                    .unwrap_or(Value::NIL);
+                self.run_process_filter_callback(id, filter, decoded.run.text)?;
+            }
+            return Ok(ProcessOutputRead::Eof);
+        }
+        Ok(ProcessOutputRead::Data {
+            data: decoded.run.text,
+            bytes_read,
+        })
+    }
+
+    /// Run one [`PendingProcessRun`] through the shared decoder.
+    ///
+    /// GNU protects the decode, not only the filter: `specbind (Qinhibit_quit,
+    /// Qt)` and `specbind (Qlast_nonmenu_event, Qt)` are at
+    /// src/process.c:6537-6538, BEFORE either branch's
+    /// `decode_coding_c_string` (:6502 through `read_and_insert_process_output`,
+    /// :6562 for the filter), and the nonrecursive match-data save is at
+    /// :6541-6556.  Once the decode evaluates Lisp those bindings stop being a
+    /// filter-only concern, so they are taken here rather than only in
+    /// [`Self::run_process_filter_callback`].
+    ///
+    /// What is NOT taken here is `inhibit-modification-hooks`.  GNU binds it in
+    /// `read_and_insert_process_output` alone (:6501), around a decode that
+    /// writes straight into the process buffer, "because that might modify the
+    /// buffer, while we rely on process_coding.produced".  This port's decode
+    /// produces a string in a work buffer -- which is GNU's own shape for the
+    /// filter branch, `dst_object` `Qt` (src/coding.c:8133-8137) -- and the
+    /// process buffer is written afterwards by the insertion path, with the
+    /// change hooks GNU's `signal_after_change` (:6510) runs.
+    fn decode_pending_process_run(
+        &mut self,
+        run: PendingProcessRun,
+    ) -> Result<DecodedPendingProcessRun, Flow> {
+        let PendingProcessRun {
+            coding,
+            bytes,
+            mut decoder,
+            block,
+        } = run;
+        let saved_match_data = self.match_data.clone();
+        let specpdl_count = self.specpdl().len();
+        let decoded = (|| {
+            self.try_specbind_or_unwind_to(specpdl_count, sym_inhibit_quit(), Value::T)?;
+            self.try_specbind_or_unwind_to(specpdl_count, sym_last_nonmenu_event(), Value::T)?;
+            coding.decode_in_context(self, &bytes, &mut decoder, block)
+        })();
+        // The `?` is deliberately AFTER the unwind, not on the call: a
+        // `:post-read-conversion` that signals must still leave the bindings
+        // popped and the match data restored, which is what GNU's specpdl does
+        // for it.  The bytes of a run whose decode signalled are lost in both
+        // editors -- GNU's error escapes `read_process_output` before
+        // `read_process_output_set_last_coding_system` can store the carryover.
+        let decoded = match decoded {
+            Ok(decoded) => self
+                .unbind_to_with_result(specpdl_count, Ok(Value::NIL))
+                .map(|_| decoded),
+            Err(flow) => match self.unbind_to_with_result(specpdl_count, Err(flow)) {
+                Err(flow) => Err(flow),
+                Ok(_) => unreachable!("unwinding an error cannot produce a value"),
+            },
+        };
+        self.match_data = saved_match_data;
+        Ok(DecodedPendingProcessRun {
+            run: decoded?,
+            decoder,
+        })
+    }
+
+    /// The write-back itself.
+    fn record_process_run_coding(&mut self, id: ProcessId, coding: ProcessRunCoding) {
+        let used = coding.used;
+        let used_symbol = Value::from_sym_id(used.symbol());
+        self.set_variable("last-coding-system-used", used_symbol);
+
+        // `if (!EQ (p->decode_coding_system, Vlast_coding_system_used))`, :6423.
+        let Some(proc) = self.processes_mut().get_mut(id) else {
+            return;
+        };
+        if neovm_value::value::eq_value(&proc.coding_decode, &used_symbol) {
+            return;
+        }
+        proc.coding_decode = used_symbol;
+        if !proc.coding_encode.is_nil() {
+            return;
+        }
+        // "If a coding system for encoding is not yet decided, we set it as the
+        // same as coding-system for decoding" (:6431-6433).
+        let coding = used.inherit_unix_eol_type(&self.coding_systems());
+        // Inheritance was derived from a registered decoder coding above.
+        let state = ProcessEncodingState::initialized(
+            coding,
+            &self.coding_systems(),
+            self.eol_conversion(),
+        )
+        .expect("inherited coding is registered");
+        if let Some(proc) = self.processes_mut().get_mut(id) {
+            proc.coding_encode = Value::from_sym_id(coding.symbol());
+            proc.encoding_state = state;
+        }
+    }
+
+    fn drain_associated_stderr_output_without_notifying(
+        &mut self,
+        stderr_id: ProcessId,
+        target_process: Option<ProcessId>,
+        policy: ProcessOutputReadPolicy,
+    ) -> Result<ProcessOutputServiceOutcome, Flow> {
+        let mut outcome = ProcessOutputServiceOutcome::default();
+        let is_target = target_process.is_none_or(|target| target == stderr_id);
+
+        loop {
+            let sink = self.process_output_sink(stderr_id);
+            match self.read_process_output_recording_coding(stderr_id, sink)? {
+                ProcessOutputRead::Data { data, bytes_read } => {
+                    if bytes_read > 0 {
+                        outcome.record_activity(is_target);
+                    }
+                    if !data.is_empty() {
+                        let filter = self
+                            .processes()
+                            .get(stderr_id)
+                            .map(|p| p.filter)
+                            .unwrap_or(Value::NIL);
+                        self.run_process_filter_callback(stderr_id, filter, data)?;
+                    }
+                    if policy == ProcessOutputReadPolicy::Live {
+                        return Ok(outcome);
+                    }
+                }
+                ProcessOutputRead::Eof | ProcessOutputRead::NoSource => {
+                    self.processes_mut()
+                        .retire_pipe_process_at_read_eof(stderr_id);
+                    return Ok(outcome);
+                }
+                ProcessOutputRead::Failed => {
+                    self.processes_mut()
+                        .retire_process_at_read_failure(stderr_id);
+                    return Ok(outcome);
+                }
+                ProcessOutputRead::WouldBlock => return Ok(outcome),
+            }
+        }
+    }
+
+    /// GNU `exec_sentinel` (src/process.c:7800), driven from a
+    /// [`ProcessStatusNotification`] -- i.e. from arguments captured before the
+    /// process was retired, never from a lookup that the retirement has
+    /// invalidated.
+    fn run_status_notification_sentinel(
+        &mut self,
+        notification: ProcessStatusNotification,
+    ) -> Result<(), Flow> {
+        self.run_process_sentinel_callback(
+            notification.id(),
+            notification.sentinel(),
+            notification.message(),
         )
     }
 
@@ -10606,96 +10711,6 @@ impl ProcessContextExt for neovm_eval::emacs_core::eval::Context {
             }
         }
 
-        Ok(outcome)
-    }
-
-    /// GNU `status_notify` drains the terminated process's complete output
-    /// topology before publishing its status and running its sentinel.  Return
-    /// the resulting wait activity so output completes only a wait whose
-    /// target admits that stream; running the sentinel merely services it.
-    fn run_process_status_notification(
-        &mut self,
-        pid: ProcessId,
-        target_process: Option<ProcessId>,
-    ) -> Result<ProcessOutputServiceOutcome, Flow> {
-        let mut outcome = ProcessOutputServiceOutcome::default();
-        let owner_is_target = target_process.is_none_or(|target| target == pid);
-
-        // GNU's `status_notify` calls `bset_update_mode_line` on the process's
-        // buffer when its status changed (process.c:7940), because
-        // `mode-line-process` renders that status. This is the one trigger
-        // whose staleness is invisible to the editing user until the process
-        // exits, so it must not depend on some later edit to repaint.
-        self.mark_chrome_dirty_all();
-
-        // Drain the owner's primary stream before exposing its terminal
-        // status.  In GNU this happens while `status_notify` walks every
-        // process whose tick changed.
-        let mut saw_owner_output = false;
-        while let ProcessOutputRead::Data { data, bytes_read } = {
-            let sink = self.process_output_sink(pid);
-            self.read_process_output_recording_coding(pid, sink)?
-        } {
-            if bytes_read > 0 {
-                saw_owner_output = true;
-                outcome.record_activity(owner_is_target);
-            }
-            if !data.is_empty() {
-                let filter = self
-                    .processes()
-                    .get(pid)
-                    .map(|p| p.filter)
-                    .unwrap_or(Value::NIL);
-                self.run_process_filter_callback(pid, filter, data)?;
-            }
-        }
-        if let Some(proc) = self.processes_mut().get_mut(pid)
-            && process_should_defer_explicit_coding_status_after_output(proc, saw_owner_output)
-        {
-            proc.explicit_coding_status_deferred_once = true;
-            return Ok(outcome);
-        }
-
-        // A `:stderr` destination is represented by an implicit pipe process,
-        // but it is still part of this child's output topology.  The child has
-        // exited, so every byte it wrote is now readable before EOF.  Drain
-        // those bytes through the stderr process's own filter before the main
-        // sentinel runs; asynchronous clients commonly inspect that buffer in
-        // the sentinel.  Keep wait accounting attached to the stderr process,
-        // as GNU does when WAIT_PROC names only the owner.
-        let stderr_id = self
-            .processes()
-            .get(pid)
-            .and_then(|proc| process_value_to_id(&proc.stderrproc));
-        if let Some(stderr_id) = stderr_id.filter(|id| self.processes().get(*id).is_some()) {
-            outcome.absorb(self.drain_associated_stderr_output_without_notifying(
-                stderr_id,
-                target_process,
-                ProcessOutputReadPolicy::FinalDrain,
-            )?);
-        }
-
-        // GNU `status_notify` settles the status, builds the message and takes
-        // the `delete-exited-processes' removal decision (src/process.c:
-        // 7914-7929) BEFORE `exec_sentinel' (:7937), so an exit sentinel sees
-        // its own process already gone from `process-list'/`get-process'/
-        // `get-buffer-process'.  This port had the two halves the other way
-        // round (ledger 165, found and not fixed; ledger 169, fixed).  The
-        // ordering is now the type's, not this function's: the notification
-        // cannot be built without the retirement having happened, and it
-        // carries the sentinel arguments that a post-retirement `get` could no
-        // longer supply.
-        let disposition = self.exited_process_disposition();
-        let notification = ProcessStatusNotification::settle_status_and_retire(
-            self.processes_mut(),
-            pid,
-            ProcessIoTeardown::Terminal,
-            disposition,
-        );
-        if let Some(notification) = notification {
-            self.run_status_notification_sentinel(notification)?;
-        }
-        outcome.record_serviced();
         Ok(outcome)
     }
 }

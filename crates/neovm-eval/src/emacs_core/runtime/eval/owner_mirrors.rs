@@ -234,7 +234,7 @@ impl Context {
     /// gone turns into a no-op entry, as GNU's does, which drops its parked
     /// value. While the owner is parked its binding values sit in its slab,
     /// which the collector traces from the World (design §1.3b).
-    pub(crate) fn swap_host_bindings(&mut self, direction: HostBindingSwap) {
+    fn swap_host_bindings(&mut self, direction: HostBindingSwap) {
         let mut entries: Vec<usize> = self
             .specpdl
             .iter()

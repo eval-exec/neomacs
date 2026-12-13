@@ -11,7 +11,8 @@ use std::marker::PhantomData;
 use std::rc::Rc;
 
 #[derive(Clone, Copy, Debug)]
-pub(crate) enum CompletionExit {
+#[doc(hidden)]
+pub enum CompletionExit {
     Executed,
     ClosingBeforeStart,
     Simulated,
@@ -24,7 +25,8 @@ enum CompletionConsumption {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum CompletionError {
+#[doc(hidden)]
+pub enum CompletionError {
     MissingRegistration,
     MainThread,
     AlreadyPrepared,
@@ -46,7 +48,8 @@ impl CompletionError {
 /// No field owns a root lease or can release registry state during Drop.
 #[must_use = "explicitly retire the completion registration before publishing exit"]
 #[derive(Debug)]
-pub(crate) struct CompletingThread {
+#[doc(hidden)]
+pub struct CompletingThread {
     thread: ThreadId,
     exit: CompletionExit,
     consumption: CompletionConsumption,
@@ -74,7 +77,8 @@ impl Drop for CompletingThread {
 /// Produced only by removing the matching World's native root registration.
 #[must_use = "the scheduler must observe completed root retirement before exit"]
 #[derive(Debug)]
-pub(crate) struct RetiredCompletion {
+#[doc(hidden)]
+pub struct RetiredCompletion {
     thread: ThreadId,
     _confined: PhantomData<Rc<()>>,
 }
@@ -86,7 +90,8 @@ impl RetiredCompletion {
     }
 }
 
-pub(crate) enum SimCompletion {
+#[doc(hidden)]
+pub enum SimCompletion {
     Blocked,
     Completed(CompletingThread),
 }

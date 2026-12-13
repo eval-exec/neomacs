@@ -237,7 +237,7 @@ pub(in super::super) struct InotifyBackend {
 
 impl InotifyBackend {
     #[doc(hidden)]
-    pub fn ensure_worker(&mut self, notifier: Option<WaitNotifier>) -> Result<&mut Worker, Flow> {
+    fn ensure_worker(&mut self, notifier: Option<WaitNotifier>) -> Result<&mut Worker, Flow> {
         if self.worker.is_none() {
             self.worker = Some(Worker::start(notifier).map_err(|error| {
                 file_notify_error("File watching is not available", Some(error), None)
@@ -274,7 +274,7 @@ impl InotifyBackend {
     }
 
     #[doc(hidden)]
-    pub fn translate_event(&self, event: NativeEvent) -> Vec<InotifyEvent> {
+    fn translate_event(&self, event: NativeEvent) -> Vec<InotifyEvent> {
         let queue_overflow = event.mask.contains(EventMask::Q_OVERFLOW);
         self.watches
             .iter()
@@ -302,7 +302,7 @@ impl InotifyBackend {
     }
 
     #[doc(hidden)]
-    pub fn overflow_events(watches: &[InotifyWatch]) -> Vec<InotifyEvent> {
+    fn overflow_events(watches: &[InotifyWatch]) -> Vec<InotifyEvent> {
         watches
             .iter()
             .map(|watch| InotifyEvent {

@@ -159,7 +159,7 @@ impl LexenvAssqCache {
 
     #[inline]
     #[doc(hidden)]
-    pub fn push_at(&self, index: usize, entry: LexenvAssqCacheEntry) {
+    fn push_at(&self, index: usize, entry: LexenvAssqCacheEntry) {
         self.entries[index].set(Some(entry));
     }
 

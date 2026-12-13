@@ -40,7 +40,7 @@ impl Context {
     #[cold]
     #[inline(never)]
     #[doc(hidden)]
-    pub fn resolve_user_test_gc_setting_syms(&mut self) -> GcSettingSyms {
+    pub(super) fn resolve_user_test_gc_setting_syms(&mut self) -> GcSettingSyms {
         self.sync_gc_threshold_from_runtime_settings();
         self.gc_runtime_settings_cache
             .syms

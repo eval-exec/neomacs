@@ -46,6 +46,7 @@ use std::sync::atomic::{AtomicPtr, AtomicU32};
 /// What a 64 KiB granule holds.
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, IntoPrimitive, TryFromPrimitive)]
+#[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) enum ChunkClass {
     /// No heap block or page.
     None = 0,

@@ -54,7 +54,7 @@ use std::time::{Duration, Instant};
 /// Caller-supplied World root walk. This module does not name `Baton`.
 /// Higher-ranked so the eval baton walker, a `Copy` fn item, satisfies it
 /// at the core call site.
-trait WorldRoots<K>:
+pub(crate) trait WorldRoots<K>:
     Copy
     + for<'k, 's, 'e, 'o> Fn(
         &'k K,

@@ -2456,13 +2456,13 @@ impl Context {
     /// constructors use [`Self::assemble_with_role`] or
     /// [`Self::assemble_without_reclaim`].
     #[doc(hidden)]
-    pub fn assemble(world: world::ReadyWorld, seed: ExecutionSeed) -> Self {
+    pub(super) fn assemble(world: world::ReadyWorld, seed: ExecutionSeed) -> Self {
         Self::assemble_with_role_and_reclaim(world, seed, super::ContextRole::Main, true)
     }
 
     /// Assemble a Context with a fixed [`ContextRole`] determined at construction.
     #[doc(hidden)]
-    pub(crate) fn assemble_with_role(
+    pub(super) fn assemble_with_role(
         world: world::ReadyWorld,
         seed: ExecutionSeed,
         role: super::ContextRole,
@@ -2474,7 +2474,7 @@ impl Context {
     /// participant (used by parallel owner serial `Context`s, which borrow
     /// their OS thread's single `Mutator` participant while attached to a
     /// serial turn, Item 4).
-    pub(crate) fn assemble_without_reclaim(
+    pub(super) fn assemble_without_reclaim(
         world: world::ReadyWorld,
         seed: ExecutionSeed,
         role: super::ContextRole,
@@ -2705,7 +2705,7 @@ impl Context {
     }
 
     #[doc(hidden)]
-    pub fn new_inner(surface: ConstructionSurface, _hooks: EvalHooksInstalled) -> Self {
+    fn new_inner(surface: ConstructionSurface, _hooks: EvalHooksInstalled) -> Self {
         // Byte-code structural semantics live above the value layer; install
         // them before any byte-code value can be compared or hashed. This is
         // the one-time hook, not a per-allocation check: the constructors stay

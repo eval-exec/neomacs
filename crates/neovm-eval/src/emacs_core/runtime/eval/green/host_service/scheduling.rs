@@ -289,7 +289,7 @@ impl ServiceRuntime {
             .map_err(|_| HostRootError::WrongStage)
     }
 
-    pub(crate) fn take_turn(&mut self, key: HostRequestKey) -> Result<NativeTurn, HostRootError> {
+    pub(super) fn take_turn(&mut self, key: HostRequestKey) -> Result<NativeTurn, HostRootError> {
         let session = match self {
             Self::Open(session) => session,
             Self::Dormant => return Err(HostRootError::UnknownRequest),
@@ -367,7 +367,7 @@ impl ServiceRuntime {
     }
 
     #[doc(hidden)]
-    pub fn complete(
+    pub(super) fn complete(
         &mut self,
         ticket: DispatchTicket,
         outcome: NativeOutcome,
@@ -382,7 +382,7 @@ impl ServiceRuntime {
         }
     }
 
-    pub(crate) fn save_owner_continuation(
+    pub(super) fn save_owner_continuation(
         &mut self,
         continuation: OwnerContinuation,
     ) -> Result<(), OwnerContinuation> {
@@ -397,7 +397,7 @@ impl ServiceRuntime {
         Ok(())
     }
 
-    pub(crate) fn take_owner_continuation(
+    pub(super) fn take_owner_continuation(
         &mut self,
         parent: HostRequestKey,
     ) -> Result<OwnerContinuation, HostRootError> {
@@ -419,7 +419,7 @@ impl ServiceRuntime {
 
     /// Consume a saved continuation only with its owning scheduler's explicit
     /// exit proof. An unknown/live requester retains all linear obligations.
-    pub(crate) fn take_ended_owner_continuation(
+    pub(super) fn take_ended_owner_continuation(
         &mut self,
         control: &Control,
         baton: &TurnRight,
@@ -440,7 +440,7 @@ impl ServiceRuntime {
         Some((saved, ended))
     }
 
-    pub(crate) fn native_observations(&mut self) -> Vec<transport::ControlObservation> {
+    pub(super) fn native_observations(&mut self) -> Vec<transport::ControlObservation> {
         let session = match self {
             Self::Dormant => return Vec::new(),
             Self::Open(session) => session,
@@ -453,7 +453,7 @@ impl ServiceRuntime {
         observations
     }
 
-    pub(crate) fn settle_aborted_local_actor(
+    pub(super) fn settle_aborted_local_actor(
         &mut self,
         key: HostRequestKey,
         ticket: DispatchTicket,
@@ -1315,7 +1315,7 @@ impl ServiceRuntime {
 #[cfg(test)]
 impl ServiceRuntime {
     /// Preserve an actual actor-issued dispatch and waiter for lifecycle controls.
-    pub(crate) fn native_dispatch_for_test(
+    pub(super) fn native_dispatch_for_test(
         &mut self,
         key: HostRequestKey,
     ) -> (DispatchTicket, HostWaiter) {
@@ -1333,7 +1333,7 @@ impl ServiceRuntime {
         (ticket, waiter)
     }
 
-    pub(crate) fn complete_native_dispatch_for_test(
+    pub(super) fn complete_native_dispatch_for_test(
         &mut self,
         ticket: DispatchTicket,
         outcome: NativeOutcome,
@@ -1343,7 +1343,7 @@ impl ServiceRuntime {
 
     /// Exercise actual actor publication, dispatch and completion rather than
     /// constructing the native-settlement proof from a correlation key.
-    pub(crate) fn native_cleanup_settled_for_test(
+    pub(super) fn native_cleanup_settled_for_test(
         &mut self,
         key: HostRequestKey,
     ) -> NativeCleanupSettled {
@@ -1374,7 +1374,7 @@ impl ServiceRuntime {
         self.session().driver = FixtureDriver::Semantic(driver);
     }
 
-    pub(crate) fn install_cleanup_fixture_driver(
+    pub(super) fn install_cleanup_fixture_driver(
         &mut self,
         driver: super::pump::FixtureSemanticDriver,
         cleanup: super::pump::FixtureCleanupDriver,

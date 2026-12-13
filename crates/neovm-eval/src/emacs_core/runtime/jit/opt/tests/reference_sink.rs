@@ -89,7 +89,7 @@ impl Evaluator<'_, '_> {
     }
 
     #[doc(hidden)]
-    pub fn recipe_number(&self, owner: Value) -> Result<Numeric, EvalError> {
+    fn recipe_number(&self, owner: Value) -> Result<Numeric, EvalError> {
         let RecipeFields::Number(fields) = self.recipe_version(owner)?.fields else {
             return Err(invalid("number requested from Cons recipe"));
         };

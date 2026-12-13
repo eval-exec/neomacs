@@ -572,7 +572,7 @@ impl WorldLease {
     }
 
     #[cold]
-    pub(crate) fn into_exclusive(self) -> Result<ExclusiveWorldFinish, OutstandingWorldViews> {
+    fn into_exclusive(self) -> Result<ExclusiveWorldFinish, OutstandingWorldViews> {
         match Arc::try_unwrap(self.0) {
             Ok(world) => Ok(ExclusiveWorldFinish(world)),
             Err(world) => {
@@ -1098,7 +1098,7 @@ impl ObarrayView {
     }
 
     #[inline(always)]
-    pub(crate) fn with_retiring_write<R>(
+    fn with_retiring_write<R>(
         &mut self,
         scope: RetirementScope,
         write: impl for<'manager> FnOnce(&'manager mut Obarray) -> R,
@@ -1723,7 +1723,7 @@ impl fmt::Debug for WorldStorageBuilder {
     }
 }
 
-pub(super) struct ReadyWorld {
+pub(crate) struct ReadyWorld {
     pub(super) owned_roots: OwnedRootRegistryView,
     pub(super) tagged_heap: WorldView<neovm_value::tagged::gc::TaggedHeap>,
     pub(super) obarray: ObarrayView,

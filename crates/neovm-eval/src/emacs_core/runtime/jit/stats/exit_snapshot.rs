@@ -250,7 +250,7 @@ impl Attempt<'static> {
 
 impl<'a> Attempt<'a> {
     #[doc(hidden)]
-    pub fn begin_with(counters: &'a Counters, route: Route, path: &'a Path) -> Self {
+    fn begin_with(counters: &'a Counters, route: Route, path: &'a Path) -> Self {
         counters.reserve(route);
         if let Some(record) = counters.late_record(std::process::id(), "begin") {
             append_or_abort(path, &record);
@@ -274,7 +274,7 @@ impl<'a> Attempt<'a> {
     }
 
     #[doc(hidden)]
-    pub fn finish(&mut self, outcome: Outcome) {
+    fn finish(&mut self, outcome: Outcome) {
         self.counters.finish(self.route, outcome);
         if let Some(record) = self.counters.late_record(std::process::id(), "finish") {
             append_or_abort(self.path, &record);

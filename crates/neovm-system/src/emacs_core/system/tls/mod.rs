@@ -444,8 +444,8 @@ fn signature_algorithm_name(cert: &X509Certificate<'_>) -> String {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) enum TlsHandshakeInterest {
+#[doc(hidden)]
+pub enum TlsHandshakeInterest {
     Readable,
     Writable,
     ReadableAndWritable,
@@ -841,8 +841,8 @@ fn rustls_mac_name(cipher_suite: rustls::CipherSuite) -> String {
 
 /// Error produced by a TLS backend before conversion to GNU-shaped Lisp errors.
 #[derive(Debug)]
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) enum TlsBackendError {
+#[doc(hidden)]
+pub enum TlsBackendError {
     InvalidHostname(String),
     TrustFile { path: PathBuf, reason: String },
     Connect(String),

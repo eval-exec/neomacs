@@ -1882,13 +1882,13 @@ impl InterpreterStackPool {
     }
 
     #[doc(hidden)]
-    pub fn take(&mut self) -> InterpreterStacks {
+    fn take(&mut self) -> InterpreterStacks {
         self.free.pop().unwrap_or_default()
     }
 
     #[inline]
     #[doc(hidden)]
-    pub fn give_back(&mut self, mut stacks: InterpreterStacks) {
+    fn give_back(&mut self, mut stacks: InterpreterStacks) {
         if vm_stack_return_after_push_enabled() {
             self.give_back_after_push(stacks);
             return;
@@ -1902,7 +1902,7 @@ impl InterpreterStackPool {
 
     #[inline]
     #[doc(hidden)]
-    pub fn give_back_after_push(&mut self, mut stacks: InterpreterStacks) {
+    fn give_back_after_push(&mut self, mut stacks: InterpreterStacks) {
         if self.free.len() < Self::MAX_FREE {
             // Copy the untouched headers first. Clearing the source lengths
             // before Vec::push makes its wide header reload depend on partial
@@ -2555,7 +2555,7 @@ impl SymbolByteCodeCallCache {
     }
     #[inline(always)]
     #[doc(hidden)]
-    pub fn get(&self, symbol: SymId, function_epoch: u64) -> Option<ResolvedStackCallTarget> {
+    fn get(&self, symbol: SymId, function_epoch: u64) -> Option<ResolvedStackCallTarget> {
         let entry = self.get_slot(symbol, function_epoch)?;
         match entry.meta {
             CachedCalleeMeta::Builtin => Some(ResolvedStackCallTarget::Builtin {
@@ -2634,7 +2634,7 @@ impl SymbolByteCodeCallCache {
     }
     #[inline(always)]
     #[doc(hidden)]
-    pub fn insert_bytecode(
+    fn insert_bytecode(
         &mut self,
         symbol: SymId,
         function_epoch: u64,
@@ -2674,7 +2674,7 @@ impl SymbolByteCodeCallCache {
     /// `NEOVM_VM_LEAF`, a builtin with a Bcall leaf resolves to its leaf.
     #[inline(always)]
     #[doc(hidden)]
-    pub fn insert_builtin(
+    fn insert_builtin(
         &mut self,
         symbol: SymId,
         function_epoch: u64,
@@ -4115,7 +4115,7 @@ impl<'a> Vm<'a> {
     }
 
     #[doc(hidden)]
-    pub fn cleanup_bytecode_frame_with_root<Root: BytecodeFrameRootStorage>(
+    fn cleanup_bytecode_frame_with_root<Root: BytecodeFrameRootStorage>(
         &mut self,
         result: EvalResult,
         condition_stack_base: usize,
@@ -11622,7 +11622,7 @@ impl<'a> Vm<'a> {
     #[cold]
     #[inline(never)]
     #[doc(hidden)]
-    pub fn call_arith_builtin_from_stack_args(
+    pub(crate) fn call_arith_builtin_from_stack_args(
         &mut self,
         func: &ByteCodeFunction,
         pc: usize,
@@ -11715,7 +11715,7 @@ impl<'a> Vm<'a> {
     /// point, so the operands need no rooting.
     #[inline(always)]
     #[doc(hidden)]
-    pub fn arith_integer_fast(kind: ArithGenericKind, args: &[Value]) -> Option<Value> {
+    pub(crate) fn arith_integer_fast(kind: ArithGenericKind, args: &[Value]) -> Option<Value> {
         let value = match (kind.integer_op()?, args) {
             (IntegerOp::Binary(op), &[a, b]) => {
                 crate::emacs_core::builtins::integer_binary_fast(op, a, b)
@@ -11739,7 +11739,7 @@ impl<'a> Vm<'a> {
     /// if the subr does not resolve.
     #[inline]
     #[doc(hidden)]
-    pub fn call_arith_builtin_on_context(
+    pub(crate) fn call_arith_builtin_on_context(
         ctx: &mut crate::emacs_core::eval::Context,
         kind: ArithGenericKind,
         args_start: usize,
@@ -11764,7 +11764,7 @@ impl<'a> Vm<'a> {
     /// `bc_buf[args_start..args_start + nargs]` is in range. An empty
     /// span (`nargs == 0`) requires `args_start <= bc_buf.len()` and no
     /// overflow. The caller staged that span.
-    pub unsafe fn call_arith_builtin_slow_on_context(
+    pub(crate) unsafe fn call_arith_builtin_slow_on_context(
         ctx: &mut crate::emacs_core::eval::Context,
         kind: ArithGenericKind,
         args_start: usize,
@@ -11995,7 +11995,7 @@ impl<'a> Vm<'a> {
     /// overflow. The caller staged that span.
     // `max_args` and `func` are read from the same resolved registration;
     // a callback must never recover the width by looking up a mutable name.
-    pub unsafe fn dispatch_builtin_subr_from_stack_args_unchecked(
+    pub(crate) unsafe fn dispatch_builtin_subr_from_stack_args_unchecked(
         ctx: &mut crate::emacs_core::eval::Context,
         func: SubrFn,
         max_args: Option<u16>,
@@ -13214,7 +13214,7 @@ impl<'a> Vm<'a> {
     /// path of [`Self::dispatch_vm_builtin_by_id_from_stack`].
     #[inline]
     #[doc(hidden)]
-    pub fn inline_builtin_function(sym: SymId) -> Option<(SubrFn, Option<u16>)> {
+    pub(crate) fn inline_builtin_function(sym: SymId) -> Option<(SubrFn, Option<u16>)> {
         let inline = crate::emacs_core::eval::inline_subr(sym);
         inline.function.map(|function| (function, inline.max_args))
     }
@@ -13299,7 +13299,7 @@ impl<'a> Vm<'a> {
     /// GNU `funcall_subr` fills them) — no by-symbol dispatch layers.
     #[inline(never)]
     #[doc(hidden)]
-    pub fn call_fixed_builtin_direct(
+    pub(crate) fn call_fixed_builtin_direct(
         ctx: &mut crate::emacs_core::eval::Context,
         function: Option<SubrFn>,
         sym: SymId,
@@ -13336,7 +13336,7 @@ impl<'a> Vm<'a> {
     /// `bc_buf[args_start..args_start + nargs]` is in range. An empty
     /// span (`nargs == 0`) requires `args_start <= bc_buf.len()` and no
     /// overflow. The caller staged that span.
-    pub unsafe fn call_inline_builtin_from_stack(
+    pub(crate) unsafe fn call_inline_builtin_from_stack(
         ctx: &mut crate::emacs_core::eval::Context,
         function: SubrFn,
         max_args: Option<u16>,
@@ -13359,7 +13359,7 @@ impl<'a> Vm<'a> {
     /// `bc_buf[args_start..args_start + nargs]` is in range. An empty
     /// span (`nargs == 0`) requires `args_start <= bc_buf.len()` and no
     /// overflow. The caller staged that span.
-    pub unsafe fn call_inline_builtin(
+    pub(crate) unsafe fn call_inline_builtin(
         &mut self,
         function: SubrFn,
         max_args: Option<u16>,

@@ -22,7 +22,8 @@ pub(crate) use preparation::SerialRecovery;
 /// Why owned admission refused before any owner ran.
 #[derive(Debug, PartialEq, Eq)]
 #[allow(dead_code)] // No public NEOVM_THREADS entry calls this yet.
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
+#[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
+#[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
 pub(crate) enum OwnedParallelError {
     Publication,
     Busy,
@@ -58,7 +59,8 @@ impl<'heap> OwnedParallelProjection<'heap> {
 /// the production wrapper. Finish remains the sole serial ownership return.
 #[cfg(any(test, feature = "test-support"))]
 #[must_use]
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
+#[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
+#[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
 pub(crate) struct OwnedProofProjection<'heap> {
     era: crate::emacs_core::eval::world::WorldProofEra<'heap>,
 }
@@ -139,7 +141,7 @@ impl Context {
     /// One preparation/recovery transaction for sealed static factories. The
     /// plan chooses a nominal construction boundary at compile time; no mode
     /// flag or heap-mode branch is carried into execution.
-    pub(crate) fn admit_owned_with<P: AdmissionPlan, R>(
+    fn admit_owned_with<P: AdmissionPlan, R>(
         &mut self,
         plan: P,
         body: impl for<'heap> FnOnce(

@@ -270,7 +270,7 @@ impl Context {
     /// laid out together inside its own function.
     #[inline(never)]
     #[doc(hidden)]
-    pub fn run_special_form(
+    fn run_special_form(
         &mut self,
         handler: SpecialFormHandler,
         surface_id: SymId,
@@ -1855,7 +1855,7 @@ impl Context {
     }
 
     #[doc(hidden)]
-    pub fn record_load_history_entry(&mut self, entry: LoadHistoryEntry) {
+    pub(crate) fn record_load_history_entry(&mut self, entry: LoadHistoryEntry) {
         // GNU `defalias` omits autoload definitions while constructing a dump:
         // those entries are bootstrap implementation detail and otherwise add
         // substantial dead weight to the persisted load history.  Runtime

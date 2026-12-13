@@ -92,8 +92,7 @@ const ILLUMINANT_D65: CmsCIEXYZ = CmsCIEXYZ {
     z: 108.8753,
 };
 
-#[doc(hidden)]
-pub fn lcms() -> Option<&'static Lcms> {
+fn lcms() -> Option<&'static Lcms> {
     LCMS.get_or_init(load_lcms).as_ref()
 }
 

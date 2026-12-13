@@ -174,8 +174,6 @@ static TIMER_IDLE_LIST: WellKnown = WellKnown::TimerIdleList;
 /// Stage-4 W5/E13 upper extension trait over the eval-owned type.
 #[doc(hidden)]
 pub trait TimerContextExt {
-    fn capture_gnu_timer_batch(&self) -> GnuTimerBatch;
-
     fn current_idle_timer_timestamp(&self) -> Option<GnuTimerTimestamp>;
 
     #[allow(dead_code)] // test/debug entry point around the shared timeout logic
@@ -203,24 +201,24 @@ pub trait TimerContextExt {
     ) -> Result<(), Flow>;
 }
 
-impl TimerContextExt for neovm_eval::emacs_core::eval::Context {
-    fn capture_gnu_timer_batch(&self) -> GnuTimerBatch {
-        let ordinary = self
-            .builtin_var_value(TIMER_LIST.id())
+fn capture_gnu_timer_batch(ctx: &neovm_eval::emacs_core::eval::Context) -> GnuTimerBatch {
+    let ordinary = ctx
+        .builtin_var_value(TIMER_LIST.id())
+        .and_then(|value| neovm_value::value::list_to_vec(&value))
+        .unwrap_or_default();
+
+    let idle = if ctx.current_idle_duration().is_some() {
+        ctx.builtin_var_value(TIMER_IDLE_LIST.id())
             .and_then(|value| neovm_value::value::list_to_vec(&value))
-            .unwrap_or_default();
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
 
-        let idle = if self.current_idle_duration().is_some() {
-            self.builtin_var_value(TIMER_IDLE_LIST.id())
-                .and_then(|value| neovm_value::value::list_to_vec(&value))
-                .unwrap_or_default()
-        } else {
-            Vec::new()
-        };
+    GnuTimerBatch { ordinary, idle }
+}
 
-        GnuTimerBatch { ordinary, idle }
-    }
-
+impl TimerContextExt for neovm_eval::emacs_core::eval::Context {
     fn current_idle_timer_timestamp(&self) -> Option<GnuTimerTimestamp> {
         self.current_idle_duration()
             .map(GnuTimerTimestamp::from_duration)
@@ -311,7 +309,7 @@ impl TimerContextExt for neovm_eval::emacs_core::eval::Context {
         }
 
         let mut fired_any = false;
-        let mut batch = self.capture_gnu_timer_batch();
+        let mut batch = capture_gnu_timer_batch(self);
         let batch_roots = self.save_specpdl_roots();
         for timer in batch.timers() {
             self.push_specpdl_root(timer);

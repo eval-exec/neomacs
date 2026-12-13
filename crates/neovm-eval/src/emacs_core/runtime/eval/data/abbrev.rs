@@ -23,7 +23,8 @@ pub struct Abbrev {
 /// A named table of abbreviations (kept for pdump compatibility).
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) struct AbbrevTable {
+#[doc(hidden)]
+pub struct AbbrevTable {
     pub name: LispString,
     pub abbrevs: HashMap<LispString, Abbrev>,
     pub parent: Option<LispString>,

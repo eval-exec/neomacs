@@ -230,7 +230,7 @@ pub(in crate::emacs_core::eval::green) struct OwnerLocalFlows {
 
 impl OwnerLocalFlows {
     #[doc(hidden)]
-    pub fn retain(
+    pub(super) fn retain(
         &mut self,
         key: StepKey,
         flow: neovm_value::error::Flow,
@@ -403,7 +403,7 @@ impl HostRegistry {
         Ok(record.steps.interruption)
     }
 
-    pub(crate) fn continuation_record(&self, key: StepKey) -> Result<&Record, OwnerStepError> {
+    pub(super) fn continuation_record(&self, key: StepKey) -> Result<&Record, OwnerStepError> {
         let record = self
             .records
             .get(&key.parent())
@@ -452,7 +452,7 @@ impl HostRegistry {
         Ok(key)
     }
 
-    pub(crate) fn prepare_owner_step(
+    pub(super) fn prepare_owner_step(
         &mut self,
         baton: &TurnRight,
         heap: &TaggedHeap,
@@ -497,7 +497,7 @@ impl HostRegistry {
 
     /// An admitted requester can reserve one next semantic stop, including
     /// cleanup during Closing, while its current consuming claim remains live.
-    pub(crate) fn issue_successor(
+    pub(super) fn issue_successor(
         &mut self,
         baton: &TurnRight,
         heap: &TaggedHeap,
@@ -531,7 +531,7 @@ impl HostRegistry {
         Ok(next)
     }
 
-    pub(crate) fn prepare_successor(
+    pub(super) fn prepare_successor(
         &mut self,
         baton: &TurnRight,
         heap: &TaggedHeap,
@@ -616,7 +616,7 @@ impl HostRegistry {
         }
     }
 
-    pub(crate) fn claim_owner_step(
+    pub(super) fn claim_owner_step(
         &mut self,
         restored: &RestoredHostOwner<'_>,
         key: StepKey,
@@ -656,7 +656,7 @@ impl HostRegistry {
         }
     }
 
-    pub(crate) fn validate_continuation_access(
+    pub(super) fn validate_continuation_access(
         &self,
         baton: &TurnRight,
         heap: &TaggedHeap,
@@ -676,7 +676,7 @@ impl HostRegistry {
     /// # Safety
     /// Roots must be live same-heap roots of the restored original requester;
     /// no GC, callback or handoff occurs through registration.
-    pub(crate) unsafe fn register_continuation<K: RegisteredRecord>(
+    pub(super) unsafe fn register_continuation<K: RegisteredRecord>(
         &mut self,
         baton: &TurnRight,
         heap: &TaggedHeap,
@@ -698,7 +698,7 @@ impl HostRegistry {
         Ok(reference)
     }
 
-    pub(crate) fn complete_owner_step(
+    pub(super) fn complete_owner_step(
         &mut self,
         baton: &TurnRight,
         heap: &TaggedHeap,
@@ -805,7 +805,7 @@ impl HostRegistry {
         }
     }
 
-    pub(crate) fn take_owner_completion(
+    pub(super) fn take_owner_completion(
         &mut self,
         baton: &TurnRight,
         key: StepKey,
@@ -858,7 +858,7 @@ impl HostRegistry {
         }
     }
 
-    pub(crate) fn finish_native_owner_step(
+    pub(super) fn finish_native_owner_step(
         &mut self,
         baton: &TurnRight,
         settled: super::scheduling::NativeCleanupSettled,
@@ -884,7 +884,7 @@ impl HostRegistry {
 
     /// Only the transport/admission owner can mint this undispatched proof.
     /// Active owner authority is never disposed through this transition.
-    pub(crate) fn finish_unstarted_owner_step(
+    pub(super) fn finish_unstarted_owner_step(
         &mut self,
         baton: &TurnRight,
         unstarted: super::scheduling::UnstartedHostCall,
@@ -937,7 +937,7 @@ impl HostRegistry {
         }
     }
 
-    pub(crate) fn owner_frame_layout(
+    fn owner_frame_layout(
         &self,
         key: StepKey,
     ) -> Result<(OwnerFrameLayout, [OwnerFrameRecordSlot; 3]), OwnerStepError> {
@@ -1110,7 +1110,7 @@ impl OwnerExecutionFrame<'_> {
     }
 
     #[doc(hidden)]
-    pub fn span(&self, span: OwnerRootSpan) -> Result<&[Value], OwnerStepError> {
+    fn span(&self, span: OwnerRootSpan) -> Result<&[Value], OwnerStepError> {
         let offset = self
             .base
             .0
@@ -1216,7 +1216,7 @@ impl OwnerExecutionFrame<'_> {
 impl Context {
     /// Recover the original control-flow object only on its requester. Main's
     /// native service never receives this object or this method's authority.
-    pub(crate) fn take_owner_step_flow(
+    pub(super) fn take_owner_step_flow(
         &mut self,
         key: StepKey,
     ) -> Result<neovm_value::error::Flow, OwnerStepError> {
@@ -1236,7 +1236,7 @@ impl Context {
     /// Restore/materialize using the original requester, then release every
     /// reader before calling the owner-local executor. The seat again holds
     /// its Baton before execution, so a callback can enter a genuine wait.
-    pub(crate) fn with_owner_execution_frame<R>(
+    pub(super) fn with_owner_execution_frame<R>(
         &mut self,
         key: StepKey,
         execute: impl FnOnce(&mut OwnerExecutionFrame<'_>, StepClaim, ContinuationAccess) -> R,

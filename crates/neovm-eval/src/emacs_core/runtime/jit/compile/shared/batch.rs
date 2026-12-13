@@ -225,10 +225,7 @@ impl WorkerBatch<'_> {
 
     #[cfg(test)]
     #[doc(hidden)]
-    pub fn test_finalize_fault(
-        fault: Option<TestFault>,
-        finalized: usize,
-    ) -> Result<(), CompileError> {
+    fn test_finalize_fault(fault: Option<TestFault>, finalized: usize) -> Result<(), CompileError> {
         match fault {
             Some(TestFault::FinalizeErrorAfter(after)) if after == finalized => {
                 Err(CompileError::Backend(BackendError::Finalize(
@@ -243,10 +240,7 @@ impl WorkerBatch<'_> {
     }
 
     #[doc(hidden)]
-    pub fn prepare_payload(
-        &mut self,
-        mut payload: JobPayload,
-    ) -> Result<UnsealedCode, CompileError> {
+    fn prepare_payload(&mut self, mut payload: JobPayload) -> Result<UnsealedCode, CompileError> {
         if !payload.portable {
             return Err(CompileError::Backend(BackendError::Define(
                 "a worker payload must name every external import".into(),

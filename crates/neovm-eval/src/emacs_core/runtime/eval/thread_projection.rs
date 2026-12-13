@@ -351,7 +351,7 @@ impl Context {
     #[cold]
     #[inline(never)]
     #[doc(hidden)]
-    pub fn projected_value(
+    pub(crate) fn projected_value(
         &self,
         id: SymId,
         projection: &ThreadProjectionDescriptor,

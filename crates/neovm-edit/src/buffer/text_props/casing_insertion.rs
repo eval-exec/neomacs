@@ -17,7 +17,7 @@ use neovm_value::symbol::Obarray;
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 /// GNU EQ follows symbols-with-pos-enabled (lisp.h:1316-1324).
 #[derive(Clone, Copy, Debug)]
-enum CasingPropertyEquality {
+pub(crate) enum CasingPropertyEquality {
     Exact,
     PositionedSymbolsTransparent,
 }
@@ -125,9 +125,9 @@ impl<'a> CasingPropertyMode<'a> {
     }
 }
 
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
 /// Immutable, call-local category and dynamic-property resolution.
-pub(crate) struct CasingPropertyContext<'a> {
+#[doc(hidden)]
+pub struct CasingPropertyContext<'a> {
     pub(crate) obarray: &'a Obarray,
     pub(crate) controls: CasingPropertyControls,
 }

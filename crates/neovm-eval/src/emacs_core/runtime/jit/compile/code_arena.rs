@@ -196,7 +196,7 @@ impl CodeArena {
     }
 
     #[doc(hidden)]
-    pub fn lock(&self) -> std::sync::MutexGuard<'_, ArenaState> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, ArenaState> {
         // Poison-tolerant: the state is plain integers, consistent between
         // statements.
         self.state.lock().unwrap_or_else(|p| p.into_inner())
@@ -317,7 +317,7 @@ impl ArenaHandle {
     /// no process-wide or thread-local failure state is introduced.
     #[inline]
     #[doc(hidden)]
-    pub fn seal_with(&mut self, mut protect: impl FnMut(&Run) -> io::Result<()>) -> io::Result<()> {
+    fn seal_with(&mut self, mut protect: impl FnMut(&Run) -> io::Result<()>) -> io::Result<()> {
         // A run has exactly one owner. Successful earlier runs are retired
         // immediately; a failed operation leaves its owner in place. No open
         // run is copied into the pending queue, including on retry/unwind.

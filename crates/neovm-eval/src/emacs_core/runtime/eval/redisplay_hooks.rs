@@ -154,7 +154,8 @@ pub enum AuxiliaryRedisplayRefusal {
 /// Each exclusive Context request owns a copy of this immutable numeric selector.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) enum RedisplayMiniGeometrySource {
+#[doc(hidden)]
+pub enum RedisplayMiniGeometrySource {
     EchoArea,
     ActiveMinibuffer,
 }

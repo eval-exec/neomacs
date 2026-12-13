@@ -155,7 +155,7 @@ impl Context {
     /// (`subr_spec_armed`, which its callers reach after their quit poll).
     #[inline(always)]
     #[doc(hidden)]
-    pub fn attention_word_clear(&self, mask: AttentionMask) -> bool {
+    pub(crate) fn attention_word_clear(&self, mask: AttentionMask) -> bool {
         #[cfg(debug_assertions)]
         self.assert_attention_is_derived();
         self.attention & mask.0 == 0
@@ -175,7 +175,7 @@ impl Context {
     /// `!NILP (Vquit_flag) || pending_signals` shape.
     #[inline(always)]
     #[doc(hidden)]
-    pub fn attention_clear(&self, mask: AttentionMask) -> bool {
+    pub(crate) fn attention_clear(&self, mask: AttentionMask) -> bool {
         #[cfg(debug_assertions)]
         self.assert_attention_is_derived();
         (self.attention & mask.0) | ASYNC_ATTENTION.load() == 0

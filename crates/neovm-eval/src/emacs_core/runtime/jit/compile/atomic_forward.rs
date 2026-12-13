@@ -50,7 +50,7 @@ impl ForwardAtomics {
     /// the SATB preimage), or are dominated by the JIT mark-idle guard. The
     /// mark phase cannot begin inside that guard's no-safepoint interval.
     #[doc(hidden)]
-    pub fn store_word(
+    pub(super) fn store_word(
         self,
         fb: &mut FunctionBuilder,
         _permit: &super::inline_vars::MarkIdleStorePermit,
@@ -68,7 +68,7 @@ impl ForwardAtomics {
     /// setters remain Relaxed; the generated publication is conservatively
     /// Release with no extra x86 instructions.
     #[doc(hidden)]
-    pub fn store_bool(
+    pub(super) fn store_bool(
         self,
         fb: &mut FunctionBuilder,
         _permit: &super::inline_vars::MarkIdleStorePermit,

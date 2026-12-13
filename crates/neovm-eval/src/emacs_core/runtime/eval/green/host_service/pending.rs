@@ -159,7 +159,7 @@ impl<R: PendingReservation> NativePendingCalls<R> {
         )
     }
 
-    pub(crate) fn insert_authorized(
+    fn insert_authorized(
         &mut self,
         mut operation: PendingNativeOperation,
         reservation: R,

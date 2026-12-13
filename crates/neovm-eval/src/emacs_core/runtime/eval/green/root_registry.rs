@@ -82,7 +82,7 @@ impl super::GreenRuntime {
 
 impl super::Context {
     /// Called only after main has restored and joined every worker.
-    pub(crate) fn finish_ended_parked_roots(
+    pub(super) fn finish_ended_parked_roots(
         &mut self,
     ) -> Result<(), super::host_service::DrainBlocked> {
         if self.with_green_runtime(|runtime| {

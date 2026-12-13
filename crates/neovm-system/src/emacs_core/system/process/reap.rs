@@ -626,8 +626,8 @@ static_assertions::assert_impl_all!(ReapableChild: Send);
 /// `WUNTRACED | WCONTINUED`); and a change that clears `p->alive`
 /// (`WIFSIGNALED (status) || WIFEXITED (status)`, :7750-7752).
 #[derive(Debug)]
-#[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) enum ChildStatusChange {
+#[doc(hidden)]
+pub enum ChildStatusChange {
     /// `waitpid` returned 0: nothing to record.
     NoChange,
     /// A transition that leaves the pid this port's: `stop`, or `run` again

@@ -84,7 +84,8 @@ pub(crate) type SubrFn8 = fn(
 
 #[derive(Clone, Copy)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) enum SubrFn {
+#[doc(hidden)]
+pub enum SubrFn {
     Many(SubrFnMany),
     ManyNoContext(SubrFnManyNoContext),
     ManySlice(SubrFnManySlice),

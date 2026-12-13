@@ -167,7 +167,8 @@ pub struct MousePixelPositionState {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) struct PresentedMouseObservation {
+#[doc(hidden)]
+pub struct PresentedMouseObservation {
     pub presentation: u64,
     pub hit: Option<neomacs_display_protocol::PresentedHit>,
     pub x: f32,

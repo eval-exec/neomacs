@@ -39,7 +39,7 @@ impl Context {
     }
 
     #[doc(hidden)]
-    pub fn begin_macro_expansion_scope_frame(
+    pub(crate) fn begin_macro_expansion_scope_frame(
         &mut self,
     ) -> Result<ActiveMacroExpansionScopeState, Flow> {
         let symbol_mode = self.symbol_mode();
@@ -86,7 +86,7 @@ impl Context {
     }
 
     #[doc(hidden)]
-    pub fn finish_macro_expansion_scope_frame(
+    pub(crate) fn finish_macro_expansion_scope_frame(
         &mut self,
         state: ActiveMacroExpansionScopeState,
         result: EvalResult,

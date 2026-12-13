@@ -79,7 +79,7 @@ impl WaitFdClaimReleaseGuard {
     }
 
     #[inline]
-    pub fn arm(&mut self, control: Arc<super::scheduler::Control>, key: ThreadKey) {
+    pub(crate) fn arm(&mut self, control: Arc<super::scheduler::Control>, key: ThreadKey) {
         if let Some((_, existing_key)) = &self.active {
             debug_assert_eq!(
                 *existing_key, key,
@@ -722,7 +722,7 @@ impl GreenSeat {
         matches!(self.turn_state, SeatTurnState::UnbridgedWorldSeat { .. })
     }
 
-    pub(crate) fn take_owner_step_baton(
+    pub(super) fn take_owner_step_baton(
         &mut self,
     ) -> Result<TurnRight, host_service::HostRootError> {
         self.take_baton()
@@ -738,7 +738,7 @@ impl GreenSeat {
         self.install_baton(baton);
     }
 
-    pub(crate) fn owner_step_receive(
+    pub(super) fn owner_step_receive(
         &mut self,
     ) -> Result<&mut OwnerReceive, host_service::HostRootError> {
         self.receiver
@@ -1151,7 +1151,7 @@ impl Context {
     }
 
     /// Seat this owner, which holds BATON, in the runtime CONTROL as KEY.
-    pub(crate) fn take_green_seat(
+    pub(super) fn take_green_seat(
         &mut self,
         key: ThreadKey,
         control: Arc<Control>,
@@ -1309,7 +1309,7 @@ impl Context {
     /// roots in the World and cannot expose stale registered records.
     #[cold]
     #[inline(never)]
-    pub(crate) fn green_abandon_prepared_host_call(
+    pub(super) fn green_abandon_prepared_host_call(
         &mut self,
         call: PreparedHostCall,
     ) -> Result<(), Flow> {
@@ -1330,7 +1330,7 @@ impl Context {
 
     /// Borrow the seated Baton in place. No take/restore pair or registry borrow
     /// survives the closure, and the closure receives no evaluator access.
-    pub(crate) fn with_held_host_registry<R>(
+    pub(super) fn with_held_host_registry<R>(
         &mut self,
         operation: impl FnOnce(
             &mut host_service::HostRegistry,
@@ -1357,10 +1357,7 @@ impl Context {
 
     #[cold]
     #[inline(never)]
-    pub(crate) fn abandon_unpublished_park_request(
-        &mut self,
-        request: ParkRequest,
-    ) -> Result<(), Flow> {
+    fn abandon_unpublished_park_request(&mut self, request: ParkRequest) -> Result<(), Flow> {
         match request {
             ParkRequest::Host { call, native: _ } => self.green_abandon_prepared_host_call(call),
             ParkRequest::Ordinary(_)
@@ -1379,7 +1376,7 @@ impl Context {
         dead_code,
         reason = "owned host adapters are installed in a later range"
     )]
-    pub(crate) unsafe fn green_prepare_host_call(
+    pub(super) unsafe fn green_prepare_host_call(
         &mut self,
         roots: &[Value],
     ) -> Result<PreparedHostCall, host_service::HostRootError> {
@@ -1413,7 +1410,7 @@ impl Context {
         dead_code,
         reason = "owned host adapters are installed in a later range"
     )]
-    pub(crate) fn green_host_call<R>(
+    pub(super) fn green_host_call<R>(
         &mut self,
         call: PreparedHostCall,
         native: OwnedNativeData,
@@ -1433,7 +1430,7 @@ impl Context {
     /// One suspendable routed turn. The immutable terminal decoder is invoked
     /// only when native semantic completion has actually settled the parent.
     #[cold]
-    pub(crate) fn green_host_call_turn<R>(
+    pub(super) fn green_host_call_turn<R>(
         &mut self,
         call: PreparedHostCall,
         native: OwnedNativeData,
@@ -1458,7 +1455,7 @@ impl Context {
         reason = "owned host adapters are installed in a later range"
     )]
     #[cold]
-    pub(crate) fn green_continue_host_turn<R>(
+    pub(super) fn green_continue_host_turn<R>(
         &mut self,
         parent: HostRequestKey,
         consume: impl FnOnce(&RestoredHostOwner<'_>, &NativeSettlement) -> Result<R, Flow>,
@@ -2284,7 +2281,7 @@ impl Context {
         decoded
     }
 
-    pub(crate) fn green_park_impl<R>(
+    fn green_park_impl<R>(
         &mut self,
         request: ParkRequest,
         consume: impl FnOnce(ParkCompletion<'_>) -> Result<R, Flow>,

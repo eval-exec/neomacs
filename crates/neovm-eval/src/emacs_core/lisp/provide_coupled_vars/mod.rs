@@ -108,7 +108,8 @@ use CoupledFeature::{
 /// asks `(eq system-type 'ms-dos)` instead.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) enum CoupledFeature {
+#[doc(hidden)]
+pub enum CoupledFeature {
     /// `Fprovide (Qx)`, `src/xfns.c:10498`, inside the `HAVE_X_WINDOWS` arm of
     /// `src/emacs.c:2373-2385` that runs `syms_of_xterm`, `syms_of_xfns`,
     /// `syms_of_xmenu`, `syms_of_xsettings`, `syms_of_xsmfns` and

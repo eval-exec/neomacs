@@ -172,7 +172,7 @@ pub(super) struct PoolShared {
 
 impl PoolShared {
     #[doc(hidden)]
-    pub fn lock(&self) -> MutexGuard<'_, PoolInner> {
+    fn lock(&self) -> MutexGuard<'_, PoolInner> {
         self.inner
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())

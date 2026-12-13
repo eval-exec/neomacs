@@ -23,7 +23,8 @@ use std::sync::Arc;
 /// `SymId` stack is `Send + Sync`; the `LispString` one is exactly as
 /// `Send` as its strings). The count moves only on a load or require.
 #[derive(Debug)]
-pub(crate) struct ConsStack<T>(Option<Arc<StackLink<T>>>);
+#[doc(hidden)]
+pub struct ConsStack<T>(Option<Arc<StackLink<T>>>);
 
 #[derive(Debug)]
 struct StackLink<T> {

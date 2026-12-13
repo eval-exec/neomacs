@@ -98,6 +98,7 @@ impl ThreadingMode {
 /// Why admission refused. Every refusal leaves the owner and the World as
 /// they were.
 #[derive(Debug, thiserror::Error)]
+#[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) enum AdmissionError {
     #[error("the World does not run green Lisp threads")]
     NotGreen,
@@ -287,10 +288,7 @@ impl Context {
 
     #[cold]
     #[inline(never)]
-    pub(crate) fn admit_threads_with(
-        &mut self,
-        reservation: Reservation,
-    ) -> Result<(), AdmissionError> {
+    fn admit_threads_with(&mut self, reservation: Reservation) -> Result<(), AdmissionError> {
         if self.threading_mode() != ThreadingMode::Green {
             return Err(AdmissionError::NotGreen);
         }
@@ -332,7 +330,7 @@ impl Context {
 
     /// Decide what admission does: the bindings it rewrites, what each
     /// channel publishes and keeps, and the cells it projects.
-    pub(crate) fn plan_admission(&mut self) -> AdmissionPlan {
+    fn plan_admission(&mut self) -> AdmissionPlan {
         let undo_list = super::buffer_undo_list_symbol();
         let mut bindings = Vec::new();
         let mut chains: Vec<PlannedChain> = Vec::new();
@@ -492,7 +490,7 @@ impl Context {
     /// Reserve everything PLAN's commit allocates, and the owner's slab if
     /// it has none yet, which the commit installs. A refusal leaves this
     /// owner as it was: what was reserved stays reserved, unseen.
-    pub(crate) fn reserve_admission(
+    fn reserve_admission(
         &mut self,
         plan: &AdmissionPlan,
         reservation: Reservation,
@@ -533,11 +531,7 @@ impl Context {
 
     /// Commit PLAN, installing FRESH as the owner's slab: no Lisp, no
     /// watcher, no allocation.
-    pub(crate) fn commit_admission(
-        &mut self,
-        plan: &AdmissionPlan,
-        fresh: Option<NonNull<OwnerSlab>>,
-    ) {
+    fn commit_admission(&mut self, plan: &AdmissionPlan, fresh: Option<NonNull<OwnerSlab>>) {
         if let Some(slab) = fresh {
             self.owner.install(slab);
             self.publish_owner_slab_to_live_quit_poll_view(slab);

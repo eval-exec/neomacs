@@ -156,7 +156,7 @@ impl ParallelCompiledCode {
     /// `ParallelEntry` has returned (see `NativeCompiledCode::raw_entry`).
     #[cfg(feature = "jit")]
     #[inline]
-    pub(super) unsafe fn raw_entry(&self) -> ParallelEntry {
+    unsafe fn raw_entry(&self) -> ParallelEntry {
         // SAFETY: caller upholds `NativeCompiledCode::raw_entry`'s pin contract.
         unsafe { self.native.raw_entry() }
     }
@@ -217,7 +217,7 @@ impl ParallelCompiledCellCode {
     /// `ParallelEntry` has returned (see `NativeCompiledCode::raw_entry`).
     #[cfg(feature = "jit")]
     #[inline]
-    pub(super) unsafe fn raw_entry(&self) -> ParallelEntry {
+    unsafe fn raw_entry(&self) -> ParallelEntry {
         // SAFETY: caller upholds `NativeCompiledCode::raw_entry`'s pin contract.
         unsafe { self.native.raw_entry() }
     }

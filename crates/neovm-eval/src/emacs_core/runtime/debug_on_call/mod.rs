@@ -198,7 +198,10 @@ impl Context {
     /// of the specpdl -- that is GNU's `count` at all three sites.
     #[inline]
     #[doc(hidden)]
-    pub fn take_debug_on_call_arm(&mut self, code: DebugOnCallCode) -> Option<DebugOnCallArm> {
+    pub(crate) fn take_debug_on_call_arm(
+        &mut self,
+        code: DebugOnCallCode,
+    ) -> Option<DebugOnCallArm> {
         let cell = self.debug_on_next_call_cell()?;
         if !cell.get() {
             return None;
@@ -210,7 +213,7 @@ impl Context {
     #[cold]
     #[inline(never)]
     #[doc(hidden)]
-    pub fn arm_for_specpdl_top(&mut self, code: DebugOnCallCode) -> DebugOnCallArm {
+    pub(crate) fn arm_for_specpdl_top(&mut self, code: DebugOnCallCode) -> DebugOnCallArm {
         // The cell just cleared may be this owner's binding's own.
         if !self.owner.is_dormant() {
             self.owner_debugger_disarmed();
@@ -336,7 +339,7 @@ impl Context {
     /// which the token's constructor already performed.
     #[inline(never)]
     #[doc(hidden)]
-    pub fn do_debug_on_call(&mut self, arm: DebugOnCallArm) -> Result<(), Flow> {
+    pub(crate) fn do_debug_on_call(&mut self, arm: DebugOnCallArm) -> Result<(), Flow> {
         let DebugOnCallArm { code, frame } = arm;
         // eval.c:339 -- the same entry also arms the exit debugger.
         self.set_backtrace_debug_on_exit(frame, true);

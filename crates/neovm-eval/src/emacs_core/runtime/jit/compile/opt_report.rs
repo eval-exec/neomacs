@@ -282,7 +282,7 @@ impl Attempt {
     #[cold]
     #[inline(never)]
     #[doc(hidden)]
-    pub fn finish(&mut self, outcome: CompletedOutcome) {
+    fn finish(&mut self, outcome: CompletedOutcome) {
         #[cfg(test)]
         let ledger = match self.local.as_ref() {
             Some(reporter) => &reporter.ledger,

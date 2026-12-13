@@ -70,7 +70,7 @@ mod sealed {
 /// Only nominal construction witnesses can authorize the private core's mint.
 pub(super) trait ConstructionEvidence: sealed::Sealed {}
 #[must_use]
-pub(super) struct Gen1Construction {
+pub(crate) struct Gen1Construction {
     _private: (),
 }
 impl sealed::Sealed for Gen1Construction {}
