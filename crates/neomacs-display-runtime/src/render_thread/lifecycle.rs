@@ -180,8 +180,9 @@ impl<'a> PopupCommit<'a> {
         self.event_loop
     }
 
-    #[cfg(test)]
-    #[cfg(all(test, target_os = "macos"))]
+    /// The only caller is the opt-in Wayland live menu test, which is
+    /// compiled under the same configuration.
+    #[cfg(all(test, target_os = "linux", feature = "wayland-live-tests"))]
     pub(crate) fn for_native_test(event_loop: &'a dyn ActiveEventLoop) -> Self {
         Self { event_loop }
     }
