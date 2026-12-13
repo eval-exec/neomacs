@@ -30,7 +30,9 @@ use std::time::Duration;
 /// off, profit gate on, HOF inlining on. `stress` delays every worker job
 /// and install by a random amount. Threading: scalar overrides on this test
 /// thread; the worker reads only the jobs it is handed.
-struct Production(Box<dyn std::any::Any>);
+struct Production {
+    _backend: Box<dyn std::any::Any>,
+}
 
 impl Production {
     #[doc(hidden)]
@@ -44,7 +46,9 @@ impl Production {
         // Threaded mode can still compile small jobs inline; exercise the worker.
         force_inline_insts_for_test(Some(0));
         force_stress_for_test(Some(stress));
-        Self(Box::new(opt_mode_token_scope_for_test(TestOptMode::Opt)))
+        Self {
+            _backend: Box::new(opt_mode_token_scope_for_test(TestOptMode::Opt)),
+        }
     }
 }
 

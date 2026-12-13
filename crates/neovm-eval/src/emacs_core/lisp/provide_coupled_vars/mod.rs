@@ -235,6 +235,7 @@ impl ProvideCoupledVariable {
     /// is the table's `here`; NS consults the per-row override and otherwise
     /// inherits it.  Production visibility is crate-internal; the moved
     /// runtime-surface test reads it through the A' test-support widening.
+    #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn here_on(&self, ns_surface: bool) -> HereDecision {
         if ns_surface {

@@ -205,7 +205,6 @@ pub(crate) struct NmjitLoopDispatch {
     nargs: usize,
     optional_nargs: usize,
     min_constants_len: usize,
-    is_cons_listlen: bool,
     supports_mid_body_deopt: bool,
     inlines_sqrt: bool,
     is_direct_call_leaf: bool,
@@ -218,6 +217,7 @@ pub(crate) struct NmjitLoopDispatch {
 
 #[cfg(feature = "jit")]
 impl NmjitLoopDispatch {
+    #[cfg(test)]
     #[inline(always)]
     pub(crate) fn cons_read_order(self) -> ConsReadOrder {
         self.cons_read_order
@@ -250,11 +250,6 @@ impl NmjitLoopDispatch {
     #[inline(always)]
     pub(crate) fn min_constants_len(self) -> usize {
         self.min_constants_len
-    }
-
-    #[inline(always)]
-    pub(crate) fn is_cons_listlen(self) -> bool {
-        self.is_cons_listlen
     }
 
     #[inline(always)]
@@ -352,6 +347,7 @@ pub(crate) struct NmjitGraceReclaim {
 
 /// Point-in-time counts of active entries, retired entries awaiting grace,
 /// and code objects currently marked live by stop-time stack scans.
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct NmjitRegistryStats {
     pub(crate) active: usize,
@@ -361,7 +357,9 @@ pub(crate) struct NmjitRegistryStats {
 }
 
 /// Typed refusal from [`NmjitCodeRegistry`] operations.
+// Error payloads are formatted via Debug; some variants are constructed only in unit tests.
 #[derive(Debug)]
+#[allow(dead_code)]
 pub(crate) enum NmjitRegistryError {
     Compile(ParallelCompileError),
     Entry(ParallelEntryError),
@@ -386,10 +384,23 @@ impl From<ParallelEntryError> for NmjitRegistryError {
 }
 
 enum RegisteredLeaf {
+    #[cfg(test)]
     Scalar(ParallelCompiledCode),
+    #[cfg(test)]
     Cell(ParallelCompiledCellCode),
     #[cfg(feature = "jit")]
     Loop(CompiledLoopCode),
+}
+
+#[cfg(feature = "jit")]
+impl RegisteredLeaf {
+    fn as_loop(&self) -> Option<&CompiledLoopCode> {
+        match self {
+            Self::Loop(code) => Some(code),
+            #[cfg(test)]
+            Self::Scalar(_) | Self::Cell(_) => None,
+        }
+    }
 }
 
 struct RetiredEntry {
@@ -543,6 +554,7 @@ impl RegistryState {
         false
     }
 
+    #[cfg(test)]
     fn live_stack_count(&self) -> usize {
         let count = self.live_on_stopped_stacks.len();
         #[cfg(test)]
@@ -558,7 +570,7 @@ impl RegistryState {
     #[cfg(feature = "jit")]
     fn find_loop_by_pc(&self, pc: usize) -> Option<(NmjitLeafId, &CompiledLoopCode)> {
         for (&id, leaf) in &self.active {
-            if let RegisteredLeaf::Loop(code) = leaf {
+            if let Some(code) = leaf.as_loop() {
                 let (start, end) = code.code_span();
                 if pc >= start && pc <= end {
                     return Some((id, code));
@@ -566,7 +578,7 @@ impl RegistryState {
             }
         }
         for entry in &self.retired {
-            if let RegisteredLeaf::Loop(code) = &entry.leaf {
+            if let Some(code) = entry.leaf.as_loop() {
                 let (start, end) = code.code_span();
                 if pc >= start && pc <= end {
                     return Some((entry.id, code));
@@ -576,7 +588,7 @@ impl RegistryState {
         None
     }
 
-    #[cfg(feature = "jit")]
+    #[cfg(all(test, feature = "jit"))]
     fn find_loop_by_id(&self, id: NmjitLeafId) -> Option<&CompiledLoopCode> {
         if let Some(RegisteredLeaf::Loop(code)) = self.active.get(&id) {
             return Some(code);
@@ -753,7 +765,6 @@ impl NmjitRegistryCore {
             nargs: compiled.nargs(),
             optional_nargs: compiled.optional_nargs(),
             min_constants_len: compiled.min_constants_len(),
-            is_cons_listlen: compiled.is_cons_listlen(),
             supports_mid_body_deopt: compiled.supports_mid_body_deopt(),
             inlines_sqrt: compiled.inlines_sqrt(),
             is_direct_call_leaf: compiled.is_direct_call_leaf(),
@@ -1207,7 +1218,6 @@ impl NmjitRegistryCore {
             nargs: compiled.nargs(),
             optional_nargs: compiled.optional_nargs(),
             min_constants_len: compiled.min_constants_len(),
-            is_cons_listlen: compiled.is_cons_listlen(),
             supports_mid_body_deopt: compiled.supports_mid_body_deopt(),
             inlines_sqrt: compiled.inlines_sqrt(),
             is_direct_call_leaf: compiled.is_direct_call_leaf(),
@@ -1470,6 +1480,7 @@ static_assertions::assert_not_impl_any!(NmjitCodeRegistry: Clone, Copy);
 
 impl NmjitCodeRegistry {
     /// Create a fresh registry bound to the GEN1 heap proved by `quiescent`.
+    #[cfg(test)]
     pub(crate) fn new(quiescent: &Gen1Admission<'_>) -> Self {
         Self::for_era_heap(quiescent.heap_identity())
     }
@@ -1670,6 +1681,7 @@ impl NmjitCodeRegistry {
 
     /// Current lock-free dispatch epoch for per-function `nmjit_loop_slot`
     /// lookups (`S2`).
+    #[cfg(test)]
     #[inline(always)]
     pub(crate) fn dispatch_epoch(&self) -> u32 {
         self.core.dispatch_epoch.load(Ordering::Acquire)
@@ -1682,6 +1694,7 @@ impl NmjitCodeRegistry {
         self.core.retired_count.load(Ordering::Acquire) > 0
     }
 
+    #[cfg(test)]
     #[inline]
     pub(crate) fn heap_identity(&self) -> HeapIdentity {
         self.heap
@@ -1713,6 +1726,7 @@ impl NmjitCodeRegistry {
             .map_err(|_| NmjitRegistryError::Poisoned)
     }
 
+    #[cfg(test)]
     fn insert_leaf(&self, leaf: RegisteredLeaf) -> Result<NmjitLeafId, NmjitRegistryError> {
         let mut state = self.write_state_blocking()?;
         let id = NonZeroU64::new(state.next_id).ok_or(NmjitRegistryError::Exhausted)?;
@@ -1727,6 +1741,7 @@ impl NmjitCodeRegistry {
 
     /// Compile and register a straight-line Tier-1 scalar leaf kernel.
     /// Returns `Err(Compile(BackendUnavailable))` when built without `jit`.
+    #[cfg(test)]
     pub(crate) fn compile_scalar(
         &self,
         quiescent: &Gen1Admission<'_>,
@@ -1741,6 +1756,7 @@ impl NmjitCodeRegistry {
 
     /// Compile and register a bounded Tier-1 symbol-cell leaf kernel.
     /// Returns `Err(Compile(BackendUnavailable))` when built without `jit`.
+    #[cfg(test)]
     pub(crate) fn compile_cell(
         &self,
         quiescent: &Gen1Admission<'_>,
@@ -1776,7 +1792,7 @@ impl NmjitCodeRegistry {
 
     /// Compile and register a Slice 3.1 looping `nmjit` kernel from an explicit
     /// [`NmjitLoopPlan`].
-    #[cfg(feature = "jit")]
+    #[cfg(all(test, feature = "jit"))]
     pub(crate) fn compile_loop_plan(
         &self,
         plan: &NmjitLoopPlan,
@@ -1796,7 +1812,7 @@ impl NmjitCodeRegistry {
     /// - Unclassified templates accumulate call heat (plus loop-wrap heat via
     ///   `note_loop_work`) and compile only once `heat >= hot_threshold()`
     ///   (default `1000`, honoring `NEOVM_JIT_THRESHOLD`).
-    #[cfg(feature = "jit")]
+    #[cfg(all(test, feature = "jit"))]
     #[inline(always)]
     pub(crate) fn lookup_or_compile_loop_fast(
         &self,
@@ -2973,7 +2989,7 @@ impl NmjitCodeRegistry {
     /// Lock-free probe of `bc`'s `DirectCall`-target slot (#45 step 1): a
     /// compiled leaf only a native caller binds (see
     /// `RuntimeState::nmjit_direct_call_slot`).
-    #[cfg(feature = "jit")]
+    #[cfg(all(test, feature = "jit"))]
     #[inline(always)]
     pub(crate) fn probe_direct_call_target_lockfree(
         &self,
@@ -3290,7 +3306,6 @@ impl NmjitCodeRegistry {
                         nargs: code.nargs(),
                         optional_nargs: code.optional_nargs(),
                         min_constants_len: code.min_constants_len(),
-                        is_cons_listlen: code.is_cons_listlen(),
                         supports_mid_body_deopt: code.supports_mid_body_deopt(),
                         inlines_sqrt: code.inlines_sqrt(),
                         is_direct_call_leaf: code.is_direct_call_leaf(),
@@ -3386,6 +3401,7 @@ impl NmjitCodeRegistry {
 
     /// Exact live-root count for the safepoint at finalized return address `pc`
     /// (`peer #17985 #3`: exact count, never an upper bound).
+    #[cfg(test)]
     pub(crate) fn safepoint_root_count_for_pc(&self, pc: usize) -> Result<usize, RendezvousError> {
         #[cfg(feature = "jit")]
         {
@@ -3447,6 +3463,7 @@ impl NmjitCodeRegistry {
     }
 
     /// Look up the [`DeoptDesc`] for `(code_id, deopt_id)`.
+    #[cfg(test)]
     pub(crate) fn deopt_desc_for_id(
         &self,
         id: NmjitLeafId,
@@ -3481,12 +3498,12 @@ impl NmjitCodeRegistry {
                 .lock()
                 .map_err(|_| RendezvousError::Poisoned)?;
             for leaf in state.active.values() {
-                if let RegisteredLeaf::Loop(code) = leaf {
+                if let Some(code) = leaf.as_loop() {
                     out.extend(code.reloc_roots().iter().copied());
                 }
             }
             for entry in &state.retired {
-                if let RegisteredLeaf::Loop(code) = &entry.leaf {
+                if let Some(code) = entry.leaf.as_loop() {
                     out.extend(code.reloc_roots().iter().copied());
                 }
             }
@@ -3502,6 +3519,7 @@ impl NmjitCodeRegistry {
     /// Execute a registered Tier-1 scalar leaf kernel inside an admitted
     /// `RunAccess` (`IN_SLICE`) with no registry lock held across native code
     /// and zero shared `active_calls` atomic counter (`D2`).
+    #[cfg(test)]
     pub(crate) fn run_scalar<'era>(
         &self,
         id: NmjitLeafId,
@@ -3593,6 +3611,7 @@ impl NmjitCodeRegistry {
     /// Execute a registered Tier-1 symbol-cell leaf kernel inside an admitted
     /// `RunAccess` (`IN_SLICE`) with no registry lock held across native code
     /// and zero shared `active_calls` atomic counter (`D2`).
+    #[cfg(test)]
     pub(crate) fn run_cell<'era>(
         &self,
         id: NmjitLeafId,
@@ -3647,6 +3666,7 @@ impl NmjitCodeRegistry {
 
     /// Retire an active entry without freeing its executable mapping.
     /// In-flight owners complete safely; future lookups return `RetiredOrMissing`.
+    #[cfg(test)]
     pub(crate) fn retire(&self, id: NmjitLeafId) -> Result<(), NmjitRegistryError> {
         let mut state = self.write_state_blocking()?;
         let leaf = state
@@ -3815,6 +3835,7 @@ impl NmjitCodeRegistry {
         })
     }
 
+    #[cfg(test)]
     pub(crate) fn stats(&self) -> Result<NmjitRegistryStats, NmjitRegistryError> {
         let state = self.try_read_state()?;
         let pinned_anchors = self

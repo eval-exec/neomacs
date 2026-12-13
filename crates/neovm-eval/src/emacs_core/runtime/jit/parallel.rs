@@ -4,18 +4,23 @@
 //! Backend absence is a typed compile refusal, not a serial fallback. The
 //! native plans have no helper call or back edge. Cell plans return from
 //! native code before their sealed, rooted semantic epilogue.
+#[cfg(test)]
 use neovm_value::tagged::gc::symbol_table::publication::PublicationView;
+#[cfg(test)]
 use neovm_value::tagged::gc::{
-    CellRead, CellReadError, FunctionActivation, FunctionError, FunctionSelection, Gen1Admission,
-    HofError, HofScratch, HofSingleton, ImmediateResult, ImmediateResultError, OwnerRootSlot,
-    ParallelExecutionAdmission, PreparedHofBuiltin, PreparedUnaryFunction, RegistrationError,
-    RunAccess, SymbolHandle,
+    CellRead, FunctionActivation, FunctionSelection, Gen1Admission, HofScratch, HofSingleton,
+    ImmediateResult, ImmediateResultError, OwnerRootSlot, ParallelExecutionAdmission,
+    PreparedHofBuiltin, PreparedUnaryFunction, RunAccess, SymbolHandle,
 };
+use neovm_value::tagged::gc::{CellReadError, FunctionError, HofError, RegistrationError};
+#[cfg(test)]
 use std::ffi::c_void;
 
+#[cfg(test)]
 pub(crate) use neovm_value::tagged::gc::symbol_table::SymbolSlotIndex as TableSlotIndex;
 
 /// This closed plan cannot contain a pointer, allocation, call or loop.
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ScalarProgram {
     Constant(ImmediateResult),
@@ -25,7 +30,9 @@ pub(crate) enum ScalarProgram {
     HasSlotBacking(TableSlotIndex),
 }
 
+// Payloads are formatted via Debug in compile error diagnostics.
 #[derive(Debug)]
+#[allow(dead_code)]
 pub(crate) enum ParallelCompileError {
     BackendUnavailable,
     Module(String),
@@ -36,6 +43,7 @@ pub(crate) enum ParallelCompileError {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) enum ParallelEntryError {
     Authority(RegistrationError),
     UnsupportedAbi,
@@ -48,31 +56,38 @@ pub(crate) enum ParallelEntryError {
     UnexpectedEntryKind,
 }
 
+#[cfg(test)]
 #[repr(transparent)]
 #[derive(Clone, Copy)]
 struct NativeAbiVersion(u32);
+#[cfg(test)]
 impl NativeAbiVersion {
     #[doc(hidden)]
     pub const V1: Self = Self(1);
 }
 
+#[cfg(test)]
 #[repr(C)]
 struct ParallelRuntime<'activation> {
     version: NativeAbiVersion,
     publication: PublicationView<'activation>,
 }
+#[cfg(test)]
 #[repr(C)]
 struct ScalarInput {
     word: usize,
 }
+#[cfg(test)]
 #[repr(C)]
 struct CellInput {
     slot: TableSlotIndex,
 }
+#[cfg(test)]
 #[repr(C)]
 struct ScalarOutput {
     word: usize,
 }
+#[cfg(test)]
 #[repr(u32)]
 #[derive(Clone, Copy)]
 enum NativeStatus {
@@ -81,6 +96,7 @@ enum NativeStatus {
     CellReadReady = 2,
     SlotAbsent = 3,
 }
+#[cfg(test)]
 impl NativeStatus {
     #[doc(hidden)]
     pub fn checked(bits: u32) -> Result<Self, ParallelEntryError> {
@@ -96,6 +112,7 @@ impl NativeStatus {
 
 // The opaque activation is a borrow of the value-layer activation, not a
 // Context or serial frame. No function pointer or native address is exported.
+#[cfg(test)]
 type ParallelEntry = unsafe extern "C" fn(
     *const ParallelRuntime<'_>,
     *mut c_void,
@@ -103,8 +120,11 @@ type ParallelEntry = unsafe extern "C" fn(
     *mut ScalarOutput,
 ) -> u32;
 
+#[cfg(test)]
 mod cell;
+#[cfg(test)]
 mod hof;
+#[cfg(test)]
 mod identity;
 #[cfg(feature = "jit")]
 pub(crate) mod loop_compiler;
@@ -114,6 +134,7 @@ pub(crate) mod runtime_v2;
 pub(crate) mod ssa_compiler;
 #[cfg(feature = "jit")]
 pub(crate) mod trampoline;
+#[cfg(test)]
 use hof::HofInput;
 #[cfg(test)]
 pub(crate) use hof::ParallelCompiledHofCode;
@@ -131,15 +152,16 @@ pub(crate) use runtime_v2::{
     itu_invalidation_seq, push_native_roots, resolve_deopt_frames_with_float_box,
 };
 
-#[cfg(feature = "jit")]
+#[cfg(all(test, feature = "jit"))]
 enum EntryPlan {
     Scalar(ScalarProgram),
     Cell,
     Hof,
 }
-#[cfg(feature = "jit")]
+#[cfg(all(test, feature = "jit"))]
 mod native;
 
+#[cfg(test)]
 #[must_use = "keep compiled code alive until its borrowed entry returns"]
 pub(crate) struct ParallelCompiledCode {
     #[cfg(feature = "jit")]
@@ -147,6 +169,7 @@ pub(crate) struct ParallelCompiledCode {
     #[cfg(not(feature = "jit"))]
     unavailable: std::convert::Infallible,
 }
+#[cfg(test)]
 impl ParallelCompiledCode {
     /// Copy the finalized entry pointer for registry-pinned execution.
     ///
@@ -200,6 +223,7 @@ impl ParallelCompiledCode {
 
 /// A cell kernel cannot be entered as an immediate-return kernel. Its closed
 /// read operation is fixed while the real exclusive GEN1 witness is borrowed.
+#[cfg(test)]
 #[must_use = "retain the compiled cell kernel until its entry returns"]
 pub(crate) struct ParallelCompiledCellCode {
     #[cfg(feature = "jit")]
@@ -208,6 +232,7 @@ pub(crate) struct ParallelCompiledCellCode {
     #[cfg(not(feature = "jit"))]
     unavailable: std::convert::Infallible,
 }
+#[cfg(test)]
 impl ParallelCompiledCellCode {
     /// Copy the finalized entry pointer for registry-pinned execution.
     ///
@@ -266,6 +291,7 @@ impl ParallelCompiledCellCode {
 }
 /// A named guard selects only the existing bounded constant-lambda activation.
 /// Its rooted operand is never authority to enter an unrelated compiled body.
+#[cfg(test)]
 #[must_use = "retain the compiled guard until selection returns"]
 pub(crate) struct ParallelCompiledNamedCode {
     #[cfg(feature = "jit")]
@@ -273,6 +299,7 @@ pub(crate) struct ParallelCompiledNamedCode {
     #[cfg(not(feature = "jit"))]
     unavailable: std::convert::Infallible,
 }
+#[cfg(test)]
 impl ParallelCompiledNamedCode {
     #[doc(hidden)]
     pub fn compile(_quiescent: &Gen1Admission<'_>) -> Result<Self, ParallelCompileError> {
@@ -324,20 +351,27 @@ impl ParallelCompiledNamedCode {
         }
     }
 }
+#[cfg(test)]
 static_assertions::assert_impl_all!(ParallelCompiledNamedCode: Send);
+#[cfg(test)]
 static_assertions::assert_not_impl_any!(ParallelCompiledNamedCode: Clone, Copy);
-#[cfg(feature = "jit")]
+#[cfg(all(test, feature = "jit"))]
 static_assertions::assert_not_impl_any!(ParallelCompiledNamedCode: Sync);
 
+#[cfg(test)]
 static_assertions::assert_impl_all!(ParallelCompiledCellCode: Send);
+#[cfg(test)]
 static_assertions::assert_not_impl_any!(ParallelCompiledCellCode: Clone, Copy);
-#[cfg(feature = "jit")]
+#[cfg(all(test, feature = "jit"))]
 static_assertions::assert_not_impl_any!(ParallelCompiledCellCode: Sync);
 
+#[cfg(test)]
 static_assertions::assert_impl_all!(ParallelCompiledCode: Send);
+#[cfg(test)]
 static_assertions::assert_not_impl_any!(ParallelCompiledCode: Clone, Copy);
-#[cfg(feature = "jit")]
+#[cfg(all(test, feature = "jit"))]
 static_assertions::assert_not_impl_any!(ParallelCompiledCode: Sync);
+#[cfg(test)]
 static_assertions::assert_impl_all!(ScalarProgram: Send, Sync, Copy);
 
 /// Execution fixtures re-homed out of neovm-value: the cohort/hof builders

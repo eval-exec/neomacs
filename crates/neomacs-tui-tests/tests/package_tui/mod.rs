@@ -110,24 +110,6 @@ impl PackageOracle {
         })
     }
 
-    /// Prepare one pinned GNU ELPA package and select its Elisp source file.
-    pub fn new_from_gnu_elpa(
-        package: neomacs_melpa_test_support::GnuElpaPackage,
-        source_file_name: &str,
-    ) -> Result<Self, String> {
-        let package_dir = neomacs_melpa_test_support::prepare_cached_gnu_elpa_package(
-            &EmacsRuntime::gnu_emacs(),
-            package,
-        )?;
-        Ok(Self {
-            packages: PreparedPackageSet::from_package_dir(
-                (package.name(), package.version()),
-                source_file_name,
-                package_dir,
-            )?,
-        })
-    }
-
     /// Evaluate an additional setup form before loading the package source.
     pub fn with_prelude(mut self, prelude: impl Into<String>) -> Self {
         self.packages = self.packages.with_prelude(prelude);

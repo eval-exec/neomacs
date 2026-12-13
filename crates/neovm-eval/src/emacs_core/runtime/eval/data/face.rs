@@ -148,6 +148,7 @@ impl RealizedColor {
     }
 
     /// Convert to "#RRGGBB" hex string.
+    #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn to_hex(&self) -> String {
         format!("#{:02x}{:02x}{:02x}", self.r, self.g, self.b)
@@ -1129,6 +1130,7 @@ impl Face {
     }
 
     /// Effective foreground, accounting for inverse video.
+    #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn effective_foreground(&self) -> Option<Color> {
         if self.inverse_video == Some(true) {
@@ -1139,6 +1141,7 @@ impl Face {
     }
 
     /// Effective background, accounting for inverse video.
+    #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn effective_background(&self) -> Option<Color> {
         if self.inverse_video == Some(true) {
@@ -1149,6 +1152,7 @@ impl Face {
     }
 
     /// Convert to a Lisp plist.
+    #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn to_plist(&self) -> Value {
         let mut items = Vec::new();

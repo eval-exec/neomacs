@@ -317,6 +317,7 @@ impl Capture {
     }
     /// Seal original rooted observations after callbacks and row admission.
     /// Unknown/overflowed captures cannot become an empty absence certificate.
+    #[cfg(test)]
     pub(crate) fn finish(mut self) -> Option<CursorSourceDependencies> {
         self.seal_completed_body()
     }

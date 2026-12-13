@@ -5577,14 +5577,6 @@ pub(crate) fn builtin_set_process_thread(
     Ok(value)
 }
 
-pub(crate) fn builtin_set_process_thread_impl(
-    processes: &mut ProcessManager,
-    threads: &ThreadManager,
-    args: Vec<Value>,
-) -> EvalResult {
-    builtin_set_process_thread_core(processes, threads, args).map(|(_, _, value)| value)
-}
-
 fn builtin_set_process_thread_core(
     processes: &mut ProcessManager,
     threads: &ThreadManager,

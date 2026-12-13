@@ -433,6 +433,7 @@ pub(super) mod mirror_fault {
         static FAULT: Cell<MirrorFault> = const { Cell::new(MirrorFault::None) };
     }
 
+    #[cfg(test)]
     pub(crate) fn set(fault: MirrorFault) {
         FAULT.with(|current| current.set(fault));
     }

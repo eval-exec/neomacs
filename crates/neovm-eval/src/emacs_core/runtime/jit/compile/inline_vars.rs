@@ -50,10 +50,7 @@
 //! JIT only: nothing here is emitted for an AOT leaf, and the shim set is
 //! unchanged, so the AOT ABI is untouched.
 
-use super::jit_layout::heap::{
-    HEAP_JIT_BARRIER_LEN, HEAP_JIT_BARRIER_LO, HEAP_JIT_EXCLUSION_LEN, HEAP_JIT_EXCLUSION_LO,
-    HEAP_JIT_SINGLE_CONS,
-};
+use super::jit_layout::heap::HEAP_JIT_BARRIER_LEN;
 use super::jit_layout::{
     BLV_ALIST_EPOCH_OFFSET, BLV_DEFCELL_OFFSET, BLV_FOUND_OFFSET, BLV_FWD_OFFSET,
     BLV_LOCAL_IF_SET_OFFSET, BLV_VALCELL_OFFSET, BLV_WHERE_BUF_ID_OFFSET, CONS_CDR_OFFSET,
@@ -854,24 +851,6 @@ fn barrier_window(fb: &mut FunctionBuilder, rt: &RtCtx) -> Window {
     }
 }
 
-// This is compiler-owned state, not a new heap/Context field. Off, Eager,
-// and GEN1 still load LEN at exactly the original emission point. Observed
-// cons-only operations load it only if their learned gap refused the owner.
-fn observed_barrier_window(fb: &mut FunctionBuilder, rt: &RtCtx) -> Window {
-    if !rt.refs.observation_exclusions_enabled() {
-        return Window {
-            heap: super::heap_inline::heap_ptr(fb, rt),
-            len: None,
-        };
-    }
-    // This site-local heap view does not keep the entry's hoisted heap SSA
-    // live through the loop and its refusal paths. No Lisp callback or safe
-    // point intervenes between this load and the guarded stores.
-    let vmctx = load_vmctx(fb, rt);
-    let heap = super::heap_inline::load_heap_ptr(fb, vmctx);
-    Window { heap, len: None }
-}
-
 fn window_len(fb: &mut FunctionBuilder, window: Window) -> ClifValue {
     window
         .len
@@ -952,144 +931,6 @@ pub(super) fn guard_probe_mark_idle(fb: &mut FunctionBuilder, slow: Block) -> Ma
         },
     );
     gate.guard(fb, &[], slow)
-}
-
-/// A plain store into the tagged cons CONS needs no barrier: its owner lies
-/// outside the window, or it is REMEMBERED (a dumped cell already in the
-/// remembered set) and the window is not ALL.
-/// Callers select this predicate only for GEN0; GEN1 uses its cons barrier.
-fn cons_store_ok(
-    fb: &mut FunctionBuilder,
-    _rt: &RtCtx,
-    window: Window,
-    cons: ClifValue,
-    remembered: Option<usize>,
-) -> ClifValue {
-    // Only the original Off/Eager GEN0 emitter calls this helper now.
-    let len = window.len.expect("the original barrier length is loaded");
-    let lo = load_word(fb, window.heap, HEAP_JIT_BARRIER_LO);
-    let owner = iadd_imm_p(fb, cons, -(TAG_CONS as i64));
-    let offset = fb.ins().isub(owner, lo);
-    let outside = fb
-        .ins()
-        .icmp(IntCC::UnsignedGreaterThanOrEqual, offset, len);
-    match remembered {
-        None => outside,
-        Some(bits) => {
-            let is_remembered = eq_imm(fb, cons, bits as i64);
-            let open = not_marking(fb, window);
-            let skip = fb.ins().band(is_remembered, open);
-            fb.ins().bor(outside, skip)
-        }
-    }
-}
-
-/// All operation shapes have already passed. Admit a proved empty gap
-/// directly into the original store body, without a returned boolean or
-/// live-through shape predicates. Each refusal below is a cold native edge;
-/// no helper, callback, safe point, or publication occurs inside this guard.
-/// Ordinary ALL publishes no single owner and a zero-length empty gap.
-/// A mapped remembered exemption still requires the actual selected owner,
-/// not-ALL, and its full-width Acquire observation bit to be unmarked.
-fn guard_observed_cons_store(
-    fb: &mut FunctionBuilder,
-    window: Window,
-    cons: ClifValue,
-    remembered: Option<usize>,
-    slow: Block,
-) {
-    #[derive(Clone, Copy)]
-    enum Admission {
-        Gap,
-        Single,
-        Hull,
-    }
-
-    // This snapshot selects native check order only. A leaf compiled before
-    // any capture still probes negative proofs after an eventual hull hit;
-    // correctness does not depend on the process-wide observation flag.
-    let checks = if neovm_value::tagged::gc::has_collection_observations() {
-        [Admission::Gap, Admission::Single, Admission::Hull]
-    } else {
-        [Admission::Hull, Admission::Gap, Admission::Single]
-    };
-    let done = fb.create_block();
-    let flags = MemFlagsData::new().with_notrap();
-    for (index, check) in checks.into_iter().enumerate() {
-        // Primary gap arithmetic may consume its untagged scratch. Cold
-        // refusals reconstruct the live Cons address with a distinct mask.
-        let accepted = match check {
-            Admission::Gap => {
-                let owner = if index == 0 {
-                    iadd_imm_p(fb, cons, -(TAG_CONS as i64))
-                } else {
-                    band_imm_p(fb, cons, !(TAG_MASK as i64))
-                };
-                let len = fb.ins().load(
-                    types::I64,
-                    flags,
-                    window.heap,
-                    HEAP_JIT_EXCLUSION_LEN as i32,
-                );
-                // Keep LO immediately adjacent to its only use so stock
-                // x86 lowering can sink it into SUB without crossing LEN.
-                let lo =
-                    fb.ins()
-                        .load(types::I64, flags, window.heap, HEAP_JIT_EXCLUSION_LO as i32);
-                let offset = fb.ins().isub(owner, lo);
-                fb.ins().icmp(IntCC::UnsignedLessThan, offset, len)
-            }
-            Admission::Single => {
-                let single =
-                    fb.ins()
-                        .load(types::I64, flags, window.heap, HEAP_JIT_SINGLE_CONS as i32);
-                // Recompute only this refused path's address. Keeping the
-                // tag constant out of this fallback also avoids extending
-                // its live range across BLV shape checks.
-                let owner = band_imm_p(fb, cons, !(TAG_MASK as i64));
-                fb.ins().icmp(IntCC::Equal, owner, single)
-            }
-            Admission::Hull => {
-                let owner = if index == 0 {
-                    iadd_imm_p(fb, cons, -(TAG_CONS as i64))
-                } else {
-                    band_imm_p(fb, cons, !(TAG_MASK as i64))
-                };
-                let len = window_len(fb, window);
-                let lo = load_word(fb, window.heap, HEAP_JIT_BARRIER_LO);
-                let offset = fb.ins().isub(owner, lo);
-                fb.ins()
-                    .icmp(IntCC::UnsignedGreaterThanOrEqual, offset, len)
-            }
-        };
-        if index == 2 && remembered.is_none() {
-            fb.ins().brif(accepted, done, &[], slow, &[]);
-        } else {
-            let refused = fb.create_block();
-            fb.set_cold_block(refused);
-            fb.ins().brif(accepted, done, &[], refused, &[]);
-            fb.switch_to_block(refused);
-            fb.seal_block(refused);
-        }
-    }
-    if let Some(bits) = remembered {
-        let same = eq_imm(fb, cons, bits as i64);
-        let open = not_marking(fb, window);
-        let proof = fb.ins().band(same, open);
-        let mark_probe = fb.create_block();
-        fb.set_cold_block(mark_probe);
-        fb.ins().brif(proof, mark_probe, &[], slow, &[]);
-        fb.switch_to_block(mark_probe);
-        fb.seal_block(mark_probe);
-        let (word, mask) = neovm_value::tagged::gc::cons_collection_observed_word(bits);
-        let address = baked(fb, word as *const std::sync::atomic::AtomicU64 as usize);
-        let marked = fb.ins().atomic_load(types::I64, trusted(), address);
-        let marked = band_imm_p(fb, marked, mask as i64);
-        let unobserved = eq_imm(fb, marked, 0);
-        fb.ins().brif(unobserved, done, &[], slow, &[]);
-    }
-    fb.switch_to_block(done);
-    fb.seal_block(done);
 }
 
 /// The current buffer's raw id (0 for none).
@@ -1652,16 +1493,6 @@ enum Restore {
     Cons { cons: ClifValue, value: ClifValue },
 }
 
-/// One compilation's mutually exclusive cons-restore admission policy.
-/// Observed GEN0 and generational guards cannot be requested together.
-/// The selected policy contains no mutator state or generated-code metadata.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ConsRestoreBarrier {
-    Window,
-    Observed,
-    Generational,
-}
-
 /// The checks of one popped entry at ENTRY, bound by SITE, and the restore
 /// it makes -- `pop_simple_specpdl_suffix`'s arm for the entry, with the
 /// symbol's shape read now (a watcher or local made inside the binding
@@ -1679,14 +1510,11 @@ enum ConsRestoreBarrier {
 #[allow(clippy::too_many_arguments)]
 fn unbind_entry(
     fb: &mut FunctionBuilder,
-    rt: &RtCtx,
     lets: &LetLayout,
     site: &VarSite,
     entry: ClifValue,
     cur: Option<ClifValue>,
-    window: Window,
     conds: &mut SmallVec<[ClifValue; 16]>,
-    cons_barrier: ConsRestoreBarrier,
 ) -> Restore {
     let cell = baked(fb, site.cell);
     let sym = site.sym;
@@ -1720,7 +1548,7 @@ fn unbind_entry(
             blv,
             fwd,
             rule,
-            remembered_defcell,
+            remembered_defcell: _,
         } => {
             let cur = cur.expect("loaded for a buffer-local binding");
             let header = load_word(fb, entry, lets.let_local.header_offset as usize);
@@ -1742,14 +1570,7 @@ fn unbind_entry(
                 .ins()
                 .uload8(types::I64, trusted(), blv, BLV_FOUND_OFFSET as i32);
             let found = ne_imm(fb, found, 0);
-            let local_store = match cons_barrier {
-                ConsRestoreBarrier::Window => Some(cons_store_ok(fb, rt, window, valcell, None)),
-                ConsRestoreBarrier::Observed | ConsRestoreBarrier::Generational => None,
-            };
-            let mut local_conds: SmallVec<[ClifValue; 5]> =
-                smallvec::smallvec![is_local, here, hit, found];
-            local_conds.extend(local_store);
-            let local_ok = all(fb, &local_conds);
+            let local_ok = all(fb, &[is_local, here, hit, found]);
             if site.projected {
                 // The default's restore republishes a projected symbol.
                 conds.push(local_ok);
@@ -1764,15 +1585,8 @@ fn unbind_entry(
             let fwd_word = load_word(fb, blv, BLV_FWD_OFFSET);
             let fwd_same = eq_imm(fb, fwd_word, fwd as i64);
             let (rule_ok, ruled) = blv_rule(fb, rule, old);
-            let default_store = match cons_barrier {
-                ConsRestoreBarrier::Window => {
-                    Some(cons_store_ok(fb, rt, window, defcell, remembered_defcell))
-                }
-                ConsRestoreBarrier::Observed | ConsRestoreBarrier::Generational => None,
-            };
-            let mut default_conds: SmallVec<[ClifValue; 4]> =
+            let mut default_conds: SmallVec<[ClifValue; 3]> =
                 smallvec::smallvec![is_default, fwd_same];
-            default_conds.extend(default_store);
             default_conds.extend(rule_ok);
             let default_ok = all(fb, &default_conds);
             conds.push(fb.ins().bor(local_ok, default_ok));
@@ -1827,7 +1641,6 @@ fn emit_unbind_fast(
         .iter()
         .any(|site| matches!(site.shape, VarShape::Localized { .. }))
         .then(|| current_buffer(fb, rt));
-    let cons_barrier = ConsRestoreBarrier::Generational;
     let mut conds: SmallVec<[ClifValue; 16]> = SmallVec::new();
     let gate = if sites
         .iter()
@@ -1842,17 +1655,7 @@ fn emit_unbind_fast(
     let mut restores: SmallVec<[Restore; MAX_UNBIND]> = SmallVec::new();
     for (site, &depth) in sites.iter().zip(&depths) {
         let entry = entry_at(fb, rt, layout, depth);
-        restores.push(unbind_entry(
-            fb,
-            rt,
-            &layout.lets,
-            site,
-            entry,
-            cur,
-            window,
-            &mut conds,
-            cons_barrier,
-        ));
+        restores.push(unbind_entry(fb, &layout.lets, site, entry, cur, &mut conds));
     }
     // Every shape and raw owner predicate is checked before any restore or
     // truncation. A refusal reaches the unchanged unbind call, whose compiled

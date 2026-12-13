@@ -7,6 +7,7 @@
 //! layer no longer names the byte-code module, its function type, or the
 //! pdump materializer.
 
+#[cfg(any(test, feature = "test-support"))]
 use crate::emacs_core::bytecode::ByteCodeFunctionExt;
 use crate::emacs_core::bytecode::function_slots::FunctionParamsExt as _;
 use neovm_value::heap_types::LispString;

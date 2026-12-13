@@ -261,21 +261,6 @@ impl WorldPrintBuffer {
         };
         self.unwind(active);
     }
-
-    /// True while a print is in progress (test/diagnostic probe).
-    #[doc(hidden)]
-    pub(crate) fn is_active(&self) -> bool {
-        matches!(self, Self::Active { .. })
-    }
-
-    /// The nesting depth of saved prints (test/diagnostic probe).
-    #[doc(hidden)]
-    pub(crate) fn depth(&self) -> usize {
-        match self {
-            Self::Active { saves, .. } => saves.len(),
-            Self::Idle { .. } => 0,
-        }
-    }
 }
 
 /// The World-owned print state (design rev 2 A3): GNU's `print_buffer`

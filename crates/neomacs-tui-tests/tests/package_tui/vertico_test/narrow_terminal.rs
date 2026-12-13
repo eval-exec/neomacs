@@ -42,11 +42,6 @@ const NARROW: (u16, u16) = (18, 60);
 /// bottom, out of the four lines *scratch* holds.
 const GNU_MODE_LINE: &str = "Bot L4";
 
-/// What the whole of *scratch* weighs in rows once the window is sixty columns
-/// wide: its two comment lines wrap to two rows each, and its two empty lines
-/// stay one row each.
-const WRAPPED_ROWS: usize = 6;
-
 pub(super) fn run() {
     let prelude = default_vertico(&fixture_buffers(&numbered_names("facet", TOTAL)));
     let mut pair = spawn_pair("vertico-narrow-terminal", &prelude, START.0, START.1);

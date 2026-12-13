@@ -887,6 +887,7 @@ impl DisplayRowAppendFrame {
         self.row
     }
 
+    #[cfg(test)]
     pub(crate) fn line_wrap(&self) -> DisplayRowLineWrap {
         self.line_wrap
     }

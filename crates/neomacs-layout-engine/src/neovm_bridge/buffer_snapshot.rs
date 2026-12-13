@@ -137,13 +137,6 @@ impl LayoutBufferSnapshot {
         Self::capture_buffer(buffer, None, None, None, None, overlay_source_mode())
     }
 
-    /// Exclusive character end of the window-range overlay view, or `None` for
-    /// a whole-buffer view. A walk that consumes at or past it is answered
-    /// from a subset and must be retried with the whole buffer.
-    pub(crate) fn overlay_view_end_char(&self) -> Option<CharPos0> {
-        self.overlay_view_span.map(|(_, end)| end)
-    }
-
     // Resolve layout variables once, with the caller's global defaults already
     // available. Window snapshots must not build and then replace a complete
     // buffer-local-only variable table on every layout attempt.
@@ -573,6 +566,7 @@ pub(super) fn active_composition_table(
     )
 }
 
+#[cfg(test)]
 fn capture_layout_category_symbol_plists(
     buffer: &Buffer,
     obarray: &Obarray,

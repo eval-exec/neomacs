@@ -386,6 +386,7 @@ impl DisplayStringBaseFace {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn resolve_display_string_base_face<B: LayoutBufferView>(
     buffer: &B,
     face_resolver: &FaceResolver,

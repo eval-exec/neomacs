@@ -47,6 +47,7 @@ impl NotificationLatch {
     }
 
     #[cfg(any(test, feature = "test-support"))]
+    #[cfg(test)]
     pub(crate) fn install_control(&self, wake: Arc<ControlWake>) -> Result<(), Arc<ControlWake>> {
         self.control
             .set(Arc::new(ControlAttachment {

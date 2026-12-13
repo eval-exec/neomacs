@@ -369,17 +369,23 @@ impl OwnedSourceRegistries {
 // These records carry an observed effect only. Their distinct concrete types
 // require every family in the final chain. They do not certify that later
 // code has left a slot empty. No saved cache word is restored.
+// Type-state witnesses holding each text-cache retirement receipt (also formatted via Debug).
 #[derive(Debug)]
 struct TextEntryChecked;
 #[derive(Debug)]
+#[allow(dead_code)]
 struct CaseRetired(neovm_value::heap_registry::text_retirement::TextCacheRetirement);
 #[derive(Debug)]
+#[allow(dead_code)]
 struct SyntaxRetired(neovm_value::heap_registry::text_retirement::TextCacheRetirement);
 #[derive(Debug)]
+#[allow(dead_code)]
 struct CategoryRetired(neovm_value::heap_registry::text_retirement::TextCacheRetirement);
 #[derive(Debug)]
+#[allow(dead_code)]
 struct RegexRetired(neovm_value::heap_registry::text_retirement::TextCacheRetirement);
 #[derive(Debug)]
+#[allow(dead_code)]
 struct StringPositionRetired(neovm_value::heap_registry::text_retirement::TextCacheRetirement);
 type TextEntry = Effect<Quit, TextEntryChecked>;
 type Case = Effect<TextEntry, CaseRetired>;
@@ -445,7 +451,9 @@ impl OwnedSourceRegistries {
     }
 }
 
+// Formatted via Debug in census-refusal diagnostics.
 #[derive(Debug)]
+#[allow(dead_code)]
 enum SourceCensusRefusal {
     Entry(SourceEntryRefusal),
     Heap(super::super::world::OwnedParallelError),

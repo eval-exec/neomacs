@@ -2190,38 +2190,9 @@ fn extract_heap_match_string(md: &MatchData, group: usize) -> Option<String> {
         .and_then(|slice| slice.as_utf8_str().map(str::to_owned))
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct BufferSearchSnapshot<T> {
-    result: Result<T, String>,
-    pt_byte: usize,
-    pt: usize,
-    full_bytes: Vec<u8>,
-    multibyte: bool,
-    match_data: Option<MatchDataSnapshot>,
-}
-
-fn regex_bench_min(iters: u32, mut f: impl FnMut()) -> std::time::Duration {
-    // Warm once (compile caches, page in the haystack).
-    f();
-    let mut best = std::time::Duration::MAX;
-    for _ in 0..iters {
-        let t = std::time::Instant::now();
-        f();
-        best = best.min(t.elapsed());
-    }
-    best
-}
-
 fn regex_bench_compile(pattern: &str, case_fold: bool) -> regex_emacs::CompiledPattern {
     regex_emacs::regex_compile_lisp(&LispString::from_utf8(pattern), false, case_fold)
         .expect("bench pattern should compile")
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct MatchDataSnapshot {
-    groups: Vec<Option<MatchGroup>>,
-    searched_buffer: Option<BufferId>,
-    searched_string_is_some: bool,
 }
 
 /// Reference implementation for the literal searchers: the exact

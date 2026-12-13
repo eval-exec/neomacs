@@ -820,22 +820,6 @@ impl<'face> SingleDisplayItemAppendContext<'face> {
         self.measure_width_with_policy(state, item, position, kind, &mut render_policy)
     }
 
-    /// Natural measurement returning the END position (x AND col) the append
-    /// would reach — what a position-dependent advance (tab stops, 2-col
-    /// chars) needs to seed a following measurement at the exact pen the
-    /// pipeline's own walk would use.
-    pub(crate) fn measure_advance_naturally(
-        &self,
-        state: &mut TextRowSourceMeasureState<'_>,
-        item: DisplayItem,
-        position: DisplayRowPosition,
-        kind: DisplayRowAppendKind,
-    ) -> Option<DisplayRowPosition> {
-        let mut render_policy = DisplaySourceAppendRenderPolicy::natural();
-        self.measure_progress_with_policy(state, item, position, kind, &mut render_policy)
-            .map(|progress| progress.end())
-    }
-
     pub(crate) fn measure_width_with_source_fallback(
         &self,
         state: &mut TextRowSourceMeasureState<'_>,

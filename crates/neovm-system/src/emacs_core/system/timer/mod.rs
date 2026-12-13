@@ -32,6 +32,7 @@ pub(crate) use neovm_value::system_vocab::time::WaitTimeout;
 /// The saturating GNU timeout conversion the moved timer-boundary test pins
 /// (`numeric_boundaries.rs`). The `sleep-for` body now lives in eval; this
 /// test-support surface keeps its original home and ledger row.
+#[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 fn gnu_sleep_duration_from_secs(seconds: f64) -> Duration {
     match WaitTimeout::from(seconds) {

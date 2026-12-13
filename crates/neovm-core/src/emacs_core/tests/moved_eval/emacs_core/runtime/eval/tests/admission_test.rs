@@ -569,6 +569,7 @@ fn symbols_born_after_admission_behave_as_before() {
 }
 
 /// Resident set size in KiB (`/proc/self/statm`), or 0 off Linux.
+#[cfg(feature = "perf-probes")]
 fn rss_kib() -> u64 {
     std::fs::read_to_string("/proc/self/statm")
         .ok()

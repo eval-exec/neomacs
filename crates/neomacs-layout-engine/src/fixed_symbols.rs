@@ -66,16 +66,6 @@ pub(crate) static X_SCROLL_EVENT_DELTA_FACTOR: WellKnown = WellKnown::XScrollEve
 pub(crate) static TAB_BAR_BUTTON_MARGIN: WellKnown = WellKnown::TabBarButtonMargin;
 pub(crate) static TAB_BAR_BUTTON_RELIEF: WellKnown = WellKnown::TabBarButtonRelief;
 
-// Fixed face names resolved by the chrome and frame-parameter paths.
-pub(crate) static MODE_LINE_FACE: WellKnown = WellKnown::ModeLine;
-pub(crate) static HEADER_LINE_FACE: WellKnown = WellKnown::HeaderLine;
-pub(crate) static FRINGE_FACE: WellKnown = WellKnown::Fringe;
-pub(crate) static TOOL_BAR_FACE: WellKnown = WellKnown::ToolBar;
-pub(crate) static MENU_FACE: WellKnown = WellKnown::Menu;
-pub(crate) static CHILD_FRAME_BORDER_FACE: WellKnown = WellKnown::ChildFrameBorder;
-pub(crate) static TAB_BAR_FACE: WellKnown = WellKnown::TabBar;
-pub(crate) static TAB_LINE_FACE: WellKnown = WellKnown::TabLine;
-
 // Frame parameters read on every layout pass (GNU frame parameter DEFSYMs).
 pub(crate) static WIDTH_PARAM: WellKnown = WellKnown::Width;
 pub(crate) static CURSOR_TYPE_PARAM: WellKnown = WellKnown::CursorType;

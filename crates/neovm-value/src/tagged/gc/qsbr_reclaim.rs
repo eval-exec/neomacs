@@ -323,11 +323,6 @@ impl ReclaimRegistry {
         self.owner_safepoint_refreshes.load(Ordering::Acquire)
     }
 
-    #[inline(always)]
-    pub(crate) fn core(&self) -> &ReclaimCore {
-        &self.core
-    }
-
     /// Snapshot `(role, pinned_epoch)` for every currently registered
     /// participant (safe read-only observability; keeps `ReclaimCore` private, N5).
     pub fn participant_epochs_snapshot(&self) -> Vec<(ParticipantRole, u64)> {

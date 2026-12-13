@@ -214,37 +214,3 @@ fn entries(mut list: Value) -> Vec<Value> {
     }
     out
 }
-
-/// A stand-in for the four variables `truncate_undo_list' reads.
-struct TestUndoVariables {
-    limit: Value,
-    strong_limit: Value,
-    outer: Value,
-    outer_function: Value,
-}
-
-impl TestUndoVariables {
-    fn sizes(limit: i64, strong_limit: i64) -> Self {
-        Self {
-            limit: Value::fixnum(limit),
-            strong_limit: Value::fixnum(strong_limit),
-            outer: Value::NIL,
-            outer_function: Value::NIL,
-        }
-    }
-}
-
-impl UndoLimitBindings for TestUndoVariables {
-    fn undo_limit(&self) -> Value {
-        self.limit
-    }
-    fn undo_strong_limit(&self) -> Value {
-        self.strong_limit
-    }
-    fn undo_outer_limit(&self) -> Value {
-        self.outer
-    }
-    fn undo_outer_limit_function(&self) -> Value {
-        self.outer_function
-    }
-}

@@ -82,11 +82,6 @@ impl LispCollectionRevision {
     }
 
     #[inline]
-    pub(super) fn advance() -> Self {
-        Self(super::collection_reads::with_store(|store| store.advance()))
-    }
-
-    #[inline]
     #[doc(hidden)]
     pub fn changed(value: TaggedValue) {
         if !super::collection_reads::history_required() {

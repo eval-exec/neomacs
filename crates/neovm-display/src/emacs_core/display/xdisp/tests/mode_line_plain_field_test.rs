@@ -4,29 +4,12 @@
 
 use super::*;
 
-use crate::test_utils::mode_line_plain_field_test_upper_layer_helpers::{
-    OutputTrace, PropertyOrder, PropertyRead,
-};
+use crate::test_utils::mode_line_plain_field_test_upper_layer_helpers::PropertyRead;
 
 fn compare(setup: &str) {
     crate::test_utils::mode_line_plain_field_test_upper_layer_helpers::compare(
         || neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime()),
         setup,
-    )
-}
-
-fn output_trace(
-    setup: &str,
-    path: ModeLinePlainFieldPath,
-    properties: PropertyRead,
-    order: PropertyOrder,
-) -> OutputTrace {
-    crate::test_utils::mode_line_plain_field_test_upper_layer_helpers::output_trace(
-        || neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime()),
-        setup,
-        path,
-        properties,
-        order,
     )
 }
 

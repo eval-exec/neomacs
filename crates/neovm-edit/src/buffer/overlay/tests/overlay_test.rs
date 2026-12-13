@@ -1875,34 +1875,6 @@ fn direct_overlay_property_extent(
     }
 }
 
-struct FilteredPropertyResolver<'a> {
-    overlays: &'a OverlayList,
-    lookup_order: &'a [Value],
-}
-
-impl OverlayPropertyResolver for FilteredPropertyResolver<'_> {
-    fn value_for_overlay(&mut self, overlay: Value) -> Option<Value> {
-        let (canonical, aliases) = self.lookup_order.split_first()?;
-        if let Some(value) = self.overlays.overlay_get_named(overlay, *canonical) {
-            return Some(value);
-        }
-        aliases.iter().find_map(|alias| {
-            self.overlays
-                .overlay_get_named(overlay, *alias)
-                .filter(|value| !value.is_nil())
-        })
-    }
-
-    fn endpoint_filter(&self) -> OverlayPropertyFilter {
-        OverlayPropertyFilter::for_properties(
-            self.lookup_order
-                .iter()
-                .copied()
-                .chain(std::iter::once(Value::symbol("category"))),
-        )
-    }
-}
-
 #[cfg(test)]
 #[path = "gnu_identity.rs"]
 mod gnu_identity;

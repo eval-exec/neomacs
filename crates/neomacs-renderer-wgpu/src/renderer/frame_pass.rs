@@ -121,14 +121,6 @@ impl<'a> FrameRenderPass<'a> {
         }
     }
 
-    pub(crate) fn set_stencil_reference(&mut self, reference: u32) {
-        match self {
-            Self::Plain(pass) => pass.set_stencil_reference(reference),
-            #[cfg(feature = "video")]
-            Self::Video(pass) => pass.set_stencil_reference(reference),
-        }
-    }
-
     pub(crate) fn draw(&mut self, vertices: std::ops::Range<u32>, instances: std::ops::Range<u32>) {
         match self {
             Self::Plain(pass) => pass.draw(vertices, instances),

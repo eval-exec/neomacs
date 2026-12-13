@@ -231,6 +231,7 @@ impl PublishedSymbolTable {
         self.shape.chunk_slots
     }
 
+    #[cfg(test)]
     pub(crate) fn generation(&self) -> PointerTableGeneration {
         self.generation
     }

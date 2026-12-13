@@ -169,6 +169,7 @@ pub(crate) struct CanonicalPlanName {
     pub(crate) name: &'static str,
     pub(crate) min: u16,
     pub(crate) max: Option<u16>,
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) layer: &'static str,
     pub(crate) cfg: &'static str,
 }
@@ -176,10 +177,11 @@ pub(crate) struct CanonicalPlanName {
 pub(crate) struct CanonicalPlanStep {
     pub(crate) kind: &'static str,
     pub(crate) id: &'static str,
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) layer: &'static str,
     pub(crate) first: usize,
     pub(crate) count: usize,
-    pub(crate) marker: &'static str,
+    pub(crate) _marker: &'static str,
 }
 
 fn canonical_plan_names() -> Vec<CanonicalPlanName> {
@@ -234,7 +236,7 @@ fn canonical_plan_steps() -> Vec<CanonicalPlanStep> {
                 .expect("canonical step count")
                 .parse()
                 .expect("canonical step count");
-            let marker = fields.next().expect("canonical step marker");
+            let _marker = fields.next().expect("canonical step marker");
             assert!(fields.next().is_none(), "extra step field: {line}");
             CanonicalPlanStep {
                 kind,
@@ -242,7 +244,7 @@ fn canonical_plan_steps() -> Vec<CanonicalPlanStep> {
                 layer,
                 first,
                 count,
-                marker,
+                _marker,
             }
         })
         .collect()
@@ -4009,6 +4011,7 @@ mod snapshot_consistency {
 mod host_cfg_regressions {
     use crate::emacs_core::eval::Context;
 
+    #[cfg(not(neomacs_have_dbus))]
     const DBUS_COUPLED_VARIABLES: [&str; 9] = [
         "dbus-compiled-version",
         "dbus-debug",

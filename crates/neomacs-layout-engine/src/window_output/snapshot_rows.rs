@@ -20,6 +20,7 @@ pub(crate) struct PreparedWindowRows {
 }
 
 impl PreparedWindowRows {
+    #[cfg(test)]
     pub(super) fn new(
         points: Vec<DisplayPointSnapshot>,
         rows: Vec<DisplayRowSnapshot>,

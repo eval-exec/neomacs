@@ -194,14 +194,6 @@ pub(in crate::buffer) fn char_pos_for_emacs_byte(
 }
 
 #[inline]
-pub(in crate::buffer) fn emacs_byte_for_char_pos(
-    text: &BufferText,
-    char_pos: CharPos0,
-) -> EmacsBytePos {
-    text.char_pos_to_emacs_byte_pos(char_pos)
-}
-
-#[inline]
 pub(in crate::buffer) fn encode_char_code_for_buffer_bytes(code: u32, multibyte: bool) -> Vec<u8> {
     if multibyte {
         let mut buf = [0u8; neovm_value::emacs_char::MAX_MULTIBYTE_LENGTH];

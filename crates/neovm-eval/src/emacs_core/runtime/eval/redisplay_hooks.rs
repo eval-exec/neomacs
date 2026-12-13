@@ -88,7 +88,6 @@ pub(crate) fn prepare_pending_gui_glyph_matrices(eval: &Context) {
 // spelling at its probe.
 static PRE_REDISPLAY_FUNCTION: WellKnown = WellKnown::PreRedisplayFunction;
 static INHIBIT_REDISPLAY: WellKnown = WellKnown::InhibitRedisplay;
-static INHIBIT_QUIT: WellKnown = WellKnown::InhibitQuit;
 static RESIZE_MINI_FRAMES: WellKnown = WellKnown::ResizeMiniFrames;
 static RESIZE_MINI_WINDOWS: WellKnown = WellKnown::ResizeMiniWindows;
 static MAX_MINI_WINDOW_HEIGHT: WellKnown = WellKnown::MaxMiniWindowHeight;
@@ -414,6 +413,8 @@ impl RedisplayHookOwnership {
 /// keeps that word's size and alignment, and this record keeps every later
 /// field at the same offset. The check is a production invariant: the test
 /// that used to own it now only asserts runtime behaviour.
+// Layout-pinning struct checked via const size_of/align_of assertions below.
+#[allow(dead_code)]
 struct PreviousBoolHookOwnership {
     active: bool,
     windows: PendingScope,

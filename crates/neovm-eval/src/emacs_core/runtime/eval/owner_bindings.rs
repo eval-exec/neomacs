@@ -380,12 +380,6 @@ impl OwnerSlab {
         Some(self.let_quit_suspension_ids.remove(pos).1)
     }
 
-    /// Whether this owner currently holds any buffer-local channel bindings.
-    #[inline(always)]
-    pub(crate) fn has_locals(&self) -> bool {
-        !self.locals.is_empty()
-    }
-
     /// Direct default-channel lookup without matching on [`Channel`].
     #[inline(always)]
     pub(crate) fn default_slot(&self, index: TlsIndex) -> SlotState {
@@ -776,6 +770,7 @@ impl OwnerSlab {
     /// [`Self::take_record`] of the top pops it and trims trailing holes, and
     /// a take below the top leaves the last slot live, so the last slot is
     /// the top whenever any record remains. O(1).
+    #[cfg(test)]
     pub(crate) fn top_record_id(&self) -> Option<OwnerRecordId> {
         let record = self.records.last()?.as_ref()?;
         let depth = u32::try_from(self.records.len())
@@ -792,6 +787,7 @@ impl OwnerSlab {
     /// A record below the top, or one already taken, leaves the stack as it
     /// was. [`Self::take_record`] of a record below the top takes it and
     /// leaves a hole, so the top check has to happen first.
+    #[cfg(test)]
     pub(crate) fn take_top_record(&mut self, id: OwnerRecordId) -> Option<OwnerBindingRecord> {
         let top = self.top_record_id()?;
         (top == id).then(|| self.take_record(id)).flatten()

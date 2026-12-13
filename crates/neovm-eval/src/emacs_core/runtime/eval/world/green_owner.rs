@@ -34,8 +34,6 @@
 //! off that thread.
 
 use super::*;
-#[cfg(test)]
-use crate::emacs_core::eval::world::WorldProofEraExt;
 
 #[path = "parallel_roots.rs"]
 mod parallel_roots;
@@ -192,6 +190,7 @@ impl Baton {
 
     /// A further owner's views of the World, starting in CURRENT. Only the
     /// holder may build them (point 2, checked in debug builds).
+    #[cfg(test)]
     pub(crate) fn owner_views(&self, current: Option<BufferId>) -> ReadyWorld {
         debug_assert!(
             self.held_here(),
@@ -202,6 +201,7 @@ impl Baton {
     }
 
     /// Reserve a parked root publication under this World's held exclusion.
+    #[cfg(test)]
     pub(crate) fn prepare_parked_batch(
         &self,
         heap: &neovm_value::tagged::gc::TaggedHeap,
@@ -220,6 +220,7 @@ impl Baton {
 
     /// Retire an exiting worker's final native root after its Context and
     /// carrier TLS have gone. This is intentionally not a payload accessor.
+    #[cfg(test)]
     pub(crate) fn retire_thread_completion(
         &mut self,
         completion: crate::emacs_core::threads::CompletingThread,
@@ -228,6 +229,7 @@ impl Baton {
     }
 
     /// The World's Green runtime.
+    #[cfg(test)]
     pub(crate) fn green_runtime(
         &self,
     ) -> std::cell::Ref<'_, Option<Box<super::super::green::GreenRuntime>>> {
@@ -862,90 +864,6 @@ impl TurnRight {
 }
 
 impl Context {
-    /// Build registration fixtures with a real World and its unique keeper.
-    /// The higher-ranked closure cannot return an era or collector heap loan.
-    #[cfg(test)]
-    pub(crate) fn with_test_mutator_era<R>(
-        f: impl for<'heap> FnOnce(crate::emacs_core::eval::world::WorldProofEra<'heap>) -> R,
-    ) -> R {
-        let mut context = Self::new(crate::test_utils::unit_runtime());
-        let keeper = context
-            .issue_green_baton()
-            .expect("fresh fixture World issues its keeper");
-        let heap: *mut neovm_value::tagged::gc::TaggedHeap =
-            context.tagged_heap.heap_root().as_ptr();
-        // SAFETY: this fresh Context is the sole running owner and holds the
-        // keeper. No manager loan, callback, safepoint or collection extent
-        // survives keeper issuance. Reseeding only enumerates the complete
-        // registered-root census; it cannot execute Lisp. The closure below
-        // cannot outlive the Context, and admission escrows the actual keeper.
-        let collector = unsafe {
-            (*heap).drain_to_quiescent(|heap| {
-                context.seed_registered_mutator_roots_world_stopped(heap);
-            })
-        }
-        .expect("fresh fixture collector drains completely");
-        // Compare only the root address while the exclusive collector loan
-        // is retained. Synthetic participants cannot use the serial TLS view.
-        // SAFETY: `context` is held exclusively by this test fixture and is
-        // not evaluated while the collector loan is live.
-        unsafe {
-            neovm_value::tagged::gc::clear_tagged_heap_root_if_installed(
-                context.tagged_heap.heap_root(),
-            );
-        }
-        let era = crate::emacs_core::eval::world::WorldProofEra::admit(collector, keeper)
-            .unwrap_or_else(|_| panic!("fresh fixture World admits its mutator era"));
-        f(era)
-    }
-
-    /// Real heap roots prepared by its sole serial owner before the synthetic
-    /// parallel era. Participants receive SharedRoot handles, never raw Values.
-    #[cfg(test)]
-    pub(crate) fn with_test_rooted_mutator_era<R>(
-        f: impl for<'heap> FnOnce(
-            crate::emacs_core::eval::world::WorldProofEra<'heap>,
-            Vec<neovm_value::tagged::transport::SharedRoot>,
-        ) -> R,
-    ) -> R {
-        let mut context = Self::new(crate::test_utils::unit_runtime());
-        let mut roots = Vec::new();
-        for n in 0..4 {
-            let value = context.tagged_heap.alloc_cons(
-                neovm_value::tagged::value::TaggedValue::fixnum(n),
-                neovm_value::tagged::value::TaggedValue::NIL,
-            );
-            // SAFETY: sole serial owner; allocation invokes no collection or
-            // callback and the source word stays live through root admission.
-            roots.push(unsafe {
-                neovm_value::tagged::transport::SharedRoot::new(&context.tagged_heap, value)
-            });
-        }
-        let keeper = context.issue_green_baton().expect("rooted fixture keeper");
-        let heap: *mut neovm_value::tagged::gc::TaggedHeap =
-            context.tagged_heap.heap_root().as_ptr();
-        // SAFETY: same complete frozen-World census as with_test_mutator_era.
-        // SharedRoot table entries keep every synthetic input live as well.
-        let collector = unsafe {
-            (*heap).drain_to_quiescent(|heap| {
-                context.seed_registered_mutator_roots_world_stopped(heap);
-            })
-        }
-        .expect("rooted fixture collector");
-        // Compare only the root address while the exclusive collector loan
-        // is retained. Synthetic participants cannot use the serial TLS view.
-        // SAFETY: `context` is held exclusively by this test fixture and is
-        // not evaluated while the collector loan is live.
-        unsafe {
-            neovm_value::tagged::gc::clear_tagged_heap_root_if_installed(
-                context.tagged_heap.heap_root(),
-            );
-        }
-        let era = crate::emacs_core::eval::world::WorldProofEra::admit(collector, keeper)
-            .unwrap_or_else(|_| panic!("rooted fixture era"));
-        f(era, roots)
-    }
-
     /// Issue this Green World's one Baton to the calling thread, the
     /// owner's: the collector is drained and its facade epoch retained for
     /// the Green era, so no concurrent marker runs while Green owners exist.

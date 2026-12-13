@@ -31,16 +31,6 @@ use neovm_value::value::{Value, ValueKind};
 // Argument helpers
 // ---------------------------------------------------------------------------
 
-fn expect_int(val: &Value) -> Result<i64, Flow> {
-    match val.kind() {
-        ValueKind::Fixnum(n) => Ok(n),
-        _other => Err(signal(
-            LispCondition::WrongTypeArgument,
-            vec![Value::symbol("integerp"), *val],
-        )),
-    }
-}
-
 fn symbol_like_name(value: &Value) -> Option<&str> {
     match value.kind() {
         ValueKind::Nil => Some("nil"),

@@ -1420,13 +1420,13 @@ fn parse_watched_prop_demand_os_mode(value: Option<&std::ffi::OsStr>) -> Watched
     }
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 thread_local! {
     static WATCHED_PROP_DEMAND_OVERRIDE: std::cell::Cell<Option<WatchedPropDemandMode>> =
         const { std::cell::Cell::new(None) };
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 fn with_watched_prop_demand_mode_for_test<T>(
     mode: WatchedPropDemandMode,
     body: impl FnOnce() -> T,
@@ -1439,7 +1439,7 @@ fn with_watched_prop_demand_mode_for_test<T>(
 
 #[inline]
 fn watched_prop_demand_mode() -> WatchedPropDemandMode {
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(test)]
     if let Some(mode) = WATCHED_PROP_DEMAND_OVERRIDE.with(std::cell::Cell::get) {
         return mode;
     }

@@ -2110,7 +2110,7 @@ impl BoolVectorObj {
     pub(crate) const INLINE_WORDS: usize = 2;
 
     /// Maximum bit length stored inline without a secondary heap allocation.
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(test)]
     pub(crate) const INLINE_BITS: usize = Self::INLINE_WORDS * Self::WORD_BITS;
 
     /// The number of words `nbits` bits occupy.
@@ -2205,7 +2205,7 @@ impl BoolVectorObj {
     }
 
     /// Whether the bit words are stored inline in this object (`nbits <= 128`).
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(test)]
     #[inline]
     pub(crate) fn is_inline(&self) -> bool {
         matches!(self.storage, BoolVectorStorage::Inline(_))

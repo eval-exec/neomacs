@@ -356,16 +356,13 @@ impl<B, L> EraConsPoolCore<B, L> {
     }
 
     #[inline]
-    #[cfg_attr(
-        not(any(test, feature = "test-support", era_cons_pool_loom_harness)),
-        allow(dead_code)
-    )]
+    #[cfg(any(test, era_cons_pool_loom_harness))]
     pub(crate) fn pacing_budget_remaining(&self) -> usize {
         self.shared.pacing_budget_remaining()
     }
 
     #[inline]
-    #[cfg(any(test, feature = "test-support", era_cons_pool_loom_harness))]
+    #[cfg(any(test, era_cons_pool_loom_harness))]
     pub(crate) fn in_flight_handouts(&self) -> usize {
         self.in_flight_handouts.load(Ordering::Acquire)
     }
@@ -637,20 +634,20 @@ impl<B, L> EraConsPoolCore<B, L> {
     }
 
     /// Number of recycled blocks currently held in the pool (for tests/Loom).
-    #[cfg(any(test, feature = "test-support", era_cons_pool_loom_harness))]
+    #[cfg(any(test, era_cons_pool_loom_harness))]
     pub(crate) fn recycled_len(&self) -> usize {
         self.lock_state().recycled.len()
     }
 
     /// Number of pending unadopted blocks currently held in the pool (for
     /// tests/Loom).
-    #[cfg(any(test, feature = "test-support", era_cons_pool_loom_harness))]
+    #[cfg(era_cons_pool_loom_harness)]
     pub(crate) fn pending_adoption_len(&self) -> usize {
         self.lock_state().pending_adoption.len()
     }
 
     /// Whether the pool is currently frozen (for tests/Loom).
-    #[cfg(any(test, feature = "test-support", era_cons_pool_loom_harness))]
+    #[cfg(era_cons_pool_loom_harness)]
     pub(crate) fn is_frozen(&self) -> bool {
         self.lock_state().frozen_for_stop
     }

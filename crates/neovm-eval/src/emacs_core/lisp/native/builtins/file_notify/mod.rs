@@ -12,7 +12,7 @@ mod platform;
 // exactly one binding.
 #[cfg(feature = "test-support")]
 pub use platform::{BACKEND_SUBRS, REMOVE_WATCH_SEMANTICS, RemoveWatchSemantics};
-#[cfg(not(feature = "test-support"))]
+#[cfg(all(test, not(feature = "test-support")))]
 pub(crate) use platform::{BACKEND_SUBRS, REMOVE_WATCH_SEMANTICS, RemoveWatchSemantics};
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) mod authority;

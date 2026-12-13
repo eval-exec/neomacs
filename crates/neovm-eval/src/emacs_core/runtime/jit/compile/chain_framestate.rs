@@ -51,6 +51,7 @@ pub(crate) struct PlannedChain {
 /// Compose physical-to-innermost frame states at one fused pc. The
 /// baseline and future opt lowering use this same representation. V1
 /// refuses active handlers; it never silently drops an outer handler.
+#[cfg(test)]
 pub(crate) fn chain_framestate(
     fused: &FusedBody,
     pc: usize,

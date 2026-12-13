@@ -209,7 +209,11 @@ pub(crate) fn unix_socket_name(fd: std::os::fd::RawFd, end: SocketEnd) -> Option
 /// port. Uses reentrant `getservbyname_r` on Linux (glibc/musl) and serializes
 /// `getservbyname` with a process mutex on Unix targets without it (macOS/BSD).
 /// `None` off Unix (std/socket2 have no equivalent).
-#[cfg(all(target_os = "linux", any(target_env = "gnu", target_env = "musl")))]
+#[cfg(all(
+    test,
+    target_os = "linux",
+    any(target_env = "gnu", target_env = "musl")
+))]
 pub(crate) fn service_port(service: &str, protocol: &str) -> Option<u16> {
     unsafe extern "C" {
         fn getservbyname_r(
@@ -240,12 +244,14 @@ pub(crate) fn service_port(service: &str, protocol: &str) -> Option<u16> {
 }
 
 #[cfg(all(
+    test,
     unix,
     not(all(target_os = "linux", any(target_env = "gnu", target_env = "musl")))
 ))]
 static SERVENT_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 #[cfg(all(
+    test,
     unix,
     not(all(target_os = "linux", any(target_env = "gnu", target_env = "musl")))
 ))]
@@ -264,7 +270,7 @@ pub(crate) fn service_port(service: &str, protocol: &str) -> Option<u16> {
     }
 }
 
-#[cfg(not(unix))]
+#[cfg(all(test, not(unix)))]
 pub(crate) fn service_port(_service: &str, _protocol: &str) -> Option<u16> {
     None
 }

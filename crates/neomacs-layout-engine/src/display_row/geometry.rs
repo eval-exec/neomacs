@@ -1116,6 +1116,7 @@ impl DisplayRowGeometryCursor {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn finish_current_row(&self) -> DisplayTextRowMetrics {
         self.metrics.finish_current_row(self.y)
     }

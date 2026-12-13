@@ -769,7 +769,6 @@ struct FnDefMeta {
     impl_trait_name: Option<String>,
     checks_would_block: bool,
     binds_and_accepts_self_loopback: bool,
-    spawns_worker_thread: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -817,7 +816,6 @@ struct FnFrameState {
     sets_nonblocking: bool,
     binds_and_accepts_self_loopback: bool,
     saw_local_addr: bool,
-    spawns_worker_thread: bool,
 }
 
 #[derive(Default)]
@@ -969,7 +967,6 @@ impl BlockingWaitScan {
             impl_trait_name,
             checks_would_block: frame.checks_would_block,
             binds_and_accepts_self_loopback: frame.binds_and_accepts_self_loopback,
-            spawns_worker_thread: frame.spawns_worker_thread,
         });
     }
 }
@@ -1244,9 +1241,6 @@ impl<'ast> Visit<'ast> for BlockingWaitScan {
                 if let Some(self_ty) = &self.current_impl_self_ty {
                     self.impl_spawns_os_thread.insert(self_ty.clone());
                 }
-                if let Some(frame) = self.frames.last_mut() {
-                    frame.spawns_worker_thread = true;
-                }
                 self.spawned_thread_depth += 1;
                 for arg in &call.args {
                     self.visit_expr(arg);
@@ -1357,9 +1351,6 @@ impl<'ast> Visit<'ast> for BlockingWaitScan {
         {
             if let Some(self_ty) = &self.current_impl_self_ty {
                 self.impl_spawns_os_thread.insert(self_ty.clone());
-            }
-            if let Some(frame) = self.frames.last_mut() {
-                frame.spawns_worker_thread = true;
             }
             self.visit_expr(&call.receiver);
             self.spawned_thread_depth += 1;

@@ -89,6 +89,7 @@ impl LexenvConstant {
         }
     }
 
+    #[cfg(test)]
     #[inline]
     #[doc(hidden)]
     pub const fn symbol(self) -> SymId {

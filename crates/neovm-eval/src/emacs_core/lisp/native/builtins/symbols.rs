@@ -1787,6 +1787,7 @@ fn obarray_bucket_symbols(mut bucket: Value) -> Vec<Value> {
 }
 
 /// Walk a bucket chain, counting members without materialising them.
+#[cfg(test)]
 fn obarray_bucket_len(mut bucket: Value) -> usize {
     let mut len = 0;
     while bucket.is_cons() {

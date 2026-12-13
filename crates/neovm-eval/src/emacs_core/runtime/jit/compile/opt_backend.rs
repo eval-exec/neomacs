@@ -102,6 +102,7 @@ pub(crate) fn admission(
     Ok(())
 }
 
+#[cfg(test)]
 pub(super) fn build_plan(
     ops: &[Op],
     constants: &[Value],

@@ -59,7 +59,6 @@ enum RootLiveness {
 }
 #[derive(Debug)]
 struct RootObservation {
-    family: RootFamily,
     selected: RootPresence,
     world: RootPresence,
 }
@@ -211,7 +210,6 @@ fn root_families(backing: PlainSymbolBacking) {
                             | RootFamily::ParkedKeyboard => &cells,
                         };
                         RootObservation {
-                            family: root.family,
                             selected: RootPresence::in_words(root, words),
                             world: RootPresence::in_words(root, &all_world),
                         }

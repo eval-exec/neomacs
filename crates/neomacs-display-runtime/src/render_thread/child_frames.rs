@@ -439,16 +439,6 @@ impl ChildFrameManager {
         }
     }
 
-    /// Whether any living entry carries a crossfade whose mix is unfinished.
-    pub fn has_active_crossfade(&self, sample: FrameSample) -> bool {
-        self.frames.values().any(|entry| {
-            entry
-                .crossfade
-                .as_ref()
-                .is_some_and(|crossfade| !crossfade.motion.sample(sample).finished)
-        })
-    }
-
     /// Record where a drifting frame was painted this pass, for the next
     /// re-anchor's retarget.
     pub fn record_drift_drawn(&mut self, frame_id: u64, x: f32, y: f32, rate: f32) {

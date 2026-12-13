@@ -794,7 +794,7 @@ pub(crate) fn current_collection_dump_window() -> BarrierWindow {
     })
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 impl TaggedHeap {
     /// Read the current synthetic fixture's words without consuming them.
     pub(super) fn satb_words_for_test(&self) -> Vec<super::mark_word::MarkWord> {
@@ -803,11 +803,6 @@ impl TaggedHeap {
             words.extend_from_slice(mutator.satb.words_for_test());
         }
         words
-    }
-
-    /// Test hook: is `value` a tenured (old-generation) heap object?
-    pub(crate) fn is_tenured_for_test(&self, value: TaggedValue) -> bool {
-        self.value_is_tenured(value)
     }
 }
 
@@ -917,13 +912,14 @@ impl TaggedHeap {
 }
 
 /// The barrier window this thread's stores currently test.
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
+#[cfg(test)]
 pub(crate) fn published_barrier_window() -> BarrierWindow {
     TAGGED_HEAP_BARRIER_WINDOW.with(|w| w.get())
 }
 
 /// The protocol window Rust cons stores currently test.
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub(crate) fn published_cons_barrier_window() -> BarrierWindow {
     TAGGED_HEAP_CONS_BARRIER_WINDOW.with(|w| w.get())
 }

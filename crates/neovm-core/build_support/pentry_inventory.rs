@@ -15,6 +15,7 @@ use syn::{Expr, Fields, Item, Token};
 
 #[path = "../../neovm-eval/src/emacs_core/lisp/native/subr/effect_parallel.rs"]
 mod effect_parallel;
+#[allow(dead_code)] // Shared with neovm-eval; xtask only emits DispatchSlot as generated source.
 #[path = "../../neovm-eval/src/emacs_core/lisp/native/subr/effect_schema.rs"]
 mod effect_schema;
 

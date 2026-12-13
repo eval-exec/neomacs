@@ -48,7 +48,6 @@ fn countdown_clif(site: Site) -> String {
                     call_result_slot: slot,
                     rootwin: None,
                     heap: None,
-                    cons_store_probe_order: Default::default(),
                     inline_alloc: false,
                     direct_sites: std::cell::Cell::new(0),
                     inline_entry_cache: None,

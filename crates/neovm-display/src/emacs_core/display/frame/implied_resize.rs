@@ -61,6 +61,7 @@ pub(crate) enum CreationPhase {
     BeforeMakeFrame,
     /// GTK waits for the first toolbar allocation even after make-frame.
     /// A backend that projects its own chrome synchronously needs no such wait.
+    #[cfg(test)]
     AwaitingInitialToolBarAllocation,
     Made,
 }

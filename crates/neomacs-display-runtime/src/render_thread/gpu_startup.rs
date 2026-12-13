@@ -185,6 +185,7 @@ pub enum GpuStartupKind {
 }
 
 impl GpuStartupKind {
+    #[cfg(test)]
     pub(super) fn user_message(&self) -> String {
         self.to_string()
     }
@@ -1025,6 +1026,7 @@ pub(super) enum StartupBackendPolicy {
 /// A `DeviceType::Cpu` adapter is chosen only when every hardware adapter is
 /// gone, and that pick carries a warning. Hardware that is still eligible
 /// wins even when power preference gives every device the same rank.
+#[cfg(test)]
 pub(super) fn choose_startup_adapter(
     candidates: &[StartupAdapterCandidate],
     preference: wgpu::PowerPreference,

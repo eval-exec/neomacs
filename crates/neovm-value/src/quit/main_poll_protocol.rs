@@ -74,6 +74,7 @@ impl AsyncAttentionWord {
         Self { word }
     }
 
+    #[allow(dead_code)] // Used when #[path]-included by crates/neovm-core/tests/nmjit-publication-loom.
     pub fn new() -> Self {
         Self {
             word: AtomicU64::new(0),
@@ -189,6 +190,7 @@ pub fn pack_pending_with_drain(epoch: u32, drain_epoch: u32, count: u32) -> u64 
 }
 
 #[inline(always)]
+#[allow(dead_code)] // Used when #[path]-included by crates/neovm-core/tests/nmjit-publication-loom.
 pub fn pack_pending(epoch: u32, count: u32) -> u64 {
     pack_pending_full(epoch, 0, 0, count)
 }
@@ -418,6 +420,7 @@ pub struct QuitPendingProtocol {
 }
 
 impl QuitPendingProtocol {
+    #[allow(dead_code)] // Used when #[path]-included by crates/neovm-core/tests/nmjit-publication-loom.
     pub fn new() -> Self {
         Self {
             pending: AtomicU64::new(0),
@@ -432,6 +435,7 @@ impl QuitPendingProtocol {
     /// `force_quit_count` outside the `pending` CAS inside production
     /// `try_claim_quit`.
     #[cfg(test)]
+    #[allow(dead_code)] // Used when #[path]-included by crates/neovm-core/tests/nmjit-publication-loom.
     pub fn enable_split_fqc_mutation_for_test(&self, initial_fqc: u32) {
         self.split_fqc.store(initial_fqc, Ordering::Release);
         self.split_fqc_mutation.store(true, Ordering::Release);
@@ -878,6 +882,7 @@ impl QuitPendingProtocol {
         }
     }
 
+    #[allow(dead_code)] // Used when #[path]-included by crates/neovm-core/tests/nmjit-publication-loom.
     pub fn take_above_baseline(
         &self,
         base_drain_epoch: u32,

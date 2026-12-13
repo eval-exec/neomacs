@@ -205,7 +205,7 @@ impl CardTable {
     }
 
     /// Test-support constructor for standalone card-table unit tests.
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(test)]
     pub(crate) fn new_for_test(heap_identity: HeapIdentity) -> Self {
         Self::alloc_with_identity(heap_identity)
     }
@@ -314,7 +314,7 @@ impl CardTable {
 
     /// Clean one card, leaving its chunk summary dirty (tests: the collector
     /// cleans whole chunks).
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(test)]
     pub(crate) fn clear(&self, owner_addr: usize) {
         self.byte(card_index(owner_addr))
             .store(CARD_CLEAN, Ordering::Relaxed);
@@ -436,7 +436,7 @@ impl<'a> StoppedCardTableView<'a> {
     }
 
     /// Every slot whose summary is dirty, in slot order.
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(test)]
     pub(crate) fn dirty_slots(&self) -> Vec<ChunkSlot> {
         let mut slots = Vec::new();
         self.collect_dirty_slots(&mut slots);

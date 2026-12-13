@@ -240,6 +240,11 @@ pub struct DmaBufBuffer {
     /// `None` marks an unused plane slot. Each `OwnedFd` closes on drop, so the
     /// buffer is the sole owner of its descriptors — hence this type is not
     /// `Clone` (cloning would alias, then double-close, the fds).
+    /// Retained for RAII fd ownership even when dmabuf/webview import is disabled.
+    #[cfg_attr(
+        not(any(feature = "video-dmabuf", feature = "webview")),
+        allow(dead_code)
+    )]
     fds: [Option<OwnedFd>; 4],
     /// Number of bytes per row per plane.
     strides: [u32; 4],

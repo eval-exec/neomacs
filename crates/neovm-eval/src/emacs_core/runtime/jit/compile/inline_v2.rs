@@ -125,6 +125,7 @@ pub(crate) struct FusedV2 {
     /// Static outer-to-inner frames already materialized before this op.
     pub(crate) materialized_at: Vec<Box<[usize]>>,
     /// Region returning at the first op of its return expansion.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) exit_regions: BTreeMap<usize, usize>,
 }
 

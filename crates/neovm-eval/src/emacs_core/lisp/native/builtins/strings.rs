@@ -476,19 +476,8 @@ pub fn builtin_number_to_string(
     }
 }
 
-/// Dispatched form: honors the current buffer's case table (`set-case-table`).
-#[cfg(test)]
-pub(crate) fn builtin_upcase_in_state(
-    eval: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    neovm_value::error::expect_args("upcase", &args, 1)?;
-    let arg = |i: usize| args.get(i).copied().unwrap_or(Value::NIL);
-    builtin_upcase_in_state_1(eval, arg(0))
-}
 /// `upcase` as registered: fixed arity 1, called straight off the bytecode
 /// stack like GNU `funcall_subr`'s `a1` case (absent optionals arrive as nil).
-/// The `Vec` entry point above serves Rust callers.
 #[doc(hidden)]
 pub fn builtin_upcase_in_state_1(
     eval: &mut crate::emacs_core::eval::Context,
@@ -653,20 +642,8 @@ pub fn builtin_downcase(args: Vec<Value>) -> EvalResult {
     )
 }
 
-/// Dispatched form: applies the Greek final-sigma rule via the buffer syntax
-/// table (honoring `case-symbols-as-words`) and the current case table.
-#[cfg(test)]
-pub(crate) fn builtin_downcase_in_state(
-    eval: &mut crate::emacs_core::eval::Context,
-    args: Vec<Value>,
-) -> EvalResult {
-    neovm_value::error::expect_args("downcase", &args, 1)?;
-    let arg = |i: usize| args.get(i).copied().unwrap_or(Value::NIL);
-    builtin_downcase_in_state_1(eval, arg(0))
-}
 /// `downcase` as registered: fixed arity 1, called straight off the bytecode
 /// stack like GNU `funcall_subr`'s `a1` case (absent optionals arrive as nil).
-/// The `Vec` entry point above serves Rust callers.
 #[doc(hidden)]
 pub fn builtin_downcase_in_state_1(
     eval: &mut crate::emacs_core::eval::Context,
@@ -2465,15 +2442,6 @@ fn next_format_unit(data: &[u8], pos: usize, encoding: FormatStringEncoding) -> 
     }
 }
 
-/// Push a single Emacs character `code` to `out` as canonical internal-encoding
-/// bytes (eight-bit / non-Unicode codes become their disjoint extended sequence,
-/// so a real Private-Use glyph survives instead of being mistaken for a raw byte).
-fn push_emacs_char(out: &mut Vec<u8>, code: u32) {
-    let mut buf = [0u8; neovm_value::emacs_char::MAX_MULTIBYTE_LENGTH];
-    let len = neovm_value::emacs_char::char_string(code, &mut buf);
-    out.extend_from_slice(&buf[..len]);
-}
-
 /// Down-convert canonical multibyte Emacs bytes to unibyte raw bytes. Only valid
 /// when the content has no genuine multibyte character (ASCII + eight-bit only),
 /// which `FormatResultStorage` validates before choosing a unibyte result; a
@@ -3428,10 +3396,6 @@ pub fn builtin_format_message_slice(ctx: &mut super::eval::Context, args: &[Valu
             .map_err(|failure| failure.into_flow_in_context(ctx))?;
         Ok(build_format_result(args, storage, &spans, &source_spans))
     })
-}
-
-pub(crate) fn builtin_make_string(args: Vec<Value>) -> EvalResult {
-    make_string(args).map_err(neovm_value::alloc::AllocationFailure::into_flow)
 }
 
 #[doc(hidden)]

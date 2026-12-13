@@ -39,7 +39,6 @@ pub(crate) enum WaitWitness {
     IdleEpoch(IdleEpoch),
     CommandKeysSnapshotCaptured,
     RetirementDrained,
-    AutoSaveCompleted,
     ProcessOutputAndIdleCompleted,
 }
 

@@ -343,13 +343,6 @@ impl DisplayItem {
         self
     }
 
-    /// Mark this item so the current display row ends immediately after it.
-    /// See [`DisplayItemLayout::break_after_row`].
-    pub(crate) const fn with_break_after_row(mut self) -> Self {
-        self.layout.break_after_row = true;
-        self
-    }
-
     pub(crate) fn with_pointer_appearance(
         mut self,
         appearance: Option<DisplayPointerAppearance>,

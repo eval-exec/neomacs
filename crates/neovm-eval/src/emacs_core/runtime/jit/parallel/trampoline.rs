@@ -112,10 +112,10 @@ pub(crate) unsafe extern "C" fn nmjit_poll_slow_rust(
 /// trampoline address is immutable and valid across every era and thread.
 pub(crate) struct PreserveAllTrampoline {
     addr: usize,
+    #[cfg_attr(not(test), allow(dead_code))]
     code_len: usize,
+    #[cfg_attr(not(test), allow(dead_code))]
     unwind_info: Option<UnwindInfo>,
-    #[cfg(test)]
-    disasm_ir: String,
 }
 
 static_assertions::assert_impl_all!(PreserveAllTrampoline: Send, Sync);
@@ -129,20 +129,17 @@ impl PreserveAllTrampoline {
     }
 
     /// Compiled machine-code length in bytes.
+    #[cfg(test)]
     #[inline(always)]
     pub(crate) fn code_len(&self) -> usize {
         self.code_len
     }
 
     /// Unwind CFI metadata emitted by Cranelift `CompiledCode::create_unwind_info`.
+    #[cfg(test)]
     #[inline]
     pub(crate) fn unwind_info(&self) -> Option<&UnwindInfo> {
         self.unwind_info.as_ref()
-    }
-
-    #[cfg(test)]
-    pub(crate) fn ir_text(&self) -> &str {
-        &self.disasm_ir
     }
 
     fn build() -> Result<Self, String> {
@@ -234,9 +231,6 @@ impl PreserveAllTrampoline {
             b.finalize(module.target_config());
         }
 
-        #[cfg(test)]
-        let disasm_ir = context.func.display().to_string();
-
         if let Err(verr) = cranelift_codegen::verify_function(&context.func, isa.as_ref()) {
             return Err(format!("trampoline verifier error: {verr}"));
         }
@@ -265,8 +259,6 @@ impl PreserveAllTrampoline {
             addr,
             code_len,
             unwind_info,
-            #[cfg(test)]
-            disasm_ir,
         })
     }
 }

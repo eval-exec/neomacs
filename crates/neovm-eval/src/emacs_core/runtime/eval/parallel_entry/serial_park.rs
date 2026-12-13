@@ -223,7 +223,9 @@ enum RootlessTurnWitnessKind {
 /// `Value` is held outside `TransportRootTable` across the `NativeStopped`
 /// grant window (PARALLEL-IN-HOSTED-r6 §2.2 X1, §7 A6).
 #[derive(Debug)]
-pub(crate) struct RootlessTurnWitness(RootlessTurnWitnessKind);
+pub(crate) struct RootlessTurnWitness(
+    #[cfg_attr(not(test), allow(dead_code))] RootlessTurnWitnessKind,
+);
 
 impl RootlessTurnWitness {
     /// Minted strictly at parallel-owner OS-thread bootstrap
@@ -666,6 +668,7 @@ impl<'t, C: SerialHost, G: LendGuard> LiveSerial<'t, C, G> {
     }
 
     /// Lend the owner's Context to BODY (E5.1 `with_world`).
+    #[cfg(test)]
     pub(crate) fn with_world<R>(&mut self, body: impl for<'g> FnOnce(&'g mut C) -> R) -> R {
         self.turn.with_world(body)
     }
@@ -700,6 +703,7 @@ impl<'t, C: SerialHost, G: LendGuard> LiveSerial<'t, C, G> {
 
     /// End the turn: the host leaves the thread and the ticket goes back.
     /// A host that refuses to detach keeps the turn live.
+    #[cfg(test)]
     #[cold]
     #[inline(never)]
     pub(crate) fn end<P: KeeperPort<LendGuard = G>>(

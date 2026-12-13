@@ -990,20 +990,6 @@ pub(crate) fn get_keymap_tail_parent_resolved(
     Ok(Value::NIL)
 }
 
-/// Get the parent keymap from a keymap (the tail after all alist entries).
-pub(crate) fn get_keymap_tail_parent(keymap: &Value, symbol_mode: SymbolMode) -> Value {
-    let Some(mut cursor) = keymap_binding_spine(keymap, symbol_mode) else {
-        return Value::NIL;
-    };
-    while cursor.is_cons() {
-        if is_list_keymap(&cursor, symbol_mode) {
-            return cursor;
-        }
-        cursor = cursor.cons_cdr();
-    }
-    Value::NIL
-}
-
 /// Core event lookup in a keymap, optionally following the parent chain.
 ///
 /// Mirrors GNU Emacs `access_keymap`:
@@ -1650,9 +1636,6 @@ where
 
 /// Guard against a circular keymap spine (a `setcdr`-built cycle).
 pub(crate) const MAX_KEYMAP_SPINE_STEPS: usize = 100_000;
-
-/// Guard against mutually-nested keymaps when a consumer recurses into submaps.
-pub(crate) const MAX_KEYMAP_WALK_DEPTH: usize = 64;
 
 /// Global keymap content-mutation epoch.
 ///
@@ -3745,6 +3728,7 @@ pub fn minor_mode_key_binding_in_context_runtime(
     result
 }
 
+#[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn minor_mode_map_entry(
     entry: &Value,

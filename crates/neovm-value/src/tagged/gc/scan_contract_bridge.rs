@@ -7,7 +7,9 @@
 //! stderr (CG-5 mechanism (b)).  The bridge is compiled in every build; the
 //! 200-character fixture scan never sees this file.
 
-use super::scan_contract::{SingleMutatorWorld, StoppedMutatorsProof};
+use super::scan_contract::SingleMutatorWorld;
+#[cfg(test)]
+use super::scan_contract::StoppedMutatorsProof;
 
 impl SingleMutatorWorld<'_> {
     /// Split the allocator and the canonical cold registry under the same
@@ -24,6 +26,7 @@ impl SingleMutatorWorld<'_> {
             reason = "Typed split bridge retained for worker integration; current collectors use with_stopped_heap."
         )
     )]
+    #[cfg(test)]
     pub(in crate::tagged::gc) fn with_stopped_young_logs<R>(
         &mut self,
         body: impl FnOnce(
@@ -52,6 +55,7 @@ impl SingleMutatorWorld<'_> {
             reason = "Young-only worker transfer remains a production capability; current production uses a confined mutator."
         )
     )]
+    #[cfg(test)]
     pub(in crate::tagged::gc) fn take_young_log_loan(
         &mut self,
         id: super::young_registry::YoungRegistrationId,
@@ -68,6 +72,7 @@ impl SingleMutatorWorld<'_> {
             reason = "Young-only worker transfer remains a production capability; current production uses a confined mutator."
         )
     )]
+    #[cfg(test)]
     pub(in crate::tagged::gc) fn return_young_log_loan(
         &mut self,
         loan: super::young_registry::YoungLogLoan,
@@ -85,6 +90,7 @@ impl SingleMutatorWorld<'_> {
             reason = "Young-only worker transfer remains a production capability; current production uses a confined mutator."
         )
     )]
+    #[cfg(test)]
     pub(in crate::tagged::gc) fn current_young_registration_id(
         &self,
     ) -> super::young_registry::YoungRegistrationId {

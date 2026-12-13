@@ -183,14 +183,6 @@ impl<'a> SnapshotTextRows<'a> {
     }
 
     #[inline]
-    pub(super) fn get(&self, index: usize) -> Option<&'a DisplayRowSnapshot> {
-        match self {
-            Self::Borrowed(rows) => rows.get(index),
-            Self::Owned(rows) => rows.get(index).copied(),
-        }
-    }
-
-    #[inline]
     pub(super) fn at(&self, index: usize) -> &'a DisplayRowSnapshot {
         match self {
             Self::Borrowed(rows) => &rows[index],
@@ -275,14 +267,6 @@ impl<'b, 'a> SnapshotTextRowsRef<'b, 'a> {
         match self {
             Self::Borrowed(rows) => rows.len(),
             Self::Owned(rows) => rows.len(),
-        }
-    }
-
-    #[inline]
-    pub(super) fn first(self) -> Option<&'a DisplayRowSnapshot> {
-        match self {
-            Self::Borrowed(rows) => rows.first(),
-            Self::Owned(rows) => rows.first().copied(),
         }
     }
 

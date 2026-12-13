@@ -25,7 +25,6 @@ static EXIT_TAG: WellKnown = WellKnown::Exit;
 static IDENTITY_SYMBOL: WellKnown = WellKnown::Identity;
 static ONLY_SYMBOL: WellKnown = WellKnown::Only;
 static TRANSIENT_MARK_MODE: WellKnown = WellKnown::TransientMarkMode;
-static UNDO_AUTO_UNDOABLY_CHANGED_BUFFERS: WellKnown = WellKnown::UndoAutoUndoablyChangedBuffers;
 static NEOVM_STARTUP_LAST_PHASE: WellKnown = WellKnown::NeomacsStartupLastPhase;
 static NEOVM_STARTUP_LAST_CALL: WellKnown = WellKnown::NeomacsStartupLastCall;
 ///

@@ -58,6 +58,7 @@ impl<'a> DetectedFileInput<'a> {
     pub(crate) fn evidence(&self) -> FileUtf8Evidence {
         self.evidence
     }
+    #[cfg(test)]
     pub(crate) fn into_parts(self) -> (&'a [u8], FileUtf8Evidence) {
         (self.bytes, self.evidence)
     }

@@ -13,29 +13,6 @@ use cranelift_frontend::FunctionBuilder;
 use super::inline_frames::Frames;
 use super::lowering::{self, PendingDeopt, RtCtx, SlotRep};
 
-/// Optional baseline edge state, never a runtime object or native ABI field.
-pub(super) struct PollAdmission<'a> {
-    pub(super) pc: usize,
-    pub(super) frames: &'a Frames,
-    pub(super) pending: &'a mut Vec<PendingDeopt>,
-}
-
-pub(super) fn poll_admission<'a>(
-    rt: &RtCtx,
-    frames: &'a Frames,
-    pc: usize,
-    pending: &'a mut Vec<PendingDeopt>,
-) -> Option<PollAdmission<'a>> {
-    rt.inline_entry_cache
-        .as_ref()
-        .is_some_and(|cache| cache.physical_protocol_admitted())
-        .then_some(PollAdmission {
-            pc,
-            frames,
-            pending,
-        })
-}
-
 /// `values` are the unchanged, tagged physical entry/header operands.
 pub(super) fn emit(
     fb: &mut FunctionBuilder,

@@ -1532,7 +1532,7 @@ impl ForwardedArm<'_, '_> {
 /// Caller must hold the start-of-cycle chunk snapshot so `sym`/`seq` address live,
 /// non-moving memory. Bounded in practice: with a single mutator the odd window
 /// is ~4 stores, so the retry loop converges immediately.
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub(crate) fn read_symbol_children_consistent(
     seq: &AtomicU32,
     sym: &LispSymbol,

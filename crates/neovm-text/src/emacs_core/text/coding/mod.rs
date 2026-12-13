@@ -65,22 +65,27 @@ fn expect_integer_or_marker(val: &Value) -> Result<(), Flow> {
 /// Default coding-system membership, detached from every evaluator's mutable
 /// registry. Only owned names survive initialization: no `Value`, `SymId`,
 /// lookup cache, or reference to an owner's manager is retained here.
+#[cfg(any(test, feature = "test-support"))]
 struct BuiltinCodingCatalog {
     names: FxHashSet<Box<str>>,
 }
 
+#[cfg(any(test, feature = "test-support"))]
 static_assertions::assert_impl_all!(BuiltinCodingCatalog: Send, Sync);
 
 /// A construction-local snapshot of the literal default definitions. Name
 /// atoms reached by an existing ID survive `unintern`; canonical name-to-ID
 /// membership does not. Resolve only these detached owned names below.
+#[cfg(any(test, feature = "test-support"))]
 struct BuiltinCodingDescriptors {
     systems: FxHashMap<Box<str>, EolType>,
     aliases: FxHashMap<Box<str>, Box<str>>,
 }
 
+#[cfg(any(test, feature = "test-support"))]
 static_assertions::assert_impl_all!(BuiltinCodingDescriptors: Send, Sync);
 
+#[cfg(any(test, feature = "test-support"))]
 impl BuiltinCodingDescriptors {
     fn from_bootstrap(manager: &bootstrap::BootstrapDefinitions) -> Self {
         let mut descriptors = Self {
@@ -169,6 +174,7 @@ impl BuiltinCodingDescriptors {
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
 impl BuiltinCodingCatalog {
     fn from_default_manager() -> Self {
         let manager = bootstrap::BootstrapDefinitions::new();
@@ -208,6 +214,7 @@ impl BuiltinCodingCatalog {
 /// Whether the name belongs to the default catalog, including its aliases
 /// and valid EOL-derived names. Runtime definitions and properties remain
 /// authoritative in the current evaluator's separate `CodingSystemManager`.
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn is_builtin_coding_system(name: &str) -> bool {
     static CATALOG: std::sync::OnceLock<BuiltinCodingCatalog> = std::sync::OnceLock::new();
     CATALOG
@@ -656,6 +663,7 @@ impl TextQuotingStyle {
         value.as_symbol_name(mode)?.parse().ok()
     }
 
+    #[cfg(test)]
     pub(crate) fn symbol_name(self) -> &'static str {
         self.into()
     }
@@ -1881,6 +1889,7 @@ impl CodingSystemManager {
         ))
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     fn register(&mut self, info: CodingSystemInfo) {
         self.register_definition(info.name, info);
@@ -8281,6 +8290,7 @@ fn safe_coding_systems_for_region_with_translator(
 }
 
 #[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 fn safe_coding_systems_for_region(
     mgr: &CodingSystemManager,
     coding_system_list: Option<Value>,

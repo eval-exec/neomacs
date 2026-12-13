@@ -32,6 +32,7 @@ pub(super) enum ConsCarveAge {
 }
 
 impl ConsCarveAge {
+    #[cfg(test)]
     #[inline]
     pub(super) fn no_old_owners(self) -> bool {
         self == Self::NoOldOwners
@@ -183,6 +184,7 @@ impl ConsAllocatorOwner {
         std::mem::take(&mut allocator.pending_young_cons_bases)
     }
 
+    #[cfg(test)]
     pub(super) fn has_pending_young_cons_bases(&self) -> bool {
         self.0
             .as_deref()
@@ -324,13 +326,6 @@ impl ConsAllocatorOwner {
             .register(block)
     }
 
-    pub(super) fn unregister(&mut self, base: ConsBlockBase) {
-        self.0
-            .as_deref_mut()
-            .expect("allocator owner is initialized")
-            .unregister(base)
-    }
-
     /// Record a region grant before its mutator can initialize any cell.
     /// The sole owner uses a unique plain borrow; admitted mutators hold the
     /// allocator mutex and deduplicate with a relaxed atomic swap. Only the
@@ -395,21 +390,6 @@ impl ConsAllocatorOwner {
                 .as_deref_mut()
                 .expect("allocator owner is initialized")
                 .return_unused(first, unused)
-        }
-    }
-
-    /// # Safety
-    /// `head` links exactly the `next_index - live` dead cells of `block`, with
-    /// no live/reserved cell included, and the block remains alive until removed.
-    /// Rebuilding has exclusive access to those cells; publication is last.
-    pub(super) unsafe fn publish(&mut self, block: &ConsBlock, head: *mut ConsCell, live: usize) {
-        // SAFETY: forward the caller's documented storage/protocol contract
-        // unchanged through this private exclusive owner borrow.
-        unsafe {
-            self.0
-                .as_deref_mut()
-                .expect("allocator owner is initialized")
-                .publish(block, head, live)
         }
     }
 
@@ -1442,6 +1422,7 @@ impl ConsAllocator {
     pub(super) fn threads_admitted(&self) -> bool {
         matches!(self.storage, AllocatorStorage::Admitted(_))
     }
+    #[cfg(test)]
     #[cfg_attr(not(any(test, feature = "test-support")), allow(dead_code))] // Future production mutators use this explicit facade.
     pub(super) fn shared(&self) -> SharedConsAllocator<'_> {
         let AllocatorStorage::Admitted(state) = &self.storage else {
@@ -1513,6 +1494,7 @@ impl ConsAllocator {
         self.with_state_mut(|state, _mode| state.register(block))
     }
 
+    #[cfg(test)]
     pub(super) fn unregister(&mut self, base: ConsBlockBase) {
         self.with_state_mut(|state, _mode| state.unregister(base))
     }
@@ -1657,6 +1639,7 @@ impl ConsAllocator {
     /// `head` links exactly the `next_index - live` dead cells of `block`, with
     /// no live/reserved cell included, and the block remains alive until removed.
     /// Rebuilding has exclusive access to those cells; publication is last.
+    #[cfg(test)]
     pub(super) unsafe fn publish(&mut self, block: &ConsBlock, head: *mut ConsCell, live: usize) {
         self.with_state_mut(|state, _mode| {
             // SAFETY: this metadata loan is exclusive; the caller retains
@@ -1677,6 +1660,7 @@ impl ConsAllocator {
         self.with_state(|state, _mode| state.sweep_unvisited_old_cells())
     }
 
+    #[cfg(test)]
     #[cfg(any(test, feature = "test-support"))]
     pub(super) fn sweep_work_snapshot(&self) -> Vec<ConsBlockBase> {
         self.with_state(|state, _mode| state.sweep_work_snapshot())
@@ -1735,6 +1719,7 @@ impl ConsAllocator {
         self.with_state(|state, _mode| state.is_ready(base))
     }
 
+    #[cfg(test)]
     #[cfg(any(test, feature = "test-support"))]
     pub(super) fn free_count(&self) -> usize {
         self.with_state(|state, _mode| state.free_count())
@@ -2273,6 +2258,7 @@ impl ConsStopAll<'_> {
     }
 
     /// GEN0 full sweep withholding; GEN1 uses the promotion handoff.
+    #[cfg(test)]
     pub(super) fn withhold(&mut self, bases: impl IntoIterator<Item = ConsBlockBase>) {
         for base in bases {
             let slot = self.state.slot(base);
@@ -2453,7 +2439,7 @@ pub(super) fn carve_fault_active() -> bool {
     CONS_ALLOCATOR_FAULT.with(|slot| slot.get().is_some())
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 #[derive(Debug)]
 #[must_use = "hold fault injection for the test extent"]
 pub(super) struct ConsAllocatorFaultGuard {
@@ -2461,10 +2447,10 @@ pub(super) struct ConsAllocatorFaultGuard {
     _owner: std::marker::PhantomData<std::rc::Rc<()>>,
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 static_assertions::assert_not_impl_any!(ConsAllocatorFaultGuard: Send, Sync);
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 impl ConsAllocatorFaultGuard {
     pub(super) fn inject(fault: ConsAllocatorFault) -> Self {
         let previous = CONS_ALLOCATOR_FAULT.with(|slot| slot.replace(Some(fault)));
@@ -2475,7 +2461,7 @@ impl ConsAllocatorFaultGuard {
     }
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 impl Drop for ConsAllocatorFaultGuard {
     fn drop(&mut self) {
         CONS_ALLOCATOR_FAULT.with(|slot| slot.set(self.previous));

@@ -1615,39 +1615,6 @@ impl RetainedWindowMatrix {
             && self.chrome_modified_flag == ctx.buffer_modified
     }
 
-    /// Whether an EDIT replay of this window may skip its chrome walk.
-    ///
-    /// Same guard as [`Self::chrome_reusable_after_cursor_move`], with GNU's
-    /// `text_outside_line_unchanged_p` (xdisp.c:17604) supplying the extra
-    /// clause an edit needs. Expressed here as: the walk regenerates exactly
-    /// one row, that row is the one that carried the cursor, the edit adds or
-    /// removes no newline, and point lands back inside it. Those together mean
-    /// no line boundary above point moved, so `%l` is unchanged — which is what
-    /// GNU's one-line restriction buys structurally.
-    ///
-    /// A GENUINE SCROLL IS EXCLUDED HERE, and deliberately not by trusting a
-    /// trigger to have fired: `%p` is computed from window-start and window-end
-    /// (`xdisp.rs`, GNU xdisp.c:29406), so a replay whose visible region moved
-    /// must regenerate chrome no matter what the flags say. Requiring
-    /// `dvpos == 0` and an unchanged window-start states that in terms of what
-    /// `%p` actually reads, rather than relying on the internal scroll path
-    /// going through the `set-window-start` builtin that (a) wired.
-    #[inline]
-    pub(crate) fn chrome_reusable_after_edit(
-        &self,
-        replay: &ScrollReplay,
-        damage: EditDamage,
-        ctx: ChromeReuseContext,
-        region_contains_newline: impl Fn(i64, i64) -> bool,
-    ) -> bool {
-        self.chrome_reusable_after_edit_positions(
-            replay,
-            damage.into(),
-            ctx,
-            region_contains_newline,
-        )
-    }
-
     /// Position-only chrome guard. The borrowed predicate is consumed during
     /// this synchronous attempt and is never retained or published.
     #[inline]

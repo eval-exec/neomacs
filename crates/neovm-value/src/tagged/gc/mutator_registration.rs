@@ -226,7 +226,7 @@ impl From<YoungRegistryError> for RegistrationError {
     fn from(error: YoungRegistryError) -> Self {
         match error {
             YoungRegistryError::WrongHeap => Self::WrongHeap,
-            #[cfg(any(test, feature = "test-support"))]
+            #[cfg(test)]
             YoungRegistryError::RegistrationExhausted => Self::Exhausted,
             _ => Self::OutstandingLoan,
         }

@@ -126,6 +126,7 @@ impl ChromeDirty {
     /// this answers the question for windows redisplay has already visited.
     /// [`Self::is_dirty`] is the per-window authority and does treat an
     /// unknown window as dirty.
+    #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn is_any_dirty(&self) -> bool {
         !self.windows.is_empty()
@@ -461,11 +462,13 @@ impl WindowEndRecord {
         )
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) const fn char_offset_from_z(self) -> CharLen {
         self.char_offset_from_z
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) const fn byte_offset_from_z(self) -> EmacsByteLen {
         self.byte_offset_from_z
@@ -492,6 +495,7 @@ impl WindowEndRecord {
     }
 
     /// Recover the byte companion of [`Self::charpos_from_z`].
+    #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) const fn bytepos_from_z(self, buffer_z_byte: EmacsBytePos) -> EmacsBytePos {
         buffer_z_byte.saturating_sub_len(self.byte_offset_from_z)
@@ -530,6 +534,7 @@ impl WindowEndState {
     }
 
     /// Recover the byte companion of [`Self::charpos_from_z`].
+    #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn bytepos_from_z(self, buffer_z_byte: EmacsBytePos) -> EmacsBytePos {
         self.record()
@@ -2600,6 +2605,7 @@ impl Window {
         }
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn redisplay_output(&self) -> Option<&WindowRedisplayOutput> {
         self.display()?.redisplay_output()
@@ -2843,6 +2849,7 @@ impl Window {
     }
 
     /// Stored byte-position `window-end` for this leaf window.
+    #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn window_end_bytepos(&self, buffer_z_byte: EmacsBytePos) -> Option<EmacsBytePos> {
         match self {
@@ -3055,6 +3062,7 @@ impl WindowTree {
         self.nodes.values()
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn nodes_mut(&mut self) -> impl Iterator<Item = &mut Window> {
         self.nodes.values_mut()
@@ -3675,6 +3683,7 @@ impl WindowPresentationSnapshot {
     }
 
     /// A snapshot kept only as renderer and interaction geometry.
+    #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn geometry_only(snapshot: WindowDisplaySnapshot) -> Self {
         Self::GeometryOnly(std::sync::Arc::new(snapshot))
@@ -5015,6 +5024,7 @@ impl WindowDisplaySnapshot {
     }
 
     /// Replace the flat points and invalidate any previous shared representation.
+    #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn set_points(&mut self, points: Vec<DisplayPointSnapshot>) {
         self.point_rows = None;
@@ -6381,6 +6391,7 @@ impl WindowRegions {
     pub const fn right_margin_columns(self) -> i64 {
         self.right_margin_columns
     }
+    #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn matches_transport(self, regions: &PresentedWindowRegions) -> bool {
         Self::from_transport(regions).is_ok_and(|other| other == self)

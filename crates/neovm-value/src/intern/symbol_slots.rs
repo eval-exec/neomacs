@@ -61,11 +61,6 @@ impl SymbolSlots {
         self.0.len()
     }
 
-    #[inline]
-    pub(in crate::intern) fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
-
     /// Read-only view of the whole spine. Moving a slot out of this slice is
     /// impossible: `SymbolSlot` is not `Copy` and the slice is immutable.
     #[inline]

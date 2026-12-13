@@ -10,6 +10,7 @@ use super::call_interactively::value_is_interactive_form;
 use super::keymap_lookup::{KeymapMutationEpoch, is_list_keymap, keymap_mutation_epoch};
 use super::*;
 use crate::emacs_core::bytecode::value_api::TaggedValueBytecodeExt;
+#[cfg(any(test, feature = "test-support"))]
 use neovm_value::emacs_char::to_utf8_lossy;
 use neovm_value::tagged::value::SymbolMode;
 use std::collections::HashMap;
@@ -68,6 +69,7 @@ impl InteractiveSpec {
         Self { spec: Value::NIL }
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn string_code_runtime_owned(&self) -> Option<String> {
         match self.spec.kind() {

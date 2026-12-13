@@ -90,18 +90,6 @@ fn requesters_era_impl(body: &mut dyn for<'e> FnMut(ProofEra<'e, Baton>, Request
     );
 }
 
-fn empty_outer_era_impl(body: &mut dyn for<'e> FnMut(ProofEra<'e, Baton>)) {
-    Context::with_test_collection_era(|_| (), |era, ()| body(era));
-}
-
-fn empty_nested_era_impl(body: &mut dyn for<'e> FnMut(ProofEra<'e, Baton>)) {
-    Context::with_test_collection_era(|_| (), |era, ()| body(era));
-}
-
-fn mutator_era_impl(body: &mut dyn for<'e> FnMut(ProofEra<'e, Baton>)) {
-    Context::with_test_mutator_era(|era| body(era));
-}
-
 fn graph_era_then_impl(
     body: &mut dyn for<'e> FnMut(
         ProofEra<'e, Baton>,

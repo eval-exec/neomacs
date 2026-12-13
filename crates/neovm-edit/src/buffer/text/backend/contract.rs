@@ -72,6 +72,7 @@ macro_rules! impl_physical_text_backend {
                 <$backend>::char_pos_to_emacs_byte_pos(self, char_pos)
             }
 
+            #[cfg(any(test, feature = "test-support"))]
             fn text_emacs_byte_range(&self, range: EmacsByteRange) -> String {
                 <$backend>::text_emacs_byte_range(self, range)
             }
@@ -170,6 +171,7 @@ pub(super) trait PhysicalTextBackend: fmt::Display {
     fn contiguous_window_at(&self, pos: usize) -> Option<(usize, *const u8, usize)>;
     fn emacs_byte_pos_to_char_pos(&self, byte_pos: EmacsBytePos) -> CharPos0;
     fn char_pos_to_emacs_byte_pos(&self, char_pos: CharPos0) -> EmacsBytePos;
+    #[cfg(any(test, feature = "test-support"))]
     fn text_emacs_byte_range(&self, range: EmacsByteRange) -> String;
     fn copy_emacs_byte_range_to(&self, range: EmacsByteRange, out: &mut Vec<u8>);
     fn for_each_emacs_byte_range_chunk<E, F>(&self, range: EmacsByteRange, f: F) -> Result<(), E>

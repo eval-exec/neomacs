@@ -2488,6 +2488,7 @@ fn regex_bench_haystack() -> String {
     text[..end].to_string()
 }
 
+#[cfg(feature = "perf-probes")]
 fn regex_bench_min(iters: u32, mut f: impl FnMut()) -> std::time::Duration {
     // Warm once (compile caches, page in the haystack).
     f();
@@ -2507,6 +2508,7 @@ fn regex_bench_compile(pattern: &str, case_fold: bool) -> regex_emacs::CompiledP
 
 /// Emulate the font-lock `(while (re-search-forward P nil t))` loop over
 /// `text` with the already-compiled pattern; returns the match count.
+#[cfg(feature = "perf-probes")]
 fn regex_bench_engine_scan(cp: &regex_emacs::CompiledPattern, text: &[u8]) -> usize {
     let syn = DefaultSyntaxLookup;
     let mut n = 0usize;
@@ -2532,6 +2534,7 @@ fn regex_bench_engine_scan(cp: &regex_emacs::CompiledPattern, text: &[u8]) -> us
     n
 }
 
+#[cfg(feature = "perf-probes")]
 fn regex_bench_elisp_escape(text: &str) -> String {
     let mut out = String::with_capacity(text.len() + 1024);
     for ch in text.chars() {

@@ -608,12 +608,6 @@ pub(crate) struct RtRefs {
     /// group), so the lowering's "refs exist iff the site kind exists" rule
     /// is independent of the module.
     groups: ShimGroups,
-    // Optimization only: leaves compiled before any collection observations
-    // retain the original hull predicate. Future captures widen that live
-    // window and still journal through its shim. This immutable compiler fact
-    // neither caches an owner nor controls correctness; all negative proofs
-    // used by an optimized leaf are reloaded from its executing heap.
-    observation_exclusions: bool,
     /// The calling convention of every shim: a site that calls a leaf
     /// builtin's trampoline by address (`call_indirect`) builds its
     /// signature with it.
@@ -637,8 +631,6 @@ impl RtRefs {
         let refs = RtRefs {
             ids,
             groups,
-            observation_exclusions: groups.collection_observation_gate
-                && neovm_value::tagged::gc::has_collection_observations(),
             call_conv,
             ptr_ty,
             imported: std::array::from_fn(|_| Cell::new(None)),
@@ -651,18 +643,6 @@ impl RtRefs {
             }
         }
         refs
-    }
-
-    /// Compile-local group selection without importing a signature. This
-    /// keeps AOT and scalar-policy-off emitters on their original paths.
-    #[doc(hidden)]
-    pub fn group_enabled(&self, group: ShimGroup) -> bool {
-        self.groups.contains(group)
-    }
-
-    #[doc(hidden)]
-    pub fn observation_exclusions_enabled(&self) -> bool {
-        self.observation_exclusions
     }
 
     /// The callable ref of a base shim (always declared).
@@ -762,6 +742,7 @@ pub(crate) struct SelectedShimGroups {
 
 impl ShimIds {
     /// Declare the unchanged main prefix, then requested optional suffixes.
+    #[cfg(test)]
     #[doc(hidden)]
     pub fn declare_selected<M: Module>(
         module: &mut M,

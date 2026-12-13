@@ -195,10 +195,12 @@ const PARKED: LoopKind = LoopKind {
     retained: 32,
     churn: 0,
 };
+#[cfg(feature = "perf-probes")]
 const ALLOCATING: LoopKind = LoopKind {
     retained: 1024,
     churn: 64,
 };
+#[cfg(feature = "perf-probes")]
 const REFILL: LoopKind = LoopKind {
     retained: 65536,
     churn: 4096,
@@ -943,12 +945,14 @@ fn report(scenario: &ScenarioResult, tsv: &mut Option<&mut String>) {
     }
 }
 
+#[cfg(feature = "perf-probes")]
 fn tsv_dir() -> Option<String> {
     std::env::var("A8_LATENCY_TSV")
         .ok()
         .filter(|s| !s.is_empty())
 }
 
+#[cfg(feature = "perf-probes")]
 fn full_rounds() -> usize {
     std::env::var("A8_LATENCY_ROUNDS")
         .ok()

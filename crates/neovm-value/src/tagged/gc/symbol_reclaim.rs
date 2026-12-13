@@ -339,11 +339,6 @@ impl TaggedHeap {
     }
 
     #[cfg(test)]
-    pub(crate) fn is_value_marked_for_test(&self, value: TaggedValue) -> bool {
-        self.is_value_marked(value)
-    }
-
-    #[cfg(test)]
     pub(crate) fn mark_all_for_test(&mut self) {
         self.mark_all();
     }

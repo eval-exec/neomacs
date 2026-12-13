@@ -110,6 +110,7 @@ pub(crate) fn detect_direction(children: &[ChildExtent]) -> Option<SplitDirectio
 
 /// The rectangles `children` should occupy inside `parent`, in child order,
 /// using 1-pixel steps.
+#[cfg(test)]
 pub(crate) fn sibling_bounds(parent: Rect, children: &[ChildExtent]) -> Vec<Rect> {
     sibling_bounds_with_step(parent, children, AxisStepPx::PIXELWISE)
 }

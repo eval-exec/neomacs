@@ -182,12 +182,13 @@ static_assertions::assert_not_impl_any!(StoppedMutatorsProof: Send, Sync, Copy, 
 /// re-homed fixtures cannot even type-check the call while it is
 /// crate-restricted. Publishing the TYPE NAME in test-support restores the
 /// pre-split call surface; no constructor, field or mint is exposed
-/// (`from_trace`/`legacy` stay `pub(in crate::tagged::gc)`).
+/// (`from_trace` stays `pub(in crate::tagged::gc)`).
 #[derive(Debug)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(in crate::tagged::gc) struct ParallelStoppedMutatorsProof<'epoch> {
     heap_identity: super::HeapIdentity,
-    legacy: StoppedMutatorsProof,
+    /// Retains `!Send + !Sync` proof ownership alongside the epoch brand.
+    _legacy: StoppedMutatorsProof,
     /// Invariant: the proof's `'epoch` is exactly its trace callback's.
     _epoch: PhantomData<fn(&'epoch ()) -> &'epoch ()>,
 }
@@ -198,7 +199,7 @@ impl<'epoch> ParallelStoppedMutatorsProof<'epoch> {
     pub(in crate::tagged::gc) fn from_trace(witness: super::TraceWitness<'epoch>) -> Self {
         Self {
             heap_identity: witness.heap_identity(),
-            legacy: StoppedMutatorsProof::from_trace(&witness),
+            _legacy: StoppedMutatorsProof::from_trace(&witness),
             _epoch: PhantomData,
         }
     }
@@ -214,12 +215,9 @@ impl<'epoch> ParallelStoppedMutatorsProof<'epoch> {
     ) -> Self {
         Self {
             heap_identity,
-            legacy: StoppedMutatorsProof::for_test(),
+            _legacy: StoppedMutatorsProof::for_test(),
             _epoch: PhantomData,
         }
-    }
-    pub(in crate::tagged::gc) fn legacy(&self) -> &StoppedMutatorsProof {
-        &self.legacy
     }
 }
 static_assertions::assert_not_impl_any!(ParallelStoppedMutatorsProof<'static>: Send, Sync, Clone, Copy);

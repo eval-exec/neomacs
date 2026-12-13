@@ -16,6 +16,7 @@ use factory::ProofPlan;
 use factory::WeakProofPlan;
 use factory::{AdmissionPlan, ProductionPlan};
 use neovm_value::tagged::gc::{QuiescentCollector, RegistrationError, RendezvousError};
+#[cfg(any(test, feature = "test-support"))]
 use neovm_value::tagged::value::TaggedValue;
 pub(crate) use preparation::SerialRecovery;
 
@@ -39,6 +40,7 @@ pub(crate) struct OwnedParallelProjection<'heap> {
     era: super::WorldEra<'heap>,
 }
 
+#[cfg(test)]
 impl<'heap> OwnedParallelProjection<'heap> {
     #[doc(hidden)]
     pub fn era(&self) -> &super::WorldEra<'heap> {
@@ -59,7 +61,6 @@ impl<'heap> OwnedParallelProjection<'heap> {
 /// the production wrapper. Finish remains the sole serial ownership return.
 #[cfg(any(test, feature = "test-support"))]
 #[must_use]
-#[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
 #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
 pub(crate) struct OwnedProofProjection<'heap> {
     era: crate::emacs_core::eval::world::WorldProofEra<'heap>,

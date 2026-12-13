@@ -13,6 +13,7 @@ use std::mem::offset_of;
 use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
 use super::registry::{NmjitCodeRegistry, NmjitLeafId};
+#[cfg(test)]
 use crate::emacs_core::eval::Context;
 use crate::emacs_core::eval::parallel_exec::frames::RootGroup;
 use neovm_value::tagged::gc::RendezvousError;
@@ -33,20 +34,10 @@ pub(crate) fn itu_invalidation_seq() -> &'static AtomicU64 {
 }
 
 /// Bump `ITU_INVALIDATION_SEQ` with `Release` ordering and return the new epoch.
+#[cfg(test)]
 #[inline]
 pub(crate) fn bump_itu_invalidation_seq() -> u64 {
     ITU_INVALIDATION_SEQ.fetch_add(1, Ordering::Release) + 1
-}
-
-/// Runtime call classification (`JIT-MODERN-r1` D5 / `#17866`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum NmjitCallKind {
-    /// No lock, no GC allocation, no GC safepoint, no ticket, no block, no Lisp
-    /// re-entry. Emits no `UserStackMap`; debug builds guard via [`LeafCallGuard`].
-    Leaf,
-    /// May allocate, collect, signal, or enter interpreted Lisp (never crosses a
-    /// `PARK`). Publishes a [`NativeFrameAnchor`] and Cranelift `UserStackMap`.
-    Transition,
 }
 
 #[cfg(any(test, debug_assertions))]
@@ -56,16 +47,18 @@ thread_local! {
     static IN_NMJIT_LEAF_CALL: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
-/// RAII guard for [`NmjitCallKind::Leaf`] runtime calls (`#17866`).
+/// RAII guard for Leaf runtime calls (`#17866`).
 ///
 /// While active in debug/test builds, [`assert_not_in_nmjit_leaf_call`] panics
 /// immediately if any GC collection, heap allocation, serial ticket request,
 /// safepoint poll, or park executes inside a `Leaf` helper.
+#[cfg(test)]
 pub(crate) struct LeafCallGuard<'a> {
     #[cfg_attr(not(any(test, debug_assertions)), allow(dead_code))]
     depth: Option<&'a AtomicU32>,
 }
 
+#[cfg(test)]
 impl<'a> LeafCallGuard<'a> {
     /// Enter a checked `Leaf` scope, optionally linked to an [`OwnerRuntimeV2`].
     #[inline]
@@ -82,6 +75,7 @@ impl<'a> LeafCallGuard<'a> {
     }
 }
 
+#[cfg(test)]
 impl Drop for LeafCallGuard<'_> {
     #[inline]
     fn drop(&mut self) {
@@ -167,20 +161,11 @@ pub(crate) struct NativeFrameAnchor {
     pub(crate) sp: usize,
 }
 
-impl NativeFrameAnchor {
-    pub(crate) const OFF_PREV: i32 = offset_of!(Self, prev) as i32;
-    pub(crate) const OFF_FP: i32 = offset_of!(Self, fp) as i32;
-    pub(crate) const OFF_RET_PC: i32 = offset_of!(Self, ret_pc) as i32;
-    pub(crate) const OFF_SP: i32 = offset_of!(Self, sp) as i32;
-}
-
 /// Execution witness proving why a thread is authorized to run `nmjit` code.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum NmjitExecutionWitness {
     /// Main / Baton thread holding an exclusive World turn inside an open era.
     BatonWorldTurn,
-    /// Admitted parallel owner executing turn-free between serial tickets.
-    ParallelRun,
 }
 
 /// Status returned from the cold `PreserveAll` safepoint trampoline into native
@@ -194,17 +179,6 @@ pub(crate) enum NmjitPollStatus {
     Deopt = 1,
     /// Fatal protocol/rendezvous error; exit native frame immediately and propagate.
     Error = -1,
-}
-
-impl NmjitPollStatus {
-    #[inline]
-    pub(crate) fn from_i64(v: i64) -> Self {
-        match v {
-            0 => Self::Continue,
-            1 => Self::Deopt,
-            _ => Self::Error,
-        }
-    }
 }
 
 /// Status returned by a compiled `nmjit` kernel to its Rust caller.
@@ -339,8 +313,6 @@ pub(crate) enum DeoptReason {
 /// Where a bytecode operand or local value lives at a deopt point.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DeoptValueLoc {
-    /// Value sits in the compiled native frame at `caller_sp + byte_offset` (8-byte tagged `Value`).
-    NativeSpOffset(u32),
     /// Value sits in `NmjitDeoptOut::spill_words[index]` as a tagged `Value` word.
     SpillSlot(u16),
     /// Value sits in `NmjitDeoptOut::spill_words[index]` as raw IEEE-754 `f64::to_bits()`,
@@ -352,8 +324,6 @@ pub(crate) enum DeoptValueLoc {
     /// deopt); otherwise box `spill_words[f64_slot]` once (deduplicated per
     /// `f64_slot`).
     TaggedOrF64SpillSlot { tagged_slot: u16, f64_slot: u16 },
-    /// Constant tagged `Value` bits (e.g., immediate or rooted function constant).
-    ConstantBits(usize),
 }
 
 /// How a [`DeoptFrameDesc`] identifies the bytecode function for its frame.
@@ -368,6 +338,7 @@ pub(crate) enum DeoptFuncSource {
     CalleeFunc,
     /// Explicit tagged `Value` bits (used by unit tests synthesizing multi-frame
     /// inlined `DeoptDesc` chains).
+    #[cfg_attr(not(test), allow(dead_code))]
     FixedBits(usize),
 }
 
@@ -485,7 +456,6 @@ pub(crate) struct NmjitPollContext<'a> {
             &mut Value,
         ) -> NmjitCallStatus,
     >,
-    pub(crate) last_error: Option<RendezvousError>,
 }
 
 /// Per-owner non-TLS runtime header passed in pinned `rt` (`RDI`/`X0`) to every
@@ -567,8 +537,6 @@ impl OwnerRuntimeV2 {
     pub(crate) const OFF_POLL_WORD_PTR: i32 = offset_of!(Self, poll_word_ptr) as i32;
     pub(crate) const OFF_LAST_NATIVE_FRAME: i32 = offset_of!(Self, last_native_frame) as i32;
     pub(crate) const OFF_WORLD_BASES: i32 = offset_of!(Self, world_bases) as i32;
-    pub(crate) const OFF_NATIVE_DEPTH: i32 = offset_of!(Self, native_depth) as i32;
-    pub(crate) const OFF_DEPTH_LIMIT: i32 = offset_of!(Self, depth_limit) as i32;
     pub(crate) const OFF_DEOPT_OUT: i32 = offset_of!(Self, deopt_out) as i32;
     pub(crate) const OFF_OSR_PROGRESS: i32 = offset_of!(Self, osr_progress) as i32;
     pub(crate) const OFF_LAST_POLL_STATUS: i32 = offset_of!(Self, last_poll_status) as i32;
@@ -782,6 +750,7 @@ impl Drop for NativeAnchorScope {
 /// Every non-null [`NativeFrameAnchor`] reachable from `last_anchor` must point
 /// to a live, pinned anchor on the owning thread's suspended stack, and its
 /// `ret_pc` must identify a finalized code object still retained in `registry`.
+#[cfg(test)]
 pub(crate) unsafe fn count_native_roots(
     mut anchor: *const NativeFrameAnchor,
     registry: &NmjitCodeRegistry,
@@ -847,6 +816,7 @@ pub(crate) unsafe fn push_native_roots(
 ///
 /// Exclusive access to the suspended stack slots (e.g., inside the safepoint
 /// stop on the owning thread or under `AllStopped`).
+#[cfg(test)]
 pub(crate) unsafe fn visit_native_root_slots_mut(
     mut anchor: *const NativeFrameAnchor,
     registry: &NmjitCodeRegistry,
@@ -883,6 +853,7 @@ pub(crate) struct MaterializedDeoptFrame {
 /// # Safety
 ///
 /// Same preconditions as [`resolve_deopt_frames_with_float_box`].
+#[cfg(test)]
 pub(crate) unsafe fn resolve_deopt_frames(
     desc: &DeoptDesc,
     sp: usize,
@@ -908,7 +879,7 @@ pub(crate) unsafe fn resolve_deopt_frames(
 /// / `FixedBits` words must hold valid tagged `Value` bit patterns.
 pub(crate) unsafe fn resolve_deopt_frames_with_float_box<F>(
     desc: &DeoptDesc,
-    sp: usize,
+    _sp: usize,
     deopt_out: &NmjitDeoptOut,
     callee_func: Value,
     mut box_float: F,
@@ -931,13 +902,6 @@ where
             .map_err(|_| RendezvousError::Capacity)?;
         for loc in &f.operands {
             let val = match *loc {
-                DeoptValueLoc::NativeSpOffset(off) => {
-                    let ptr = (sp + off as usize) as *const usize;
-                    // SAFETY: caller guarantees valid initialized stack slot.
-                    let bits = unsafe { std::ptr::read(ptr) };
-                    // SAFETY: caller guarantees valid tagged Value word.
-                    unsafe { Value::from_bits(bits) }
-                }
                 DeoptValueLoc::SpillSlot(idx) => {
                     let i = idx as usize;
                     if i >= deopt_out.spill_len as usize || i >= deopt_out.spill_words.len() {
@@ -986,10 +950,6 @@ where
                         boxed
                     }
                 }
-                DeoptValueLoc::ConstantBits(b) => {
-                    // SAFETY: caller guarantees valid tagged Value word.
-                    unsafe { Value::from_bits(b) }
-                }
             };
             operands.push(val);
         }
@@ -1013,6 +973,7 @@ where
 /// materialization (`T2`: `BcFrame` only roots `(base, fun)`, so resume PC and
 /// binding/handler depths are returned explicitly for resumable interpreter
 /// re-entry in Slice 3.2).
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct DeoptResumeTarget {
     pub(crate) bytecode_pc: usize,
@@ -1023,6 +984,7 @@ pub(crate) struct DeoptResumeTarget {
 /// Result of pushing materialized deopt frames onto `Context::bc_buf` and
 /// `Context::bc_frames`, preserving both restore watermarks and per-frame
 /// resume metadata (`bytecode_pc`, `bind_depth`, `handler_depth`).
+#[cfg(test)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct PushedDeoptFrames {
     pub(crate) saved_buf: usize,
@@ -1035,6 +997,7 @@ pub(crate) struct PushedDeoptFrames {
 /// `bc_buf` + `bc_frames` in **caller-first order**, re-derive `ctx.depth` from
 /// the pushed frame count (`peer #17985 #8`), and preserve every frame's
 /// `(bytecode_pc, bind_depth, handler_depth)` resume target (`T2`).
+#[cfg(test)]
 pub(crate) fn push_deopt_frames_to_context(
     ctx: &mut Context,
     frames: &[MaterializedDeoptFrame],
@@ -1069,11 +1032,13 @@ pub(crate) fn push_deopt_frames_to_context(
 ///
 /// Adds `native_depth` to `ctx.depth` (enforcing GNU `eval.c:3196-3202`
 /// `max-lisp-eval-depth`) on entry and restores `ctx.depth` on drop.
+#[cfg(test)]
 pub(crate) struct InterleavedDepthGuard<'a> {
     ctx: &'a mut Context,
     saved_depth: usize,
 }
 
+#[cfg(test)]
 impl<'a> InterleavedDepthGuard<'a> {
     pub(crate) fn enter(ctx: &'a mut Context, native_depth: u32) -> Result<Self, usize> {
         let saved_depth = ctx.depth;
@@ -1091,6 +1056,7 @@ impl<'a> InterleavedDepthGuard<'a> {
     }
 }
 
+#[cfg(test)]
 impl Drop for InterleavedDepthGuard<'_> {
     #[inline]
     fn drop(&mut self) {

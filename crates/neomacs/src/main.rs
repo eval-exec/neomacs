@@ -6927,7 +6927,7 @@ fn register_workspace_carrier_tls() {
     }
 }
 
-fn main() {
+pub fn main() {
     // SAFETY: first statement at process entry before any runtime threads are
     // spawned (required by `std::env::set_var` in macOS bundle init).
     unsafe {

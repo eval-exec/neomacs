@@ -374,6 +374,7 @@ pub(super) enum HostOwnerTurn<R> {
     NeedOwner(StepKey),
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 enum MainJobResultReaderKind<'owner> {
     Baton(&'owner host_service::RestoredHostOwner<'owner>),
     Parallel {
@@ -390,11 +391,14 @@ enum MainJobResultReaderKind<'owner> {
 /// requesting worker's or parallel owner's host-call root slot is still live
 /// (before retirement).
 pub(crate) struct MainJobResultReader<'owner> {
+    #[cfg_attr(not(test), allow(dead_code))]
     kind: MainJobResultReaderKind<'owner>,
+    #[cfg_attr(not(test), allow(dead_code))]
     key: HostRequestKey,
 }
 
 impl MainJobResultReader<'_> {
+    #[cfg(test)]
     pub(crate) fn read(
         &self,
         result: &crate::host_effect::contracts::RootedMainJobResult,
@@ -843,6 +847,7 @@ impl Context {
 
     /// Whether this owner is a non-main Green worker. Read-only: no seat,
     /// receiver or Baton access, so a builtin selector can call it.
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn is_green_worker_owner(&self) -> bool {
         self.owner
             .slab()
@@ -3585,16 +3590,6 @@ impl Context {
         matches!(
             control.peers(ThreadKey::Main, Instant::now()),
             super::scheduler::Peers::Blocked
-        )
-    }
-
-    #[cold]
-    #[inline(never)]
-    pub(crate) fn green_select_turn(&mut self, wait_time: Duration) -> Result<SelectTurn, Flow> {
-        self.green_select_turn_with_interest(
-            wait_time,
-            super::fd_wait_table::WaiterInterest::sleep_only(),
-            None,
         )
     }
 

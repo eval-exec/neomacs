@@ -267,6 +267,8 @@ fn bytecode_lazy_iterative_admission_preserves_shared_layout_and_eager_fallback(
     // these ByteCodeFunction fields before it reaches the lazy cell. Pin the
     // same field order/types in a frozen mirror; adding, reordering or
     // retyping a field moves the real offsets and fails here.
+    // Layout-pinning mirror checked via `offset_of!` assertions below.
+    #[allow(dead_code)]
     struct OriginalFunction {
         source_id: u64,
         ops: Vec<Op>,

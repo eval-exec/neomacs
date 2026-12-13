@@ -384,17 +384,9 @@ pub(crate) fn compile_bytecode_ssa(
     SsaBuildSnapshot::capture(bc, feedback)?.compile()
 }
 
-#[cfg(test)]
-pub(crate) fn compile_bytecode_ssa_with_order(
-    bc: &ByteCodeFunction,
-    feedback: &[crate::emacs_core::jit::NumericFeedback],
-    cons_read_order: super::loop_compiler::ConsReadOrder,
-) -> Result<CompiledLoopCode, ParallelCompileError> {
-    SsaBuildSnapshot::capture(bc, feedback)?.compile_with_order(cons_read_order)
-}
-
 /// Compile a verified, pointer-free [`ir::Func`] directly into a finalized
 /// `nmjit` [`CompiledLoopCode`].
+#[cfg(test)]
 pub(crate) fn compile_opt_ssa(
     func: &ir::Func,
     options: SsaCompileOptions,
@@ -712,7 +704,6 @@ fn compile_opt_ssa_with_direct_calls(
         compiled_nargs,
         compiled_optional,
         min_constants_len,
-        false,
         emitted_cons_reads,
         true,
         options.inlines_sqrt,

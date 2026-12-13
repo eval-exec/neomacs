@@ -15,9 +15,9 @@ use std::sync::{Arc, OnceLock};
 use typed_index_collections::TiVec;
 
 use super::root_table::{RootTable, TracedWord, table_for};
-use crate::tagged::gc::{
-    FacadeEpochRetention, FacadeMarkExclusion, FacadeMarkExclusionError, HeapIdentity, TaggedHeap,
-};
+#[cfg(test)]
+use crate::tagged::gc::FacadeMarkExclusion;
+use crate::tagged::gc::{FacadeEpochRetention, FacadeMarkExclusionError, HeapIdentity, TaggedHeap};
 use crate::tagged::value::TaggedValue;
 
 #[allow(dead_code)] // A4 has only synthetic consumers; real tracing follows in A5.
@@ -388,6 +388,7 @@ impl PreparedRootBatch {
             reason = "Part B will admit registry publications through this prepared constructor"
         )
     )]
+    #[cfg(test)]
     pub(crate) fn reserve(
         heap: &TaggedHeap,
         exclusion: &FacadeMarkExclusion,

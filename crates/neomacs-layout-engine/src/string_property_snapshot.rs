@@ -91,10 +91,12 @@ impl StringPropertySnapshot {
         self.view.as_ref()
     }
 
+    #[cfg(test)]
     pub(crate) fn is_none(&self) -> bool {
         self.view.is_none()
     }
 
+    #[cfg(test)]
     pub(crate) fn is_some(&self) -> bool {
         self.view.is_some()
     }

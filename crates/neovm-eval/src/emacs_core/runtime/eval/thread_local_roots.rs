@@ -9,6 +9,7 @@ use super::Value;
 /// walks the Evaluator struct and its sub-managers).  This function calls each
 /// module's `collect_*_gc_roots` helper to ensure those Values are marked as
 /// live during garbage collection.
+#[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
 pub(crate) fn collect_thread_local_gc_roots(
     roots: &mut Vec<(Value, &'static str)>,

@@ -3574,12 +3574,6 @@ impl<'layout, 'row, 'measurer> DisplayRowProgressWriter<'layout, 'row, 'measurer
     fn advance(&mut self, metrics: DisplayRowWriteMetrics) {
         self.position = self.position.advance_by(metrics);
     }
-
-    fn text_run_measurement(&mut self, text: &str, face_id: FaceId) -> DisplayTextRunMeasurement {
-        self.text_run_measurement
-            .clone()
-            .unwrap_or_else(|| self.writer.text_run_measurement(text, face_id))
-    }
 }
 
 impl<'layout, 'row, 'measurer> DisplayRowWriter<'layout, 'row, 'measurer> {

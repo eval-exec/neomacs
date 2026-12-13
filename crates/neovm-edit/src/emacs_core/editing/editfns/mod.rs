@@ -519,18 +519,6 @@ fn live_edit_range_for_chars(buf: &Buffer, chars: crate::buffer::CharRange) -> T
     ))
 }
 
-/// CHARS measured in the current buffer's live text, clamped to its end:
-/// for callers that, like GNU, reuse numeric character positions computed
-/// before Lisp ran. None when there is no current buffer.
-pub(crate) fn current_buffer_live_range(
-    buffers: &BufferManager,
-    chars: crate::buffer::CharRange,
-) -> Option<TextEditRange> {
-    buffers
-        .current_buffer()
-        .map(|buf| live_edit_range_for_chars(buf, chars))
-}
-
 /// Run modification callbacks with the change's start carried across them.
 ///
 /// For `ChangeStartPolicy::Preserved` this is GNU's PRESERVE_VALUE /
@@ -1016,6 +1004,7 @@ fn deactivate_mark_set_is_noop<H: crate::emacs_core::edit_host::EditHost>(
 ///
 /// `byte_range` is a 0-based Emacs-byte range in the new buffer state.
 /// `old_len` is the character length of the old text that was replaced.
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn signal_after_change<H: crate::emacs_core::edit_host::EditHost>(
     host: &mut H,
     byte_range: EmacsByteRange,

@@ -61,6 +61,7 @@ enum TtyIdentityError {
     /// Exact GNU `find_tty` message; printed as `<progname>: <message>`.
     GnuFatal(&'static str),
     /// Neomacs diagnostic; printed with the historical `*ERROR*:` prefix.
+    #[cfg(any(not(unix), test))]
     Message(String),
 }
 
@@ -820,6 +821,7 @@ fn build_request(
             Err(TtyIdentityError::GnuFatal(message)) => {
                 return Err(ClientError::GnuFatal(message.to_string()));
             }
+            #[cfg(any(not(unix), test))]
             Err(TtyIdentityError::Message(message)) => {
                 return Err(ClientError::Message(message));
             }

@@ -285,6 +285,7 @@ impl PreparedNativeWait {
         self.registration.poll()
     }
 
+    #[cfg(test)]
     pub(crate) fn wait_with<H: NativeWaitHandoff>(
         &mut self,
         handoff: &mut H,

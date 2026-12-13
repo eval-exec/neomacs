@@ -109,11 +109,15 @@ pub fn with_root_scope<R>(
 }
 
 /// Keep the scratch GC roots alive while a moved test renders directly.
-struct ScratchRootsGuard(crate::emacs_core::xdisp::mode_line_gc::ScratchRoots);
+struct ScratchRootsGuard {
+    _roots: crate::emacs_core::xdisp::mode_line_gc::ScratchRoots,
+}
 
 /// Push the scratch-root scope for the moved direct-render tests.
 pub fn scratch_roots_for_test() -> impl Drop {
-    ScratchRootsGuard(crate::emacs_core::xdisp::mode_line_gc::ScratchRoots::new())
+    ScratchRootsGuard {
+        _roots: crate::emacs_core::xdisp::mode_line_gc::ScratchRoots::new(),
+    }
 }
 
 impl Drop for ScratchRootsGuard {

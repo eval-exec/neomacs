@@ -590,22 +590,6 @@ pub fn failed_image_extent_from_items(items: &[Value]) -> FailedImageExtent {
     FailedImageExtent::new(width, height)
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
-pub(crate) fn image_resolve_request_from_spec(
-    spec: &Value,
-    environment: ImageScaleEnvironment,
-    default_colors: (u32, u32),
-    font: ImageFaceFont,
-) -> Option<ImageResolveRequest> {
-    image_resolve_request_from_spec_with_platform(
-        spec,
-        environment,
-        default_colors,
-        font,
-        &neomacs_display_protocol::PlatformColorMap::empty_arc(),
-    )
-}
-
 pub(crate) fn image_resolve_request_from_spec_with_platform(
     spec: &Value,
     environment: ImageScaleEnvironment,

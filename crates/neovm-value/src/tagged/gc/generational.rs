@@ -570,6 +570,7 @@ impl TaggedHeap {
         }
     }
 
+    #[cfg(test)]
     #[inline]
     pub(super) fn cons_block_live_count(&self, block: &ConsBlock) -> usize {
         block.count_live_generational()

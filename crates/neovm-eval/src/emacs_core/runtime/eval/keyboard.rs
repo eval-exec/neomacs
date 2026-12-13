@@ -48,7 +48,9 @@ static SWALLOW_EVENTS_FAST_PATH_HITS: std::sync::atomic::AtomicU64 =
 #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
 pub(crate) enum FatalSignal {
     Hangup = 1,
+    #[cfg_attr(not(any(test, feature = "test-support")), allow(dead_code))]
     Interrupt = 2,
+    #[cfg_attr(not(any(test, feature = "test-support")), allow(dead_code))]
     Terminate = 15,
 }
 
@@ -218,6 +220,7 @@ impl Modifiers {
         }
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn ctrl_meta() -> Self {
         Self {
@@ -275,6 +278,7 @@ impl Modifiers {
     ///
     /// The order is GNU's canonical modifier order (`event_modifier_prefix`,
     /// mirroring keymap.c:1478): A- C- H- M- S- s-.
+    #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn prefix_string(&self) -> String {
         let mut s = String::new();
@@ -516,6 +520,7 @@ impl KeyEvent {
     }
 
     /// Format as Emacs key description (e.g., "C-x", "M-f", "RET").
+    #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn to_description(&self) -> String {
         let emacs_event = self.to_emacs_event_value();
@@ -527,6 +532,7 @@ impl KeyEvent {
     }
 
     /// Parse an Emacs key description (e.g., "C-x", "M-f").
+    #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn from_description(desc: &str) -> Option<Self> {
         let encoded = super::kbd::parse_kbd_string(desc).ok()?;
@@ -678,6 +684,7 @@ impl KeySequence {
     }
 
     /// Format as Emacs key sequence description.
+    #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn to_description(&self) -> String {
         self.events
@@ -688,6 +695,7 @@ impl KeySequence {
     }
 
     /// Parse an Emacs key sequence description (e.g., "C-x C-f").
+    #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn from_description(desc: &str) -> Option<Self> {
         let encoded = super::kbd::parse_kbd_string(desc).ok()?;
@@ -2097,6 +2105,7 @@ impl InputEvent {
         }
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn key_press(key: KeyEvent) -> Self {
         Self::KeyPress {
@@ -9629,6 +9638,7 @@ impl crate::emacs_core::eval::Context {
 // ---------------------------------------------------------------------------
 
 /// Parsed interactive argument specification.
+#[cfg(any(test, feature = "test-support"))]
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) enum InteractiveCode {
@@ -9668,12 +9678,14 @@ pub(crate) enum InteractiveCode {
     Expression(LispString),
 }
 
+#[cfg(any(test, feature = "test-support"))]
 fn interactive_prompt_lisp_string(prompt: &str) -> LispString {
     crate::emacs_core::builtins::plain_str_to_lisp_string(prompt, !prompt.is_ascii())
 }
 
 /// Parse an interactive specification string.
 /// Example: "sSearch for: \nnRepeat count: "
+#[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn parse_interactive_spec(spec: &str) -> Vec<InteractiveCode> {
     if spec.is_empty() {

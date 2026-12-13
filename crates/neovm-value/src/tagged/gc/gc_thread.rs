@@ -422,7 +422,7 @@ impl Collector {
         heap: HeapIdentity,
         reclaim: std::sync::Arc<super::qsbr_reclaim::ReclaimRegistry>,
     ) -> CollectorStart {
-        #[cfg(any(test, feature = "test-support"))]
+        #[cfg(test)]
         if let Some(error) = collector_test_support::injected_start_failure(heap) {
             return CollectorStart::Unavailable(error);
         }
@@ -462,6 +462,7 @@ enum StartAttempt {
 static COLLECTOR_START_FAILURES: std::sync::atomic::AtomicU64 =
     std::sync::atomic::AtomicU64::new(0);
 
+#[cfg(test)]
 pub(crate) fn collector_start_failures() -> u64 {
     COLLECTOR_START_FAILURES.load(std::sync::atomic::Ordering::Relaxed)
 }
@@ -850,7 +851,7 @@ pub(super) fn ewma_half(prev: u64, sample: u64) -> u64 {
 }
 
 // Existing direct claim tests keep their legacy three-argument surface.
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 #[inline]
 pub(super) fn concurrent_try_mark_owned(
     val: TaggedValue,
@@ -2222,14 +2223,6 @@ impl TaggedHeap {
             store.publish_itu_engaged(self.is_itu_cons_engaged());
         }
     }
-
-    /// Stable World-owned store protocol, retained by this heap's registry.
-    /// Obtained on construction/activation, never selected from another World.
-    pub(crate) fn store_state_root(
-        &self,
-    ) -> std::ptr::NonNull<super::super::collection_reads::StoreState> {
-        self._satb_layout_reserve.observations().root()
-    }
 }
 
 /// True when this thread has a tagged heap installed for allocation.
@@ -3394,7 +3387,7 @@ pub fn carrier_tls_fingerprint(h: &mut u64) {
 
 // The start-failure injection its call site needs exists in a `test-support`
 // dependency build too, so the helper module is gated with that call site.
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 #[path = "tests/collector_test_support.rs"]
 mod collector_test_support;
 

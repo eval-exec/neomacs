@@ -413,6 +413,23 @@ fn harness_editor_spawns_go_through_the_canonical_environment() {
         }
     }
 
+    for entry in EXCEPTIONS {
+        assert!(
+            !entry.reason.trim().is_empty(),
+            "EXCEPTIONS entry for {} ({}) must document a reason",
+            entry.path_suffix,
+            entry.argument,
+        );
+    }
+    for entry in FIXTURE_EXCEPTIONS {
+        assert!(
+            !entry.reason.trim().is_empty(),
+            "FIXTURE_EXCEPTIONS entry for {} ({}) must document a reason",
+            entry.path_suffix,
+            entry.argument,
+        );
+    }
+
     assert!(
         violations.is_empty(),
         "harness spawns must use the canonical environment builder \

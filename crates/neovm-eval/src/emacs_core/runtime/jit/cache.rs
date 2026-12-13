@@ -1020,6 +1020,7 @@ fn compile_osr_leaf_timed(
 ///
 /// # Safety
 /// `ctx` follows the same dormant-Context contract as [`try_run_compiled`].
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) unsafe fn try_run_osr(
     ctx: *mut Context,
     func: &ByteCodeFunction,

@@ -143,7 +143,7 @@ impl TaggedHeap {
         carrier.concurrent = Some(Box::new(ConcurrentClaimsState::new()));
     }
 
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(test)]
     pub(super) fn census_state(&self) -> Option<&GenCensus> {
         self.census
             .as_deref()

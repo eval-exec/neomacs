@@ -17,7 +17,7 @@ use super::architecture_production_source_roots::production_source_files;
 #[derive(Debug)]
 struct Hit {
     workspace_relative: String,
-    line: usize,
+    _line: usize,
     enclosing: String,
     test_path: bool,
 }
@@ -73,7 +73,7 @@ fn hits(needle: &str) -> Vec<Hit> {
         while let Some(offset) = code[from..].find(needle) {
             let start = from + offset;
             found.push(Hit {
-                line: code[..start].matches('\n').count() + 1,
+                _line: code[..start].matches('\n').count() + 1,
                 enclosing: enclosing_fn(&code, start),
                 test_path: file.is_test_path(),
                 workspace_relative: file.workspace_relative(),

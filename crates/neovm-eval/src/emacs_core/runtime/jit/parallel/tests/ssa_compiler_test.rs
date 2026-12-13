@@ -711,7 +711,6 @@ fn nmjit_ssa_unboxed_f64_loop_and_mid_loop_deopt_boxes_floats() {
         on_poll: &mut on_poll,
         on_call: None,
         on_resume_callee_deopt: None,
-        last_error: None,
     };
     rt_mid.poll_ctx = std::ptr::from_mut(&mut poll_ctx).cast::<()>();
     let out_mid = unsafe { registry.run_loop_kernel_outcome(leaf_id, &mut rt_mid, &args) }
@@ -879,7 +878,6 @@ fn nmjit_ssa_poll_cold_user_stack_map_roots_and_writeback() {
         on_poll: &mut on_poll,
         on_call: None,
         on_resume_callee_deopt: None,
-        last_error: None,
     };
     rt.poll_ctx = std::ptr::from_mut(&mut poll_ctx).cast::<()>();
 
@@ -1210,7 +1208,6 @@ fn nmjit_ssa_itu_guard_deopts_at_exact_guard_pc() {
         on_poll: &mut on_poll,
         on_call: None,
         on_resume_callee_deopt: None,
-        last_error: None,
     };
     rt2.poll_ctx = std::ptr::from_mut(&mut poll_ctx).cast::<()>();
     let out2 = unsafe { registry.run_loop_kernel_outcome(leaf_id, &mut rt2, &[Value::fixnum(10)]) }

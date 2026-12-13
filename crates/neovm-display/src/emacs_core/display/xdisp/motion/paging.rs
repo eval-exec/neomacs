@@ -21,15 +21,6 @@ pub(crate) struct ScrollPlan {
 }
 
 impl ScrollPlan {
-    pub(crate) fn with_goal(viewport: WindowScrollUpdate, goal: Option<ScrollGoal>) -> Self {
-        Self {
-            viewport,
-            goal,
-            adjust_glyph_matrices: false,
-            carried_viewport: None,
-        }
-    }
-
     pub(crate) fn with_goal_and_carried(
         viewport: WindowScrollUpdate,
         goal: Option<ScrollGoal>,

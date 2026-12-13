@@ -80,7 +80,6 @@ pub(super) struct NumericCarrier {
 #[derive(Clone, Copy, Debug)]
 pub(super) struct MaterializedNumeric {
     pub(super) tagged: ClifValue,
-    pub(super) carrier: NumericCarrier,
 }
 
 /// Physical shape only. Semantic ready/word/cache provenance is independently
@@ -393,7 +392,7 @@ pub(super) fn materialize(
 ) -> Result<MaterializedNumeric, CompileError> {
     check_carrier(fb, carrier)?;
     if carrier.facts.cache == NumericCache::Boxed || carrier.facts.ready == NumericReady::Borrowed {
-        return Ok(materialized(carrier.real_box, carrier));
+        return Ok(materialized(carrier.real_box));
     }
     if carrier.facts.ready == NumericReady::Ready && carrier.facts.cache == NumericCache::Fresh {
         // Fresh mixed sources may already be fixnums. The unchanged word-aware
@@ -407,7 +406,7 @@ pub(super) fn materialize(
             carrier.facts.kind.flonum(),
             cold,
         );
-        return Ok(materialized(tagged, carrier));
+        return Ok(materialized(tagged));
     }
     let tagged_out = fb.declare_var(types::I64);
     let borrowed_block = fb.create_block();
@@ -460,19 +459,9 @@ pub(super) fn materialize(
     fb.switch_to_block(merge);
     fb.seal_block(merge);
     let tagged = fb.use_var(tagged_out);
-    Ok(materialized(tagged, carrier))
+    Ok(materialized(tagged))
 }
 
-fn materialized(tagged: ClifValue, carrier: NumericCarrier) -> MaterializedNumeric {
-    MaterializedNumeric {
-        tagged,
-        carrier: NumericCarrier {
-            real_box: tagged,
-            facts: CarrierFacts {
-                cache: NumericCache::Boxed,
-                ..carrier.facts
-            },
-            ..carrier
-        },
-    }
+fn materialized(tagged: ClifValue) -> MaterializedNumeric {
+    MaterializedNumeric { tagged }
 }

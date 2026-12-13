@@ -144,10 +144,6 @@ impl ThreadIds {
         }
     }
 
-    pub(crate) const fn heap_identity(&self) -> HeapIdentity {
-        self.heap
-    }
-
     #[inline(always)]
     #[doc(hidden)]
     pub fn any_thread_created(&self) -> bool {

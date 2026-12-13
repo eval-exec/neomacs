@@ -63,7 +63,7 @@ pub struct MelpaSandbox {
     case_root: tempfile::TempDir,
     home: PathBuf,
     tmp: PathBuf,
-    runtime: RuntimeDirectory,
+    _runtime: RuntimeDirectory,
     /// The package profile's canonical environment for this case: identity
     /// pins plus this sandbox's HOME/TMPDIR/XDG/test roots.
     environment: CanonicalEnvironment,
@@ -289,7 +289,7 @@ impl MelpaSandbox {
             case_root,
             home,
             tmp,
-            runtime,
+            _runtime: runtime,
             environment,
         })
     }

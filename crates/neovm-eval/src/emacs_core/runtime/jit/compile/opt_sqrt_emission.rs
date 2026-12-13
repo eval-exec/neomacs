@@ -16,8 +16,6 @@ use cranelift_codegen::ir::immediates::Ieee64;
 /// metadata, not a shared object, cache, runtime ABI or future recipe stand-in.
 #[derive(Clone, Copy)]
 pub(super) enum SqrtArgument {
-    Runtime(RuntimeValue),
-    FloatPayload(ClifValue),
     /// Actual root-verified tuple; Borrow resolves only under this Call exit.
     Carrier(NumericCarrier),
 }
@@ -131,20 +129,11 @@ pub(super) fn emit_call_payload(
     let valid = lowering::icmp_imm_p(ctx.fb, IntCC::NotEqual, valid, 0);
     lowering::emit_guard(ctx.fb, site, valid);
     let payload = match argument(ctx, local, inst.args[1])? {
-        SqrtArgument::Runtime((word, rep)) => {
-            lowering::stack_as_f64_or_promote(ctx.fb, site, &[word], &[rep], 0)
-        }
         SqrtArgument::Carrier(carrier) => {
             let carrier = numeric_carrier::resolve_operand(ctx.fb, site, carrier)?;
             // FIX payload is permitted to be dummy. Derive/promote exact word;
             // only normalized Float consumes its supplied F64 payload.
             numeric_carrier::ready_as_f64(ctx.fb, carrier)?
-        }
-        SqrtArgument::FloatPayload(payload) => {
-            if ctx.fb.func.dfg.value_type(payload) != types::F64 {
-                return Err(CompileError::UnsupportedOp("opt-sqrt:payload-type"));
-            }
-            payload
         }
     };
     // Strictly positive and finite first arm. Both signed zeros, NaNs, infinities,

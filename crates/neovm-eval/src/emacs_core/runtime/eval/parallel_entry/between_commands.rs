@@ -177,7 +177,7 @@ pub(crate) enum ParallelActivationState {
         obs_cert_skip_remaining: u32,
     },
     Active(BetweenCommandsActivation),
-    Refused(ActivationRefusal),
+    Refused(#[cfg_attr(not(test), allow(dead_code))] ActivationRefusal),
 }
 
 #[repr(u8)]
@@ -198,19 +198,6 @@ impl ParallelActivationTag {
             2 => Self::Active,
             3 => Self::Refused,
             _ => Self::Inactive,
-        }
-    }
-}
-
-impl ParallelActivationState {
-    #[cfg(test)]
-    #[inline]
-    pub(crate) fn tag(&self) -> ParallelActivationTag {
-        match self {
-            Self::Inactive => ParallelActivationTag::Inactive,
-            Self::PendingUpgrade { .. } => ParallelActivationTag::PendingUpgrade,
-            Self::Active(_) => ParallelActivationTag::Active,
-            Self::Refused(_) => ParallelActivationTag::Refused,
         }
     }
 }

@@ -1,15 +1,10 @@
 //! The sole concrete World keeper specialization of the lower collection era.
 use super::*;
 use neovm_value::tagged::gc::{self, RegistrationError};
-#[cfg(test)]
-use neovm_value::tagged::value::TaggedValue;
 
 pub type WorldEra<'heap> = gc::ParallelHeapEra<'heap, Baton>;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) type WorldProofEra<'heap> = neovm_value::test_support::authority::ProofEra<'heap, Baton>;
-#[cfg(test)]
-pub(crate) type WorldProofEraFinishFailure<'heap> =
-    neovm_value::test_support::authority::ProofEraFinishFailure<'heap, Baton>;
 
 /// Retain the original epoch and derive the original backing only at the
 /// lower admission's existing preparation boundary, after generation issuance.
@@ -35,11 +30,6 @@ pub(crate) fn prepare_keeper_backing(
 /// keeper and its retained-epoch adapter, so the two constructors stay upper
 /// as an extension trait on the moved type.
 pub(crate) trait ParallelHeapEraWorldExt<'heap>: Sized {
-    fn admit(
-        admission: gc::Gen1Admission<'heap>,
-        keeper: Baton,
-    ) -> Result<Self, gc::EraAdmissionFailure<'heap, Baton>>;
-
     fn admit_rooted(
         admission: gc::Gen1Admission<'heap>,
         keeper: Baton,
@@ -48,16 +38,6 @@ pub(crate) trait ParallelHeapEraWorldExt<'heap>: Sized {
 }
 
 impl<'heap> ParallelHeapEraWorldExt<'heap> for gc::ParallelHeapEra<'heap, Baton> {
-    #[cold]
-    fn admit(
-        admission: gc::Gen1Admission<'heap>,
-        keeper: Baton,
-    ) -> Result<Self, gc::EraAdmissionFailure<'heap, Baton>> {
-        // SAFETY: the static adapter derives the original keeper's retained
-        // epoch/backing, at the lower collector's unchanged preparation point.
-        unsafe { Self::admit_with(admission, keeper, prepare_keeper_backing) }
-    }
-
     #[cold]
     fn admit_rooted(
         admission: gc::Gen1Admission<'heap>,
@@ -81,12 +61,6 @@ pub(crate) trait WorldProofEraExt<'heap>: Sized {
         collector: gc::QuiescentCollector<'heap>,
         keeper: Baton,
         roots: gc::FrozenLegacyRoots,
-    ) -> Result<Self, gc::EraAdmissionFailure<'heap, Baton>>;
-    fn admit_rooted_with_weak_tables_for_test(
-        collector: gc::QuiescentCollector<'heap>,
-        keeper: Baton,
-        roots: gc::FrozenLegacyRoots,
-        tables: &[TaggedValue],
     ) -> Result<Self, gc::EraAdmissionFailure<'heap, Baton>>;
 }
 
@@ -122,25 +96,6 @@ impl<'heap> WorldProofEraExt<'heap>
                 collector,
                 keeper,
                 roots,
-                prepare_keeper_backing,
-            )
-        }
-    }
-    #[cold]
-    fn admit_rooted_with_weak_tables_for_test(
-        collector: gc::QuiescentCollector<'heap>,
-        keeper: Baton,
-        roots: gc::FrozenLegacyRoots,
-        tables: &[TaggedValue],
-    ) -> Result<Self, gc::EraAdmissionFailure<'heap, Baton>> {
-        // SAFETY: same original keeper; lower admission validates actual table
-        // catalog membership and exclusive stopped weak-table authority.
-        unsafe {
-            Self::admit_rooted_with_weak_tables_for_test_inner(
-                collector,
-                keeper,
-                roots,
-                tables,
                 prepare_keeper_backing,
             )
         }

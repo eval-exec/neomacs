@@ -97,6 +97,7 @@ pub(crate) enum CountedPollMode {
     StripMined255,
     /// Benchmark/gate control: no loop poll emitted (used to measure exact
     /// poll-on vs poll-off `Ir/iter` overhead).
+    #[cfg_attr(not(test), allow(dead_code))]
     Disabled,
 }
 
@@ -107,8 +108,10 @@ pub(crate) enum UncountedPollMode {
     Unrolled4,
     /// Production Tier-C / comparison baseline: plain `load+test poll_word` +
     /// `PreserveAll` every step.
+    #[allow(dead_code)] // Retained as Tier-C comparison baseline for loop_compiler.
     PerStep,
     /// Benchmark/gate control: bare unpolled loop.
+    #[cfg_attr(not(test), allow(dead_code))]
     Disabled,
 }
 
@@ -152,8 +155,6 @@ pub(crate) enum CountedAccOp {
     },
     /// `acc = acc + i`.
     AddIndex,
-    /// `acc = acc + delta`.
-    AddConst(ConstSource),
     /// Count-only loop returning a constant `Value` (e.g., `p4-const-string`).
     CountOnly { return_val: ConstSource },
 }
@@ -212,7 +213,6 @@ impl NmjitLoopPlan {
                 let op_min = match *op {
                     CountedAccOp::RemConst { modulus, .. } => modulus.min_constants_len(),
                     CountedAccOp::AddIndex => 0,
-                    CountedAccOp::AddConst(src) => src.min_constants_len(),
                     CountedAccOp::CountOnly { return_val } => return_val.min_constants_len(),
                 };
                 acc_init
@@ -294,7 +294,6 @@ pub(crate) struct CompiledLoopCode {
     nargs: usize,
     optional_nargs: usize,
     min_constants_len: usize,
-    is_cons_listlen: bool,
     has_cons_reads: bool,
     supports_mid_body_deopt: bool,
     inlines_sqrt: bool,
@@ -352,11 +351,6 @@ impl CompiledLoopCode {
     }
 
     #[inline]
-    pub(crate) fn is_cons_listlen(&self) -> bool {
-        self.is_cons_listlen
-    }
-
-    #[inline]
     pub(crate) fn has_cons_reads(&self) -> bool {
         self.has_cons_reads
     }
@@ -411,7 +405,6 @@ impl CompiledLoopCode {
         nargs: usize,
         optional_nargs: usize,
         min_constants_len: usize,
-        is_cons_listlen: bool,
         has_cons_reads: bool,
         supports_mid_body_deopt: bool,
         inlines_sqrt: bool,
@@ -432,7 +425,6 @@ impl CompiledLoopCode {
             nargs,
             optional_nargs,
             min_constants_len,
-            is_cons_listlen,
             has_cons_reads,
             supports_mid_body_deopt,
             inlines_sqrt,
@@ -479,6 +471,7 @@ impl CompiledLoopCode {
     /// Compile a [`NmjitLoopPlan`] with Cranelift `0.134.3` (`opt_level = speed`,
     /// `preserve_frame_pointers = true`, manual cold-only `UserStackMap`,
     /// `CallConv::PreserveAll` trampoline).
+    #[cfg(test)]
     pub(crate) fn compile(plan: &NmjitLoopPlan) -> Result<Self, ParallelCompileError> {
         Self::compile_with_order(plan, ConsReadOrder::MainPlain)
     }
@@ -626,7 +619,6 @@ impl CompiledLoopCode {
         // SAFETY: finalized signature matches `NmjitLoopEntry` verbatim.
         let entry = unsafe { FinalizedLoopEntry { code: code_ptr }.call };
 
-        let is_cons_listlen = matches!(plan, NmjitLoopPlan::UncountedConsListLen { .. });
         Ok(Self {
             entry,
             code_start,
@@ -634,8 +626,7 @@ impl CompiledLoopCode {
             nargs: plan.nargs(),
             optional_nargs: 0,
             min_constants_len: plan.min_constants_len(),
-            is_cons_listlen,
-            has_cons_reads: is_cons_listlen,
+            has_cons_reads: matches!(plan, NmjitLoopPlan::UncountedConsListLen { .. }),
             supports_mid_body_deopt: false,
             inlines_sqrt: false,
             has_polls: !safepoints.is_empty(),
@@ -772,7 +763,7 @@ fn emit_counted_fixnum_acc(
         CountedAccOp::CountOnly { .. } => {
             vec![DeoptValueLoc::SpillSlot(0), DeoptValueLoc::SpillSlot(1)]
         }
-        CountedAccOp::RemConst { .. } | CountedAccOp::AddIndex | CountedAccOp::AddConst(_) => {
+        CountedAccOp::RemConst { .. } | CountedAccOp::AddIndex => {
             vec![
                 DeoptValueLoc::SpillSlot(0),
                 DeoptValueLoc::SpillSlot(1),
@@ -936,10 +927,6 @@ fn emit_counted_fixnum_acc(
                 b.seal_block(spec_ok_blk);
             }
             b.def_var(v_op_param, m_val);
-        }
-        CountedAccOp::AddConst(delta) => {
-            let d_val = emit_load_const_fixnum(&mut b, consts_ptr, delta, cold_deopt_type);
-            b.def_var(v_op_param, d_val);
         }
         CountedAccOp::AddIndex | CountedAccOp::CountOnly { .. } => {
             let zero = b.ins().iconst(types::I64, 0);
@@ -1108,26 +1095,6 @@ fn emit_counted_fixnum_acc(
             b.seal_block(ok_blk);
             b.def_var(v_acc, next_acc);
         }
-        CountedAccOp::AddConst(_) => {
-            let delta = b.use_var(v_op_param);
-            let next_acc = b.ins().iadd(acc_cur, delta);
-            let hi = b.ins().icmp_imm_s(
-                IntCC::SignedGreaterThan,
-                next_acc,
-                TaggedValue::MOST_POSITIVE_FIXNUM,
-            );
-            let lo = b.ins().icmp_imm_s(
-                IntCC::SignedLessThan,
-                next_acc,
-                TaggedValue::MOST_NEGATIVE_FIXNUM,
-            );
-            let ovf = b.ins().bor(hi, lo);
-            let ok_blk = b.create_block();
-            b.ins().brif(ovf, cold_deopt_type, &[], ok_blk, &[]);
-            b.switch_to_block(ok_blk);
-            b.seal_block(ok_blk);
-            b.def_var(v_acc, next_acc);
-        }
         CountedAccOp::CountOnly { .. } => {}
     }
 
@@ -1230,7 +1197,7 @@ fn emit_counted_fixnum_acc(
             DeoptReason::InterruptOrClosing,
             &[n_tag_p, i_tag_p],
         ),
-        CountedAccOp::RemConst { .. } | CountedAccOp::AddIndex | CountedAccOp::AddConst(_) => {
+        CountedAccOp::RemConst { .. } | CountedAccOp::AddIndex => {
             let acc_p = b.use_var(v_acc);
             let acc_tag_p = emit_tag_fixnum(&mut b, acc_p);
             emit_deopt_return(
@@ -1257,7 +1224,7 @@ fn emit_counted_fixnum_acc(
             DeoptReason::ItuGuardInvalidated,
             &[n_tag_g, i_tag_g],
         ),
-        CountedAccOp::RemConst { .. } | CountedAccOp::AddIndex | CountedAccOp::AddConst(_) => {
+        CountedAccOp::RemConst { .. } | CountedAccOp::AddIndex => {
             let acc_g = b.use_var(v_acc);
             let acc_tag_g = emit_tag_fixnum(&mut b, acc_g);
             emit_deopt_return(

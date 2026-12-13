@@ -42,10 +42,6 @@ use neovm_value::value::*;
 use std::cell::Cell;
 use std::collections::HashMap;
 
-fn is_integer(value: &Value) -> bool {
-    value.is_fixnum()
-}
-
 fn is_valid_ccl_program(program: &Value, mode: SymbolMode) -> bool {
     if !program.is_vector() {
         return false;
@@ -138,6 +134,7 @@ impl CclRegistry {
         self.code_conversion_maps.get(&name).map(|(id, _)| *id)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     fn add_translation_hash(&mut self, entries: HashMap<i64, i64>) -> i64 {
         let id = self.translation_hashes.len() as i64;
         self.translation_hashes.push(entries);
@@ -319,6 +316,7 @@ pub fn collect_ccl_registry_gc_roots(handle: &CclRegistryHandle, roots: &mut Vec
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 /// Collect roots only when the installed registry belongs to the collecting heap.
 pub(crate) fn collect_ccl_gc_roots(roots: &mut Vec<Value>, heap_identity: usize) {
@@ -507,6 +505,7 @@ pub(super) fn program_words_by_symbol(symbol: SymId, mode: SymbolMode) -> Option
     program_words(id, mode)
 }
 
+#[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(super) fn install_translation_hash(entries: HashMap<i64, i64>) -> i64 {
     with_ccl_registry_mut(|registry| registry.add_translation_hash(entries))

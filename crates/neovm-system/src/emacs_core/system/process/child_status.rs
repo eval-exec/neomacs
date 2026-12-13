@@ -460,8 +460,6 @@ impl<'a> ObservedProcess<'a> {
     }
 }
 
-#[cfg(not(feature = "test-support"))]
-pub(crate) use neovm_eval::emacs_core::eval::data::process_state::UnrecordedStatusRead;
 #[cfg(feature = "test-support")]
 pub use neovm_eval::emacs_core::eval::data::process_state::UnrecordedStatusRead;
 

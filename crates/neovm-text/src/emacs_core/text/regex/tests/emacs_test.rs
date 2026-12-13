@@ -157,18 +157,6 @@ fn prefilter_none_for_leading_nonliteral() {
     }
 }
 
-/// Result counters from one fuzz stream.
-#[derive(Default, Clone, Copy)]
-struct PfFuzzCounts {
-    compiled: usize,
-    with_prefilter: usize,
-    /// Differential checks (a forward and a backward search each) on the
-    /// exhaustively compared cases: those with `prefilter.is_some()`, and every
-    /// case-folded case.  This is the number that matters for the soundness
-    /// gate — every one asserts optimized scan == skip-off.
-    pf_forward_cmp: usize,
-}
-
 /// The two-segment search must find exactly what the single-slice search
 /// finds over the same logical text. The accelerated candidate scan runs
 /// memchr (or a folded accept table) over each gap half; a seam that hid a

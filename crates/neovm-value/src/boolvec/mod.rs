@@ -52,18 +52,6 @@ pub(crate) fn make_bool_vector_from_slice(nbits: usize, words: &[u64]) -> Value 
     Value::make_bool_vector_from_slice(nbits, words)
 }
 
-/// A new bool-vector of `nbits` bits, all `init`.
-pub(crate) fn make_bool_vector_filled(nbits: usize, init: bool) -> Value {
-    let pattern = if init { u64::MAX } else { 0 };
-    let nwords = BoolVectorObj::words_for(nbits);
-    if nwords <= BoolVectorObj::INLINE_WORDS {
-        let words = [pattern; BoolVectorObj::INLINE_WORDS];
-        make_bool_vector_from_slice(nbits, &words[..nwords])
-    } else {
-        make_bool_vector_from_words(nbits, vec![pattern; nwords])
-    }
-}
-
 /// Checked backing extent in u64 words. Nonempty layouts have exactly the
 /// size and alignment of `words` u64 elements; empty storage never reaches
 /// the allocator. This witness retains no Lisp or mutator state and can be

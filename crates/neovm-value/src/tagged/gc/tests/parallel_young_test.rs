@@ -3,12 +3,14 @@
 use super::super::scan_contract::SingleMutatorWorld;
 use super::*;
 
+#[cfg(test)]
 struct TwoLogs<'a> {
     heap: HeapIdentity,
     ids: Vec<YoungRegistrationId>,
     legacy: &'a mut YoungBlockLog,
     peer: &'a mut YoungBlockLog,
 }
+#[cfg(test)]
 impl ParallelYoungLogs for TwoLogs<'_> {
     fn heap_identity(&self) -> HeapIdentity {
         self.heap
@@ -30,6 +32,7 @@ impl ParallelYoungLogs for TwoLogs<'_> {
     }
 }
 
+#[cfg(test)]
 fn carved_block(allocator: &mut ConsAllocator, log: &mut YoungBlockLog) -> ConsBlock {
     let mut block = ConsBlock::new();
     block.reserve_tail(8);

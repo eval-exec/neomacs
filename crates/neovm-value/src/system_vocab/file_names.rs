@@ -49,6 +49,7 @@ pub fn dostounix_filename_bytes(bytes: &mut [u8]) {
 ///
 /// Crate-visible byte twin of [`unixtodos_filename_units`]. Production spawn
 /// uses the UTF-16 form. This stays for a future `map_w32_filename` byte path.
+#[cfg(test)]
 pub(crate) fn unixtodos_filename_bytes(bytes: &mut [u8]) {
     normalize_filename_bytes(bytes, b'\\');
 }

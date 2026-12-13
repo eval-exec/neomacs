@@ -1555,6 +1555,7 @@ impl TaggedHeap {
     /// before releasing its storage; retained lists remain intact.
     /// Call only after a complete eager or deferred sweep, when mark bits are
     /// the authoritative live-cell set and no sweep cursor remains active.
+    #[cfg(test)]
     pub(super) fn release_empty_cons_blocks(&mut self) -> usize {
         assert!(
             !self.has_unfinished_concurrent_mark(),

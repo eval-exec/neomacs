@@ -479,7 +479,7 @@ pub(super) fn take_recent_dirty() -> Option<[u64; 4]> {
         .ok()
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub(super) fn recent_scratch_dirty() -> bool {
     STATE.with(|slot| slot.recent_dirty.iter().any(|mask| mask.get() != 0))
 }

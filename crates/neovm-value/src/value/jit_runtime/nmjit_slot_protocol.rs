@@ -48,6 +48,7 @@ impl NmjitLoopSlot {
         Self { slot, meta }
     }
 
+    #[allow(dead_code)] // Used when #[path]-included by crates/neovm-core/tests/nmjit-publication-loom.
     pub fn new() -> Self {
         Self {
             slot: AtomicU64::new(0),

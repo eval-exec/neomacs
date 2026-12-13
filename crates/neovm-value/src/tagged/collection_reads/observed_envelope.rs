@@ -478,7 +478,7 @@ impl ObservedEnvelope {
         self.full
     }
 
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(test)]
     pub(super) fn geometry_rebuilds_for_test(&self) -> usize {
         self.geometry_rebuilds
     }

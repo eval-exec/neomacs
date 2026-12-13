@@ -1597,6 +1597,7 @@ impl Context {
         }
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     #[doc(hidden)]
     #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
     pub(crate) fn redisplay_buffer_signature(
@@ -1630,6 +1631,7 @@ impl Context {
     }
 
     /// Perform a full mark-and-sweep garbage collection.
+    #[cfg(any(test, feature = "test-support"))]
     #[tracing::instrument(level = "debug", skip(self))]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn gc_collect(&mut self) {
@@ -3994,6 +3996,7 @@ impl Context {
     ///
     /// Lock-free fast path (#18052 F7): reads one atomic word mirrored onto
     /// `QuitRequest` / `Control`, never taking the `Control` mutex.
+    #[cfg(test)]
     #[inline]
     pub(crate) fn keyboard_quit_deferred_to_main(&self) -> bool {
         if self.quit_requested.is_non_main_owner() {

@@ -8625,6 +8625,7 @@ struct PikeOutcome {
 
 /// Anchored leftmost-greedy match of an eligible pattern starting exactly at
 /// `pos`.  Byte-exact with `re_match_internal` for `pike_eligible` patterns.
+#[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn pike_match(
     pattern: &CompiledPattern,
@@ -12548,6 +12549,7 @@ pub(crate) fn re_search_segments_with_quit(
 ///
 /// The shared matcher keeps the same budget, Pike fallback and fail-stack
 /// overflow behavior as a contiguous match.
+#[cfg(test)]
 pub(crate) fn re_match_segments(
     pattern: &CompiledPattern,
     left: &[u8],

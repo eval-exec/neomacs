@@ -333,14 +333,6 @@ impl<'a> LayoutOverlays<'a> {
             }
         }
     }
-    pub(crate) fn sort_overlay_ids_by_priority_desc(self, overlay_ids: &mut [Value]) {
-        match self {
-            Self::Snapshot(list) => {
-                OverlayRead::sort_overlay_ids_by_priority_desc(list, overlay_ids)
-            }
-            Self::Live(live) => OverlayRead::sort_overlay_ids_by_priority_desc(live, overlay_ids),
-        }
-    }
     pub(crate) fn sort_overlay_ids_by_priority_desc_with(
         self,
         overlay_ids: &mut [Value],
@@ -1894,6 +1886,7 @@ pub(crate) fn valid_static_composition_in_string(
 /// collapsed by `buffer-display-table`, a valid static `composition` property,
 /// an automatic composition span, `invisible`, or a replacing `display`
 /// property/overlay).
+#[cfg(test)]
 pub(crate) fn newline_at_charpos_breaks_row<B: LayoutBufferView + ?Sized>(
     buffer: &B,
     newline_charpos: CharPos0,
@@ -2025,6 +2018,7 @@ impl TtyGlyphlessCharDisplay {
 }
 
 /// Resolve the active terminal character mapping for one buffer character.
+#[cfg(test)]
 pub(crate) fn buffer_glyphless_char_display<B: LayoutBufferView + ?Sized>(
     buffer: &B,
     character: neovm_core::emacs_core::emacs_char::EmacsChar,

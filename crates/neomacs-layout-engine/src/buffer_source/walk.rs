@@ -121,27 +121,6 @@ fn apply_produced_step_to_render_progress<
 }
 
 impl<'request, B: LayoutBufferView> BufferSourceWalk<'request, B> {
-    /// Walk with no window context. The redisplay path uses
-    /// [`new_for_window`](Self::new_for_window) so overlay `window` properties
-    /// are honored, so only focused tests seat a walk this way.
-    #[cfg(test)]
-    pub(crate) fn new(
-        buffer_id: BufferId,
-        buffer: &'request B,
-        start_charpos: i64,
-        text_start_byte: usize,
-    ) -> Self {
-        Self::new_for_window(
-            buffer_id,
-            buffer,
-            None,
-            start_charpos,
-            text_start_byte,
-            crate::string_property_snapshot::StringSourceRootScope::CallbackFree,
-            LispStringInvisibility::capture_without_callbacks(buffer),
-        )
-    }
-
     pub(crate) fn new_for_window(
         buffer_id: BufferId,
         buffer: &'request B,

@@ -167,6 +167,7 @@ impl DisplayPointRow {
         Self::freeze_placement(row, y, base, points)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn from_placement(
         row: i64,
@@ -457,6 +458,7 @@ impl DisplayPointRow {
         marker
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     #[inline]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn shares_cells_with(&self, other: &Self) -> bool {

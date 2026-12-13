@@ -43,11 +43,10 @@ pub(crate) struct ProtoHandle {
     pub(crate) state_word: Arc<AtomicU8>,
     /// World overflow generation Acquire-sampled before watch publication.
     pub(crate) overflow_gen: u64,
-    /// Untagged cons cell addresses watched by this prototype.
-    pub(crate) watched_addrs: Vec<usize>,
 }
 
 /// Snapshot of sink activity counters (for tests and diagnostics).
+#[cfg(any(test, feature = "test-support"))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct WorldItuSinkStats {
     pub cons_invalidations: u64,
@@ -189,12 +188,14 @@ impl WorldItuWriteState {
     }
 
     /// Current World overflow generation (`Acquire`).
+    #[cfg(test)]
     #[inline]
     pub(crate) fn overflow_gen(&self) -> u64 {
         self.overflow_gen.load(Ordering::Acquire)
     }
 
     /// Total number of prototype cons invalidations triggered by this World's sink.
+    #[cfg(any(test, feature = "test-support"))]
     #[inline]
     pub(crate) fn cons_invalidations(&self) -> u64 {
         self.cons_invalidations.load(Ordering::Acquire)
@@ -247,7 +248,6 @@ impl WorldItuWriteState {
             id,
             state_word,
             overflow_gen,
-            watched_addrs: deduped,
         }
     }
 
@@ -272,6 +272,7 @@ impl WorldItuWriteState {
     }
 
     /// Remove every registered watch and republish an empty watch snapshot.
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn clear_all_watches(&self) {
         let mut reg = self
             .registry
@@ -282,13 +283,8 @@ impl WorldItuWriteState {
         self.publish_snapshot_locked(&mut reg);
     }
 
-    /// Whether zero watches are currently registered in this World.
-    pub(crate) fn has_no_watches(&self) -> bool {
-        self.cons_bloom.load(Ordering::Acquire) == 0
-            && self.active_snapshot.load(Ordering::Acquire).is_null()
-    }
-
     /// Snapshot of sink observability counters.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn stats_snapshot(&self) -> WorldItuSinkStats {
         WorldItuSinkStats {
             cons_invalidations: self.cons_invalidations.load(Ordering::Acquire),

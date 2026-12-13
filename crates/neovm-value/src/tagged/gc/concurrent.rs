@@ -1430,43 +1430,6 @@ impl TaggedHeap {
         // the non-yielding closure; this view cannot introduce Lisp children.
         Some(update(unsafe { &mut (*ptr).payload.native }))
     }
-
-    /// Condition-variable counterpart of `with_thread_payload_mut`. In
-    /// particular, replacing the mutex child is covered by the pre-store scan.
-    ///
-    /// # Safety
-    /// `value` must remain rooted and live throughout this call. The caller
-    /// holds this World's serial authority; no alias reads or mutates the
-    /// payload until the closure returns. The closure must not reach a safe
-    /// point, run Lisp, yield, or retain any payload reference.
-    pub(crate) unsafe fn with_condvar_payload_mut<R>(
-        &mut self,
-        value: TaggedValue,
-        update: impl FnOnce(&mut crate::heap_types::threading::CondVarPayload) -> R,
-    ) -> Option<R> {
-        if !value.is_veclike() {
-            return None;
-        }
-        let raw = (value.bits() & !crate::tagged::value::TAG_MASK) as usize;
-        let _guard = crate::tagged::mutate::HeapMutClosureGuard::enter_object(raw);
-        if value.veclike_type()? != VecLikeType::CondVar {
-            return None;
-        }
-        let ptr = value.gc_veclike_ptr()? as *mut CondVarObj;
-        // SAFETY: the rooted live value has the CondVar tag; serial authority
-        // excludes writers and the concurrent worker defers this payload.
-        if unsafe { (*ptr).payload.id.heap_identity() } != self.heap_identity() {
-            return None;
-        }
-        self.record_threading_payload_write(value);
-        // SAFETY: preimage enumeration has ended; exclusive payload access is
-        // retained by the caller until this non-yielding closure returns.
-        let object = unsafe { &mut *ptr };
-        let before = object.owned_bytes();
-        let result = update(&mut object.payload);
-        self.note_allocation_bytes(object.owned_bytes().saturating_sub(before));
-        Some(result)
-    }
 }
 
 #[cfg(test)]

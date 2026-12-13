@@ -445,7 +445,6 @@ enum YoungLoanRetentionOwner {
 
 #[derive(Clone, Copy, Debug)]
 enum YoungLoanRetentionGeneration {
-    Gen0,
     Gen1,
 }
 

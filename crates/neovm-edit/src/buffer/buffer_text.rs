@@ -12,7 +12,9 @@ use std::rc::{Rc, Weak};
 
 use neovm_value::value::Value;
 
-use super::buffer::{Buffer, BufferId, InsertionType};
+#[cfg(any(test, feature = "test-support"))]
+use super::buffer::Buffer;
+use super::buffer::{BufferId, InsertionType};
 
 /// A prepared interval table belongs to the calling Lisp mutator. Scratch
 /// roots keep new plists alive through undo allocation until publication.
@@ -62,9 +64,11 @@ use super::text::{
 #[cfg(test)]
 use super::text::{GapDebugLayout, TextBackendDebugLayout};
 use super::text_index::TextLineIndex;
+#[cfg(any(test, feature = "test-support"))]
+use super::text_props::PropertyInterval;
 use super::text_props::{
-    BorrowedIntervalPlist, PointPropertyRead, PropertyInterval, SyntaxNeutralPlists,
-    SyntaxPropertyRunEnd, SyntaxScanPlists, TextPropertyTable,
+    BorrowedIntervalPlist, PointPropertyRead, SyntaxNeutralPlists, SyntaxPropertyRunEnd,
+    SyntaxScanPlists, TextPropertyTable,
 };
 
 #[cfg(not(any(test, feature = "test-support")))]
@@ -1422,12 +1426,14 @@ impl BufferText {
         self.storage.borrow().backend.contiguous_window_at(pos)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn text_emacs_byte_range(&self, range: EmacsByteRange) -> String {
         #[cfg(test)]
         TEXT_BYTES_COPIED.with(|count| count.set(count.get() + range.len().get()));
         self.storage.borrow().backend.text_emacs_byte_range(range)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn full_text_string(&self) -> String {
         self.text_emacs_byte_range(EmacsByteRange::from_start_len(
             EmacsBytePos::ZERO,
@@ -2809,17 +2815,6 @@ impl BufferText {
             .range_has_any_property_named_in_char_range(range, names)
     }
 
-    pub(crate) fn text_props_range_has_any_interval_in_emacs_byte_range(
-        &self,
-        byte_range: EmacsByteRange,
-    ) -> bool {
-        let range = self.byte_range_to_char_range(byte_range);
-        self.storage
-            .borrow()
-            .text_props
-            .range_has_any_interval_in_char_range(range)
-    }
-
     #[cfg(feature = "test-support")]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn text_props_remove_property_in_emacs_byte_range(
@@ -3155,6 +3150,7 @@ impl BufferText {
         self.storage.borrow().text_props.slice_char_range(range)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn text_props_intervals_snapshot(&self) -> Vec<PropertyInterval> {
         self.storage.borrow().text_props.intervals_snapshot()
     }

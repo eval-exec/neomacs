@@ -4934,6 +4934,7 @@ impl ProcessManager {
     }
 
     /// Get process status for both live and stale process handles.
+    #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn process_status_any(&self, id: ProcessId) -> Option<&Value> {
         self.processes
@@ -6619,6 +6620,7 @@ mod process_wait_backend_tests;
 /// `CancelIoEx` returns before the kernel has finished writing the overlapped
 /// block. `wait` is `GetOverlappedResult(..., TRUE)`. It runs while `posted`
 /// is still set, and `posted` is cleared only after `wait` returns.
+#[cfg(any(windows, test))]
 fn finish_cancelled_serial_read(posted: &mut bool, wait: impl FnOnce(&bool)) {
     if !*posted {
         return;

@@ -831,28 +831,6 @@ impl TaggedHeap {
         false
     }
 
-    /// True if `value` is a YOUNG heap object: a real heap allocation that is
-    /// neither mapped (dump) nor tenured (old gen) — i.e. it participates in the
-    /// normal clear/mark/sweep each cycle. Heap cons cells are always young
-    /// (header-less, cannot be tenured).
-    pub(super) fn is_heap_young(&self, value: TaggedValue) -> bool {
-        if !value.is_heap_object() || self.owner_is_mapped(value) {
-            return false;
-        }
-        if value.is_cons() {
-            return true; // heap cons: header-less, cannot be tenured
-        }
-        // Non-cons: young iff heap-OWNED and not tenured. Static/untracked
-        // objects (e.g. Subrs) are permanently live, never young.
-        match Self::value_heap_addr(value) {
-            Some(addr) => {
-                self.owns_heap_value_object(value, addr)
-                    && !unsafe { (*(addr as *const GcHeader)).tenured }
-            }
-            None => false,
-        }
-    }
-
     /// True if `value` is a tenured (old-gen) heap non-cons object.
     ///
     /// Gates on OWNERSHIP first, so the page-span oracle must keep answering

@@ -141,6 +141,7 @@ impl ConsBlock {
     /// atomically (relaxed) so a future concurrent GC thread can set them while
     /// the mutator allocate-blacks / reads them without a data race; on x86 a
     /// relaxed atomic load/store is a plain mov, so this is free single-threaded.
+    #[cfg(test)]
     #[inline]
     pub(super) fn mark_word(&self, word_index: usize) -> &AtomicUsize {
         self.trailer().mark_word(word_index)
@@ -331,6 +332,7 @@ impl ConsBlock {
 
     /// Sweep: thread reclaimed cells into this block's intrusive free list and
     /// return the number of live cells in this block.
+    #[cfg(test)]
     pub(super) fn sweep(&mut self, free_list: &mut *mut ConsCell) -> usize {
         clear_cons_observed_dead(
             self.base_addr(),

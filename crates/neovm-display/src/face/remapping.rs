@@ -1,5 +1,9 @@
-use super::{Face, FaceTable, Value, ValueKind, face_symbol_value, normalized_face_name_value};
-use std::collections::{HashMap, HashSet};
+#[cfg(test)]
+use super::FaceTable;
+use super::{Face, Value, ValueKind, face_symbol_value, normalized_face_name_value};
+use std::collections::HashMap;
+#[cfg(test)]
+use std::collections::HashSet;
 
 // ---------------------------------------------------------------------------
 // Face remapping (face-remapping-alist support)
@@ -12,6 +16,7 @@ use std::collections::{HashMap, HashSet};
 /// - `(FACE . (:attr val ...))`   -> `[RemapAttrs(face)]`
 /// - `(FACE . (a b (:k v) ...))`  -> mixed list of face names & attr plists
 #[derive(Clone, Debug)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) enum FaceRemapEntry {
     /// Remap to another named face.
     RemapFace(Value),
@@ -44,11 +49,6 @@ impl FaceRemapping {
         self.map.is_empty() && self.raw.is_empty()
     }
 
-    /// Insert a remapping for the given face name.
-    pub fn insert(&mut self, face_name: Value, entries: Vec<FaceRemapEntry>) {
-        self.map.insert(face_name, entries);
-    }
-
     /// Look up the remapping entries for a face name.
     pub fn get(&self, face_name: &str) -> Option<&[FaceRemapEntry]> {
         self.map
@@ -67,6 +67,7 @@ impl FaceRemapping {
     /// - A symbol (face name)
     /// - A plist `(:attr val ...)`
     /// - A list of specs `(face1 face2 (:attr val ...) ...)`
+    #[cfg(test)]
     pub fn from_lisp(value: &Value) -> Self {
         Self::from_lisp_with_colors(value, &neomacs_display_protocol::PlatformColorMap::empty())
     }
@@ -190,30 +191,20 @@ impl FaceRemapping {
     }
 }
 
-/// Named queries resolve inheritance and start with the default face.
-/// Text-face layers contribute only specified attributes to their caller's
-/// existing base. Both modes share remapping precedence and recursion.
-#[derive(Clone, Copy)]
-enum RemappingBase {
-    DefaultAndInherited,
-    SpecifiedOnly,
-}
-
 /// Stage-4 W5/E13 upper extension trait over the eval-owned type.
+#[cfg(test)]
 #[doc(hidden)]
 pub trait FaceTableRemappingExt {
     fn resolve_with_remapping(&self, name: &str, remapping: &FaceRemapping) -> Face;
-
-    fn merge_faces_with_remapping(&self, face_names: &[&str], remapping: &FaceRemapping) -> Face;
 }
 
+#[cfg(test)]
 fn resolve_remapped(
     table: &FaceTable,
     name: &str,
     remapping: &FaceRemapping,
     seen: &mut HashSet<Value>,
     depth: usize,
-    base: RemappingBase,
 ) -> Face {
     if depth > 20 {
         return Face::new(name);
@@ -223,10 +214,7 @@ fn resolve_remapped(
         && let Some(entries) = remapping.get(name)
     {
         seen.insert(key);
-        let mut result = match base {
-            RemappingBase::DefaultAndInherited => table.resolve("default"),
-            RemappingBase::SpecifiedOnly => Face::new(name),
-        };
+        let mut result = table.resolve("default");
         // GNU xfaces.c merge_face_ref merges the tail first: the first
         // entry wins, and a trailing self-reference supplies the original
         // definition without overwriting higher-priority relative heights.
@@ -236,7 +224,7 @@ fn resolve_remapped(
                     let Some(target_name) = target.as_bare_symbol_name() else {
                         continue;
                     };
-                    resolve_remapped(table, target_name, remapping, seen, depth + 1, base)
+                    resolve_remapped(table, target_name, remapping, seen, depth + 1)
                 }
                 FaceRemapEntry::RemapAttrs(attrs) => attrs.clone(),
             };
@@ -245,47 +233,14 @@ fn resolve_remapped(
         seen.remove(&key);
         return result;
     }
-    match base {
-        RemappingBase::DefaultAndInherited => table.resolve_depth(name, 0),
-        RemappingBase::SpecifiedOnly => table
-            .faces
-            .map
-            .get(&key)
-            .cloned()
-            .unwrap_or_else(|| Face::new(name)),
-    }
+    table.resolve_depth(name, 0)
 }
 
+#[cfg(test)]
 impl FaceTableRemappingExt for FaceTable {
     /// Resolve a named face with GNU's highest-priority-first remapping list.
     fn resolve_with_remapping(&self, name: &str, remapping: &FaceRemapping) -> Face {
-        resolve_remapped(
-            self,
-            name,
-            remapping,
-            &mut HashSet::new(),
-            0,
-            RemappingBase::DefaultAndInherited,
-        )
-    }
-
-    /// Overlay named text faces on the remapped default face. The caller's
-    /// text-face order is preserved; each individual remapping uses GNU's
-    /// highest-priority-first order.
-    fn merge_faces_with_remapping(&self, face_names: &[&str], remapping: &FaceRemapping) -> Face {
-        let mut result = self.resolve_with_remapping("default", remapping);
-        for name in face_names {
-            let resolved = resolve_remapped(
-                self,
-                name,
-                remapping,
-                &mut HashSet::new(),
-                0,
-                RemappingBase::SpecifiedOnly,
-            );
-            result = result.merge(&resolved);
-        }
-        result
+        resolve_remapped(self, name, remapping, &mut HashSet::new(), 0)
     }
 }
 

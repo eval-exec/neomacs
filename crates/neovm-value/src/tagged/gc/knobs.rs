@@ -225,7 +225,7 @@ pub(crate) fn with_concurrent_claims_for_test<R>(on: bool, f: impl FnOnce() -> R
 
 /// Test hook: the census mode heaps created on this thread use (`None`
 /// restores the environment's).
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub(crate) fn set_census_mode_for_test(mode: Option<CensusMode>) {
     CENSUS_OVERRIDE.with(|c| c.set(mode));
 }

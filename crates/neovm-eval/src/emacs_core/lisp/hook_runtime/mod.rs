@@ -446,6 +446,7 @@ pub(crate) fn call_safe_hook_callable<R: HookRuntime>(
     }
 }
 
+#[cfg(test)]
 pub(crate) fn run_hook_value_until_success<R: HookRuntime>(
     runtime: &mut R,
     hook_sym: SymId,
@@ -564,31 +565,6 @@ fn run_hook_value_until_failure_authorized<R: HookRuntime>(
         }
         Ok(Value::T)
     })
-}
-
-pub(crate) fn run_hook_value_wrapped<R: HookRuntime>(
-    runtime: &mut R,
-    hook_sym: SymId,
-    hook_value: Value,
-    wrapper: Value,
-    wrapped_args: &[Value],
-    inherit_global: bool,
-) -> EvalResult {
-    with_hook_walk(
-        runtime,
-        || Ok(Value::NIL),
-        |runtime, authorization| {
-            run_hook_value_wrapped_authorized(
-                runtime,
-                hook_sym,
-                hook_value,
-                wrapper,
-                wrapped_args,
-                inherit_global,
-                authorization,
-            )
-        },
-    )
 }
 
 fn run_hook_value_wrapped_authorized<R: HookRuntime>(

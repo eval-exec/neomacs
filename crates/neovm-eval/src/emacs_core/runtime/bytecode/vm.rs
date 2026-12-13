@@ -3912,6 +3912,7 @@ impl<'a> Vm<'a> {
     }
 
     /// Set the current depth and max_depth (inherited from the Context).
+    #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn set_depth(&mut self, depth: usize, max_depth: usize) {
         self.ctx.depth = depth;

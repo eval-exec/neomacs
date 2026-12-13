@@ -2120,6 +2120,7 @@ impl CharsetRegistry {
     /// Emacs character code and the number of bytes consumed, or `None` when
     /// there are too few bytes or the code point is not assigned in the
     /// charset (the caller then falls back to an eight-bit raw byte).
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn decode_char_from_bytes(&self, name: SymId, bytes: &[u8]) -> Option<(i64, usize)> {
         let dimension = self
             .charsets
@@ -2210,6 +2211,7 @@ pub fn reset_charset_registry() {
 /// and also marks `charset_table[i].attributes` in `mark_charset`.  Neomacs's
 /// Rust-side charset registry stores the plist values directly, so those Lisp
 /// values must be surfaced explicitly as GC roots.
+#[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn collect_charset_gc_roots(roots: &mut Vec<Value>, heap_identity: usize) {
     let handle = current_charset_registry_handle();
@@ -2523,6 +2525,7 @@ pub(crate) fn charset_encode_char_bytes(charset: SymId, ch: i64) -> Option<Vec<u
 /// Decode the next character of `bytes` in `charset`, returning the Emacs
 /// character code and how many bytes were consumed, or `None` when the leading
 /// bytes are not an assigned code point of the charset.
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn charset_decode_char_from_bytes(charset: SymId, bytes: &[u8]) -> Option<(i64, usize)> {
     CHARSET_REGISTRY.with(|slot| slot.borrow().decode_char_from_bytes(charset, bytes))
 }
@@ -2708,6 +2711,7 @@ struct FastCharsetDecode {
 
 impl CharsetDecoder {
     /// How many bytes one character of this charset occupies.
+    #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn dimension(&self) -> usize {
         self.dimension

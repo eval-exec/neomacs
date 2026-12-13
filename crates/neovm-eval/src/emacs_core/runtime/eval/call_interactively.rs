@@ -641,29 +641,3 @@ pub(crate) fn install_call_interactively_hooks(
         hooks,
     )
 }
-
-/// The installed table, if core has run one of the two pinned install seams.
-pub(crate) fn call_interactively_hooks() -> Option<&'static CallInteractivelyHooks> {
-    CALL_INTERACTIVELY_HOOKS.get()
-}
-
-/// Acquire `call-interactively` arguments through the installed core body.
-///
-/// The missing-table refusal is a typed error, not a default: this path is
-/// unreachable after construction (`Context::new_inner` and
-/// `Context::from_dump` install the table before any form can evaluate), so
-/// reaching it means the construction path itself is broken.
-pub(crate) fn resolve_call_interactively_target_and_args(
-    eval: &mut Context,
-    plan: &mut CallInteractivelyPlan,
-) -> Result<(Value, Vec<Value>), Flow> {
-    let Some(hooks) = call_interactively_hooks() else {
-        return Err(signal(
-            "error",
-            vec![Value::string(
-                "call-interactively argument acquisition is not installed",
-            )],
-        ));
-    };
-    (hooks.resolve())(eval, plan)
-}

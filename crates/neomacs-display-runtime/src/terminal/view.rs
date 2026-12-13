@@ -399,26 +399,6 @@ impl TerminalView {
         self.last_content.as_ref()
     }
 
-    /// Extract text from a region of the terminal.
-    pub fn get_text(
-        &self,
-        start_row: usize,
-        start_col: usize,
-        end_row: usize,
-        end_col: usize,
-    ) -> String {
-        let term = self.term.lock();
-        super::content::extract_text(&*term, start_row, start_col, end_row, end_col)
-    }
-
-    /// Get all visible text.
-    pub fn get_visible_text(&self) -> String {
-        let term = self.term.lock();
-        let cols = term.columns();
-        let rows = term.screen_lines();
-        super::content::extract_text(&*term, 0, 0, rows.saturating_sub(1), cols.saturating_sub(1))
-    }
-
     /// Terminate and reap the PTY child, close all master handles, and join
     /// the reader thread. Safe to call repeatedly.
     pub fn shutdown(&mut self) -> Result<(), TerminalShutdownError> {
@@ -478,15 +458,6 @@ impl TerminalManager {
         let mut ids: Vec<_> = self.terminals.keys().copied().collect();
         ids.sort_unstable_by_key(|id| id.get());
         ids
-    }
-
-    /// Number of active terminals.
-    pub fn len(&self) -> usize {
-        self.terminals.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.terminals.is_empty()
     }
 }
 

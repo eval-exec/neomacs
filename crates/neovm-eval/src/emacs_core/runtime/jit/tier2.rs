@@ -236,6 +236,7 @@ impl BuildScope {
     /// The scope of a compile of `source` as `tier`: a T1 compile under
     /// `NEOVM_JIT_TIER2` builds a profiling leaf, an upgrade an upgraded
     /// one, anything else an unprofiled one.
+    #[cfg(test)]
     #[doc(hidden)]
     pub fn enter(tier: CompileTier, source: &super::Runtime) -> Self {
         Self::enter_for(tier, source, 0, false)

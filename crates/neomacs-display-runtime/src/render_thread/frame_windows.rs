@@ -266,6 +266,8 @@ impl NativeResizeTracker {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum NativeMovePolicy {
     AlwaysDispatch,
+    /// Constructed on macOS (`host_default`) and in cross-platform unit tests.
+    #[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
     SuppressProgrammatic,
 }
 

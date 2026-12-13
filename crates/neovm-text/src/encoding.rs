@@ -1665,6 +1665,7 @@ impl<'a> CodingSourceBytes<'a> {
         }
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     #[inline]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn len(&self) -> usize {
@@ -1782,11 +1783,13 @@ pub(crate) fn glyphless_char_display(c: char) -> String {
 
 use neovm_value::error::{EvalResult, signal};
 
+#[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 fn known_coding_system(name: &str) -> bool {
     crate::emacs_core::coding::is_builtin_coding_system(name)
 }
 
+#[cfg(any(test, feature = "test-support"))]
 fn validate_coding_system(
     name: &str,
     arg: Value,
@@ -1803,6 +1806,7 @@ fn coding_string_nocopy(args: &[Value]) -> bool {
     args.get(2).is_some_and(|value| value.is_truthy())
 }
 
+#[cfg(any(test, feature = "test-support"))]
 fn coding_string_trivial_ascii_nocopy(bytes: &[u8], coding: &str, encode: bool) -> bool {
     if !bytes.is_ascii() {
         return false;
@@ -5261,6 +5265,7 @@ fn decode_via_iso2022(
 }
 
 /// Charset annotations for the context-free fallback codecs.
+#[cfg(any(test, feature = "test-support"))]
 fn fallback_charset_property_runs(decoded: &str, coding: &str) -> Vec<StringTextPropertyRun> {
     let charset = match SingleByteCharset::for_coding_system(coding) {
         Some(single_byte) => Some((single_byte.source_charset_name(), true)),
@@ -8567,6 +8572,7 @@ pub(crate) fn builtin_encode_coding_string(args: Vec<Value>) -> EvalResult {
     )
 }
 
+#[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn builtin_encode_coding_string_with_known(
     args: Vec<Value>,
@@ -8577,6 +8583,7 @@ pub(crate) fn builtin_encode_coding_string_with_known(
     builtin_encode_coding_string_with_known_and_default(args, known, eol_conversion, mode, None)
 }
 
+#[cfg(any(test, feature = "test-support"))]
 fn builtin_encode_coding_string_with_known_and_default(
     args: Vec<Value>,
     known: impl FnOnce(&str) -> bool,
@@ -8642,6 +8649,7 @@ pub(crate) fn builtin_decode_coding_string(args: Vec<Value>) -> EvalResult {
     )
 }
 
+#[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn builtin_decode_coding_string_with_known(
     args: Vec<Value>,

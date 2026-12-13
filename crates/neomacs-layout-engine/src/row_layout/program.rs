@@ -455,6 +455,7 @@ mod continuation;
 impl RowProgram {
     /// The iterator must be bounded at acquisition, before it allocates an
     /// item. These limits additionally bound everything retained in the job.
+    #[cfg(test)]
     pub(crate) fn capture(
         geometry: RowProgramGeometry,
         items: impl IntoIterator<Item = DisplayItem>,
@@ -476,20 +477,6 @@ impl RowProgram {
             DisplayItemKind::Stretch(_) | DisplayItemKind::RowBreak(_) => true,
             _ => false,
         })
-    }
-
-    #[cfg(test)]
-    pub(crate) fn capture_deferred(
-        geometry: RowProgramGeometry,
-        items: Vec<DisplayItem>,
-        faces: Vec<DisplayRowFace>,
-        fonts: std::sync::Arc<super::font_measurement::FontMeasurementSnapshot>,
-        limits: RowProgramLimits,
-    ) -> Result<Self, RowProgramError> {
-        if !Self::supports_deferred_text(&items) {
-            return Err(RowProgramError::Unsupported);
-        }
-        Self::capture_inner(geometry, items, faces, None, Some(fonts), limits, false)
     }
 
     pub(crate) fn capture_fragment(

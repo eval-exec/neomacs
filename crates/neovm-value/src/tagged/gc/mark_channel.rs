@@ -164,6 +164,7 @@ impl MarkExitSlot {
     /// # Safety
     /// No real concurrent marker may be using this slot (serial synthetic
     /// fixture only).
+    #[cfg(test)]
     #[cfg(any(test, feature = "test-support", trybuild))]
     #[doc(hidden)]
     pub(super) unsafe fn clear_for_test(&mut self) {

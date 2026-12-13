@@ -53,7 +53,7 @@ impl KmacroHooks {
     }
 
     /// `(call-last-kbd-macro &optional REPEAT LOOPFUNC)`.
-    pub(crate) fn call_last(&self) -> KmacroCommand {
+    pub fn call_last(&self) -> KmacroCommand {
         self.call_last
     }
 

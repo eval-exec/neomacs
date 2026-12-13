@@ -351,6 +351,7 @@ impl ThreadManager {
             .map(|thread| thread.children().function())
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn thread_name(&self, native: u64) -> Option<ThreadName> {
         self.get_thread(native)

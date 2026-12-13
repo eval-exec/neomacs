@@ -88,8 +88,16 @@ pub(crate) enum RemoveWatchSemantics {
     /// inotify: rm-watch returns t for any well-shaped descriptor.
     Inotify,
     /// kqueue: a removed descriptor makes the next rm-watch signal.
+    #[cfg_attr(
+        not(any(test, feature = "test-support", target_os = "macos")),
+        allow(dead_code)
+    )]
     Kqueue,
     /// w32notify: success is nil; an absent watch signals.
+    #[cfg_attr(
+        not(any(test, feature = "test-support", target_os = "windows")),
+        allow(dead_code)
+    )]
     W32Notify,
 }
 

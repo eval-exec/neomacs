@@ -639,7 +639,7 @@ fn builtin_search_literal_in_context(
     )
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub(crate) fn builtin_search_literal_in_context_with_step_hook(
     eval: &mut super::eval::Context,
     kind: LiteralSearchKind,
@@ -875,81 +875,6 @@ fn builtin_search_literal_multi_step(
         regs.publish_buffer_into(buf, &mut eval.match_data);
     }
     buffer_byte_to_char_result_in_manager(&eval.edit.buffers, current_id, end)
-}
-
-pub(crate) fn builtin_search_forward_with_state_with_symbols(
-    case_fold: bool,
-    buffers: &mut neovm_edit::buffer::BufferManager,
-    mut match_data: Option<&mut Option<super::regex::MatchData>>,
-    args: &[Value],
-    mode: SymbolMode,
-) -> EvalResult {
-    expect_args_range("search-forward", args, 1, 4)?;
-    let pattern = expect_lisp_string(&args[0])?;
-    let (current_id, opts, start_pt, start_char) =
-        current_search_context_in_manager(buffers, args, SearchKind::ForwardLiteral)?;
-    if opts.steps == 0 {
-        commit_zero_count_search(buffers, current_id, start_pt, match_data);
-        return Ok(Value::fixnum(start_char));
-    }
-
-    let mut regs = super::regex::SearchRegisters::default();
-    let mut last_pos = None;
-    for _ in 0..opts.steps {
-        let result = {
-            let buf = buffers
-                .get(current_id)
-                .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
-            match opts.direction {
-                SearchDirection::Forward => super::regex::search_forward_into_with_symbols(
-                    buf,
-                    pattern,
-                    opts.bound.map(|bound| bound.get()),
-                    false,
-                    case_fold,
-                    &mut regs,
-                    mode,
-                ),
-                SearchDirection::Backward => super::regex::search_backward_into_with_symbols(
-                    buf,
-                    pattern,
-                    opts.bound.map(|bound| bound.get()),
-                    false,
-                    case_fold,
-                    &mut regs,
-                    mode,
-                ),
-            }
-        };
-        match result {
-            Ok(Some(point)) => {
-                last_pos = Some(commit_buffer_search_success(
-                    buffers,
-                    current_id,
-                    point,
-                    &regs,
-                    match_data.as_deref_mut(),
-                )?)
-            }
-            Ok(None) => {
-                // regex::search_* with `noerror = false` never returns None.
-                return Err(signal(LispCondition::SearchFailed, vec![args[0]]));
-            }
-            Err(_) => {
-                return handle_search_failure_in_manager(
-                    buffers,
-                    current_id,
-                    args[0],
-                    opts,
-                    start_pt,
-                    SearchErrorKind::NotFound,
-                );
-            }
-        }
-    }
-
-    let end = last_pos.expect("search loop should produce at least one match");
-    buffer_byte_to_char_result_in_manager(buffers, current_id, end)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1689,80 +1614,6 @@ pub fn builtin_search_backward(eval: &mut super::eval::Context, args: Vec<Value>
         &args,
         mode,
     )
-}
-
-pub(crate) fn builtin_search_backward_with_state_with_symbols(
-    case_fold: bool,
-    buffers: &mut neovm_edit::buffer::BufferManager,
-    mut match_data: Option<&mut Option<super::regex::MatchData>>,
-    args: &[Value],
-    mode: SymbolMode,
-) -> EvalResult {
-    expect_args_range("search-backward", args, 1, 4)?;
-    let pattern = expect_lisp_string(&args[0])?;
-    let (current_id, opts, start_pt, start_char) =
-        current_search_context_in_manager(buffers, args, SearchKind::BackwardLiteral)?;
-    if opts.steps == 0 {
-        commit_zero_count_search(buffers, current_id, start_pt, match_data);
-        return Ok(Value::fixnum(start_char));
-    }
-
-    let mut regs = super::regex::SearchRegisters::default();
-    let mut last_pos = None;
-    for _ in 0..opts.steps {
-        let result = {
-            let buf = buffers
-                .get(current_id)
-                .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
-            match opts.direction {
-                SearchDirection::Forward => super::regex::search_forward_into_with_symbols(
-                    buf,
-                    pattern,
-                    opts.bound.map(|bound| bound.get()),
-                    false,
-                    case_fold,
-                    &mut regs,
-                    mode,
-                ),
-                SearchDirection::Backward => super::regex::search_backward_into_with_symbols(
-                    buf,
-                    pattern,
-                    opts.bound.map(|bound| bound.get()),
-                    false,
-                    case_fold,
-                    &mut regs,
-                    mode,
-                ),
-            }
-        };
-        match result {
-            Ok(Some(point)) => {
-                last_pos = Some(commit_buffer_search_success(
-                    buffers,
-                    current_id,
-                    point,
-                    &regs,
-                    match_data.as_deref_mut(),
-                )?)
-            }
-            Ok(None) => {
-                return Err(signal(LispCondition::SearchFailed, vec![args[0]]));
-            }
-            Err(_) => {
-                return handle_search_failure_in_manager(
-                    buffers,
-                    current_id,
-                    args[0],
-                    opts,
-                    start_pt,
-                    SearchErrorKind::NotFound,
-                );
-            }
-        }
-    }
-
-    let end = last_pos.expect("search loop should produce at least one match");
-    buffer_byte_to_char_result_in_manager(buffers, current_id, end)
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -2958,6 +2809,7 @@ fn commit_string_search_success(
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
 #[allow(clippy::too_many_arguments)] // match-time Lisp state stays explicit at this seam
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn builtin_string_match_with_state(
@@ -3258,31 +3110,6 @@ fn string_match_fast(
         }
         Err(msg) => Err(regex_error_signal(msg)),
     })
-}
-
-#[allow(clippy::too_many_arguments)] // match-time Lisp state stays explicit at this seam
-pub(crate) fn builtin_posix_string_match_with_state(
-    case_fold: bool,
-    case_translation_table: Option<Value>,
-    syntax_table: Option<&neovm_text::emacs_core::syntax::SyntaxTable>,
-    category_table: Option<Value>,
-    word_boundary: neovm_text::emacs_core::regex_emacs::WordBoundaryLookup,
-    syntax_properties: neovm_text::emacs_core::syntax::SyntaxProperties<'_>,
-    match_data: Option<&mut Option<super::regex::MatchData>>,
-    args: &[Value],
-) -> EvalResult {
-    let mut quit_ctrl = super::regex::RegexQuitControl::default();
-    builtin_posix_string_match_with_state_and_quit(
-        case_fold,
-        case_translation_table,
-        syntax_table,
-        category_table,
-        word_boundary,
-        syntax_properties,
-        match_data,
-        args,
-        &mut quit_ctrl,
-    )
 }
 
 #[allow(clippy::too_many_arguments)] // match-time Lisp state stays explicit at this seam

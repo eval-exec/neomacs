@@ -15,7 +15,9 @@ use neovm_value::heap_types::LispString;
 use neovm_value::system_vocab::input::{ExecutingKbdMacroRuntimeSnapshot, InputPendingFilter};
 
 use crate::emacs_core::eval::frontend_events::FrontendEventQueue;
-use crate::emacs_core::eval::keyboard::{InputEvent, KeyEvent, MouseButton};
+#[cfg(any(test, feature = "test-support"))]
+use crate::emacs_core::eval::keyboard::KeyEvent;
+use crate::emacs_core::eval::keyboard::{InputEvent, MouseButton};
 use crate::emacs_core::eval::keyboard_input::KeyboardInputDecoder;
 use neovm_edit::buffer::{CharLen, CharPos0, CharRange, TextPropertyTable};
 use neovm_value::intern::{WellKnown, intern};
@@ -598,6 +600,7 @@ impl KBoard {
         self.local_function_key_map
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn unread_event(&mut self, event: Value) {
         self.unread_events.push_back(event);
@@ -650,6 +653,7 @@ impl KBoard {
         }
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn unread_key(&mut self, event: KeyEvent) {
         self.unread_event(event.to_emacs_event_value());
@@ -707,11 +711,13 @@ impl KBoard {
         }
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn recent_input_events(&self) -> &[Value] {
         &self.recent_input_events
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn start_kbd_macro(&mut self) {
         self.start_kbd_macro_with_initial(None, false);
@@ -1237,6 +1243,7 @@ impl KeyboardRuntime {
         self.kboard.local_function_key_map()
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn enqueue_event(&mut self, event: InputEvent) {
         self.event_queue.push_back(event);
@@ -1247,11 +1254,13 @@ impl KeyboardRuntime {
         self.kboard.unread_events.push_back(event);
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn unread_key(&mut self, event: KeyEvent) {
         self.unread_event(event.to_emacs_event_value());
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn read_key_event(&mut self) -> Option<Value> {
         if let Some(event) = self.pop_unread_event() {
@@ -1387,6 +1396,7 @@ impl KeyboardRuntime {
         self.kboard.recent_input_events.clear();
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn start_kbd_macro(&mut self) {
         self.kboard.start_kbd_macro();
@@ -1546,18 +1556,21 @@ impl CommandLoop {
     }
 
     /// Push an input event.
+    #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn enqueue_event(&mut self, event: InputEvent) {
         self.keyboard.enqueue_event(event);
     }
 
     /// Push an unread command event (to be processed before the queue).
+    #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn unread_event(&mut self, event: Value) {
         self.keyboard.unread_event(event);
     }
 
     /// Push an unread key event (to be processed before the queue).
+    #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn unread_key(&mut self, event: KeyEvent) {
         self.keyboard.unread_key(event);
@@ -1565,6 +1578,7 @@ impl CommandLoop {
 
     /// Read the next key event as a Lisp-visible Emacs event.
     /// Returns from unread events first, then the event queue.
+    #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn read_key_event(&mut self) -> Option<Value> {
         self.keyboard.read_key_event()
@@ -1637,6 +1651,7 @@ impl CommandLoop {
     }
 
     /// Start recording a keyboard macro.
+    #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn start_kbd_macro(&mut self) {
         self.keyboard.start_kbd_macro();
@@ -1684,6 +1699,7 @@ impl CommandLoop {
     }
 
     /// Signal a quit (C-g).
+    #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn signal_quit(&mut self) {
         if !self.inhibit_quit {
@@ -1692,6 +1708,7 @@ impl CommandLoop {
     }
 
     /// Clear the quit flag and return whether it was set.
+    #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn check_quit(&mut self) -> bool {
         let was_set = self.quit_flag;

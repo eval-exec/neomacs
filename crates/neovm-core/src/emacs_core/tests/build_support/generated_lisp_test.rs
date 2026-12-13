@@ -240,13 +240,6 @@ impl Recipe {
         }
     }
 
-    fn gnu_rule(&self) -> &'static str {
-        match self {
-            Self::Unicode(recipe) => recipe.gnu_rule,
-            Self::Charset(recipe) => recipe.gnu_rule,
-        }
-    }
-
     fn output_path(&self, roots: &GeneratedLispRoots) -> PathBuf {
         match self {
             Self::Unicode(recipe) => recipe.output_path(roots),

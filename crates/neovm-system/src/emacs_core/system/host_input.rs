@@ -396,6 +396,7 @@ impl HostInputPublisher {
 
     /// Wake the main host's control observer without publishing keyboard input.
     /// The scheduler or target mailbox remains the sole durable predicate.
+    #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn nudge_control(&self, reason: ControlNudge) -> ControlNudgeOutcome {
         match &self.connection.disconnect_wake.1 {

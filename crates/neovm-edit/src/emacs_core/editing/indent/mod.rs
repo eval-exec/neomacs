@@ -2062,21 +2062,9 @@ enum DisplayStopProp {
 impl DisplayStopProp {
     const ALL: [DisplayStopProp; 3] = [Self::Invisible, Self::Display, Self::Composition];
 
-    /// The text-property name whose value-change bounds this property's run
-    /// (what `next_display_stop` watches).
-    #[cfg_attr(feature = "test-support", visibility::make(pub))]
-    fn key(self) -> &'static str {
-        match self {
-            Self::Invisible => "invisible",
-            Self::Display => "display",
-            Self::Composition => "composition",
-        }
-    }
-
-    /// [`Self::key`] as the interned symbol, resolved once (see the cached
+    /// The interned symbol for this property, resolved once (see the cached
     /// well-known-symbol block above): `next_display_stop` runs per display
-    /// stop and must not re-intern the watched names each time. `key()` stays
-    /// a `&'static str` for diagnostics.
+    /// stop and must not re-intern the watched names each time.
     fn watched_symbol(self) -> Value {
         match self {
             Self::Invisible => invisible_prop_symbol(),

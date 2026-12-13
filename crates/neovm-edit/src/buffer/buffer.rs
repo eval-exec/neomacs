@@ -3745,6 +3745,7 @@ impl Buffer {
         self.text.is_empty()
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn full_text_string(&self) -> String {
         self.text.full_text_string()
@@ -4818,16 +4819,6 @@ impl Buffer {
             .text_props_range_has_all_properties_in_emacs_byte_range(
                 self.clamped_emacs_byte_range(range),
                 properties,
-            )
-    }
-
-    pub(crate) fn text_props_range_has_any_interval_in_emacs_byte_range(
-        &self,
-        range: EmacsByteRange,
-    ) -> bool {
-        self.text
-            .text_props_range_has_any_interval_in_emacs_byte_range(
-                self.clamped_emacs_byte_range(range),
             )
     }
 

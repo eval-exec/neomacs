@@ -413,12 +413,13 @@ fn note_symbol_equal_hash_name_validation() {
 #[cfg(not(any(test, feature = "test-support")))]
 fn note_symbol_equal_hash_name_validation() {}
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
+#[cfg(test)]
 fn reset_symbol_equal_hash_name_validations() {
     SYMBOL_EQUAL_HASH_NAME_VALIDATIONS.with(|count| count.set(0));
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 fn symbol_equal_hash_name_validations() -> usize {
     SYMBOL_EQUAL_HASH_NAME_VALIDATIONS.with(|count| count.get())
 }

@@ -78,6 +78,7 @@ impl std::error::Error for DecodeError {}
 /// GNU bytecode strings are unibyte — each char maps to one byte (0–255).
 /// After NeoVM's parser processes octal escapes, each char in the Rust string
 /// can be directly cast to `u8`.
+#[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
 pub(crate) fn string_value_to_bytes(s: &str) -> Vec<u8> {
     s.chars().map(|c| c as u8).collect()
@@ -91,6 +92,7 @@ pub(crate) fn string_value_to_bytes(s: &str) -> Vec<u8> {
 ///
 /// Returns the decoded instruction sequence with jump targets resolved
 /// to instruction indices.
+#[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
 pub(crate) fn decode_gnu_bytecode(
     bytecodes: &[u8],
@@ -1405,12 +1407,14 @@ fn buffer_op_info(byte: u8) -> (&'static str, u8) {
 /// Preserve GNU's full signed integer descriptor without allocating names.
 /// Mandatory is bits0..6, rest is bit7, and nonrest is the full signed value
 /// shifted right by8. Host-sized stack shape is checked only when needed.
+#[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
 pub(crate) fn parse_arglist_descriptor(descriptor: i64) -> super::FunctionParams {
     super::FunctionParams::Stack(descriptor.into())
 }
 
 /// Validate the outer slot domain. GNU defers cons contents to invocation.
+#[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
 pub(crate) fn parse_arglist_value(
     arglist: &Value,

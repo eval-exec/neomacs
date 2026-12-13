@@ -2036,6 +2036,7 @@ pub fn composition_gstring_p<H: TextHost>(ctx: &H, value: Value) -> bool {
 /// Clear the internal composition cache.
 ///
 /// Stub: no cache to clear, return nil.
+#[cfg(test)]
 pub(crate) fn clear_composition_cache(args: Vec<Value>) -> EvalResult {
     expect_max_args("clear-composition-cache", &args, 0)?;
     Ok(Value::NIL)

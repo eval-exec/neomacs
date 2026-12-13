@@ -28,6 +28,7 @@ pub(crate) struct DisplayRowOutputProgress {
 }
 
 impl DisplayRowOutputProgress {
+    #[cfg(test)]
     pub(crate) fn new(end_x: f32, end_col: i64, y: f32, height: f32) -> Self {
         Self {
             end_x,

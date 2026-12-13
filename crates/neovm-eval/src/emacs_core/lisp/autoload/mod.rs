@@ -95,6 +95,7 @@ impl AutoloadType {
     }
 
     /// Convert back to a symbol Value.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn to_value(&self) -> Value {
         match self {
             Self::Function => Value::NIL,
@@ -160,6 +161,7 @@ impl AutoloadManager {
     }
 
     /// Register an autoload entry.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn register(&mut self, name: &str, entry: AutoloadEntry) {
         self.register_symbol(intern(name), entry);
     }
@@ -173,21 +175,25 @@ impl AutoloadManager {
     }
 
     /// Check whether a function name has an autoload entry.
+    #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
     pub(crate) fn is_autoloaded(&self, name: &str) -> bool {
         self.is_autoloaded_symbol(intern(name))
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
     pub(crate) fn is_autoloaded_symbol(&self, name: SymId) -> bool {
         self.entries.contains_key(&name)
     }
 
     /// Get the autoload entry for a function name.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn get_entry(&self, name: &str) -> Option<&AutoloadEntry> {
         self.get_entry_symbol(intern(name))
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
     pub(crate) fn get_entry_symbol(&self, name: SymId) -> Option<&AutoloadEntry> {
         self.entries.get(&name)
@@ -213,28 +219,33 @@ impl AutoloadManager {
     }
 
     /// Register a form to evaluate after a given file/feature is loaded.
+    #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
     pub(crate) fn add_after_load(&mut self, file: &str, form: Value) {
         self.add_after_load_key(AfterLoadKey::from_runtime(file), form);
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     #[doc(hidden)]
     pub fn add_after_load_key(&mut self, file: AfterLoadKey, form: Value) {
         self.after_load.entry(file).or_default().push(form);
     }
 
     /// Get the after-load forms for a file (if any).
+    #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
     pub(crate) fn take_after_load_forms(&mut self, file: &str) -> Vec<Value> {
         self.take_after_load_forms_key(&AfterLoadKey::from_runtime(file))
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     #[doc(hidden)]
     pub fn take_after_load_forms_key(&mut self, file: &AfterLoadKey) -> Vec<Value> {
         self.after_load.remove(file).unwrap_or_default()
     }
 
     /// Record that a file has been loaded.
+    #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
     pub(crate) fn mark_loaded(&mut self, file: &str) {
         let file = runtime_string_to_autoload_string(file);
@@ -244,6 +255,7 @@ impl AutoloadManager {
     }
 
     /// Check if a file has already been loaded.
+    #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
     pub(crate) fn is_loaded(&self, file: &str) -> bool {
         let file = runtime_string_to_autoload_string(file);
@@ -251,6 +263,7 @@ impl AutoloadManager {
     }
 
     /// Mark a function as obsolete.
+    #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
     pub(crate) fn make_obsolete(&mut self, old_name: &str, new_name: &str, when: &str) {
         self.make_obsolete_symbol(
@@ -260,6 +273,7 @@ impl AutoloadManager {
         );
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
     pub(crate) fn make_obsolete_symbol(
         &mut self,
@@ -274,22 +288,26 @@ impl AutoloadManager {
     }
 
     /// Check if a function is marked obsolete.
+    #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
     pub(crate) fn is_function_obsolete(&self, name: &str) -> bool {
         self.is_function_obsolete_symbol(intern(name))
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
     pub(crate) fn is_function_obsolete_symbol(&self, name: SymId) -> bool {
         self.obsolete_functions.contains_key(&name)
     }
 
     /// Get obsolete function info: (new-name, when).
+    #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
     pub(crate) fn get_obsolete_function(&self, name: &str) -> Option<(LispString, LispString)> {
         self.get_obsolete_function_symbol(intern(name))
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn get_obsolete_function_symbol(
         &self,
         name: SymId,
@@ -300,6 +318,7 @@ impl AutoloadManager {
     }
 
     /// Mark a variable as obsolete.
+    #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
     pub(crate) fn make_variable_obsolete(&mut self, old_name: &str, new_name: &str, when: &str) {
         self.make_variable_obsolete_symbol(
@@ -309,6 +328,7 @@ impl AutoloadManager {
         );
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
     pub(crate) fn make_variable_obsolete_symbol(
         &mut self,
@@ -323,21 +343,25 @@ impl AutoloadManager {
     }
 
     /// Check if a variable is marked obsolete.
+    #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
     pub(crate) fn is_variable_obsolete(&self, name: &str) -> bool {
         self.is_variable_obsolete_symbol(intern(name))
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn is_variable_obsolete_symbol(&self, name: SymId) -> bool {
         self.obsolete_variables.contains_key(&name)
     }
 
     /// Get obsolete variable info: (new-name, when).
+    #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
     pub(crate) fn get_obsolete_variable(&self, name: &str) -> Option<(LispString, LispString)> {
         self.get_obsolete_variable_symbol(intern(name))
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn get_obsolete_variable_symbol(
         &self,
         name: SymId,

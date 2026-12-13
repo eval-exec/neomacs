@@ -8,6 +8,7 @@ use super::*;
 /// Plan the routed body of the row starting at `row`, or say why the row
 /// cannot route. This is the classifier: production calls it through
 /// `try_render_plain_row_via_item_renderer`, and the tests call it directly.
+#[cfg(test)]
 pub(crate) fn plan_plain_row_classified<B: LayoutBufferView>(
     buffer: &B,
     row: RowRouteRowStart<'_>,
@@ -478,6 +479,7 @@ pub(crate) fn plan_row_face_segments<B: LayoutBufferView>(
 /// and therefore content-address to the same stable id.  Keep this explicit
 /// comparison at the route boundary so a future resolver split surfaces as a
 /// route refusal instead of silently stamping different faces on routed rows.
+#[cfg(test)]
 pub(crate) fn routed_segment_item_face_diverges<B: LayoutBufferView>(
     buffer: &B,
     face_resolver: &FaceResolver,

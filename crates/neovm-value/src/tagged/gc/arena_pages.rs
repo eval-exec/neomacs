@@ -360,38 +360,38 @@ impl PagedObject for SymbolWithPosObj {
 }
 
 /// Slot count of a float page (test scenarios size their populations off it).
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub(super) const FLOAT_PAGE_SLOTS: usize =
     OBJECT_PAGE_BYTES / <FloatObj as PagedObject>::SLOT_BYTES;
 /// Slot count of a bytecode page (146: the 448B stride does not divide 64KB;
 /// the 192B page tail is never allocated).
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub(super) const BYTECODE_PAGE_SLOTS: usize =
     OBJECT_PAGE_BYTES / <ByteCodeObj as PagedObject>::SLOT_BYTES;
 /// Slot count of a lambda/macro page (512: the 128B stride divides 64KB
 /// exactly, no tail). LambdaObj and MacroObj share the stride so this const
 /// applies to both arenas.
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub(super) const LAMBDA_PAGE_SLOTS: usize =
     OBJECT_PAGE_BYTES / <LambdaObj as PagedObject>::SLOT_BYTES;
 /// Slot count of a record page (1024: 64B stride divides 64KB exactly).
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub(super) const RECORD_PAGE_SLOTS: usize =
     OBJECT_PAGE_BYTES / <RecordObj as PagedObject>::SLOT_BYTES;
 /// Slot count of a symbol-with-pos page (1024: 64B stride).
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub(super) const SYMBOL_WITH_POS_PAGE_SLOTS: usize =
     OBJECT_PAGE_BYTES / <SymbolWithPosObj as PagedObject>::SLOT_BYTES;
 /// Slot count of a marker page (512: 128B stride).
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub(super) const MARKER_PAGE_SLOTS: usize =
     OBJECT_PAGE_BYTES / <MarkerObj as PagedObject>::SLOT_BYTES;
 /// Slot count of a bignum page (1024: 64B stride).
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub(super) const BIGNUM_PAGE_SLOTS: usize =
     OBJECT_PAGE_BYTES / <BignumObj as PagedObject>::SLOT_BYTES;
 /// Slot count of a bool-vector page (1024: 64B stride).
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub(super) const BOOL_VECTOR_PAGE_SLOTS: usize =
     OBJECT_PAGE_BYTES / <BoolVectorObj as PagedObject>::SLOT_BYTES;
 
@@ -941,6 +941,7 @@ impl<T: PagedObject> ObjectArena<T> {
     /// Reserve a complete owner page without claiming that any payload is
     /// initialized. Only the stopped numeric bank calls this; the ordinary
     /// allocator continues to use `reserve_run` and its existing bit contract.
+    #[cfg(test)]
     #[cold]
     pub(super) fn mint_uninit_numeric_owner_page(&mut self, first_index: usize) -> usize {
         self.mint_uninit_numeric_owner_page_excluding(first_index, &FxHashSet::default())
@@ -1167,27 +1168,6 @@ impl<T: PagedObject> ObjectArena<T> {
     #[cold]
     pub(super) fn empty_for_transfer(&self) -> Self {
         Self::new(self.chunk_map.clone())
-    }
-
-    /// The inert shell must remain pristine until its original arena returns.
-    /// Empty lengths alone would miss retained descriptor allocations or a
-    /// changed partial chain, spare history, or ownership map.
-    #[cold]
-    pub(super) fn is_transfer_placeholder_for(&self, original: &Self) -> bool {
-        let same_map = match (&self.chunk_map, &original.chunk_map) {
-            (None, None) => true,
-            (Some(a), Some(b)) => std::sync::Arc::ptr_eq(a, b),
-            _ => false,
-        };
-        self.pages.is_empty()
-            && self.pages.capacity() == 0
-            && self.page_index_by_base.is_empty()
-            && self.page_index_by_base.capacity() == 0
-            && self.spare_storage.is_empty()
-            && self.spare_storage.capacity() == 0
-            && self.spare_unused_floor == 0
-            && self.partial_head == PAGE_NONE
-            && same_map
     }
 
     #[cfg_attr(feature = "test-support", visibility::make(pub))]

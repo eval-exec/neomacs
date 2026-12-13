@@ -97,6 +97,7 @@ use super::parse_loop::{
 };
 use super::*;
 use neovm_edit::buffer::{CharPos0, CharRange};
+#[cfg(any(test, feature = "test-support"))]
 use std::cell::Cell;
 use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 

@@ -121,6 +121,7 @@ pub(crate) enum PublicationChange<G> {
     },
 }
 
+#[cfg(test)]
 impl<G: Copy> PublicationChange<G> {
     pub(crate) fn charged(self) -> RetainedBytes {
         match self {
@@ -147,6 +148,7 @@ pub(crate) struct GraceReclaimReport {
 
 /// What `prepare` decided. The replacement is already initialized by the
 /// payload under its own backing authority.
+#[cfg(test)]
 #[derive(Debug)]
 pub(crate) enum PayloadPlan<T> {
     Unchanged,
@@ -183,5 +185,6 @@ pub(crate) unsafe trait PublicationPayload: Sized {
 
     fn generation(&self) -> Self::Generation;
 
+    #[cfg(test)]
     fn prepare(current: &Self) -> Result<PayloadPlan<Self>, Self::Error>;
 }

@@ -1270,6 +1270,7 @@ pub struct ProbeForeignKey(HostRequestKey);
 
 #[cfg(any(test, feature = "test-support"))]
 impl ProbeForeignKey {
+    #[cfg(test)]
     pub(crate) const fn new(key: HostRequestKey) -> Self {
         Self(key)
     }
@@ -1500,6 +1501,8 @@ macro_rules! families {
             impl<'session> $plan<'session> {
                 pub fn native(&self) -> &OwnedNativeData { &self.native }
                 pub fn record(&self) -> &RegisteredRootRef<'session, $input> { &self.record }
+                // Constructed by #[path]-included contract/transport harnesses and unit tests.
+                #[allow(dead_code)]
                 pub(crate) fn from_registered(native: OwnedNativeData, record: RegisteredRootRef<'session, $input>) -> Self { Self { native, record } }
                 #[doc(hidden)]
                 pub fn submit(self) -> Submitted<'session, Self> {
@@ -1522,6 +1525,8 @@ macro_rules! families {
             impl<'session> $reply<'session> {
                 pub fn native(&self) -> &OwnedNativeData { &self.native }
                 pub fn record(&self) -> &RegisteredRootRef<'session, $output> { &self.record }
+                // Constructed by #[path]-included contract/transport harnesses and unit tests.
+                #[allow(dead_code)]
                 pub(crate) fn from_registered(native: OwnedNativeData, record: RegisteredRootRef<'session, $output>) -> Self { Self { native, record } }
             }
 
@@ -1721,6 +1726,8 @@ impl RootedMainJobResult {
 }
 
 impl<'session> RootedCondition<'session> {
+    // Constructed by #[path]-included contract/transport harnesses and unit tests.
+    #[allow(dead_code)]
     pub(crate) fn from_registered(record: RegisteredRootRef<'session, ConditionRecord>) -> Self {
         Self(record)
     }
@@ -1730,6 +1737,8 @@ impl<'session> RootedCondition<'session> {
 }
 
 impl<'session> RootedThreadSignal<'session> {
+    // Constructed by #[path]-included contract/transport harnesses and unit tests.
+    #[allow(dead_code)]
     pub(crate) fn from_registered(record: RegisteredRootRef<'session, ThreadSignalRecord>) -> Self {
         Self(record)
     }

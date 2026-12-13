@@ -83,13 +83,6 @@ impl GridLine {
         self.cells.resize(width, GridCell::default());
         self.dirty = true;
     }
-
-    pub fn clear(&mut self) {
-        for cell in &mut self.cells {
-            *cell = GridCell::default();
-        }
-        self.dirty = true;
-    }
 }
 
 /// Character grid storing complete window content
@@ -131,13 +124,6 @@ impl CharacterGrid {
 
         self.width = width;
         self.height = height;
-    }
-
-    pub fn clear(&mut self) {
-        self.scroll_offset = 0;
-        for line in &mut self.lines {
-            line.clear();
-        }
     }
 
     /// Get a cell at (x, y) - handles ring buffer offset
@@ -205,55 +191,6 @@ impl CharacterGrid {
         }
     }
 
-    /// Scroll a region of the grid
-    pub fn scroll_region(
-        &mut self,
-        top: usize,
-        bottom: usize,
-        left: usize,
-        right: usize,
-        rows: isize,
-        cols: isize,
-    ) {
-        // Full-width vertical scroll can use ring buffer
-        if left == 0 && right == self.width && cols == 0 && top == 0 && bottom == self.height {
-            self.scroll(rows);
-            return;
-        }
-
-        // Partial scroll requires copying cells
-        if rows > 0 {
-            // Scroll down: copy from top to bottom
-            for y in ((top as isize + rows) as usize..bottom).rev() {
-                let src_y = (y as isize - rows) as usize;
-                for x in left..right {
-                    if let Some(src_cell) = self.get_cell(x, src_y).cloned() {
-                        if let Some(dst_cell) = self.get_cell_mut(x, y) {
-                            *dst_cell = src_cell;
-                        }
-                    }
-                }
-            }
-        } else if rows < 0 {
-            // Scroll up: copy from bottom to top
-            for y in top..(bottom as isize + rows) as usize {
-                let src_y = (y as isize - rows) as usize;
-                for x in left..right {
-                    if let Some(src_cell) = self.get_cell(x, src_y).cloned() {
-                        if let Some(dst_cell) = self.get_cell_mut(x, y) {
-                            *dst_cell = src_cell;
-                        }
-                    }
-                }
-            }
-        }
-
-        // Mark affected rows as dirty
-        for y in top..bottom {
-            self.mark_row_dirty(y);
-        }
-    }
-
     /// Set a cell's content
     pub fn set_cell(
         &mut self,
@@ -317,14 +254,6 @@ impl CharacterGrid {
     /// Convert logical row to actual row index (handling ring buffer offset)
     fn actual_row(&self, y: usize) -> usize {
         ((y as isize + self.scroll_offset).rem_euclid(self.height as isize)) as usize
-    }
-
-    /// Iterator over all rows (in display order)
-    pub fn rows(&self) -> impl Iterator<Item = (usize, &GridLine)> {
-        (0..self.height).map(move |y| {
-            let actual_y = self.actual_row(y);
-            (y, &self.lines[actual_y])
-        })
     }
 }
 

@@ -111,22 +111,13 @@ impl ItuCache {
         Self::default()
     }
 
-    #[inline]
-    pub(crate) fn compiled_count(&self) -> usize {
-        self.compiled.len()
-    }
-
+    #[cfg(any(test, feature = "test-support"))]
     #[inline]
     pub(crate) fn live_compiled_count(&self, world: &WorldItuWriteState) -> usize {
         self.compiled
             .values()
             .filter(|entry| !world.is_proto_invalidated(&entry.proto))
             .count()
-    }
-
-    #[inline]
-    pub(crate) fn has_compiled(&self) -> bool {
-        !self.compiled.is_empty()
     }
 
     /// Bump heat counter for `key` and return the new call count (1 on first call).
@@ -262,6 +253,7 @@ impl ItuCache {
     }
 
     /// Clear all cached entries and unregister their World-owned watches.
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn clear(&mut self, world: &WorldItuWriteState) {
         self.heat.clear();
         self.refused.clear();

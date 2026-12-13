@@ -1402,18 +1402,6 @@ fn lisp_string_strip_ascii_prefix(
     })
 }
 
-fn wrap_ascii_around_lisp_string(
-    value: &neovm_value::heap_types::LispString,
-    prefix: &[u8],
-    suffix: &[u8],
-) -> neovm_value::heap_types::LispString {
-    let mut bytes = Vec::with_capacity(prefix.len() + value.as_bytes().len() + suffix.len());
-    bytes.extend_from_slice(prefix);
-    bytes.extend_from_slice(value.as_bytes());
-    bytes.extend_from_slice(suffix);
-    file_name_lisp_from_bytes(bytes, value.is_multibyte())
-}
-
 fn expand_cp_target_lisp_for_eval(
     eval: &Context,
     file: &neovm_value::heap_types::LispString,

@@ -1545,7 +1545,7 @@ fn equal_including_properties_recurses_into_cons_string_text_properties() {
 
 /// Per-op timing helper: warm once, then take the min wall-time over `rounds`
 /// of an `inner`-iteration loop and report nanoseconds per call.
-#[cfg(test)]
+#[cfg(all(test, feature = "perf-probes"))]
 fn eip_bench_ns(rounds: u32, inner: u32, mut f: impl FnMut() -> bool) -> f64 {
     let mut warm = false;
     for _ in 0..inner {

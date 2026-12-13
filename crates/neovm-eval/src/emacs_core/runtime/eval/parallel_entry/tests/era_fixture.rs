@@ -10,7 +10,7 @@ pub(in crate::emacs_core::eval::parallel_entry) use super::super::keeper_service
 };
 use super::super::{
     Effect, Keeper, OwnedSourceCompilerClosed, OwnedSourceHeapDrained, OwnedSourceRegistries,
-    SourceFrame, SourceWithdrawalFailure,
+    SourceFrame,
 };
 use super::{KeeperExported, ReturnedMainBacking};
 use neovm_value::tagged::gc::{MutatorPermit, RegistrationError, RendezvousError};
@@ -33,14 +33,6 @@ pub(in crate::emacs_core::eval::parallel_entry) fn ready()
     source.setup_thread_locals();
     source.gc_collect_exact();
     source
-}
-
-fn capture(
-    source: Box<super::super::super::super::Context>,
-) -> Result<OwnedSourceRegistries, SourceWithdrawalFailure> {
-    // SAFETY: fixtures own fresh serial Contexts with no collector, running
-    // mutator, store callback, or borrowed heap view.
-    unsafe { OwnedSourceRegistries::capture(source) }
 }
 
 pub(in crate::emacs_core::eval::parallel_entry) fn close(

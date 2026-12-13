@@ -24,6 +24,7 @@ fn ownership_host() -> OwnershipHost {
 
 /// Growth helper mirroring the production insert resize policy closely enough
 /// to force rehashes during the concurrent-mark stress test.
+#[cfg(test)]
 fn maybe_resize_for_test(ht: &mut crate::value::LispHashTable) {
     let len = ht.data.len() as i64;
     if len >= ht.size {
@@ -1935,6 +1936,7 @@ fn dumpless_heap_enables_concurrent_after_bootstrap_and_collects() {
 /// Parity tests use this because single-cycle tests are structurally
 /// blind: cycle 1 behaves like the pre-parity collector by construction,
 /// so every parity property is asserted across at least TWO cycles.
+#[cfg(test)]
 fn run_concurrent_cycle(heap: &mut TaggedHeap, roots: &[TaggedValue]) {
     heap.concurrent_begin();
     for &root in roots {

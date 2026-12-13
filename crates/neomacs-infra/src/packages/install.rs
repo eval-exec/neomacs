@@ -155,10 +155,6 @@ pub fn elisp_string(value: &str) -> String {
     quoted
 }
 
-pub(crate) fn os_string(value: &std::ffi::OsStr) -> std::ffi::OsString {
-    value.to_os_string()
-}
-
 /// The deterministic process environment shared by package preparation and
 /// test sessions (moved with the acquisition core so the install cache and
 /// its consumers cannot drift apart).

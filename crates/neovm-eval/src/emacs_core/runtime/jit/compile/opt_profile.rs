@@ -124,7 +124,7 @@ pub(super) fn test_defaults() -> Option<Defaults> {
 
 /// Test-owned scalar selection. Threading: restores the exact previous override
 /// on this compiler thread; it neither reads nor retains any Lisp state.
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 #[must_use = "the profile override ends when the returned guard is dropped"]
 pub(super) fn scope_for_test(profile: Profile) -> impl Drop {
     /// Threading: scalar override owned and restored on this test's compiler thread.

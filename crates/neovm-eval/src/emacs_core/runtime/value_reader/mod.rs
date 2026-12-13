@@ -123,6 +123,7 @@ pub(crate) fn read_all_lisp_source(
 /// Read a single form from `input` starting at byte offset `start`.
 /// Returns `None` if there is nothing to read (only whitespace/comments remain).
 /// On success returns `(value, end_position)`.
+#[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn read_one(
     input: &str,
@@ -239,6 +240,7 @@ impl<'a> LispReadSource<'a> {
         Self { input }
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn is_multibyte(&self) -> bool {
         self.input.is_multibyte()
     }
@@ -264,6 +266,7 @@ impl<'a> LispReadSource<'a> {
         neovm_value::emacs_char::to_utf8_lossy(slice)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn read_one(
         &self,
@@ -296,6 +299,7 @@ impl<'a> LispReadSource<'a> {
         Ok(Some((value, reader.pos)))
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn read_one_range(
         &self,
         start: usize,

@@ -76,6 +76,7 @@ impl AbbrevManager {
         }
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn define_abbrev(&mut self, table: &str, abbrev: &str, expansion: &str) {
         let table_sym = abbrev_table_sym(table);
@@ -95,6 +96,7 @@ impl AbbrevManager {
         );
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn define_abbrev_full(
         &mut self,
@@ -121,6 +123,7 @@ impl AbbrevManager {
         );
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn expand_abbrev(&mut self, table: &str, word: &str) -> Option<String> {
         self.expand_abbrev_by_sym(abbrev_table_sym(table), word)
@@ -150,6 +153,7 @@ impl AbbrevManager {
         None
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn create_table(&mut self, name: &str) -> &mut AbbrevTable {
         let table_sym = abbrev_table_sym(name);
@@ -158,11 +162,13 @@ impl AbbrevManager {
             .or_insert_with(|| AbbrevTable::new(name))
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn get_table(&self, name: &str) -> Option<&AbbrevTable> {
         self.tables.get(&abbrev_table_sym(name))
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn list_abbrevs(&self, table: &str) -> Vec<(String, String)> {
         match self.tables.get(&abbrev_table_sym(table)) {
@@ -184,6 +190,7 @@ impl AbbrevManager {
         }
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn clear_table(&mut self, table: &str) {
         if let Some(tbl) = self.tables.get_mut(&abbrev_table_sym(table)) {
@@ -195,6 +202,7 @@ impl AbbrevManager {
         self.abbrev_mode
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn set_enabled(&mut self, enabled: bool) {
         self.abbrev_mode = enabled;
@@ -204,6 +212,7 @@ impl AbbrevManager {
         runtime_string_to_abbrev_string(resolve_sym(self.global_table_sym))
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn all_table_names(&self) -> Vec<LispString> {
         let mut names: Vec<LispString> = self

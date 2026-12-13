@@ -1,6 +1,6 @@
 //! Activation-local native callback dispatch using the legacy funcall protocol.
 use super::*;
-use neovm_value::tagged::gc::{HofRegistrationClock, HofRegistrationEpoch};
+use neovm_value::tagged::gc::HofRegistrationClock;
 #[cfg(not(feature = "vm-profile"))]
 use std::sync::LazyLock;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -42,10 +42,6 @@ pub(crate) fn native_registration_clock() -> HofRegistrationClock {
     // SAFETY: this is the sole completed registration/reset publication clock;
     // its existing writer publishes Release after the full metadata update.
     unsafe { HofRegistrationClock::from_publisher(&NATIVE_REGISTRATION_GENERATION) }
-}
-
-pub(crate) fn native_registration_generation() -> HofRegistrationEpoch {
-    HofRegistrationEpoch::from_observed(NATIVE_REGISTRATION_GENERATION.load(Ordering::Acquire))
 }
 
 pub(super) fn publish_native_registration() {

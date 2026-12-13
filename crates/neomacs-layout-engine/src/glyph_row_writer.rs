@@ -674,6 +674,7 @@ fn has_bidi_finalization(row: &GlyphRow) -> bool {
             .any(|glyph| glyph.bidi_level != 0)
 }
 
+#[cfg(test)]
 pub(crate) fn reorder_row_bidi(row: &mut GlyphRow, phys_cursor_col: Option<u16>) -> Option<u16> {
     reorder_row_bidi_with_direction(row, phys_cursor_col, ParagraphDirection::Auto)
 }

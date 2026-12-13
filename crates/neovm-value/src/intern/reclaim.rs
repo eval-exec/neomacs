@@ -817,7 +817,7 @@ pub fn hold_symbol_registry_read_for_test() -> impl Drop {
 
 /// Test-only helper that holds the process-global registry write guard.
 /// A collector canonical check must still answer while this guard is held.
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 #[doc(hidden)]
 pub fn hold_symbol_registry_write_for_test() -> impl Drop {
     global_symbol_registry().write()

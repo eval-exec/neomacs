@@ -100,6 +100,7 @@ fn other_frames_keep_realizations(
 /// Preserve GNU's frame-local realization invalidation while keeping the
 /// existing global counter for layout freshness. One exclusive Context
 /// mutator updates its own frame caches; no new shared state is introduced.
+#[cfg(test)]
 pub(crate) fn record_face_change(
     context: &mut neovm_eval::emacs_core::eval::Context,
     scope: FaceChangeScope<'_>,

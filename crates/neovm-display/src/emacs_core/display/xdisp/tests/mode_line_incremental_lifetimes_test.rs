@@ -109,11 +109,3 @@ fn mode_line_incremental_split_panic_releases_accumulator_owners() {
         "Rust unwind leaked formatter roots"
     );
 }
-
-#[derive(Debug, PartialEq, Eq)]
-struct Rendering {
-    bytes: Vec<u8>,
-    multibyte: bool,
-    chars: usize,
-    properties: Vec<std::collections::HashMap<Value, Value>>,
-}

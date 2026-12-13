@@ -735,10 +735,6 @@ impl<'a> LiveEraOpenGuard<'a, IdleKeeperSpawned> {
         &self.inner.1.baton
     }
 
-    fn heap_ptr(&self) -> *mut neovm_value::tagged::gc::TaggedHeap {
-        self.inner.0.ctx.tagged_heap.heap_root().as_ptr()
-    }
-
     #[cfg(feature = "jit")]
     fn invalidate_function_bindings_for_era_open(&mut self) {
         // Bump `function_epoch` while Main still holds strict Solo exclusivity
@@ -1359,13 +1355,13 @@ static OWNER_BOOTSTRAP_FAULT_FOR_TEST: std::sync::atomic::AtomicU8 =
     std::sync::atomic::AtomicU8::new(0);
 
 /// Arm `fault` for the next owner thread that starts.
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub(crate) fn arm_owner_bootstrap_fault_for_test(fault: OwnerBootstrapFault) {
     OWNER_BOOTSTRAP_FAULT_FOR_TEST.store(fault as u8, Ordering::SeqCst);
 }
 
 /// Whether a fault is still armed (none was taken).
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub(crate) fn owner_bootstrap_fault_armed_for_test() -> bool {
     OWNER_BOOTSTRAP_FAULT_FOR_TEST.load(Ordering::SeqCst) != 0
 }
@@ -2233,30 +2229,6 @@ impl Context {
                 .as_ref()
                 .map(|era| Arc::clone(&era.nmjit_registry))
         })
-    }
-
-    /// Open-era `RingWaiter` handle for Main's `nmjit` safepoint poll (`S1`),
-    /// carrying `RING_WAITER_BIT | CLOSING_BIT | QUIT_BIT`.
-    #[cfg(feature = "jit")]
-    pub(crate) fn live_era_ring_waiter(&self) -> Option<Arc<super::driver_core::RingWaiter>> {
-        self.with_green_runtime(|rt| {
-            rt.live_era.borrow().as_ref()?;
-            rt.control.era_ring_waiter_handle()
-        })
-    }
-
-    /// Increment `TurnStats::nmjit_dispatches` for the currently open live
-    /// parallel era (called when Main executes a compiled `nmjit` kernel under
-    /// `BatonWorldTurn`).
-    #[cfg(feature = "jit")]
-    pub(crate) fn record_live_era_nmjit_dispatch(&self) {
-        self.with_green_runtime(|rt| {
-            if let Some(era) = rt.live_era.borrow().as_ref() {
-                era.turn_stats
-                    .nmjit_dispatches
-                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            }
-        });
     }
 
     /// Snapshot of production keeper `EraGraceReceipt` reclamation counters

@@ -480,7 +480,6 @@ fn tier2_native_use_imports_helpers_only_with_actual_t1_emission() {
                     call_result_slot: slot,
                     rootwin: None,
                     heap: None,
-                    cons_store_probe_order: Default::default(),
                     inline_alloc: false,
                     direct_sites: std::cell::Cell::new(0),
                     inline_entry_cache: None,

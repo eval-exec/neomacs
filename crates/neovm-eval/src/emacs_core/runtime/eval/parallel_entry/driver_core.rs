@@ -260,6 +260,7 @@ pub(crate) enum KeeperMsg<Receipt, Returned, Ticket, Reason, WorldReturned, Repo
     GroupExit,
     /// Explicit collection request (K5): wakes the keeper even when the serial
     /// ring is empty and rides the next stop.
+    #[cfg_attr(not(test), allow(dead_code))]
     Collect {
         reply: Option<mpsc::SyncSender<Result<Report, CollectRefusal>>>,
     },

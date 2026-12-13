@@ -48,7 +48,7 @@ impl SatbRetired {
 }
 
 /// Allocated word storage. Counts do not imply the queued words are roots.
-#[cfg(any(any(test, feature = "test-support"), feature = "gc-memory-telemetry"))]
+#[cfg(any(test, feature = "gc-memory-telemetry"))]
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(super) struct SatbStorageUsage {
     pub(super) words: usize,
@@ -56,7 +56,7 @@ pub(super) struct SatbStorageUsage {
 }
 
 /// Handoff storage includes the chunk descriptors and each chunk's payload.
-#[cfg(any(any(test, feature = "test-support"), feature = "gc-memory-telemetry"))]
+#[cfg(any(test, feature = "gc-memory-telemetry"))]
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(super) struct SatbHandoffUsage {
     pub(super) chunks: usize,
@@ -162,7 +162,7 @@ impl SatbBuffer {
         self.words.is_empty()
     }
 
-    #[cfg(any(any(test, feature = "test-support"), feature = "gc-memory-telemetry"))]
+    #[cfg(any(test, feature = "gc-memory-telemetry"))]
     pub(super) fn storage_usage(&self) -> SatbStorageUsage {
         SatbStorageUsage {
             words: self.words.len(),
@@ -170,7 +170,7 @@ impl SatbBuffer {
         }
     }
 
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(test)]
     pub(super) fn words_for_test(&self) -> &[MarkWord] {
         &self.words
     }
@@ -263,7 +263,7 @@ impl SatbHandoff {
         Ok(self.pending.load(Ordering::Acquire) == 0)
     }
 
-    #[cfg(any(any(test, feature = "test-support"), feature = "gc-memory-telemetry"))]
+    #[cfg(any(test, feature = "gc-memory-telemetry"))]
     pub(super) fn storage_usage(&self) -> Result<SatbHandoffUsage, SatbPoisoned> {
         let chunks = self.chunks.lock().map_err(|_| SatbPoisoned)?;
         let mut usage = SatbHandoffUsage {
@@ -286,7 +286,7 @@ impl SatbHandoff {
         }));
     }
 
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(test)]
     pub(super) fn snapshot_words_for_test(&self) -> Result<Vec<MarkWord>, SatbPoisoned> {
         let chunks = self.chunks.lock().map_err(|_| SatbPoisoned)?;
         Ok(chunks

@@ -247,6 +247,7 @@ fn gen0_cons_shim_rejects_outside_mutator_observations_before_exact_query() {
     );
 }
 
+#[cfg(feature = "perf-probes")]
 fn blv_context(local: bool) -> Context {
     blv_context_in(local, false)
 }
@@ -768,6 +769,7 @@ fn gen0_observed_reused_address_republishes_before_recent_read_dedup() {
     }
 }
 
+#[cfg(feature = "perf-probes")]
 fn probe_kind(name: &str) -> StoreKind {
     match name {
         "setcar" => StoreKind::Setcar,
@@ -781,6 +783,7 @@ fn probe_kind(name: &str) -> StoreKind {
     }
 }
 
+#[cfg(feature = "perf-probes")]
 fn probe_leaf(kind: StoreKind, context: &Context) -> CompiledLeaf {
     // Parameters are [owner-or-unused n]. Each iteration has exactly one
     // lowered heap store and no Lisp allocation or Lisp function call. Its

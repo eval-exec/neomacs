@@ -99,7 +99,13 @@ enum Case {
 }
 
 impl Case {
-    const ALL: [Case; 4] = [Case::Auto, Case::LeftToRight, Case::RightToLeft, Case::Off];
+    const ALL: [Case; 5] = [
+        Case::Auto,
+        Case::LeftToRight,
+        Case::RightToLeft,
+        Case::Off,
+        Case::RightToLeftAscii,
+    ];
 
     fn label(self) -> &'static str {
         match self {

@@ -1167,8 +1167,6 @@ macro_rules! textprop_cached_symbol {
 textprop_cached_symbol!(modification_hooks_prop, "modification-hooks");
 textprop_cached_symbol!(insert_behind_hooks_prop, "insert-behind-hooks");
 textprop_cached_symbol!(insert_in_front_hooks_prop, "insert-in-front-hooks");
-textprop_cached_symbol!(priority_prop, "priority");
-textprop_cached_symbol!(window_prop, "window");
 textprop_cached_symbol!(face_prop, "face");
 textprop_cached_symbol!(display_prop, "display");
 
@@ -3259,6 +3257,7 @@ pub fn builtin_text_properties_at_in_buffers(
     Ok(buf.expose_text_properties_plist_at_emacs_byte_pos(byte_pos))
 }
 
+#[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 /// (next-single-property-change POS PROP &optional OBJECT LIMIT)
 pub(crate) fn builtin_next_single_property_change<H: EditHost>(

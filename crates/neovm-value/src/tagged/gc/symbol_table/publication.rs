@@ -224,6 +224,7 @@ unsafe impl crate::tagged::gc::publication::PublicationPayload for SymbolPublica
         self.table.table().generation
     }
 
+    #[cfg(test)]
     fn prepare(
         _current: &Self,
     ) -> Result<crate::tagged::gc::publication::PayloadPlan<Self>, Self::Error> {

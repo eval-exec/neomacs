@@ -217,16 +217,6 @@ pub(crate) fn marker_location_or_signal(
     })
 }
 
-pub(crate) fn marker_equal_logical_fields(v: &Value) -> Option<(Option<BufferId>, EmacsBytePos)> {
-    let (buffer, bytepos) = neovm_value::value::marker_equal_logical_fields(v)?;
-    Some((buffer.map(BufferId), EmacsBytePos::new(bytepos)))
-}
-
-/// Tagged-pointer version: compute equal hash key from a marker Value.
-pub(crate) fn marker_equal_hash_key_value(v: &Value) -> HashKey {
-    neovm_value::value::marker_equal_hash_key_value(v)
-}
-
 /// GNU `unchain_marker` (`src/marker.c`): a marker knows its buffer, so
 /// leaving it is one walk of THAT buffer's chain, by pointer.
 #[doc(hidden)]

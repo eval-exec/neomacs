@@ -201,7 +201,7 @@ impl GenCensus {
         }
     }
 
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(test)]
     pub(super) fn measurement_enabled(&self) -> bool {
         !self.census_disabled
     }
@@ -259,7 +259,7 @@ impl GenCensus {
     }
 
     /// Test hook: does the census hold history for the block at `base`?
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(test)]
     pub(super) fn has_cons_block_history(&self, base: usize) -> bool {
         self.cons.contains_key(&base)
     }
@@ -446,6 +446,7 @@ impl TaggedHeap {
 
     /// A cons block is being released: its address may come back as a new
     /// block, which must start with no census history.
+    #[cfg(test)]
     pub(super) fn census_forget_cons_block(&mut self, base: usize) {
         if let Some(census) = self.census.as_deref_mut() {
             census.forget_cons_block(base);
@@ -498,7 +499,7 @@ impl TaggedHeap {
     }
 
     /// Test hook: the last cycle's census, when the census is on.
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(test)]
     pub(crate) fn last_census_for_test(&self) -> Option<CensusRecord> {
         self.census.as_deref().and_then(|census| census.last)
     }

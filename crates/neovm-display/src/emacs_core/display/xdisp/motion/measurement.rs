@@ -275,15 +275,6 @@ pub(super) fn query_scope(
     Ok(Some(snapshot))
 }
 
-pub(super) fn resolve(
-    eval: &mut Context,
-    frame: FrameId,
-    window: WindowId,
-    request: MotionRequest,
-) -> Result<Option<MeasuredMotion>, Flow> {
-    Ok(resolve_with_snapshot(eval, frame, window, request)?.map(|(motion, _)| motion))
-}
-
 pub(super) fn resolve_with_snapshot(
     eval: &mut Context,
     frame: FrameId,

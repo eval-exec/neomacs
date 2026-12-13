@@ -2586,6 +2586,7 @@ impl DisplayReplacementStretchSourceItem {
         )
     }
 
+    #[cfg(test)]
     pub(crate) fn width_px(self) -> f32 {
         self.width_px
     }

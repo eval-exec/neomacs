@@ -1430,7 +1430,7 @@ pub(crate) static INLINE_CBSYM_READ_EMITTED: std::sync::atomic::AtomicUsize =
 
 /// Copied read observer for the re-homed eval test (C4/N2: the static stays
 /// private and only the value copies out).
-#[cfg(debug_assertions)]
+#[cfg(all(debug_assertions, any(test, feature = "test-support")))]
 #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
 pub(crate) fn inline_cbsym_read_emitted_for_test() -> usize {
     INLINE_CBSYM_READ_EMITTED.load(std::sync::atomic::Ordering::Relaxed)
@@ -1922,6 +1922,7 @@ const fn const_assert_vector_record_share_layout() {
 
 /// Lower a no-argument straight-line leaf body. Thin wrapper over [`lower_leaf`]
 /// kept for the existing call sites/tests.
+#[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn lower_nullary_leaf(
     ops: &[Op],
@@ -3764,7 +3765,6 @@ pub(crate) fn build_mir_leaf_fn<S: LeafSink>(
                 call_result_slot,
                 rootwin: None,
                 heap: None,
-                cons_store_probe_order: super::heap_inline::ConsStoreProbeOrder::default(),
                 inline_alloc: !aot && super::jit_inline_alloc_on(),
                 direct_sites: std::cell::Cell::new(0),
                 self_direct_source: super::direct_call::source_for_abi(abi),
@@ -4672,7 +4672,6 @@ pub(crate) struct RtCtx {
     pub(crate) heap: Option<ClifValue>,
     /// Compiler-only branch order from decoded explicit Cons store sites.
     /// This carries no Lisp identity and is not published into native state.
-    pub(crate) cons_store_probe_order: super::heap_inline::ConsStoreProbeOrder,
     /// Allocate conses and box floats inline (`heap_inline`): JIT code with
     /// `NEOVM_JIT_INLINE_ALLOC` on; never AOT, whose leaves keep the shims.
     pub(crate) inline_alloc: bool,

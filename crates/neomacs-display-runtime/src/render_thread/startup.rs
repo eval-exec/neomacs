@@ -331,6 +331,7 @@ impl Outcome {
 /// [`Outcome::GpuFailed`] and `finish` turns that into
 /// [`RenderLoopError::StartupInterrupted`]. Tests use this instead of
 /// building the interrupt by hand.
+#[cfg(test)]
 pub(super) fn render_error_for_gpu_startup(error: GpuStartupError) -> RenderLoopError {
     match Outcome::GpuFailed(error).finish(Ok::<(), String>(()), false) {
         Err(error) => error,

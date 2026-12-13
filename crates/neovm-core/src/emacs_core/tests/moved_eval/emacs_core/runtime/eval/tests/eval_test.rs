@@ -5892,6 +5892,7 @@ fn read_key_sequence_tool_bar_click_runs_filtered_binding() {
     assert_eq!(binding, Value::symbol("n827-replacement"));
 }
 
+#[test]
 fn read_key_sequence_dispatches_gui_tool_bar_click_from_owning_frame() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
@@ -21196,6 +21197,7 @@ fn optional_arity_callees_take_the_spec_fast_path() {
 /// `sym_name`, guards after the recursive calls — only compilable since
 /// precise-PC deopt). `tier`: Hot forces native, Cold pins the interpreter.
 #[cfg(feature = "jit")]
+#[cfg(feature = "perf-probes")]
 fn jit_bench_fib_value(sym_name: &str, tier: BenchTier) -> Value {
     use crate::emacs_core::bytecode::ByteCodeFunction;
     use crate::emacs_core::bytecode::opcode::Op;
@@ -21244,6 +21246,7 @@ fn jit_bench_fib_value(sym_name: &str, tier: BenchTier) -> Value {
 /// arithmetic + backedges, no calls) — isolates the native-body win from call
 /// overhead.
 #[cfg(feature = "jit")]
+#[cfg(feature = "perf-probes")]
 fn jit_bench_loop_value(tier: BenchTier) -> Value {
     use crate::emacs_core::bytecode::ByteCodeFunction;
     use crate::emacs_core::bytecode::opcode::Op;
@@ -21296,6 +21299,7 @@ fn jit_bench_loop_value(tier: BenchTier) -> Value {
 /// 5th chunk adds a `(> acc -1)` conditional branch (4 ops, never taken).
 /// Result: n * 170.
 #[cfg(feature = "jit")]
+#[cfg(feature = "perf-probes")]
 fn jit_bench_big_body_value(tier: BenchTier) -> Value {
     use crate::emacs_core::bytecode::ByteCodeFunction;
     use crate::emacs_core::bytecode::opcode::Op;
@@ -21412,6 +21416,7 @@ fn jit_bench_big_body_matcher_shape() {
 
 /// Which execution tier a benchmark copy is pinned to (same-process A/B).
 #[cfg(feature = "jit")]
+#[cfg(feature = "perf-probes")]
 #[derive(Clone, Copy)]
 enum BenchTier {
     Hot,
@@ -21419,6 +21424,7 @@ enum BenchTier {
 }
 
 #[cfg(feature = "jit")]
+#[cfg(feature = "perf-probes")]
 impl BenchTier {
     #[doc(hidden)]
     pub fn apply(self, f: &crate::emacs_core::bytecode::ByteCodeFunction) {
@@ -21432,6 +21438,7 @@ impl BenchTier {
 /// Min wall-clock of `iters` calls to `f(arg)` (warming once first), asserting
 /// each result equals `want`. Min cancels transient scheduler/thermal noise.
 #[cfg(feature = "jit")]
+#[cfg(feature = "perf-probes")]
 fn jit_bench_min(
     ev: &mut Context,
     f: Value,
@@ -21512,6 +21519,7 @@ fn jit_bench_loop() {
 /// SLOWER when forced open). Callee is a hot trivial `(lambda (x) x)` so the calls
 /// hit the native-to-native spec fast path.
 #[cfg(feature = "jit")]
+#[cfg(feature = "perf-probes")]
 fn jit_bench_call_bound_caller(tier: BenchTier) -> Value {
     use crate::emacs_core::bytecode::ByteCodeFunction;
     use crate::emacs_core::bytecode::opcode::Op;
@@ -21625,6 +21633,7 @@ fn jit_bench_call_bound_loop() {
 /// => even builtin-heavy bodies are net-positive tiered (gate can relax broadly);
 /// ratio < 1 => builtin dispatch is the gate's remaining valid concern.
 #[cfg(feature = "jit")]
+#[cfg(feature = "perf-probes")]
 fn jit_bench_builtin_bound_caller(tier: BenchTier) -> Value {
     use crate::emacs_core::bytecode::ByteCodeFunction;
     use crate::emacs_core::bytecode::opcode::Op;
@@ -22691,6 +22700,7 @@ fn jit_compile_time_profile() {
 /// per iteration on the designator in `constants[1]`. All three bench arms use
 /// THIS EXACT op sequence; only that constant differs (closure symbol / closure
 /// value / builtin symbol), so a time delta isolates callee-resolution cost.
+#[cfg(feature = "perf-probes")]
 fn vm_bench_call_loop_caller(callee_designator: Value) -> Value {
     use crate::emacs_core::bytecode::ByteCodeFunction;
     use crate::emacs_core::bytecode::opcode::Op;
@@ -22733,6 +22743,7 @@ fn vm_bench_call_loop_caller(callee_designator: Value) -> Value {
 /// Warm once, then min wall-clock of `iters` calls of `f(n)` (mirrors
 /// `jit_bench_min` without the jit feature gate — this is an interpreter
 /// dispatch bench).
+#[cfg(feature = "perf-probes")]
 fn vm_bench_min_call(
     ev: &mut Context,
     f: Value,
@@ -22825,6 +22836,7 @@ fn vm_bench_call_dispatch_closure_sym_vs_val() {
 /// `acc = acc + (varref SYM)` — one `Op::VarRef` per iteration on the symbol
 /// in `constants[1]` (whose value must be the fixnum 1, so the loop result is
 /// `n`). Arms differ ONLY in which symbol `constants[1]` names.
+#[cfg(feature = "perf-probes")]
 fn vm_bench_varref_loop_caller(var_sym: Value) -> Value {
     use crate::emacs_core::bytecode::ByteCodeFunction;
     use crate::emacs_core::bytecode::opcode::Op;
@@ -23102,6 +23114,7 @@ fn blv_swap_cache_raw_buffer_helper_edits_are_seen() {
 /// dispatch cost (callbuiltinsym_for_jit -> dispatch_vm_builtin), a SEPARATE
 /// path from the general Op::Call subr dispatch.
 #[cfg(feature = "jit")]
+#[cfg(feature = "perf-probes")]
 fn jit_bench_cbsym_value(tier: BenchTier) -> Value {
     use crate::emacs_core::bytecode::ByteCodeFunction;
     use crate::emacs_core::bytecode::opcode::Op;
@@ -23174,6 +23187,7 @@ fn jit_bench_cbsym() {
 /// through `neovm_jit_cbsym_spec` (dispatch skip); NEOVM_JIT_FORCE_CBSYM_GENERIC=1
 /// forces the general `neovm_jit_named_builtin` path for an in-binary A/B.
 #[cfg(feature = "jit")]
+#[cfg(feature = "perf-probes")]
 fn jit_bench_cbsym_goto_value(tier: BenchTier) -> Value {
     use crate::emacs_core::bytecode::ByteCodeFunction;
     use crate::emacs_core::bytecode::opcode::Op;
@@ -23238,6 +23252,7 @@ fn jit_bench_cbsym_goto() {
 /// real-elisp calls that go to primitives. The decrement (`1-`) is inlined, so
 /// the per-iteration delta over a pure loop is the subr call.
 #[cfg(feature = "jit")]
+#[cfg(feature = "perf-probes")]
 fn jit_bench_subr_value(tier: BenchTier) -> Value {
     use crate::emacs_core::bytecode::ByteCodeFunction;
     use crate::emacs_core::bytecode::opcode::Op;
@@ -23313,6 +23328,7 @@ fn jit_bench_subr() {
 /// state in place and returns an immediate (t/nil) — no per-call lisp allocation,
 /// so the loop isolates dispatch cost cleanly.
 #[cfg(feature = "jit")]
+#[cfg(feature = "perf-probes")]
 fn jit_bench_many_value(tier: BenchTier) -> Value {
     use crate::emacs_core::bytecode::ByteCodeFunction;
     use crate::emacs_core::bytecode::opcode::Op;
@@ -23406,6 +23422,7 @@ fn jit_bench_many() {
 /// resolution + dispatch). Same loop skeleton as [`jit_bench_subr_value`], so
 /// the two are directly comparable.
 #[cfg(feature = "jit")]
+#[cfg(feature = "perf-probes")]
 fn jit_bench_pred_value(tier: BenchTier) -> Value {
     use crate::emacs_core::bytecode::ByteCodeFunction;
     use crate::emacs_core::bytecode::opcode::Op;
@@ -23478,6 +23495,7 @@ fn jit_bench_pred() {
 /// `bytecode_branch_maybe_gc_and_quit`), so the native and interpreter runs
 /// collect on the same schedule; the ratio is GC-cost-fair.
 #[cfg(feature = "jit")]
+#[cfg(feature = "perf-probes")]
 fn jit_bench_cons_value(tier: BenchTier) -> Value {
     use crate::emacs_core::bytecode::ByteCodeFunction;
     use crate::emacs_core::bytecode::opcode::Op;

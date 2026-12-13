@@ -141,6 +141,7 @@ enum WhyThisBuildDeclaresIt {
     /// GNU's own DOC does: `doc_obj = $(base_obj) $(NS_OBJC_OBJ)`
     /// (src/Makefile.in:470,663-667) means a NextStep GNU build documents
     /// these primitives.  Both citations are still GNU source lines.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     GnuDeclaresItInThisBuildsOwnObjectiveCBranch {
         /// The `DEFUN` line in the Objective-C source.
         gnu_defun: &'static str,

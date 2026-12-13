@@ -1990,16 +1990,6 @@ impl MarkerLink {
     pub(crate) const NONE: Self = Self(0);
 
     #[inline]
-    pub(crate) fn from_ptr(next: *mut crate::tagged::header::MarkerObj) -> Self {
-        debug_assert_eq!(
-            next as usize & MARKER_LINK_FLAG_BITS,
-            0,
-            "MarkerObj pointer must be 8-byte aligned for flag tagging"
-        );
-        Self(next as usize)
-    }
-
-    #[inline]
     pub(crate) const fn next_ptr(self) -> *mut crate::tagged::header::MarkerObj {
         (self.0 & !MARKER_LINK_FLAG_BITS) as *mut _
     }

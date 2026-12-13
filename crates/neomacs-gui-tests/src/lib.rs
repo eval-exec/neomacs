@@ -317,6 +317,7 @@ fn macos_screen_locked() -> bool {
 }
 
 /// The boolean that follows `key` in an XML property list, if any.
+#[cfg(any(target_os = "macos", test))]
 fn plist_bool_after(text: &str, key: &str) -> Option<bool> {
     let tag = format!("<key>{key}</key>");
     let rest = text[text.find(&tag)? + tag.len()..].trim_start();

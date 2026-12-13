@@ -1,14 +1,7 @@
 //! Concrete overlay interval storage and read-only live endpoint handles.
 //! Buffer retains attachment/mutation policy; no public handle mint is provided.
 
-#[cfg(test)]
-#[path = "tests/instrumentation.rs"]
-pub(crate) mod instrumentation;
-
-// A proc-macro attribute cannot decorate a file module, so the test-support
-// spelling of VIS splits the module declaration instead (product builds do
-// not compile this module at all).
-#[cfg(all(feature = "test-support", not(test)))]
+#[cfg(any(test, feature = "test-support"))]
 #[path = "tests/instrumentation.rs"]
 pub mod instrumentation;
 #[doc(hidden)]

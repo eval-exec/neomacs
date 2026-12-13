@@ -167,7 +167,6 @@ enum DrainYoungOwner {
 
 #[derive(Clone, Copy, Debug)]
 enum DrainYoungGeneration {
-    Gen0,
     Gen1,
 }
 

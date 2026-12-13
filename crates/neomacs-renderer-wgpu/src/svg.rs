@@ -88,6 +88,7 @@ pub(crate) const MAX_SVG_INPUT_SIZE: usize = 8 * 1024 * 1024;
 const MAX_SVG_RASTER_BYTES: usize = 64 * 1024 * 1024;
 const FALLBACK_VIEWPORT_SIZE: f32 = 0.001;
 
+#[cfg(test)]
 pub(crate) fn query_intrinsic_extent(data: &[u8]) -> Option<ImageIntrinsicExtent> {
     query_intrinsic_extent_with_font(data, &ImageFontContext::Standalone)
 }

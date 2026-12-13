@@ -656,7 +656,7 @@ impl TaggedHeap {
 
     /// Test hook: flip the deferred-sweep flag the way `incremental_finish`
     /// and `finish_incremental_sweep` do, closing the regions first.
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(test)]
     pub(crate) fn set_sweep_in_progress_for_test(&mut self, on: bool) {
         self.close_alloc_regions();
         self.sweep_in_progress = on;
@@ -676,7 +676,7 @@ impl TaggedHeap {
 
     /// Test hook: the open float region, `(cursor, limit)` (zeros when
     /// closed).
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(test)]
     pub(crate) fn float_region_for_test(&self) -> (usize, usize) {
         (self.jit.float_cur(), self.jit.float_lim())
     }

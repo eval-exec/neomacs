@@ -785,6 +785,7 @@ impl WaitRequest {
         self.keyboard.sets_waiting_for_user_input()
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     fn preserves_quit_for_read_char(self) -> bool {
         matches!(self.quit, WaitQuitPolicy::PreserveForReadChar)

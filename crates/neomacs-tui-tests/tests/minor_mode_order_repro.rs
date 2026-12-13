@@ -1,4 +1,4 @@
-#![cfg(unix)]
+#![cfg(all(unix, feature = "doom-repro"))]
 //! Reproduction: the Doom mode line orders `which-key` and `better-jumper`
 //! oppositely in Neomacs and GNU — when the first input follows startup too
 //! closely.

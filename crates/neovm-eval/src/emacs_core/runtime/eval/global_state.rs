@@ -451,6 +451,7 @@ impl WorldPrintAccess<'_> {
     }
 
     /// GNU `print_finish`'s recorded unwind (`print_unwind`).
+    #[cfg(any(test, feature = "test-support"))]
     #[inline]
     pub(crate) fn unwind(&mut self, active: super::print_buffer::PrintActive) {
         self.context
@@ -486,20 +487,6 @@ impl WorldPrintAccess<'_> {
     #[inline]
     pub(crate) fn reset_number_index(&self) {
         self.context.global_state().print_state.reset_number_index();
-    }
-
-    /// Test/diagnostic probe: is a print in progress?
-    #[inline]
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn is_active(&self) -> bool {
-        self.context.global_state().print_state.buffer.is_active()
-    }
-
-    /// Test/diagnostic probe: the nested-print save depth.
-    #[inline]
-    #[cfg(any(test, feature = "test-support"))]
-    pub(crate) fn depth(&self) -> usize {
-        self.context.global_state().print_state.buffer.depth()
     }
 }
 

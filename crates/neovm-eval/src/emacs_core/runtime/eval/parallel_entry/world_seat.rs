@@ -374,6 +374,7 @@ impl ParkedWorldSeat {
     /// Intra-interval Baton-group handoff (b4.2): resume this parked seated
     /// Green `Context` under an already-live `(WorldTurn, WorldLend)` handed
     /// off from another Baton thread's [`ActiveWorldSeat::switch_out`].
+    #[cfg(test)]
     #[cold]
     #[inline(never)]
     pub(crate) fn switch_in(

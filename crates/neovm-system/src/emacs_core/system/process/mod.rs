@@ -37,7 +37,9 @@ use std::os::unix::net::{SocketAddr as UnixSocketAddr, UnixDatagram, UnixListene
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+#[cfg(any(test, feature = "test-support"))]
+use std::time::Instant;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use strum::{EnumString, IntoStaticStr};
 
 use super::tls::{
@@ -81,8 +83,10 @@ pub(crate) mod child_status;
 /// `process/child_status.rs`.
 #[cfg(feature = "test-support")]
 pub mod child_status;
+#[cfg(feature = "test-support")]
+pub use child_status::UnrecordedStatusRead;
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
-pub(crate) use child_status::{UnrecordedStatusRead, UpdateStatusSite};
+pub(crate) use child_status::UpdateStatusSite;
 
 /// The single owner of `waitpid`, and GNU's `p->alive` as a type: a child that
 /// has been reaped has no pid to hand to `kill(2)` or to a second `waitpid`.
@@ -336,7 +340,6 @@ use neovm_edit::buffer::{
 use neovm_eval::emacs_core::threads::ThreadManager;
 use neovm_value::error::{EvalResult, Flow, signal};
 use neovm_value::heap_types::LispString;
-use neovm_value::intern::resolve_sym;
 use neovm_value::value::{Value, ValueKind, VecLikeType, list_to_vec};
 
 // ---------------------------------------------------------------------------

@@ -44,48 +44,6 @@ use super::jit_layout::heap::{
 };
 use super::*;
 
-/// Branch preference owned by one compilation. It counts decoded explicit
-/// Cons store sites, never observes Lisp state, and adds no runtime metadata.
-/// A single site favours its range proof; multiple sites favour the retained
-/// exact old-cell proof before admitting their independent fresh-cell range.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum ConsStoreProbeOrder {
-    #[default]
-    RangeFirst,
-    ExactFirst,
-}
-
-impl ConsStoreProbeOrder {
-    #[doc(hidden)]
-    pub fn for_ops(ops: &[Op]) -> Self {
-        if ops
-            .iter()
-            .filter(|op| matches!(op, Op::Setcar | Op::Setcdr))
-            .take(2)
-            .count()
-            > 1
-        {
-            Self::ExactFirst
-        } else {
-            Self::RangeFirst
-        }
-    }
-
-    #[doc(hidden)]
-    fn probes(self) -> [ConsStoreProbe; 2] {
-        match self {
-            Self::RangeFirst => [ConsStoreProbe::Range, ConsStoreProbe::Exact],
-            Self::ExactFirst => [ConsStoreProbe::Exact, ConsStoreProbe::Range],
-        }
-    }
-}
-
-#[derive(Clone, Copy)]
-enum ConsStoreProbe {
-    Exact,
-    Range,
-}
-
 /// Compiler-owned store domain. Cons exemptions never admit vector/record
 /// slots, whose native gate uses its own observation hull. No runtime state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -707,6 +665,7 @@ pub(crate) fn emit_explicit_cons_store_with_proof(
 
 /// Keep each hull-outside admission adjacent to its store too. The rejected
 /// edge is the caller's existing collection shim.
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 fn emit_explicit_cons_hull_admission(
     fb: &mut FunctionBuilder,
@@ -743,6 +702,7 @@ fn emit_explicit_cons_hull_admission(
 
 /// Address through the tagged SSA cell so each admitted edge can fold the
 /// constant untagging into its store, without an owner merge/register copy.
+#[cfg(test)]
 fn emit_direct_admitted_cons_store(
     fb: &mut FunctionBuilder,
     admission: NativeConsStoreAdmission,

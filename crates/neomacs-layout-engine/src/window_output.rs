@@ -2771,10 +2771,6 @@ impl WindowOutputEmitter {
         }
     }
 
-    pub(crate) fn note_row_walk_start(&mut self, buffer_pos: LispCharPos1) {
-        self.geometry.note_row_walk_start(buffer_pos)
-    }
-
     pub(crate) fn note_row_hscroll_start(&mut self, buffer_pos: LispCharPos1) {
         self.geometry.note_row_hscroll_start(buffer_pos)
     }

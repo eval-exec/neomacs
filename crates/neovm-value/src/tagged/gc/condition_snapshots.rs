@@ -7,10 +7,11 @@
 //! becomes current. Immediate heads are not: they are not swept.
 
 #[cfg(test)]
-use super::publication::PublicationStatistics;
 use super::publication::{
-    Commit, PayloadPlan, PublicationChange, PublicationError, PublicationLedger,
-    PublicationPayload, PublicationView, RetainedBytes, RetentionLimits,
+    Commit, PayloadPlan, PublicationChange, PublicationStatistics, PublicationView,
+};
+use super::publication::{
+    PublicationError, PublicationLedger, PublicationPayload, RetainedBytes, RetentionLimits,
 };
 use super::publication_roots::{PayloadRoots, PublisherId};
 use crate::intern::SymId;
@@ -21,6 +22,7 @@ use rustc_hash::FxHashMap;
 use std::mem::size_of;
 
 /// One symbol's plist head at a table's epoch.
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ConditionSnapshot {
     pub(crate) symbol: SymId,
@@ -50,10 +52,12 @@ impl ConditionSnapshotTable {
         self.epoch
     }
 
+    #[cfg(test)]
     pub(crate) fn len(&self) -> usize {
         self.heads.len()
     }
 
+    #[cfg(test)]
     pub(crate) fn snapshot(&self, symbol: SymId) -> Option<ConditionSnapshot> {
         self.heads
             .get(&symbol)
@@ -62,6 +66,7 @@ impl ConditionSnapshotTable {
     }
 
     /// `None` when the symbol is absent or the stored head is not a cons.
+    #[cfg(test)]
     pub(crate) fn cons_head(&self, symbol: SymId) -> Option<TaggedValue> {
         let head = self.heads.get(&symbol).copied()?;
         head.is_cons().then_some(head)
@@ -99,6 +104,7 @@ impl ConditionPayload {
         }
     }
 
+    #[cfg(test)]
     fn same_snapshot(&self, other: &Self) -> bool {
         self.table.epoch == other.table.epoch
             && self.table.heads.len() == other.table.heads.len()
@@ -136,6 +142,7 @@ unsafe impl PublicationPayload for ConditionPayload {
         self.table.epoch()
     }
 
+    #[cfg(test)]
     fn prepare(_current: &Self) -> Result<PayloadPlan<Self>, Self::Error> {
         // The refreshed table is built from the obarray, which `prepare`
         // cannot see. Refresh commits through `Commit::Replace`.
@@ -153,6 +160,7 @@ impl PayloadRoots for ConditionPayload {
     }
 }
 
+#[cfg(test)]
 enum RefreshPlan {
     Keep,
     Replace(ConditionPayload),
@@ -169,6 +177,7 @@ enum RefreshPlan {
 /// roots registered. A leaked id keeps the published heads alive, which is
 /// the safe failure of the heap-owned root table.
 pub(crate) struct PublishedConditionSnapshots {
+    #[cfg_attr(not(test), allow(dead_code))]
     ledger: PublicationLedger<ConditionPayload>,
     /// `None` after [`Self::unregister`]. Drop does not remove the entry.
     id: Option<PublisherId>,
@@ -196,6 +205,7 @@ impl PublishedConditionSnapshots {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn refresh(
         &self,
         heap: &mut TaggedHeap,
@@ -236,6 +246,7 @@ impl PublishedConditionSnapshots {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn view(&self) -> PublicationView<'_, ConditionPayload> {
         self.ledger.view()
     }

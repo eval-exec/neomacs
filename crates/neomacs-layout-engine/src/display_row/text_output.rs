@@ -105,29 +105,6 @@ impl TextRowOutput {
 }
 
 impl TextOutputSpan {
-    #[cfg(test)]
-    pub(crate) fn new(
-        buffer_pos: LispCharPos1,
-        row: usize,
-        row_y: f32,
-        glyph_y: f32,
-        height: f32,
-        start: DisplayRowPosition,
-        end: DisplayRowPosition,
-    ) -> Self {
-        Self::with_grouping(
-            buffer_pos,
-            row,
-            row_y,
-            glyph_y,
-            height,
-            start,
-            end,
-            DisplayRowGlyphSlotGrouping::MergeContiguous,
-            None,
-        )
-    }
-
     #[allow(clippy::too_many_arguments)]
     fn with_grouping(
         buffer_pos: LispCharPos1,

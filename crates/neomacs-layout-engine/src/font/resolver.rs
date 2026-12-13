@@ -2003,6 +2003,7 @@ impl FontResolver {
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[cfg(test)]
     fn resolve_from_spec(
         &self,
         requested_family: &str,
@@ -2617,6 +2618,7 @@ fn tie_break_language(ch: char) -> Option<&'static str> {
 enum CatalogPass {
     NamedFamilies,
     UnconstrainedFallback,
+    #[cfg(test)]
     All,
 }
 
@@ -2625,6 +2627,7 @@ impl CatalogPass {
         match self {
             Self::NamedFamilies => !unconstrained,
             Self::UnconstrainedFallback => unconstrained,
+            #[cfg(test)]
             Self::All => true,
         }
     }

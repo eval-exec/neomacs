@@ -32,8 +32,13 @@ pub(crate) struct SpillRange {
 /// Threading: immutable protocol data, shared as part of published metadata.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Link {
-    Bcall { nargs: u16 },
-    Funcall { nargs: u16 },
+    Bcall {
+        nargs: u16,
+    },
+    #[cfg_attr(not(test), allow(dead_code))]
+    Funcall {
+        nargs: u16,
+    },
     HofCallback,
 }
 
@@ -73,6 +78,7 @@ pub(crate) enum VFrameKind {
         link: Link,
     },
     /// Reserved for P2.3's HOF producer; v1 readback refuses this kind.
+    #[cfg_attr(not(test), allow(dead_code))]
     Hof {
         kind: HofKind,
     },

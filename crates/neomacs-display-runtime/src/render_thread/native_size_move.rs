@@ -35,8 +35,10 @@ pub(super) const NATIVE_SIZE_MOVE_IN_LOOP: u8 = 1;
 /// One invalidate per timer tick while the loop is idle. This is the pace of
 /// the next drain. It is not a `request_redraw` from a paint that is still
 /// awaiting the matching frame.
+#[cfg(target_os = "windows")]
 pub(super) const NATIVE_SIZE_MOVE_TIMER_MS: u32 = 16;
 
+#[cfg(target_os = "windows")]
 const NATIVE_SIZE_MOVE_TIMER_ID: usize = 0x4E31;
 
 /// Whether this window is inside Win32's modal size/move loop.

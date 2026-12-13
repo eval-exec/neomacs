@@ -116,6 +116,7 @@ unsafe impl CanonicalSubrFactory for EvalCanonicalSubrFactory {
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) trait SubrValueExt: Sized {
     fn subr_from_sym_id(sym_id: SymId) -> Self;
+    #[cfg(any(test, feature = "test-support"))]
     fn subr(sym_id: SymId) -> Self;
 }
 impl SubrValueExt for TaggedValue {
@@ -123,6 +124,7 @@ impl SubrValueExt for TaggedValue {
     fn subr_from_sym_id(sym_id: SymId) -> Self {
         Self::subr_from_sym_id::<EvalCanonicalSubrFactory>(sym_id)
     }
+    #[cfg(any(test, feature = "test-support"))]
     #[inline]
     fn subr(sym_id: SymId) -> Self {
         <Self as SubrValueExt>::subr_from_sym_id(sym_id)

@@ -364,6 +364,7 @@ pub(crate) const OBJECT_SYMBOL_PREFIX: &str = "_";
 pub(crate) const OBJECT_SYMBOL_PREFIX: &str = "";
 
 /// The name `name` has inside the emitted object file.
+#[cfg(test)]
 pub(crate) fn object_symbol_name(name: &str) -> String {
     format!("{OBJECT_SYMBOL_PREFIX}{name}")
 }

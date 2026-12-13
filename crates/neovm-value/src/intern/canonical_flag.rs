@@ -86,10 +86,10 @@ struct PublishControl {
 
 /// Counts armed global sections in test builds, so the dump restore can
 /// assert that it publishes its whole batch in one section.
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 static SECTIONS_OPENED: AtomicU64 = AtomicU64::new(0);
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub(in crate::intern) fn publication_sections_opened_for_test() -> u64 {
     SECTIONS_OPENED.load(Ordering::Relaxed)
 }
@@ -231,7 +231,7 @@ pub(in crate::intern::canonical_index) fn begin(
         CanonicalPublication::Global => {
             let prev = publish_control().seq.fetch_add(1, Ordering::Relaxed);
             debug_assert_eq!(prev & 1, 0, "canonical publication sections must not nest");
-            #[cfg(any(test, feature = "test-support"))]
+            #[cfg(test)]
             SECTIONS_OPENED.fetch_add(1, Ordering::Relaxed);
             std::sync::atomic::fence(Ordering::Release);
             PublicationSection {

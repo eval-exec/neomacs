@@ -26,16 +26,12 @@ use neovm_value::test_support::authority::{
 pub(crate) enum FixtureSeed {
     Scalar,
     FunctionDefinition,
-    WritableFunctionDefinition,
-    WritableFunctionTwin,
-    UnsupportedFunction,
 }
 
 /// How the prepared execution fixture finished.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FixtureReceipt {
     Gen1Completed,
-    TelemetryRefused,
 }
 
 /// Build a real GEN1 execution era with one serially seeded symbol and run
@@ -68,28 +64,13 @@ pub(crate) fn prepared_cell_fixture<P>(
         backing,
         |obarray, id| match seed {
             FixtureSeed::Scalar => {}
-            FixtureSeed::FunctionDefinition
-            | FixtureSeed::WritableFunctionDefinition
-            | FixtureSeed::WritableFunctionTwin => {
+            FixtureSeed::FunctionDefinition => {
                 let lambda = TaggedValue::from_sym_id(crate::emacs_core::intern::intern("lambda"));
                 let body = TaggedValue::cons(TaggedValue::fixnum(73), TaggedValue::NIL);
                 let args = TaggedValue::cons(TaggedValue::NIL, body);
                 let definition = TaggedValue::cons(lambda, args);
                 obarray.seed_value_id(id, definition);
                 obarray.set_symbol_function_id(id, definition);
-                match seed {
-                    FixtureSeed::WritableFunctionTwin => {
-                        let body = TaggedValue::cons(TaggedValue::fixnum(73), TaggedValue::NIL);
-                        let args = TaggedValue::cons(TaggedValue::NIL, body);
-                        let twin = TaggedValue::cons(lambda, args);
-                        obarray.seed_value_id(id, twin);
-                    }
-                    FixtureSeed::FunctionDefinition | FixtureSeed::WritableFunctionDefinition => {}
-                    FixtureSeed::Scalar | FixtureSeed::UnsupportedFunction => {}
-                }
-            }
-            FixtureSeed::UnsupportedFunction => {
-                obarray.set_symbol_function_id(id, TaggedValue::fixnum(73));
             }
         },
         |mut proof, id| {
@@ -114,15 +95,6 @@ pub(crate) fn prepared_cell_fixture<P>(
                 panic!("real rooted GEN1 era: {reason:?}");
             });
             let symbol = era.admit_plain_symbol(id).expect("activation Plain handle");
-            match seed {
-                FixtureSeed::Scalar
-                | FixtureSeed::FunctionDefinition
-                | FixtureSeed::UnsupportedFunction => {}
-                FixtureSeed::WritableFunctionDefinition | FixtureSeed::WritableFunctionTwin => {
-                    era.prepare_function_symbol(&symbol)
-                        .expect("prepared function journal");
-                }
-            }
             let admission = era.execution_admission();
             let mut owner = era
                 .register(1, 4)
@@ -146,22 +118,6 @@ pub(crate) fn prepared_cell_fixture<P>(
                     .map_err(|failure| format!("activation fixture retirement: {failure:?}"))
             })();
             drop(admission);
-            match seed {
-                FixtureSeed::Scalar
-                | FixtureSeed::FunctionDefinition
-                | FixtureSeed::UnsupportedFunction => {}
-                FixtureSeed::WritableFunctionDefinition | FixtureSeed::WritableFunctionTwin => {
-                    let mut stopped = era.stop().expect("function fixture stop");
-                    era.reconcile_functions(
-                        &mut stopped.symbols().expect("stopped symbol authority"),
-                    )
-                    .expect("function fixture reconciliation");
-                    stopped
-                        .trace(|_, _| Ok(()))
-                        .expect("function fixture stopped trace");
-                    stopped.complete().expect("function fixture resume");
-                }
-            }
             let (collector, keeper) = era.finish().expect("activation fixture finish");
             drop(collector);
             drop(keeper);

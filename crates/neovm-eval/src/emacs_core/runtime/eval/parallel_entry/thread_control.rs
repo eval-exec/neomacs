@@ -73,6 +73,7 @@ pub(crate) enum ParkWait {
     },
     /// Placeholder until E5.5 wires `NativePlan`: not interrupted by
     /// `thread-signal` (GNU `thread_select`, `src/thread.c:612-640`; Row 3).
+    #[cfg_attr(not(test), allow(dead_code))]
     Native,
     /// Routed host request (`HostRequestKey`): not interrupted by `thread-signal`
     /// directly (Row 3).
@@ -88,6 +89,7 @@ pub(crate) enum ParkWait {
 
 /// How a parallel owner is entering a serial turn for D2 signal delivery.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) enum TurnEntryKind {
     /// Ordinary escape or post-wait resume: delivers a pending signal when the
     /// owner's `condition_stack` is non-empty (GNU `thread.c:146-154`).
@@ -102,7 +104,9 @@ pub(crate) enum TurnEntryKind {
 /// still attached on this OS thread and still holds its serial ticket, so the
 /// wait registration is rolled back, `SERIAL_TURN_PARK_SCOPE` is restored, and
 /// a Lisp error `Flow` can safely be returned.
+// Payloads are formatted via Debug in error reporting (`into_flow`).
 #[derive(Debug)]
+#[allow(dead_code)]
 pub(crate) enum PreDetachParkError {
     RebindBusy,
     MissingEpoch,
@@ -117,7 +121,9 @@ pub(crate) enum PreDetachParkError {
 /// panic (matching L6.7c(c)'s `gc_collect_serial_turn`, F6.1) guarantees no
 /// Lisp `Value` is allocated with parked carrier TLS, no broken scope is
 /// restored, and no Lisp handler can resume on a detached `Context`.
+// Payloads are formatted via Debug on fail-closed panic.
 #[derive(Debug)]
+#[allow(dead_code)]
 pub(crate) enum PostDetachParkError {
     Poisoned,
     Failed,
@@ -197,11 +203,6 @@ impl RegisteredParallelOwner {
             control,
             registered: true,
         }
-    }
-
-    #[inline]
-    pub(crate) fn key(&self) -> ThreadKey {
-        self.key
     }
 
     #[inline]
@@ -1327,19 +1328,6 @@ impl Context {
     ///   signal delivery (`deliver_parallel_turn_signal`).
     #[cold]
     #[inline(never)]
-    pub(crate) fn parallel_select_turn(
-        &mut self,
-        wait_time: std::time::Duration,
-    ) -> Result<super::super::SelectTurn, Flow> {
-        self.parallel_select_turn_with_interest(
-            wait_time,
-            super::super::green::WaiterInterest::sleep_only(),
-            None,
-        )
-    }
-
-    #[cold]
-    #[inline(never)]
     pub(crate) fn parallel_select_turn_with_interest(
         &mut self,
         wait_time: std::time::Duration,
@@ -1486,6 +1474,7 @@ pub(crate) enum ParallelRetireError {
 /// Retire a parallel owner's [`Mutator`](neovm_value::tagged::gc::Mutator) from
 /// the collector (G5 Step 4), retrying transient `RendezvousError::Busy` until
 /// retired or permanently refused.
+#[cfg(test)]
 #[cold]
 #[inline(never)]
 pub(crate) fn retire_mutator_rooted(

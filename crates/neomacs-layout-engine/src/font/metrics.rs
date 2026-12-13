@@ -2085,6 +2085,7 @@ impl FontMetricsService {
         self.capture_worker_font_policy_for_faces(&faced, max_bytes)
     }
 
+    #[cfg(test)]
     pub(crate) fn capture_worker_font_policy_for_faces(
         &self,
         requests: &[(&str, char, u16, bool, f32, u32)],
@@ -4818,6 +4819,7 @@ impl FontMetricsService {
     /// rule runs, and `compose-gstring-for-graphic` derives a lone mark's
     /// spacing advance from the ink box.  The values therefore must come
     /// from the glyph outline's bearing/advance, not from a shaped run.
+    #[cfg(test)]
     pub(crate) fn glyph_text_extents_for_realized_face_char(
         &mut self,
         ch: char,
@@ -6090,18 +6092,6 @@ impl FontMetricsService {
             .ok_or(ImageFontUnavailable::InvalidFamily)
     }
 
-    fn observe_font_metrics(
-        &mut self,
-        family: &str,
-        weight: u16,
-        italic: bool,
-        font_size: f32,
-    ) -> FontMetricObservation {
-        self.observe_font_metrics_for_selection(RealizedFaceFontSelection::new(
-            family, weight, italic, font_size,
-        ))
-    }
-
     fn observe_font_metrics_for_selection(
         &mut self,
         selection: RealizedFaceFontSelection<'_>,
@@ -6239,6 +6229,7 @@ impl FontMetricsService {
 
     /// Resolve and measure the default cell of one graphic frame as a single
     /// typed publication unit.
+    #[cfg(test)]
     pub(crate) fn frame_cell_geometry(
         &mut self,
         family: &str,

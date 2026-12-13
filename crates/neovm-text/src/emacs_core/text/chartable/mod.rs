@@ -372,16 +372,6 @@ fn char_table_range_impl<E: Fn(&str) -> Flow>(
         _ => Err(invalid_range("char-table-range")),
     }
 }
-/// Translate character `c` through translation `table`.
-///
-/// Mirrors GNU `translate_char` (character.c:151). If `table` is a
-/// char-table, look up `c`; if the entry is a character, that's the
-/// translation. If `table` is a list, fold left through all tables.
-/// Returns `c` unchanged if no translation applies.
-#[cfg(test)]
-pub(crate) fn translate_char(table: &Value, c: i64) -> i64 {
-    translate_char_with_symbols(table, c, SymbolMode::Bare)
-}
 /// Return the unified character code for `c`, given the value `val`
 /// retrieved from `Vchar_unify_table`.
 ///

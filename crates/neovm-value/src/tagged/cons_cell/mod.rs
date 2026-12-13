@@ -324,7 +324,7 @@ impl ConsCell {
     }
 
     /// Test-only plain car overwrite for GC unit tests mutating unattached/reclaimed fixtures.
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(test)]
     #[inline(always)]
     pub(crate) fn set_car_plain_for_test(&mut self, value: TaggedValue) {
         self.car.set_plain_private(value);

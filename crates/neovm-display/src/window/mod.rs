@@ -1693,10 +1693,6 @@ pub(crate) fn window_resize_apply_total(
     }
 }
 
-fn window_subtree_bounds_match(tree: &WindowTree, window: WindowId, bounds: Rect) -> bool {
-    window_subtree_bounds_match_with_step(tree, window, bounds, AxisStepPx::PIXELWISE)
-}
-
 fn window_subtree_bounds_match_with_step(
     tree: &WindowTree,
     window: WindowId,

@@ -118,6 +118,7 @@ impl std::fmt::Debug for SiteRetreat {
 }
 impl SiteRetreatTable {
     /// An empty table (nothing allocated).
+    #[cfg(test)]
     pub(crate) const fn new() -> Self {
         SiteRetreatTable(OnceLock::new())
     }

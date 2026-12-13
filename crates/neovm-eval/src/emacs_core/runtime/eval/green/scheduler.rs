@@ -1242,6 +1242,7 @@ impl ReadyQueue {
         matches!(self.slots.get(key), Some(ReadySlot::Queued(_)))
     }
 
+    #[cfg(test)]
     pub(crate) fn valid_count(&self) -> usize {
         self.valid_count
     }
@@ -2311,14 +2312,14 @@ impl Control {
 
     /// Test-only (`#22126` M4): hold the next parallel `MainJob` settlement in
     /// `TerminalAwaitingOwner` without waking the requester until released.
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(test)]
     pub(crate) fn hold_next_parallel_settlement_for_test(&self) {
         self.state().hold_next_parallel_settlement = true;
     }
 
     /// Test-only (`#22126` M4): true once a parallel `MainJob` has settled and
     /// is held in `HostRootState::TerminalAwaitingOwner` awaiting release.
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(test)]
     pub(crate) fn has_held_parallel_settlement_awaiting_owner_for_test(&self) -> bool {
         let state = self.state();
         state
@@ -2329,7 +2330,7 @@ impl Control {
 
     /// Test-only (`#22126` M4): wake every parallel requester held between
     /// settle and read so it resumes and decodes its rooted settlement.
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(test)]
     pub(crate) fn release_held_parallel_settlements_for_test(&self) {
         {
             let mut state = self.state();
@@ -2359,7 +2360,7 @@ impl Control {
 
     /// Test-only (`#22126` M3): release `defer_main_job_until_queued` and nudge
     /// Main so deferred `MainJob`s drain immediately.
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(test)]
     pub(crate) fn release_deferred_main_jobs_for_test(&self) {
         self.state().defer_main_job_until_queued = 0;
         self.nudge_main(crate::host_effect::wake::ControlNudge::HostServiceReady);
@@ -2907,28 +2908,6 @@ impl Control {
         Ok(())
     }
 
-    /// Enter local native service after canonical owner/root publication.
-    pub(super) fn transfer_local_service(
-        &self,
-        slice: &ReservedServiceSlice,
-        baton: TurnRight,
-    ) -> Result<Wake, ServiceTransferRefusal> {
-        let result = Self::transfer_local_metadata(
-            &mut self.state(),
-            slice.key,
-            slice.requester,
-            std::thread::current().id(),
-        );
-        match result {
-            Ok(()) => Ok(Wake::ServiceTurn {
-                key: slice.key,
-                tier: ServiceTier::Baton,
-                baton,
-            }),
-            Err(reason) => Err(ServiceTransferRefusal { reason, baton }),
-        }
-    }
-
     /// Consume the plan only after all registry/actor borrows have ended.
     /// Local service never sends to or receives from main's own channel.
     pub(super) fn transfer_prepared_local_service(
@@ -2952,6 +2931,7 @@ impl Control {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn intermediate_metadata(
         state: &mut ControlState,
         slice: &ReservedServiceSlice,
@@ -3001,20 +2981,6 @@ impl Control {
         }
         state.physical.insert(requester, OwnerLocation::Running);
         Ok(())
-    }
-
-    /// The caller retains the linear slice beside its published owner step.
-    /// Neither this hop nor its wake creates FIFO or signal eligibility.
-    pub(super) fn return_to_requester_intermediate(
-        &self,
-        slice: &ReservedServiceSlice,
-        baton: TurnRight,
-    ) -> Result<IntermediateReturn, ServiceTransferRefusal> {
-        let plan = match self.prepare_intermediate_return(slice) {
-            Ok(plan) => plan,
-            Err(reason) => return Err(ServiceTransferRefusal { reason, baton }),
-        };
-        self.return_prepared_intermediate(plan, baton)
     }
 
     pub(super) fn prepare_intermediate_return(
@@ -3088,6 +3054,7 @@ impl Control {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn resume_owner_metadata(
         state: &mut ControlState,
         slice: &ReservedServiceSlice,
@@ -3129,20 +3096,6 @@ impl Control {
             state.physical.insert(requester, OwnerLocation::Receiving);
         }
         Ok(())
-    }
-
-    /// Continue an existing parent even after close; no new actor publication.
-    /// A native main first reacquires physically before accepting this Baton.
-    pub(super) fn resume_owner_step(
-        &self,
-        slice: &ReservedServiceSlice,
-        baton: TurnRight,
-    ) -> Result<ServiceTransfer, ServiceTransferRefusal> {
-        let plan = match self.prepare_owner_resume(slice) {
-            Ok(plan) => plan,
-            Err(reason) => return Err(ServiceTransferRefusal { reason, baton }),
-        };
-        self.resume_prepared_owner_step(plan, baton)
     }
 
     pub(super) fn prepare_owner_resume(
@@ -3214,6 +3167,7 @@ impl Control {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn resume_local_metadata(
         state: &mut ControlState,
         slice: &ReservedServiceSlice,
@@ -3253,18 +3207,6 @@ impl Control {
             .physical
             .insert(ThreadKey::Main, OwnerLocation::Serving(key));
         Ok(())
-    }
-
-    pub(super) fn resume_local_owner_step(
-        &self,
-        slice: &ReservedServiceSlice,
-        baton: TurnRight,
-    ) -> Result<Wake, ServiceTransferRefusal> {
-        let plan = match self.prepare_owner_resume(slice) {
-            Ok(plan) => plan,
-            Err(reason) => return Err(ServiceTransferRefusal { reason, baton }),
-        };
-        self.resume_prepared_local_owner_step(plan, baton)
     }
 
     pub(super) fn resume_prepared_local_owner_step(
@@ -4936,6 +4878,7 @@ impl Control {
     }
 
     /// Whether KEY is registered as a parallel owner participant.
+    #[cfg(test)]
     pub(crate) fn is_parallel_participant(&self, key: ThreadKey) -> bool {
         self.state()
             .participants
@@ -5484,6 +5427,7 @@ impl Control {
     }
 
     /// The thread currently holding `FdKey::Keyboard(terminal_id)`, if any.
+    #[cfg(test)]
     pub(crate) fn fd_wait_keyboard_waiting_thread(&self, terminal_id: u64) -> Option<ThreadKey> {
         self.state()
             .fd_wait_table
@@ -5548,7 +5492,7 @@ impl Control {
     }
 
     /// Inspect an `FdWaitTable` entry directly in tests.
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(test)]
     pub(crate) fn fd_wait_entry_for_test(
         &self,
         fd: super::fd_wait_table::FdKey,
@@ -5718,13 +5662,6 @@ impl Control {
             .map(|(key, _)| *key)
     }
 
-    pub(super) fn first_runnable_excluding(
-        state: &ControlState,
-        me: ThreadKey,
-    ) -> Option<ThreadKey> {
-        Self::first_runnable_excluding_offered(state, me, &[])
-    }
-
     /// Who owns the pending C-g presses, decided once by an idle reader.
     ///
     /// GNU: the thread that reads the quit decides (keyboard.c:3836
@@ -5810,7 +5747,7 @@ impl Control {
 
     /// Install the test-only hook that runs between a quit claim's
     /// observation and its take.
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(test)]
     pub(crate) fn set_between_quit_observe_and_take_for_test(
         &self,
         hook: Option<Box<dyn FnMut() + Send>>,
@@ -8183,7 +8120,7 @@ impl Control {
                 verdict: DeadlockVerdict::from_invariant(invariant),
             });
         }
-        let (effective_wait, rearm_pids) = {
+        let (_effective_wait, rearm_pids) = {
             let mut state = self.state();
             Self::note_continuation_release(&mut state, me);
             // Lock discipline invariants under `Control.state`:
@@ -8227,7 +8164,7 @@ impl Control {
             self.rearm_processes_on_select(&rearm_pids);
         }
         #[cfg(any(test, feature = "test-support"))]
-        if let Wait::Select { wait_end } = effective_wait {
+        if let Wait::Select { wait_end } = _effective_wait {
             self.observe_select_park_for_test(me, wait_end);
         }
         if baton.is_era() {
@@ -9573,6 +9510,7 @@ impl Control {
     /// Acknowledge a settled parallel host request after the parallel owner
     /// reattached under a fresh `SerialTurn`, returning the settlement and any
     /// `RootBatchLease`s to retire AFTER unlocking `Control::state()`.
+    #[cfg(test)]
     pub(super) fn take_parallel_host_settlement(
         &self,
         authority: &super::host_service::HostOwnerAuthority<'_>,
@@ -9715,15 +9653,6 @@ impl Control {
         &self,
     ) -> Vec<neovm_value::tagged::transport::RootBatchLease> {
         self.state().host_roots.close_and_drain()
-    }
-
-    #[cfg(test)]
-    pub(crate) fn parallel_host_wait_registered_for_test(
-        &self,
-        owner: ThreadKey,
-        key: HostRequestKey,
-    ) -> bool {
-        self.state().waits.get(&owner) == Some(&Wait::HostRequest(key))
     }
 }
 

@@ -417,8 +417,16 @@ impl GeometryQuery for BufferPositionQuery {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum CoordinateInput {
-    TextBody { x: i64, y: i64 },
-    WholeWindow { x: i64, y: i64 },
+    TextBody {
+        x: i64,
+        y: i64,
+    },
+    #[cfg(test)]
+    WholeWindow {
+        x: i64,
+        y: i64,
+    },
+    #[cfg(test)]
     Frame(neomacs_display_protocol::PresentedFramePoint),
 }
 
@@ -445,6 +453,7 @@ impl WindowCoordinateQuery {
         }
     }
 
+    #[cfg(test)]
     pub(crate) const fn in_whole_window(
         presentation: PresentationId,
         window: WindowId,
@@ -458,6 +467,7 @@ impl WindowCoordinateQuery {
         }
     }
 
+    #[cfg(test)]
     pub const fn in_frame(
         presentation: PresentationId,
         window: WindowId,
@@ -485,12 +495,17 @@ impl GeometryQuery for WindowCoordinateQuery {
         geometry: &'a PresentationGeometry,
     ) -> Result<Self::Output<'a>, GeometryQueryError> {
         let window = geometry.resolve(WindowGeometryQuery::new(self.presentation, self.window))?;
-        let body_origin = window.text_body_origin_in_window();
-        let outer_origin = window.outer_in_frame().origin();
         let (source_x, source_y, body_x, window_y) = match self.input {
             CoordinateInput::TextBody { x, y } => (x, y, x, y),
-            CoordinateInput::WholeWindow { x, y } => (x, y, x - body_origin.x().get() as i64, y),
+            #[cfg(test)]
+            CoordinateInput::WholeWindow { x, y } => {
+                let body_origin = window.text_body_origin_in_window();
+                (x, y, x - body_origin.x().get() as i64, y)
+            }
+            #[cfg(test)]
             CoordinateInput::Frame(point) => {
+                let body_origin = window.text_body_origin_in_window();
+                let outer_origin = window.outer_in_frame().origin();
                 let x = point.x() as i64;
                 let y = point.y() as i64;
                 (
@@ -564,6 +579,7 @@ pub(crate) struct SnapshotPointGeometry {
 }
 
 impl SnapshotPointGeometry {
+    #[cfg(test)]
     pub const fn role(self) -> crate::window::DisplayPointRole {
         self.role
     }

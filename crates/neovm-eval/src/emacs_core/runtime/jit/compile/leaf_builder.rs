@@ -77,7 +77,6 @@ pub(super) fn build_leaf_fn<S: LeafSink>(
     );
     let variable_raw = uniform_raw_osr_slots(cfg, known_fixnum_slots, osr_pc);
     let has_raw_slots = variable_raw.iter().any(|&raw| raw);
-    let cons_store_probe_order = heap_inline::ConsStoreProbeOrder::for_ops(ops);
     lowering::imm_pool_reset();
     cold_exits::begin_function();
     LAST_IR_STATS.with(|c| c.set((0, 0, 0, 0)));
@@ -181,7 +180,6 @@ pub(super) fn build_leaf_fn<S: LeafSink>(
                 call_result_slot,
                 rootwin: None,
                 heap: None,
-                cons_store_probe_order,
                 inline_alloc: !aot && jit_inline_alloc_on(),
                 direct_sites: std::cell::Cell::new(0),
                 self_direct_source: direct_call::source_for_abi(abi),

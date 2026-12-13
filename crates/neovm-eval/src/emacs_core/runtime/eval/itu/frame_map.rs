@@ -253,8 +253,6 @@ pub(crate) struct ItuActiveFrame {
     /// interpreted function itself (pushed by `funcall`/`eval_sub_cons`/`Op::Call`
     /// with the original interpreted function value).
     pub(crate) owner_specpdl_index: usize,
-    /// `specpdl.len()` immediately before entering the hidden bytecode frame.
-    pub(crate) entry_specpdl_len: usize,
     /// Cache key of this ITU entry (so backtrace observation can mark the entry
     /// to stay on Tier-0 VM if needed).
     pub(crate) cache_key: super::cache::ItuKey,
@@ -358,13 +356,6 @@ impl ItuActiveFrame {
     pub(crate) fn current_site(&self) -> Option<&ItuSiteMeta> {
         let pc = self.active_pc?;
         self.frame_map.site_at(pc)
-    }
-
-    /// Number of virtual frames currently expanded for this activation.
-    pub(crate) fn virtual_frame_count(&self) -> usize {
-        let enc_len = self.current_site().map_or(0, |s| s.enclosing.len());
-        let fault_len = usize::from(self.inlined_fault.is_some());
-        enc_len + fault_len
     }
 
     /// Trace GC roots held inside this active frame (the faulting operand values).

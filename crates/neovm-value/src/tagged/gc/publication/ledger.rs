@@ -8,11 +8,12 @@
 //! call it. The core does not implement `Send` or `Sync`: an arbitrary
 //! published address is not that proof.
 
+#[cfg(test)]
+use super::PayloadPlan;
 use super::sync::{AtomicPtr, AtomicU32, Mutex, MutexGuard, Ordering, TryLockError, fence};
 use super::{
-    GraceReclaimReport, PayloadGeneration, PayloadPlan, PublicationChange, PublicationError,
-    PublicationPayload, PublicationStatistics, RetainedBytes, RetentionLimit, RetentionLimits,
-    RetiredCount,
+    GraceReclaimReport, PayloadGeneration, PublicationChange, PublicationError, PublicationPayload,
+    PublicationStatistics, RetainedBytes, RetentionLimit, RetentionLimits, RetiredCount,
 };
 use std::marker::PhantomData;
 use std::mem;
@@ -63,6 +64,7 @@ pub(crate) struct PublicationView<'owner, P: PublicationPayload> {
 }
 
 /// Prepared publication. Dropping it publishes nothing.
+#[cfg(test)]
 #[must_use = "publish the prepared transaction or drop it without publishing"]
 pub(crate) struct PreparedPublication<'owner, P: PublicationPayload> {
     store: &'owner PublicationLedger<P>,
@@ -124,6 +126,7 @@ unsafe impl PublicationPayload for BoundWitness {
         match *self {}
     }
 
+    #[cfg(test)]
     fn prepare(current: &Self) -> Result<PayloadPlan<Self>, Self::Error> {
         match *current {}
     }
@@ -131,6 +134,7 @@ unsafe impl PublicationPayload for BoundWitness {
 
 static_assertions::assert_not_impl_any!(PublicationLedger<BoundWitness>: Send, Sync);
 static_assertions::assert_not_impl_any!(PublicationView<'static, BoundWitness>: Send, Sync, Clone, Copy);
+#[cfg(test)]
 static_assertions::assert_not_impl_any!(PreparedPublication<'static, BoundWitness>: Send, Sync, Clone, Copy);
 static_assertions::assert_not_impl_any!(OpenPublication<'static, BoundWitness, ()>: Send, Sync, Clone, Copy);
 
@@ -245,6 +249,7 @@ impl<P: PublicationPayload> PublicationLedger<P> {
         })
     }
 
+    #[cfg(test)]
     pub(crate) fn prepare(&self) -> Result<PreparedPublication<'_, P>, PublicationError<P::Error>> {
         let mut metadata = self.lock()?;
         let limits = self.effective_limits(&metadata);
@@ -429,6 +434,7 @@ impl<P: PublicationPayload> PublicationLedger<P> {
     }
 }
 
+#[cfg(test)]
 impl<P: PublicationPayload> PreparedPublication<'_, P> {
     pub(crate) fn publish(
         mut self,
@@ -518,6 +524,7 @@ impl<P: PublicationPayload, T> OpenPublication<'_, P, T> {
     /// [`Self::finish`] that notes the replacement before the Release store.
     /// `Commit::Keep` does not call `note_roots`. `note_roots` returns the
     /// generation id it appended for the new current payload.
+    #[cfg(test)]
     pub(crate) fn finish_noting(
         self,
         decide: impl FnOnce(T, &P) -> Result<Commit<P>, PublicationError<P::Error>>,
@@ -564,6 +571,7 @@ fn commit_replacement<P: PublicationPayload>(
 /// [`commit_replacement`] after `note_roots` has seen the new current payload.
 /// The note runs only on this replacement path, before the Release store.
 /// `note_roots` returns the generation id appended for `next`.
+#[cfg(test)]
 fn commit_replacement_noting<P: PublicationPayload>(
     store: &PublicationLedger<P>,
     metadata: &mut Metadata<P>,
@@ -596,6 +604,7 @@ fn push_predecessor<P>(
 /// Retiree cap, then one reserved predecessor slot, then the byte quote.
 /// A reserve that succeeds stays allocated when the byte cap refuses. The
 /// candidate is not pushed and the root is not stored.
+#[cfg(test)]
 fn admit_replacement<P: PublicationPayload>(
     metadata: &mut Metadata<P>,
     next: &P,

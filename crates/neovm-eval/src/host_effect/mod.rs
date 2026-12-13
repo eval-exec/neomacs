@@ -37,6 +37,10 @@ pub mod encoded;
 pub mod wake;
 
 pub(crate) mod native_outcome;
+#[allow(dead_code)]
+// Dormant host-effect contract module; exercised by host_effect_ui trybuild and host-service-transport.
 pub(crate) mod native_pending;
 
+#[allow(dead_code)]
+// Dormant host-effect contract module; exercised by host_effect_ui trybuild (line-number sensitive).
 pub(crate) mod owner_step;

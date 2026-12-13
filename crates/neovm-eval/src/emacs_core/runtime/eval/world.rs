@@ -36,6 +36,7 @@ pub use era::WorldEra;
 pub(crate) use era::WorldProofEra;
 #[cfg(test)]
 pub(crate) use era::WorldProofEraExt;
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) use era::prepare_keeper_backing;
 mod era_world_loan;
 mod function_write_hooks;
@@ -2238,6 +2239,7 @@ impl Context {
     }
 
     /// The projection CELL's header heads, resolved by the World's table.
+    #[cfg(test)]
     pub(crate) fn thread_projection_for_test(
         &self,
         id: SymId,

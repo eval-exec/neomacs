@@ -168,6 +168,7 @@ impl DeferredSink<'_> {
 /// A compiled payload: its finalized entry and code size.
 pub(crate) struct DefinedCode {
     pub(crate) entry: *const u8,
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) code_bytes: usize,
 }
 
@@ -316,6 +317,7 @@ mod remap_tests;
 // BEGIN T35 SELECTED SHIM BACKEND
 /// Owned imports are the complete selected requirement. No frontend knob or
 /// mutator state is read by this worker-side dispatcher.
+#[cfg(test)]
 pub(super) fn selected_payload(payload: &JobPayload) -> bool {
     let array_profile = payload
         .imports

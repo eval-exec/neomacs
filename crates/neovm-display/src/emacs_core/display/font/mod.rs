@@ -4863,11 +4863,13 @@ fn note_opened_font_otf_build() {
 fn note_opened_font_otf_build() {}
 
 #[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub(crate) fn reset_opened_font_otf_builds() {
     OPENED_FONT_OTF_BUILDS.with(|count| count.set(0));
 }
 
 #[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub(crate) fn opened_font_otf_builds() -> u64 {
     OPENED_FONT_OTF_BUILDS.with(|count| count.get())
 }

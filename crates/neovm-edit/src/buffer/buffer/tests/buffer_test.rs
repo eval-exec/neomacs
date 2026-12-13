@@ -3,7 +3,7 @@ use super::*;
 #[doc(hidden)]
 pub use crate::buffer::text::ImplementedBufferTextBackendKind;
 
-use crate::buffer::{CharRange, ObjectIntervalRun};
+use crate::buffer::CharRange;
 
 #[test]
 fn buffer_id_equality() {
@@ -43,37 +43,6 @@ fn require_implemented_kind(kind: BufferTextBackendKind) -> ImplementedBufferTex
 fn marker_chain_anchor_for_test(buf: &Buffer, marker: &Value) -> Option<TextPositionAnchor> {
     marker_chain_lookup_for_test(buf, marker)
         .map(|(byte_pos, char_pos, _)| marker_position_anchor(byte_pos, char_pos))
-}
-
-#[derive(Debug, PartialEq, Eq)]
-struct OptionalTextPositionSnapshot {
-    char_pos: Option<CharPos0>,
-    emacs_byte_pos: Option<EmacsBytePos>,
-}
-
-impl OptionalTextPositionSnapshot {
-    fn new(char_pos: Option<CharPos0>, emacs_byte_pos: Option<EmacsBytePos>) -> Self {
-        Self {
-            char_pos,
-            emacs_byte_pos,
-        }
-    }
-}
-
-#[derive(Debug, PartialEq, Eq)]
-struct OptionalEmacsByteRangeSnapshot {
-    start: Option<EmacsBytePos>,
-    end: Option<EmacsBytePos>,
-}
-
-impl OptionalEmacsByteRangeSnapshot {
-    #[cfg_attr(feature = "test-support", visibility::make(pub))]
-    fn from_usize(start: Option<usize>, end: Option<usize>) -> Self {
-        Self {
-            start: start.map(EmacsBytePos::new),
-            end: end.map(EmacsBytePos::new),
-        }
-    }
 }
 
 fn implemented_text_backends() -> impl Iterator<Item = BufferTextBackendKind> {
@@ -134,100 +103,8 @@ fn register_marker_for_test(buf: &mut Buffer, pos: usize, insertion_type: Insert
     marker_value
 }
 
-#[derive(Debug, PartialEq, Eq)]
-enum UndoEntrySnapshot {
-    Boundary,
-    Point(i64),
-    Insert {
-        beg1: i64,
-        end1: i64,
-    },
-    Delete {
-        text: String,
-        pos1: i64,
-    },
-    FirstChange(i64),
-    PropertyChange {
-        prop: String,
-        old_value: String,
-        beg1: i64,
-        end1: i64,
-    },
-    MarkerAdjustment {
-        /// Marker identity is the object pointer, which differs between
-        /// equivalent runs; the undo snapshot is compared structurally, so
-        /// the marker is labelled by its buffer and positions instead.
-        marker_buffer: Option<u64>,
-        marker_bytepos: usize,
-        marker_charpos: usize,
-        adjustment: i64,
-    },
-    Other(String),
-    ImproperTail(String),
-}
-
-#[derive(Debug, PartialEq, Eq)]
-struct ManagerEditEntrypointSnapshot {
-    buffer_string: String,
-    point_byte: usize,
-    point_char: usize,
-    mark_byte: Option<usize>,
-    mark_char: Option<usize>,
-    marker_position: Option<TextPositionAnchor>,
-    text_properties: Vec<ObjectIntervalRun>,
-    undo: Vec<UndoEntrySnapshot>,
-}
-
-#[derive(Debug, PartialEq, Eq)]
-struct SharedInsertPolicySnapshot {
-    base_string: String,
-    indirect_string: String,
-    base_point: TextPositionAnchor,
-    indirect_point: TextPositionAnchor,
-    base_mark: OptionalTextPositionSnapshot,
-    indirect_mark: OptionalTextPositionSnapshot,
-    marker_after_position: Option<TextPositionAnchor>,
-    marker_before_position: Option<TextPositionAnchor>,
-    indirect_overlay_range: OptionalEmacsByteRangeSnapshot,
-    text_properties: Vec<ObjectIntervalRun>,
-}
-
-#[derive(Debug, PartialEq, Eq)]
-struct BackendMigrationSnapshot {
-    backend_kind: BufferTextBackendKind,
-    buffer_string: String,
-    char_to_byte_4: usize,
-    byte_to_char_at_char_4: usize,
-    marker_position: Option<TextPositionAnchor>,
-    overlay_range: OptionalEmacsByteRangeSnapshot,
-    text_properties: Vec<ObjectIntervalRun>,
-}
-
 fn marker_position_anchor(byte_pos: usize, char_pos: usize) -> TextPositionAnchor {
     TextPositionAnchor::from_usize(char_pos, byte_pos)
-}
-
-#[derive(Debug, PartialEq, Eq)]
-struct BufferSwapPayloadSnapshot {
-    backend_kind: BufferTextBackendKind,
-    buffer_string: String,
-    point_byte: usize,
-    point_min_byte: usize,
-    point_max_byte: usize,
-    mark_byte: Option<usize>,
-    undo_list: Value,
-    text_properties: Vec<ObjectIntervalRun>,
-}
-
-#[derive(Debug, PartialEq, Eq)]
-struct BackendEditSnapshot {
-    buffer_string: String,
-    point_byte: usize,
-    point_char: usize,
-    mark_byte: Option<usize>,
-    mark_char: Option<usize>,
-    marker_position: Option<TextPositionAnchor>,
-    text_properties: Vec<ObjectIntervalRun>,
 }
 
 #[cfg(test)]

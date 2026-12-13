@@ -696,16 +696,7 @@ fn realization_miss_roots_the_source_table_through_the_frame_lease() {
     if !crate::face::realization::enabled() {
         return;
     }
-    use crate::emacs_core::terminal::pure::{self, TerminalHost, TerminalRuntimeConfig};
-    struct Host;
-    impl TerminalHost for Host {
-        fn suspend_tty(&mut self, _reset_strings: &[u8]) -> Result<(), String> {
-            Ok(())
-        }
-        fn resume_tty(&mut self, _set_strings: &[u8]) -> Result<(), String> {
-            Ok(())
-        }
-    }
+    use crate::emacs_core::terminal::pure::{self, TerminalRuntimeConfig};
     struct Restore;
     impl Drop for Restore {
         fn drop(&mut self) {

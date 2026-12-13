@@ -1727,7 +1727,6 @@ impl OwnerNmjitDispatch for ParallelOwnerNmjitRunner {
             on_poll: &mut on_poll,
             on_call: None,
             on_resume_callee_deopt: None,
-            last_error: None,
         };
         rt.poll_ctx = std::ptr::from_mut(&mut poll_ctx).cast::<()>();
 
@@ -1890,7 +1889,7 @@ fn extend_with_carried(roots: &mut Vec<SharedRoot>, heap: HeapIdentity, carried:
 static OWNER_GIVEBACK_HOLD_MILLIS_FOR_TEST: std::sync::atomic::AtomicU64 =
     std::sync::atomic::AtomicU64::new(0);
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub(crate) fn arm_owner_giveback_hold_for_test(hold: std::time::Duration) {
     OWNER_GIVEBACK_HOLD_MILLIS_FOR_TEST.store(
         u64::try_from(hold.as_millis()).unwrap_or(u64::MAX),

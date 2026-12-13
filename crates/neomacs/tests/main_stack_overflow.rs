@@ -8,7 +8,7 @@
 //! executable, so they need a release build with a matching pdump
 //! (`NEOMACS_GUI_TEST_BINARY` overrides the path, like `batch_startup.rs`).
 
-#![cfg(target_os = "linux")]
+#![cfg(all(target_os = "linux", feature = "release-pdump-tests"))]
 
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::PathBuf;

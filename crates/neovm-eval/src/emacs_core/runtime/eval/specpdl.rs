@@ -72,15 +72,6 @@ impl std::fmt::Debug for UnwindVmRootsScope<'_> {
 impl<'a> UnwindVmRootsScope<'a> {
     #[inline]
     #[doc(hidden)]
-    pub fn idle(context: &'a mut Context) -> Self {
-        Self {
-            context,
-            ownership: UnwindVmRootsOwnership::Inactive,
-            thread_confined: std::marker::PhantomData,
-        }
-    }
-    #[inline]
-    #[doc(hidden)]
     pub fn enter(context: &'a mut Context) -> Self {
         let frame_count = context.vm_root_frames.len();
         let saved = context.save_vm_roots();
@@ -179,6 +170,7 @@ impl<'a> UnwindQuitScope<'a> {
             self.context.restore_quit_suspension(id, normal_cleanup);
         }
     }
+    #[cfg(test)]
     #[inline]
     #[doc(hidden)]
     pub fn restore(&mut self) {

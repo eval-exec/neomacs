@@ -281,21 +281,6 @@ impl GlobalQuitFlags {
             throw_on_input: (bits & GLOBAL_THROW_ON_INPUT_BIT) != 0,
         }
     }
-
-    #[inline(always)]
-    const fn to_bits(self) -> u8 {
-        let mut bits = 0u8;
-        if self.inhibit_quit {
-            bits |= GLOBAL_INHIBIT_QUIT_BIT;
-        }
-        if self.quit_flag {
-            bits |= GLOBAL_QUIT_FLAG_BIT;
-        }
-        if self.throw_on_input {
-            bits |= GLOBAL_THROW_ON_INPUT_BIT;
-        }
-        bits
-    }
 }
 
 struct QuitRequestCell {

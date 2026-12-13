@@ -41,6 +41,7 @@ impl DecodedImageSequence {
     ///
     /// Uniform-delay sequences have no introductory interval. Producers that
     /// carry a timed introduction use `from_timed_frames` instead.
+    #[cfg(test)]
     pub(crate) fn from_frames(
         frames: Vec<(u32, u32, Vec<u8>)>,
         delay: ImageFrameDelay,

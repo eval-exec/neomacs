@@ -3928,17 +3928,19 @@ pub mod authority {
     ) -> impl Drop {
         // `SelfSourceScope` restores its token through the field drop glue.
         // That glue does not implement `Drop`, so the opaque guard does.
-        struct Hold(crate::emacs_core::jit::compile::direct_call::SelfSourceScope);
+        struct Hold {
+            _scope: crate::emacs_core::jit::compile::direct_call::SelfSourceScope,
+        }
         impl Drop for Hold {
             fn drop(&mut self) {}
         }
-        Hold(
-            crate::emacs_core::jit::compile::direct_call::SelfSourceScope::enter_for(
+        Hold {
+            _scope: crate::emacs_core::jit::compile::direct_call::SelfSourceScope::enter_for(
                 function,
                 may_call_self,
                 call_heavy,
             ),
-        )
+        }
     }
 
     /// FENCE: write the JIT stack-limit word. The field stays pub(crate).

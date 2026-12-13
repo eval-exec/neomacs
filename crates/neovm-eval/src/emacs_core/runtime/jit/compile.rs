@@ -317,6 +317,7 @@ fn params_on_stack(f: &ByteCodeFunction) -> bool {
 /// construction) exactly as the interpreter's `run_frame` seeds it.
 /// Dynamic-binding bytecode (params bound via `varbind`, not on the stack)
 /// still bails.
+#[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn compile_bytecode_function(
     f: &ByteCodeFunction,
@@ -880,6 +881,7 @@ pub(crate) fn body_is_call_heavy(ops: &[Op], constants: &[Value]) -> bool {
     calls > arith
 }
 
+#[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn compile_bytecode_function_with(
     f: &ByteCodeFunction,
@@ -890,6 +892,7 @@ pub(crate) fn compile_bytecode_function_with(
 
 /// [`compile_bytecode_function_with`] with the register allocator chosen by
 /// `policy` and the body's shape (`lowering::choose_regalloc`).
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn compile_bytecode_function_tiered(
     f: &ByteCodeFunction,
     obarray: Option<&Obarray>,
@@ -3554,6 +3557,7 @@ pub(crate) fn baseline_needs_rt(ops: &[Op], has_backedge: bool) -> bool {
 /// Heap-store leaves must be lowered with their intended executing heap
 /// installed; they are not portable across heaps or generational modes.
 /// Heapless lowering retains the legacy generation-disabled shape.
+#[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn lower_leaf(
     ops: &[Op],
@@ -3566,6 +3570,7 @@ pub(crate) fn lower_leaf(
 /// [`lower_leaf`] with the function's GNU byte-offset map, needed to resolve
 /// `Op::Switch` jump-table addresses to instruction indices (GNU bytecode
 /// stores byte offsets; natively compiled chunks store indices directly).
+#[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn lower_leaf_with_map(
     ops: &[Op],
@@ -3579,6 +3584,7 @@ pub(crate) fn lower_leaf_with_map(
 /// [`lower_leaf_with_map`] plus the compiling thread's obarray, enabling
 /// direct-call speculation (constant-symbol callees bound to bytecode get
 /// epoch-validated direct calls; see [`find_spec_sites`]).
+#[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn lower_leaf_full(
     ops: &[Op],
@@ -3620,6 +3626,7 @@ fn mask_dynamic_prefix(constants: &[Value], dynamic_prefix: usize) -> Vec<Value>
 /// mid-execution. The OSR entry checks the header's known-fixnum facts against
 /// the original tagged snapshot before reusing those facts or untagging slot
 /// variables. A failed entry guard resumes at the header without bytecode effects.
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn lower_leaf_full_osr(
     ops: &[Op],
     constants: &[Value],
@@ -3641,6 +3648,7 @@ pub(crate) fn lower_leaf_full_osr(
     )
 }
 
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn lower_leaf_full_osr_with_opt(
     ops: &[Op],
     constants: &[Value],
@@ -3689,6 +3697,7 @@ pub(crate) fn lower_opt_ir_for_test(
     )
 }
 
+#[cfg(any(test, feature = "test-support"))]
 #[allow(clippy::too_many_arguments)]
 fn lower_leaf_full_osr_with_plan_impl(
     ops: &[Op],
@@ -4286,12 +4295,18 @@ pub use leaf::*;
 pub(crate) mod lowering;
 #[cfg(all(debug_assertions, any(test, feature = "test-support")))]
 pub use lowering::inline_cbsym_read_emitted_for_test;
+#[cfg(feature = "test-support")]
 pub use lowering::*;
+#[cfg(not(feature = "test-support"))]
+pub(crate) use lowering::*;
 
 mod shims;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use shims::var_shim_calls;
+#[cfg(feature = "test-support")]
 pub use shims::*;
+#[cfg(not(feature = "test-support"))]
+pub(crate) use shims::*;
 
 pub(crate) mod sink;
 pub(crate) use sink::{LeafEntry, LeafSink};
@@ -4329,6 +4344,7 @@ pub(crate) mod source_slots;
 pub(crate) mod t2_profile;
 /// Widening-hub: the numeric-feedback TLS scope type held by the authority
 /// handle; the scope itself never crosses the fence.
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) use snapshot::NumericFeedbackScope;
 pub(crate) use snapshot::{
     active_numeric_feedback, arith_site_takes_generic, call_site_inlinable_at,

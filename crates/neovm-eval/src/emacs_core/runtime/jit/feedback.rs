@@ -146,7 +146,7 @@ std::thread_local! {
 
 /// Force the feedback mode on the current thread (tests only; `None`
 /// returns to the process setting).
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub fn force_feedback_mode_for_test(mode: Option<FeedbackMode>) {
     FEEDBACK_MODE_TEST_OVERRIDE.with(|c| c.set(mode));
 }
@@ -203,9 +203,6 @@ fn feedback_mode_from_env() -> FeedbackMode {
 
 /// Upper extension trait for the moved feedback types.
 pub(crate) trait SourceFeedbackExt {
-    /// No feedback yet (nothing allocated).
-    #[cfg(any(test, feature = "test-support"))]
-    fn new() -> Self;
     /// Record callee `sym` at call site `pc` (the legacy lattice).
     #[cfg(any(test, feature = "test-support"))]
     fn record_call(&self, pc: usize, ops_len: usize, sym: SymId);
@@ -221,13 +218,6 @@ pub(crate) trait SourceFeedbackExt {
 }
 
 impl SourceFeedbackExt for SourceFeedback {
-    /// No feedback yet (nothing allocated).
-    #[inline]
-    #[cfg(any(test, feature = "test-support"))]
-    fn new() -> Self {
-        Self::default()
-    }
-
     /// Record callee `sym` at call site `pc` (the legacy lattice).
     #[inline]
     #[cfg(any(test, feature = "test-support"))]

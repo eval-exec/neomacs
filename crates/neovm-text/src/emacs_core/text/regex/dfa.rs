@@ -1958,6 +1958,7 @@ impl ExistenceDfa {
     /// Inlined into the out-of-line [`DfaLease::candidate`]: a rejection the
     /// cached loop settles costs one call from `re_search`.
     #[inline]
+    #[cfg(any(test, feature = "test-support"))]
     #[allow(clippy::too_many_arguments)]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn anchored_exists(

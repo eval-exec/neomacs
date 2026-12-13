@@ -18,6 +18,7 @@ pub(crate) use branch_targets::{BranchTargets, OpBranchTargetsExt};
 
 /// Upper disassembly on the lowered [`Op`] (human-readable diagnostics only).
 pub(crate) trait OpDisasmExt {
+    #[cfg(test)]
     fn disasm(&self, constants: &[neovm_value::value::Value]) -> String;
 
     /// Like [`Self::disasm`], with the following instruction available for
@@ -189,6 +190,7 @@ fn byte_code_list_function(
 
 impl OpDisasmExt for Op {
     /// Human-readable disassembly of this instruction.
+    #[cfg(test)]
     fn disasm(&self, constants: &[neovm_value::value::Value]) -> String {
         self.disasm_in(constants, None)
     }

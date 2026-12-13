@@ -4,10 +4,7 @@
 //! The existence gate is the signed R4 test-support gate; general and fenced
 //! re-exports are installed by their respective surface owners.
 
-use super::{
-    EvalError, InFlightPinned, InFlightRegistryHandle, InFlightRoots,
-    current_in_flight_registry_handle,
-};
+use super::{EvalError, InFlightPinned, InFlightRegistryHandle, InFlightRoots};
 use std::collections::BTreeSet;
 
 /// Owned copies of count facts, never fields borrowed from the table.
@@ -38,35 +35,6 @@ pub(super) fn registry_state(registry: &InFlightRegistryHandle) -> RegistryState
         live,
         total: table.slots.len(),
         free: free.len(),
-    }
-}
-
-/// A bounded retained read-only view of one existing registry.
-///
-/// The handle stays private; no guard, table, pin or mutable projection escapes.
-pub(crate) struct InFlightRegistryObserver {
-    registry: InFlightRegistryHandle,
-}
-
-impl InFlightRegistryObserver {
-    pub fn registry_state_for_test(&self) -> RegistryState {
-        registry_state(&self.registry)
-    }
-
-    pub fn free_list_for_test(&self) -> Vec<usize> {
-        let table = self.registry.lock();
-        table.free.iter().copied().collect()
-    }
-
-    pub fn same_registry(&self, other: &InFlightRegistryObserver) -> bool {
-        std::sync::Arc::ptr_eq(&self.registry.table, &other.registry.table)
-    }
-}
-
-/// Preserve the canonical getter's lazy installation at the caller's old point.
-pub(crate) fn current_in_flight_registry_observer_for_test() -> InFlightRegistryObserver {
-    InFlightRegistryObserver {
-        registry: current_in_flight_registry_handle(),
     }
 }
 

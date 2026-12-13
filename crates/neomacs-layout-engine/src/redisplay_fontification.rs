@@ -103,6 +103,7 @@ enum InspectionAdmission {
 
 impl VisibleFontificationCoverage {
     /// Existing eager consumer: always follows the original inspector.
+    #[cfg(test)]
     #[inline]
     pub(crate) fn inspect<B: LayoutBufferView + ?Sized>(
         buffer: &B,

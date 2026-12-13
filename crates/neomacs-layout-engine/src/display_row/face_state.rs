@@ -200,6 +200,7 @@ impl DisplayRowFaceMetrics {
 }
 
 impl DisplayRowFace {
+    #[cfg(test)]
     pub(crate) fn is_italic(&self) -> bool {
         self.font_slant.is_italic()
     }

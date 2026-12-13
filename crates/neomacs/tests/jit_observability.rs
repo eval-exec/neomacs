@@ -1,3 +1,5 @@
+#![cfg(feature = "release-pdump-tests")]
+
 //! The JIT's exit report and report sink, end to end: these run the real
 //! executable, so they need a release build with a matching pdump
 //! (`NEOMACS_GUI_TEST_BINARY` overrides the path, like `batch_startup.rs`).

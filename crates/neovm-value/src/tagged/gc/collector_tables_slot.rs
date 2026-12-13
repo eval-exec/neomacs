@@ -38,6 +38,7 @@ impl CollectorTablesSlot {
         }
     }
 
+    #[cfg(test)]
     #[inline]
     pub(super) fn is_installed(&self) -> bool {
         !self.cell.get().is_null()

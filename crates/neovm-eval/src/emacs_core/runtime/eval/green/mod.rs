@@ -491,6 +491,7 @@ impl Context {
     /// which holds the Baton: its own execution state over the World's
     /// views, starting in the creator's current buffer, with the World's
     /// canonical registries and the startup subr tables.
+    #[cfg(test)]
     #[cold]
     #[inline(never)]
     pub(crate) fn new_green_owner(baton: &super::world::Baton) -> Context {
@@ -501,36 +502,6 @@ impl Context {
                 .expect("a started Green runtime issued this Baton")
                 .bootstrap;
             bootstrap.install_native_tables();
-            (
-                bootstrap.seed(),
-                bootstrap.current_buffer,
-                runtime
-                    .as_ref()
-                    .and_then(|runtime| runtime.standard_case_table.get()),
-            )
-        };
-        let views = baton.owner_views(current);
-        Self::assemble_green_owner(views, seed, case_table)
-    }
-
-    /// [`Self::new_green_owner`] for a carrier whose prologue already ran
-    /// [`carrier_tls::reset_carrier_tls`]: the returned proof is the only way
-    /// to reinstall the tables, so this constructor cannot be called with an
-    /// unmet obligation. Reaching the plain constructor with a token in hand
-    /// would drop it and trip the fence.
-    #[cold]
-    #[inline(never)]
-    pub(super) fn new_green_owner_after_carrier_reset(
-        baton: &super::world::Baton,
-        cleared: carrier_tls::ClearedNativeTables,
-    ) -> Context {
-        let (seed, current, case_table) = {
-            let runtime = baton.green_runtime();
-            let bootstrap = &runtime
-                .as_ref()
-                .expect("a started Green runtime issued this Baton")
-                .bootstrap;
-            bootstrap.reinstall_native_tables(cleared);
             (
                 bootstrap.seed(),
                 bootstrap.current_buffer,
@@ -750,6 +721,7 @@ impl Context {
 
     /// Defer `MainJob` dispatch until at least `min_queued` `MainJob` requests
     /// are concurrently queued in `Reserved` (test-only, S3b.3 R1).
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn defer_main_job_until_queued_for_test(&self, min_queued: usize) {
         self.with_green_runtime(|runtime| {
             runtime

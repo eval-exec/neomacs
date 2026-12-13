@@ -1589,7 +1589,6 @@ fn panic_recovery_truncates_to_the_boundary_activation_depth() {
     fn frame(owner_specpdl_index: usize) -> ItuActiveFrame {
         ItuActiveFrame {
             owner_specpdl_index,
-            entry_specpdl_len: 0,
             cache_key: ItuKey {
                 body_bits: 0,
                 arglist_bits: 0,

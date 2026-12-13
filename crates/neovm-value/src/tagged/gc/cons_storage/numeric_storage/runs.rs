@@ -184,10 +184,6 @@ macro_rules! run_observers {
                 self.core.used - self.core.start
             }
 
-            pub(in crate::tagged::gc) fn capacity(&self) -> usize {
-                self.core.page.slots - self.core.start
-            }
-
             pub(in crate::tagged::gc) fn empty(&self) -> bool {
                 self.core.empty()
             }

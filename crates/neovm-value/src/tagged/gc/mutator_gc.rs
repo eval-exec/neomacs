@@ -122,11 +122,11 @@ impl TaggedHeap {
 
     #[inline]
     pub(super) fn mutators(&self) -> impl Iterator<Item = &MutatorGcState> {
-        #[cfg(not(any(test, feature = "test-support")))]
+        #[cfg(not(test))]
         {
             std::iter::once(self.current_mutator_gc())
         }
-        #[cfg(any(test, feature = "test-support"))]
+        #[cfg(test)]
         {
             std::iter::once(&self.mutator_gc).chain(
                 self._satb_layout_reserve
@@ -140,11 +140,11 @@ impl TaggedHeap {
 
     #[inline]
     pub(super) fn mutators_mut(&mut self) -> impl Iterator<Item = &mut MutatorGcState> {
-        #[cfg(not(any(test, feature = "test-support")))]
+        #[cfg(not(test))]
         {
             std::iter::once(self.current_mutator_gc_mut())
         }
-        #[cfg(any(test, feature = "test-support"))]
+        #[cfg(test)]
         {
             std::iter::once(&mut self.mutator_gc).chain(
                 self._satb_layout_reserve
@@ -269,7 +269,7 @@ impl SatbMutatorState {
 /// One registered test owner includes a real hot MutatorGcState, not merely a
 /// transport buffer. The ordinary iterator family and the stopped SATB fold
 /// both enumerate this exact same set of registrations.
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 struct RegisteredMutatorGc {
     gc: MutatorGcState,
     satb: SatbMutatorState,
@@ -287,7 +287,7 @@ struct MutatorSatbRegistry {
     /// Owner-resident SATB words folded by the last successful termination.
     /// Keep diagnostics in this cold allocation so heap/JIT offsets do not move.
     last_termination_partial_words: usize,
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(test)]
     registered: Vec<RegisteredMutatorGc>,
     /// Exact refcounted membership mirror for owners currently logged in a live
     /// parallel-era `PublishedGcImage`, `OwnerGcState`, or `CollectionWork`.
@@ -392,7 +392,7 @@ impl MutatorSatbSlot {
             current: SatbMutatorState::new(young),
             young_control,
             last_termination_partial_words: 0,
-            #[cfg(any(test, feature = "test-support"))]
+            #[cfg(test)]
             registered: Vec::new(),
             #[cfg(any(test, feature = "test-support", debug_assertions))]
             parallel_remembered: ParallelRememberedTracker::new(),
@@ -426,11 +426,11 @@ impl MutatorSatbSlot {
             + self.0.image_hash_tables.backing_bytes()
             + self.0.young_control.allocation_bytes()
             + self.0.current.young.resident_allocation_bytes();
-        #[cfg(not(any(test, feature = "test-support")))]
+        #[cfg(not(test))]
         {
             bytes
         }
-        #[cfg(any(test, feature = "test-support"))]
+        #[cfg(test)]
         {
             bytes
                 + self.0.registered.capacity() * std::mem::size_of::<RegisteredMutatorGc>()
@@ -471,7 +471,7 @@ impl MutatorSatbSlot {
         let location = registry.young_control.location(id)?;
         let owner = match location {
             YoungRegistrationLocation::Current => &mut registry.current,
-            #[cfg(any(test, feature = "test-support"))]
+            #[cfg(test)]
             YoungRegistrationLocation::Registered(index) => {
                 &mut registry
                     .registered
@@ -498,7 +498,7 @@ impl MutatorSatbSlot {
         control.take_loan(&mut owner.young)
     }
 
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(test)]
     pub(super) fn retire_young_registration(
         &mut self,
         id: YoungRegistrationId,
@@ -543,9 +543,9 @@ impl MutatorSatbSlot {
         _: &StoppedMutatorsProof,
     ) -> impl Iterator<Item = &YoungBlockLog> {
         let current = std::iter::once(&self.0.current);
-        #[cfg(not(any(test, feature = "test-support")))]
+        #[cfg(not(test))]
         let owners = current;
-        #[cfg(any(test, feature = "test-support"))]
+        #[cfg(test)]
         let owners = current.chain(self.0.registered.iter().map(|entry| &entry.satb));
         owners.map(|owner| {
             owner
@@ -555,7 +555,7 @@ impl MutatorSatbSlot {
         })
     }
 
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(test)]
     pub(super) fn registered_young_id(
         &self,
         id: TestMutatorGcId,
@@ -572,7 +572,7 @@ impl MutatorSatbSlot {
     /// destructor fallback cannot take locks, wait, or publish any new work.
     pub(super) fn abandon(&mut self) {
         self.0.current.satb.abandon();
-        #[cfg(any(test, feature = "test-support"))]
+        #[cfg(test)]
         for registration in &mut self.0.registered {
             registration.satb.satb.abandon();
         }
@@ -631,11 +631,11 @@ impl TaggedHeap {
     /// Inventory reads the same registrations as the hot iterator family.
     pub(super) fn mutator_satb_states(&self) -> impl Iterator<Item = &SatbMutatorState> {
         let current = std::iter::once(self.current_mutator_satb());
-        #[cfg(not(any(test, feature = "test-support")))]
+        #[cfg(not(test))]
         {
             current
         }
-        #[cfg(any(test, feature = "test-support"))]
+        #[cfg(test)]
         {
             current.chain(
                 self._satb_layout_reserve
@@ -657,11 +657,11 @@ impl TaggedHeap {
             gc: &mut self.mutator_gc,
             satb: &mut registry.current,
         });
-        #[cfg(not(any(test, feature = "test-support")))]
+        #[cfg(not(test))]
         {
             current
         }
-        #[cfg(any(test, feature = "test-support"))]
+        #[cfg(test)]
         {
             current.chain(
                 registry
@@ -676,12 +676,12 @@ impl TaggedHeap {
     }
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(transparent)]
 pub(super) struct TestMutatorGcId(std::num::NonZeroUsize);
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 impl TestMutatorGcId {
     fn for_index(index: usize) -> Self {
         Self(
@@ -697,7 +697,7 @@ impl TestMutatorGcId {
     }
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 impl TaggedHeap {
     /// Only the capability exposes registration to tests; IDs stay valid
     /// through retirement and final fold, so exited logs cannot disappear.
@@ -757,7 +757,7 @@ const _: () = {
     assert!(offset_of!(MutatorGcState, pacing) == 776);
 };
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 #[derive(Debug, thiserror::Error)]
 pub(super) enum TestMutatorSwitchError {
     #[error("unknown registered test mutator")]
@@ -766,13 +766,13 @@ pub(super) enum TestMutatorSwitchError {
     Retired,
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 struct TestMutatorSwitch {
     heap: std::ptr::NonNull<TaggedHeap>,
     id: TestMutatorGcId,
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 impl TestMutatorSwitch {
     /// Refresh the existing heap's owner mirrors without a fallible TLS access.
     /// Same-heap owner switching changes no compiled barrier-window field.
@@ -817,7 +817,7 @@ impl TestMutatorSwitch {
     }
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 impl Drop for TestMutatorSwitch {
     fn drop(&mut self) {
         // Construction validated the ID; no test API removes registrations.
@@ -838,7 +838,7 @@ impl Drop for TestMutatorSwitch {
     }
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 impl TaggedHeap {
     /// Run actual barriers with the selected artificial owner's hot/SATB
     /// state. Neither this frame nor the body receives a protected heap loan.
@@ -883,7 +883,7 @@ impl TaggedHeap {
     }
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 impl AliasableBox<TaggedHeap> {
     /// Root-owning fixture entry, excluding loans from this owner for the whole
     /// selection. Raw callback access must obey the switch helper's contract.

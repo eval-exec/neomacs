@@ -5,10 +5,13 @@ mod preprocess_entry;
 pub use preprocess_entry::builtin_print_preprocess;
 
 mod float_output;
+#[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) use float_output::FloatNotation;
+#[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) use float_output::FloatOutputFormat;
+#[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) use float_output::FloatPrecision;
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
@@ -474,12 +477,14 @@ thread_local! {
 /// Copied diagnostic-depth counter for the re-homed print oracle.  The
 /// thread-local itself stays private: the accessor reads the same cell on the
 /// calling mutator and returns a plain scalar.
+#[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn print_call_depth_for_test() -> usize {
     PRINT_CALL_DEPTH.with(Cell::get)
 }
 
 /// Copied print-number index for the re-homed print oracle (see above).
+#[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn print_number_index_for_test() -> i64 {
     PRINT_NUMBER_INDEX.with(Cell::get)

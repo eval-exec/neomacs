@@ -413,6 +413,7 @@ fn overlay_extend_face_paints_the_rest_of_the_line() {
     );
 }
 
+#[test]
 fn overlay_face_wins_over_text_face_properties() {
     let (mut gnu, mut neo) = run_face_probe();
     eval_expression(

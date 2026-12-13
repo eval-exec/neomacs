@@ -13,6 +13,7 @@
 // dead-code allow is needed because a library's public items are live.
 use neovm_gnu_ledgers as generator;
 
+#[allow(dead_code)] // Included via #[path] solely to verify generated constants against source.
 #[path = "../../../../../neovm-value/src/intern/gnu_defsyms.generated.rs"]
 mod table;
 

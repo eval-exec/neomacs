@@ -1917,13 +1917,6 @@ impl StringSearchSuccess {
         }
     }
 
-    /// Consume GNU `fast_string_match_internal`'s byte result without
-    /// publishing registers or touching the string-position cache
-    /// (`search.c:485-499`). This domain is distinct from public string-match.
-    pub(crate) fn into_byte_start(self) -> EmacsBytePos {
-        self.byte_start
-    }
-
     /// An inhibited search converts only its returned position, as GNU does.
     #[doc(hidden)]
     pub fn into_start(self) -> GnuStringCharPos {
@@ -2962,6 +2955,7 @@ fn ascii_fold_rfind_bytes(
 }
 
 /// Find a literal using the same representation-aware translation as search.
+#[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn literal_find(text: &str, literal: &str, case_fold: bool) -> Option<MatchGroup> {
     literal_find_emacs_bytes(text.as_bytes(), literal.as_bytes(), true, case_fold)
@@ -5414,6 +5408,7 @@ pub fn string_search_full_with_case_fold_and_posix_with_quit(
     )
 }
 
+#[cfg(any(test, feature = "test-support"))]
 fn string_search_full_with_case_fold_source_posix(
     pattern: &str,
     string: &str,

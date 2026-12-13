@@ -314,11 +314,7 @@ pub(crate) fn register_core_subrs(ctx: &mut Context) {
 /// call site (the only runtime accessor here, because watch-add has a Lisp
 /// error path).  Only the macOS/Windows backends (and the Linux cfg(test)
 /// mirrors of them) call this accessor.
-#[cfg(any(
-    target_os = "macos",
-    target_os = "windows",
-    all(test, target_os = "linux")
-))]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 pub(crate) fn file_notify_host_queries() -> Option<&'static FileNotifyHostQueries> {
     FILE_NOTIFY_QUERIES.get().copied()
 }
@@ -326,12 +322,6 @@ pub(crate) fn file_notify_host_queries() -> Option<&'static FileNotifyHostQuerie
 /// Wait/special-input service upcalls.
 pub(crate) mod wait {
     use super::*;
-
-    pub(crate) fn service_input_pending_with_timers(
-        ctx: &mut Context,
-    ) -> Result<GuiBoundaryServiceActivity, Flow> {
-        (installed().wait.service_input_pending_with_timers)(ctx)
-    }
 
     pub(crate) fn service_read_char_preliminary_redisplay(
         ctx: &mut Context,

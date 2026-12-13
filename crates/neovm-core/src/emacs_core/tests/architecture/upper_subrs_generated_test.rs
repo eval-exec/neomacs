@@ -8,6 +8,7 @@
 //! runs even while eval's own lib-test target is still post-split red.
 
 #[cfg(test)]
+#[allow(dead_code)] // Included via #[path] solely to verify generated source against ledger.
 #[path = "../../../../../neovm-eval/build_support/upper_subrs_generated.rs"]
 mod generator;
 

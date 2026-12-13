@@ -91,6 +91,7 @@ impl Context {
         Some(caller)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn activate_minibuffer_window_for_buffer(
         &mut self,

@@ -608,6 +608,7 @@ impl DisplayWhenReplayLedger {
 /// (declared: the order relative to chrome differs).  A walk that recorded
 /// nothing -- every window without unscanned `when` clauses -- settles here
 /// without leaving the caller.
+#[cfg(test)]
 #[inline]
 pub(crate) fn settle_display_when_visits(
     evaluator: &mut Context,
@@ -760,6 +761,7 @@ pub(crate) enum DisplayWhenEndBoundary {
 /// (declared): the `display` properties of strings reached through a
 /// replacing `display` property (modifiers only there) and of margin
 /// strings; frame-local chrome strings never get evaluated results.
+#[cfg(test)]
 pub(crate) fn evaluate_window_display_when_forms(
     evaluator: &mut Context,
     buf_id: BufferId,
@@ -779,6 +781,7 @@ pub(crate) fn evaluate_window_display_when_forms(
     )
 }
 
+#[cfg(test)]
 pub(crate) fn evaluate_window_display_when_forms_at_end(
     evaluator: &mut Context,
     buf_id: BufferId,

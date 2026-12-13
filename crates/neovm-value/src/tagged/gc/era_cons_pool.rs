@@ -156,12 +156,12 @@ impl EraConsBlockPool {
         self.core.has_pending()
     }
 
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(test)]
     pub(super) fn recycled_len(&self) -> usize {
         self.core.recycled_len()
     }
 
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(test)]
     pub(super) fn pacing_budget_remaining(&self) -> usize {
         self.core.pacing_budget_remaining()
     }

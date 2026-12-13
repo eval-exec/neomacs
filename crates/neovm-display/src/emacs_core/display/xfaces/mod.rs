@@ -862,6 +862,7 @@ enum SetFaceAttrAlias {
 }
 
 impl SetFaceAttrAlias {
+    #[cfg(test)]
     fn from_keyword(name: &str) -> Option<Self> {
         name.strip_prefix(':')?.parse().ok()
     }
@@ -875,14 +876,6 @@ impl SetFaceAttrAlias {
 enum SetFaceAttr {
     LFace(LFaceAttr),
     Alias(SetFaceAttrAlias),
-}
-
-impl SetFaceAttr {
-    fn from_keyword(name: &str) -> Option<Self> {
-        LFaceAttr::from_keyword(name)
-            .map(Self::LFace)
-            .or_else(|| SetFaceAttrAlias::from_keyword(name).map(Self::Alias))
-    }
 }
 
 fn valid_face_weight_symbol(name: &str) -> bool {
@@ -1674,10 +1667,6 @@ pub(crate) fn unspecified_face_symbol() -> Value {
 
 fn ignore_defface_symbol() -> Value {
     Value::from_sym_id(ignore_defface_id())
-}
-
-fn reset_face_symbol() -> Value {
-    Value::from_sym_id(reset_id())
 }
 
 /// The three face sentinels. Each variant is one `WellKnown` seed, captured
@@ -2629,11 +2618,13 @@ fn note_frame_lisp_face_table_rebuild() {
 fn note_frame_lisp_face_table_rebuild() {}
 
 #[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub(crate) fn reset_frame_lisp_face_table_rebuilds() {
     FRAME_LISP_FACE_TABLE_REBUILDS.with(|count| count.set(0));
 }
 
 #[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub(crate) fn frame_lisp_face_table_rebuilds() -> u64 {
     FRAME_LISP_FACE_TABLE_REBUILDS.with(|count| count.get())
 }
@@ -2851,7 +2842,7 @@ impl<'a> FrameFaceView<'a> {
         }
     }
 
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(test)]
     pub(crate) fn new_demand_for_test(
         eval: &'a neovm_eval::emacs_core::eval::Context,
         frame_id: FrameId,
@@ -2867,7 +2858,7 @@ impl<'a> FrameFaceView<'a> {
         }
     }
 
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(test)]
     pub(crate) fn is_cached(&self) -> bool {
         matches!(self.source, FrameFaceSource::Cached(_))
     }

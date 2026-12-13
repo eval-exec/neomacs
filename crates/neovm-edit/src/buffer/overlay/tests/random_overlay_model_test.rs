@@ -31,14 +31,3 @@ fn overlay_equal_start_forced_order_survives_move_delete_and_refill() {
     assert_eq!(overlays_at(&list, 3), vec![replacement]);
     list.index.assert_invariants();
 }
-
-#[derive(Clone, Copy)]
-struct ModelOverlay {
-    value: Value,
-    owner: usize,
-    start: usize,
-    end: usize,
-    front: bool,
-    rear: bool,
-    priority: i64,
-}

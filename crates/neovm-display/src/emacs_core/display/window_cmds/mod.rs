@@ -9274,6 +9274,7 @@ fn x_create_frame_routed(
 /// Direct unit-test entry point; `builtin_x_create_frame` arbitrates the
 /// opening-frame claim and parses parameters once before calling
 /// `x_create_frame_impl_prepared`.
+#[cfg(test)]
 pub(crate) fn x_create_frame_impl(
     frames: &mut FrameManager,
     buffers: &mut neovm_edit::buffer::BufferManagerMut<'_>,

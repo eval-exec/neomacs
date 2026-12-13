@@ -226,6 +226,7 @@ fn fingerprint_bytes() -> [u8; 32] {
 /// Whether `xtask` has not replaced the link-time placeholder. Every such
 /// binary shares one pdump identity, so a layout-sensitive cache must not
 /// key on the fingerprint alone.
+#[cfg(test)]
 pub(crate) fn fingerprint_is_placeholder() -> bool {
     fingerprint_bytes() == FINGERPRINT_PLACEHOLDER
 }

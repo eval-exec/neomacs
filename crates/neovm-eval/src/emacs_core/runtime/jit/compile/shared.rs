@@ -513,6 +513,7 @@ impl WorkerBackend {
 
     /// Compile `payload` (see [`split::JobPayload`]); its code is sealed
     /// read+execute when this returns.
+    #[cfg(test)]
     #[doc(hidden)]
     pub fn define(&mut self, payload: split::JobPayload) -> Result<WorkerCode, CompileError> {
         let code = self.0.define_payload(payload)?;
@@ -689,28 +690,6 @@ pub(crate) fn define_jit_leaf_selected(
     define_per_leaf(per_leaf_shims, build.take().expect("build runs once"))
 }
 
-/// A selected array-observing frontend passes the actual normal-T1 requirement.
-pub(crate) fn define_jit_leaf_with_array(
-    per_leaf_shims: bool,
-    array_profile: bool,
-    build: impl FnOnce(&mut JitSink<'_>) -> Result<FuncId, CompileError>,
-) -> Result<JitDefined, CompileError> {
-    define_jit_leaf_selected(per_leaf_shims, array_profile, false, build)
-}
-
-/// Compatibility seam for a selected sink frontend; false reaches main.
-pub(crate) fn define_jit_leaf_with_sink(
-    per_leaf_shims: bool,
-    sink_versions: bool,
-    build: impl FnOnce(&mut JitSink<'_>) -> Result<FuncId, CompileError>,
-) -> Result<JitDefined, CompileError> {
-    if !sink_versions {
-        return define_jit_leaf(per_leaf_shims, build);
-    }
-    let array_profile = super::jit_tier2().on && super::array_snapshot::selected();
-    define_jit_leaf_selected(per_leaf_shims, array_profile, sink_versions, build)
-}
-
 impl SharedJit {
     /// Run the exact main setup first, then append/recover selected suffix IDs.
     /// All main direct-shape/census/framed/HOF group unions stay as main wrote
@@ -828,6 +807,7 @@ fn define_shared_selected(
 impl WorkerBackend {
     /// The worker derives requirements only from owned imports, never knobs.
     /// An ordinary payload reaches the original worker/body unchanged.
+    #[cfg(test)]
     #[doc(hidden)]
     pub fn define_with_groups(
         &mut self,

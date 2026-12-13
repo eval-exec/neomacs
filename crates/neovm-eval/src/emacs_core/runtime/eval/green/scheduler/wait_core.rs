@@ -186,10 +186,6 @@ impl<W> WakeSlot<W> {
         Self { key, tx }
     }
 
-    pub(super) fn key(&self) -> u64 {
-        self.key
-    }
-
     /// A second handle that shares the channel and the target.
     /// `Control::try_send_wake` clones once so `deliver_era_wake` can drop
     /// the scheduler guard and still queue.

@@ -103,6 +103,7 @@ fn rooted_admission_rejects_real_capture_from_another_heap_and_returns_capabilit
     drop(first_keeper);
 }
 
+#[cfg(feature = "gc-memory-telemetry")]
 fn unsupported_fixture_refuses_before_registration(make: impl FnOnce(&mut Context) -> TaggedValue) {
     // Clean the same known unsupported GNU default BEFORE the injected
     // fixture object, so weak/native/finalizer negatives are discriminating.
@@ -110,6 +111,7 @@ fn unsupported_fixture_refuses_before_registration(make: impl FnOnce(&mut Contex
     assert_fixture_refuses_before_registration(&mut context, make);
 }
 
+#[cfg(feature = "gc-memory-telemetry")]
 fn assert_fixture_refuses_before_registration(
     context: &mut Context,
     make: impl FnOnce(&mut Context) -> TaggedValue,

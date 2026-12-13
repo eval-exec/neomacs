@@ -239,8 +239,7 @@ impl SyntaxPurposeSymbol {
         value.as_bare_symbol_name()?.parse().ok()
     }
 
-    #[cfg(any(test, feature = "test-support"))]
-    #[cfg_attr(feature = "test-support", visibility::make(pub))]
+    #[cfg(test)]
     fn name(self) -> &'static str {
         self.into()
     }
@@ -249,8 +248,7 @@ impl SyntaxPurposeSymbol {
 /// GNU syntax switches backed by predeclared C variables.  The closed domain
 /// gives each hot lookup one stable symbol identity; Lisp-visible evaluation
 /// remains responsible for signaling if some unrelated variable is unbound.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, IntoStaticStr)]
-#[strum(serialize_all = "kebab-case")]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum SyntaxStateVariable {
     CommentEndCanBeEscaped,
     ParseSexpIgnoreComments,
@@ -258,27 +256,6 @@ enum SyntaxStateVariable {
 }
 
 impl SyntaxStateVariable {
-    #[inline(always)]
-    fn symbol_id(self) -> neovm_value::intern::SymId {
-        use std::sync::OnceLock;
-
-        static COMMENT_END_CAN_BE_ESCAPED: OnceLock<neovm_value::intern::SymId> = OnceLock::new();
-        static PARSE_SEXP_IGNORE_COMMENTS: OnceLock<neovm_value::intern::SymId> = OnceLock::new();
-        static PARSE_SEXP_LOOKUP_PROPERTIES: OnceLock<neovm_value::intern::SymId> = OnceLock::new();
-        let name: &'static str = self.into();
-        match self {
-            Self::CommentEndCanBeEscaped => {
-                *COMMENT_END_CAN_BE_ESCAPED.get_or_init(|| neovm_value::intern::intern(name))
-            }
-            Self::ParseSexpIgnoreComments => {
-                *PARSE_SEXP_IGNORE_COMMENTS.get_or_init(|| neovm_value::intern::intern(name))
-            }
-            Self::ParseSexpLookupProperties => {
-                *PARSE_SEXP_LOOKUP_PROPERTIES.get_or_init(|| neovm_value::intern::intern(name))
-            }
-        }
-    }
-
     #[inline(always)]
     fn enabled<H: TextHost>(self, ctx: &H) -> bool {
         // GNU reads these C globals, which set_buffer_internal_2 swaps to the
@@ -6888,6 +6865,7 @@ fn scan_sexps_lazily<H: TextHost>(
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn builtin_forward_sexp<H: TextHost>(eval: &mut H, args: Vec<Value>) -> EvalResult {
     let count = if args.is_empty() || args[0].is_nil() {

@@ -32,8 +32,6 @@ pub(in crate::tagged::gc) use numeric_storage::{BignumRun, FloatRun};
 mod numeric_catalog;
 use numeric_catalog::{NumericEpoch, NumericHistory, NumericInterval};
 
-const MAX_GRANT: usize = 128;
-
 /// Whole-tail batch lending target: two cons blocks per catalog acquisition.
 /// Publication at ACK/native stop returns the unhanded suffix, so a batch is
 /// handed back at the latest at the next stop; between stops a batch only
@@ -176,10 +174,6 @@ pub(super) struct OwnedConsTail {
 impl OwnedConsTail {
     pub(super) fn exhausted(&self) -> bool {
         self.cursor == self.limit
-    }
-
-    pub(super) fn source(&self) -> CatalogSource {
-        self.source
     }
 
     /// The front carving position and the exclusive end, in cell indexes.
@@ -698,119 +692,6 @@ impl ConsCatalog {
         // SAFETY: constructor and all boxed/list/catalog metadata completed;
         // the live run prevents collector reunion until the root is installed.
         Ok(unsafe { TaggedValue::from_veclike_ptr(object.cast()) })
-    }
-
-    /// The caller's canonical registry has validated the full key and its
-    /// uniquely borrowed resident young payload. No raw storage is usable
-    /// until all catalog metadata, young recording and charging have committed.
-    #[cold]
-    #[inline(never)]
-    pub(super) fn grant(
-        &self,
-        owner: MutatorKey,
-        young: &mut YoungBlockLog,
-        want: usize,
-    ) -> Result<CatalogRegion, RegistrationError> {
-        if owner.heap_identity() != self.heap || young.id().heap_identity() != self.heap {
-            return Err(RegistrationError::WrongHeap);
-        }
-        if !(1..=MAX_GRANT).contains(&want) {
-            return Err(RegistrationError::Capacity);
-        }
-        #[cfg(any(test, feature = "test-support"))]
-        let catalog_wait = std::time::Instant::now();
-        let mut gate = self.lock()?;
-        #[cfg(any(test, feature = "test-support"))]
-        test_catalog_wait(catalog_wait, CatalogOp::Grant);
-        let state = gate.as_mut().ok_or(RegistrationError::Publication)?;
-        state
-            .live_count
-            .checked_add(want)
-            .ok_or(RegistrationError::Exhausted)?;
-        let active = state
-            .active_regions
-            .checked_add(1)
-            .ok_or(RegistrationError::Exhausted)?;
-        // SAFETY: this catalog owns every registered block, no sweep overlaps,
-        // and the existing admitted allocator removes an exclusive free run.
-        let free = unsafe { state.allocator.reserve_run(want) };
-        let (first, count, source) = if let Some((first, count)) = free {
-            (first, count, CatalogSource::FreeList)
-        } else {
-            let tail = state
-                .blocks
-                .last_mut()
-                .filter(|block| state.allocator.is_ready(ConsBlockBase::of(block)))
-                .and_then(|block| {
-                    let (start, count) = block.reserve_tail(want);
-                    (count != 0).then(|| {
-                        // SAFETY: reserve_tail bounds this run in owned storage.
-                        (unsafe { block.cells_ptr().add(start) }, count)
-                    })
-                });
-            if let Some((first, count)) = tail {
-                (first, count, CatalogSource::BlockTail)
-            } else {
-                // Install retained storage ownership before metadata can name
-                // it. Any unwind after this point poisons the gate; Drop keeps
-                // the entire installed catalog, including this backing alive.
-                let mut block = ConsBlock::new();
-                let (_, count) = block.reserve_tail(want);
-                let first = block.cells_ptr();
-                let base = block.base_addr();
-                state.blocks.push(block);
-                let index = state.blocks.len() - 1;
-                state.allocator.register(&state.blocks[index]);
-                assert!(
-                    state.by_base.insert(base, index).is_none(),
-                    "duplicate cons base"
-                );
-                if let Some(cards) = &mut state.cards {
-                    cards.insert_block(base);
-                }
-                // Release publication is LAST: a reader must never discover a
-                // chunk entry before allocator/vector/base/card registration.
-                if let Some(map) = &state.chunk_map {
-                    map.set(base, ChunkEntry::new(ChunkClass::Cons, index));
-                }
-                (first, count, CatalogSource::FreshBlock)
-            }
-        };
-        let base = ConsBlock::block_base_for_ptr(first);
-        let index = *state
-            .by_base
-            .get(&base)
-            .expect("grant has canonical base index");
-        if let Err(error) = state
-            .allocator
-            .note_carve(ConsBlockBase::of(&state.blocks[index]), young)
-        {
-            // No marks, initialization, charge or handout occurred. The
-            // reserved run remains uniquely ours in retained storage.
-            unsafe { state.allocator.return_unused(first, count) };
-            return Err(error.into());
-        }
-        state.live_count += count;
-        state.active_regions = active;
-        #[cfg(any(test, feature = "test-support"))]
-        {
-            let source_index = match source {
-                CatalogSource::FreeList => 0,
-                CatalogSource::BlockTail => 1,
-                CatalogSource::FreshBlock => 2,
-            };
-            state.source_grants[source_index] += 1;
-        }
-        Ok(CatalogRegion {
-            identity: Arc::clone(&self.identity),
-            owner,
-            first: NonNull::new(first).expect("nonempty cons run"),
-            total: count,
-            used: 0,
-            source,
-            active: true,
-            _thread: PhantomData,
-        })
     }
 
     #[cold]

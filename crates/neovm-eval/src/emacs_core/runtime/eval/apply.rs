@@ -3821,7 +3821,6 @@ impl Context {
             on_poll: &mut on_poll,
             on_call: Some(&mut on_call),
             on_resume_callee_deopt: Some(&mut on_resume_callee_deopt),
-            last_error: None,
         };
         rt.poll_ctx = std::ptr::from_mut(&mut poll_ctx).cast::<()>();
 

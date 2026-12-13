@@ -4,42 +4,8 @@ use crate::emacs_core::minibuffer::read_entries::{
 };
 use neovm_eval::emacs_core::lread::test_support::*;
 use neovm_eval::emacs_core::lread::*;
-use neovm_value::intern::SymId;
-use neovm_value::symbol::CanonicalAccess;
 use neovm_value::value::{Value, list_to_vec};
 
-// API-drift shim: the pre-split tests used the crate-local test-only Obarray
-// helpers. The same calls are provided here through the public canonical
-// accessors (storage reason), so the test bodies stay byte-identical.
-trait ObarrayTestAccess {
-    fn symbol_value_copied(&self, name: &str) -> Option<Value>;
-    fn set_symbol_value(&mut self, name: &str, value: Value);
-    fn set_symbol_value_id(&mut self, id: SymId, value: Value);
-    fn set_internal(&mut self, id: SymId, value: Value);
-    fn makunbound(&mut self, name: &str);
-    fn makunbound_id(&mut self, id: SymId);
-}
-
-impl ObarrayTestAccess for neovm_eval::emacs_core::eval::ObarrayView {
-    fn symbol_value_copied(&self, name: &str) -> Option<Value> {
-        self.canonical_value_by_name(CanonicalAccess::STORAGE, name)
-    }
-    fn set_symbol_value(&mut self, name: &str, value: Value) {
-        self.set_canonical_value_by_name(CanonicalAccess::STORAGE, name, value);
-    }
-    fn set_symbol_value_id(&mut self, id: SymId, value: Value) {
-        self.set_canonical_value(CanonicalAccess::STORAGE, id, value);
-    }
-    fn set_internal(&mut self, id: SymId, value: Value) {
-        self.set_canonical_value(CanonicalAccess::STORAGE, id, value);
-    }
-    fn makunbound(&mut self, name: &str) {
-        self.makunbound_canonical_by_name(CanonicalAccess::STORAGE, name);
-    }
-    fn makunbound_id(&mut self, id: SymId) {
-        self.makunbound_canonical(CanonicalAccess::STORAGE, id);
-    }
-}
 use crate::emacs_core::eval::Context;
 use crate::host_input::HostInputPublisher;
 use malachite::integer::Integer;

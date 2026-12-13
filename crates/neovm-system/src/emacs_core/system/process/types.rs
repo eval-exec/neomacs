@@ -737,6 +737,7 @@ pub(super) fn visible_default_directory_lisp(
     super::super::fileio::default_directory_lisp_in_state(eval.variables(), &[], &eval.edit.buffers)
 }
 
+#[cfg(any(test, feature = "test-support"))]
 pub(super) fn process_coding_symbol_name(value: Value) -> &'static str {
     match value.as_bare_symbol_name() {
         Some(name) => name,
@@ -752,19 +753,6 @@ pub(super) fn process_coding_symbol_name(value: Value) -> &'static str {
 /// the child's line endings for it (src/coding.c:6783-6806); measured under GNU
 /// 31.0.90, a child writing `a\r\nb\r\n` read with `coding-system-for-read`
 /// bound to `raw-text` lands as `(97 10 98 10)` while the same child read as
-/// `binary` lands as `(97 13 10 98 13 10)`.  `binary` and `no-conversion` are
-/// the only two shipped codings whose eol_type is `Qunix` without their name
-/// saying so, which is exactly what makes them -- and only them -- the
-/// convert-nothing case.  DIVERGENCES.md entry 131 recorded this conflation in
-/// advance; entry 134 removed it.
-/// It is keyed on the NAME rather than on the slot `Value` because the coding
-/// system reaching it is as often one `detect_coding` produced -- GNU answers
-/// `Qno_conversion` for a source with a null byte in it (src/coding.c:6688) --
-/// as one the creation-time chain resolved.
-pub(super) fn process_coding_name_converts_nothing(name: &str) -> bool {
-    matches!(name, "binary" | "no-conversion")
-}
-
 /// The ENCODE-side twin, where `raw-text` DOES belong.
 ///
 /// The two axes are not symmetric: encoders never detect.  `consume_chars`
@@ -1019,19 +1007,6 @@ pub(crate) enum ResolvedProcessDecoding {
 }
 
 impl ResolvedProcessDecoding {
-    /// The coding-system name the decoder will run with, BEFORE `decode_eol`
-    /// gets a chance to adjust it.
-    ///
-    /// The read-boundary carryover rules are keyed on this and not on the name
-    /// the process was configured with, because in GNU they are properties of
-    /// the DECODER `detect_coding` selected.
-    pub(crate) fn name(self) -> &'static str {
-        match self {
-            Self::Bytes(coding) => resolve_sym(coding.symbol()),
-            Self::Coding(selection) => resolve_sym(selection.coding().symbol()),
-        }
-    }
-
     /// Turn a run of child output bytes into the text that is inserted, and
     /// keep the coding system the decode ENDED on while doing it.
     ///
@@ -4742,16 +4717,6 @@ pub(super) trait SystemProcessInternalExt {
     /// retired -- the analogue of `get_process` having answered `nil` before
     /// any of these sites was reached.
     fn observe(&mut self, site: UpdateStatusSite, id: ProcessId) -> Option<ObservedProcess<'_>>;
-    /// Read a Lisp-visible status at one of the enumerated holes, WITHOUT
-    /// GNU's recording having been made here.
-    ///
-    /// The `site` argument is not used at run time; it exists so the call
-    /// cannot be written without naming which hole it is.
-    fn read_status_without_recording(
-        &self,
-        site: UnrecordedStatusRead,
-        id: ProcessId,
-    ) -> Option<ObservedProcess<'_>>;
 }
 
 /// Drop read interest for skipping adaptive-read channels for one wait.
@@ -8142,20 +8107,6 @@ impl SystemProcessInternalExt
             // inside a wait, so an observation cannot steal the notification.
             Recording::AsynchronouslyRecorded { .. } => self.reap_observed_child(id),
         }
-        self.get_any(id).map(ObservedProcess::new)
-    }
-
-    /// Read a Lisp-visible status at one of the enumerated holes, WITHOUT
-    /// GNU's recording having been made here.
-    ///
-    /// The `site` argument is not used at run time; it exists so the call
-    /// cannot be written without naming which hole it is.
-    fn read_status_without_recording(
-        &self,
-        site: UnrecordedStatusRead,
-        id: ProcessId,
-    ) -> Option<ObservedProcess<'_>> {
-        let _ = site;
         self.get_any(id).map(ObservedProcess::new)
     }
 }

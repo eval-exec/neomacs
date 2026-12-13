@@ -94,6 +94,7 @@ pub(crate) enum CursorVerticalSource {
 pub(crate) struct CapturedCursorInfo {
     pub(crate) vertical_source: CursorVerticalSource,
     pub(crate) x: f32,
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) y: f32,
     pub(crate) face_w: f32,
     pub(crate) face_h: f32,

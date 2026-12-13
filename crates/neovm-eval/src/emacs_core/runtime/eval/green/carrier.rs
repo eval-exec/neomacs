@@ -96,6 +96,7 @@ enum CarrierSlot {
 }
 
 impl CarrierSlot {
+    #[cfg(test)]
     fn owns_handle(&self) -> bool {
         match self {
             CarrierSlot::Idle { handle, .. } | CarrierSlot::Running { handle } => handle.is_some(),

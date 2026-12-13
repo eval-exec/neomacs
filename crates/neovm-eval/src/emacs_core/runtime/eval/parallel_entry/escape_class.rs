@@ -383,6 +383,7 @@ pub(crate) fn classify_subr_sym(sym: SymId) -> TicketEscapeClass {
 }
 
 /// Classify a primitive subr by Lisp name in O(1).
+#[cfg(test)]
 #[cold]
 pub(crate) fn classify_subr_name(name: &str) -> TicketEscapeClass {
     subr_name_map()

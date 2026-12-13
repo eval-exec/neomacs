@@ -1323,6 +1323,7 @@ fn green_yield_jit_switch_micro() {
     });
 }
 
+#[cfg(feature = "perf-probes")]
 fn worker_micro(context: &mut Context) -> EvalResult {
     let _profit = ProfitFixtureScope::enter();
     context.apply(Value::symbol("f5-jit-micro-loop"), Vec::new())
@@ -1648,6 +1649,7 @@ fn run_throughput(mode: ThreadingMode, n: usize, stride: usize) {
     }
 }
 
+#[cfg(feature = "perf-probes")]
 fn throughput_parameters() -> (usize, usize) {
     let parameter = |name, fallback| {
         std::env::var(name)

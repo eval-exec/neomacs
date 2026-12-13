@@ -21,7 +21,10 @@ use std::path::PathBuf;
 /// The production front with in-line tier-ups: Opt backend, INLINE2 off,
 /// profit gate on, HOF inlining on, sync compiles. Threading: scalar
 /// overrides on this test thread.
-struct Production(Box<dyn std::any::Any>, Box<dyn std::any::Any>);
+struct Production {
+    _backend: Box<dyn std::any::Any>,
+    _mode: Box<dyn std::any::Any>,
+}
 
 impl Production {
     #[doc(hidden)]
@@ -31,12 +34,12 @@ impl Production {
         force_hof_inline_for_test(Some(true));
         force_inline_for_test(Some(true));
         let backend = opt_mode_token_scope_for_test(TestOptMode::Opt);
-        Self(
-            Box::new(backend),
-            Box::new(enter_test_mode_for_test(
+        Self {
+            _backend: Box::new(backend),
+            _mode: Box::new(enter_test_mode_for_test(
                 crate::emacs_core::jit::BgMode::Sync,
             )),
-        )
+        }
     }
 }
 

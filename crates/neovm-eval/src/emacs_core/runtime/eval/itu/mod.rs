@@ -295,11 +295,6 @@ impl ItuState {
         self.active_frames.truncate(depth);
     }
 
-    #[inline]
-    pub(crate) fn has_compiled(&self) -> bool {
-        self.cache.has_compiled()
-    }
-
     pub(crate) fn trace_roots(&self, visit: &mut dyn FnMut(Value)) {
         self.cache.trace_roots(visit);
         for frame in &self.active_frames {
@@ -934,7 +929,6 @@ impl Context {
         let owner_specpdl_index = self
             .current_backtrace_specpdl_index()
             .unwrap_or_else(|| self.specpdl.len().saturating_sub(1));
-        let entry_specpdl_len = self.specpdl.len();
         let body_resume = if frame_map.statement_resumes.is_empty() {
             None
         } else {
@@ -963,7 +957,6 @@ impl Context {
         let (result, activation) = self.with_itu_activation(
             ItuActiveFrame {
                 owner_specpdl_index,
-                entry_specpdl_len,
                 cache_key: key,
                 hidden_bc_bits: hidden_bc.bits(),
                 bc_frame_base: None,

@@ -322,6 +322,7 @@ impl ResolvedImageMetadata {
     }
 
     /// Build metadata from logical layout + realization report scale.
+    #[cfg(any(test, feature = "test-support"))]
     #[must_use]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn from_layout(
@@ -343,6 +344,7 @@ impl ResolvedImageMetadata {
 
     /// Attach decoder-owned metadata without making plain-image constructors
     /// fabricate animation state.
+    #[cfg(any(test, feature = "test-support"))]
     #[must_use]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn with_embedded(mut self, embedded: ImageEmbeddedMetadata) -> Self {

@@ -4,6 +4,7 @@ use super::super::{
     WatchActivity, WatchIdAllocator, file_notify_error, finish_watch_drain,
 };
 use super::super::{FileNotifyEvent, WatchId, WatchRegistration};
+#[cfg(any(target_os = "windows", test))]
 use enumflags2::BitFlags;
 #[cfg(target_os = "windows")]
 use neovm_value::error::Flow;
@@ -11,6 +12,7 @@ use neovm_value::value::Value;
 use std::path::Path;
 use std::path::PathBuf;
 
+#[cfg(any(target_os = "windows", test))]
 mod codec;
 #[cfg(target_os = "windows")]
 mod lisp;
@@ -20,6 +22,7 @@ mod worker;
 #[cfg(target_os = "windows")]
 pub(crate) use lisp::{w32notify_add_watch, w32notify_rm_watch, w32notify_valid_p};
 
+#[cfg(any(target_os = "windows", test))]
 #[enumflags2::bitflags]
 #[repr(u16)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,6 +38,7 @@ pub(in super::super) enum W32Filter {
     Subtree = 1 << 8,
 }
 
+#[cfg(any(target_os = "windows", test))]
 impl W32Filter {
     #[doc(hidden)]
     pub fn from_lisp_name(name: &str) -> Option<Self> {
@@ -53,11 +57,13 @@ impl W32Filter {
     }
 }
 
+#[cfg(any(target_os = "windows", test))]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in super::super) struct W32Request {
     filters: BitFlags<W32Filter>,
 }
 
+#[cfg(any(target_os = "windows", test))]
 impl W32Request {
     #[doc(hidden)]
     pub fn new(filters: BitFlags<W32Filter>) -> Self {
@@ -91,6 +97,7 @@ impl W32Request {
     }
 }
 
+#[cfg_attr(not(any(target_os = "windows", test)), allow(dead_code))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum W32Action {
     Added,

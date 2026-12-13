@@ -265,10 +265,6 @@ pub(crate) fn builtin_aset_args_in_vm_context_slot(
     builtin_aset_args(VmArraySymbolSource(context_slot), args)
 }
 
-pub(crate) fn builtin_make_vector(args: Vec<Value>) -> EvalResult {
-    make_vector(args).map_err(neovm_value::alloc::AllocationFailure::into_flow)
-}
-
 #[doc(hidden)]
 pub fn builtin_make_vector_in_context(
     context: &mut super::eval::Context,

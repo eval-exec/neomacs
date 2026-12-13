@@ -4962,6 +4962,7 @@ fn symbol_is_transient_source_leftover(
     symbol_plist_is_surface_free(eval, id)
 }
 
+#[cfg(any(test, feature = "test-support"))]
 fn symbol_has_runtime_surface(eval: &super::eval::Context, id: neovm_value::intern::SymId) -> bool {
     id == neovm_value::intern::NIL_SYM_ID
         || id == neovm_value::intern::T_SYM_ID
@@ -5004,6 +5005,7 @@ pub(crate) fn collect_runtime_referenced_symbol_names(
     symbol_names
 }
 
+#[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn symbol_has_runtime_surface_or_reference(
     eval: &super::eval::Context,

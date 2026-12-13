@@ -1,5 +1,5 @@
 //! Same optimized libtest ELF, direct Rust allocation, collected loops only.
-#![cfg(not(feature = "gc-memory-telemetry"))]
+#![cfg(all(not(feature = "gc-memory-telemetry"), feature = "perf-probes"))]
 use crate::emacs_core::eval::Context;
 use crate::tagged::gc::RegionStats;
 use crate::tagged::gc::mutator_registration::era_fixtures::EraFixtureExt;

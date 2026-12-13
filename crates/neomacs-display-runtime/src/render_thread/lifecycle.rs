@@ -233,6 +233,7 @@ impl<'a> PopupCommit<'a> {
     }
 
     #[cfg(test)]
+    #[cfg(all(test, target_os = "macos"))]
     pub(crate) fn for_native_test(event_loop: &'a dyn ActiveEventLoop) -> Self {
         Self { event_loop }
     }

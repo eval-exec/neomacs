@@ -48,7 +48,8 @@ const TIME_MAX: i64 = i64::MAX;
 enum MktimeVariant {
     /// glibc `time/mktime.c`.
     Glibc,
-    /// gnulib `lib/mktime.c` replacement.
+    /// gnulib `lib/mktime.c` replacement (constructed on Apple and Windows).
+    #[cfg_attr(not(any(target_vendor = "apple", windows)), allow(dead_code))]
     Gnulib,
 }
 
@@ -110,6 +111,10 @@ struct LocalTm {
     tm_mday: i32,
     tm_mon: i32,
     tm_year: i32,
+    #[cfg_attr(
+        not(any(test, feature = "test-support", target_vendor = "apple", windows)),
+        allow(dead_code)
+    )]
     tm_wday: i32,
     tm_yday: i32,
     tm_isdst: i32,

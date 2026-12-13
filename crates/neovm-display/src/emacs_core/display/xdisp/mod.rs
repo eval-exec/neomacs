@@ -51,9 +51,7 @@ use mode_line_output::{
 use mode_line_target::{
     DisplayTarget, PointFieldPolicy, PropertyApplication, StoredTarget, TargetPolicy,
 };
-use neovm_edit::emacs_core::display_metrics::{
-    InvisibleRunContext, LineWrap, line_number_digit_width,
-};
+use neovm_edit::emacs_core::display_metrics::{InvisibleRunContext, LineWrap};
 use neovm_value::emacs_char::EmacsChar;
 use neovm_value::value::text_props::BorrowedIntervalPlist;
 
@@ -5944,11 +5942,6 @@ impl ModeLineRendered {
         }
     }
 
-    fn push_plain_char(&mut self, ch: char) {
-        self.multibyte |= !ch.is_ascii();
-        self.text.push(ch as u32);
-    }
-
     #[cfg_attr(any(test, feature = "test-support"), visibility::make(pub))]
     fn char_len(&self) -> usize {
         self.text.len()
@@ -9888,38 +9881,6 @@ pub fn builtin_tab_bar_height_ctx(
     }
 }
 
-/// Width in display columns of this window's line-number gutter, or 0 when
-/// `display-line-numbers` is off for the buffer.
-///
-/// This is the column form of GNU's `x_offset` (`it->lnum_pixel_width`,
-/// src/xdisp.c STEP 3) that `hscroll_window_tree` subtracts from the text
-/// area: the gutter shows `digit_width` digits plus one leading and one
-/// trailing padding column, so the usable line-content width is
-/// `text_cols - (digit_width + 2)`.
-pub(crate) fn line_number_gutter_cols(
-    buffer: &Buffer,
-    vars: VariableView<'_>,
-    visible_lines: i64,
-    window_start: LispCharPos1,
-    window_point: EmacsBytePos,
-    body_columns: i64,
-) -> i64 {
-    let enabled = vars
-        .value_in_buffer(Some(buffer), WellKnown::DisplayLineNumbers.id())
-        .is_some_and(|value| value.is_truthy());
-    if !enabled {
-        return 0;
-    }
-    line_number_digit_width(
-        buffer,
-        vars,
-        visible_lines,
-        window_start,
-        window_point,
-        body_columns,
-    ) + 2
-}
-
 /// (long-line-optimizations-p) -> boolean
 ///
 /// GNU `Flong_line_optimizations_p` (`src/xdisp.c:20387-20394`): non-nil when
@@ -12422,6 +12383,7 @@ pub fn ensure_fontified_for_redisplay_for_window(
 /// Test-support fence route (display upper-layer re-home): the private
 /// boundary-mode entry point stays private; this crate-visible wrapper is the
 /// only path the signed AUTHORITY delegate uses.
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn ensure_fontified_for_redisplay_with_mode_for_test(
     ctx: &mut neovm_eval::emacs_core::eval::Context,
     buf_id: BufferId,

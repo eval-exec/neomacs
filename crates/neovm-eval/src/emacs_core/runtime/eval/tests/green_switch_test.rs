@@ -25,6 +25,7 @@ fn green() -> Context {
 
 /// Native protocol owned by one test invocation, never evaluator/TLS state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(dead_code)] // ReadyBytes variant documents the positive ACK protocol on the channel type.
 enum ReadyWriteCommitted {
     ReadyBytes,
 }
@@ -45,9 +46,9 @@ static_assertions::assert_impl_all!(ParkOutputError: std::error::Error, Send, Sy
 #[must_use]
 #[derive(Debug)]
 struct ParkOutputGate {
-    parked: std::sync::mpsc::Receiver<super::scheduler::SelectParked>,
-    committed: std::sync::mpsc::Sender<ReadyWriteCommitted>,
-    expectation: super::scheduler::SelectParkExpectation,
+    _parked: std::sync::mpsc::Receiver<super::scheduler::SelectParked>,
+    _committed: std::sync::mpsc::Sender<ReadyWriteCommitted>,
+    _expectation: super::scheduler::SelectParkExpectation,
 }
 
 static_assertions::assert_impl_all!(ParkOutputGate: Send, std::fmt::Debug);
@@ -112,78 +113,12 @@ fn main_select_park_gate(
     );
     (
         ParkOutputGate {
-            parked,
-            committed,
-            expectation,
+            _parked: parked,
+            _committed: committed,
+            _expectation: expectation,
         },
         completion,
     )
-}
-
-fn write_ready_after_main_select_park(
-    listener: std::net::TcpListener,
-    gate: ParkOutputGate,
-) -> std::io::Result<std::net::TcpStream> {
-    use std::io::Write;
-    use std::time::Duration;
-    listener.set_nonblocking(true)?;
-    let poller = polling::Poller::new()?;
-    // SAFETY: listener remains owned here until after the local poller is
-    // deleted/dropped; no descriptor can be closed or replaced concurrently.
-    unsafe {
-        poller.add(&listener, polling::Event::readable(1))?;
-    }
-    let mut events = polling::Events::new();
-    poller.wait(&mut events, Some(Duration::from_secs(5)))?;
-    if !events.iter().any(|event| event.key == 1 && event.readable) {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::TimedOut,
-            "Green peer never connected",
-        ));
-    }
-    let (mut stream, _) = listener.accept()?;
-    poller.delete(&listener)?;
-    let witness = gate
-        .parked
-        .recv_timeout(Duration::from_secs(5))
-        .map_err(|_| {
-            std::io::Error::new(
-                std::io::ErrorKind::TimedOut,
-                "actual Main Select witness missing",
-            )
-        })?;
-    if witness.owner() != super::scheduler::ThreadKey::Main {
-        return Err(std::io::Error::other("unexpected Main Select owner"));
-    }
-    // The callback holds this committed transition until our write ACK;
-    // its nominal deadline is diagnostic, not a substitute for ownership.
-    let _nominal_wait_end = witness.wait_end();
-    use super::scheduler::{SelectParkExpectation, SelectParkFacts};
-    match (gate.expectation, witness.into_facts()) {
-        (SelectParkExpectation::Ordinary, SelectParkFacts::Ordinary) => {}
-        (
-            SelectParkExpectation::MainConnectPending(expected),
-            SelectParkFacts::MainConnectPending(pending),
-        ) => {
-            if pending.process() != expected {
-                return Err(std::io::Error::other("wrong pending-connect owner"));
-            }
-        }
-        (SelectParkExpectation::Ordinary, SelectParkFacts::MainConnectPending(_))
-        | (SelectParkExpectation::MainConnectPending(_), SelectParkFacts::Ordinary) => {
-            return Err(std::io::Error::other("wrong Main Select phase"));
-        }
-    }
-    stream.write_all(b"ready")?;
-    gate.committed
-        .send(ReadyWriteCommitted::ReadyBytes)
-        .map_err(|_| {
-            std::io::Error::new(
-                std::io::ErrorKind::BrokenPipe,
-                "park owner did not retain its write ACK",
-            )
-        })?;
-    Ok(stream)
 }
 
 thread_local! {

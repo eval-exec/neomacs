@@ -167,6 +167,7 @@ impl GapTextBackend {
         self.gap.char_pos_to_emacs_byte_pos(char_pos)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub(in crate::buffer) fn text_emacs_byte_range(&self, range: EmacsByteRange) -> String {
         self.gap.text_emacs_byte_range(range)
     }

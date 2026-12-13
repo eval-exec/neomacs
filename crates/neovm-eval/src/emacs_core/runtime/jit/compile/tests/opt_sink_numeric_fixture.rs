@@ -1,6 +1,9 @@
 //! Helpers for isolated Sink lowering regressions. Every semantic expectation
 //! is observed from the sealed Tier-0 program before inspecting selected CLIF.
 //! Contexts, roots, feedback snapshots and compiler overrides are test-local.
+// Shared fixture #[path]-included by multiple `opt_sink_*` test modules; each
+// consumer uses a subset of the helpers.
+#![allow(dead_code)]
 
 use crate::emacs_core::jit::compile::opt_census::SelectedTier;
 

@@ -91,8 +91,6 @@ struct NeomacsGuiFrameGeometry {
     left: i64,
     top: i64,
     native_insets: neovm_value::display_vocab::NativeFrameInsets,
-    /// Menu, tool and compact band excluding the tab bar: the external bars.
-    external_bar_height: i64,
     menu_bar_global: bool,
     menu_bar_height: i64,
     tool_bar_native_macos: bool,
@@ -138,7 +136,6 @@ fn neomacs_gui_frame_geometry(
     if frame.effective_window_system().is_none() {
         return Ok(None);
     }
-    let external_bar_height = i64::from(frame.external_bar_height());
     let tool_bar_position = frame
         .parameters
         .get(&Value::symbol("tool-bar-position"))
@@ -165,7 +162,6 @@ fn neomacs_gui_frame_geometry(
         left: frame.left_pos,
         top: frame.top_pos,
         native_insets: frame.native_frame_insets,
-        external_bar_height,
         menu_bar_global: frame.uses_global_macos_menu_bar(),
         menu_bar_height: i64::from(frame.menu_bar_height),
         tool_bar_native_macos,

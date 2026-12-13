@@ -296,10 +296,7 @@ static TEST_FALLBACK_ENABLED: std::sync::atomic::AtomicBool =
 /// test build the feature is compiled for every dependent, so this flag -- not
 /// the feature -- is what preserves the production panic for crates that never
 /// call the init (`neomacs-layout-engine`).
-#[cfg(any(
-    any(test, feature = "test-support"),
-    feature = "test-thread-fallback-heap"
-))]
+#[cfg(any(test, feature = "test-thread-fallback-heap"))]
 #[inline]
 pub(crate) fn enable_test_thread_fallback() {
     TEST_FALLBACK_ENABLED.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -353,15 +350,6 @@ pub fn current_write_tracking_enabled() -> bool {
 }
 
 const BARRIER_CACHE_SLOTS: usize = 64;
-
-/// Crate-private read of the raw allocation-slot root. This is the support the
-/// canonical test heap route (`test_support::authority::TestHeapScope`) needs
-/// to restore the PREVIOUS installation; it is not a public route and it is
-/// deliberately not re-exported (the scope is the only cross-crate path).
-#[cfg(any(test, feature = "test-support"))]
-pub(crate) fn installed_tagged_heap_root_for_test_scope() -> Option<std::ptr::NonNull<TaggedHeap>> {
-    TAGGED_HEAP.with(|slot| std::ptr::NonNull::new(slot.get()))
-}
 
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {

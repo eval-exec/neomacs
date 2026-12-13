@@ -410,6 +410,9 @@ pub(crate) use reclaim::{
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
 pub use reclaim::{hold_symbol_registry_read_for_test, is_collectable_for_test};
+#[cfg(test)]
+#[allow(dead_code)]
+// Staged P9.2/P9.3 shared intern-cache contract vocabulary tested by domain_tests.
 pub(crate) mod shared;
 #[cfg(not(feature = "test-support"))]
 mod well_known;
@@ -2829,7 +2832,7 @@ pub fn resolve_sym_lisp_string(id: SymId) -> &'static LispString {
     if let Some(name) = thread_local_resolve_lisp_string(id) {
         return name;
     }
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(test)]
     note_resolve_sym_lisp_string_registry_read();
     let (name, cacheable) = {
         let registry = global_symbol_registry().read();
@@ -3189,13 +3192,14 @@ fn note_materialized_symbol_name_value_probe() {
 #[cfg(not(any(test, feature = "test-support")))]
 fn note_materialized_symbol_name_value_probe() {}
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
+#[cfg(test)]
 fn reset_symbol_name_value_probes() {
     EXACT_SYMBOL_NAME_VALUE_PROBES.set(0);
     MATERIALIZED_SYMBOL_NAME_VALUE_PROBES.set(0);
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 fn symbol_name_value_probes() -> (usize, usize) {
     (
         EXACT_SYMBOL_NAME_VALUE_PROBES.get(),
@@ -3203,17 +3207,17 @@ fn symbol_name_value_probes() -> (usize, usize) {
     )
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 fn note_resolve_sym_lisp_string_registry_read() {
     RESOLVE_SYM_LISP_STRING_REGISTRY_READS.with(|reads| *reads.borrow_mut() += 1);
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub(crate) fn reset_resolve_sym_lisp_string_registry_reads() {
     RESOLVE_SYM_LISP_STRING_REGISTRY_READS.with(|reads| *reads.borrow_mut() = 0);
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub(crate) fn resolve_sym_lisp_string_registry_reads() -> usize {
     RESOLVE_SYM_LISP_STRING_REGISTRY_READS.with(|reads| *reads.borrow())
 }

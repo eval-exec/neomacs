@@ -63,7 +63,9 @@ fn caller(callback: Value) -> ByteCodeFunction {
 
 /// The production front: Opt backend from the default profile, no INLINE2,
 /// profit gate on. Threading: scalar compiler overrides on this test thread.
-struct Production(Box<dyn std::any::Any>);
+struct Production {
+    _guard: Box<dyn std::any::Any>,
+}
 
 impl Production {
     #[doc(hidden)]
@@ -72,7 +74,9 @@ impl Production {
         compile::force_profit_gate_for_test(true);
         compile::force_hof_inline_for_test(Some(hof_inline));
         crate::emacs_core::jit::inline::force_inline_for_test(Some(true));
-        Self(Box::new(compile::opt_mode_scope_for_test(OptMode::Opt)))
+        Self {
+            _guard: Box::new(compile::opt_mode_scope_for_test(OptMode::Opt)),
+        }
     }
 }
 

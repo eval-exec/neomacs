@@ -63,9 +63,9 @@ use neovm_value::intern::{
 };
 use neovm_value::kmacro::KmacroManager;
 use neovm_value::symbol::{CanonicalAccess, ConstantWrite, Obarray};
-pub(crate) use neovm_value::tagged::gc::condition_snapshots::{
-    ConditionSnapshotAdmission, ConditionSnapshotAdmitError,
-};
+pub(crate) use neovm_value::tagged::gc::condition_snapshots::ConditionSnapshotAdmission;
+#[cfg(test)]
+pub(crate) use neovm_value::tagged::gc::condition_snapshots::ConditionSnapshotAdmitError;
 use neovm_value::tagged::header::{CLOSURE_ARGLIST, SubrDispatchKind, SubrInteractivity};
 use neovm_value::value::*;
 
@@ -678,6 +678,7 @@ pub enum ModeLineUpdateTarget {
 impl RedisplaySignature {
     /// The names of the parts that differ from OTHER, down to the window and
     /// buffer fields (diagnostics only; `neomacs::redisplay_sig` debug).
+    #[cfg(any(test, feature = "test-support"))]
     #[doc(hidden)]
     pub fn moved_fields(&self, other: &Self) -> Vec<String> {
         let mut moved = Vec::new();
@@ -2246,7 +2247,6 @@ pub(crate) struct PendingSafeFuncall {
 pub type LispArgVec = SmallVec<[Value; 8]>;
 #[cfg(not(any(test, feature = "test-support")))]
 pub(crate) type LispArgVec = SmallVec<[Value; 8]>;
-type LetBindingVec = SmallVec<[(SymId, Value); 8]>;
 
 // `BacktraceArgs::evaluated` stores a Vec index in its descriptor payload.
 // Rust cannot allocate enough non-zero-sized entries for a valid index to
@@ -4506,6 +4506,7 @@ impl Context {
 
     /// Always-on QSBR/epoch reclamation participant currently installed on this
     /// `Context` (G6).
+    #[cfg(test)]
     #[inline]
     pub(crate) fn reclaim_participant(&self) -> &neovm_value::tagged::gc::ReclaimParticipant {
         self.reclaim_participant
@@ -4515,6 +4516,7 @@ impl Context {
 
     /// Mutable access to this `Context`'s QSBR/epoch reclamation participant
     /// and `RetireBag` (G6).
+    #[cfg(test)]
     #[inline]
     pub(crate) fn reclaim_participant_mut(
         &mut self,
@@ -8813,10 +8815,10 @@ pub mod process_hooks;
 mod thread_local_roots;
 #[doc(hidden)]
 pub mod xwidget_host;
+#[cfg(not(any(test, feature = "test-support")))]
+use thread_local_roots::for_each_thread_local_root_source;
 #[cfg(any(test, feature = "test-support"))]
 pub use thread_local_roots::{collect_thread_local_gc_roots, for_each_thread_local_root_source};
-#[cfg(not(any(test, feature = "test-support")))]
-use thread_local_roots::{collect_thread_local_gc_roots, for_each_thread_local_root_source};
 mod hash_test_gc_inhibit;
 
 mod attention;
@@ -8840,6 +8842,7 @@ mod pdump_reconstruct;
 mod macroexpand;
 
 mod admission;
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) use admission::AdmissionError;
 #[doc(hidden)]
 pub mod activation;
@@ -8861,6 +8864,7 @@ pub(crate) enum MainNativeWaitObservation {
 }
 
 pub(crate) use admission::ThreadingMode;
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) use green::GreenStartError;
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
@@ -8875,6 +8879,7 @@ pub use green::{
 };
 mod keyboard_forwarding;
 mod owner_bindings;
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) use owner_bindings::{Channel, UndoTarget};
 #[cfg(feature = "contract-fixtures")]
 #[doc(hidden)]
@@ -8975,6 +8980,7 @@ mod gc_rows_tests;
 
 #[doc(hidden)]
 pub mod redisplay_hooks;
+#[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) use redisplay_hooks::RedisplayMiniGeometrySource;
 pub use redisplay_hooks::{
