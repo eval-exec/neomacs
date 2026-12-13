@@ -134,7 +134,6 @@ const C12_FAMILY_CALLS: &[(&str, &str, &str, usize)] = &[
     ("neovm-value/src/tagged/gc/generational.rs", "TaggedHeap::begin_minor_collection", "SingleMutatorWorld::from_heap", 1),
     ("neovm-value/src/tagged/gc/generational.rs", "TaggedHeap::begin_parallel_minor_collection", "SingleMutatorWorld::from_heap", 1),
     ("neovm-value/src/tagged/gc/generational.rs", "TaggedHeap::promote_survivors_world_stopped", "SingleMutatorWorld::from_heap", 2),
-    ("neovm-value/src/tagged/gc/incremental.rs", "TaggedHeap::release_empty_cons_blocks", "SingleMutatorWorld::from_heap", 1),
     ("neovm-value/src/tagged/gc/incremental.rs", "TaggedHeap::release_empty_cons_candidates", "SingleMutatorWorld::from_heap", 1),
     ("neovm-value/src/tagged/gc/incremental.rs", "TaggedHeap::sweep_major_cons", "SingleMutatorWorld::from_heap", 1),
     ("neovm-value/src/tagged/gc/mark_sweep.rs", "TaggedHeap::begin_collection_with", "SingleMutatorWorld::from_heap", 2),
@@ -147,9 +146,6 @@ const C12_FAMILY_CALLS: &[(&str, &str, &str, usize)] = &[
     ("neovm-value/src/tagged/gc/scan_contract.rs", "SingleMutatorWorld::fold_satb_for_termination", "StoppedMutatorsProof::from_single_world", 1),
     ("neovm-value/src/tagged/gc/scan_contract.rs", "SingleMutatorWorld::take_satb_written_owners", "StoppedMutatorsProof::from_single_world", 1),
     ("neovm-value/src/tagged/gc/scan_contract.rs", "SingleMutatorWorld::with_stopped_heap", "StoppedMutatorsProof::from_single_world", 1),
-    ("neovm-value/src/tagged/gc/scan_contract_bridge.rs", "SingleMutatorWorld::return_young_log_loan", "StoppedMutatorsProof::from_single_world", 1),
-    ("neovm-value/src/tagged/gc/scan_contract_bridge.rs", "SingleMutatorWorld::take_young_log_loan", "StoppedMutatorsProof::from_single_world", 1),
-    ("neovm-value/src/tagged/gc/scan_contract_bridge.rs", "SingleMutatorWorld::with_stopped_young_logs", "StoppedMutatorsProof::from_single_world", 1),
 ];
 
 #[derive(Default)]
