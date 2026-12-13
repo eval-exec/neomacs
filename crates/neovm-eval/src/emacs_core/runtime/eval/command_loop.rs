@@ -4,7 +4,7 @@
 //! the same view of `Context` and the parent's private items (`use super::*`).
 
 use super::*;
-use neovm_value::tagged::gc::MarkPhase;
+use neovm_value::tagged::gc::{InFlightMarkBudget, MarkPhase};
 
 /// Restores killed-buffer, retired-process, and deleted-frame records if the
 /// explicit collection unwinds before the success path commits them.
@@ -1977,18 +1977,19 @@ impl Context {
                         // Phase 3: drain the deferred sweep started at mark termination.
                         //
                         // A sweep that allocation has outrun -- the NEXT cycle is
-                        // already due -- finishes now, as the concurrent mark's cap
-                        // does. Slices come one per safe point, and a loop whose safe
-                        // points are sparse can cons faster than they reclaim: the next
-                        // cycle cannot start until this one drains, so each cycle began
-                        // with more garbage, swept longer, and set a higher threshold
-                        // from the consing its own sweep let through. elb pidigits'
-                        // threshold climbed 18 MB -> 311 MB over 14 cycles at a flat
-                        // ~10 MB live, and the benchmark peaked at 3 GB resident (GNU,
-                        // which sweeps synchronously, 495 MB). The cap is the threshold
-                        // itself, not a multiple: at 4x (the mark's) a threshold that
-                        // counts half the consing since the last cycle could still
-                        // double every cycle.
+                        // already due -- finishes now. Slices come one per safe point,
+                        // and a loop whose safe points are sparse can cons faster than
+                        // they reclaim: the next cycle cannot start until this one
+                        // drains, so each cycle began with more garbage, swept longer,
+                        // and set a higher threshold from the consing its own sweep let
+                        // through. elb pidigits' threshold climbed 18 MB -> 311 MB over
+                        // 14 cycles at a flat ~10 MB live, and the benchmark peaked at
+                        // 3 GB resident (GNU, which sweeps synchronously, 495 MB). The
+                        // cap is one threshold, not a multiple. The mark finishes when
+                        // consing since it opened reaches another threshold; this sweep
+                        // finishes when the counter itself has passed one. A 4× mark
+                        // cap let a threshold that counts half the consing since the
+                        // last cycle double every cycle.
                         let overdue = (*heap_ptr).bytes_since_gc() > (*heap_ptr).gc_threshold();
                         // SAFETY: `MarkPhase::Sweeping` has no running marker
                         // and `&mut self` holds exclusive stopped-world access
@@ -2018,9 +2019,15 @@ impl Context {
                         // Phase 5: the background GC thread is marking while we run. If it
                         // has drained, run the (short) stop-the-world termination; else
                         // return immediately and keep mutating — this is the pause win.
-                        // A hard cap forces termination if allocation outruns marking.
-                        let cap = (*heap_ptr).gc_threshold().saturating_mul(4);
-                        let must_finish = (*heap_ptr).bytes_since_gc() > cap;
+                        // GNU would have collected at this next crossing. Finish the
+                        // in-flight cycle so the following safe point can start the
+                        // next one. The opening crossing is already this cycle:
+                        // comparing the absolute counter with the threshold would
+                        // force a finish on the safe point that just started the mark.
+                        let must_finish = matches!(
+                            (*heap_ptr).in_flight_mark_budget(),
+                            InFlightMarkBudget::NextCrossing
+                        );
                         let mark_done = (*heap_ptr).concurrent_mark_done();
                         // A tentative done flag is sufficient to stop now. The
                         // stopped-world admission folds every owner's bounded partial;
@@ -3189,8 +3196,9 @@ impl Context {
         }
     }
 
-    /// The concurrent mark is running, has not drained, and has not blown its
-    /// allocation cap -- so this safe point has no collector work to do.
+    /// The concurrent mark is running, has not drained, and the mutator has
+    /// not consed another threshold since it opened — so this safe point has
+    /// no collector work to do.
     ///
     /// Strictly narrower than the branch it front-runs: under exactly these
     /// conditions `gc_collect_from_current_roots_body` reaches its
@@ -3205,8 +3213,10 @@ impl Context {
         if self.tagged_heap.concurrent_mark_done() {
             return false;
         }
-        let cap = self.tagged_heap.gc_threshold().saturating_mul(4);
-        self.tagged_heap.bytes_since_gc() <= cap
+        match self.tagged_heap.in_flight_mark_budget() {
+            InFlightMarkBudget::InsideOpening => true,
+            InFlightMarkBudget::NextCrossing => false,
+        }
     }
 
     #[inline(always)]

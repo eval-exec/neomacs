@@ -9,6 +9,23 @@ use super::*;
 #[path = "tests/mark_phase_test.rs"]
 mod mark_phase_tests;
 
+/// Consing since the in-flight concurrent mark opened, against the budget
+/// that opened it.
+///
+/// GNU collects synchronously at every threshold crossing (`maybe_garbage_collect`
+/// in `src/alloc.c`). The crossing that started this mark is already that
+/// collection. Another full threshold consed while the mark is still running
+/// is the next crossing, and the mutator finishes this cycle before a further
+/// one starts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[doc(hidden)]
+pub enum InFlightMarkBudget {
+    /// Still inside the budget that opened the mark.
+    InsideOpening,
+    /// A full further threshold has been consed since the mark opened.
+    NextCrossing,
+}
+
 /// The coordinator's view of the existing phase flags, not an admission proof.
 /// Eager STW collection still relies on its exclusive driver/collector loan.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,6 +64,23 @@ pub enum MarkFinishError {
 static_assertions::assert_impl_all!(MarkFinishError: Send, Sync, std::fmt::Debug);
 
 impl TaggedHeap {
+    /// Budget left on the mark that is running now.
+    ///
+    /// Only meaningful while [`MarkPhase::ConcurrentRunning`]: the start
+    /// handshake stores `pace_mark_start_bytes` before the mutator returns
+    /// to Lisp.
+    #[doc(hidden)]
+    pub fn in_flight_mark_budget(&self) -> InFlightMarkBudget {
+        let consed_since_open = self
+            .bytes_since_gc()
+            .saturating_sub(self.pace_mark_start_bytes);
+        if consed_since_open >= self.gc_threshold {
+            InFlightMarkBudget::NextCrossing
+        } else {
+            InFlightMarkBudget::InsideOpening
+        }
+    }
+
     /// Classify without a new stored discriminant or an atomic gc_done load.
     /// gc_done is a tentative work-queue observation, not worker termination.
     #[inline]
@@ -776,6 +810,8 @@ impl TaggedHeap {
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             cvar.notify_all();
         }
+        // The test fence waits on its own condvar, not `gc_wake`.
+        super::gc_thread::nudge_marker_fence();
         // Ensure `active_mark_cycle` in `ReclaimRegistry` is cleared on EVERY
         // exit path (including poisoned `take_for_finish`, `check_poisoned`,
         // `take_concurrent_hash_finish_logs`, or `fold_satb_for_termination`
