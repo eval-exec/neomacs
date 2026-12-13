@@ -18,9 +18,15 @@ use crate::host_effect::image_host::{
     ImageHostReply, ImageHostRequest, ImageInvalidationRequestPayload, ImageLookupPayload,
     ImageResolveRequestPayload, ImageSyncResolutionPayload,
 };
+use std::time::Duration;
+
 use neomacs_display_protocol::ImageSizeLimit;
 use neovm_value::error::{Flow, signal};
 use neovm_value::value::Value;
+
+fn default_image_resolve_timeout_ms() -> u64 {
+    1000
+}
 
 /// Wire carrier for an image resolve or catalog lookup request plus size limit.
 #[doc(hidden)]
@@ -28,6 +34,11 @@ use neovm_value::value::Value;
 pub struct ImageResolveRequestWire {
     pub request: ImageResolveRequest,
     pub limit: ImageSizeLimit,
+    /// Wait bound for a synchronous resolve. Payloads written before this
+    /// field decode as 1000 ms, the historical `resolve_image_sync` deadline.
+    /// Catalog lookup ignores it.
+    #[serde(default = "default_image_resolve_timeout_ms")]
+    pub timeout_ms: u64,
 }
 
 impl PartialEq for ImageResolveRequestWire {
@@ -35,6 +46,7 @@ impl PartialEq for ImageResolveRequestWire {
         self.request == other.request
             && self.request.identity == other.request.identity
             && self.limit == other.limit
+            && self.timeout_ms == other.timeout_ms
     }
 }
 
@@ -78,7 +90,11 @@ pub(crate) fn perform_image_host(
                 Ok(wire) => wire,
                 Err(message) => return ImageHostReply::HostError(message),
             };
-            let resolution = host.resolve_image_sync(wire.request, wire.limit);
+            let resolution = host.resolve_image_sync(
+                wire.request,
+                wire.limit,
+                Duration::from_millis(wire.timeout_ms),
+            );
             let diagnostics = host
                 .image_catalog()
                 .map(|catalog| catalog.take_pending_diagnostics())
@@ -165,13 +181,27 @@ impl Context {
         request: ImageResolveRequest,
         limit: ImageSizeLimit,
     ) -> Result<Option<(ImageSyncResolution, Vec<String>)>, Flow> {
+        self.image_host_resolve_sync_within(request, limit, Duration::from_secs(1))
+    }
+
+    /// [`Self::image_host_resolve_sync`] bounded by `timeout`.
+    ///
+    /// Redisplay passes short slices so `maybe_quit` can run between them.
+    /// `Ok(None)` is an owner with no display host.
+    pub fn image_host_resolve_sync_within(
+        &mut self,
+        request: ImageResolveRequest,
+        limit: ImageSizeLimit,
+        timeout: Duration,
+    ) -> Result<Option<(ImageSyncResolution, Vec<String>)>, Flow> {
         match self.host_route_tier() {
             super::HostRouteTier::LocalMain => {
                 let res = self
                     .with_reclaim_suspended_for_display_host(
                         "image_host::resolve_image_sync",
                         |host| {
-                            let resolution = host.resolve_image_sync(request, limit);
+                            let resolution =
+                                host.resolve_image_sync(request, limit, timeout);
                             let diagnostics = host
                                 .image_catalog()
                                 .map(|catalog| catalog.take_pending_diagnostics())
@@ -188,6 +218,7 @@ impl Context {
         let encoded_req = encoded::encode::<ImageResolveRequestPayload>(&ImageResolveRequestWire {
             request,
             limit,
+            timeout_ms: u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX),
         })
         .map_err(host_error_flow)?;
         match self.green_host_image(ImageHostRequest::ResolveSync(encoded_req))? {
@@ -228,6 +259,7 @@ impl Context {
         let encoded_req = encoded::encode::<ImageResolveRequestPayload>(&ImageResolveRequestWire {
             request,
             limit,
+            timeout_ms: default_image_resolve_timeout_ms(),
         })
         .map_err(host_error_flow)?;
         match self.green_host_image(ImageHostRequest::LookupCatalog(encoded_req))? {
@@ -403,6 +435,7 @@ mod tests {
         let req_wire = ImageResolveRequestWire {
             request: sample_request(),
             limit: ImageSizeLimit::from_axis_pixels(4096),
+            timeout_ms: default_image_resolve_timeout_ms(),
         };
         let encoded_req = encoded::encode::<ImageResolveRequestPayload>(&req_wire).expect("encode");
         let decoded_req = encoded::decode::<ImageResolveRequestPayload>(&encoded_req).expect("dec");

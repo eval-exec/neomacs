@@ -6,9 +6,10 @@
 //!
 //! Geometry is resolved the same way: a decode reports its size only when it
 //! finishes, so a second worker reads the encoded header and publishes the
-//! layout that decode will confirm. Redisplay picks that layout up on its next
-//! `try_lock` probe — it never waits for it — which is what lets a large image
-//! reserve its real box while its pixels are still being decoded.
+//! layout that decode will confirm. The redisplay walk does not wait. After
+//! that walk returns, redisplay sizes a cold image with `resolve_sync_within`
+//! before the row is kept, matching GNU `lookup_image` (`src/image.c`). GPU
+//! upload still happens off the walk.
 //!
 //! Synchronous Lisp metadata queries observe the shared CPU decoder directly;
 //! GPU acquisition and texture residency do not gate full image validation.
@@ -363,9 +364,18 @@ impl AsyncImageCatalog {
         request: ImageResolveRequest,
         limit: ImageSizeLimit,
     ) -> ImageSyncResolution {
+        self.resolve_sync_within(request, limit, Duration::from_secs(1))
+    }
+
+    pub(super) fn resolve_sync_within(
+        &self,
+        request: ImageResolveRequest,
+        limit: ImageSizeLimit,
+        timeout: Duration,
+    ) -> ImageSyncResolution {
         let failed_extent = request.failed_extent;
         let lookup_key = request.clone();
-        let pending = match self.lookup_inner(request, limit) {
+        let pending = match self.lookup_inner(request, limit).0 {
             ImageLookup::Ready(image) => return ImageSyncResolution::Ready(image),
             ImageLookup::Pending(image) => image,
             ImageLookup::Failed(failed) => {
@@ -380,7 +390,7 @@ impl AsyncImageCatalog {
 
         let Some(terminal) = self
             .image_decode_client
-            .wait_for_terminal(pending.load(), Duration::from_secs(1))
+            .wait_for_terminal(pending.load(), timeout)
         else {
             // Bounded wait: do not invent dimensions. Callers surface a typed
             // timeout rather than fabricating a placeholder size.
@@ -842,7 +852,7 @@ impl AsyncImageCatalog {
 
 impl ImageCatalog for AsyncImageCatalog {
     fn lookup(&self, request: ImageResolveRequest, limit: ImageSizeLimit) -> ImageLookup {
-        let lookup = self.lookup_inner(request, limit);
+        let (lookup, _) = self.lookup_inner(request, limit);
         // Every return path of the inner lookup funnels through here,
         // including ones added later, so a failed lookup cannot be consumed
         // without the failure being recorded.
@@ -858,6 +868,27 @@ impl ImageCatalog for AsyncImageCatalog {
         limit: ImageSizeLimit,
     ) -> ImageSyncResolution {
         AsyncImageCatalog::resolve_sync(self, request, limit)
+    }
+
+    fn resolve_sync_within(
+        &self,
+        request: ImageResolveRequest,
+        limit: ImageSizeLimit,
+        timeout: Duration,
+    ) -> ImageSyncResolution {
+        AsyncImageCatalog::resolve_sync_within(self, request, limit, timeout)
+    }
+
+    fn lookup_for_display(
+        &self,
+        request: ImageResolveRequest,
+        limit: ImageSizeLimit,
+    ) -> (ImageLookup, Option<ImageResolveRequest>) {
+        let (lookup, handed) = self.lookup_inner(request, limit);
+        if let ImageLookup::Failed(failed) = &lookup {
+            self.record_failure(failed);
+        }
+        (lookup, handed)
     }
 
     fn take_pending_diagnostics(&self) -> Vec<String> {
@@ -1140,7 +1171,11 @@ impl AsyncImageCatalog {
             .push(failed.error.clone());
     }
 
-    fn lookup_inner(&self, request: ImageResolveRequest, limit: ImageSizeLimit) -> ImageLookup {
+    fn lookup_inner(
+        &self,
+        request: ImageResolveRequest,
+        limit: ImageSizeLimit,
+    ) -> (ImageLookup, Option<ImageResolveRequest>) {
         // Every lookup advances queued ordered work, including one for an
         // existing entry that will not schedule a new load.
         self.try_flush_pending_invalidations();
@@ -1203,9 +1238,12 @@ impl AsyncImageCatalog {
             self.schedule_header_probe(&request, resolution.as_ref(), load);
         }
         let CatalogEntry::Pending(pending) = state else {
-            return state
-                .as_lookup()
-                .expect("evicted entry was transitioned above");
+            return (
+                state
+                    .as_lookup()
+                    .expect("evicted entry was transitioned above"),
+                None,
+            );
         };
         let load = pending.load();
         // Header geometry may have landed since the slot was reserved: adopt it
@@ -1228,20 +1266,29 @@ impl AsyncImageCatalog {
         }
         let terminal = match self.image_metadata.try_terminal(load) {
             ImageTerminalProbe::Busy => {
-                return state.as_lookup().expect("pending state is observable");
+                return (
+                    state.as_lookup().expect("pending state is observable"),
+                    Some(request),
+                );
             }
             ImageTerminalProbe::Available(terminal) => terminal,
         };
         let Some(terminal) = terminal else {
-            return state.as_lookup().expect("pending state is observable");
+            return (
+                state.as_lookup().expect("pending state is observable"),
+                Some(request),
+            );
         };
         self.note_terminal_after_clear(load, &terminal);
         let resolved = image_lookup_from_terminal(pending.clone(), request.failed_extent, terminal);
         self.report_header_disagreement(&request, &resolved);
         *state = CatalogEntry::from_lookup(resolved);
-        state
-            .as_lookup()
-            .expect("terminal state is observable through the catalog")
+        (
+            state
+                .as_lookup()
+                .expect("terminal state is observable through the catalog"),
+            None,
+        )
     }
 }
 

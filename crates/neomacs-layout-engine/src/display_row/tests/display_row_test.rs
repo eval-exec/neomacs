@@ -576,6 +576,7 @@ impl DisplayHost for RecordingDisplayRowMediaHost {
         &self,
         _request: ImageResolveRequest,
         _limit: neovm_core::emacs_core::image_catalog::ImageSizeLimit,
+        _timeout: std::time::Duration,
     ) -> neovm_core::emacs_core::image_catalog::ImageSyncResolution {
         panic!("display row rendering must not use synchronous image resolution");
     }

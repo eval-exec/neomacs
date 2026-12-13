@@ -482,6 +482,7 @@ impl DisplayHost for RecordingAppendImageHost {
         &self,
         _request: ImageResolveRequest,
         _limit: neovm_core::emacs_core::image_catalog::ImageSizeLimit,
+        _timeout: std::time::Duration,
     ) -> neovm_core::emacs_core::image_catalog::ImageSyncResolution {
         panic!("append display source rendering must not use synchronous image resolution");
     }

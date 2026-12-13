@@ -576,14 +576,43 @@ pub trait ImageCatalog {
     /// Synchronous metadata/geometry resolution for explicit Lisp layout
     /// measurement queries (`window-text-pixel-size`, `string-pixel-width`,
     /// `posn-at-point`, etc.) that embed `(image …)` inside `(space …)` specs.
-    /// Live redisplay must never call this; it must stay on nonblocking
-    /// [`Self::lookup`].
+    ///
+    /// A redisplay walk stays on nonblocking [`Self::lookup`]. After that walk
+    /// returns, redisplay calls [`Self::resolve_sync_within`] so the row is
+    /// kept with the decoded size, matching GNU `lookup_image`.
     fn resolve_sync(
         &self,
         _request: ImageResolveRequest,
         _limit: ImageSizeLimit,
     ) -> ImageSyncResolution {
         ImageSyncResolution::Unsupported
+    }
+
+    /// [`Self::resolve_sync`] bounded by `timeout`. The default ignores the
+    /// bound and calls [`Self::resolve_sync`]. A host that can decode honors
+    /// the bound so redisplay can poll quit between slices.
+    fn resolve_sync_within(
+        &self,
+        request: ImageResolveRequest,
+        limit: ImageSizeLimit,
+        timeout: std::time::Duration,
+    ) -> ImageSyncResolution {
+        let _ = timeout;
+        self.resolve_sync(request, limit)
+    }
+
+    /// [`Self::lookup`] that hands the request back only when the result is
+    /// still [`ImageLookup::Pending`]. The default may clone `request`. A
+    /// catalog with a cache should move a terminal hit and clone only the
+    /// pending path, so a ready image's `:data` is not copied on every row.
+    fn lookup_for_display(
+        &self,
+        request: ImageResolveRequest,
+        limit: ImageSizeLimit,
+    ) -> (ImageLookup, Option<ImageResolveRequest>) {
+        let lookup = self.lookup(request.clone(), limit);
+        let pending = matches!(lookup, ImageLookup::Pending(_)).then_some(request);
+        (lookup, pending)
     }
 
     /// Apply one explicitly typed cache operation. The next matching lookup

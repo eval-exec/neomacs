@@ -130,6 +130,7 @@ impl DisplayHost for RecordingImageDisplayHost {
         &self,
         request: ImageResolveRequest,
         _limit: ImageSizeLimit,
+        _timeout: std::time::Duration,
     ) -> ImageSyncResolution {
         let (width, height) = self.fixed_size.unwrap_or((40, 30));
         let metadata = ResolvedImageMetadata::from_layout(
@@ -2907,6 +2908,7 @@ impl DisplayHost for SyncOutcomeImageDisplayHost {
         &self,
         request: ImageResolveRequest,
         _limit: ImageSizeLimit,
+        _timeout: std::time::Duration,
     ) -> ImageSyncResolution {
         match &self.mode {
             SyncOutcomeMode::LoadFailed {

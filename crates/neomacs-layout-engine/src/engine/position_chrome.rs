@@ -114,7 +114,8 @@ impl MeasuredPositionChrome {
                 evaluator.owned_root_retainer(),
             ),
             params.overline_margin,
-        );
+        )
+        .with_pending_sync_images(params.pending_sync_images.clone());
         let outcome = request.measure_position(&mut WindowChromeRowsRenderState::new(
             output,
             &mut emitter,
