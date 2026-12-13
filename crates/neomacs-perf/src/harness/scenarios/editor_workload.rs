@@ -106,7 +106,10 @@ pub(crate) fn prepare(
     let mut packages = None;
     let repository = if matches!(
         request.scenario,
-        ScenarioId::MagitStatus | ScenarioId::MagitStatusCompiled | ScenarioId::MagitStatusHeavy
+        ScenarioId::MagitStatus
+            | ScenarioId::MagitStatusCompiled
+            | ScenarioId::MagitStatusHeavy
+            | ScenarioId::MagitLogDoubling
     ) {
         let magit_source = locked_melpa_sources()?
             .into_iter()
@@ -478,6 +481,7 @@ pub(crate) fn validate_editor_workload_result(
         ScenarioId::MagitStatus
         | ScenarioId::MagitStatusCompiled
         | ScenarioId::MagitStatusHeavy
+        | ScenarioId::MagitLogDoubling
         | ScenarioId::RegexSearch => {
             require_positive_phase(&mut mismatches, "regex-phase-time", result.regex_phase_us);
         }

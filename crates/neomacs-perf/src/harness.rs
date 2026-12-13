@@ -737,6 +737,7 @@ impl PerfHarness {
             | ScenarioId::MagitStatus
             | ScenarioId::MagitStatusCompiled
             | ScenarioId::MagitStatusHeavy
+            | ScenarioId::MagitLogDoubling
             | ScenarioId::FileOpen
             | ScenarioId::ProcessOutput
             | ScenarioId::ProcessOutputCarryover
@@ -1965,6 +1966,7 @@ fn parse_scenario_result(
         | ScenarioId::MagitStatus
         | ScenarioId::MagitStatusCompiled
         | ScenarioId::MagitStatusHeavy
+        | ScenarioId::MagitLogDoubling
         | ScenarioId::FileOpen
         | ScenarioId::ProcessOutput
         | ScenarioId::ProcessOutputCarryover

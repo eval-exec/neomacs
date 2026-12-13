@@ -5,8 +5,9 @@
 //! generated fixture bytes are unchanged.
 
 use std::fs;
+use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Output, Stdio};
 
 use crate::harness::ScenarioId;
 
@@ -25,12 +26,24 @@ enum MagitRepositoryShape {
     /// A working repository: real history, files of real length, and every
     /// status section populated.
     Working,
+    /// A long linear history with no working-tree changes. The log wash is
+    /// the workload, so every commit costs a section to parse; no diff text
+    /// is needed.
+    LogHistory,
 }
+
+/// The initial `-n` limit of `magit-log-doubling`.
+pub(super) const MAGIT_LOG_INITIAL_LIMIT: u32 = 1024;
+/// Number of `magit-log-double-commit-limit` refreshes in one operation.
+pub(super) const MAGIT_LOG_DOUBLINGS: u32 = 5;
+/// The final limit; the generated history has exactly this many commits.
+pub(super) const MAGIT_LOG_COMMITS: u32 = MAGIT_LOG_INITIAL_LIMIT << MAGIT_LOG_DOUBLINGS;
 
 impl MagitRepositoryShape {
     const fn of(scenario: ScenarioId) -> Self {
         match scenario {
             ScenarioId::MagitStatusHeavy => Self::Working,
+            ScenarioId::MagitLogDoubling => Self::LogHistory,
             _ => Self::Minimal,
         }
     }
@@ -154,11 +167,7 @@ pub(super) fn magit_fixture_git_command(repository: &Path) -> Command {
     command
 }
 
-fn run_git(repository: &Path, arguments: &[&str]) -> Result<(), String> {
-    let output = magit_fixture_git_command(repository)
-        .args(arguments)
-        .output()
-        .map_err(|error| format!("failed to launch git for Magit fixture: {error}"))?;
+fn check_git_output(arguments: &[&str], output: &Output) -> Result<(), String> {
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         let stdout = String::from_utf8_lossy(&output.stdout);
@@ -180,8 +189,94 @@ fn run_git(repository: &Path, arguments: &[&str]) -> Result<(), String> {
     Ok(())
 }
 
+fn run_git(repository: &Path, arguments: &[&str]) -> Result<(), String> {
+    let output = magit_fixture_git_command(repository)
+        .args(arguments)
+        .output()
+        .map_err(|error| format!("failed to launch git for Magit fixture: {error}"))?;
+    check_git_output(arguments, &output)
+}
+
 fn git_commit(repository: &Path, message: &str) -> Result<(), String> {
     run_git(repository, &["commit", "--quiet", "-m", message])
+}
+
+/// Run one git command with a streamed stdin payload under the same hermetic
+/// environment and maintenance/GC/hooks guards as `run_git`.
+///
+/// The writer runs on a scoped thread while the caller drains stdout and stderr
+/// via `wait_with_output`, avoiding pipe deadlocks if git emits diagnostics
+/// before finishing stdin.
+fn run_git_with_stdin_writer<F>(
+    repository: &Path,
+    arguments: &[&str],
+    write_stdin: F,
+) -> Result<(), String>
+where
+    F: FnOnce(&mut dyn Write) -> std::io::Result<()> + Send,
+{
+    let mut child = magit_fixture_git_command(repository)
+        .args(arguments)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| format!("failed to launch git for Magit fixture: {error}"))?;
+    let pipe = child
+        .stdin
+        .take()
+        .ok_or_else(|| "git fixture stdin is unavailable".to_string())?;
+    let (write_result, output_result) = std::thread::scope(|scope| {
+        let writer = scope.spawn(move || {
+            let mut buffered = BufWriter::new(pipe);
+            write_stdin(&mut buffered)?;
+            buffered.flush()
+            // Dropping `buffered` closes stdin, which tells `git fast-import`
+            // the stream is complete.
+        });
+        let output = child.wait_with_output();
+        let write = writer
+            .join()
+            .unwrap_or_else(|_| Err(std::io::Error::other("git stdin writer panicked")));
+        (write, output)
+    });
+    let output =
+        output_result.map_err(|error| format!("failed to wait for git fixture: {error}"))?;
+    // Prefer git's own stderr if the process exited early (e.g. closing stdin
+    // with EPIPE before the writer finished).
+    check_git_output(arguments, &output)?;
+    write_result.map_err(|error| format!("failed to write git fixture stream: {error}"))
+}
+
+/// Fixed timestamp base for the generated history. Commit IDs are a function
+/// of the parent chain, message, identities and timestamps; pinning the base
+/// keeps two builds byte-for-byte identical.
+const MAGIT_FIXTURE_EPOCH: u64 = 1_767_225_600;
+
+/// Build `commits` empty linear commits through one `git fast-import` stream.
+///
+/// The log wash creates a section per commit; a file tree would add diff text
+/// that this workload never reads. Empty commits keep the fixture small and
+/// the generation fast while preserving the exact section count.
+fn prepare_log_history(repository: &Path, commits: u32) -> Result<(), String> {
+    run_git_with_stdin_writer(repository, &["fast-import", "--quiet"], |writer| {
+        for index in 0..commits {
+            let timestamp = MAGIT_FIXTURE_EPOCH + u64::from(index);
+            let message = format!("fixture: revision {index}\n");
+            writeln!(writer, "commit refs/heads/main")?;
+            writeln!(
+                writer,
+                "author neomacs-perf <perf@example.invalid> {timestamp} +0000"
+            )?;
+            writeln!(
+                writer,
+                "committer neomacs-perf <perf@example.invalid> {timestamp} +0000"
+            )?;
+            writeln!(writer, "data {}", message.len())?;
+            writer.write_all(message.as_bytes())?;
+        }
+        Ok(())
+    })
 }
 
 /// Files, commits, and per-section working-tree changes in the `Working`
@@ -244,6 +339,9 @@ pub(super) fn prepare_magit_repository(
         }
         MagitRepositoryShape::Working => {
             prepare_working_magit_repository(&repository)?;
+        }
+        MagitRepositoryShape::LogHistory => {
+            prepare_log_history(&repository, MAGIT_LOG_COMMITS)?;
         }
     }
     Ok(repository)
@@ -341,4 +439,67 @@ fn prepare_working_magit_repository(repository: &Path) -> Result<(), String> {
         .map_err(|error| format!("failed to write untracked Magit fixture: {error}"))?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn git_stdout(repository: &Path, arguments: &[&str]) -> String {
+        let output = magit_fixture_git_command(repository)
+            .args(arguments)
+            .output()
+            .expect("launch git");
+        assert!(output.status.success(), "git {arguments:?} failed");
+        String::from_utf8(output.stdout).expect("utf-8 git output")
+    }
+
+    #[test]
+    fn log_history_has_the_requested_commits_and_is_deterministic() {
+        let first = tempfile::tempdir().expect("first run directory");
+        let second = tempfile::tempdir().expect("second run directory");
+        for directory in [first.path(), second.path()] {
+            run_git(directory, &["init", "--quiet", "--initial-branch=main"])
+                .expect("init log repository");
+            prepare_log_history(directory, 64).expect("prepare log history");
+        }
+        assert_eq!(
+            git_stdout(first.path(), &["rev-list", "--count", "main"]).trim(),
+            "64"
+        );
+        assert_eq!(
+            git_stdout(first.path(), &["rev-parse", "HEAD"]),
+            git_stdout(second.path(), &["rev-parse", "HEAD"])
+        );
+    }
+
+    #[test]
+    fn magit_log_commit_count_matches_the_five_doublings() {
+        assert_eq!(MAGIT_LOG_INITIAL_LIMIT, 1024);
+        assert_eq!(MAGIT_LOG_DOUBLINGS, 5);
+        assert_eq!(MAGIT_LOG_COMMITS, 32_768);
+        assert_eq!(
+            MAGIT_LOG_INITIAL_LIMIT << MAGIT_LOG_DOUBLINGS,
+            MAGIT_LOG_COMMITS
+        );
+    }
+
+    #[test]
+    fn prepare_magit_log_doubling_repository_produces_full_history_and_disables_gc() {
+        let run_dir = tempfile::tempdir().expect("run directory");
+        let repo = prepare_magit_repository(run_dir.path(), ScenarioId::MagitLogDoubling)
+            .expect("prepare magit-log-doubling fixture");
+        assert_eq!(
+            git_stdout(&repo, &["rev-list", "--count", "main"]).trim(),
+            MAGIT_LOG_COMMITS.to_string()
+        );
+        assert_eq!(
+            git_stdout(&repo, &["config", "--local", "--get", "maintenance.auto"]).trim(),
+            "false"
+        );
+        assert_eq!(
+            git_stdout(&repo, &["config", "--local", "--get", "gc.auto"]).trim(),
+            "0"
+        );
+    }
 }
