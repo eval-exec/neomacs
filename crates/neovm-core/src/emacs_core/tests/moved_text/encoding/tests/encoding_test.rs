@@ -520,6 +520,34 @@ fn decode_coding_string_buffer_destination_inserts_without_moving_point() {
 }
 
 #[test]
+fn coding_string_buffer_destination_runs_change_hooks() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = crate::test_utils::new_context();
+    // GNU inserts the converted text through `insert_from_gap`, so the
+    // destination buffer's before/after-change functions run (insdel.c).
+    let got = fmt(
+        &mut eval,
+        r#"(let (log)
+               (erase-buffer)
+               (set (make-local-variable 'before-change-functions)
+                    (list (lambda (b e) (setq log (cons (list 'before b e (buffer-size)) log)))))
+               (set (make-local-variable 'after-change-functions)
+                    (list (lambda (b e l) (setq log (cons (list 'after b e l (buffer-size)) log)))))
+               (insert "<")
+               (setq log nil)
+               (decode-coding-string "h\303\251 " 'utf-8 nil (current-buffer))
+               (let ((decode (reverse log)))
+                 (setq log nil)
+                 (encode-coding-string "ab" 'utf-8 nil (current-buffer))
+                 (list decode (reverse log))))"#,
+    );
+    assert_eq!(
+        got,
+        "OK (((before 2 2 1) (after 2 5 0 4)) ((before 2 2 4) (after 2 4 0 6)))"
+    );
+}
+
+#[test]
 fn builtin_coding_string_helpers_accept_iso_8859_15_alias() {
     crate::test_utils::init_test_tracing();
     let encoded =
