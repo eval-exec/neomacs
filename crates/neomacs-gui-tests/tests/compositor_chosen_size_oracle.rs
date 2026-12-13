@@ -64,7 +64,10 @@ fn kiosk_frame_takes_the_size_the_compositor_chose_like_gnu() {
     // Anchor the reference first. A GNU arm that reported anything other than
     // the kiosk output is a broken oracle rather than a Neomacs defect, and
     // asserting the comparison first would report it as the frame's size.
-    assert_eq!(reference, OUTPUT, "the GNU oracle must report the kiosk output");
+    assert_eq!(
+        reference, OUTPUT,
+        "the GNU oracle must report the kiosk output"
+    );
     let actual = observe_neomacs(&artifacts, session.display_session());
     assert_eq!(
         actual, reference,
