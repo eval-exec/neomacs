@@ -1155,6 +1155,73 @@ fn print_error_message_wording_matches_gnu_for_the_log_and_the_string() {
     );
 }
 
+fn probe_subs(eval: &mut crate::emacs_core::eval::Context) -> i64 {
+    eval.eval_str("probe-subs")
+        .expect("probe-subs")
+        .as_fixnum()
+        .expect("probe-subs is a fixnum")
+}
+
+/// A command-loop log must not call `substitute-command-keys`.
+///
+/// GNU calls it from `print_error_message` (print.c:1107-1114), which is the
+/// Lisp-visible `error-message-string` walk. The tracing walk reads the raw
+/// `error-message` property. With the function redefined to count calls and
+/// return a sentinel, a logged ranking plus the report substitutes once, the
+/// same as the report alone.
+#[test]
+fn logged_command_error_substitutes_keys_as_often_as_an_unlogged_one() {
+    crate::test_utils::init_test_tracing();
+    let mut eval = crate::test_utils::new_context();
+    init_runtime_errors(&mut eval);
+    eval.eval_str(
+        r#"(progn
+            (put 'probe-raw 'error-conditions '(probe-raw error))
+            (put 'probe-raw 'error-message "use `foo'")
+            (setq probe-subs 0)
+            (setq debug-ignored-errors '("^no-match"))
+            (fset 'substitute-command-keys
+                  (lambda (_s)
+                    (setq probe-subs (1+ probe-subs))
+                    "SUBSTITUTED")))"#,
+    )
+    .expect("install the substitute counter");
+
+    let unlogged = lisp_error_text(
+        &mut eval,
+        Value::cons(Value::symbol("probe-raw"), Value::NIL),
+    );
+    assert_eq!(unlogged, "SUBSTITUTED");
+    assert_eq!(probe_subs(&mut eval), 1);
+
+    eval.eval_str("(setq probe-subs 0)")
+        .expect("reset the counter");
+    let flow = neovm_value::error::signal_with_data_id(
+        neovm_value::intern::intern("probe-raw"),
+        Value::NIL,
+    );
+    let FlowKind::Signal(sig) = flow.into_kind() else {
+        panic!("expected a signal");
+    };
+    let _severity = eval.command_error_severity(&sig);
+    assert_eq!(command_log(&mut eval, "probe-raw", Value::NIL), "use `foo'");
+    assert_eq!(
+        probe_subs(&mut eval),
+        0,
+        "ranking and the log line must not call substitute-command-keys"
+    );
+    let logged_report = lisp_error_text(
+        &mut eval,
+        Value::cons(Value::symbol("probe-raw"), Value::NIL),
+    );
+    assert_eq!(logged_report, "SUBSTITUTED");
+    assert_eq!(
+        probe_subs(&mut eval),
+        1,
+        "a logged command error substitutes once, in the report"
+    );
+}
+
 /// Evaluate SRC in a bare context that has `scan-error` defined, returning the
 /// printed value or signal.
 ///
