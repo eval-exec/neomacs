@@ -17,7 +17,7 @@ use crate::common;
 use neomacs_test_env::{CanonicalEnvironment, CanonicalPin, CanonicalProfile};
 use std::{
     fs,
-    path::{Path, PathBuf},
+    path::Path,
     process::Stdio,
     time::{Duration, Instant},
 };
@@ -38,18 +38,26 @@ const SCRIPT: &str = r#";;; -*- lexical-binding: t; -*-
   (setq unread-command-events (list 'f9 'f10)))
 "#;
 
-/// Run the probe under LABEL; returns `NEOVM_DISCARD_OUT` without the
-/// `.f10`/`.alive` suffix, plus whether the `f10` marker exists.
-fn run_discard_probe(root: &Path, label: &str, binary: &Path) -> (String, bool) {
-    let script = root.join(format!("{label}.el"));
-    fs::write(&script, SCRIPT).expect("write discard probe");
-    let out = root.join(format!("{label}.out"));
-    let _ = fs::remove_file(format!("{}.f10", out.display()));
-    let _ = fs::remove_file(format!("{}.alive", out.display()));
-    let home = root.join(format!("{label}-home"));
-    let tmpdir = root.join(format!("{label}-tmp"));
-    fs::create_dir_all(&home).expect("home");
-    fs::create_dir_all(&tmpdir).expect("tmp");
+/// Run the probe. `out` is `NEOVM_DISCARD_OUT` without the `.f10`/`.alive`
+/// suffix. Returns the timer marker and whether the `f10` marker exists.
+///
+/// The caller passes paths it joined with literals under a TestScratchDir.
+/// A `format!` join inside this function makes the scratch guard drop that
+/// proof and reject the call.
+fn run_discard_probe(
+    script: &Path,
+    out: &Path,
+    home: &Path,
+    tmpdir: &Path,
+    binary: &Path,
+) -> (String, bool) {
+    fs::write(script, SCRIPT).expect("write discard probe");
+    let f10 = format!("{}.f10", out.display());
+    let alive = format!("{}.alive", out.display());
+    let _ = fs::remove_file(&f10);
+    let _ = fs::remove_file(&alive);
+    fs::create_dir_all(home).expect("home");
+    fs::create_dir_all(tmpdir).expect("tmp");
     let environment = CanonicalEnvironment::new(
         CanonicalProfile::Tui,
         home,
@@ -66,9 +74,9 @@ fn run_discard_probe(root: &Path, label: &str, binary: &Path) -> (String, bool) 
     let mut command = environment.command(binary);
     command
         .args(["-Q", "-nw", "-l"])
-        .arg(&script)
+        .arg(script)
         .override_pin(CanonicalPin::Term, "screen-256color")
-        .env("NEOVM_DISCARD_OUT", &out)
+        .env("NEOVM_DISCARD_OUT", out)
         .env("EMACSNATIVELOADPATH", "/dev/null")
         .env_remove("RUST_LOG")
         .env_remove("DISPLAY")
@@ -96,8 +104,8 @@ fn run_discard_probe(root: &Path, label: &str, binary: &Path) -> (String, bool) 
         "{} exited {status}\n{screen}",
         binary.display()
     );
-    let f10_ran = fs::read_to_string(format!("{}.f10", out.display())).is_ok();
-    let marker = fs::read_to_string(format!("{}.alive", out.display())).unwrap_or_else(|error| {
+    let f10_ran = fs::read_to_string(&f10).is_ok();
+    let marker = fs::read_to_string(&alive).unwrap_or_else(|error| {
         panic!(
             "{}: timer marker missing: {error}\nprobe output: {screen}",
             binary.display()
@@ -108,11 +116,18 @@ fn run_discard_probe(root: &Path, label: &str, binary: &Path) -> (String, bool) 
 
 #[test]
 fn default_command_error_discards_queued_input() {
-    let temp = tempfile::tempdir().expect("discard scratch");
-    let neo_dir = temp.path().join("neo");
+    let scratch =
+        neomacs_test_env::TestScratchDir::new("command-error-discard").expect("discard scratch");
+    let neo_dir = scratch.path().join("neo");
     fs::create_dir_all(&neo_dir).expect("neo dir");
     let neomacs = common::neomacs_binary_path();
-    let (neo, neo_f10) = run_discard_probe(&neo_dir, "neo", Path::new(&neomacs));
+    let (neo, neo_f10) = run_discard_probe(
+        &neo_dir.join("probe.el"),
+        &neo_dir.join("probe.out"),
+        &neo_dir.join("home"),
+        &neo_dir.join("tmp"),
+        Path::new(&neomacs),
+    );
     assert_eq!(
         neo, "alive\n",
         "Neomacs did not keep running after the error"
@@ -121,9 +136,15 @@ fn default_command_error_discards_queued_input() {
     if !common::oracle_mode_runs_live_gnu() {
         return;
     }
-    let gnu_dir = temp.path().join("gnu");
+    let gnu_dir = scratch.path().join("gnu");
     fs::create_dir_all(&gnu_dir).expect("gnu dir");
-    let (gnu, gnu_f10) = run_discard_probe(&gnu_dir, "gnu", &common::oracle_emacs_path());
+    let (gnu, gnu_f10) = run_discard_probe(
+        &gnu_dir.join("probe.el"),
+        &gnu_dir.join("probe.out"),
+        &gnu_dir.join("home"),
+        &gnu_dir.join("tmp"),
+        &common::oracle_emacs_path(),
+    );
     assert_eq!(gnu, "alive\n", "GNU did not keep running after the error");
     assert!(!gnu_f10, "GNU ran the F10 queued before the error");
     assert_eq!(
