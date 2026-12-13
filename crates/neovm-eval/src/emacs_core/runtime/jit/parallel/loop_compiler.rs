@@ -658,8 +658,8 @@ pub(super) fn emit_tag_fixnum(
     b: &mut FunctionBuilder<'_>,
     raw: cranelift_codegen::ir::Value,
 ) -> cranelift_codegen::ir::Value {
-    let shifted = b.ins().ishl_imm(raw, i64::from(FIXNUM_SHIFT));
-    b.ins().bor_imm(shifted, FIXNUM_CHECK_VALUE as i64)
+    let shifted = b.ins().ishl_imm_u(raw, i64::from(FIXNUM_SHIFT));
+    b.ins().bor_imm_u(shifted, FIXNUM_CHECK_VALUE as i64)
 }
 
 /// Emit cold deopt write to `rt.deopt_out` and return `NmjitLoopExit::Deopt`.
@@ -734,15 +734,15 @@ fn emit_load_const_fixnum(
         ConstSource::Fixnum(v) => b.ins().iconst(types::I64, v),
         ConstSource::Slot(_) | ConstSource::Immediate(_) => {
             let tagged = emit_load_const_tagged(b, consts_ptr, src);
-            let tag_bits = b.ins().band_imm(tagged, FIXNUM_CHECK_MASK as i64);
+            let tag_bits = b.ins().band_imm_u(tagged, FIXNUM_CHECK_MASK as i64);
             let is_fix = b
                 .ins()
-                .icmp_imm(IntCC::Equal, tag_bits, FIXNUM_CHECK_VALUE as i64);
+                .icmp_imm_s(IntCC::Equal, tag_bits, FIXNUM_CHECK_VALUE as i64);
             let next_blk = b.create_block();
             b.ins().brif(is_fix, next_blk, &[], deopt_blk, &[]);
             b.switch_to_block(next_blk);
             b.seal_block(next_blk);
-            b.ins().sshr_imm(tagged, i64::from(FIXNUM_SHIFT))
+            b.ins().sshr_imm_u(tagged, i64::from(FIXNUM_SHIFT))
         }
     }
 }
@@ -880,7 +880,7 @@ fn emit_counted_fixnum_acc(
     b.def_var(v_n_tagged, nil_bits);
 
     // Arity check (`nargs == 1`) + fixnum tag check on `args[0]`.
-    let arity_ok = b.ins().icmp_imm(IntCC::Equal, nargs, 1);
+    let arity_ok = b.ins().icmp_imm_s(IntCC::Equal, nargs, 1);
     let load_arg_blk = b.create_block();
     b.ins()
         .brif(arity_ok, load_arg_blk, &[], cold_deopt_type, &[]);
@@ -891,16 +891,16 @@ fn emit_counted_fixnum_acc(
         .ins()
         .load(types::I64, MemFlagsData::trusted(), args_ptr, 0);
     b.def_var(v_n_tagged, arg0);
-    let tag_bits = b.ins().band_imm(arg0, FIXNUM_CHECK_MASK as i64);
+    let tag_bits = b.ins().band_imm_u(arg0, FIXNUM_CHECK_MASK as i64);
     let is_fixnum = b
         .ins()
-        .icmp_imm(IntCC::Equal, tag_bits, FIXNUM_CHECK_VALUE as i64);
+        .icmp_imm_s(IntCC::Equal, tag_bits, FIXNUM_CHECK_VALUE as i64);
     let init_blk = b.create_block();
     b.ins().brif(is_fixnum, init_blk, &[], cold_deopt_type, &[]);
 
     b.switch_to_block(init_blk);
     b.seal_block(init_blk);
-    let n_raw = b.ins().sshr_imm(arg0, i64::from(FIXNUM_SHIFT));
+    let n_raw = b.ins().sshr_imm_u(arg0, i64::from(FIXNUM_SHIFT));
     b.def_var(v_n, n_raw);
 
     // Load live per-callee constants vector pointer once in the prologue.
@@ -922,13 +922,13 @@ fn emit_counted_fixnum_acc(
             speculated_modulus,
         } => {
             let m_val = emit_load_const_fixnum(&mut b, consts_ptr, modulus, cold_deopt_type);
-            let m_pos = b.ins().icmp_imm(IntCC::SignedGreaterThan, m_val, 0);
+            let m_pos = b.ins().icmp_imm_s(IntCC::SignedGreaterThan, m_val, 0);
             let m_ok_blk = b.create_block();
             b.ins().brif(m_pos, m_ok_blk, &[], cold_deopt_type, &[]);
             b.switch_to_block(m_ok_blk);
             b.seal_block(m_ok_blk);
             if let Some(m_spec) = speculated_modulus {
-                let m_matches = b.ins().icmp_imm(IntCC::Equal, m_val, m_spec);
+                let m_matches = b.ins().icmp_imm_s(IntCC::Equal, m_val, m_spec);
                 let spec_ok_blk = b.create_block();
                 b.ins()
                     .brif(m_matches, spec_ok_blk, &[], cold_deopt_type, &[]);
@@ -1016,7 +1016,7 @@ fn emit_counted_fixnum_acc(
     b.seal_block(chunk_setup);
     let chunk_end = match poll_mode {
         CountedPollMode::StripMined255 => {
-            let plus = b.ins().iadd_imm(cur_i, STRIP_MINING_STRIDE);
+            let plus = b.ins().iadd_imm_s(cur_i, STRIP_MINING_STRIDE);
             let lt = b.ins().icmp(IntCC::SignedLessThan, plus, cur_n);
             b.ins().select(lt, plus, cur_n)
         }
@@ -1061,7 +1061,7 @@ fn emit_counted_fixnum_acc(
             let term = if let Some(m) = speculated_modulus {
                 let i_known_nonneg = matches!(i_init, ConstSource::Fixnum(v) if v >= 0);
                 if m > 0 && (m & (m - 1)) == 0 && i_known_nonneg {
-                    b.ins().band_imm(ii, m - 1)
+                    b.ins().band_imm_u(ii, m - 1)
                 } else {
                     let mc = b.ins().iconst(types::I64, m);
                     b.ins().srem(ii, mc)
@@ -1072,12 +1072,12 @@ fn emit_counted_fixnum_acc(
             };
             let next_acc = b.ins().iadd(acc_cur, term);
             // Fixnum range check (signed 62-bit fixnum).
-            let hi = b.ins().icmp_imm(
+            let hi = b.ins().icmp_imm_s(
                 IntCC::SignedGreaterThan,
                 next_acc,
                 TaggedValue::MOST_POSITIVE_FIXNUM,
             );
-            let lo = b.ins().icmp_imm(
+            let lo = b.ins().icmp_imm_s(
                 IntCC::SignedLessThan,
                 next_acc,
                 TaggedValue::MOST_NEGATIVE_FIXNUM,
@@ -1091,12 +1091,12 @@ fn emit_counted_fixnum_acc(
         }
         CountedAccOp::AddIndex => {
             let next_acc = b.ins().iadd(acc_cur, ii);
-            let hi = b.ins().icmp_imm(
+            let hi = b.ins().icmp_imm_s(
                 IntCC::SignedGreaterThan,
                 next_acc,
                 TaggedValue::MOST_POSITIVE_FIXNUM,
             );
-            let lo = b.ins().icmp_imm(
+            let lo = b.ins().icmp_imm_s(
                 IntCC::SignedLessThan,
                 next_acc,
                 TaggedValue::MOST_NEGATIVE_FIXNUM,
@@ -1111,12 +1111,12 @@ fn emit_counted_fixnum_acc(
         CountedAccOp::AddConst(_) => {
             let delta = b.use_var(v_op_param);
             let next_acc = b.ins().iadd(acc_cur, delta);
-            let hi = b.ins().icmp_imm(
+            let hi = b.ins().icmp_imm_s(
                 IntCC::SignedGreaterThan,
                 next_acc,
                 TaggedValue::MOST_POSITIVE_FIXNUM,
             );
-            let lo = b.ins().icmp_imm(
+            let lo = b.ins().icmp_imm_s(
                 IntCC::SignedLessThan,
                 next_acc,
                 TaggedValue::MOST_NEGATIVE_FIXNUM,
@@ -1131,7 +1131,7 @@ fn emit_counted_fixnum_acc(
         CountedAccOp::CountOnly { .. } => {}
     }
 
-    let next_i = b.ins().iadd_imm(ii, 1);
+    let next_i = b.ins().iadd_imm_s(ii, 1);
     b.def_var(v_i, next_i);
     b.ins().jump(inner_hdr, &[inner_end.into()]);
 
@@ -1180,13 +1180,13 @@ fn emit_counted_fixnum_acc(
         let reloaded = b.ins().stack_load(types::I64, types::I64, slot, 0);
         b.def_var(root_vars[idx], reloaded);
     }
-    let is_cont = b.ins().icmp_imm(IntCC::Equal, poll_status, 0);
+    let is_cont = b.ins().icmp_imm_s(IntCC::Equal, poll_status, 0);
     let poll_non_cont = b.create_block();
     b.ins().brif(is_cont, outer_hdr, &[], poll_non_cont, &[]);
 
     b.switch_to_block(poll_non_cont);
     b.seal_block(poll_non_cont);
-    let is_deopt = b.ins().icmp_imm(IntCC::Equal, poll_status, 1);
+    let is_deopt = b.ins().icmp_imm_s(IntCC::Equal, poll_status, 1);
     b.ins().brif(is_deopt, cold_deopt_poll, &[], err_blk, &[]);
 
     // Normal exit: write tagged result to `*out_result` and return `Returned`.
@@ -1356,7 +1356,7 @@ fn emit_uncounted_cons_listlen(
     let nargs = b.block_params(entry)[2];
     let out_result = b.block_params(entry)[3];
 
-    let arity_ok = b.ins().icmp_imm(IntCC::Equal, nargs, 1);
+    let arity_ok = b.ins().icmp_imm_s(IntCC::Equal, nargs, 1);
     let init_blk = b.create_block();
     b.ins().brif(arity_ok, init_blk, &[], cold_deopt_arity, &[]);
 
@@ -1371,7 +1371,7 @@ fn emit_uncounted_cons_listlen(
         OwnerRuntimeV2::OFF_CALLEE_CONSTANTS_PTR,
     );
     let cnt0 = emit_load_const_fixnum(&mut b, consts_ptr, acc_init, cold_deopt_arity);
-    let is_zero = b.ins().icmp_imm(IntCC::Equal, cnt0, 0);
+    let is_zero = b.ins().icmp_imm_s(IntCC::Equal, cnt0, 0);
     let body_init_blk = b.create_block();
     b.ins()
         .brif(is_zero, body_init_blk, &[], cold_deopt_arity, &[]);
@@ -1410,7 +1410,7 @@ fn emit_uncounted_cons_listlen(
                     .load(types::I64, MemFlagsData::trusted(), ptr, cdr_disp)
             }
             ConsReadOrder::OwnerAtomic => {
-                let addr = b.ins().iadd_imm(ptr, cdr_disp as i64);
+                let addr = b.ins().iadd_imm_s(ptr, cdr_disp as i64);
                 b.ins()
                     .atomic_load(types::I64, MemFlagsData::trusted(), addr)
             }
@@ -1420,15 +1420,15 @@ fn emit_uncounted_cons_listlen(
     b.switch_to_block(hdr);
     let p = b.use_var(v_p);
     let cnt = b.use_var(v_cnt);
-    let tag0 = b.ins().band_imm(p, TAG_MASK as i64);
-    let is_cons0 = b.ins().icmp_imm(IntCC::Equal, tag0, TAG_CONS as i64);
+    let tag0 = b.ins().band_imm_u(p, TAG_MASK as i64);
+    let is_cons0 = b.ins().icmp_imm_s(IntCC::Equal, tag0, TAG_CONS as i64);
     let step0 = b.create_block();
     b.ins().brif(is_cons0, step0, &[], exit_blk, &[]);
 
     b.switch_to_block(step0);
     b.seal_block(step0);
     let p1 = emit_cdr_load(&mut b, p);
-    let c1 = b.ins().iadd_imm(cnt, 1);
+    let c1 = b.ins().iadd_imm_s(cnt, 1);
     b.def_var(v_p, p1);
     b.def_var(v_cnt, c1);
 
@@ -1450,34 +1450,34 @@ fn emit_uncounted_cons_listlen(
             let s2 = b.create_block();
             let s3 = b.create_block();
 
-            let t1 = b.ins().band_imm(p1, TAG_MASK as i64);
-            let is_c1 = b.ins().icmp_imm(IntCC::Equal, t1, TAG_CONS as i64);
+            let t1 = b.ins().band_imm_u(p1, TAG_MASK as i64);
+            let is_c1 = b.ins().icmp_imm_s(IntCC::Equal, t1, TAG_CONS as i64);
             b.ins().brif(is_c1, s1, &[], exit_blk, &[]);
 
             b.switch_to_block(s1);
             b.seal_block(s1);
             let p2 = emit_cdr_load(&mut b, p1);
-            let c2 = b.ins().iadd_imm(c1, 1);
+            let c2 = b.ins().iadd_imm_s(c1, 1);
             b.def_var(v_p, p2);
             b.def_var(v_cnt, c2);
-            let t2 = b.ins().band_imm(p2, TAG_MASK as i64);
-            let is_c2 = b.ins().icmp_imm(IntCC::Equal, t2, TAG_CONS as i64);
+            let t2 = b.ins().band_imm_u(p2, TAG_MASK as i64);
+            let is_c2 = b.ins().icmp_imm_s(IntCC::Equal, t2, TAG_CONS as i64);
             b.ins().brif(is_c2, s2, &[], exit_blk, &[]);
 
             b.switch_to_block(s2);
             b.seal_block(s2);
             let p3 = emit_cdr_load(&mut b, p2);
-            let c3 = b.ins().iadd_imm(c2, 1);
+            let c3 = b.ins().iadd_imm_s(c2, 1);
             b.def_var(v_p, p3);
             b.def_var(v_cnt, c3);
-            let t3 = b.ins().band_imm(p3, TAG_MASK as i64);
-            let is_c3 = b.ins().icmp_imm(IntCC::Equal, t3, TAG_CONS as i64);
+            let t3 = b.ins().band_imm_u(p3, TAG_MASK as i64);
+            let is_c3 = b.ins().icmp_imm_s(IntCC::Equal, t3, TAG_CONS as i64);
             b.ins().brif(is_c3, s3, &[], exit_blk, &[]);
 
             b.switch_to_block(s3);
             b.seal_block(s3);
             let p4 = emit_cdr_load(&mut b, p3);
-            let c4 = b.ins().iadd_imm(c3, 1);
+            let c4 = b.ins().iadd_imm_s(c3, 1);
             b.def_var(v_p, p4);
             b.def_var(v_cnt, c4);
 
@@ -1487,7 +1487,7 @@ fn emit_uncounted_cons_listlen(
             // every 4 hops, and the hot path avoids loading `poll_word` on 63/64
             // iterations.
             let poll_check = b.create_block();
-            let stride_rem = b.ins().band_imm(c4, 255);
+            let stride_rem = b.ins().band_imm_u(c4, 255);
             b.ins().brif(stride_rem, hdr, &[], poll_check, &[]);
 
             b.switch_to_block(poll_check);
@@ -1536,13 +1536,13 @@ fn emit_uncounted_cons_listlen(
     let fn_reloaded = b.ins().stack_load(types::I64, types::I64, sl_fn, 0);
     b.def_var(v_p, p_reloaded);
     b.def_var(v_fn, fn_reloaded);
-    let is_cont = b.ins().icmp_imm(IntCC::Equal, status, 0);
+    let is_cont = b.ins().icmp_imm_s(IntCC::Equal, status, 0);
     let non_cont = b.create_block();
     b.ins().brif(is_cont, hdr, &[], non_cont, &[]);
 
     b.switch_to_block(non_cont);
     b.seal_block(non_cont);
-    let is_deopt = b.ins().icmp_imm(IntCC::Equal, status, 1);
+    let is_deopt = b.ins().icmp_imm_s(IntCC::Equal, status, 1);
     b.ins().brif(is_deopt, cold_deopt_poll, &[], err_blk, &[]);
 
     // Normal exit: return tagged fixnum `cnt`.

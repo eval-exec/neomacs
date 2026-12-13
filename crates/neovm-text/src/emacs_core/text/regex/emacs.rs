@@ -11114,12 +11114,17 @@ pub(crate) fn re_search_with_quit(
                                 dfa_max_stop,
                                 credit,
                             );
-                            dfa_first_step = dfa_lease
-                                .as_ref()
-                                .is_some_and(|lease| lease.inline_first_step_enabled());
-                            // Ineligible/disabled slots stop counting too. A
-                            // classless lookup stays cold and retries later.
-                            dfa_cold_pending = !pattern.dfa.initialized();
+                            // Read on subsequent loop iterations; only unread on
+                            // single-shot `break 'scan try_candidate!(...)` sites.
+                            #[allow(unused_assignments)]
+                            {
+                                dfa_first_step = dfa_lease
+                                    .as_ref()
+                                    .is_some_and(|lease| lease.inline_first_step_enabled());
+                                // Ineligible/disabled slots stop counting too. A
+                                // classless lookup stays cold and retries later.
+                                dfa_cold_pending = !pattern.dfa.initialized();
+                            }
                         }
                     }
                     None
@@ -11911,12 +11916,17 @@ fn re_search_haystack<H: Haystack + ?Sized>(
                                 dfa_max_stop,
                                 credit,
                             );
-                            dfa_first_step = dfa_lease
-                                .as_ref()
-                                .is_some_and(|lease| lease.inline_first_step_enabled());
-                            // Ineligible/disabled slots stop counting too. A
-                            // classless lookup stays cold and retries later.
-                            dfa_cold_pending = !pattern.dfa.initialized();
+                            // Read on subsequent loop iterations; only unread on
+                            // single-shot `break 'scan try_candidate!(...)` sites.
+                            #[allow(unused_assignments)]
+                            {
+                                dfa_first_step = dfa_lease
+                                    .as_ref()
+                                    .is_some_and(|lease| lease.inline_first_step_enabled());
+                                // Ineligible/disabled slots stop counting too. A
+                                // classless lookup stays cold and retries later.
+                                dfa_cold_pending = !pattern.dfa.initialized();
+                            }
                         }
                     }
                     None

@@ -1506,7 +1506,7 @@ fn emit_inline_cbsym_read(
     let tagged = match bound_off {
         // A position: GNU's 1-based Lisp coordinate, tagged.
         None => {
-            let lisp = fb.ins().iadd_imm(field, 1);
+            let lisp = fb.ins().iadd_imm_s(field, 1);
             retag_fixnum(fb, lisp)
         }
         // A bound test: `PT == BEGV` / `PT == ZV`, answered as t or nil.

@@ -1265,7 +1265,7 @@ fn deleted_frame_source_roots_retire_during_idle_without_a_presentation() {
     // Deletion also retires ordinary frame parameters. Measure that separate
     // graph transition under a temporary root before testing our owner lease.
     let setup = eval.retain_gc_roots([source]);
-    eval.frame_manager_mut().delete_frame(frame);
+    let _ = eval.frame_manager_mut().delete_frame(frame);
     for _ in 0..3 {
         eval.gc_collect_exact();
     }

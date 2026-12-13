@@ -4778,7 +4778,7 @@ fn framep_of_a_deleted_frame_keeps_its_output_method() {
 
     let text = ev.frame_manager_mut().create_frame("F2", 800, 600, buf);
     let text_value = Value::make_frame(text.0);
-    ev.frame_manager_mut().delete_frame(text);
+    let _ = ev.frame_manager_mut().delete_frame(text);
     assert_eq!(
         crate::emacs_core::frame::builtin_framep(&mut ev, vec![text_value]).unwrap(),
         Value::T
@@ -4798,7 +4798,7 @@ fn framep_of_a_deleted_frame_keeps_its_output_method() {
         .expect("gui frame")
         .set_parameter(Value::symbol("window-system"), Value::symbol("w32"));
     let gui_value = Value::make_frame(gui.0);
-    ev.frame_manager_mut().delete_frame(gui);
+    let _ = ev.frame_manager_mut().delete_frame(gui);
     assert_eq!(
         crate::emacs_core::frame::builtin_framep(&mut ev, vec![gui_value]).unwrap(),
         Value::symbol("x")
@@ -4814,7 +4814,7 @@ fn framep_of_a_deleted_frame_keeps_its_output_method() {
         .expect("neo frame")
         .install_backend_less_gui_kind(WindowSystemKind::Neo);
     let neo_value = Value::make_frame(neo.0);
-    ev.frame_manager_mut().delete_frame(neo);
+    let _ = ev.frame_manager_mut().delete_frame(neo);
     assert_eq!(
         crate::emacs_core::frame::builtin_framep(&mut ev, vec![neo_value]).unwrap(),
         Value::symbol("neo")

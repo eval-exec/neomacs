@@ -499,8 +499,6 @@ fn map_multiple(
                     op = i64::from(ccl_reg(registers, value_register));
                 }
                 MapHit::Lambda => {
-                    index += rest;
-                    cursor += rest;
                     break;
                 }
                 MapHit::Call(symbol) => {
@@ -533,22 +531,7 @@ fn map_multiple(
         cursor += 1;
         rest -= 1;
     }
-    while state.stack.len() > 1 {
-        let Some((popped_rest, saved)) = state.stack.pop() else {
-            break;
-        };
-        rest = i64::from(popped_rest);
-        registers[value_register] = i64::from(saved);
-        index += rest;
-        cursor += rest;
-        if state.stack.len() <= 1 {
-            break;
-        }
-        if let Some((popped_rest, saved)) = state.stack.pop() {
-            rest = i64::from(popped_rest);
-            registers[value_register] = i64::from(saved);
-        }
-    }
+    state.stack.truncate(1);
     registers[value_register] = op;
     *instruction = end;
     Ok(ExtensionStep::Continue)

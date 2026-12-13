@@ -20,7 +20,9 @@ fn with_entry(
     }
     impl Drop for Knobs {
         fn drop(&mut self) {
-            neovm_eval::test_support::authority::replace_profit_gate_token_for_test(self.profit);
+            let _ = neovm_eval::test_support::authority::replace_profit_gate_token_for_test(
+                self.profit,
+            );
             jit::force_jit_off_for_test(self.jit_off);
         }
     }

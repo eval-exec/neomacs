@@ -141,7 +141,7 @@ fn deleting_a_frame_drops_its_fallback_group() {
         locks_before,
         "redisplay does not walk the order map while every keyed frame is alive"
     );
-    ctx.frame_manager_mut().delete_frame(dead);
+    let _ = ctx.frame_manager_mut().delete_frame(dead);
     engine.retire_removed_frame_owners(&ctx);
     assert_eq!(
         crate::font::fallback_order::fallback_order_groups_for_frame(dead.0),

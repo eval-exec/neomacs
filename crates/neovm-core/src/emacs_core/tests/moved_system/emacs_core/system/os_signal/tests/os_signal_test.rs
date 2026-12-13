@@ -1138,7 +1138,7 @@ fn this_port_claims_sigchld_and_chains_the_previous_handler() {
     unsafe {
         let mut action: libc::sigaction = std::mem::zeroed();
         libc::sigemptyset(&mut action.sa_mask);
-        action.sa_sigaction = previous_child_handler as usize;
+        action.sa_sigaction = previous_child_handler as *const () as usize;
         action.sa_flags = libc::SA_RESTART;
         assert_eq!(
             libc::sigaction(libc::SIGCHLD, &action, std::ptr::null_mut()),
@@ -1173,7 +1173,7 @@ fn this_port_claims_sigchld_and_chains_the_previous_handler() {
          (src/process.c:8655-8659)"
     );
     assert_ne!(
-        disposition, previous_child_handler as usize,
+        disposition, previous_child_handler as *const () as usize,
         "install() must replace the previous handler, not leave it in place"
     );
 
@@ -1226,7 +1226,7 @@ fn this_port_refuses_to_chain_a_siginfo_child_handler() {
     unsafe {
         let mut action: libc::sigaction = std::mem::zeroed();
         libc::sigemptyset(&mut action.sa_mask);
-        action.sa_sigaction = previous_siginfo_handler as usize;
+        action.sa_sigaction = previous_siginfo_handler as *const () as usize;
         action.sa_flags = libc::SA_SIGINFO | libc::SA_RESTART;
         assert_eq!(
             libc::sigaction(libc::SIGCHLD, &action, std::ptr::null_mut()),
@@ -1252,7 +1252,7 @@ fn this_port_refuses_to_chain_a_siginfo_child_handler() {
         "install() must still claim SIGCHLD over an SA_SIGINFO predecessor"
     );
     assert_ne!(
-        disposition, previous_siginfo_handler as usize,
+        disposition, previous_siginfo_handler as *const () as usize,
         "install() must replace the predecessor"
     );
 
@@ -1290,7 +1290,7 @@ fn reclaiming_after_a_foreign_handler_keeps_the_latch_and_chains_it() {
     unsafe {
         let mut action: libc::sigaction = std::mem::zeroed();
         libc::sigemptyset(&mut action.sa_mask);
-        action.sa_sigaction = foreign_child_handler as usize;
+        action.sa_sigaction = foreign_child_handler as *const () as usize;
         action.sa_flags = libc::SA_RESTART;
         assert_eq!(
             libc::sigaction(libc::SIGCHLD, &action, std::ptr::null_mut()),
@@ -1316,7 +1316,7 @@ fn reclaiming_after_a_foreign_handler_keeps_the_latch_and_chains_it() {
     };
     assert_ne!(disposition, libc::SIG_DFL, "the re-claim was lost");
     assert_ne!(
-        disposition, foreign_child_handler as usize,
+        disposition, foreign_child_handler as *const () as usize,
         "the re-claim must replace the foreign disposition"
     );
 

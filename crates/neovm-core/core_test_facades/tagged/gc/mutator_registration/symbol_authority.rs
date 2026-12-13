@@ -15,4 +15,4 @@ pub mod roots;
 
 #[cfg(test)]
 #[path = "../../../../core_tests/tagged/gc/mutator_registration/symbol_authority/closed_graph.rs"]
-mod closed_graph;
+mod closed_graph_tests;

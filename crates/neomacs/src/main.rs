@@ -2923,7 +2923,8 @@ impl DisplayHost for PrimaryWindowDisplayHost {
         // The same GNU symbol-reuse rule the layout engine's font service
         // applies; this host's service is the evaluator-path counterpart and
         // has no other source for the policy.
-        self.synchronized_font_metrics()
+        let _ = self
+            .synchronized_font_metrics()
             .synchronize_symbol_font_policy(use_primary_font, char_script_table);
     }
 

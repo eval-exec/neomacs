@@ -208,7 +208,7 @@ impl PreserveAllTrampoline {
             // `*(my_fp + 8)`). With `preserve_frame_pointers = true`, both
             // x86_64 and aarch64 maintain a standard frame-pointer chain.
             let my_fp = b.ins().get_frame_pointer(ptr_ty);
-            let fp_zero = b.ins().icmp_imm(IntCC::Equal, my_fp, 0);
+            let fp_zero = b.ins().icmp_imm_s(IntCC::Equal, my_fp, 0);
             let zero = b.ins().iconst(ptr_ty, 0);
             let load_block = b.create_block();
             let call_block = b.create_block();
@@ -557,7 +557,7 @@ impl CallTransitionTrampolines {
                 let caller_sp = params[1];
 
                 let my_fp = b.ins().get_frame_pointer(ptr_ty);
-                let fp_zero = b.ins().icmp_imm(IntCC::Equal, my_fp, 0);
+                let fp_zero = b.ins().icmp_imm_s(IntCC::Equal, my_fp, 0);
                 let zero = b.ins().iconst(ptr_ty, 0);
                 let load_block = b.create_block();
                 let call_block = b.create_block();

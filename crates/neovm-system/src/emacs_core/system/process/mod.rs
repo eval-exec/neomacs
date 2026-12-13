@@ -57,7 +57,6 @@ pub(crate) mod sys;
 /// the child-status wait source). See `process/sys/mod.rs`.
 #[cfg(feature = "test-support")]
 pub mod sys;
-use sys::ChildStatusSource;
 
 pub use neovm_eval::emacs_core::eval::process_hooks::GreenSelectHandle;
 
@@ -366,8 +365,8 @@ pub mod types;
 // The glob is already plain `pub`; a `visibility::make(pub)` attribute here
 // was a no-op that the VIS coverage scan still attributed to the next named
 // re-export, keeping a false ledger row alive (lead #1052 retirement).
+pub(crate) use types::ChildPipePollerExt;
 pub use types::*;
-pub(crate) use types::{ChildPipePollerExt, swap_world_state, world_state_placeholder};
 
 /// Test-support entry points for the option-A re-homed core process tests.
 #[cfg(any(test, feature = "test-support"))]

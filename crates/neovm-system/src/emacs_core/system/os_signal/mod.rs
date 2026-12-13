@@ -545,7 +545,7 @@ pub(crate) fn child_signal_wake_active() -> bool {
         let rc = unsafe { libc::sigaction(libc::SIGCHLD, std::ptr::null(), &mut current) };
         rc == 0
             && (current.sa_flags & libc::SA_SIGINFO) == 0
-            && current.sa_sigaction == note_child_signal as usize
+            && current.sa_sigaction == note_child_signal as *const () as usize
     }
     #[cfg(not(unix))]
     {
@@ -649,7 +649,10 @@ fn install_child_signal_flag() -> bool {
     // handler only stores an atomic and calls a handler the process
     // installed, both on the async-signal-safe list.
     unsafe {
-        let action = emacs_sigaction_init(note_child_signal as usize, sigaction_noninteractive());
+        let action = emacs_sigaction_init(
+            note_child_signal as *const () as usize,
+            sigaction_noninteractive(),
+        );
 
         // GNU `block_child_signal` (src/sysdep.c:857-864): SIGCHLD and SIGINT,
         // with `pthread_sigmask` (POSIX leaves `sigprocmask` unspecified once
@@ -664,7 +667,7 @@ fn install_child_signal_flag() -> bool {
         let mut old_action: libc::sigaction = std::mem::zeroed();
         let installed = libc::sigaction(libc::SIGCHLD, &action, &mut old_action) == 0;
         if installed
-            && old_action.sa_sigaction != note_child_signal as usize
+            && old_action.sa_sigaction != note_child_signal as *const () as usize
             && old_action.sa_sigaction != libc::SIG_DFL
             && old_action.sa_sigaction != libc::SIG_IGN
         {
@@ -912,7 +915,10 @@ fn install_once() -> InstallReport {
         // created before the command loop), so this is the stored pre-mode
         // profile; `install_termination` records the real value and
         // re-applies the same builder to every disposition.
-        let action = emacs_sigaction_init(deliver_user_signal as usize, sigaction_noninteractive());
+        let action = emacs_sigaction_init(
+            deliver_user_signal as *const () as usize,
+            sigaction_noninteractive(),
+        );
 
         // Seeded with a sentinel `sigaction` cannot produce, so
         // "the previous disposition was SIG_DFL" is a reading and not the
@@ -999,7 +1005,8 @@ pub fn install_termination(noninteractive: bool) {
             if noninteractive && old.sa_sigaction == libc::SIG_IGN {
                 continue;
             }
-            let action = emacs_sigaction_init(deliver_user_signal as usize, noninteractive);
+            let action =
+                emacs_sigaction_init(deliver_user_signal as *const () as usize, noninteractive);
             // SAFETY: initialized action and a valid signal number.
             if unsafe { libc::sigaction(sig, &action, std::ptr::null_mut()) } != 0 {
                 panic!(
@@ -1012,7 +1019,8 @@ pub fn install_termination(noninteractive: bool) {
         // The user signals were installed before the mode was known; replace
         // the pre-mode action with the mode-correct mask and flags.
         for &signal in supported_signals() {
-            let action = emacs_sigaction_init(deliver_user_signal as usize, noninteractive);
+            let action =
+                emacs_sigaction_init(deliver_user_signal as *const () as usize, noninteractive);
             // SAFETY: initialized action and a valid signal number.
             unsafe {
                 libc::sigaction(signal.number(), &action, std::ptr::null_mut());
@@ -1395,7 +1403,8 @@ fn install_fault_dispositions(noninteractive: bool) {
             // GNU builds these with `emacs_sigaction_init` and adds SA_ONSTACK;
             // this port also takes SA_SIGINFO so a genuine guard-page hit can
             // chain to Rust std's three-argument handler.
-            let mut action = emacs_sigaction_init(deliver_fatal_fault as usize, noninteractive);
+            let mut action =
+                emacs_sigaction_init(deliver_fatal_fault as *const () as usize, noninteractive);
             action.sa_flags |= libc::SA_SIGINFO | libc::SA_ONSTACK;
             let mut old: libc::sigaction = unsafe { std::mem::zeroed() };
             // SAFETY: both pointers are to initialised locals and `sig` is a

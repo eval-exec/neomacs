@@ -50,7 +50,7 @@ fn obarray_plist_head_stores_advance_the_epoch() {
     ob.set_symbol_plist_id(symbol, Value::NIL);
     last = advanced(last);
     ob.replace_symbol_plist_id(symbol, [(prop, Value::fixnum(4))]);
-    last = advanced(last);
+    let _ = advanced(last);
 
     assert_eq!(ob.get_property_id(symbol, prop), Some(Value::fixnum(4)));
 }

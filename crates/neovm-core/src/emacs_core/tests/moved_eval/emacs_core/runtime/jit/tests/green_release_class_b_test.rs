@@ -67,7 +67,7 @@ struct ArithScope {
 
 impl Drop for ArithScope {
     fn drop(&mut self) {
-        compile::replace_profit_gate_for_test(self.profit);
+        let _ = compile::replace_profit_gate_for_test(self.profit);
         crate::emacs_core::jit::force_jit_off_for_test(self.jit_off);
         compile::force_inline_arith_for_test(self.arithmetic);
     }

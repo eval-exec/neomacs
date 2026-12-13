@@ -16,7 +16,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 /// Activated after window-setup-hook completes during startup.
 static TRACE_ALL_BUILTINS: AtomicBool = AtomicBool::new(false);
 
-pub(crate) use neovm_edit::emacs_core::buffer::lisp_string_from_buffer_bytes;
 #[doc(hidden)]
 pub use neovm_value::emacs_char::character_code_to_rust_char;
 #[doc(hidden)]
@@ -448,11 +447,6 @@ pub use types::*;
 mod byte_code;
 #[doc(hidden)]
 pub mod file_notify;
-// The compiled-in backend's three primitive names; GNU's one-`#ifdef` rule
-// means a test may ask which watch primitives this build can answer without
-// naming one OS (see `file_notify/platform/mod.rs`).
-#[cfg(test)]
-pub(crate) use file_notify::{BACKEND_SUBRS, REMOVE_WATCH_SEMANTICS, RemoveWatchSemantics};
 pub(crate) mod fringe_bitmap;
 pub(crate) mod fringe_standard_bitmaps;
 #[cfg(not(feature = "test-support"))]

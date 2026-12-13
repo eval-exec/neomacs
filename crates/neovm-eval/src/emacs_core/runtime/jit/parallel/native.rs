@@ -125,7 +125,7 @@ impl NativeCompiledCode {
                     .load(types::I32, MemFlagsData::trusted(), args[0], version_offset);
             let matches =
                 b.ins()
-                    .icmp_imm(IntCC::Equal, version, i64::from(NativeAbiVersion::V1.0));
+                    .icmp_imm_s(IntCC::Equal, version, i64::from(NativeAbiVersion::V1.0));
             b.ins().brif(matches, supported, &[], refused, &[]);
             b.switch_to_block(supported);
             match plan {
@@ -160,9 +160,11 @@ impl NativeCompiledCode {
                             .load(pointer, MemFlagsData::trusted(), args[2], cell_input_offset);
                     let answer =
                         emit_slot_backing(&mut b, pointer, args[0], publication_offset, requested)?;
-                    let covered =
-                        b.ins()
-                            .icmp_imm(IntCC::Equal, answer, ImmediateResult::True.word() as i64);
+                    let covered = b.ins().icmp_imm_s(
+                        IntCC::Equal,
+                        answer,
+                        ImmediateResult::True.word() as i64,
+                    );
                     let ready = b
                         .ins()
                         .iconst(types::I32, NativeStatus::CellReadReady as i64);
@@ -188,12 +190,12 @@ impl NativeCompiledCode {
                         slot_backing_from_descriptor(&mut b, pointer, descriptor, mapper)?;
                     let callback_backing =
                         slot_backing_from_descriptor(&mut b, pointer, descriptor, callback)?;
-                    let mapper_covered = b.ins().icmp_imm(
+                    let mapper_covered = b.ins().icmp_imm_s(
                         IntCC::Equal,
                         mapper_backing,
                         ImmediateResult::True.word() as i64,
                     );
-                    let callback_covered = b.ins().icmp_imm(
+                    let callback_covered = b.ins().icmp_imm_s(
                         IntCC::Equal,
                         callback_backing,
                         ImmediateResult::True.word() as i64,
@@ -423,7 +425,7 @@ fn slot_backing_from_descriptor(
     );
     // The descriptor type guarantees NonZeroUsize. Keep the ABI decoder
     // total even if a later ABI version changes that representation.
-    let nonzero = b.ins().icmp_imm(IntCC::NotEqual, chunk_slots, 0);
+    let nonzero = b.ins().icmp_imm_s(IntCC::NotEqual, chunk_slots, 0);
     b.ins().brif(nonzero, chunk_check, &[], absent, &[]);
     b.switch_to_block(chunk_check);
     let index = b.ins().udiv(requested, chunk_slots);
@@ -441,10 +443,10 @@ fn slot_backing_from_descriptor(
     );
     // The immutable validated shape bounds index; its allocated address-array
     // length times this stride fits isize::MAX. No integer-derived pointer.
-    let displacement = b.ins().imul_imm(index, stride);
+    let displacement = b.ins().imul_imm_s(index, stride);
     let entry = b.ins().iadd(addresses, displacement);
     let chunk = b.ins().load(pointer, MemFlagsData::trusted(), entry, 0);
-    let present = b.ins().icmp_imm(IntCC::NotEqual, chunk, 0);
+    let present = b.ins().icmp_imm_s(IntCC::NotEqual, chunk, 0);
     let yes = b.ins().iconst(pointer, ImmediateResult::True.word() as i64);
     let no = b.ins().iconst(pointer, ImmediateResult::Nil.word() as i64);
     let answer = b.ins().select(present, yes, no);

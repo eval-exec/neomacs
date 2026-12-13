@@ -177,7 +177,6 @@ fn check_snapshot_fontification_roots(bounded: bool) {
     // and be physically reclaimed after that view drops; the new copy is
     // memo-owned until the overlays are cleared.
     let mut second_addresses: Vec<usize> = Vec::new();
-    let mut second_fresh_bits: Vec<usize> = Vec::new();
     if bounded {
         eval.eval_str("(overlay-put (car snapshot-root-overlays) 'face 'italic)")
             .unwrap();
@@ -200,7 +199,7 @@ fn check_snapshot_fontification_roots(bounded: bool) {
             .iter()
             .map(|copy| copy.as_veclike_ptr().unwrap() as usize)
             .collect();
-        second_fresh_bits = second_bits
+        let second_fresh_bits: Vec<usize> = second_bits
             .iter()
             .copied()
             .filter(|bits| !pre_bits.contains(bits))

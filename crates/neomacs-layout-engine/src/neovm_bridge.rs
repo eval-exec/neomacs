@@ -3833,27 +3833,23 @@ impl LayoutCharPropertyLookup {
     ) -> Option<EmacsByteRange> {
         let end_char = buffer.layout_emacs_byte_pos_to_char_pos(bounds.end());
         let mut cursor = buffer.layout_emacs_byte_pos_to_char_pos(bytepos);
-        let mut end = bytepos;
-        loop {
+        let end = loop {
             let run_end = buffer
                 .layout_syntax_prop_free_run_end_char_pos(cursor, end_char)
                 .max(CharPos0::new(cursor.get().saturating_add(1)));
             let run_end_byte = buffer.layout_char_pos_to_emacs_byte_pos(run_end);
             if run_end >= end_char {
-                end = bounds.end();
-                break;
+                break bounds.end();
             }
             if self
                 .text_value_at(buffer, run_end_byte)
                 .is_some_and(|value| eq_value(&value, target))
             {
-                end = run_end_byte;
                 cursor = run_end;
             } else {
-                end = run_end_byte;
-                break;
+                break run_end_byte;
             }
-        }
+        };
 
         let mut start = bytepos;
         while start > bounds.start() {

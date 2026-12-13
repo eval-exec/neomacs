@@ -1504,17 +1504,17 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                 let too_few = self
                     .fb
                     .ins()
-                    .icmp_imm(IntCC::UnsignedLessThan, nargs, min_args);
-                let too_many = self
-                    .fb
-                    .ins()
-                    .icmp_imm(IntCC::UnsignedGreaterThan, nargs, max_args);
+                    .icmp_imm_s(IntCC::UnsignedLessThan, nargs, min_args);
+                let too_many =
+                    self.fb
+                        .ins()
+                        .icmp_imm_s(IntCC::UnsignedGreaterThan, nargs, max_args);
                 self.fb.ins().bor(too_few, too_many)
             }
             CompiledEntryKind::OsrEntry { depth, .. } => {
                 self.fb
                     .ins()
-                    .icmp_imm(IntCC::NotEqual, nargs, i64::from(depth))
+                    .icmp_imm_s(IntCC::NotEqual, nargs, i64::from(depth))
             }
         };
         let after_arity = self.fb.create_block();
@@ -1535,7 +1535,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                 rt,
                 OwnerRuntimeV2::OFF_WORLD_HEAP,
             );
-            let no_heap = self.fb.ins().icmp_imm(IntCC::Equal, heap_ptr, 0);
+            let no_heap = self.fb.ins().icmp_imm_s(IntCC::Equal, heap_ptr, 0);
             let after_heap = self.fb.create_block();
             self.fb
                 .ins()
@@ -1985,7 +1985,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
         match self.val_rep(v) {
             ir::Rep::RawInt => cv,
             ir::Rep::Tagged | ir::Rep::TaggedFix => {
-                self.fb.ins().sshr_imm(cv, i64::from(FIXNUM_SHIFT))
+                self.fb.ins().sshr_imm_u(cv, i64::from(FIXNUM_SHIFT))
             }
             other => unreachable!("expected fixnum rep, got {other:?}"),
         }
@@ -2004,12 +2004,12 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
         raw: ClifValue,
         frame: Option<ir::FrameId>,
     ) -> Result<(), ParallelCompileError> {
-        let hi = self.fb.ins().icmp_imm(
+        let hi = self.fb.ins().icmp_imm_s(
             IntCC::SignedGreaterThan,
             raw,
             TaggedValue::MOST_POSITIVE_FIXNUM,
         );
-        let lo = self.fb.ins().icmp_imm(
+        let lo = self.fb.ins().icmp_imm_s(
             IntCC::SignedLessThan,
             raw,
             TaggedValue::MOST_NEGATIVE_FIXNUM,
@@ -2019,18 +2019,18 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
     }
 
     fn emit_is_fixnum(&mut self, tagged: ClifValue) -> ClifValue {
-        let masked = self.fb.ins().band_imm(tagged, FIXNUM_CHECK_MASK as i64);
+        let masked = self.fb.ins().band_imm_u(tagged, FIXNUM_CHECK_MASK as i64);
         self.fb
             .ins()
-            .icmp_imm(IntCC::Equal, masked, FIXNUM_CHECK_VALUE as i64)
+            .icmp_imm_s(IntCC::Equal, masked, FIXNUM_CHECK_VALUE as i64)
     }
 
     fn emit_veclike_tag_eq(&mut self, tagged: ClifValue, want: VecLikeType) -> ClifValue {
-        let tag = self.fb.ins().band_imm(tagged, TAG_MASK as i64);
+        let tag = self.fb.ins().band_imm_u(tagged, TAG_MASK as i64);
         let is_vec = self
             .fb
             .ins()
-            .icmp_imm(IntCC::Equal, tag, TAG_VECLIKE as i64);
+            .icmp_imm_s(IntCC::Equal, tag, TAG_VECLIKE as i64);
         let check_blk = self.fb.create_block();
         let merge_blk = self.fb.create_block();
         self.fb.append_block_param(merge_blk, types::I8);
@@ -2040,14 +2040,14 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             .brif(is_vec, check_blk, &[], merge_blk, &[BlockArg::Value(zero)]);
 
         self.fb.switch_to_block(check_blk);
-        let ptr = self.fb.ins().iadd_imm(tagged, -(TAG_VECLIKE as i64));
+        let ptr = self.fb.ins().iadd_imm_s(tagged, -(TAG_VECLIKE as i64));
         let kind = self.fb.ins().load(
             types::I8,
             MemFlagsData::trusted(),
             ptr,
             VECLIKE_TYPE_TAG_OFFSET,
         );
-        let matched = self.fb.ins().icmp_imm(IntCC::Equal, kind, want as i64);
+        let matched = self.fb.ins().icmp_imm_s(IntCC::Equal, kind, want as i64);
         self.fb.ins().jump(merge_blk, &[BlockArg::Value(matched)]);
 
         self.fb.switch_to_block(merge_blk);
@@ -2078,34 +2078,40 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             return Ok(self
                 .fb
                 .ins()
-                .icmp_imm(IntCC::Equal, tagged, Value::NIL.bits() as i64));
+                .icmp_imm_s(IntCC::Equal, tagged, Value::NIL.bits() as i64));
         }
         if ts == TypeSet::T {
             return Ok(self
                 .fb
                 .ins()
-                .icmp_imm(IntCC::Equal, tagged, Value::T.bits() as i64));
+                .icmp_imm_s(IntCC::Equal, tagged, Value::T.bits() as i64));
         }
         if ts == TypeSet::CONS {
-            let tag = self.fb.ins().band_imm(tagged, TAG_MASK as i64);
-            return Ok(self.fb.ins().icmp_imm(IntCC::Equal, tag, TAG_CONS as i64));
+            let tag = self.fb.ins().band_imm_u(tagged, TAG_MASK as i64);
+            return Ok(self.fb.ins().icmp_imm_s(IntCC::Equal, tag, TAG_CONS as i64));
         }
         if ts == TypeSet::LIST {
             let is_nil = self
                 .fb
                 .ins()
-                .icmp_imm(IntCC::Equal, tagged, Value::NIL.bits() as i64);
-            let tag = self.fb.ins().band_imm(tagged, TAG_MASK as i64);
-            let is_cons = self.fb.ins().icmp_imm(IntCC::Equal, tag, TAG_CONS as i64);
+                .icmp_imm_s(IntCC::Equal, tagged, Value::NIL.bits() as i64);
+            let tag = self.fb.ins().band_imm_u(tagged, TAG_MASK as i64);
+            let is_cons = self.fb.ins().icmp_imm_s(IntCC::Equal, tag, TAG_CONS as i64);
             return Ok(self.fb.ins().bor(is_nil, is_cons));
         }
         if ts == TypeSet::STRING {
-            let tag = self.fb.ins().band_imm(tagged, TAG_MASK as i64);
-            return Ok(self.fb.ins().icmp_imm(IntCC::Equal, tag, TAG_STRING as i64));
+            let tag = self.fb.ins().band_imm_u(tagged, TAG_MASK as i64);
+            return Ok(self
+                .fb
+                .ins()
+                .icmp_imm_s(IntCC::Equal, tag, TAG_STRING as i64));
         }
         if ts == TypeSet::FLOAT {
-            let tag = self.fb.ins().band_imm(tagged, TAG_MASK as i64);
-            return Ok(self.fb.ins().icmp_imm(IntCC::Equal, tag, TAG_FLOAT as i64));
+            let tag = self.fb.ins().band_imm_u(tagged, TAG_MASK as i64);
+            return Ok(self
+                .fb
+                .ins()
+                .icmp_imm_s(IntCC::Equal, tag, TAG_FLOAT as i64));
         }
         if ts == TypeSet::VECTOR {
             return Ok(self.emit_veclike_tag_eq(tagged, VecLikeType::Vector));
@@ -2124,8 +2130,11 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             // depends on dynamic `symbols-with-pos-enabled` -> deopt on it.
             let is_swp = self.emit_veclike_tag_eq(tagged, VecLikeType::SymbolWithPos);
             self.guard_deopt_if(is_swp, frame, DeoptReason::TypeOrOverflow)?;
-            let tag = self.fb.ins().band_imm(tagged, TAG_MASK as i64);
-            return Ok(self.fb.ins().icmp_imm(IntCC::Equal, tag, TAG_SYMBOL as i64));
+            let tag = self.fb.ins().band_imm_u(tagged, TAG_MASK as i64);
+            return Ok(self
+                .fb
+                .ins()
+                .icmp_imm_s(IntCC::Equal, tag, TAG_SYMBOL as i64));
         }
         if ts == TypeSet::INTEGER {
             let is_fix = self.emit_is_fixnum(tagged);
@@ -2134,8 +2143,11 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
         }
         if ts == TypeSet::NUMBER {
             let is_fix = self.emit_is_fixnum(tagged);
-            let tag = self.fb.ins().band_imm(tagged, TAG_MASK as i64);
-            let is_flt = self.fb.ins().icmp_imm(IntCC::Equal, tag, TAG_FLOAT as i64);
+            let tag = self.fb.ins().band_imm_u(tagged, TAG_MASK as i64);
+            let is_flt = self
+                .fb
+                .ins()
+                .icmp_imm_s(IntCC::Equal, tag, TAG_FLOAT as i64);
             let is_big = self.emit_veclike_tag_eq(tagged, VecLikeType::Bignum);
             let a = self.fb.ins().bor(is_fix, is_flt);
             return Ok(self.fb.ins().bor(a, is_big));
@@ -2151,46 +2163,55 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             let k = self
                 .fb
                 .ins()
-                .icmp_imm(IntCC::Equal, tagged, Value::NIL.bits() as i64);
+                .icmp_imm_s(IntCC::Equal, tagged, Value::NIL.bits() as i64);
             acc = self.fb.ins().bor(acc, k);
         }
         if ts.contains(TypeKind::T) {
             let k = self
                 .fb
                 .ins()
-                .icmp_imm(IntCC::Equal, tagged, Value::T.bits() as i64);
+                .icmp_imm_s(IntCC::Equal, tagged, Value::T.bits() as i64);
             acc = self.fb.ins().bor(acc, k);
         }
         if ts.contains(TypeKind::OtherSymbol) {
             let is_swp = self.emit_veclike_tag_eq(tagged, VecLikeType::SymbolWithPos);
             self.guard_deopt_if(is_swp, frame, DeoptReason::TypeOrOverflow)?;
-            let tag = self.fb.ins().band_imm(tagged, TAG_MASK as i64);
-            let is_sym = self.fb.ins().icmp_imm(IntCC::Equal, tag, TAG_SYMBOL as i64);
-            let not_nil = self
+            let tag = self.fb.ins().band_imm_u(tagged, TAG_MASK as i64);
+            let is_sym = self
                 .fb
                 .ins()
-                .icmp_imm(IntCC::NotEqual, tagged, Value::NIL.bits() as i64);
+                .icmp_imm_s(IntCC::Equal, tag, TAG_SYMBOL as i64);
+            let not_nil =
+                self.fb
+                    .ins()
+                    .icmp_imm_s(IntCC::NotEqual, tagged, Value::NIL.bits() as i64);
             let not_t = self
                 .fb
                 .ins()
-                .icmp_imm(IntCC::NotEqual, tagged, Value::T.bits() as i64);
+                .icmp_imm_s(IntCC::NotEqual, tagged, Value::T.bits() as i64);
             let a = self.fb.ins().band(is_sym, not_nil);
             let k = self.fb.ins().band(a, not_t);
             acc = self.fb.ins().bor(acc, k);
         }
         if ts.contains(TypeKind::Cons) {
-            let tag = self.fb.ins().band_imm(tagged, TAG_MASK as i64);
-            let k = self.fb.ins().icmp_imm(IntCC::Equal, tag, TAG_CONS as i64);
+            let tag = self.fb.ins().band_imm_u(tagged, TAG_MASK as i64);
+            let k = self.fb.ins().icmp_imm_s(IntCC::Equal, tag, TAG_CONS as i64);
             acc = self.fb.ins().bor(acc, k);
         }
         if ts.contains(TypeKind::String) {
-            let tag = self.fb.ins().band_imm(tagged, TAG_MASK as i64);
-            let k = self.fb.ins().icmp_imm(IntCC::Equal, tag, TAG_STRING as i64);
+            let tag = self.fb.ins().band_imm_u(tagged, TAG_MASK as i64);
+            let k = self
+                .fb
+                .ins()
+                .icmp_imm_s(IntCC::Equal, tag, TAG_STRING as i64);
             acc = self.fb.ins().bor(acc, k);
         }
         if ts.contains(TypeKind::Float) {
-            let tag = self.fb.ins().band_imm(tagged, TAG_MASK as i64);
-            let k = self.fb.ins().icmp_imm(IntCC::Equal, tag, TAG_FLOAT as i64);
+            let tag = self.fb.ins().band_imm_u(tagged, TAG_MASK as i64);
+            let k = self
+                .fb
+                .ins()
+                .icmp_imm_s(IntCC::Equal, tag, TAG_FLOAT as i64);
             acc = self.fb.ins().bor(acc, k);
         }
         if ts.contains(TypeKind::Vector) {
@@ -2210,11 +2231,11 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             acc = self.fb.ins().bor(acc, k);
         }
         if ts.contains(TypeKind::OtherVeclike) {
-            let tag = self.fb.ins().band_imm(tagged, TAG_MASK as i64);
+            let tag = self.fb.ins().band_imm_u(tagged, TAG_MASK as i64);
             let is_vl = self
                 .fb
                 .ins()
-                .icmp_imm(IntCC::Equal, tag, TAG_VECLIKE as i64);
+                .icmp_imm_s(IntCC::Equal, tag, TAG_VECLIKE as i64);
             let is_vec = self.emit_veclike_tag_eq(tagged, VecLikeType::Vector);
             let is_rec = self.emit_veclike_tag_eq(tagged, VecLikeType::Record);
             let is_big = self.emit_veclike_tag_eq(tagged, VecLikeType::Bignum);
@@ -2222,7 +2243,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             let a = self.fb.ins().bor(is_vec, is_rec);
             let b = self.fb.ins().bor(is_big, is_mrk);
             let known = self.fb.ins().bor(a, b);
-            let not_known = self.fb.ins().icmp_imm(IntCC::Equal, known, 0);
+            let not_known = self.fb.ins().icmp_imm_s(IntCC::Equal, known, 0);
             let k = self.fb.ins().band(is_vl, not_known);
             acc = self.fb.ins().bor(acc, k);
         }
@@ -2268,7 +2289,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                     .load(types::I64, MemFlagsData::trusted(), tagged_cons, disp)
             }
             super::loop_compiler::ConsReadOrder::OwnerAtomic => {
-                let addr = self.fb.ins().iadd_imm(tagged_cons, disp as i64);
+                let addr = self.fb.ins().iadd_imm_s(tagged_cons, disp as i64);
                 self.fb
                     .ins()
                     .atomic_load(types::I64, MemFlagsData::trusted(), addr)
@@ -2289,8 +2310,8 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             return Ok(self.emit_cons_field_load(v, offset));
         }
 
-        let tag = self.fb.ins().band_imm(v, TAG_MASK as i64);
-        let is_cons = self.fb.ins().icmp_imm(IntCC::Equal, tag, TAG_CONS as i64);
+        let tag = self.fb.ins().band_imm_u(v, TAG_MASK as i64);
+        let is_cons = self.fb.ins().icmp_imm_s(IntCC::Equal, tag, TAG_CONS as i64);
         let cons_blk = self.fb.create_block();
         let non_cons_blk = self.fb.create_block();
         let merge_blk = self.fb.create_block();
@@ -2308,7 +2329,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             let is_nil = self
                 .fb
                 .ins()
-                .icmp_imm(IntCC::Equal, v, Value::NIL.bits() as i64);
+                .icmp_imm_s(IntCC::Equal, v, Value::NIL.bits() as i64);
             self.guard_require(is_nil, frame, DeoptReason::TypeOrOverflow)?;
         }
         let nil_val = self.fb.ins().iconst(types::I64, Value::NIL.bits() as i64);
@@ -2336,11 +2357,11 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                     self.fb.ins().iconst(types::I64, bits as i64)
                 };
                 Some(match out_rep.unwrap() {
-                    ir::Rep::RawInt => self.fb.ins().sshr_imm(word, i64::from(FIXNUM_SHIFT)),
+                    ir::Rep::RawInt => self.fb.ins().sshr_imm_u(word, i64::from(FIXNUM_SHIFT)),
                     ir::Rep::Bool => {
                         self.fb
                             .ins()
-                            .icmp_imm(IntCC::NotEqual, word, Value::NIL.bits() as i64)
+                            .icmp_imm_s(IntCC::NotEqual, word, Value::NIL.bits() as i64)
                     }
                     _ => word,
                 })
@@ -2380,7 +2401,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                     let present =
                         self.fb
                             .ins()
-                            .icmp_imm(IntCC::UnsignedGreaterThan, nargs, i as i64);
+                            .icmp_imm_s(IntCC::UnsignedGreaterThan, nargs, i as i64);
                     let load_blk = self.fb.create_block();
                     let merge_blk = self.fb.create_block();
                     self.fb.append_block_param(merge_blk, types::I64);
@@ -2412,17 +2433,20 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             }
             ir::Opcode::UntagFix => {
                 let tagged = self.use_val(inst.args[0]);
-                Some(self.fb.ins().sshr_imm(tagged, i64::from(FIXNUM_SHIFT)))
+                Some(self.fb.ins().sshr_imm_u(tagged, i64::from(FIXNUM_SHIFT)))
             }
             ir::Opcode::LoadF64 => {
                 let arg = inst.args[0];
                 let tagged = self.use_val(arg);
                 if !self.val_ty(arg).is_subset(opt_types::TypeSet::FLOAT) {
-                    let tag = self.fb.ins().band_imm(tagged, TAG_MASK as i64);
-                    let is_flt = self.fb.ins().icmp_imm(IntCC::Equal, tag, TAG_FLOAT as i64);
+                    let tag = self.fb.ins().band_imm_u(tagged, TAG_MASK as i64);
+                    let is_flt = self
+                        .fb
+                        .ins()
+                        .icmp_imm_s(IntCC::Equal, tag, TAG_FLOAT as i64);
                     self.guard_require(is_flt, inst.frame, DeoptReason::TypeOrOverflow)?;
                 }
-                let ptr = self.fb.ins().iadd_imm(tagged, -(TAG_FLOAT as i64));
+                let ptr = self.fb.ins().iadd_imm_s(tagged, -(TAG_FLOAT as i64));
                 Some(self.fb.ins().load(
                     types::F64,
                     MemFlagsData::trusted(),
@@ -2434,7 +2458,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                 let arg = inst.args[0];
                 let tagged = self.use_val(arg);
                 if self.val_ty(arg).is_subset(opt_types::TypeSet::FLOAT) {
-                    let ptr = self.fb.ins().iadd_imm(tagged, -(TAG_FLOAT as i64));
+                    let ptr = self.fb.ins().iadd_imm_s(tagged, -(TAG_FLOAT as i64));
                     Some(self.fb.ins().load(
                         types::F64,
                         MemFlagsData::trusted(),
@@ -2444,15 +2468,18 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                 } else {
                     // Accept both `Float` and exact-precision `Fixnum` (GNU
                     // `extract_float` for `sqrt` etc.); deopt on anything else.
-                    let tag = self.fb.ins().band_imm(tagged, TAG_MASK as i64);
-                    let is_flt = self.fb.ins().icmp_imm(IntCC::Equal, tag, TAG_FLOAT as i64);
+                    let tag = self.fb.ins().band_imm_u(tagged, TAG_MASK as i64);
+                    let is_flt = self
+                        .fb
+                        .ins()
+                        .icmp_imm_s(IntCC::Equal, tag, TAG_FLOAT as i64);
                     let flt_blk = self.fb.create_block();
                     let fix_blk = self.fb.create_block();
                     let join_blk = self.fb.create_block();
                     self.fb.append_block_param(join_blk, types::F64);
                     self.fb.ins().brif(is_flt, flt_blk, &[], fix_blk, &[]);
                     self.fb.switch_to_block(flt_blk);
-                    let ptr = self.fb.ins().iadd_imm(tagged, -(TAG_FLOAT as i64));
+                    let ptr = self.fb.ins().iadd_imm_s(tagged, -(TAG_FLOAT as i64));
                     let fv = self.fb.ins().load(
                         types::F64,
                         MemFlagsData::trusted(),
@@ -2463,7 +2490,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                     self.fb.switch_to_block(fix_blk);
                     let is_fix = self.emit_is_fixnum(tagged);
                     self.guard_require(is_fix, inst.frame, DeoptReason::TypeOrOverflow)?;
-                    let raw_i = self.fb.ins().sshr_imm(tagged, i64::from(FIXNUM_SHIFT));
+                    let raw_i = self.fb.ins().sshr_imm_u(tagged, i64::from(FIXNUM_SHIFT));
                     let converted = self.fb.ins().fcvt_from_sint(types::F64, raw_i);
                     self.fb.ins().jump(join_blk, &[BlockArg::Value(converted)]);
                     self.fb.switch_to_block(join_blk);
@@ -2489,7 +2516,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                     .expect("Aset helper declared when needs_world_heap");
                 let call = self.fb.ins().call(av_ref, &[rt, vec, idx, item]);
                 let status = self.fb.inst_results(call)[0];
-                let failed = self.fb.ins().icmp_imm(IntCC::NotEqual, status, 0);
+                let failed = self.fb.ins().icmp_imm_s(IntCC::NotEqual, status, 0);
                 self.guard_deopt_if(failed, inst.frame, DeoptReason::TypeOrOverflow)?;
                 if matches!(self.entry_kind, CompiledEntryKind::OsrEntry { .. }) {
                     let rt_ptr = self.fb.use_var(self.v_rt);
@@ -2518,7 +2545,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                     _ => self
                         .fb
                         .ins()
-                        .icmp_imm(IntCC::NotEqual, cv, Value::NIL.bits() as i64),
+                        .icmp_imm_s(IntCC::NotEqual, cv, Value::NIL.bits() as i64),
                 })
             }
             ir::Opcode::Refine(_) => Some(self.use_val(inst.args[0])),
@@ -2562,12 +2589,12 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             ir::Opcode::FixDiv => {
                 let a = self.emit_as_raw_int(inst.args[0]);
                 let b = self.emit_as_raw_int(inst.args[1]);
-                let is_zero = self.fb.ins().icmp_imm(IntCC::Equal, b, 0);
+                let is_zero = self.fb.ins().icmp_imm_s(IntCC::Equal, b, 0);
                 let is_min =
                     self.fb
                         .ins()
-                        .icmp_imm(IntCC::Equal, a, TaggedValue::MOST_NEGATIVE_FIXNUM);
-                let is_neg1 = self.fb.ins().icmp_imm(IntCC::Equal, b, -1);
+                        .icmp_imm_s(IntCC::Equal, a, TaggedValue::MOST_NEGATIVE_FIXNUM);
+                let is_neg1 = self.fb.ins().icmp_imm_s(IntCC::Equal, b, -1);
                 let min_div_neg1 = self.fb.ins().band(is_min, is_neg1);
                 let bad = self.fb.ins().bor(is_zero, min_div_neg1);
                 self.guard_deopt_if(bad, inst.frame, DeoptReason::TypeOrOverflow)?;
@@ -2577,7 +2604,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             ir::Opcode::FixRem => {
                 let a = self.emit_as_raw_int(inst.args[0]);
                 let b = self.emit_as_raw_int(inst.args[1]);
-                let is_zero = self.fb.ins().icmp_imm(IntCC::Equal, b, 0);
+                let is_zero = self.fb.ins().icmp_imm_s(IntCC::Equal, b, 0);
                 self.guard_deopt_if(is_zero, inst.frame, DeoptReason::TypeOrOverflow)?;
                 let r = self.fb.ins().srem(a, b);
                 Some(self.emit_from_raw_int(r, out_rep.unwrap()))
@@ -2708,7 +2735,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             }
             ir::Opcode::CheckNonZero => {
                 let raw = self.emit_as_raw_int(inst.args[0]);
-                let is_zero = self.fb.ins().icmp_imm(IntCC::Equal, raw, 0);
+                let is_zero = self.fb.ins().icmp_imm_s(IntCC::Equal, raw, 0);
                 self.guard_deopt_if(is_zero, inst.frame, DeoptReason::TypeOrOverflow)?;
                 res.map(|_| self.use_val(inst.args[0]))
             }
@@ -2716,7 +2743,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                 // args: [idx, len] (both RawInt or TaggedFix)
                 let idx = self.emit_as_raw_int(inst.args[0]);
                 let len = self.emit_as_raw_int(inst.args[1]);
-                let neg = self.fb.ins().icmp_imm(IntCC::SignedLessThan, idx, 0);
+                let neg = self.fb.ins().icmp_imm_s(IntCC::SignedLessThan, idx, 0);
                 let oob = self
                     .fb
                     .ins()
@@ -2727,7 +2754,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             }
             ir::Opcode::CheckEq(bits) => {
                 let cv = self.use_val(inst.args[0]);
-                let eq = self.fb.ins().icmp_imm(IntCC::Equal, cv, bits.0 as i64);
+                let eq = self.fb.ins().icmp_imm_s(IntCC::Equal, cv, bits.0 as i64);
                 self.guard_require(eq, inst.frame, DeoptReason::TypeOrOverflow)?;
                 res.map(|_| cv)
             }
@@ -2746,7 +2773,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                 let offs = jit_layout::heap::plain_array_offsets()
                     .ok_or(ParallelCompileError::AbiLayout)?;
                 let tagged = self.use_val(inst.args[0]);
-                let ptr = self.fb.ins().iadd_imm(tagged, -(TAG_VECLIKE as i64));
+                let ptr = self.fb.ins().iadd_imm_s(tagged, -(TAG_VECLIKE as i64));
                 let len = self
                     .fb
                     .ins()
@@ -2757,7 +2784,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                 let offs = jit_layout::heap::plain_array_offsets()
                     .ok_or(ParallelCompileError::AbiLayout)?;
                 let tagged = self.use_val(inst.args[0]);
-                let ptr = self.fb.ins().iadd_imm(tagged, -(TAG_VECLIKE as i64));
+                let ptr = self.fb.ins().iadd_imm_s(tagged, -(TAG_VECLIKE as i64));
                 Some(
                     self.fb
                         .ins()
@@ -2769,7 +2796,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                     .ok_or(ParallelCompileError::AbiLayout)?;
                 let slots = self.use_val(inst.args[0]);
                 let idx = self.emit_as_raw_int(inst.args[1]);
-                let byte_off = self.fb.ins().ishl_imm(idx, offs.element_shift);
+                let byte_off = self.fb.ins().ishl_imm_u(idx, offs.element_shift);
                 let elem_ptr = self.fb.ins().iadd(slots, byte_off);
                 Some(
                     self.fb
@@ -2781,12 +2808,12 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                 let offs = jit_layout::heap::plain_array_offsets()
                     .ok_or(ParallelCompileError::AbiLayout)?;
                 let tagged = self.use_val(inst.args[0]);
-                let ptr = self.fb.ins().iadd_imm(tagged, -(TAG_VECLIKE as i64));
+                let ptr = self.fb.ins().iadd_imm_s(tagged, -(TAG_VECLIKE as i64));
                 let len = self
                     .fb
                     .ins()
                     .load(types::I64, MemFlagsData::trusted(), ptr, offs.length);
-                let empty = self.fb.ins().icmp_imm(IntCC::Equal, len, 0);
+                let empty = self.fb.ins().icmp_imm_s(IntCC::Equal, len, 0);
                 self.guard_deopt_if(empty, inst.frame, DeoptReason::TypeOrOverflow)?;
                 let slots =
                     self.fb
@@ -2813,7 +2840,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                 let changed = self
                     .fb
                     .ins()
-                    .icmp_imm(IntCC::NotEqual, cur, compile_seq as i64);
+                    .icmp_imm_s(IntCC::NotEqual, cur, compile_seq as i64);
                 // Deopt AT this guard's exact `frame.pc` (never after it!).
                 self.guard_deopt_if(changed, inst.frame, DeoptReason::ItuGuardInvalidated)?;
                 None
@@ -2967,7 +2994,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             rt,
             OwnerRuntimeV2::OFF_LAST_POLL_STATUS,
         );
-        let is_continue = self.fb.ins().icmp_imm(IntCC::Equal, poll_status, 0);
+        let is_continue = self.fb.ins().icmp_imm_s(IntCC::Equal, poll_status, 0);
         let poll_not_cont = self.fb.create_block();
         self.fb.set_cold_block(poll_not_cont);
         self.fb
@@ -2975,7 +3002,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             .brif(is_continue, hot_cont, &[], poll_not_cont, &[]);
 
         self.fb.switch_to_block(poll_not_cont);
-        let is_deopt = self.fb.ins().icmp_imm(IntCC::Equal, poll_status, 1);
+        let is_deopt = self.fb.ins().icmp_imm_s(IntCC::Equal, poll_status, 1);
         self.fb
             .ins()
             .brif(is_deopt, cold_poll_deopt, &[], self.err_blk, &[]);
@@ -3016,7 +3043,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                 let flag = self
                     .fb
                     .ins()
-                    .icmp_imm(IntCC::Equal, cv, Value::NIL.bits() as i64);
+                    .icmp_imm_s(IntCC::Equal, cv, Value::NIL.bits() as i64);
                 self.emit_bool_for_rep(flag, out)
             }
             Op::Consp => {
@@ -3062,8 +3089,8 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             Op::Add1 | Op::Sub1 | Op::Negate => {
                 let a = self.require_fixnum_raw(args[0], frame)?;
                 let raw = match op {
-                    Op::Add1 => self.fb.ins().iadd_imm(a, 1),
-                    Op::Sub1 => self.fb.ins().iadd_imm(a, -1),
+                    Op::Add1 => self.fb.ins().iadd_imm_s(a, 1),
+                    Op::Sub1 => self.fb.ins().iadd_imm_s(a, -1),
                     Op::Negate => self.fb.ins().ineg(a),
                     _ => unreachable!(),
                 };
@@ -3091,20 +3118,20 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                         lo
                     }
                     Op::Div => {
-                        let is_zero = self.fb.ins().icmp_imm(IntCC::Equal, b, 0);
-                        let is_min = self.fb.ins().icmp_imm(
+                        let is_zero = self.fb.ins().icmp_imm_s(IntCC::Equal, b, 0);
+                        let is_min = self.fb.ins().icmp_imm_s(
                             IntCC::Equal,
                             a,
                             TaggedValue::MOST_NEGATIVE_FIXNUM,
                         );
-                        let is_neg1 = self.fb.ins().icmp_imm(IntCC::Equal, b, -1);
+                        let is_neg1 = self.fb.ins().icmp_imm_s(IntCC::Equal, b, -1);
                         let min_neg1 = self.fb.ins().band(is_min, is_neg1);
                         let bad = self.fb.ins().bor(is_zero, min_neg1);
                         self.guard_deopt_if(bad, frame, DeoptReason::TypeOrOverflow)?;
                         self.fb.ins().sdiv(a, b)
                     }
                     Op::Rem => {
-                        let is_zero = self.fb.ins().icmp_imm(IntCC::Equal, b, 0);
+                        let is_zero = self.fb.ins().icmp_imm_s(IntCC::Equal, b, 0);
                         self.guard_deopt_if(is_zero, frame, DeoptReason::TypeOrOverflow)?;
                         self.fb.ins().srem(a, b)
                     }
@@ -3143,12 +3170,12 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                 let is_rec = self.emit_veclike_tag_eq(arr, VecLikeType::Record);
                 let is_plain = self.fb.ins().bor(is_vec, is_rec);
                 self.guard_require(is_plain, frame, DeoptReason::TypeOrOverflow)?;
-                let ptr = self.fb.ins().iadd_imm(arr, -(TAG_VECLIKE as i64));
+                let ptr = self.fb.ins().iadd_imm_s(arr, -(TAG_VECLIKE as i64));
                 let len = self
                     .fb
                     .ins()
                     .load(types::I64, MemFlagsData::trusted(), ptr, offs.length);
-                let neg = self.fb.ins().icmp_imm(IntCC::SignedLessThan, idx, 0);
+                let neg = self.fb.ins().icmp_imm_s(IntCC::SignedLessThan, idx, 0);
                 let oob = self
                     .fb
                     .ins()
@@ -3159,7 +3186,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                     self.fb
                         .ins()
                         .load(types::I64, MemFlagsData::trusted(), ptr, offs.slots);
-                let byte_off = self.fb.ins().ishl_imm(idx, offs.element_shift);
+                let byte_off = self.fb.ins().ishl_imm_u(idx, offs.element_shift);
                 let elem_ptr = self.fb.ins().iadd(slots, byte_off);
                 self.fb
                     .ins()
@@ -3175,7 +3202,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                     .expect("Aset helper declared when needs_world_heap");
                 let call = self.fb.ins().call(av_ref, &[rt, vec, idx, item]);
                 let status = self.fb.inst_results(call)[0];
-                let failed = self.fb.ins().icmp_imm(IntCC::NotEqual, status, 0);
+                let failed = self.fb.ins().icmp_imm_s(IntCC::NotEqual, status, 0);
                 self.guard_deopt_if(failed, frame, DeoptReason::TypeOrOverflow)?;
                 item
             }
@@ -3285,8 +3312,8 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             let slot_ok =
                 self.fb
                     .ins()
-                    .icmp_imm(IntCC::UnsignedGreaterThan, dc_len, slot_idx as i64);
-            let ptr_ok = self.fb.ins().icmp_imm(IntCC::NotEqual, dc_ptr, 0);
+                    .icmp_imm_s(IntCC::UnsignedGreaterThan, dc_len, slot_idx as i64);
+            let ptr_ok = self.fb.ins().icmp_imm_s(IntCC::NotEqual, dc_ptr, 0);
             let table_ok = self.fb.ins().band(slot_ok, ptr_ok);
             let check_entry_blk = self.fb.create_block();
             self.fb
@@ -3295,14 +3322,14 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
 
             self.fb.switch_to_block(check_entry_blk);
             let entry_offset = (slot_idx * NmjitDirectCallEntry::SIZE) as i64;
-            let entry_base = self.fb.ins().iadd_imm(dc_ptr, entry_offset);
+            let entry_base = self.fb.ins().iadd_imm_s(dc_ptr, entry_offset);
             let callee_entry = self.fb.ins().load(
                 types::I64,
                 MemFlagsData::trusted(),
                 entry_base,
                 NmjitDirectCallEntry::OFF_ENTRY,
             );
-            let has_entry = self.fb.ins().icmp_imm(IntCC::NotEqual, callee_entry, 0);
+            let has_entry = self.fb.ins().icmp_imm_s(IntCC::NotEqual, callee_entry, 0);
             let direct_blk = self.fb.create_block();
             self.fb
                 .ins()
@@ -3407,7 +3434,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             let is_ret =
                 self.fb
                     .ins()
-                    .icmp_imm(IntCC::Equal, exit_code, NmjitLoopExit::Returned as i64);
+                    .icmp_imm_s(IntCC::Equal, exit_code, NmjitLoopExit::Returned as i64);
             let direct_ok_blk = self.fb.create_block();
             let direct_cold_blk = self.fb.create_block();
             self.fb.set_cold_block(direct_cold_blk);
@@ -3426,10 +3453,11 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
 
             // Cold direct-call exit (`ReturnedF64` / `Deopt` / `Error`).
             self.fb.switch_to_block(direct_cold_blk);
-            let is_f64 =
-                self.fb
-                    .ins()
-                    .icmp_imm(IntCC::Equal, exit_code, NmjitLoopExit::ReturnedF64 as i64);
+            let is_f64 = self.fb.ins().icmp_imm_s(
+                IntCC::Equal,
+                exit_code,
+                NmjitLoopExit::ReturnedF64 as i64,
+            );
             let box_f64_blk = self.fb.create_block();
             self.fb.set_cold_block(box_f64_blk);
             let check_deopt_blk = self.fb.create_block();
@@ -3448,7 +3476,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                 .expect("alloc_float_ref declared when needs_world_heap");
             let boxed_call = self.fb.ins().call(af_ref, &[rt, raw_f64]);
             let boxed_val = self.fb.inst_results(boxed_call)[0];
-            let boxed_ok = self.fb.ins().icmp_imm(IntCC::NotEqual, boxed_val, 0);
+            let boxed_ok = self.fb.ins().icmp_imm_s(IntCC::NotEqual, boxed_val, 0);
             self.fb.ins().brif(
                 boxed_ok,
                 after_call,
@@ -3461,7 +3489,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             let is_deopt =
                 self.fb
                     .ins()
-                    .icmp_imm(IntCC::Equal, exit_code, NmjitLoopExit::Deopt as i64);
+                    .icmp_imm_s(IntCC::Equal, exit_code, NmjitLoopExit::Deopt as i64);
             let classify_deopt_blk = self.fb.create_block();
             self.fb.set_cold_block(classify_deopt_blk);
             self.fb
@@ -3477,11 +3505,11 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                 .fb
                 .ins()
                 .stack_load(types::I64, types::I32, callee_deopt_slot, 4);
-            let id_zero = self.fb.ins().icmp_imm(IntCC::Equal, c_deopt_id, 0);
+            let id_zero = self.fb.ins().icmp_imm_s(IntCC::Equal, c_deopt_id, 0);
             let is_fallback =
                 self.fb
                     .ins()
-                    .icmp_imm(IntCC::Equal, c_reason, DeoptReason::Fallback as i64);
+                    .icmp_imm_s(IntCC::Equal, c_reason, DeoptReason::Fallback as i64);
             let pre_mutation = self.fb.ins().bor(id_zero, is_fallback);
             let resume_callee_blk = self.fb.create_block();
             self.fb.set_cold_block(resume_callee_blk);
@@ -3570,10 +3598,10 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
                         .stack_load(types::I64, types::I64, self.root_slots[1 + i], 0);
                 self.def_val(rv, reloaded);
             }
-            let rc_ok = self
-                .fb
-                .ins()
-                .icmp_imm(IntCC::Equal, rc_status, NmjitCallStatus::Ok as i64);
+            let rc_ok =
+                self.fb
+                    .ins()
+                    .icmp_imm_s(IntCC::Equal, rc_status, NmjitCallStatus::Ok as i64);
             let rc_ok_blk = self.fb.create_block();
             let rc_non_ok_blk = self.fb.create_block();
             self.fb.set_cold_block(rc_non_ok_blk);
@@ -3590,7 +3618,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             let rc_sig =
                 self.fb
                     .ins()
-                    .icmp_imm(IntCC::Equal, rc_status, NmjitCallStatus::Signal as i64);
+                    .icmp_imm_s(IntCC::Equal, rc_status, NmjitCallStatus::Signal as i64);
             self.fb
                 .ins()
                 .brif(rc_sig, self.signal_blk, &[], self.err_blk, &[]);
@@ -3666,7 +3694,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
         let cg_ok = self
             .fb
             .ins()
-            .icmp_imm(IntCC::Equal, cg_status, NmjitCallStatus::Ok as i64);
+            .icmp_imm_s(IntCC::Equal, cg_status, NmjitCallStatus::Ok as i64);
         let cg_ok_blk = self.fb.create_block();
         let cg_non_ok_blk = self.fb.create_block();
         self.fb.set_cold_block(cg_non_ok_blk);
@@ -3683,7 +3711,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
         let cg_sig =
             self.fb
                 .ins()
-                .icmp_imm(IntCC::Equal, cg_status, NmjitCallStatus::Signal as i64);
+                .icmp_imm_s(IntCC::Equal, cg_status, NmjitCallStatus::Signal as i64);
         self.fb
             .ins()
             .brif(cg_sig, self.signal_blk, &[], self.err_blk, &[]);
@@ -3694,7 +3722,7 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
             Some(ir::Rep::Bool) => {
                 self.fb
                     .ins()
-                    .icmp_imm(IntCC::NotEqual, raw_res, Value::NIL.bits() as i64)
+                    .icmp_imm_s(IntCC::NotEqual, raw_res, Value::NIL.bits() as i64)
             }
             _ => raw_res,
         })
@@ -3708,13 +3736,13 @@ impl<'a, 'b> SsaLowerer<'a, 'b> {
         let cv = self.use_val(arg);
         match self.val_rep(arg) {
             ir::Rep::RawInt => Ok(cv),
-            ir::Rep::TaggedFix => Ok(self.fb.ins().sshr_imm(cv, i64::from(FIXNUM_SHIFT))),
+            ir::Rep::TaggedFix => Ok(self.fb.ins().sshr_imm_u(cv, i64::from(FIXNUM_SHIFT))),
             ir::Rep::Tagged => {
                 if !self.val_ty(arg).is_subset(opt_types::TypeSet::FIXNUM) {
                     let is_fix = self.emit_is_fixnum(cv);
                     self.guard_require(is_fix, frame, DeoptReason::TypeOrOverflow)?;
                 }
-                Ok(self.fb.ins().sshr_imm(cv, i64::from(FIXNUM_SHIFT)))
+                Ok(self.fb.ins().sshr_imm_u(cv, i64::from(FIXNUM_SHIFT)))
             }
             other => Err(ParallelCompileError::Define(format!(
                 "expected fixnum/tagged rep, got {other:?}"

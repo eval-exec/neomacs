@@ -168,7 +168,7 @@ impl EvaluatorCompatibility<EvaluatorCompatibilityComplete> {
 /// entries awaiting localization; every path installs a [`SubrSpec`] in the
 /// same static registry.
 
-pub(crate) fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
+pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
     #[cfg(windows)]
     crate::emacs_core::w32::subrs::register_subrs(ctx);
     lcms::register_subrs(ctx);

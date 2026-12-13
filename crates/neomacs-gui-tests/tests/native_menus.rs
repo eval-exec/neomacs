@@ -210,7 +210,6 @@ fn observe_vanilla_menu_resize(
         let (extent_x, extent_y, extent_width, extent_height) = {
             let deadline = neomacs_gui_tests::HangCap::new(Duration::from_secs(10));
             let mut attempt = 0;
-            let mut last_extent = None;
             loop {
                 let name = format!("growing-{width}x{height}-{attempt}");
                 let (frame, native) = capture_native_frame(env, window, artifacts, &name);
@@ -225,12 +224,11 @@ fn observe_vanilla_menu_resize(
                 if settled {
                     break extent.expect("settled extent");
                 }
-                last_extent = extent;
                 attempt += 1;
                 assert!(
                     !deadline.is_expired(),
                     "the {width}x{height} native window did not present editor content at the \
-                     requested extent within 10s; last extent={last_extent:?}; attempts={attempt}; \
+                     requested extent within 10s; last extent={extent:?}; attempts={attempt}; \
                      {artifacts:?}"
                 );
                 thread::sleep(Duration::from_millis(20));

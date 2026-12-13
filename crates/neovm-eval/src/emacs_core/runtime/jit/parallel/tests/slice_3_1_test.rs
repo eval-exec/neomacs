@@ -488,6 +488,7 @@ fn nmjit_itu_guard_deopts_at_guard_pc_on_seq_bump() {
         unsafe { registry.run_loop_kernel(id, &mut rt, &[Value::fixnum(10_000)], &mut out) }
             .expect("run 2");
     rt.poll_ctx = std::ptr::null_mut();
+    let _ = rt.poll_ctx;
 
     assert!(bumped.load(Ordering::SeqCst));
     assert_eq!(exit2, NmjitLoopExit::Deopt);
@@ -755,6 +756,7 @@ fn nmjit_uncounted_cons_listlen_exact_roots_capacity_and_liveness() {
     let exit = unsafe { registry.run_loop_kernel(id, &mut rt, &[list_val], &mut out) }
         .expect("run listlen");
     rt.poll_ctx = std::ptr::null_mut();
+    let _ = rt.poll_ctx;
 
     assert_eq!(exit, NmjitLoopExit::Returned);
     assert_eq!(out.as_fixnum(), Some(list_len as i64));
@@ -942,6 +944,7 @@ fn nmjit_native_frame_only_root_survives_real_gc_sweep_and_reclaim() {
     let exit =
         unsafe { registry.run_loop_kernel(id, &mut rt, &[head], &mut out) }.expect("run listlen");
     rt.poll_ctx = std::ptr::null_mut();
+    let _ = rt.poll_ctx;
 
     assert_eq!(exit, NmjitLoopExit::Returned);
     assert_eq!(out.as_fixnum(), Some(list_len as i64));

@@ -818,8 +818,14 @@ pub mod terminal_signal_observer {
         // SAFETY: the handler only touches static storage and leaked
         // descriptors; storage for signal(2) itself is libc-internal.
         unsafe {
-            libc::signal(libc::SIGHUP, record_and_die as libc::sighandler_t);
-            libc::signal(libc::SIGTERM, record_and_die as libc::sighandler_t);
+            libc::signal(
+                libc::SIGHUP,
+                record_and_die as *const () as libc::sighandler_t,
+            );
+            libc::signal(
+                libc::SIGTERM,
+                record_and_die as *const () as libc::sighandler_t,
+            );
         }
     }
 }

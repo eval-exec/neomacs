@@ -148,7 +148,7 @@ pub mod builtins {
     #[cfg(test)]
     pub(crate) use subrs::localized_subr_catalog;
     pub(crate) use subrs::register_subrs as init_builtins;
-    pub(crate) use subrs::register_subrs;
+    pub use subrs::register_subrs;
 }
 pub use neovm_eval::emacs_core::builtins_extra;
 pub use neovm_eval::emacs_core::floatfns;

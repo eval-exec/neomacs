@@ -543,7 +543,8 @@ fn restored_batch_retirement_preserves_deferred_sweep_and_owner_roots() {
         // GEN0 uses the same deferred sweep after a full stopped-world mark.
         if true {
             assert!(!heap.value_is_old_for_test(parent));
-            heap.begin_minor_collection_for_test();
+            heap.begin_minor_collection_for_test()
+                .expect("minor collection begins");
         } else {
             heap.begin_stw_collection_for_test();
         }

@@ -163,7 +163,7 @@ pub(crate) fn emit_obarray_base(fb: &mut FunctionBuilder, vmctx: ClifValue) -> C
 /// Boolean is never copied here; its stable descriptor still reads canonical data.
 pub(crate) fn emit_dispatch_cells_base(fb: &mut FunctionBuilder, vmctx: ClifValue) -> ClifValue {
     fb.ins()
-        .iadd_imm(vmctx, CONTEXT_DISPATCH_CELLS_OFFSET as i64)
+        .iadd_imm_s(vmctx, CONTEXT_DISPATCH_CELLS_OFFSET as i64)
 }
 /// `Context::jit_stack_limit`, the native stack guard's floor.
 pub(crate) const CONTEXT_JIT_STACK_LIMIT_OFFSET: usize = offset_of!(Context, jit_stack_limit);

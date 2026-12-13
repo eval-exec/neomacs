@@ -65,7 +65,7 @@ mod tests {
     #[test]
     fn pentry_e2b_source_entry_module_raw_context_without_env_is_active() {
         clear();
-        register_source_module_scope_probe().expect("canonical source-module probe");
+        let _ = register_source_module_scope_probe().expect("canonical source-module probe");
         MODULE_CTX.with(|slot| {
             slot.set(std::ptr::without_provenance_mut::<Context>(1));
         });
@@ -80,7 +80,7 @@ mod tests {
     #[test]
     fn pentry_e2b_source_entry_module_env_without_context_is_active() {
         clear();
-        register_source_module_scope_probe().expect("canonical source-module probe");
+        let _ = register_source_module_scope_probe().expect("canonical source-module probe");
         ACTIVE_ENVS.with(|slot| {
             slot.borrow_mut().push(ActiveModuleEnvEntry {
                 env_priv: std::ptr::null_mut(),
@@ -98,7 +98,7 @@ mod tests {
     #[test]
     fn pentry_e2b_source_entry_module_env_reader_is_borrowed() {
         clear();
-        register_source_module_scope_probe().expect("canonical source-module probe");
+        let _ = register_source_module_scope_probe().expect("canonical source-module probe");
         ACTIVE_ENVS.with(|slot| {
             let view = slot.borrow();
             assert!(view.is_empty());
@@ -113,7 +113,7 @@ mod tests {
     #[test]
     fn pentry_e2b_source_entry_module_env_writer_is_borrowed() {
         clear();
-        register_source_module_scope_probe().expect("canonical source-module probe");
+        let _ = register_source_module_scope_probe().expect("canonical source-module probe");
         ACTIVE_ENVS.with(|slot| {
             let view = slot.borrow_mut();
             assert!(view.is_empty());
@@ -127,7 +127,7 @@ mod tests {
 
     #[test]
     fn pentry_e2b_source_entry_different_module_probe_is_refused() {
-        register_source_module_scope_probe().expect("canonical source-module probe");
+        let _ = register_source_module_scope_probe().expect("canonical source-module probe");
         fn other() -> SourceModuleObservation {
             SourceModuleObservation::Active
         }

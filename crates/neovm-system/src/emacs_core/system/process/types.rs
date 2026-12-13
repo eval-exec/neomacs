@@ -4235,9 +4235,8 @@ pub(super) fn unbound_unix_datagram_socket(
 
 use super::child_status::{
     ObservedProcess, Recording, STATUS_NOTIFY_STAMPED, STATUS_NOTIFY_WALKS, SweepableChild,
-    UnrecordedStatusRead, UpdateStatusSite, record_status_notify_visits,
+    UpdateStatusSite, record_status_notify_visits,
 };
-use neovm_eval::emacs_core::eval::data::process_state::StatusChangeSite;
 /// Crate-internal poller registration helpers for child pipe descriptors.
 ///
 /// Kept off `pub trait SystemProcessExt` and routed through `PollRegistration`

@@ -2294,7 +2294,7 @@ fn expired_minibuffer_buffer_is_erased_before_restore() {
     {
         let (frames, mut buffers, minibuffer_selected_window, active_minibuffer_window) =
             ev.frame_manager_buffer_view_and_minibuffer_selection_mut();
-        restore_minibuffer_window_in_state(
+        let _ = restore_minibuffer_window_in_state(
             frames,
             &mut buffers,
             minibuffer_selected_window,

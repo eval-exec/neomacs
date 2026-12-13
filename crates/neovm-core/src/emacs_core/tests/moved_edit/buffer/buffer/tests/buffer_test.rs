@@ -3259,7 +3259,8 @@ fn the_jit_buffer_walk_finds_what_current_buffer_finds() {
     agrees(&mgr, "after switching buffers");
 
     // The hazard: this relocates a live current buffer under the same id.
-    mgr.swap_buffer_text(first, second);
+    mgr.swap_buffer_text(first, second)
+        .expect("swap buffer text succeeds");
     agrees(&mgr, "after buffer-swap-text moved the current buffer");
 
     mgr.kill_buffer(second);

@@ -55,18 +55,17 @@ fn closed_connection_is_not_a_pump_error() {
     // Drive reads until libdbus observes the closed socket. No sleeps: each
     // iteration performs the read that detects the EOF.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    let mut outcome = Ok(());
-    loop {
-        outcome = crate::emacs_core::dbusbind::test_support::pump(&channel);
+    let outcome = loop {
+        let outcome = crate::emacs_core::dbusbind::test_support::pump(&channel);
         if outcome.is_err() || !channel.is_connected() {
-            break;
+            break outcome;
         }
         assert!(
             std::time::Instant::now() < deadline,
             "killing the private daemon should close its connection"
         );
         std::thread::yield_now();
-    }
+    };
     assert!(
         outcome.is_ok(),
         "a closed D-Bus connection must not signal from the read path: {outcome:?}"
