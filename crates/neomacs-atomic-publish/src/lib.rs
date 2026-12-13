@@ -31,6 +31,14 @@ use std::path::{Path, PathBuf};
 
 use tempfile::NamedTempFile;
 
+pub mod non_publishing;
+
+pub use non_publishing::{
+    LockFile, StageDir, append_diagnostic, create_diagnostic_log, gnu_user_file_write,
+    open_diagnostic_log, open_existing_lock_file, open_lock_file, write_diagnostic,
+    write_in_owned_stage,
+};
+
 /// Typed error returned by atomic file publication.
 #[derive(Debug)]
 pub enum PublishError {
