@@ -256,3 +256,38 @@ fn errno_from_io_classifies_error_kinds_without_raw_os_error() {
         Errno::new(libc::EIO)
     );
 }
+
+/// GNU `get_file_errno_data` (`src/fileio.c:265-290`): the condition is
+/// chosen from the errno alone, exactly once.
+#[test]
+fn errno_condition_follows_gnu_report_file_errno() {
+    assert_eq!(
+        Errno::new(libc::ENOENT).condition(),
+        FileErrnoCondition::FileMissing
+    );
+    assert_eq!(
+        Errno::new(libc::EEXIST).condition(),
+        FileErrnoCondition::FileAlreadyExists
+    );
+    assert_eq!(
+        Errno::new(libc::EACCES).condition(),
+        FileErrnoCondition::PermissionDenied
+    );
+    for errno in [libc::ENOEXEC, libc::EIO, libc::ENOTDIR, libc::EINVAL] {
+        assert_eq!(
+            Errno::new(errno).condition(),
+            FileErrnoCondition::FileError,
+            "errno {errno}"
+        );
+    }
+    assert_eq!(FileErrnoCondition::FileMissing.symbol(), "file-missing");
+    assert_eq!(
+        FileErrnoCondition::FileAlreadyExists.symbol(),
+        "file-already-exists"
+    );
+    assert_eq!(
+        FileErrnoCondition::PermissionDenied.symbol(),
+        "permission-denied"
+    );
+    assert_eq!(FileErrnoCondition::FileError.symbol(), "file-error");
+}

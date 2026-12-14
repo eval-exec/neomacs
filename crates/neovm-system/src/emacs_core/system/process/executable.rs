@@ -6,7 +6,9 @@
 //! two Rust callers from growing subtly different path expansion, suffix, and
 //! errno rules.
 
-use super::{lisp_string_to_os_string, os_str_to_lisp_string, signal_file_errno, sys};
+use super::{
+    LaunchFailure, lisp_string_to_os_string, os_str_to_lisp_string, signal_launch_failure, sys,
+};
 use neovm_eval::emacs_core::eval::Context;
 use neovm_value::error::{Flow, LispCondition, signal};
 use neovm_value::heap_types::LispString;
@@ -186,11 +188,10 @@ fn signal_wrong_type_string(value: Value) -> Flow {
 }
 
 fn lookup_error(program: &LispString, errno: libc::c_int) -> Flow {
-    signal_file_errno(
-        "Searching for program",
-        Value::heap_string(program.clone()),
-        errno,
-    )
+    signal_launch_failure(LaunchFailure::Search {
+        program: Value::heap_string(program.clone()),
+        errno: crate::emacs_core::errno::Errno::new(errno),
+    })
 }
 
 fn record_lookup_errno(last_errno: &mut libc::c_int, result: Result<(), libc::c_int>) {

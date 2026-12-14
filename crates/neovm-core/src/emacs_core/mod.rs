@@ -425,6 +425,10 @@ mod architecture_host_cfg_agreement_guard_test;
 mod architecture_canonicalize_host_path_guard_test;
 
 #[cfg(test)]
+#[path = "tests/architecture/process_host_error_guard_test.rs"]
+mod architecture_process_host_error_guard_test;
+
+#[cfg(test)]
 #[path = "tests/architecture/canonicalize_bypass_test.rs"]
 mod architecture_canonicalize_bypass_test;
 

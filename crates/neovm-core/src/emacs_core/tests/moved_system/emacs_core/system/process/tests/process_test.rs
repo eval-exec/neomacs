@@ -1443,6 +1443,53 @@ fn make_process_non_executable_program_reports_gnu_errno_data() {
     std::fs::remove_dir_all(directory).expect("remove non-executable program fixture");
 }
 
+/// Windows launch errors: a missing absolute program fails in the parent's
+/// search, and a non-executable file fails in the child's `exec`.
+///
+/// GNU's w32 layer maps `ERROR_FILE_NOT_FOUND`/`ERROR_PATH_NOT_FOUND` to
+/// `ENOENT` and `ERROR_BAD_FORMAT`/`ERROR_BAD_EXE_FORMAT` to `ENOEXEC`
+/// (`src/w32.c`; `Errno::from_win32_error`), and `report_file_errno`
+/// (`src/fileio.c:265-290`) turns those into `file-missing` and `file-error`.
+/// The search stage names the program (`src/callproc.c:516-526`); the child
+/// stage uses `CHILD_SETUP_ERROR_DESC` (`src/lisp.h:5205-5207`).
+///
+/// There is no attested Windows GNU oracle (`check-gnu-oracle.sh` accepts
+/// linux-gtk3 and macos-ns), so these expectations are the source contract,
+/// UNATTESTED at the observed grade.
+#[cfg(windows)]
+#[test]
+fn windows_call_process_launch_errors_use_gnu_errno_data() {
+    crate::test_utils::init_test_tracing();
+
+    let missing = r#"(condition-case error-data
+                       (call-process "C:/neomacs-definitely-missing-xyz.exe" nil nil nil)
+                     (error error-data))"#;
+    assert_eq!(
+        eval_one(missing),
+        r#"OK (file-missing "Searching for program" "No such file or directory" "C:/neomacs-definitely-missing-xyz.exe")"#
+    );
+
+    let scratch = neomacs_test_env::TestScratchDir::new(
+        "windows_call_process_launch_errors_use_gnu_errno_data",
+    )
+    .expect("create owned test scratch");
+    let directory = tmp_dir(&scratch, "noexec");
+    let program = format!("{directory}/noexec-prog.txt");
+    std::fs::write(&program, b"not an executable").expect("write non-executable file");
+    // A Windows path's backslashes are Lisp string escapes; double them.
+    let program_lisp = program.replace('\\', "\\\\");
+    let form = format!(
+        r#"(condition-case error-data
+               (call-process "{program_lisp}" nil nil nil)
+             (error error-data))"#
+    );
+    assert_eq!(
+        eval_one(&form),
+        r#"OK (file-error "Doing vfork" "Exec format error")"#,
+        "a non-executable file must fail in the child's exec with ENOEXEC"
+    );
+}
+
 #[test]
 fn builtin_process_name_uses_lisp_value_storage() {
     crate::test_utils::init_test_tracing();

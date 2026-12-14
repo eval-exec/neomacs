@@ -946,9 +946,11 @@ fn run_process_command_in_state(
             }
         };
 
-        let mut child = command
-            .spawn()
-            .map_err(|e| super::process::signal_process_io("Searching for program", None, e))?;
+        let mut child = command.spawn().map_err(|error| {
+            super::process::signal_launch_failure(super::process::LaunchFailure::child_setup(
+                &error,
+            ))
+        })?;
         std::thread::spawn(move || {
             let _ = child.wait();
         });
@@ -965,9 +967,9 @@ fn run_process_command_in_state(
     }
     configure_subprocess_environment(eval, &mut command, subprocess_dir.as_deref());
     configure_call_process_stdin(&mut command, infile.as_ref())?;
-    let child = command
-        .spawn()
-        .map_err(|e| super::process::signal_process_io("Searching for program", None, e))?;
+    let child = command.spawn().map_err(|error| {
+        super::process::signal_launch_failure(super::process::LaunchFailure::child_setup(&error))
+    })?;
     let output = wait_for_process_output(eval, child, "Reading process output")?;
 
     let decoding = resolve_call_process_output_decoding(eval, operation_args, &destination_spec)?;
@@ -1519,9 +1521,11 @@ fn builtin_call_process_region_impl(
             }
         };
 
-        let mut child = command
-            .spawn()
-            .map_err(|e| super::process::signal_process_io("Searching for program", None, e))?;
+        let mut child = command.spawn().map_err(|error| {
+            super::process::signal_launch_failure(super::process::LaunchFailure::child_setup(
+                &error,
+            ))
+        })?;
 
         std::thread::spawn(move || {
             let _ = child.wait();
@@ -1542,7 +1546,11 @@ fn builtin_call_process_region_impl(
         .stdout(ChildStdio::Piped)
         .stderr(ChildStdio::Piped)
         .spawn()
-        .map_err(|e| super::process::signal_process_io("Searching for program", None, e))?;
+        .map_err(|error| {
+            super::process::signal_launch_failure(super::process::LaunchFailure::child_setup(
+                &error,
+            ))
+        })?;
 
     let output = wait_for_process_output(eval, child, "Process error")?;
 

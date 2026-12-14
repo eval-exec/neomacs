@@ -4817,11 +4817,8 @@ pub(super) fn builtin_make_process_impl_with_environment(
         // A launcher failure proper -- no pty could be allocated, the record
         // vanished.  The pipe path still reports a failed exec this way; that
         // asymmetry is measured but not reproduced, see DIVERGENCES.md 174.
-        Err(e) => {
-            return Err(signal(
-                LispCondition::FileMissing,
-                vec![Value::string("Doing vfork"), Value::string(e)],
-            ));
+        Err(error) => {
+            return Err(error.into_flow());
         }
     }
 

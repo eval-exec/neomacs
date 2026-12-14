@@ -39,6 +39,32 @@ use std::ffi::CStr;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Errno(libc::c_int);
 
+/// GNU `get_file_errno_data`'s choice of Lisp condition for an OS errno
+/// (`src/fileio.c:265-290`, reached from `report_file_errno`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileErrnoCondition {
+    /// `ENOENT`.
+    FileMissing,
+    /// `EEXIST`.
+    FileAlreadyExists,
+    /// `EACCES`.
+    PermissionDenied,
+    /// Every other errno.
+    FileError,
+}
+
+impl FileErrnoCondition {
+    /// The Lisp condition symbol GNU signals for this class.
+    pub const fn symbol(self) -> &'static str {
+        match self {
+            Self::FileMissing => "file-missing",
+            Self::FileAlreadyExists => "file-already-exists",
+            Self::PermissionDenied => "permission-denied",
+            Self::FileError => "file-error",
+        }
+    }
+}
+
 impl Errno {
     pub const fn new(errno: libc::c_int) -> Self {
         Self(errno)
@@ -270,6 +296,19 @@ impl Errno {
 
     pub const fn get(self) -> libc::c_int {
         self.0
+    }
+
+    /// GNU `get_file_errno_data` (`src/fileio.c:265-290`): `ENOENT` ->
+    /// `file-missing`, `EEXIST` -> `file-already-exists`, `EACCES` ->
+    /// `permission-denied`, every other errno -> `file-error`. The final arm
+    /// is the open OS errno domain, not a wildcard over a Neomacs enum.
+    pub const fn condition(self) -> FileErrnoCondition {
+        match self.0 {
+            libc::ENOENT => FileErrnoCondition::FileMissing,
+            libc::EEXIST => FileErrnoCondition::FileAlreadyExists,
+            libc::EACCES => FileErrnoCondition::PermissionDenied,
+            _ => FileErrnoCondition::FileError,
+        }
     }
 
     /// The bare `strerror` text, exactly GNU's `emacs_strerror`.

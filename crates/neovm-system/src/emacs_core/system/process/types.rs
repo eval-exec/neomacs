@@ -2157,6 +2157,62 @@ impl ChildSpawnOutcome {
     }
 }
 
+/// Failure of a `SystemProcessExt` launch or host operation.
+///
+/// The OS code is carried as an [`Errno`](crate::emacs_core::errno::Errno),
+/// never as a formatted `io::Error`: the condition is chosen from the errno
+/// (`src/fileio.c:265-290`) and Rust's "(os error N)" suffix cannot reach
+/// Lisp. There is no `io::Error` field by construction; the architecture row
+/// forbids one from reappearing.
+#[derive(Clone, Copy, Debug)]
+#[doc(hidden)]
+pub enum ProcessHostError {
+    /// The OS refused to start the child after the parent's program search
+    /// (`src/callproc.c:704`, `src/process.c:2307`: "Doing vfork").
+    Spawn(LaunchFailure),
+    /// A launcher resource operation (pipe/pty setup) failed. GNU reports
+    /// these through `report_file_errno` (`src/fileio.c:265-290`).
+    File {
+        operation: &'static str,
+        errno: crate::emacs_core::errno::Errno,
+    },
+    /// An internal invariant failed before any OS call; the message is
+    /// Neomacs text, not an OS error (unreachable in practice, preserved so
+    /// the old `Err(String)` flow does not change).
+    Internal(&'static str),
+}
+
+impl ProcessHostError {
+    /// Wrap a spawn/exec failure captured at the syscall.
+    pub(super) fn child_setup(error: &std::io::Error) -> Self {
+        Self::Spawn(LaunchFailure::child_setup(error))
+    }
+
+    /// Wrap a pipe/pty resource failure captured at the syscall.
+    pub(super) fn file(operation: &'static str, error: &std::io::Error) -> Self {
+        Self::File {
+            operation,
+            errno: crate::emacs_core::errno::Errno::from_io(error),
+        }
+    }
+
+    /// The one Lisp mapping for a host failure.
+    pub(crate) fn into_flow(self) -> Flow {
+        match self {
+            Self::Spawn(failure) => signal_launch_failure(failure),
+            Self::File { operation, errno } => {
+                signal_file_errno(operation, Value::NIL, errno.get())
+            }
+            // Keep the flow the stringly host produced for these invariant
+            // failures (`Err(String)` in the old signature).
+            Self::Internal(message) => signal(
+                LispCondition::FileMissing,
+                vec![Value::string("Doing vfork"), Value::string(message)],
+            ),
+        }
+    }
+}
+
 /// GNU's `initial_argv0`: the name Emacs was invoked as, which `emacs_perror`
 /// prefixes to every diagnostic (src/sysdep.c:2870-2871, "emacs" when unset).
 pub(super) fn emacs_invocation_argv0() -> String {
@@ -4481,26 +4537,26 @@ pub trait SystemProcessExt {
         port: sys::SerialPort,
         coding: ProcessCodingSystems,
     ) -> ProcessId;
-    fn spawn_child(&mut self, id: ProcessId, use_pty: bool) -> Result<(), String>;
+    fn spawn_child(&mut self, id: ProcessId, use_pty: bool) -> Result<(), ProcessHostError>;
     fn spawn_child_with_environment(
         &mut self,
         id: ProcessId,
         use_pty: bool,
         child_environment: Option<super::super::environment::ChildEnvironment>,
-    ) -> Result<ChildSpawnOutcome, String>;
+    ) -> Result<ChildSpawnOutcome, ProcessHostError>;
     fn spawn_child_pipe(
         &mut self,
         id: ProcessId,
         child_environment: Option<&super::super::environment::ChildEnvironment>,
         env_overrides: &[(LispString, Option<LispString>)],
-    ) -> Result<ChildSpawnOutcome, String>;
+    ) -> Result<ChildSpawnOutcome, ProcessHostError>;
     #[cfg(unix)]
     fn spawn_child_pty(
         &mut self,
         id: ProcessId,
         child_environment: Option<&super::super::environment::ChildEnvironment>,
         env_overrides: &[(LispString, Option<LispString>)],
-    ) -> Result<ChildSpawnOutcome, String>;
+    ) -> Result<ChildSpawnOutcome, ProcessHostError>;
     fn check_child_status_change(&mut self, id: ProcessId) -> bool;
     fn deactivate_child_status_source(&mut self, id: ProcessId);
     fn poll_child_status_change(&mut self, id: ProcessId) -> Option<Value>;
@@ -5164,7 +5220,7 @@ impl SystemProcessExt for ProcessManager {
     /// pseudo-terminal (opened via `portable-pty`, spawned via
     /// `ChildCommand::into_forking_command`). Otherwise the pipe-based
     /// `ChildCommand` path is used.
-    fn spawn_child(&mut self, id: ProcessId, use_pty: bool) -> Result<(), String> {
+    fn spawn_child(&mut self, id: ProcessId, use_pty: bool) -> Result<(), ProcessHostError> {
         self.spawn_child_with_environment(id, use_pty, None)
             .map(|_| ())
     }
@@ -5174,10 +5230,10 @@ impl SystemProcessExt for ProcessManager {
         id: ProcessId,
         use_pty: bool,
         child_environment: Option<super::super::environment::ChildEnvironment>,
-    ) -> Result<ChildSpawnOutcome, String> {
+    ) -> Result<ChildSpawnOutcome, ProcessHostError> {
         let proc = self
             .get_mut(id)
-            .ok_or_else(|| "Process not found".to_string())?;
+            .ok_or(ProcessHostError::Internal("Process not found"))?;
 
         if proc.live_io().child().has_child() {
             return Ok(ChildSpawnOutcome::Spawned); // Already spawned
@@ -5222,10 +5278,10 @@ impl SystemProcessExt for ProcessManager {
         id: ProcessId,
         child_environment: Option<&super::super::environment::ChildEnvironment>,
         env_overrides: &[(LispString, Option<LispString>)],
-    ) -> Result<ChildSpawnOutcome, String> {
+    ) -> Result<ChildSpawnOutcome, ProcessHostError> {
         let proc = self
             .get(id)
-            .ok_or_else(|| "Process not found".to_string())?;
+            .ok_or(ProcessHostError::Internal("Process not found"))?;
 
         let Some(argv) = process_spawn_lisp_argv(proc) else {
             return Ok(ChildSpawnOutcome::Spawned);
@@ -5254,20 +5310,21 @@ impl SystemProcessExt for ProcessManager {
         cmd.args(&argv_os[1..]);
         cmd.stdin(ChildStdio::Piped);
         let shared_output_reader = if let Some(writer) = stderr_transfer.writer() {
-            let child_writer = writer
-                .try_clone()
-                .map_err(|error| format!("Failed to duplicate stderr pipe: {error}"))?;
+            let child_writer = writer.try_clone().map_err(|error| {
+                ProcessHostError::file("Failed to duplicate stderr pipe", &error)
+            })?;
             cmd.stdout(ChildStdio::Piped);
             cmd.stderr(child_writer);
             None
         } else {
-            let (reader, writer) = os_pipe::pipe()
-                .map_err(|error| format!("Failed to create child output pipe: {error}"))?;
+            let (reader, writer) = os_pipe::pipe().map_err(|error| {
+                ProcessHostError::file("Failed to create child output pipe", &error)
+            })?;
             // GNU enlarges the child's stdout pipe before forking it.
             enlarge_child_output_pipe(&reader, readmax);
-            let stderr_writer = writer
-                .try_clone()
-                .map_err(|error| format!("Failed to duplicate child output pipe: {error}"))?;
+            let stderr_writer = writer.try_clone().map_err(|error| {
+                ProcessHostError::file("Failed to duplicate child output pipe", &error)
+            })?;
             cmd.stdout(writer);
             cmd.stderr(stderr_writer);
             Some(reader)
@@ -5295,11 +5352,11 @@ impl SystemProcessExt for ProcessManager {
 
         let mut child = match cmd.spawn() {
             Ok(child) => child,
-            Err(e) => {
+            Err(error) => {
                 if let Some(proc) = stderr_transfer.processes.get_mut(id) {
                     proc.status = process_status_exit_value(1);
                 }
-                return Err(format!("Failed to start process: {}", e));
+                return Err(ProcessHostError::child_setup(&error));
             }
         };
         stderr_transfer.commit();
@@ -5382,10 +5439,10 @@ impl SystemProcessExt for ProcessManager {
         id: ProcessId,
         child_environment: Option<&super::super::environment::ChildEnvironment>,
         env_overrides: &[(LispString, Option<LispString>)],
-    ) -> Result<ChildSpawnOutcome, String> {
+    ) -> Result<ChildSpawnOutcome, ProcessHostError> {
         let proc = self
             .get_mut(id)
-            .ok_or_else(|| "Process not found".to_string())?;
+            .ok_or(ProcessHostError::Internal("Process not found"))?;
 
         let rows = proc.window_rows.unwrap_or(24) as u16;
         let cols = proc.window_cols.unwrap_or(80) as u16;
@@ -5410,7 +5467,7 @@ impl SystemProcessExt for ProcessManager {
         };
         let pty_pair = match pty_system.openpty(pty_size) {
             Ok(pair) => pair,
-            Err(error) => return Err(format!("Failed to create PTY: {error}")),
+            Err(_) => return Err(ProcessHostError::Internal("Failed to create PTY")),
         };
 
         let Some(argv) = argv else {
@@ -5470,7 +5527,9 @@ impl SystemProcessExt for ProcessManager {
         // stderr onto the PTY slave when no separate `:stderr` pipe exists.
         let separate_stderr = stderr_transfer.pipe_id().is_some();
         let Some(tty_path) = tty_name_path.clone() else {
-            return Err("PTY has no tty name for PTY spawn".to_string());
+            return Err(ProcessHostError::Internal(
+                "PTY has no tty name for PTY spawn",
+            ));
         };
         let mut cmd = crate::emacs_core::callproc::new_child_command(&argv_os[0]);
         cmd.args(&argv_os[1..]);
@@ -5479,7 +5538,9 @@ impl SystemProcessExt for ProcessManager {
                 .writer()
                 .expect("a transferred stderr pipe id always has its writer")
                 .try_clone()
-                .map_err(|error| format!("Failed to duplicate stderr pipe: {error}"))?;
+                .map_err(|error| {
+                    ProcessHostError::file("Failed to duplicate stderr pipe", &error)
+                })?;
             cmd.stderr(child_writer);
         }
         if let Some(dir) = &default_directory {
@@ -5509,10 +5570,14 @@ impl SystemProcessExt for ProcessManager {
         // the separate stderr pipe).
         let mut cmd = cmd
             .into_forking_command()
-            .map_err(|error| error.to_string())?;
+            .map_err(|_| ProcessHostError::Internal("Failed to prepare the PTY child command"))?;
         let tty_cstr = match std::ffi::CString::new(tty_path.as_os_str().as_bytes()) {
             Ok(path) => path,
-            Err(_) => return Err("PTY tty name contains an interior NUL".to_string()),
+            Err(_) => {
+                return Err(ProcessHostError::Internal(
+                    "PTY tty name contains an interior NUL",
+                ));
+            }
         };
         let merge_stderr = !separate_stderr;
         // SAFETY: `pre_exec` runs in the forked child before exec; the closure
@@ -5560,7 +5625,7 @@ impl SystemProcessExt for ProcessManager {
             }
             Err(error) => {
                 if separate_stderr {
-                    return Err(format!("Failed to spawn PTY child: {error}"));
+                    return Err(ProcessHostError::child_setup(&error));
                 }
                 // The exec failed.  GNU's forked child is still alive at this
                 // point and writes `emacs_perror`'s line to its own STDERR --
@@ -5579,11 +5644,11 @@ impl SystemProcessExt for ProcessManager {
         let pty_read = pty_pair
             .master
             .try_clone_reader()
-            .map_err(|e| format!("Failed to clone PTY reader: {}", e))?;
+            .map_err(|_| ProcessHostError::Internal("Failed to clone PTY reader"))?;
         let pty_write = pty_pair
             .master
             .take_writer()
-            .map_err(|e| format!("Failed to take PTY writer: {}", e))?;
+            .map_err(|_| ProcessHostError::Internal("Failed to take PTY writer"))?;
 
         if let Some(master_fd) = pty_pair.master.as_raw_fd() {
             // Set non-blocking on the master fd.

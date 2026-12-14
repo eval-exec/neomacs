@@ -3526,6 +3526,29 @@ fn div_core_divergence_surface_start_process_missing_program_deferred() {
 }
 
 #[test]
+fn div_core_divergence_surface_start_process_immediate_status_timing() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+    let expect = expect_test::expect![[r#""OK run""#]];
+    // Ledger (#24880 condition 4), pinned by the typed-launch-errors change
+    // and not fixed there: `(process-status p)` immediately after
+    // start-process with a missing program is observable.
+    // GNU Emacs: OK run  (the exec failure arrives later; the sentinel then
+    //                     reports exit 127)
+    // Neomacs:  OK exit (the failure is recorded synchronously)
+    crate::common::assert_oracle_parity_expect(
+        r##"
+(let ((p (start-process "neo-probe-start" nil "/nonexistent/neo-probe-xyz")))
+  (prog1 (process-status p)
+    (let ((i 0))
+      (while (and (< i 30) (eq (process-status p) 'run))
+        (accept-process-output nil 0.02)
+        (setq i (1+ i))))))
+"##,
+        expect,
+    );
+}
+
+#[test]
 fn div_core_divergence_surface_replace_region_contents_function_arg() {
     return_if_neovm_enable_oracle_proptest_not_set!();
     let expect = expect_test::expect![[r#""OK (\"aXYef\" \"aZZef\")""#]];

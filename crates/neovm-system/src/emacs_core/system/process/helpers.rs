@@ -185,12 +185,10 @@ pub(super) fn errno_message(errno: libc::c_int) -> String {
 /// one-element list unless it is itself a list (or nil), exactly like
 /// `get_file_errno_data`.
 pub(crate) fn signal_file_errno(string: &str, name: Value, errno: libc::c_int) -> Flow {
-    let symbol = match errno {
-        libc::ENOENT => "file-missing",
-        libc::EEXIST => "file-already-exists",
-        libc::EACCES => "permission-denied",
-        _ => "file-error",
-    };
+    // One errno->condition owner: `Errno::condition` (`src/fileio.c:265-290`).
+    let symbol = crate::emacs_core::errno::Errno::new(errno)
+        .condition()
+        .symbol();
     let mut data = vec![Value::string(string), Value::string(errno_message(errno))];
     if name.is_cons() || name.is_nil() {
         if let Some(items) = neovm_value::value::list_to_vec(&name) {
@@ -200,6 +198,84 @@ pub(crate) fn signal_file_errno(string: &str, name: Value, errno: libc::c_int) -
         data.push(name);
     }
     signal(symbol, data)
+}
+
+/// GNU's two process-launch stages.
+///
+/// The program search (`openp`, `src/lread.c`) runs in the parent and reports
+/// "Searching for program" with the program (`src/callproc.c:516-526`). A
+/// failure after that, in the forked child's `child_setup`/`exec`, reports
+/// `CHILD_SETUP_ERROR_DESC` (`src/lisp.h:5205-5207`) and no filename
+/// (`src/callproc.c:704`, `src/process.c:2307`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LaunchStage {
+    /// The parent could not find the program.
+    Search,
+    /// `child_setup`/`exec` failed after a successful search.
+    ChildSetup,
+}
+
+impl LaunchStage {
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Search => "Searching for program",
+            Self::ChildSetup => "Doing vfork",
+        }
+    }
+}
+
+/// A failed process launch, captured at the failing syscall.
+///
+/// The OS code travels as an [`Errno`](crate::emacs_core::errno::Errno), never
+/// as a formatted `io::Error`: the condition is chosen from the errno
+/// (`src/fileio.c:265-290`) and Rust's "(os error N)" suffix cannot reach Lisp.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum LaunchFailure {
+    /// `openp` failed in the parent. GNU's data is
+    /// `("Searching for program" STRERROR PROGRAM)`.
+    Search {
+        program: Value,
+        errno: crate::emacs_core::errno::Errno,
+    },
+    /// The child's `exec` failed. GNU's data is `("Doing vfork" STRERROR)`.
+    ChildSetup {
+        errno: crate::emacs_core::errno::Errno,
+    },
+}
+
+impl LaunchFailure {
+    pub(crate) fn child_setup(error: &std::io::Error) -> Self {
+        Self::ChildSetup {
+            errno: crate::emacs_core::errno::Errno::from_io(error),
+        }
+    }
+
+    pub(crate) fn errno(self) -> crate::emacs_core::errno::Errno {
+        match self {
+            Self::Search { errno, .. } | Self::ChildSetup { errno } => errno,
+        }
+    }
+
+    pub(crate) fn stage(self) -> LaunchStage {
+        match self {
+            Self::Search { .. } => LaunchStage::Search,
+            Self::ChildSetup { .. } => LaunchStage::ChildSetup,
+        }
+    }
+}
+
+/// The one Lisp mapping for a launch failure (`report_file_errno`,
+/// `src/fileio.c:265-290`).
+pub(crate) fn signal_launch_failure(failure: LaunchFailure) -> Flow {
+    let errno = failure.errno();
+    let mut data = vec![
+        Value::string(failure.stage().label()),
+        Value::string(errno_message(errno.get())),
+    ];
+    if let LaunchFailure::Search { program, .. } = failure {
+        data.push(program);
+    }
+    signal(errno.condition().symbol(), data)
 }
 
 pub(super) fn signal_wrong_type_string(value: Value) -> Flow {
@@ -689,5 +765,79 @@ pub(super) fn process_live_running_status_value(kind: ProcessKind) -> Value {
             Value::symbol("connect"),
             Value::symbol("stop"),
         ]),
+    }
+}
+
+#[cfg(test)]
+mod launch_failure_tests {
+    use super::*;
+    use neovm_value::error::FlowKind;
+    use neovm_value::intern::{SymId, intern};
+
+    /// Run the one launch-failure mapping and return (condition, data).
+    fn parts(failure: LaunchFailure) -> (SymId, Vec<String>) {
+        let FlowKind::Signal(signal) = signal_launch_failure(failure).into_kind() else {
+            panic!("a launch failure must signal");
+        };
+        let data = signal
+            .data
+            .iter()
+            .map(|value| process_owned_runtime_string(*value))
+            .collect();
+        (signal.symbol, data)
+    }
+
+    #[test]
+    fn launch_stage_labels_match_gnu() {
+        assert_eq!(LaunchStage::Search.label(), "Searching for program");
+        assert_eq!(LaunchStage::ChildSetup.label(), "Doing vfork");
+    }
+
+    /// A child-setup failure reports `CHILD_SETUP_ERROR_DESC` with no
+    /// filename (`src/lisp.h:5205-5207`, `src/callproc.c:704`), and the
+    /// condition comes from the errno (`src/fileio.c:265-290`).
+    #[test]
+    fn child_setup_failures_use_doing_vfork_and_no_filename() {
+        crate::test_utils::init_test_tracing();
+        let (symbol, data) = parts(LaunchFailure::ChildSetup {
+            errno: crate::emacs_core::errno::Errno::new(libc::ENOEXEC),
+        });
+        assert_eq!(symbol, intern("file-error"));
+        assert_eq!(
+            data,
+            vec!["Doing vfork".to_string(), "Exec format error".to_string()]
+        );
+
+        let (symbol, data) = parts(LaunchFailure::ChildSetup {
+            errno: crate::emacs_core::errno::Errno::new(libc::ENOENT),
+        });
+        assert_eq!(symbol, intern("file-missing"));
+        assert_eq!(
+            data,
+            vec![
+                "Doing vfork".to_string(),
+                "No such file or directory".to_string()
+            ]
+        );
+    }
+
+    /// A program-search failure names the program and uses GNU's label
+    /// (`src/callproc.c:516-526`).
+    #[test]
+    fn search_failures_use_searching_for_program_and_name_the_program() {
+        crate::test_utils::init_test_tracing();
+        let (symbol, data) = parts(LaunchFailure::Search {
+            program: Value::string("/nonexistent/neo-probe"),
+            errno: crate::emacs_core::errno::Errno::new(libc::ENOENT),
+        });
+        assert_eq!(symbol, intern("file-missing"));
+        assert_eq!(
+            data,
+            vec![
+                "Searching for program".to_string(),
+                "No such file or directory".to_string(),
+                "/nonexistent/neo-probe".to_string(),
+            ]
+        );
     }
 }
