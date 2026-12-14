@@ -459,7 +459,7 @@ fn realized_and_opened_max_width_is_tm_max_char_width() {
             .unwrap_or_else(|| panic!("{family} font-info open"));
         assert_eq!(opened.metrics, expected_cell, "{family} opened cell");
         assert_eq!(
-            opened.resolved.identity.file_path, matched.identity.file_path,
+            opened.entity.matched.identity.file_path, matched.identity.file_path,
             "{family} opened identity must stay on the GDI-authoritative file"
         );
         let selected = svc
