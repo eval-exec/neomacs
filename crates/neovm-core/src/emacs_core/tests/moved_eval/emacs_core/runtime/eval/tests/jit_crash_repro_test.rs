@@ -793,7 +793,7 @@ fn repro_warmctx_parse_partial_sexp_generic() {
     neovm_eval::test_support::authority::set_gc_stress_for_test(&mut ev, false);
     ev.eval_str("(insert \"(foo (bar baz) (qux (a b c) d) e)\")")
         .expect("buffer");
-    // caller (rooted by funcall during each call):
+    // caller:
     //   (lambda (ppss) (let ((H (cons 1 2))) (funcall ppss 1 20) H))
     let caller = Value::make_bytecode(bc(
         1,
@@ -817,6 +817,17 @@ fn repro_warmctx_parse_partial_sexp_generic() {
         true,
     ));
     let ppss = Value::symbol("parse-partial-sexp");
+    // `funcall_general_untraced` roots `caller` only until that call returns.
+    // The next iteration builds `vec![ppss]` with gc_stress on, and a Rust
+    // local is not a root, so the collector frees the bytecode object before
+    // the next entry (the same class as the bare-context row below). Stress
+    // is still off, and both values belong to this context.
+    // SAFETY: both values are live allocations of this context, and no
+    // collection runs between their creation and these roots.
+    unsafe {
+        neovm_eval::test_support::authority::push_eval_temp_root_for_test(&mut ev, caller);
+        neovm_eval::test_support::authority::push_eval_temp_root_for_test(&mut ev, ppss);
+    }
     for _ in 0..6 {
         ev.eval_str("(goto-char (point-min))").unwrap();
         neovm_eval::test_support::authority::set_gc_stress_for_test(&mut ev, true); // stress GC only across the JIT call
