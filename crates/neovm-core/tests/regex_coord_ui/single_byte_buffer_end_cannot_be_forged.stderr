@@ -1,0 +1,11 @@
+error[E0423]: cannot initialize a tuple struct which contains private fields
+ --> tests/regex_coord_ui/single_byte_buffer_end_cannot_be_forged.rs:4:19
+  |
+4 |     let _forged = SingleByteBufferEnd(EmacsBytePos::new(10));
+  |                   ^^^^^^^^^^^^^^^^^^^
+  |
+note: constructor is not visible here due to private fields
+ --> $WORKSPACE/crates/neovm-edit/src/buffer/buffer_text.rs
+  |
+  | pub struct SingleByteBufferEnd(EmacsBytePos);
+  |                                ^^^^^^^^^^^^ private field

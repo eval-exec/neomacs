@@ -1,0 +1,5 @@
+error[E0432]: unresolved import `neovm_text::emacs_core::regex::MatchGroup`
+ --> tests/regex_coord_ui/no_base_erased_match_group.rs:1:48
+  |
+1 | use neovm_text::emacs_core::regex::{MatchData, MatchGroup};
+  |                                                ^^^^^^^^^^ no `MatchGroup` in `emacs_core::regex`

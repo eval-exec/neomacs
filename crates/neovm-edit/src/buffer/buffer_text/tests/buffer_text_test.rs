@@ -1584,3 +1584,47 @@ fn text_property_writes_convert_byte_ranges_through_the_anchored_cache() {
         "text-property writes scanned {scanned} bytes converting byte ranges to char ranges"
     );
 }
+
+#[test]
+fn single_byte_buffer_end_witness_respects_z_eq_z_byte_invariant() {
+    use crate::buffer::LispCharPos1;
+    use neovm_value::heap_types::LispString;
+
+    let ascii = BufferText::from_str("hello");
+    let witness = ascii
+        .single_byte_chars_end()
+        .expect("ASCII buffer satisfies Z == Z_BYTE");
+    assert_eq!(witness.byte_end(), EmacsBytePos::new(5));
+    assert_eq!(
+        witness.byte_to_char_pos(EmacsBytePos::new(2)),
+        CharPos0::new(2)
+    );
+    assert_eq!(
+        witness.byte_to_char_pos(EmacsBytePos::new(99)),
+        CharPos0::new(5)
+    );
+    assert_eq!(
+        witness.byte_to_lisp_char_pos(EmacsBytePos::new(2)),
+        LispCharPos1::from_one_based_usize(3)
+    );
+    assert_eq!(
+        witness.byte_to_lisp_char_pos(EmacsBytePos::new(99)),
+        LispCharPos1::from_one_based_usize(6)
+    );
+
+    let unibyte = BufferText::from_lisp_string(&LispString::from_unibyte(vec![0xff, b'a', 0x80]));
+    let unibyte_witness = unibyte
+        .single_byte_chars_end()
+        .expect("unibyte buffer satisfies Z == Z_BYTE");
+    assert_eq!(unibyte_witness.byte_end(), EmacsBytePos::new(3));
+    assert_eq!(
+        unibyte_witness.byte_to_char_pos(EmacsBytePos::new(1)),
+        CharPos0::new(1)
+    );
+
+    let multibyte = BufferText::from_str("aλb");
+    assert!(
+        multibyte.single_byte_chars_end().is_none(),
+        "multibyte buffer with Z != Z_BYTE must not mint SingleByteBufferEnd"
+    );
+}

@@ -2871,3 +2871,63 @@ fn re_search_backward_keeps_the_whole_multibyte_character_after_point() {
         );
     }
 }
+
+#[test]
+fn match_registers_group_range_maps_negative_sentinels_without_wrapping() {
+    crate::test_utils::init_test_tracing();
+    let mut regs = MatchRegisters::new(4);
+    regs.start[0] = 2;
+    regs.end[0] = 7;
+    // Group 1 remains (-1, -1) unset sentinel.
+    // Group 2 has a partial negative sentinel.
+    regs.start[2] = 3;
+    regs.end[2] = -1;
+    // Group 3 is empty at offset 0.
+    regs.start[3] = 0;
+    regs.end[3] = 0;
+
+    assert_eq!(regs.group_range(0), Some(SliceByteRange::new(2, 7)));
+    assert_eq!(regs.group_range(1), None);
+    assert_eq!(regs.group_range(2), None);
+    assert_eq!(regs.group_range(3), Some(SliceByteRange::new(0, 0)));
+    assert_eq!(regs.group_range(4), None);
+
+    let all: Vec<_> = regs.iter_groups().collect();
+    assert_eq!(
+        all,
+        vec![
+            Some(SliceByteRange::new(2, 7)),
+            None,
+            None,
+            Some(SliceByteRange::new(0, 0)),
+        ]
+    );
+}
+
+#[test]
+fn slice_byte_range_rebases_onto_buffer_origin_and_buffer_search_success_preserves_source() {
+    crate::test_utils::init_test_tracing();
+    let rel = SliceByteRange::new(3, 8);
+    let abs = rel.to_buffer_byte_range(EmacsBytePos::new(10));
+    assert_eq!(
+        abs,
+        EmacsByteRange::new(EmacsBytePos::new(13), EmacsBytePos::new(18))
+    );
+
+    let mut buf = literal_gap_test_buffer("αβgamma");
+    buf.goto_emacs_byte_pos(EmacsBytePos::new(0));
+    let success = super::re_search_forward(&buf, &LispString::from_utf8("gam"), None, false, false)
+        .expect("search succeeds")
+        .expect("match found");
+    let (buf_id, point, md) = success.into_parts();
+    assert_eq!(buf_id, buf.id());
+    assert_eq!(point, EmacsBytePos::new("αβgam".len()));
+    assert_eq!(md.source(), MatchDataSource::Buffer(buf.id()));
+    assert_eq!(
+        md.buffer_group(0),
+        Some(LispCharMatchRange::new(
+            LispMatchPosition::new(3),
+            LispMatchPosition::new(6),
+        ))
+    );
+}

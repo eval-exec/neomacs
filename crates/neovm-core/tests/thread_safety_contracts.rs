@@ -69,6 +69,7 @@ fn buffer_manager_view_compile_contracts() {
     trybuild_lock::with_cases(|cases| {
         cases.pass("tests/buffer_manager_view_pass/*.rs");
         cases.compile_fail("tests/buffer_manager_view_ui/*.rs");
+        cases.compile_fail("tests/regex_coord_ui/*.rs");
     });
 }
 
