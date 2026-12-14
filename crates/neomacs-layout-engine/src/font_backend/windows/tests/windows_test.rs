@@ -415,6 +415,98 @@ fn installed_cjk_faces_keep_gdi_cell_and_logfont_family() {
     );
 }
 
+/// `font-info` index 7 is `tmMaxCharWidth` and cell metrics must come from the
+/// same GDI-selected file that produces glyph advances and outlines.
+///
+/// Covers stock Windows 11 `Cascadia Mono` (which ships both in
+/// `C:\Windows\Fonts` and in Windows Terminal's `WindowsApps` package) as well
+/// as `SimSun`, `Microsoft YaHei`, `Courier New`, and user-installed `#433`
+/// faces when present. Never silently skips an installed face whose GDI
+/// TEXTMETRIC was refused.
+#[test]
+fn realized_and_opened_max_width_is_tm_max_char_width() {
+    use crate::font::metrics::FontMetricsService;
+    use crate::font::resolver::FontEntityQuery;
+    use neovm_core::emacs_core::eval::FontSpecSelection;
+
+    let backend = DirectWriteBackend::default();
+    let mut svc = FontMetricsService::new();
+    let mut saw_cascadia = false;
+    let mut saw_simsun = false;
+    for family in [
+        "Cascadia Mono",
+        "SimSun",
+        "Microsoft YaHei",
+        "Courier New",
+        "LXGW WenKai Mono GB",
+        "Maple Mono NF CN",
+    ] {
+        let Some(matched) = regular_face(&backend, family) else {
+            continue;
+        };
+        let tm = read_gdi_text_metric(&matched, 13.0).unwrap_or_else(|| {
+            panic!("{family} is installed but GDI TEXTMETRIC was refused");
+        });
+        let expected_cell = tm.cell(13);
+        let name = FontFamilyName::new(family).expect("family");
+        let query = FontEntityQuery::new(Some(name))
+            .with_selection(FontSpecSelection::OpenBySpec)
+            .with_weight(400)
+            .with_slant(FontSlant::Normal)
+            .with_width(FontWidth::Normal);
+        let opened = svc
+            .open_font_entity(&query, 13)
+            .unwrap_or_else(|| panic!("{family} font-info open"));
+        assert_eq!(opened.metrics, expected_cell, "{family} opened cell");
+        assert_eq!(
+            opened.resolved.identity.file_path, matched.identity.file_path,
+            "{family} opened identity must stay on the GDI-authoritative file"
+        );
+        let selected = svc
+            .select_font_for_char('A', family, 400, false, 13.0)
+            .unwrap_or_else(|| panic!("{family} realized face"));
+        assert_eq!(selected.metrics, expected_cell, "{family} realized cell");
+        assert_eq!(
+            selected.resolved.identity.file_path, matched.identity.file_path,
+            "{family} realized identity must stay on the GDI-authoritative file"
+        );
+        assert!(
+            backend.opened_font_has_char(&matched, 'A'),
+            "{family} GDI-authoritative face must cover 'A'"
+        );
+        let glyph_metrics = svc
+            .font_glyph_metrics_in_identity(&matched.identity, 13.0, &[u32::from('A')])
+            .unwrap_or_else(|err| panic!("{family} glyph metrics failed: {err}"));
+        assert!(
+            glyph_metrics
+                .first()
+                .and_then(|entry| entry.as_ref())
+                .is_some(),
+            "{family} GDI-authoritative face must measure 'A'"
+        );
+        if family == "Cascadia Mono" {
+            saw_cascadia = true;
+        }
+        if family == "SimSun" {
+            saw_simsun = true;
+        }
+        if tm.max_char_width > tm.ave_char_width {
+            assert_ne!(
+                selected.metrics.max_width, selected.metrics.average_width,
+                "{family} max-width collapsed onto the average"
+            );
+        }
+    }
+    assert!(
+        saw_cascadia,
+        "Cascadia Mono must be measured; skipping it would hide dual-file GDI refusal"
+    );
+    assert!(
+        saw_simsun,
+        "SimSun must be measured; skipping it would hide a refused TEXTMETRIC"
+    );
+}
+
 #[test]
 fn simsun_and_yahei_queries_keep_the_gdi_face_name() {
     let backend = DirectWriteBackend::default();
