@@ -438,6 +438,9 @@ impl From<FrontendArg> for Frontend {
 #[derive(Clone, Copy, Debug, ValueEnum)]
 enum NativeProfilerArg {
     Perf,
+    /// Deterministic per-function instruction counts through valgrind.
+    #[cfg(feature = "callgrind")]
+    Callgrind,
 }
 
 #[derive(Clone, Copy, Debug, ValueEnum)]
@@ -474,6 +477,8 @@ impl From<NativeProfilerArg> for NativeProfiler {
     fn from(profiler: NativeProfilerArg) -> Self {
         match profiler {
             NativeProfilerArg::Perf => Self::Perf,
+            #[cfg(feature = "callgrind")]
+            NativeProfilerArg::Callgrind => Self::Callgrind,
         }
     }
 }

@@ -1,103 +1,24 @@
-//! Native `perf record` / `perf report` capture and verdict evaluation.
+//! Native `perf record` / `perf report` capture and callgrind capture.
+//!
+//! The profiler is chosen by the typed [`NativeProfiler`]; the backend-specific
+//! names, wrapping and collection stay in the feature-gated `callgrind` module,
+//! while a run artifact becomes a verdict in `verdict`.
 
 use std::fs;
-use std::io::BufReader;
-use std::num::NonZeroU64;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
-use linux_perf_data::{PerfFileReader, PerfFileRecord, linux_perf_event_reader::RecordType};
-
 use crate::{
-    ArtifactFile, ArtifactKind, PerfCaptureConfiguration, ProfileRejection, ProfileReportStyle,
-    ProfileScope, ProfileVerdict, RunReport, RunVerdict, profile_gate::ProfileGate,
+    ArtifactFile, ArtifactKind, NativeProfiler, PerfCaptureConfiguration, ProfileReportStyle,
+    ProfileScope,
+    profile_gate::{GateBackend, ProfileGate},
 };
 
-use super::launcher::relative_artifact_path;
-
-pub(crate) fn profile_verdict(run: &RunReport) -> ProfileVerdict {
-    match &run.artifact.verdict {
-        RunVerdict::CorrectnessMismatch { .. } => ProfileVerdict::Rejected {
-            reason: ProfileRejection::CorrectnessMismatch,
-        },
-        RunVerdict::InfrastructureFailure { message } => ProfileVerdict::Rejected {
-            reason: ProfileRejection::InfrastructureFailure {
-                message: message.clone(),
-            },
-        },
-        RunVerdict::Valid { .. } => {
-            let Some(data) =
-                artifact_path_of_kind(&run.artifact.files, ArtifactKind::NativeProfileData)
-            else {
-                return ProfileVerdict::Rejected {
-                    reason: ProfileRejection::InfrastructureFailure {
-                        message: "profile run did not retain perf.data".to_string(),
-                    },
-                };
-            };
-            let Some(report) =
-                artifact_path_of_kind(&run.artifact.files, ArtifactKind::NativeProfileReport)
-            else {
-                return ProfileVerdict::Rejected {
-                    reason: ProfileRejection::InfrastructureFailure {
-                        message: "profile run did not retain its hotspot report".to_string(),
-                    },
-                };
-            };
-            let data_on_disk = run
-                .artifact_path
-                .parent()
-                .expect("run artifact has a parent directory")
-                .join(data);
-            match perf_data_sample_count(&data_on_disk) {
-                Ok(sample_count) => ProfileVerdict::Captured {
-                    perf_data_path: data.to_path_buf(),
-                    hotspot_report_path: report.to_path_buf(),
-                    sample_count,
-                },
-                Err(message) => ProfileVerdict::Rejected {
-                    reason: ProfileRejection::InfrastructureFailure { message },
-                },
-            }
-        }
-    }
-}
-
-fn artifact_path_of_kind(files: &[ArtifactFile], kind: ArtifactKind) -> Option<&Path> {
-    files
-        .iter()
-        .find(|file| file.kind == kind)
-        .map(|file| file.path.as_path())
-}
-
-pub(crate) fn perf_data_sample_count(path: &Path) -> Result<NonZeroU64, String> {
-    let file = fs::File::open(path)
-        .map_err(|error| format!("failed to open native profile {}: {error}", path.display()))?;
-    let PerfFileReader {
-        mut perf_file,
-        mut record_iter,
-    } = PerfFileReader::parse_file(BufReader::new(file))
-        .map_err(|error| format!("failed to parse native profile {}: {error}", path.display()))?;
-    let mut sample_count = 0_u64;
-    while let Some(record) = record_iter
-        .next_record(&mut perf_file)
-        .map_err(|error| format!("failed to read native profile {}: {error}", path.display()))?
-    {
-        if matches!(
-            record,
-            PerfFileRecord::EventRecord { record, .. } if record.record_type == RecordType::SAMPLE
-        ) {
-            sample_count = sample_count
-                .checked_add(1)
-                .ok_or_else(|| "native profile sample count overflowed u64".to_string())?;
-        }
-    }
-    NonZeroU64::new(sample_count)
-        .ok_or_else(|| format!("native profile {} contained no samples", path.display()))
-}
+use super::{callgrind, launcher::relative_artifact_path, verdict};
 
 pub(crate) struct PerfCapture {
+    profiler: NativeProfiler,
     configuration: PerfCaptureConfiguration,
     data: PathBuf,
     report: PathBuf,
@@ -110,14 +31,24 @@ pub(crate) struct PerfCapture {
 impl PerfCapture {
     pub(crate) fn new(
         directory: &Path,
+        profiler: NativeProfiler,
         configuration: PerfCaptureConfiguration,
         scope: ProfileScope,
         timeout: Duration,
     ) -> Self {
+        let (data, report) = if profiler.is_callgrind() {
+            callgrind::data_and_report(directory)
+        } else {
+            (
+                directory.join("perf.data"),
+                directory.join("perf-report.txt"),
+            )
+        };
         Self {
+            profiler,
             configuration,
-            data: directory.join("perf.data"),
-            report: directory.join("perf-report.txt"),
+            data,
+            report,
             scope,
             report_style: ProfileReportStyle::default(),
             timeout,
@@ -136,12 +67,52 @@ impl PerfCapture {
         route: crate::CaptureRoute,
     ) -> Result<Command, String> {
         if self.scope == ProfileScope::EditLoop {
-            self.gate = Some(ProfileGate::start(
+            let backend = if self.profiler.is_callgrind() {
+                #[cfg(feature = "callgrind")]
+                {
+                    let directory = self
+                        .data
+                        .parent()
+                        .expect("profile data has a parent directory")
+                        .to_path_buf();
+                    let (user, host) = callgrind::client_vgdb_identity(&command);
+                    GateBackend::Callgrind {
+                        vgdb_prefix: callgrind::vgdb_prefix(&directory),
+                        user,
+                        host,
+                    }
+                }
+                #[cfg(not(feature = "callgrind"))]
+                {
+                    return Err(
+                        "callgrind profiling is not compiled in; rebuild neomacs-perf with --features callgrind"
+                            .to_string(),
+                    );
+                }
+            } else {
+                GateBackend::Perf
+            };
+            self.gate = Some(ProfileGate::start_with(
                 self.data
                     .parent()
                     .expect("profile data has a parent directory"),
                 self.timeout,
+                backend,
             )?);
+        }
+        if self.profiler.is_callgrind() {
+            if let crate::CaptureRoute::Adapter(prefix) = route {
+                return Err(format!(
+                    "callgrind profiling cannot wrap the {prefix} adapter: the adapter would stay outside valgrind; use the batch frontend"
+                ));
+            }
+            let mut profiled = callgrind::wrap(
+                command,
+                &self.data,
+                self.scope == ProfileScope::WholeProcess,
+            );
+            self.configure_gate_environment(&mut profiled, None);
+            return Ok(profiled);
         }
         if let crate::CaptureRoute::Adapter(prefix) = route {
             command.env(format!("{prefix}_PERF_RECORD"), &self.data);
@@ -215,6 +186,9 @@ impl PerfCapture {
     }
 
     pub(super) fn collect(&self) -> Result<Vec<ArtifactFile>, ProfileCaptureError> {
+        if self.profiler.is_callgrind() {
+            return callgrind::collect(&self.data, &self.report);
+        }
         if !self.data.is_file() {
             return Err(ProfileCaptureError {
                 message: format!(
@@ -259,7 +233,7 @@ impl PerfCapture {
                 files,
             });
         }
-        perf_data_sample_count(&self.data).map_err(|message| ProfileCaptureError {
+        verdict::perf_data_sample_count(&self.data).map_err(|message| ProfileCaptureError {
             message,
             files: files.clone(),
         })?;

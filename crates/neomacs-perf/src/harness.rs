@@ -31,10 +31,17 @@ mod passthrough;
 mod provenance;
 pub(crate) mod scenarios;
 
+#[cfg(feature = "callgrind")]
+mod callgrind;
+#[cfg(not(feature = "callgrind"))]
+#[path = "harness/callgrind_off.rs"]
+mod callgrind;
+mod verdict;
+
 #[cfg(test)]
-pub(crate) use capture::{PerfCapture, perf_data_sample_count, profile_verdict};
+pub(crate) use capture::PerfCapture;
 #[cfg(not(test))]
-use capture::{PerfCapture, profile_verdict};
+use capture::PerfCapture;
 #[cfg(test)]
 use dispatch::ScenarioResult;
 use dispatch::{
@@ -64,6 +71,9 @@ pub(crate) use provenance::{
 };
 #[cfg(test)]
 pub(crate) use provenance::{validate_harness_build, validate_harness_revision};
+#[cfg(test)]
+pub(crate) use verdict::perf_data_sample_count;
+pub(crate) use verdict::profile_verdict;
 
 pub(crate) const ARTIFACT_SCHEMA_VERSION: u32 = 6;
 const SCENARIO_RESULT_SCHEMA_VERSION: u32 = 1;
@@ -398,6 +408,7 @@ impl PerfHarness {
         } else {
             let mut capture = PerfCapture::new(
                 &context.directory,
+                request.profiler,
                 request.configuration,
                 request.scope,
                 request.timeout,
@@ -415,7 +426,7 @@ impl PerfHarness {
         forced_rejection: Option<ProfileRejection>,
     ) -> Result<ProfileReport, PerfError> {
         let verdict = forced_rejection.map_or_else(
-            || profile_verdict(&run),
+            || profile_verdict(&run, request.profiler),
             |reason| ProfileVerdict::Rejected { reason },
         );
         let artifact = ProfileArtifact {

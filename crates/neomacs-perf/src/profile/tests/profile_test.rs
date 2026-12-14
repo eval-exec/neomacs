@@ -54,7 +54,7 @@ fn captured_profile_artifact_links_raw_data_report_and_scenario_run_without_timi
         serde_json::from_str(&json).expect("deserialize profile artifact");
 
     assert_eq!(decoded, artifact);
-    assert_eq!(decoded.schema_version, 5);
+    assert_eq!(decoded.schema_version, 6);
     assert!(json.contains(r##""event": "user-cpu-clock""##));
     assert!(json.contains(r##""scope": "edit-loop""##));
     assert!(json.contains(r##""report_style": "self-time""##));
@@ -89,6 +89,10 @@ fn captured_profile_artifact_links_raw_data_report_and_scenario_run_without_timi
 
 #[cfg(target_os = "linux")]
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn edit_loop_gate_forwards_only_acknowledged_enable_disable_sequence() {
     let scratch = tempfile::Builder::new()
         .prefix("neomacs-perf-gate-sequence-")
@@ -147,6 +151,10 @@ fn edit_loop_gate_forwards_only_acknowledged_enable_disable_sequence() {
 
 #[cfg(target_os = "linux")]
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn edit_loop_gate_rejects_a_command_after_disable() {
     let scratch = tempfile::Builder::new()
         .prefix("neomacs-perf-gate-after-disable-")
@@ -286,6 +294,10 @@ fn edit_loop_gate_rejects_missing_perf_acknowledgement() {
 
 #[cfg(target_os = "linux")]
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn edit_loop_gate_rejects_disconnect_before_disable() {
     let scratch = tempfile::Builder::new()
         .prefix("neomacs-perf-gate-incomplete-sequence-")
@@ -329,6 +341,10 @@ fn edit_loop_gate_rejects_disconnect_before_disable() {
 }
 
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn malformed_perf_data_is_rejected_by_the_binary_parser() {
     let scratch = tempfile::Builder::new()
         .prefix("neomacs-perf-malformed-data-")
@@ -426,7 +442,7 @@ fn every_gate_protocol_failure_maps_to_a_rejected_profile() {
         };
 
         assert_eq!(
-            profile_verdict(&run),
+            profile_verdict(&run, NativeProfiler::Perf),
             ProfileVerdict::Rejected {
                 reason: ProfileRejection::InfrastructureFailure {
                     message: message.to_string(),
@@ -453,6 +469,7 @@ fn batch_capture_distinguishes_edit_loop_from_whole_process_scope() {
         .expect("create workspace-local profile command directory");
     let mut edit_loop = PerfCapture::new(
         scratch.path(),
+        NativeProfiler::Perf,
         PerfCaptureConfiguration::standard(),
         ProfileScope::EditLoop,
         Duration::from_secs(2),
@@ -484,6 +501,7 @@ fn batch_capture_distinguishes_edit_loop_from_whole_process_scope() {
     fs::create_dir(&whole_directory).expect("create whole-process profile directory");
     let mut whole_process = PerfCapture::new(
         &whole_directory,
+        NativeProfiler::Perf,
         PerfCaptureConfiguration::standard(),
         ProfileScope::WholeProcess,
         Duration::from_secs(2),
@@ -520,6 +538,7 @@ fn gui_capture_profiles_only_the_app_in_the_harness_owned_session() {
         .expect("create workspace-local profile scratch directory");
     let mut capture = PerfCapture::new(
         scratch.path(),
+        NativeProfiler::Perf,
         PerfCaptureConfiguration::standard(),
         ProfileScope::EditLoop,
         Duration::from_secs(2),
@@ -570,6 +589,7 @@ fn tui_capture_profiles_only_the_app_inside_the_private_pty() {
         .expect("create workspace-local profile scratch directory");
     let mut capture = PerfCapture::new(
         scratch.path(),
+        NativeProfiler::Perf,
         PerfCaptureConfiguration::standard(),
         ProfileScope::EditLoop,
         Duration::from_secs(2),
@@ -653,6 +673,7 @@ fn gui_instruction_capture_keeps_edit_loop_gate_and_exact_record_options() {
         .unwrap();
     let mut capture = PerfCapture::new(
         scratch.path(),
+        NativeProfiler::Perf,
         instruction_lbr_configuration(),
         ProfileScope::EditLoop,
         Duration::from_secs(2),
@@ -702,6 +723,7 @@ fn tui_adapter_clears_the_opposite_inherited_sampling_rate() {
     ] {
         let mut capture = PerfCapture::new(
             scratch.path(),
+            NativeProfiler::Perf,
             configuration,
             ProfileScope::WholeProcess,
             Duration::from_secs(2),
@@ -719,6 +741,10 @@ fn tui_adapter_clears_the_opposite_inherited_sampling_rate() {
 
 #[cfg(target_os = "linux")]
 #[test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "test stimulus: this run-owned path is created, replaced, or moved so the test can observe the filesystem event; it is not a published artifact."
+)]
 fn pty_runner_uses_period_recording_without_a_frequency_argument() {
     use std::os::unix::fs::PermissionsExt;
     let scratch = tempfile::Builder::new()
@@ -776,6 +802,7 @@ fn failed_profile_can_cancel_an_edit_loop_gate_before_any_editor_connects() {
         .unwrap();
     let mut capture = PerfCapture::new(
         scratch.path(),
+        NativeProfiler::Perf,
         instruction_lbr_configuration(),
         ProfileScope::EditLoop,
         Duration::from_secs(300),

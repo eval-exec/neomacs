@@ -15,6 +15,10 @@ default = ["native-video"]
 # = false) to stay buildable on GStreamer-free hosts such as the
 # startup-without-GStreamer CI lane.
 native-video = ["dep:gstreamer", "dep:gstreamer-pbutils"]
+# Deterministic per-function instruction counts through valgrind. Off by
+# default: default builds carry no valgrind integration and the mode is only
+# reachable when the harness is built with this feature.
+callgrind = []
 
 [dependencies]
 neomacs-atomic-publish.workspace = true
