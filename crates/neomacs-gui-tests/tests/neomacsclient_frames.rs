@@ -1997,6 +1997,85 @@ fn late_wayland_daemon_rejects_stale_socket_and_mismatched_display_and_exits_cle
     );
 }
 
+#[test]
+// Prerequisites: fresh-built editor/client, Weston and Vulkan.
+//
+// A GNU daemon's initial frame stays on `initial_terminal`: `x_term_init`
+// creates a separate terminal for the display, so deleting the last graphical
+// frame leaves the initial frame with no window system and both terminals
+// live. A connection opened after startup must not take over the initial
+// frame's terminal.
+fn late_connection_leaves_the_initial_frame_on_its_own_terminal() {
+    const NAME: &str = "wayland-initial";
+    let artifacts = identity_artifacts("late-wayland-initial-terminal");
+    let isolation = neomacs_test_env::TestScratchDir::bounded("gui-late-initial-").unwrap();
+    let no_display = DisplaySession::current_desktop();
+    let mut fixture = Fixture::spawn(
+        &no_display,
+        isolation.path(),
+        artifacts.clone(),
+        vec![("WAYLAND_DISPLAY".to_owned(), NAME.to_owned())],
+        DisplaySelection::FromEnvironment,
+        None,
+        &[],
+    );
+    fixture.wait_for_socket();
+    fixture.assert_boot_identity();
+    assert_eq!(
+        fixture.evaluate(
+            "(progn (setq neomacsclient-test-initial-frame (selected-frame)) \
+                    (list (length (terminal-list)) \
+                          (terminal-name (frame-terminal neomacsclient-test-initial-frame))))"
+        ),
+        "(1 \"initial_terminal\")"
+    );
+    let weston = DisplayHarness::for_backend(GuiBackend::LinuxWayland)
+        .start_session(artifacts.join("wayland"))
+        .expect("start owned Wayland display");
+    let (_, weston_socket) = named_wayland_environment(&weston);
+    std::os::unix::fs::symlink(&weston_socket, fixture.runtime.join(NAME))
+        .expect("publish the compositor at the daemon's WAYLAND_DISPLAY");
+
+    assert_eq!(
+        fixture.evaluate(
+            "(progn (setq neomacsclient-test-frame \
+                      (make-frame '((visibility . t) (window-system . neo)))) t)"
+        ),
+        "t"
+    );
+    fixture.wait_for("visible late GUI frame", |fixture| {
+        fixture.evaluate(FIND_VISIBLE_GUI) == "t"
+    });
+    assert_eq!(
+        fixture.evaluate(
+            "(list (length (terminal-list)) \
+                   (terminal-name (frame-terminal neomacsclient-test-initial-frame)) \
+                   (eq (frame-terminal neomacsclient-test-initial-frame) \
+                       (frame-terminal neomacsclient-test-frame)))"
+        ),
+        "(2 \"initial_terminal\" nil)",
+        "the late connection must open a terminal of its own; artifacts: {}",
+        fixture.artifacts.display()
+    );
+
+    fixture.evaluate("(delete-frame neomacsclient-test-frame t)");
+    fixture.wait_for("late GUI frame deletion", |fixture| {
+        fixture.evaluate("(length (frame-list))") == "1"
+    });
+    assert_eq!(
+        fixture.evaluate(
+            "(list (window-system neomacsclient-test-initial-frame) \
+                   (length (terminal-list)) \
+                   (eq (selected-frame) neomacsclient-test-initial-frame) \
+                   (terminal-name (frame-terminal neomacsclient-test-initial-frame)))"
+        ),
+        "(nil 2 t \"initial_terminal\")",
+        "deleting the last late GUI frame must leave the initial frame on its own \
+         terminal; artifacts: {}",
+        fixture.artifacts.display()
+    );
+}
+
 /// Count the clients connected to a Wayland socket by its path. The kernel
 /// lists every connection the compositor accepted under the path its listening
 /// socket is bound to, in state 03 (connected); the listener itself is 01.
