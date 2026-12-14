@@ -1150,6 +1150,7 @@ fn sync_live_frame_font_state_rooted(
         ResizePolicy::PreserveAllocation => super::window_cmds::frame_text_height_pixels(frame),
     };
     let sent_deadline = super::frame::sent_resize_deadline(eval)?;
+    let decision_native = super::frame::resize_decision_native(eval.frame_manager(), frame_id)?;
     eval.sync_pending_resize_events();
     if let Err(err) = super::window_cmds::with_frame_resize_host(eval, |frames, buffers, host| {
         super::frame::request_live_gui_frame_resize_and_keep_pending(
@@ -1163,6 +1164,7 @@ fn sync_live_frame_font_state_rooted(
             // `frame_inhibit_resize` already supplied the per-axis policy.
             super::frame::AdjustFrameInhibit::ResizePolicy,
             super::frame::FrameResizeInhibition::from_policies(horizontal, vertical),
+            decision_native,
             sent_deadline,
         )
     }) {

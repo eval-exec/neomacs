@@ -1094,6 +1094,7 @@ pub fn builtin_set_frame_height(
                 .max(1.0) as i64;
             let include_tool_bar = explicit_outer_includes_tool_bar(ctx, fid)?;
             let sent_deadline = sent_resize_deadline(ctx)?;
+            let decision_native = resize_decision_native(ctx.frame_manager(), fid)?;
             ctx.sync_pending_resize_events();
             super::window_cmds::with_frame_resize_host(ctx, |frames, buffers, host| {
                 request_live_gui_frame_resize_and_keep_pending(
@@ -1115,6 +1116,7 @@ pub fn builtin_set_frame_height(
                     include_tool_bar,
                     AdjustFrameInhibit::IfNativeSizeChanges,
                     FrameResizeInhibition::NONE,
+                    decision_native,
                     sent_deadline,
                 )
             })?;
@@ -1248,6 +1250,7 @@ pub fn builtin_set_frame_width(
     if uses_window_system_pixels {
         if ctx.has_frame_host_route() && !pretend {
             let sent_deadline = sent_resize_deadline(ctx)?;
+            let decision_native = resize_decision_native(ctx.frame_manager(), fid)?;
             ctx.sync_pending_resize_events();
             super::window_cmds::with_frame_resize_host(ctx, |frames, buffers, host| {
                 request_live_gui_frame_resize_and_keep_pending(
@@ -1259,6 +1262,7 @@ pub fn builtin_set_frame_width(
                     true,
                     AdjustFrameInhibit::IfNativeSizeChanges,
                     FrameResizeInhibition::NONE,
+                    decision_native,
                     sent_deadline,
                 )
             })?;
@@ -1460,6 +1464,7 @@ pub fn builtin_set_frame_size(
         if ctx.has_frame_host_route() {
             let include_tool_bar = explicit_outer_includes_tool_bar(ctx, fid)?;
             let sent_deadline = sent_resize_deadline(ctx)?;
+            let decision_native = resize_decision_native(ctx.frame_manager(), fid)?;
             ctx.sync_pending_resize_events();
             super::window_cmds::with_frame_resize_host(ctx, |frames, buffers, host| {
                 request_live_gui_frame_resize_and_keep_pending(
@@ -1481,6 +1486,7 @@ pub fn builtin_set_frame_size(
                     include_tool_bar,
                     AdjustFrameInhibit::IfNativeSizeChanges,
                     FrameResizeInhibition::NONE,
+                    decision_native,
                     sent_deadline,
                 )
             })?;
@@ -3560,6 +3566,7 @@ fn modify_frame_parameters_rooted(
             true
         };
         let sent_deadline = sent_resize_deadline(eval)?;
+        let decision_native = resize_decision_native(eval.frame_manager(), fid)?;
         eval.sync_pending_resize_events();
         super::window_cmds::with_frame_resize_host(eval, |frames, buffers, host| {
             request_live_gui_frame_resize_and_keep_pending(
@@ -3571,6 +3578,7 @@ fn modify_frame_parameters_rooted(
                 include_tool_bar,
                 target.adjust_frame_inhibit(),
                 target.inhibition(),
+                decision_native,
                 sent_deadline,
             )
         })?;
@@ -3626,6 +3634,7 @@ fn modify_frame_parameters_rooted(
             let include_tool_bar = explicit_outer_includes_tool_bar(eval, fid)?;
             if eval.has_frame_host_route() {
                 let sent_deadline = sent_resize_deadline(eval)?;
+                let decision_native = resize_decision_native(eval.frame_manager(), fid)?;
                 eval.sync_pending_resize_events();
                 super::window_cmds::with_frame_resize_host(eval, |frames, buffers, host| {
                     request_live_gui_frame_resize_and_keep_pending(
@@ -3637,6 +3646,7 @@ fn modify_frame_parameters_rooted(
                         include_tool_bar,
                         AdjustFrameInhibit::IfNativeSizeChanges,
                         FrameResizeInhibition::NONE,
+                        decision_native,
                         sent_deadline,
                     )
                 })?;
@@ -4175,6 +4185,30 @@ pub(crate) fn set_top_level_non_window_pixelwise_totals(
 /// applies the policy and reports the inhibited axes); 5 never calls the
 /// hook. INHIBIT 0 (`Fx_create_frame`'s initial size) has no caller of this
 /// helper.
+/// The native frame size GNU compares a new size against: `FRAME_PIXEL_WIDTH`
+/// / `FRAME_PIXEL_HEIGHT` at the `adjust_frame_size` call (`src/frame.c:936-939`),
+/// captured before this port drains a queued ConfigureNotify. Draining first
+/// would make a fresh request look like a same-size one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ResizeDecisionNative {
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+}
+
+/// Capture the native size the resize decision must use.
+pub(crate) fn resize_decision_native(
+    frames: &FrameManager,
+    fid: FrameId,
+) -> Result<ResizeDecisionNative, Flow> {
+    let frame = frames
+        .get(fid)
+        .ok_or_else(|| signal("error", vec![Value::string("Frame not found")]))?;
+    Ok(ResizeDecisionNative {
+        width: frame.width,
+        height: frame.height,
+    })
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum AdjustFrameInhibit {
     /// GNU 1: call the hook only when the native frame size changes.
@@ -4250,6 +4284,7 @@ pub(crate) fn request_live_gui_frame_resize_and_keep_pending(
     include_tool_bar: bool,
     inhibit: AdjustFrameInhibit,
     inhibition: FrameResizeInhibition,
+    decision_native: ResizeDecisionNative,
     sent_deadline: crate::window::SentResizeDeadline,
 ) -> Result<(), Flow> {
     let (text_width_px, text_height_px) = request.text_pixels(frames, fid)?;
@@ -4294,13 +4329,13 @@ pub(crate) fn request_live_gui_frame_resize_and_keep_pending(
     // 3..=5 therefore skip an unchanged native size; INHIBIT 2 (the external
     // menu and tool bars) still calls the hook so the toolkit re-lays out the
     // bar even when the native size it preserves does not change.
-    let (width_changed, height_changed) = match frames.get(fid) {
-        Some(frame) => (
-            total_width_px != frame.width,
-            total_height_px != frame.height,
-        ),
-        None => return Err(signal("error", vec![Value::string("Frame not found")])),
-    };
+    if frames.get(fid).is_none() {
+        return Err(signal("error", vec![Value::string("Frame not found")]));
+    }
+    let (width_changed, height_changed) = (
+        total_width_px != decision_native.width,
+        total_height_px != decision_native.height,
+    );
     let calls_on_unchanged = inhibit.calls_on_unchanged();
     let width_calls =
         inhibition.horizontal == AxisInhibition::Allowed && (width_changed || calls_on_unchanged);
