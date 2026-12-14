@@ -54,40 +54,56 @@ impl DisplayHost for VmRecordingDisplayHost {
 }
 
 #[test]
-fn vm_frame_native_metrics_sync_pending_resize_events() {
+fn vm_frame_native_metrics_read_committed_geometry_until_an_event_point_adopts() {
     crate::test_utils::init_test_tracing();
-    let result = vm_eval_with_init_str(
-        r#"(list (frame-native-width) (frame-native-height))"#,
-        |eval| {
-            let scratch = eval.buffer_manager_mut().create_buffer("*scratch*");
-            eval.buffer_manager_mut().set_current(scratch);
-            let fid = eval
+    let mut eval = crate::test_utils::new_context();
+    {
+        let scratch = eval.buffer_manager_mut().create_buffer("*scratch*");
+        eval.buffer_manager_mut().set_current(scratch);
+        let fid = eval
+            .frame_manager_mut()
+            .create_frame("vm-frame", 960, 640, scratch);
+        assert!(eval.frame_manager_mut().select_frame(fid), "selected frame");
+        {
+            let frame = eval
                 .frame_manager_mut()
-                .create_frame("vm-frame", 960, 640, scratch);
-            assert!(eval.frame_manager_mut().select_frame(fid), "selected frame");
-            {
-                let frame = eval
-                    .frame_manager_mut()
-                    .get_mut(fid)
-                    .expect("frame should exist");
-                frame.width = 960;
-                frame.height = 640;
-                frame.install_backend_less_gui_kind(WindowSystemKind::X);
-            }
+                .get_mut(fid)
+                .expect("frame should exist");
+            frame.width = 960;
+            frame.height = 640;
+            frame.install_backend_less_gui_kind(WindowSystemKind::X);
+        }
 
-            let tx = crate::emacs_core::host_input::HostInputPublisher::install(eval);
+        let tx = crate::emacs_core::host_input::HostInputPublisher::install(&mut eval);
 
-            tx.send(crate::emacs_core::eval::keyboard::InputEvent::Resize {
-                width: 1400,
-                height: 1600,
-                scale_factor: 1.0,
-                emacs_frame_id: 0,
-            })
-            .expect("queue resize");
-        },
+        tx.send(crate::emacs_core::eval::keyboard::InputEvent::Resize {
+            width: 1400,
+            height: 1600,
+            scale_factor: 1.0,
+            emacs_frame_id: 0,
+        })
+        .expect("queue resize");
+    }
+    // GNU geometry readers are pure field readers (src/frame.c:4381-4395):
+    // the queued ConfigureNotify is not adopted by a query.
+    let before = eval
+        .eval_str("(list (frame-native-width) (frame-native-height))")
+        .expect("reader before the event point");
+    assert_eq!(
+        neovm_value::value::list_to_vec(&before).expect("before list"),
+        vec![Value::fixnum(960), Value::fixnum(640)]
     );
-
-    assert_eq!(result, "OK (1400 1600)");
+    // The input-service wait boundary (GNU `gobble_input` from
+    // `wait_reading_process_output`, src/keyboard.c:8072) adopts the queued
+    // ConfigureNotify.
+    let _ = eval.wait_for_pending_resize_events(std::time::Duration::ZERO);
+    let after = eval
+        .eval_str("(list (frame-native-width) (frame-native-height))")
+        .expect("reader after the event point");
+    assert_eq!(
+        neovm_value::value::list_to_vec(&after).expect("after list"),
+        vec![Value::fixnum(1400), Value::fixnum(1600)]
+    );
 }
 
 #[test]

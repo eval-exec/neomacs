@@ -2789,13 +2789,43 @@ fn stamp_tty_input_target_in_frames(
     }
 }
 
+/// The outcome of one event-point read of the host's ConfigureNotify-class
+/// input: the events GNU processes inside `XTread_socket`
+/// (`src/xterm.c:21342, 21577-21590`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum HostConfigureAdoption {
+    /// Nothing was adopted.
+    None,
+    /// A request completion or geometry observation was applied without
+    /// changing committed frame bounds.
+    Observed,
+    /// A native geometry observation moved a frame's committed bounds.
+    GeometryChanged,
+    /// Only the opening frame adopted the primary window size; no
+    /// ConfigureNotify-class observation was applied.
+    OpeningAdopted,
+}
+
+impl HostConfigureAdoption {
+    /// Whether a ConfigureNotify-class observation or request completion was
+    /// applied.
+    pub(crate) fn observed(self) -> bool {
+        matches!(self, Self::Observed | Self::GeometryChanged)
+    }
+
+    /// Whether committed frame bounds changed.
+    pub(crate) fn changes_geometry(self) -> bool {
+        matches!(self, Self::GeometryChanged | Self::OpeningAdopted)
+    }
+}
+
 fn sync_pending_resize_events_in_keyboard_runtime(
     frames: &mut crate::emacs_core::eval::data::window_state::FrameManager,
     buffers: &neovm_edit::buffer::BufferManager,
     input_rx: Option<crossbeam_channel::Receiver<InputEvent>>,
     keyboard: &mut KeyboardRuntime,
     publications: &mut Vec<neovm_value::display_vocab::FrameId>,
-) -> (bool, bool) {
+) -> HostConfigureAdoption {
     let mut applied_resize = false;
     let mut size_changed = false;
     let pending_input_events = &mut keyboard.pending_input_events;
@@ -2884,7 +2914,13 @@ fn sync_pending_resize_events_in_keyboard_runtime(
         }
     }
 
-    (applied_resize, size_changed)
+    if size_changed {
+        HostConfigureAdoption::GeometryChanged
+    } else if applied_resize {
+        HostConfigureAdoption::Observed
+    } else {
+        HostConfigureAdoption::None
+    }
 }
 
 fn apply_opening_gui_frame_size_in_keyboard_runtime(
@@ -4174,19 +4210,159 @@ impl crate::emacs_core::eval::Context {
         Ok(())
     }
 
-    #[doc(hidden)]
-    pub fn sync_pending_resize_events(&mut self) -> bool {
-        self.sync_pending_resize_events_inner().0
+    /// GNU `XTread_socket`'s ConfigureNotify handling (`src/xterm.c:21342,
+    /// 21577-21590`): adopt the host's queued frame-geometry observations.
+    ///
+    /// Crate-private on purpose. Geometry readers (`frame-native-*`,
+    /// `frame-text-*`, `frame-total-*`, `window-text-*`) and
+    /// `adjust_frame_size`'s hook decision must never call this; only the GNU
+    /// event points do: the resize wait (`await_dispatched_resize_ack`), the
+    /// input wait/read boundary
+    /// (`service_wait_request_special_input_events*` and the `read_char` wait
+    /// loops), redisplay's pass boundary (the `unblock_input` model) and frame
+    /// realization.
+    pub(crate) fn read_host_configure_observations(&mut self) -> HostConfigureAdoption {
+        if self.command_loop.keyboard.pending_input_events.is_empty()
+            && !self.has_host_input()
+            && self.local_display_host_ref().is_none()
+        {
+            return HostConfigureAdoption::None;
+        }
+        // Per-call Rust IDs only, owned through exclusive &mut Context.
+        // Do NOT service `NativeMenuBarRefreshRequest` here: callers include
+        // redisplay and wait points, where running `activate-menubar-hook` /
+        // `menu-bar-update-hook` would re-enter Lisp. Refreshes are serviced
+        // only at genuine wait points (`read_char` and
+        // `service_wait_request_special_input`, which covers
+        // `wait_for_resize_ack_until` / `set-frame-size`).
+        let mut publications = Vec::new();
+        let host_input = self.host_input_receiver();
+        let channel = sync_pending_resize_events_in_keyboard_runtime(
+            &mut self.frames,
+            &self.edit.buffers,
+            host_input,
+            &mut self.command_loop.keyboard,
+            &mut publications,
+        );
+        let opening_adopted = if let Some(frame) = self.sync_opening_gui_frame_size_from_host() {
+            publications.push(frame);
+            true
+        } else {
+            false
+        };
+        for frame in publications {
+            super::redisplay_hooks::adjust_gui_glyph_matrices(self, frame, false);
+            self.gnu_mark_frame_redisplay(frame);
+            self.gnu_mark_frame_window_change(frame);
+        }
+        if channel.observed() {
+            // Same reason as `apply_resize_input_event`: the legacy policy
+            // has no publication queue, and a child's geometry is not part
+            // of the parent's redisplay signature.
+            self.invalidate_redisplay();
+        }
+        match (channel, opening_adopted) {
+            (HostConfigureAdoption::None, true) => HostConfigureAdoption::OpeningAdopted,
+            (HostConfigureAdoption::None, false) => HostConfigureAdoption::None,
+            (_, true) => HostConfigureAdoption::GeometryChanged,
+            (channel, false) => channel,
+        }
     }
 
-    /// Like [`Self::sync_pending_resize_events`], but reports `true` only when
-    /// a drained resize actually changed a frame's bounds (GNU
-    /// `do_pending_window_change` at `src/xdisp.c:18170` only raises
-    /// `windows_or_buffers_changed` when dimensions change, never on a
-    /// completion ACK or a no-op resize notification).
+    /// GNU `x_wait_for_event (f, ConfigureNotify)` (`src/xterm.c:28432-28476`)
+    /// for the request one `set_window_size_hook` call dispatched.
+    ///
+    /// Reads host ConfigureNotify observations at the wait event point and
+    /// retires `request_id` only on its own evidence (its tagged completion or
+    /// a native allocation matching the request) or when `deadline` elapses.
+    /// A request whose hook was skipped never reaches this method, so an
+    /// inhibited `adjust_frame_size` never waits on or refreshes an older
+    /// pending request.
     #[doc(hidden)]
-    pub(super) fn sync_pending_resize_events_for_redisplay(&mut self) -> bool {
-        self.sync_pending_resize_events_inner().1
+    pub fn await_dispatched_resize_ack(
+        &mut self,
+        fid: neovm_value::display_vocab::FrameId,
+        request_id: neovm_value::display_vocab::GuiResizeRequestId,
+        deadline: std::time::Instant,
+    ) {
+        use crate::emacs_core::eval::data::window_state::{
+            GuiResizeDelivery, PendingGuiResize, SentResizeDeadline,
+        };
+        if let Some(frame) = self.frames.get_mut(fid)
+            && let Some(pending) = frame.pending_gui_resize
+            && pending.request_id == request_id
+            && matches!(pending.delivery, GuiResizeDelivery::Sent { .. })
+        {
+            frame.pending_gui_resize =
+                Some(pending.with_sent_deadline(SentResizeDeadline::Until(deadline)));
+        }
+        let mut timed_out = false;
+        loop {
+            let _ = self.read_host_configure_observations();
+            let still_sent = self.frames.get(fid).is_some_and(|frame| {
+                matches!(
+                    frame.active_pending_gui_resize(),
+                    Some(PendingGuiResize {
+                        request_id: pending_id,
+                        delivery: GuiResizeDelivery::Sent { .. },
+                        ..
+                    }) if pending_id == request_id
+                )
+            });
+            if !still_sent {
+                break;
+            }
+            let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+            if remaining.is_zero() {
+                timed_out = true;
+                break;
+            }
+            let _ = crate::emacs_core::eval::hooks_proof::wait::wait_for_resize_ack_until(
+                self,
+                std::time::Instant::now() + remaining,
+            );
+        }
+        let _ = self.read_host_configure_observations();
+        if let Some(frame) = self.frames.get_mut(fid) {
+            if timed_out {
+                frame.pending_gui_resize = frame
+                    .pending_gui_resize
+                    .and_then(|pending| pending.after_request_completion(request_id));
+            } else if frame
+                .pending_gui_resize
+                .is_some_and(PendingGuiResize::is_expired)
+            {
+                frame.pending_gui_resize = None;
+            }
+        }
+    }
+
+    /// Service the host input boundary, adopting queued ConfigureNotify
+    /// observations, and wait up to `timeout` for special input activity
+    /// (GNU `wait_reading_process_output` with the X connection readable).
+    #[doc(hidden)]
+    pub fn wait_for_pending_resize_events(&mut self, timeout: Duration) -> bool {
+        let _ = self.read_host_configure_observations();
+        let resize_acknowledged = if timeout.is_zero() {
+            false
+        } else {
+            crate::emacs_core::eval::hooks_proof::wait::wait_for_resize_ack_until(
+                self,
+                Instant::now() + timeout,
+            )
+            .unwrap_or(false)
+        };
+        let _ = self.read_host_configure_observations();
+        resize_acknowledged
+    }
+
+    /// GNU frame realization reads pending X events while mapping the new
+    /// window (`x_wait_for_event (f, MapNotify)`, `src/xterm.c:29353`):
+    /// adopt queued ConfigureNotify observations before a new frame inherits
+    /// geometry from existing frames.
+    #[doc(hidden)]
+    pub fn read_host_configure_events_for_frame_creation(&mut self) -> bool {
+        self.read_host_configure_observations().changes_geometry()
     }
 
     /// Apply any delayed frame size changes queued by GNU `change_frame_size(..., delay = true)`
@@ -4245,7 +4421,7 @@ impl crate::emacs_core::eval::Context {
     ) -> Option<neovm_value::display_vocab::FrameId> {
         let trace_host_sync = diagnostic_knobs::trace_host_sync_enabled();
         // Opening GUI frame adoption only happens on Main (workers cannot open
-        // the initial GUI frame, and `sync_pending_resize_events_inner` is an
+        // the initial GUI frame, and `read_host_configure_observations` is an
         // infallible non-rooted boundary that must never park or swallow Quit).
         let Some(host) = self.local_display_host_ref() else {
             if trace_host_sync {
@@ -4269,47 +4445,6 @@ impl crate::emacs_core::eval::Context {
         };
         apply_opening_gui_frame_size_in_keyboard_runtime(&mut self.frames, &self.edit.buffers, size)
     }
-    fn sync_pending_resize_events_inner(&mut self) -> (bool, bool) {
-        if self.command_loop.keyboard.pending_input_events.is_empty()
-            && !self.has_host_input()
-            && self.local_display_host_ref().is_none()
-        {
-            return (false, false);
-        }
-        // Per-call Rust IDs only, owned through exclusive &mut Context.
-        // Do NOT service `NativeMenuBarRefreshRequest` here: callers include
-        // redisplay and geometry primitives (`frame-pixel-height`, etc.), where
-        // running `activate-menubar-hook` / `menu-bar-update-hook` would
-        // re-enter Lisp. Refreshes are serviced only at genuine wait points
-        // (`read_char` and `service_wait_request_special_input`, which covers
-        // `wait_for_resize_ack_until` / `set-frame-size`).
-        let mut publications = Vec::new();
-        let host_input = self.host_input_receiver();
-        let (applied_resize, mut size_changed) = sync_pending_resize_events_in_keyboard_runtime(
-            &mut self.frames,
-            &self.edit.buffers,
-            host_input,
-            &mut self.command_loop.keyboard,
-            &mut publications,
-        );
-        if let Some(frame) = self.sync_opening_gui_frame_size_from_host() {
-            size_changed = true;
-            publications.push(frame);
-        }
-        for frame in publications {
-            super::redisplay_hooks::adjust_gui_glyph_matrices(self, frame, false);
-            self.gnu_mark_frame_redisplay(frame);
-            self.gnu_mark_frame_window_change(frame);
-        }
-        if applied_resize {
-            // Same reason as `apply_resize_input_event`: the legacy policy
-            // has no publication queue, and a child's geometry is not part
-            // of the parent's redisplay signature.
-            self.invalidate_redisplay();
-        }
-        (applied_resize, size_changed)
-    }
-
     pub fn set_native_menu_bar_refresh_handler(&mut self, handler: NativeMenuBarRefreshFn) {
         self.global_state_mut().native_menu_bar_refresh_fn = Some(handler);
     }
@@ -4477,22 +4612,6 @@ impl crate::emacs_core::eval::Context {
         self.global_state_mut()
             .native_tool_bar_dispatch
             .remove_frame(frame_id);
-    }
-
-    #[doc(hidden)]
-    pub fn wait_for_pending_resize_events(&mut self, timeout: Duration) -> bool {
-        let resize_acknowledged =
-            crate::emacs_core::eval::hooks_proof::wait::wait_for_resize_ack_until(
-                self,
-                Instant::now() + timeout,
-            )
-            .unwrap_or(false);
-        if let Some(frame) = self.sync_opening_gui_frame_size_from_host() {
-            super::redisplay_hooks::adjust_gui_glyph_matrices(self, frame, false);
-            self.gnu_mark_frame_redisplay(frame);
-            self.gnu_mark_frame_window_change(frame);
-        }
-        resize_acknowledged
     }
 
     /// Whether `event` should be drained here by the wait-request special-input
@@ -4707,7 +4826,7 @@ impl crate::emacs_core::eval::Context {
         crate::emacs_core::builtins::drain_file_notify_events(self)?;
         crate::emacs_core::eval::lifecycle::dbusbind_drain_events(self)?;
 
-        if self.sync_pending_resize_events() {
+        if self.read_host_configure_observations().observed() {
             outcome = outcome.merge(SpecialInputServiceOutcome::resize_with_redisplay());
         }
 
@@ -7435,7 +7554,7 @@ impl crate::emacs_core::eval::Context {
                 QueuedReadCharEvent::None => {}
             }
 
-            if self.sync_pending_resize_events() {
+            if self.read_host_configure_observations().observed() {
                 self.redisplay()?;
             }
             // GNU `read_char` (`src/keyboard.c:2694-2721`):
@@ -7554,7 +7673,7 @@ impl crate::emacs_core::eval::Context {
                 self.has_host_input()
             );
 
-            if self.sync_pending_resize_events() {
+            if self.read_host_configure_observations().observed() {
                 self.redisplay()?;
             }
 

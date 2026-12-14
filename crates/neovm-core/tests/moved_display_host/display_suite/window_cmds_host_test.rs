@@ -99,9 +99,31 @@ fn modify_frame_parameters_after_live_font_change_delivers_gui_resize_immediatel
     })
     .expect("queue resize ack");
 
+    // GNU geometry readers are pure field readers (src/frame.c:4381-4395):
+    // the queued ConfigureNotify is not adopted by a query.
+    let before = ev
+        .eval_str("(list (frame-native-width) (frame-native-height))")
+        .expect("geometry query before the event point");
+    assert_eq!(
+        neovm_value::value::list_to_vec(&before).expect("result list"),
+        vec![Value::fixnum(800), Value::fixnum(600)],
+        "geometry readers must report the committed size until an event point adopts the ConfigureNotify"
+    );
+    assert!(
+        ev.frame_manager()
+            .get(fid)
+            .expect("frame should exist")
+            .pending_gui_resize
+            .is_some_and(|pending| !pending.is_queued()),
+        "the sent request must stay pending across pure readers"
+    );
+    // The input-service boundary (GNU `gobble_input`, src/keyboard.c:8072,
+    // called from the wait/read path) adopts the queued observation.
+    ev.service_wait_request_special_input_events()
+        .expect("service special input");
     let result = ev
         .eval_str("(list (frame-native-width) (frame-native-height))")
-        .expect("geometry query should drain native resize ack");
+        .expect("geometry query after the event point");
     let values = neovm_value::value::list_to_vec(&result).expect("result list");
     assert_eq!(
         values,
@@ -123,7 +145,7 @@ fn modify_frame_parameters_after_live_font_change_delivers_gui_resize_immediatel
 }
 
 #[test]
-fn set_frame_size_keeps_resize_pending_until_geometry_queries_force_sync() {
+fn set_frame_size_keeps_resize_pending_until_an_event_point_adopts() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
     let buf = ev.edit.buffers.create_buffer("*scratch*");
@@ -171,7 +193,8 @@ fn set_frame_size_keeps_resize_pending_until_geometry_queries_force_sync() {
     assert_eq!(requests[0].height, 1386);
     drop(requests);
 
-    // Once the ConfigureNotify arrives, non-blocking geometry queries drain it.
+    // GNU geometry readers are pure field readers (src/frame.c:4381-4395):
+    // a queued ConfigureNotify is not adopted by a query.
     tx.send(neovm_eval::emacs_core::eval::keyboard::InputEvent::Resize {
         width: 2144,
         height: 1386,
@@ -179,9 +202,29 @@ fn set_frame_size_keeps_resize_pending_until_geometry_queries_force_sync() {
         emacs_frame_id: fid.0,
     })
     .expect("queue resize ack");
+    let before = ev
+        .eval_str("(list (frame-native-width) (frame-parameter nil 'width) (frame-parameter nil 'height))")
+        .expect("geometry query before the event point");
+    assert_eq!(
+        neovm_value::value::list_to_vec(&before).expect("before list"),
+        vec![Value::fixnum(1300), Value::fixnum(79), Value::fixnum(36)],
+        "geometry readers must report the committed size until an event point adopts the ConfigureNotify"
+    );
+    assert!(
+        ev.frame_manager()
+            .get(fid)
+            .expect("frame")
+            .pending_gui_resize
+            .is_some(),
+        "the sent request must stay pending across pure readers"
+    );
+    // The input-service boundary (GNU `gobble_input`, src/keyboard.c:8072)
+    // adopts the queued observation.
+    ev.service_wait_request_special_input_events()
+        .expect("service special input");
     let settled = ev
         .eval_str("(list (frame-native-width) (frame-parameter nil 'width) (frame-parameter nil 'height))")
-        .expect("followup geometry query should drain resize ack");
+        .expect("geometry query after the event point");
     assert_eq!(
         neovm_value::value::list_to_vec(&settled).expect("settled list"),
         vec![Value::fixnum(2144), Value::fixnum(132), Value::fixnum(42)]
@@ -211,6 +254,14 @@ fn set_frame_size_syncs_resize_event_before_followup_frame_width_queries() {
     let host = RecordingDisplayHost::new();
     let resized = host.resized.clone();
     ev.set_display_host(Box::new(host));
+
+    // A realized opening frame: `can_wait_for_live_gui_configure` suppresses
+    // the synchronous ConfigureNotify wait while the initial window is still
+    // being staged (Neomacs startup adoption, GNU's frame is already visible).
+    let realize_req = GuiFrameHostRequest::for_frame(ev.frame_manager().get(fid).expect("frame"));
+    ev.with_local_display_host(|_ctx, host| host.realize_gui_frame(realize_req))
+        .expect("local display host")
+        .expect("realize frame");
 
     let tx = crate::host_input::HostInputPublisher::install(&mut ev);
 
@@ -373,4 +424,114 @@ fn x_create_frame_syncs_pending_resize_before_adopting_opening_gui_frame() {
     assert_eq!(requests[0].frame_id, created_id);
     assert_eq!(requests[0].width, 1500);
     assert_eq!(requests[0].height, 1900);
+}
+
+/// GNU `adjust_frame_size` compares a new size against the committed
+/// `FRAME_PIXEL_WIDTH`/`FRAME_PIXEL_HEIGHT` (src/frame.c:831-832, 927-1027)
+/// and calls `set_window_size_hook` (the only `x_wait_for_event` caller,
+/// src/xterm.c:28432) only when the INHIBIT condition holds. A queued
+/// ConfigureNotify is not read by the decision, and an inhibited same-size
+/// `set-frame-size` performs no wait and no X event read.
+#[test]
+fn inhibited_same_size_set_frame_size_neither_waits_nor_reads_queued_observation() {
+    use neovm_eval::emacs_core::eval::keyboard::InputEvent;
+
+    crate::test_utils::init_test_tracing();
+    let mut ev = crate::test_utils::new_context();
+    let buf = ev.edit.buffers.create_buffer("*scratch*");
+    ev.edit.buffers.set_current(buf);
+    let fid = ev.frame_manager_mut().create_frame("F1", 960, 660, buf);
+    {
+        let frame = ev
+            .frame_manager_mut()
+            .get_mut(fid)
+            .expect("frame should exist");
+        frame.install_backend_less_gui_kind(WindowSystemKind::X);
+        frame.char_width = 16.0;
+        frame.char_height = 33.0;
+    }
+
+    let host = RecordingDisplayHost::new();
+    let resized = host.resized.clone();
+    ev.set_display_host(Box::new(host));
+    let realize_req = GuiFrameHostRequest::for_frame(ev.frame_manager().get(fid).expect("frame"));
+    ev.with_local_display_host(|_ctx, host| host.realize_gui_frame(realize_req))
+        .expect("local display host")
+        .expect("realize frame");
+    let tx = crate::host_input::HostInputPublisher::install(&mut ev);
+
+    // Dispatch 60x20 without waiting, then settle it at its acknowledged size
+    // so the committed native size equals the 60x20 target.
+    ev.eval_str(
+        "(let ((x-wait-for-event-timeout nil))
+           (set-frame-size (selected-frame) 60 20))",
+    )
+    .expect("dispatch 60x20");
+    let req_60 = resized.borrow()[0].clone();
+    tx.send(InputEvent::Resize {
+        width: req_60.width,
+        height: req_60.height,
+        scale_factor: 1.0,
+        emacs_frame_id: fid.0,
+    })
+    .expect("queue 60x20 ack");
+    ev.service_wait_request_special_input_events()
+        .expect("service special input");
+    {
+        let frame = ev.frame_manager().get(fid).expect("frame should exist");
+        assert_eq!((frame.width, frame.height), (req_60.width, req_60.height));
+    }
+    assert_eq!(resized.borrow().len(), 1);
+
+    // Dispatch 75x23 without waiting; its native observation is queued but
+    // not adopted by the pure reader path.
+    ev.eval_str(
+        "(let ((x-wait-for-event-timeout nil))
+           (set-frame-size (selected-frame) 75 23))",
+    )
+    .expect("dispatch 75x23");
+    assert_eq!(resized.borrow().len(), 2);
+    let req_75 = resized.borrow()[1].clone();
+    tx.send(InputEvent::Resize {
+        width: req_75.width,
+        height: req_75.height,
+        scale_factor: 1.0,
+        emacs_frame_id: fid.0,
+    })
+    .expect("queue 75x23 observation");
+
+    // The committed native size is still 60x20, so INHIBIT 1 skips the hook:
+    // zero host requests, no wait for ConfigureNotify, no event read.
+    let started = std::time::Instant::now();
+    ev.eval_str(
+        "(let ((x-wait-for-event-timeout 5.0))
+           (set-frame-size (selected-frame) 60 20))",
+    )
+    .expect("inhibited same-size set-frame-size");
+    let elapsed = started.elapsed();
+    assert!(
+        elapsed < std::time::Duration::from_secs(1),
+        "inhibited set-frame-size must not wait for ConfigureNotify ({elapsed:?})"
+    );
+    assert_eq!(
+        resized.borrow().len(),
+        2,
+        "an inhibited same-size set-frame-size sends no host request"
+    );
+    {
+        let frame = ev.frame_manager().get(fid).expect("frame should exist");
+        assert_eq!(
+            (frame.width, frame.height),
+            (req_60.width, req_60.height),
+            "an inhibited call must not adopt the queued 75x23 observation"
+        );
+    }
+
+    // The observation was genuinely still queued for the next event point.
+    ev.service_wait_request_special_input_events()
+        .expect("service special input");
+    {
+        let frame = ev.frame_manager().get(fid).expect("frame should exist");
+        assert_eq!((frame.width, frame.height), (req_75.width, req_75.height));
+    }
 }

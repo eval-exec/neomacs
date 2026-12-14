@@ -673,3 +673,7 @@ mod architecture_sym_id_map_guard_test;
 #[cfg(test)]
 #[path = "tests/architecture/chrome_metrics_seal_guard_test.rs"]
 mod architecture_chrome_metrics_seal_guard_test;
+
+#[cfg(test)]
+#[path = "tests/architecture/host_configure_adoption_guard_test.rs"]
+mod architecture_host_configure_adoption_guard_test;

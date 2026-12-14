@@ -635,7 +635,6 @@ pub fn builtin_frame_native_height(
             return Ok(Value::fixnum(tombstone.geometry().native_height));
         }
     };
-    eval.sync_pending_resize_events();
     let frame = eval
         .frame_manager()
         .get(fid)
@@ -660,7 +659,6 @@ pub fn builtin_frame_native_width(
             return Ok(Value::fixnum(tombstone.geometry().native_width));
         }
     };
-    eval.sync_pending_resize_events();
     let frame = eval
         .frame_manager()
         .get(fid)
@@ -703,7 +701,6 @@ pub fn builtin_frame_text_cols(
             return Ok(Value::fixnum(tombstone.geometry().text_cols));
         }
     };
-    eval.sync_pending_resize_events();
     let frame = eval
         .frame_manager()
         .get(fid)
@@ -728,7 +725,6 @@ pub fn builtin_frame_text_lines(
             return Ok(Value::fixnum(tombstone.geometry().text_lines));
         }
     };
-    eval.sync_pending_resize_events();
     let frame = eval
         .frame_manager()
         .get(fid)
@@ -755,7 +751,6 @@ pub fn builtin_frame_text_width(
             return Ok(Value::fixnum(tombstone.geometry().text_width));
         }
     };
-    eval.sync_pending_resize_events();
     let frames = eval.frame_manager();
     let frame = frames
         .get(fid)
@@ -782,7 +777,6 @@ pub fn builtin_frame_text_height(
             return Ok(Value::fixnum(tombstone.geometry().text_height));
         }
     };
-    eval.sync_pending_resize_events();
     let frame = eval
         .frame_manager()
         .get(fid)
@@ -807,7 +801,6 @@ pub fn builtin_frame_total_cols(
             return Ok(Value::fixnum(tombstone.geometry().total_cols));
         }
     };
-    eval.sync_pending_resize_events();
     let frame = eval
         .frame_manager()
         .get(fid)
@@ -832,7 +825,6 @@ pub fn builtin_frame_total_lines(
             return Ok(Value::fixnum(tombstone.geometry().total_lines));
         }
     };
-    eval.sync_pending_resize_events();
     let frame = eval
         .frame_manager()
         .get(fid)
@@ -1094,31 +1086,31 @@ pub fn builtin_set_frame_height(
                 .max(1.0) as i64;
             let include_tool_bar = explicit_outer_includes_tool_bar(ctx, fid)?;
             let sent_deadline = sent_resize_deadline(ctx)?;
-            ctx.sync_pending_resize_events();
-            super::window_cmds::with_frame_resize_host(ctx, |frames, buffers, host| {
-                request_live_gui_frame_resize_and_keep_pending(
-                    frames,
-                    buffers,
-                    host,
-                    fid,
-                    if pixelwise {
-                        FrameResizeRequest::TextPixels {
-                            width: current_text_width_px,
-                            height: text_height_px,
-                        }
-                    } else {
-                        FrameResizeRequest::Cells {
-                            cols: desired_cols,
-                            total_lines: desired_total_lines,
-                        }
-                    },
-                    include_tool_bar,
-                    AdjustFrameInhibit::IfNativeSizeChanges,
-                    FrameResizeInhibition::NONE,
-                    sent_deadline,
-                )
-            })?;
-            wait_for_live_gui_resize_after_request(ctx, fid)?;
+            let dispatch =
+                super::window_cmds::with_frame_resize_host(ctx, |frames, buffers, host| {
+                    request_live_gui_frame_resize_and_keep_pending(
+                        frames,
+                        buffers,
+                        host,
+                        fid,
+                        if pixelwise {
+                            FrameResizeRequest::TextPixels {
+                                width: current_text_width_px,
+                                height: text_height_px,
+                            }
+                        } else {
+                            FrameResizeRequest::Cells {
+                                cols: desired_cols,
+                                total_lines: desired_total_lines,
+                            }
+                        },
+                        include_tool_bar,
+                        AdjustFrameInhibit::IfNativeSizeChanges,
+                        FrameResizeInhibition::NONE,
+                        sent_deadline,
+                    )
+                })?;
+            wait_for_live_gui_resize_after_request(ctx, fid, dispatch)?;
         } else {
             let include_tool_bar = explicit_outer_includes_tool_bar(ctx, fid)?;
             super::window_cmds::with_frame_resize_host(ctx, |frames, buffers, host| {
@@ -1248,21 +1240,21 @@ pub fn builtin_set_frame_width(
     if uses_window_system_pixels {
         if ctx.has_frame_host_route() && !pretend {
             let sent_deadline = sent_resize_deadline(ctx)?;
-            ctx.sync_pending_resize_events();
-            super::window_cmds::with_frame_resize_host(ctx, |frames, buffers, host| {
-                request_live_gui_frame_resize_and_keep_pending(
-                    frames,
-                    buffers,
-                    host,
-                    fid,
-                    FrameResizeRequest::TextWidth(text_width_px),
-                    true,
-                    AdjustFrameInhibit::IfNativeSizeChanges,
-                    FrameResizeInhibition::NONE,
-                    sent_deadline,
-                )
-            })?;
-            wait_for_live_gui_resize_after_request(ctx, fid)?;
+            let dispatch =
+                super::window_cmds::with_frame_resize_host(ctx, |frames, buffers, host| {
+                    request_live_gui_frame_resize_and_keep_pending(
+                        frames,
+                        buffers,
+                        host,
+                        fid,
+                        FrameResizeRequest::TextWidth(text_width_px),
+                        true,
+                        AdjustFrameInhibit::IfNativeSizeChanges,
+                        FrameResizeInhibition::NONE,
+                        sent_deadline,
+                    )
+                })?;
+            wait_for_live_gui_resize_after_request(ctx, fid, dispatch)?;
         } else {
             super::window_cmds::with_frame_resize_host(ctx, |frames, buffers, host| {
                 request_live_gui_frame_resize(
@@ -1460,31 +1452,31 @@ pub fn builtin_set_frame_size(
         if ctx.has_frame_host_route() {
             let include_tool_bar = explicit_outer_includes_tool_bar(ctx, fid)?;
             let sent_deadline = sent_resize_deadline(ctx)?;
-            ctx.sync_pending_resize_events();
-            super::window_cmds::with_frame_resize_host(ctx, |frames, buffers, host| {
-                request_live_gui_frame_resize_and_keep_pending(
-                    frames,
-                    buffers,
-                    host,
-                    fid,
-                    if pixelwise {
-                        FrameResizeRequest::TextPixels {
-                            width: text_width_px,
-                            height: text_height_px,
-                        }
-                    } else {
-                        FrameResizeRequest::Cells {
-                            cols: desired_cols,
-                            total_lines: desired_total_lines,
-                        }
-                    },
-                    include_tool_bar,
-                    AdjustFrameInhibit::IfNativeSizeChanges,
-                    FrameResizeInhibition::NONE,
-                    sent_deadline,
-                )
-            })?;
-            wait_for_live_gui_resize_after_request(ctx, fid)?;
+            let dispatch =
+                super::window_cmds::with_frame_resize_host(ctx, |frames, buffers, host| {
+                    request_live_gui_frame_resize_and_keep_pending(
+                        frames,
+                        buffers,
+                        host,
+                        fid,
+                        if pixelwise {
+                            FrameResizeRequest::TextPixels {
+                                width: text_width_px,
+                                height: text_height_px,
+                            }
+                        } else {
+                            FrameResizeRequest::Cells {
+                                cols: desired_cols,
+                                total_lines: desired_total_lines,
+                            }
+                        },
+                        include_tool_bar,
+                        AdjustFrameInhibit::IfNativeSizeChanges,
+                        FrameResizeInhibition::NONE,
+                        sent_deadline,
+                    )
+                })?;
+            wait_for_live_gui_resize_after_request(ctx, fid, dispatch)?;
         } else {
             let include_tool_bar = explicit_outer_includes_tool_bar(ctx, fid)?;
             super::window_cmds::with_frame_resize_host(ctx, |frames, buffers, host| {
@@ -3406,7 +3398,6 @@ fn modify_frame_parameters_rooted(
                                                 && frame.parent_frame.as_frame_id().is_none()
                                         });
                                     if is_top_level_gui {
-                                        eval.sync_pending_resize_events();
                                         eval.frame_host(neovm_eval::emacs_core::eval::frame_host::FrameHostRequest::Fullscreen {
                                             frame: fid.0,
                                             fullscreen: neovm_eval::emacs_core::eval::frame_host::fullscreen_mode(fullscreen),
@@ -3560,21 +3551,21 @@ fn modify_frame_parameters_rooted(
             true
         };
         let sent_deadline = sent_resize_deadline(eval)?;
-        eval.sync_pending_resize_events();
-        super::window_cmds::with_frame_resize_host(eval, |frames, buffers, host| {
-            request_live_gui_frame_resize_and_keep_pending(
-                frames,
-                buffers,
-                host,
-                fid,
-                request,
-                include_tool_bar,
-                target.adjust_frame_inhibit(),
-                target.inhibition(),
-                sent_deadline,
-            )
-        })?;
-        wait_for_live_gui_resize_after_request(eval, fid)?;
+        let dispatch =
+            super::window_cmds::with_frame_resize_host(eval, |frames, buffers, host| {
+                request_live_gui_frame_resize_and_keep_pending(
+                    frames,
+                    buffers,
+                    host,
+                    fid,
+                    request,
+                    include_tool_bar,
+                    target.adjust_frame_inhibit(),
+                    target.inhibition(),
+                    sent_deadline,
+                )
+            })?;
+        wait_for_live_gui_resize_after_request(eval, fid, dispatch)?;
         requested_width = None;
         requested_height = None;
     }
@@ -3626,21 +3617,21 @@ fn modify_frame_parameters_rooted(
             let include_tool_bar = explicit_outer_includes_tool_bar(eval, fid)?;
             if eval.has_frame_host_route() {
                 let sent_deadline = sent_resize_deadline(eval)?;
-                eval.sync_pending_resize_events();
-                super::window_cmds::with_frame_resize_host(eval, |frames, buffers, host| {
-                    request_live_gui_frame_resize_and_keep_pending(
-                        frames,
-                        buffers,
-                        host,
-                        fid,
-                        resize_request,
-                        include_tool_bar,
-                        AdjustFrameInhibit::IfNativeSizeChanges,
-                        FrameResizeInhibition::NONE,
-                        sent_deadline,
-                    )
-                })?;
-                wait_for_live_gui_resize_after_request(eval, fid)?;
+                let dispatch =
+                    super::window_cmds::with_frame_resize_host(eval, |frames, buffers, host| {
+                        request_live_gui_frame_resize_and_keep_pending(
+                            frames,
+                            buffers,
+                            host,
+                            fid,
+                            resize_request,
+                            include_tool_bar,
+                            AdjustFrameInhibit::IfNativeSizeChanges,
+                            FrameResizeInhibition::NONE,
+                            sent_deadline,
+                        )
+                    })?;
+                wait_for_live_gui_resize_after_request(eval, fid, dispatch)?;
             } else {
                 let (text_width_px, text_height_px) =
                     resize_request.text_pixels(&eval.frame_manager(), fid)?;
@@ -3923,18 +3914,25 @@ fn can_wait_for_live_gui_configure(
 }
 
 /// Mirror GNU `x_set_window_size` -> `xg_frame_set_char_size` ->
-/// `x_wait_for_event (f, ConfigureNotify)` + `do_pending_window_change (false)`
-/// (`src/gtkutil.c:1262-1275`, `src/xterm.c:28432-28468`, `:28565-28593`): on a
-/// live, visible, top-level GUI frame with an active host input channel (and
-/// not still staging the initial window constructor), synchronously wait up to
-/// `x-wait-for-event-timeout` for the resize acknowledgement before returning
-/// from `set-frame-size`, `set-frame-width`, `set-frame-height`,
-/// `set-frame-size-and-position-pixelwise`, `modify-frame-parameters`, or a
-/// default-font resize.
+/// `x_wait_for_event (f, ConfigureNotify)` (`src/gtkutil.c:1262-1275`,
+/// `src/xterm.c:28432-28476`): only a hook call that dispatched a request
+/// waits, and only for that request's own acknowledgement.
+///
+/// `dispatch` is the outcome of the window-size-hook decision:
+/// `HookDispatch::Inhibited` and `HookDispatch::NoWait` return without
+/// reading X events (GNU `adjust_frame_size` skips the hook at
+/// `src/frame.c:929-1027`; child/invisible frames do not call
+/// `x_wait_for_event`, `src/xterm.c:28529-28535`). `Dispatched` waits up to
+/// `x-wait-for-event-timeout` (only when the variable is a float,
+/// `src/xterm.c:28434-28435`).
 pub(crate) fn wait_for_live_gui_resize_after_request(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     fid: FrameId,
+    dispatch: HookDispatch,
 ) -> Result<(), Flow> {
+    let HookDispatch::Dispatched(dispatched) = dispatch else {
+        return Ok(());
+    };
     let Some(timeout) = x_wait_for_event_timeout(eval) else {
         return Ok(());
     };
@@ -3946,68 +3944,7 @@ pub(crate) fn wait_for_live_gui_resize_after_request(
     // can exceed `x-wait-for-event-timeout` (0.1 s). Anchor the configure wait
     // deadline AFTER the renderer is ready to drain `startup_commands`.
     let deadline = std::time::Instant::now() + timeout;
-    let waited_request_id = {
-        let Some(frame) = eval.frame_manager_mut().get_mut(fid) else {
-            return Ok(());
-        };
-        match frame.pending_gui_resize {
-            Some(
-                pending @ crate::window::PendingGuiResize {
-                    request_id,
-                    delivery: crate::window::GuiResizeDelivery::Sent { .. },
-                    ..
-                },
-            ) => {
-                frame.pending_gui_resize = Some(
-                    pending.with_sent_deadline(crate::window::SentResizeDeadline::Until(deadline)),
-                );
-                Some(request_id)
-            }
-            _ => None,
-        }
-    };
-    let Some(waited_request_id) = waited_request_id else {
-        return Ok(());
-    };
-    let mut timed_out = false;
-    loop {
-        eval.sync_pending_resize_events();
-        let still_sent = eval.frame_manager().get(fid).is_some_and(|frame| {
-            matches!(
-                frame.active_pending_gui_resize(),
-                Some(crate::window::PendingGuiResize {
-                    delivery: crate::window::GuiResizeDelivery::Sent { .. },
-                    ..
-                })
-            )
-        });
-        if !still_sent {
-            break;
-        }
-        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
-        if remaining.is_zero() {
-            timed_out = true;
-            break;
-        }
-        eval.wait_for_pending_resize_events(remaining);
-    }
-    eval.sync_pending_resize_events();
-    // Once the deadline elapses, retire the timed-out Sent request so a
-    // WM-rejected resize (e.g. while fullscreen) does not linger into a
-    // subsequent font or chrome change. Prune expired Sent state even if the
-    // loop exited via `active_pending_gui_resize()` observing expiry directly.
-    if let Some(frame) = eval.frame_manager_mut().get_mut(fid) {
-        if timed_out {
-            frame.pending_gui_resize = frame
-                .pending_gui_resize
-                .and_then(|pending| pending.after_request_completion(waited_request_id));
-        } else if frame
-            .pending_gui_resize
-            .is_some_and(crate::window::PendingGuiResize::is_expired)
-        {
-            frame.pending_gui_resize = None;
-        }
-    }
+    eval.await_dispatched_resize_ack(fid, dispatched.request_id(), deadline);
     Ok(())
 }
 
@@ -4025,12 +3962,7 @@ fn wait_for_live_gui_fullscreen_after_request(
         return Ok(());
     }
     eval.wait_for_initial_window_ready_where_hosted()?;
-    if timeout.is_zero() {
-        eval.sync_pending_resize_events();
-        return Ok(());
-    }
     let _ = eval.wait_for_pending_resize_events(timeout);
-    eval.sync_pending_resize_events();
     Ok(())
 }
 
@@ -4239,6 +4171,45 @@ impl FrameResizeInhibition {
     }
 }
 
+/// A resize request dispatched to the host by the window-size hook of one
+/// Lisp operation (GNU `xg_frame_set_char_size` / `x_set_window_size`).
+///
+/// Only the hook branch of [`request_live_gui_frame_resize_and_keep_pending`]
+/// constructs a value: the field is private to this module, so no other
+/// module or crate can forge the token to wait for ConfigureNotify
+/// (`x_wait_for_event`, `src/xterm.c:28432-28476`) on an unrelated request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DispatchedResizeRequest {
+    request_id: neovm_value::display_vocab::GuiResizeRequestId,
+}
+
+impl DispatchedResizeRequest {
+    fn dispatched_by_hook(request_id: neovm_value::display_vocab::GuiResizeRequestId) -> Self {
+        Self { request_id }
+    }
+
+    #[doc(hidden)]
+    pub fn request_id(self) -> neovm_value::display_vocab::GuiResizeRequestId {
+        self.request_id
+    }
+}
+
+/// The result of GNU `adjust_frame_size`'s window-size-hook decision
+/// (`src/frame.c:927-1027`) for one resize operation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HookDispatch {
+    /// The hook ran and handed a serialized request to the host; only this
+    /// outcome may wait for the request's ConfigureNotify.
+    Dispatched(DispatchedResizeRequest),
+    /// The hook condition skipped the host call. GNU performs no
+    /// `x_wait_for_event` and reads no X events.
+    Inhibited,
+    /// A hook path whose frame cannot wait for ConfigureNotify (child frame
+    /// or no host presentation route; GNU `!FRAME_VISIBLE_P ||
+    /// FRAME_PARENT_FRAME`, `src/xterm.c:28529`).
+    NoWait,
+}
+
 /// Queue one host resize request for a live GUI frame, applying GNU
 /// `adjust_frame_size`'s hook-call condition (`src/frame.c:929-940`).
 pub(crate) fn request_live_gui_frame_resize_and_keep_pending(
@@ -4251,7 +4222,7 @@ pub(crate) fn request_live_gui_frame_resize_and_keep_pending(
     inhibit: AdjustFrameInhibit,
     inhibition: FrameResizeInhibition,
     sent_deadline: crate::window::SentResizeDeadline,
-) -> Result<(), Flow> {
+) -> Result<HookDispatch, Flow> {
     let (text_width_px, text_height_px) = request.text_pixels(frames, fid)?;
     let (total_width_px, total_height_px, title, geometry_hints, visibility, decorated) = {
         let frame = frames
@@ -4275,7 +4246,7 @@ pub(crate) fn request_live_gui_frame_resize_and_keep_pending(
         .get(fid)
         .is_some_and(|frame| frame.parent_frame.as_frame_id().is_some());
     if is_child_frame || !host.is_present() {
-        return request_live_gui_frame_resize(
+        request_live_gui_frame_resize(
             frames,
             buffers,
             host,
@@ -4284,7 +4255,8 @@ pub(crate) fn request_live_gui_frame_resize_and_keep_pending(
             text_height_px,
             false,
             include_tool_bar,
-        );
+        )?;
+        return Ok(HookDispatch::NoWait);
     }
 
     // GNU `adjust_frame_size` (`src/frame.c:929-940`) calls the window-size
@@ -4307,7 +4279,7 @@ pub(crate) fn request_live_gui_frame_resize_and_keep_pending(
     let height_calls =
         inhibition.vertical == AxisInhibition::Allowed && (height_changed || calls_on_unchanged);
     if !width_calls && !height_calls {
-        return Ok(());
+        return Ok(HookDispatch::Inhibited);
     }
 
     let (desired_cols, desired_total_lines) = request.logical_size(frames, fid)?;
@@ -4349,7 +4321,9 @@ pub(crate) fn request_live_gui_frame_resize_and_keep_pending(
     if let Some(frame) = frames.get_mut(fid) {
         frame.garbaged = true;
     }
-    Ok(())
+    Ok(HookDispatch::Dispatched(
+        DispatchedResizeRequest::dispatched_by_hook(request_id),
+    ))
 }
 
 /// Single source of truth for frame visibility changes.

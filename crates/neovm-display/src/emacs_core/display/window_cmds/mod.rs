@@ -4612,7 +4612,6 @@ pub fn builtin_window_text_height(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
 ) -> EvalResult {
-    eval.sync_pending_resize_events();
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_max_args("window-text-height", &args, 2)?;
     let _ = ensure_selected_frame_id_in_state(frames, &mut buffers);
@@ -4641,7 +4640,6 @@ pub fn builtin_window_text_width(
     eval: &mut neovm_eval::emacs_core::eval::Context,
     args: Vec<Value>,
 ) -> EvalResult {
-    eval.sync_pending_resize_events();
     let (frames, mut buffers) = eval.frame_manager_and_buffer_view_mut();
     expect_max_args("window-text-width", &args, 2)?;
     let _ = ensure_selected_frame_id_in_state(frames, &mut buffers);
@@ -8989,12 +8987,14 @@ pub fn builtin_x_create_frame(
         }
     }
     tracing::debug!(
-        "builtin_x_create_frame: syncing pending resize events before frame realization"
+        "builtin_x_create_frame: reading pending host configure events before frame realization"
     );
-    // Existing windows can have queued resize events when Lisp requests
-    // another frame. Apply them before inheriting geometry. The opening GUI
-    // frame obtains its own font and dimensions from the host below.
-    eval.sync_pending_resize_events();
+    // GNU frame realization reads pending X events while mapping the new
+    // window (`x_wait_for_event (f, MapNotify)`, src/xterm.c:29353): existing
+    // windows can have queued resize events when Lisp requests another frame.
+    // Apply them before inheriting geometry. The opening GUI frame obtains
+    // its own font and dimensions from the host below.
+    eval.read_host_configure_events_for_frame_creation();
     // ARGS[0] now holds freshly consed defaults: parse and validate alpha ONCE
     // before hopping to the host, and keep `parameters` rooted across all hops.
     let parameters = args[0];

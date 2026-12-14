@@ -3711,7 +3711,7 @@ fn retirement_wakeup_returns_to_same_blocking_read_without_redisplay_loop() {
 }
 
 #[test]
-fn frame_native_width_syncs_pending_resize_without_read_char() {
+fn frame_native_width_reads_committed_geometry_until_event_point_adopts() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
     let fid = ev
@@ -3732,11 +3732,22 @@ fn frame_native_width_syncs_pending_resize_without_read_char() {
     })
     .unwrap();
 
+    // GNU geometry readers are pure field readers (src/frame.c:4381-4395):
+    // the queued ConfigureNotify is not adopted by a query.
     let width = crate::emacs_core::frame::builtin_frame_native_width(&mut ev, vec![])
         .expect("frame-native-width should succeed");
     let height = crate::emacs_core::frame::builtin_frame_native_height(&mut ev, vec![])
         .expect("frame-native-height should succeed");
+    assert_eq!(width, Value::fixnum(960));
+    assert_eq!(height, Value::fixnum(640));
 
+    // The input-service event point (GNU `gobble_input`, src/keyboard.c:8072)
+    // adopts the queued observation without a `read_char`.
+    let _ = ev.wait_for_pending_resize_events(Duration::ZERO);
+    let width = crate::emacs_core::frame::builtin_frame_native_width(&mut ev, vec![])
+        .expect("frame-native-width should succeed");
+    let height = crate::emacs_core::frame::builtin_frame_native_height(&mut ev, vec![])
+        .expect("frame-native-height should succeed");
     assert_eq!(width, Value::fixnum(700));
     assert_eq!(height, Value::fixnum(800));
 }
@@ -3813,7 +3824,7 @@ fn wait_for_pending_resize_events_blocks_until_resize_and_preserves_keypress() {
 }
 
 #[test]
-fn frame_native_width_syncs_pending_resize_behind_focus_event() {
+fn frame_native_width_reads_committed_geometry_behind_focus_until_event_point_adopts() {
     crate::test_utils::init_test_tracing();
     let mut ev = crate::test_utils::new_context();
     let fid = ev
@@ -3839,11 +3850,23 @@ fn frame_native_width_syncs_pending_resize_behind_focus_event() {
     })
     .unwrap();
 
+    // GNU geometry readers are pure field readers (src/frame.c:4381-4395):
+    // a Focus event and the queued ConfigureNotify behind it are not adopted
+    // by a query.
     let width = crate::emacs_core::frame::builtin_frame_native_width(&mut ev, vec![])
         .expect("frame-native-width should succeed");
     let height = crate::emacs_core::frame::builtin_frame_native_height(&mut ev, vec![])
         .expect("frame-native-height should succeed");
+    assert_eq!(width, Value::fixnum(960));
+    assert_eq!(height, Value::fixnum(640));
 
+    // The input-service event point (GNU `gobble_input`, src/keyboard.c:8072)
+    // extracts the resize observation behind the Focus event.
+    let _ = ev.wait_for_pending_resize_events(Duration::ZERO);
+    let width = crate::emacs_core::frame::builtin_frame_native_width(&mut ev, vec![])
+        .expect("frame-native-width should succeed");
+    let height = crate::emacs_core::frame::builtin_frame_native_height(&mut ev, vec![])
+        .expect("frame-native-height should succeed");
     assert_eq!(width, Value::fixnum(700));
     assert_eq!(height, Value::fixnum(800));
 }

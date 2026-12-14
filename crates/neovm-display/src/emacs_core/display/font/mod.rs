@@ -1150,8 +1150,7 @@ fn sync_live_frame_font_state_rooted(
         ResizePolicy::PreserveAllocation => super::window_cmds::frame_text_height_pixels(frame),
     };
     let sent_deadline = super::frame::sent_resize_deadline(eval)?;
-    eval.sync_pending_resize_events();
-    if let Err(err) = super::window_cmds::with_frame_resize_host(eval, |frames, buffers, host| {
+    match super::window_cmds::with_frame_resize_host(eval, |frames, buffers, host| {
         super::frame::request_live_gui_frame_resize_and_keep_pending(
             frames,
             buffers,
@@ -1166,20 +1165,23 @@ fn sync_live_frame_font_state_rooted(
             sent_deadline,
         )
     }) {
-        tracing::warn!(
-            "failed to request implied font resize for frame 0x{:x}: {:?}",
-            frame_id.0,
-            err
-        );
-        // The host rejected the resize, so no acknowledgement will arrive.
-        // The frame keeps its pixel allocation, but the window tree still
-        // has to adopt the new character metrics locally.
-        let (frames, buffers) = eval.frame_manager_and_buffer_view_mut();
-        if let Some(frame) = frames.get_mut(frame_id) {
-            frame.refresh_geometry_for_changed_font(&buffers);
+        Err(err) => {
+            tracing::warn!(
+                "failed to request implied font resize for frame 0x{:x}: {:?}",
+                frame_id.0,
+                err
+            );
+            // The host rejected the resize, so no acknowledgement will arrive.
+            // The frame keeps its pixel allocation, but the window tree still
+            // has to adopt the new character metrics locally.
+            let (frames, buffers) = eval.frame_manager_and_buffer_view_mut();
+            if let Some(frame) = frames.get_mut(frame_id) {
+                frame.refresh_geometry_for_changed_font(&buffers);
+            }
         }
-    } else {
-        super::frame::wait_for_live_gui_resize_after_request(eval, frame_id)?;
+        Ok(dispatch) => {
+            super::frame::wait_for_live_gui_resize_after_request(eval, frame_id, dispatch)?;
+        }
     }
     Ok(())
 }

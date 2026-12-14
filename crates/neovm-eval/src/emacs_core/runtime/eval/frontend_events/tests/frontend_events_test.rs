@@ -653,8 +653,9 @@ fn mouse_move_coalescing_respects_non_motion_barriers_and_frame_boundaries() {
     ));
 }
 
-/// GH #840 Wave 2 (W2-2b): `sync_pending_resize_events_inner` calls
-/// `extract_matching` on every `redisplay` and `query_window_layout_scope`.
+/// GH #840 Wave 2 (W2-2b): `sync_pending_resize_events_in_keyboard_runtime`
+/// calls `extract_matching` on every event-point adopt (redisplay pass
+/// boundary, input-service boundary, resize wait, frame realization).
 /// When no queued event matches (the 99.9% steady state), `extract_matching`
 /// must not reallocate or memmove the backing `VecDeque`; when events do match,
 /// both extracted and remaining events must preserve exact FIFO order.

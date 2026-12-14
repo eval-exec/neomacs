@@ -870,7 +870,6 @@ pub(super) fn measure_stable_plan<Plan>(
     // measurements in a plan must belong to one coherent input state.
     for _ in 0..12 {
         eval.maybe_quit()?;
-        eval.sync_pending_resize_events();
         let Some(identity) = target.resolve(eval)? else {
             return Ok(None);
         };

@@ -91,6 +91,25 @@ fn overlapping_native_observations_commit_actual_grid_before_font_changes() {
     ] {
         tx.send(event).unwrap();
     }
+    // GNU geometry readers are pure field readers (src/frame.c:4381-4395):
+    // the queued ConfigureNotify observations are not adopted by a query.
+    assert_eq!(
+        eval.eval_str("(frame-native-width)").unwrap().as_int(),
+        Some(800),
+        "reader must report the committed width before the event point"
+    );
+    assert_eq!(
+        (
+            eval.frame_manager().get(other).unwrap().width,
+            eval.frame_manager().get(other).unwrap().height
+        ),
+        (300, 200),
+        "reader must not adopt the other frame's queued observation"
+    );
+    // The input-service boundary (GNU `gobble_input`, src/keyboard.c:8072)
+    // adopts both queued native observations.
+    eval.service_wait_request_special_input_events()
+        .expect("service special input");
     assert_eq!(
         eval.eval_str("(frame-native-width)").unwrap().as_int(),
         Some(a.width as i64)
@@ -240,12 +259,23 @@ fn explicit_resize_is_delivered_before_an_inhibited_font_change() {
         emacs_frame_id: fid.0,
     })
     .unwrap();
-    eval.eval_str("(frame-native-width)").unwrap();
+    // GNU geometry readers are pure field readers (src/frame.c:4381-4395):
+    // the queued ConfigureNotify is not adopted by a query.
+    let before = eval.eval_str("(frame-native-width)").unwrap().as_int();
+    assert_eq!(
+        before,
+        Some(800),
+        "reader must report the committed width before the event point"
+    );
     assert_eq!(
         requests.borrow().len(),
         2,
         "a geometry query must not rediscover an explicit size that was already sent"
     );
+    // The input-service boundary (GNU `gobble_input`, src/keyboard.c:8072)
+    // adopts the queued native observation.
+    eval.service_wait_request_special_input_events()
+        .expect("service special input");
     assert_eq!(eval.frame_manager().get(fid).unwrap().width, 752);
 }
 
@@ -295,7 +325,16 @@ fn asynchronous_rejected_resize_commits_native_grid_before_later_font_change() {
         emacs_frame_id: fixture.frame_id.0,
     })
     .unwrap();
+    // GNU geometry readers are pure field readers (src/frame.c:4381-4395):
+    // the queued ConfigureNotify is not adopted by a query.
     fixture.eval.eval_str("(frame-native-width)").unwrap();
+    fixture.assert_geometry(100, 35, 560);
+    // The input-service boundary (GNU `gobble_input`, src/keyboard.c:8072)
+    // adopts the queued native observation.
+    fixture
+        .eval
+        .service_wait_request_special_input_events()
+        .expect("service special input");
     fixture.assert_geometry(91, 35, 560);
     assert!(
         fixture
@@ -363,7 +402,16 @@ fn nil_timeout_rejected_resize_expires_immediately_before_font_and_chrome_change
         emacs_frame_id: fixture.frame_id.0,
     })
     .unwrap();
+    // GNU geometry readers are pure field readers (src/frame.c:4381-4395):
+    // the queued ConfigureNotify is not adopted by a query.
     fixture.eval.eval_str("(frame-native-width)").unwrap();
+    fixture.assert_geometry(100, 35, 560);
+    // The input-service boundary (GNU `gobble_input`, src/keyboard.c:8072)
+    // adopts the queued native observation.
+    fixture
+        .eval
+        .service_wait_request_special_input_events()
+        .expect("service special input");
     fixture.assert_geometry(91, 35, 560);
 
     // Chrome resize (`chrome_resize.rs` / `frame_text_pixels_after_sent_resize`)
@@ -621,9 +669,13 @@ fn native_resize_keeps_input_order_after_delivered_explicit_size() {
             );
         }
 
+        let outcome = fixture
+            .eval
+            .service_wait_request_special_input_events()
+            .expect("service special input");
         assert!(
-            fixture.eval.sync_pending_resize_events(),
-            "native observation must drain after an explicit size was delivered; staged={staged}"
+            outcome.has_resize_activity(),
+            "native observation must adopt at the input-service event point after an explicit size was delivered; staged={staged}"
         );
         let frame = fixture.eval.frame_manager().get(fixture.frame_id).unwrap();
         assert_eq!(frame.width, 760);
@@ -690,7 +742,27 @@ fn rejected_resize_completion_retires_intent_before_later_font_change() {
         )
         .unwrap();
     }
+    // GNU geometry readers are pure field readers (src/frame.c:4381-4395):
+    // neither the queued resize nor its tagged completion is applied by a
+    // query, so the dispatched request is still pending after the reader.
     fixture.eval.eval_str("(frame-native-width)").unwrap();
+    assert!(
+        fixture
+            .eval
+            .frame_manager()
+            .get(fixture.frame_id)
+            .unwrap()
+            .pending_gui_resize
+            .is_some(),
+        "a geometry query must not retire the dispatched request"
+    );
+    fixture.assert_geometry(100, 35, 560);
+    // The input-service boundary (GNU `gobble_input`, src/keyboard.c:8072)
+    // adopts the native observation and retires the tagged request.
+    fixture
+        .eval
+        .service_wait_request_special_input_events()
+        .expect("service special input");
     fixture.assert_geometry(100, 35, 560);
     assert!(
         fixture
@@ -916,7 +988,10 @@ fn window_fullscreen_changed_clears_maximized_after_external_resize_and_preserve
         },
     )
     .unwrap();
-    fixture.eval.sync_pending_resize_events();
+    fixture
+        .eval
+        .service_wait_request_special_input_events()
+        .expect("service special input");
     assert_eq!(
         fixture
             .eval
@@ -933,7 +1008,10 @@ fn window_fullscreen_changed_clears_maximized_after_external_resize_and_preserve
         },
     )
     .unwrap();
-    fixture.eval.sync_pending_resize_events();
+    fixture
+        .eval
+        .service_wait_request_special_input_events()
+        .expect("service special input");
     assert_eq!(
         fixture
             .eval
@@ -949,7 +1027,10 @@ fn window_fullscreen_changed_clears_maximized_after_external_resize_and_preserve
         },
     )
     .unwrap();
-    fixture.eval.sync_pending_resize_events();
+    fixture
+        .eval
+        .service_wait_request_special_input_events()
+        .expect("service special input");
     assert_eq!(
         fixture
             .eval
@@ -971,7 +1052,10 @@ fn window_fullscreen_changed_clears_maximized_after_external_resize_and_preserve
         },
     )
     .unwrap();
-    fixture.eval.sync_pending_resize_events();
+    fixture
+        .eval
+        .service_wait_request_special_input_events()
+        .expect("service special input");
     assert_eq!(
         fixture
             .eval
@@ -986,7 +1070,10 @@ fn window_fullscreen_changed_clears_maximized_after_external_resize_and_preserve
         },
     )
     .unwrap();
-    fixture.eval.sync_pending_resize_events();
+    fixture
+        .eval
+        .service_wait_request_special_input_events()
+        .expect("service special input");
     assert_eq!(
         fixture
             .eval
@@ -1008,7 +1095,10 @@ fn window_fullscreen_changed_clears_maximized_after_external_resize_and_preserve
         },
     )
     .unwrap();
-    fixture.eval.sync_pending_resize_events();
+    fixture
+        .eval
+        .service_wait_request_special_input_events()
+        .expect("service special input");
     assert_eq!(
         fixture
             .eval
@@ -2578,7 +2668,30 @@ fn set_frame_size_honors_x_wait_for_event_timeout_nil_and_reports_committed_geom
     );
 
     handle.join().unwrap();
-    // Once the ConfigureNotify arrives, non-blocking geometry queries drain it.
+    // GNU geometry readers are pure field readers (src/frame.c:4381-4395):
+    // the queued ConfigureNotify is not adopted by a query.
+    let before = fixture
+        .eval
+        .eval_str(
+            "(list (frame-native-width) (frame-text-cols) (frame-text-lines) (window-total-width))",
+        )
+        .unwrap();
+    assert_eq!(
+        list_to_vec(&before).unwrap(),
+        vec![
+            Value::fixnum(800),
+            Value::fixnum(100),
+            Value::fixnum(35),
+            Value::fixnum(100),
+        ],
+        "geometry readers must report the committed size until an event point adopts the ConfigureNotify"
+    );
+    // The input-service boundary (GNU `gobble_input`, src/keyboard.c:8072)
+    // adopts the queued observation.
+    fixture
+        .eval
+        .service_wait_request_special_input_events()
+        .expect("service special input");
     let settled = fixture
         .eval
         .eval_str(
@@ -2988,7 +3101,13 @@ fn late_untagged_resize_from_earlier_request_keeps_newer_sent_request_pending() 
         emacs_frame_id: fixture.frame_id.0,
     })
     .unwrap();
-    assert!(fixture.eval.sync_pending_resize_events());
+    assert!(
+        fixture
+            .eval
+            .service_wait_request_special_input_events()
+            .expect("service special input")
+            .has_resize_activity()
+    );
 
     let frame = fixture.eval.frame_manager().get(fixture.frame_id).unwrap();
     assert_eq!(
@@ -3011,7 +3130,13 @@ fn late_untagged_resize_from_earlier_request_keeps_newer_sent_request_pending() 
         emacs_frame_id: fixture.frame_id.0,
     })
     .unwrap();
-    assert!(fixture.eval.sync_pending_resize_events());
+    assert!(
+        fixture
+            .eval
+            .service_wait_request_special_input_events()
+            .expect("service special input")
+            .has_resize_activity()
+    );
     let frame = fixture.eval.frame_manager().get(fixture.frame_id).unwrap();
     assert_eq!(
         (frame.width, frame.height),

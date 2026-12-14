@@ -714,11 +714,10 @@ impl WindowDisplayContextExt for neovm_eval::emacs_core::eval::Context {
             }
             WindowLayoutQueryAdapter::Ready(query) => query,
         };
-        // Only synchronize pending resize events, markers, and the selected
-        // window's point once an adapter is actually ready to run. Mutating
-        // `Window::Leaf.point` before discovering `Unavailable`/`Running` leaks
-        // a state change out of a query that never ran.
-        self.sync_pending_resize_events();
+        // Only synchronize markers and the selected window's point once an
+        // adapter is actually ready to run. Mutating `Window::Leaf.point`
+        // before discovering `Unavailable`/`Running` leaks a state change out
+        // of a query that never ran.
         if let Some(buffer_id) = self
             .frame_manager()
             .get(frame_id)

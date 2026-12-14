@@ -274,6 +274,10 @@ name = "mint_seal_contracts"
 path = "tests/mint_seal_contracts.rs"
 
 [[test]]
+name = "dispatched_resize_contracts"
+path = "tests/dispatched_resize_contracts.rs"
+
+[[test]]
 name = "heap_capability_contracts"
 path = "tests/heap_capability_contracts.rs"
 required-features = ["contract-fixtures"]
