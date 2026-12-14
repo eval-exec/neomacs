@@ -244,6 +244,10 @@ pub(super) fn write_process_output(
     let mut files = Vec::with_capacity(outputs.len());
     for (kind, name, bytes) in outputs {
         let path = run_directory.join(name);
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "editor stdout/stderr captured into this run's own artifact directory; read only by the harness, not a published product."
+        )]
         fs::write(&path, bytes).map_err(|source| PerfError::WriteArtifact {
             path: path.clone(),
             source,

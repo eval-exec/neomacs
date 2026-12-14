@@ -216,6 +216,10 @@ impl PerfCapture {
             report.extend_from_slice(b"\n# perf report stderr\n");
             report.extend_from_slice(&output.stderr);
         }
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "native hotspot report written into this profile run's own artifact directory; read only by the harness, not a published product."
+        )]
         fs::write(&self.report, &report).map_err(|error| ProfileCaptureError {
             message: format!(
                 "failed to write native hotspot report {}: {error}",

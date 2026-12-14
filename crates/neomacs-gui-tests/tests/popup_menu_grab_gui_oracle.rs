@@ -1,3 +1,4 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 #![cfg(target_os = "linux")]
 //! #986: an X11 popup menu holds the pointer the way GNU's toolkit menu does,
 //! and `posn-at-x-y` names a margin on a window-system frame.

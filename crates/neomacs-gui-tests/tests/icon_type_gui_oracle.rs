@@ -1,3 +1,4 @@
+#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
 #![cfg(target_os = "linux")]
 //! X11 `_NET_WM_ICON` oracle test for `icon-type` (#46/#67).
 //!

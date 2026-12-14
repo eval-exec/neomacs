@@ -1,5 +1,3 @@
-#![expect(clippy::disallowed_methods, reason = "test scratch under tempdir")]
-
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
