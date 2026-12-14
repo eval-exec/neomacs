@@ -2,8 +2,8 @@
 //!
 //! During dump, the span tables (mapped_cons, mapped_floats, mapped_strings,
 //! mapped_veclikes, mapped_slots) are computed and stored directly in this
-//! section. During load, they are read back directly, eliminating the need
-//! to re-run the layout algorithm via `rebuild_heap_metadata`.
+//! section. During load, they are read back directly instead of recomputing
+//! the heap layout from object descriptors.
 
 use bytemuck::{Pod, Zeroable};
 

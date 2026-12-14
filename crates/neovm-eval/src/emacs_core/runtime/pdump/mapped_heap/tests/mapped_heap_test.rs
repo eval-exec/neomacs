@@ -435,55 +435,6 @@ fn emits_value_fixups_for_raw_slots_that_need_runtime_remap() {
 }
 
 #[test]
-fn rebuild_heap_metadata_matches_extracted_layout() {
-    let mut tagged_heap = DumpTaggedHeap {
-        objects: vec![
-            DumpHeapObject::Str {
-                data: DumpByteData::owned(b"abc".to_vec()),
-                size: 3,
-                size_byte: 3,
-                text_props: Vec::new(),
-            },
-            DumpHeapObject::Vector(vec![
-                crate::emacs_core::pdump::types::DumpValue::Int(1),
-                crate::emacs_core::pdump::types::DumpValue::Nil,
-            ]),
-            DumpHeapObject::Cons {
-                car: crate::emacs_core::pdump::types::DumpValue::Int(2),
-                cdr: crate::emacs_core::pdump::types::DumpValue::Nil,
-            },
-        ],
-        mapped_cons: Vec::new(),
-        mapped_floats: Vec::new(),
-        mapped_strings: Vec::new(),
-        mapped_veclikes: Vec::new(),
-        mapped_slots: Vec::new(),
-    };
-    let _heap = extract_tagged_heap_payloads(
-        &mut tagged_heap,
-        &mut crate::emacs_core::pdump::types::DumpObarray {
-            symbols: Vec::new(),
-            global_members: Vec::new(),
-            function_unbound: Vec::new(),
-            function_epoch: 0,
-            plain_rows: None,
-        },
-    );
-    let expected_cons = tagged_heap.mapped_cons.clone();
-    let expected_strings = tagged_heap.mapped_strings.clone();
-    let expected_veclikes = tagged_heap.mapped_veclikes.clone();
-    let expected_slots = tagged_heap.mapped_slots.clone();
-
-    clear_heap_metadata(&mut tagged_heap);
-    rebuild_heap_metadata(&mut tagged_heap).expect("rebuild heap metadata");
-
-    assert_eq!(tagged_heap.mapped_cons, expected_cons);
-    assert_eq!(tagged_heap.mapped_strings, expected_strings);
-    assert_eq!(tagged_heap.mapped_veclikes, expected_veclikes);
-    assert_eq!(tagged_heap.mapped_slots, expected_slots);
-}
-
-#[test]
 fn reserves_mapped_vectorlike_headers_as_heap_objects() {
     let mut tagged_heap = DumpTaggedHeap {
         objects: vec![
