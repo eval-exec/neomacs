@@ -5768,6 +5768,124 @@ fn nmjit_ssa_direct_call_honors_lisp_quit_flag_before_next_call() {
     ctx.green_teardown();
 }
 
+/// Compiled caller, a generic call, a quit, and the real stack fallback.
+///
+/// `s32c-f1-side` is an interpreted function, so the call is not `DirectCall`.
+/// With `quit-flag` set, `neovm_jit_call_general` misses `maybe_quit_hot_ok`
+/// and `neovm_jit_call_stack_fallback` polls before the callee. The side
+/// effect must not run.
+#[test]
+fn nmjit_generic_fallback_quits_before_side_effecting_subr() {
+    use crate::emacs_core::jit::RuntimeStateTieringExt as _;
+    let mut ctx = green_context();
+    ctx.ensure_live_parallel_era().unwrap();
+
+    let _ = ctx
+        .eval_str(
+            r#"(progn
+                 (setq s32c-f1-ran nil)
+                 (setq s32c-f1-watch nil)
+                 (fset 's32c-f1-arm (lambda () (setq s32c-f1-watch t quit-flag t) nil))
+                 (fset 's32c-f1-side (lambda (v) (if s32c-f1-watch (setq s32c-f1-ran 'ran)) v)))"#,
+        )
+        .unwrap();
+
+    // (lambda (v n)
+    //   (let ((i 0))
+    //     (while (< i n)
+    //       (if (= i 5000) (s32c-f1-arm))
+    //       (s32c-f1-side v)
+    //       (setq i (1+ i)))
+    //     i))
+    let (caller_val, _) = make_bc_fn(
+        2,
+        0,
+        vec![
+            Op::Constant(0),
+            Op::StackRef(0),
+            Op::StackRef(2),
+            Op::Lss,
+            Op::GotoIfNil(16),
+            Op::StackRef(0),
+            Op::Constant(1),
+            Op::Eqlsign,
+            Op::GotoIfNil(12),
+            Op::Constant(2),
+            Op::Call(0),
+            Op::Pop,
+            Op::Constant(3),
+            Op::StackRef(3),
+            Op::Call(1),
+            Op::Pop,
+            Op::Add1,
+            Op::Goto(1),
+            Op::Return,
+        ],
+        vec![
+            Value::fixnum(0),
+            Value::fixnum(5000),
+            Value::symbol("s32c-f1-arm"),
+            Value::symbol("s32c-f1-side"),
+        ],
+        8,
+    );
+    let caller_val = {
+        let mut ops = caller_val.get_bytecode_data().unwrap().ops().to_vec();
+        ops[4] = Op::GotoIfNil(18);
+        ops[8] = Op::GotoIfNil(12);
+        let (v, _) = make_bc_fn(
+            2,
+            0,
+            ops,
+            vec![
+                Value::fixnum(0),
+                Value::fixnum(5000),
+                Value::symbol("s32c-f1-arm"),
+                Value::symbol("s32c-f1-side"),
+            ],
+            8,
+        );
+        v
+    };
+    ctx.obarray
+        .set_symbol_function("s32c-f1-caller", caller_val);
+    caller_val
+        .get_bytecode_data()
+        .unwrap()
+        .jit_runtime()
+        .set_hot_for_test();
+    let warm_v = Value::vector(vec![Value::fixnum(0), Value::fixnum(0)]);
+    let warm_res = ctx
+        .funcall_general_untraced(caller_val, vec![warm_v, Value::fixnum(5)])
+        .expect("compile caller");
+    assert_eq!(warm_res.as_fixnum(), Some(5));
+    let before = ctx
+        .parallel_turn_stats_snapshot()
+        .expect("open era")
+        .nmjit_dispatches;
+    let out = eval_printed(
+        &mut ctx,
+        "(progn (setq s32c-f1-ran nil s32c-f1-watch nil) \
+           (let ((v (vector 0 0))) \
+             (condition-case nil \
+                 (progn (s32c-f1-caller v 10000) 'no-quit) \
+               (quit (list 'quit s32c-f1-ran)))))",
+    );
+    let after = ctx
+        .parallel_turn_stats_snapshot()
+        .expect("open era")
+        .nmjit_dispatches;
+    assert!(
+        after > before,
+        "caller must run natively ({before} -> {after})"
+    );
+    assert_eq!(
+        out, "(quit nil)",
+        "NEED_GENERIC fallback must quit before the side-effecting call"
+    );
+    ctx.green_teardown();
+}
+
 /// 17. Slice 3.2c r2 S1: `CallGeneral` depth overflow MUST signal GNU's
 ///     `(error "Lisp nesting exceeds ‘max-lisp-eval-depth’")` (matching
 ///     `src/bytecode.c:783-788`), NOT `(excessive-lisp-nesting N)`.

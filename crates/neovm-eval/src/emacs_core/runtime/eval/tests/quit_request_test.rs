@@ -3787,9 +3787,30 @@ fn literal_search_roots_pattern_across_mid_search_gc() {
     assert_eq!(pos3, Value::fixnum(30));
 }
 
-/// #20882 Item 6: eval-level unit row exercising the `AbortForPendingSignal`
-/// -> `run_with_tty_escape_retry` -> double `maybe_quit()` -> `quit` path
-/// directly under `unit_runtime()` (where the default double returns Continue).
+/// #20882 Item 6: `AbortForPendingSignal` -> double `maybe_quit()` -> continuable
+/// `quit`, under the debugger GNU loadup has already defined.
+///
+/// `unit_runtime` seeds `debugger` to the symbol `debug-early` and does not
+/// load the file, so the function is void. GNU loadup loads
+/// `lisp/emacs-lisp/debug-early.el` before any quit can reach it. With that
+/// function bound, `quit()` calls it and, because the quit is continuable and
+/// the debugger returns, does not propagate (`src/eval.c:2055-2060`).
+///
+/// Attested on the pinned oracle (`emacs-31.1`, `a360712c9d`, profile
+/// `linux-gtk3`): `(setq debugger 'debug-early)` then
+/// `(setq debug-on-quit t inhibit-quit nil quit-flag t)` then
+/// `(string-match "z" "abc")` prints `MATCH nil`, leaves `debug-on-quit` as
+/// `t` and `quit-flag` as `nil`, and exits 0 after `debug-early` prints
+/// `Error: quit nil`. The same arm with `(fmakunbound 'debug-early)` prints
+/// `void-function debug-early` and exits 255. `handle_user_signal` writes
+/// those four debugger slots (`src/keyboard.c:8500-8506`); this row's drain
+/// does the same writes, then the search's second `maybe_quit` signals.
+///
+/// The old subject, `"\\(\\(?:a\\|a\\)*\\)\\1x"` against 30 `a`s, is the same
+/// quit and then does not return: after `debug-early` returned, the oracle
+/// continued into that search and was still running at 88s. Every string
+/// search polls once before matching, so `"z"` / `"abc"` is the same
+/// double-`maybe_quit` with a subject that finishes.
 #[test]
 fn eval_level_abort_for_pending_os_signal_signals_quit_via_double_maybe_quit() {
     use neovm_value::quit::{ASYNC_ATTENTION, AsyncSource, LeafOsSignalContext, LeafOsSignalPoll};
@@ -3808,29 +3829,40 @@ fn eval_level_abort_for_pending_os_signal_signals_quit_via_double_maybe_quit() {
 
     let mut ctx = crate::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
     ctx.setup_thread_locals();
-    ctx.eval_str("(setq debug-on-event 'sigusr1)").unwrap();
+    // GNU loadup defines this before a quit can call it. Bare `unit_runtime`
+    // only interns the symbol.
+    let debug_early = include_str!("../../../../../../../lisp/emacs-lisp/debug-early.el");
+    for (index, loaded) in ctx.eval_str_each(debug_early).into_iter().enumerate() {
+        loaded.unwrap_or_else(|err| panic!("debug-early.el form {index} failed: {err:?}"));
+    }
+    assert_eq!(
+        ctx.eval_str("(fboundp 'debug-early)").unwrap(),
+        Value::T,
+        "debug-early.el must define the debugger unit_runtime names"
+    );
+    ctx.eval_str("(setq debugger 'debug-early debug-on-event 'sigusr1)")
+        .unwrap();
 
     crate::test_utils::with_unit_os_signal_hooks(
         poll_abort_on_sigusr1,
         drain_arms_quit_flag,
         || {
             ASYNC_ATTENTION.raise(AsyncSource::OsSignal);
-            let err = crate::emacs_core::builtins::search::builtin_string_match_slice(
+            let matched = crate::emacs_core::builtins::search::builtin_string_match_slice(
                 &mut ctx,
-                &[
-                    Value::string(r"\(\(?:a\|a\)*\)\1x"),
-                    Value::string(&"a".repeat(30)),
-                ],
+                &[Value::string("z"), Value::string("abc")],
             )
-            .expect_err(
-                "AbortForPendingSignal must unwind and signal quit via double maybe_quit()",
-            );
+            .expect("a continued quit returns the string-match result");
             let _ = ASYNC_ATTENTION.take(AsyncSource::OsSignal);
             assert!(
-                format!("{err:?}").contains("quit"),
-                "expected quit, got {err:?}"
+                matched.is_nil(),
+                "string-match of a missing pattern returns nil, got {matched:?}"
             );
             assert_eq!(ctx.eval_str("debug-on-quit").unwrap(), Value::T);
+            assert!(
+                ctx.eval_str("quit-flag").unwrap().is_nil(),
+                "process_quit_flag clears quit-flag before the debugger returns"
+            );
         },
     );
 }

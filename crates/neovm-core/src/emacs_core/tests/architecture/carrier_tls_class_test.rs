@@ -985,6 +985,15 @@ const TLS_CLASSIFICATION: &[(&str, &str, TlsClass)] = &[
         TlsClass::CarrierIntrinsic,
     ),
     (BINARY_CENSUS, "PROFILER", TlsClass::CarrierIntrinsic),
+    // CarrierIntrinsic: a Cell<u32> generation count. Nested pure-span
+    // resumes snapshot it around their own resume. It holds no Lisp Value,
+    // the hot poll does not read it, and a between-job reset would not
+    // change that before/after comparison, so it is not MustReset.
+    (
+        "neovm-eval/src/emacs_core/runtime/eval/poll_due.rs",
+        "QUIT_CONTINUE_COUNT",
+        TlsClass::CarrierIntrinsic,
+    ),
     // Retained AppKit redirect target plus the weak frame->NSView registry:
     // main-thread only, macOS only, absent from the shipped Linux census,
     // no Lisp Values (display-runtime macos_quit_redirect.rs).

@@ -1118,6 +1118,10 @@ impl super::super::Context {
     /// currently inhibited on this `Context` (L6.7c (c) §3.2 + F3).
     #[inline]
     pub(crate) fn is_explicit_gc_inhibited(&self) -> bool {
+        // Another thread's quit dispatch. This Context's depth is not that inhibit.
+        if super::super::quit_dispatch_gc_inhibited() {
+            return true;
+        }
         if let Some(inhibit_base) = self.active_serial_collect_inhibit_base() {
             return self.gc_inhibit_depth > inhibit_base;
         }

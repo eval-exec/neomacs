@@ -1725,6 +1725,13 @@ impl Context {
         force_complete: bool,
     ) -> Result<(), Flow> {
         neovm_value::tagged::mutate::assert_no_heap_mut_closure();
+        // A quit dispatch on any thread holds raw locals. GNU's one
+        // `garbage_collection_inhibited` covers the era collector, this
+        // safe-point entry, allocation pressure (it never gets here), and
+        // another thread's `(garbage-collect)`.
+        if quit_dispatch_gc_inhibited() {
+            return Ok(());
+        }
         // Collection also compacts undo state, materializes thread buffer
         // objects and publishes GC statistics. Those operations can allocate
         // or consult semantic TLS, so activate the collecting Context before
@@ -3256,7 +3263,8 @@ impl Context {
     #[inline(never)]
     #[doc(hidden)]
     pub fn gc_safe_point_exact_should_collect_slow(&mut self) -> bool {
-        if self.gc_inhibit_depth > 0 || self.in_active_serial_turn() {
+        if quit_dispatch_gc_inhibited() || self.gc_inhibit_depth > 0 || self.in_active_serial_turn()
+        {
             return false;
         }
         match self.tagged_heap.mark_phase() {
@@ -3310,40 +3318,8 @@ impl Context {
     /// honor `throw-on-input`, `kill-emacs`, or signal `quit`.
     #[doc(hidden)]
     pub fn process_quit_flag(&mut self) -> Result<(), Flow> {
-        let symbol_mode = self.symbol_mode();
-        let flag = self.quit_flag;
-        // Owner-scoped write: consumes ONLY this owner's owned presses
-        // (leaving any `ParallelActive` peer's press intact) and clears raw
-        // `quit-flag`, matching GNU `process_quit_flag` (#18052 r5).
-        self.overwrite_owned_quit_flag(Value::NIL);
-
-        let throw_on_input = self.variable_value_or_nil(self.throw_on_input_symbol);
-
-        if flag.as_symbol_id(symbol_mode) == Some(self.kill_emacs_symbol) {
-            // GNU keyboard.c process_quit_flag: (setq quit-flag 'kill-emacs)
-            // calls Fkill_emacs, which runs the hooks and exits. Unwinding as
-            // a quit signal instead would let condition-case swallow the exit.
-            return super::super::builtins::symbols::builtin_kill_emacs(self, vec![]).map(|_| ());
-        }
-
-        if !throw_on_input.is_nil() && equal_value(&flag, &throw_on_input, 0) {
-            tracing::debug!(
-                target: "neomacs::throw_on_input",
-                ?flag,
-                ?throw_on_input,
-                condition_stack_len = self.condition_stack.len(),
-                specpdl_len = self.specpdl.len(),
-                has_matching_catch = self.has_active_catch(&throw_on_input),
-                "process_quit_flag: throwing for pending input"
-            );
-            return Err(Flow::throw_with_symbols(
-                throw_on_input,
-                Value::T,
-                self.symbol_mode(),
-            ));
-        }
-
-        Err(signal(LispCondition::Quit, vec![]))
+        let mut inhibit = GcInhibitGuard::enter_quit_dispatch(self);
+        inhibit.dispatch_quit()
     }
 
     /// The pure fast-path condition of [`Self::maybe_quit`]: true when the
@@ -3442,6 +3418,13 @@ impl Context {
     #[inline(never)]
     #[doc(hidden)]
     pub fn maybe_quit_slow(&mut self) -> Result<(), Flow> {
+        // GNU `probably_quit` inhibits collection across the drain, the
+        // re-test, the dispatch, and pending-signal handling.
+        let mut inhibit = GcInhibitGuard::enter_quit_dispatch(self);
+        inhibit.context().maybe_quit_slow_inhibited()
+    }
+
+    fn maybe_quit_slow_inhibited(&mut self) -> Result<(), Flow> {
         self.assert_reclaim_pinned_for_heap_access("maybe_quit_slow");
         crate::emacs_core::subr::leaf::debug_assert_no_leaf_active!("a quit poll");
         // GNU fatal_error_signal calls Fkill_emacs(signal-number, nil), even
@@ -3580,6 +3563,13 @@ impl Context {
     /// `C-g` (#18052 S3).
     #[doc(hidden)]
     pub fn maybe_quit_preserving_quit_request(&mut self) -> Result<(), Flow> {
+        let mut inhibit = GcInhibitGuard::enter_quit_dispatch(self);
+        inhibit
+            .context()
+            .maybe_quit_preserving_quit_request_inhibited()
+    }
+
+    fn maybe_quit_preserving_quit_request_inhibited(&mut self) -> Result<(), Flow> {
         crate::emacs_core::subr::leaf::debug_assert_no_leaf_active!("a quit poll");
         let obs = self.quit_requested.observe();
         let prev_baseline = self.quit_requested.main_callback_peer_quit_baseline();
@@ -4678,9 +4668,25 @@ impl Context {
     /// frame. Dispatching inside the poll runs the hook while the caller's
     /// dynamic bindings are still live. Returning the unsearched signal
     /// dispatched it only after those bindings had unwound.
+    ///
+    /// The hot path is the quit-flag test alone. The inhibit and the dispatch
+    /// stay in [`Self::maybe_quit_before_gc_slow`].
+    #[inline(always)]
     #[doc(hidden)]
     pub fn maybe_quit_before_gc(&mut self) -> Result<(), Flow> {
-        self.poll_quit_dispatching()
+        if self.maybe_quit_hot_ok() {
+            return Ok(());
+        }
+        self.maybe_quit_before_gc_slow()
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn maybe_quit_before_gc_slow(&mut self) -> Result<(), Flow> {
+        let mut inhibit = GcInhibitGuard::enter_quit_dispatch(self);
+        inhibit
+            .context()
+            .poll_quit_dispatching()
             .map_err(super::poll_due::DispatchedFlow::into_flow)
     }
 
@@ -4727,6 +4733,53 @@ impl Context {
             );
         }
         self.maybe_quit()
+    }
+}
+
+impl GcInhibitGuard<'_> {
+    /// `process_quit_flag` (`src/keyboard.c`) under `probably_quit`'s inhibit.
+    ///
+    /// The receiver is the guard, so quit-dispatch Lisp cannot run without it.
+    fn dispatch_quit(&mut self) -> Result<(), Flow> {
+        let ctx = self.context();
+        let symbol_mode = ctx.symbol_mode();
+        let flag = ctx.quit_flag;
+        // Owner-scoped write: consumes ONLY this owner's owned presses
+        // (leaving any `ParallelActive` peer's press intact) and clears raw
+        // `quit-flag`, matching GNU `process_quit_flag` (#18052 r5).
+        ctx.overwrite_owned_quit_flag(Value::NIL);
+
+        let throw_on_input = ctx.variable_value_or_nil(ctx.throw_on_input_symbol);
+
+        if flag.as_symbol_id(symbol_mode) == Some(ctx.kill_emacs_symbol) {
+            // GNU keyboard.c process_quit_flag: (setq quit-flag 'kill-emacs)
+            // calls Fkill_emacs, which runs the hooks and exits. Unwinding as
+            // a quit signal instead would let condition-case swallow the exit.
+            return super::super::builtins::symbols::builtin_kill_emacs(ctx, vec![]).map(|_| ());
+        }
+
+        if !throw_on_input.is_nil() && equal_value(&flag, &throw_on_input, 0) {
+            tracing::debug!(
+                target: "neomacs::throw_on_input",
+                ?flag,
+                ?throw_on_input,
+                condition_stack_len = ctx.condition_stack.len(),
+                specpdl_len = ctx.specpdl.len(),
+                has_matching_catch = ctx.has_active_catch(&throw_on_input),
+                "process_quit_flag: throwing for pending input"
+            );
+            return Err(Flow::throw_with_symbols(
+                throw_on_input,
+                Value::T,
+                ctx.symbol_mode(),
+            ));
+        }
+
+        match ctx.dispatch_signal_flow_cold(neovm_value::error::ContinuableQuit::quit().into_flow())
+        {
+            Ok(_) => Ok(()),
+            Err(flow) => Err(flow),
+        }
     }
 }
 

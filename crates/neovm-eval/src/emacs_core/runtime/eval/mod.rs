@@ -5435,6 +5435,18 @@ fn bind_lexical_value_rooted_in_specpdl(
     }
 }
 
+/// Heap-wide quit-dispatch inhibit. GNU has one `garbage_collection_inhibited`.
+/// A per-Context depth does not stop another thread's collector from freeing
+/// the dispatching thread's raw locals. Every collector entry reads this.
+static QUIT_DISPATCH_GC_INHIBIT: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+/// True while any thread holds [`GcInhibitGuard::enter_quit_dispatch`].
+#[inline]
+pub(crate) fn quit_dispatch_gc_inhibited() -> bool {
+    QUIT_DISPATCH_GC_INHIBIT.load(std::sync::atomic::Ordering::Acquire) != 0
+}
+
 /// Panic-safe scope for [`Context::gc_inhibit_depth`]: construction increments
 /// the depth, `Drop` decrements it, so the inhibition rebalances even when the
 /// wrapped code unwinds — a leaked increment would disable safe-point GC for
@@ -5443,13 +5455,27 @@ fn bind_lexical_value_rooted_in_specpdl(
 /// [`neovm_value::symbol::ObarraySymbolCellSkipGuard`]. The guard holds
 /// the only live `&mut Context` for its scope; reach it via
 /// [`GcInhibitGuard::context`].
-pub(crate) struct GcInhibitGuard<'a>(&'a mut Context);
+///
+/// [`Self::enter_quit_dispatch`] also bumps [`QUIT_DISPATCH_GC_INHIBIT`], so a
+/// collector on any thread refuses to run while quit-dispatch Lisp holds raw
+/// values. The second field is that heap bump.
+pub(crate) struct GcInhibitGuard<'a>(&'a mut Context, bool);
 
 impl<'a> GcInhibitGuard<'a> {
     #[doc(hidden)]
     pub fn enter(cx: &'a mut Context) -> Self {
         cx.gc_inhibit_depth += 1;
-        Self(cx)
+        Self(cx, false)
+    }
+
+    /// Quit dispatch (`probably_quit`'s `inhibit_garbage_collection`).
+    ///
+    /// The only constructor that authorizes [`Self::dispatch_quit`].
+    #[doc(hidden)]
+    pub fn enter_quit_dispatch(cx: &'a mut Context) -> Self {
+        QUIT_DISPATCH_GC_INHIBIT.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        cx.gc_inhibit_depth += 1;
+        Self(cx, true)
     }
 
     #[doc(hidden)]
@@ -5461,6 +5487,10 @@ impl<'a> GcInhibitGuard<'a> {
 impl Drop for GcInhibitGuard<'_> {
     fn drop(&mut self) {
         self.0.gc_inhibit_depth -= 1;
+        if self.1 {
+            let prev = QUIT_DISPATCH_GC_INHIBIT.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+            debug_assert!(prev > 0, "quit-dispatch inhibit dropped below zero");
+        }
     }
 }
 
@@ -7284,7 +7314,31 @@ impl Context {
                 Err(flow) => Err(flow),
             }
         };
-        AfterPureLookup::from_atom_lookup(result, polls)
+        AfterPureLookup::from_atom_lookup(result, polls, Some(sym_id))
+    }
+
+    /// The same lookup as [`Self::eval_symbol_with_quit`], with the poll count
+    /// discarded. A continued quit already ran those polls.
+    #[doc(hidden)]
+    pub(crate) fn reread_symbol_after_continued_quit(&mut self, sym_id: SymId) -> EvalResult {
+        let (binding, _polls) = if self.lexical_binding() {
+            self.lexenv_lookup_cached_with_polls(self.lexenv, sym_id)
+        } else {
+            (None, 0)
+        };
+        let result = if let Some(value) = binding {
+            Ok(value)
+        } else {
+            match self.find_symbol_value_by_id(sym_id) {
+                Ok(SymbolValueLookup::Bound(value)) => Ok(value),
+                Ok(SymbolValueLookup::Unbound) => Err(signal(
+                    LispCondition::VoidVariable,
+                    vec![value_from_symbol_id(sym_id)],
+                )),
+                Err(flow) => Err(flow),
+            }
+        };
+        self.dispatch_signal_result_if_needed(result)
     }
 
     #[doc(hidden)]
@@ -9015,6 +9069,14 @@ mod derived_counters_tests;
 #[cfg(test)]
 #[path = "tests/gc_rows_test.rs"]
 mod gc_rows_tests;
+
+#[cfg(test)]
+#[path = "tests/continuable_quit_test.rs"]
+mod continuable_quit_tests;
+
+#[cfg(test)]
+#[path = "tests/quit_dispatch_arch_test.rs"]
+mod quit_dispatch_arch_tests;
 
 #[doc(hidden)]
 pub mod redisplay_hooks;

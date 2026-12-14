@@ -471,7 +471,7 @@ impl Context {
         }
         if form.is_nil() {
             let (value, polls) = self.eval_nil_constant_fast_with_polls();
-            return Some(AfterPureLookup::from_atom_lookup(Ok(value), polls));
+            return Some(AfterPureLookup::from_atom_lookup(Ok(value), polls, None));
         }
         #[cfg(debug_assertions)]
         let collections_before_lookup = self.tagged_heap.gc_collections();
