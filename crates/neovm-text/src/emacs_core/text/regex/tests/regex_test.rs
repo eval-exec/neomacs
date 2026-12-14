@@ -120,9 +120,9 @@ fn string_match_supported_capture_pattern_uses_backref_engine_semantics() {
         string_match_full_with_case_fold("\\([a-z]+\\)-\\([0-9]+\\)", "foo-123", 0, false, &mut md);
     assert_eq!(result, Ok(Some(0)));
     let md = md.expect("match data");
-    assert_eq!(match_group(md.group(0)), Some(MatchGroup::new(0, 7)));
-    assert_eq!(match_group(md.group(1)), Some(MatchGroup::new(0, 3)));
-    assert_eq!(match_group(md.group(2)), Some(MatchGroup::new(4, 7)));
+    assert_eq!(md.group_zero_based_char_range(0), Some(char_range(0, 7)));
+    assert_eq!(md.group_zero_based_char_range(1), Some(char_range(0, 3)));
+    assert_eq!(md.group_zero_based_char_range(2), Some(char_range(4, 7)));
 }
 
 #[test]
@@ -139,9 +139,9 @@ fn string_match_treats_postfix_after_buffer_start_anchor_as_literal_like_gnu() {
 
     assert_eq!(result, Ok(Some(0)));
     let md = md.expect("match data");
-    assert_eq!(match_group(md.group(0)), Some(MatchGroup::new(0, 5)));
-    assert_eq!(match_group(md.group(1)), Some(MatchGroup::new(1, 3)));
-    assert_eq!(match_group(md.group(2)), Some(MatchGroup::new(4, 5)));
+    assert_eq!(md.group_zero_based_char_range(0), Some(char_range(0, 5)));
+    assert_eq!(md.group_zero_based_char_range(1), Some(char_range(1, 3)));
+    assert_eq!(md.group_zero_based_char_range(2), Some(char_range(4, 5)));
 }
 
 #[test]
@@ -152,7 +152,7 @@ fn string_match_noncapturing_group_pattern_uses_backref_engine_semantics() {
         string_match_full_with_case_fold("\\(?:foo\\|bar\\)+", "foobar", 0, false, &mut md);
     assert_eq!(result, Ok(Some(0)));
     let md = md.expect("match data");
-    assert_eq!(match_group(md.group(0)), Some(MatchGroup::new(0, 6)));
+    assert_eq!(md.group_zero_based_char_range(0), Some(char_range(0, 6)));
     assert_eq!(md.group_count(), GNU_SEARCH_REGS_BASE_CAPACITY);
 }
 
@@ -164,16 +164,16 @@ fn string_match_postfix_repeats_whole_shy_group_with_multi_char_exactn() {
     let result = string_match_full_with_case_fold("\\(?:ab\\)?c", "c", 0, false, &mut md);
     assert_eq!(result, Ok(Some(0)));
     assert_eq!(
-        match_group(md.expect("match data").group(0)),
-        Some(MatchGroup::new(0, 1))
+        md.expect("match data").group_zero_based_char_range(0),
+        Some(char_range(0, 1))
     );
 
     let mut md = None;
     let result = string_match_full_with_case_fold("\\(?:ab\\)*c", "abababc", 0, false, &mut md);
     assert_eq!(result, Ok(Some(0)));
     assert_eq!(
-        match_group(md.expect("match data").group(0)),
-        Some(MatchGroup::new(0, 7))
+        md.expect("match data").group_zero_based_char_range(0),
+        Some(char_range(0, 7))
     );
 
     let mut md = None;
@@ -195,9 +195,9 @@ fn string_match_org_list_item_optional_counter_clause_can_be_absent() {
     assert_eq!(result, Ok(Some(0)));
 
     let md = md.expect("match data");
-    assert_eq!(match_group(md.group(0)), Some(MatchGroup::new(0, 2)));
-    assert_eq!(match_group(md.group(1)), Some(MatchGroup::new(0, 2)));
-    assert_eq!(md.group(2), None);
+    assert_eq!(md.group_zero_based_char_range(0), Some(char_range(0, 2)));
+    assert_eq!(md.group_zero_based_char_range(1), Some(char_range(0, 2)));
+    assert_eq!(md.group_zero_based_char_range(2), None);
 }
 
 #[test]
@@ -213,9 +213,9 @@ fn string_match_syntax_class_pattern_uses_backref_engine_semantics() {
     );
     assert_eq!(result, Ok(Some(0)));
     let md = md.expect("match data");
-    assert_eq!(match_group(md.group(0)), Some(MatchGroup::new(0, 10)));
-    assert_eq!(match_group(md.group(1)), Some(MatchGroup::new(0, 6)));
-    assert_eq!(match_group(md.group(2)), Some(MatchGroup::new(7, 10)));
+    assert_eq!(md.group_zero_based_char_range(0), Some(char_range(0, 10)));
+    assert_eq!(md.group_zero_based_char_range(1), Some(char_range(0, 6)));
+    assert_eq!(md.group_zero_based_char_range(2), Some(char_range(7, 10)));
 }
 
 #[test]
@@ -225,7 +225,7 @@ fn string_match_word_syntax_class_pattern_uses_backref_engine_semantics() {
     let result = string_match_full_with_case_fold("\\sw+", "foo_bar", 0, false, &mut md);
     assert_eq!(result, Ok(Some(0)));
     let md = md.expect("match data");
-    assert_eq!(match_group(md.group(0)), Some(MatchGroup::new(0, 3)));
+    assert_eq!(md.group_zero_based_char_range(0), Some(char_range(0, 3)));
 }
 
 #[test]
@@ -235,7 +235,7 @@ fn string_match_category_escape_pattern_uses_backref_engine_semantics() {
     let result = string_match_full_with_case_fold("\\c|.", "éx", 0, false, &mut md);
     assert_eq!(result, Ok(Some(0)));
     let md = md.expect("match data");
-    assert_eq!(match_group(md.group(0)), Some(MatchGroup::new(0, 2)));
+    assert_eq!(md.group_zero_based_char_range(0), Some(char_range(0, 2)));
 }
 
 #[test]
@@ -272,7 +272,7 @@ fn string_match_digit_escape_uses_backref_engine_semantics() {
     let result = string_match_full_with_case_fold("\\d+", "dddx", 0, false, &mut md);
     assert_eq!(result, Ok(Some(0)));
     let md = md.expect("match data");
-    assert_eq!(match_group(md.group(0)), Some(MatchGroup::new(0, 3)));
+    assert_eq!(md.group_zero_based_char_range(0), Some(char_range(0, 3)));
 }
 
 #[test]
@@ -282,7 +282,7 @@ fn string_match_control_escape_uses_backref_engine_semantics() {
     let result = string_match_full_with_case_fold("a\\tb", "atb", 0, false, &mut md);
     assert_eq!(result, Ok(Some(0)));
     let md = md.expect("match data");
-    assert_eq!(match_group(md.group(0)), Some(MatchGroup::new(0, 3)));
+    assert_eq!(md.group_zero_based_char_range(0), Some(char_range(0, 3)));
 }
 
 #[test]
@@ -338,8 +338,8 @@ fn string_match_alternation_takes_leftmost_first_without_posix() {
     assert_eq!(result, Ok(Some(0)));
     let md = md.expect("match data");
     assert_eq!(
-        match_group(md.group(0)),
-        Some(MatchGroup::new(0, 1)),
+        md.group_zero_based_char_range(0),
+        Some(char_range(0, 1)),
         "non-POSIX picks first alternative"
     );
 }
@@ -353,8 +353,8 @@ fn string_match_alternation_prefers_longest_under_posix_like_gnu() {
     assert_eq!(result, Ok(Some(0)));
     let md = md.expect("match data");
     assert_eq!(
-        match_group(md.group(0)),
-        Some(MatchGroup::new(0, 3)),
+        md.group_zero_based_char_range(0),
+        Some(char_range(0, 3)),
         "POSIX picks the longest alternative"
     );
 }
@@ -366,8 +366,8 @@ fn string_match_grouped_alternation_leftmost_first_without_posix() {
     let result = string_match_full("\\(a\\|ab\\|abc\\)", "abcdef", 0, &mut md);
     assert_eq!(result, Ok(Some(0)));
     let md = md.expect("match data");
-    assert_eq!(match_group(md.group(0)), Some(MatchGroup::new(0, 1)));
-    assert_eq!(match_group(md.group(1)), Some(MatchGroup::new(0, 1)));
+    assert_eq!(md.group_zero_based_char_range(0), Some(char_range(0, 1)));
+    assert_eq!(md.group_zero_based_char_range(1), Some(char_range(0, 1)));
 }
 
 #[test]
@@ -384,8 +384,8 @@ fn string_match_grouped_alternation_longest_under_posix_like_gnu() {
     );
     assert_eq!(result, Ok(Some(0)));
     let md = md.expect("match data");
-    assert_eq!(match_group(md.group(0)), Some(MatchGroup::new(0, 3)));
-    assert_eq!(match_group(md.group(1)), Some(MatchGroup::new(0, 3)));
+    assert_eq!(md.group_zero_based_char_range(0), Some(char_range(0, 3)));
+    assert_eq!(md.group_zero_based_char_range(1), Some(char_range(0, 3)));
 }
 
 #[test]
@@ -399,8 +399,8 @@ fn posix_longest_match_returns_match_when_non_posix_path_would_also_match() {
     let result = string_match_full_with_case_fold_and_posix("foo", "foo", 0, false, true, &mut md);
     assert_eq!(result, Ok(Some(0)));
     assert_eq!(
-        match_group(md.unwrap().group(0)),
-        Some(MatchGroup::new(0, 3))
+        md.unwrap().group_zero_based_char_range(0),
+        Some(char_range(0, 3))
     );
 }
 
@@ -413,7 +413,7 @@ fn string_match_backslash_w_in_charset_is_literal_like_gnu() {
     let result = string_match_full_with_case_fold("[\\w-]+", "foo-bar!", 0, false, &mut md);
     assert_eq!(result, Ok(Some(3)));
     let md = md.expect("match data");
-    assert_eq!(match_group(md.group(0)), Some(MatchGroup::new(3, 4)));
+    assert_eq!(md.group_zero_based_char_range(0), Some(char_range(3, 4)));
 }
 
 #[test]
@@ -451,7 +451,7 @@ fn string_match_posix_word_class_with_dash_range_matches_identifiers() {
     let result = string_match_full_with_case_fold("[[:word:]-]+", "foo-bar!", 0, false, &mut md);
     assert_eq!(result, Ok(Some(0)));
     let md = md.expect("match data");
-    assert_eq!(match_group(md.group(0)), Some(MatchGroup::new(0, 7)));
+    assert_eq!(md.group_zero_based_char_range(0), Some(char_range(0, 7)));
 }
 
 #[test]
@@ -461,7 +461,7 @@ fn string_match_posix_space_class_with_dash_range_matches_whitespace_runs() {
     let result = string_match_full_with_case_fold("[[:space:]-]+", " \tfoo", 0, false, &mut md);
     assert_eq!(result, Ok(Some(0)));
     let md = md.expect("match data");
-    assert_eq!(match_group(md.group(0)), Some(MatchGroup::new(0, 2)));
+    assert_eq!(md.group_zero_based_char_range(0), Some(char_range(0, 2)));
 }
 
 #[test]
@@ -471,8 +471,8 @@ fn string_match_leading_dash_before_posix_class_is_literal_like_gnu() {
     let result = string_match_full_with_case_fold("[-[:alnum:]]", "-", 0, false, &mut md);
     assert_eq!(result, Ok(Some(0)));
     assert_eq!(
-        match_group(md.expect("match data").group(0)),
-        Some(MatchGroup::new(0, 1))
+        md.expect("match data").group_zero_based_char_range(0),
+        Some(char_range(0, 1))
     );
 }
 
@@ -483,16 +483,16 @@ fn string_match_literal_before_posix_class_is_not_dropped() {
     let result = string_match_full_with_case_fold("[a[:digit:]]", "a", 0, false, &mut md);
     assert_eq!(result, Ok(Some(0)));
     assert_eq!(
-        match_group(md.expect("match data").group(0)),
-        Some(MatchGroup::new(0, 1))
+        md.expect("match data").group_zero_based_char_range(0),
+        Some(char_range(0, 1))
     );
 
     let mut md = None;
     let result = string_match_full_with_case_fold("[a[:digit:]]", "5", 0, false, &mut md);
     assert_eq!(result, Ok(Some(0)));
     assert_eq!(
-        match_group(md.expect("match data").group(0)),
-        Some(MatchGroup::new(0, 1))
+        md.expect("match data").group_zero_based_char_range(0),
+        Some(char_range(0, 1))
     );
 }
 
@@ -509,9 +509,9 @@ fn string_match_optional_lazy_posix_class_keeps_leftmost_match() {
     );
     assert_eq!(result, Ok(Some(0)));
     let md = md.expect("match data");
-    assert_eq!(match_group(md.group(0)), Some(MatchGroup::new(0, 12)));
-    assert_eq!(match_group(md.group(1)), Some(MatchGroup::new(0, 4)));
-    assert_eq!(match_group(md.group(2)), Some(MatchGroup::new(0, 3)));
+    assert_eq!(md.group_zero_based_char_range(0), Some(char_range(0, 12)));
+    assert_eq!(md.group_zero_based_char_range(1), Some(char_range(0, 4)));
+    assert_eq!(md.group_zero_based_char_range(2), Some(char_range(0, 3)));
 }
 
 #[test]
@@ -527,10 +527,10 @@ fn string_match_loaddefs_prefixed_autoload_regexp_matches_gnu() {
     );
     assert_eq!(result, Ok(Some(0)));
     let md = md.expect("match data");
-    assert_eq!(match_group(md.group(0)), Some(MatchGroup::new(0, 18)));
-    assert_eq!(match_group(md.group(1)), Some(MatchGroup::new(6, 10)));
-    assert_eq!(match_group(md.group(2)), Some(MatchGroup::new(6, 9)));
-    assert_eq!(match_group(md.group(3)), Some(MatchGroup::new(10, 18)));
+    assert_eq!(md.group_zero_based_char_range(0), Some(char_range(0, 18)));
+    assert_eq!(md.group_zero_based_char_range(1), Some(char_range(6, 10)));
+    assert_eq!(md.group_zero_based_char_range(2), Some(char_range(6, 9)));
+    assert_eq!(md.group_zero_based_char_range(3), Some(char_range(10, 18)));
 }
 
 #[test]
@@ -540,7 +540,7 @@ fn string_match_lazy_quantifier_preserves_fallback_semantics() {
     let result = string_match_full_with_case_fold("a.*?b", "aXXbYYb", 0, false, &mut md);
     assert_eq!(result, Ok(Some(0)));
     let md = md.expect("match data");
-    assert_eq!(match_group(md.group(0)), Some(MatchGroup::new(0, 4)));
+    assert_eq!(md.group_zero_based_char_range(0), Some(char_range(0, 4)));
 }
 
 #[test]
@@ -550,7 +550,7 @@ fn string_match_lazy_plus_quantifier_prefers_shorter_match() {
     let result = string_match_full_with_case_fold("a.+?b", "aXXbYYb", 0, false, &mut md);
     assert_eq!(result, Ok(Some(0)));
     let md = md.expect("match data");
-    assert_eq!(match_group(md.group(0)), Some(MatchGroup::new(0, 4)));
+    assert_eq!(md.group_zero_based_char_range(0), Some(char_range(0, 4)));
 }
 
 #[test]
@@ -560,7 +560,7 @@ fn string_match_lazy_optional_quantifier_prefers_zero_width_choice() {
     let result = string_match_full_with_case_fold("ab??c", "abc", 0, false, &mut md);
     assert_eq!(result, Ok(Some(0)));
     let md = md.expect("match data");
-    assert_eq!(match_group(md.group(0)), Some(MatchGroup::new(0, 3)));
+    assert_eq!(md.group_zero_based_char_range(0), Some(char_range(0, 3)));
 }
 
 #[test]
@@ -570,7 +570,7 @@ fn string_match_lazy_counted_quantifier_prefers_shorter_match() {
     let result = string_match_full_with_case_fold("a\\{2,4\\}?b", "aaaab", 0, false, &mut md);
     assert_eq!(result, Ok(Some(0)));
     let md = md.expect("match data");
-    assert_eq!(match_group(md.group(0)), Some(MatchGroup::new(0, 5)));
+    assert_eq!(md.group_zero_based_char_range(0), Some(char_range(0, 5)));
 }
 
 #[test]
@@ -580,7 +580,7 @@ fn string_match_open_interval_quantifier_matches_gnu_semantics() {
     let result = string_match_full_with_case_fold("a\\{,2\\}b", "aab", 0, false, &mut md);
     assert_eq!(result, Ok(Some(0)));
     let md = md.expect("match data");
-    assert_eq!(match_group(md.group(0)), Some(MatchGroup::new(0, 3)));
+    assert_eq!(md.group_zero_based_char_range(0), Some(char_range(0, 3)));
 }
 
 /// GNU `regex-emacs.c` keeps capture-register writes made by the final
@@ -601,9 +601,9 @@ fn zero_minimum_interval_keeps_capture_from_final_outer_repetition() {
 
     assert_eq!(result, Ok(Some(0)));
     let md = md.expect("match data");
-    assert_eq!(match_group(md.group(0)), Some(MatchGroup::new(0, 2)));
-    assert_eq!(match_group(md.group(1)), Some(MatchGroup::new(1, 2)));
-    assert_eq!(match_group(md.group(2)), Some(MatchGroup::new(1, 1)));
+    assert_eq!(md.group_zero_based_char_range(0), Some(char_range(0, 2)));
+    assert_eq!(md.group_zero_based_char_range(1), Some(char_range(1, 2)));
+    assert_eq!(md.group_zero_based_char_range(2), Some(char_range(1, 1)));
 }
 
 #[test]
@@ -628,7 +628,7 @@ fn string_match_interval_question_suffix_uses_gnu_postfix_semantics() {
     let result = string_match_full_with_case_fold("a\\{2,4\\}?a", "aaaa", 0, false, &mut md);
     assert_eq!(result, Ok(Some(0)));
     let md = md.expect("match data");
-    assert_eq!(match_group(md.group(0)), Some(MatchGroup::new(0, 4)));
+    assert_eq!(md.group_zero_based_char_range(0), Some(char_range(0, 4)));
 }
 
 #[test]
@@ -639,16 +639,16 @@ fn string_match_interval_repeats_only_trailing_literal_like_gnu() {
     let result = string_match_full_with_case_fold("ab\\{0,1\\}", "a", 0, false, &mut md);
     assert_eq!(result, Ok(Some(0)));
     assert_eq!(
-        match_group(md.expect("match data").group(0)),
-        Some(MatchGroup::new(0, 1))
+        md.expect("match data").group_zero_based_char_range(0),
+        Some(char_range(0, 1))
     );
 
     let mut md = None;
     let result = string_match_full_with_case_fold("ab\\{0\\}", "ab", 0, false, &mut md);
     assert_eq!(result, Ok(Some(0)));
     assert_eq!(
-        match_group(md.expect("match data").group(0)),
-        Some(MatchGroup::new(0, 1))
+        md.expect("match data").group_zero_based_char_range(0),
+        Some(char_range(0, 1))
     );
 }
 
@@ -660,9 +660,9 @@ fn string_match_explicit_numbered_group_preserves_group_slot() {
     assert_eq!(result, Ok(Some(2)));
     let md = md.expect("match data");
     assert_eq!(md.group_count(), 10);
-    assert_eq!(match_group(md.group(0)), Some(MatchGroup::new(2, 5)));
-    assert!(md.groups_snapshot()[1..9].iter().all(Option::is_none));
-    assert_eq!(match_group(md.group(9)), Some(MatchGroup::new(2, 5)));
+    assert_eq!(md.group_zero_based_char_range(0), Some(char_range(2, 5)));
+    assert!((1..9).all(|i| md.group_zero_based_char_range(i).is_none()));
+    assert_eq!(md.group_zero_based_char_range(9), Some(char_range(2, 5)));
 }
 
 #[test]
@@ -672,7 +672,7 @@ fn string_match_symbol_boundary_pattern_uses_backref_engine_semantics() {
     let result = string_match_full_with_case_fold("\\_<foo\\_>", "x foo y", 0, false, &mut md);
     assert_eq!(result, Ok(Some(2)));
     let md = md.expect("match data");
-    assert_eq!(match_group(md.group(0)), Some(MatchGroup::new(2, 5)));
+    assert_eq!(md.group_zero_based_char_range(0), Some(char_range(2, 5)));
 }
 
 #[test]
@@ -683,7 +683,7 @@ fn string_match_posix_upper_class_folds_to_alpha_under_case_fold() {
         string_match_full_with_case_fold("[[:upper:]]+", "helloWORLDfoo", 0, true, &mut md);
     assert_eq!(result, Ok(Some(0)));
     let md = md.expect("match data");
-    assert_eq!(match_group(md.group(0)), Some(MatchGroup::new(0, 13)));
+    assert_eq!(md.group_zero_based_char_range(0), Some(char_range(0, 13)));
 }
 
 #[test]
@@ -701,7 +701,7 @@ fn string_match_posix_upper_class_folds_to_alpha_on_lisp_string() {
     );
     assert_eq!(result, Ok(Some(0)));
     let md = md.expect("match data");
-    assert_eq!(match_group(md.group(0)), Some(MatchGroup::new(0, 13)));
+    assert_eq!(md.group_zero_based_char_range(0), Some(char_range(0, 13)));
 }
 
 #[test]
@@ -713,8 +713,8 @@ fn string_match_posix_case_classes_fold_multibyte_opposite_case() {
         let result = string_match_full_with_case_fold(pattern, input, 0, true, &mut md);
         assert_eq!(result, Ok(Some(0)), "pattern {pattern:?} on {input:?}");
         assert_eq!(
-            match_group(md.expect("match data").group(0)),
-            Some(MatchGroup::new(0, 2)),
+            md.expect("match data").group_zero_based_char_range(0),
+            Some(char_range(0, 2)),
             "pattern {pattern:?} on {input:?}"
         );
     }
@@ -729,8 +729,8 @@ fn string_match_posix_alpha_and_alnum_include_unicode_marks() {
         let result = string_match_full_with_case_fold(pattern, "\u{301}a", 0, false, &mut md);
         assert_eq!(result, Ok(Some(0)), "pattern {pattern:?}");
         assert_eq!(
-            match_group(md.expect("match data").group(0)),
-            Some(MatchGroup::new(0, 2)),
+            md.expect("match data").group_zero_based_char_range(0),
+            Some(char_range(0, 2)),
             "pattern {pattern:?}"
         );
     }
@@ -748,16 +748,16 @@ fn posix_class_word_matches_ascii_letters_and_digits_but_not_punct() {
     let r = string_match_full("[[:word:]]+", "foo42bar", 0, &mut md);
     assert_eq!(r, Ok(Some(0)));
     assert_eq!(
-        match_group(md.unwrap().group(0)),
-        Some(MatchGroup::new(0, 8))
+        md.unwrap().group_zero_based_char_range(0),
+        Some(char_range(0, 8))
     );
 
     let mut md = None;
     let r = string_match_full("[[:word:]]+", "!!!abc!!!", 0, &mut md);
     assert_eq!(r, Ok(Some(3)));
     assert_eq!(
-        match_group(md.unwrap().group(0)),
-        Some(MatchGroup::new(3, 6))
+        md.unwrap().group_zero_based_char_range(0),
+        Some(char_range(3, 6))
     );
 
     // `_` is symbol, not word, in the standard table -> does not match.
@@ -774,16 +774,16 @@ fn posix_class_alnum_and_alpha_match_multibyte_letters_like_gnu() {
     let r = string_match_full("[[:alnum:]]+", "标签:tail", 0, &mut md);
     assert_eq!(r, Ok(Some(0)));
     assert_eq!(
-        match_group(md.unwrap().group(0)),
-        Some(MatchGroup::new(0, 2))
+        md.unwrap().group_zero_based_char_range(0),
+        Some(char_range(0, 2))
     );
 
     let mut md = None;
     let r = string_match_full("[[:alpha:]]+", "任务42", 0, &mut md);
     assert_eq!(r, Ok(Some(0)));
     assert_eq!(
-        match_group(md.unwrap().group(0)),
-        Some(MatchGroup::new(0, 2))
+        md.unwrap().group_zero_based_char_range(0),
+        Some(char_range(0, 2))
     );
 }
 
@@ -796,8 +796,8 @@ fn posix_class_nonascii_matches_only_chars_at_or_above_u0080() {
     // `é` occupies one character slot (md positions are char indices
     // for string search).
     assert_eq!(
-        match_group(md.unwrap().group(0)),
-        Some(MatchGroup::new(3, 4))
+        md.unwrap().group_zero_based_char_range(0),
+        Some(char_range(3, 4))
     );
 
     // Pure ASCII input -> no match.
@@ -813,8 +813,8 @@ fn posix_class_multibyte_matches_only_non_ascii_chars() {
     let r = string_match_full("[[:multibyte:]]+", "abcé", 0, &mut md);
     assert_eq!(r, Ok(Some(3)));
     assert_eq!(
-        match_group(md.unwrap().group(0)),
-        Some(MatchGroup::new(3, 4))
+        md.unwrap().group_zero_based_char_range(0),
+        Some(char_range(3, 4))
     );
 
     let mut md = None;
@@ -829,8 +829,8 @@ fn posix_class_unibyte_matches_every_ascii_char() {
     let r = string_match_full("[[:unibyte:]]+", "abc", 0, &mut md);
     assert_eq!(r, Ok(Some(0)));
     assert_eq!(
-        match_group(md.unwrap().group(0)),
-        Some(MatchGroup::new(0, 3))
+        md.unwrap().group_zero_based_char_range(0),
+        Some(char_range(0, 3))
     );
 }
 
@@ -940,9 +940,9 @@ fn owned_raw_unibyte_match_data_preserves_bytes() {
     let md = md.expect("match data");
     let searched = md.searched_string().expect("searched string");
     let string = searched.as_lisp_string().expect("lisp string");
-    let group = md.group(0).expect("full match");
-    let byte_start = char_pos_to_byte_lisp_string(string, group.start());
-    let byte_end = char_pos_to_byte_lisp_string(string, group.end());
+    let group = md.group_zero_based_char_range(0).expect("full match");
+    let byte_start = char_pos_to_byte_lisp_string(string, group.start().get());
+    let byte_end = char_pos_to_byte_lisp_string(string, group.end().get());
     let slice = string.slice(byte_start, byte_end).expect("slice");
     assert!(!slice.is_multibyte());
     assert_eq!(slice.as_bytes(), &[0xFF]);
@@ -1054,8 +1054,8 @@ fn string_match_bracket_section_anchor_pattern_matches_whole_string() {
         string_match_full_with_case_fold("\\`\\[\\([^]]+\\)\\]\\'", "[database]", 0, true, &mut md);
     assert_eq!(result, Ok(Some(0)));
     let md = md.expect("match data");
-    assert_eq!(match_group(md.group(0)), Some(MatchGroup::new(0, 10)));
-    assert_eq!(match_group(md.group(1)), Some(MatchGroup::new(1, 9)));
+    assert_eq!(md.group_zero_based_char_range(0), Some(char_range(0, 10)));
+    assert_eq!(md.group_zero_based_char_range(1), Some(char_range(1, 9)));
 }
 
 #[test]
@@ -1065,7 +1065,7 @@ fn string_match_line_anchor_pattern_uses_backref_engine_semantics() {
     let result = string_match_full_with_case_fold("^foo$", "foo", 0, false, &mut md);
     assert_eq!(result, Ok(Some(0)));
     let md = md.expect("match data");
-    assert_eq!(match_group(md.group(0)), Some(MatchGroup::new(0, 3)));
+    assert_eq!(md.group_zero_based_char_range(0), Some(char_range(0, 3)));
 }
 
 #[test]
@@ -1075,7 +1075,7 @@ fn string_match_line_anchor_pattern_respects_multiline_semantics() {
     let result = string_match_full_with_case_fold("^foo$", "a\nfoo\nb", 0, false, &mut md);
     assert_eq!(result, Ok(Some(2)));
     let md = md.expect("match data");
-    assert_eq!(match_group(md.group(0)), Some(MatchGroup::new(2, 5)));
+    assert_eq!(md.group_zero_based_char_range(0), Some(char_range(2, 5)));
 }
 
 #[test]
@@ -1157,7 +1157,7 @@ fn string_match_basic() {
     assert!(result.is_ok());
     assert_eq!(result.unwrap(), Some(0));
     let md = md.unwrap();
-    assert_eq!(match_group(md.group(0)), Some(MatchGroup::new(0, 5)));
+    assert_eq!(md.group_zero_based_char_range(0), Some(char_range(0, 5)));
     assert_eq!(md.searched_string_text(), Some("hello world".to_string()));
 }
 
@@ -1171,9 +1171,9 @@ fn string_match_with_groups() {
     assert_eq!(result.unwrap(), Some(0));
     let md = md.unwrap();
     assert_eq!(md.group_count(), GNU_SEARCH_REGS_BASE_CAPACITY);
-    assert_eq!(match_group(md.group(0)), Some(MatchGroup::new(0, 9)));
-    assert_eq!(match_group(md.group(1)), Some(MatchGroup::new(0, 4))); // "user"
-    assert_eq!(match_group(md.group(2)), Some(MatchGroup::new(5, 9))); // "host"
+    assert_eq!(md.group_zero_based_char_range(0), Some(char_range(0, 9)));
+    assert_eq!(md.group_zero_based_char_range(1), Some(char_range(0, 4))); // "user"
+    assert_eq!(md.group_zero_based_char_range(2), Some(char_range(5, 9))); // "host"
 }
 
 #[test]
@@ -1184,8 +1184,8 @@ fn string_match_with_multibyte_group_literal() {
     assert!(result.is_ok());
     assert_eq!(result.unwrap(), Some(1));
     let md = md.unwrap();
-    assert_eq!(match_group(md.group(0)), Some(MatchGroup::new(1, 2))); // "é" in character positions
-    assert_eq!(match_group(md.group(1)), Some(MatchGroup::new(1, 2))); // capture group
+    assert_eq!(md.group_zero_based_char_range(0), Some(char_range(1, 2))); // "é" in character positions
+    assert_eq!(md.group_zero_based_char_range(1), Some(char_range(1, 2))); // capture group
 }
 
 #[test]
@@ -1205,7 +1205,7 @@ fn string_match_with_multibyte_literal_repetition() {
     assert!(result.is_ok());
     assert_eq!(result.unwrap(), Some(1));
     let md = md.unwrap();
-    assert_eq!(match_group(md.group(0)), Some(MatchGroup::new(1, 3)));
+    assert_eq!(md.group_zero_based_char_range(0), Some(char_range(1, 3)));
 }
 
 #[test]
@@ -1216,7 +1216,7 @@ fn string_match_trivial_escaped_literal_uses_character_positions() {
     assert!(result.is_ok());
     assert_eq!(result.unwrap(), Some(1));
     let md = md.unwrap();
-    assert_eq!(match_group(md.group(0)), Some(MatchGroup::new(1, 2)));
+    assert_eq!(md.group_zero_based_char_range(0), Some(char_range(1, 2)));
 }
 
 #[test]
@@ -1227,8 +1227,8 @@ fn string_match_backreference_reuses_captured_text() {
     assert!(result.is_ok());
     assert_eq!(result.unwrap(), Some(2));
     let md = md.unwrap();
-    assert_eq!(match_group(md.group(0)), Some(MatchGroup::new(2, 6)));
-    assert_eq!(match_group(md.group(1)), Some(MatchGroup::new(2, 4)));
+    assert_eq!(md.group_zero_based_char_range(0), Some(char_range(2, 6)));
+    assert_eq!(md.group_zero_based_char_range(1), Some(char_range(2, 4)));
 }
 
 #[test]
@@ -1238,8 +1238,8 @@ fn looking_at_string_backreference_matches_at_start() {
     let matched = looking_at_string("\\(x\\)\\1\\1", "xxx!", false, &mut md).unwrap();
     assert!(matched);
     let md = md.unwrap();
-    assert_eq!(match_group(md.group(0)), Some(MatchGroup::new(0, 3)));
-    assert_eq!(match_group(md.group(1)), Some(MatchGroup::new(0, 1)));
+    assert_eq!(md.group_zero_based_char_range(0), Some(char_range(0, 3)));
+    assert_eq!(md.group_zero_based_char_range(1), Some(char_range(0, 1)));
 }
 
 #[test]
@@ -1250,8 +1250,8 @@ fn string_match_backreference_with_char_class_group() {
     assert!(result.is_ok());
     assert_eq!(result.unwrap(), Some(0));
     let md = md.unwrap();
-    assert_eq!(match_group(md.group(0)), Some(MatchGroup::new(0, 7)));
-    assert_eq!(match_group(md.group(1)), Some(MatchGroup::new(0, 3)));
+    assert_eq!(md.group_zero_based_char_range(0), Some(char_range(0, 7)));
+    assert_eq!(md.group_zero_based_char_range(1), Some(char_range(0, 3)));
 }
 
 #[test]
@@ -1261,8 +1261,8 @@ fn string_match_template_interpolation_pattern() {
     let result = string_match_full(r"{{\([^}]+\)}}", "x {{name}} y", 0, &mut md).unwrap();
     assert_eq!(result, Some(2));
     let md = md.unwrap();
-    assert_eq!(match_group(md.group(0)), Some(MatchGroup::new(2, 10)));
-    assert_eq!(match_group(md.group(1)), Some(MatchGroup::new(4, 8)));
+    assert_eq!(md.group_zero_based_char_range(0), Some(char_range(2, 10)));
+    assert_eq!(md.group_zero_based_char_range(1), Some(char_range(4, 8)));
 }
 
 #[test]
@@ -1278,9 +1278,9 @@ fn string_match_template_foreach_pattern() {
     .unwrap();
     assert_eq!(result, Some(7));
     let md = md.unwrap();
-    assert_eq!(match_group(md.group(1)), Some(MatchGroup::new(17, 18)));
-    assert_eq!(match_group(md.group(2)), Some(MatchGroup::new(22, 27)));
-    assert_eq!(match_group(md.group(3)), Some(MatchGroup::new(29, 37)));
+    assert_eq!(md.group_zero_based_char_range(1), Some(char_range(17, 18)));
+    assert_eq!(md.group_zero_based_char_range(2), Some(char_range(22, 27)));
+    assert_eq!(md.group_zero_based_char_range(3), Some(char_range(29, 37)));
 }
 
 #[test]
@@ -1296,9 +1296,9 @@ fn string_match_template_conditional_pattern() {
     .unwrap();
     assert_eq!(result, Some(0));
     let md = md.unwrap();
-    assert_eq!(match_group(md.group(1)), Some(MatchGroup::new(5, 10)));
-    assert_eq!(match_group(md.group(2)), Some(MatchGroup::new(12, 19)));
-    assert_eq!(match_group(md.group(3)), Some(MatchGroup::new(27, 33)));
+    assert_eq!(md.group_zero_based_char_range(1), Some(char_range(5, 10)));
+    assert_eq!(md.group_zero_based_char_range(2), Some(char_range(12, 19)));
+    assert_eq!(md.group_zero_based_char_range(3), Some(char_range(27, 33)));
 }
 
 #[test]
@@ -1329,7 +1329,7 @@ fn string_match_emacs_alternation() {
     assert!(result.is_ok());
     assert_eq!(result.unwrap(), Some(5));
     let md = md.unwrap();
-    assert_eq!(match_group(md.group(1)), Some(MatchGroup::new(5, 8))); // "bar"
+    assert_eq!(md.group_zero_based_char_range(1), Some(char_range(5, 8))); // "bar"
 }
 
 #[test]
@@ -1353,16 +1353,16 @@ fn string_match_then_match_data() {
     let string = md.searched_string_text().unwrap();
 
     // match-beginning 0
-    let group0 = md.group(0).unwrap();
-    assert_eq!(group0.start(), 6); // "2024-01"
+    let group0 = md.group_zero_based_char_range(0).unwrap();
+    assert_eq!(group0.start().get(), 6); // "2024-01"
 
     // Group 1: "2024"
-    let group1 = md.group(1).unwrap();
-    assert_eq!(&string[group1.start()..group1.end()], "2024");
+    let group1 = md.group_zero_based_char_range(1).unwrap();
+    assert_eq!(&string[group1.start().get()..group1.end().get()], "2024");
 
     // Group 2: "01"
-    let group2 = md.group(2).unwrap();
-    assert_eq!(&string[group2.start()..group2.end()], "01");
+    let group2 = md.group_zero_based_char_range(2).unwrap();
+    assert_eq!(&string[group2.start().get()..group2.end().get()], "01");
 }
 
 #[test]
@@ -1372,8 +1372,8 @@ fn string_match_optional_group() {
     // Pattern with an optional group: \(foo\)\(bar\)?
     let _ = string_match_full("\\(foo\\)\\(bar\\)?", "fooXYZ", 0, &mut md);
     let md = md.as_ref().unwrap();
-    assert_eq!(match_group(md.group(1)), Some(MatchGroup::new(0, 3))); // "foo"
-    assert_eq!(md.group(2), None); // optional group didn't match
+    assert_eq!(md.group_zero_based_char_range(1), Some(char_range(0, 3))); // "foo"
+    assert_eq!(md.group_zero_based_char_range(2), None); // optional group didn't match
 }
 
 #[test]
@@ -1388,9 +1388,9 @@ fn string_match_start_offset_respects_real_line_start() {
 
     let md = md.as_ref().expect("match data");
     let searched = md.searched_string_text().expect("searched string");
-    let group1 = md.group(1).unwrap();
-    let s1 = group1.start();
-    let e1 = group1.end();
+    let group1 = md.group_zero_based_char_range(1).unwrap();
+    let s1 = group1.start().get();
+    let e1 = group1.end().get();
     let byte_s1 = searched
         .char_indices()
         .nth(s1)
@@ -1570,11 +1570,14 @@ fn literal_register_reuse_preserves_raw_unibyte_coordinates() {
         assert_eq!(result.get(), if backward { 1 } else { 3 });
         regs.publish_buffer_into(&buf, &mut published);
         assert_eq!(
-            published.as_ref().unwrap().group(0),
-            Some(MatchGroup::new(2, 4))
+            published.as_ref().unwrap().buffer_group(0),
+            Some(LispCharMatchRange::new(
+                LispMatchPosition::new(2),
+                LispMatchPosition::new(4),
+            ))
         );
         assert_eq!(
-            published.as_ref().unwrap().groups_snapshot().len(),
+            published.as_ref().unwrap().group_count(),
             GNU_SEARCH_REGS_BASE_CAPACITY
         );
     }
@@ -2172,8 +2175,8 @@ fn composition_match_length_preserves_native_regexp_extent() {
     );
 }
 
-fn match_group(group: Option<MatchGroup>) -> Option<MatchGroup> {
-    group
+fn char_range(start: usize, end: usize) -> CharRange {
+    CharRange::new(CharPos0::new(start), CharPos0::new(end))
 }
 
 fn extract_heap_match_string(md: &MatchData, group: usize) -> Option<String> {
@@ -2181,10 +2184,10 @@ fn extract_heap_match_string(md: &MatchData, group: usize) -> Option<String> {
         SearchedString::Heap(val) => SearchedString::Heap(*val),
         SearchedString::Owned(text) => SearchedString::Owned(text.clone()),
     };
-    let group = match_group(md.group(group))?;
+    let group = md.group_zero_based_char_range(group)?;
     let string = searched.as_lisp_string()?;
-    let byte_start = char_pos_to_byte_lisp_string(string, group.start());
-    let byte_end = char_pos_to_byte_lisp_string(string, group.end());
+    let byte_start = char_pos_to_byte_lisp_string(string, group.start().get());
+    let byte_end = char_pos_to_byte_lisp_string(string, group.end().get());
     string
         .slice(byte_start, byte_end)
         .and_then(|slice| slice.as_utf8_str().map(str::to_owned))
@@ -2255,9 +2258,9 @@ mod literal_search_linear_equivalence {
             let want_find = naive_find(text, needle, fold);
             let want_rfind = naive_rfind(text, needle, fold);
             let got_find =
-                literal_find_emacs_bytes(text, needle, false, fold).map(|group| group.start);
+                literal_find_emacs_bytes(text, needle, false, fold).map(|group| group.start());
             let got_rfind =
-                literal_rfind_emacs_bytes(text, needle, false, fold).map(|group| group.start);
+                literal_rfind_emacs_bytes(text, needle, false, fold).map(|group| group.start());
             // The unibyte fold path routes through the Emacs case table for
             // non-ASCII bytes; restrict fold equivalence checks to ASCII
             // needles, where the searcher takes the linear folded path.
@@ -2378,7 +2381,7 @@ fn literal_search_at(
     start: usize,
     bound: Option<usize>,
     case_fold: bool,
-) -> Option<(usize, MatchGroup)> {
+) -> Option<(usize, LispCharMatchRange)> {
     buf.goto_emacs_byte_pos(neovm_edit::buffer::EmacsBytePos::new(start));
     let mut regs = SearchRegisters::default();
     let found = match direction {
@@ -2392,7 +2395,7 @@ fn literal_search_at(
     .expect("noerror literal search does not fail")?;
     let mut published = None;
     regs.publish_buffer_into(buf, &mut published);
-    Some((found.get(), published?.group(0)?))
+    Some((found.get(), published?.buffer_group(0)?))
 }
 
 /// Every hit of a COUNT-style loop (repeated searches continuing from the
@@ -2405,7 +2408,7 @@ fn literal_search_hits(
     bound: Option<usize>,
     case_fold: bool,
     gap: Option<usize>,
-) -> Vec<(usize, MatchGroup)> {
+) -> Vec<(usize, LispCharMatchRange)> {
     let mut point = match direction {
         LiteralDirection::Forward => 0,
         LiteralDirection::Backward => buf.accessible_emacs_byte_region().end().get(),

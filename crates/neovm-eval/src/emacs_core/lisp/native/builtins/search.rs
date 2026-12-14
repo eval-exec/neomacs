@@ -4,8 +4,8 @@ use neovm_edit::buffer::{
     BufferId, CharLen, CharPos0, CharRange, EmacsBytePos, EmacsByteRange, LispCharPos1,
 };
 use neovm_text::emacs_core::regex::{
-    BufferRegexpMatchContext, BufferRegexpSyntaxProperties, MatchDataSource, MatchGroup,
-    char_pos_to_byte, char_pos_to_byte_lisp_string,
+    BufferRegexpMatchContext, BufferRegexpSyntaxProperties, LispCharMatchRange, LispMatchPosition,
+    MatchDataSource, char_pos_to_byte_lisp_string,
 };
 #[doc(hidden)]
 pub use neovm_value::error::{expect_args, expect_args_range, expect_fixnum, expect_min_args};
@@ -406,10 +406,7 @@ fn buffer_byte_to_lisp_char(buf: &neovm_edit::buffer::Buffer, byte_pos: EmacsByt
 }
 
 fn match_data_for_explicit_string_arg(md: &super::regex::MatchData) -> super::regex::MatchData {
-    match md.source() {
-        MatchDataSource::String => md.clone(),
-        MatchDataSource::Buffer(_) => super::regex::MatchData::string(md.groups_snapshot(), None),
-    }
+    md.reinterpreted_as_string()
 }
 
 fn buffer_byte_to_char_pos(buf: &neovm_edit::buffer::Buffer, byte_pos: EmacsBytePos) -> CharPos0 {
@@ -3338,101 +3335,63 @@ pub(crate) fn builtin_match_string(
             Value::fixnum(endpoints.end()),
         ]);
     }
-    let Some(group) = md.group(group_index) else {
-        let source = args
-            .get(1)
-            .copied()
-            .filter(|value| value.is_string())
-            .or_else(|| match md.searched_string() {
-                Some(super::regex::SearchedString::Heap(value)) => Some(*value),
-                _ => None,
-            })
-            .unwrap_or(Value::NIL);
-        return Err(signal(
-            LispCondition::ArgsOutOfRange,
-            vec![
-                source,
-                Value::fixnum(endpoints.start()),
-                Value::fixnum(endpoints.end()),
-            ],
-        ));
-    };
-    let start = group.start();
-    let end = group.end();
-
-    let slice_lisp_string = |string: &neovm_value::heap_types::LispString,
-                             use_char_positions: bool| {
-        let (byte_start, byte_end) = if use_char_positions {
-            (
-                char_pos_to_byte_lisp_string(string, start),
-                char_pos_to_byte_lisp_string(string, end),
-            )
-        } else {
-            (start, end)
-        };
+    let slice_lisp_string = |string: &neovm_value::heap_types::LispString, range: CharRange| {
+        let byte_start = char_pos_to_byte_lisp_string(string, range.start().get());
+        let byte_end = char_pos_to_byte_lisp_string(string, range.end().get());
         if byte_end <= string.byte_len() && byte_start <= byte_end {
             string.slice(byte_start, byte_end).map(Value::heap_string)
         } else {
             None
         }
     };
-
-    // If an optional second arg is a string, use that first.
-    if args.len() > 1 {
-        let explicit_md = match_data_for_explicit_string_arg(md);
-        let Some(group) = explicit_md.group(group_index) else {
-            return Ok(Value::NIL);
+    let args_out_of_range = || {
+        let source = match md.searched_string() {
+            Some(super::regex::SearchedString::Heap(value)) => *value,
+            _ => Value::NIL,
         };
-        let start = group.start();
-        let end = group.end();
-        if let Some(string) = eval.lisp_string(args[1]) {
-            let (byte_start, byte_end) = (
-                char_pos_to_byte_lisp_string(string, start),
-                char_pos_to_byte_lisp_string(string, end),
-            );
-            if byte_end <= string.byte_len()
-                && byte_start <= byte_end
-                && let Some(slice) = string.slice(byte_start, byte_end).map(Value::heap_string)
-            {
-                return Ok(slice);
-            }
-            return Ok(Value::NIL);
-        }
-
-        if let Some(s) = args[1].as_utf8_str() {
-            let (byte_start, byte_end) = (char_pos_to_byte(s, start), char_pos_to_byte(s, end));
-            if byte_end <= s.len() && byte_start <= byte_end {
-                return Ok(Value::string(&s[byte_start..byte_end]));
-            }
-            return Ok(Value::NIL);
-        }
-    }
+        signal(
+            LispCondition::ArgsOutOfRange,
+            vec![
+                source,
+                Value::fixnum(endpoints.start()),
+                Value::fixnum(endpoints.end()),
+            ],
+        )
+    };
 
     // Otherwise, if the match was against a string, use that string.
     if let Some(searched) = md.searched_string() {
+        let Some(range) = md.group_zero_based_char_range(group_index) else {
+            return Err(args_out_of_range());
+        };
         if let super::regex::SearchedString::Heap(val) = searched
             && let Some(string) = eval.lisp_string(*val)
         {
-            if let Some(slice) = slice_lisp_string(string, true) {
+            if let Some(slice) = slice_lisp_string(string, range) {
                 return Ok(slice);
             }
             return Ok(Value::NIL);
         }
 
         if let Some(string) = searched.as_lisp_string()
-            && let Some(slice) = slice_lisp_string(string, true)
+            && let Some(slice) = slice_lisp_string(string, range)
         {
             return Ok(slice);
         }
         return Ok(Value::NIL);
     }
 
+    let Some(group) = md.buffer_group(group_index) else {
+        return Err(args_out_of_range());
+    };
     let buf = match eval.edit.buffers.current_buffer() {
         Some(b) => b,
         None => return Ok(Value::NIL),
     };
-    let start_byte = buf.lisp_pos_to_emacs_byte_pos(LispCharPos1::from_one_based_usize(start));
-    let end_byte = buf.lisp_pos_to_emacs_byte_pos(LispCharPos1::from_one_based_usize(end));
+    let start_byte =
+        buf.lisp_pos_to_emacs_byte_pos(LispCharPos1::from_one_based_usize(group.start().get()));
+    let end_byte =
+        buf.lisp_pos_to_emacs_byte_pos(LispCharPos1::from_one_based_usize(group.end().get()));
     if end_byte.get() <= buf.total_emacs_byte_len().get() && start_byte <= end_byte {
         Ok(buf.buffer_substring_value_range(EmacsByteRange::new(start_byte, end_byte)))
     } else {
@@ -3882,7 +3841,11 @@ pub(crate) fn builtin_set_match_data_with_state(
     };
     let pair_len = items.len() - usize::from(explicit_buffer_id.is_some());
 
-    let mut groups: Vec<Option<MatchGroup>> = Vec::with_capacity(pair_len / 2);
+    // GNU `Fset_match_data` (`src/search.c:2966`) decides buffer vs string
+    // origin from markers or an explicit trailing buffer element. Collect the
+    // validated raw register pairs first, then construct the variant-specific
+    // typed ranges directly without a base-erased intermediate type.
+    let mut raw_pairs: Vec<Option<(usize, usize)>> = Vec::with_capacity(pair_len / 2);
     let mut searched_buffer = explicit_buffer_id;
     let mut i = 0usize;
     while i + 1 < pair_len {
@@ -3890,7 +3853,7 @@ pub(crate) fn builtin_set_match_data_with_state(
         let end_v = &items[i + 1];
 
         if start_v.is_nil() && end_v.is_nil() {
-            groups.push(None);
+            raw_pairs.push(None);
             i += 2;
             continue;
         }
@@ -3905,22 +3868,39 @@ pub(crate) fn builtin_set_match_data_with_state(
 
         // Emacs treats negative marker positions as an end sentinel and
         // truncates remaining groups.
-        if start < 0 || end < 0 {
+        let (Ok(start), Ok(end)) = (usize::try_from(start), usize::try_from(end)) else {
             break;
-        }
+        };
 
-        groups.push(Some(MatchGroup::new(start as usize, end as usize)));
+        raw_pairs.push(Some((start, end)));
         i += 2;
     }
 
-    if groups.is_empty() {
+    if raw_pairs.is_empty() {
         *match_data = None;
     } else if let Some(searched_buffer) = searched_buffer {
+        let groups = raw_pairs
+            .into_iter()
+            .map(|pair| {
+                pair.map(|(start, end)| {
+                    LispCharMatchRange::new(
+                        LispMatchPosition::new(start),
+                        LispMatchPosition::new(end),
+                    )
+                })
+            })
+            .collect();
         *match_data = Some(super::regex::MatchData::buffer_lisp_chars(
             groups,
             searched_buffer,
         ));
     } else {
+        let groups = raw_pairs
+            .into_iter()
+            .map(|pair| {
+                pair.map(|(start, end)| CharRange::new(CharPos0::new(start), CharPos0::new(end)))
+            })
+            .collect();
         *match_data = Some(super::regex::MatchData::string(groups, None));
     }
 
@@ -4030,27 +4010,7 @@ fn update_match_data_after_buffer_replace(
     };
 
     let (oldstart, oldend, newend) = replacement.published_match_data_bounds();
-    let change = newend as i64 - oldend as i64;
-    md.map_lisp_positions(|match_group| {
-        let mut start = match_group.start();
-        let mut end = match_group.end();
-
-        if start <= oldstart {
-            // Keep starts for enclosing groups, matching GNU's optimistic
-            // `update_search_regs` heuristic.
-        } else if start >= oldend {
-            start = (start as i64 + change) as usize;
-        } else {
-            start = oldstart;
-        }
-
-        if end >= oldend {
-            end = (end as i64 + change) as usize;
-        } else if end > oldstart {
-            end = oldstart;
-        }
-        MatchGroup::new(start, end)
-    });
+    md.update_search_regs(oldstart as i64, oldend as i64, newend as i64);
 }
 
 /// GNU's string replacement path needs the original object for its cache.
@@ -4383,11 +4343,10 @@ pub(crate) fn builtin_replace_match_with_state_and_flags(
         if let Some(md) = md_snapshot.as_ref() {
             let declared_source = source.character_count_kind()
                 == neovm_value::heap_types::StringCharacterCountKind::Supplied;
-            let unchecked_subexp = md.lisp_group(subexp).is_some() && md.group(subexp).is_none();
+            let unchecked_subexp = md.has_unchecked_signed_group(subexp);
             let unchecked_backref = !literal
                 && newtext_lisp.as_bytes().contains(&b'\\')
-                && (0..md.group_count())
-                    .any(|index| md.lisp_group(index).is_some() && md.group(index).is_none());
+                && (0..md.group_count()).any(|index| md.has_unchecked_signed_group(index));
             if declared_source || unchecked_subexp || unchecked_backref {
                 return replace_match_declared_string(args, md, subexp, vars, mode);
             }
@@ -4429,15 +4388,15 @@ pub(crate) fn builtin_replace_match_with_state_and_flags(
             .ok_or_else(|| signal("error", vec![Value::string("No current buffer")]))?;
         // GNU checks the subexpression against the *accessible* portion of the
         // current buffer and reports both endpoints (search.c:2418-2427).
-        if let Some(group) = md_snapshot.as_ref().and_then(|md| md.group(subexp)) {
+        if let Some(group) = md_snapshot.as_ref().and_then(|md| md.buffer_group(subexp)) {
             let begv = buf.point_min_lisp_char_pos().to_one_based_usize();
             let zv = buf.point_max_lisp_char_pos().to_one_based_usize();
-            if group.start() < begv || group.end() > zv {
+            if group.start().get() < begv || group.end().get() > zv {
                 return Err(signal(
                     LispCondition::ArgsOutOfRange,
                     vec![
-                        Value::fixnum(group.start() as i64),
-                        Value::fixnum(group.end() as i64),
+                        Value::fixnum(group.start().get() as i64),
+                        Value::fixnum(group.end().get() as i64),
                     ],
                 ));
             }
@@ -4547,40 +4506,6 @@ pub(crate) fn builtin_replace_match_with_state_and_flags(
     Ok(Value::NIL)
 }
 
-/// A register pair through GNU `update_search_regs` (search.c:3115-3145) for
-/// a replacement of `[old_start, old_end)` that now ends at `new_end`.
-/// Starts at or before the replaced start stay put, ends at or after the
-/// replaced end shift by the length change, and positions inside collapse
-/// to the replaced start.
-fn gnu_update_search_regs(
-    group: MatchGroup,
-    old_start: i64,
-    old_end: i64,
-    new_end: i64,
-) -> MatchGroup {
-    let change = new_end - old_end;
-    let start = group.start() as i64;
-    let start = if start <= old_start {
-        start
-    } else if start >= old_end {
-        start + change
-    } else {
-        old_start
-    };
-    let end = group.end() as i64;
-    let end = if end >= old_end {
-        end + change
-    } else if end > old_start {
-        old_start
-    } else {
-        end
-    };
-    MatchGroup::new(
-        usize::try_from(start).unwrap_or(0),
-        usize::try_from(end).unwrap_or(0),
-    )
-}
-
 /// Move the registers onto the range a buffer `replace-match` replaces once
 /// its before-change callbacks edited the buffer.
 ///
@@ -4593,21 +4518,17 @@ fn rebase_match_data_onto_prepared_range(
     measured: neovm_edit::buffer::TextEditRange,
     prepared: neovm_edit::buffer::TextEditRange,
 ) {
-    let Some((begv, zv)) = eval.edit.buffers.current_buffer().map(|buf| {
-        (
-            buf.point_min_lisp_char_pos().to_one_based_usize(),
-            buf.point_max_lisp_char_pos().to_one_based_usize(),
-        )
-    }) else {
+    let Some((begv, zv)) = eval
+        .edit
+        .buffers
+        .current_buffer()
+        .map(|buf| (buf.point_min_lisp_char_pos(), buf.point_max_lisp_char_pos()))
+    else {
         return;
     };
     let delta = prepared.char_start().get() as i64 - measured.char_start().get() as i64;
     if let Some(md) = eval.match_data.as_mut() {
-        md.map_lisp_positions(|group| {
-            let group = group.translate_saturating(delta);
-            let start = group.start().clamp(begv, zv);
-            MatchGroup::new(start, group.end().clamp(start, zv))
-        });
+        md.rebase_buffer_registers(delta, begv, zv);
     }
 }
 
@@ -4649,7 +4570,7 @@ pub fn builtin_replace_match(eval: &mut super::eval::Context, args: Vec<Value>) 
         };
         if let Some(ref md) = eval.match_data
             && !md.source().is_string()
-            && md.group(subexp).is_some()
+            && md.buffer_group(subexp).is_some()
         {
             let newtext_lisp = eval.expect_lisp_string(args[0])?;
             let fixedcase = args.get(1).is_some_and(|arg| arg.is_truthy());
@@ -4755,8 +4676,7 @@ pub fn builtin_replace_match(eval: &mut super::eval::Context, args: Vec<Value>) 
                 let from = prepared.range().char_start().to_lisp().as_i64();
                 let to = prepared.range().char_end().to_lisp().as_i64();
                 let new_end = from + change.new_extent().chars().get() as i64;
-                registers
-                    .map_lisp_positions(|group| gnu_update_search_regs(group, from, to, new_end));
+                registers.update_search_regs(from, to, new_end);
                 eval.match_data = Some(registers);
             }
             if rebased {

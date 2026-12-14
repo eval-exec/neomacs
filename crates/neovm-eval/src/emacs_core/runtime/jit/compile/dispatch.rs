@@ -3830,12 +3830,12 @@ pub(crate) unsafe extern "C" fn neovm_jit_cbsym_read(
                     match ctx_ref
                         .match_data
                         .as_ref()
-                        .and_then(|md| md.group(index as usize))
+                        .and_then(|md| md.lisp_group(index as usize))
                     {
-                        Some(group) if which == CBSYM_A_MATCH_BEGINNING => {
-                            Value::fixnum(group.start() as i64)
+                        Some(endpoints) if which == CBSYM_A_MATCH_BEGINNING => {
+                            Value::fixnum(endpoints.start())
                         }
-                        Some(group) => Value::fixnum(group.end() as i64),
+                        Some(endpoints) => Value::fixnum(endpoints.end()),
                         None => Value::NIL,
                     },
                 ),

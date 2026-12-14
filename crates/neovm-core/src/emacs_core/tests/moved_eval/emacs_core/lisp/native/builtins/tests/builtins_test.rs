@@ -9863,8 +9863,11 @@ fn replace_match_after_set_match_data_uses_gnu_buffer_char_positions() {
     builtin_set_match_data(&mut eval, vec![saved]).expect("restore GNU-style buffer positions");
     let restored = eval.match_data.as_ref().expect("restored match data");
     assert_eq!(
-        restored.group(0),
-        Some(neovm_text::emacs_core::regex::MatchGroup::new(1, 6))
+        restored.buffer_group(0),
+        Some(neovm_text::emacs_core::regex::LispCharMatchRange::new(
+            neovm_text::emacs_core::regex::LispMatchPosition::new(1),
+            neovm_text::emacs_core::regex::LispMatchPosition::new(6),
+        ))
     );
     assert!(matches!(
         restored.source(),
@@ -11417,9 +11420,9 @@ fn re_search_forward_honors_inhibit_changing_match_data() {
     eval.set_variable("inhibit-changing-match-data", Value::NIL);
 
     // Prime match data with a successful "a" search. The exact
-    // numeric form of `match_data.group(0)` is an internal detail
-    // (1-based marker span over bytes); we only need a reference
-    // snapshot to compare against after the second search.
+    // numeric form of `match_data.buffer_group(0)` is a 1-based buffer
+    // span; we only need a reference snapshot to compare against after
+    // the second search.
     let first = builtin_re_search_forward(&mut eval, vec![Value::string("a")])
         .expect("first re-search-forward 'a'");
     // Marker positions are 1-based in our match_data layout, so the
@@ -11428,7 +11431,7 @@ fn re_search_forward_honors_inhibit_changing_match_data() {
     let primed_span = eval
         .match_data
         .as_ref()
-        .and_then(|md| md.group(0))
+        .and_then(|md| md.buffer_group(0))
         .expect("match data should be populated after a successful search");
 
     // Set the global and move point back to the start.
@@ -11449,7 +11452,7 @@ fn re_search_forward_honors_inhibit_changing_match_data() {
     let span_after_second = eval
         .match_data
         .as_ref()
-        .and_then(|md| md.group(0))
+        .and_then(|md| md.buffer_group(0))
         .expect("match data snapshot after second search");
     assert_eq!(
         span_after_second, primed_span,

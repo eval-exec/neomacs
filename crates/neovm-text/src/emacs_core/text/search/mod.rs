@@ -12,8 +12,8 @@
 //! - `replace-match`
 //! - `word-search-forward`, `word-search-backward`
 
-use super::regex::MatchGroup;
-use neovm_edit::buffer::{CharLen, CharPos0, EmacsBytePos};
+use super::regex::{LispMatchPosition, SliceByteRange};
+use neovm_edit::buffer::EmacsBytePos;
 use neovm_value::error::LispCondition;
 use neovm_value::error::{EvalResult, Flow, signal};
 use neovm_value::error::{expect_args, expect_fixnum};
@@ -27,11 +27,9 @@ use neovm_value::value::*;
 #[inline]
 fn buffer_match_char_pos_to_byte_pos(
     buf: &neovm_edit::buffer::Buffer,
-    lisp_char_pos: usize,
+    lisp_char_pos: LispMatchPosition,
 ) -> EmacsBytePos {
-    buf.char_pos_to_emacs_byte_pos_clamped(
-        CharPos0::new(lisp_char_pos).saturating_sub_len(CharLen::new(1)),
-    )
+    buf.char_pos_to_emacs_byte_pos_clamped(lisp_char_pos.zero_based())
 }
 
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
@@ -288,14 +286,7 @@ fn translate_match_data_to_substring(
     delta: i64,
     searched_string: super::regex::SearchedString,
 ) -> super::regex::MatchData {
-    super::regex::MatchData::string(
-        match_data
-            .groups_snapshot()
-            .into_iter()
-            .map(|group| group.map(|group| group.translate_saturating(delta)))
-            .collect(),
-        Some(searched_string),
-    )
+    match_data.translated_to_substring(delta, searched_string)
 }
 
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
@@ -371,9 +362,9 @@ fn match_group_to_byte_range(
     source: &neovm_value::heap_types::LispString,
     md: &super::regex::MatchData,
     group: usize,
-) -> Option<MatchGroup> {
+) -> Option<SliceByteRange> {
     let range = md.group_zero_based_char_range(group)?;
-    Some(MatchGroup::new(
+    Some(SliceByteRange::new(
         super::regex::char_pos_to_byte_lisp_string(source, range.start().get()),
         super::regex::char_pos_to_byte_lisp_string(source, range.end().get()),
     ))
@@ -639,10 +630,6 @@ pub fn compute_buffer_replacement_lisp_string(
         Some(md) => md,
         None => return Err(super::regex::REPLACE_MATCH_SUBEXP_MISSING.to_string()),
     };
-    if md.group(subexp).is_none() {
-        return Err(super::regex::REPLACE_MATCH_SUBEXP_MISSING.to_string());
-    }
-
     // Every group here is read as a Lisp buffer position, whatever the match
     // data records as its origin.  GNU's `Freplace_match' (search.c:2396)
     // decides between buffer and string purely from its STRING argument and
@@ -650,7 +637,9 @@ pub fn compute_buffer_replacement_lisp_string(
     // `set-match-data' from plain integers -- which both editors record as
     // string-sourced, since no element names a buffer (search.c:2966) -- still
     // replaces in the current buffer.
-    let group = md.group(subexp).expect("group existence checked above");
+    let Some(group) = md.buffer_group(subexp) else {
+        return Err(super::regex::REPLACE_MATCH_SUBEXP_MISSING.to_string());
+    };
     let buffer_start = buffer_match_char_pos_to_byte_pos(buf, group.start()).get();
     let buffer_end = buffer_match_char_pos_to_byte_pos(buf, group.end()).get();
 
@@ -660,7 +649,7 @@ pub fn compute_buffer_replacement_lisp_string(
     // onto it, so this is O(match) rather than O(buffer).  The whole-buffer copy
     // made a replace loop (query-replace / replace-string) O(n^2).
     let group0 = md
-        .group(0)
+        .buffer_group(0)
         .ok_or_else(|| super::regex::REPLACE_MATCH_SUBEXP_MISSING.to_string())?;
     let group0_start = group0.start();
     let group0_byte_start = buffer_match_char_pos_to_byte_pos(buf, group0_start);
@@ -671,12 +660,9 @@ pub fn compute_buffer_replacement_lisp_string(
     ));
     // Group positions are 1-based buffer chars; re-base them to 0-based
     // offsets within `source` (whose char 0 is the first char of group 0).
-    let replacement_match_data = super::regex::MatchData::string(
-        md.groups_snapshot()
-            .into_iter()
-            .map(|group| group.map(|group| group.saturating_sub(group0_start)))
-            .collect(),
-        Some(super::regex::SearchedString::Owned(source.clone())),
+    let replacement_match_data = md.rebased_onto_group0(
+        group0_start,
+        super::regex::SearchedString::Owned(source.clone()),
     );
 
     let replacement_match_option = Some(replacement_match_data.clone());
@@ -697,28 +683,15 @@ pub fn compute_buffer_replacement_lisp_string(
         false,
         Some((&buffer_syntax_table, &buffer_case_override, mode)),
     )?;
-    let replace_start = if replacement_match_data.source().is_string() {
-        super::regex::char_pos_to_byte_lisp_string(
-            &source,
-            replacement_match_data
-                .group(subexp)
-                .map(|group| group.start())
-                .unwrap_or(0),
-        )
-    } else {
-        buffer_start
-    };
-    let replace_end = if replacement_match_data.source().is_string() {
-        super::regex::char_pos_to_byte_lisp_string(
-            &source,
-            replacement_match_data
-                .group(subexp)
-                .map(|group| group.end())
-                .unwrap_or(0),
-        )
-    } else {
-        buffer_end
-    };
+    let subexp_range = replacement_match_data.group_zero_based_char_range(subexp);
+    let replace_start = super::regex::char_pos_to_byte_lisp_string(
+        &source,
+        subexp_range.map(|range| range.start().get()).unwrap_or(0),
+    );
+    let replace_end = super::regex::char_pos_to_byte_lisp_string(
+        &source,
+        subexp_range.map(|range| range.end().get()).unwrap_or(0),
+    );
     let replacement_only = replacement
         .slice(
             replace_start,
@@ -778,11 +751,11 @@ where
         let Some(current_md) = match_data.clone() else {
             break;
         };
-        let Some(full_group) = current_md.group(0) else {
+        let Some(full_group) = current_md.group_zero_based_char_range(0) else {
             break;
         };
-        let full_start_char = full_group.start();
-        let full_end_char = full_group.end();
+        let full_start_char = full_group.start().get();
+        let full_end_char = full_group.end().get();
 
         let match_span_end_char = if full_start_char == full_end_char {
             (full_start_char + 1).min(total_chars)

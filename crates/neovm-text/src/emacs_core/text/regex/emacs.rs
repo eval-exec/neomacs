@@ -1284,6 +1284,35 @@ impl MatchRegisters {
     pub(crate) fn num_regs(&self) -> usize {
         self.start.len()
     }
+
+    /// Return group `index` as a haystack-relative byte range, mapping GNU's
+    /// `-1` unset sentinel in `re_registers` (`src/regex-emacs.h`,
+    /// `src/search.c:333-336`) to `None` without signed-to-unsigned wrapping.
+    pub(crate) fn group_range(
+        &self,
+        index: usize,
+    ) -> Option<crate::emacs_core::regex::SliceByteRange> {
+        let &start = self.start.get(index)?;
+        let &end = self.end.get(index)?;
+        let start = usize::try_from(start).ok()?;
+        let end = usize::try_from(end).ok()?;
+        Some(crate::emacs_core::regex::SliceByteRange::new(start, end))
+    }
+
+    /// Iterate all register pairs as haystack-relative byte ranges, mapping
+    /// GNU's `-1` unset sentinel to `None` without signed-to-unsigned wrapping.
+    pub(crate) fn iter_groups(
+        &self,
+    ) -> impl Iterator<Item = Option<crate::emacs_core::regex::SliceByteRange>> + '_ {
+        self.start
+            .iter()
+            .zip(self.end.iter())
+            .map(|(&start, &end)| {
+                let start = usize::try_from(start).ok()?;
+                let end = usize::try_from(end).ok()?;
+                Some(crate::emacs_core::regex::SliceByteRange::new(start, end))
+            })
+    }
 }
 
 // ---------------------------------------------------------------------------
