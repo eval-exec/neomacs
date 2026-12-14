@@ -12,6 +12,8 @@ use neomacs_display_protocol::font::{
 use neomacs_display_protocol::geometry::DeviceScale;
 use neovm_core::face::{FontSlant, FontWidth};
 use std::fmt::{Display, Formatter};
+#[cfg(any(windows, test))]
+use std::num::NonZeroU32;
 #[cfg(any(target_os = "macos", windows))]
 use std::path::Path;
 
@@ -114,6 +116,212 @@ impl PlatformFontDesignMetrics {
             space_width: scaled(self.space_advance).max(0),
             average_width: scaled(self.average_advance).max(0),
         })
+    }
+}
+
+/// Positive GDI character-em pixel height (`LOGFONTW::lfHeight = -size`) shared
+/// across `LOGFONTW` creation and `GdiTextMetric::cell`.
+///
+/// Bounding at `i32::MAX` makes negation overflow unrepresentable and guarantees
+/// `read_gdi_text_metric` and `gdi_cell_metrics` never round `pixel_size` differently.
+#[cfg(any(windows, test))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct GdiPixelSize(NonZeroU32);
+
+#[cfg(any(windows, test))]
+impl GdiPixelSize {
+    pub(crate) const ONE: Self = Self(NonZeroU32::MIN);
+
+    pub(crate) fn from_pixel_size(pixel_size: f32) -> Self {
+        if !pixel_size.is_finite() || pixel_size <= 0.0 {
+            return Self::ONE;
+        }
+        // `i32::MAX as f32` rounds up to `2^31`, so any float `>= i32::MAX as f32`
+        // would cast to `i32::MIN` and overflow negation; clamp explicitly to `i32::MAX`.
+        let rounded = pixel_size.round();
+        let clamped = if rounded >= i32::MAX as f32 {
+            i32::MAX as u32
+        } else {
+            (rounded as u32).max(1)
+        };
+        Self(NonZeroU32::new(clamped).unwrap_or(NonZeroU32::MIN))
+    }
+
+    pub(crate) const fn as_u32(self) -> u32 {
+        self.0.get()
+    }
+
+    /// GNU `w32font_open_internal` sets `logfont.lfHeight = -size` (`src/w32font.c:1075`).
+    pub(crate) const fn negated_lf_height(self) -> i32 {
+        -(self.0.get() as i32)
+    }
+}
+
+/// Where the `LOGFONTW` passed to `CreateFontIndirectW` originated.
+#[cfg(any(windows, test))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LogfontOrigin {
+    DirectWriteInterop,
+    MatchMetadataFallback,
+}
+
+/// Result of comparing `CreateFontFaceFromHdc(dc)` against the expected DirectWrite face.
+#[cfg(any(windows, test))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum HdcFaceProbe {
+    SameFile,
+    DifferentFile,
+    Unavailable,
+}
+
+/// Why GDI's selected font was refused instead of trusting its `TEXTMETRIC` or face.
+#[cfg(any(windows, test))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum GdiRefusalReason {
+    DifferentFile,
+    HdcFaceUnavailableOnDirectWriteLogfont,
+    UnverifiedFallbackLogfont,
+}
+
+/// Authoritative file decision during `DirectWriteBackend::finalize_match`.
+///
+/// When GDI selects a different installed copy of the exact requested face (or
+/// one of its DirectWrite localized Win32 family aliases), finalization rebinds
+/// the `PlatformFontMatch` (`identity` + `asset`) to GDI's `IDWriteFontFace` so
+/// GDI `TEXTMETRIC`, DirectWrite glyph advances, and swash/renderer outlines all
+/// come from one font file.
+#[cfg(any(windows, test))]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum GdiFinalizationDecision {
+    KeepExactFile,
+    RebindToGdiFile {
+        realized: String,
+    },
+    KeepWhenHdcUnavailable {
+        realized: String,
+    },
+    Refuse {
+        reason: GdiRefusalReason,
+        realized: Option<String>,
+    },
+}
+
+/// Decision when reading GDI `TEXTMETRIC` for an already-finalized `PlatformFontMatch`.
+///
+/// By construction there is NO variant that accepts `HdcFaceProbe::DifferentFile`:
+/// a realized font may never pair GDI metrics from file B with advances/outlines
+/// from file A. Different-file GDI authority must be rebound during `finalize_match`.
+#[cfg(any(windows, test))]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum GdiMetricDecision {
+    AcceptExactFile,
+    AcceptWhenHdcUnavailable {
+        realized: String,
+    },
+    RefuseDifferentFile {
+        realized: Option<String>,
+    },
+    Refuse {
+        reason: GdiRefusalReason,
+        realized: Option<String>,
+    },
+}
+
+#[cfg(any(windows, test))]
+fn gdi_face_name_matches(accepted_face_names: &[&str], realized_face: Option<&str>) -> bool {
+    let Some(realized) = realized_face.map(str::trim).filter(|name| !name.is_empty()) else {
+        return false;
+    };
+    accepted_face_names.iter().any(|accepted| {
+        let accepted = accepted.trim();
+        !accepted.is_empty() && accepted.eq_ignore_ascii_case(realized)
+    })
+}
+
+#[cfg(any(windows, test))]
+fn gdi_unavailable_refusal(origin: LogfontOrigin) -> GdiRefusalReason {
+    match origin {
+        LogfontOrigin::DirectWriteInterop => {
+            GdiRefusalReason::HdcFaceUnavailableOnDirectWriteLogfont
+        }
+        LogfontOrigin::MatchMetadataFallback => GdiRefusalReason::UnverifiedFallbackLogfont,
+    }
+}
+
+/// Classify GDI face selection during `DirectWriteBackend::finalize_match`.
+#[cfg(any(windows, test))]
+pub(crate) fn classify_gdi_finalization(
+    origin: LogfontOrigin,
+    hdc_probe: HdcFaceProbe,
+    accepted_face_names: &[&str],
+    realized_face: Option<String>,
+) -> GdiFinalizationDecision {
+    match hdc_probe {
+        HdcFaceProbe::SameFile => GdiFinalizationDecision::KeepExactFile,
+        HdcFaceProbe::DifferentFile => {
+            if let Some(realized) = realized_face
+                .as_deref()
+                .filter(|name| gdi_face_name_matches(accepted_face_names, Some(name)))
+            {
+                GdiFinalizationDecision::RebindToGdiFile {
+                    realized: realized.to_owned(),
+                }
+            } else {
+                GdiFinalizationDecision::Refuse {
+                    reason: GdiRefusalReason::DifferentFile,
+                    realized: realized_face,
+                }
+            }
+        }
+        HdcFaceProbe::Unavailable => {
+            if let Some(realized) = realized_face
+                .as_deref()
+                .filter(|name| gdi_face_name_matches(accepted_face_names, Some(name)))
+            {
+                GdiFinalizationDecision::KeepWhenHdcUnavailable {
+                    realized: realized.to_owned(),
+                }
+            } else {
+                GdiFinalizationDecision::Refuse {
+                    reason: gdi_unavailable_refusal(origin),
+                    realized: realized_face,
+                }
+            }
+        }
+    }
+}
+
+/// Classify GDI face selection during `read_gdi_text_metric`.
+///
+/// Refuses `HdcFaceProbe::DifferentFile` unconditionally so cell metrics and
+/// rendered/measured glyphs cannot disagree on which font file they came from.
+#[cfg(any(windows, test))]
+pub(crate) fn classify_gdi_metric_read(
+    origin: LogfontOrigin,
+    hdc_probe: HdcFaceProbe,
+    accepted_face_names: &[&str],
+    realized_face: Option<String>,
+) -> GdiMetricDecision {
+    match hdc_probe {
+        HdcFaceProbe::SameFile => GdiMetricDecision::AcceptExactFile,
+        HdcFaceProbe::DifferentFile => GdiMetricDecision::RefuseDifferentFile {
+            realized: realized_face,
+        },
+        HdcFaceProbe::Unavailable => {
+            if let Some(realized) = realized_face
+                .as_deref()
+                .filter(|name| gdi_face_name_matches(accepted_face_names, Some(name)))
+            {
+                GdiMetricDecision::AcceptWhenHdcUnavailable {
+                    realized: realized.to_owned(),
+                }
+            } else {
+                GdiMetricDecision::Refuse {
+                    reason: gdi_unavailable_refusal(origin),
+                    realized: realized_face,
+                }
+            }
+        }
     }
 }
 

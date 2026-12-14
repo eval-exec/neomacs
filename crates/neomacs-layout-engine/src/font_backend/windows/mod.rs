@@ -17,8 +17,9 @@ use super::{
     PlatformFontMatch, PlatformFontMetadata, RequiredFontCoverage, TextDirection,
 };
 use dwrote::{
-    Font, FontCollection, FontFaceType, FontFallback, FontFamily, FontStretch, FontStyle,
-    FontWeight, InformationalStringId, TextAnalysisSource, TextAnalysisSourceMethods,
+    DWRITE_FONT_SIMULATIONS_NONE, Font, FontCollection, FontFace, FontFaceType, FontFallback,
+    FontFamily, FontFile, FontStretch, FontStyle, FontWeight, InformationalStringId,
+    TextAnalysisSource, TextAnalysisSourceMethods,
 };
 use neomacs_display_protocol::font::{FontBackendKind, FontVariationCoord, ResolvedFontIdentity};
 use neovm_core::face::{FontSlant, FontWidth};
@@ -28,8 +29,11 @@ use std::path::PathBuf;
 use std::ptr;
 use std::sync::{Arc, Mutex};
 use winapi::Interface;
+use winapi::shared::minwindef::{BOOL, FALSE, TRUE};
 use winapi::shared::winerror::{ERROR_INSUFFICIENT_BUFFER, HRESULT_FROM_WIN32, S_OK};
-use winapi::um::dwrite::IDWriteLocalizedStrings;
+use winapi::um::dwrite::{
+    DWRITE_INFORMATIONAL_STRING_WIN32_FAMILY_NAMES, IDWriteFontFamily, IDWriteLocalizedStrings,
+};
 use winapi::um::dwrite_1::{DWRITE_UNICODE_RANGE, IDWriteFontFace1};
 use wio::com::ComPtr;
 
@@ -133,17 +137,16 @@ impl FontBackend for DirectWriteBackend {
             if let Some(pages) = cached {
                 return pages.has_char(ch);
             }
-            return find_font(matched.family(), &matched.identity).is_some_and(|font| {
-                font_supports_required(&font, &RequiredFontCoverage::Character(ch))
-            });
+            return open_font_face_for_match(matched)
+                .is_some_and(|face| face_supports_char(&face, ch));
         }
-        let Some(font) = find_font(matched.family(), &matched.identity) else {
+        let Some(face) = open_font_face_for_match(matched) else {
             return false;
         };
-        let pages = font_coverage_pages(&font).map(Arc::new);
+        let pages = font_coverage_pages(&face).map(Arc::new);
         let covered = match pages.as_ref() {
             Some(pages) => pages.has_char(ch),
-            None => font_supports_required(&font, &RequiredFontCoverage::Character(ch)),
+            None => face_supports_char(&face, ch),
         };
         self.opened_charsets
             .lock()
@@ -154,6 +157,38 @@ impl FontBackend for DirectWriteBackend {
 
     fn finalize_match(&self, matched: PlatformFontCandidate) -> Option<PlatformFontMatch> {
         if matches!(&matched.locator, PlatformFontCandidateLocator::File(_)) {
+            if let Some(font) = find_font(matched.family(), &matched.identity) {
+                match cell_metrics::resolve_gdi_authority(&font, &matched.metadata) {
+                    cell_metrics::GdiFaceAuthority::ExactFile => {}
+                    cell_metrics::GdiFaceAuthority::RebindToFace {
+                        face,
+                        realized_face_name,
+                    } => {
+                        if let Some(rebound) =
+                            rebind_file_candidate_to_gdi_face(&matched, &face, &realized_face_name)
+                        {
+                            return Some(rebound);
+                        }
+                    }
+                    cell_metrics::GdiFaceAuthority::HdcUnavailable { realized_face_name } => {
+                        tracing::debug!(
+                            target: "font_boundary",
+                            family = %matched.metadata.family,
+                            realized = %realized_face_name,
+                            "CreateFontFaceFromHdc was unavailable during finalization; retaining DirectWrite file"
+                        );
+                    }
+                    cell_metrics::GdiFaceAuthority::Refused { reason, realized } => {
+                        tracing::debug!(
+                            target: "font_boundary",
+                            family = %matched.metadata.family,
+                            ?reason,
+                            realized = realized.as_deref().unwrap_or(""),
+                            "GDI selected a substitute face during finalization; retaining DirectWrite file"
+                        );
+                    }
+                }
+            }
             return matched.into_file_match();
         }
         let font = find_font(matched.family(), &matched.identity)?;
@@ -173,8 +208,7 @@ impl FontBackend for DirectWriteBackend {
     }
 
     fn design_metrics(&self, matched: &PlatformFontMatch) -> Option<PlatformFontDesignMetrics> {
-        find_font(matched.family(), &matched.identity)
-            .and_then(|font| font_design_metrics(&font.create_font_face()))
+        open_font_face_for_match(matched).and_then(|face| font_design_metrics(&face))
     }
 
     fn cell_metrics(
@@ -219,8 +253,7 @@ impl FontBackend for DirectWriteBackend {
     }
 }
 
-fn font_coverage_pages(font: &Font) -> Option<FontCoveragePages> {
-    let face = font.create_font_face();
+fn font_coverage_pages(face: &FontFace) -> Option<FontCoveragePages> {
     let mut face1_ptr = ptr::null_mut();
     // SAFETY: `face.as_ptr()` is a live COM `IDWriteFontFace`; successful
     // `QueryInterface` transfers one owned reference into `ComPtr`.
@@ -255,6 +288,11 @@ fn font_coverage_pages(font: &Font) -> Option<FontCoveragePages> {
     Some(pages)
 }
 
+fn face_supports_char(face: &FontFace, ch: char) -> bool {
+    face.glyph_indices(&[u32::from(ch)])
+        .is_ok_and(|glyphs| glyphs.first().copied().unwrap_or(0) != 0)
+}
+
 fn font_supports_required(font: &Font, required: &RequiredFontCoverage) -> bool {
     let codepoints: Vec<u32> = required.chars().map(u32::from).collect();
     if codepoints.is_empty() {
@@ -263,6 +301,58 @@ fn font_supports_required(font: &Font, required: &RequiredFontCoverage) -> bool 
     font.create_font_face()
         .glyph_indices(&codepoints)
         .is_ok_and(|glyphs| glyphs.iter().all(|glyph| *glyph != 0))
+}
+
+fn rebind_file_candidate_to_gdi_face(
+    candidate: &PlatformFontCandidate,
+    gdi_face: &FontFace,
+    realized_face_name: &str,
+) -> Option<PlatformFontMatch> {
+    let files = gdi_face.files().ok()?;
+    let [file] = files.as_slice() else {
+        return None;
+    };
+    let DirectWriteReplaySource::File(path) =
+        DirectWriteReplaySource::classify(file.font_file_path().ok(), gdi_face.get_type())?
+    else {
+        return None;
+    };
+    let face_index = gdi_face.get_index();
+    let variations = font_variations(gdi_face)
+        .unwrap_or_else(|| candidate.identity.variation_coords.as_slice().to_vec());
+    let rebound = PlatformFontCandidate::from_platform_file(
+        FontBackendKind::DirectWrite,
+        &path,
+        face_index,
+        candidate.identity.postscript_name.clone(),
+        variations,
+        candidate.metadata.clone(),
+    )?
+    .into_file_match()?;
+    tracing::debug!(
+        target: "font_boundary",
+        family = %candidate.metadata.family,
+        realized = %realized_face_name,
+        directwrite_path = candidate.file_path().unwrap_or(""),
+        gdi_path = %path.display(),
+        gdi_index = face_index,
+        "rebound Windows font match to GDI-authoritative font file"
+    );
+    Some(rebound)
+}
+
+pub(super) fn open_font_face_from_identity(identity: &ResolvedFontIdentity) -> Option<FontFace> {
+    let path = identity.file_path.as_deref()?;
+    let font_file = FontFile::new_from_path(path)?;
+    font_file
+        .create_face(identity.file_face_index(), DWRITE_FONT_SIMULATIONS_NONE)
+        .ok()
+}
+
+fn open_font_face_for_match(matched: &PlatformFontMatch) -> Option<FontFace> {
+    find_font(matched.family(), &matched.identity)
+        .map(|font| font.create_font_face())
+        .or_else(|| open_font_face_from_identity(&matched.identity))
 }
 
 fn resolve_generic_family(family: &str) -> Option<String> {
@@ -354,6 +444,46 @@ impl LocalizedStrings {
         Some(Self(unsafe { ComPtr::from_raw(strings) }))
     }
 
+    fn from_win32_family_names(font: &Font) -> Option<Self> {
+        let mut strings = ptr::null_mut();
+        let mut exists: BOOL = FALSE;
+        // SAFETY: `font` owns a live COM `IDWriteFont`; on success with
+        // `exists == TRUE`, DirectWrite returns a new owned reference in `strings`.
+        let status = unsafe {
+            (*font.as_ptr()).GetInformationalStrings(
+                DWRITE_INFORMATIONAL_STRING_WIN32_FAMILY_NAMES,
+                &mut strings,
+                &mut exists,
+            )
+        };
+        if status != S_OK || exists != TRUE || strings.is_null() {
+            return None;
+        }
+        // SAFETY: `strings` is a newly returned owned `IDWriteLocalizedStrings`.
+        Some(Self(unsafe { ComPtr::from_raw(strings) }))
+    }
+
+    fn from_font_family(font: &Font) -> Option<Self> {
+        let mut family_ptr: *mut IDWriteFontFamily = ptr::null_mut();
+        // SAFETY: `font` owns a live COM `IDWriteFont`; on `S_OK`, DirectWrite
+        // returns an owned `IDWriteFontFamily` reference in `family_ptr`.
+        let status = unsafe { (*font.as_ptr()).GetFontFamily(&mut family_ptr) };
+        if status != S_OK || family_ptr.is_null() {
+            return None;
+        }
+        // SAFETY: `family_ptr` is a newly returned owned `IDWriteFontFamily`.
+        let family = unsafe { ComPtr::from_raw(family_ptr) };
+        let mut strings = ptr::null_mut();
+        // SAFETY: `family` owns a live `IDWriteFontFamily`; on `S_OK`,
+        // DirectWrite returns an owned `IDWriteLocalizedStrings` in `strings`.
+        let status = unsafe { family.GetFamilyNames(&mut strings) };
+        if status != S_OK || strings.is_null() {
+            return None;
+        }
+        // SAFETY: `strings` is a newly returned owned `IDWriteLocalizedStrings`.
+        Some(Self(unsafe { ComPtr::from_raw(strings) }))
+    }
+
     fn names(&self) -> Vec<String> {
         // SAFETY: `self.0` owns a live DirectWrite localized-strings interface.
         let count = unsafe { self.0.GetCount() };
@@ -382,6 +512,48 @@ fn localized_family_names(family: FontFamily) -> Vec<String> {
     LocalizedStrings::from_family(&family)
         .map(|strings| strings.names())
         .unwrap_or_default()
+}
+
+/// All localized GDI-level family aliases for `font` (e.g., `"Microsoft YaHei"`
+/// and `"微软雅黑"`, or `"Microsoft YaHei Light"` and `"微软雅黑 Light"`).
+///
+/// Prefers `DWRITE_INFORMATIONAL_STRING_WIN32_FAMILY_NAMES` (OpenType name ID 1)
+/// so GDI subfamilies like `Light` do not falsely match the base typographic
+/// family, falling back to `IDWriteFontFamily::GetFamilyNames` only when Win32
+/// family strings are absent.
+pub(super) fn localized_gdi_aliases_for_font(font: &Font) -> Vec<String> {
+    if let Some(names) = LocalizedStrings::from_win32_family_names(font)
+        .map(|strings| strings.names())
+        .filter(|names| !names.is_empty())
+    {
+        return names;
+    }
+    LocalizedStrings::from_font_family(font)
+        .map(|strings| strings.names())
+        .unwrap_or_default()
+}
+
+pub(super) fn localized_gdi_aliases_for_family_name(family_name: &str) -> Vec<String> {
+    let Some(family) = FontCollection::system()
+        .font_family_by_name(family_name)
+        .ok()
+        .flatten()
+    else {
+        return Vec::new();
+    };
+    let mut names = Vec::new();
+    for index in 0..family.get_font_count() {
+        let Ok(font) = family.font(index) else {
+            continue;
+        };
+        if gdi_face_name_is(&font, family_name) {
+            names.extend(localized_gdi_aliases_for_font(&font));
+        }
+    }
+    if names.is_empty() {
+        names.extend(localized_family_names(family));
+    }
+    names
 }
 
 fn gdi_face_name_is(font: &Font, requested: &str) -> bool {
