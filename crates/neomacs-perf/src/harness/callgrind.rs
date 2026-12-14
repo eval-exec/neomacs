@@ -150,10 +150,6 @@ fn affinity_wrapper(command: &Command) -> Option<AffinityWrapper> {
 
 /// Verify the capture, render `callgrind_annotate --inclusive=no`, and return
 /// the artifact list the run record retains.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "callgrind hotspot report written into this profile run's own artifact directory; the publication seam does not apply to run-local diagnostics."
-)]
 pub(crate) fn collect(
     data: &Path,
     report_path: &Path,
