@@ -1,0 +1,9 @@
+error[E0451]: fields `range` and `table` of struct `neovm_edit::buffer::text_props::SyntaxPrivatePlists` are private
+ --> tests/syntax_scan_admission_ui/forge_private_plists_proof.rs:8:9
+  |
+7 |     SyntaxScanPlists::Private(SyntaxPrivatePlists {
+  |                               ------------------- in this type
+8 |         range,
+  |         ^^^^^ private field
+9 |         table: std::marker::PhantomData,
+  |         ^^^^^ private field

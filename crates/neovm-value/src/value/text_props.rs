@@ -3803,10 +3803,46 @@ enum SyntaxPlistCoverage {
 }
 
 /// Plist facts checked for a synchronous syntax scan.
+///
+/// The admission is scoped to ONE scan of `range()` and is minted once by
+/// [`TextPropertyTable::syntax_scan_plists`]. It cannot outlive the shared
+/// borrow of the table it was minted from: `TextPropertyTable` is `!Sync`, so
+/// the token is `!Send`, and a `&mut` path to the admitted text is a compile
+/// error while the scan holds it. A quit poll that can run Lisp ENDS the
+/// admission; the scan re-admits after the poll, the same way a
+/// `PropertizeFrontier` restarts a match. No syntax-propertize, hook, or
+/// allocation that can run Lisp may happen between the mint and the last use.
 #[doc(hidden)]
 pub enum SyntaxScanPlists<'a> {
-    Private,
+    Private(SyntaxPrivatePlists<'a>),
     NeutralExposures(SyntaxNeutralPlists<'a>),
+}
+
+impl SyntaxScanPlists<'_> {
+    /// The character range the admission proves (never extend a read beyond it).
+    pub fn range(&self) -> CharRange {
+        match self {
+            Self::Private(private) => private.range(),
+            Self::NeutralExposures(neutral) => neutral.range(),
+        }
+    }
+}
+
+/// Proof that every spine in `range` is private and the family's write and
+/// exposure revisions are current. The borrow witness ties the proof to the
+/// one shared table borrow used at the mint; its only constructor is
+/// [`TextPropertyTable::syntax_scan_plists`].
+#[doc(hidden)]
+#[derive(Clone, Copy)]
+pub struct SyntaxPrivatePlists<'a> {
+    range: CharRange,
+    table: std::marker::PhantomData<&'a TextPropertyTable>,
+}
+
+impl SyntaxPrivatePlists<'_> {
+    pub fn range(self) -> CharRange {
+        self.range
+    }
 }
 
 /// All exposed spines agree with the native index that they carry neither
@@ -3814,6 +3850,7 @@ pub enum SyntaxScanPlists<'a> {
 #[doc(hidden)]
 pub struct SyntaxNeutralPlists<'a> {
     table: Ref<'a, TextPropertyTable>,
+    range: CharRange,
 }
 
 /// What the native index proves about a run under a neutral plist view.
@@ -3830,6 +3867,10 @@ pub enum SyntaxNeutralRun<'a> {
 impl SyntaxNeutralPlists<'_> {
     pub fn describes_table(&self, table: &TextPropertyTable) -> bool {
         std::ptr::eq(&*self.table, table)
+    }
+
+    pub fn range(&self) -> CharRange {
+        self.range
     }
 
     pub fn run(&self, pos: CharPos0, cap: CharPos0) -> SyntaxNeutralRun<'_> {
@@ -4988,10 +5029,14 @@ impl TextPropertyTable {
         range: CharRange,
     ) -> Option<SyntaxScanPlists<'a>> {
         match table.category_independent_syntax_plist_coverage(range)? {
-            SyntaxPlistCoverage::Private => Some(SyntaxScanPlists::Private),
+            SyntaxPlistCoverage::Private => Some(SyntaxScanPlists::Private(SyntaxPrivatePlists {
+                range,
+                table: std::marker::PhantomData,
+            })),
             SyntaxPlistCoverage::NeutralExposures => {
                 Some(SyntaxScanPlists::NeutralExposures(SyntaxNeutralPlists {
                     table,
+                    range,
                 }))
             }
         }
@@ -5896,6 +5941,34 @@ impl TextPropertyTable {
             SyntaxPropertyRunEnd::Private(end)
         } else {
             SyntaxPropertyRunEnd::Untracked(end)
+        }
+    }
+
+    /// End of a syntax run inside an admitted scan.
+    ///
+    /// A `Private` admission has already proved, once for the whole scan, the
+    /// two family revisions current and the range free of exposed spines, so
+    /// none of the per-run revision/exposure checks in
+    /// [`Self::syntax_prop_run_end`] carry information here. The run is still
+    /// clamped to the admitted range: a token never authorizes a native read
+    /// beyond what it proved. A `NeutralExposures` admission keeps its summary
+    /// admission and therefore keeps the ordinary per-run path.
+    #[doc(hidden)]
+    pub fn syntax_prop_run_end_admitted(
+        &self,
+        pos: CharPos0,
+        cap: CharPos0,
+        plists: &SyntaxScanPlists<'_>,
+    ) -> SyntaxPropertyRunEnd {
+        let cap = cap.min(plists.range().end());
+        match plists {
+            SyntaxScanPlists::Private(_) => {
+                if cap <= pos {
+                    return SyntaxPropertyRunEnd::Private(cap);
+                }
+                SyntaxPropertyRunEnd::Private(self.native_syntax_prop_run_end(pos, cap))
+            }
+            SyntaxScanPlists::NeutralExposures(_) => self.syntax_prop_run_end(pos, cap),
         }
     }
 

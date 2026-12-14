@@ -214,6 +214,38 @@ fn exposed_syntax_run_memo_reuses_the_free_span_between_indexed_fences() {
     assert_eq!(left_fence.resolve_at(0), (0, 1, Some(Value::T)));
 }
 
+/// A private admission is a proof over every position its refills can read,
+/// not just the parse query: `syntax_run_cap` coalesces up to the lookahead
+/// past the query end. An exposed, syntax-relevant spine inside that lookahead
+/// must therefore withdraw the admission. Before the scan-scoped admission
+/// landed, the proof was minted over the short query range and this spine was
+/// invisible to it.
+#[test]
+fn private_syntax_scan_admission_proves_its_coalescing_lookahead() {
+    crate::test_utils::init_test_tracing();
+    let obarray = Obarray::new();
+    let buffers = BufferManager::new();
+    let syntax = Value::symbol("syntax-table");
+    let resolver = CharPropertyResolver::snapshot(EmptyVariables(&obarray), &buffers, syntax);
+    let mut buffer = Buffer::new(
+        BufferId(1),
+        Value::string("admission-scope"),
+        SavedPointBeforeCommand::new_editor_global(),
+    );
+    buffer.insert(&"x".repeat(64));
+    let range = CharRange::from_usize(1, 9);
+    assert!(
+        buffer.direct_syntax_scan(&resolver, range).is_some(),
+        "a plain buffer admits a private scan"
+    );
+    buffer.text_props_put_property_in_emacs_byte_range(emacs_byte_range(20, 24), syntax, Value::T);
+    let _live = buffer.expose_text_properties_plist_at_emacs_byte_pos(emacs_byte_pos(21));
+    assert!(
+        buffer.direct_syntax_scan(&resolver, range).is_none(),
+        "an exposed syntax spine in the coalescing lookahead withdraws the admission"
+    );
+}
+
 #[test]
 fn backend_kind_defaults_to_gap_buffer_with_stable_symbol_spelling() {
     crate::test_utils::init_test_tracing();

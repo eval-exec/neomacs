@@ -70,6 +70,10 @@ fn buffer_manager_view_compile_contracts() {
         cases.pass("tests/buffer_manager_view_pass/*.rs");
         cases.compile_fail("tests/buffer_manager_view_ui/*.rs");
         cases.compile_fail("tests/regex_coord_ui/*.rs");
+        // 81e c3: the scan-scoped syntax admission's compile-fail fixtures
+        // live in the existing runner so no extra integration test binary is
+        // created and the compile-contracts job still selects them.
+        cases.compile_fail("tests/syntax_scan_admission_ui/*.rs");
     });
 }
 

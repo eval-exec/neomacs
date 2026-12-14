@@ -103,8 +103,8 @@ use super::text_index::TextLineIndex;
 #[cfg(any(test, feature = "test-support"))]
 use super::text_props::PropertyInterval;
 use super::text_props::{
-    BorrowedIntervalPlist, PointPropertyRead, SyntaxNeutralPlists, SyntaxPropertyRunEnd,
-    SyntaxScanPlists, TextPropertyTable,
+    BorrowedIntervalPlist, PointPropertyRead, SyntaxNeutralPlists, SyntaxPrivatePlists,
+    SyntaxPropertyRunEnd, SyntaxScanPlists, TextPropertyTable,
 };
 
 #[cfg(not(any(test, feature = "test-support")))]
@@ -240,8 +240,19 @@ pub(super) enum SyntaxRunMemoLookup {
     Miss(SyntaxRunMemoKey),
 }
 
+/// One synchronous scan's admission, minted only by
+/// [`BufferText::syntax_scan_plists`].
+///
+/// The `Private` variant carries the range proof whose lifetime witness is the
+/// shared table borrow at the mint; the owning `DirectSyntaxScan` also borrows
+/// `&'a Buffer`, so no `&mut` buffer path is reachable while it lives and the
+/// token is `!Send`. A quit poll that can run Lisp ENDS the admission; the
+/// scan re-admits afterwards, the same way `PropertizeFrontier` restarts a
+/// match. `Ref` survives only in `NeutralSyntaxRuns`/`SyntaxNeutralPlists`,
+/// where `BufferTextStorage` and its table really sit behind a `RefCell` at
+/// the mint site.
 pub(super) enum SyntaxScanAdmission<'a> {
-    Private,
+    Private(SyntaxPrivatePlists<'a>),
     NeutralExposures(NeutralSyntaxRuns<'a>),
 }
 
@@ -2653,16 +2664,24 @@ impl BufferText {
     }
 
     pub fn syntax_prop_free_run_end_at_char_pos(&self, pos: CharPos0, cap: CharPos0) -> CharPos0 {
-        self.syntax_prop_run_end_at_char_pos(pos, cap, None)
+        self.syntax_prop_run_end_at_char_pos(pos, cap, None, None)
             .position()
     }
 
+    /// `private` is a scan-scoped admission for `[pos, cap)`. It has already
+    /// proved the revisions current and the range free of exposed spines, so
+    /// the stored run needs no revalidation and the table can answer from the
+    /// native index directly. An unadmitted refill keeps every check.
     pub(super) fn syntax_prop_run_end_at_char_pos(
         &self,
         pos: CharPos0,
         cap: CharPos0,
         key: Option<SyntaxRunMemoKey>,
+        private: Option<SyntaxPrivatePlists<'_>>,
     ) -> SyntaxPropertyRunEnd {
+        // The range proof bounds the whole refill, including a memo-ring hit
+        // that was stored by an earlier, wider scan.
+        let cap = private.map_or(cap, |proof| cap.min(proof.range().end()));
         if cap <= pos {
             return SyntaxPropertyRunEnd::Private(cap);
         }
@@ -2671,15 +2690,23 @@ impl BufferText {
         for entry in storage.syntax_run_memo.borrow().iter() {
             if entry.epoch == epoch && entry.tick == tick && pos >= entry.start && pos < entry.end {
                 let end = entry.end.min(cap);
-                if storage
-                    .text_props
-                    .plist_facts_are_current_in_range(CharRange::new(pos, end))
+                if private.is_some()
+                    || storage
+                        .text_props
+                        .plist_facts_are_current_in_range(CharRange::new(pos, end))
                 {
                     return SyntaxPropertyRunEnd::Private(end);
                 }
             }
         }
-        let run = storage.text_props.syntax_prop_run_end(pos, cap);
+        let run = match private {
+            Some(private) => storage.text_props.syntax_prop_run_end_admitted(
+                pos,
+                cap,
+                &SyntaxScanPlists::Private(private),
+            ),
+            None => storage.text_props.syntax_prop_run_end(pos, cap),
+        };
         if let SyntaxPropertyRunEnd::Private(end) = run
             && end > pos
         {
@@ -2700,7 +2727,7 @@ impl BufferText {
         let storage = self.storage.borrow();
         let table = Ref::map(Ref::clone(&storage), |storage| storage.text_props.as_ref());
         match TextPropertyTable::syntax_scan_plists(table, range)? {
-            SyntaxScanPlists::Private => Some(SyntaxScanAdmission::Private),
+            SyntaxScanPlists::Private(private) => Some(SyntaxScanAdmission::Private(private)),
             SyntaxScanPlists::NeutralExposures(plists) => {
                 debug_assert!(plists.describes_table(&storage.text_props));
                 Some(SyntaxScanAdmission::NeutralExposures(NeutralSyntaxRuns {
@@ -2761,11 +2788,18 @@ impl BufferText {
     }
 
     /// Char-coordinate counterpart of [`Self::syntax_byte_run_memo_lookup`].
-    pub(super) fn syntax_char_run_memo_lookup(&self, pos: usize) -> SyntaxRunMemoLookup {
+    /// `bound` is the admitted scan's range end in char coordinates.
+    pub(super) fn syntax_char_run_memo_lookup(
+        &self,
+        pos: usize,
+        bound: Option<usize>,
+    ) -> SyntaxRunMemoLookup {
         let storage = self.storage.borrow();
         let key = storage.syntax_run_memo_key();
         match storage.find_syntax_char_run(key, pos, false) {
-            Some(run) => SyntaxRunMemoLookup::Hit(run),
+            Some((start, end, value)) => {
+                SyntaxRunMemoLookup::Hit((start, bound.map_or(end, |bound| end.min(bound)), value))
+            }
             None => SyntaxRunMemoLookup::Miss(key),
         }
     }

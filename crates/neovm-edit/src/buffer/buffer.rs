@@ -46,8 +46,8 @@ pub use super::text::{BufferTextBackendKind, ImplementedBufferTextBackendKind};
 use super::overlay::{OverlayList, OverlaySnapshot};
 use super::shared::{SavedPointBeforeCommand, SharedUndoState};
 use super::text_props::{
-    BorrowedIntervalPlist, PointPropertyRead, SyntaxNeutralRun, SyntaxPropertyRunEnd,
-    TextPropertyTable,
+    BorrowedIntervalPlist, PointPropertyRead, SyntaxNeutralRun, SyntaxPrivatePlists,
+    SyntaxPropertyRunEnd, TextPropertyTable,
 };
 use super::undo;
 #[cfg(any(test, feature = "test-support"))]
@@ -2446,11 +2446,18 @@ pub struct BufferDumpParts {
 // ---------------------------------------------------------------------------
 
 /// Category-independent syntax resolution for one synchronous parse scan.
-/// The caller must discard this before running Lisp or changing the buffer.
+///
+/// The `&'a Buffer` is a compile-time fence: the scan has no `&mut` path to
+/// the buffer while this handle lives, and `Buffer` is `!Sync` so the handle
+/// is `!Send`. The admission is minted once by [`Buffer::direct_syntax_scan`]
+/// and is never carried across Lisp. A quit poll that can run Lisp ENDS the
+/// admission; the scan re-admits after the poll, the same way a
+/// `PropertizeFrontier` restarts a match. Do not add such a poll to a scan
+/// holding this handle without ending and re-minting the admission first.
 #[doc(hidden)]
 pub struct DirectSyntaxScan<'a> {
     buffer: &'a Buffer,
-    resolver: &'a CharPropertyResolver<'a>,
+    resolver: CharPropertyResolver<'a>,
     range: CharRange,
     plists: SyntaxScanAdmission<'a>,
 }
@@ -2461,16 +2468,15 @@ impl DirectSyntaxScan<'_> {
         let position = CharPos0::new(pos);
         if self.range.start() <= position && position < self.range.end() {
             match &self.plists {
-                SyntaxScanAdmission::Private => {
-                    self.buffer
-                        .resolve_syntax_char_run_with_memo(pos, self.resolver, true)
-                }
+                SyntaxScanAdmission::Private(private) => self
+                    .buffer
+                    .resolve_syntax_char_run_with_memo(pos, &self.resolver, true, Some(*private)),
                 SyntaxScanAdmission::NeutralExposures(neutral) => self
                     .buffer
-                    .resolve_neutral_syntax_char_run(pos, self.resolver, neutral),
+                    .resolve_neutral_syntax_char_run(pos, &self.resolver, neutral),
             }
         } else {
-            self.buffer.resolve_syntax_char_run(pos, self.resolver)
+            self.buffer.resolve_syntax_char_run(pos, &self.resolver)
         }
     }
 }
@@ -4267,6 +4273,11 @@ impl Buffer {
 
     /// Admit a synchronous syntax scan whose property resolver uses no Lisp
     /// category, alias, or default fallback.
+    ///
+    /// The admission must cover every position a refill can read, not just
+    /// the query range: `syntax_run_cap` coalesces up to the lookahead past
+    /// `range.end()`. Minting the proof over that wider scope is what makes
+    /// skipping the per-run exposure checks sound without shortening runs.
     #[doc(hidden)]
     pub fn direct_syntax_scan<'a>(
         &'a self,
@@ -4276,11 +4287,12 @@ impl Buffer {
         if !resolver.supports_presence_coalescing() {
             return None;
         }
+        let scope = CharRange::new(range.start(), self.syntax_run_cap(range.end()));
         Some(DirectSyntaxScan {
             buffer: self,
-            resolver,
+            resolver: *resolver,
             range,
-            plists: self.text.syntax_scan_plists(range)?,
+            plists: self.text.syntax_scan_plists(scope)?,
         })
     }
 
@@ -4300,12 +4312,14 @@ impl Buffer {
         char_pos: CharPos0,
         resolver: &CharPropertyResolver<'_>,
         memo_key: Option<SyntaxRunMemoKey>,
+        private: Option<SyntaxPrivatePlists<'_>>,
     ) -> SyntaxPropertyRunEnd {
         let run = if resolver.supports_presence_coalescing() {
             self.text.syntax_prop_run_end_at_char_pos(
                 char_pos,
                 self.syntax_run_cap(char_pos),
                 memo_key,
+                private,
             )
         } else {
             SyntaxPropertyRunEnd::Untracked(
@@ -4346,7 +4360,7 @@ impl Buffer {
                     start,
                 )
             });
-        let run = self.coalesced_syntax_run_end(char_pos, resolver, memo_key);
+        let run = self.coalesced_syntax_run_end(char_pos, resolver, memo_key, None);
         let end_byte = self
             .char_pos_to_emacs_byte_pos_clamped(run.position())
             .get();
@@ -4377,7 +4391,7 @@ impl Buffer {
         resolver: &crate::emacs_core::textprop::CharPropertyResolver<'_>,
     ) -> (usize, usize, Option<Value>) {
         let memo_ok = self.syntax_run_memo_eligible(resolver);
-        self.resolve_syntax_char_run_with_memo(pos, resolver, memo_ok)
+        self.resolve_syntax_char_run_with_memo(pos, resolver, memo_ok, None)
     }
 
     fn resolve_syntax_char_run_with_memo(
@@ -4385,9 +4399,13 @@ impl Buffer {
         pos: usize,
         resolver: &CharPropertyResolver<'_>,
         memo_ok: bool,
+        private: Option<SyntaxPrivatePlists<'_>>,
     ) -> (usize, usize, Option<Value>) {
         let memo_key = if memo_ok {
-            match self.text.syntax_char_run_memo_lookup(pos) {
+            match self
+                .text
+                .syntax_char_run_memo_lookup(pos, private.map(|proof| proof.range().end().get()))
+            {
                 SyntaxRunMemoLookup::Hit(run) => return run,
                 SyntaxRunMemoLookup::Miss(key) => Some(key),
             }
@@ -4402,7 +4420,7 @@ impl Buffer {
                     start,
                 )
             });
-        let run = self.coalesced_syntax_run_end(char_pos, resolver, memo_key);
+        let run = self.coalesced_syntax_run_end(char_pos, resolver, memo_key, private);
         if let (Some(key), SyntaxPropertyRunEnd::Private(end)) = (memo_key, run) {
             self.text.syntax_char_run_memo_store(key, start, end, value);
         }
