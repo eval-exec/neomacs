@@ -79,13 +79,13 @@ fn main() {
     // B14 positive control: closure-scoped enter with real &AllStopped + RAII clear.
     let stopped = mutator_registration::AllStopped(PhantomData);
     let mut slot = collector_tables_slot::CollectorTablesSlot::new();
-    assert!(!slot.is_installed());
+    assert!(slot.raw_ptr().is_null());
     collector_tables_slot::CollectorTablesSlot::with_entered_on(
         &mut slot,
         |s| s,
         &stopped,
         |s| {
-            assert!(s.is_installed());
+            assert!(!s.raw_ptr().is_null());
             assert_eq!(
                 collector_tables_slot::CollectorTablesSlot::with_entered_on(
                     s,
@@ -98,5 +98,5 @@ fn main() {
         },
     )
     .expect("first enter succeeds");
-    assert!(!slot.is_installed());
+    assert!(slot.raw_ptr().is_null());
 }

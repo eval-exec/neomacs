@@ -3,7 +3,7 @@
 #[path = "../../../neovm-value/src/tagged/gc/publication/mod.rs"]
 mod publication;
 
-use publication::{PayloadPlan, PublicationPayload, RetainedBytes};
+use publication::{PublicationPayload, RetainedBytes};
 
 struct PinnedPayload(Box<u8>);
 
@@ -23,10 +23,6 @@ unsafe impl PublicationPayload for PinnedPayload {
 
     fn generation(&self) -> Self::Generation {
         0
-    }
-
-    fn prepare(_current: &Self) -> Result<PayloadPlan<Self>, Self::Error> {
-        Ok(PayloadPlan::Unchanged)
     }
 }
 

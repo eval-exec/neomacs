@@ -155,17 +155,15 @@ impl MarkExitSlot {
     /// side-table (for `MissingCompletion` failure fixtures).
     ///
     /// Absent from production builds (#859 item 1). Compiled for the crate's
-    /// tests, for `feature = "test-support"` (whose `tagged/gc/tests/`
-    /// fixtures call it), and under `cfg(trybuild)`, which trybuild sets for
-    /// the `heap_capability_ui` contract that mounts this file via `#[path]`
-    /// to prove the call needs `unsafe` (E0133). Requiring `unsafe` still
-    /// keeps safe code in those builds from invoking it.
+    /// tests and under `cfg(trybuild)`, which trybuild sets for the
+    /// `heap_capability_ui` contract that mounts this file via `#[path]` to
+    /// prove the call needs `unsafe` (E0133). Requiring `unsafe` still keeps
+    /// safe code in those builds from invoking it.
     ///
     /// # Safety
     /// No real concurrent marker may be using this slot (serial synthetic
     /// fixture only).
-    #[cfg(test)]
-    #[cfg(any(test, feature = "test-support", trybuild))]
+    #[cfg(any(test, trybuild))]
     #[doc(hidden)]
     pub(super) unsafe fn clear_for_test(&mut self) {
         self.0 = None;
