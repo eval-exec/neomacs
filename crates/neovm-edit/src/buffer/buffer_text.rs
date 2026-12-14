@@ -59,12 +59,15 @@ use super::position::{
 /// (`Z == Z_BYTE` in GNU `src/search.c`), carrying the buffer's end byte
 /// position.
 ///
-/// The inner field is private so only [`BufferText::single_byte_chars_end`]
-/// can mint a witness after verifying `char_len == emacs_byte_len`.
+/// The fields are private so only [`BufferText::single_byte_chars_end`] can
+/// mint a witness after verifying `char_len == emacs_byte_len`, and the
+/// lifetime ties the witness to the shared borrow of [`BufferText`] so it
+/// cannot outlive a `&mut BufferText` (or `&mut Buffer`) edit that could insert
+/// multibyte characters and invalidate `Z == Z_BYTE`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct SingleByteBufferEnd(EmacsBytePos);
+pub struct SingleByteBufferEnd<'a>(EmacsBytePos, std::marker::PhantomData<&'a BufferText>);
 
-impl SingleByteBufferEnd {
+impl SingleByteBufferEnd<'_> {
     /// Convert a 0-based buffer byte position into a 0-based character
     /// position using the proven single-byte identity (`Z == Z_BYTE`),
     /// clamping to the buffer end.
@@ -4172,10 +4175,10 @@ impl BufferText {
     /// position; `None` once any character is multibyte. One borrow, for a
     /// caller converting many positions at once.
     #[inline]
-    pub(crate) fn single_byte_chars_end(&self) -> Option<SingleByteBufferEnd> {
+    pub fn single_byte_chars_end(&self) -> Option<SingleByteBufferEnd<'_>> {
         let metrics = self.storage.borrow().metrics;
         (metrics.char_len().get() == metrics.emacs_byte_len().get())
-            .then(|| SingleByteBufferEnd(metrics.emacs_byte_end()))
+            .then(|| SingleByteBufferEnd(metrics.emacs_byte_end(), std::marker::PhantomData))
     }
 
     #[cfg_attr(feature = "test-support", visibility::make(pub))]

@@ -3964,7 +3964,9 @@ impl Buffer {
     /// See [`BufferText::single_byte_chars_end`]: where it is `Some(end)`,
     /// [`Self::emacs_byte_pos_to_lisp_char_pos`] of `p` is `min(p, end) + 1`.
     #[inline]
-    pub fn text_single_byte_chars_end(&self) -> Option<super::buffer_text::SingleByteBufferEnd> {
+    pub fn text_single_byte_chars_end(
+        &self,
+    ) -> Option<super::buffer_text::SingleByteBufferEnd<'_>> {
         self.text.single_byte_chars_end()
     }
 
