@@ -263,6 +263,15 @@ jobs:
             --no-tests=fail 2>&1 | tee nextest-w32-signal.txt
           scripts/ci/assert-nextest-summary.sh nextest-w32-signal.txt 4
 
+      # The local time zone rows initialize the evaluator, which loads the
+      # generated Lisp tree (lisp/emacs-lisp/cl-loaddefs.el); this archive-only
+      # leg never builds it, so a bare checkout fails at bootstrap. Generate
+      # the tree as the runtime jobs do before the rows run.
+      - name: Generate the runtime Lisp tree for the local time zone rows
+        if: ${{ !cancelled() && matrix.label == 'windows-msvc-x86_64' }}
+        shell: bash
+        run: cargo xtask fresh-build --profile release-fast
+
       # GitHub #953: Windows local time zone must read the OS system zone when
       # TZ is unset, honor TZ="CST-8" and DST ("EST5EDT" + Windows OS DST),
       # and support set-time-zone-rule / 'wall.
