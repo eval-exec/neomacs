@@ -1207,7 +1207,9 @@ fn fill_buffer_groups_from_registers(
     // the whole set.
     if let Some(end) = buf.text_single_byte_chars_end() {
         let lisp = |pos: i64| {
-            LispMatchPosition::new(EmacsBytePos::new(pos as usize + offset).min(end).get() + 1)
+            LispMatchPosition::from_char_pos(
+                end.byte_to_char_pos(EmacsBytePos::new(pos as usize + offset)),
+            )
         };
         for (&start, &stop) in registers {
             groups.push((start >= 0 && stop >= 0).then(|| LispCharMatchRange {
@@ -1388,6 +1390,10 @@ impl LispMatchPosition {
 
     const fn get(self) -> usize {
         self.0
+    }
+
+    const fn from_char_pos(position: CharPos0) -> Self {
+        Self(position.get() + 1)
     }
 
     fn from_buffer_position(position: LispCharPos1) -> Self {
@@ -1868,7 +1874,8 @@ impl EngineMatchData {
         // whole set here: where every character is one byte, a register's
         // Lisp position is its clamped byte position plus one.
         if let Some(end) = buf.text_single_byte_chars_end() {
-            let lisp = |pos: EmacsBytePos| LispMatchPosition::new(pos.min(end).get() + 1);
+            let lisp =
+                |pos: EmacsBytePos| LispMatchPosition::from_char_pos(end.byte_to_char_pos(pos));
             for range in &self.groups {
                 groups.push(range.map(|range| LispCharMatchRange {
                     start: lisp(range.start()),

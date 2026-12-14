@@ -51,9 +51,42 @@ use super::marker_data::{
     apply_marker_data_delta, marker_data_anchor, marker_data_byte_pos, set_marker_data_anchor,
 };
 use super::position::{
-    CharLen, CharPos0, CharRange, EmacsByteLen, EmacsBytePos, EmacsByteRange, TextPositionAnchor,
-    TextPositionBounds,
+    CharLen, CharPos0, CharRange, EmacsByteLen, EmacsBytePos, EmacsByteRange, LispCharPos1,
+    TextPositionAnchor, TextPositionBounds,
 };
+
+/// Witness that every character in a buffer occupies exactly one Emacs byte
+/// (`Z == Z_BYTE` in GNU `src/search.c`), carrying the buffer's end byte
+/// position.
+///
+/// The inner field is private so only [`BufferText::single_byte_chars_end`]
+/// can mint a witness after verifying `char_len == emacs_byte_len`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SingleByteBufferEnd(EmacsBytePos);
+
+impl SingleByteBufferEnd {
+    /// Convert a 0-based buffer byte position into a 0-based character
+    /// position using the proven single-byte identity (`Z == Z_BYTE`),
+    /// clamping to the buffer end.
+    #[inline(always)]
+    pub fn byte_to_char_pos(self, pos: EmacsBytePos) -> CharPos0 {
+        CharPos0::new(pos.min(self.0).get())
+    }
+
+    /// Convert a 0-based buffer byte position into a 1-based Lisp character
+    /// position using the proven single-byte identity (`Z == Z_BYTE`),
+    /// clamping to the buffer end.
+    #[inline(always)]
+    pub fn byte_to_lisp_char_pos(self, pos: EmacsBytePos) -> LispCharPos1 {
+        self.byte_to_char_pos(pos).to_lisp()
+    }
+
+    /// The proven end byte position of this single-byte buffer.
+    #[inline(always)]
+    pub const fn byte_end(self) -> EmacsBytePos {
+        self.0
+    }
+}
 use super::syntax_cache::{Invalidation, SyntaxCacheState};
 use super::text::backend::TextBackend;
 use super::text::{
@@ -4134,15 +4167,15 @@ impl BufferText {
         result
     }
 
-    /// GNU `Z == Z_BYTE`: when every character of the text is one byte, the
-    /// text's end, below which a byte position IS its character position
-    /// (and at or past which it is the end); `None` once any character is
-    /// multibyte. One borrow, for a caller converting many positions at once.
+    /// GNU `Z == Z_BYTE`: when every character of the text is one byte, returns
+    /// a sealed [`SingleByteBufferEnd`] witness carrying the text's end byte
+    /// position; `None` once any character is multibyte. One borrow, for a
+    /// caller converting many positions at once.
     #[inline]
-    pub(crate) fn single_byte_chars_end(&self) -> Option<EmacsBytePos> {
+    pub(crate) fn single_byte_chars_end(&self) -> Option<SingleByteBufferEnd> {
         let metrics = self.storage.borrow().metrics;
         (metrics.char_len().get() == metrics.emacs_byte_len().get())
-            .then(|| metrics.emacs_byte_end())
+            .then(|| SingleByteBufferEnd(metrics.emacs_byte_end()))
     }
 
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
