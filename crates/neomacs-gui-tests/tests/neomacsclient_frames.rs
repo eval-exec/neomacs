@@ -1996,3 +1996,80 @@ fn late_wayland_daemon_rejects_stale_socket_and_mismatched_display_and_exits_cle
         fixture.artifacts.display()
     );
 }
+
+/// Count the clients connected to a Wayland socket by its path. The kernel
+/// lists every connection the compositor accepted under the path its listening
+/// socket is bound to, in state 03 (connected); the listener itself is 01.
+fn wayland_path_clients(socket: &str) -> usize {
+    fs::read_to_string("/proc/net/unix")
+        .expect("read the kernel's Unix socket table")
+        .lines()
+        .skip(1)
+        .filter(|line| {
+            let fields: Vec<_> = line.split_whitespace().collect();
+            fields.len() == 8 && fields[5] == "03" && fields[7] == socket
+        })
+        .count()
+}
+
+/// Start a daemon whose WAYLAND_DISPLAY names a compositor that is already
+/// running, as under WSLg or with EWM nested in a host compositor.
+fn daemon_on_a_live_wayland_display<'a>(
+    display: &'a DisplaySession,
+    isolation: &Path,
+    artifacts: neomacs_test_env::TestScratchDir,
+) -> (Fixture<'a>, String) {
+    let (environment, name) = named_wayland_environment(display);
+    let mut fixture = Fixture::with_display_environment(
+        display,
+        isolation,
+        artifacts,
+        environment,
+        DisplaySelection::FromEnvironment,
+        None,
+    );
+    fixture.wait_for_socket();
+    (fixture, name)
+}
+
+#[test]
+// Prerequisites: fresh-built editor/client, Weston and Vulkan.
+//
+// GNU Emacs daemons open no display until a frame asks for one
+// (`init_display_interactive` in `src/dispnew.c` returns under `IS_DAEMON`
+// before it reads `DISPLAY`). A daemon that connected at startup would hold
+// the process's one winit event loop on the inherited display and refuse
+// every other name, including the display of a compositor hosted in the same
+// process (EWM nested in the session's compositor).
+fn daemon_with_a_live_wayland_display_connects_only_when_a_frame_is_requested() {
+    let artifacts = identity_artifacts("live-wayland-deferred");
+    let isolation = neomacs_test_env::TestScratchDir::bounded("gui-live-deferred-").unwrap();
+    let display = DisplayHarness::for_backend(GuiBackend::LinuxWayland)
+        .start_session(artifacts.join("wayland"))
+        .expect("start owned Wayland display");
+    let (mut fixture, name) =
+        daemon_on_a_live_wayland_display(&display, isolation.path(), artifacts.clone());
+    fixture.assert_boot_identity();
+    assert_eq!(fixture.evaluate("(+ 20 22)"), "42");
+    assert_eq!(
+        wayland_path_clients(&name),
+        0,
+        "the daemon connected to {name} before any frame asked for it; artifacts: {}",
+        fixture.artifacts.display()
+    );
+
+    fixture.create_direct_first_frame();
+    fixture.assert_graphical_identity(&name, None, "live-wayland-deferred");
+    assert!(
+        wayland_path_clients(&name) > 0,
+        "the first frame must connect to {name}; artifacts: {}",
+        fixture.artifacts.display()
+    );
+    let log = fs::read_to_string(fixture.artifacts.join("daemon.log")).unwrap();
+    assert_eq!(
+        log.matches("opening a late graphical connection").count(),
+        1,
+        "the first frame opens the connection; artifacts: {}",
+        fixture.artifacts.display()
+    );
+}
