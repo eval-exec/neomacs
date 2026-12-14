@@ -2324,6 +2324,95 @@ fn set_frame_size_text_cells_add_chrome_once() {
     }
 }
 
+/// GNU `adjust_frame_size` calls the window-size hook for an explicit resize
+/// (INHIBIT=1, the value `Fset_frame_size` and the width/height parameter
+/// path pass, `src/frame.c:796-798`, `:4621-4639`) only when the native frame
+/// size changes (`src/frame.c:929-940`). A same-size `set-frame-size`
+/// therefore never reaches the host: assert on the absent request, not on
+/// wall time.
+#[test]
+fn same_size_set_frame_size_returns_without_a_host_resize_request() {
+    let mut fixture = ChromeResizeFixture::new();
+    fixture.eval.eval_str("(set-frame-size nil 90 40)").unwrap();
+    let request = {
+        let requests = fixture.requests.borrow();
+        assert_eq!(requests.len(), 1, "the first resize reaches the host");
+        requests[0].clone()
+    };
+    fixture.acknowledge(&request);
+    fixture.requests.borrow_mut().clear();
+    let before = fixture
+        .eval
+        .eval_str("(list (frame-native-width) (frame-native-height) (frame-text-cols) (frame-text-lines))")
+        .unwrap();
+    fixture.eval.eval_str("(set-frame-size nil 90 40)").unwrap();
+    assert!(
+        fixture.requests.borrow().is_empty(),
+        "a same-size set-frame-size must not queue a host resize request"
+    );
+    let after = fixture
+        .eval
+        .eval_str("(list (frame-native-width) (frame-native-height) (frame-text-cols) (frame-text-lines))")
+        .unwrap();
+    assert_eq!(
+        after, before,
+        "the no-op resize leaves the committed geometry unchanged"
+    );
+}
+
+/// GNU `adjust_frame_size` INHIBIT 2 (`src/gtkutil.c:4186,4231,4253` for the
+/// menu bar and `:5518,6155,6206,6237` for the tool bar): the external bars
+/// keep the native frame size unaltered but still call the window-size hook
+/// on every axis `frame_inhibit_resize` leaves uninhibited. Toggling a bar
+/// back to the committed native size must therefore reach the host; skipping
+/// it would leave the queued target waiting for an acknowledgement nobody
+/// sends.
+#[cfg(target_os = "linux")]
+#[test]
+fn same_size_chrome_toggle_still_reaches_the_host_on_an_inhibit_2_path() {
+    let mut fixture = ChromeResizeFixture::new();
+    // A nonzero timeout with no host input publisher attached means the
+    // resize wait is skipped, so the first target stays pending and the
+    // second chrome capture sees it as the current allocation.
+    fixture
+        .eval
+        .eval_str("(setq x-wait-for-event-timeout 10.0)")
+        .unwrap();
+    let committed = fixture
+        .eval
+        .eval_str("(list (frame-native-width) (frame-native-height))")
+        .unwrap();
+    fixture
+        .eval
+        .eval_str("(modify-frame-parameters nil '((tool-bar-lines . 0)))")
+        .unwrap();
+    assert_eq!(
+        fixture.requests.borrow().len(),
+        1,
+        "the first tool-bar toggle resizes"
+    );
+    fixture
+        .eval
+        .eval_str("(modify-frame-parameters nil '((tool-bar-lines . 1)))")
+        .unwrap();
+    assert_eq!(
+        fixture.requests.borrow().len(),
+        2,
+        "a same-size tool-bar toggle on GNU's INHIBIT 2 path must reach the host"
+    );
+    let restored = fixture.requests.borrow()[1].clone();
+    assert_eq!(
+        (restored.width, restored.height),
+        (800, fixture.initial_height),
+        "the second target restores the committed native size"
+    );
+    let after = fixture
+        .eval
+        .eval_str("(list (frame-native-width) (frame-native-height))")
+        .unwrap();
+    assert_eq!(after, committed, "no acknowledgement committed a resize");
+}
+
 /// Regression for #17883: `set-frame-size` on a live GUI frame must
 /// synchronously receive and apply its resize acknowledgement even when
 /// `Focus`, `PresentationActivated`, or `ImageStateChanged` events sit ahead of

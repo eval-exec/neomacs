@@ -1159,6 +1159,10 @@ fn sync_live_frame_font_state_rooted(
             frame_id,
             super::window_cmds::FrameResizeRequest::TextPixels { width, height },
             true,
+            // GNU `x_new_font` (`src/xterm.c:27179-27181`) passes INHIBIT 3;
+            // `frame_inhibit_resize` already supplied the per-axis policy.
+            super::frame::AdjustFrameInhibit::ResizePolicy,
+            super::frame::FrameResizeInhibition::from_policies(horizontal, vertical),
             sent_deadline,
         )
     }) {

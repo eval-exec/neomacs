@@ -1113,6 +1113,8 @@ pub fn builtin_set_frame_height(
                         }
                     },
                     include_tool_bar,
+                    AdjustFrameInhibit::IfNativeSizeChanges,
+                    FrameResizeInhibition::NONE,
                     sent_deadline,
                 )
             })?;
@@ -1255,6 +1257,8 @@ pub fn builtin_set_frame_width(
                     fid,
                     FrameResizeRequest::TextWidth(text_width_px),
                     true,
+                    AdjustFrameInhibit::IfNativeSizeChanges,
+                    FrameResizeInhibition::NONE,
                     sent_deadline,
                 )
             })?;
@@ -1475,6 +1479,8 @@ pub fn builtin_set_frame_size(
                         }
                     },
                     include_tool_bar,
+                    AdjustFrameInhibit::IfNativeSizeChanges,
+                    FrameResizeInhibition::NONE,
                     sent_deadline,
                 )
             })?;
@@ -3563,6 +3569,8 @@ fn modify_frame_parameters_rooted(
                 fid,
                 request,
                 include_tool_bar,
+                target.adjust_frame_inhibit(),
+                target.inhibition(),
                 sent_deadline,
             )
         })?;
@@ -3627,6 +3635,8 @@ fn modify_frame_parameters_rooted(
                         fid,
                         resize_request,
                         include_tool_bar,
+                        AdjustFrameInhibit::IfNativeSizeChanges,
+                        FrameResizeInhibition::NONE,
                         sent_deadline,
                     )
                 })?;
@@ -4156,6 +4166,81 @@ pub(crate) fn set_top_level_non_window_pixelwise_totals(
     );
 }
 
+/// GNU `adjust_frame_size`'s INHIBIT argument (`src/frame.c:780-802`).
+///
+/// The hook-call condition at `src/frame.c:929-940` is
+/// `!inhibit_axis && (native_changed || inhibit == 0 || inhibit == 2)` per
+/// axis. INHIBIT 1 (`Fset_frame_size` and friends, `gui_set_frame_parameters`)
+/// never consults `frame_inhibit_resize`; 2..=4 pass through it (the caller
+/// applies the policy and reports the inhibited axes); 5 never calls the
+/// hook. INHIBIT 0 (`Fx_create_frame`'s initial size) has no caller of this
+/// helper.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AdjustFrameInhibit {
+    /// GNU 1: call the hook only when the native frame size changes.
+    IfNativeSizeChanges,
+    /// GNU 2: the external menu and tool bars keep the native size but still
+    /// need the hook on every axis `frame_inhibit_resize` leaves uninhibited.
+    AlwaysIfNotInhibited,
+    /// GNU 3..=5: the caller has already applied `frame_inhibit_resize` and
+    /// the minimum-size overrides, so an uninhibited axis calls the hook only
+    /// when its native size changes.
+    ResizePolicy,
+}
+
+impl AdjustFrameInhibit {
+    /// Whether an uninhibited axis calls the hook when its native size is
+    /// unchanged (`src/frame.c:936-938`).
+    fn calls_on_unchanged(self) -> bool {
+        match self {
+            Self::IfNativeSizeChanges | Self::ResizePolicy => false,
+            Self::AlwaysIfNotInhibited => true,
+        }
+    }
+}
+
+/// `frame_inhibit_resize`'s answer for one axis (`src/frame.c:891-904`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AxisInhibition {
+    /// The hook may run on this axis.
+    Allowed,
+    /// The caller kept this axis's old native size.
+    Inhibited,
+}
+
+/// Per-axis `frame_inhibit_resize` results for INHIBIT 2..=4.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct FrameResizeInhibition {
+    pub(crate) horizontal: AxisInhibition,
+    pub(crate) vertical: AxisInhibition,
+}
+
+impl FrameResizeInhibition {
+    /// INHIBIT 1 and the explicit setters never consult the predicate.
+    pub(crate) const NONE: Self = Self {
+        horizontal: AxisInhibition::Allowed,
+        vertical: AxisInhibition::Allowed,
+    };
+
+    pub(crate) fn from_policies(
+        horizontal: implied_resize::ResizePolicy,
+        vertical: implied_resize::ResizePolicy,
+    ) -> Self {
+        fn axis(policy: implied_resize::ResizePolicy) -> AxisInhibition {
+            match policy {
+                implied_resize::ResizePolicy::PreserveAllocation => AxisInhibition::Inhibited,
+                implied_resize::ResizePolicy::PreserveTextGrid => AxisInhibition::Allowed,
+            }
+        }
+        Self {
+            horizontal: axis(horizontal),
+            vertical: axis(vertical),
+        }
+    }
+}
+
+/// Queue one host resize request for a live GUI frame, applying GNU
+/// `adjust_frame_size`'s hook-call condition (`src/frame.c:929-940`).
 pub(crate) fn request_live_gui_frame_resize_and_keep_pending(
     frames: &mut FrameManager,
     buffers: &BufferManager,
@@ -4163,6 +4248,8 @@ pub(crate) fn request_live_gui_frame_resize_and_keep_pending(
     fid: FrameId,
     request: FrameResizeRequest,
     include_tool_bar: bool,
+    inhibit: AdjustFrameInhibit,
+    inhibition: FrameResizeInhibition,
     sent_deadline: crate::window::SentResizeDeadline,
 ) -> Result<(), Flow> {
     let (text_width_px, text_height_px) = request.text_pixels(frames, fid)?;
@@ -4198,6 +4285,29 @@ pub(crate) fn request_live_gui_frame_resize_and_keep_pending(
             false,
             include_tool_bar,
         );
+    }
+
+    // GNU `adjust_frame_size` (`src/frame.c:929-940`) calls the window-size
+    // hook per axis only when `frame_inhibit_resize` left that axis
+    // uninhibited AND (`native_changed || inhibit == 0 || inhibit == 2`).
+    // INHIBIT 1 (the explicit setters and `gui_set_frame_parameters`) and
+    // 3..=5 therefore skip an unchanged native size; INHIBIT 2 (the external
+    // menu and tool bars) still calls the hook so the toolkit re-lays out the
+    // bar even when the native size it preserves does not change.
+    let (width_changed, height_changed) = match frames.get(fid) {
+        Some(frame) => (
+            total_width_px != frame.width,
+            total_height_px != frame.height,
+        ),
+        None => return Err(signal("error", vec![Value::string("Frame not found")])),
+    };
+    let calls_on_unchanged = inhibit.calls_on_unchanged();
+    let width_calls =
+        inhibition.horizontal == AxisInhibition::Allowed && (width_changed || calls_on_unchanged);
+    let height_calls =
+        inhibition.vertical == AxisInhibition::Allowed && (height_changed || calls_on_unchanged);
+    if !width_calls && !height_calls {
+        return Ok(());
     }
 
     let (desired_cols, desired_total_lines) = request.logical_size(frames, fid)?;

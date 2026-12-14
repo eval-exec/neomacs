@@ -6,6 +6,7 @@ use super::super::window_cmds::{
     frame_text_height_pixels,
 };
 use super::implied_resize::{self, ImpliedResizeReason, ResizeAxis, ResizePolicy};
+use super::{AdjustFrameInhibit, FrameResizeInhibition};
 use crate::window::{DisplayFrameExt, FrameId, FrameManager, GuiResizeDelivery, PendingGuiResize};
 use neovm_eval::emacs_core::eval::Context;
 use neovm_value::error::{Flow, signal};
@@ -15,6 +16,8 @@ pub(super) struct ChromeResizeTarget {
     text_width: u32,
     text_height: u32,
     queued: PendingGuiResize,
+    inhibit: AdjustFrameInhibit,
+    inhibition: FrameResizeInhibition,
 }
 
 impl ChromeResizeTarget {
@@ -23,6 +26,18 @@ impl ChromeResizeTarget {
             .get(fid)
             .and_then(|frame| frame.active_pending_gui_resize())
             == Some(self.queued)
+    }
+
+    /// The GNU `adjust_frame_size` INHIBIT value of the caller that applies
+    /// this parameter change (`src/frame.c:780-802`).
+    pub(super) fn adjust_frame_inhibit(&self) -> AdjustFrameInhibit {
+        self.inhibit
+    }
+
+    /// The per-axis `frame_inhibit_resize` result the caller applied
+    /// (`src/frame.c:891-904`).
+    pub(super) fn inhibition(&self) -> FrameResizeInhibition {
+        self.inhibition
     }
 
     pub(super) fn request_with_explicit_dimensions(
@@ -207,6 +222,12 @@ impl ChromeChange {
         let previous_current = previous
             .as_ref()
             .is_some_and(|target| target.is_current(&frames, fid));
+        // Coalesced chrome changes share one host request; the most permissive
+        // constituent decides whether an unchanged native size still calls the
+        // hook (a menu or tool bar change with INHIBIT 2 does).
+        let previous_inhibit = previous_current
+            .then(|| previous.as_ref().map(|target| target.inhibit))
+            .flatten();
         let needs_request = (width, height) != self.allocation || previous_current;
         tracing::debug!(
             frame_id = fid.0,
@@ -262,7 +283,40 @@ impl ChromeChange {
             text_width: width.saturating_sub(non_text.0).max(1),
             text_height: height.saturating_sub(non_text.1).max(1),
             queued,
+            inhibit: match (previous_inhibit, adjust_frame_inhibit(self.reason)) {
+                (Some(AdjustFrameInhibit::AlwaysIfNotInhibited), _)
+                | (_, AdjustFrameInhibit::AlwaysIfNotInhibited) => {
+                    AdjustFrameInhibit::AlwaysIfNotInhibited
+                }
+                (_, current) => current,
+            },
+            inhibition: FrameResizeInhibition::from_policies(horizontal, vertical),
         }))
+    }
+}
+
+/// The GNU `adjust_frame_size` INHIBIT value of the caller that applies this
+/// parameter change. Menu and tool bars keep the native frame size unaltered
+/// but still call the hook on every uninhibited axis (`gtkutil.c:4186,4231,
+/// 4253` for the menu bar, `:5518,6155,6206,6237` for the tool bar); every
+/// other parameter is accounted for like fringes and scroll bars, so its hook
+/// decision goes through `frame_inhibit_resize` and fires only on a native
+/// change (`frame.c:5815,5839,5946,5966,5987,5998,6022,6033`, `xfns.c:2013`,
+/// `pgtkfns.c:506-515`, and the font change at `xterm.c:27179`).
+fn adjust_frame_inhibit(reason: ImpliedResizeReason) -> AdjustFrameInhibit {
+    match reason {
+        ImpliedResizeReason::MenuBarLines | ImpliedResizeReason::ToolBarLines => {
+            AdjustFrameInhibit::AlwaysIfNotInhibited
+        }
+        ImpliedResizeReason::TabBarLines
+        | ImpliedResizeReason::InternalBorderWidth
+        | ImpliedResizeReason::VerticalScrollBars
+        | ImpliedResizeReason::HorizontalScrollBars
+        | ImpliedResizeReason::ScrollBarWidth
+        | ImpliedResizeReason::ScrollBarHeight
+        | ImpliedResizeReason::LeftFringe
+        | ImpliedResizeReason::RightFringe
+        | ImpliedResizeReason::Font => AdjustFrameInhibit::ResizePolicy,
     }
 }
 
