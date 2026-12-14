@@ -12,12 +12,15 @@
 //!    no `insert*` method taking raw `WindowChromeMetrics`; no production code
 //!    bypasses it via `window_chrome_metrics.0.insert(...)` or
 //!    `retained_window_chrome_metrics.0.insert(...)`.
+//! 4. `WindowLayoutOutcome::exhaustion(..)` has at most one production call site,
+//!    confined to `engine.rs` and directly guarded by
+//!    `FrameAttemptMode::ExhaustionSnapshot`.
 
 use std::path::{Path, PathBuf};
 
 use syn::visit::{self, Visit};
 use syn::{
-    Attribute, Expr, ExprCall, ExprMethodCall, FnArg, ImplItem, ImplItemFn, Item, ItemImpl,
+    Attribute, Expr, ExprCall, ExprIf, ExprMethodCall, FnArg, ImplItem, ImplItemFn, Item, ItemImpl,
     ItemMod, ReturnType, Type, Visibility,
 };
 
@@ -97,10 +100,46 @@ fn receiver_mentions_chrome_map(expr: &Expr) -> bool {
     }
 }
 
+fn expr_guards_exhaustion_snapshot(expr: &Expr) -> bool {
+    match expr {
+        Expr::Binary(bin) => {
+            matches!(bin.op, syn::BinOp::Eq(_))
+                && (expr_is_exhaustion_snapshot_variant(&bin.left)
+                    || expr_is_exhaustion_snapshot_variant(&bin.right))
+                || (matches!(bin.op, syn::BinOp::And(_))
+                    && (expr_guards_exhaustion_snapshot(&bin.left)
+                        || expr_guards_exhaustion_snapshot(&bin.right)))
+        }
+        Expr::Paren(p) => expr_guards_exhaustion_snapshot(&p.expr),
+        _ => false,
+    }
+}
+
+fn expr_is_exhaustion_snapshot_variant(expr: &Expr) -> bool {
+    match expr {
+        Expr::Path(path) => {
+            let segs: Vec<String> = path
+                .path
+                .segments
+                .iter()
+                .map(|seg| seg.ident.to_string())
+                .collect();
+            segs.len() >= 2
+                && segs[segs.len() - 2] == "FrameAttemptMode"
+                && segs[segs.len() - 1] == "ExhaustionSnapshot"
+        }
+        Expr::Paren(p) => expr_is_exhaustion_snapshot_variant(&p.expr),
+        _ => false,
+    }
+}
+
 struct ChromeSealAuditor<'a> {
     rel_path: &'a str,
     is_window_layout: bool,
+    is_engine: bool,
     in_accepted_impl: bool,
+    exhaustion_branch_depth: usize,
+    exhaustion_call_count: usize,
     violations: Vec<String>,
 }
 
@@ -109,7 +148,10 @@ impl<'a> ChromeSealAuditor<'a> {
         Self {
             rel_path,
             is_window_layout: rel_path == "window_layout.rs",
+            is_engine: rel_path == "engine.rs",
             in_accepted_impl: false,
+            exhaustion_branch_depth: 0,
+            exhaustion_call_count: 0,
             violations: Vec::new(),
         }
     }
@@ -243,6 +285,21 @@ impl<'ast> Visit<'ast> for ChromeSealAuditor<'_> {
         visit::visit_impl_item_fn(self, node);
     }
 
+    fn visit_expr_if(&mut self, node: &'ast ExprIf) {
+        self.visit_expr(&node.cond);
+        let guards_exhaustion = expr_guards_exhaustion_snapshot(&node.cond);
+        if guards_exhaustion {
+            self.exhaustion_branch_depth += 1;
+        }
+        self.visit_block(&node.then_branch);
+        if guards_exhaustion {
+            self.exhaustion_branch_depth -= 1;
+        }
+        if let Some((_, else_branch)) = &node.else_branch {
+            self.visit_expr(else_branch);
+        }
+    }
+
     fn visit_expr_call(&mut self, node: &'ast ExprCall) {
         if let Expr::Path(expr_path) = node.func.as_ref() {
             let segs: Vec<String> = expr_path
@@ -265,6 +322,25 @@ impl<'ast> Visit<'ast> for ChromeSealAuditor<'_> {
                         "{}: forbidden `AcceptedWindowChromeMetrics::from_retained(..)` call",
                         self.rel_path
                     ));
+                }
+                if ty_name == "WindowLayoutOutcome" && fn_name == "exhaustion" {
+                    self.exhaustion_call_count += 1;
+                    if !self.is_engine {
+                        self.violations.push(format!(
+                            "{}: `WindowLayoutOutcome::exhaustion(..)` called outside engine.rs",
+                            self.rel_path
+                        ));
+                    } else if self.exhaustion_branch_depth == 0 {
+                        self.violations.push(format!(
+                            "{}: `WindowLayoutOutcome::exhaustion(..)` must be guarded by `FrameAttemptMode::ExhaustionSnapshot`",
+                            self.rel_path
+                        ));
+                    } else if self.exhaustion_call_count > 1 {
+                        self.violations.push(format!(
+                            "{}: duplicate `WindowLayoutOutcome::exhaustion(..)` call site in engine.rs",
+                            self.rel_path
+                        ));
+                    }
                 }
             }
         }
@@ -414,5 +490,50 @@ fn architecture_chrome_metrics_seal_negative_rejects_raw_constructors_and_bypass
     assert!(
         hits.iter().any(|h| h.contains("insert_raw")),
         "must reject raw `WindowChromeMetrics` insert, got {hits:?}"
+    );
+
+    // Negative case 4: `WindowLayoutOutcome::exhaustion` called outside engine.rs,
+    // unguarded in engine.rs, or duplicated in engine.rs.
+    let outside_exhaustion_src = r#"
+        fn sneak(layout_box: WindowLayoutBox, face: EffectiveWindowDefaultFace) -> WindowLayoutOutcome {
+            if attempt_mode == FrameAttemptMode::ExhaustionSnapshot {
+                WindowLayoutOutcome::exhaustion(layout_box, face)
+            } else {
+                WindowLayoutOutcome::Skipped
+            }
+        }
+    "#;
+    let hits = audit_source("incremental_layout.rs", outside_exhaustion_src);
+    assert!(
+        hits.iter().any(|h| h.contains("called outside engine.rs")),
+        "must reject `WindowLayoutOutcome::exhaustion` outside engine.rs, got {hits:?}"
+    );
+
+    let unguarded_exhaustion_src = r#"
+        fn sneak(layout_box: WindowLayoutBox, face: EffectiveWindowDefaultFace) -> WindowLayoutOutcome {
+            WindowLayoutOutcome::exhaustion(layout_box, face)
+        }
+    "#;
+    let hits = audit_source("engine.rs", unguarded_exhaustion_src);
+    assert!(
+        hits.iter()
+            .any(|h| h.contains("FrameAttemptMode::ExhaustionSnapshot")),
+        "must reject unguarded `WindowLayoutOutcome::exhaustion` in engine.rs, got {hits:?}"
+    );
+
+    let duplicate_exhaustion_src = r#"
+        fn two_sites(layout_box: WindowLayoutBox, face: EffectiveWindowDefaultFace) {
+            if attempt_mode == FrameAttemptMode::ExhaustionSnapshot {
+                let _ = WindowLayoutOutcome::exhaustion(layout_box, face);
+            }
+            if attempt_mode == FrameAttemptMode::ExhaustionSnapshot {
+                let _ = WindowLayoutOutcome::exhaustion(layout_box, face);
+            }
+        }
+    "#;
+    let hits = audit_source("engine.rs", duplicate_exhaustion_src);
+    assert!(
+        hits.iter().any(|h| h.contains("duplicate")),
+        "must reject duplicate `WindowLayoutOutcome::exhaustion` call site in engine.rs, got {hits:?}"
     );
 }
