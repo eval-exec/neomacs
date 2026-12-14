@@ -549,7 +549,9 @@ strip = "none"
 # Never vendor dependencies into this repository. Patched crates live in the
 # `neomacs-deps` organization (https://github.com/neomacs-deps). Reference an
 # exact Git revision and describe the fork branch and its patches beside it.
-# `neomacs-0.31.0-beta.5` branch (upstream v0.31.0-beta.5, b3ae1823).
+# `x11-popup-main` branch: one popup commit on top of the
+# `neomacs-0.31.0-beta.5` branch (upstream v0.31.0-beta.5, b3ae1823); the plan
+# is to fold it into `neomacs-0.31.0-beta.5`.
 # Wayland retains inner surface size hints and owns the only per-seat
 # `wl_data_device` and `zwp_primary_selection_device_v1`. One typed
 # `Selection` API covers both: `selection_supported`, `selection_ownership`,
