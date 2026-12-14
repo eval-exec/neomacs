@@ -1238,3 +1238,83 @@ fn timed_out_image_inhibits_fast_replay_only_for_window_showing_it() {
         "sibling window without the timed-out image must keep fast replay"
     );
 }
+
+/// `#982 r4` follow-up 3: a permanently stalled image load must stay at exactly
+/// one zero-wait (`Duration::ZERO`) probe per redisplay across many steady
+/// frames, with bounded per-frame timed-out memory (zero growth).
+#[test]
+fn stalled_load_zero_wait_probe_stays_one_probe_per_redisplay_across_many_frames() {
+    let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    let timeouts = Arc::new(Mutex::new(Vec::new()));
+    eval.set_display_host(Box::new(TimeoutHost {
+        timeouts: Arc::clone(&timeouts),
+    }));
+    eval.eval_str(
+        r#"(progn
+             (setq mode-line-format nil tab-line-format nil)
+             (setq header-line-format
+               '(:eval (propertize " "
+                         'display '(image :type png :file "/tmp/neomacs-stalled-steady.png")))))"#,
+    )
+    .expect("stalled header");
+    let buf_id = eval.buffer_manager().current_buffer().expect("buffer").id();
+    eval.buffer_manager_mut()
+        .get_mut(buf_id)
+        .expect("buffer")
+        .insert("stalled body\n");
+    let frame_id = eval
+        .frame_manager_mut()
+        .create_frame("stalled-steady-probes", 480, 320, buf_id);
+    bind_mini(&mut eval, frame_id);
+    eval.frame_manager_mut()
+        .get_mut(frame_id)
+        .expect("frame")
+        .set_window_system(Some(neovm_core::emacs_core::Value::symbol("neo")));
+
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+    let slice_count = (super::SYNC_IMAGE_FRAME_DEADLINE.as_millis()
+        / super::SYNC_IMAGE_QUIT_POLL.as_millis()) as usize;
+
+    // Frame 1: consumes the initial frame deadline across `slice_count` slices.
+    engine.layout_frame_rust(&mut eval, frame_id);
+    assert!(engine.last_frame_display_state.is_some());
+    assert_eq!(
+        timeouts.lock().expect("timeouts").len(),
+        slice_count,
+        "frame 1 must consume the initial bounded sync deadline"
+    );
+
+    // Frames 2..=12: every subsequent redisplay must issue exactly ONE
+    // zero-wait probe (`Duration::ZERO`), and per-frame timed-out memory must
+    // stay bounded at 1 load / 1 image ID with zero growth.
+    for frame in 2..=12 {
+        timeouts.lock().expect("timeouts").clear();
+        engine.layout_frame_rust(&mut eval, frame_id);
+        assert!(engine.last_frame_display_state.is_some());
+        let recorded = timeouts.lock().expect("timeouts").clone();
+        assert_eq!(
+            recorded,
+            vec![Duration::ZERO],
+            "frame {frame}: stalled load must stay at exactly one Duration::ZERO probe per redisplay"
+        );
+        assert_eq!(
+            engine.timed_out_image_loads.len(),
+            1,
+            "frame {frame}: timed-out map must stay at 1 frame entry"
+        );
+        let entry = engine
+            .timed_out_image_loads
+            .get(&frame_id)
+            .expect("frame entry for stalled load");
+        assert_eq!(
+            entry.loads.len(),
+            1,
+            "frame {frame}: timed-out load set must not grow"
+        );
+        assert_eq!(
+            entry.image_ids.len(),
+            1,
+            "frame {frame}: timed-out image-id index must not grow"
+        );
+    }
+}
