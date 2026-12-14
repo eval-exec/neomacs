@@ -98,6 +98,172 @@ fn gdi_cell_height_excludes_external_leading() {
 }
 
 #[test]
+fn gdi_pixel_size_clamps_and_negates_consistently() {
+    assert_eq!(super::GdiPixelSize::from_pixel_size(13.0).as_u32(), 13);
+    assert_eq!(
+        super::GdiPixelSize::from_pixel_size(13.0).negated_lf_height(),
+        -13
+    );
+    assert_eq!(super::GdiPixelSize::from_pixel_size(12.6).as_u32(), 13);
+    assert_eq!(super::GdiPixelSize::from_pixel_size(0.0).as_u32(), 1);
+    assert_eq!(super::GdiPixelSize::from_pixel_size(-5.0).as_u32(), 1);
+    assert_eq!(super::GdiPixelSize::from_pixel_size(f32::NAN).as_u32(), 1);
+    assert_eq!(
+        super::GdiPixelSize::from_pixel_size(f32::INFINITY).as_u32(),
+        1
+    );
+    assert_eq!(
+        super::GdiPixelSize::from_pixel_size(1e20).negated_lf_height(),
+        -i32::MAX
+    );
+}
+
+#[test]
+fn gdi_selection_classifiers_enforce_one_file_and_localized_aliases() {
+    use super::{
+        GdiFinalizationDecision, GdiMetricDecision, GdiRefusalReason, HdcFaceProbe, LogfontOrigin,
+        classify_gdi_finalization, classify_gdi_metric_read,
+    };
+
+    // Exact file match always succeeds, even if GetTextFaceW returned a
+    // different localized spelling.
+    assert_eq!(
+        classify_gdi_finalization(
+            LogfontOrigin::DirectWriteInterop,
+            HdcFaceProbe::SameFile,
+            &["Microsoft YaHei"],
+            Some("微软雅黑".to_owned()),
+        ),
+        GdiFinalizationDecision::KeepExactFile
+    );
+    assert_eq!(
+        classify_gdi_metric_read(
+            LogfontOrigin::DirectWriteInterop,
+            HdcFaceProbe::SameFile,
+            &["Microsoft YaHei"],
+            Some("微软雅黑".to_owned()),
+        ),
+        GdiMetricDecision::AcceptExactFile
+    );
+
+    // Different file with matching lfFaceName (e.g. WindowsApps vs
+    // C:\Windows\Fonts CascadiaMono.ttf, or dual-path user font): finalization
+    // rebinds to GDI's file, while metric read REFUSES different files so
+    // metrics-from-B + outlines-from-A cannot be represented.
+    assert_eq!(
+        classify_gdi_finalization(
+            LogfontOrigin::DirectWriteInterop,
+            HdcFaceProbe::DifferentFile,
+            &["Cascadia Mono"],
+            Some("cascadia mono".to_owned()),
+        ),
+        GdiFinalizationDecision::RebindToGdiFile {
+            realized: "cascadia mono".to_owned(),
+        }
+    );
+    assert_eq!(
+        classify_gdi_metric_read(
+            LogfontOrigin::DirectWriteInterop,
+            HdcFaceProbe::DifferentFile,
+            &["Cascadia Mono"],
+            Some("Cascadia Mono".to_owned()),
+        ),
+        GdiMetricDecision::RefuseDifferentFile {
+            realized: Some("Cascadia Mono".to_owned()),
+        }
+    );
+
+    // Localized aliases on the different-file path: lfFaceName in zh-CN while
+    // GetTextFaceW returns English (and the reverse).
+    assert_eq!(
+        classify_gdi_finalization(
+            LogfontOrigin::DirectWriteInterop,
+            HdcFaceProbe::DifferentFile,
+            &["微软雅黑", "Microsoft YaHei"],
+            Some("Microsoft YaHei".to_owned()),
+        ),
+        GdiFinalizationDecision::RebindToGdiFile {
+            realized: "Microsoft YaHei".to_owned(),
+        }
+    );
+    assert_eq!(
+        classify_gdi_finalization(
+            LogfontOrigin::DirectWriteInterop,
+            HdcFaceProbe::DifferentFile,
+            &["Microsoft YaHei", "微软雅黑"],
+            Some("微软雅黑".to_owned()),
+        ),
+        GdiFinalizationDecision::RebindToGdiFile {
+            realized: "微软雅黑".to_owned(),
+        }
+    );
+
+    // Silent GDI substitution (different file and unrelated face name) is refused.
+    assert_eq!(
+        classify_gdi_finalization(
+            LogfontOrigin::DirectWriteInterop,
+            HdcFaceProbe::DifferentFile,
+            &["Microsoft YaHei", "微软雅黑"],
+            Some("Arial".to_owned()),
+        ),
+        GdiFinalizationDecision::Refuse {
+            reason: GdiRefusalReason::DifferentFile,
+            realized: Some("Arial".to_owned()),
+        }
+    );
+
+    // HdcFaceUnavailable falls back to the accepted-face-name proof only when
+    // GetTextFaceW matches; unrelated or missing names are refused with the
+    // origin-specific reason.
+    assert_eq!(
+        classify_gdi_finalization(
+            LogfontOrigin::DirectWriteInterop,
+            HdcFaceProbe::Unavailable,
+            &["SimSun", "宋体"],
+            Some("宋体".to_owned()),
+        ),
+        GdiFinalizationDecision::KeepWhenHdcUnavailable {
+            realized: "宋体".to_owned(),
+        }
+    );
+    assert_eq!(
+        classify_gdi_metric_read(
+            LogfontOrigin::DirectWriteInterop,
+            HdcFaceProbe::Unavailable,
+            &["SimSun", "宋体"],
+            Some("宋体".to_owned()),
+        ),
+        GdiMetricDecision::AcceptWhenHdcUnavailable {
+            realized: "宋体".to_owned(),
+        }
+    );
+    assert_eq!(
+        classify_gdi_metric_read(
+            LogfontOrigin::DirectWriteInterop,
+            HdcFaceProbe::Unavailable,
+            &["SimSun", "宋体"],
+            Some("Arial".to_owned()),
+        ),
+        GdiMetricDecision::Refuse {
+            reason: GdiRefusalReason::HdcFaceUnavailableOnDirectWriteLogfont,
+            realized: Some("Arial".to_owned()),
+        }
+    );
+    assert_eq!(
+        classify_gdi_metric_read(
+            LogfontOrigin::MatchMetadataFallback,
+            HdcFaceProbe::Unavailable,
+            &["SimSun"],
+            None,
+        ),
+        GdiMetricDecision::Refuse {
+            reason: GdiRefusalReason::UnverifiedFallbackLogfont,
+            realized: None,
+        }
+    );
+}
+
+#[test]
 fn directwrite_text_width_rounds_the_sum_and_other_backends_keep_the_cell_snap() {
     use neomacs_display_protocol::font::ResolvedFontAdvance;
     use neovm_core::face::FontSlant;
