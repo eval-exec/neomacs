@@ -660,7 +660,7 @@ fn resolve_dump_target(path: &Path) -> Result<std::path::PathBuf, DumpError> {
                         .unwrap_or(link)
                 };
             }
-            _ => return Ok(target),
+            Ok(_) | Err(_) => return Ok(target),
         }
     }
     Err(DumpError::from(std::io::Error::other(

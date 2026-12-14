@@ -900,7 +900,23 @@ fn extract_tagged_heap_payloads(
                 heap.mapped_veclikes[index] =
                     Some(builder.reserve_typed_object::<SubCharTableObj>());
             }
-            _ => {}
+            // Cons, Float, Str, and ByteCode are reserved in the second pass
+            // below (cons/float in packed arenas; str/bytecode alongside their
+            // variable-length payload spans). The remaining variants stay
+            // unmapped / descriptor-driven.
+            DumpHeapObject::Cons { .. }
+            | DumpHeapObject::Float(_)
+            | DumpHeapObject::Str { .. }
+            | DumpHeapObject::ByteCode(_)
+            | DumpHeapObject::HashTable(_)
+            | DumpHeapObject::Obarray { .. }
+            | DumpHeapObject::BoolVector { .. }
+            | DumpHeapObject::Buffer(_)
+            | DumpHeapObject::Window(_)
+            | DumpHeapObject::Frame(_)
+            | DumpHeapObject::Timer(_)
+            | DumpHeapObject::Subr { .. }
+            | DumpHeapObject::Free => {}
         }
     }
 
@@ -972,7 +988,20 @@ fn extract_tagged_heap_payloads(
             // loader aliases them as LispValueVec::mapped instead of
             // decoding an owned Vec per function.
             DumpHeapObject::ByteCode(function) => Some(function.constants.len()),
-            _ => None,
+            DumpHeapObject::Cons { .. }
+            | DumpHeapObject::Float(_)
+            | DumpHeapObject::Str { .. }
+            | DumpHeapObject::Marker(_)
+            | DumpHeapObject::Overlay(_)
+            | DumpHeapObject::HashTable(_)
+            | DumpHeapObject::Obarray { .. }
+            | DumpHeapObject::BoolVector { .. }
+            | DumpHeapObject::Buffer(_)
+            | DumpHeapObject::Window(_)
+            | DumpHeapObject::Frame(_)
+            | DumpHeapObject::Timer(_)
+            | DumpHeapObject::Subr { .. }
+            | DumpHeapObject::Free => None,
         };
         if let Some(slot_count) = slot_count {
             heap.mapped_slots[index] = Some(builder.reserve_slots(slot_count));
@@ -1168,27 +1197,17 @@ impl MappedHeapBuilder {
                         self.write_raw_float_obj(span.offset as usize, *value);
                     }
                 }
-                DumpHeapObject::Vector(slots)
-                | DumpHeapObject::Lambda(slots)
-                | DumpHeapObject::Macro(slots)
-                | DumpHeapObject::Record(slots) => {
-                    if let Some(span) = heap.mapped_veclikes.get(index).copied().flatten() {
-                        let type_tag = match object {
-                            DumpHeapObject::Vector(_) => VecLikeType::Vector,
-                            DumpHeapObject::Lambda(_) => VecLikeType::Lambda,
-                            DumpHeapObject::Macro(_) => VecLikeType::Macro,
-                            DumpHeapObject::Record(_) => VecLikeType::Record,
-                            _ => unreachable!(),
-                        };
-                        self.write_raw_veclike_header(span.offset as usize, type_tag);
-                    }
-                    if let Some(span) = heap.mapped_slots.get(index).copied().flatten() {
-                        let mut offset = span.offset as usize;
-                        for slot in slots {
-                            self.write_dump_value_word(offset, slot, heap);
-                            offset += std::mem::size_of::<TaggedValue>();
-                        }
-                    }
+                DumpHeapObject::Vector(slots) => {
+                    self.write_mapped_slot_veclike(index, VecLikeType::Vector, slots, heap);
+                }
+                DumpHeapObject::Lambda(slots) => {
+                    self.write_mapped_slot_veclike(index, VecLikeType::Lambda, slots, heap);
+                }
+                DumpHeapObject::Macro(slots) => {
+                    self.write_mapped_slot_veclike(index, VecLikeType::Macro, slots, heap);
+                }
+                DumpHeapObject::Record(slots) => {
+                    self.write_mapped_slot_veclike(index, VecLikeType::Record, slots, heap);
                 }
                 DumpHeapObject::ByteCode(function) => {
                     if let Some(span) = heap.mapped_veclikes.get(index).copied().flatten() {
@@ -1250,14 +1269,14 @@ impl MappedHeapBuilder {
                         }
                     }
                 }
-                DumpHeapObject::Marker(_) | DumpHeapObject::Overlay(_) => {
+                DumpHeapObject::Marker(_) => {
                     if let Some(span) = heap.mapped_veclikes.get(index).copied().flatten() {
-                        let type_tag = match object {
-                            DumpHeapObject::Marker(_) => VecLikeType::Marker,
-                            DumpHeapObject::Overlay(_) => VecLikeType::Overlay,
-                            _ => unreachable!(),
-                        };
-                        self.write_raw_veclike_header(span.offset as usize, type_tag);
+                        self.write_raw_veclike_header(span.offset as usize, VecLikeType::Marker);
+                    }
+                }
+                DumpHeapObject::Overlay(_) => {
+                    if let Some(span) = heap.mapped_veclikes.get(index).copied().flatten() {
+                        self.write_raw_veclike_header(span.offset as usize, VecLikeType::Overlay);
                     }
                 }
                 DumpHeapObject::CharTable {
@@ -1348,7 +1367,15 @@ impl MappedHeapBuilder {
                         self.write_raw_string_obj(span.offset as usize, *size, *size_byte, data);
                     }
                 }
-                _ => {}
+                DumpHeapObject::HashTable(_)
+                | DumpHeapObject::Obarray { .. }
+                | DumpHeapObject::BoolVector { .. }
+                | DumpHeapObject::Buffer(_)
+                | DumpHeapObject::Window(_)
+                | DumpHeapObject::Frame(_)
+                | DumpHeapObject::Timer(_)
+                | DumpHeapObject::Subr { .. }
+                | DumpHeapObject::Free => {}
             }
         }
         // The GNU trailing NUL after every mapped string-data span is
@@ -1519,7 +1546,11 @@ impl MappedHeapBuilder {
             DumpByteCodeInstructions::Gnu(super::types::DumpByteData::Mapped(span)) => {
                 (true, span.offset as i64 - obj_offset as i64, span.len)
             }
-            _ => (false, 0, 0),
+            DumpByteCodeInstructions::Gnu(
+                super::types::DumpByteData::Owned(_)
+                | super::types::DumpByteData::StaticRoData { .. },
+            )
+            | DumpByteCodeInstructions::Decoded(_) => (false, 0, 0),
         };
         let (const_rel, const_count) = slots_span.map_or((0i64, 0u32), |span| {
             (span.offset as i64 - obj_offset as i64, span.len as u32)
@@ -1643,6 +1674,25 @@ impl MappedHeapBuilder {
         self.write_bytes(offset, &word.to_ne_bytes());
     }
 
+    fn write_mapped_slot_veclike(
+        &mut self,
+        index: usize,
+        type_tag: VecLikeType,
+        slots: &[DumpValue],
+        heap: &DumpTaggedHeap,
+    ) {
+        if let Some(span) = heap.mapped_veclikes.get(index).copied().flatten() {
+            self.write_raw_veclike_header(span.offset as usize, type_tag);
+        }
+        if let Some(span) = heap.mapped_slots.get(index).copied().flatten() {
+            let mut offset = span.offset as usize;
+            for slot in slots {
+                self.write_dump_value_word(offset, slot, heap);
+                offset += std::mem::size_of::<TaggedValue>();
+            }
+        }
+    }
+
     #[doc(hidden)]
     pub fn dump_value_word(
         &mut self,
@@ -1670,7 +1720,27 @@ impl MappedHeapBuilder {
                         .bits(),
                 )
             }
-            _ => {
+            DumpValue::Float(_)
+            | DumpValue::Str(_)
+            | DumpValue::Cons(_)
+            | DumpValue::Vector(_)
+            | DumpValue::CharTable(_)
+            | DumpValue::SubCharTable(_)
+            | DumpValue::BoolVector(_)
+            | DumpValue::Record(_)
+            | DumpValue::HashTable(_)
+            | DumpValue::Obarray(_)
+            | DumpValue::Lambda(_)
+            | DumpValue::Macro(_)
+            | DumpValue::Subr(_)
+            | DumpValue::ByteCode(_)
+            | DumpValue::Marker(_)
+            | DumpValue::Overlay(_)
+            | DumpValue::Buffer(_)
+            | DumpValue::Window(_)
+            | DumpValue::Frame(_)
+            | DumpValue::Timer(_)
+            | DumpValue::Bignum(_) => {
                 let (target_offset, tag) = mapped_heap_ref_target(value, heap)?;
                 self.relocations.push(ImageRelocation {
                     location_offset,
@@ -1732,7 +1802,20 @@ fn mapped_heap_ref_target(value: &DumpValue, heap: &DumpTaggedHeap) -> Option<(u
             .copied()
             .flatten()
             .map(|span| (span.offset, TAG_VECLIKE)),
-        _ => None,
+        DumpValue::Nil
+        | DumpValue::True
+        | DumpValue::Int(_)
+        | DumpValue::Symbol(_)
+        | DumpValue::BoolVector(_)
+        | DumpValue::HashTable(_)
+        | DumpValue::Obarray(_)
+        | DumpValue::Subr(_)
+        | DumpValue::Buffer(_)
+        | DumpValue::Window(_)
+        | DumpValue::Frame(_)
+        | DumpValue::Timer(_)
+        | DumpValue::Bignum(_)
+        | DumpValue::Unbound => None,
     }
 }
 

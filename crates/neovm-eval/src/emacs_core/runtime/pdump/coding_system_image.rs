@@ -49,11 +49,7 @@ pub(crate) fn coding_system_section_bytes(
         write_attrs(&mut bytes, attrs)?;
     }
     for spec in &manager.specs {
-        match &spec.aliases {
-            DumpAliasList::Pending(names) if !names.is_empty() => {}
-            DumpAliasList::Materialized(DumpValue::Cons(_)) => {}
-            _ => return Err(format_error("coding alias list must have a nonempty head")),
-        }
+        validate_alias_list(&spec.aliases)?;
         write_u32(&mut bytes, spec.attrs);
         write_registered_eol(&mut bytes, &spec.eol);
         match &spec.aliases {
@@ -207,11 +203,7 @@ pub(crate) fn validate_coding_system_manager_graph(
         }
     }
     for spec in &manager.specs {
-        match &spec.aliases {
-            DumpAliasList::Pending(names) if !names.is_empty() => {}
-            DumpAliasList::Materialized(DumpValue::Cons(_)) => {}
-            _ => return Err(format_error("coding alias list must have a nonempty head")),
-        }
+        validate_alias_list(&spec.aliases)?;
         if spec.attrs as usize >= manager.attrs.len() {
             return Err(format_error(format!(
                 "coding spec references missing attrs {}",
@@ -488,10 +480,47 @@ fn read_recipe(cursor: &mut Cursor<'_>) -> Result<Option<DumpBootstrapCodecRecip
     Ok(Some(recipe))
 }
 
+fn validate_alias_list(aliases: &DumpAliasList) -> Result<(), DumpError> {
+    match aliases {
+        DumpAliasList::Pending(names) if !names.is_empty() => Ok(()),
+        DumpAliasList::Pending(_) => {
+            Err(format_error("coding alias list must have a nonempty head"))
+        }
+        DumpAliasList::Materialized(DumpValue::Cons(_)) => Ok(()),
+        DumpAliasList::Materialized(
+            DumpValue::Nil
+            | DumpValue::True
+            | DumpValue::Int(_)
+            | DumpValue::Float(_)
+            | DumpValue::Symbol(_)
+            | DumpValue::Str(_)
+            | DumpValue::Vector(_)
+            | DumpValue::CharTable(_)
+            | DumpValue::SubCharTable(_)
+            | DumpValue::BoolVector(_)
+            | DumpValue::Record(_)
+            | DumpValue::HashTable(_)
+            | DumpValue::Obarray(_)
+            | DumpValue::Lambda(_)
+            | DumpValue::Macro(_)
+            | DumpValue::Subr(_)
+            | DumpValue::ByteCode(_)
+            | DumpValue::Marker(_)
+            | DumpValue::Overlay(_)
+            | DumpValue::Buffer(_)
+            | DumpValue::Window(_)
+            | DumpValue::Frame(_)
+            | DumpValue::Timer(_)
+            | DumpValue::Bignum(_)
+            | DumpValue::Unbound,
+        ) => Err(format_error("coding alias list must have a nonempty head")),
+    }
+}
+
 fn validate_encoding_label(label: &str) -> Result<(), DumpError> {
     match encoding_rs::Encoding::for_label(label.as_bytes()) {
         Some(encoding) if encoding.name() == label => Ok(()),
-        _ => Err(format_error(format!(
+        Some(_) | None => Err(format_error(format!(
             "invalid or noncanonical encoding label {label:?}"
         ))),
     }

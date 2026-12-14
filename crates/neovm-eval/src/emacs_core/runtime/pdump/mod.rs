@@ -13,6 +13,8 @@
 //! [heap/relocation sections]
 //! ```
 
+#![cfg_attr(not(test), deny(clippy::wildcard_enum_match_arm))]
+
 pub(crate) mod autoloads_image;
 pub(crate) mod buffer_image;
 pub(crate) mod charset_image;

@@ -621,13 +621,6 @@ fn object_extra_into_heap_object(extra: ObjectExtra) -> DumpHeapObject {
     }
 }
 
-fn span_len_for_self_containment(span: LoadedObjectSpan) -> usize {
-    match span {
-        LoadedObjectSpan::Vectorlike { object, .. } => object.len as usize,
-        _ => 0,
-    }
-}
-
 fn mapped_object_is_self_contained(
     span: LoadedObjectSpan,
     mapped_heap: Option<MappedHeapView>,
@@ -651,9 +644,34 @@ fn mapped_object_is_self_contained(
                 | VecLikeType::CharTable
                 | VecLikeType::SubCharTable => Ok(true),
                 VecLikeType::Marker | VecLikeType::Overlay => Ok(false),
-                VecLikeType::ByteCode => Ok(span_len_for_self_containment(span)
+                VecLikeType::ByteCode => Ok((object.len as usize)
                     > std::mem::size_of::<neovm_value::tagged::header::ByteCodeObj>()),
-                other => Err(DumpError::ImageFormatError(format!(
+                other @ (VecLikeType::Bignum
+                | VecLikeType::Finalizer
+                | VecLikeType::SymbolWithPos
+                | VecLikeType::UserPtr
+                | VecLikeType::Process
+                | VecLikeType::Frame
+                | VecLikeType::Window
+                | VecLikeType::BoolVector
+                | VecLikeType::Buffer
+                | VecLikeType::HashTable
+                | VecLikeType::Obarray
+                | VecLikeType::Terminal
+                | VecLikeType::WindowConfiguration
+                | VecLikeType::Subr
+                | VecLikeType::Xwidget
+                | VecLikeType::XwidgetView
+                | VecLikeType::Thread
+                | VecLikeType::Mutex
+                | VecLikeType::CondVar
+                | VecLikeType::ModuleFunction
+                | VecLikeType::TsNode
+                | VecLikeType::Sqlite
+                | VecLikeType::Font
+                | VecLikeType::Timer
+                | VecLikeType::SurfaceHandle
+                | VecLikeType::VideoHandle) => Err(DumpError::ImageFormatError(format!(
                     "unexpected mapped vectorlike type {other:?} in object-starts"
                 ))),
             }
@@ -708,89 +726,87 @@ fn read_object_extra(cursor: &mut object_value_codec::Cursor) -> Result<ObjectEx
         EXTRA_HASH_TABLE => {
             // Skip the HEAP_HASH_TABLE tag written by write_heap_object
             let obj = cursor.read_heap_object()?;
-            match obj {
-                DumpHeapObject::HashTable(table) => Ok(ObjectExtra::HashTable(table)),
-                other => Err(DumpError::ImageFormatError(format!(
+            let DumpHeapObject::HashTable(table) = obj else {
+                return Err(DumpError::ImageFormatError(format!(
                     "expected HashTable in ObjectExtra, got {:?}",
-                    other.variant_name()
-                ))),
-            }
+                    obj.variant_name()
+                )));
+            };
+            Ok(ObjectExtra::HashTable(table))
         }
         EXTRA_OBARRAY => {
             let obj = cursor.read_heap_object()?;
-            match obj {
-                DumpHeapObject::Obarray { buckets, count } => {
-                    Ok(ObjectExtra::Obarray { buckets, count })
-                }
-                other => Err(DumpError::ImageFormatError(format!(
+            let DumpHeapObject::Obarray { buckets, count } = obj else {
+                return Err(DumpError::ImageFormatError(format!(
                     "expected Obarray in ObjectExtra, got {:?}",
-                    other.variant_name()
-                ))),
-            }
+                    obj.variant_name()
+                )));
+            };
+            Ok(ObjectExtra::Obarray { buckets, count })
         }
         EXTRA_BOOL_VECTOR => {
             let obj = cursor.read_heap_object()?;
-            match obj {
-                DumpHeapObject::BoolVector { nbits, words } => {
-                    Ok(ObjectExtra::BoolVector { nbits, words })
-                }
-                other => Err(DumpError::ImageFormatError(format!(
+            let DumpHeapObject::BoolVector { nbits, words } = obj else {
+                return Err(DumpError::ImageFormatError(format!(
                     "expected BoolVector in ObjectExtra, got {:?}",
-                    other.variant_name()
-                ))),
-            }
+                    obj.variant_name()
+                )));
+            };
+            Ok(ObjectExtra::BoolVector { nbits, words })
         }
         EXTRA_BYTE_CODE => {
             let obj = cursor.read_heap_object()?;
-            match obj {
-                DumpHeapObject::ByteCode(function) => Ok(ObjectExtra::ByteCode(function)),
-                other => Err(DumpError::ImageFormatError(format!(
+            let DumpHeapObject::ByteCode(function) = obj else {
+                return Err(DumpError::ImageFormatError(format!(
                     "expected ByteCode in ObjectExtra, got {:?}",
-                    other.variant_name()
-                ))),
-            }
+                    obj.variant_name()
+                )));
+            };
+            Ok(ObjectExtra::ByteCode(function))
         }
         EXTRA_CHAR_TABLE => {
             let obj = cursor.read_heap_object()?;
-            match obj {
-                DumpHeapObject::CharTable {
-                    defalt,
-                    parent,
-                    purpose,
-                    ascii,
-                    contents,
-                    extras,
-                } => Ok(ObjectExtra::CharTable {
-                    defalt,
-                    parent,
-                    purpose,
-                    ascii,
-                    contents,
-                    extras,
-                }),
-                other => Err(DumpError::ImageFormatError(format!(
+            let DumpHeapObject::CharTable {
+                defalt,
+                parent,
+                purpose,
+                ascii,
+                contents,
+                extras,
+            } = obj
+            else {
+                return Err(DumpError::ImageFormatError(format!(
                     "expected CharTable in ObjectExtra, got {:?}",
-                    other.variant_name()
-                ))),
-            }
+                    obj.variant_name()
+                )));
+            };
+            Ok(ObjectExtra::CharTable {
+                defalt,
+                parent,
+                purpose,
+                ascii,
+                contents,
+                extras,
+            })
         }
         EXTRA_SUB_CHAR_TABLE => {
             let obj = cursor.read_heap_object()?;
-            match obj {
-                DumpHeapObject::SubCharTable {
-                    depth,
-                    min_char,
-                    contents,
-                } => Ok(ObjectExtra::SubCharTable {
-                    depth,
-                    min_char,
-                    contents,
-                }),
-                other => Err(DumpError::ImageFormatError(format!(
+            let DumpHeapObject::SubCharTable {
+                depth,
+                min_char,
+                contents,
+            } = obj
+            else {
+                return Err(DumpError::ImageFormatError(format!(
                     "expected SubCharTable in ObjectExtra, got {:?}",
-                    other.variant_name()
-                ))),
-            }
+                    obj.variant_name()
+                )));
+            };
+            Ok(ObjectExtra::SubCharTable {
+                depth,
+                min_char,
+                contents,
+            })
         }
         EXTRA_SUBR => {
             let name = DumpNameId(cursor.read_u32("subr name id")?);
@@ -820,23 +836,23 @@ fn read_object_extra(cursor: &mut object_value_codec::Cursor) -> Result<ObjectEx
         }
         EXTRA_OVERLAY => {
             let obj = cursor.read_heap_object()?;
-            match obj {
-                DumpHeapObject::Overlay(overlay) => Ok(ObjectExtra::Overlay(overlay)),
-                other => Err(DumpError::ImageFormatError(format!(
+            let DumpHeapObject::Overlay(overlay) = obj else {
+                return Err(DumpError::ImageFormatError(format!(
                     "expected Overlay in ObjectExtra, got {:?}",
-                    other.variant_name()
-                ))),
-            }
+                    obj.variant_name()
+                )));
+            };
+            Ok(ObjectExtra::Overlay(overlay))
         }
         EXTRA_MARKER => {
             let obj = cursor.read_heap_object()?;
-            match obj {
-                DumpHeapObject::Marker(marker) => Ok(ObjectExtra::Marker(marker)),
-                other => Err(DumpError::ImageFormatError(format!(
+            let DumpHeapObject::Marker(marker) = obj else {
+                return Err(DumpError::ImageFormatError(format!(
                     "expected Marker in ObjectExtra, got {:?}",
-                    other.variant_name()
-                ))),
-            }
+                    obj.variant_name()
+                )));
+            };
+            Ok(ObjectExtra::Marker(marker))
         }
         EXTRA_FREE => Ok(ObjectExtra::Free),
         other => Err(DumpError::ImageFormatError(format!(

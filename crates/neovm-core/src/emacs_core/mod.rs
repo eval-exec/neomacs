@@ -557,6 +557,10 @@ mod architecture_condition_snapshot_admission_guard_test;
 mod architecture_drop_unbind_guard_test;
 
 #[cfg(test)]
+#[path = "tests/architecture/pdump_exhaustive_match_guard_test.rs"]
+mod architecture_pdump_exhaustive_match_guard_test;
+
+#[cfg(test)]
 #[path = "tests/heap_registry_cross_heap_test.rs"]
 mod heap_registry_cross_heap_test;
 #[cfg(test)]

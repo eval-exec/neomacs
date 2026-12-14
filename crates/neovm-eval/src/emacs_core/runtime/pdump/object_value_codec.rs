@@ -409,19 +409,12 @@ pub(crate) fn write_hash_key(out: &mut Vec<u8>, key: &DumpHashKey) -> Result<(),
             // Tag stream stays `13, car, 13, car, …, tail`. Cars still recurse;
             // only the cdr spine is a loop.
             let mut node = key;
-            loop {
-                match node {
-                    DumpHashKey::EqualCons(car, cdr) => {
-                        write_u8(out, HASH_KEY_EQUAL_CONS);
-                        write_hash_key(out, car)?;
-                        node = cdr.as_ref();
-                    }
-                    other => {
-                        write_hash_key(out, other)?;
-                        break;
-                    }
-                }
+            while let DumpHashKey::EqualCons(car, cdr) = node {
+                write_u8(out, HASH_KEY_EQUAL_CONS);
+                write_hash_key(out, car)?;
+                node = cdr.as_ref();
             }
+            write_hash_key(out, node)?;
         }
         DumpHashKey::EqualVec(keys) => {
             write_u8(out, HASH_KEY_EQUAL_VEC);
