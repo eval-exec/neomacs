@@ -560,6 +560,18 @@ struct PlistRevisionState {
 /// A writer can preserve its own metadata while a sibling's facts grow
 /// stale. Publication instead changes the affected spine's exposure marker;
 /// the family exposure revision tells siblings to refresh their sparse index.
+/// Trust state of one spine in the native index.
+///
+/// A `Private` spine is covered by the native property-name index. An
+/// `Exposed` spine was handed to Lisp, which can splice it without a typed
+/// write; it is covered only by the journaled exposure summary (range scans
+/// and read views), and the point-read proof never trusts it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum NodePlistState {
+    Private,
+    Exposed,
+}
+
 #[derive(Debug, Default)]
 struct PlistRevisions {
     shared: OnceCell<Rc<Cell<PlistRevisionState>>>,
@@ -1613,13 +1625,18 @@ impl IntervalTree {
             .is_some_and(|tracked| tracked.subtree_has_exposure(self.root))
     }
 
-    fn has_unindexed_plists(&self) -> bool {
-        self.tracked_plists
-            .borrow()
-            .as_deref()
-            .is_some_and(|tracked| {
-                tracked.subtree_has_exposure(self.root) || !tracked.pending_copies.is_empty()
-            })
+    /// The caller has confirmed the family revisions; check the remaining
+    /// unindexed state and release tracking in the same borrow.
+    fn unindexed_plists_absent_and_release(&self) -> bool {
+        let mut tracking = self.tracked_plists.borrow_mut();
+        let Some(tracked) = tracking.as_deref_mut() else {
+            return true;
+        };
+        let absent = !tracked.subtree_has_exposure(self.root) && tracked.pending_copies.is_empty();
+        if absent && tracked.can_release() {
+            *tracking = None;
+        }
+        absent
     }
 
     /// Sparse access after reconciliation. The callback reads the named
@@ -1659,6 +1676,14 @@ impl IntervalTree {
     }
 
     #[cold]
+    fn node_plist_state(&self, tracked: &TrackedPlists, id: IntervalId) -> NodePlistState {
+        if tracked.slots[id.0].provenance.is_exposed() {
+            NodePlistState::Exposed
+        } else {
+            NodePlistState::Private
+        }
+    }
+
     fn summarize_exposed_plists(
         &self,
         tracked: &TrackedPlists,
@@ -1668,6 +1693,11 @@ impl IntervalTree {
             .exposed_id_loans
             .set(self.test_counts.exposed_id_loans.get() + 1);
         ExposedNameCache::summarize(tracked.exposed.iter().map(|&id| {
+            debug_assert_eq!(
+                self.node_plist_state(tracked, id),
+                NodePlistState::Exposed,
+                "only exposed spines may enter the journaled exposure summary"
+            );
             let node = &self.nodes[id];
             (node.plist, node.has_syntax_prop)
         }))
@@ -4881,27 +4911,43 @@ impl TextPropertyTable {
             && !self.intervals.exposed_may_contain_any(names)
     }
 
+    /// Whether the indexed facts cover every spine the table still references.
+    ///
+    /// This is the point read's evidence gate: the family's write and exposure
+    /// revisions must be current, and no exposed or unobserved spine may
+    /// remain. Exposures are never trusted here; the point reads its interval
+    /// directly instead (the journaled exposure summary is the scan/read-view
+    /// evidence, not a point-read shortcut). The revision state is read once
+    /// for both fields, and the unindexed check releases tracking in the same
+    /// borrow.
     fn indexed_property_names_cover_all_plists(&self) -> bool {
         if !self.intervals.has_tracking() {
             return true;
         }
-        let covered = self.plist_revisions.typed_writes_are_current()
-            && self.plist_revisions.exposures_are_current()
-            && !self.intervals.has_unindexed_plists();
-        if covered {
-            self.intervals.release_unused_tracking();
+        let revisions_are_current = match self.plist_revisions.shared.get() {
+            Some(shared) => {
+                let state = shared.get();
+                let observed = self.plist_revisions.observed.get();
+                state.writes.matches(observed.writes) && state.exposures.matches(observed.exposures)
+            }
+            None => true,
+        };
+        if !revisions_are_current {
+            return false;
         }
-        covered
+        self.intervals.unindexed_plists_absent_and_release()
     }
 
     /// Take the cheap absence path before seating a single interval.
     /// A point read can inspect the relevant plist when the index is uncertain.
     #[doc(hidden)]
     pub fn can_prove_name_absent_without_plist_read(&self, name: Value) -> bool {
-        self.intervals.is_empty()
-            || (self.property_names.borrow().presence(name)
-                == PropertyNamePresence::DefinitelyAbsent
-                && self.indexed_property_names_cover_all_plists())
+        if self.intervals.is_empty() {
+            return true;
+        }
+        let possibly_present =
+            self.property_names.borrow().presence(name) == PropertyNamePresence::PossiblyPresent;
+        !possibly_present && self.indexed_property_names_cover_all_plists()
     }
 
     /// Whether cached facts cover all spines the table still references.

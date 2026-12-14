@@ -1,5 +1,6 @@
 //! Text oracle parity tests.
 
+mod exposed_plist_mutation;
 mod prop_search_strict_edge_semantics;
 mod properties;
 mod properties_advanced;
