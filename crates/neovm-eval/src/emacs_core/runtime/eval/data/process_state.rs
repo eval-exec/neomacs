@@ -4353,54 +4353,53 @@ pub fn process_effective_status(process: &Process) -> Value {
 /// neighbour sweep, and reachable only once `stop-process` started setting
 /// `p->command' on a retired connection the way GNU does.
 pub fn process_public_status_symbol(process: &Process) -> Value {
-    if process_stopped_for_io(process)
-        && !matches!(
-            ProcessStatusSymbol::from_status_value(process_effective_status(process)),
-            Some(
-                ProcessStatusSymbol::Exit
-                    | ProcessStatusSymbol::Signal
-                    | ProcessStatusSymbol::Closed
-            )
-        )
-    {
-        return ProcessStatusSymbol::Stop.value();
-    }
     match ProcessStatusSymbol::from_status_value(process_effective_status(process)) {
-        Some(ProcessStatusSymbol::Run) => match process.kind {
-            ProcessKind::Network => {
-                if process_contact_server_p(process) {
-                    Value::symbol("listen")
-                } else {
-                    Value::symbol("open")
-                }
-            }
-            ProcessKind::Pipe => Value::symbol("open"),
-            _ => Value::symbol("run"),
-        },
-        Some(ProcessStatusSymbol::Stop) => ProcessStatusSymbol::Stop.value(),
-        Some(ProcessStatusSymbol::Exit) => match process.kind {
-            ProcessKind::Real => ProcessStatusSymbol::Exit.value(),
-            _ => ProcessStatusSymbol::Closed.value(),
-        },
-        Some(ProcessStatusSymbol::Signal) => match process.kind {
-            ProcessKind::Real => Value::symbol("signal"),
-            _ => ProcessStatusSymbol::Closed.value(),
-        },
-        Some(ProcessStatusSymbol::Open) => ProcessStatusSymbol::Open.value(),
-        Some(ProcessStatusSymbol::Listen) => ProcessStatusSymbol::Listen.value(),
-        Some(ProcessStatusSymbol::Closed) => ProcessStatusSymbol::Closed.value(),
-        Some(ProcessStatusSymbol::Connect) => ProcessStatusSymbol::Connect.value(),
-        Some(ProcessStatusSymbol::Failed) => ProcessStatusSymbol::Failed.value(),
-        _ => Value::NIL,
+        Some(status) => {
+            process_status_projection(process.kind, status, process_stopped_for_io(process))
+        }
+        None => Value::NIL,
     }
 }
 
-/// Whether a network process's contact plist names a server, which
-/// `Fprocess_status` projects to `listen` rather than `open`.
-pub fn process_contact_server_p(proc: &Process) -> bool {
-    neovm_value::symbol::plist_core::plist_get(proc.childp, &ProcessKeyword::Server.value())
-        .unwrap_or(Value::NIL)
-        .is_truthy()
+/// GNU `Fprocess_status`'s status projection (`src/process.c:1187-1203`).
+///
+/// The connection kinds (`NETCONN1_P (p) || SERIALCONN1_P (p) ||
+/// PIPECONN1_P (p)`) apply GNU's three ordered steps to the stored status:
+///
+/// 1. `exit` -> `closed`;
+/// 2. `p->command == t` -> `stop` (this overrides `run`, `listen`, `signal`
+///    and every other non-`exit` status);
+/// 3. `run` -> `open`;
+/// 4. otherwise the stored status is returned unchanged.
+///
+/// Every other kind reports its stored status unchanged.
+#[doc(hidden)]
+pub fn process_status_projection(
+    kind: ProcessKind,
+    status: ProcessStatusSymbol,
+    stopped: bool,
+) -> Value {
+    if !process_kind_is_connection(kind) {
+        return status.value();
+    }
+    if status == ProcessStatusSymbol::Exit {
+        return ProcessStatusSymbol::Closed.value();
+    }
+    if stopped {
+        return ProcessStatusSymbol::Stop.value();
+    }
+    if status == ProcessStatusSymbol::Run {
+        return ProcessStatusSymbol::Open.value();
+    }
+    status.value()
+}
+
+/// GNU `NETCONN1_P (p) || SERIALCONN1_P (p) || PIPECONN1_P (p)`.
+fn process_kind_is_connection(kind: ProcessKind) -> bool {
+    match kind {
+        ProcessKind::Real => false,
+        ProcessKind::Network | ProcessKind::Pipe | ProcessKind::Serial => true,
+    }
 }
 
 pub fn process_filter_accepts_output(proc: &Process) -> bool {

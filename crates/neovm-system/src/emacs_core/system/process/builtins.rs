@@ -1408,6 +1408,7 @@ pub(super) fn connect_network_process_at_explicit_address(
                     proc.plist = plist_val;
                     proc.live_io_mut()
                         .set_network_socket(Some(NetworkSocket::TcpListener(listener)));
+                    proc.status = ProcessStatusSymbol::Listen.value();
                     if !filter_val.is_nil() {
                         proc.filter = filter_val;
                         proc.childp = process_contact_plist_put(
@@ -1738,6 +1739,7 @@ pub(super) fn connect_network_process_at_explicit_address(
                         proc.plist = plist_val;
                         proc.live_io_mut()
                             .set_network_socket(Some(NetworkSocket::SeqpacketListener(listener)));
+                        proc.status = ProcessStatusSymbol::Listen.value();
                         if !filter_val.is_nil() {
                             proc.filter = filter_val;
                             proc.childp = process_contact_plist_put(
@@ -1844,6 +1846,7 @@ pub(super) fn connect_network_process_at_explicit_address(
                     proc.plist = plist_val;
                     proc.live_io_mut()
                         .set_network_socket(Some(NetworkSocket::UnixListener(listener)));
+                    proc.status = ProcessStatusSymbol::Listen.value();
                     {
                         use std::os::unix::fs::MetadataExt;
                         let metadata = std::fs::symlink_metadata(&path).map_err(|error| {
@@ -2203,6 +2206,7 @@ pub(super) fn listen_stream_network_process(
         proc.plist = plist_val;
         proc.live_io_mut()
             .set_network_socket(Some(NetworkSocket::TcpListener(listener)));
+        proc.status = ProcessStatusSymbol::Listen.value();
         if !filter_val.is_nil() {
             proc.filter = filter_val;
             proc.childp = process_contact_plist_put(
@@ -2454,6 +2458,7 @@ pub(super) fn connect_local_socket_process(
                     proc.plist = plist_val;
                     proc.live_io_mut()
                         .set_network_socket(Some(NetworkSocket::SeqpacketListener(listener)));
+                    proc.status = ProcessStatusSymbol::Listen.value();
                     if !filter_val.is_nil() {
                         proc.filter = filter_val;
                         proc.childp = process_contact_plist_put(
@@ -2566,6 +2571,7 @@ pub(super) fn connect_local_socket_process(
                 proc.plist = plist_val;
                 proc.live_io_mut()
                     .set_network_socket(Some(NetworkSocket::UnixListener(listener)));
+                proc.status = ProcessStatusSymbol::Listen.value();
                 {
                     use std::os::unix::fs::MetadataExt;
                     let metadata = std::fs::symlink_metadata(&service_path).map_err(|error| {

@@ -370,9 +370,15 @@ fn vm_process_status_builtins_use_shared_runtime_state() {
                 crate::emacs_core::process::ProcessCodingSystems::gnu_make_process_initial(),
             );
             assert_eq!(network, 3);
-            // Mark as server so process-status returns 'listen (not 'open).
-            eval.processes_mut().get_mut(network).unwrap().childp =
-                Value::list(vec![Value::keyword(":server"), Value::T]);
+            // The listener paths store GNU's Qlisten; marking the
+            // synthetic record a server mirrors that creation-time state, so
+            // process-status returns 'listen (not 'open) with no
+            // contact-plist special case in the projection.
+            {
+                let proc = eval.processes_mut().get_mut(network).unwrap();
+                proc.childp = Value::list(vec![Value::keyword(":server"), Value::T]);
+                proc.status = Value::symbol("listen");
+            }
             let stopped = eval.processes_mut().create_process(
                 "vm-status-stop".into(),
                 Value::NIL,

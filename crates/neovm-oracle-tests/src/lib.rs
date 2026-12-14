@@ -342,6 +342,7 @@ mod print_eval_strict_edge_semantics;
 mod print_unreadable_binding;
 mod process;
 mod process_launch_errors;
+mod process_status_projection;
 mod profiler_memory_semantics;
 mod prog1;
 mod prog1_prog2_advanced;

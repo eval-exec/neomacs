@@ -1539,6 +1539,10 @@ fn process_type_and_contact_use_stored_lisp_fields() {
             Value::keyword(":server"),
             Value::T,
         ]);
+        // A listener stores GNU's Qlisten (src/process.c:1187-1203); the
+        // production listener paths set this, and the projection has no
+        // server special case.
+        proc.status = ProcessStatusSymbol::Listen.value();
     }
 
     assert_eq!(
@@ -1576,6 +1580,81 @@ fn process_type_and_contact_use_stored_lisp_fields() {
         process_public_status_symbol(pm.get(network).unwrap()),
         Value::symbol("closed")
     );
+}
+
+/// GNU `Fprocess_status` (`src/process.c:1187-1203`) over every
+/// (kind x stored status x command == t) triple. The connection kinds
+/// (network, pipe, serial) apply GNU's ordered steps: `exit` -> `closed`,
+/// then `command == t` -> `stop` (overriding listen/signal/every other
+/// non-exit status), then `run` -> `open`, else the stored status unchanged.
+/// A real process reports its stored status unchanged.
+#[test]
+fn process_status_projection_matches_gnu_for_every_kind_status_and_stop_flag() {
+    crate::test_utils::init_test_tracing();
+    // GNU's order, spot-checked against the source.
+    assert_eq!(
+        process_status_projection(ProcessKind::Network, ProcessStatusSymbol::Listen, true),
+        Value::symbol("stop")
+    );
+    assert_eq!(
+        process_status_projection(ProcessKind::Network, ProcessStatusSymbol::Signal, true),
+        Value::symbol("stop")
+    );
+    assert_eq!(
+        process_status_projection(ProcessKind::Network, ProcessStatusSymbol::Exit, true),
+        Value::symbol("closed")
+    );
+    assert_eq!(
+        process_status_projection(ProcessKind::Serial, ProcessStatusSymbol::Run, false),
+        Value::symbol("open")
+    );
+    assert_eq!(
+        process_status_projection(ProcessKind::Real, ProcessStatusSymbol::Run, true),
+        Value::symbol("run")
+    );
+
+    let statuses = [
+        ProcessStatusSymbol::Run,
+        ProcessStatusSymbol::Stop,
+        ProcessStatusSymbol::Exit,
+        ProcessStatusSymbol::Signal,
+        ProcessStatusSymbol::Open,
+        ProcessStatusSymbol::Listen,
+        ProcessStatusSymbol::Closed,
+        ProcessStatusSymbol::Connect,
+        ProcessStatusSymbol::Failed,
+    ];
+    for kind in [
+        ProcessKind::Real,
+        ProcessKind::Network,
+        ProcessKind::Pipe,
+        ProcessKind::Serial,
+    ] {
+        let connection = matches!(
+            kind,
+            ProcessKind::Network | ProcessKind::Pipe | ProcessKind::Serial
+        );
+        for status in statuses {
+            for stopped in [false, true] {
+                let expected = if !connection {
+                    status.value()
+                } else if status == ProcessStatusSymbol::Exit {
+                    ProcessStatusSymbol::Closed.value()
+                } else if stopped {
+                    ProcessStatusSymbol::Stop.value()
+                } else if status == ProcessStatusSymbol::Run {
+                    ProcessStatusSymbol::Open.value()
+                } else {
+                    status.value()
+                };
+                assert_eq!(
+                    process_status_projection(kind, status, stopped),
+                    expected,
+                    "{kind:?} {status:?} stopped={stopped}"
+                );
+            }
+        }
+    }
 }
 
 #[test]
@@ -10167,12 +10246,18 @@ fn process_send_string_rejects_network_server_like_gnu() {
         ProcessKindWithoutDevice::Network,
         crate::emacs_core::process::ProcessCodingSystems::gnu_make_process_initial(),
     );
-    pm.get_mut(id).expect("server process").childp = Value::list(vec![
-        ProcessKeyword::Server.value(),
-        Value::T,
-        ProcessKeyword::Service.value(),
-        Value::fixnum(0),
-    ]);
+    {
+        let proc = pm.get_mut(id).expect("server process");
+        proc.childp = Value::list(vec![
+            ProcessKeyword::Server.value(),
+            Value::T,
+            ProcessKeyword::Service.value(),
+            Value::fixnum(0),
+        ]);
+        // A listener stores GNU's Qlisten; the projection reports it as
+        // `listen` and the send gate rejects it.
+        proc.status = ProcessStatusSymbol::Listen.value();
+    }
 
     match builtin_process_send_string_impl(
         &mut pm,

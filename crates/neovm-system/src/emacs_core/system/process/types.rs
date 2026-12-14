@@ -3308,19 +3308,16 @@ pub(super) fn process_output_source(proc: &Process) -> Option<ProcessOutputSourc
 /// `p->command = Qt`) stays internally `Qrun` and does NOT end the wait even
 /// though `process-status` projects it as `stop`.
 ///
-/// neomacs's storage model: connected netconns AND servers both store `run`
-/// (projected to `open`/`listen` by `process_public_status_symbol` via
-/// `process_contact_server_p`), io-pause is a separate flag
-/// (`process_stopped_for_io`), and real children store their observed status
-/// directly. Map GNU's internal-status rule onto that:
+/// neomacs's storage model: connected netconns store `run`, a listen server
+/// stores `listen` (GNU's Qlisten, so `process-status` needs no server
+/// special case), io-pause is a separate flag (`process_stopped_for_io`), and
+/// real children store their observed status directly. Map GNU's
+/// internal-status rule onto that:
 pub(crate) fn process_status_ends_target_wait(process: &Process) -> bool {
     match ProcessStatusSymbol::from_status_value(process.status) {
         // Stored `run`: GNU internal Qrun for real children and connected
-        // netconns (keep waiting) -- but a server's GNU-internal status is
-        // Qlisten, which ends the wait.
-        Some(ProcessStatusSymbol::Run) => {
-            process.kind == ProcessKind::Network && process_contact_server_p(process)
-        }
+        // netconns (keep waiting).
+        Some(ProcessStatusSymbol::Run) => false,
         // Pending :nowait connect keeps waiting (GNU connecting_status).
         Some(ProcessStatusSymbol::Connect) => false,
         // Stored `open` (paths that store the projection directly) is GNU
