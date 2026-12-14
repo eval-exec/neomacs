@@ -234,9 +234,7 @@ fn trim_message_log(
         buf_id,
         EmacsByteRange::new(bob, cut),
     ) {
-        ctx.edit
-            .buffers
-            .delete_message_log_measured(buf_id, edit)?;
+        ctx.edit.buffers.delete_message_log_measured(buf_id, edit)?;
     }
     Some((bob, cut.saturating_offset_from(bob)))
 }
