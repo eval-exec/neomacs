@@ -2435,7 +2435,7 @@ fn non_gating_report_row_never_false_reds_on_latency_but_rejects_failures() {
         comparison_artifact: PathBuf::from("gui-input-latency/comparison.json"),
     };
     assert_eq!(
-        evaluate_suite(&[latency_swing.clone()], None),
+        evaluate_suite(std::slice::from_ref(&latency_swing), None),
         SuiteVerdict::Passed,
         "non-gating report row must not fail suite on latency swing"
     );

@@ -5,6 +5,7 @@ use std::path::Path;
 
 use crate::Frontend;
 use serde::{Deserialize, Serialize};
+use strum::Display;
 
 /// Non-zero pixel dimensions of the video presentation exercised by the
 /// physical-display benchmark.
@@ -161,26 +162,18 @@ pub struct NativeVideoComparisonIdentity {
     pub gpu_frame_timing: String,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Display, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
+#[strum(serialize_all = "kebab-case")]
 pub enum NativeVideoDecoderKind {
     Hardware,
     Software,
     Unknown,
 }
 
-impl fmt::Display for NativeVideoDecoderKind {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(match self {
-            Self::Hardware => "hardware",
-            Self::Software => "software",
-            Self::Unknown => "unknown",
-        })
-    }
-}
-
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Display, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
+#[strum(serialize_all = "kebab-case")]
 pub enum NativeVideoGraphicsBackend {
     Vulkan,
     Metal,
@@ -190,24 +183,14 @@ pub enum NativeVideoGraphicsBackend {
     Other,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Display, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
+#[strum(serialize_all = "kebab-case")]
 pub enum NativeVideoFrameFormat {
     Nv12,
     P010,
     Rgba8,
     Bgra8,
-}
-
-impl fmt::Display for NativeVideoFrameFormat {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(match self {
-            Self::Nv12 => "nv12",
-            Self::P010 => "p010",
-            Self::Rgba8 => "rgba8",
-            Self::Bgra8 => "bgra8",
-        })
-    }
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -216,19 +199,6 @@ pub enum NativeVideoGpuTimingStatus {
     Disabled,
     Unsupported,
     Enabled,
-}
-
-impl fmt::Display for NativeVideoGraphicsBackend {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(match self {
-            Self::Vulkan => "vulkan",
-            Self::Metal => "metal",
-            Self::Dx12 => "dx12",
-            Self::Gl => "gl",
-            Self::BrowserWebgpu => "browser-webgpu",
-            Self::Other => "other",
-        })
-    }
 }
 
 /// Runtime path identity that must remain fixed across every sample in a
