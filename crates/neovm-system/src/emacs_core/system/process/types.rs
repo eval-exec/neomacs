@@ -373,6 +373,15 @@ pub(super) fn duplicate_module_pipe_writer(
     sys::dup_fd(writer.as_raw_fd())
 }
 
+/// Duplicate a pipe writer as a CRT file descriptor for `open_channel`.
+///
+/// On Windows the executable resolves these CRT calls through the OS-supplied
+/// dynamic UCRT (`.cargo/config.toml` excludes static `libucrt.lib` and links
+/// `ucrt.lib`). The returned descriptor must live in the shared UCRT table so
+/// native modules can write to it through `ucrtbase.dll`, and the executable's
+/// PE imports must advertise `_dup` so modules such as Ghostel can detect the
+/// host CRT family (issue #994). Do not switch these to a statically linked
+/// CRT.
 #[cfg(windows)]
 pub(super) fn duplicate_module_pipe_writer(
     writer: &os_pipe::PipeWriter,
