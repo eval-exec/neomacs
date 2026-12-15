@@ -2968,6 +2968,9 @@ fn module_channel_fd_is_writable_through_system_ucrtbase() {
     // the host's fd belonged to a private static UCRT table and these calls
     // failed with EBADF (and `ucrtbase.dll` was not imported at all).
     type ModuleHandle = *mut std::ffi::c_void;
+    // Win32 loader declarations: `extern "system"` is the Windows API calling
+    // convention (`WINAPI`); `HMODULE` is an opaque pointer, `LPCWSTR` is
+    // `*const u16`, `LPCSTR` is `*const u8`, and `FARPROC` is `*const c_void`.
     unsafe extern "system" {
         fn GetModuleHandleW(lp_module_name: *const u16) -> ModuleHandle;
         fn GetProcAddress(
@@ -2977,27 +2980,54 @@ fn module_channel_fd_is_writable_through_system_ucrtbase() {
     }
     let mut ucrt_name: Vec<u16> = "ucrtbase.dll".encode_utf16().collect();
     ucrt_name.push(0);
+    // SAFETY: `ucrt_name` is a live, NUL-terminated UTF-16 module name. The
+    // declaration matches the Win32 `GetModuleHandleW(LPCWSTR)` signature
+    // (`extern "system"`, returning the borrowed `HMODULE`). The returned
+    // handle needs no `FreeLibrary`: it is borrowed for the lifetime of the
+    // process, and `ucrtbase.dll` stays loaded because the executable's API-set
+    // CRT imports depend on it.
     let module = unsafe { GetModuleHandleW(ucrt_name.as_ptr()) };
     assert!(
         !module.is_null(),
         "host CRT imports must load ucrtbase.dll for dynamic modules"
     );
+    // SAFETY: `module` is a live module handle and both export names are
+    // NUL-terminated ASCII literals matching Win32 `GetProcAddress(HMODULE,
+    // LPCSTR)`. The addresses stay valid while `ucrtbase.dll` remains loaded
+    // (process lifetime, per the import lifetime above).
     let write_ptr = unsafe { GetProcAddress(module, c"_write".as_ptr().cast()) };
     let close_ptr = unsafe { GetProcAddress(module, c"_close".as_ptr().cast()) };
     assert!(!write_ptr.is_null(), "ucrtbase.dll must export _write");
     assert!(!close_ptr.is_null(), "ucrtbase.dll must export _close");
+    // SAFETY: `GetProcAddress` returned non-null addresses for the UCRT
+    // exports `_write` and `_close`. UCRT declares them with the C calling
+    // convention as `int _write(int, const void *, unsigned int)` and
+    // `int _close(int)`; these transmuted signatures match the argument/return
+    // types exactly (on Windows x64 `extern "C"` and `extern "system"` both use
+    // the platform calling convention, and on x86 `__cdecl` is `extern "C"`).
     let ucrt_write: unsafe extern "C" fn(std::ffi::c_int, *const u8, u32) -> std::ffi::c_int =
         unsafe { std::mem::transmute(write_ptr) };
     let ucrt_close: unsafe extern "C" fn(std::ffi::c_int) -> std::ffi::c_int =
         unsafe { std::mem::transmute(close_ptr) };
 
     let payload = b"module-shared-ucrt";
+    let payload_len = u32::try_from(payload.len()).expect("test payload length fits in u32");
+    // SAFETY: `fd` is a live descriptor owned by this test, returned by
+    // `open_channel_for_module`; `payload` points to a valid immutable buffer
+    // of exactly `payload_len` bytes for the duration of the call. `_write`
+    // does not retain the pointer. `_close` consumes `fd` exactly once after
+    // the write attempt, so the test never uses the descriptor afterwards.
+    let written = unsafe { ucrt_write(fd, payload.as_ptr(), payload_len) };
+    let close_result = unsafe { ucrt_close(fd) };
     assert_eq!(
-        unsafe { ucrt_write(fd, payload.as_ptr(), payload.len() as u32) },
+        close_result, 0,
+        "closing the shared-UCRT module descriptor must succeed"
+    );
+    assert_eq!(
+        written,
         payload.len() as std::ffi::c_int,
         "open_channel fd must belong to the system UCRT descriptor table"
     );
-    assert_eq!(unsafe { ucrt_close(fd) }, 0);
 
     let coding_systems = neovm_text::emacs_core::coding::CodingSystemManager::new();
     let read = processes
