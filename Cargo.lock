@@ -4469,6 +4469,7 @@ dependencies = [
  "thiserror 2.0.20",
  "tracing",
  "visibility",
+ "x11rb 0.13.2",
 ]
 
 [[package]]

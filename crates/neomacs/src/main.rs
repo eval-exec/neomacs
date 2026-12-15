@@ -1078,7 +1078,17 @@ fn bootstrap_gui_display_config(
 impl BootstrapDisplayConfig {
     fn window_system_symbol(&self) -> Option<&'static str> {
         match self.frontend() {
-            FrontendKind::Gui => Some(gui_window_system_symbol()),
+            // A GUI session whose native backend is X11 presents its frames and
+            // terminals as `x`, so X-only packages (notably EXWM) can drive the
+            // real display.  Other GUI backends stay `neo`.
+            FrontendKind::Gui => Some(match &self.kind {
+                BootstrapDisplayKind::Gui { identity, .. }
+                    if identity.backend() == neomacs_display_protocol::GraphicalBackend::X11 =>
+                {
+                    "x"
+                }
+                _ => gui_window_system_symbol(),
+            }),
             FrontendKind::Tty => None,
         }
     }
@@ -1545,6 +1555,10 @@ struct PrimaryWindowDisplayHost {
     font_sizing: FontSizing,
     primary_frame: PrimaryFrame,
     gui_startup: Option<GuiStartupParameters>,
+    /// X11 window ids published by the render thread, keyed by Emacs frame id.
+    native_window_ids: neomacs_display_runtime::thread_comm::SharedNativeWindowIds,
+    /// Whether the native backend is X11 (only then are window ids published).
+    x11_backend: bool,
     last_window_titles: Mutex<HashMap<neovm_core::window::FrameId, LispString>>,
     last_geometry_hints:
         Mutex<HashMap<neovm_core::window::FrameId, neovm_core::window::GuiFrameGeometryHints>>,
@@ -1900,6 +1914,36 @@ impl PrimaryWindowDisplayHost {
         Ok(())
     }
 
+    /// Block until the render thread publishes FRAME_ID's X11 window ids.
+    ///
+    /// Additional top-level windows are realized asynchronously on the render
+    /// thread.  `x-create-frame` must not return before the frame carries its
+    /// `window-id`/`outer-window-id`, otherwise `frame-parameter` readers (and
+    /// X clients built on them) observe nil.  The wait is bounded so a failed
+    /// realization degrades to nil instead of hanging the evaluator.
+    fn await_native_window_ids(&self, frame_id: FrameId) {
+        const TIMEOUT: Duration = Duration::from_secs(2);
+        let deadline = Instant::now() + TIMEOUT;
+        loop {
+            let ready = self
+                .native_window_ids
+                .lock()
+                .map(|ids| ids.contains_key(&frame_id.0))
+                .unwrap_or(false);
+            if ready {
+                return;
+            }
+            if Instant::now() >= deadline {
+                tracing::warn!(
+                    frame_id = frame_id.0,
+                    "timed out waiting for GUI frame X11 window ids"
+                );
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
     fn await_clipboard_reply<T>(
         &self,
         command: ClipboardCommand,
@@ -1984,10 +2028,14 @@ impl PrimaryWindowDisplayHost {
                     height: request.height,
                     title: title_string,
                     geometry_hints: request.geometry_hints,
+                    override_redirect: request.override_redirect,
                     visibility: request.visibility.into(),
                 }),
                 "failed to create additional GUI window",
             )?;
+            if self.x11_backend {
+                self.await_native_window_ids(request.frame_id);
+            }
             if let Some(fullscreen) = request.fullscreen {
                 self.send_render_command(
                     RenderCommand::Window(WindowCommand::SetWindowFullscreen {
@@ -2249,6 +2297,12 @@ impl DisplayHost for PrimaryWindowDisplayHost {
             .lock()
             .map_err(|err| format!("failed to cache GUI frame geometry hints: {err}"))?
             .insert(request.frame_id, request.geometry_hints);
+        let override_redirect = startup
+            .pending_request
+            .as_ref()
+            .map_or(request.override_redirect, |pending| {
+                pending.override_redirect
+            });
         startup.publisher.complete(
             neomacs_display_runtime::render_thread::InitialWindowPreparation {
                 size: neomacs_display_runtime::render_thread::InitialWindowSize {
@@ -2257,6 +2311,7 @@ impl DisplayHost for PrimaryWindowDisplayHost {
                 },
                 visibility: request.visibility.into(),
                 decorated: request.decorated,
+                override_redirect,
                 window_identity: startup.window_identity.clone().unwrap_or_default(),
             },
         )
@@ -2515,6 +2570,18 @@ impl DisplayHost for PrimaryWindowDisplayHost {
             .wait_until_renderer_ready(std::time::Duration::from_secs(5));
     }
 
+    fn native_x11_window_ids(&self, frame_id: neovm_core::window::FrameId) -> Option<(u64, u64)> {
+        let ids = self.native_window_ids.lock().ok()?;
+        // The primary window is recorded under id 0 until the render thread
+        // processes AdoptPrimaryFrame; fall back to it only for that frame.
+        let entry = ids.get(&frame_id.0).or_else(|| {
+            (self.primary_frame.id() == Some(frame_id))
+                .then(|| ids.get(&0))
+                .flatten()
+        })?;
+        Some((entry.window_id, entry.outer_window_id))
+    }
+
     fn remove_gui_child_frame(
         &mut self,
         frame_id: neovm_core::window::FrameId,
@@ -2661,8 +2728,10 @@ impl DisplayHost for PrimaryWindowDisplayHost {
             let fullscreen = request.fullscreen.or(pending.fullscreen);
             let hints = request.geometry_hints;
             let frame_id = request.frame_id;
+            let override_redirect = pending.override_redirect;
             *pending = GuiFrameHostRequest {
                 fullscreen,
+                override_redirect,
                 ..request
             };
             self.last_geometry_hints
@@ -4373,6 +4442,7 @@ fn adopt_existing_primary_gui_frame(eval: &mut Context) -> Result<(), String> {
             visibility,
             decorated,
             fullscreen,
+            override_redirect: false,
         })
     })
     .unwrap_or(Ok(()))
@@ -5534,6 +5604,8 @@ fn run_gui_evaluator_worker(
             pending_icon: None,
             window_identity: None,
         }),
+        native_window_ids: Arc::clone(&emacs_comms.native_window_ids),
+        x11_backend: identity.backend() == neomacs_display_protocol::GraphicalBackend::X11,
         last_window_titles: Mutex::new(HashMap::new()),
         last_geometry_hints: Mutex::new(HashMap::new()),
         display_identity: match &bootstrap_display.kind {

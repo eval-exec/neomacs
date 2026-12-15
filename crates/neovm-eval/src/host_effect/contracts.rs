@@ -483,6 +483,10 @@ pub enum FrameHostRequest {
         frame: u64,
         hints: [u32; 6],
     },
+    /// Native X11 window ids `(window-id, outer-window-id)` for FRAME.
+    NativeWindowIds {
+        frame: u64,
+    },
     /// Whether the host's opening GUI frame is still to be adopted.
     OpeningFramePending,
     /// Wait until the initial native window / renderer startup has finished
@@ -537,7 +541,8 @@ impl FrameHostRequest {
             | Self::Alpha { frame, .. }
             | Self::SetTitle { frame, .. }
             | Self::SetIcon { frame, .. }
-            | Self::GeometryHints { frame, .. } => Some(*frame),
+            | Self::GeometryHints { frame, .. }
+            | Self::NativeWindowIds { frame } => Some(*frame),
             Self::Resize(resize) | Self::FinishGuiFrameCreation(resize) => Some(resize.frame),
             Self::Realize(_)
             | Self::Destroy { .. }
@@ -591,6 +596,9 @@ pub struct GuiFrameResize {
     pub geometry_hints: [u32; 6],
     pub visibility: FrameVisibilityMode,
     pub decorated: bool,
+    /// Create the window override-redirect (GNU's `x-no-window-manager`).
+    /// Only meaningful for creation (`Realize`/`FinishGuiFrameCreation`).
+    pub override_redirect: bool,
     pub fullscreen: Option<FrameFullscreenMode>,
     /// Opening-frame claim token proving this creator won the host's single
     /// opening-frame slot (S3b.3 class 3b). `None` for ordinary new frames
@@ -657,6 +665,8 @@ pub enum FrameHostReply {
     /// The answer to `PrepareInitialGuiFrame`: whether this creator won the
     /// single opening-frame claim plus any initial defaults.
     InitialGuiFramePrepared(PrepareInitialGuiFrameReply),
+    /// The answer to `NativeWindowIds`.
+    NativeWindowIds(Option<(u64, u64)>),
     /// The answer to `OpeningFramePending`.
     Pending(bool),
     /// The answer to `PrimaryWindowSize`: (width, height).

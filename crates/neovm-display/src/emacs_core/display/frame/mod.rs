@@ -2277,6 +2277,32 @@ pub fn builtin_frame_parameter(
     let ResolvedFrame::Live(fid) = resolved else {
         return Ok(Value::NIL);
     };
+    // GNU reports the frame's X window ids from C state, not a frame parameter
+    // (frame.c `Fframe_parameter` special-cases Qwindow_id / Qouter_window_id).
+    // X clients read them to reparent and reference a frame's window, so source
+    // them from the GUI host instead of the Lisp-visible parameter alist.
+    if let Some(symbol_id) = args[1].as_symbol_id(eval.symbol_mode()) {
+        let window_id_symbol = intern("window-id");
+        let outer_window_id_symbol = intern("outer-window-id");
+        if symbol_id == window_id_symbol || symbol_id == outer_window_id_symbol {
+            // Only the canonical interned symbols are GNU's special frame
+            // parameters; an uninterned `(make-symbol "window-id")` is an
+            // ordinary parameter key and must not read the native XID.
+            let ids = eval.native_x11_window_ids_where_hosted(fid)?;
+            let value = match (symbol_id, ids) {
+                (id, Some((window_id, _))) if id == window_id_symbol => {
+                    Value::string(window_id.to_string())
+                }
+                (id, Some((_, outer_window_id))) if id == outer_window_id_symbol => {
+                    let outer =
+                        super::display::gui_frame_outer_window_id(eval, fid, outer_window_id);
+                    Value::string(outer.to_string())
+                }
+                _ => Value::NIL,
+            };
+            return Ok(value);
+        }
+    }
     let Some(param_key) = FrameParamKey::from_symbol_value(args[1]) else {
         return Ok(Value::NIL);
     };
@@ -4225,6 +4251,8 @@ pub(crate) fn request_live_gui_frame_resize_and_keep_pending(
             visibility,
             decorated,
             fullscreen: None,
+            // A resize never recreates the native window.
+            override_redirect: false,
         },
         Some(previous_pending),
     ) {

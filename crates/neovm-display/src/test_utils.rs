@@ -87,6 +87,8 @@ pub mod window_cmds_host {
         pub next_opening_token: Rc<Cell<u64>>,
         /// Frames that adopted the opening primary window on realize.
         pub opening_adopted: Rc<RefCell<Vec<crate::window::FrameId>>>,
+        /// Native X11 window ids served for `window-id` / `outer-window-id`.
+        pub native_x11_ids: Rc<RefCell<Vec<(crate::window::FrameId, (u64, u64))>>>,
     }
 
     impl RecordingDisplayHost {
@@ -284,6 +286,13 @@ pub mod window_cmds_host {
                 return Err("focus channel closed".into());
             }
             Ok(())
+        }
+        fn native_x11_window_ids(&self, frame_id: crate::window::FrameId) -> Option<(u64, u64)> {
+            self.native_x11_ids
+                .borrow()
+                .iter()
+                .find(|(id, _)| *id == frame_id)
+                .map(|(_, ids)| *ids)
         }
         fn realize_gui_frame(&mut self, request: GuiFrameHostRequest) -> Result<(), String> {
             self.realized.borrow_mut().push(request);

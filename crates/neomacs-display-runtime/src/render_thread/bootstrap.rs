@@ -740,6 +740,7 @@ pub(crate) fn run_render_loop_with_event_loop(
                 size: InitialWindowSize { width, height },
                 visibility: crate::thread_comm::WindowVisibility::Visible,
                 decorated: true,
+                override_redirect: false,
                 window_identity: crate::window_identity::WindowIdentity::default(),
             },
             evaluator: None,

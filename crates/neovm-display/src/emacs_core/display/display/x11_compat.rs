@@ -1,0 +1,331 @@
+//! Real X11 wire-protocol queries backing the GNU-compatible `x-*` subrs.
+//!
+//! Neomacs's GUI is winit-based and usually identifies as `neo`, but a frame
+//! backed by a real X11 connection can present as an `x` window system (see
+//! `docs/exwm/milestone-0-architecture.md`).  EXWM and other X clients then
+//! need real X server facts — the screen count, vendor/version strings, and
+//! atom names — that the monitor-derived synthetic values cannot supply.
+//!
+//! This module owns one lazily-opened, thread-local X connection per display
+//! name.  Only the evaluator thread calls these subrs, so a thread-local cache
+//! is sufficient and avoids imposing `Send`/`Sync` on the connection.  The
+//! connection is used for synchronous request/reply traffic only; it never
+//! selects events, so it cannot steal the redirect or input masks that XELB and
+//! winit own on their own connections.
+
+/// A failure talking to an X server.
+#[derive(Clone, Debug)]
+pub(crate) enum X11Error {
+    /// The display could not be opened.
+    Connect(String),
+    /// A request/reply failed after the connection was established.
+    Protocol(String),
+}
+
+impl X11Error {
+    /// Human-readable message in the shape GNU uses for X failures.
+    pub(crate) fn message(&self) -> String {
+        match self {
+            Self::Connect(detail) => format!("X connection to {detail} broken"),
+            Self::Protocol(detail) => format!("X protocol error: {detail}"),
+        }
+    }
+}
+
+/// Server-wide facts from the X connection setup reply.
+#[derive(Clone, Debug)]
+pub(crate) struct XServerInfo {
+    pub screens: usize,
+    pub vendor: String,
+    /// `(protocol-major protocol-minor server-release)`.
+    pub version: (u32, u32, u32),
+}
+
+#[cfg(target_os = "linux")]
+mod imp {
+    use super::{X11Error, XServerInfo};
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+    use std::rc::Rc;
+    use x11rb::connection::{Connection, RequestConnection};
+    use x11rb::errors::ReplyError;
+    use x11rb::protocol::xproto::{Atom, ConnectionExt};
+    use x11rb::rust_connection::RustConnection;
+
+    thread_local! {
+        /// Display name -> open connection and default screen index.  `Rc`
+        /// because `RustConnection` is single-owner and this cache is
+        /// thread-confined.
+        static CONNECTIONS: RefCell<HashMap<String, (Rc<RustConnection>, usize)>> =
+            RefCell::new(HashMap::new());
+    }
+
+    fn connection(display: &str) -> Result<(Rc<RustConnection>, usize), X11Error> {
+        CONNECTIONS.with(|cache| {
+            if let Some((existing, screen)) = cache.borrow().get(display) {
+                return Ok((Rc::clone(existing), *screen));
+            }
+            let (conn, screen) = RustConnection::connect(Some(display))
+                .map_err(|error| X11Error::Connect(format!("{display}: {error}")))?;
+            let conn = Rc::new(conn);
+            cache
+                .borrow_mut()
+                .insert(display.to_owned(), (Rc::clone(&conn), screen));
+            Ok((conn, screen))
+        })
+    }
+
+    fn protocol_error(error: impl std::fmt::Display) -> X11Error {
+        X11Error::Protocol(error.to_string())
+    }
+
+    pub(crate) fn server_info(display: &str) -> Result<XServerInfo, X11Error> {
+        let (conn, _screen) = connection(display)?;
+        let setup = conn.setup();
+        Ok(XServerInfo {
+            screens: setup.roots.len(),
+            vendor: String::from_utf8_lossy(&setup.vendor).into_owned(),
+            version: (
+                u32::from(setup.protocol_major_version),
+                u32::from(setup.protocol_minor_version),
+                setup.release_number,
+            ),
+        })
+    }
+
+    pub(crate) fn atom_name(display: &str, atom: u32) -> Result<Option<String>, X11Error> {
+        let (conn, _screen) = connection(display)?;
+        match conn
+            .get_atom_name(atom as Atom)
+            .map_err(protocol_error)?
+            .reply()
+        {
+            Ok(reply) => Ok(Some(String::from_utf8_lossy(&reply.name).into_owned())),
+            // GNU's `x-get-atom-name' answers nil for an atom the server does
+            // not know; a BadAtom reply is that case, not a hard failure.
+            Err(ReplyError::X11Error(_)) => Ok(None),
+            Err(error) => Err(protocol_error(error)),
+        }
+    }
+
+    /// The selected screen's current root geometry, in device pixels.
+    ///
+    /// Query the root window on every call: the connection setup reply is
+    /// cached and does not follow a RandR screen resize.
+    pub(crate) fn screen_size(display: &str) -> Result<(i64, i64), X11Error> {
+        let (conn, screen_index) = connection(display)?;
+        let Some(screen) = conn.setup().roots.get(screen_index) else {
+            return Err(X11Error::Protocol(format!(
+                "X server reports no screen {screen_index}"
+            )));
+        };
+        let geometry = conn
+            .get_geometry(screen.root)
+            .map_err(protocol_error)?
+            .reply()
+            .map_err(protocol_error)?;
+        Ok((i64::from(geometry.width), i64::from(geometry.height)))
+    }
+
+    /// Move the X input focus to WINDOW, reverting to Parent on release.
+    pub(crate) fn focus_window(display: &str, window: u32) -> Result<(), X11Error> {
+        let (conn, _screen) = connection(display)?;
+        // Fire-and-forget like GNU: focusing an unmapped (BadMatch) window must
+        // not turn into a Lisp error, but a broken connection still surfaces on
+        // flush.
+        conn.set_input_focus(
+            x11rb::protocol::xproto::InputFocus::PARENT,
+            window,
+            // X's CurrentTime (`XCB_CURRENT_TIME`).
+            0u32,
+        )
+        .map_err(protocol_error)?;
+        conn.flush().map_err(protocol_error)?;
+        Ok(())
+    }
+
+    /// Absolute root-relative position of WINDOW's origin, in device pixels.
+    ///
+    /// GNU reads a frame's native edges from state updated by the window
+    /// manager's `ConfigureNotify`; Neomacs never selected `StructureNotify`
+    /// on its own frame window, so an external move (EXWM's
+    /// `ConfigureWindow`, or its reparent into a floating container) is not
+    /// reflected in the Lisp `left`/`top` parameters.  `TranslateCoordinates`
+    /// asks the server for the live position instead, walking the parent
+    /// chain to the root, so `frame-edges` answers what the X server actually
+    /// has.
+    /// Whether the X server's keyboard map defines both BackSpace and Delete.
+    ///
+    /// GNU's `x-backspace-delete-keys-p` asks Xkb for the same fact; the core
+    /// keyboard mapping carries the standard keysyms on every X server.
+    pub(crate) fn has_backspace_and_delete_keys(display: &str) -> Result<bool, X11Error> {
+        use x11rb::protocol::xkb::{self, ConnectionExt as _, NameDetail};
+        use x11rb::protocol::xproto::ConnectionExt as _;
+        let (conn, _screen) = connection(display)?;
+        let setup = conn.setup();
+        let first = setup.min_keycode;
+        let count = setup.max_keycode.saturating_sub(first).saturating_add(1);
+        if count == 0 {
+            return Ok(false);
+        }
+        let mapping = conn
+            .get_keyboard_mapping(first, count)
+            .map_err(protocol_error)?
+            .reply()
+            .map_err(protocol_error)?;
+        let per_keycode = usize::from(mapping.keysyms_per_keycode);
+        if per_keycode == 0 {
+            return Ok(false);
+        }
+        let Some(_extension) = conn
+            .extension_information(xkb::X11_EXTENSION_NAME)
+            .map_err(protocol_error)?
+        else {
+            return Ok(false);
+        };
+        let use_xkb = conn
+            .xkb_use_extension(1, 0)
+            .map_err(protocol_error)?
+            .reply()
+            .map_err(protocol_error)?;
+        if !use_xkb.supported {
+            return Ok(false);
+        }
+        let names_reply = conn
+            .xkb_get_names(u16::from(xkb::ID::USE_CORE_KBD), NameDetail::KEY_NAMES)
+            .map_err(protocol_error)?
+            .reply()
+            .map_err(protocol_error)?;
+        let names = names_reply.value_list.key_names.as_deref().unwrap_or(&[]);
+        if names.is_empty() {
+            return Ok(false);
+        }
+        let mut backspace = false;
+        let mut delete = false;
+        for (index, key_name) in names.iter().enumerate() {
+            let keycode = usize::from(names_reply.first_key) + index;
+            let Some(offset) = keycode.checked_sub(usize::from(first)) else {
+                continue;
+            };
+            let Some(chunk) = mapping
+                .keysyms
+                .get(offset.saturating_mul(per_keycode)..)
+                .and_then(|rest| rest.get(..per_keycode))
+            else {
+                continue;
+            };
+            // XKB physical key names BKSP and DELE must map to the expected
+            // keysym; a swapped map (BKSP -> Delete, DELE -> BackSpace) is not
+            // GNU's `x-backspace-delete-keys-p`.
+            if key_name.name == *b"BKSP" && chunk.first() == Some(&0xff08) {
+                backspace = true;
+            }
+            if key_name.name == *b"DELE" && chunk.first() == Some(&0xffff) {
+                delete = true;
+            }
+        }
+        Ok(backspace && delete)
+    }
+
+    /// The window-manager container for WINDOW, i.e. the top-level child of
+    /// the root that contains it.  Without a reparenting window manager this
+    /// is WINDOW itself; after a WM reparents it, this is the container whose
+    /// origin GNU reports as `outer-edges`/`frame-geometry` outer-position
+    /// (never `outer-window-id`, which is the frame's own X window).
+    pub(crate) fn outer_window_id(display: &str, window: u32) -> Result<u32, X11Error> {
+        let (conn, _screen) = connection(display)?;
+        let mut child = window;
+        for _ in 0..256 {
+            let tree = conn
+                .query_tree(child)
+                .map_err(protocol_error)?
+                .reply()
+                .map_err(protocol_error)?;
+            if tree.parent == 0 {
+                return Ok(window);
+            }
+            let parent_tree = conn
+                .query_tree(tree.parent)
+                .map_err(protocol_error)?
+                .reply()
+                .map_err(protocol_error)?;
+            if parent_tree.parent == 0 {
+                return Ok(child);
+            }
+            child = tree.parent;
+        }
+        Err(X11Error::Protocol(format!(
+            "window {window:#x} parent chain is too deep"
+        )))
+    }
+
+    pub(crate) fn window_root_position(display: &str, window: u32) -> Result<(i64, i64), X11Error> {
+        let (conn, _screen) = connection(display)?;
+        // XTranslateCoordinates requires the root of the screen containing
+        // WINDOW. Ascending the parent chain finds that root on multi-screen
+        // servers instead of assuming screen 0.
+        let mut root = window;
+        for _ in 0..256 {
+            let tree = conn
+                .query_tree(root)
+                .map_err(protocol_error)?
+                .reply()
+                .map_err(protocol_error)?;
+            if tree.parent == 0 {
+                break;
+            }
+            root = tree.parent;
+        }
+        let reply = conn
+            .translate_coordinates(window, root, 0, 0)
+            .map_err(protocol_error)?
+            .reply()
+            .map_err(protocol_error)?;
+        Ok((i64::from(reply.dst_x), i64::from(reply.dst_y)))
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+mod imp {
+    use super::{X11Error, XServerInfo};
+
+    fn unsupported() -> X11Error {
+        X11Error::Connect("this platform".to_owned())
+    }
+
+    pub(crate) fn server_info(_display: &str) -> Result<XServerInfo, X11Error> {
+        Err(unsupported())
+    }
+
+    pub(crate) fn atom_name(_display: &str, _atom: u32) -> Result<Option<String>, X11Error> {
+        Err(unsupported())
+    }
+
+    pub(crate) fn screen_size(_display: &str) -> Result<(i64, i64), X11Error> {
+        Err(unsupported())
+    }
+
+    pub(crate) fn focus_window(_display: &str, _window: u32) -> Result<(), X11Error> {
+        Err(unsupported())
+    }
+
+    pub(crate) fn has_backspace_and_delete_keys(_display: &str) -> Result<bool, X11Error> {
+        Err(unsupported())
+    }
+
+    pub(crate) fn outer_window_id(_display: &str, _window: u32) -> Result<u32, X11Error> {
+        Err(unsupported())
+    }
+
+    pub(crate) fn window_root_position(
+        _display: &str,
+        _window: u32,
+    ) -> Result<(i64, i64), X11Error> {
+        Err(unsupported())
+    }
+}
+
+pub(crate) use imp::{
+    atom_name, focus_window, has_backspace_and_delete_keys, outer_window_id, screen_size,
+    server_info, window_root_position,
+};

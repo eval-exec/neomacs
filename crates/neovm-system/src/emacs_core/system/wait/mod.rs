@@ -410,6 +410,14 @@ pub struct WaitRequest {
     redisplay: bool,
     special_input: SpecialInputWaitPolicy,
     idle_policy: neovm_eval::emacs_core::eval::keyboard::IdleTransitionPolicy,
+    /// Whether the read that owns this wait has no end time (`read_char`
+    /// called with no timeout, as the command loop does).  An unbounded read
+    /// must return to its caller after timer/process callbacks even when the
+    /// wait itself carries an internal maintenance deadline (auto-save,
+    /// display coverage, delayed echo).  A bounded read (a Lisp `read-char`
+    /// timeout, the retirement wait) honors its deadline and does not take
+    /// this exit.
+    command_read_unbounded: bool,
 }
 
 impl WaitRequest {
@@ -462,6 +470,7 @@ impl WaitRequest {
             redisplay: false,
             special_input: SpecialInputWaitPolicy::ServiceOnly,
             idle_policy: neovm_eval::emacs_core::eval::keyboard::IdleTransitionPolicy::Manage,
+            command_read_unbounded: false,
         }
     }
 
@@ -531,6 +540,7 @@ impl WaitRequest {
             redisplay: true,
             special_input: SpecialInputWaitPolicy::ServiceOnly,
             idle_policy: neovm_eval::emacs_core::eval::keyboard::IdleTransitionPolicy::Manage,
+            command_read_unbounded: matches!(deadline, WaitDeadline::Forever),
         }
     }
 
@@ -542,6 +552,12 @@ impl WaitRequest {
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     fn read_command_input_forever() -> Self {
         Self::read_command_input(WaitDeadline::Forever)
+    }
+
+    #[cfg_attr(feature = "test-support", visibility::make(pub))]
+    fn with_command_read_unbounded(mut self, command_read_unbounded: bool) -> Self {
+        self.command_read_unbounded = command_read_unbounded;
+        self
     }
 
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
@@ -557,6 +573,7 @@ impl WaitRequest {
             redisplay,
             special_input: SpecialInputWaitPolicy::ServiceOnly,
             idle_policy: neovm_eval::emacs_core::eval::keyboard::IdleTransitionPolicy::Manage,
+            command_read_unbounded: false,
         }
     }
 
@@ -572,6 +589,7 @@ impl WaitRequest {
             redisplay: false,
             special_input: SpecialInputWaitPolicy::ServiceOnly,
             idle_policy: neovm_eval::emacs_core::eval::keyboard::IdleTransitionPolicy::Manage,
+            command_read_unbounded: false,
         }
     }
 
@@ -601,6 +619,7 @@ impl WaitRequest {
             redisplay,
             special_input: SpecialInputWaitPolicy::Suppress,
             idle_policy: neovm_eval::emacs_core::eval::keyboard::IdleTransitionPolicy::Manage,
+            command_read_unbounded: false,
         }
     }
 
@@ -617,6 +636,7 @@ impl WaitRequest {
             redisplay: false,
             special_input: SpecialInputWaitPolicy::ServiceOnly,
             idle_policy: neovm_eval::emacs_core::eval::keyboard::IdleTransitionPolicy::Manage,
+            command_read_unbounded: false,
         }
     }
 
@@ -634,6 +654,7 @@ impl WaitRequest {
             redisplay: false,
             special_input: SpecialInputWaitPolicy::ServiceOnly,
             idle_policy: neovm_eval::emacs_core::eval::keyboard::IdleTransitionPolicy::Manage,
+            command_read_unbounded: false,
         }
     }
 
@@ -650,6 +671,7 @@ impl WaitRequest {
             redisplay: false,
             special_input: SpecialInputWaitPolicy::CompleteOnResize,
             idle_policy: neovm_eval::emacs_core::eval::keyboard::IdleTransitionPolicy::Manage,
+            command_read_unbounded: false,
         }
     }
 
@@ -862,10 +884,18 @@ impl WaitRequest {
         // read (a Lisp `read-char` timeout, the retirement wait) has a
         // deadline contract to honor, and GNU's loop keeps blocking until
         // that deadline when nothing but timers ran.
-        if matches!(
-            (self.keyboard, self.deadline),
-            (KeyboardWaitPolicy::ReadCommandInput, WaitDeadline::Forever)
-        ) && (outcome.has_timer_activity() || outcome.ran_process_callbacks())
+        // Only an UNBOUNDED read takes this exit: a bounded read (a Lisp
+        // `read-char` timeout, the retirement wait) has a deadline contract to
+        // honor, and GNU's loop keeps blocking until that deadline when
+        // nothing but timers ran.  The gate is the read's own end time
+        // (`command_read_unbounded`), not the wait's deadline: the command
+        // loop's read is unbounded yet still arms internal maintenance
+        // deadlines (auto-save, display coverage, delayed echo), and GNU's
+        // `kbd_buffer_get_event` loop returns through this path so it can
+        // re-check `Vunread_command_events` after a filter requeued one.
+        if self.keyboard == KeyboardWaitPolicy::ReadCommandInput
+            && self.command_read_unbounded
+            && (outcome.has_timer_activity() || outcome.ran_process_callbacks())
         {
             return Some(WaitCompletion::DisplayActivity);
         }
@@ -1382,6 +1412,7 @@ pub trait WaitContextExt {
         &mut self,
         deadline: Option<Instant>,
         idle_policy: neovm_eval::emacs_core::eval::keyboard::IdleTransitionPolicy,
+        command_read_unbounded: bool,
     ) -> Result<CommandInputWaitOutcome, Flow>;
 
     fn block_for_wait_request(
@@ -1772,9 +1803,11 @@ impl WaitContextExt for neovm_eval::emacs_core::eval::Context {
         &mut self,
         deadline: Option<Instant>,
     ) -> Result<CommandInputWaitOutcome, Flow> {
+        let command_read_unbounded = deadline.is_none();
         self.wait_for_command_input_with_idle_policy(
             deadline,
             neovm_eval::emacs_core::eval::keyboard::IdleTransitionPolicy::Manage,
+            command_read_unbounded,
         )
     }
 
@@ -1782,6 +1815,7 @@ impl WaitContextExt for neovm_eval::emacs_core::eval::Context {
         &mut self,
         deadline: Option<Instant>,
         idle_policy: neovm_eval::emacs_core::eval::keyboard::IdleTransitionPolicy,
+        command_read_unbounded: bool,
     ) -> Result<CommandInputWaitOutcome, Flow> {
         let mut request = if let Some(deadline) = deadline {
             if deadline <= Instant::now() {
@@ -1792,6 +1826,7 @@ impl WaitContextExt for neovm_eval::emacs_core::eval::Context {
             WaitRequest::read_command_input_forever()
         };
         request.idle_policy = idle_policy;
+        request.command_read_unbounded |= command_read_unbounded;
         self.wait_reading_process_output(request)
             .map(command_input_outcome_from_completion)
     }

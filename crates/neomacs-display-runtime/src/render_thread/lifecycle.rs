@@ -408,6 +408,7 @@ impl RenderApp {
                 attrs,
                 event_loop,
                 self.frame_windows.window_identity(),
+                self.frame_windows.primary_override_redirect(),
             );
 
             tracing::info!(
@@ -429,6 +430,13 @@ impl RenderApp {
                     }
                     NativeTextInputPolicy::for_gui_frame().apply_to_window(window.as_ref());
                     apply_option_key_policy(window.as_ref(), self.frame_windows.option_as_alt);
+                    // Publish the X11 window ids under the pending primary id
+                    // (0); AdoptPrimaryFrame rekeys them to the real frame id.
+                    crate::thread_comm::record_native_window_ids(
+                        &self.comms.native_window_ids,
+                        0,
+                        window.as_ref(),
+                    );
 
                     if self.clipboard.is_err() {
                         self.clipboard = crate::clipboard::ClipboardService::for_display(
@@ -732,6 +740,9 @@ impl RenderApp {
             );
         }
         let destroyed = self.frame_windows.process_destroys();
+        for frame_id in &destroyed {
+            crate::thread_comm::remove_native_window_ids(&self.comms.native_window_ids, *frame_id);
+        }
         if self
             .tooltips
             .owner()

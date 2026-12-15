@@ -3177,6 +3177,8 @@ pub(crate) struct GuiFrameWindowManager {
     /// The primary window lives in `windows` under a pending lifecycle, not in
     /// `pending_creates`.
     pub(super) pending_primary_focus: bool,
+    /// Create the primary window override-redirect (GNU `x-no-window-manager`).
+    primary_override_redirect: bool,
     /// Native chrome defaults applied to future secondary frame windows.
     pub(super) chrome_defaults: WindowChrome,
     /// Whether future secondary frame windows should start with FPS enabled.
@@ -3198,6 +3200,8 @@ pub(crate) struct PendingWindow {
     pub height: u32,
     pub title: String,
     pub geometry_hints: GuiFrameGeometryHints,
+    /// Create the window override-redirect (GNU's `x-no-window-manager`).
+    pub override_redirect: bool,
     pub visibility: WindowVisibility,
     /// Outer position requested before the native window exists.
     pub position: Option<(i32, i32)>,
@@ -3216,6 +3220,7 @@ impl GuiFrameWindowManager {
             pending_creates: Vec::new(),
             pending_destroys: Vec::new(),
             pending_primary_focus: false,
+            primary_override_redirect: false,
             chrome_defaults: WindowChrome::default(),
             fps_enabled: false,
             option_as_alt: neomacs_display_protocol::OptionAsAltShape::Both,
@@ -3384,6 +3389,14 @@ impl GuiFrameWindowManager {
         self.windows.get_mut(&self.primary_frame_key())
     }
 
+    pub(super) fn set_primary_override_redirect(&mut self, override_redirect: bool) {
+        self.primary_override_redirect = override_redirect;
+    }
+
+    pub(super) fn primary_override_redirect(&self) -> bool {
+        self.primary_override_redirect
+    }
+
     pub(super) fn set_primary_pending(&mut self, mut window_state: GuiFrameWindowState) {
         window_state
             .render
@@ -3481,6 +3494,7 @@ impl GuiFrameWindowManager {
         height: u32,
         title: String,
         geometry_hints: GuiFrameGeometryHints,
+        override_redirect: bool,
         visibility: WindowVisibility,
     ) {
         self.pending_creates.push(PendingWindow {
@@ -3489,6 +3503,7 @@ impl GuiFrameWindowManager {
             height,
             title,
             geometry_hints,
+            override_redirect,
             visibility,
             position: None,
             focus: false,
@@ -3668,6 +3683,7 @@ impl GuiFrameWindowManager {
                 attrs,
                 event_loop,
                 &self.window_identity,
+                req.override_redirect,
             );
 
             match event_loop.create_window(attrs) {
@@ -3753,6 +3769,13 @@ impl GuiFrameWindowManager {
                     }
 
                     let winit_id = window.id();
+                    // Publish this frame's X11 window ids (if any) before the
+                    // window moves into the lifecycle state.
+                    crate::thread_comm::record_native_window_ids(
+                        &comms.native_window_ids,
+                        req.emacs_frame_id,
+                        window.as_ref(),
+                    );
                     tracing::info!(
                         "Created window for frame {} (winit {:?}, {}x{}, raw_scale={}, effective_scale={})",
                         req.emacs_frame_id,

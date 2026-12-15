@@ -850,6 +850,14 @@ pub trait DisplayHost {
     /// startup resize's `x-wait-for-event-timeout` measures only the native
     /// ConfigureNotify roundtrip rather than one-time device initialization.
     fn wait_for_initial_window_ready(&self) {}
+
+    /// Native X11 window ids `(window-id, outer-window-id)` for `frame_id`.
+    ///
+    /// Only the X11 GUI host knows these; every other host answers `None`, so
+    /// the `window-id` / `outer-window-id` frame parameters stay nil.
+    fn native_x11_window_ids(&self, _frame_id: FrameId) -> Option<(u64, u64)> {
+        None
+    }
     fn destroy_gui_frame(&mut self, _frame_id: FrameId) -> Result<(), String> {
         Ok(())
     }

@@ -188,6 +188,9 @@ pub(crate) fn perform_frame_host(
         FrameHostRequest::GeometryHints { frame, hints } => {
             host.set_gui_frame_geometry_hints(FrameId(frame), geometry_hints_from(hints))
         }
+        FrameHostRequest::NativeWindowIds { frame } => {
+            return FrameHostReply::NativeWindowIds(host.native_x11_window_ids(FrameId(frame)));
+        }
         FrameHostRequest::OpeningFramePending => {
             return FrameHostReply::Pending(host.opening_gui_frame_pending());
         }
@@ -499,6 +502,7 @@ fn gui_frame_resize_with_claim(
         ],
         visibility: visibility_mode(request.visibility),
         decorated: request.decorated,
+        override_redirect: request.override_redirect,
         fullscreen: request.fullscreen.map(fullscreen_mode),
         opening_claim: opening_claim.map(OpeningGuiFrameToken::raw),
     }
@@ -535,6 +539,7 @@ fn gui_frame_request(resize: GuiFrameResize) -> super::GuiFrameHostRequest {
         },
         visibility: visibility_from_mode(resize.visibility),
         decorated: resize.decorated,
+        override_redirect: resize.override_redirect,
         fullscreen: resize.fullscreen.map(fullscreen_from_mode),
     }
 }
@@ -722,6 +727,7 @@ impl Context {
             }
             FrameHostReply::ConnectionIdentity(_)
             | FrameHostReply::InitialGuiFramePrepared(_)
+            | FrameHostReply::NativeWindowIds(_)
             | FrameHostReply::Pending(_)
             | FrameHostReply::Size(_)
             | FrameHostReply::SurfaceId(_) => Err(signal(
@@ -765,6 +771,7 @@ impl Context {
             )),
             FrameHostReply::ConnectionIdentity(_)
             | FrameHostReply::InitialGuiFramePrepared(_)
+            | FrameHostReply::NativeWindowIds(_)
             | FrameHostReply::Pending(_)
             | FrameHostReply::Size(_)
             | FrameHostReply::SurfaceId(_) => Err(signal(
@@ -808,6 +815,7 @@ impl Context {
             FrameHostReply::Done
             | FrameHostReply::ConnectionIdentity(_)
             | FrameHostReply::InitialGuiFramePrepared(_)
+            | FrameHostReply::NativeWindowIds(_)
             | FrameHostReply::Pending(_)
             | FrameHostReply::Size(_) => Err(signal(
                 "error",
@@ -818,6 +826,47 @@ impl Context {
 
     /// Whether the host's opening GUI frame is still to be adopted, wherever
     /// the host is (S3b.1 class 3b); no host: false.
+    /// Native X11 window ids `(window-id, outer-window-id)` for FRAME,
+    /// routed through Main's display host when called from a hosted worker.
+    pub fn native_x11_window_ids_where_hosted(
+        &mut self,
+        frame: FrameId,
+    ) -> Result<Option<(u64, u64)>, Flow> {
+        let reply = match self.host_route_tier() {
+            HostRouteTier::LocalMain => self
+                .with_reclaim_suspended_for_display_host(
+                    "frame_host::native_x11_window_ids",
+                    |host| {
+                        perform_frame_host(
+                            host,
+                            FrameHostRequest::NativeWindowIds { frame: frame.0 },
+                        )
+                    },
+                )
+                .expect("LocalMain has host"),
+            HostRouteTier::RoutedGreen(_) | HostRouteTier::RoutedParallel(_) => {
+                self.green_host_frame(FrameHostRequest::NativeWindowIds { frame: frame.0 })?
+            }
+            HostRouteTier::NoHost => return Ok(None),
+        };
+        match reply {
+            FrameHostReply::NativeWindowIds(ids) => Ok(ids),
+            FrameHostReply::StaleFrame(_) => Ok(None),
+            FrameHostReply::HostError(message) => {
+                Err(signal("error", vec![Value::string(message)]))
+            }
+            FrameHostReply::Done
+            | FrameHostReply::ConnectionIdentity(_)
+            | FrameHostReply::InitialGuiFramePrepared(_)
+            | FrameHostReply::Pending(_)
+            | FrameHostReply::Size(_)
+            | FrameHostReply::SurfaceId(_) => Err(signal(
+                "error",
+                vec![Value::string("unexpected frame host reply")],
+            )),
+        }
+    }
+
     pub fn opening_gui_frame_pending_where_hosted(&mut self) -> Result<bool, Flow> {
         match self.host_route_tier() {
             HostRouteTier::LocalMain => {
@@ -966,6 +1015,7 @@ impl Context {
                 FrameHostReply::HostError(reason) => ConnectionAdmission::Refused(reason),
                 FrameHostReply::Done
                 | FrameHostReply::InitialGuiFramePrepared(_)
+                | FrameHostReply::NativeWindowIds(_)
                 | FrameHostReply::Pending(_)
                 | FrameHostReply::Size(_)
                 | FrameHostReply::SurfaceId(_) => {
@@ -1073,6 +1123,7 @@ impl Context {
             }
             FrameHostReply::Done
             | FrameHostReply::ConnectionIdentity(_)
+            | FrameHostReply::NativeWindowIds(_)
             | FrameHostReply::Pending(_)
             | FrameHostReply::Size(_)
             | FrameHostReply::SurfaceId(_) => Err(signal(
@@ -1109,5 +1160,45 @@ impl Context {
     /// it can skip the work when this is false.
     pub fn has_frame_host_route(&self) -> bool {
         self.has_hosted_display_session()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use neovm_edit::emacs_core::display_metrics::GuiFrameGeometryHints;
+    use neovm_value::heap_types::LispString;
+
+    #[test]
+    fn realize_round_trip_preserves_override_redirect() {
+        let request = super::super::GuiFrameHostRequest {
+            frame_id: neovm_value::display_vocab::FrameId(7),
+            resize_request_id: None,
+            width: 640,
+            height: 480,
+            title: LispString::from_unibyte(b"frame".to_vec()),
+            geometry_hints: GuiFrameGeometryHints {
+                base_width: 0,
+                base_height: 0,
+                min_width: 0,
+                min_height: 0,
+                width_inc: 0,
+                height_inc: 0,
+            },
+            visibility: FrameVisibility::Visible,
+            decorated: true,
+            fullscreen: None,
+            override_redirect: true,
+        };
+        let encoded = realize_request(request.clone(), None);
+        match encoded {
+            FrameHostRequest::Realize(resize) => {
+                assert!(resize.override_redirect);
+                let decoded = gui_frame_request(resize);
+                assert!(decoded.override_redirect);
+                assert_eq!(decoded, request);
+            }
+            other => panic!("expected Realize, got {other:?}"),
+        }
     }
 }

@@ -109,9 +109,10 @@ pub(crate) fn apply_platform_window_identity(
     attrs: WindowAttributes,
     event_loop: &dyn winit::event_loop::ActiveEventLoop,
     identity: &WindowIdentity,
+    override_redirect: bool,
 ) -> WindowAttributes {
     use winit::platform::wayland::ActiveEventLoopExtWayland;
-    linux_window_identity(attrs, event_loop.is_wayland(), identity)
+    linux_window_identity(attrs, event_loop.is_wayland(), identity, override_redirect)
 }
 
 #[cfg(target_os = "linux")]
@@ -119,6 +120,7 @@ fn linux_window_identity(
     attrs: WindowAttributes,
     wayland: bool,
     identity: &WindowIdentity,
+    override_redirect: bool,
 ) -> WindowAttributes {
     if wayland {
         // winit-wayland passes `general` to `xdg_toplevel.set_app_id`.
@@ -130,7 +132,8 @@ fn linux_window_identity(
         // winit-x11 writes `WM_CLASS(STRING) = "<instance>", "<general>"`.
         attrs.with_platform_attributes(Box::new(
             winit::platform::x11::WindowAttributesX11::default()
-                .with_name(identity.class.clone(), identity.instance.clone()),
+                .with_name(identity.class.clone(), identity.instance.clone())
+                .with_override_redirect(override_redirect),
         ))
     }
 }
@@ -140,6 +143,7 @@ pub(crate) fn apply_platform_window_identity(
     attrs: WindowAttributes,
     _event_loop: &dyn winit::event_loop::ActiveEventLoop,
     _identity: &WindowIdentity,
+    _override_redirect: bool,
 ) -> WindowAttributes {
     // Lisp's mouse-wheel-scroll-amount owns lines per detent. Request wheel
     // units so a system multiplier is not applied a second time by mwheel.el.
@@ -155,6 +159,7 @@ pub(crate) fn apply_platform_window_identity(
     attrs: WindowAttributes,
     _event_loop: &dyn winit::event_loop::ActiveEventLoop,
     _identity: &WindowIdentity,
+    _override_redirect: bool,
 ) -> WindowAttributes {
     attrs
 }

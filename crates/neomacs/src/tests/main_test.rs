@@ -3664,6 +3664,8 @@ fn opening_gui_frame_adoption_does_not_push_stale_window_size() {
         font_sizing: FontSizing::gnu_x11_fallback(),
         primary_frame: PrimaryFrame::Awaiting,
         gui_startup: None,
+        native_window_ids: Default::default(),
+        x11_backend: false,
         last_window_titles: Mutex::new(std::collections::HashMap::new()),
         last_geometry_hints: Mutex::new(std::collections::HashMap::new()),
         display_identity: None,
@@ -3701,6 +3703,7 @@ fn opening_gui_frame_adoption_does_not_push_stale_window_size() {
                 height_inc: 16,
             },
             fullscreen: None,
+            override_redirect: false,
         },
     )
     .expect("adopt opening gui frame");
@@ -3751,6 +3754,8 @@ fn opening_gui_frame_adoption_applies_fullscreen_mode() {
         font_sizing: FontSizing::gnu_x11_fallback(),
         primary_frame: PrimaryFrame::Awaiting,
         gui_startup: None,
+        native_window_ids: Default::default(),
+        x11_backend: false,
         last_window_titles: Mutex::new(std::collections::HashMap::new()),
         last_geometry_hints: Mutex::new(std::collections::HashMap::new()),
         display_identity: None,
@@ -3788,6 +3793,7 @@ fn opening_gui_frame_adoption_applies_fullscreen_mode() {
                 height_inc: 16,
             },
             fullscreen: Some(FrameFullscreen::Maximized),
+            override_redirect: false,
         },
     )
     .expect("adopt opening gui frame");
@@ -3816,6 +3822,8 @@ fn primary_display_host_destroy_gui_frame_routes_primary_and_secondary_windows()
         font_sizing: FontSizing::gnu_x11_fallback(),
         primary_frame: PrimaryFrame::Adopted(FrameId(0x100000001)),
         gui_startup: None,
+        native_window_ids: Default::default(),
+        x11_backend: false,
         last_window_titles: Mutex::new(std::collections::HashMap::from([
             (FrameId(0x100000001), LispString::from_utf8("primary")),
             (FrameId(0x100000002), LispString::from_utf8("secondary")),
@@ -3875,6 +3883,8 @@ fn primary_display_host_popup_menu_routes_primary_and_secondary_frames() {
         font_sizing: FontSizing::gnu_x11_fallback(),
         primary_frame: PrimaryFrame::Adopted(FrameId(0x100000001)),
         gui_startup: None,
+        native_window_ids: Default::default(),
+        x11_backend: false,
         last_window_titles: Mutex::new(std::collections::HashMap::new()),
         last_geometry_hints: Mutex::new(std::collections::HashMap::new()),
         display_identity: None,
@@ -3965,6 +3975,8 @@ fn primary_image_catalog_lookup_returns_pending_without_waiting_for_render_threa
         font_sizing: FontSizing::gnu_x11_fallback(),
         primary_frame: PrimaryFrame::Awaiting,
         gui_startup: None,
+        native_window_ids: Default::default(),
+        x11_backend: false,
         last_window_titles: Mutex::new(std::collections::HashMap::new()),
         last_geometry_hints: Mutex::new(std::collections::HashMap::new()),
         display_identity: None,
@@ -4210,6 +4222,8 @@ fn primary_image_catalog_does_not_block_on_render_command_backpressure() {
             font_sizing: FontSizing::gnu_x11_fallback(),
             primary_frame: PrimaryFrame::Awaiting,
             gui_startup: None,
+            native_window_ids: Default::default(),
+            x11_backend: false,
             last_window_titles: Mutex::new(std::collections::HashMap::new()),
             last_geometry_hints: Mutex::new(std::collections::HashMap::new()),
             display_identity: None,
@@ -4278,6 +4292,8 @@ fn primary_image_catalog_does_not_wait_for_renderer_metadata_lock() {
         font_sizing: FontSizing::gnu_x11_fallback(),
         primary_frame: PrimaryFrame::Awaiting,
         gui_startup: None,
+        native_window_ids: Default::default(),
+        x11_backend: false,
         last_window_titles: Mutex::new(std::collections::HashMap::new()),
         last_geometry_hints: Mutex::new(std::collections::HashMap::new()),
         display_identity: None,
@@ -4355,6 +4371,8 @@ fn primary_display_host_expands_tilde_in_image_file_before_render_command() {
         font_sizing: FontSizing::gnu_x11_fallback(),
         primary_frame: PrimaryFrame::Awaiting,
         gui_startup: None,
+        native_window_ids: Default::default(),
+        x11_backend: false,
         last_window_titles: Mutex::new(std::collections::HashMap::new()),
         last_geometry_hints: Mutex::new(std::collections::HashMap::new()),
         display_identity: None,
@@ -4468,6 +4486,8 @@ fn primary_display_host_resolve_image_sync_returns_cached_decode_failure_promptl
         font_sizing: FontSizing::gnu_x11_fallback(),
         primary_frame: PrimaryFrame::Awaiting,
         gui_startup: None,
+        native_window_ids: Default::default(),
+        x11_backend: false,
         last_window_titles: Mutex::new(std::collections::HashMap::new()),
         last_geometry_hints: Mutex::new(std::collections::HashMap::new()),
         display_identity: None,
@@ -4594,6 +4614,8 @@ fn primary_display_host_request_video_reuses_supported_handle_or_reports_unavail
         font_sizing: FontSizing::gnu_x11_fallback(),
         primary_frame: PrimaryFrame::Awaiting,
         gui_startup: None,
+        native_window_ids: Default::default(),
+        x11_backend: false,
         last_window_titles: Mutex::new(std::collections::HashMap::new()),
         last_geometry_hints: Mutex::new(std::collections::HashMap::new()),
         display_identity: None,
@@ -4696,6 +4718,8 @@ fn primary_display_host_request_video_uri_preserves_supported_source_or_reports_
         font_sizing: FontSizing::gnu_x11_fallback(),
         primary_frame: PrimaryFrame::Awaiting,
         gui_startup: None,
+        native_window_ids: Default::default(),
+        x11_backend: false,
         last_window_titles: Mutex::new(std::collections::HashMap::new()),
         last_geometry_hints: Mutex::new(std::collections::HashMap::new()),
         display_identity: None,
@@ -4761,6 +4785,8 @@ fn primary_display_host_video_session_lifecycle_respects_compiled_capability() {
         font_sizing: FontSizing::gnu_x11_fallback(),
         primary_frame: PrimaryFrame::Awaiting,
         gui_startup: None,
+        native_window_ids: Default::default(),
+        x11_backend: false,
         last_window_titles: Mutex::new(std::collections::HashMap::new()),
         last_geometry_hints: Mutex::new(std::collections::HashMap::new()),
         display_identity: None,
@@ -4859,6 +4885,8 @@ fn primary_display_host_request_webkit_queues_create_and_load_once_with_stable_i
         font_sizing: FontSizing::gnu_x11_fallback(),
         primary_frame: PrimaryFrame::Awaiting,
         gui_startup: None,
+        native_window_ids: Default::default(),
+        x11_backend: false,
         last_window_titles: Mutex::new(std::collections::HashMap::new()),
         last_geometry_hints: Mutex::new(std::collections::HashMap::new()),
         display_identity: None,
@@ -4919,6 +4947,8 @@ fn primary_display_host_preserves_file_navigation_as_a_typed_path() {
         font_sizing: FontSizing::gnu_x11_fallback(),
         primary_frame: PrimaryFrame::Awaiting,
         gui_startup: None,
+        native_window_ids: Default::default(),
+        x11_backend: false,
         last_window_titles: Mutex::new(std::collections::HashMap::new()),
         last_geometry_hints: Mutex::new(std::collections::HashMap::new()),
         display_identity: None,
@@ -4969,6 +4999,8 @@ fn primary_display_host_xwidget_lifecycle_uses_explicit_xwidget_id() {
         font_sizing: FontSizing::gnu_x11_fallback(),
         primary_frame: PrimaryFrame::Awaiting,
         gui_startup: None,
+        native_window_ids: Default::default(),
+        x11_backend: false,
         last_window_titles: Mutex::new(std::collections::HashMap::new()),
         last_geometry_hints: Mutex::new(std::collections::HashMap::new()),
         display_identity: None,
@@ -5049,6 +5081,8 @@ fn bootstrap_gui_frame_adoption_routes_future_resizes_to_primary_window() {
         font_sizing: FontSizing::gnu_x11_fallback(),
         primary_frame: PrimaryFrame::Awaiting,
         gui_startup: None,
+        native_window_ids: Default::default(),
+        x11_backend: false,
         last_window_titles: Mutex::new(std::collections::HashMap::new()),
         last_geometry_hints: Mutex::new(std::collections::HashMap::new()),
         display_identity: None,
@@ -5123,6 +5157,8 @@ fn primary_window_resize_does_not_wait_for_host_acknowledgement() {
         font_sizing: FontSizing::gnu_x11_fallback(),
         primary_frame: PrimaryFrame::Adopted(FrameId(0x100000001)),
         gui_startup: None,
+        native_window_ids: Default::default(),
+        x11_backend: false,
         last_window_titles: Mutex::new(std::collections::HashMap::new()),
         last_geometry_hints: Mutex::new(std::collections::HashMap::new()),
         display_identity: None,
@@ -5161,6 +5197,7 @@ fn primary_window_resize_does_not_wait_for_host_acknowledgement() {
                 height_inc: 31,
             },
             fullscreen: None,
+            override_redirect: false,
         },
     )
     .expect("primary resize should succeed");
@@ -5199,6 +5236,8 @@ fn primary_window_display_host_forwards_visual_config_to_renderer() {
         font_sizing: FontSizing::gnu_x11_fallback(),
         primary_frame: PrimaryFrame::Adopted(FrameId(0x100000001)),
         gui_startup: None,
+        native_window_ids: Default::default(),
+        x11_backend: false,
         last_window_titles: Mutex::new(std::collections::HashMap::new()),
         last_geometry_hints: Mutex::new(std::collections::HashMap::new()),
         display_identity: None,
@@ -5247,6 +5286,8 @@ fn primary_window_display_host_forwards_chrome_controls_to_renderer() {
         font_sizing: FontSizing::gnu_x11_fallback(),
         primary_frame: PrimaryFrame::Adopted(FrameId(0x100000001)),
         gui_startup: None,
+        native_window_ids: Default::default(),
+        x11_backend: false,
         last_window_titles: Mutex::new(std::collections::HashMap::new()),
         last_geometry_hints: Mutex::new(std::collections::HashMap::new()),
         display_identity: None,
@@ -5346,6 +5387,8 @@ fn primary_window_display_host_round_trips_clipboard_requests_through_renderer()
         font_sizing: FontSizing::gnu_x11_fallback(),
         primary_frame: PrimaryFrame::Adopted(FrameId(0x100000001)),
         gui_startup: None,
+        native_window_ids: Default::default(),
+        x11_backend: false,
         last_window_titles: Mutex::new(std::collections::HashMap::new()),
         last_geometry_hints: Mutex::new(std::collections::HashMap::new()),
         display_identity: None,
@@ -5426,6 +5469,8 @@ fn redisplay_title_sync_formats_frame_title_format_for_primary_window() {
         font_sizing: FontSizing::gnu_x11_fallback(),
         primary_frame: PrimaryFrame::Awaiting,
         gui_startup: None,
+        native_window_ids: Default::default(),
+        x11_backend: false,
         last_window_titles: Mutex::new(std::collections::HashMap::new()),
         last_geometry_hints: Mutex::new(std::collections::HashMap::new()),
         display_identity: None,
@@ -5481,6 +5526,8 @@ fn frame_host_title_formats_the_restored_runtime_system_name() {
         font_sizing: FontSizing::gnu_x11_fallback(),
         primary_frame: PrimaryFrame::Awaiting,
         gui_startup: None,
+        native_window_ids: Default::default(),
+        x11_backend: false,
         last_window_titles: Mutex::new(std::collections::HashMap::new()),
         last_geometry_hints: Mutex::new(std::collections::HashMap::new()),
         display_identity: None,
@@ -6251,7 +6298,7 @@ fn gui_startup_hidden_terminal_frame_matches_tty_face_specs() {
 
     assert_eq!(
         print_value_with_eval(&eval, &result),
-        "(neo t t nil 0 (:foreground \"blue\") \"Window system frame should be used\")",
+        "(x t t nil 0 (:foreground \"blue\") \"Window system frame should be used\")",
         "hidden startup terminal frame must use tty display queries without weakening explicit X errors"
     );
 }
@@ -7292,6 +7339,8 @@ fn macos_ns_panel_primitives_and_display_host_dispatch() {
         font_sizing: FontSizing::gnu_x11_fallback(),
         primary_frame: PrimaryFrame::Awaiting,
         gui_startup: None,
+        native_window_ids: Default::default(),
+        x11_backend: false,
         last_window_titles: Mutex::new(std::collections::HashMap::new()),
         last_geometry_hints: Mutex::new(std::collections::HashMap::new()),
         display_identity: None,
@@ -8772,10 +8821,7 @@ fn bootstrap_buffers_reuses_selected_startup_frame_when_one_already_exists() {
     assert_eq!(selected.id, old_frame);
     assert_eq!(selected.width, 960);
     assert_eq!(selected.height, 640);
-    assert_eq!(
-        selected.effective_window_system(),
-        Some(Value::symbol("neo"))
-    );
+    assert_eq!(selected.effective_window_system(), Some(Value::symbol("x")));
     assert_eq!(selected.name_runtime_string_owned(), "F1");
     assert_eq!(selected.title_runtime_string_owned(), None);
     let minibuffer_height = selected
@@ -8807,10 +8853,7 @@ fn bootstrap_buffers_reuses_cached_surrogate_frame_when_it_is_the_only_selected_
     assert_eq!(selected.id, surrogate);
     assert_eq!(selected.width, 960);
     assert_eq!(selected.height, 640);
-    assert_eq!(
-        selected.effective_window_system(),
-        Some(Value::symbol("neo"))
-    );
+    assert_eq!(selected.effective_window_system(), Some(Value::symbol("x")));
 }
 
 /// GNU `make_initial_frame` assigns the user-visible name `F1` from its
@@ -10124,6 +10167,8 @@ fn gnu_startup_next_line_moves_point_on_live_gui_frame() {
         font_sizing: FontSizing::gnu_x11_fallback(),
         primary_frame: PrimaryFrame::Adopted(frame_id),
         gui_startup: None,
+        native_window_ids: Default::default(),
+        x11_backend: false,
         last_window_titles: Mutex::new(std::collections::HashMap::new()),
         last_geometry_hints: Mutex::new(std::collections::HashMap::new()),
         display_identity: None,
@@ -10329,7 +10374,7 @@ fn dark_gui_frame_current_background_mode_completes() {
         .expect("current background mode debug probe should evaluate");
     assert_eq!(
         print_value_with_eval(&eval, &debug_result),
-        "(\"#000000\" light nil nil neo nil (0 0 0) dark)"
+        "(\"#000000\" light nil nil x nil (0 0 0) dark)"
     );
     assert_eq!(result, Value::symbol("dark"));
 }
@@ -10422,12 +10467,12 @@ fn gnu_startup_seeds_light_gui_chrome_faces_from_faces_el() {
         .map(|value| print_value_with_eval(&eval, value))
         .collect();
     assert_eq!(
-        rendered[0], "neo",
-        "chrome probe should still report a GUI backend: {rendered:?}"
+        rendered[0], "x",
+        "chrome probe should still report the X11 GUI backend: {rendered:?}"
     );
     assert_eq!(
-        rendered[1], "neo",
-        "frame backend should stay on neo during startup: {rendered:?}"
+        rendered[1], "x",
+        "frame backend should present X11 as x during startup: {rendered:?}"
     );
     assert_eq!(
         rendered[2], "t",
@@ -10758,6 +10803,8 @@ fn primary_display_host_reports_quality_policy_frame_shader_suppression() {
         font_sizing: FontSizing::gnu_x11_fallback(),
         primary_frame: PrimaryFrame::Awaiting,
         gui_startup: None,
+        native_window_ids: Default::default(),
+        x11_backend: false,
         last_window_titles: Mutex::new(std::collections::HashMap::new()),
         last_geometry_hints: Mutex::new(std::collections::HashMap::new()),
         display_identity: None,
@@ -10845,6 +10892,8 @@ fn primary_display_host_routes_typed_terminal_requests_to_the_renderer() {
         font_sizing: FontSizing::gnu_x11_fallback(),
         primary_frame: PrimaryFrame::Awaiting,
         gui_startup: None,
+        native_window_ids: Default::default(),
+        x11_backend: false,
         last_window_titles: Mutex::new(std::collections::HashMap::new()),
         last_geometry_hints: Mutex::new(std::collections::HashMap::new()),
         display_identity: None,
@@ -11214,6 +11263,8 @@ fn set_gui_frame_geometry_hints_deduplicates_unchanged_hints_and_clears_on_destr
         font_sizing: FontSizing::gnu_x11_fallback(),
         primary_frame: PrimaryFrame::Awaiting,
         gui_startup: None,
+        native_window_ids: Default::default(),
+        x11_backend: false,
         last_window_titles: Mutex::new(std::collections::HashMap::new()),
         last_geometry_hints: Mutex::new(std::collections::HashMap::new()),
         display_identity: None,
@@ -11269,6 +11320,7 @@ fn set_gui_frame_geometry_hints_deduplicates_unchanged_hints_and_clears_on_destr
             decorated: true,
             geometry_hints: hints_a,
             fullscreen: None,
+            override_redirect: false,
         },
     )
     .expect("realize primary frame");
@@ -11323,6 +11375,7 @@ fn set_gui_frame_geometry_hints_deduplicates_unchanged_hints_and_clears_on_destr
             decorated: true,
             geometry_hints: hints_c,
             fullscreen: None,
+            override_redirect: false,
         },
     )
     .expect("resize frame");
