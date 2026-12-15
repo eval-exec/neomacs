@@ -241,3 +241,44 @@ fn saturating_plan_records_overflow_and_keeps_fitting_cells() {
     assert!(plan.content_cell_for(GlyphArea::Text, 1).is_some());
     assert!(plan.content_cell_for(GlyphArea::Text, 2).is_none());
 }
+
+#[test]
+fn overflow_stops_the_area_but_allows_later_areas_to_take_the_last_slot() {
+    let mut row = GlyphRow::new(crate::frame_glyphs::GlyphRowRole::Text);
+    row.glyphs[GlyphArea::Text.index()].push(Glyph::char_with_provenance(
+        'a',
+        face(),
+        GlyphProvenance::buffer(0),
+    ));
+    row.glyphs[GlyphArea::Text.index()].push(Glyph::stretch(u16::MAX, face()));
+    row.glyphs[GlyphArea::Text.index()].push(Glyph::char_with_provenance(
+        'b',
+        face(),
+        GlyphProvenance::buffer(1),
+    ));
+    row.glyphs[GlyphArea::RightMargin.index()].push(Glyph::char_with_provenance(
+        'r',
+        face(),
+        GlyphProvenance::buffer(2),
+    ));
+    let (plan, overflow) = RowSlotPlan::saturating(&row, DisplayWindowId::new(1), RowIndex::new(0));
+    assert!(matches!(
+        overflow,
+        Some(RowPlanError::ColumnOverflow { .. })
+    ));
+    assert!(plan.overflowed());
+    let cells: Vec<_> = plan.cells().collect();
+    let columns: Vec<_> = cells.iter().map(|cell| cell.render_cell().col()).collect();
+    assert_eq!(
+        columns,
+        vec![
+            VisualCol::new(0),
+            VisualCol::new(1),
+            VisualCol::new(u16::MAX)
+        ]
+    );
+    assert_eq!(cells[2].area(), GlyphArea::RightMargin);
+    let render_cells: std::collections::HashSet<_> =
+        cells.iter().map(|cell| cell.render_cell()).collect();
+    assert_eq!(render_cells.len(), cells.len());
+}

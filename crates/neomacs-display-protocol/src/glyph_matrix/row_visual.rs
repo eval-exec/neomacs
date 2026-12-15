@@ -396,6 +396,7 @@ pub struct RowSlotCells<'row> {
     glyph_index: usize,
     col: u16,
     exhausted: bool,
+    skip_remaining_in_area: Option<GlyphArea>,
 }
 
 impl<'row> Iterator for RowSlotCells<'row> {
@@ -411,6 +412,15 @@ impl<'row> Iterator for RowSlotCells<'row> {
             if self.glyph_index >= glyphs.len() {
                 self.area_index += 1;
                 self.glyph_index = 0;
+                if self.skip_remaining_in_area == Some(area) {
+                    self.skip_remaining_in_area = None;
+                }
+                continue;
+            }
+            if self.skip_remaining_in_area == Some(area) {
+                self.area_index += 1;
+                self.glyph_index = 0;
+                self.skip_remaining_in_area = None;
                 continue;
             }
             let glyph_index = self.glyph_index;
@@ -422,12 +432,18 @@ impl<'row> Iterator for RowSlotCells<'row> {
             let span = non_zero_span(glyph);
             let col = VisualCol::new(self.col);
             // Emit one cell at the last representable column, then stop so an
-            // overflowed row never reuses a RenderCellId/DisplaySlotId.
+            // overflowed row never reuses a RenderCellId/DisplaySlotId. When a
+            // span overflows from an earlier column, the cell itself keeps
+            // that unique start column; later areas may still use u16::MAX.
             match self.col.checked_add(span.get()) {
                 Some(next) => self.col = next,
                 None => {
-                    self.col = u16::MAX;
-                    self.exhausted = true;
+                    if self.col == u16::MAX {
+                        self.exhausted = true;
+                    } else {
+                        self.col = u16::MAX;
+                        self.skip_remaining_in_area = Some(area);
+                    }
                 }
             }
             let role = glyph.provenance.materialized_role();
@@ -462,6 +478,7 @@ pub struct RowSlotPlan<'row> {
     text_start_col: VisualCol,
     end_col: VisualCol,
     text_cursor_end: usize,
+    overflowed: bool,
 }
 
 impl<'row> RowSlotPlan<'row> {
@@ -578,6 +595,7 @@ impl<'row> RowSlotPlan<'row> {
                 text_start_col: VisualCol::new(text_start_col),
                 end_col: VisualCol::new(col),
                 text_cursor_end,
+                overflowed: overflow.is_some(),
             },
             overflow,
         )
@@ -592,6 +610,7 @@ impl<'row> RowSlotPlan<'row> {
             text_start_col: VisualCol::new(row.start_col),
             end_col: VisualCol::new(row.start_col),
             text_cursor_end: 0,
+            overflowed: false,
         }
     }
 
@@ -621,6 +640,11 @@ impl<'row> RowSlotPlan<'row> {
         self.text_cursor_end
     }
 
+    /// Whether the row exceeded the representable slot-column grid.
+    pub const fn overflowed(self) -> bool {
+        self.overflowed
+    }
+
     pub fn cells(&self) -> RowSlotCells<'row> {
         RowSlotCells {
             row: self.row,
@@ -630,6 +654,7 @@ impl<'row> RowSlotPlan<'row> {
             glyph_index: 0,
             col: self.row.start_col,
             exhausted: false,
+            skip_remaining_in_area: None,
         }
     }
 

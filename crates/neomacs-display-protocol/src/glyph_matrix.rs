@@ -2403,6 +2403,7 @@ struct GridRowWalkEnd {
     win_x: f32,
     win_w: f32,
     col: usize,
+    slots_overflowed: bool,
     row_role: GlyphRowRole,
     chrome_clip_rect: Option<Rect>,
     y: f32,
@@ -3753,6 +3754,7 @@ impl FrameDisplayState {
             }
         };
 
+        let slots_overflowed = slot_plan.overflowed();
         let win_x = pixel_bounds.x;
         let win_y = pixel_bounds.y;
         let win_w = pixel_bounds.width;
@@ -4188,7 +4190,8 @@ impl FrameDisplayState {
                     },
                 }
                 col = usize::from(slot_cell.render_cell().col().get())
-                    + usize::from(slot_cell.span().get());
+                    .saturating_add(usize::from(slot_cell.span().get()))
+                    .min(usize::from(u16::MAX));
                 x_cursor += glyph_width;
             }
         }
@@ -4198,6 +4201,7 @@ impl FrameDisplayState {
             win_x,
             win_w,
             col,
+            slots_overflowed,
             row_role,
             chrome_clip_rect,
             y,
@@ -4241,6 +4245,7 @@ impl FrameDisplayState {
             win_x,
             win_w,
             col,
+            slots_overflowed,
             row_role,
             chrome_clip_rect,
             y,
@@ -4256,6 +4261,7 @@ impl FrameDisplayState {
         let right_edge = win_x + win_w;
         if final_x < right_edge
             && col > 0
+            && !slots_overflowed
             && row_role.is_chrome()
             && row_role != GlyphRowRole::TabBar
         {
