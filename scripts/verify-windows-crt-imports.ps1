@@ -168,9 +168,48 @@ function Get-PeImportedDlls {
   return @($dlls)
 }
 
+function Get-PeImports {
+  param(
+    [string]$DumpbinPath,
+    [string]$BinaryPath
+  )
+
+  $lines = @(& $DumpbinPath /nologo /imports $BinaryPath)
+  if ($LASTEXITCODE -ne 0) {
+    $detail = ($lines -join "`n")
+    throw "dumpbin /imports failed for $BinaryPath (exit $LASTEXITCODE):`n$detail"
+  }
+
+  $imports = New-Object System.Collections.Generic.List[string]
+  $currentDll = $null
+  $sawImportSection = $false
+  foreach ($rawLine in $lines) {
+    $line = [string]$rawLine
+    if ($line -match '^\s*Section contains the following imports:\s*$') {
+      $sawImportSection = $true
+      continue
+    }
+    if ($line -match '^\s{4}([^\s]+\.dll)\s*$') {
+      $currentDll = $matches[1]
+      continue
+    }
+    if ($null -ne $currentDll -and $line -match '^\s+[0-9A-Fa-f]+\s+([^\s]+)\s*$') {
+      $imports.Add("$currentDll`t$($matches[1])")
+    }
+  }
+
+  if (-not $sawImportSection -or $imports.Count -eq 0) {
+    $detail = ($lines -join "`n")
+    throw "failed to parse PE imports from dumpbin output for ${BinaryPath}:`n$detail"
+  }
+
+  return @($imports)
+}
+
 # Forbidden Visual C++ Redistributable / debug CRT DLLs.
-# Windows 10+ OS-supplied UCRT API sets (`api-ms-win-crt-*`) are permitted,
-# though static CRT builds (`+crt-static`) statically link `libucrt.lib` too.
+# Windows 10+ OS-supplied UCRT API sets (`api-ms-win-crt-*`) are permitted;
+# the main executable resolves the Universal CRT dynamically through them so
+# native modules share its file-descriptor table and can detect the host CRT.
 $forbiddenPatterns = @(
   '^vcruntime\d*(_\d+)?d?\.dll$',
   '^msvcp\d+(_\d+|_atomic_wait|_codecvt_ids)?d?\.dll$',
@@ -180,6 +219,17 @@ $forbiddenPatterns = @(
   '^vcomp\d+d?\.dll$',
   '^ucrtbased\.dll$',
   '^ucrtbase-redist.*\.dll$'
+)
+
+# Shared CRT providers recognized by Windows native modules (Ghostel scans the
+# host executable's imports for `_dup` from one of these DLLs to locate the
+# CRT file-descriptor table used by `open_channel`). Keeping the UCRT dynamic
+# is what makes `open_channel` fds usable by modules; a static UCRT removes
+# both the import and the shared descriptor table (issue #994).
+$sharedCrtProviderPatterns = @(
+  '^msvcrt\.dll$',
+  '^ucrtbase\.dll$',
+  '^api-ms-win-crt-.+\.dll$'
 )
 
 $dumpbin = Resolve-DumpbinPath
@@ -200,6 +250,24 @@ foreach ($binary in $binaries) {
       }
     }
   }
+  if ($item.Name -ieq "neomacs.exe") {
+    $imports = @(Get-PeImports -DumpbinPath $dumpbin -BinaryPath $binary)
+    $hasSharedDup = $false
+    foreach ($entry in $imports) {
+      $dll, $symbol = $entry -split "`t", 2
+      if ($symbol -ine "_dup") { continue }
+      foreach ($pattern in $sharedCrtProviderPatterns) {
+        if ($dll -imatch $pattern) {
+          $hasSharedDup = $true
+          break
+        }
+      }
+      if ($hasSharedDup) { break }
+    }
+    if (-not $hasSharedDup) {
+      $violations.Add("neomacs.exe must import '_dup' from a shared CRT DLL (msvcrt.dll, ucrtbase.dll, or api-ms-win-crt-*.dll) so native modules can detect the CRT and share the open_channel descriptor table")
+    }
+  }
 }
 
 if ($violations.Count -gt 0) {
@@ -207,4 +275,4 @@ if ($violations.Count -gt 0) {
   throw "Windows static CRT import contract FAILED for ${Target}:`n  - $summary"
 }
 
-Write-Host "CRT import contract PASSED ($Target): $($binaries.Count) binaries checked, 0 forbidden VC++ runtime DLL imports."
+Write-Host "CRT import contract PASSED ($Target): $($binaries.Count) binaries checked, 0 forbidden VC++ runtime DLL imports, shared UCRT _dup import present in neomacs.exe."

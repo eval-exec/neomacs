@@ -2934,6 +2934,82 @@ fn module_channel_writes_to_make_pipe_process() {
     assert_eq!(second_read.undecoded_bytes(), second_payload);
 }
 
+#[cfg(windows)]
+#[test]
+fn module_channel_fd_is_writable_through_system_ucrtbase() {
+    crate::test_utils::init_test_tracing();
+    let mut buffers = neovm_edit::buffer::BufferManager::new();
+    let mut processes = ProcessManager::new();
+    let threads = neovm_eval::emacs_core::threads::ThreadManager::new();
+    let process = builtin_make_pipe_process_impl(
+        &mut processes,
+        &mut crate::buffer::BufferManagerMut::new(&mut buffers),
+        &threads,
+        None,
+        ConnectionProcessCodingVariables::unbound(),
+        vec![
+            Value::keyword(":name"),
+            Value::string("module-ucrt-channel"),
+            Value::keyword(":buffer"),
+            Value::NIL,
+        ],
+        neovm_value::tagged::value::SymbolMode::Bare,
+    )
+    .expect("make-pipe-process");
+    let id = process.as_process_id().expect("pipe process id");
+
+    let fd = processes
+        .open_channel_for_module(process)
+        .expect("open module channel");
+
+    // Match how Windows dynamic modules (Ghostel) use the channel: locate
+    // `ucrtbase.dll` already loaded by the host's CRT imports and call its
+    // `_write` / `_close` on the descriptor. Before the shared-UCRT link fix,
+    // the host's fd belonged to a private static UCRT table and these calls
+    // failed with EBADF (and `ucrtbase.dll` was not imported at all).
+    type ModuleHandle = *mut std::ffi::c_void;
+    unsafe extern "system" {
+        fn GetModuleHandleW(lp_module_name: *const u16) -> ModuleHandle;
+        fn GetProcAddress(
+            h_module: ModuleHandle,
+            lp_proc_name: *const u8,
+        ) -> *const std::ffi::c_void;
+    }
+    let mut ucrt_name: Vec<u16> = "ucrtbase.dll".encode_utf16().collect();
+    ucrt_name.push(0);
+    let module = unsafe { GetModuleHandleW(ucrt_name.as_ptr()) };
+    assert!(
+        !module.is_null(),
+        "host CRT imports must load ucrtbase.dll for dynamic modules"
+    );
+    let write_ptr = unsafe { GetProcAddress(module, c"_write".as_ptr().cast()) };
+    let close_ptr = unsafe { GetProcAddress(module, c"_close".as_ptr().cast()) };
+    assert!(!write_ptr.is_null(), "ucrtbase.dll must export _write");
+    assert!(!close_ptr.is_null(), "ucrtbase.dll must export _close");
+    let ucrt_write: unsafe extern "C" fn(std::ffi::c_int, *const u8, u32) -> std::ffi::c_int =
+        unsafe { std::mem::transmute(write_ptr) };
+    let ucrt_close: unsafe extern "C" fn(std::ffi::c_int) -> std::ffi::c_int =
+        unsafe { std::mem::transmute(close_ptr) };
+
+    let payload = b"module-shared-ucrt";
+    assert_eq!(
+        unsafe { ucrt_write(fd, payload.as_ptr(), payload.len() as u32) },
+        payload.len() as std::ffi::c_int,
+        "open_channel fd must belong to the system UCRT descriptor table"
+    );
+    assert_eq!(unsafe { ucrt_close(fd) }, 0);
+
+    let coding_systems = neovm_text::emacs_core::coding::CodingSystemManager::new();
+    let read = processes
+        .read_process_output_without_decoding(
+            id,
+            ProcessOutputDestination::to_filter(),
+            &coding_systems,
+        )
+        .expect("read shared-UCRT module event");
+    assert_eq!(read.undecoded_bytes(), payload);
+}
+
 #[test]
 fn stderr_pipe_writer_is_restored_after_pipe_spawn_failure() {
     crate::test_utils::init_test_tracing();

@@ -36,14 +36,29 @@ rustflags = [
     "-Clink-arg=-Wl,-z,common-page-size=0x200000",
 ]
 
-# Link the MSVC C/C++ runtime statically on Windows (`libcmt.lib`,
-# `libcpmt.lib`, `libvcruntime.lib`, `libucrt.lib`) so packaged Windows
+# Link the MSVC native C/C++ runtime statically on Windows (`libcmt.lib`,
+# `libcpmt.lib`, `libvcruntime.lib`) so packaged Windows
 # executables (`neomacs.exe`, `neomacsclient.exe`, `runneomacs.exe`,
 # `cmdproxy.exe`) run on clean Windows 10/11 installations without the Visual
 # C++ Redistributable (`MSVCP140.dll`, `VCRUNTIME140*.dll`). `cc`-compiled
 # C/C++ dependencies (including C++ deps `simdutf` and `libmimalloc-sys`) read
 # `CARGO_CFG_TARGET_FEATURE` and switch from `/MD` to `/MT` automatically.
+#
+# Resolve the Universal CRT through the OS-supplied dynamic UCRT (`ucrt.lib`,
+# i.e. `api-ms-win-crt-*` -> `ucrtbase.dll`) instead of static `libucrt.lib`.
+# The UCRT ships in-box on Windows 10/11, so this keeps the clean-install
+# guarantee while preserving Windows dynamic-module compatibility: modules
+# share the host's CRT file-descriptor table and detect the host CRT family
+# from its PE imports. Ghostel (issue #994) scans `neomacs.exe` for an imported
+# `_dup` from a CRT DLL and writes to `open_channel` fds through `ucrtbase.dll`;
+# a statically linked UCRT has neither the import nor a shared fd table and
+# fails with `NotifyCrtUnavailable`.
+#
 # Cargo joins these flags with the `x86_64` block above; a RUSTFLAGS
 # environment variable still replaces them.
 [target.'cfg(all(target_os = "windows", target_env = "msvc"))']
-rustflags = ["-Ctarget-feature=+crt-static"]
+rustflags = [
+    "-Ctarget-feature=+crt-static",
+    "-Clink-arg=/NODEFAULTLIB:libucrt.lib",
+    "-Clink-arg=ucrt.lib",
+]
