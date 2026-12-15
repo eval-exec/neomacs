@@ -9045,15 +9045,16 @@ impl BufferManager {
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn widen_buffer(&mut self, id: BufferId) -> Option<()> {
         self.buffers.get(&id)?;
-        let Some(restriction) = self.labeled_restriction_at(id, false).cloned() else {
+        let Some(restriction) = self.labeled_restriction_at(id, false) else {
             return self.widen_buffer_fully(id);
         };
+        let outermost = matches!(restriction.label, LabeledRestrictionLabel::Outermost);
         let Some(range) = self.labeled_restriction_emacs_byte_range(id, false) else {
             self.replace_labeled_restrictions(id, None);
             return self.widen_buffer_fully(id);
         };
         self.restore_buffer_emacs_byte_restriction(id, range)?;
-        if matches!(restriction.label, LabeledRestrictionLabel::Outermost) {
+        if outermost {
             let _ = self.pop_labeled_restriction(id);
         }
         Some(())

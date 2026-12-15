@@ -358,6 +358,28 @@ fn save_restriction_shares_labeled_markers_and_restores_without_rebuilding() {
 }
 
 #[test]
+fn labeled_widen_unlinks_outermost_markers_without_saved_owner() {
+    crate::test_utils::init_test_tracing();
+    let mut mgr = BufferManager::new();
+    let id = mgr.create_buffer("labeled-widen-chain");
+    mgr.set_current(id);
+    let _ = mgr.insert_into_buffer(id, "abcdefgh");
+    let _ = mgr.internal_labeled_narrow_to_emacs_byte_range(
+        id,
+        EmacsByteRange::from_usize(1, 5),
+        Value::symbol("tag"),
+    );
+    assert_eq!(mgr.get(id).unwrap().marker_chain_len(), 4);
+
+    let _ = mgr.internal_labeled_widen(id, &Value::symbol("tag"));
+    assert_eq!(
+        mgr.get(id).unwrap().marker_chain_len(),
+        0,
+        "widen_buffer must not hold an extra marker-owner handle across pop"
+    );
+}
+
+#[test]
 fn remove_marker_walks_only_the_owning_buffer_chain() {
     crate::test_utils::init_test_tracing();
     let mut mgr = BufferManager::new();
