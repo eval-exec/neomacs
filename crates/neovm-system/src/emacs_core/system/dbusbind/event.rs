@@ -11,8 +11,8 @@
 use dbus::arg::ArgType;
 use dbus::message::MessageType;
 
-use neovm_value::error::Flow;
 use neovm_eval::emacs_core::eval::Context;
+use neovm_value::error::Flow;
 use neovm_value::value::{Value, eq_value};
 
 use super::connection;
@@ -198,7 +198,8 @@ fn registered_entries(
 
     let mut entries = Vec::new();
     for key in keys {
-        let value = neovm_eval::emacs_core::builtins::builtin_gethash(vec![key, table, Value::NIL])?;
+        let value =
+            neovm_eval::emacs_core::builtins::builtin_gethash(vec![key, table, Value::NIL])?;
         let mut rest = value;
         while rest.is_cons() {
             entries.push(rest.cons_car());
@@ -221,7 +222,11 @@ fn monitor_handler(ctx: &mut Context, bus: Value) -> Result<Option<Value>, Flow>
     // An entry is `(UNAME SERVICE PATH HANDLER RULE)`; `BecomeMonitor` gives
     // the monitor the whole bus, so only its handler is used.
     let handler = car(cdr(cdr(cdr(value.cons_car()))));
-    Ok(if handler.is_nil() { None } else { Some(handler) })
+    Ok(if handler.is_nil() {
+        None
+    } else {
+        Some(handler)
+    })
 }
 
 /// Take the `dbus-message-internal` handler registered for a reply serial.

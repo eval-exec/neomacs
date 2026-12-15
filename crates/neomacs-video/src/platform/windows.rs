@@ -368,7 +368,6 @@ impl WindowsDecoder {
 }
 
 impl WindowsDecoderResources {
-
     fn create_engine(
         &self,
         notify: &IMFMediaEngineNotify,
@@ -914,12 +913,15 @@ impl DecoderBackend for WindowsDecoder {
     }
 
     fn begin_measurement_epoch(&mut self) {
-        self.scoped.resources.pending.retain(|event| {
-            event
-                .measurement_epoch_disposition()
-                .retains_event()
-        });
-        self.scoped.resources.capture.surfaces.begin_measurement_epoch();
+        self.scoped
+            .resources
+            .pending
+            .retain(|event| event.measurement_epoch_disposition().retains_event());
+        self.scoped
+            .resources
+            .capture
+            .surfaces
+            .begin_measurement_epoch();
     }
 }
 
@@ -1436,12 +1438,11 @@ impl ProductionPlatform for WindowsPlatform {
             policy,
             VideoCompositorImport::GpuBlit,
         )?;
-        let decoder = WindowsDecoder::new(gpu.clone(), wake).map_err(|message| {
-            VideoInitError::Backend {
+        let decoder =
+            WindowsDecoder::new(gpu.clone(), wake).map_err(|message| VideoInitError::Backend {
                 backend: VideoDecodeBackend::MediaFoundation,
                 message,
-            }
-        })?;
+            })?;
         let importer = WindowsImporter::new(gpu);
         Ok((decoder, importer))
     }
@@ -1450,4 +1451,3 @@ impl ProductionPlatform for WindowsPlatform {
 #[cfg(test)]
 #[path = "windows/tests/windows_test.rs"]
 mod tests;
-

@@ -38,10 +38,6 @@ struct ValidationLog {
 }
 
 impl ValidationLog {
-
-
-
-
     fn record(&self, severity: vk::DebugUtilsMessageSeverityFlagsEXT, message: String) {
         // No Vulkan calls while holding this lock; callbacks may arrive on
         // arbitrary threads. Recover poisoning so FFI never unwinds here.
