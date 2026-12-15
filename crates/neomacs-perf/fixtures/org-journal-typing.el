@@ -46,7 +46,8 @@
                command neomacs-perf-typing--gate-response)))))
 
 (defun neomacs-perf-typing--cpu-us ()
-  (car (current-cpu-time)))
+  (let ((cpu (current-cpu-time)))
+    (round (* (car cpu) (/ 1000000.0 (cdr cpu))))))
 
 (defun neomacs-perf-typing--time (function)
   (let ((started (neomacs-perf-typing--cpu-us)))
@@ -117,7 +118,7 @@
 (defun neomacs-perf-typing--wait-for-gutter ()
   "Wait until git-gutter has populated one overlay per journal line."
   (let* ((lines (max 1 (count-lines (point-min) (point-max))))
-         (target (max 1 (1- lines)))
+         (target lines)
          (deadline (+ (float-time) 60.0))
          (stable 0)
          (last -1)
@@ -329,24 +330,29 @@
                   (redisplay t)
                   (neomacs-perf-typing--sampling-command "enable")
                   (unwind-protect
-                      (let ((started-wall (float-time))
-                            (started-cpu (neomacs-perf-typing--cpu-us)))
-                        (dotimes (_ iterations)
-                          (let ((key-wall (float-time)))
-                            (let ((last-command-event ?i))
-                              (call-interactively #'self-insert-command))
-                            (redisplay t)
-                            (push (max 1 (round (* 1000000
-                                                  (- (float-time) key-wall))))
-                                  latency-samples)))
-                        (setq latency-samples (nreverse latency-samples)
-                              elapsed-us (max 1 (- (neomacs-perf-typing--cpu-us)
-                                                   started-cpu))
-                              elapsed-wall-us
-                              (max 1 (round (* 1000000
-                                               (- (float-time) started-wall))))
-                              operation-count (length latency-samples)))
+                      (dotimes (_ iterations)
+                        (let ((key-wall (float-time))
+                              (key-cpu (neomacs-perf-typing--cpu-us)))
+                          (let ((last-command-event ?i))
+                            (call-interactively #'self-insert-command))
+                          (redisplay t)
+                          (let ((latency (max 1 (round (* 1000000
+                                                        (- (float-time) key-wall)))))
+                                (cpu (- (neomacs-perf-typing--cpu-us) key-cpu)))
+                            (push latency latency-samples)
+                            (setq elapsed-wall-us (+ elapsed-wall-us latency)
+                                  elapsed-us (+ elapsed-us (max 1 cpu)))))
+                        (setq overlay-count-min
+                              (min overlay-count-min
+                                   (neomacs-perf-typing--overlay-count))
+                              git-gutter-overlay-count-min
+                              (min git-gutter-overlay-count-min
+                                   (neomacs-perf-typing--git-gutter-overlay-count))))
                     (neomacs-perf-typing--sampling-command "disable"))
+                  (setq latency-samples (nreverse latency-samples)
+                        elapsed-us (max 1 elapsed-us)
+                        elapsed-wall-us (max 1 elapsed-wall-us)
+                        operation-count (length latency-samples))
                   (setq final-buffer-size (buffer-size)
                         overlay-count-min
                         (min overlay-count-min

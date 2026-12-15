@@ -794,7 +794,7 @@ pub(crate) fn validate_org_journal_open_result(
             true,
             result.buffer_multibyte,
         );
-        let minimum = result.journal_line_count.saturating_sub(1).max(1);
+        let minimum = result.journal_line_count.max(1);
         if result.git_gutter_overlay_count_min < minimum {
             mismatches.push(CorrectnessMismatch {
                 invariant: "git-gutter-overlay-count".to_string(),
