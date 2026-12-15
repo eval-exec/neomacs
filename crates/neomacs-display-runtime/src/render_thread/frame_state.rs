@@ -1,6 +1,6 @@
 use super::{FpsCounter, RenderApp};
 use crate::core::face::Face;
-use crate::core::frame_glyphs::{DisplaySlotId, FrameGlyph, WindowCursor};
+use crate::core::frame_glyphs::{DisplaySlotId, FrameGlyph, FrameGlyphBuffer};
 use crate::core::types::FaceId;
 use neomacs_display_protocol::FrameFaceMap;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -473,11 +473,11 @@ impl RenderApp {
 
 impl RenderApp {
     pub(super) fn apply_extra_spacing(
-        glyphs: &mut [FrameGlyph],
-        cursors: &mut [WindowCursor],
+        frame: &mut FrameGlyphBuffer,
         line_spacing: f32,
         letter_spacing: f32,
     ) {
+        let glyphs = &mut frame.glyphs;
         let mut last_y: f32 = f32::NEG_INFINITY;
         let mut row_index: i32 = -1;
         let mut char_in_row: i32 = 0;
@@ -633,12 +633,13 @@ impl RenderApp {
 
         // The active (selected window's) cursor is now in this list, so the
         // single loop adjusts it alongside the decorative cursors.
-        for cursor in cursors.iter_mut() {
+        for cursor in &mut frame.window_cursors {
             if let Some((x, y)) = slot_positions.get(&cursor.slot_id).copied() {
                 cursor.x = x;
                 cursor.y = y;
             }
         }
+        frame.refresh_cursor_placement_rects();
     }
 }
 

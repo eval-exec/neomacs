@@ -678,8 +678,8 @@ fn cursor_geometry_ignores_line_end_fill_glyphs() {
     buf.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, None);
     buf.add_char('a', 8.0, 10.0, 8.0, 33.0, 26.0, false); // content: right edge 16
     buf.add_char('|', 80.0, 10.0, 8.0, 33.0, 26.0, false);
-    if let FrameGlyph::Char { cursor_role, .. } = &mut buf.glyphs[1] {
-        *cursor_role = GlyphCursorRole::LineEnd;
+    if let FrameGlyph::Char { glyph_role, .. } = &mut buf.glyphs[1] {
+        *glyph_role = GlyphRole::Decoration(DecorationKind::LineEndFill);
     }
     let content = buf.glyphs[0].slot_id().expect("content slot");
     let line_end = buf.glyphs[1].slot_id().expect("line-end slot");
@@ -710,6 +710,79 @@ fn cursor_geometry_ignores_line_end_fill_glyphs() {
     assert_eq!(
         after_x, 16.0,
         "a slot past line-end fill still measures only source content"
+    );
+}
+
+#[test]
+fn refreshing_cursor_placement_tracks_runtime_geometry_transform() {
+    use crate::glyph_matrix::{
+        CursorDisplayCol, CursorOutputCol, Glyph, GlyphArea, GlyphProvenance, GlyphRow, RowIndex,
+        RowSlotPlan, VisualCol,
+    };
+
+    let mut buf = FrameGlyphBuffer::new();
+    buf.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, None);
+    buf.add_char('a', 8.0, 0.0, 8.0, 16.0, 12.0, false);
+    let slot = buf.glyphs[0].slot_id().expect("char slot");
+
+    let mut row = GlyphRow::new(GlyphRowRole::Text);
+    row.start_col = slot.col;
+    row.glyphs[GlyphArea::Text.index()].push(Glyph::char_with_provenance(
+        'a',
+        FaceId::new(0),
+        GlyphProvenance::buffer(0),
+    ));
+    let plan = RowSlotPlan::try_new(&row, slot.window_id, RowIndex::new(slot.row)).unwrap();
+    let cell = plan
+        .content_cell_at_col(VisualCol::new(slot.col))
+        .expect("content cell");
+    let placement = plan
+        .place_cursor(
+            0,
+            plan.content_anchor(cell),
+            CursorOutputCol::new(slot.col),
+            CursorDisplayCol::new(slot.col),
+            Rect::new(8.0, 0.0, 8.0, 16.0),
+            12.0,
+        )
+        .expect("valid initial placement");
+    buf.set_phys_cursor_with_placement(
+        PhysCursor {
+            window_id: slot.window_id,
+            charpos: 0,
+            row: slot.row as usize,
+            col: slot.col,
+            slot_id: slot,
+            x: 8.0,
+            y: 0.0,
+            width: 8.0,
+            height: 16.0,
+            ascent: 12.0,
+            style: CursorStyle::FilledBox,
+            color: Color::WHITE,
+            cursor_fg: Color::BLACK,
+        },
+        placement,
+    );
+    let active = buf.active_cursor().expect("active cursor").clone();
+    assert_eq!(buf.resolved_cursor_rect(&active), (8.0, 0.0, 8.0, 16.0));
+
+    // Simulate a post-materialization transform (e.g. extra letter spacing)
+    // moving the glyph and the cursor's fallback fields together.
+    if let FrameGlyph::Char { x, .. } = &mut buf.glyphs[0] {
+        *x += 1.0;
+    }
+    for cursor in &mut buf.window_cursors {
+        cursor.x += 1.0;
+    }
+    buf.refresh_cursor_placement_rects();
+
+    let active = buf.active_cursor().expect("active cursor");
+    assert_eq!(buf.resolved_cursor_rect(active), (9.0, 0.0, 8.0, 16.0));
+    assert_eq!(
+        buf.cursor_placement().expect("placement").rect().x,
+        9.0,
+        "validated placement geometry follows runtime transform"
     );
 }
 

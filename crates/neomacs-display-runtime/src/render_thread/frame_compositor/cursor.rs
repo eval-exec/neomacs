@@ -238,5 +238,6 @@ impl GuiFrameRenderState {
             cursor.width = *width;
             cursor.height = *height;
         }
+        frame.refresh_cursor_placement_rects();
     }
 }

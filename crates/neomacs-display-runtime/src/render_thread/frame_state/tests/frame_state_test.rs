@@ -244,7 +244,7 @@ fn apply_extra_spacing_remaps_cursor_by_slot_id() {
         cursor_fg: Color::BLACK,
     });
 
-    RenderApp::apply_extra_spacing(&mut frame.glyphs, &mut frame.window_cursors, 0.0, 1.0);
+    RenderApp::apply_extra_spacing(&mut frame, 0.0, 1.0);
 
     match &frame.glyphs[1] {
         FrameGlyph::Char { x, .. } => assert_eq!(*x, 9.0),

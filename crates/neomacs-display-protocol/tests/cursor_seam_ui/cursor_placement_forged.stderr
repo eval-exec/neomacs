@@ -1,0 +1,5 @@
+error[E0616]: field `rect` of struct `CursorPlacement` is private
+ --> tests/cursor_seam_ui/cursor_placement_forged.rs:4:15
+  |
+4 |     placement.rect.width = 999.0;
+  |               ^^^^ private field

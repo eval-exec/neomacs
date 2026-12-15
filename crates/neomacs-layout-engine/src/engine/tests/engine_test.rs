@@ -10727,6 +10727,16 @@ fn empty_line_cursor_ignores_fill_column_indicator_fill() {
         fallback,
         "a materialized line-end fill slot must not anchor cursor geometry"
     );
+    let placement = materialized
+        .cursor_placement()
+        .expect("active cursor materializes a validated layout placement");
+    assert_eq!(placement.row().get(), 1);
+    assert!(placement.anchor().is_boundary());
+    let rect = placement.rect();
+    assert_eq!(
+        (rect.x, rect.y, rect.width, rect.height),
+        (active.x, active.y, active.width, active.height)
+    );
 }
 
 #[test]

@@ -3328,15 +3328,10 @@ impl GuiFrameWindowManager {
     ) -> Option<CursorTarget> {
         frame.active_cursor().map(|cursor| {
             // Slide toward the exact rect the static cursor is drawn at -- the
-            // shared cursor_draw_rect -- not the grid-approximate cursor
+            // validated layout placement -- not the grid-approximate cursor
             // geometry. Under scaled fonts the two diverge and the animated box
             // would strand itself as a second cursor.
-            let (x, y, width, height) = frame.cursor_draw_rect(
-                cursor.slot_id,
-                cursor.style,
-                cursor.ascent,
-                (cursor.x, cursor.y, cursor.width, cursor.height),
-            );
+            let (x, y, width, height) = frame.resolved_cursor_rect(cursor);
             CursorTarget {
                 window_id: cursor.window_id.get(),
                 x,

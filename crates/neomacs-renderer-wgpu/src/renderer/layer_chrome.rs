@@ -183,9 +183,9 @@ impl WgpuRenderer {
         }
 
         // One entry per window (selected window's entry is `active`); every
-        // cursor draws through the shared cursor_draw_rect, so a non-selected
-        // window's box lands on its glyph cell just like the selected one,
-        // under line numbers or scaled fonts.
+        // cursor draws through the shared resolved cursor placement, so a
+        // non-selected window's box lands on its glyph cell just like the
+        // selected one, under line numbers or scaled fonts.
         for cursor in &frame_glyphs.window_cursors {
             let cursor_effects = frame_glyphs
                 .effective_window_cursor_effects(cursor.window_id, &self.effects)
@@ -194,12 +194,7 @@ impl WgpuRenderer {
                 Self::cursor_text_body_clip(frame_glyphs, cursor.clip_window_id(), 0.0, 0.0);
             self.emit_cursor_visual(
                 cursor.window_id,
-                frame_glyphs.cursor_draw_rect(
-                    cursor.slot_id,
-                    cursor.style,
-                    cursor.ascent,
-                    (cursor.x, cursor.y, cursor.width, cursor.height),
-                ),
+                frame_glyphs.resolved_cursor_rect(cursor),
                 clip_rect,
                 cursor.slot_id,
                 cursor.style,

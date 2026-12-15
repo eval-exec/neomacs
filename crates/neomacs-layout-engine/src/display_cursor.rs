@@ -11,7 +11,10 @@ use crate::window_output::{
     publish_text_window_cursor, publish_text_window_decorative_cursor,
 };
 use neomacs_display_protocol::frame_glyphs::{CursorStyle, DisplaySlotId};
-use neomacs_display_protocol::glyph_matrix::{Glyph, GlyphArea, GlyphProvenance, GlyphRow};
+use neomacs_display_protocol::glyph_matrix::{
+    CursorAnchor, CursorDisplayCol, CursorOutputCol, Glyph, GlyphArea, GlyphProvenance, GlyphRow,
+    RowIndex, RowSlotPlan, VisualCol,
+};
 use neomacs_display_protocol::types::{Color, DisplayWindowId, Rect};
 use neovm_core::buffer::CharPos0;
 use neovm_core::emacs_core::Value;
@@ -411,6 +414,7 @@ pub(crate) struct ResolvedCursorCoordinatePair {
     row: u32,
     output_col: CursorOutputCol,
     display_col: CursorDisplayCol,
+    anchor: Option<CursorAnchor>,
 }
 
 /// Coherent cursor placement after a late row decoration changed the
@@ -452,8 +456,9 @@ impl ResolvedCursorCoordinatePair {
         Self {
             window_id: slot.window_id,
             row: slot.row,
-            output_col: CursorOutputCol(slot.col),
-            display_col: CursorDisplayCol(slot.col),
+            output_col: CursorOutputCol::new(slot.col),
+            display_col: CursorDisplayCol::new(slot.col),
+            anchor: None,
         }
     }
 
@@ -461,32 +466,41 @@ impl ResolvedCursorCoordinatePair {
         (output.window_id == display.window_id && output.row == display.row).then_some(Self {
             window_id: output.window_id,
             row: output.row,
-            output_col: CursorOutputCol(output.col),
-            display_col: CursorDisplayCol(display.col),
+            output_col: CursorOutputCol::new(output.col),
+            display_col: CursorDisplayCol::new(display.col),
+            anchor: None,
         })
     }
 
     pub(crate) const fn output_col(self) -> u16 {
-        self.output_col.0
+        self.output_col.get()
     }
 
     pub(crate) const fn display_col(self) -> u16 {
-        self.display_col.0
+        self.display_col.get()
     }
 
     pub(crate) const fn output_slot_id(self) -> DisplaySlotId {
         DisplaySlotId {
             window_id: self.window_id,
             row: self.row,
-            col: self.output_col.0,
+            col: self.output_col.get(),
         }
     }
 
-    pub(crate) const fn display_slot_id(self) -> DisplaySlotId {
+    pub(crate) fn display_slot_id(self) -> DisplaySlotId {
+        if let Some(cell) = self.anchor.and_then(CursorAnchor::content_cell) {
+            debug_assert_eq!(
+                cell.col().get(),
+                self.display_col.get(),
+                "content anchor must name the resolved display column"
+            );
+            return cell.slot_id();
+        }
         DisplaySlotId {
             window_id: self.window_id,
             row: self.row,
-            col: self.display_col.0,
+            col: self.display_col.get(),
         }
     }
 
@@ -495,18 +509,10 @@ impl ResolvedCursorCoordinatePair {
         cursor: &mut neomacs_display_protocol::frame_glyphs::PhysCursor,
     ) {
         cursor.row = self.row as usize;
-        cursor.col = self.display_col.0;
+        cursor.col = self.display_col.get();
         cursor.slot_id = self.display_slot_id();
     }
 }
-
-/// GNU's live row-output column, excluding structural display-only prefixes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct CursorOutputCol(u16);
-
-/// Renderer-facing column in the fully materialized glyph row.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct CursorDisplayCol(u16);
 
 impl ResolvedCursorSlot {
     /// Return only an exact selected glyph, never a row-end or visibility approximation.
@@ -526,6 +532,26 @@ impl ResolvedCursorSlot {
             Self::HorizontallyClipped(col)
             | Self::FollowingVisibleGlyph(col)
             | Self::RowEnd(col) => col,
+        }
+    }
+
+    fn anchor(self, plan: &RowSlotPlan<'_>) -> Option<CursorAnchor> {
+        match self {
+            Self::BufferGlyph { text_glyph, .. } | Self::ReplacementString { text_glyph, .. } => {
+                plan.content_cell_for(GlyphArea::Text, text_glyph)
+                    .map(|cell| plan.content_anchor(cell))
+            }
+            Self::HorizontallyClipped(col) => {
+                Some(plan.horizontally_clipped_anchor(VisualCol::new(col)))
+            }
+            Self::FollowingVisibleGlyph(col) => {
+                let col = VisualCol::new(col);
+                Some(match plan.content_cell_at_col(col) {
+                    Some(cell) => plan.content_anchor(cell),
+                    None => plan.boundary_anchor(col),
+                })
+            }
+            Self::RowEnd(col) => Some(plan.boundary_anchor(VisualCol::new(col))),
         }
     }
 }
@@ -578,44 +604,27 @@ impl CursorVisualColumnResolutionRequest {
         }
         let rows = context.rows?;
         let row = rows.row(self.row)?;
-        Self::resolve_row_slot(row, self.charpos)
+        let row_index = RowIndex::from_usize(self.row)?;
+        Self::resolve_row_slot(
+            row,
+            self.charpos,
+            DisplayWindowId::new(self.window_id),
+            row_index,
+        )
     }
 
     /// Select the materialized slot and source glyph together, before inspecting
     /// its measurements. Bidi strings can share coverage but not cursor identity.
-    fn resolve_row_slot(row: &GlyphRow, point: usize) -> Option<ResolvedCursorSlot> {
-        let mut col_acc: u16 = 0;
-        for glyph in &row.glyphs[GlyphArea::LeftMargin.index()] {
-            if glyph.padding {
-                continue;
-            }
-            col_acc = col_acc.saturating_add(glyph.materialized_slot_span());
-        }
-
-        // Trim the trailing redisplay-owned LINE-END suffix from the Text
-        // area. GNU set_cursor_from_row advances over leading redisplay
-        // glyphs (such as a line-number prefix), then walks `end` backwards
-        // while the glyph's object is nil and charpos <= 0
-        // (src/xdisp.c:18665-18670, Emacs 31.1). Every LineEnd provenance is
-        // redisplay-owned (append_space_for_newline, `:extend` fill, and the
-        // fill-column-indicator gap/indicator/tail), regardless of glyph shape
-        // or face. Source glyphs keep Buffer provenance even when highlighted
-        // by trailing-whitespace, and padding spans no slot, so skip trailing
-        // padding while trimming the suffix.
+    fn resolve_row_slot(
+        row: &GlyphRow,
+        point: usize,
+        window_id: DisplayWindowId,
+        row_index: RowIndex,
+    ) -> Option<ResolvedCursorSlot> {
+        let plan = RowSlotPlan::try_new(row, window_id, row_index).ok()?;
         let text_glyphs = &row.glyphs[GlyphArea::Text.index()];
-        let mut text_end = text_glyphs.len();
-        while text_end > 0 {
-            if text_glyphs[text_end - 1].padding {
-                text_end -= 1;
-            } else if matches!(
-                text_glyphs[text_end - 1].provenance,
-                GlyphProvenance::LineEnd
-            ) {
-                text_end -= 1;
-            } else {
-                break;
-            }
-        }
+        let text_end = plan.text_cursor_end();
+        let mut col_acc = plan.text_start_col().get();
 
         enum NearestAfterCandidate {
             Buffer {
@@ -644,10 +653,13 @@ impl CursorVisualColumnResolutionRequest {
         let mut replacement_candidate: Option<(usize, u16, usize)> = None;
         let text_start_col = col_acc;
         let mut has_buffer_before_point = false;
-        for (text_glyph, glyph) in text_glyphs[..text_end].iter().enumerate() {
-            if glyph.padding {
-                continue;
+        for cell in plan.text_cells() {
+            let text_glyph = cell.glyph_index();
+            if text_glyph >= text_end {
+                break;
             }
+            let glyph = cell.glyph();
+            col_acc = cell.render_cell().col().get();
             match glyph.provenance {
                 GlyphProvenance::Buffer { charpos } => {
                     has_buffer_before_point |= charpos < point;
@@ -734,7 +746,11 @@ impl CursorVisualColumnResolutionRequest {
                 | GlyphProvenance::LeftTruncation
                 | GlyphProvenance::EmptyLineNewline { .. } => {}
             }
-            col_acc = col_acc.saturating_add(glyph.materialized_slot_span());
+            col_acc = cell
+                .render_cell()
+                .col()
+                .get()
+                .saturating_add(cell.span().get());
         }
         // No glyph carries point's charpos. Point is either before the first
         // visible glyph (a hidden prefix -- use the first following glyph's
@@ -762,6 +778,13 @@ impl CursorVisualColumnResolutionRequest {
                 }
             }
         } else if row.ends_in_ellipsis && !row.ends_at_zv {
+            // Resolve per-glyph spans once for these backward/forward scans
+            // instead of rescanning the row plan from the start per glyph.
+            let mut slot_spans = vec![0_u16; text_glyphs.len()];
+            for cell in plan.text_cells() {
+                slot_spans[cell.glyph_index()] = cell.span().get();
+            }
+            let slot_span = |glyph_index: usize| -> u16 { slot_spans[glyph_index] };
             // GNU `set_cursor_from_row` (`src/xdisp.c:18905-18931`): on a
             // non-ZV row that ends inside an ellipsis, scan back over the
             // ellipsis run from the logical row end so the cursor lands on the
@@ -781,7 +804,7 @@ impl CursorVisualColumnResolutionRequest {
                     if matches!(glyph.provenance, GlyphProvenance::Buffer { .. }) {
                         break;
                     }
-                    scan_col = scan_col.saturating_sub(glyph.materialized_slot_span());
+                    scan_col = scan_col.saturating_sub(slot_span(scan_end - 1));
                     scan_end -= 1;
                 }
                 if scan_end > 0
@@ -799,7 +822,7 @@ impl CursorVisualColumnResolutionRequest {
                             glyph.provenance,
                             GlyphProvenance::Buffer { charpos } if charpos == ellipsis_pos
                         ) {
-                            scan_col = scan_col.saturating_sub(glyph.materialized_slot_span());
+                            scan_col = scan_col.saturating_sub(slot_span(scan_end - 1));
                             scan_end -= 1;
                         } else {
                             break;
@@ -824,7 +847,7 @@ impl CursorVisualColumnResolutionRequest {
                     if matches!(glyph.provenance, GlyphProvenance::Buffer { .. }) {
                         break;
                     }
-                    scan_col = scan_col.saturating_add(glyph.materialized_slot_span());
+                    scan_col = scan_col.saturating_add(slot_span(scan_idx));
                     scan_idx += 1;
                 }
                 let mut target_col = scan_col;
@@ -844,7 +867,7 @@ impl CursorVisualColumnResolutionRequest {
                             GlyphProvenance::Buffer { charpos } if charpos == ellipsis_pos
                         ) {
                             target_col = scan_col;
-                            scan_col = scan_col.saturating_add(glyph.materialized_slot_span());
+                            scan_col = scan_col.saturating_add(slot_span(scan_idx));
                             scan_idx += 1;
                         } else {
                             break;
@@ -861,7 +884,7 @@ impl CursorVisualColumnResolutionRequest {
     /// Return the exact covering point glyph selected for cursor placement.
     /// Hidden-text/row-end approximations have no covering glyph to substitute.
     pub(crate) fn point_glyph(row: &GlyphRow, point: usize) -> Option<&Glyph> {
-        Self::resolve_row_slot(row, point)?.glyph(row)
+        Self::resolve_row_slot(row, point, DisplayWindowId::new(0), RowIndex::new(0))?.glyph(row)
     }
 
     /// Row-relative top, height and ascent for a cursor that follows the point glyph.
@@ -874,7 +897,7 @@ impl CursorVisualColumnResolutionRequest {
         use neomacs_display_protocol::glyph_matrix::GlyphType;
 
         let slot @ ResolvedCursorSlot::BufferGlyph { col, .. } =
-            Self::resolve_row_slot(row, point)?
+            Self::resolve_row_slot(row, point, DisplayWindowId::new(0), RowIndex::new(0))?
         else {
             return None;
         };
@@ -929,23 +952,23 @@ impl CursorVisualColumnResolutionRequest {
         display_slot: ResolvedCursorSlot,
     ) -> Option<ResolvedCursorCoordinatePair> {
         let row = context.rows?.row(self.row)?;
-        let left_margin_cols = row.glyphs[GlyphArea::LeftMargin.index()]
-            .iter()
-            .filter(|glyph| !glyph.padding)
-            .fold(0_u16, |cols, glyph| {
-                cols.saturating_add(glyph.materialized_slot_span())
-            });
+        let row_index = RowIndex::from_usize(self.row)?;
+        let plan =
+            RowSlotPlan::try_new(row, DisplayWindowId::new(self.window_id), row_index).ok()?;
+        let left_margin_cols = plan.left_margin_cols().get();
         // `output_col` is the column within `TEXT_AREA` (GNU `it.hpos`), so it
         // excludes `LeftMargin` while keeping `TEXT_AREA` prefixes such as
         // `display-line-numbers` (`maybe_produce_line_number`,
         // `src/xdisp.c:25717-25730`) and `DisplayPointSnapshot::col` aligned.
         let output_col = display_slot.col().saturating_sub(left_margin_cols);
         let row = u32::try_from(self.row).ok()?;
+        let anchor = display_slot.anchor(&plan)?;
         Some(ResolvedCursorCoordinatePair {
             window_id: DisplayWindowId::new(self.window_id),
             row,
-            output_col: CursorOutputCol(output_col),
-            display_col: CursorDisplayCol(display_slot.col()),
+            output_col: CursorOutputCol::new(output_col),
+            display_col: CursorDisplayCol::new(display_slot.col()),
+            anchor: Some(anchor),
         })
     }
 
@@ -966,12 +989,10 @@ impl CursorVisualColumnResolutionRequest {
             measured_logical_cursor_dimensions(glyph.pixel_width, glyph.pixel_height)
         });
         let target_col = coordinates.display_col();
-        let left_margin_cols = row.glyphs[GlyphArea::LeftMargin.index()]
-            .iter()
-            .filter(|glyph| !glyph.padding)
-            .fold(row.start_col, |col, glyph| {
-                col.saturating_add(glyph.materialized_slot_span())
-            });
+        let row_index = RowIndex::from_usize(self.row)?;
+        let plan =
+            RowSlotPlan::try_new(row, DisplayWindowId::new(self.window_id), row_index).ok()?;
+        let left_margin_cols = plan.text_start_col().get();
         if target_col < left_margin_cols {
             return None;
         }
