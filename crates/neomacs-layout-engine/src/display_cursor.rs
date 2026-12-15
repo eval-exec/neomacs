@@ -593,47 +593,28 @@ impl CursorVisualColumnResolutionRequest {
         }
 
         // Trim the trailing redisplay-owned LINE-END suffix from the Text
-        // area. GNU set_cursor_from_row walks `end` backwards while object is
-        // nil and charpos <= 0 (xdisp.c), but first advances over leading
-        // redisplay glyphs such as a line-number prefix. Typed provenance lets
-        // us identify exactly the two line-end products we emit:
-        //
-        // 1. the same-face `:extend` suffix ending in a stretch glyph;
-        // 2. append_space_for_newline's one terminal space.  Its typed
-        //    LineEnd provenance distinguishes it from a blank EOB gutter row;
-        //    a bare-newline row has an empty source range, so row range length
-        //    cannot make that distinction.
+        // area. GNU set_cursor_from_row advances over leading redisplay
+        // glyphs (such as a line-number prefix), then walks `end` backwards
+        // while the glyph's object is nil and charpos <= 0
+        // (src/xdisp.c:18665-18670, Emacs 31.1). Every LineEnd provenance is
+        // redisplay-owned (append_space_for_newline, `:extend` fill, and the
+        // fill-column-indicator gap/indicator/tail), regardless of glyph shape
+        // or face. Source glyphs keep Buffer provenance even when highlighted
+        // by trailing-whitespace, and padding spans no slot, so skip trailing
+        // padding while trimming the suffix.
         let text_glyphs = &row.glyphs[GlyphArea::Text.index()];
         let mut text_end = text_glyphs.len();
-        if let Some(fill) = text_glyphs.last()
-            && matches!(fill.provenance, GlyphProvenance::LineEnd)
-            && matches!(
-                fill.glyph_type,
-                neomacs_display_protocol::glyph_matrix::GlyphType::Stretch { .. }
-            )
-        {
-            let fill_face = fill.face_id;
-            while text_end > 0
-                && matches!(
-                    text_glyphs[text_end - 1].provenance,
-                    GlyphProvenance::LineEnd
-                )
-                && text_glyphs[text_end - 1].face_id == fill_face
-            {
+        while text_end > 0 {
+            if text_glyphs[text_end - 1].padding {
                 text_end -= 1;
-            }
-        }
-        if text_end > 0
-            && matches!(
+            } else if matches!(
                 text_glyphs[text_end - 1].provenance,
                 GlyphProvenance::LineEnd
-            )
-            && matches!(
-                text_glyphs[text_end - 1].glyph_type,
-                neomacs_display_protocol::glyph_matrix::GlyphType::Char { ch: ' ' }
-            )
-        {
-            text_end -= 1;
+            ) {
+                text_end -= 1;
+            } else {
+                break;
+            }
         }
 
         enum NearestAfterCandidate {

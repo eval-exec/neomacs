@@ -10677,6 +10677,59 @@ fn fill_column_indicator_shows_when_text_length_equals_the_column() {
 }
 
 #[test]
+fn empty_line_cursor_ignores_fill_column_indicator_fill() {
+    // Issue #1000: with display-fill-column-indicator-mode enabled, point on
+    // an empty line must render at column 0 (GNU Emacs 31.1 behavior), not at
+    // the fill-column guide. The guide's gap stretch and indicator character
+    // are redisplay-owned LineEnd glyphs; they must not advance the resolved
+    // cursor column or supply its fallback pen x.
+    let (mut eval, frame_id, buffer_id, _window_id) = incr_editing_frame("abc\n\ndef\n", 360, 180);
+    realize_test_gui_frame(&mut eval, frame_id);
+    {
+        let buffer = eval.buffer_manager_mut().get_mut(buffer_id).unwrap();
+        buffer.goto_emacs_byte_pos(EmacsBytePos::new(4));
+        buffer.set_buffer_local("display-fill-column-indicator", Value::T);
+        buffer.set_buffer_local("display-fill-column-indicator-character", Value::char('|'));
+        buffer.set_buffer_local("display-fill-column-indicator-column", Value::fixnum(8));
+    }
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+    engine.layout_frame_rust(&mut eval, frame_id);
+    let state = engine
+        .last_frame_display_state
+        .as_ref()
+        .expect("display state");
+    let cursor = state.phys_cursor.as_ref().expect("phys cursor");
+    let window = state
+        .window_matrices
+        .iter()
+        .find(|entry| entry.window_id == cursor.window_id)
+        .expect("cursor window matrix");
+    assert_eq!(cursor.row, 1, "point is on the empty second line");
+    assert_eq!(
+        cursor.col, 0,
+        "empty-line cursor must resolve to column 0, not the fill-column guide: {cursor:?}"
+    );
+    assert_eq!(
+        cursor.x, window.text_pixel_bounds.x,
+        "empty-line cursor must render at the text-area start: {cursor:?}"
+    );
+
+    let materialized = state.materialize();
+    let active = materialized.active_cursor().expect("active cursor");
+    assert_eq!(active.slot_id.col, 0);
+    assert_eq!(
+        active.x, cursor.x,
+        "materialized cursor must not snap to the fill-column guide"
+    );
+    let fallback = (123.0, 456.0, 7.0, 8.0);
+    assert_eq!(
+        materialized.cursor_cell_rect(cursor.slot_id, fallback),
+        fallback,
+        "a materialized line-end fill slot must not anchor cursor geometry"
+    );
+}
+
+#[test]
 fn fill_column_indicator_space_stipple_is_confined_to_its_cell() {
     assert_fill_column_indicator_stipple_padding("");
 }

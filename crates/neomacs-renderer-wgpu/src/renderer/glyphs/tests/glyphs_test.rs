@@ -415,6 +415,7 @@ fn mixed_image_text_mouse_face_uses_box_rect_adjacency() {
             row: 0,
             col: 1,
         },
+        cursor_role: Default::default(),
         bidi_level: 0,
         char: 'x',
         composed: None,
