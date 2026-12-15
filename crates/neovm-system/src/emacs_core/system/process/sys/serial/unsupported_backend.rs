@@ -20,8 +20,6 @@ use super::{
 };
 use crate::emacs_core::process::ProcessId;
 
-
-
 #[derive(Debug)]
 pub enum Attributes {}
 

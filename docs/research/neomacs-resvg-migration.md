@@ -39,7 +39,7 @@ below.
 The latest upstream release at the research date is
 [`resvg` 0.47.0](https://github.com/linebender/resvg/releases/tag/v0.47.0),
 released on 2026-02-10. It uses Rust edition 2024 and declares Rust 1.87 as its
-minimum version. Neomacs's Rust 1.96.1 toolchain satisfies that requirement.
+minimum version. Neomacs's Rust 1.100.1 toolchain satisfies that requirement.
 
 The default `resvg` features are `svgz`, `text`, `system-fonts`,
 `memmap-fonts`, and `raster-images`. Raster-image support covers the decoders

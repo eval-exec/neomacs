@@ -942,8 +942,8 @@ pub(crate) fn open_test_vulkan_foreign_device(
     let mut instance_desc = wgpu::InstanceDescriptor::new_without_display_handle();
     instance_desc.backends = wgpu::Backends::VULKAN;
     let instance = wgpu::Instance::new(instance_desc);
-    let adapter = block_on_test(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
-        .ok()?;
+    let adapter =
+        block_on_test(instance.request_adapter(&wgpu::RequestAdapterOptions::default())).ok()?;
     let descriptor = wgpu::DeviceDescriptor {
         label: Some(label),
         required_features: wgpu::Features::empty(),

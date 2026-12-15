@@ -315,11 +315,8 @@ impl MacDecoder {
                 let host_frequency = CVGetHostClockFrequency();
                 let target_host_time = CVGetCurrentHostTime() as f64 / host_frequency
                     + timing.time_until_presentation().as_secs_f64();
-                let item_time = unsafe {
-                    output
-                        .video_output
-                        .itemTimeForHostTime(target_host_time)
-                };
+                let item_time =
+                    unsafe { output.video_output.itemTimeForHostTime(target_host_time) };
                 if unsafe { output.video_output.hasNewPixelBufferForItemTime(item_time) } {
                     let mut display_time = item_time;
                     if let Some(pixel_buffer) = unsafe {
@@ -710,11 +707,8 @@ impl DecoderBackend for MacDecoder {
     }
 
     fn begin_measurement_epoch(&mut self) {
-        self.pending.retain(|event| {
-            event
-                .measurement_epoch_disposition()
-                .retains_event()
-        });
+        self.pending
+            .retain(|event| event.measurement_epoch_disposition().retains_event());
     }
 }
 
@@ -1377,4 +1371,3 @@ impl ProductionPlatform for MacPlatform {
 #[cfg(test)]
 #[path = "macos/tests/macos_test.rs"]
 mod tests;
-

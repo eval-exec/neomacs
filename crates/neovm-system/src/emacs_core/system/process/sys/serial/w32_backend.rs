@@ -25,8 +25,8 @@ use std::os::windows::io::{FromRawHandle, OwnedHandle};
 use polling::os::iocp::PollerIocpExt;
 
 use super::dcb_settings::{
-    SerialDcbSettings, apply_w32_read_defaults, pack_flags, set_w32_byte_size, set_w32_flow_control,
-    set_w32_parity, set_w32_speed, set_w32_stop_bits, unpack_flags,
+    SerialDcbSettings, apply_w32_read_defaults, pack_flags, set_w32_byte_size,
+    set_w32_flow_control, set_w32_parity, set_w32_speed, set_w32_stop_bits, unpack_flags,
 };
 use super::{
     SerialByteSize, SerialConfigureStep, SerialDeviceFailure, SerialFlowControl, SerialOpenFailure,
@@ -34,7 +34,7 @@ use super::{
 };
 use crate::emacs_core::process::ProcessId;
 use windows_sys::Win32::Devices::Communication::{
-    DCB, GetCommState, GetCommTimeouts, SetCommState, SetCommTimeouts, COMMTIMEOUTS,
+    COMMTIMEOUTS, DCB, GetCommState, GetCommTimeouts, SetCommState, SetCommTimeouts,
 };
 use windows_sys::Win32::Foundation::{GENERIC_READ, GENERIC_WRITE, INVALID_HANDLE_VALUE};
 use windows_sys::Win32::Storage::FileSystem::{CreateFileW, FILE_FLAG_OVERLAPPED, OPEN_EXISTING};
@@ -128,9 +128,8 @@ impl DeviceIo for Device {
         }
         let mut dcb: windows_sys::Win32::Devices::Communication::DCB =
             unsafe { std::mem::zeroed() };
-        dcb.DCBlength = std::mem::size_of::<
-            windows_sys::Win32::Devices::Communication::DCB,
-        >() as u32;
+        dcb.DCBlength =
+            std::mem::size_of::<windows_sys::Win32::Devices::Communication::DCB>() as u32;
         // SAFETY: `dcb` is a valid out-param of the right type.
         if unsafe { GetCommState(handle, &raw mut dcb) } == 0 {
             return Err(device_failure(SerialConfigureStep::GetCommState));

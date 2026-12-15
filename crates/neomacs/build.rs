@@ -78,7 +78,8 @@ fn emit_build_provenance() -> Result<(), Box<dyn std::error::Error>> {
     // Cargo's PROFILE variable deliberately collapses custom profiles to their
     // `dev`/`release` ancestor. The artifact directory retains custom profile
     // names, including Neomacs' release-pgo*, so recover the selected identity
-    // from OUT_DIR: <profile-dir>/build/<package-hash>/out. Cargo's built-in
+    // from OUT_DIR: <profile-dir>/build/<package-hash>/out (Cargo <= 1.99) or
+    // <profile-dir>/build/<package>/<hash>/out (newer Cargo). Cargo's built-in
     // dev/test and release/bench pairs share directories; xtask provides the
     // exact selection, while a direct Cargo invocation reports the honest
     // ambiguous class rather than guessing.

@@ -3,11 +3,7 @@ use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
-pub(super) fn query(
-    _path: &Path,
-    metadata: &fs::Metadata,
-    detail: IdentityDetail,
-) -> Ownership {
+pub(super) fn query(_path: &Path, metadata: &fs::Metadata, detail: IdentityDetail) -> Ownership {
     let uid = metadata.uid();
     let gid = metadata.gid();
     // `uid_to_name`/`gid_to_name` are the NSS lookups; skip them entirely when
