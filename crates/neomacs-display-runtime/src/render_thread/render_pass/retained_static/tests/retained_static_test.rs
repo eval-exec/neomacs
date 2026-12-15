@@ -295,6 +295,7 @@ fn filled_box_scene_frame(w: f32, h: f32, presentation: u64) -> FrameGlyphBuffer
         height: 18.0,
         bg: Color::rgb(0.20, 0.25, 0.35),
         face_id: neomacs_display_protocol::types::FaceId::new(0),
+        cursor_role: Default::default(),
         bidi_level: 0,
         box_vertical_edges: Default::default(),
     });

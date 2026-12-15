@@ -156,6 +156,26 @@ impl ScrollBarIdentity {
     }
 }
 
+/// Whether a materialized character/stretch glyph may anchor cursor geometry.
+///
+/// The grid layer carries full [`crate::glyph_matrix::GlyphProvenance`], but
+/// that includes row-local string tokens and cannot cross materialization.
+/// Materialized glyphs retain the one distinction cursor consumers need:
+/// source-backed content that can be the cursor cell, versus redisplay-owned
+/// line-end fill. GNU's `set_cursor_from_row` excludes the entire trailing
+/// nil-object, charpos <= 0 suffix (`src/xdisp.c:18665-18670`, Emacs 31.1),
+/// which includes appended newline spaces, `:extend` fills, and the
+/// fill-column-indicator gap / indicator character / tail.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum GlyphCursorRole {
+    /// Source-backed content or media occupying the slot.
+    #[default]
+    Content,
+    /// Redisplay-owned line-end fill: paintable with a unique slot, but never a
+    /// cursor anchor or preceding-pen reference.
+    LineEnd,
+}
+
 /// A single glyph to render
 #[derive(Debug, Clone, PartialEq)]
 pub enum FrameGlyph {
@@ -169,6 +189,9 @@ pub enum FrameGlyph {
         clip_rect: Option<Rect>,
         /// Stable identity of the covered display slot.
         slot_id: DisplaySlotId,
+        /// Whether this glyph is source content or redisplay-owned line-end
+        /// fill for cursor-placement purposes.
+        cursor_role: GlyphCursorRole,
         /// Bidirectional resolved level for this displayed glyph.
         ///
         /// 0 is the default LTR level; odd values indicate RTL runs.
@@ -218,6 +241,9 @@ pub enum FrameGlyph {
         clip_rect: Option<Rect>,
         /// Stable identity of the covered display slot.
         slot_id: DisplaySlotId,
+        /// Whether this glyph is source content or redisplay-owned line-end
+        /// fill for cursor-placement purposes.
+        cursor_role: GlyphCursorRole,
         /// Bidirectional resolved level for this displayed slot.
         ///
         /// 0 is the default LTR level; odd values indicate RTL runs.
@@ -426,6 +452,24 @@ impl FrameGlyph {
             | FrameGlyph::Xwidget { slot_id, .. }
             | FrameGlyph::Surface { slot_id, .. } => *slot_id,
             _ => None,
+        }
+    }
+
+    /// Whether this glyph may occupy or precede a cursor cell.
+    ///
+    /// Source-backed character/stretch glyphs and media glyphs anchor cursor
+    /// geometry. Redisplay-owned line-end fill has its own render slot but
+    /// must not define the cursor's slot or fallback pen x.
+    pub fn is_cursor_anchor(&self) -> bool {
+        match self {
+            FrameGlyph::Char { cursor_role, .. } | FrameGlyph::Stretch { cursor_role, .. } => {
+                matches!(cursor_role, GlyphCursorRole::Content)
+            }
+            FrameGlyph::Image { slot_id, .. }
+            | FrameGlyph::Video { slot_id, .. }
+            | FrameGlyph::Xwidget { slot_id, .. }
+            | FrameGlyph::Surface { slot_id, .. } => slot_id.is_some(),
+            _ => false,
         }
     }
 
@@ -1997,6 +2041,7 @@ impl FrameGlyphBuffer {
             row_role: self.current_row_role,
             clip_rect: self.current_clip_rect,
             slot_id: self.current_slot_id(x, y),
+            cursor_role: GlyphCursorRole::Content,
             bidi_level: 0,
             char,
             composed: None,
@@ -2029,6 +2074,7 @@ impl FrameGlyphBuffer {
             row_role: self.current_row_role,
             clip_rect: self.current_clip_rect,
             slot_id: self.current_slot_id(x, y),
+            cursor_role: GlyphCursorRole::Content,
             bidi_level: 0,
             char: base_char,
             composed: Some(text.into()),
@@ -2094,6 +2140,7 @@ impl FrameGlyphBuffer {
             row_role: self.current_row_role,
             clip_rect: self.current_clip_rect,
             slot_id: self.current_slot_id(x, y),
+            cursor_role: GlyphCursorRole::Content,
             bidi_level: 0,
             x,
             y,
@@ -2371,6 +2418,14 @@ impl FrameGlyphBuffer {
         self.transition_hints.push(hint);
     }
 
+    /// The renderable glyph occupying a cursor slot. Line-end fill glyphs keep
+    /// their slot and paint, but are not cursor anchors: GNU trims that whole
+    /// trailing suffix before locating the cursor glyph.
+    fn cursor_slot_glyph(&self, slot_id: DisplaySlotId) -> Option<&FrameGlyph> {
+        self.slot_glyph(slot_id)
+            .filter(|glyph| glyph.is_cursor_anchor())
+    }
+
     /// Set the authoritative physical cursor for the frame.
     pub fn set_phys_cursor(&mut self, mut cursor: PhysCursor) {
         if let Some(
@@ -2378,7 +2433,7 @@ impl FrameGlyphBuffer {
             | FrameGlyph::Video { .. }
             | FrameGlyph::Xwidget { .. }
             | FrameGlyph::Surface { .. },
-        ) = self.slot_glyph(cursor.slot_id)
+        ) = self.cursor_slot_glyph(cursor.slot_id)
         {
             cursor.style = CursorStyle::Hollow;
         }
@@ -2439,6 +2494,9 @@ impl FrameGlyphBuffer {
         self.glyphs
             .iter()
             .filter_map(|glyph| {
+                if !glyph.is_cursor_anchor() {
+                    return None;
+                }
                 let slot = glyph.slot_id()?;
                 if slot.window_id == slot_id.window_id
                     && slot.row == slot_id.row
@@ -2455,31 +2513,37 @@ impl FrameGlyphBuffer {
     }
 
     /// THE single source of truth for where a cursor is drawn: the pixel cell
-    /// rect `(x, y, width, height)` of the glyph occupying `slot_id`. When no
-    /// glyph occupies the slot (e.g. an empty line) the layout-supplied
-    /// `fallback` rect is returned. All cursor consumers -- the static draw, the
-    /// window-cursor draw, the slide-animation target, and effects -- resolve
-    /// their position through here so they cannot drift apart (the cursor's
-    /// grid-derived `PhysCursor`/`CursorItem` geometry is only an approximation
-    /// that diverges from the glyph under scaled fonts). Style- and bidi-aware
-    /// shaping (bar width, RTL alignment) is layered on top by the renderer.
+    /// rect `(x, y, width, height)` of the cursor-anchor glyph occupying
+    /// `slot_id`. Redisplay-owned line-end fill ([`GlyphCursorRole::LineEnd`])
+    /// is ignored even when it occupies the slot. When no cursor-anchor glyph
+    /// occupies the slot (e.g. an empty line, or line-end fill only), the
+    /// layout-supplied `fallback` rect is returned. All cursor consumers -- the
+    /// static draw, the window-cursor draw, the slide-animation target, and
+    /// effects -- resolve their position through here so they cannot drift
+    /// apart (the cursor's grid-derived `PhysCursor`/`CursorItem` geometry is
+    /// only an approximation that diverges from the glyph under scaled fonts).
+    /// Style- and bidi-aware shaping (bar width, RTL alignment) is layered on
+    /// top by the renderer.
     pub fn cursor_cell_rect(
         &self,
         slot_id: DisplaySlotId,
         fallback: (f32, f32, f32, f32),
     ) -> (f32, f32, f32, f32) {
-        self.slot_glyph(slot_id)
+        self.cursor_slot_glyph(slot_id)
             .and_then(FrameGlyph::cell_rect)
             .unwrap_or(fallback)
     }
 
     /// The full pixel rect `(x, y, width, height)` at which a cursor on
-    /// `slot_id` with the given `style` is drawn. Resolves the glyph occupying
-    /// the slot (its cell `x`, and full rect for media glyphs), keeping the
-    /// layout's row `y`/`height`, applying the box/bar/stretch width policy, and
-    /// shifting bar/hollow cursors to the right edge on RTL glyphs. `fallback`
-    /// (the layout's grid-derived geometry) is used when no glyph occupies the
-    /// slot, e.g. an empty line.
+    /// `slot_id` with the given `style` is drawn. Resolves the cursor-anchor
+    /// glyph occupying the slot (its cell `x`, and full rect for media glyphs),
+    /// keeping the layout's row `y`/`height`, applying the box/bar/stretch
+    /// width policy, and shifting bar/hollow cursors to the right edge on RTL
+    /// glyphs. Redisplay-owned line-end fill ([`GlyphCursorRole::LineEnd`]) is
+    /// ignored even when it occupies the slot, so no fill glyph supplies
+    /// cursor geometry. `fallback` (the layout's grid-derived geometry) is used
+    /// when no cursor-anchor glyph occupies the slot, e.g. an empty line or a
+    /// cursor slot covered only by line-end fill.
     ///
     /// This is THE single cursor-placement computation: the static draw, the
     /// per-window cursors, and the slide-animation target all call it, so they
@@ -2499,7 +2563,7 @@ impl FrameGlyphBuffer {
         let mut width = fallback.2.max(1.0);
         let height = fallback.3.max(1.0);
 
-        if let Some(slot) = self.slot_glyph(slot_id) {
+        if let Some(slot) = self.cursor_slot_glyph(slot_id) {
             match slot {
                 FrameGlyph::Char {
                     x: slot_x,
@@ -2562,7 +2626,9 @@ impl FrameGlyphBuffer {
                 }
                 _ => {}
             }
-        } else if let Some(end_x) = self.row_pen_x_before(slot_id) {
+        } else if self.slot_glyph(slot_id).is_none()
+            && let Some(end_x) = self.row_pen_x_before(slot_id)
+        {
             // No glyph occupies the slot (a blank line or the end of a line).
             // Snap to the right edge of the nearest preceding glyph in the row
             // -- where the next glyph would start -- rather than the layout's
@@ -2576,7 +2642,7 @@ impl FrameGlyphBuffer {
         if matches!(
             style,
             CursorStyle::Bar(_) | CursorStyle::Hbar(_) | CursorStyle::Hollow
-        ) && let Some(slot) = self.slot_glyph(slot_id)
+        ) && let Some(slot) = self.cursor_slot_glyph(slot_id)
             && slot.bidi_level().is_some_and(|level| level & 1 != 0)
         {
             let slot_width = match slot {

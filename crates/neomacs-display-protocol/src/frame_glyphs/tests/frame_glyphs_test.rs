@@ -673,6 +673,47 @@ fn cursor_draw_rect_empty_slot_snaps_to_preceding_glyph_right_edge() {
 }
 
 #[test]
+fn cursor_geometry_ignores_line_end_fill_glyphs() {
+    let mut buf = FrameGlyphBuffer::new();
+    buf.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, None);
+    buf.add_char('a', 8.0, 10.0, 8.0, 33.0, 26.0, false); // content: right edge 16
+    buf.add_char('|', 80.0, 10.0, 8.0, 33.0, 26.0, false);
+    if let FrameGlyph::Char { cursor_role, .. } = &mut buf.glyphs[1] {
+        *cursor_role = GlyphCursorRole::LineEnd;
+    }
+    let content = buf.glyphs[0].slot_id().expect("content slot");
+    let line_end = buf.glyphs[1].slot_id().expect("line-end slot");
+    let fallback = (5.0, 11.0, 9.0, 33.0);
+
+    assert!(
+        buf.slot_glyph(line_end).is_some(),
+        "line-end fill remains renderable under its own slot"
+    );
+    assert_eq!(
+        buf.cursor_cell_rect(line_end, fallback),
+        fallback,
+        "line-end fill must not supply cursor cell geometry"
+    );
+    let (x, _, _, _) = buf.cursor_draw_rect(line_end, CursorStyle::FilledBox, 0.0, fallback);
+    assert_eq!(
+        x, fallback.0,
+        "layout fallback is preserved when line-end fill occupies the cursor slot"
+    );
+
+    let after_line_end = DisplaySlotId {
+        window_id: content.window_id,
+        row: content.row,
+        col: line_end.col + 1,
+    };
+    let (after_x, _, _, _) =
+        buf.cursor_draw_rect(after_line_end, CursorStyle::FilledBox, 0.0, fallback);
+    assert_eq!(
+        after_x, 16.0,
+        "a slot past line-end fill still measures only source content"
+    );
+}
+
+#[test]
 fn add_char_uses_current_face_attributes() {
     let mut buf = FrameGlyphBuffer::new();
     let fg = Color::rgb(1.0, 0.0, 0.0);

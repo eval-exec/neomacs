@@ -11,6 +11,7 @@ fn generated_char(face_id: FaceId, x: f32) -> FrameGlyph {
         row_role: GlyphRowRole::Text,
         clip_rect: None,
         slot_id: DisplaySlotId::from_pixels(window_id, Px(x), Px(0.0), Px(8.0), Px(16.0)),
+        cursor_role: Default::default(),
         bidi_level: 0,
         char: 'x',
         composed: None,
