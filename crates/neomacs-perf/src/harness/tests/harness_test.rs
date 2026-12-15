@@ -1388,6 +1388,7 @@ fn org_journal_typing_result_validates_modes_overlays_and_restoration() {
       "final_buffer_size": 1003,
       "restored_size": 1000,
       "buffer_restored": true,
+      "buffer_multibyte": true,
       "key_latency_samples_us": [10000, 12000, 8000],
       "error": null
     }"##;
@@ -1439,6 +1440,16 @@ fn typing_journal_generator_is_multibyte_and_deterministic() {
     assert!(first.len() > base.len());
     assert!(first.contains("记录"));
     assert!(!first.is_ascii());
+    let base_body_lines = base
+        .lines()
+        .filter(|line| !line.is_empty() && !line.starts_with('*'))
+        .count();
+    let marked_lines = first.lines().filter(|line| line.ends_with(" 记录")).count();
+    assert_eq!(
+        marked_lines, base_body_lines,
+        "every journal body line must carry the multibyte marker"
+    );
+    assert!(!base.contains("记录"));
 }
 
 #[test]

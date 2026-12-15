@@ -1023,7 +1023,7 @@ pub const fn scenario(id: ScenarioId) -> &'static ScenarioSpec {
                     ScenarioId::OrgJournalTyping,
                     "GUI self-insert typing latency in a revision-pinned org-journal buffer with per-line git-gutter overlays and Org/display modes",
                     GUI_DEFAULT,
-                    40,
+                    100,
                     MetricName::P99InputToRedisplayLatency,
                 )
             }

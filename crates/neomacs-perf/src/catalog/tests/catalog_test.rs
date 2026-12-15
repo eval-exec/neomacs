@@ -383,7 +383,14 @@ fn catalog_exposes_the_org_journal_typing_workload() {
     );
     assert_eq!(
         typing.default_iterations,
-        NonZeroU32::new(40).expect("non-zero default")
+        NonZeroU32::new(100).expect("non-zero default")
+    );
+    assert!(
+        !crate::suite::SuiteId::Standard
+            .scenarios()
+            .iter()
+            .any(|entry| entry.scenario == ScenarioId::OrgJournalTyping),
+        "org-journal-typing must stay out of the standard suite"
     );
     assert_eq!(
         typing.primary_metric,

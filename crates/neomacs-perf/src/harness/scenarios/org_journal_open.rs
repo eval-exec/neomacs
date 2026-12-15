@@ -81,11 +81,12 @@ pub(crate) fn prepare(
     }
     let startup = packages.write_startup_file(run_directory)?;
 
-    let (journal_directory, journal_input, external_journal) = prepare_org_journal_repository(
-        run_directory,
-        request.journal_file.as_deref(),
-        request.scenario == ScenarioId::OrgJournalTyping,
-    )?;
+    let (journal_directory, journal_input, external_journal, journal_date) =
+        prepare_org_journal_repository(
+            run_directory,
+            request.journal_file.as_deref(),
+            request.scenario == ScenarioId::OrgJournalTyping,
+        )?;
 
     let provenance = run_directory.join("input-provenance.json");
     let provenance_manifest = OrgJournalInputProvenanceManifest {
@@ -138,6 +139,7 @@ pub(crate) fn prepare(
         workload: PreparedWorkload::OrgJournalOpen {
             startup,
             journal_directory,
+            journal_date,
             external_journal,
             packages: Box::new(packages),
         },
@@ -187,6 +189,7 @@ fn prepare_org_journal_repository(
         PathBuf,
         JournalInputProvenance,
         Option<ExternalJournalInput>,
+        String,
     ),
     String,
 > {
@@ -198,6 +201,9 @@ fn prepare_org_journal_repository(
         )
     })?;
     let (year, day_of_year) = current_year_and_day_of_year();
+    let journal_day = days_from_civil(year, 1, 1) + i64::from(day_of_year.saturating_sub(1));
+    let (_, month, mday) = civil_from_days(journal_day);
+    let journal_date = format!("{year:04}-{month:02}-{mday:02}");
     let journal_name = format!("{year}.org");
     let journal_path = journal_directory.join(&journal_name);
     let (external, provenance) = match journal_file {
@@ -213,6 +219,20 @@ fn prepare_org_journal_repository(
                     journal_path.display()
                 )
             })?;
+            if multibyte_journal {
+                let copied = fs::read(&journal_path).map_err(|error| {
+                    format!(
+                        "failed to read copied journal input {}: {error}",
+                        journal_path.display()
+                    )
+                })?;
+                if copied.is_ascii() {
+                    return Err(format!(
+                        "org-journal-typing requires a multibyte --journal-file, but {} is ASCII-only",
+                        source.display()
+                    ));
+                }
+            }
             let sha256 = sha256_file(source)?;
             let size_bytes = fs::metadata(source)
                 .map_err(|error| {
@@ -292,7 +312,7 @@ fn prepare_org_journal_repository(
             ));
         }
     }
-    Ok((journal_directory, provenance, external))
+    Ok((journal_directory, provenance, external, journal_date))
 }
 
 /// The yearly org-journal file below the fixture directory, if one exists.
@@ -500,6 +520,7 @@ pub(crate) struct OrgJournalOpenResult {
     final_buffer_size: u64,
     restored_size: u64,
     buffer_restored: bool,
+    buffer_multibyte: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -550,6 +571,8 @@ struct OrgJournalOpenResultWire {
     restored_size: u64,
     #[serde(default)]
     buffer_restored: bool,
+    #[serde(default)]
+    buffer_multibyte: bool,
     #[serde(deserialize_with = "deserialize_optional_error", rename = "error")]
     error: Option<String>,
 }
@@ -591,6 +614,7 @@ impl TryFrom<OrgJournalOpenResultWire> for OrgJournalOpenResult {
             final_buffer_size: wire.final_buffer_size,
             restored_size: wire.restored_size,
             buffer_restored: wire.buffer_restored,
+            buffer_multibyte: wire.buffer_multibyte,
         })
     }
 }
@@ -712,6 +736,13 @@ pub(crate) fn validate_org_journal_open_result(
         require_positive_phase(&mut mismatches, name, value);
     }
     if request.scenario == ScenarioId::OrgJournalTyping {
+        if !matches!(request.frontend(), crate::Frontend::Gui { .. }) {
+            mismatches.push(CorrectnessMismatch {
+                invariant: "frontend".to_string(),
+                expected: "gui".to_string(),
+                actual: request.frontend().as_str().to_string(),
+            });
+        }
         require_positive_phase(&mut mismatches, "typing-phase-time", result.typing_phase_us);
         mismatch(
             &mut mismatches,
@@ -757,15 +788,19 @@ pub(crate) fn validate_org_journal_open_result(
             result.initial_buffer_size,
             result.restored_size,
         );
-        if synthetic {
-            let minimum = (result.journal_line_count / 2).max(1);
-            if result.git_gutter_overlay_count_min < minimum {
-                mismatches.push(CorrectnessMismatch {
-                    invariant: "git-gutter-overlay-count".to_string(),
-                    expected: format!("at least {minimum} per-line overlays"),
-                    actual: result.git_gutter_overlay_count_min.to_string(),
-                });
-            }
+        mismatch(
+            &mut mismatches,
+            "buffer-multibyte",
+            true,
+            result.buffer_multibyte,
+        );
+        let minimum = result.journal_line_count.saturating_sub(1).max(1);
+        if result.git_gutter_overlay_count_min < minimum {
+            mismatches.push(CorrectnessMismatch {
+                invariant: "git-gutter-overlay-count".to_string(),
+                expected: format!("at least {minimum} per-line overlays"),
+                actual: result.git_gutter_overlay_count_min.to_string(),
+            });
         }
     }
     mismatches

@@ -76,6 +76,7 @@
   (when (fboundp 'font-lock-mode) (font-lock-mode 1)))
 
 (defun neomacs-perf-typing--configure ()
+  (set-time-zone-rule "UTC0")
   (require 'org)
   (require 'org-journal)
   (require 'org-superstar)
@@ -106,10 +107,17 @@
   (when (fboundp 'tab-bar-mode) (tab-bar-mode 1))
   (global-git-gutter-mode 1))
 
+(defun neomacs-perf-typing--journal-date ()
+  (or (getenv "NEOMACS_PERF_JOURNAL_DATE")
+      (format-time-string "%Y-%m-%d" nil t)))
+
+(defun neomacs-perf-typing--entry-time ()
+  (date-to-time (concat (neomacs-perf-typing--journal-date) " 12:00:00")))
+
 (defun neomacs-perf-typing--wait-for-gutter ()
-  "Wait until git-gutter has populated at least half the journal's lines."
+  "Wait until git-gutter has populated one overlay per journal line."
   (let* ((lines (max 1 (count-lines (point-min) (point-max))))
-         (target (max 100 (/ lines 2)))
+         (target (max 1 (1- lines)))
          (deadline (+ (float-time) 60.0))
          (stable 0)
          (last -1)
@@ -121,11 +129,11 @@
           (setq stable (1+ stable))
         (setq stable 0))
       (setq last count))
-    (when (< count target)
+    (when (or (< count target) (< stable 3))
       (let* ((file (and (buffer-file-name) (file-name-nondirectory (buffer-file-name))))
              (proc-buf (and file (get-buffer (concat " *git-gutter-" file "-*")))))
-        (error "git-gutter produced only %d overlays for %d journal lines (mode=%S enabled=%S diffinfos=%S display-p=%S view-fn=%S file=%S git=%S in-repo=%S vcs=%S proc=%S)"
-               count lines git-gutter-mode git-gutter:enabled
+        (error "git-gutter produced %d overlays (target %d, stable %d) for %d journal lines (mode=%S enabled=%S diffinfos=%S display-p=%S view-fn=%S file=%S git=%S in-repo=%S vcs=%S proc=%S)"
+               count target stable lines git-gutter-mode git-gutter:enabled
                (length (and (boundp 'git-gutter:diffinfos) git-gutter:diffinfos))
                git-gutter:display-p git-gutter:view-diff-function
                (buffer-file-name) (executable-find "git" t)
@@ -150,7 +158,7 @@
           git-gutter-overlay-count-min
           stable-checksum entry-created journal-line-count
           initial-buffer-size final-buffer-size restored-size
-          buffer-restored latency-samples error-message)
+          buffer-restored buffer-multibyte latency-samples error-message)
   (with-temp-file path
     (insert
      (json-serialize
@@ -186,6 +194,7 @@
         (final_buffer_size . ,final-buffer-size)
         (restored_size . ,restored-size)
         (buffer_restored . ,(if buffer-restored t :json-false))
+        (buffer_multibyte . ,(if buffer-multibyte t :json-false))
         (key_latency_samples_us . ,(vconcat latency-samples))
         (error . ,error-message))
       :false-object :json-false :null-object nil))))
@@ -193,7 +202,10 @@
 (defun neomacs-perf-typing--today-heading-present-p ()
   (save-excursion
     (goto-char (point-min))
-    (search-forward (format-time-string org-journal-date-format) nil t)))
+    (search-forward
+     (format-time-string org-journal-date-format
+                         (neomacs-perf-typing--entry-time))
+     nil t)))
 
 (defun neomacs-perf-typing--run ()
   (let* ((iterations (string-to-number
@@ -225,12 +237,16 @@
          (final-buffer-size 0)
          (restored-size 0)
          (buffer-restored nil)
+         (buffer-multibyte nil)
          (latency-samples nil))
     (condition-case error-data
         (progn
           (neomacs-perf-typing--configure)
-          (let* ((journal-file (expand-file-name
-                                (format-time-string org-journal-file-format)
+          (let* ((journal-date (neomacs-perf-typing--journal-date))
+                 (journal-year (substring journal-date 0 4))
+                 (entry-time (neomacs-perf-typing--entry-time))
+                 (journal-file (expand-file-name
+                                (concat journal-year ".org")
                                 org-journal-dir))
                  (entry-existed
                   (and (file-exists-p journal-file)
@@ -240,7 +256,7 @@
             (garbage-collect)
             (setq open-us
                   (neomacs-perf-typing--time
-                   (lambda () (org-journal-new-entry nil))))
+                   (lambda () (org-journal-new-entry nil entry-time))))
             (let ((buffer (current-buffer)))
               (with-current-buffer buffer
                 (let ((window (frame-selected-window)))
@@ -304,30 +320,34 @@
                       overlay-count-final overlay-count-min
                       git-gutter-overlay-count-min
                       (neomacs-perf-typing--git-gutter-overlay-count)
-                      initial-buffer-size (buffer-size))
-                (let ((initial-checksum (neomacs-perf-typing--buffer-checksum))
-                      (started-wall (float-time))
-                      (started-cpu (neomacs-perf-typing--cpu-us)))
+                      initial-buffer-size (buffer-size)
+                      buffer-multibyte
+                      (and (boundp 'enable-multibyte-characters)
+                           enable-multibyte-characters))
+                (let ((initial-checksum (neomacs-perf-typing--buffer-checksum)))
                   (goto-char (point-max))
                   (redisplay t)
                   (neomacs-perf-typing--sampling-command "enable")
-                  (dotimes (_ iterations)
-                    (let ((key-wall (float-time)))
-                      (let ((last-command-event ?i))
-                        (call-interactively #'self-insert-command))
-                      (redisplay t)
-                      (push (max 1 (round (* 1000000
-                                            (- (float-time) key-wall))))
-                            latency-samples)))
-                  (neomacs-perf-typing--sampling-command "disable")
-                  (setq latency-samples (nreverse latency-samples)
-                        elapsed-us (max 1 (- (neomacs-perf-typing--cpu-us)
-                                             started-cpu))
-                        elapsed-wall-us
-                        (max 1 (round (* 1000000
-                                         (- (float-time) started-wall))))
-                        operation-count (length latency-samples)
-                        final-buffer-size (buffer-size)
+                  (unwind-protect
+                      (let ((started-wall (float-time))
+                            (started-cpu (neomacs-perf-typing--cpu-us)))
+                        (dotimes (_ iterations)
+                          (let ((key-wall (float-time)))
+                            (let ((last-command-event ?i))
+                              (call-interactively #'self-insert-command))
+                            (redisplay t)
+                            (push (max 1 (round (* 1000000
+                                                  (- (float-time) key-wall))))
+                                  latency-samples)))
+                        (setq latency-samples (nreverse latency-samples)
+                              elapsed-us (max 1 (- (neomacs-perf-typing--cpu-us)
+                                                   started-cpu))
+                              elapsed-wall-us
+                              (max 1 (round (* 1000000
+                                               (- (float-time) started-wall))))
+                              operation-count (length latency-samples)))
+                    (neomacs-perf-typing--sampling-command "disable"))
+                  (setq final-buffer-size (buffer-size)
                         overlay-count-min
                         (min overlay-count-min
                              (neomacs-perf-typing--overlay-count))
@@ -351,6 +371,11 @@
                         overlay-count-min
                         (min overlay-count-min
                              (neomacs-perf-typing--overlay-count))
+                        overlay-count-final
+                        (neomacs-perf-typing--overlay-count)
+                        git-gutter-overlay-count-min
+                        (min git-gutter-overlay-count-min
+                             (neomacs-perf-typing--git-gutter-overlay-count))
                         typing-us elapsed-us)));
               (setq status "ok" exit-code 0))))
       (error
@@ -372,7 +397,7 @@
      overlay-count-min overlay-count-final git-gutter-overlay-count-min
      stable-checksum entry-created journal-line-count
      initial-buffer-size final-buffer-size restored-size buffer-restored
-     latency-samples error-message)
+     buffer-multibyte latency-samples error-message)
     (write-region "done\n" nil sentinel-path nil 'silent)
     (kill-emacs exit-code)))
 

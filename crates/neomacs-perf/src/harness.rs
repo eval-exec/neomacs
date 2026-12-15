@@ -239,6 +239,11 @@ impl RunRequest {
         if self.scenario == ScenarioId::BytecodeCallLoop {
             self.execution_overrides.validate_forced_interpreter()?;
         }
+        if self.scenario == ScenarioId::OrgJournalTyping
+            && !matches!(self.frontend(), Frontend::Gui { .. })
+        {
+            return Err("org-journal-typing requires the GUI frontend (--frontend gui)".to_owned());
+        }
         match (self.scenario, self.video_file.as_ref()) {
             (ScenarioId::SustainedNativeVideo, None) => Err(
                 "sustained-native-video requires --video-file pointing to a readable video"
@@ -263,7 +268,8 @@ impl RunRequest {
                 | ScenarioId::OrgJournalTyping,
                 Some(path),
             ) => Err(format!(
-                "org-journal-open requires an existing readable journal file at {}",
+                "{} requires an existing readable journal file at {}",
+                self.scenario,
                 path.display()
             )),
             (ScenarioId::OrgJournalOpen | ScenarioId::OrgJournalOpenCompiled, None) | (_, None) => {

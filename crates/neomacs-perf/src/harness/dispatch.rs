@@ -72,6 +72,7 @@ pub(super) enum PreparedWorkload {
     OrgJournalOpen {
         startup: PathBuf,
         journal_directory: PathBuf,
+        journal_date: String,
         external_journal: Option<ExternalJournalInput>,
         packages: Box<PreparedPackageSet>,
     },
@@ -289,13 +290,15 @@ impl PreparedScenario {
         }
         if let PreparedWorkload::OrgJournalOpen {
             journal_directory,
+            journal_date,
             packages,
             ..
         } = &self.workload
         {
             command
                 .envs(packages.process_environment())
-                .env("NEOMACS_PERF_JOURNAL_DIR", journal_directory);
+                .env("NEOMACS_PERF_JOURNAL_DIR", journal_directory)
+                .env("NEOMACS_PERF_JOURNAL_DATE", journal_date);
         }
         if let PreparedWorkload::NativeVideo {
             video_file,
