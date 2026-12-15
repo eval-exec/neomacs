@@ -586,7 +586,9 @@ pub(crate) fn validate_editor_workload_result(
                 });
             }
         }
-        ScenarioId::OrgJournalOpen | ScenarioId::OrgJournalOpenCompiled => {
+        ScenarioId::OrgJournalOpen
+        | ScenarioId::OrgJournalOpenCompiled
+        | ScenarioId::OrgJournalTyping => {
             unreachable!("org-journal-open has a dedicated result validator")
         }
         ScenarioId::SustainedNativeVideo => {

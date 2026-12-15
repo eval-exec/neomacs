@@ -1339,6 +1339,109 @@ fn org_journal_open_relaxes_creation_invariants_for_an_external_journal() {
 }
 
 #[test]
+fn org_journal_typing_result_validates_modes_overlays_and_restoration() {
+    let workspace_tmp = crate::workspace_root().join("tmp");
+    fs::create_dir_all(&workspace_tmp).expect("create workspace-local test scratch root");
+    let workspace = tempfile::Builder::new()
+        .prefix("neomacs-perf-org-journal-typing-")
+        .tempdir_in(&workspace_tmp)
+        .expect("create workspace-local test directory");
+    let harness = PerfHarness::new(workspace.path());
+    let request = RunRequest::new(
+        ScenarioId::OrgJournalTyping,
+        workspace.path().join("fake-neomacs"),
+        NonZeroU32::new(3).expect("non-zero iterations"),
+    )
+    .with_frontend(Frontend::Gui {
+        width: 1200,
+        height: 800,
+    });
+    let valid = r##"{
+      "schema_version": 1,
+      "scenario": "org-journal-typing",
+      "status": "ok",
+      "iterations": 3,
+      "elapsed_us": 30000,
+      "elapsed_wall_us": 35000,
+      "operation_count": 3,
+      "open_phase_us": 400000,
+      "fontify_phase_us": 100000,
+      "settle_phase_us": 120000,
+      "typing_phase_us": 30000,
+      "expected_major_mode": "org-journal-mode",
+      "actual_major_mode": "org-journal-mode",
+      "org_superstar_active": true,
+      "git_gutter_active": true,
+      "org_indent_active": true,
+      "display_line_numbers_active": true,
+      "visual_line_active": true,
+      "font_lock_active": true,
+      "tab_line_active": true,
+      "tab_bar_active": true,
+      "overlay_count_min": 150,
+      "overlay_count_final": 150,
+      "git_gutter_overlay_count_min": 100,
+      "stable_checksum": true,
+      "entry_created": true,
+      "journal_line_count": 100,
+      "initial_buffer_size": 1000,
+      "final_buffer_size": 1003,
+      "restored_size": 1000,
+      "buffer_restored": true,
+      "key_latency_samples_us": [10000, 12000, 8000],
+      "error": null
+    }"##;
+    let report = harness
+        .record_fixture_result(&request, valid)
+        .expect("record fixture result");
+    let RunVerdict::Valid { measurements } = &report.artifact.verdict else {
+        panic!(
+            "a complete typing result must be valid: {:?}",
+            report.artifact.verdict
+        );
+    };
+    assert!(
+        measurements
+            .iter()
+            .any(|m| m.name == MetricName::P99InputToRedisplayLatency)
+    );
+
+    let broken = valid.replace(r#""buffer_restored": true"#, r#""buffer_restored": false"#);
+    let workspace2 = tempfile::Builder::new()
+        .prefix("neomacs-perf-org-journal-typing-broken-")
+        .tempdir_in(&workspace_tmp)
+        .expect("create workspace-local test directory");
+    let report = PerfHarness::new(workspace2.path())
+        .record_fixture_result(&request, &broken)
+        .expect("record fixture result");
+    let RunVerdict::CorrectnessMismatch { mismatches } = &report.artifact.verdict else {
+        panic!("an unrestored typing buffer must not be valid");
+    };
+    assert!(
+        mismatches.iter().any(|m| m.invariant == "buffer-restored"),
+        "expected buffer-restored mismatch, got {mismatches:?}"
+    );
+}
+
+#[test]
+fn typing_journal_generator_is_multibyte_and_deterministic() {
+    use crate::harness::scenarios::org_journal_open::{
+        generate_synthetic_journal, generate_synthetic_typing_journal,
+    };
+
+    let (base, base_entries) = generate_synthetic_journal(2026, 249);
+    let (first, first_entries) = generate_synthetic_typing_journal(2026, 249);
+    let (second, second_entries) = generate_synthetic_typing_journal(2026, 249);
+    assert_eq!(first, second);
+    assert_eq!(first_entries, second_entries);
+    assert_eq!(first_entries, base_entries);
+    assert_eq!(first.lines().count(), base.lines().count());
+    assert!(first.len() > base.len());
+    assert!(first.contains("记录"));
+    assert!(!first.is_ascii());
+}
+
+#[test]
 fn synthetic_journal_generator_is_deterministic_and_heavier_than_the_real_workload() {
     use crate::harness::scenarios::org_journal_open::generate_synthetic_journal;
 

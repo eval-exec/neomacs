@@ -251,17 +251,21 @@ impl RunRequest {
             )),
         }?;
         match (self.scenario, self.journal_file.as_ref()) {
-            (ScenarioId::OrgJournalOpen | ScenarioId::OrgJournalOpenCompiled, Some(path))
-                if path.is_file() =>
-            {
-                Ok(())
-            }
-            (ScenarioId::OrgJournalOpen | ScenarioId::OrgJournalOpenCompiled, Some(path)) => {
-                Err(format!(
-                    "org-journal-open requires an existing readable journal file at {}",
-                    path.display()
-                ))
-            }
+            (
+                ScenarioId::OrgJournalOpen
+                | ScenarioId::OrgJournalOpenCompiled
+                | ScenarioId::OrgJournalTyping,
+                Some(path),
+            ) if path.is_file() => Ok(()),
+            (
+                ScenarioId::OrgJournalOpen
+                | ScenarioId::OrgJournalOpenCompiled
+                | ScenarioId::OrgJournalTyping,
+                Some(path),
+            ) => Err(format!(
+                "org-journal-open requires an existing readable journal file at {}",
+                path.display()
+            )),
             (ScenarioId::OrgJournalOpen | ScenarioId::OrgJournalOpenCompiled, None) | (_, None) => {
                 Ok(())
             }

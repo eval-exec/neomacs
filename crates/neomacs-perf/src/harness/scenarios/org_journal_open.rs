@@ -15,11 +15,12 @@ use neomacs_melpa_test_support::{
 use serde::{Deserialize, Serialize};
 
 use crate::harness::{
-    CorrectnessMismatch, EditorProvenance, HostProvenance, Measurement, MetricName, MetricUnit,
-    PackageProvenance, PreparedScenario, PreparedWorkload, RunRequest,
+    CorrectnessMismatch, EditorProvenance, HostProvenance, INPUT_LATENCY_BUDGET_US, Measurement,
+    MetricName, MetricUnit, PackageProvenance, PreparedScenario, PreparedWorkload, RunRequest,
     SCENARIO_RESULT_SCHEMA_VERSION, ScenarioId, ScenarioOutcome, ScenarioStatus,
     collect_editor_provenance, collect_host_provenance, deserialize_optional_error, mismatch,
-    prepare_gui_runtime_directory, require_positive_phase, scenario_outcome, sha256_file,
+    nearest_rank, prepare_gui_runtime_directory, require_positive_phase, scenario_outcome,
+    sha256_file,
 };
 
 pub(crate) fn prepare(
@@ -29,14 +30,21 @@ pub(crate) fn prepare(
 ) -> Result<PreparedScenario, String> {
     let sandbox = MelpaSandbox::new(&format!("perf-{}", request.scenario))?;
     let editor = collect_editor_provenance(request.editor(), &sandbox)?;
-    let fixture_source = workspace_root.join("crates/neomacs-perf/fixtures/org-journal-open.el");
+    let fixture_name = if request.scenario == ScenarioId::OrgJournalTyping {
+        "org-journal-typing.el"
+    } else {
+        "org-journal-open.el"
+    };
+    let fixture_source = workspace_root
+        .join("crates/neomacs-perf/fixtures")
+        .join(fixture_name);
     if !fixture_source.is_file() {
         return Err(format!(
             "missing committed performance fixture {}",
             fixture_source.display()
         ));
     }
-    let fixture = run_directory.join("org-journal-open.el");
+    let fixture = run_directory.join(fixture_name);
     #[expect(
         clippy::disallowed_methods,
         reason = "Benchmark fixture input: copies workspace input data for a perf scenario; not a published artifact."
@@ -73,8 +81,11 @@ pub(crate) fn prepare(
     }
     let startup = packages.write_startup_file(run_directory)?;
 
-    let (journal_directory, journal_input, external_journal) =
-        prepare_org_journal_repository(run_directory, request.journal_file.as_deref())?;
+    let (journal_directory, journal_input, external_journal) = prepare_org_journal_repository(
+        run_directory,
+        request.journal_file.as_deref(),
+        request.scenario == ScenarioId::OrgJournalTyping,
+    )?;
 
     let provenance = run_directory.join("input-provenance.json");
     let provenance_manifest = OrgJournalInputProvenanceManifest {
@@ -170,6 +181,7 @@ struct JournalInputProvenance {
 fn prepare_org_journal_repository(
     run_directory: &Path,
     journal_file: Option<&Path>,
+    multibyte_journal: bool,
 ) -> Result<
     (
         PathBuf,
@@ -228,8 +240,11 @@ fn prepare_org_journal_repository(
         None => {
             // Days elapsed before today: the generated base must not
             // already contain today's entry.
-            let (content, entries) =
-                generate_synthetic_journal(year, day_of_year.saturating_sub(1));
+            let (content, entries) = if multibyte_journal {
+                generate_synthetic_typing_journal(year, day_of_year.saturating_sub(1))
+            } else {
+                generate_synthetic_journal(year, day_of_year.saturating_sub(1))
+            };
             #[expect(
                 clippy::disallowed_methods,
                 reason = "Benchmark fixture input: copies workspace input data for a perf scenario; not a published artifact."
@@ -307,6 +322,17 @@ pub(crate) fn journal_file_in_directory(journal_directory: &Path) -> Option<Path
 /// `synthetic_journal_generator_is_deterministic_and_heavier_than_the_real_workload`
 /// pins both properties.
 pub(crate) fn generate_synthetic_journal(year: i64, days: u32) -> (String, u64) {
+    generate_synthetic_journal_with_script(year, days, false)
+}
+
+/// The same deterministic journal with a multibyte marker on every body
+/// line. Used by `org-journal-typing` so char/byte position conversion is
+/// on the measured path rather than taking its ASCII fast path.
+pub(crate) fn generate_synthetic_typing_journal(year: i64, days: u32) -> (String, u64) {
+    generate_synthetic_journal_with_script(year, days, true)
+}
+
+fn generate_synthetic_journal_with_script(year: i64, days: u32, multibyte: bool) -> (String, u64) {
     const DAY_NAMES: [&str; 7] = [
         "Sunday",
         "Monday",
@@ -377,7 +403,12 @@ pub(crate) fn generate_synthetic_journal(year: i64, days: u32) -> (String, u64) 
                 SUBJECTS[next() % SUBJECTS.len()]
             );
             for _ in 0..(6 + next() % 4) {
-                let _ = writeln!(journal, "{}", BODIES[next() % BODIES.len()]);
+                let body = BODIES[next() % BODIES.len()];
+                if multibyte {
+                    let _ = writeln!(journal, "{body} 记录");
+                } else {
+                    let _ = writeln!(journal, "{body}");
+                }
             }
             entries += 1;
         }
@@ -456,6 +487,19 @@ pub(crate) struct OrgJournalOpenResult {
     stable_checksum: bool,
     entry_created: bool,
     journal_line_count: u64,
+    typing_phase_us: u64,
+    key_latency_samples_us: Vec<u64>,
+    git_gutter_overlay_count_min: u64,
+    org_indent_active: bool,
+    display_line_numbers_active: bool,
+    visual_line_active: bool,
+    font_lock_active: bool,
+    tab_line_active: bool,
+    tab_bar_active: bool,
+    initial_buffer_size: u64,
+    final_buffer_size: u64,
+    restored_size: u64,
+    buffer_restored: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -480,6 +524,32 @@ struct OrgJournalOpenResultWire {
     stable_checksum: bool,
     entry_created: bool,
     journal_line_count: u64,
+    #[serde(default)]
+    typing_phase_us: u64,
+    #[serde(default)]
+    key_latency_samples_us: Vec<u64>,
+    #[serde(default)]
+    git_gutter_overlay_count_min: u64,
+    #[serde(default)]
+    org_indent_active: bool,
+    #[serde(default)]
+    display_line_numbers_active: bool,
+    #[serde(default)]
+    visual_line_active: bool,
+    #[serde(default)]
+    font_lock_active: bool,
+    #[serde(default)]
+    tab_line_active: bool,
+    #[serde(default)]
+    tab_bar_active: bool,
+    #[serde(default)]
+    initial_buffer_size: u64,
+    #[serde(default)]
+    final_buffer_size: u64,
+    #[serde(default)]
+    restored_size: u64,
+    #[serde(default)]
+    buffer_restored: bool,
     #[serde(deserialize_with = "deserialize_optional_error", rename = "error")]
     error: Option<String>,
 }
@@ -508,6 +578,19 @@ impl TryFrom<OrgJournalOpenResultWire> for OrgJournalOpenResult {
             stable_checksum: wire.stable_checksum,
             entry_created: wire.entry_created,
             journal_line_count: wire.journal_line_count,
+            typing_phase_us: wire.typing_phase_us,
+            key_latency_samples_us: wire.key_latency_samples_us,
+            git_gutter_overlay_count_min: wire.git_gutter_overlay_count_min,
+            org_indent_active: wire.org_indent_active,
+            display_line_numbers_active: wire.display_line_numbers_active,
+            visual_line_active: wire.visual_line_active,
+            font_lock_active: wire.font_lock_active,
+            tab_line_active: wire.tab_line_active,
+            tab_bar_active: wire.tab_bar_active,
+            initial_buffer_size: wire.initial_buffer_size,
+            final_buffer_size: wire.final_buffer_size,
+            restored_size: wire.restored_size,
+            buffer_restored: wire.buffer_restored,
         })
     }
 }
@@ -628,6 +711,63 @@ pub(crate) fn validate_org_journal_open_result(
     ] {
         require_positive_phase(&mut mismatches, name, value);
     }
+    if request.scenario == ScenarioId::OrgJournalTyping {
+        require_positive_phase(&mut mismatches, "typing-phase-time", result.typing_phase_us);
+        mismatch(
+            &mut mismatches,
+            "latency-sample-count",
+            request.iterations.get() as usize,
+            result.key_latency_samples_us.len(),
+        );
+        if result.key_latency_samples_us.contains(&0) {
+            mismatches.push(CorrectnessMismatch {
+                invariant: "latency-samples".to_string(),
+                expected: "all positive".to_string(),
+                actual: "contains zero".to_string(),
+            });
+        }
+        for (invariant, actual) in [
+            ("org-indent-active", result.org_indent_active),
+            (
+                "display-line-numbers-active",
+                result.display_line_numbers_active,
+            ),
+            ("visual-line-active", result.visual_line_active),
+            ("font-lock-active", result.font_lock_active),
+            ("tab-line-active", result.tab_line_active),
+            ("tab-bar-active", result.tab_bar_active),
+        ] {
+            mismatch(&mut mismatches, invariant, true, actual);
+        }
+        mismatch(
+            &mut mismatches,
+            "buffer-restored",
+            true,
+            result.buffer_restored,
+        );
+        mismatch(
+            &mut mismatches,
+            "final-buffer-size",
+            result.initial_buffer_size + u64::from(request.iterations.get()),
+            result.final_buffer_size,
+        );
+        mismatch(
+            &mut mismatches,
+            "restored-size",
+            result.initial_buffer_size,
+            result.restored_size,
+        );
+        if synthetic {
+            let minimum = (result.journal_line_count / 2).max(1);
+            if result.git_gutter_overlay_count_min < minimum {
+                mismatches.push(CorrectnessMismatch {
+                    invariant: "git-gutter-overlay-count".to_string(),
+                    expected: format!("at least {minimum} per-line overlays"),
+                    actual: result.git_gutter_overlay_count_min.to_string(),
+                });
+            }
+        }
+    }
     mismatches
 }
 
@@ -635,7 +775,7 @@ pub(crate) fn valid_org_journal_open_measurements(
     result: &OrgJournalOpenResult,
     wall_elapsed_us: u128,
 ) -> Vec<Measurement> {
-    vec![
+    let mut measurements = vec![
         Measurement {
             name: MetricName::ProcessWallTime,
             value: wall_elapsed_us as f64,
@@ -676,5 +816,31 @@ pub(crate) fn valid_org_journal_open_measurements(
             value: result.overlay_count_final as f64,
             unit: MetricUnit::Count,
         },
-    ]
+    ];
+    if result.scenario == ScenarioId::OrgJournalTyping && !result.key_latency_samples_us.is_empty()
+    {
+        let mut samples = result.key_latency_samples_us.clone();
+        samples.sort_unstable();
+        for (name, percentile) in [
+            (MetricName::P50InputToRedisplayLatency, 0.50),
+            (MetricName::P95InputToRedisplayLatency, 0.95),
+            (MetricName::P99InputToRedisplayLatency, 0.99),
+        ] {
+            measurements.push(Measurement {
+                name,
+                value: nearest_rank(&samples, percentile) as f64,
+                unit: MetricUnit::Microseconds,
+            });
+        }
+        let over_budget = samples
+            .iter()
+            .filter(|&&sample| sample > INPUT_LATENCY_BUDGET_US)
+            .count();
+        measurements.push(Measurement {
+            name: MetricName::InputLatencyOverBudgetCount,
+            value: over_budget as f64,
+            unit: MetricUnit::Count,
+        });
+    }
+    measurements
 }
