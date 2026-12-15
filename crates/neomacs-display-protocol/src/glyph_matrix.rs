@@ -3165,8 +3165,11 @@ impl FrameDisplayState {
         let col = VisualCol::new(slot_id.col);
         let anchor = match layout_anchor {
             Some(anchor) => anchor,
-            None => match plan.content_cell_at_col(col) {
-                Some(cell) => plan.content_anchor(cell),
+            None => match plan
+                .content_cell_at_col(col)
+                .and_then(|cell| plan.content_anchor(cell))
+            {
+                Some(anchor) => anchor,
                 None => plan.boundary_anchor(col),
             },
         };

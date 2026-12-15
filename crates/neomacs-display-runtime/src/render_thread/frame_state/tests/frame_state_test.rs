@@ -291,6 +291,80 @@ fn apply_extra_spacing_translates_image_geometry_with_its_glyph() {
 }
 
 #[test]
+fn apply_extra_spacing_refreshes_validated_cursor_placement() {
+    use neomacs_display_protocol::frame_glyphs::DisplaySlotId;
+    use neomacs_display_protocol::glyph_matrix::{
+        FrameDisplayState, Glyph, GlyphArea, GlyphMatrix, GlyphProvenance, GlyphRow, MatrixRow,
+        WindowMatrixEntry,
+    };
+    use neomacs_display_protocol::types::{FaceId, Rect};
+
+    let window = DisplayWindowId::new(1);
+    let body = Rect::new(0.0, 0.0, 80.0, 16.0);
+    let mut state = FrameDisplayState::new(10, 1, 8.0, 16.0);
+    state.faces.insert(FaceId::new(0), Face::default());
+    let mut row = GlyphRow::new(GlyphRowRole::Text);
+    row.enabled = true;
+    row.height_px = 16.0;
+    row.ascent_px = 12.0;
+    row.glyphs[GlyphArea::Text.index()].push(
+        Glyph::char_with_provenance('a', FaceId::new(0), GlyphProvenance::buffer(0))
+            .with_pixel_width(8.0),
+    );
+    row.glyphs[GlyphArea::Text.index()].push(
+        Glyph::char_with_provenance('b', FaceId::new(0), GlyphProvenance::buffer(1))
+            .with_pixel_width(8.0),
+    );
+    let mut matrix = GlyphMatrix::new(1, 10);
+    matrix.rows[0] = MatrixRow::new(row);
+    state.window_matrices.push(WindowMatrixEntry {
+        window_id: window,
+        matrix,
+        pixel_bounds: body,
+        text_pixel_bounds: body,
+        text_clip_bounds: None,
+        selected: true,
+    });
+    state.phys_cursor = Some(PhysCursor {
+        window_id: window,
+        charpos: 1,
+        row: 0,
+        col: 1,
+        slot_id: DisplaySlotId {
+            window_id: window,
+            row: 0,
+            col: 1,
+        },
+        x: 8.0,
+        y: 0.0,
+        width: 8.0,
+        height: 16.0,
+        ascent: 12.0,
+        style: CursorStyle::FilledBox,
+        color: Color::WHITE,
+        cursor_fg: Color::BLACK,
+        anchor: None,
+    });
+    let mut frame = state.materialize();
+    assert!(frame.cursor_placement().is_some());
+    let before = frame.resolved_cursor_rect(frame.active_cursor().expect("active cursor"));
+    assert_eq!(before, (8.0, 0.0, 8.0, 16.0));
+
+    RenderApp::apply_extra_spacing(&mut frame, 0.0, 1.0);
+
+    let after = frame.resolved_cursor_rect(frame.active_cursor().expect("active cursor"));
+    assert_eq!(after, (9.0, 0.0, 8.0, 16.0));
+    assert_eq!(
+        frame
+            .cursor_placement()
+            .expect("refreshed placement")
+            .rect()
+            .x,
+        9.0
+    );
+}
+
+#[test]
 fn refresh_faces_rebuilds_from_primary_fallback_frames() {
     let mut app = make_test_app();
     let Some(device) = make_test_device() else {

@@ -17,7 +17,7 @@ fn main() {
     let cell = plan
         .content_cell_at_col(VisualCol::new(0))
         .expect("buffer glyph is a content cell");
-    let anchor = plan.content_anchor(cell);
+    let anchor = plan.content_anchor(cell).expect("content anchor");
     let placement = plan
         .place_cursor(
             0,

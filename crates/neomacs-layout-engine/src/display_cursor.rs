@@ -544,17 +544,22 @@ impl ResolvedCursorSlot {
         match self {
             Self::BufferGlyph { text_glyph, .. } | Self::ReplacementString { text_glyph, .. } => {
                 plan.content_cell_for(GlyphArea::Text, text_glyph)
-                    .map(|cell| plan.content_anchor(cell))
+                    .and_then(|cell| plan.content_anchor(cell))
             }
             Self::HorizontallyClipped(col) => {
                 Some(plan.horizontally_clipped_anchor(VisualCol::new(col)))
             }
             Self::FollowingVisibleGlyph(col) => {
                 let col = VisualCol::new(col);
-                Some(match plan.content_cell_at_col(col) {
-                    Some(cell) => plan.content_anchor(cell),
-                    None => plan.boundary_anchor(col),
-                })
+                Some(
+                    match plan
+                        .content_cell_at_col(col)
+                        .and_then(|cell| plan.content_anchor(cell))
+                    {
+                        Some(anchor) => anchor,
+                        None => plan.boundary_anchor(col),
+                    },
+                )
             }
             Self::RowEnd(col) => Some(plan.boundary_anchor(VisualCol::new(col))),
         }
@@ -619,24 +624,6 @@ impl CursorVisualColumnResolutionRequest {
     /// than point as that fallback, so the cursor never reverts to the captured
     /// column (which would land on the line-number gutter and draw a stray
     /// second cursor).
-    fn resolve_slot(
-        self,
-        context: CursorVisualColumnResolutionContext<'_>,
-    ) -> Option<ResolvedCursorSlot> {
-        if !cursor_window_matches_current(self.window_id, context.current_window_id) {
-            return None;
-        }
-        let rows = context.rows?;
-        let row = rows.row(self.row)?;
-        let row_index = RowIndex::from_usize(self.row)?;
-        Self::resolve_row_slot(
-            row,
-            self.charpos,
-            DisplayWindowId::new(self.window_id),
-            row_index,
-        )
-    }
-
     /// Select the materialized slot and source glyph together, before inspecting
     /// its measurements. Bidi strings can share coverage but not cursor identity.
     fn resolve_row_slot(
@@ -646,6 +633,14 @@ impl CursorVisualColumnResolutionRequest {
         row_index: RowIndex,
     ) -> Option<ResolvedCursorSlot> {
         let plan = row_slot_plan(row, window_id, row_index);
+        Self::resolve_row_slot_with_plan(&plan, row, point)
+    }
+
+    fn resolve_row_slot_with_plan(
+        plan: &RowSlotPlan<'_>,
+        row: &GlyphRow,
+        point: usize,
+    ) -> Option<ResolvedCursorSlot> {
         let text_glyphs = &row.glyphs[GlyphArea::Text.index()];
         let text_end = plan.text_cursor_end();
         let mut col_acc = plan.text_start_col().get();
@@ -957,7 +952,13 @@ impl CursorVisualColumnResolutionRequest {
 
     #[cfg(test)]
     pub(crate) fn resolve(self, context: CursorVisualColumnResolutionContext<'_>) -> Option<u16> {
-        self.resolve_slot(context).map(ResolvedCursorSlot::col)
+        if !cursor_window_matches_current(self.window_id, context.current_window_id) {
+            return None;
+        }
+        let row = context.rows?.row(self.row)?;
+        let row_index = RowIndex::from_usize(self.row)?;
+        let plan = row_slot_plan(row, DisplayWindowId::new(self.window_id), row_index);
+        Some(Self::resolve_row_slot_with_plan(&plan, row, self.charpos)?.col())
     }
 
     /// Resolve both GNU's output-space column and the renderer's materialized
@@ -966,28 +967,33 @@ impl CursorVisualColumnResolutionRequest {
         self,
         context: CursorVisualColumnResolutionContext<'_>,
     ) -> Option<ResolvedCursorCoordinatePair> {
-        self.coordinates_for_slot(context, self.resolve_slot(context)?)
-    }
-
-    /// Reuse one slot identity for coordinates, pen and extent publication.
-    fn coordinates_for_slot(
-        self,
-        context: CursorVisualColumnResolutionContext<'_>,
-        display_slot: ResolvedCursorSlot,
-    ) -> Option<ResolvedCursorCoordinatePair> {
+        if !cursor_window_matches_current(self.window_id, context.current_window_id) {
+            return None;
+        }
         let row = context.rows?.row(self.row)?;
         let row_index = RowIndex::from_usize(self.row)?;
         let plan = row_slot_plan(row, DisplayWindowId::new(self.window_id), row_index);
+        let slot = Self::resolve_row_slot_with_plan(&plan, row, self.charpos)?;
+        Self::coordinates_for_slot_with_plan(self.window_id, self.row, slot, &plan)
+    }
+
+    /// Reuse one slot identity for coordinates, pen and extent publication.
+    fn coordinates_for_slot_with_plan(
+        window_id: i64,
+        row_number: usize,
+        display_slot: ResolvedCursorSlot,
+        plan: &RowSlotPlan<'_>,
+    ) -> Option<ResolvedCursorCoordinatePair> {
         let left_margin_cols = plan.left_margin_cols().get();
         // `output_col` is the column within `TEXT_AREA` (GNU `it.hpos`), so it
         // excludes `LeftMargin` while keeping `TEXT_AREA` prefixes such as
         // `display-line-numbers` (`maybe_produce_line_number`,
         // `src/xdisp.c:25717-25730`) and `DisplayPointSnapshot::col` aligned.
         let output_col = display_slot.col().saturating_sub(left_margin_cols);
-        let row = u32::try_from(self.row).ok()?;
-        let anchor = display_slot.anchor(&plan)?;
+        let row = u32::try_from(row_number).ok()?;
+        let anchor = display_slot.anchor(plan)?;
         Some(ResolvedCursorCoordinatePair {
-            window_id: DisplayWindowId::new(self.window_id),
+            window_id: DisplayWindowId::new(window_id),
             row,
             output_col: CursorOutputCol::new(output_col),
             display_col: CursorDisplayCol::new(display_slot.col()),
@@ -1005,15 +1011,19 @@ impl CursorVisualColumnResolutionRequest {
         char_width: f32,
         units: neomacs_display_protocol::glyph_matrix::TextGeometryUnits,
     ) -> Option<ResolvedDecoratedCursorPlacement> {
-        let slot = self.resolve_slot(context)?;
-        let coordinates = self.coordinates_for_slot(context, slot)?;
+        if !cursor_window_matches_current(self.window_id, context.current_window_id) {
+            return None;
+        }
         let row = context.rows?.row(self.row)?;
+        let row_index = RowIndex::from_usize(self.row)?;
+        let plan = row_slot_plan(row, DisplayWindowId::new(self.window_id), row_index);
+        let slot = Self::resolve_row_slot_with_plan(&plan, row, self.charpos)?;
+        let coordinates =
+            Self::coordinates_for_slot_with_plan(self.window_id, self.row, slot, &plan)?;
         let logical_dimensions = slot.glyph(row).and_then(|glyph| {
             measured_logical_cursor_dimensions(glyph.pixel_width, glyph.pixel_height)
         });
         let target_col = coordinates.display_col();
-        let row_index = RowIndex::from_usize(self.row)?;
-        let plan = row_slot_plan(row, DisplayWindowId::new(self.window_id), row_index);
         let left_margin_cols = plan.text_start_col().get();
         if target_col < left_margin_cols {
             return None;

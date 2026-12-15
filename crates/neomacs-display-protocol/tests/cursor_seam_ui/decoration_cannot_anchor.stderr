@@ -9,5 +9,5 @@ error[E0308]: mismatched types
 note: method defined here
  --> src/glyph_matrix/row_visual.rs
   |
-  |     pub fn content_anchor(&self, cell: ContentCellId) -> CursorAnchor {
+  |     pub fn content_anchor(&self, cell: ContentCellId) -> Option<CursorAnchor> {
   |            ^^^^^^^^^^^^^^

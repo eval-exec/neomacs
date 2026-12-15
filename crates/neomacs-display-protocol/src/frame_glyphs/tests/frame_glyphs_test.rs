@@ -740,7 +740,7 @@ fn refreshing_cursor_placement_tracks_runtime_geometry_transform() {
     let placement = plan
         .place_cursor(
             0,
-            plan.content_anchor(cell),
+            plan.content_anchor(cell).expect("content anchor"),
             CursorOutputCol::new(slot.col),
             CursorDisplayCol::new(slot.col),
             CursorStyle::FilledBox,

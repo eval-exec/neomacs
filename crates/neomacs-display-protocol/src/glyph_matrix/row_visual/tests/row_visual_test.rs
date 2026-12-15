@@ -55,7 +55,7 @@ fn plan_projects_roles_slots_and_trimmed_cursor_end() {
     assert_eq!(plan.content_cell_for(GlyphArea::Text, 1), None);
     assert_eq!(plan.content_cell_for(GlyphArea::Text, 2), None);
 
-    let anchor = plan.content_anchor(content);
+    let anchor = plan.content_anchor(content).expect("content anchor");
     assert_eq!(anchor.content_cell(), Some(content));
     assert_eq!(anchor.render_cell(), Some(content.render_cell()));
     let boundary = plan.boundary_anchor(VisualCol::new(6));
@@ -94,7 +94,7 @@ fn place_cursor_accepts_anchor_from_its_plan_and_rejects_foreign_or_decoration_c
     let content = plan
         .content_cell_for(GlyphArea::Text, 0)
         .expect("content cell");
-    let anchor = plan.content_anchor(content);
+    let anchor = plan.content_anchor(content).expect("content anchor");
     let rect = crate::types::Rect::new(10.0, 20.0, 8.0, 16.0);
     let placement = plan
         .place_cursor(
@@ -125,29 +125,37 @@ fn place_cursor_accepts_anchor_from_its_plan_and_rejects_foreign_or_decoration_c
         .is_some()
     );
 
+    // A foreign plan over the same window/row names the decorative column as
+    // content; placement must reject both the foreign anchor factory and the
+    // content-role check at the sealed slot.
     let mut other_row = GlyphRow::new(crate::frame_glyphs::GlyphRowRole::Text);
+    other_row.start_col = 1;
     other_row.glyphs[GlyphArea::Text.index()].push(Glyph::char_with_provenance(
         'b',
         face(),
         GlyphProvenance::buffer(0),
     ));
     let other =
-        RowSlotPlan::try_new(&other_row, DisplayWindowId::new(1), RowIndex::new(3)).unwrap();
+        RowSlotPlan::try_new(&other_row, DisplayWindowId::new(1), RowIndex::new(2)).unwrap();
     let foreign = other
         .content_cell_for(GlyphArea::Text, 0)
         .expect("other content cell");
     assert!(
+        plan.content_anchor(foreign).is_none(),
+        "content_anchor rejects a cell not present as content in this plan"
+    );
+    assert!(
         plan.place_cursor(
-            0,
-            other.content_anchor(foreign),
-            CursorOutputCol::new(0),
-            CursorDisplayCol::new(0),
+            1,
+            other.content_anchor(foreign).expect("other anchor"),
+            CursorOutputCol::new(1),
+            CursorDisplayCol::new(1),
             CursorStyle::FilledBox,
             rect,
             12.0,
         )
         .is_none(),
-        "a ContentCellId from another plan must not validate"
+        "a ContentCellId at this plan's decorative column must not validate"
     );
 
     assert!(
@@ -186,7 +194,9 @@ fn place_cursor_accepts_anchor_from_its_plan_and_rejects_foreign_or_decoration_c
     assert!(
         plan.place_cursor(
             0,
-            other_window.content_anchor(other_window_cell),
+            other_window
+                .content_anchor(other_window_cell)
+                .expect("other window anchor"),
             CursorOutputCol::new(0),
             CursorDisplayCol::new(0),
             CursorStyle::FilledBox,
@@ -196,4 +206,31 @@ fn place_cursor_accepts_anchor_from_its_plan_and_rejects_foreign_or_decoration_c
         .is_none(),
         "an anchor carrying another window id is rejected"
     );
+}
+
+#[test]
+fn saturating_plan_records_overflow_and_keeps_fitting_cells() {
+    let mut row = GlyphRow::new(crate::frame_glyphs::GlyphRowRole::Text);
+    row.start_col = u16::MAX - 1;
+    row.glyphs[GlyphArea::Text.index()].push(Glyph::char_with_provenance(
+        'a',
+        face(),
+        GlyphProvenance::buffer(0),
+    ));
+    row.glyphs[GlyphArea::Text.index()].push(Glyph::char_with_provenance(
+        'b',
+        face(),
+        GlyphProvenance::buffer(1),
+    ));
+    let (plan, overflow) = RowSlotPlan::saturating(&row, DisplayWindowId::new(1), RowIndex::new(0));
+    assert!(matches!(
+        overflow,
+        Some(RowPlanError::ColumnOverflow { .. })
+    ));
+    let cells: Vec<_> = plan.cells().collect();
+    assert_eq!(cells.len(), 2);
+    assert_eq!(cells[0].render_cell().col(), VisualCol::new(u16::MAX - 1));
+    assert_eq!(cells[1].render_cell().col(), VisualCol::new(u16::MAX));
+    assert!(plan.content_cell_for(GlyphArea::Text, 0).is_some());
+    assert!(plan.content_cell_for(GlyphArea::Text, 1).is_some());
 }

@@ -9,8 +9,8 @@
 //!   decoration (GNU's nil-object, charpos <= 0 line-end suffix);
 //! - whether a cell is a cursor anchor.
 //!
-//! [`RowSlotPlan`] computes those facts once from the row and is shared by
-//! those consumers instead of each re-summing `materialized_slot_span()`.
+//! [`RowSlotPlan`] derives those facts on demand and is shared by those
+//! consumers instead of each re-summing and reclassifying independently.
 //! Render-cell identity ([`RenderCellId`]) stays distinct from content identity
 //! ([`ContentCellId`]); only the plan can mint a `ContentCellId`, and only for a
 //! glyph whose [`GlyphRole`] is content.
@@ -648,13 +648,22 @@ impl<'row> RowSlotPlan<'row> {
             .map(|cell| ContentCellId::from_verified_cell(cell.render_cell()))
     }
 
-    pub fn content_anchor(&self, cell: ContentCellId) -> CursorAnchor {
-        CursorAnchor {
+    /// Mint a content anchor only when `cell` belongs to this plan's window,
+    /// row, and current content column.
+    pub fn content_anchor(&self, cell: ContentCellId) -> Option<CursorAnchor> {
+        let render = cell.render_cell();
+        if render.window_id() != self.window_id
+            || render.row() != self.row_index
+            || self.content_cell_at_col(render.col()) != Some(cell)
+        {
+            return None;
+        }
+        Some(CursorAnchor {
             window_id: self.window_id,
             kind: CursorAnchorKind::Content(cell),
             row: self.row_index,
-            col: cell.col(),
-        }
+            col: render.col(),
+        })
     }
 
     pub fn boundary_anchor(&self, col: VisualCol) -> CursorAnchor {
