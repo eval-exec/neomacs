@@ -348,12 +348,7 @@ pub(super) fn build_filled_box_cursor_cells(
             }
             _ => None,
         });
-        let (draw_x, draw_y, draw_w, draw_h) = frame.cursor_draw_rect(
-            cursor.slot_id,
-            cursor.style,
-            cursor.ascent,
-            (cursor.x, cursor.y, cursor.width, cursor.height),
-        );
+        let (draw_x, draw_y, draw_w, draw_h) = frame.resolved_cursor_rect(cursor);
         let (cx, cy, cw, ch) = if let Some(body) = text_body {
             let x0 = draw_x.max(body.x);
             let y0 = draw_y.max(body.y);

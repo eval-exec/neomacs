@@ -108,6 +108,7 @@ fn golden_state() -> FrameDisplayState {
         style: CursorStyle::FilledBox,
         color: Color::WHITE,
         cursor_fg: Color::BLACK,
+        anchor: None,
     });
 
     state

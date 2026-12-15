@@ -517,12 +517,8 @@ impl WgpuRenderer {
                 continue;
             }
 
-            let (target_x, target_y, target_width, target_height) = frame.cursor_draw_rect(
-                cursor.slot_id,
-                cursor.style,
-                cursor.ascent,
-                (cursor.x, cursor.y, cursor.width, cursor.height),
-            );
+            let (target_x, target_y, target_width, target_height) =
+                frame.resolved_cursor_rect(cursor);
             let destination = Rect::new(
                 target_x + offset_x,
                 target_y + offset_y,

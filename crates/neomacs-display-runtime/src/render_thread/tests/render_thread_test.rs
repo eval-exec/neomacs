@@ -255,6 +255,7 @@ fn frame_with_cursor_effects(
         style: cursor_style,
         color: Color::WHITE,
         cursor_fg: Color::BLACK,
+        anchor: None,
     });
     if let Some(effects) = effects {
         frame.set_window_cursor_effects(window_id, effects);
@@ -1974,6 +1975,7 @@ fn capture_display_debug_state_command_returns_last_presented_and_fallback_snaps
         style: CursorStyle::FilledBox,
         color: Color::WHITE,
         cursor_fg: Color::BLACK,
+        anchor: None,
     });
 
     {

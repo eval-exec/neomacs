@@ -2,12 +2,13 @@ use neomacs_display_protocol::frame_chrome::FrameChromeKind;
 use neomacs_display_protocol::frame_glyphs::{
     GlyphRowRole, PresentedCellOrigin, PresentedWindowGeometry, PresentedWindowRegions,
 };
-use neomacs_display_protocol::glyph_matrix::{FrameDisplayState, GlyphArea, GlyphProvenance};
+use neomacs_display_protocol::glyph_matrix::{
+    FrameDisplayState, GlyphArea, GlyphProvenance, RowIndex, RowSlotPlan,
+};
 use neomacs_display_protocol::{
-    DisplaySlotId, DisplayWindowId, FrameRect, PresentedHitError, PresentedHitIndex,
-    PresentedHitRegion, PresentedRegionKind, PresentedResizeAxis, PresentedResizeEdge,
-    PresentedResizeHandle, PresentedStringPosition, PresentedTextPosition,
-    PresentedWindowChromeArea,
+    DisplayWindowId, FrameRect, PresentedHitError, PresentedHitIndex, PresentedHitRegion,
+    PresentedRegionKind, PresentedResizeAxis, PresentedResizeEdge, PresentedResizeHandle,
+    PresentedStringPosition, PresentedTextPosition, PresentedWindowChromeArea,
 };
 use neovm_core::window::{WindowDisplaySnapshot, WindowPresentationSnapshot};
 
@@ -536,23 +537,27 @@ fn frame_chrome_string_positions(
             if !row.enabled {
                 continue;
             }
-            let mut col = row.start_col;
-            for area in GlyphArea::ALL {
-                for glyph in &row.glyphs[area.index()] {
-                    if glyph.padding {
-                        continue;
-                    }
-                    let slot = DisplaySlotId {
-                        window_id: entry.window_id,
-                        row: row_index as u32,
-                        col,
-                    };
-                    if let GlyphProvenance::Str { source, index } = glyph.provenance
-                        && let Some(source) = row.string_source(source)
-                    {
-                        sources.insert(slot, (region, source.string(), index as u64));
-                    }
-                    col = col.saturating_add(glyph.materialized_slot_span());
+            let Ok(row_index) = u32::try_from(row_index) else {
+                continue;
+            };
+            let row_index = RowIndex::new(row_index);
+            let plan = match RowSlotPlan::try_new(row, entry.window_id, row_index) {
+                Ok(plan) => plan,
+                Err(error) => {
+                    tracing::warn!(
+                        %error,
+                        window_id = entry.window_id.get(),
+                        row = row_index.get(),
+                        "chrome row slot columns overflow; skipping slot-keyed row"
+                    );
+                    continue;
+                }
+            };
+            for cell in plan.cells() {
+                if let GlyphProvenance::Str { source, index } = cell.glyph().provenance
+                    && let Some(source) = row.string_source(source)
+                {
+                    sources.insert(cell.slot_id(), (region, source.string(), index as u64));
                 }
             }
         }

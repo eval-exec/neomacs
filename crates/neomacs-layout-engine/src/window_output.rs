@@ -61,7 +61,7 @@ use crate::window_layout::WindowChromeMetrics;
 use neomacs_display_protocol::effect_config::EffectsConfig;
 use neomacs_display_protocol::frame_glyphs::{CursorStyle, DisplaySlotId, PhysCursor};
 use neomacs_display_protocol::glyph_matrix::{
-    CursorItemRole, Glyph, GlyphArea, GlyphRow, GlyphType,
+    CursorAnchor, CursorItemRole, Glyph, GlyphArea, GlyphRow, GlyphType,
 };
 use neomacs_display_protocol::types::{Color, DisplayWindowId, Rect};
 use neovm_core::buffer::{CharPos0, EmacsBytePos, LispCharPos1, TextPositionAnchor};
@@ -1045,6 +1045,7 @@ impl ResolvedTextWindowCursor {
             style: self.captured.style,
             color: self.captured.color,
             cursor_fg: self.captured.cursor_fg,
+            anchor: self.coordinates.anchor(),
         }
     }
 
@@ -1064,6 +1065,7 @@ impl ResolvedTextWindowCursor {
             color: self.captured.color,
             cursor_fg: self.captured.cursor_fg,
             clip_window_id: None,
+            anchor: self.coordinates.anchor(),
         }
     }
 }
@@ -1244,6 +1246,7 @@ pub(crate) fn publish_text_window_decorative_cursor(
             color: cursor.color,
             cursor_fg: cursor.cursor_fg,
             clip_window_id: cursor.clip_window_id,
+            anchor: None,
         },
     );
 }
@@ -1266,7 +1269,8 @@ fn install_text_window_cursor_artifact(
             cursor.color,
             cursor.cursor_fg,
         )
-        .with_clip_window_id(cursor.clip_window_id),
+        .with_clip_window_id(cursor.clip_window_id)
+        .with_anchor(cursor.anchor),
     );
 }
 
@@ -1314,6 +1318,7 @@ struct TextWindowCursorArtifact {
     color: Color,
     cursor_fg: Color,
     clip_window_id: Option<DisplayWindowId>,
+    anchor: Option<CursorAnchor>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1452,6 +1457,7 @@ pub(crate) fn install_retained_window_cursor(
                     color: cursor.color,
                     cursor_fg: cursor.cursor_fg,
                     clip_window_id: None,
+                    anchor: cursor.anchor,
                 },
             );
         }

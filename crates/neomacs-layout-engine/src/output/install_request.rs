@@ -6,7 +6,7 @@ use neomacs_display_protocol::frame_glyphs::{
     WindowInfo,
 };
 use neomacs_display_protocol::glyph_matrix::{
-    CursorItem, CursorItemRole, FaceFillItem, ScrollBarItem,
+    CursorAnchor, CursorItem, CursorItemRole, FaceFillItem, ScrollBarItem,
 };
 use neomacs_display_protocol::types::{Color, DisplayFrameId, DisplayWindowId, Rect};
 
@@ -24,6 +24,7 @@ pub(crate) struct OutputCursorInstallRequest {
     color: Color,
     cursor_fg: Color,
     clip_window_id: Option<DisplayWindowId>,
+    anchor: Option<CursorAnchor>,
 }
 
 impl OutputCursorInstallRequest {
@@ -54,6 +55,7 @@ impl OutputCursorInstallRequest {
             color,
             cursor_fg,
             clip_window_id: None,
+            anchor: None,
         }
     }
 
@@ -62,6 +64,11 @@ impl OutputCursorInstallRequest {
         clip_window_id: Option<DisplayWindowId>,
     ) -> Self {
         self.clip_window_id = clip_window_id;
+        self
+    }
+
+    pub(crate) const fn with_anchor(mut self, anchor: Option<CursorAnchor>) -> Self {
+        self.anchor = anchor;
         self
     }
 
@@ -79,6 +86,7 @@ impl OutputCursorInstallRequest {
             cursor_fg: self.cursor_fg,
             ascent: self.ascent,
             clip_window_id: self.clip_window_id,
+            anchor: self.anchor,
         }
     }
 }

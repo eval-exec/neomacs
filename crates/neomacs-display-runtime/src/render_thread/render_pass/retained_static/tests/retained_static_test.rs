@@ -21,6 +21,7 @@ fn filled_box_frame(effects: EffectsConfig) -> (FrameGlyphBuffer, DisplayWindowI
         ascent: 0.0,
         active: true,
         clip_window_id: None,
+        placement: None,
     });
     frame.set_window_cursor_effects(window_id, effects);
     (frame, window_id)
@@ -47,6 +48,7 @@ fn a_hovered_or_pressed_pointer_appearance_forces_the_full_render_and_retains_no
         ascent: 0.0,
         active: true,
         clip_window_id: None,
+        placement: None,
     });
     assert!(super::pointer_appearance_allowed(&pointer));
     assert_eq!(
@@ -295,7 +297,7 @@ fn filled_box_scene_frame(w: f32, h: f32, presentation: u64) -> FrameGlyphBuffer
         height: 18.0,
         bg: Color::rgb(0.20, 0.25, 0.35),
         face_id: neomacs_display_protocol::types::FaceId::new(0),
-        cursor_role: Default::default(),
+        glyph_role: Default::default(),
         bidi_level: 0,
         box_vertical_edges: Default::default(),
     });
@@ -312,6 +314,7 @@ fn filled_box_scene_frame(w: f32, h: f32, presentation: u64) -> FrameGlyphBuffer
         ascent: 14.0,
         active: true,
         clip_window_id: None,
+        placement: None,
     });
     frame
 }
@@ -1112,6 +1115,7 @@ fn tall_filled_box_cursor_clips_to_text_body_on_retained_static_composite() {
             ascent: 0.0,
             active,
             clip_window_id: clip_wid,
+            placement: None,
         });
 
         let cells = super::build_filled_box_cursor_cells(&frame, 1.0, &pointer);
@@ -1321,6 +1325,7 @@ fn all_four_cursor_shapes_and_decorative_cursors_clip_to_text_body_on_gpu() {
                 ascent: 0.0,
                 active,
                 clip_window_id: clip_wid,
+                placement: None,
             });
             let mapping = gpu_mapping(&frame, W, H);
             let tex = gpu_test_target(&renderer, W, H);

@@ -56,6 +56,7 @@ fn cursor_on(row: usize, slot_row: u32) -> PhysCursor {
         style: CursorStyle::FilledBox,
         color: Color::WHITE,
         cursor_fg: Color::BLACK,
+        anchor: None,
     }
 }
 

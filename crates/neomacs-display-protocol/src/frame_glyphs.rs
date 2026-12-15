@@ -9,6 +9,7 @@ use crate::face::FrameFaceMap;
 use crate::face::{
     BasicFaceId, BoxBorderStyle, BoxType, BoxVerticalEdges, Face, FaceAttributes, UnderlineStyle,
 };
+use crate::glyph_matrix::{CursorAnchor, CursorPlacement};
 use crate::types::{
     Color, DisplayFrameId, DisplayWindowId, FaceId, ImageId, Px, Rect, SurfaceId, VideoId,
     WebViewId, XwidgetId,
@@ -156,24 +157,71 @@ impl ScrollBarIdentity {
     }
 }
 
-/// Whether a materialized character/stretch glyph may anchor cursor geometry.
+/// How a materialized character/stretch glyph relates to source content.
 ///
 /// The grid layer carries full [`crate::glyph_matrix::GlyphProvenance`], but
 /// that includes row-local string tokens and cannot cross materialization.
-/// Materialized glyphs retain the one distinction cursor consumers need:
-/// source-backed content that can be the cursor cell, versus redisplay-owned
-/// line-end fill. GNU's `set_cursor_from_row` excludes the entire trailing
-/// nil-object, charpos <= 0 suffix (`src/xdisp.c:18665-18670`, Emacs 31.1),
-/// which includes appended newline spaces, `:extend` fills, and the
-/// fill-column-indicator gap / indicator character / tail.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub enum GlyphCursorRole {
-    /// Source-backed content or media occupying the slot.
-    #[default]
-    Content,
-    /// Redisplay-owned line-end fill: paintable with a unique slot, but never a
+/// Materialized glyphs retain the closed semantic role cursor consumers need.
+/// GNU's `set_cursor_from_row` excludes the entire trailing nil-object,
+/// charpos <= 0 suffix (`src/xdisp.c:18665-18670`, Emacs 31.1), which includes
+/// appended newline spaces, `:extend` fills, and the fill-column-indicator
+/// gap / indicator character / tail.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum GlyphRole {
+    /// Source-backed or redisplay-anchored content occupying the slot.
+    Content(ContentRole),
+    /// Redisplay-owned decoration: paintable with a unique slot, but never a
     /// cursor anchor or preceding-pen reference.
-    LineEnd,
+    Decoration(DecorationKind),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum ContentRole {
+    /// Buffer or Lisp-string content.
+    #[default]
+    Source,
+    /// Redisplay-owned glyph that remains a cursor/geometric anchor (for
+    /// example an empty-line newline or a placement marker).
+    RedisplayMarker,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DecorationKind {
+    /// GNU's trailing nil-object line-end fill (`append_space_for_newline`,
+    /// `:extend` fill, fill-column-indicator gap / indicator / tail).
+    LineEndFill,
+    /// Structural right-margin glyph: paintable and hit-testable, but outside
+    /// the text area and never a text-cursor anchor.
+    RightMarginGlyph,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum CursorEffect {
+    /// May occupy or precede a cursor cell.
+    Anchor,
+    /// Painted with a render slot, but excluded from cursor cell/pen geometry.
+    Ignore,
+}
+
+impl Default for GlyphRole {
+    fn default() -> Self {
+        Self::Content(ContentRole::Source)
+    }
+}
+
+impl GlyphRole {
+    pub const fn is_cursor_anchor(self) -> bool {
+        matches!(self, Self::Content(_))
+    }
+
+    pub const fn cursor_effect(self) -> CursorEffect {
+        match self {
+            Self::Content(_) => CursorEffect::Anchor,
+            Self::Decoration(DecorationKind::LineEndFill | DecorationKind::RightMarginGlyph) => {
+                CursorEffect::Ignore
+            }
+        }
+    }
 }
 
 /// A single glyph to render
@@ -189,9 +237,9 @@ pub enum FrameGlyph {
         clip_rect: Option<Rect>,
         /// Stable identity of the covered display slot.
         slot_id: DisplaySlotId,
-        /// Whether this glyph is source content or redisplay-owned line-end
-        /// fill for cursor-placement purposes.
-        cursor_role: GlyphCursorRole,
+        /// Whether this glyph is source content or redisplay-owned decoration
+        /// for cursor-placement purposes.
+        glyph_role: GlyphRole,
         /// Bidirectional resolved level for this displayed glyph.
         ///
         /// 0 is the default LTR level; odd values indicate RTL runs.
@@ -241,9 +289,9 @@ pub enum FrameGlyph {
         clip_rect: Option<Rect>,
         /// Stable identity of the covered display slot.
         slot_id: DisplaySlotId,
-        /// Whether this glyph is source content or redisplay-owned line-end
-        /// fill for cursor-placement purposes.
-        cursor_role: GlyphCursorRole,
+        /// Whether this glyph is source content or redisplay-owned decoration
+        /// for cursor-placement purposes.
+        glyph_role: GlyphRole,
         /// Bidirectional resolved level for this displayed slot.
         ///
         /// 0 is the default LTR level; odd values indicate RTL runs.
@@ -462,8 +510,8 @@ impl FrameGlyph {
     /// must not define the cursor's slot or fallback pen x.
     pub fn is_cursor_anchor(&self) -> bool {
         match self {
-            FrameGlyph::Char { cursor_role, .. } | FrameGlyph::Stretch { cursor_role, .. } => {
-                matches!(cursor_role, GlyphCursorRole::Content)
+            FrameGlyph::Char { glyph_role, .. } | FrameGlyph::Stretch { glyph_role, .. } => {
+                glyph_role.is_cursor_anchor()
             }
             FrameGlyph::Image { slot_id, .. }
             | FrameGlyph::Video { slot_id, .. }
@@ -812,6 +860,11 @@ pub struct PhysCursor {
     pub color: Color,
     /// Foreground color to use when redrawing the covered slot.
     pub cursor_fg: Color,
+    /// Layout-resolved cursor anchor carried across the layout→materialization
+    /// seam. `None` for hand-built/legacy cursors, which derive an anchor from
+    /// the slot column.
+    #[serde(skip)]
+    pub anchor: Option<CursorAnchor>,
 }
 
 /// Unified per-window cursor emitted by layout.
@@ -844,6 +897,11 @@ pub struct WindowCursor {
     /// for effect-profile identity while still clipping to their owning window.
     #[serde(default)]
     pub clip_window_id: Option<DisplayWindowId>,
+    /// Opaque, validated placement owned by this cursor after materialization.
+    /// Skipped on the wire; renderers consume it through
+    /// [`FrameGlyphBuffer::resolved_cursor_rect`].
+    #[serde(skip)]
+    pub placement: Option<CursorPlacement>,
 }
 
 impl WindowCursor {
@@ -2041,7 +2099,7 @@ impl FrameGlyphBuffer {
             row_role: self.current_row_role,
             clip_rect: self.current_clip_rect,
             slot_id: self.current_slot_id(x, y),
-            cursor_role: GlyphCursorRole::Content,
+            glyph_role: GlyphRole::Content(ContentRole::Source),
             bidi_level: 0,
             char,
             composed: None,
@@ -2074,7 +2132,7 @@ impl FrameGlyphBuffer {
             row_role: self.current_row_role,
             clip_rect: self.current_clip_rect,
             slot_id: self.current_slot_id(x, y),
-            cursor_role: GlyphCursorRole::Content,
+            glyph_role: GlyphRole::Content(ContentRole::Source),
             bidi_level: 0,
             char: base_char,
             composed: Some(text.into()),
@@ -2140,7 +2198,7 @@ impl FrameGlyphBuffer {
             row_role: self.current_row_role,
             clip_rect: self.current_clip_rect,
             slot_id: self.current_slot_id(x, y),
-            cursor_role: GlyphCursorRole::Content,
+            glyph_role: GlyphRole::Content(ContentRole::Source),
             bidi_level: 0,
             x,
             y,
@@ -2300,7 +2358,126 @@ impl FrameGlyphBuffer {
             ascent: 0.0,
             active: false,
             clip_window_id: None,
+            placement: None,
         });
+    }
+
+    fn placement_matches_cursor_slot(placement: &CursorPlacement, cursor: &WindowCursor) -> bool {
+        placement.window_id() == cursor.window_id
+            && placement.row().get() == cursor.slot_id.row
+            && placement.display_col().get() == cursor.slot_id.col
+    }
+
+    fn placement_for_cursor(cursor: &WindowCursor) -> Option<&CursorPlacement> {
+        let placement = cursor.placement.as_ref()?;
+        let rect = placement.rect();
+        (Self::placement_matches_cursor_slot(placement, cursor)
+            && placement.style() == cursor.style
+            && cursor.x == rect.x
+            && cursor.y == rect.y
+            && cursor.width == rect.width
+            && cursor.height == rect.height)
+            .then_some(placement)
+    }
+
+    /// Return the validated active-cursor placement, if materialized and still
+    /// consistent with the cursor's current style and geometry.
+    pub fn cursor_placement(&self) -> Option<&CursorPlacement> {
+        let active = self.active_cursor()?;
+        Self::placement_for_cursor(active)
+    }
+
+    /// The rectangle a renderer draws for `cursor`.
+    ///
+    /// Cursors with a validated, still-current placement consume the resolved
+    /// layout rectangle. Hand-built/legacy cursors, or cursors whose public
+    /// geometry/style fields were edited without a refresh, retain the
+    /// slot-resolution path for compatibility.
+    pub fn resolved_cursor_rect(&self, cursor: &WindowCursor) -> (f32, f32, f32, f32) {
+        if let Some(placement) = Self::placement_for_cursor(cursor) {
+            let rect = placement.rect();
+            return (rect.x, rect.y, rect.width, rect.height);
+        }
+        self.cursor_draw_rect(
+            cursor.slot_id,
+            cursor.style,
+            cursor.ascent,
+            (cursor.x, cursor.y, cursor.width, cursor.height),
+        )
+    }
+
+    /// Refresh every validated cursor placement after a glyph-moving runtime
+    /// transform such as extra letter/line spacing.
+    ///
+    /// Semantic identity (window, row, anchor, columns) stays sealed; the
+    /// resolved rectangle is recomputed through the same geometry policy
+    /// materialization used, and each cursor's public geometry fields are
+    /// synchronized with it so later transforms and animation targets agree.
+    pub fn refresh_cursor_placement_rects(&mut self) {
+        enum Update {
+            None,
+            Invalidate,
+            Rect(Rect),
+        }
+        let updates: Vec<Update> = self
+            .window_cursors
+            .iter()
+            .map(|cursor| {
+                let Some(placement) = cursor.placement.as_ref() else {
+                    return Update::None;
+                };
+                if !Self::placement_matches_cursor_slot(placement, cursor) {
+                    return Update::Invalidate;
+                }
+                let fallback = (cursor.x, cursor.y, cursor.width, cursor.height);
+                let (x, y, width, height) =
+                    self.cursor_draw_rect(cursor.slot_id, cursor.style, cursor.ascent, fallback);
+                Update::Rect(Rect::new(x, y, width, height))
+            })
+            .collect();
+        for (cursor, update) in self.window_cursors.iter_mut().zip(updates) {
+            match update {
+                Update::None => {}
+                Update::Invalidate => cursor.placement = None,
+                Update::Rect(rect) => {
+                    let style = cursor.style;
+                    let Some(placement) = cursor.placement.as_mut() else {
+                        continue;
+                    };
+                    if placement.relocate(rect, style) {
+                        cursor.x = rect.x;
+                        cursor.y = rect.y;
+                        cursor.width = rect.width;
+                        cursor.height = rect.height;
+                    } else {
+                        cursor.placement = None;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Refresh validated placements from explicit runtime cursor rectangles
+    /// (visual cursor animation), retaining each placement's semantic anchor.
+    pub fn relocate_cursor_placements_to_cursor_geometry(&mut self) {
+        for cursor in &mut self.window_cursors {
+            let Some(placement) = cursor.placement.as_ref() else {
+                continue;
+            };
+            let matches = Self::placement_matches_cursor_slot(placement, cursor);
+            if !matches {
+                cursor.placement = None;
+                continue;
+            }
+            let rect = Rect::new(cursor.x, cursor.y, cursor.width, cursor.height);
+            let style = cursor.style;
+            let Some(placement) = cursor.placement.as_mut() else {
+                continue;
+            };
+            if !placement.relocate(rect, style) {
+                cursor.placement = None;
+            }
+        }
     }
 
     /// Return the active (selected window's) cursor, if any.
@@ -2461,7 +2638,53 @@ impl FrameGlyphBuffer {
             ascent: cursor.ascent,
             active: true,
             clip_window_id: None,
+            placement: None,
         };
+        self.install_active_window_cursor(entry);
+    }
+
+    /// Install a layout-resolved physical cursor without re-deriving its
+    /// rectangle from glyph geometry.
+    pub(crate) fn set_phys_cursor_with_placement(
+        &mut self,
+        mut cursor: PhysCursor,
+        mut placement: CursorPlacement,
+    ) {
+        if let Some(
+            FrameGlyph::Image { .. }
+            | FrameGlyph::Video { .. }
+            | FrameGlyph::Xwidget { .. }
+            | FrameGlyph::Surface { .. },
+        ) = self.cursor_slot_glyph(cursor.slot_id)
+        {
+            cursor.style = CursorStyle::Hollow;
+        }
+        let rect = placement.rect();
+        let _ = placement.relocate(rect, cursor.style);
+        cursor.x = rect.x;
+        cursor.y = rect.y;
+        cursor.width = rect.width;
+        cursor.height = rect.height;
+        cursor.ascent = placement.ascent().min(rect.height).max(1.0);
+        let entry = WindowCursor {
+            window_id: cursor.window_id,
+            slot_id: cursor.slot_id,
+            x: cursor.x,
+            y: cursor.y,
+            width: cursor.width,
+            height: cursor.height,
+            style: cursor.style,
+            color: cursor.color,
+            cursor_fg: cursor.cursor_fg,
+            ascent: cursor.ascent,
+            active: true,
+            clip_window_id: None,
+            placement: Some(placement),
+        };
+        self.install_active_window_cursor(entry);
+    }
+
+    fn install_active_window_cursor(&mut self, entry: WindowCursor) {
         // Exactly one active entry per window: replace an existing active entry
         // for this window rather than duplicating it.
         if let Some(existing) = self
@@ -2512,18 +2735,16 @@ impl FrameGlyphBuffer {
             .map(|(_, right_edge)| right_edge)
     }
 
-    /// THE single source of truth for where a cursor is drawn: the pixel cell
-    /// rect `(x, y, width, height)` of the cursor-anchor glyph occupying
-    /// `slot_id`. Redisplay-owned line-end fill ([`GlyphCursorRole::LineEnd`])
-    /// is ignored even when it occupies the slot. When no cursor-anchor glyph
-    /// occupies the slot (e.g. an empty line, or line-end fill only), the
-    /// layout-supplied `fallback` rect is returned. All cursor consumers -- the
-    /// static draw, the window-cursor draw, the slide-animation target, and
-    /// effects -- resolve their position through here so they cannot drift
-    /// apart (the cursor's grid-derived `PhysCursor`/`CursorItem` geometry is
-    /// only an approximation that diverges from the glyph under scaled fonts).
-    /// Style- and bidi-aware shaping (bar width, RTL alignment) is layered on
-    /// top by the renderer.
+    /// The pixel cell rect `(x, y, width, height)` of the cursor-anchor glyph
+    /// occupying `slot_id`. Redisplay-owned line-end fill
+    /// (`GlyphRole::Decoration(DecorationKind::LineEndFill)`) is ignored even
+    /// when it occupies the slot. When no cursor-anchor glyph occupies the slot
+    /// (e.g. an empty line, or line-end fill only), the layout-supplied
+    /// `fallback` rect is returned.
+    ///
+    /// This is the geometry kernel for materialization and the legacy fallback
+    /// of [`Self::resolved_cursor_rect`]; renderers consume validated
+    /// [`CursorPlacement`] geometry rather than calling this directly.
     pub fn cursor_cell_rect(
         &self,
         slot_id: DisplaySlotId,
@@ -2539,16 +2760,17 @@ impl FrameGlyphBuffer {
     /// glyph occupying the slot (its cell `x`, and full rect for media glyphs),
     /// keeping the layout's row `y`/`height`, applying the box/bar/stretch
     /// width policy, and shifting bar/hollow cursors to the right edge on RTL
-    /// glyphs. Redisplay-owned line-end fill ([`GlyphCursorRole::LineEnd`]) is
+    /// glyphs. Redisplay-owned line-end fill (`GlyphRole::Decoration(DecorationKind::LineEndFill)`) is
     /// ignored even when it occupies the slot, so no fill glyph supplies
     /// cursor geometry. `fallback` (the layout's grid-derived geometry) is used
     /// when no cursor-anchor glyph occupies the slot, e.g. an empty line or a
     /// cursor slot covered only by line-end fill.
     ///
-    /// This is THE single cursor-placement computation: the static draw, the
-    /// per-window cursors, and the slide-animation target all call it, so they
-    /// cannot drift apart (each independent reconstruction previously produced a
-    /// distinct cursor bug under line numbers, hidden text, or scaled fonts).
+    /// Materialization seals this computation into a validated
+    /// [`CursorPlacement`] per cursor; runtime consumers call
+    /// [`Self::resolved_cursor_rect`]. Hand-built frames without a placement
+    /// keep this direct path for compatibility, and runtime transforms refresh
+    /// existing placements through the same policy.
     pub fn cursor_draw_rect(
         &self,
         slot_id: DisplaySlotId,

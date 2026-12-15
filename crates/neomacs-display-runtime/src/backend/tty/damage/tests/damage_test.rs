@@ -461,6 +461,7 @@ impl Scene {
                     col: col as u16,
                 },
                 cursor_fg: Color::BLACK,
+                anchor: None,
             });
         }
         let mut children = Vec::new();

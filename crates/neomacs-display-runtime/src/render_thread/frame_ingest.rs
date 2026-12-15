@@ -468,15 +468,10 @@ impl RenderApp {
         if active_cursor.is_none() {
             for entry in render.compositor.child_frames.frames.values() {
                 if let Some(cursor) = entry.frame.active_cursor() {
-                    // Resolve through the shared cursor_draw_rect (where the
+                    // Resolve through the shared validated cursor placement (where the
                     // static cursor draws), not the grid-approximate cursor
                     // geometry; see cursor_target_for_frame.
-                    let (x, y, width, height) = entry.frame.cursor_draw_rect(
-                        cursor.slot_id,
-                        cursor.style,
-                        cursor.ascent,
-                        (cursor.x, cursor.y, cursor.width, cursor.height),
-                    );
+                    let (x, y, width, height) = entry.frame.resolved_cursor_rect(cursor);
                     active_cursor = Some(CursorTarget {
                         window_id: cursor.window_id.get(),
                         x,

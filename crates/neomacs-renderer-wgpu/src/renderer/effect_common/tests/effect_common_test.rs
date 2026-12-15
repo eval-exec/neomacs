@@ -126,6 +126,7 @@ fn test_find_cursor_pos_from_phys_cursor() {
         style: CursorStyle::FilledBox,
         color: Color::new(1.0, 1.0, 1.0, 1.0),
         cursor_fg: Color::new(0.0, 0.0, 0.0, 1.0),
+        anchor: None,
     });
 
     let result = find_cursor_pos(&animated, &frame_glyphs);
@@ -158,6 +159,7 @@ fn test_find_cursor_pos_prefers_phys_cursor() {
         style: CursorStyle::Bar(2.0),
         color: Color::new(1.0, 1.0, 1.0, 1.0),
         cursor_fg: Color::new(0.0, 0.0, 0.0, 1.0),
+        anchor: None,
     });
 
     let result = find_cursor_pos(&animated, &frame_glyphs);

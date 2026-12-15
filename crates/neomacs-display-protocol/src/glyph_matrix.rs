@@ -16,8 +16,8 @@ use super::effect_config::EffectsConfig;
 use super::face::{BoxVerticalEdges, FaceAttributes, UnderlineStyle};
 use super::frame_chrome::{FrameChrome, FrameChromeContent, PresentationId};
 use super::frame_glyphs::{
-    ContentTransitionHint, CursorStyle, DisplaySlotId, FrameGlyph, FrameGlyphBuffer,
-    FringeBitmapData, FringeBitmapKind, FringeSide, GlyphCursorRole, GlyphRowRole,
+    ContentTransitionHint, CursorStyle, DecorationKind, DisplaySlotId, FrameGlyph,
+    FrameGlyphBuffer, FringeBitmapData, FringeBitmapKind, FringeSide, GlyphRole, GlyphRowRole,
     MaterializedFaceData, PhysCursor, PresentedWindowGeometry, WindowCursor, WindowInfo,
 };
 use super::image::{ImageMargins, ImageOpaqueBackground, ImageSourceRect, RetainedImageSet};
@@ -36,6 +36,9 @@ use rustc_hash::FxHashMap as HashMap;
 
 mod text_geometry;
 pub use text_geometry::{TextGeometryUnits, TextRowGeometry, TextSlotColumn, VisualTextGlyphIndex};
+
+mod row_visual;
+pub use row_visual::*;
 
 mod clone_row;
 
@@ -2231,6 +2234,10 @@ pub struct CursorItem {
     /// `window_id` is a synthetic decorative-cursor identifier.
     #[serde(default)]
     pub clip_window_id: Option<DisplayWindowId>,
+    /// Layout-resolved cursor anchor carried into materialization. Transient
+    /// layout→protocol metadata; not part of the wire format.
+    #[serde(skip)]
+    pub anchor: Option<CursorAnchor>,
 }
 
 /// A scroll bar.
@@ -2396,6 +2403,7 @@ struct GridRowWalkEnd {
     win_x: f32,
     win_w: f32,
     col: usize,
+    slots_overflowed: bool,
     row_role: GlyphRowRole,
     chrome_clip_rect: Option<Rect>,
     y: f32,
@@ -2929,6 +2937,7 @@ impl FrameDisplayState {
                     style: cursor.style,
                     color: cursor.color,
                     cursor_fg: cursor.cursor_fg,
+                    anchor: cursor.anchor,
                 })
             }
             CursorItemRole::WindowCaret { .. } | CursorItemRole::Decorative => None,
@@ -2984,6 +2993,7 @@ impl FrameDisplayState {
             style: c.style,
             color: c.color,
             cursor_fg: c.cursor_fg,
+            anchor: c.placement.as_ref().map(CursorPlacement::anchor),
         });
         state.cursor_effects_by_window = buf.cursor_effects_by_window.clone();
         state.fringe_bitmaps = buf.fringe_bitmaps.clone();
@@ -3008,6 +3018,7 @@ impl FrameDisplayState {
                     cursor_fg: cursor.cursor_fg,
                     ascent: cursor.ascent,
                     clip_window_id: cursor.clip_window_id,
+                    anchor: cursor.placement.as_ref().map(CursorPlacement::anchor),
                 }),
         );
 
@@ -3117,6 +3128,66 @@ impl FrameDisplayState {
         self.prepared_scroll_admissions.len()
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn materialized_cursor_placement_for(
+        &self,
+        window_id: DisplayWindowId,
+        layout_row: usize,
+        charpos: usize,
+        slot_id: DisplaySlotId,
+        layout_anchor: Option<CursorAnchor>,
+        style: CursorStyle,
+        rect: Rect,
+        ascent: f32,
+    ) -> Option<CursorPlacement> {
+        if slot_id.window_id != window_id || slot_id.row as usize != layout_row {
+            // A corrupt/mismatched cursor pair must keep the legacy diagnostic
+            // path rather than sealing contradictory cursor identity.
+            return None;
+        }
+        let entry = self
+            .window_matrices
+            .iter()
+            .find(|entry| entry.window_id == window_id)?;
+        let row_index = RowIndex::new(slot_id.row);
+        let glyph_row = entry.matrix.rows.get(slot_id.row as usize)?;
+        let plan = match RowSlotPlan::try_new(glyph_row, window_id, row_index) {
+            Ok(plan) => plan,
+            Err(error) => {
+                tracing::warn!(
+                    %error,
+                    window_id = window_id.get(),
+                    row = slot_id.row,
+                    "cursor row slot columns overflow; using saturated columns"
+                );
+                RowSlotPlan::saturating(glyph_row, window_id, row_index).0
+            }
+        };
+        let col = VisualCol::new(slot_id.col);
+        let anchor = match layout_anchor {
+            Some(anchor) => anchor,
+            None => match plan
+                .content_cell_at_col(col)
+                .and_then(|cell| plan.content_anchor(cell))
+            {
+                Some(anchor) => anchor,
+                None => plan.boundary_anchor(col),
+            },
+        };
+        let output_col =
+            CursorOutputCol::new(col.get().saturating_sub(plan.left_margin_cols().get()));
+        let display_col = CursorDisplayCol::new(col.get());
+        plan.place_cursor(
+            charpos,
+            anchor,
+            output_col,
+            display_col,
+            style,
+            rect,
+            ascent,
+        )
+    }
+
     /// Convert this `FrameDisplayState` into a `FrameGlyphBuffer`.
     ///
     /// Materializes the `GlyphMatrix` grid into pixel-positioned
@@ -3197,13 +3268,34 @@ impl FrameDisplayState {
         // `buf.window_cursors`, not `buf.glyphs`, so the glyph order produced
         // above is preserved.
         for cursor in &self.cursors {
+            let fallback = (cursor.x, cursor.y, cursor.width, cursor.height);
+            let (x, y, width, height) =
+                buf.cursor_draw_rect(cursor.slot_id, cursor.style, cursor.ascent, fallback);
+            let resolved_rect = Rect::new(x, y, width, height);
+            let placement = self.materialized_cursor_placement_for(
+                cursor.window_id,
+                cursor.slot_id.row as usize,
+                cursor.role.window_caret_charpos().unwrap_or(0),
+                cursor.slot_id,
+                cursor.anchor,
+                cursor.style,
+                resolved_rect,
+                cursor.ascent,
+            );
+            let (x, y, width, height) =
+                placement
+                    .as_ref()
+                    .map_or((x, y, width, height), |placement| {
+                        let rect = placement.rect();
+                        (rect.x, rect.y, rect.width, rect.height)
+                    });
             buf.window_cursors.push(WindowCursor {
                 window_id: cursor.window_id,
                 slot_id: cursor.slot_id,
-                x: cursor.x,
-                y: cursor.y,
-                width: cursor.width,
-                height: cursor.height,
+                x,
+                y,
+                width,
+                height,
                 style: cursor.style,
                 color: cursor.color,
                 cursor_fg: cursor.cursor_fg,
@@ -3213,12 +3305,30 @@ impl FrameDisplayState {
                 ascent: cursor.ascent,
                 active: false,
                 clip_window_id: cursor.clip_window_id,
+                placement,
             });
         }
         buf.cursor_effects_by_window = self.cursor_effects_by_window.clone();
 
         if let Some(cursor) = self.phys_cursor.clone() {
-            buf.set_phys_cursor(cursor);
+            let fallback = (cursor.x, cursor.y, cursor.width, cursor.height);
+            let (x, y, width, height) =
+                buf.cursor_draw_rect(cursor.slot_id, cursor.style, cursor.ascent, fallback);
+            let placement = self.materialized_cursor_placement_for(
+                cursor.window_id,
+                cursor.row,
+                cursor.charpos,
+                cursor.slot_id,
+                cursor.anchor,
+                cursor.style,
+                Rect::new(x, y, width, height),
+                cursor.ascent,
+            );
+            if let Some(placement) = placement {
+                buf.set_phys_cursor_with_placement(cursor, placement);
+            } else {
+                buf.set_phys_cursor(cursor);
+            }
         }
 
         if !self.presented_pointer_source.is_empty() {
@@ -3630,7 +3740,21 @@ impl FrameDisplayState {
         if !glyph_row.enabled {
             return None;
         }
+        let row_index_typed = RowIndex::new(row_index);
+        let slot_plan = match RowSlotPlan::try_new(glyph_row, window_id, row_index_typed) {
+            Ok(plan) => plan,
+            Err(error) => {
+                tracing::warn!(
+                    %error,
+                    window_id = window_id.get(),
+                    row = row_index,
+                    "row slot columns overflow; materializing representable prefix with saturated columns"
+                );
+                RowSlotPlan::saturating(glyph_row, window_id, row_index_typed).0
+            }
+        };
 
+        let slots_overflowed = slot_plan.overflowed();
         let win_x = pixel_bounds.x;
         let win_y = pixel_bounds.y;
         let win_w = pixel_bounds.width;
@@ -3667,6 +3791,7 @@ impl FrameDisplayState {
                 current_geometry.clip()
             });
             let right_edge = area_bounds.right();
+            let mut area_slots = slot_plan.cells_for_area(area);
             for glyph in &glyph_row.glyphs[area.index()] {
                 if glyph.padding {
                     continue;
@@ -3702,19 +3827,15 @@ impl FrameDisplayState {
                 if materialized_width <= 0.0 {
                     break;
                 }
-                let slot_id = DisplaySlotId {
-                    window_id,
-                    row: row_index,
-                    col: col as u16,
+                let Some(slot_cell) = area_slots.next() else {
+                    break;
                 };
-                let cursor_role = match glyph.provenance {
-                    GlyphProvenance::LineEnd => GlyphCursorRole::LineEnd,
-                    GlyphProvenance::Buffer { .. }
-                    | GlyphProvenance::Str { .. }
-                    | GlyphProvenance::Mark
-                    | GlyphProvenance::LeftTruncation
-                    | GlyphProvenance::EmptyLineNewline { .. } => GlyphCursorRole::Content,
-                };
+                debug_assert!(
+                    std::ptr::eq(slot_cell.glyph(), glyph),
+                    "row slot plan and materialization walk the same glyphs"
+                );
+                let slot_id = slot_cell.slot_id();
+                let glyph_role = slot_cell.role();
 
                 match &glyph.glyph_type {
                     GlyphType::Char { ch } => {
@@ -3735,7 +3856,7 @@ impl FrameDisplayState {
                                 row_role,
                                 clip_rect,
                                 slot_id,
-                                cursor_role,
+                                glyph_role,
                                 bidi_level: glyph.bidi_level,
                                 char: *ch,
                                 composed: None,
@@ -3774,7 +3895,7 @@ impl FrameDisplayState {
                                 row_role,
                                 clip_rect,
                                 slot_id,
-                                cursor_role,
+                                glyph_role,
                                 bidi_level: glyph.bidi_level,
                                 char: text.chars().next().unwrap_or(' '),
                                 composed: Some(text.clone()),
@@ -3804,7 +3925,7 @@ impl FrameDisplayState {
                                 row_role,
                                 clip_rect,
                                 slot_id,
-                                cursor_role,
+                                glyph_role,
                                 bidi_level: glyph.bidi_level,
                                 x: cell.x,
                                 y: cell.y,
@@ -4014,7 +4135,7 @@ impl FrameDisplayState {
                                     row_role,
                                     clip_rect,
                                     slot_id,
-                                    cursor_role,
+                                    glyph_role,
                                     bidi_level: glyph.bidi_level,
                                     x,
                                     y,
@@ -4045,7 +4166,7 @@ impl FrameDisplayState {
                                     row_role,
                                     clip_rect,
                                     slot_id,
-                                    cursor_role,
+                                    glyph_role,
                                     bidi_level: glyph.bidi_level,
                                     char: *ch,
                                     composed: None,
@@ -4068,7 +4189,9 @@ impl FrameDisplayState {
                         }
                     },
                 }
-                col += usize::from(glyph.materialized_slot_span());
+                col = usize::from(slot_cell.render_cell().col().get())
+                    .saturating_add(usize::from(slot_cell.span().get()))
+                    .min(usize::from(u16::MAX));
                 x_cursor += glyph_width;
             }
         }
@@ -4078,6 +4201,7 @@ impl FrameDisplayState {
             win_x,
             win_w,
             col,
+            slots_overflowed,
             row_role,
             chrome_clip_rect,
             y,
@@ -4121,6 +4245,7 @@ impl FrameDisplayState {
             win_x,
             win_w,
             col,
+            slots_overflowed,
             row_role,
             chrome_clip_rect,
             y,
@@ -4136,6 +4261,7 @@ impl FrameDisplayState {
         let right_edge = win_x + win_w;
         if final_x < right_edge
             && col > 0
+            && !slots_overflowed
             && row_role.is_chrome()
             && row_role != GlyphRowRole::TabBar
         {
@@ -4177,7 +4303,7 @@ impl FrameDisplayState {
                     row: row_index,
                     col: col as u16,
                 },
-                cursor_role: GlyphCursorRole::Content,
+                glyph_role: GlyphRole::Decoration(DecorationKind::LineEndFill),
                 bidi_level: 0,
                 x: final_x,
                 y,
