@@ -561,3 +561,7 @@ mod hosted_parallel_opt_in_gui;
 #[cfg(target_os = "linux")]
 #[path = "issue_963_overlay_string_click_gui_oracle.rs"]
 mod issue_963_overlay_string_click_gui_oracle;
+
+#[cfg(target_os = "linux")]
+#[path = "exwm_support.rs"]
+mod exwm_support;

@@ -1170,9 +1170,10 @@ fn every_exact_package_has_a_complete_acyclic_source_plan() {
     // The checked-in lock is the source of truth; this expectation tracks its
     // size and is refreshed with `UPDATE_EXPECT=1` when the lock intentionally
     // gains or loses a package.  It guards against a parser that silently
-    // drops rows, not against deliberate lock changes.  831 is 799 plus the
-    // 32 emacs-taf rows added to the lock in 00f9a747d7.
-    expect_test::expect!["831"].assert_eq(&sources.len().to_string());
+    // drops rows, not against deliberate lock changes.  833 is 799 plus the
+    // 32 emacs-taf rows added to the lock in 00f9a747d7, plus the two EXWM
+    // GUI suite pins (xelb, exwm).
+    expect_test::expect!["833"].assert_eq(&sources.len().to_string());
 
     for source in sources {
         let package = source.package();
