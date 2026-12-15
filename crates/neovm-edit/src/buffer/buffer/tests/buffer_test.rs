@@ -381,24 +381,58 @@ fn labeled_widen_unlinks_outermost_markers_without_saved_owner() {
 
 #[test]
 fn remove_marker_walks_only_the_owning_buffer_chain() {
+    use neovm_value::value::scratch_bridge::{
+        push_scratch_gc_root, restore_scratch_gc_roots, save_scratch_gc_roots,
+    };
+
+    struct MarkerRoots(usize);
+    impl Drop for MarkerRoots {
+        fn drop(&mut self) {
+            restore_scratch_gc_roots(self.0);
+        }
+    }
+
     crate::test_utils::init_test_tracing();
+    let _roots = MarkerRoots(save_scratch_gc_roots());
     let mut mgr = BufferManager::new();
     let owner = mgr.create_buffer("owner");
     mgr.set_current(owner);
+    let mut marker_values = Vec::new();
+    let mut make_rooted_marker =
+        |mgr: &mut BufferManager, buffer_id: BufferId, values: &mut Vec<Value>| -> Value {
+            let value = Value::make_marker(neovm_value::heap_types::LispMarker::new(
+                neovm_value::heap_types::MarkerBuffer::DETACHED,
+                crate::buffer::CharPos0::new(0),
+                EmacsBytePos::new(0),
+                false,
+                true,
+            ));
+            push_scratch_gc_root(value);
+            let ptr = value
+                .as_veclike_ptr()
+                .expect("fresh marker should have a veclike ptr")
+                as *mut neovm_value::tagged::header::MarkerObj;
+            // SAFETY: `value` is scratch-rooted for the test lifetime and the
+            // freshly allocated marker is not on any chain.
+            let _ = unsafe {
+                mgr.register_marker_at_emacs_byte_pos(
+                    ptr,
+                    buffer_id,
+                    EmacsBytePos::new(0),
+                    InsertionType::Before,
+                )
+            };
+            values.push(value);
+            value
+        };
     for index in 0..8 {
         let aux = mgr.create_buffer(&format!("aux-{index}"));
         for _ in 0..32 {
-            let ptr = mgr.create_marker_at_emacs_byte_pos(
-                aux,
-                EmacsBytePos::new(0),
-                InsertionType::Before,
-            );
-            let _ = unsafe { MarkerRef::new(ptr) };
+            let _ = make_rooted_marker(&mut mgr, aux, &mut marker_values);
         }
     }
-    let ptr =
-        mgr.create_marker_at_emacs_byte_pos(owner, EmacsBytePos::new(0), InsertionType::Before);
-    let marker = unsafe { MarkerRef::new(ptr) };
+    let owner_marker = make_rooted_marker(&mut mgr, owner, &mut marker_values);
+    let marker = unsafe { MarkerRef::from_value(&owner_marker) }.expect("owner marker value");
 
     let before = crate::buffer::buffer_text::marker_unlink_visit_count();
     mgr.remove_marker(marker);
