@@ -3480,9 +3480,95 @@ fn raw_dump_loadup_invocation_owns_mode_and_build_argv() {
 /// run.
 struct StartupGuiDisplayHost {
     identity: neomacs_display_protocol::GraphicalDisplayIdentity,
+    selections: std::collections::HashMap<
+        neomacs_display_protocol::SelectionName,
+        Arc<neomacs_display_protocol::SelectionOfferData>,
+    >,
+    selection_writes: Vec<neomacs_display_protocol::SelectionName>,
 }
 
 impl DisplayHost for StartupGuiDisplayHost {
+    fn selection_set(
+        &mut self,
+        selection: neomacs_display_protocol::SelectionName,
+        offer: Option<Arc<neomacs_display_protocol::SelectionOfferData>>,
+    ) -> Result<(), neomacs_display_protocol::SelectionError> {
+        self.selection_writes.push(selection.clone());
+        if let Some(offer) = offer {
+            self.selections.insert(selection, offer);
+        } else {
+            self.selections.remove(&selection);
+        }
+        Ok(())
+    }
+
+    fn selection_get(
+        &mut self,
+        selection: neomacs_display_protocol::SelectionName,
+        request: neomacs_display_protocol::SelectionRequest,
+    ) -> Result<neomacs_display_protocol::SelectionReply, neomacs_display_protocol::SelectionError>
+    {
+        let Some(offer) = self.selections.get(&selection) else {
+            return Ok(neomacs_display_protocol::SelectionReply::Absent(
+                neomacs_display_protocol::SelectionAbsence::NoSelection,
+            ));
+        };
+        match request {
+            neomacs_display_protocol::SelectionRequest::Targets => {
+                Ok(neomacs_display_protocol::SelectionReply::Targets(
+                    neomacs_display_protocol::TargetList::new(
+                        offer
+                            .entries()
+                            .iter()
+                            .map(|entry| entry.advertised().clone()),
+                    ),
+                ))
+            }
+            neomacs_display_protocol::SelectionRequest::Timestamp => {
+                Ok(neomacs_display_protocol::SelectionReply::Absent(
+                    neomacs_display_protocol::SelectionAbsence::TargetUnavailable,
+                ))
+            }
+            neomacs_display_protocol::SelectionRequest::Target(target) => {
+                match offer.entry_for(&target) {
+                    Some(entry) => Ok(neomacs_display_protocol::SelectionReply::Data(
+                        neomacs_display_protocol::SelectionValue::Data(entry.data().clone()),
+                    )),
+                    None => Ok(neomacs_display_protocol::SelectionReply::Absent(
+                        neomacs_display_protocol::SelectionAbsence::TargetUnavailable,
+                    )),
+                }
+            }
+        }
+    }
+
+    fn selection_exists(
+        &mut self,
+        selection: neomacs_display_protocol::SelectionName,
+    ) -> Result<
+        neomacs_display_protocol::SelectionExistence,
+        neomacs_display_protocol::SelectionError,
+    > {
+        let present = self.selections.contains_key(&selection);
+        Ok(if present {
+            neomacs_display_protocol::SelectionExistence::Present
+        } else {
+            neomacs_display_protocol::SelectionExistence::Absent
+        })
+    }
+
+    fn selection_owner(
+        &mut self,
+        selection: neomacs_display_protocol::SelectionName,
+    ) -> Result<SelectionOwner, neomacs_display_protocol::SelectionError> {
+        let owned = self.selections.contains_key(&selection);
+        Ok(if owned {
+            SelectionOwner::ThisProcess
+        } else {
+            SelectionOwner::None
+        })
+    }
+
     fn graphical_connection_identity(
         &self,
         display: Option<&str>,
@@ -3538,7 +3624,15 @@ fn install_synthetic_startup_display(eval: &mut Context) {
     ))
     .expect("pin the fixture's synthetic display in process-environment");
     eval.set_variable("x-display-name", Value::string(identity.terminal_name()));
-    eval.set_display_host(Box::new(StartupGuiDisplayHost { identity }));
+    eval.set_variable(
+        "neomacs--native-window-system",
+        Value::symbol(gui_display().window_system_symbol().unwrap_or("neo")),
+    );
+    eval.set_display_host(Box::new(StartupGuiDisplayHost {
+        identity,
+        selections: std::collections::HashMap::new(),
+        selection_writes: Vec::new(),
+    }));
 }
 
 /// A real frame for the configure_gnu_startup_state tests. A frame object
@@ -8287,6 +8381,104 @@ fn neo_selection_dynamic_values_refresh_and_lost_selection_runs_hook() {
 }
 
 #[test]
+fn startup_gui_selection_host_keeps_offers_per_selection_name() {
+    use neomacs_display_protocol::{
+        SelectionName, SelectionOfferData, SelectionReply, SelectionRequest,
+    };
+
+    let mut host = StartupGuiDisplayHost {
+        identity: gui_display_identity(),
+        selections: std::collections::HashMap::new(),
+        selection_writes: Vec::new(),
+    };
+    let primary = Arc::new(SelectionOfferData::text("primary").expect("primary offer"));
+    let clipboard = Arc::new(SelectionOfferData::text("clipboard").expect("clipboard offer"));
+    host.selection_set(SelectionName::primary(), Some(primary.clone()))
+        .expect("set primary");
+    host.selection_set(SelectionName::clipboard(), Some(clipboard.clone()))
+        .expect("set clipboard");
+
+    assert_eq!(
+        host.selection_exists(SelectionName::primary())
+            .expect("primary exists"),
+        neomacs_display_protocol::SelectionExistence::Present
+    );
+    assert_eq!(
+        host.selection_exists(SelectionName::clipboard())
+            .expect("clipboard exists"),
+        neomacs_display_protocol::SelectionExistence::Present
+    );
+    let reply = host
+        .selection_get(
+            SelectionName::primary(),
+            SelectionRequest::Target(
+                neomacs_display_protocol::SelectionTarget::new("UTF8_STRING").expect("target"),
+            ),
+        )
+        .expect("read primary");
+    assert!(
+        matches!(reply, SelectionReply::Data(neomacs_display_protocol::SelectionValue::Data(data)) if data == primary.entry_for(&neomacs_display_protocol::SelectionTarget::new("UTF8_STRING").expect("target")).expect("entry").data().clone())
+    );
+
+    host.selection_set(SelectionName::primary(), None)
+        .expect("clear primary");
+    assert_eq!(
+        host.selection_exists(SelectionName::primary())
+            .expect("primary absent"),
+        neomacs_display_protocol::SelectionExistence::Absent
+    );
+    assert_eq!(
+        host.selection_exists(SelectionName::clipboard())
+            .expect("clipboard remains"),
+        neomacs_display_protocol::SelectionExistence::Present
+    );
+    assert_eq!(
+        host.selection_writes,
+        vec![
+            SelectionName::primary(),
+            SelectionName::clipboard(),
+            SelectionName::primary()
+        ]
+    );
+}
+
+#[test]
+fn neo_selection_backend_routes_x11_frames_to_native_clipboard() {
+    let mut eval = create_bootstrap_evaluator_cached_with_features(&["neomacs"])
+        .expect("cached bootstrap evaluator");
+    install_synthetic_startup_display(&mut eval);
+    let _bootstrap = bootstrap_buffers(&mut eval, 960, 640, gui_display());
+
+    let rendered = eval
+        .eval_str(
+            r#"
+        (progn
+          (require 'cl-lib)
+          (load "term/neo-win" nil t)
+          (condition-case err
+              (let* ((frame (selected-frame))
+                     (system-type 'gnu/linux)
+                     (select-enable-clipboard t)
+                     (select-enable-primary nil))
+                (gui-select-text "copied")
+                (list (window-system)
+                      (window-system (selected-frame))
+                      (gui-get-selection 'CLIPBOARD 'UTF8_STRING)
+                      (and (gui-backend-selection-owner-p 'CLIPBOARD) t)
+                      (and (gui-backend-selection-exists-p 'CLIPBOARD) t)
+                      (and (gui-backend-selection-exists-p 'PRIMARY) t)
+                      (frame-parameter frame 'window-system)
+                      (frame-parameter frame 'display)))
+            (error (list 'error err))))
+        "#,
+        )
+        .map(|value| print_value_with_eval(&eval, &value))
+        .unwrap_or_else(|err| format!("{err:?}"));
+
+    assert_eq!(rendered, "(x x \"copied\" t t nil x \":42\")");
+}
+
+#[test]
 fn configure_gnu_startup_state_clears_window_system_for_tty_boots() {
     let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
     let scratch = eval.buffer_manager_view_mut().create_buffer("*scratch*");
@@ -9098,6 +9290,35 @@ fn gnu_startup_keeps_bootstrap_gui_frame_instead_of_creating_replacement_frame()
         frame_id,
         "startup probe={} shutdown_request={shutdown_request:?}",
         print_value_with_eval(&eval, &startup_probe),
+    );
+}
+
+#[test]
+fn x11_neo_window_system_initialization_reports_x_and_marks_both_names_initialized() {
+    let mut eval = create_bootstrap_evaluator_cached_with_features(&["neomacs"])
+        .expect("cached bootstrap evaluator");
+    install_synthetic_startup_display(&mut eval);
+    load_neomacs_gui_term_layer(&mut eval);
+
+    let result = eval
+        .eval_str(
+            r#"(progn
+         (setq neomacs-initialized nil
+               initial-window-system 'neo)
+         (let ((window-system 'neo)
+               (neomacs--native-window-system 'x))
+           (window-system-initialization)
+           (list initial-window-system
+                 (get 'neo 'window-system-initialized)
+                 (get 'x 'window-system-initialized)
+                 window-system)))"#,
+        )
+        .expect("X11 window-system initialization probe should evaluate");
+    assert_eq!(
+        print_value_with_eval(&eval, &result),
+        "(x t t neo)",
+        "X11 startup must expose x to clients and keep plain (make-frame) on \
+         an already-initialized neo window-system-initialization method"
     );
 }
 

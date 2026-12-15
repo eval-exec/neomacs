@@ -217,7 +217,8 @@ reads its post-set value."
 
 (defun neomacs-suspend-error ()
   "Don't allow suspending if any of the frames are Neomacs frames."
-  (if (memq 'neo (mapcar 'window-system (frame-list)))
+  (if (let ((systems (mapcar 'window-system (frame-list))))
+        (or (memq 'neo systems) (memq 'x systems)))
       (error "Cannot suspend Emacs while a Neomacs GUI frame exists")))
 
 (defalias 'x-win-suspend-error #'neomacs-suspend-error)
@@ -225,10 +226,12 @@ reads its post-set value."
 (defvar neomacs-initialized nil
   "Non-nil if Neomacs windowing has been initialized.")
 
+(declare-function x-focus-frame "frame.c" (frame &optional noactivate))
 (declare-function x-handle-args "common-win" (args))
 (declare-function x-open-connection "neomacsfns.c"
                   (display &optional xrm-string must-succeed))
 (defvar initial-window-system)
+(defvar neomacs--native-window-system)
 
 ;; `x-display-name' is NOT re-declared here.  It belongs to
 ;; `term/common-win.el' (:145), which this file requires above and which
@@ -244,9 +247,53 @@ reads its post-set value."
 
 (add-to-list 'display-format-alist '(".*" . neo))
 
+(defvar neomacs--focus-retry-timer nil
+  "Timer retrying X input focus while the initial frame's window id is pending.")
+
+(defun neomacs--focus-initial-gui-frame ()
+  "Move X input focus to the selected GUI frame once its window id exists.
+Return non-nil when focus was requested or deliberately skipped, nil while the
+native window is still being realized on the render thread."
+  (let ((frame (selected-frame)))
+    (when (display-graphic-p frame)
+      (cond
+       ;; GNU honors `no-focus-on-map' by not focusing the frame when it is
+       ;; mapped. Treat that as completed setup so no retry timer starts.
+       ((frame-parameter frame 'no-focus-on-map) t)
+       ((frame-parameter frame 'window-id)
+        (condition-case nil
+            (x-focus-frame frame)
+          (error nil))
+        t)))))
+
+(defun neomacs--focus-initial-gui-frame-maybe ()
+  "Retry `neomacs--focus-initial-gui-frame' until it succeeds, then stop."
+  (when (neomacs--focus-initial-gui-frame)
+    (when neomacs--focus-retry-timer
+      (cancel-timer neomacs--focus-retry-timer)
+      (setq neomacs--focus-retry-timer nil))))
+
+(defun neomacs--focus-initial-gui-frame-setup ()
+  "Give the initial GUI frame X input focus, matching GNU frame creation.
+GNU calls `x_focus_frame' while creating a frame, so the frame already holds
+X input focus before user code runs.  Neomacs realizes the native window
+asynchronously on the render thread, so request focus here once the window id
+is published.  Without it, no one focuses the frame when a window manager
+such as EXWM was started during command-line processing (for example
+`neomacs -f exwm-wm-mode' before the frame existed), and all keyboard input
+is lost."
+  (when (and (eq 'x (bound-and-true-p neomacs--native-window-system))
+             (not (neomacs--focus-initial-gui-frame)))
+    (setq neomacs--focus-retry-timer
+          (run-with-timer 0.05 0.05 #'neomacs--focus-initial-gui-frame-maybe))))
+
 (defun neomacs--window-setup ()
   "Finish Neomacs GUI setup after GNU startup completes frame setup."
   (remove-hook 'window-setup-hook #'neomacs--window-setup)
+
+  ;; GNU focuses a frame as part of creating it; Neomacs realizes the native
+  ;; window asynchronously, so do the equivalent once the id is available.
+  (neomacs--focus-initial-gui-frame-setup)
 
   ;; Cursor blinking is handled by the render thread.  Sync blink state to
   ;; the render thread and suppress the Emacs-side blink timer.
@@ -325,7 +372,26 @@ DISPLAY is the name of the display Emacs should connect to."
   (add-hook 'suspend-hook #'neomacs-suspend-error)
   (add-hook 'window-setup-hook #'neomacs--window-setup)
 
-  (setq neomacs-initialized t))
+  (setq neomacs-initialized t)
+  ;; Neomacs's native GUI is the X11 backend: GUI frames already report `x'
+  ;; from `framep', but the `window-system'/`initial-window-system' variables
+  ;; are `neo'.  X11 clients such as EXWM create frames with
+  ;; `(window-system . x)'; mark `x' initialized here so `make-frame' routes
+  ;; those requests to the native frame creation below instead of trying to
+  ;; initialize X through the (unloaded) `term/x-win.el' and signalling
+  ;; `cl-no-applicable-method' on `window-system-initialization'.
+  (put 'neo 'window-system-initialized t)
+  (put 'x 'window-system-initialized t)
+  ;; Neomacs's native GUI runs on X11, so report `x' as the initial window
+  ;; system once setup has happened.  GNU exposes `x' here, and X11 clients
+  ;; branch on it: EXWM defers its first `exwm--init' to `window-setup-hook'
+  ;; only when `(eq initial-window-system 'x)', and otherwise installs it on
+  ;; `after-make-frame-functions' -- which never runs for the initial frame,
+  ;; so EXWM would silently never start.  The window-system dispatch above
+  ;; already ran as `neo' (keeping the startup feature check happy), so
+  ;; flipping the variable afterwards gives client code the GNU value.
+  (when (eq 'x (bound-and-true-p neomacs--native-window-system))
+    (setq initial-window-system 'x)))
 
 ;; Handle args function (required by common-win)
 (cl-defmethod handle-args-function (args &context (window-system neo))
@@ -334,6 +400,14 @@ DISPLAY is the name of the display Emacs should connect to."
 ;; Frame creation for Neomacs
 ;; Use x-create-frame-with-faces to properly initialize faces with colors
 (cl-defmethod frame-creation-function (params &context (window-system neo))
+  (x-create-frame-with-faces params))
+
+;; Accept an explicitly requested X window system.  GNU's X build gets this
+;; method from `term/x-win.el', which `loadup.el' only loads for
+;; `(featurep 'x)' -- false here because Neomacs reports `neo'.  X11 clients
+;; such as EXWM pass `(window-system . x)' to `make-frame'; route that to the
+;; same native frame creation as the `neo' default.
+(cl-defmethod frame-creation-function (params &context (window-system x))
   (x-create-frame-with-faces params))
 
 ;; Typed visual configuration owned by the Rust display protocol.
@@ -754,8 +828,7 @@ systems and `(TYPE . DATA)' overrides stay in Lisp."
         (push (cons '_NEOMACS_DECODED_TEXT shared-text) entries))
       entries)))
 
-(cl-defmethod gui-backend-set-selection (selection value
-                                         &context (window-system neo))
+(defun neo--gui-backend-set-selection (selection value)
   "Set SELECTION to VALUE on the Neomacs display.
 SELECTION is a symbol like `CLIPBOARD', `PRIMARY', or a named selection."
   (if (and (eq system-type 'windows-nt)
@@ -780,8 +853,21 @@ SELECTION is a symbol like `CLIPBOARD', `PRIMARY', or a named selection."
         (when (fboundp 'neomacs-selection-set)
           (neomacs-selection-set selection nil))))))
 
-(cl-defmethod gui-backend-selection-owner-p (selection
-                                             &context (window-system neo))
+(cl-defmethod gui-backend-set-selection (selection value
+                                         &context (window-system neo))
+  "Call the native Neomacs selection backend."
+  (neo--gui-backend-set-selection selection value))
+
+;; Neomacs's X11 backend reports the GNU-compatible window system `x'
+;; so clients such as EXWM can identify its frames, but its selection host
+;; is still the native Neomacs selection service rather than GNU's
+;; xselect.c stub path.
+(cl-defmethod gui-backend-set-selection (selection value
+                                         &context (window-system x))
+  "Call the native Neomacs selection backend."
+  (neo--gui-backend-set-selection selection value))
+
+(defun neo--gui-backend-selection-owner-p (selection)
   "Return non-nil if this Emacs owns SELECTION on the Neomacs display.
 nil means PRIMARY, as in GNU.  Local ownership follows GNU pgtk's local
 selection alist; the native backend supplies the authoritative answer when
@@ -794,9 +880,22 @@ it can observe owners (Wayland PRIMARY, foreign takeovers)."
           (eq (neomacs-selection-owner selection) 'this-process)
         (and (assq selection neo--local-selection-alist) t)))))
 
-(cl-defmethod gui-backend-get-selection (selection-symbol target-type
-                                          &context (window-system neo)
-                                          &optional _time-stamp _terminal)
+(cl-defmethod gui-backend-selection-owner-p (selection
+                                             &context (window-system neo))
+  "Call the native Neomacs selection backend."
+  (neo--gui-backend-selection-owner-p selection))
+
+;; Neomacs's X11 backend reports the GNU-compatible window system `x'
+;; so clients such as EXWM can identify its frames, but its selection host
+;; is still the native Neomacs selection service rather than GNU's
+;; xselect.c stub path.
+(cl-defmethod gui-backend-selection-owner-p (selection
+                                             &context (window-system x))
+  "Call the native Neomacs selection backend."
+  (neo--gui-backend-selection-owner-p selection))
+
+(defun neo--gui-backend-get-selection (selection-symbol target-type
+                                      &optional _time-stamp _terminal)
   "Get the value of SELECTION-SYMBOL for TARGET-TYPE from the Neomacs display.
 TARGET-TYPE is any symbol target (including `TARGETS', `TIMESTAMP', and
 arbitrary MIME targets); the local selection is converted first with GNU
@@ -877,8 +976,23 @@ non-text MIME data raw)."
                           (assq-delete-all selection neo--local-selection-alist)))
                   raw))))))))))
 
-(cl-defmethod gui-backend-selection-exists-p (selection
-                                              &context (window-system neo))
+(cl-defmethod gui-backend-get-selection (selection-symbol target-type
+                                          &context (window-system neo)
+                                          &optional _time-stamp _terminal)
+  "Call the native Neomacs selection backend."
+  (neo--gui-backend-get-selection selection-symbol target-type _time-stamp _terminal))
+
+;; Neomacs's X11 backend reports the GNU-compatible window system `x'
+;; so clients such as EXWM can identify its frames, but its selection host
+;; is still the native Neomacs selection service rather than GNU's
+;; xselect.c stub path.
+(cl-defmethod gui-backend-get-selection (selection-symbol target-type
+                                          &context (window-system x)
+                                          &optional _time-stamp _terminal)
+  "Call the native Neomacs selection backend."
+  (neo--gui-backend-get-selection selection-symbol target-type _time-stamp _terminal))
+
+(defun neo--gui-backend-selection-exists-p (selection)
   "Return non-nil if SELECTION has an owner or offer on the Neomacs display."
   (if (and (eq system-type 'windows-nt)
            (fboundp 'w32-selection-exists-p))
@@ -900,6 +1014,20 @@ non-text MIME data raw)."
         (or (and (assq selection neo--local-selection-alist) t)
             (when (fboundp 'neomacs-selection-exists-p)
               (and (neomacs-selection-exists-p selection) t))))))))
+
+(cl-defmethod gui-backend-selection-exists-p (selection
+                                              &context (window-system neo))
+  "Call the native Neomacs selection backend."
+  (neo--gui-backend-selection-exists-p selection))
+
+;; Neomacs's X11 backend reports the GNU-compatible window system `x'
+;; so clients such as EXWM can identify its frames, but its selection host
+;; is still the native Neomacs selection service rather than GNU's
+;; xselect.c stub path.
+(cl-defmethod gui-backend-selection-exists-p (selection
+                                              &context (window-system x))
+  "Call the native Neomacs selection backend."
+  (neo--gui-backend-selection-exists-p selection))
 
 (defcustom x-display-cursor-at-start-of-preedit-string nil
   "If non-nil, display the cursor at the start of any pre-edit text."

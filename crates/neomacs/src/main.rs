@@ -5548,6 +5548,14 @@ fn run_gui_evaluator_worker(
         evaluator.set_variable("x-display-name", Value::string(identity.terminal_name()));
     }
     let font_display = identity.clone();
+    evaluator.set_variable(
+        "neomacs--native-window-system",
+        Value::symbol(
+            bootstrap_display
+                .window_system_symbol()
+                .unwrap_or_else(gui_window_system_symbol),
+        ),
+    );
     evaluator.set_variable("dump-mode", Value::NIL);
     // GNU's window-system terminal inits do not measure a line speed, they
     // assert one: `baud_rate = 19200' in `x_term_init' (src/xterm.c:32279) and
