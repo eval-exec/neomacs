@@ -221,13 +221,14 @@ $forbiddenPatterns = @(
   '^ucrtbase-redist.*\.dll$'
 )
 
-# Shared CRT providers recognized by Windows native modules (Ghostel scans the
+# Shared UCRT providers recognized by Windows native modules (Ghostel scans the
 # host executable's imports for `_dup` from one of these DLLs to locate the
-# CRT file-descriptor table used by `open_channel`). Keeping the UCRT dynamic
-# is what makes `open_channel` fds usable by modules; a static UCRT removes
-# both the import and the shared descriptor table (issue #994).
-$sharedCrtProviderPatterns = @(
-  '^msvcrt\.dll$',
+# CRT file-descriptor table used by `open_channel`). Keep the UCRT dynamic:
+# modules call `ucrtbase.dll`'s `_write`/`_close`, so the host must share its
+# descriptor table and advertise the import; a static UCRT removes both
+# (issue #994). `msvcrt.dll` is intentionally not accepted here because this
+# executable links the UCRT.
+$sharedUcrtProviderPatterns = @(
   '^ucrtbase\.dll$',
   '^api-ms-win-crt-.+\.dll$'
 )
@@ -256,7 +257,7 @@ foreach ($binary in $binaries) {
     foreach ($entry in $imports) {
       $dll, $symbol = $entry -split "`t", 2
       if ($symbol -ine "_dup") { continue }
-      foreach ($pattern in $sharedCrtProviderPatterns) {
+      foreach ($pattern in $sharedUcrtProviderPatterns) {
         if ($dll -imatch $pattern) {
           $hasSharedDup = $true
           break
@@ -265,14 +266,14 @@ foreach ($binary in $binaries) {
       if ($hasSharedDup) { break }
     }
     if (-not $hasSharedDup) {
-      $violations.Add("neomacs.exe must import '_dup' from a shared CRT DLL (msvcrt.dll, ucrtbase.dll, or api-ms-win-crt-*.dll) so native modules can detect the CRT and share the open_channel descriptor table")
+      $violations.Add("neomacs.exe must import '_dup' from a shared UCRT DLL (ucrtbase.dll or api-ms-win-crt-*.dll) so native modules can detect the UCRT and share the open_channel descriptor table")
     }
   }
 }
 
 if ($violations.Count -gt 0) {
   $summary = ($violations -join "`n  - ")
-  throw "Windows static CRT import contract FAILED for ${Target}:`n  - $summary"
+  throw "Windows CRT import contract FAILED for ${Target}:`n  - $summary"
 }
 
 Write-Host "CRT import contract PASSED ($Target): $($binaries.Count) binaries checked, 0 forbidden VC++ runtime DLL imports, shared UCRT _dup import present in neomacs.exe."
