@@ -385,20 +385,23 @@ fn remove_marker_walks_only_the_owning_buffer_chain() {
     let mut mgr = BufferManager::new();
     let owner = mgr.create_buffer("owner");
     mgr.set_current(owner);
+    let empty = EmacsByteRange::from_usize(0, 0);
     for index in 0..8 {
         let aux = mgr.create_buffer(&format!("aux-{index}"));
-        for _ in 0..32 {
-            let ptr = mgr.create_marker_at_emacs_byte_pos(
-                aux,
-                EmacsBytePos::new(0),
-                InsertionType::Before,
-            );
-            let _ = unsafe { MarkerRef::new(ptr) };
+        // Each labeled restriction owns its marker pair through the
+        // labeled_restrictions root map, so these markers are legitimately
+        // rooted rather than raw unowned MarkerRefs.
+        for _ in 0..15 {
+            let _ =
+                mgr.internal_labeled_narrow_to_emacs_byte_range(aux, empty, Value::symbol("aux"));
         }
     }
-    let ptr =
-        mgr.create_marker_at_emacs_byte_pos(owner, EmacsBytePos::new(0), InsertionType::Before);
-    let marker = unsafe { MarkerRef::new(ptr) };
+    let _ = mgr.internal_labeled_narrow_to_emacs_byte_range(owner, empty, Value::symbol("owner"));
+    let chain = mgr.get(owner).unwrap().marker_chain_ptrs();
+    assert_eq!(chain.len(), 4);
+    // SAFETY: chain head is a live marker rooted by the owner's labeled
+    // restriction stack (which traces its markers as GC roots).
+    let marker = unsafe { MarkerRef::new(chain[0]) };
 
     let before = crate::buffer::buffer_text::marker_unlink_visit_count();
     mgr.remove_marker(marker);
