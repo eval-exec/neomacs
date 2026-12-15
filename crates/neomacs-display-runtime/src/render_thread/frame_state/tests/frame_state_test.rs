@@ -1,6 +1,8 @@
 use super::*;
 use crate::core::face::Face;
-use crate::core::frame_glyphs::{CursorStyle, FrameGlyphBuffer, GlyphRowRole, PhysCursor};
+use crate::core::frame_glyphs::{
+    CursorStyle, FrameGlyph, FrameGlyphBuffer, GlyphRowRole, PhysCursor,
+};
 use crate::thread_comm::ThreadComms;
 use neomacs_display_protocol::types::FaceId;
 use neomacs_display_protocol::types::{Color, DisplayWindowId};
@@ -242,6 +244,7 @@ fn apply_extra_spacing_remaps_cursor_by_slot_id() {
         style: CursorStyle::Bar(2.0),
         color: Color::WHITE,
         cursor_fg: Color::BLACK,
+        anchor: None,
     });
 
     RenderApp::apply_extra_spacing(&mut frame, 0.0, 1.0);
@@ -255,6 +258,36 @@ fn apply_extra_spacing_remaps_cursor_by_slot_id() {
     let cursor = frame.active_cursor().expect("active cursor");
     assert_eq!(cursor.x, 9.0);
     assert_eq!(cursor.y, 0.0);
+}
+
+#[test]
+fn apply_extra_spacing_translates_image_geometry_with_its_glyph() {
+    let mut frame = FrameGlyphBuffer::with_size(80.0, 32.0);
+    frame.set_draw_context(DisplayWindowId::new(1), GlyphRowRole::Text, None);
+    frame.add_char('a', 0.0, 0.0, 8.0, 16.0, 12.0, false);
+    frame.add_image(
+        neomacs_display_protocol::types::ImageId::new(1),
+        8.0,
+        0.0,
+        16.0,
+        16.0,
+    );
+
+    RenderApp::apply_extra_spacing(&mut frame, 0.0, 1.0);
+
+    let FrameGlyph::Image {
+        x,
+        y,
+        slot_rect,
+        box_rect,
+        ..
+    } = &frame.glyphs[1]
+    else {
+        panic!("expected image glyph");
+    };
+    assert_eq!((*x, *y), (9.0, 0.0));
+    assert_eq!((slot_rect.x, slot_rect.y), (9.0, 0.0));
+    assert_eq!((box_rect.x, box_rect.y), (9.0, 0.0));
 }
 
 #[test]

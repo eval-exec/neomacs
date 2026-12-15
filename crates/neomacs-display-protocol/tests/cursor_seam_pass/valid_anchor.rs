@@ -1,4 +1,4 @@
-use neomacs_display_protocol::frame_glyphs::GlyphRowRole;
+use neomacs_display_protocol::frame_glyphs::{CursorStyle, GlyphRowRole};
 use neomacs_display_protocol::glyph_matrix::{
     Glyph, GlyphArea, GlyphProvenance, GlyphRow, RowIndex, RowSlotPlan, VisualCol,
     CursorOutputCol, CursorDisplayCol,
@@ -24,6 +24,7 @@ fn main() {
             anchor,
             CursorOutputCol::new(0),
             CursorDisplayCol::new(0),
+            CursorStyle::FilledBox,
             Rect::new(0.0, 0.0, 8.0, 16.0),
             12.0,
         )

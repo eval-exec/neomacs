@@ -640,6 +640,7 @@ fn builder_preserves_phys_cursor() {
         style: CursorStyle::FilledBox,
         color: neomacs_display_protocol::types::Color::WHITE,
         cursor_fg: neomacs_display_protocol::types::Color::BLACK,
+        anchor: None,
     });
     builder.end_window();
 
@@ -682,6 +683,7 @@ fn builder_preserves_high_window_id_phys_cursor() {
         style: CursorStyle::FilledBox,
         color: neomacs_display_protocol::types::Color::WHITE,
         cursor_fg: neomacs_display_protocol::types::Color::BLACK,
+        anchor: None,
     });
     builder.end_window();
 
@@ -806,6 +808,7 @@ fn builder_remaps_phys_cursor_to_visual_bidi_column() {
         style: CursorStyle::FilledBox,
         color: neomacs_display_protocol::types::Color::WHITE,
         cursor_fg: neomacs_display_protocol::types::Color::BLACK,
+        anchor: None,
     });
     builder.end_window();
 
@@ -892,6 +895,7 @@ fn phys_cursor_slot_col_accounts_for_line_number_gutter() {
         style: CursorStyle::FilledBox,
         color: neomacs_display_protocol::types::Color::WHITE,
         cursor_fg: neomacs_display_protocol::types::Color::BLACK,
+        anchor: None,
     });
     builder.end_window();
 
@@ -990,6 +994,7 @@ fn phys_cursor_slot_resolution_preserves_exact_layout_x_on_empty_gutter_row() {
         style: CursorStyle::FilledBox,
         color: neomacs_display_protocol::types::Color::WHITE,
         cursor_fg: neomacs_display_protocol::types::Color::BLACK,
+        anchor: None,
     });
     builder.end_window();
 
@@ -1048,6 +1053,7 @@ fn glyph_row_resolved_phys_cursor_preserves_display_string_cursor_slot() {
         style: CursorStyle::FilledBox,
         color: neomacs_display_protocol::types::Color::WHITE,
         cursor_fg: neomacs_display_protocol::types::Color::BLACK,
+        anchor: None,
     });
     builder.end_window();
 
@@ -1104,6 +1110,7 @@ fn phys_cursor_on_hidden_prefix_resolves_to_first_visible_glyph() {
         style: CursorStyle::FilledBox,
         color: neomacs_display_protocol::types::Color::WHITE,
         cursor_fg: neomacs_display_protocol::types::Color::BLACK,
+        anchor: None,
     });
     builder.end_window();
 
@@ -1180,6 +1187,7 @@ fn set_phys_cursor_leaves_window_cursors_untouched() {
         style: CursorStyle::FilledBox,
         color: neomacs_display_protocol::types::Color::WHITE,
         cursor_fg: neomacs_display_protocol::types::Color::BLACK,
+        anchor: None,
     });
     builder.end_window();
 
@@ -2737,6 +2745,7 @@ fn source_attempt_checkpoint_preserves_prior_frame_artifacts_and_discards_failed
         style: CursorStyle::FilledBox,
         color: Color::WHITE,
         cursor_fg: Color::BLACK,
+        anchor: None,
     };
     fn add_artifacts(builder: &mut DisplayOutputBuilder, window_id: i64, bounds: Rect) {
         builder.add_output_background(bounds, Color::BLACK);

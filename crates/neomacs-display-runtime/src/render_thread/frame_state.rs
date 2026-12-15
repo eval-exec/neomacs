@@ -545,9 +545,40 @@ impl RenderApp {
                     y,
                     row_role,
                     slot_id,
+                    slot_rect,
+                    box_rect,
                     ..
+                } => {
+                    if row_role.is_chrome() {
+                        continue;
+                    }
+                    let Some(slot_id) = *slot_id else {
+                        continue;
+                    };
+                    if *y < last_window_y - 1.0 {
+                        row_index = -1;
+                        last_y = f32::NEG_INFINITY;
+                    }
+                    last_window_y = *y;
+
+                    if (*y - last_y).abs() > 0.5 {
+                        row_index += 1;
+                        char_in_row = 0;
+                        last_y = *y;
+                    } else {
+                        char_in_row += 1;
+                    }
+                    let dx = char_in_row as f32 * letter_spacing;
+                    let dy = row_index as f32 * line_spacing;
+                    *y += dy;
+                    *x += dx;
+                    slot_rect.x += dx;
+                    slot_rect.y += dy;
+                    box_rect.x += dx;
+                    box_rect.y += dy;
+                    slot_positions.insert(slot_id, (*x, *y));
                 }
-                | FrameGlyph::Video {
+                FrameGlyph::Video {
                     x,
                     y,
                     row_role,

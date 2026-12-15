@@ -540,9 +540,18 @@ fn frame_chrome_string_positions(
             let Ok(row_index) = u32::try_from(row_index) else {
                 continue;
             };
-            let Ok(plan) = RowSlotPlan::try_new(row, entry.window_id, RowIndex::new(row_index))
-            else {
-                continue;
+            let row_index = RowIndex::new(row_index);
+            let plan = match RowSlotPlan::try_new(row, entry.window_id, row_index) {
+                Ok(plan) => plan,
+                Err(error) => {
+                    tracing::warn!(
+                        %error,
+                        window_id = entry.window_id.get(),
+                        row = row_index.get(),
+                        "chrome row slot columns overflow; using saturated columns"
+                    );
+                    RowSlotPlan::saturating(row, entry.window_id, row_index).0
+                }
             };
             for cell in plan.cells() {
                 if let GlyphProvenance::Str { source, index } = cell.glyph().provenance

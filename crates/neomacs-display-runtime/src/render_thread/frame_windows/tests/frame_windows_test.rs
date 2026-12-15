@@ -726,6 +726,7 @@ fn secondary_frame_cursor_target_uses_top_level_frame_identity() {
         style: CursorStyle::Bar(2.0),
         color: Color::WHITE,
         cursor_fg: Color::BLACK,
+        anchor: None,
     });
 
     let target = GuiFrameWindowManager::cursor_target_for_frame(0x42, &frame).expect("cursor");
@@ -1278,6 +1279,7 @@ fn frame_render_state_applies_visual_cursor_animation_rects() {
         ascent: 0.0,
         active: false,
         clip_window_id: None,
+        placement: None,
     });
     render.compositor.current_frame = Some(frame);
     let mut visual = crate::render_thread::cursor::CursorState::new(

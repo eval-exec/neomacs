@@ -585,6 +585,7 @@ fn try_decorate_window_cursor(
         style,
         color: paint.background,
         cursor_fg: paint.glyph_foreground,
+        anchor: None,
     };
     publish_fast_path_cursor(
         output,
@@ -1282,6 +1283,7 @@ impl BufferSourceOutputSetup {
                         style,
                         color: paint.background,
                         cursor_fg: paint.glyph_foreground,
+                        anchor: None,
                     };
                     FastPathCursorPlacement::Reconstructed {
                         output_cursor: cursor,

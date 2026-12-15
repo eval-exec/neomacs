@@ -480,6 +480,10 @@ impl ResolvedCursorCoordinatePair {
         self.display_col.get()
     }
 
+    pub(crate) const fn anchor(self) -> Option<CursorAnchor> {
+        self.anchor
+    }
+
     pub(crate) const fn output_slot_id(self) -> DisplaySlotId {
         DisplaySlotId {
             window_id: self.window_id,
@@ -511,6 +515,7 @@ impl ResolvedCursorCoordinatePair {
         cursor.row = self.row as usize;
         cursor.col = self.display_col.get();
         cursor.slot_id = self.display_slot_id();
+        cursor.anchor = self.anchor;
     }
 }
 
@@ -552,6 +557,25 @@ impl ResolvedCursorSlot {
                 })
             }
             Self::RowEnd(col) => Some(plan.boundary_anchor(VisualCol::new(col))),
+        }
+    }
+}
+
+fn row_slot_plan<'row>(
+    row: &'row GlyphRow,
+    window_id: DisplayWindowId,
+    row_index: RowIndex,
+) -> RowSlotPlan<'row> {
+    match RowSlotPlan::try_new(row, window_id, row_index) {
+        Ok(plan) => plan,
+        Err(error) => {
+            tracing::warn!(
+                %error,
+                window_id = window_id.get(),
+                row = row_index.get(),
+                "cursor row slot columns overflow; using saturated columns"
+            );
+            RowSlotPlan::saturating(row, window_id, row_index).0
         }
     }
 }
@@ -621,7 +645,7 @@ impl CursorVisualColumnResolutionRequest {
         window_id: DisplayWindowId,
         row_index: RowIndex,
     ) -> Option<ResolvedCursorSlot> {
-        let plan = RowSlotPlan::try_new(row, window_id, row_index).ok()?;
+        let plan = row_slot_plan(row, window_id, row_index);
         let text_glyphs = &row.glyphs[GlyphArea::Text.index()];
         let text_end = plan.text_cursor_end();
         let mut col_acc = plan.text_start_col().get();
@@ -953,8 +977,7 @@ impl CursorVisualColumnResolutionRequest {
     ) -> Option<ResolvedCursorCoordinatePair> {
         let row = context.rows?.row(self.row)?;
         let row_index = RowIndex::from_usize(self.row)?;
-        let plan =
-            RowSlotPlan::try_new(row, DisplayWindowId::new(self.window_id), row_index).ok()?;
+        let plan = row_slot_plan(row, DisplayWindowId::new(self.window_id), row_index);
         let left_margin_cols = plan.left_margin_cols().get();
         // `output_col` is the column within `TEXT_AREA` (GNU `it.hpos`), so it
         // excludes `LeftMargin` while keeping `TEXT_AREA` prefixes such as
@@ -990,8 +1013,7 @@ impl CursorVisualColumnResolutionRequest {
         });
         let target_col = coordinates.display_col();
         let row_index = RowIndex::from_usize(self.row)?;
-        let plan =
-            RowSlotPlan::try_new(row, DisplayWindowId::new(self.window_id), row_index).ok()?;
+        let plan = row_slot_plan(row, DisplayWindowId::new(self.window_id), row_index);
         let left_margin_cols = plan.text_start_col().get();
         if target_col < left_margin_cols {
             return None;

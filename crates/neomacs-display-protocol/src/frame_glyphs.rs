@@ -9,7 +9,7 @@ use crate::face::FrameFaceMap;
 use crate::face::{
     BasicFaceId, BoxBorderStyle, BoxType, BoxVerticalEdges, Face, FaceAttributes, UnderlineStyle,
 };
-use crate::glyph_matrix::CursorPlacement;
+use crate::glyph_matrix::{CursorAnchor, CursorPlacement};
 use crate::types::{
     Color, DisplayFrameId, DisplayWindowId, FaceId, ImageId, Px, Rect, SurfaceId, VideoId,
     WebViewId, XwidgetId,
@@ -855,6 +855,11 @@ pub struct PhysCursor {
     pub color: Color,
     /// Foreground color to use when redrawing the covered slot.
     pub cursor_fg: Color,
+    /// Layout-resolved cursor anchor carried across the layout→materialization
+    /// seam. `None` for hand-built/legacy cursors, which derive an anchor from
+    /// the slot column.
+    #[serde(skip)]
+    pub anchor: Option<CursorAnchor>,
 }
 
 /// Unified per-window cursor emitted by layout.
@@ -887,6 +892,11 @@ pub struct WindowCursor {
     /// for effect-profile identity while still clipping to their owning window.
     #[serde(default)]
     pub clip_window_id: Option<DisplayWindowId>,
+    /// Opaque, validated placement owned by this cursor after materialization.
+    /// Skipped on the wire; renderers consume it through
+    /// [`FrameGlyphBuffer::resolved_cursor_rect`].
+    #[serde(skip)]
+    pub placement: Option<CursorPlacement>,
 }
 
 impl WindowCursor {
@@ -1383,11 +1393,6 @@ pub struct FrameGlyphBuffer {
     /// All glyphs to render this frame
     pub glyphs: Vec<FrameGlyph>,
 
-    /// Validated placements derived from the canonical row plan during
-    /// materialization. The renderer consumes this resolved geometry instead
-    /// of rediscovering cursor semantics from glyph layout.
-    cursor_placements: Vec<CursorPlacement>,
-
     /// Authoritative frame-level chrome bands and interaction geometry.
     pub frame_chrome: crate::frame_chrome::FrameChrome,
 
@@ -1771,7 +1776,6 @@ impl FrameGlyphBuffer {
             frame_alpha: [-1.0; 2],
             no_accept_focus: false,
             glyphs: Vec::with_capacity(10000),
-            cursor_placements: Vec::new(),
             frame_chrome: crate::frame_chrome::FrameChrome::default(),
             presented_pointer: crate::presented_pointer::PresentedPointerMap::empty(),
             presented_pointer_source: None,
@@ -1812,7 +1816,6 @@ impl FrameGlyphBuffer {
     /// Called at the start of each frame by the matrix walker.
     pub fn clear_all(&mut self) {
         self.glyphs.clear();
-        self.cursor_placements.clear();
         self.frame_chrome = crate::frame_chrome::FrameChrome::default();
         self.presented_pointer = crate::presented_pointer::PresentedPointerMap::empty();
         self.presented_pointer_source = None;
@@ -2350,34 +2353,39 @@ impl FrameGlyphBuffer {
             ascent: 0.0,
             active: false,
             clip_window_id: None,
+            placement: None,
         });
     }
 
-    fn placement_for_cursor(&self, cursor: &WindowCursor) -> Option<&CursorPlacement> {
-        self.cursor_placements.iter().find(|placement| {
-            placement.window_id() == cursor.window_id
-                && placement.row().get() == cursor.slot_id.row
-                && placement.display_col().get() == cursor.slot_id.col
-        })
+    fn placement_for_cursor(cursor: &WindowCursor) -> Option<&CursorPlacement> {
+        let placement = cursor.placement.as_ref()?;
+        let rect = placement.rect();
+        (placement.window_id() == cursor.window_id
+            && placement.row().get() == cursor.slot_id.row
+            && placement.display_col().get() == cursor.slot_id.col
+            && placement.style() == cursor.style
+            && cursor.x == rect.x
+            && cursor.y == rect.y
+            && cursor.width == rect.width
+            && cursor.height == rect.height)
+            .then_some(placement)
     }
 
-    /// Return the validated active-cursor placement, if materialized.
+    /// Return the validated active-cursor placement, if materialized and still
+    /// consistent with the cursor's current style and geometry.
     pub fn cursor_placement(&self) -> Option<&CursorPlacement> {
         let active = self.active_cursor()?;
-        self.placement_for_cursor(active)
-    }
-
-    pub(crate) fn push_cursor_placement(&mut self, placement: CursorPlacement) {
-        self.cursor_placements.push(placement);
+        Self::placement_for_cursor(active)
     }
 
     /// The rectangle a renderer draws for `cursor`.
     ///
-    /// Cursors with a validated placement consume the resolved layout
-    /// rectangle. Hand-built/legacy frames without placements retain the
+    /// Cursors with a validated, still-current placement consume the resolved
+    /// layout rectangle. Hand-built/legacy cursors, or cursors whose public
+    /// geometry/style fields were edited without a refresh, retain the
     /// slot-resolution path for compatibility.
     pub fn resolved_cursor_rect(&self, cursor: &WindowCursor) -> (f32, f32, f32, f32) {
-        if let Some(placement) = self.placement_for_cursor(cursor) {
+        if let Some(placement) = Self::placement_for_cursor(cursor) {
             let rect = placement.rect();
             return (rect.x, rect.y, rect.width, rect.height);
         }
@@ -2389,33 +2397,79 @@ impl FrameGlyphBuffer {
         )
     }
 
-    /// Refresh every validated cursor placement rectangle after a runtime
-    /// transform moved glyphs and cursor fallback fields (extra letter/line
-    /// spacing, visual cursor animation).
+    /// Refresh every validated cursor placement after a glyph-moving runtime
+    /// transform such as extra letter/line spacing.
     ///
-    /// The placement's semantic facts (window, row, anchor, columns) stay
-    /// sealed; only the resolved pixel rectangle is recomputed through the
-    /// same geometry policy materialization used.
+    /// Semantic identity (window, row, anchor, columns) stays sealed; the
+    /// resolved rectangle is recomputed through the same geometry policy
+    /// materialization used, and each cursor's public geometry fields are
+    /// synchronized with it so later transforms and animation targets agree.
     pub fn refresh_cursor_placement_rects(&mut self) {
-        if self.cursor_placements.is_empty() {
-            return;
+        enum Update {
+            None,
+            Invalidate,
+            Rect(Rect),
         }
-        let mut updates = Vec::with_capacity(self.cursor_placements.len());
-        for (index, placement) in self.cursor_placements.iter().enumerate() {
-            let Some(cursor) = self.window_cursors.iter().find(|cursor| {
-                placement.window_id() == cursor.window_id
-                    && placement.row().get() == cursor.slot_id.row
-                    && placement.display_col().get() == cursor.slot_id.col
-            }) else {
+        let updates: Vec<Update> = self
+            .window_cursors
+            .iter()
+            .map(|cursor| {
+                let Some(placement) = cursor.placement.as_ref() else {
+                    return Update::None;
+                };
+                if placement.window_id() != cursor.window_id
+                    || placement.row().get() != cursor.slot_id.row
+                    || placement.display_col().get() != cursor.slot_id.col
+                {
+                    return Update::Invalidate;
+                }
+                let fallback = (cursor.x, cursor.y, cursor.width, cursor.height);
+                let (x, y, width, height) =
+                    self.cursor_draw_rect(cursor.slot_id, cursor.style, cursor.ascent, fallback);
+                Update::Rect(Rect::new(x, y, width, height))
+            })
+            .collect();
+        for (cursor, update) in self.window_cursors.iter_mut().zip(updates) {
+            match update {
+                Update::None => {}
+                Update::Invalidate => cursor.placement = None,
+                Update::Rect(rect) => {
+                    let style = cursor.style;
+                    let Some(placement) = cursor.placement.as_mut() else {
+                        continue;
+                    };
+                    if placement.relocate(rect, style) {
+                        cursor.x = rect.x;
+                        cursor.y = rect.y;
+                        cursor.width = rect.width;
+                        cursor.height = rect.height;
+                    } else {
+                        cursor.placement = None;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Refresh validated placements from explicit runtime cursor rectangles
+    /// (visual cursor animation), retaining each placement's semantic anchor.
+    pub fn relocate_cursor_placements_to_cursor_geometry(&mut self) {
+        for cursor in &mut self.window_cursors {
+            let Some(placement) = cursor.placement.as_mut() else {
                 continue;
             };
-            let fallback = (cursor.x, cursor.y, cursor.width, cursor.height);
-            let (x, y, width, height) =
-                self.cursor_draw_rect(cursor.slot_id, cursor.style, cursor.ascent, fallback);
-            updates.push((index, Rect::new(x, y, width, height)));
-        }
-        for (index, rect) in updates {
-            let _ = self.cursor_placements[index].relocate(rect);
+            if placement.window_id() != cursor.window_id
+                || placement.row().get() != cursor.slot_id.row
+                || placement.display_col().get() != cursor.slot_id.col
+            {
+                cursor.placement = None;
+                continue;
+            }
+            let rect = Rect::new(cursor.x, cursor.y, cursor.width, cursor.height);
+            let style = cursor.style;
+            if !placement.relocate(rect, style) {
+                cursor.placement = None;
+            }
         }
     }
 
@@ -2577,6 +2631,7 @@ impl FrameGlyphBuffer {
             ascent: cursor.ascent,
             active: true,
             clip_window_id: None,
+            placement: None,
         };
         self.install_active_window_cursor(entry);
     }
@@ -2586,7 +2641,7 @@ impl FrameGlyphBuffer {
     pub(crate) fn set_phys_cursor_with_placement(
         &mut self,
         mut cursor: PhysCursor,
-        placement: CursorPlacement,
+        mut placement: CursorPlacement,
     ) {
         if let Some(
             FrameGlyph::Image { .. }
@@ -2598,12 +2653,12 @@ impl FrameGlyphBuffer {
             cursor.style = CursorStyle::Hollow;
         }
         let rect = placement.rect();
+        let _ = placement.relocate(rect, cursor.style);
         cursor.x = rect.x;
         cursor.y = rect.y;
         cursor.width = rect.width;
         cursor.height = rect.height;
         cursor.ascent = placement.ascent().min(rect.height).max(1.0);
-        self.push_cursor_placement(placement);
         let entry = WindowCursor {
             window_id: cursor.window_id,
             slot_id: cursor.slot_id,
@@ -2617,6 +2672,7 @@ impl FrameGlyphBuffer {
             ascent: cursor.ascent,
             active: true,
             clip_window_id: None,
+            placement: Some(placement),
         };
         self.install_active_window_cursor(entry);
     }

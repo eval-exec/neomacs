@@ -494,6 +494,7 @@ fn make_cursor(
         ascent: 12.0,
         active: true,
         clip_window_id: None,
+        placement: None,
     }
 }
 

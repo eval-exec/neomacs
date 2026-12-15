@@ -300,6 +300,7 @@ fn clear_all_resets_glyphs_and_metadata() {
         style: CursorStyle::FilledBox,
         color: Color::WHITE,
         cursor_fg: Color::BLACK,
+        anchor: None,
     });
     assert!(!buf.glyphs.is_empty());
     assert!(!buf.window_infos.is_empty());
@@ -742,6 +743,7 @@ fn refreshing_cursor_placement_tracks_runtime_geometry_transform() {
             plan.content_anchor(cell),
             CursorOutputCol::new(slot.col),
             CursorDisplayCol::new(slot.col),
+            CursorStyle::FilledBox,
             Rect::new(8.0, 0.0, 8.0, 16.0),
             12.0,
         )
@@ -761,19 +763,18 @@ fn refreshing_cursor_placement_tracks_runtime_geometry_transform() {
             style: CursorStyle::FilledBox,
             color: Color::WHITE,
             cursor_fg: Color::BLACK,
+            anchor: None,
         },
         placement,
     );
     let active = buf.active_cursor().expect("active cursor").clone();
     assert_eq!(buf.resolved_cursor_rect(&active), (8.0, 0.0, 8.0, 16.0));
 
-    // Simulate a post-materialization transform (e.g. extra letter spacing)
-    // moving the glyph and the cursor's fallback fields together.
+    // Simulate a post-materialization glyph transform (e.g. extra letter
+    // spacing) moving only the glyph. The glyph geometry, not the unchanged
+    // fallback fields, must drive the refreshed placement.
     if let FrameGlyph::Char { x, .. } = &mut buf.glyphs[0] {
         *x += 1.0;
-    }
-    for cursor in &mut buf.window_cursors {
-        cursor.x += 1.0;
     }
     buf.refresh_cursor_placement_rects();
 
@@ -782,8 +783,33 @@ fn refreshing_cursor_placement_tracks_runtime_geometry_transform() {
     assert_eq!(
         buf.cursor_placement().expect("placement").rect().x,
         9.0,
-        "validated placement geometry follows runtime transform"
+        "validated placement geometry follows glyph geometry"
     );
+
+    // Animation supplies an explicit rectangle; relocation retains the
+    // validated anchor while adopting the animated geometry.
+    let anchor = buf.cursor_placement().expect("placement").anchor();
+    for cursor in &mut buf.window_cursors {
+        cursor.x = 20.0;
+        cursor.y = 5.0;
+        cursor.width = 4.0;
+        cursor.height = 10.0;
+    }
+    buf.relocate_cursor_placements_to_cursor_geometry();
+    let active = buf.active_cursor().expect("active cursor");
+    assert_eq!(buf.resolved_cursor_rect(active), (20.0, 5.0, 4.0, 10.0));
+    let placement = buf.cursor_placement().expect("relocated placement");
+    assert_eq!(placement.anchor(), anchor);
+    assert_eq!(placement.rect().x, 20.0);
+
+    // A public field edit without an explicit refresh must not keep serving a
+    // stale validated rectangle.
+    let active = buf.active_cursor_mut().expect("active cursor");
+    active.style = CursorStyle::Bar(2.0);
+    active.width = 99.0;
+    let active = buf.active_cursor().expect("active cursor");
+    assert!(buf.cursor_placement().is_none());
+    assert_eq!(buf.resolved_cursor_rect(active).2, 99.0);
 }
 
 #[test]
@@ -1615,6 +1641,7 @@ fn set_phys_cursor_normalizes_text_slot_geometry() {
         style: CursorStyle::FilledBox,
         color: Color::BLACK,
         cursor_fg: Color::WHITE,
+        anchor: None,
     });
 
     let stored = buf.active_cursor().expect("active cursor");
@@ -1646,6 +1673,7 @@ fn set_phys_cursor_keeps_empty_row_text_origin_over_extend_stretch() {
         style: CursorStyle::FilledBox,
         color: Color::BLACK,
         cursor_fg: Color::WHITE,
+        anchor: None,
     });
 
     let cursor = buf.active_cursor().expect("active cursor");
@@ -1676,6 +1704,7 @@ fn set_phys_cursor_stores_info() {
         style: CursorStyle::FilledBox,
         color: Color::rgb(0.9, 0.9, 0.0),
         cursor_fg,
+        anchor: None,
     };
     buf.set_phys_cursor(cursor.clone());
 
@@ -1711,6 +1740,7 @@ fn effective_phys_cursor_effects_prefers_the_selected_window_profile() {
         style: CursorStyle::FilledBox,
         color: Color::WHITE,
         cursor_fg: Color::BLACK,
+        anchor: None,
     });
 
     let mut global = EffectsConfig::default();
@@ -1951,6 +1981,7 @@ fn set_phys_cursor_normalizes_media_slots_to_hollow() {
         style: CursorStyle::FilledBox,
         color: Color::WHITE,
         cursor_fg: Color::BLACK,
+        anchor: None,
     });
 
     let stored = buf.active_cursor().expect("active cursor");
@@ -2115,6 +2146,7 @@ fn full_frame_simulation() {
         style: CursorStyle::Bar(2.0),
         color: Color::WHITE,
         cursor_fg: Color::BLACK,
+        anchor: None,
     });
 
     // Vertical border

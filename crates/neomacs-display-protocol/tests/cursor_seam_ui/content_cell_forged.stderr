@@ -1,10 +1,5 @@
-error[E0624]: associated function `from_verified_cell` is private
-  --> tests/cursor_seam_ui/content_cell_forged.rs:12:28
-   |
-12 |     let _ = ContentCellId::from_verified_cell(render);
-   |                            ^^^^^^^^^^^^^^^^^^ private associated function
-   |
-  ::: src/glyph_matrix/row_visual.rs
-   |
-   |     const fn from_verified_cell(render: RenderCellId) -> Self {
-   |     --------------------------------------------------------- private associated function defined here
+error[E0451]: field `render` of struct `ContentCellId` is private
+ --> tests/cursor_seam_ui/content_cell_forged.rs:8:29
+  |
+8 |     let _ = ContentCellId { render };
+  |                             ^^^^^^ private field

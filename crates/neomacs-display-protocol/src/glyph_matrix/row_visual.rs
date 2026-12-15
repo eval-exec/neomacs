@@ -19,7 +19,7 @@ use std::num::NonZeroU16;
 
 use super::{Glyph, GlyphArea, GlyphProvenance, GlyphRow};
 use crate::frame_glyphs::DisplaySlotId;
-use crate::frame_glyphs::{ContentRole, DecorationKind, GlyphRole};
+use crate::frame_glyphs::{ContentRole, CursorStyle, DecorationKind, GlyphRole};
 use crate::types::{DisplayWindowId, Rect};
 
 /// Zero-based visual row index within a materialized window matrix.
@@ -189,12 +189,17 @@ enum CursorAnchorKind {
 /// field; create anchors through [`RowSlotPlan`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct CursorAnchor {
+    window_id: DisplayWindowId,
     kind: CursorAnchorKind,
     row: RowIndex,
     col: VisualCol,
 }
 
 impl CursorAnchor {
+    pub const fn window_id(self) -> DisplayWindowId {
+        self.window_id
+    }
+
     pub const fn row(self) -> RowIndex {
         self.row
     }
@@ -241,6 +246,7 @@ pub struct CursorPlacement {
     output_col: CursorOutputCol,
     display_col: CursorDisplayCol,
     anchor: CursorAnchor,
+    style: CursorStyle,
     rect: Rect,
     ascent: f32,
 }
@@ -278,6 +284,10 @@ impl CursorPlacement {
         self.ascent
     }
 
+    pub const fn style(&self) -> CursorStyle {
+        self.style
+    }
+
     pub const fn content_cell(&self) -> Option<ContentCellId> {
         self.anchor.content_cell()
     }
@@ -287,7 +297,7 @@ impl CursorPlacement {
     ///
     /// Anchor, columns, and row identity stay validated; only finite positive
     /// geometry is accepted.
-    pub(crate) fn relocate(&mut self, rect: Rect) -> bool {
+    pub(crate) fn relocate(&mut self, rect: Rect, style: CursorStyle) -> bool {
         if !rect.x.is_finite()
             || !rect.y.is_finite()
             || !rect.width.is_finite()
@@ -298,6 +308,7 @@ impl CursorPlacement {
             return false;
         }
         self.rect = rect;
+        self.style = style;
         true
     }
 }
@@ -406,12 +417,9 @@ impl<'row> Iterator for RowSlotCells<'row> {
             }
             let span = non_zero_span(glyph);
             let col = VisualCol::new(self.col);
-            let next = self.col.saturating_add(span.get());
-            debug_assert!(
-                next >= span.get() && self.col <= u16::MAX - span.get(),
-                "RowSlotPlan validated slot columns before iteration"
-            );
-            self.col = next;
+            // Saturating plans may clamp after surfaced overflow; valid plans
+            // were already checked by try_new.
+            self.col = self.col.saturating_add(span.get());
             let role = glyph.provenance.materialized_role();
             return Some(RowSlotCell {
                 area,
@@ -453,42 +461,89 @@ impl<'row> RowSlotPlan<'row> {
         window_id: DisplayWindowId,
         row_index: RowIndex,
     ) -> Result<Self, RowPlanError> {
+        let (plan, overflow) = Self::project(row, window_id, row_index, false);
+        match overflow {
+            Some(error) => Err(error),
+            None => Ok(plan),
+        }
+    }
+
+    /// Derive the row projection even when slot columns exceed the `u16`
+    /// render-cell grid, returning the first overflow for the caller to report.
+    ///
+    /// Materialization uses this so glyphs before the representable range are
+    /// still emitted instead of silently dropping the whole row; later columns
+    /// saturate at `u16::MAX`.
+    pub fn saturating(
+        row: &'row GlyphRow,
+        window_id: DisplayWindowId,
+        row_index: RowIndex,
+    ) -> (Self, Option<RowPlanError>) {
+        Self::project(row, window_id, row_index, true)
+    }
+
+    fn project(
+        row: &'row GlyphRow,
+        window_id: DisplayWindowId,
+        row_index: RowIndex,
+        saturate: bool,
+    ) -> (Self, Option<RowPlanError>) {
         let mut col = row.start_col;
         let mut left_margin_cols = 0_u16;
+        let mut overflow = None;
         for area in GlyphArea::ALL {
             for glyph in &row.glyphs[area.index()] {
                 if glyph.padding {
                     continue;
                 }
                 let span = non_zero_span(glyph);
-                col = match col.checked_add(span.get()) {
-                    Some(next) => next,
+                match col.checked_add(span.get()) {
+                    Some(next) => col = next,
                     None => {
-                        return Err(RowPlanError::ColumnOverflow {
+                        overflow.get_or_insert(RowPlanError::ColumnOverflow {
                             row: row_index,
                             col: VisualCol::new(col),
                             span,
                         });
+                        if !saturate {
+                            return (Self::empty(row, window_id, row_index), overflow);
+                        }
+                        col = u16::MAX;
                     }
-                };
+                }
                 if area == GlyphArea::LeftMargin {
-                    left_margin_cols = match left_margin_cols.checked_add(span.get()) {
-                        Some(next) => next,
+                    match left_margin_cols.checked_add(span.get()) {
+                        Some(next) => left_margin_cols = next,
                         None => {
-                            return Err(RowPlanError::ColumnOverflow {
+                            overflow.get_or_insert(RowPlanError::ColumnOverflow {
                                 row: row_index,
                                 col: VisualCol::new(row.start_col),
                                 span,
                             });
+                            if !saturate {
+                                return (Self::empty(row, window_id, row_index), overflow);
+                            }
+                            left_margin_cols = u16::MAX;
                         }
-                    };
+                    }
                 }
             }
         }
-        let text_start_col = row
-            .start_col
-            .checked_add(left_margin_cols)
-            .unwrap_or(row.start_col);
+        let text_start_col = if saturate {
+            row.start_col.saturating_add(left_margin_cols)
+        } else {
+            match row.start_col.checked_add(left_margin_cols) {
+                Some(value) => value,
+                None => {
+                    overflow = Some(RowPlanError::ColumnOverflow {
+                        row: row_index,
+                        col: VisualCol::new(row.start_col),
+                        span: NonZeroU16::MIN,
+                    });
+                    row.start_col
+                }
+            }
+        };
         let text_glyphs = &row.glyphs[GlyphArea::Text.index()];
         let mut text_cursor_end = text_glyphs.len();
         while text_cursor_end > 0 {
@@ -504,15 +559,30 @@ impl<'row> RowSlotPlan<'row> {
                 break;
             }
         }
-        Ok(Self {
+        (
+            Self {
+                row,
+                window_id,
+                row_index,
+                left_margin_cols: VisualCol::new(left_margin_cols),
+                text_start_col: VisualCol::new(text_start_col),
+                end_col: VisualCol::new(col),
+                text_cursor_end,
+            },
+            overflow,
+        )
+    }
+
+    fn empty(row: &'row GlyphRow, window_id: DisplayWindowId, row_index: RowIndex) -> Self {
+        Self {
             row,
             window_id,
             row_index,
-            left_margin_cols: VisualCol::new(left_margin_cols),
-            text_start_col: VisualCol::new(text_start_col),
-            end_col: VisualCol::new(col),
-            text_cursor_end,
-        })
+            left_margin_cols: VisualCol::new(0),
+            text_start_col: VisualCol::new(row.start_col),
+            end_col: VisualCol::new(row.start_col),
+            text_cursor_end: 0,
+        }
     }
 
     pub const fn row_index(self) -> RowIndex {
@@ -580,6 +650,7 @@ impl<'row> RowSlotPlan<'row> {
 
     pub fn content_anchor(&self, cell: ContentCellId) -> CursorAnchor {
         CursorAnchor {
+            window_id: self.window_id,
             kind: CursorAnchorKind::Content(cell),
             row: self.row_index,
             col: cell.col(),
@@ -588,6 +659,7 @@ impl<'row> RowSlotPlan<'row> {
 
     pub fn boundary_anchor(&self, col: VisualCol) -> CursorAnchor {
         CursorAnchor {
+            window_id: self.window_id,
             kind: CursorAnchorKind::Boundary,
             row: self.row_index,
             col,
@@ -596,6 +668,7 @@ impl<'row> RowSlotPlan<'row> {
 
     pub fn horizontally_clipped_anchor(&self, col: VisualCol) -> CursorAnchor {
         CursorAnchor {
+            window_id: self.window_id,
             kind: CursorAnchorKind::HorizontallyClipped,
             row: self.row_index,
             col,
@@ -613,10 +686,13 @@ impl<'row> RowSlotPlan<'row> {
         anchor: CursorAnchor,
         output_col: CursorOutputCol,
         display_col: CursorDisplayCol,
+        style: CursorStyle,
         rect: Rect,
         ascent: f32,
     ) -> Option<CursorPlacement> {
-        if anchor.row() != self.row_index
+        if anchor.window_id() != self.window_id
+            || anchor.row() != self.row_index
+            || anchor.col() != VisualCol::new(display_col.get())
             || output_col.get() > display_col.get()
             || display_col.get() > self.end_col.get()
             || !rect.x.is_finite()
@@ -647,6 +723,7 @@ impl<'row> RowSlotPlan<'row> {
             output_col,
             display_col,
             anchor,
+            style,
             rect,
             ascent,
         })

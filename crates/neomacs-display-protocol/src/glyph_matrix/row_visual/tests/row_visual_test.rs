@@ -1,5 +1,5 @@
 use super::super::*;
-use crate::frame_glyphs::{ContentRole, DecorationKind, GlyphRole};
+use crate::frame_glyphs::{ContentRole, CursorStyle, DecorationKind, GlyphRole};
 use crate::glyph_matrix::{Glyph, GlyphArea, GlyphProvenance, GlyphRow};
 use crate::types::{DisplayWindowId, FaceId};
 
@@ -102,6 +102,7 @@ fn place_cursor_accepts_anchor_from_its_plan_and_rejects_foreign_or_decoration_c
             anchor,
             CursorOutputCol::new(0),
             CursorDisplayCol::new(0),
+            CursorStyle::FilledBox,
             rect,
             12.0,
         )
@@ -117,6 +118,7 @@ fn place_cursor_accepts_anchor_from_its_plan_and_rejects_foreign_or_decoration_c
             boundary,
             CursorOutputCol::new(1),
             CursorDisplayCol::new(1),
+            CursorStyle::FilledBox,
             rect,
             12.0,
         )
@@ -140,6 +142,7 @@ fn place_cursor_accepts_anchor_from_its_plan_and_rejects_foreign_or_decoration_c
             other.content_anchor(foreign),
             CursorOutputCol::new(0),
             CursorDisplayCol::new(0),
+            CursorStyle::FilledBox,
             rect,
             12.0,
         )
@@ -152,11 +155,45 @@ fn place_cursor_accepts_anchor_from_its_plan_and_rejects_foreign_or_decoration_c
             0,
             plan.boundary_anchor(VisualCol::new(200)),
             CursorOutputCol::new(0),
-            CursorDisplayCol::new(0),
+            CursorDisplayCol::new(200),
+            CursorStyle::FilledBox,
             rect,
             12.0,
         )
         .is_none(),
         "boundary beyond row extent is rejected"
+    );
+
+    assert!(
+        plan.place_cursor(
+            1,
+            plan.boundary_anchor(VisualCol::new(0)),
+            CursorOutputCol::new(0),
+            CursorDisplayCol::new(1),
+            CursorStyle::FilledBox,
+            rect,
+            12.0,
+        )
+        .is_none(),
+        "anchor column must match the sealed display column"
+    );
+
+    let other_window =
+        RowSlotPlan::try_new(&row, DisplayWindowId::new(99), RowIndex::new(2)).unwrap();
+    let other_window_cell = other_window
+        .content_cell_for(GlyphArea::Text, 0)
+        .expect("other-window content cell");
+    assert!(
+        plan.place_cursor(
+            0,
+            other_window.content_anchor(other_window_cell),
+            CursorOutputCol::new(0),
+            CursorDisplayCol::new(0),
+            CursorStyle::FilledBox,
+            rect,
+            12.0,
+        )
+        .is_none(),
+        "an anchor carrying another window id is rejected"
     );
 }
