@@ -85,10 +85,10 @@ impl BufferStorage {
                 // (same hazard and fix as state_markers above; GNU keeps
                 // these alive via staticpro'd narrowing_locks, editfns.c).
                 let _ = buffer;
-                if let Some(value) = restriction.beg_marker.as_value() {
+                if let Some(value) = restriction.beg_marker().as_value() {
                     visit(value);
                 }
-                if let Some(value) = restriction.end_marker.as_value() {
+                if let Some(value) = restriction.end_marker().as_value() {
                     visit(value);
                 }
             }

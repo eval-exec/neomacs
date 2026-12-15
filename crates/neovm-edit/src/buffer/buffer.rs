@@ -2262,12 +2262,53 @@ pub enum LabeledRestrictionLabel {
     User(Value),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct LabeledRestrictionMarkers {
+    pub(crate) beg_marker: MarkerRef,
+    pub(crate) end_marker: MarkerRef,
+}
+
+/// One entry in a buffer's labeled-restriction stack.
+///
+/// The two bound markers are reference-counted because GNU's
+/// `labeled_restrictions_save` (`editfns.c`) copies the restriction list with
+/// `Fcopy_sequence`, sharing the marker objects between the live stack and any
+/// saved `save-restriction` states. The `Rc` is what tells a pop/restore
+/// whether a marker can be unlinked immediately or must stay chained for a
+/// saved state that still references it.
+#[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) struct LabeledRestriction {
     pub label: LabeledRestrictionLabel,
-    pub(crate) beg_marker: MarkerRef,
-    pub(crate) end_marker: MarkerRef,
+    pub(crate) markers: Rc<LabeledRestrictionMarkers>,
+}
+
+impl LabeledRestriction {
+    fn new(label: LabeledRestrictionLabel, beg_marker: MarkerRef, end_marker: MarkerRef) -> Self {
+        Self {
+            label,
+            markers: Rc::new(LabeledRestrictionMarkers {
+                beg_marker,
+                end_marker,
+            }),
+        }
+    }
+
+    pub(crate) fn beg_marker(&self) -> MarkerRef {
+        self.markers.beg_marker
+    }
+
+    pub(crate) fn end_marker(&self) -> MarkerRef {
+        self.markers.end_marker
+    }
+
+    /// Whether this handle is the last owner of the marker pair. A saved
+    /// restriction stack shares the same `Rc`, so `strong_count > 1` means
+    /// the marker pair must stay chained until the saved state is restored or
+    /// dropped (and GC later reclaims it, matching GNU).
+    fn owns_markers_exclusively(&self) -> bool {
+        Rc::strong_count(&self.markers) == 1
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -2384,10 +2425,10 @@ impl SavedRestrictionState {
         }
         if let Some(restrictions) = self.labeled_restrictions.as_slice() {
             for restriction in restrictions {
-                if let Some(value) = restriction.beg_marker.as_value() {
+                if let Some(value) = restriction.beg_marker().as_value() {
                     roots.push(value);
                 }
-                if let Some(value) = restriction.end_marker.as_value() {
+                if let Some(value) = restriction.end_marker().as_value() {
                     roots.push(value);
                 }
             }
@@ -5384,6 +5425,7 @@ impl Buffer {
         let _ = self.text.remove_marker_ptr(marker.as_ptr());
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn marker_chain_anchor_lookup(
         &self,
@@ -8670,8 +8712,8 @@ impl BufferManager {
         outermost: bool,
     ) -> Option<EmacsByteRange> {
         let restriction = self.labeled_restriction_at(id, outermost)?;
-        let beg = self.marker_emacs_byte_pos(restriction.beg_marker)?;
-        let end = self.marker_emacs_byte_pos(restriction.end_marker)?;
+        let beg = self.marker_emacs_byte_pos(restriction.beg_marker())?;
+        let end = self.marker_emacs_byte_pos(restriction.end_marker())?;
         Some(EmacsByteRange::new(beg, end))
     }
 
@@ -8688,8 +8730,8 @@ impl BufferManager {
         id: BufferId,
     ) -> Option<CharRange> {
         let restriction = self.labeled_restriction_at(id, false)?;
-        let beg = self.marker_char_pos(restriction.beg_marker)?;
-        let end = self.marker_char_pos(restriction.end_marker)?;
+        let beg = self.marker_char_pos(restriction.beg_marker())?;
+        let end = self.marker_char_pos(restriction.end_marker())?;
         Some(CharRange::new(beg, end))
     }
 
@@ -8707,39 +8749,19 @@ impl BufferManager {
         }
     }
 
-    fn clone_marker_in_buffer(
-        &mut self,
-        buffer_id: BufferId,
-        marker: MarkerRef,
-    ) -> Option<MarkerRef> {
-        let (position, insertion_type) = {
-            let buf = self.buffers.get(&buffer_id)?;
-            buf.marker_chain_anchor_lookup(marker)?
-        };
-        let marker_ptr = self.create_marker_at_anchor(buffer_id, position, insertion_type);
-        // SAFETY: the pointer is the live node just returned. Nothing collects
-        // before `MarkerRef::new` returns. The labeled-restriction table traces
-        // this `MarkerRef` once it is stored. The marker chain is weak and is
-        // not a root.
-        Some(unsafe { MarkerRef::new(marker_ptr) })
-    }
-
+    /// Snapshot the labeled-restriction stack for `save-restriction`.
+    ///
+    /// Mirrors GNU `labeled_restrictions_save` (`src/editfns.c:2862`):
+    /// `Fcopy_sequence` copies the restriction list and shares the existing
+    /// marker objects. The saved markers keep tracking edits while the dynamic
+    /// extent is active, and restoring an unchanged stack does not allocate or
+    /// unlink markers.
     fn clone_labeled_restrictions(
-        &mut self,
+        &self,
         buffer_id: BufferId,
     ) -> Option<Option<Vec<LabeledRestriction>>> {
         let restrictions = self.labeled_restrictions.get(&buffer_id)?.clone();
-        let mut cloned = Vec::with_capacity(restrictions.len());
-        for restriction in restrictions {
-            let beg_marker = self.clone_marker_in_buffer(buffer_id, restriction.beg_marker)?;
-            let end_marker = self.clone_marker_in_buffer(buffer_id, restriction.end_marker)?;
-            cloned.push(LabeledRestriction {
-                label: restriction.label,
-                beg_marker,
-                end_marker,
-            });
-        }
-        Some(Some(cloned))
+        Some(Some(restrictions))
     }
 
     fn replace_labeled_restrictions(
@@ -8747,31 +8769,50 @@ impl BufferManager {
         buffer_id: BufferId,
         restrictions: Option<Vec<LabeledRestriction>>,
     ) {
-        let mut live_markers = std::collections::HashSet::new();
-        if let Some(ref restrictions) = restrictions {
-            for restriction in restrictions {
-                live_markers.insert(restriction.beg_marker);
-                live_markers.insert(restriction.end_marker);
-            }
+        let new_restrictions = restrictions.filter(|restrictions| !restrictions.is_empty());
+        let unchanged = match (
+            self.labeled_restrictions.get(&buffer_id),
+            new_restrictions.as_ref(),
+        ) {
+            (None, None) => true,
+            (Some(old), Some(new)) => old == new,
+            _ => false,
+        };
+        if unchanged {
+            return;
         }
 
-        if let Some(old) = self.storage_mut().labeled_restrictions.remove(&buffer_id) {
-            for restriction in old {
-                if !live_markers.contains(&restriction.beg_marker) {
-                    self.remove_marker(restriction.beg_marker);
-                }
-                if !live_markers.contains(&restriction.end_marker) {
-                    self.remove_marker(restriction.end_marker);
-                }
-            }
-        }
-
+        let old = self.storage_mut().labeled_restrictions.remove(&buffer_id);
         if self.buffers.contains_key(&buffer_id)
-            && let Some(restrictions) = restrictions.filter(|restrictions| !restrictions.is_empty())
+            && let Some(restrictions) = new_restrictions
         {
             self.storage_mut()
                 .labeled_restrictions
                 .insert(buffer_id, restrictions);
+        }
+
+        let Some(old) = old else {
+            return;
+        };
+        for restriction in old.into_iter().rev() {
+            let still_live = self
+                .labeled_restrictions
+                .get(&buffer_id)
+                .is_some_and(|live| {
+                    live.iter()
+                        .any(|candidate| Rc::ptr_eq(&candidate.markers, &restriction.markers))
+                });
+            if still_live {
+                continue;
+            }
+            // A saved restriction stack shares the same `Rc`. Only unlink when
+            // this removed entry was the last owner; otherwise a live saved
+            // state still needs the markers on the chain, and GC will unchain
+            // them once that state is gone (as GNU does).
+            if restriction.owns_markers_exclusively() {
+                self.remove_marker(restriction.end_marker());
+                self.remove_marker(restriction.beg_marker());
+            }
         }
     }
 
@@ -8800,27 +8841,32 @@ impl BufferManager {
             .labeled_restrictions
             .entry(buffer_id)
             .or_default()
-            .push(LabeledRestriction {
+            .push(LabeledRestriction::new(
                 label,
                 // SAFETY: both pointers were just created and chained above.
-                beg_marker: unsafe { MarkerRef::new(beg_marker) },
-                end_marker: unsafe { MarkerRef::new(end_marker) },
-            });
+                unsafe { MarkerRef::new(beg_marker) },
+                unsafe { MarkerRef::new(end_marker) },
+            ));
         Some(())
     }
 
     fn pop_labeled_restriction(&mut self, buffer_id: BufferId) -> Option<LabeledRestriction> {
-        let restrictions = self
-            .storage_mut()
-            .labeled_restrictions
-            .get_mut(&buffer_id)?;
-        let restriction = restrictions.pop()?;
-        let remove_entry = restrictions.is_empty();
+        let (restriction, remove_entry) = {
+            let restrictions = self
+                .storage_mut()
+                .labeled_restrictions
+                .get_mut(&buffer_id)?;
+            let restriction = restrictions.pop()?;
+            let remove_entry = restrictions.is_empty();
+            (restriction, remove_entry)
+        };
         if remove_entry {
             self.storage_mut().labeled_restrictions.remove(&buffer_id);
         }
-        self.remove_marker(restriction.beg_marker);
-        self.remove_marker(restriction.end_marker);
+        if restriction.owns_markers_exclusively() {
+            self.remove_marker(restriction.end_marker());
+            self.remove_marker(restriction.beg_marker());
+        }
         Some(restriction)
     }
 
@@ -8999,7 +9045,7 @@ impl BufferManager {
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     pub(crate) fn widen_buffer(&mut self, id: BufferId) -> Option<()> {
         self.buffers.get(&id)?;
-        let Some(restriction) = self.labeled_restriction_at(id, false).copied() else {
+        let Some(restriction) = self.labeled_restriction_at(id, false).cloned() else {
             return self.widen_buffer_fully(id);
         };
         let Some(range) = self.labeled_restriction_emacs_byte_range(id, false) else {
@@ -9716,8 +9762,8 @@ impl BufferManager {
                         EmacsByteRange::new(restored_begv, restored_zv),
                     );
                 }
-                self.remove_marker(beg_marker);
                 self.remove_marker(end_marker);
+                self.remove_marker(beg_marker);
             }
         }
     }
@@ -10109,10 +10155,29 @@ impl BufferManager {
         }
     }
 
-    /// Remove a marker registration from any live buffer.
+    /// Remove a marker registration from its owning buffer.
+    ///
+    /// Mirrors GNU `unchain_marker` (`src/marker.c:684`): the marker's buffer
+    /// field names the chain to walk, so a normal removal must not scan every
+    /// live buffer. The all-buffer fallback is only for the defensive case
+    /// where a marker still claims chain membership after its buffer slot was
+    /// cleared or points at a dead buffer.
     pub fn remove_marker(&mut self, marker: MarkerRef) {
-        for buf in self.storage_mut().buffers.values_mut() {
-            buf.remove_marker_entry(marker);
+        if marker.is_null() {
+            return;
+        }
+        if let Some(buffer_id) = marker.buffer_id() {
+            if let Some(buf) = self.storage_mut().buffers.get_mut(&buffer_id) {
+                buf.remove_marker_entry(marker);
+            }
+            if !marker.is_chained() {
+                return;
+            }
+        }
+        if marker.is_chained() {
+            for buf in self.storage_mut().buffers.values_mut() {
+                buf.remove_marker_entry(marker);
+            }
         }
     }
 
@@ -10333,10 +10398,10 @@ impl GcTrace for BufferManager {
                 // so the mark phase walks them (same hazard and fix as
                 // state_markers above; GNU keeps these alive via staticpro'd
                 // narrowing_locks, editfns.c).
-                if let Some(value) = restriction.beg_marker.as_value() {
+                if let Some(value) = restriction.beg_marker().as_value() {
                     visit(value);
                 }
-                if let Some(value) = restriction.end_marker.as_value() {
+                if let Some(value) = restriction.end_marker().as_value() {
                     visit(value);
                 }
             }

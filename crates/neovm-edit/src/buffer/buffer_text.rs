@@ -3516,6 +3516,7 @@ impl BufferText {
     /// # Safety
     /// `marker` is null, or it is a live `MarkerObj` the caller roots for
     /// the duration of the read.
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) unsafe fn marker_chain_anchor_of(
         &self,
         marker: *mut neovm_value::tagged::header::MarkerObj,
