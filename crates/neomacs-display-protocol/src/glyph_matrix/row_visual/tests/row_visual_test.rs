@@ -222,15 +222,22 @@ fn saturating_plan_records_overflow_and_keeps_fitting_cells() {
         face(),
         GlyphProvenance::buffer(1),
     ));
+    row.glyphs[GlyphArea::Text.index()].push(Glyph::char_with_provenance(
+        'c',
+        face(),
+        GlyphProvenance::buffer(2),
+    ));
     let (plan, overflow) = RowSlotPlan::saturating(&row, DisplayWindowId::new(1), RowIndex::new(0));
     assert!(matches!(
         overflow,
         Some(RowPlanError::ColumnOverflow { .. })
     ));
     let cells: Vec<_> = plan.cells().collect();
-    assert_eq!(cells.len(), 2);
+    assert_eq!(cells.len(), 2, "iteration stops after the overflowed slot");
     assert_eq!(cells[0].render_cell().col(), VisualCol::new(u16::MAX - 1));
     assert_eq!(cells[1].render_cell().col(), VisualCol::new(u16::MAX));
+    assert_ne!(cells[0].render_cell(), cells[1].render_cell());
     assert!(plan.content_cell_for(GlyphArea::Text, 0).is_some());
     assert!(plan.content_cell_for(GlyphArea::Text, 1).is_some());
+    assert!(plan.content_cell_for(GlyphArea::Text, 2).is_none());
 }

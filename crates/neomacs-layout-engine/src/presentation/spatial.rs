@@ -548,9 +548,9 @@ fn frame_chrome_string_positions(
                         %error,
                         window_id = entry.window_id.get(),
                         row = row_index.get(),
-                        "chrome row slot columns overflow; using saturated columns"
+                        "chrome row slot columns overflow; skipping slot-keyed row"
                     );
-                    RowSlotPlan::saturating(row, entry.window_id, row_index).0
+                    continue;
                 }
             };
             for cell in plan.cells() {

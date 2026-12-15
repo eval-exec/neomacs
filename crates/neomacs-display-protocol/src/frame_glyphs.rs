@@ -2357,12 +2357,16 @@ impl FrameGlyphBuffer {
         });
     }
 
+    fn placement_matches_cursor_slot(placement: &CursorPlacement, cursor: &WindowCursor) -> bool {
+        placement.window_id() == cursor.window_id
+            && placement.row().get() == cursor.slot_id.row
+            && placement.display_col().get() == cursor.slot_id.col
+    }
+
     fn placement_for_cursor(cursor: &WindowCursor) -> Option<&CursorPlacement> {
         let placement = cursor.placement.as_ref()?;
         let rect = placement.rect();
-        (placement.window_id() == cursor.window_id
-            && placement.row().get() == cursor.slot_id.row
-            && placement.display_col().get() == cursor.slot_id.col
+        (Self::placement_matches_cursor_slot(placement, cursor)
             && placement.style() == cursor.style
             && cursor.x == rect.x
             && cursor.y == rect.y
@@ -2417,10 +2421,7 @@ impl FrameGlyphBuffer {
                 let Some(placement) = cursor.placement.as_ref() else {
                     return Update::None;
                 };
-                if placement.window_id() != cursor.window_id
-                    || placement.row().get() != cursor.slot_id.row
-                    || placement.display_col().get() != cursor.slot_id.col
-                {
+                if !Self::placement_matches_cursor_slot(placement, cursor) {
                     return Update::Invalidate;
                 }
                 let fallback = (cursor.x, cursor.y, cursor.width, cursor.height);
@@ -2455,18 +2456,19 @@ impl FrameGlyphBuffer {
     /// (visual cursor animation), retaining each placement's semantic anchor.
     pub fn relocate_cursor_placements_to_cursor_geometry(&mut self) {
         for cursor in &mut self.window_cursors {
-            let Some(placement) = cursor.placement.as_mut() else {
+            let Some(placement) = cursor.placement.as_ref() else {
                 continue;
             };
-            if placement.window_id() != cursor.window_id
-                || placement.row().get() != cursor.slot_id.row
-                || placement.display_col().get() != cursor.slot_id.col
-            {
+            let matches = Self::placement_matches_cursor_slot(placement, cursor);
+            if !matches {
                 cursor.placement = None;
                 continue;
             }
             let rect = Rect::new(cursor.x, cursor.y, cursor.width, cursor.height);
             let style = cursor.style;
+            let Some(placement) = cursor.placement.as_mut() else {
+                continue;
+            };
             if !placement.relocate(rect, style) {
                 cursor.placement = None;
             }

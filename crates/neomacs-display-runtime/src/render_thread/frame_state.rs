@@ -484,6 +484,29 @@ impl RenderApp {
         let mut last_window_y: f32 = f32::NEG_INFINITY;
         let mut slot_positions: HashMap<DisplaySlotId, (f32, f32)> = HashMap::new();
 
+        // Advance one non-chrome glyph's row/column position and return
+        // `(dx, dy)`. `y` is updated in place; callers apply the same dx/dy to
+        // any parallel geometry rectangles.
+        let mut advance = |y: &mut f32| -> (f32, f32) {
+            if *y < last_window_y - 1.0 {
+                row_index = -1;
+                last_y = f32::NEG_INFINITY;
+            }
+            last_window_y = *y;
+
+            if (*y - last_y).abs() > 0.5 {
+                row_index += 1;
+                char_in_row = 0;
+                last_y = *y;
+            } else {
+                char_in_row += 1;
+            }
+            let dx = char_in_row as f32 * letter_spacing;
+            let dy = row_index as f32 * line_spacing;
+            *y += dy;
+            (dx, dy)
+        };
+
         for glyph in glyphs.iter_mut() {
             match glyph {
                 FrameGlyph::Char {
@@ -496,21 +519,8 @@ impl RenderApp {
                     if row_role.is_chrome() {
                         continue;
                     }
-                    if *y < last_window_y - 1.0 {
-                        row_index = -1;
-                        last_y = f32::NEG_INFINITY;
-                    }
-                    last_window_y = *y;
-
-                    if (*y - last_y).abs() > 0.5 {
-                        row_index += 1;
-                        char_in_row = 0;
-                        last_y = *y;
-                    } else {
-                        char_in_row += 1;
-                    }
-                    *y += row_index as f32 * line_spacing;
-                    *x += char_in_row as f32 * letter_spacing;
+                    let (dx, _) = advance(y);
+                    *x += dx;
                     slot_positions.insert(*slot_id, (*x, *y));
                 }
                 FrameGlyph::Stretch {
@@ -523,21 +533,8 @@ impl RenderApp {
                     if row_role.is_chrome() {
                         continue;
                     }
-                    if *y < last_window_y - 1.0 {
-                        row_index = -1;
-                        last_y = f32::NEG_INFINITY;
-                    }
-                    last_window_y = *y;
-
-                    if (*y - last_y).abs() > 0.5 {
-                        row_index += 1;
-                        char_in_row = 0;
-                        last_y = *y;
-                    } else {
-                        char_in_row += 1;
-                    }
-                    *y += row_index as f32 * line_spacing;
-                    *x += char_in_row as f32 * letter_spacing;
+                    let (dx, _) = advance(y);
+                    *x += dx;
                     slot_positions.insert(*slot_id, (*x, *y));
                 }
                 FrameGlyph::Image {
@@ -555,22 +552,7 @@ impl RenderApp {
                     let Some(slot_id) = *slot_id else {
                         continue;
                     };
-                    if *y < last_window_y - 1.0 {
-                        row_index = -1;
-                        last_y = f32::NEG_INFINITY;
-                    }
-                    last_window_y = *y;
-
-                    if (*y - last_y).abs() > 0.5 {
-                        row_index += 1;
-                        char_in_row = 0;
-                        last_y = *y;
-                    } else {
-                        char_in_row += 1;
-                    }
-                    let dx = char_in_row as f32 * letter_spacing;
-                    let dy = row_index as f32 * line_spacing;
-                    *y += dy;
+                    let (dx, dy) = advance(y);
                     *x += dx;
                     slot_rect.x += dx;
                     slot_rect.y += dy;
@@ -598,21 +580,8 @@ impl RenderApp {
                     let Some(slot_id) = *slot_id else {
                         continue;
                     };
-                    if *y < last_window_y - 1.0 {
-                        row_index = -1;
-                        last_y = f32::NEG_INFINITY;
-                    }
-                    last_window_y = *y;
-
-                    if (*y - last_y).abs() > 0.5 {
-                        row_index += 1;
-                        char_in_row = 0;
-                        last_y = *y;
-                    } else {
-                        char_in_row += 1;
-                    }
-                    *y += row_index as f32 * line_spacing;
-                    *x += char_in_row as f32 * letter_spacing;
+                    let (dx, _) = advance(y);
+                    *x += dx;
                     slot_positions.insert(slot_id, (*x, *y));
                 }
                 FrameGlyph::Xwidget {
@@ -630,28 +599,13 @@ impl RenderApp {
                     let origin = *presentation.origin();
                     let mut x = origin.x();
                     let mut y = origin.y();
-                    if y < last_window_y - 1.0 {
-                        row_index = -1;
-                        last_y = f32::NEG_INFINITY;
-                    }
-                    last_window_y = y;
-
-                    if (y - last_y).abs() > 0.5 {
-                        row_index += 1;
-                        char_in_row = 0;
-                        last_y = y;
-                    } else {
-                        char_in_row += 1;
-                    }
-                    let dx = char_in_row as f32 * letter_spacing;
-                    let dy = row_index as f32 * line_spacing;
+                    let (dx, _) = advance(&mut y);
                     x += dx;
-                    y += dy;
                     let displacement = neomacs_display_protocol::SpaceTranslation::<
                         neomacs_display_protocol::FrameSpace,
                         neomacs_display_protocol::FrameSpace,
                         neomacs_display_protocol::LogicalPixels,
-                    >::from_px(dx, dy)
+                    >::from_px(dx, y - origin.y())
                     .expect("finite display spacing produces a valid displacement");
                     *presentation = presentation
                         .translated_origin(displacement)

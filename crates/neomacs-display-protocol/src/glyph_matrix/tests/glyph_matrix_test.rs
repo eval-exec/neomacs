@@ -1558,7 +1558,7 @@ fn materialize_preserves_clipped_anchor_and_rejects_mismatched_window() {
         anchor: Some(clipped),
     });
     state.cursors.push(CursorItem {
-        window_id: DisplayWindowId::new(2),
+        window_id: window,
         role: CursorItemRole::WindowCaret { charpos: 0 },
         slot_id: DisplaySlotId {
             window_id: DisplayWindowId::new(9),

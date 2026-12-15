@@ -2936,7 +2936,7 @@ impl FrameDisplayState {
                     style: cursor.style,
                     color: cursor.color,
                     cursor_fg: cursor.cursor_fg,
-                    anchor: None,
+                    anchor: cursor.anchor,
                 })
             }
             CursorItemRole::WindowCaret { .. } | CursorItemRole::Decorative => None,
@@ -3825,7 +3825,9 @@ impl FrameDisplayState {
                 if materialized_width <= 0.0 {
                     break;
                 }
-                let slot_cell = area_slots.next()?;
+                let Some(slot_cell) = area_slots.next() else {
+                    break;
+                };
                 debug_assert!(
                     std::ptr::eq(slot_cell.glyph(), glyph),
                     "row slot plan and materialization walk the same glyphs"

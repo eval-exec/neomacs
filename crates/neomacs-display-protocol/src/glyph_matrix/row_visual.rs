@@ -395,12 +395,16 @@ pub struct RowSlotCells<'row> {
     area_index: usize,
     glyph_index: usize,
     col: u16,
+    exhausted: bool,
 }
 
 impl<'row> Iterator for RowSlotCells<'row> {
     type Item = RowSlotCell<'row>;
 
     fn next(&mut self) -> Option<Self::Item> {
+        if self.exhausted {
+            return None;
+        }
         while self.area_index < GlyphArea::ALL.len() {
             let area = GlyphArea::ALL[self.area_index];
             let glyphs = &self.row.glyphs[area.index()];
@@ -417,9 +421,15 @@ impl<'row> Iterator for RowSlotCells<'row> {
             }
             let span = non_zero_span(glyph);
             let col = VisualCol::new(self.col);
-            // Saturating plans may clamp after surfaced overflow; valid plans
-            // were already checked by try_new.
-            self.col = self.col.saturating_add(span.get());
+            // Emit one cell at the last representable column, then stop so an
+            // overflowed row never reuses a RenderCellId/DisplaySlotId.
+            match self.col.checked_add(span.get()) {
+                Some(next) => self.col = next,
+                None => {
+                    self.col = u16::MAX;
+                    self.exhausted = true;
+                }
+            }
             let role = glyph.provenance.materialized_role();
             return Some(RowSlotCell {
                 area,
@@ -619,6 +629,7 @@ impl<'row> RowSlotPlan<'row> {
             area_index: 0,
             glyph_index: 0,
             col: self.row.start_col,
+            exhausted: false,
         }
     }
 
