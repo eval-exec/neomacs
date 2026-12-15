@@ -1368,66 +1368,179 @@ pub(crate) enum LexicalBindingCookie {
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn lexical_binding_cookie_in_file_local_cookie_line(line: &str) -> LexicalBindingCookie {
-    let Some(start) = line.find("-*-") else {
-        return LexicalBindingCookie::None;
-    };
-    let rest = &line[start + 3..];
-    let Some(end_rel) = rest.find("-*-") else {
-        return LexicalBindingCookie::None;
-    };
-    let cookie = &rest[..end_rel];
+    lexical_binding_cookie_in_file_local_cookie_line_bytes(line.as_bytes())
+}
 
-    for entry in cookie.split(';') {
-        let Some((name, value)) = entry.split_once(':') else {
-            continue;
-        };
-        if name.trim() == "lexical-binding" {
-            return if value.trim() == "t" {
-                LexicalBindingCookie::Lexical
-            } else {
-                LexicalBindingCookie::Dynamic
-            };
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CookieMarkerState {
+    Nominal,
+    AfterFirstDash,
+    AfterAsterisk,
+}
+
+struct CookieScanner<'a> {
+    line: &'a [u8],
+    pos: usize,
+    marker_state: CookieMarkerState,
+    in_file_vars: bool,
+}
+
+impl<'a> CookieScanner<'a> {
+    const fn new(line: &'a [u8], pos: usize) -> Self {
+        Self {
+            line,
+            pos,
+            marker_state: CookieMarkerState::Nominal,
+            in_file_vars: false,
         }
     }
-    LexicalBindingCookie::None
-}
 
-fn trim_cookie_ascii(bytes: &[u8]) -> &[u8] {
-    let start = bytes
-        .iter()
-        .position(|byte| *byte != b' ' && *byte != b'\t')
-        .unwrap_or(bytes.len());
-    let end = bytes
-        .iter()
-        .rposition(|byte| *byte != b' ' && *byte != b'\t')
-        .map(|index| index + 1)
-        .unwrap_or(start);
-    &bytes[start..end]
-}
+    fn read(&mut self) -> Option<u8> {
+        let byte = *self.line.get(self.pos)?;
+        self.pos += 1;
+        Some(byte)
+    }
 
-fn lexical_binding_cookie_in_file_local_cookie_line_bytes(line: &[u8]) -> LexicalBindingCookie {
-    let Some(start) = line.windows(3).position(|window| window == b"-*-") else {
-        return LexicalBindingCookie::None;
-    };
-    let rest = &line[start + 3..];
-    let Some(end_rel) = rest.windows(3).position(|window| window == b"-*-") else {
-        return LexicalBindingCookie::None;
-    };
-    let cookie = &rest[..end_rel];
-
-    for entry in cookie.split(|byte| *byte == b';') {
-        let Some(colon) = entry.iter().position(|byte| *byte == b':') else {
-            continue;
+    fn update(&mut self, byte: u8) {
+        self.marker_state = match self.marker_state {
+            CookieMarkerState::Nominal => {
+                if byte == b'-' {
+                    CookieMarkerState::AfterFirstDash
+                } else {
+                    CookieMarkerState::Nominal
+                }
+            }
+            CookieMarkerState::AfterFirstDash => {
+                if byte == b'*' {
+                    CookieMarkerState::AfterAsterisk
+                } else {
+                    CookieMarkerState::Nominal
+                }
+            }
+            CookieMarkerState::AfterAsterisk => {
+                if byte == b'-' {
+                    self.in_file_vars = !self.in_file_vars;
+                }
+                CookieMarkerState::Nominal
+            }
         };
-        let name = trim_cookie_ascii(&entry[..colon]);
-        let value = trim_cookie_ascii(&entry[colon + 1..]);
-        if name == b"lexical-binding" {
-            return if value == b"t" {
-                LexicalBindingCookie::Lexical
-            } else {
-                LexicalBindingCookie::Dynamic
-            };
+    }
+}
+
+/// Parse the first-line `-*- ... -*-` file-local variable block the way GNU
+/// `lisp_file_lexical_cookie` (`src/lread.c`) does.
+///
+/// The value is a `;`-delimited token terminated by `;`, end of line, EOF, or
+/// the closing `-*-` marker. A variable without a trailing semicolon therefore
+/// consumes the rest of the mode line, and `lexical-binding` is lexical unless
+/// its trimmed value is exactly "nil".
+fn lexical_binding_cookie_in_file_local_cookie_line_bytes(line: &[u8]) -> LexicalBindingCookie {
+    if line.first() != Some(&b';') {
+        return LexicalBindingCookie::None;
+    }
+    let mut scanner = CookieScanner::new(line, 1);
+
+    // Find the opening `-*-` marker.
+    loop {
+        let Some(byte) = scanner.read() else {
+            return LexicalBindingCookie::None;
+        };
+        scanner.update(byte);
+        if byte == b'\n' {
+            return LexicalBindingCookie::None;
         }
+        if scanner.in_file_vars {
+            break;
+        }
+    }
+
+    let mut result = LexicalBindingCookie::None;
+    'file_vars: while scanner.in_file_vars {
+        let mut ch = scanner.read();
+        while matches!(ch, Some(b' ' | b'\t')) {
+            ch = scanner.read();
+        }
+
+        let mut name = [0_u8; 99];
+        let mut name_len = 0_usize;
+        scanner.marker_state = CookieMarkerState::Nominal;
+        while scanner.in_file_vars {
+            let Some(byte) = ch else {
+                break;
+            };
+            if byte == b':' || byte == b'\n' {
+                break;
+            }
+            if name_len < name.len() {
+                name[name_len] = byte;
+                name_len += 1;
+            }
+            scanner.update(byte);
+            ch = scanner.read();
+        }
+        if !scanner.in_file_vars || ch.is_none() || ch == Some(b'\n') {
+            break;
+        }
+        while name_len > 0 && matches!(name[name_len - 1], b' ' | b'\t') {
+            name_len -= 1;
+        }
+
+        if ch == Some(b':') {
+            let mut value = [0_u8; 99];
+            let mut value_len = 0_usize;
+            let mut value_ch = scanner.read();
+            while matches!(value_ch, Some(b' ' | b'\t')) {
+                value_ch = scanner.read();
+            }
+            scanner.marker_state = CookieMarkerState::Nominal;
+            while scanner.in_file_vars {
+                let Some(byte) = value_ch else {
+                    break;
+                };
+                if byte == b';' || byte == b'\n' {
+                    break;
+                }
+                if value_len < value.len() {
+                    value[value_len] = byte;
+                    value_len += 1;
+                }
+                scanner.update(byte);
+                value_ch = scanner.read();
+            }
+            if !scanner.in_file_vars {
+                value_len = value_len.saturating_sub(3);
+            }
+            while value_len > 0 && matches!(value[value_len - 1], b' ' | b'\t') {
+                value_len -= 1;
+            }
+
+            if &name[..name_len] == b"lexical-binding" {
+                result = if &value[..value_len] == b"nil" {
+                    LexicalBindingCookie::Dynamic
+                } else {
+                    LexicalBindingCookie::Lexical
+                };
+                break 'file_vars;
+            }
+        }
+    }
+    result
+}
+
+fn lexical_binding_cookie_for_source_bytes(source: &[u8]) -> LexicalBindingCookie {
+    let source = strip_utf8_bom_bytes(source);
+    let mut lines = source.split(|byte| *byte == b'\n');
+    let Some(first_line) = lines.next() else {
+        return LexicalBindingCookie::None;
+    };
+    if first_line.starts_with(b"#!") {
+        return lines
+            .next()
+            .map(lexical_binding_cookie_in_file_local_cookie_line_bytes)
+            .unwrap_or(LexicalBindingCookie::None);
+    }
+    if first_line.first() == Some(&b';') {
+        return lexical_binding_cookie_in_file_local_cookie_line_bytes(first_line);
     }
     LexicalBindingCookie::None
 }
@@ -1435,39 +1548,12 @@ fn lexical_binding_cookie_in_file_local_cookie_line_bytes(line: &[u8]) -> Lexica
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn lexical_binding_cookie_for_source(source: &str) -> LexicalBindingCookie {
-    let mut lines = strip_utf8_bom(source).lines();
-    let first_line = lines.next();
-    if let Some(cookie) = first_line.map(lexical_binding_cookie_in_file_local_cookie_line)
-        && cookie != LexicalBindingCookie::None
-    {
-        return cookie;
-    }
-
-    if first_line.is_some_and(|line| line.starts_with("#!")) {
-        return lines
-            .next()
-            .map(lexical_binding_cookie_in_file_local_cookie_line)
-            .unwrap_or(LexicalBindingCookie::None);
-    }
-
-    LexicalBindingCookie::None
+    lexical_binding_cookie_for_source_bytes(source.as_bytes())
 }
 
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 pub(crate) fn lexical_binding_cookie_for_lisp_source(source: &LispString) -> LexicalBindingCookie {
-    let mut lines = strip_utf8_bom_bytes(source.as_bytes()).split(|byte| *byte == b'\n');
-    let Some(first_line) = lines.next() else {
-        return LexicalBindingCookie::None;
-    };
-
-    if first_line.starts_with(b"#!") {
-        return lines
-            .next()
-            .map(lexical_binding_cookie_in_file_local_cookie_line_bytes)
-            .unwrap_or(LexicalBindingCookie::None);
-    }
-
-    lexical_binding_cookie_in_file_local_cookie_line_bytes(first_line)
+    lexical_binding_cookie_for_source_bytes(source.as_bytes())
 }
 
 #[allow(dead_code)] // grandfathered when dead_code lint was enabled; delete or wire up
