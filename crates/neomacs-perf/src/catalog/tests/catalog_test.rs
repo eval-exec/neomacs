@@ -367,6 +367,40 @@ fn catalog_exposes_the_org_journal_open_workload() {
 }
 
 #[test]
+fn catalog_exposes_the_org_journal_typing_workload() {
+    let typing = scenario(ScenarioId::OrgJournalTyping);
+    assert_eq!(typing.id.to_string(), "org-journal-typing");
+    assert_eq!(
+        ScenarioId::from_str("org-journal-typing"),
+        Ok(ScenarioId::OrgJournalTyping)
+    );
+    assert_eq!(
+        typing.default_frontend,
+        Frontend::Gui {
+            width: 1200,
+            height: 800,
+        }
+    );
+    assert_eq!(
+        typing.default_iterations,
+        NonZeroU32::new(100).expect("non-zero default")
+    );
+    assert!(
+        !crate::suite::SuiteId::Standard
+            .scenarios()
+            .iter()
+            .any(|entry| entry.scenario == ScenarioId::OrgJournalTyping),
+        "org-journal-typing must stay out of the standard suite"
+    );
+    assert_eq!(
+        typing.primary_metric,
+        MetricName::P99InputToRedisplayLatency
+    );
+    assert!(typing.description.contains("org-journal"));
+    assert!(typing.description.contains("git-gutter"));
+}
+
+#[test]
 fn unknown_scenario_names_are_rejected_instead_of_silently_falling_back() {
     let error = ScenarioId::from_str("rust-typing").expect_err("unknown scenario must fail");
     assert!(error.to_string().contains("rust-typing"));

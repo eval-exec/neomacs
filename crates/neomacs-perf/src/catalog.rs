@@ -145,6 +145,14 @@ pub enum ScenarioId {
     /// `org-journal-open` with the package loaded as byte-code, for the same
     /// reason.
     OrgJournalOpenCompiled,
+    /// GUI held-key typing in a revision-pinned org-journal buffer with
+    /// per-line git-gutter overlays (unchanged signs enabled) and the Org
+    /// fontification, indentation, line-number and visual-line modes active.
+    ///
+    /// Deliberately absent from `STANDARD_SCENARIOS`: it is an opt-in
+    /// diagnostic row for overlay/property-query typing latency, not part of
+    /// the calibrated board.
+    OrgJournalTyping,
     /// GNU ELPA's own Elisp benchmark suite, pinned.
     ///
     /// Every other fixture here was written in this repository, and auditing
@@ -347,7 +355,9 @@ impl ScenarioId {
                 ScenarioFamily::GreenPingPong
             }
             Self::MxTabCompletion | Self::MxTabCompletionSteady => ScenarioFamily::MxTab,
-            Self::OrgJournalOpen | Self::OrgJournalOpenCompiled => ScenarioFamily::OrgJournalOpen,
+            Self::OrgJournalOpen | Self::OrgJournalOpenCompiled | Self::OrgJournalTyping => {
+                ScenarioFamily::OrgJournalOpen
+            }
             Self::RustLspTyping | Self::RustLspTypingHeavy => ScenarioFamily::RustLsp,
             Self::Scrolling | Self::ScrollingLongLines => ScenarioFamily::Scrolling,
             Self::SearchLiteralForward
@@ -1004,6 +1014,17 @@ pub const fn scenario(id: ScenarioId) -> &'static ScenarioSpec {
                     Frontend::Batch,
                     5,
                     MetricName::PerOperationWallTime,
+                )
+            }
+        }
+        ScenarioId::OrgJournalTyping => {
+            &const {
+                spec(
+                    ScenarioId::OrgJournalTyping,
+                    "GUI self-insert typing latency in a revision-pinned org-journal buffer with per-line git-gutter overlays and Org/display modes",
+                    GUI_DEFAULT,
+                    100,
+                    MetricName::P99InputToRedisplayLatency,
                 )
             }
         }

@@ -3,6 +3,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use neomacs_melpa_test_support::{CommandError, MelpaSandbox};
@@ -17,10 +18,13 @@ use super::{PerfError, RunRequest};
 /// retried.
 pub(super) const GUI_LAUNCH_ATTEMPTS: u32 = 5;
 
+static GUI_RUNTIME_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+
 pub(super) fn prepare_gui_runtime_directory(workspace_root: &Path) -> Result<PathBuf, String> {
+    let sequence = GUI_RUNTIME_SEQUENCE.fetch_add(1, Ordering::Relaxed);
     let directory = workspace_root
         .join("tmp/gui-runtime")
-        .join(std::process::id().to_string());
+        .join(format!("{}-{sequence}", std::process::id()));
     fs::create_dir_all(&directory).map_err(|error| {
         format!(
             "failed to create short GUI runtime directory {}: {error}",
