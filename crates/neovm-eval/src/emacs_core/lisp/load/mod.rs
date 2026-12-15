@@ -1514,8 +1514,13 @@ fn lexical_binding_cookie_in_file_local_cookie_line_bytes(line: &[u8]) -> Lexica
                 value_len -= 1;
             }
 
-            if &name[..name_len] == b"lexical-binding" {
-                result = if &value[..value_len] == b"nil" {
+            // GNU stores both tokens in NUL-terminated C buffers and
+            // compares with strcmp, so an embedded NUL ends the compared
+            // prefix even though scanning continues for token boundaries.
+            let name = cookie_c_string(&name[..name_len]);
+            let value = cookie_c_string(&value[..value_len]);
+            if name == b"lexical-binding" {
+                result = if value == b"nil" {
                     LexicalBindingCookie::Dynamic
                 } else {
                     LexicalBindingCookie::Lexical
@@ -1525,6 +1530,13 @@ fn lexical_binding_cookie_in_file_local_cookie_line_bytes(line: &[u8]) -> Lexica
         }
     }
     result
+}
+
+fn cookie_c_string(bytes: &[u8]) -> &[u8] {
+    match bytes.iter().position(|byte| *byte == 0) {
+        Some(nul) => &bytes[..nul],
+        None => bytes,
+    }
 }
 
 fn lexical_binding_cookie_for_source_bytes(source: &[u8]) -> LexicalBindingCookie {

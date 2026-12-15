@@ -9354,6 +9354,30 @@ fn lexical_binding_cookie_matches_gnu_file_local_variable_syntax() {
         LexicalBindingCookie::Lexical,
         "shebang scripts use the same cookie parser on the second line",
     );
+    assert_eq!(
+        lexical_binding_cookie_in_file_local_cookie_line(";;; -*- lexical-binding: nil\0; -*-",),
+        LexicalBindingCookie::Dynamic,
+        "GNU strcmp stops at a NUL in the value",
+    );
+    assert_eq!(
+        lexical_binding_cookie_in_file_local_cookie_line(";;; -*- lexical-binding\0extra: t; -*-",),
+        LexicalBindingCookie::Lexical,
+        "GNU strcmp stops at a NUL in the variable name",
+    );
+    let long_nil = format!(
+        ";;; -*- lexical-binding: {} -*-",
+        format!("{} {} XYZ", "nil", " ".repeat(92))
+    );
+    assert_eq!(
+        lexical_binding_cookie_in_file_local_cookie_line(&long_nil),
+        LexicalBindingCookie::Dynamic,
+        "GNU subtracts the closing marker from the capped 99-byte buffer",
+    );
+    assert_eq!(
+        lexical_binding_cookie_in_file_local_cookie_line(";;; --*- lexical-binding: t; -*-",),
+        LexicalBindingCookie::None,
+        "GNU's marker state machine resets on a repeated leading dash",
+    );
 }
 
 #[test]
