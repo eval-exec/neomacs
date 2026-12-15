@@ -56,7 +56,7 @@ docker run --rm --network host -v "$PWD/tmp/el9build:/build/src" \
     dnf install -y gstreamer1 gstreamer1-plugins-base glib2 fontconfig freetype \
       ncurses-libs libstdc++ zlib libdrm
     curl --proto "=https" --tlsv1.2 -sSf https://sh.rustup.rs \
-      | sh -s -- -y --profile minimal --default-toolchain 1.96.1
+      | sh -s -- -y --profile minimal --default-toolchain 1.100.1
     . "$HOME/.cargo/env"
     cd /build/src
     # The clone is owned by your uid while the container runs as root, so git
