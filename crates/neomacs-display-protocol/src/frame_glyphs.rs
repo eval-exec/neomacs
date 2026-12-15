@@ -190,6 +190,9 @@ pub enum DecorationKind {
     /// GNU's trailing nil-object line-end fill (`append_space_for_newline`,
     /// `:extend` fill, fill-column-indicator gap / indicator / tail).
     LineEndFill,
+    /// Structural right-margin glyph: paintable and hit-testable, but outside
+    /// the text area and never a text-cursor anchor.
+    RightMarginGlyph,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -214,7 +217,9 @@ impl GlyphRole {
     pub const fn cursor_effect(self) -> CursorEffect {
         match self {
             Self::Content(_) => CursorEffect::Anchor,
-            Self::Decoration(DecorationKind::LineEndFill) => CursorEffect::Ignore,
+            Self::Decoration(DecorationKind::LineEndFill | DecorationKind::RightMarginGlyph) => {
+                CursorEffect::Ignore
+            }
         }
     }
 }
@@ -232,8 +237,8 @@ pub enum FrameGlyph {
         clip_rect: Option<Rect>,
         /// Stable identity of the covered display slot.
         slot_id: DisplaySlotId,
-        /// Whether this glyph is source content or redisplay-owned line-end
-        /// fill for cursor-placement purposes.
+        /// Whether this glyph is source content or redisplay-owned decoration
+        /// for cursor-placement purposes.
         glyph_role: GlyphRole,
         /// Bidirectional resolved level for this displayed glyph.
         ///
@@ -284,8 +289,8 @@ pub enum FrameGlyph {
         clip_rect: Option<Rect>,
         /// Stable identity of the covered display slot.
         slot_id: DisplaySlotId,
-        /// Whether this glyph is source content or redisplay-owned line-end
-        /// fill for cursor-placement purposes.
+        /// Whether this glyph is source content or redisplay-owned decoration
+        /// for cursor-placement purposes.
         glyph_role: GlyphRole,
         /// Bidirectional resolved level for this displayed slot.
         ///

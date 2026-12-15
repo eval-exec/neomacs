@@ -278,6 +278,11 @@ fn overflow_stops_the_area_but_allows_later_areas_to_take_the_last_slot() {
         ]
     );
     assert_eq!(cells[2].area(), GlyphArea::RightMargin);
+    assert_eq!(
+        cells[2].role(),
+        GlyphRole::Decoration(DecorationKind::RightMarginGlyph)
+    );
+    assert!(!cells[2].is_cursor_anchor());
     let render_cells: std::collections::HashSet<_> =
         cells.iter().map(|cell| cell.render_cell()).collect();
     assert_eq!(render_cells.len(), cells.len());

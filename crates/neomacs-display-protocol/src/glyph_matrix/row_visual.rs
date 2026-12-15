@@ -446,7 +446,11 @@ impl<'row> Iterator for RowSlotCells<'row> {
                     }
                 }
             }
-            let role = glyph.provenance.materialized_role();
+            let role = if area == GlyphArea::RightMargin {
+                GlyphRole::Decoration(DecorationKind::RightMarginGlyph)
+            } else {
+                glyph.provenance.materialized_role()
+            };
             return Some(RowSlotCell {
                 area,
                 glyph_index,
