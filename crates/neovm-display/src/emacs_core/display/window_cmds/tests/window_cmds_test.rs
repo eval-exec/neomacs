@@ -3402,10 +3402,13 @@ fn x_create_frame_with_explicit_font_resolves_internal_font_parameter() {
     let child = ev.frame_manager().get(child_id).expect("child frame");
 
     assert!(
-        child
-            .parameter("font-parameter")
-            .is_some_and(|value| value.is_font_object()),
-        "explicit x-create-frame font must be resolved into internal font-parameter"
+        child.frame_font.is_some_and(|value| value.is_font_object()),
+        "explicit x-create-frame font must be resolved into the frame font"
+    );
+    assert_eq!(
+        child.parameter("font-parameter"),
+        Some(Value::string("JetBrains Mono-9")),
+        "an explicit user font parameter is stored verbatim"
     );
     assert_eq!(child.char_width, 7.0);
     assert_eq!(child.char_height, 17.0);
@@ -3472,12 +3475,17 @@ fn modify_frame_parameters_font_reopens_the_initial_frame_font() {
     assert_eq!(frame.char_width, 13.0);
     assert_eq!(frame.char_height, 31.0);
     assert_eq!(frame.font_pixel_size, 22.0);
+    assert_eq!(
+        frame.parameter("font-parameter"),
+        Some(Value::string("Noto Sans Mono-16")),
+        "a user font parameter is stored verbatim for dynamic-setting"
+    );
     let opened = frame
-        .parameter("font-parameter")
-        .expect("the opened font object is stored on the frame");
+        .frame_font
+        .expect("the opened font object is on the frame");
     assert!(
         crate::emacs_core::font::is_font_object(&opened),
-        "font-parameter must hold the opened font object, got {opened:?}"
+        "the frame must hold the opened font object, got {opened:?}"
     );
     assert_eq!(
         frame.known_parameter(FrameParam::Font),
@@ -3576,8 +3584,16 @@ fn font_change_realizes_the_opened_font_over_explicit_default_face_attributes() 
         .frame_manager()
         .get(fid)
         .expect("frame")
-        .parameter("font-parameter")
+        .frame_font
         .expect("opened font object");
+    assert_eq!(
+        ev.frame_manager()
+            .get(fid)
+            .expect("frame")
+            .parameter("font-parameter"),
+        Some(Value::string("Noto Sans Mono-16")),
+        "the user font request stays verbatim on font-parameter"
+    );
     let font_attr = crate::emacs_core::xfaces::builtin_internal_get_lisp_face_attribute(
         &mut ev,
         vec![

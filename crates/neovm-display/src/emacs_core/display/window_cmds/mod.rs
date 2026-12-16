@@ -9457,6 +9457,12 @@ impl CreationHost<'_> {
                 }
             }
         }
+        // GNU `gui_set_frame_parameters_1` saves an explicit user `font`
+        // parameter verbatim on `font-parameter` (`src/frame.c:5241-5245`);
+        // the opened object lives on the frame, not in this request slot.
+        if let Some(frame) = frames.get_mut(fid) {
+            frame.set_parameter(Value::symbol("font-parameter"), font_value);
+        }
     }
 
     fn resize_host(&mut self) -> FrameResizeHost<'_> {

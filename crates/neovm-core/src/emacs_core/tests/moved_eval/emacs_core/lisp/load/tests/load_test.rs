@@ -28,7 +28,7 @@ fn test_ob() -> neovm_value::symbol::Obarray {
 use crate::emacs_core::eval::Context;
 use crate::emacs_core::eval::data::minibuffer_entry::MinibufferManagerExt;
 use crate::emacs_core::fontset::{
-    DEFAULT_FONTSET_NAME, FontSpecEntry, matching_entries_for_fontset,
+    DEFAULT_FONTSET_NAME, FontSpecEntry, declared_entries_for_fontset,
 };
 use crate::emacs_core::format_eval_result;
 use crate::test_utils::load_minimal_gnu_help_runtime;
@@ -7490,7 +7490,7 @@ fn bootstrap_runtime_setup_default_fontset_preserves_gnu_han_order() {
     eval.eval_str("(setup-default-fontset)")
         .expect("setup-default-fontset should evaluate");
 
-    let entries = matching_entries_for_fontset(DEFAULT_FONTSET_NAME, '好');
+    let entries = declared_entries_for_fontset(DEFAULT_FONTSET_NAME, '好');
     let registries: Vec<Option<String>> = entries
         .iter()
         .take(23)
@@ -7563,7 +7563,7 @@ fn bootstrap_runtime_setup_default_fontset_splits_han_and_kana_on_the_line() {
     );
 
     let first_registry = |ch| {
-        matching_entries_for_fontset(DEFAULT_FONTSET_NAME, ch)
+        declared_entries_for_fontset(DEFAULT_FONTSET_NAME, ch)
             .into_iter()
             .find_map(|entry| match entry {
                 FontSpecEntry::Font(spec) => spec.registry.map(|sym| resolve_sym(sym).to_string()),
@@ -9385,39 +9385,37 @@ fn load_file_honors_file_local_lexical_binding_cookie_shapes() {
     let scratch = neomacs_test_env::TestScratchDir::new("load_file_cookie_shapes")
         .expect("create owned test scratch");
     crate::test_utils::init_test_tracing();
-    let unique = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("clock before epoch")
-        .as_nanos();
-    let dir = scratch.path().to_path_buf().join(
-        ::neomacs_test_env::RelativeTestPath::new(format!("neovm-load-cookie-shapes-{unique}"))
-            .expect("relative test fixture path"),
-    );
+    let dir = scratch.path().join("neovm-load-cookie-shapes");
     fs::create_dir_all(&dir).expect("create temp fixture dir");
-    let cases = [
-        (
-            "no-semicolon",
-            ";;; a.el --- test -*- lexical-binding: t no-byte-compile: t -*-\n",
-            true,
-        ),
-        (
-            "non-t-truthy",
-            ";;; b.el --- test -*- lexical-binding: 1; -*-\n",
-            true,
-        ),
-        (
-            "after-mode-no-semi",
-            ";;; c.el --- test -*- no-byte-compile: t lexical-binding: t -*-\n",
-            false,
-        ),
-        (
-            "standard-semi",
-            ";;; d.el --- test -*- lexical-binding: t; no-byte-compile: t -*-\n",
-            true,
-        ),
-    ];
-    for (name, header, lexical) in cases {
-        let file = dir.join(format!("{name}.el"));
+    for name in [
+        "no-semicolon",
+        "non-t-truthy",
+        "after-mode-no-semi",
+        "standard-semi",
+    ] {
+        let (file, header, lexical) = match name {
+            "no-semicolon" => (
+                dir.join("no-semicolon.el"),
+                ";;; a.el --- test -*- lexical-binding: t no-byte-compile: t -*-\n",
+                true,
+            ),
+            "non-t-truthy" => (
+                dir.join("non-t-truthy.el"),
+                ";;; b.el --- test -*- lexical-binding: 1; -*-\n",
+                true,
+            ),
+            "after-mode-no-semi" => (
+                dir.join("after-mode-no-semi.el"),
+                ";;; c.el --- test -*- no-byte-compile: t lexical-binding: t -*-\n",
+                false,
+            ),
+            "standard-semi" => (
+                dir.join("standard-semi.el"),
+                ";;; d.el --- test -*- lexical-binding: t; no-byte-compile: t -*-\n",
+                true,
+            ),
+            _ => unreachable!(),
+        };
         fs::write(
             &file,
             format!(

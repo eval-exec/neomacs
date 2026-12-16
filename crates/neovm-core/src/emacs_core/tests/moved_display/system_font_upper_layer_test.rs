@@ -10,8 +10,14 @@ fn desktop_style_font_name_applies_family_style_and_point_size_to_default_face()
     let mut eval = desktop_context(crate::test_utils::new_context);
     eval.eval_str("(internal-set-lisp-face-attribute 'default :font \"Ubuntu Mono Bold 13\" nil)")
         .unwrap();
+    assert!(
+        eval.eval_str("(null (frame-parameter nil 'font-parameter))")
+            .unwrap()
+            .is_truthy(),
+        "a face-provided default font clears font-parameter"
+    );
     let font = eval
-        .eval_str("(frame-parameter nil 'font-parameter)")
+        .eval_str("(internal-get-lisp-face-attribute 'default :font)")
         .unwrap();
     assert_eq!(
         font_get(vec![font, Value::keyword("family")])
