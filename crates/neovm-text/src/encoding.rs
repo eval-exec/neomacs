@@ -1502,8 +1502,15 @@ fn legacy_charset_codec(coding_system: &str) -> Option<CharsetCodec> {
             Big5CharsetList::new(&[intern("ascii"), intern("big5")]).map(CharsetCodec::Big5)
         }
         "chinese-big5-hkscs" => {
-            OrderedCharsetList::new(vec![intern("ascii"), intern("big5-hkscs")])
-                .map(CharsetCodec::Ordered)
+            let charsets = vec![intern("ascii"), intern("big5-hkscs")];
+            if charsets
+                .iter()
+                .all(|&charset| crate::emacs_core::charset::charset_decoder(charset).is_some())
+            {
+                OrderedCharsetList::new(charsets).map(CharsetCodec::Ordered)
+            } else {
+                None
+            }
         }
         _ => None,
     }
@@ -1521,7 +1528,9 @@ fn decode_legacy_charset_source(
     // GNU `decode_eol` runs after decoding but only ASCII CR/LF bytes are
     // affected; pass NotRequired so the codec does not look ahead twice.
     let bytes = decode_eol_text(bytes, coding_system, eol_conversion);
-    Some(codec.decode(&bytes, DosEolLookahead::NotRequired))
+    let mut decoded = codec.decode(&bytes, DosEolLookahead::NotRequired);
+    flush_last_block_into(&mut decoded.bytes, &bytes[decoded.consumed.bytes()..]);
+    Some(decoded)
 }
 
 /// [`decode_legacy_charset_source`] for callers that already spent the EOL leg.
@@ -1530,7 +1539,9 @@ fn decode_legacy_charset_source_eol_spent(
     coding_system: &str,
 ) -> Option<DecodedSource> {
     let codec = legacy_charset_codec(coding_system)?;
-    Some(codec.decode(bytes, DosEolLookahead::NotRequired))
+    let mut decoded = codec.decode(bytes, DosEolLookahead::NotRequired);
+    flush_last_block_into(&mut decoded.bytes, &bytes[decoded.consumed.bytes()..]);
+    Some(decoded)
 }
 
 // ---------------------------------------------------------------------------
@@ -2977,6 +2988,10 @@ struct UnitReader<'a> {
     start: usize,
     /// GNU `src - coding->source`.
     pos: usize,
+    /// Decoder-specific override for the driver's `eol_dos` lookahead trigger.
+    /// `None` keeps the default "produced a CR character" rule; decoders whose
+    /// GNU loop tests the SOURCE byte before decoding set `Some(...)`.
+    dos_lookahead: Option<bool>,
 }
 
 impl<'a> UnitReader<'a> {
@@ -3002,6 +3017,12 @@ impl<'a> UnitReader<'a> {
     /// (:1256-1272), and every `invalid_code:` label (:1334-1335).
     fn rewind(&mut self) {
         self.pos = self.start;
+    }
+
+    /// Make the driver attempt `eol_dos` lookahead after this unit only when
+    /// `needed` is true, instead of inspecting the emitted character.
+    fn override_dos_lookahead(&mut self, needed: bool) {
+        self.dos_lookahead = Some(needed);
     }
 }
 
@@ -3220,6 +3241,7 @@ where
             bytes,
             start: consumed,
             pos: consumed,
+            dos_lookahead: None,
         };
         if body(&mut unit, &mut sink).is_err() {
             sink.rollback(mark);
@@ -3244,9 +3266,12 @@ where
         // exhausted source unwinds the CR into carryover, otherwise the next
         // byte is buffered and the following iteration consumes it without
         // triggering another lookahead.
+        let lookahead_after_cr = unit
+            .dos_lookahead
+            .unwrap_or_else(|| sink.last_char == Some(u32::from(b'\r')));
         if buffered_after_cr {
             buffered_after_cr = false;
-        } else if eol == DosEolLookahead::Required && sink.last_char == Some(u32::from(b'\r')) {
+        } else if eol == DosEolLookahead::Required && lookahead_after_cr {
             if unit.pos == bytes.len() {
                 sink.rollback(mark);
                 break;
@@ -3467,6 +3492,7 @@ fn decode_via_charset_list(
         let Some(&leading) = rest.first() else {
             return Err(NoMoreSource);
         };
+        unit.override_dos_lookahead(leading == b'\r');
         let mut short = false;
         let decoded = leads
             .iter()
@@ -3532,6 +3558,11 @@ fn decode_via_big5(bytes: &[u8], charsets: Big5CharsetList, eol: DosEolLookahead
     let big5_decoder = crate::emacs_core::charset::charset_decoder(charsets.big5());
     decode_units(bytes, eol, |unit, sink| {
         let lead = unit.byte()?;
+        // GNU checks `eol_dos && c == '\r'` on the SOURCE byte before the
+        // charset lookup (`src/coding.c:4844-4869`), so a mapped character
+        // cannot turn a non-CR source byte into a lookahead trigger or hide a
+        // source CR.
+        unit.override_dos_lookahead(lead == b'\r');
         if lead < 0x80 {
             // GNU decodes ASCII through `charset_roman` and annotates it with
             // that charset; the run builder suppresses `charset_ascii` runs.
