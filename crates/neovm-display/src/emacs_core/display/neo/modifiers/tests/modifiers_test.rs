@@ -30,8 +30,7 @@ fn policy_from(values: &[(&str, Value)]) -> neomacs_display_protocol::ModifierPo
     neomacs_display_protocol::ModifierPolicy::from(parts)
 }
 
-fn evaluate(text: &str) -> Value {
-    let mut eval = Context::new(crate::test_utils::unit_runtime());
+fn evaluate(eval: &mut Context, text: &str) -> Value {
     eval.eval_str(text).expect("evaluation should succeed")
 }
 
@@ -89,9 +88,10 @@ fn plain_symbols_compile_to_uniform_assignments() {
 /// nsterm.m:11569-11572: the plist grammar maps kinds independently.
 #[test]
 fn plist_values_map_kinds_independently() {
+    let mut eval = Context::new(crate::test_utils::unit_runtime());
     let policy = policy_from(&[(
         "ns-alternate-modifier",
-        evaluate("'(:ordinary none :function meta :mouse hyper)"),
+        evaluate(&mut eval, "'(:ordinary none :function meta :mouse hyper)"),
     )]);
     assert_eq!(
         policy
@@ -117,9 +117,10 @@ fn plist_values_map_kinds_independently() {
 /// does not recognize it) -- it behaves as `none', not as inheritance.
 #[test]
 fn left_inside_a_plist_slot_behaves_as_none() {
+    let mut eval = Context::new(crate::test_utils::unit_runtime());
     let policy = policy_from(&[(
         "ns-alternate-modifier",
-        evaluate("'(:ordinary left :function meta :mouse meta)"),
+        evaluate(&mut eval, "'(:ordinary left :function meta :mouse meta)"),
     )]);
     assert_eq!(
         policy

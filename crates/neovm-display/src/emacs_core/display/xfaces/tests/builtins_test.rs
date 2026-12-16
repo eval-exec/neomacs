@@ -3000,11 +3000,9 @@ fn internal_set_alternative_font_family_alist_converts_strings_to_symbols() {
         Value::string("Foo"),
         Value::string("Bar"),
     ])]);
-    let result = builtin_internal_set_alternative_font_family_alist(
-        &mut neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime()),
-        vec![input],
-    )
-    .unwrap();
+    let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    let result =
+        builtin_internal_set_alternative_font_family_alist(&mut eval, vec![input]).unwrap();
     let outer = list_to_vec(&result).expect("outer list");
     let inner = list_to_vec(&outer[0]).expect("inner list");
     assert_eq!(inner[0].as_bare_symbol_name(), Some("Foo"));
@@ -3019,11 +3017,9 @@ fn internal_set_alternative_font_family_alist_accepts_raw_unibyte_strings() {
     ]));
     let expected = neovm_eval::emacs_core::builtins::lisp_string_to_runtime_string(raw);
     let input = Value::list(vec![Value::list(vec![raw])]);
-    let result = builtin_internal_set_alternative_font_family_alist(
-        &mut neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime()),
-        vec![input],
-    )
-    .unwrap();
+    let mut eval = neovm_eval::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    let result =
+        builtin_internal_set_alternative_font_family_alist(&mut eval, vec![input]).unwrap();
     let outer = list_to_vec(&result).expect("outer list");
     let inner = list_to_vec(&outer[0]).expect("inner list");
     // Issue #131: the family is interned faithfully, so its symbol name keeps the

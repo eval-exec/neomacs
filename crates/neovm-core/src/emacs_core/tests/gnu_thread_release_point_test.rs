@@ -17,15 +17,22 @@
 
 use neovm_value::value::{Value, list_to_vec};
 
-fn sim_eval(form: &str) -> Value {
+fn new_sim_context() -> crate::emacs_core::eval::Context {
+    crate::test_utils::new_context()
+}
+
+fn new_green_context() -> crate::emacs_core::eval::Context {
     let mut eval = crate::test_utils::new_context();
+    eval.set_green_threading_mode_at_construction_for_test();
+    eval
+}
+
+fn sim_eval(eval: &mut crate::emacs_core::eval::Context, form: &str) -> Value {
     eval.eval_str(form)
         .unwrap_or_else(|flow| panic!("Neomacs rejected the GNU oracle form: {flow:?}"))
 }
 
-fn green_eval(form: &str) -> Value {
-    let mut eval = crate::test_utils::new_context();
-    eval.set_green_threading_mode_at_construction_for_test();
+fn green_eval(eval: &mut crate::emacs_core::eval::Context, form: &str) -> Value {
     eval.eval_str(form)
         .unwrap_or_else(|flow| panic!("Neomacs Green rejected the GNU oracle form: {flow:?}"))
 }
@@ -318,29 +325,36 @@ fn green_printed(form: &str) -> String {
 
 #[test]
 fn gnu_sleep_for_is_a_thread_release_point() {
+    let mut eval = new_sim_context();
     assert_eq!(
-        items(&sim_eval(SLEEP_FOR_RELEASE_FORM)),
+        items(&sim_eval(&mut eval, SLEEP_FOR_RELEASE_FORM)),
         vec![nil(), t(), t()]
     );
 }
 
 #[test]
 fn gnu_accept_process_output_is_a_thread_release_point() {
+    let mut eval = new_sim_context();
     assert_eq!(
-        items(&sim_eval(ACCEPT_OUTPUT_RELEASE_FORM)),
+        items(&sim_eval(&mut eval, ACCEPT_OUTPUT_RELEASE_FORM)),
         vec![nil(), t()]
     );
 }
 
 #[test]
 fn gnu_read_event_wait_is_a_thread_release_point() {
-    assert_eq!(items(&sim_eval(READ_EVENT_RELEASE_FORM)), vec![nil(), t()]);
+    let mut eval = new_sim_context();
+    assert_eq!(
+        items(&sim_eval(&mut eval, READ_EVENT_RELEASE_FORM)),
+        vec![nil(), t()]
+    );
 }
 
 #[test]
 fn gnu_contended_mutex_lock_parks_the_worker_and_wakes_it() {
+    let mut eval = new_sim_context();
     assert_eq!(
-        items(&sim_eval(MUTEX_CONTENTION_FORM)),
+        items(&sim_eval(&mut eval, MUTEX_CONTENTION_FORM)),
         vec![
             t(),
             nil(),
@@ -355,8 +369,9 @@ fn gnu_contended_mutex_lock_parks_the_worker_and_wakes_it() {
 
 #[test]
 fn gnu_main_mutex_lock_waits_for_the_owner() {
+    let mut eval = new_sim_context();
     assert_eq!(
-        items(&sim_eval(MAIN_MUTEX_CONTENTION_FORM)),
+        items(&sim_eval(&mut eval, MAIN_MUTEX_CONTENTION_FORM)),
         vec![
             t(),
             t(),
@@ -370,7 +385,8 @@ fn gnu_main_mutex_lock_waits_for_the_owner() {
 
 #[test]
 fn gnu_condition_wait_handoff_resumes_the_worker() {
-    let result = sim_eval(WORKER_CONDITION_WAIT_FORM);
+    let mut eval = new_sim_context();
+    let result = sim_eval(&mut eval, WORKER_CONDITION_WAIT_FORM);
     let outer = items(&result);
     assert_eq!(outer.len(), 4);
     assert_eq!(items(&outer[0]), vec![t(), t(), nil()]);
@@ -381,7 +397,8 @@ fn gnu_condition_wait_handoff_resumes_the_worker() {
 
 #[test]
 fn gnu_main_condition_wait_is_notified_by_a_worker() {
-    let result = sim_eval(MAIN_CONDITION_WAIT_FORM);
+    let mut eval = new_sim_context();
+    let result = sim_eval(&mut eval, MAIN_CONDITION_WAIT_FORM);
     let outer = items(&result);
     assert_eq!(outer.len(), 4);
     assert_eq!(outer[0], Value::symbol("yes"));
@@ -416,32 +433,36 @@ fn gnu_signal_interrupts_a_worker_parked_on_a_condition() {
 
 #[test]
 fn green_sleep_for_is_a_thread_release_point() {
+    let mut eval = new_green_context();
     assert_eq!(
-        items(&green_eval(SLEEP_FOR_RELEASE_FORM)),
+        items(&green_eval(&mut eval, SLEEP_FOR_RELEASE_FORM)),
         vec![nil(), t(), t()]
     );
 }
 
 #[test]
 fn green_accept_process_output_is_a_thread_release_point() {
+    let mut eval = new_green_context();
     assert_eq!(
-        items(&green_eval(ACCEPT_OUTPUT_RELEASE_FORM)),
+        items(&green_eval(&mut eval, ACCEPT_OUTPUT_RELEASE_FORM)),
         vec![nil(), t()]
     );
 }
 
 #[test]
 fn green_read_event_wait_is_a_thread_release_point() {
+    let mut eval = new_green_context();
     assert_eq!(
-        items(&green_eval(READ_EVENT_RELEASE_FORM)),
+        items(&green_eval(&mut eval, READ_EVENT_RELEASE_FORM)),
         vec![nil(), t()]
     );
 }
 
 #[test]
 fn green_contended_mutex_lock_parks_the_worker_and_wakes_it() {
+    let mut eval = new_green_context();
     assert_eq!(
-        items(&green_eval(MUTEX_CONTENTION_FORM)),
+        items(&green_eval(&mut eval, MUTEX_CONTENTION_FORM)),
         vec![
             t(),
             nil(),
@@ -456,8 +477,9 @@ fn green_contended_mutex_lock_parks_the_worker_and_wakes_it() {
 
 #[test]
 fn green_main_mutex_lock_waits_for_the_owner() {
+    let mut eval = new_green_context();
     assert_eq!(
-        items(&green_eval(MAIN_MUTEX_CONTENTION_FORM)),
+        items(&green_eval(&mut eval, MAIN_MUTEX_CONTENTION_FORM)),
         vec![
             t(),
             t(),
@@ -471,7 +493,8 @@ fn green_main_mutex_lock_waits_for_the_owner() {
 
 #[test]
 fn green_condition_wait_handoff_resumes_the_worker() {
-    let result = green_eval(WORKER_CONDITION_WAIT_FORM);
+    let mut eval = new_green_context();
+    let result = green_eval(&mut eval, WORKER_CONDITION_WAIT_FORM);
     let outer = items(&result);
     assert_eq!(outer.len(), 4);
     assert_eq!(items(&outer[0]), vec![t(), t(), nil()]);
@@ -498,7 +521,8 @@ fn green_signal_interrupts_a_worker_parked_on_a_condition() {
 
 #[test]
 fn green_main_condition_wait_is_notified_by_a_worker() {
-    let result = green_eval(MAIN_CONDITION_WAIT_FORM);
+    let mut eval = new_green_context();
+    let result = green_eval(&mut eval, MAIN_CONDITION_WAIT_FORM);
     let outer = items(&result);
     assert_eq!(outer.len(), 4);
     assert_eq!(outer[0], Value::symbol("yes"));
