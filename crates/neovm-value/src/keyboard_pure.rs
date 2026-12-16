@@ -148,22 +148,16 @@ pub fn split_symbol_modifiers(mut name: &str) -> (String, &str) {
     (prefix, name)
 }
 
-/// GNU `build_string` over a symbol name, brackets included: scan the
-/// modifier prefix exactly as `Fsingle_key_description` does (`keymap.c`:
-/// `"C-M-"`, ASCII only), insert `<`/`>`, and classify the resulting bytes
-/// with `make_string`'s unibyte/multibyte rule.
-fn describe_symbol_key_lisp_string(
-    name: &crate::heap_types::LispString,
-    no_angles: bool,
-) -> crate::heap_types::LispString {
+/// Describe a symbol key event, preserving GNU `Fsingle_key_description`'s
+/// per-branch string shape (`src/keymap.c:2340-2364`).
+///
+/// With `no_angles` non-nil GNU returns `Fsymbol_name (key)` with its own
+/// representation. Otherwise it scans the ASCII modifier prefix, inserts
+/// `<`/`>`, and calls `build_string (buffer)`, whose `make_string` rule
+/// classifies the bracketed bytes as unibyte/multibyte.
+fn describe_symbol_key(name: &crate::heap_types::LispString, no_angles: bool) -> KeyDescription {
     if no_angles {
-        // GNU returns `Fsymbol_name (key)` unchanged, preserving the symbol
-        // name's own multibyte flag.
-        return if name.is_multibyte() {
-            crate::heap_types::LispString::from_emacs_bytes(name.as_bytes().to_vec())
-        } else {
-            crate::heap_types::LispString::from_unibyte(name.as_bytes().to_vec())
-        };
+        return KeyDescription::from_lisp_string(name);
     }
     let sym = name.as_bytes();
     let mut i = 0;
@@ -175,7 +169,7 @@ fn describe_symbol_key_lisp_string(
     out.push(b'<');
     out.extend_from_slice(&sym[i..]);
     out.push(b'>');
-    crate::heap_types::LispString::from_auto_emacs_bytes(out)
+    KeyDescription::from_auto_emacs_bytes(out)
 }
 
 /// Append CODE to OUT in Emacs's internal multibyte encoding, GNU's
@@ -285,6 +279,18 @@ impl KeyDescription {
         }
     }
 
+    /// Classify raw Emacs bytes with GNU `make_string`'s rule (`alloc.c:2209`):
+    /// valid non-ASCII multibyte sequences select `Multibyte`; ASCII-only or
+    /// invalid byte sequences stay `Unibyte`.
+    fn from_auto_emacs_bytes(bytes: Vec<u8>) -> Self {
+        let metrics = crate::emacs_char::parse_str_as_multibyte(&bytes);
+        if bytes.len() == metrics.chars || bytes.len() != metrics.nbytes {
+            Self::Unibyte(bytes)
+        } else {
+            Self::Multibyte(bytes)
+        }
+    }
+
     /// Borrow the Emacs-encoded bytes, regardless of the multibyte flag.
     pub fn bytes(&self) -> &[u8] {
         match self {
@@ -302,6 +308,50 @@ impl KeyDescription {
     /// Whether GNU's result is a multibyte Lisp string.
     pub fn is_multibyte(&self) -> bool {
         matches!(self, Self::Multibyte(_))
+    }
+
+    /// GNU `concat` of two description components: the result is multibyte if
+    /// either side is; a unibyte side's high bytes are promoted to eight-bit
+    /// Emacs characters exactly as `LispString::concat` does.
+    pub fn concat(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Unibyte(mut left), Self::Unibyte(right)) => {
+                left.extend_from_slice(&right);
+                Self::Unibyte(left)
+            }
+            (Self::Unibyte(left), Self::Multibyte(mut right)) => {
+                let mut bytes = crate::emacs_char::str_to_multibyte(&left);
+                bytes.extend_from_slice(&right);
+                Self::Multibyte(bytes)
+            }
+            (Self::Multibyte(mut left), Self::Unibyte(right)) => {
+                left.extend_from_slice(&crate::emacs_char::str_to_multibyte(&right));
+                Self::Multibyte(left)
+            }
+            (Self::Multibyte(mut left), Self::Multibyte(right)) => {
+                left.extend_from_slice(&right);
+                Self::Multibyte(left)
+            }
+        }
+    }
+
+    /// Join key-description components with an unibyte separator using
+    /// `Fconcat` semantics: an empty sequence is `empty_unibyte_string`, and
+    /// the result promotes only if a component is multibyte.
+    pub fn join_with_unibyte_separator<I>(parts: I, separator: &[u8]) -> Self
+    where
+        I: IntoIterator<Item = Self>,
+    {
+        let mut iter = parts.into_iter();
+        let Some(first) = iter.next() else {
+            return Self::Unibyte(Vec::new());
+        };
+        let sep = || Self::Unibyte(separator.to_vec());
+        let mut result = first;
+        for part in iter {
+            result = result.concat(sep()).concat(part);
+        }
+        result
     }
 
     /// Rebuild the exact Lisp string GNU returns, preserving representation.
@@ -333,10 +383,8 @@ pub fn describe_single_key_text(
     mode: SymbolMode,
 ) -> Result<KeyDescription, Flow> {
     let value = mode.unwrap(*value);
-    let describe_symbol = |name: &crate::heap_types::LispString| {
-        let desc = describe_symbol_key_lisp_string(name, no_angles);
-        KeyDescription::from_lisp_string(&desc)
-    };
+    let describe_symbol =
+        |name: &crate::heap_types::LispString| describe_symbol_key(name, no_angles);
     match value.kind() {
         // GNU `make_specified_string (tem, -1, ..., 1)`: always multibyte.
         ValueKind::Fixnum(n) => describe_int_key(n).map(KeyDescription::Multibyte),
@@ -403,6 +451,124 @@ pub fn describe_single_key_text(
         }
         _ => Err(invalid_single_key_error()),
     }
+}
+
+/// GNU `Fkey_description`'s `add_meta` state: a lone `meta_prefix_char` is
+/// held so the following event can absorb the meta bit, or rendered literally
+/// when that event cannot.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum MetaPrefixState {
+    Idle,
+    Pending,
+}
+
+/// GNU `Fkey_description` (`src/keymap.c:2104-2185`) over an event sequence.
+///
+/// A lone ESC (27) folds the meta bit onto the next event when that event is a
+/// non-meta fixnum other than ESC itself; otherwise the pending ESC is
+/// rendered literally and the current event processed normally. Components are
+/// joined with unibyte `" "` under `Fconcat` semantics, and an empty sequence
+/// returns `empty_unibyte_string`.
+pub fn describe_key_sequence(
+    events: &[Value],
+    symbol_mode: SymbolMode,
+) -> Result<KeyDescription, Flow> {
+    const META_PREFIX_CHAR: i64 = 27;
+    let mut rendered: Vec<KeyDescription> = Vec::with_capacity(events.len());
+    let mut meta_prefix = MetaPrefixState::Idle;
+    for event in events {
+        let event_fixnum = event.as_fixnum();
+        if meta_prefix == MetaPrefixState::Pending {
+            let absorbs_meta = match event_fixnum {
+                Some(code) if code != META_PREFIX_CHAR && (code & KEY_CHAR_META) == 0 => Some(code),
+                _ => None,
+            };
+            match absorbs_meta {
+                Some(code) => {
+                    rendered.push(describe_single_key_text(
+                        &Value::fixnum(code | KEY_CHAR_META),
+                        false,
+                        symbol_mode,
+                    )?);
+                    meta_prefix = MetaPrefixState::Idle;
+                    continue;
+                }
+                None => {
+                    rendered.push(describe_single_key_text(
+                        &Value::fixnum(META_PREFIX_CHAR),
+                        false,
+                        symbol_mode,
+                    )?);
+                    if event_fixnum == Some(META_PREFIX_CHAR) {
+                        // Still pending: the following event may absorb it.
+                        continue;
+                    }
+                    meta_prefix = MetaPrefixState::Idle;
+                }
+            }
+        } else if event_fixnum == Some(META_PREFIX_CHAR) {
+            meta_prefix = MetaPrefixState::Pending;
+            continue;
+        }
+        rendered.push(describe_single_key_text(event, false, symbol_mode)?);
+    }
+    if meta_prefix == MetaPrefixState::Pending {
+        rendered.push(describe_single_key_text(
+            &Value::fixnum(META_PREFIX_CHAR),
+            false,
+            symbol_mode,
+        )?);
+    }
+    Ok(KeyDescription::join_with_unibyte_separator(rendered, b" "))
+}
+
+/// GNU `Ftext_char_description`'s validation and rendering (`keymap.c:2395`).
+///
+/// The printable/control ASCII arms use `make_string` and are unibyte; a
+/// non-ASCII character uses `make_multibyte_string` and is always multibyte.
+pub fn describe_text_char(value: Value) -> Result<KeyDescription, Flow> {
+    let code = match value.kind() {
+        ValueKind::Fixnum(n) if (0..=KEY_CHAR_CODE_MASK).contains(&n) => n,
+        _ => {
+            return Err(signal(
+                LispCondition::WrongTypeArgument,
+                vec![Value::symbol("characterp"), value],
+            ));
+        }
+    };
+    let rendered: Vec<u8> = match code {
+        0 => b"^@".to_vec(),
+        1..=26 => {
+            let mut bytes = vec![b'^'];
+            bytes.push(
+                char::from_u32((code as u32) + 64).expect("control-letter rendering must be ASCII")
+                    as u8,
+            );
+            bytes
+        }
+        27 => b"^[".to_vec(),
+        28 => b"^\\".to_vec(),
+        29 => b"^]".to_vec(),
+        30 => b"^^".to_vec(),
+        31 => b"^_".to_vec(),
+        127 => b"^?".to_vec(),
+        // GNU splits on `ASCII_CHAR_P (c)` (`keymap.c:2406`): a printable ASCII
+        // character takes the `make_string` arm and is UNIBYTE.
+        32..=126 => vec![code as u8],
+        // GNU's non-ASCII arm: `CHAR_STRING (c, str)` then
+        // `make_multibyte_string (str, 1, len)` (`keymap.c:2406-2411`) -- one
+        // character, encoded, whether or not it is a Unicode scalar value.
+        _ => {
+            let Some(ch) = EmacsChar::from_code(code as u32) else {
+                return Err(signal(
+                    LispCondition::WrongTypeArgument,
+                    vec![Value::symbol("characterp"), value],
+                ));
+            };
+            return Ok(KeyDescription::Multibyte(ch.to_emacs_bytes()));
+        }
+    };
+    Ok(KeyDescription::Unibyte(rendered))
 }
 
 pub fn key_sequence_values(value: &Value, mode: SymbolMode) -> Result<Vec<Value>, Flow> {

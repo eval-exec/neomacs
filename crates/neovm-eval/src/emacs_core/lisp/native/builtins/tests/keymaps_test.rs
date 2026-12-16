@@ -139,3 +139,28 @@ fn key_description_preserves_gnu_multibyte_shapes() {
         true
     );
 }
+
+#[test]
+fn text_char_description_preserves_gnu_shapes() {
+    crate::test_utils::init_test_tracing();
+    let desc = |code: i64| {
+        builtin_text_char_description(vec![Value::fixnum(code)])
+            .expect("text-char-description")
+            .as_lisp_string()
+            .map(|s| (s.as_bytes().to_vec(), s.is_multibyte()))
+            .expect("string result")
+    };
+    assert_eq!(desc('a' as i64), (b"a".to_vec(), false));
+    assert_eq!(desc(0), (b"^@".to_vec(), false));
+    assert_eq!(desc(28), (b"^\\".to_vec(), false));
+    assert_eq!(desc(0x4E00), ("\u{4e00}".as_bytes().to_vec(), true));
+    let raw = desc(0x3FFF80);
+    assert!(raw.1, "raw byte character is multibyte");
+    assert_eq!(
+        raw.0,
+        neovm_value::emacs_char::EmacsChar::from_code(0x3FFF80)
+            .unwrap()
+            .to_emacs_bytes()
+    );
+    assert!(builtin_text_char_description(vec![Value::fixnum(-1)]).is_err());
+}
