@@ -152,6 +152,7 @@ enum SourceState<T> {
     },
     Live {
         token: T,
+        previous_token: Option<T>,
         offer: Arc<SelectionOfferData>,
         payload: LiveSelectionPayload,
         last_announced_at: Instant,
@@ -159,17 +160,22 @@ enum SourceState<T> {
     /// A first announcement has not received its settlement event yet.
     Unconfirmed {
         token: T,
+        previous_token: Option<T>,
         offer: Arc<SelectionOfferData>,
         payload: LiveSelectionPayload,
         last_announced_at: Instant,
     },
     /// A replacement candidate was rejected while an earlier source may still
-    /// be live; the next store must announce a fresh source.
-    Rejected,
+    /// be live; `surviving` identifies that source so unrelated losses are
+    /// ignored and its own loss still clears the slot.
+    Rejected {
+        surviving: Option<T>,
+    },
     /// The compositor cancelled or removed this confirmed source.
     Lost,
     Dirty {
         token: T,
+        previous_token: Option<T>,
         offer: Arc<SelectionOfferData>,
         payload: LiveSelectionPayload,
         flush_at: Instant,
@@ -404,12 +410,14 @@ impl<T: Copy + Eq> SelectionSlot<T> {
         match &mut self.source {
             SourceState::Live {
                 token,
+                previous_token,
                 offer: current_offer,
                 payload,
                 last_announced_at,
             }
             | SourceState::Unconfirmed {
                 token,
+                previous_token,
                 offer: current_offer,
                 payload,
                 last_announced_at,
@@ -430,9 +438,11 @@ impl<T: Copy + Eq> SelectionSlot<T> {
                 payload.replace(Arc::clone(&offer));
                 let payload = payload.clone();
                 let token = *token;
+                let previous_token = *previous_token;
                 self.local = Some(Arc::clone(&offer));
                 self.source = SourceState::Dirty {
                     token,
+                    previous_token,
                     offer,
                     payload,
                     flush_at: now + REANNOUNCE_COALESCE_WINDOW,
@@ -444,6 +454,7 @@ impl<T: Copy + Eq> SelectionSlot<T> {
                 offer: current_offer,
                 payload,
                 flush_at,
+                ..
             } if *token == live_token => {
                 if *current_offer != offer {
                     if !same_native_registration(current_offer, &offer) {
@@ -474,17 +485,25 @@ impl<T: Copy + Eq> SelectionSlot<T> {
         payload: LiveSelectionPayload,
         now: Instant,
     ) {
+        let previous_token = match &self.source {
+            SourceState::Live { token, .. }
+            | SourceState::Unconfirmed { token, .. }
+            | SourceState::Dirty { token, .. } => Some(*token),
+            SourceState::Rejected { surviving } => *surviving,
+            SourceState::Unowned | SourceState::Pending { .. } | SourceState::Lost => None,
+        };
         let replaces_live_source = matches!(
             self.source,
             SourceState::Live { .. }
                 | SourceState::Unconfirmed { .. }
                 | SourceState::Dirty { .. }
-                | SourceState::Rejected
+                | SourceState::Rejected { .. }
         );
         self.local = Some(Arc::clone(&offer));
         self.source = if replaces_live_source {
             SourceState::Live {
                 token,
+                previous_token,
                 offer,
                 payload,
                 last_announced_at: now,
@@ -492,6 +511,7 @@ impl<T: Copy + Eq> SelectionSlot<T> {
         } else {
             SourceState::Unconfirmed {
                 token,
+                previous_token: None,
                 offer,
                 payload,
                 last_announced_at: now,
@@ -577,13 +597,13 @@ impl<T: Copy + Eq> SelectionSlot<T> {
                 | SourceState::Live { .. }
                 | SourceState::Unconfirmed { .. }
                 | SourceState::Dirty { .. }
-                | SourceState::Rejected => self.local.clone(),
+                | SourceState::Rejected { .. } => self.local.clone(),
                 SourceState::Lost | SourceState::Unowned => None,
             },
             LiveOwnership::NotOwned => match &self.source {
-                SourceState::Live { .. } | SourceState::Dirty { .. } | SourceState::Rejected => {
-                    self.local.clone()
-                }
+                SourceState::Live { .. }
+                | SourceState::Dirty { .. }
+                | SourceState::Rejected { .. } => self.local.clone(),
                 SourceState::Pending { .. }
                 | SourceState::Unconfirmed { .. }
                 | SourceState::Lost
@@ -601,6 +621,7 @@ impl<T: Copy + Eq> SelectionSlot<T> {
     fn prepare_flush(&mut self, ownership: LiveOwnership<T>, now: Instant) -> FlushPlan {
         let SourceState::Dirty {
             token,
+            previous_token,
             offer,
             payload,
             flush_at,
@@ -612,6 +633,7 @@ impl<T: Copy + Eq> SelectionSlot<T> {
             return FlushPlan::None;
         }
         let token = *token;
+        let previous_token = *previous_token;
         let offer = Arc::clone(offer);
         let payload = payload.clone();
         match ownership {
@@ -629,6 +651,7 @@ impl<T: Copy + Eq> SelectionSlot<T> {
                 // focus to return.
                 self.source = SourceState::Live {
                     token,
+                    previous_token,
                     offer,
                     payload,
                     last_announced_at: now,
@@ -648,6 +671,7 @@ impl<T: Copy + Eq> SelectionSlot<T> {
     fn settle_unfocused_flush(&mut self, now: Instant) {
         let SourceState::Dirty {
             token,
+            previous_token,
             offer,
             payload,
             ..
@@ -656,10 +680,12 @@ impl<T: Copy + Eq> SelectionSlot<T> {
             return;
         };
         let token = *token;
+        let previous_token = *previous_token;
         let offer = Arc::clone(offer);
         let payload = payload.clone();
         self.source = SourceState::Live {
             token,
+            previous_token,
             offer,
             payload,
             last_announced_at: now,
@@ -676,6 +702,7 @@ impl<T: Copy + Eq> SelectionSlot<T> {
                 if matches_unconfirmed {
                     let SourceState::Unconfirmed {
                         token,
+                        previous_token,
                         offer,
                         payload,
                         last_announced_at,
@@ -685,6 +712,7 @@ impl<T: Copy + Eq> SelectionSlot<T> {
                     };
                     self.source = SourceState::Live {
                         token,
+                        previous_token,
                         offer,
                         payload,
                         last_announced_at,
@@ -704,9 +732,15 @@ impl<T: Copy + Eq> SelectionSlot<T> {
                 );
                 if replaces_previous {
                     // The compositor kept an earlier source (or none). Keep
-                    // the local desired offer and detach source state so the
-                    // next store announces a fresh source.
-                    self.source = SourceState::Rejected;
+                    // the local desired offer required by GNU's local cache,
+                    // and remember the earlier source's token so only its loss
+                    // can clear this slot.
+                    let surviving = match &self.source {
+                        SourceState::Live { previous_token, .. }
+                        | SourceState::Dirty { previous_token, .. } => *previous_token,
+                        _ => None,
+                    };
+                    self.source = SourceState::Rejected { surviving };
                 } else if rejected_initial {
                     self.source = SourceState::Unowned;
                 }
@@ -719,9 +753,11 @@ impl<T: Copy + Eq> SelectionSlot<T> {
                         | SourceState::Dirty { token: current, .. }
                         if *current == token
                 );
-                if matches_current
-                    || matches!(self.source, SourceState::Rejected | SourceState::Lost)
-                {
+                let matches_surviving = matches!(
+                    &self.source,
+                    SourceState::Rejected { surviving: Some(current) } if *current == token
+                );
+                if matches_current || matches_surviving {
                     self.source = SourceState::Lost;
                 }
             }
@@ -1830,6 +1866,76 @@ mod tests {
                 .and_then(|offer| offer.text_payload()),
             Some("new".to_owned())
         );
+    }
+
+    #[test]
+    fn rejected_candidate_ignores_unrelated_lost_and_reports_surviving_token() {
+        let t0 = Instant::now();
+        let mut state = WaylandSelectionState::<u64>::default();
+        let initial = offer("seat-b");
+        let payload = match state.prepare_store(
+            WaylandSlot::Clipboard,
+            initial.clone(),
+            LiveOwnership::NotOwned,
+            t0,
+        ) {
+            StorePlan::AnnounceNow { payload } => payload,
+            other => panic!("expected AnnounceNow, got {other:?}"),
+        };
+        state.commit_announced(WaylandSlot::Clipboard, 2, initial, payload, t0);
+        state.process_event(WaylandSlot::Clipboard, SlotEvent::Accepted(2));
+
+        let candidate = Arc::new(
+            SelectionOfferData::new(vec![neomacs_display_protocol::SelectionOfferEntry::new(
+                neomacs_display_protocol::SelectionTarget::new("image/png").unwrap(),
+                None,
+                neomacs_display_protocol::SelectionData::Bytes(
+                    neomacs_display_protocol::SelectionBytes::new(&b"\x89PNG"[..]),
+                ),
+            )])
+            .unwrap(),
+        );
+        let payload = match state.prepare_store(
+            WaylandSlot::Clipboard,
+            candidate.clone(),
+            LiveOwnership::Owned(2),
+            t0 + Duration::from_millis(1),
+        ) {
+            StorePlan::AnnounceNow { payload } => payload,
+            other => panic!("expected candidate AnnounceNow, got {other:?}"),
+        };
+        state.commit_announced(
+            WaylandSlot::Clipboard,
+            3,
+            candidate.clone(),
+            payload,
+            t0 + Duration::from_millis(1),
+        );
+        state.process_event(WaylandSlot::Clipboard, SlotEvent::Rejected(3));
+
+        // A loss from another seat's retained source must not clear seat B's
+        // desired local offer.
+        state.process_event(WaylandSlot::Clipboard, SlotEvent::Lost(1));
+        assert!(
+            state
+                .take_lost_offer(WaylandSlot::Clipboard, LiveOwnership::Unobservable)
+                .is_none(),
+            "unrelated token loss must not clear a rejected-state offer"
+        );
+        assert_eq!(
+            state
+                .local_offer(WaylandSlot::Clipboard, LiveOwnership::Unobservable)
+                .map(|offer| offer.entries().to_vec()),
+            Some(candidate.entries().to_vec())
+        );
+
+        // The surviving source's own loss is still reported once.
+        state.process_event(WaylandSlot::Clipboard, SlotEvent::Lost(2));
+        let lost = state
+            .take_lost_offer(WaylandSlot::Clipboard, LiveOwnership::Unobservable)
+            .expect("surviving token loss must clear and report the slot");
+        assert_eq!(lost.entries().to_vec(), candidate.entries().to_vec());
+        assert!(!state.has_local_offer(WaylandSlot::Clipboard));
     }
 
     #[test]
