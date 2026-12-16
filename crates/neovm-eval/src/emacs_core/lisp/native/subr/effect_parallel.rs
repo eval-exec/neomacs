@@ -889,6 +889,10 @@ pub(crate) const POST_P3_WORLD_REGISTRATIONS: &[&str] = &[
     "w32-selection-exists-p",
     "w32-selection-targets",
     "w32--get-clipboard-data-media",
+    "neomacs-selection-get",
+    "neomacs-selection-set",
+    "neomacs-selection-exists-p",
+    "neomacs-selection-owner",
 ];
 
 /// Canonical P3 totals over the 1,718 classified names (18 retired `TierI::*`
@@ -902,9 +906,9 @@ pub(crate) const CANONICAL_SCALAR_NAMES: usize = 34;
 
 /// Exact generated-table expectations (all inventory entries and kinds).
 #[allow(dead_code)] // Read by the architecture gate.
-pub(crate) const EXPECTED_INVENTORY_ENTRIES: usize = 1_738;
+pub(crate) const EXPECTED_INVENTORY_ENTRIES: usize = 1_742;
 #[allow(dead_code)] // Read by the architecture gate.
-pub(crate) const EXPECTED_PRIMITIVE_ENTRIES: usize = 1_595;
+pub(crate) const EXPECTED_PRIMITIVE_ENTRIES: usize = 1_599;
 #[allow(dead_code)] // Read by the architecture gate.
 pub(crate) const EXPECTED_OPCODE_ENTRIES: usize = 89;
 #[allow(dead_code)] // Read by the architecture gate.
@@ -920,7 +924,7 @@ pub(crate) const EXPECTED_SEALED_ENTRIES: usize = 40;
 #[allow(dead_code)] // Read by the architecture gate.
 pub(crate) const EXPECTED_SCALAR_ENTRIES: usize = 34;
 #[allow(dead_code)] // Read by the architecture gate.
-pub(crate) const EXPECTED_WORLD_ENTRIES: usize = 1_664;
+pub(crate) const EXPECTED_WORLD_ENTRIES: usize = 1_668;
 
 /// Exact canonical dispatch-arm expectations over the 1,718 names. The
 /// canonical P3 class stays World for the typed splits; these counts name the

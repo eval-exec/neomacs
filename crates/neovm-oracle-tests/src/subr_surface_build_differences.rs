@@ -61,7 +61,9 @@ const DECLARED_HERE_ONLY: &str = "
   neomacs--effects-apply neomacs-frame-edges neomacs-frame-geometry
   neomacs-frame-shader neomacs-frame-shader-set-uniform neomacs-image-extent
   neomacs-mouse-absolute-pixel-position neomacs-open-tls-stream neomacs-primary-selection-get
-  neomacs-primary-selection-owner neomacs-primary-selection-set neomacs-set-buffer-text-backend
+  neomacs-primary-selection-owner neomacs-primary-selection-set neomacs-selection-exists-p
+  neomacs-selection-get neomacs-selection-owner neomacs-selection-set
+  neomacs-set-buffer-text-backend
   neomacs-set-default-buffer-text-backend neomacs-set-extra-spacing
   neomacs-set-mouse-absolute-pixel-position neomacs-set-scroll-indicators
   neomacs-surface-available-p neomacs-surface-create

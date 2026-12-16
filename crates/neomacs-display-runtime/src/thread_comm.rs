@@ -39,11 +39,7 @@ pub use neovm_core::window::WindowMoveNotify;
 /// matching GNU w32's Lisp property.  GNU NS instead uses a named pasteboard
 /// and can observe foreign ownership; the clipboard runtime documents that
 /// explicit divergence beside its process-local state.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub enum ClipboardSelection {
-    Clipboard,
-    Primary,
-}
+pub use neomacs_display_protocol::SelectionName as ClipboardSelection;
 
 /// Monitor information transported from the frontend to the evaluator.
 #[derive(Debug, Clone, PartialEq)]
@@ -916,29 +912,69 @@ pub enum ConfigCommand {
 /// request and never performs native clipboard I/O itself.
 #[derive(Debug)]
 pub enum ClipboardCommand {
-    SetText {
+    SetSelection {
         selection: ClipboardSelection,
-        text: Option<String>,
+        offer: Arc<neomacs_display_protocol::SelectionOfferData>,
         expires_at: Instant,
-        reply: Sender<Result<(), String>>,
+        reply: Sender<Result<(), neomacs_display_protocol::SelectionError>>,
     },
-    GetText {
+    ClearSelection {
         selection: ClipboardSelection,
         expires_at: Instant,
-        reply: Sender<Result<Option<neomacs_display_protocol::SelectionValue>, String>>,
+        reply: Sender<Result<(), neomacs_display_protocol::SelectionError>>,
+    },
+    GetSelection {
+        selection: ClipboardSelection,
+        request: neomacs_display_protocol::SelectionRequest,
+        expires_at: Instant,
+        reply: Sender<
+            Result<
+                neomacs_display_protocol::SelectionReply,
+                neomacs_display_protocol::SelectionError,
+            >,
+        >,
+    },
+    GetExistence {
+        selection: ClipboardSelection,
+        expires_at: Instant,
+        reply: Sender<
+            Result<
+                neomacs_display_protocol::SelectionExistence,
+                neomacs_display_protocol::SelectionError,
+            >,
+        >,
     },
     GetOwnership {
         selection: ClipboardSelection,
         expires_at: Instant,
-        reply: Sender<Result<SelectionOwner, String>>,
+        reply: Sender<Result<SelectionOwner, neomacs_display_protocol::SelectionError>>,
     },
 }
 
 impl ClipboardCommand {
+    /// The selection operation reported by transport errors for this command.
+    pub fn operation(&self) -> neomacs_display_protocol::SelectionOperation {
+        use neomacs_display_protocol::{SelectionOperation, SelectionRequest};
+        match self {
+            Self::SetSelection { .. } => SelectionOperation::Set,
+            Self::ClearSelection { .. } => SelectionOperation::Clear,
+            Self::GetSelection { request, .. } => match request {
+                SelectionRequest::Targets => SelectionOperation::Targets,
+                SelectionRequest::Timestamp | SelectionRequest::Target(_) => {
+                    SelectionOperation::Get
+                }
+            },
+            Self::GetExistence { .. } => SelectionOperation::Exists,
+            Self::GetOwnership { .. } => SelectionOperation::Owner,
+        }
+    }
+
     pub(crate) fn is_expired(&self) -> bool {
         let expires_at = match self {
-            Self::SetText { expires_at, .. }
-            | Self::GetText { expires_at, .. }
+            Self::SetSelection { expires_at, .. }
+            | Self::ClearSelection { expires_at, .. }
+            | Self::GetSelection { expires_at, .. }
+            | Self::GetExistence { expires_at, .. }
             | Self::GetOwnership { expires_at, .. } => expires_at,
         };
         Instant::now() >= *expires_at

@@ -307,6 +307,13 @@ impl RenderApp {
             }
 
             WindowEvent::Focused(focused) => {
+                #[cfg(target_os = "linux")]
+                if focused {
+                    self.retry_pending_wayland_selections(
+                        event_loop,
+                        neomacs_display_protocol::frame_time::observe_platform_now().into_instant(),
+                    );
+                }
                 let emacs_fid = self.emacs_frame_for_window_event(window_id);
                 if let Some(sched_id) = self.frame_windows.event_frame_for_winit(window_id) {
                     self.frame_coordinator

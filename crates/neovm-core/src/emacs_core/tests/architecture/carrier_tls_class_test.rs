@@ -788,17 +788,12 @@ const TLS_CLASSIFICATION: &[(&str, &str, TlsClass)] = &[
     ),
     (
         "neovm-eval/src/emacs_core/lisp/native/builtins/stubs.rs",
-        "NEOMACS_CLIPBOARD_TEXT",
-        TlsClass::CarrierIntrinsic,
-    ),
-    (
-        "neovm-eval/src/emacs_core/lisp/native/builtins/stubs.rs",
         "NEOMACS_MONITORS",
         TlsClass::CarrierIntrinsic,
     ),
     (
         "neovm-eval/src/emacs_core/lisp/native/builtins/stubs.rs",
-        "NEOMACS_PRIMARY_SELECTION_TEXT",
+        "NEOMACS_SELECTION_OFFERS",
         TlsClass::CarrierIntrinsic,
     ),
     (

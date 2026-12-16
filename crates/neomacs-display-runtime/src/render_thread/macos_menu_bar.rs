@@ -906,10 +906,13 @@ fn handle_menu_needs_update(delegate: &NeomacsMenuBarDelegate, menu: &NSMenu) {
         let sender = ivars.shared.borrow().clipboard.clone();
         match sender {
             Some(clipboard) => clipboard.submit(command),
-            None => crate::clipboard::reject_command(
-                command,
-                "clipboard service unavailable during menu refresh".to_owned(),
-            ),
+            None => {
+                let error = neomacs_display_protocol::SelectionError::Transport {
+                    operation: command.operation(),
+                    detail: "clipboard service unavailable during menu refresh".to_owned(),
+                };
+                crate::clipboard::reject_command(command, &error)
+            }
         }
     };
     let mut deferred = VecDeque::new();

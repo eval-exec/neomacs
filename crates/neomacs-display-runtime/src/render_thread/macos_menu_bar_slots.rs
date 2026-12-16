@@ -1044,24 +1044,24 @@ mod tests {
 
         let (reply, _rx) = crossbeam_channel::bounded(1);
         assert!(matches!(
-            RenderCommand::Clipboard(ClipboardCommand::SetText {
+            RenderCommand::Clipboard(ClipboardCommand::ClearSelection {
                 selection: ClipboardSelection::Clipboard,
-                text: None,
                 expires_at: later,
                 reply,
             })
             .classify_for_modal_wait(),
-            ModalWaitClass::Serviced(ClipboardCommand::SetText { .. })
+            ModalWaitClass::Serviced(ClipboardCommand::ClearSelection { .. })
         ));
         let (reply, _rx) = crossbeam_channel::bounded(1);
         assert!(matches!(
-            RenderCommand::Clipboard(ClipboardCommand::GetText {
+            RenderCommand::Clipboard(ClipboardCommand::GetSelection {
                 selection: ClipboardSelection::Primary,
+                request: neomacs_display_protocol::SelectionRequest::Targets,
                 expires_at: later,
                 reply,
             })
             .classify_for_modal_wait(),
-            ModalWaitClass::Serviced(ClipboardCommand::GetText { .. })
+            ModalWaitClass::Serviced(ClipboardCommand::GetSelection { .. })
         ));
         let (reply, _rx) = crossbeam_channel::bounded(1);
         assert!(matches!(

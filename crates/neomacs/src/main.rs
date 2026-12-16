@@ -145,7 +145,18 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-use neomacs_display_protocol::{SelectionOwner, SelectionValue, VideoId, VisualConfig, WebViewId};
+use neomacs_display_protocol::{
+    SelectionError, SelectionExistence, SelectionName, SelectionOfferData, SelectionOwner,
+    SelectionReply, SelectionRequest, SelectionTarget, SelectionValue, VideoId, VisualConfig,
+    WebViewId,
+};
+
+fn selection_reply_value(reply: SelectionReply) -> Option<SelectionValue> {
+    match reply {
+        SelectionReply::Data(value) => Some(value),
+        SelectionReply::Absent(_) | SelectionReply::Targets(_) => None,
+    }
+}
 #[cfg(not(feature = "neo-term"))]
 use neomacs_display_runtime::render_thread::run_render_loop_current_thread;
 #[cfg(feature = "neo-term")]
@@ -162,10 +173,10 @@ use neomacs_display_runtime::shader_surface::{
 #[cfg(feature = "video")]
 use neomacs_display_runtime::thread_comm::VideoSessionCommand;
 use neomacs_display_runtime::thread_comm::{
-    AssetCommand, ClipboardCommand, ClipboardSelection, ConfigCommand, EmacsComms, FrameRef,
-    FrameShaderAvailability, FrameShaderExecution, FrameShaderRequestId,
-    InputEvent as DisplayInputEvent, LifecycleCommand, RenderCommand, SharedRenderCapabilities,
-    SurfaceSource, ThreadComms, UiCommand, WindowCommand, WindowFullscreenMode, WindowIconCommand,
+    AssetCommand, ClipboardCommand, ConfigCommand, EmacsComms, FrameRef, FrameShaderAvailability,
+    FrameShaderExecution, FrameShaderRequestId, InputEvent as DisplayInputEvent, LifecycleCommand,
+    RenderCommand, SharedRenderCapabilities, SurfaceSource, ThreadComms, UiCommand, WindowCommand,
+    WindowFullscreenMode, WindowIconCommand,
 };
 #[cfg(feature = "neo-term")]
 use neomacs_display_runtime::{
@@ -1892,13 +1903,18 @@ impl PrimaryWindowDisplayHost {
     fn await_clipboard_reply<T>(
         &self,
         command: ClipboardCommand,
-        reply: crossbeam_channel::Receiver<Result<T, String>>,
-        operation: &str,
-    ) -> Result<T, String> {
-        self.send_render_command(RenderCommand::Clipboard(command), operation)?;
+        reply: crossbeam_channel::Receiver<Result<T, SelectionError>>,
+        context: &str,
+    ) -> Result<T, SelectionError> {
+        let operation = command.operation();
+        self.send_render_command(RenderCommand::Clipboard(command), context)
+            .map_err(|detail| SelectionError::Transport { operation, detail })?;
         reply
             .recv_timeout(CLIPBOARD_REPLY_TIMEOUT)
-            .map_err(|err| format!("{operation}: {err}"))?
+            .map_err(|err| SelectionError::Transport {
+                operation,
+                detail: format!("{context}: {err}"),
+            })?
     }
 
     fn realize_gui_frame_inner(
@@ -2358,69 +2374,123 @@ impl DisplayHost for PrimaryWindowDisplayHost {
     }
 
     fn set_clipboard_text(&mut self, text: Option<&str>) -> Result<(), String> {
-        let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
-        self.await_clipboard_reply(
-            ClipboardCommand::SetText {
-                selection: ClipboardSelection::Clipboard,
-                text: text.map(str::to_owned),
-                expires_at: Instant::now() + CLIPBOARD_REPLY_TIMEOUT,
-                reply: reply_tx,
-            },
-            reply_rx,
-            "failed to set system clipboard",
+        self.selection_set(
+            SelectionName::clipboard(),
+            text.map(|text| SelectionOfferData::text(text).map(std::sync::Arc::new))
+                .transpose()
+                .map_err(|err| err.to_string())?,
         )
+        .map_err(|err| err.to_string())
     }
 
     fn clipboard_text(&mut self) -> Result<Option<SelectionValue>, String> {
-        let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
-        self.await_clipboard_reply(
-            ClipboardCommand::GetText {
-                selection: ClipboardSelection::Clipboard,
-                expires_at: Instant::now() + CLIPBOARD_REPLY_TIMEOUT,
-                reply: reply_tx,
-            },
-            reply_rx,
-            "failed to read system clipboard",
-        )
+        let reply = self
+            .selection_get(
+                SelectionName::clipboard(),
+                SelectionRequest::Target(SelectionTarget::from_known(
+                    neomacs_display_protocol::KnownTarget::Utf8String,
+                )),
+            )
+            .map_err(|err| err.to_string())?;
+        Ok(selection_reply_value(reply))
     }
 
     fn set_primary_selection_text(&mut self, text: Option<&str>) -> Result<(), String> {
-        let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
-        self.await_clipboard_reply(
-            ClipboardCommand::SetText {
-                selection: ClipboardSelection::Primary,
-                text: text.map(str::to_owned),
-                expires_at: Instant::now() + CLIPBOARD_REPLY_TIMEOUT,
-                reply: reply_tx,
-            },
-            reply_rx,
-            "failed to set PRIMARY selection",
+        self.selection_set(
+            SelectionName::primary(),
+            text.map(|text| SelectionOfferData::text(text).map(std::sync::Arc::new))
+                .transpose()
+                .map_err(|err| err.to_string())?,
         )
+        .map_err(|err| err.to_string())
     }
 
     fn primary_selection_text(&mut self) -> Result<Option<SelectionValue>, String> {
-        let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
-        self.await_clipboard_reply(
-            ClipboardCommand::GetText {
-                selection: ClipboardSelection::Primary,
-                expires_at: Instant::now() + CLIPBOARD_REPLY_TIMEOUT,
-                reply: reply_tx,
-            },
-            reply_rx,
-            "failed to read PRIMARY selection",
-        )
+        let reply = self
+            .selection_get(
+                SelectionName::primary(),
+                SelectionRequest::Target(SelectionTarget::from_known(
+                    neomacs_display_protocol::KnownTarget::Utf8String,
+                )),
+            )
+            .map_err(|err| err.to_string())?;
+        Ok(selection_reply_value(reply))
     }
 
     fn primary_selection_owner(&mut self) -> Result<SelectionOwner, String> {
+        self.selection_owner(SelectionName::primary())
+            .map_err(|err| err.to_string())
+    }
+
+    fn selection_get(
+        &mut self,
+        selection: SelectionName,
+        request: SelectionRequest,
+    ) -> Result<SelectionReply, SelectionError> {
         let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
         self.await_clipboard_reply(
-            ClipboardCommand::GetOwnership {
-                selection: ClipboardSelection::Primary,
+            ClipboardCommand::GetSelection {
+                selection,
+                request,
                 expires_at: Instant::now() + CLIPBOARD_REPLY_TIMEOUT,
                 reply: reply_tx,
             },
             reply_rx,
-            "failed to query PRIMARY selection ownership",
+            "failed to read selection",
+        )
+    }
+
+    fn selection_set(
+        &mut self,
+        selection: SelectionName,
+        offer: Option<std::sync::Arc<SelectionOfferData>>,
+    ) -> Result<(), SelectionError> {
+        let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
+        let command = match offer {
+            Some(offer) => ClipboardCommand::SetSelection {
+                selection,
+                offer,
+                expires_at: Instant::now() + CLIPBOARD_REPLY_TIMEOUT,
+                reply: reply_tx,
+            },
+            None => ClipboardCommand::ClearSelection {
+                selection,
+                expires_at: Instant::now() + CLIPBOARD_REPLY_TIMEOUT,
+                reply: reply_tx,
+            },
+        };
+        self.await_clipboard_reply(command, reply_rx, "failed to set selection")
+    }
+
+    fn selection_exists(
+        &mut self,
+        selection: SelectionName,
+    ) -> Result<SelectionExistence, SelectionError> {
+        let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
+        self.await_clipboard_reply(
+            ClipboardCommand::GetExistence {
+                selection,
+                expires_at: Instant::now() + CLIPBOARD_REPLY_TIMEOUT,
+                reply: reply_tx,
+            },
+            reply_rx,
+            "failed to query selection existence",
+        )
+    }
+
+    fn selection_owner(
+        &mut self,
+        selection: SelectionName,
+    ) -> Result<SelectionOwner, SelectionError> {
+        let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
+        self.await_clipboard_reply(
+            ClipboardCommand::GetOwnership {
+                selection,
+                expires_at: Instant::now() + CLIPBOARD_REPLY_TIMEOUT,
+                reply: reply_tx,
+            },
+            reply_rx,
+            "failed to query selection ownership",
         )
     }
 

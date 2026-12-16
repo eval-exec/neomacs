@@ -191,6 +191,78 @@ pub enum SelectionRequest {
     PrimaryGet,
     /// `neomacs-primary-selection-owner`.
     PrimaryOwner,
+    /// Target-aware selection read (`neomacs-selection-get`).
+    SelectionGet {
+        selection: SelectionNameReply,
+        query: SelectionQueryReply,
+    },
+    /// Target-aware selection store/disown (`neomacs-selection-set`).
+    SelectionSet {
+        selection: SelectionNameReply,
+        offer: Option<SelectionOfferReply>,
+    },
+    /// Target-aware selection existence (`neomacs-selection-exists-p`).
+    SelectionExists { selection: SelectionNameReply },
+    /// Target-aware ownership query (`neomacs-selection-owner`).
+    SelectionOwner { selection: SelectionNameReply },
+}
+
+/// Selection name crossing the host-effect boundary.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SelectionNameReply {
+    Primary,
+    Clipboard,
+    Secondary,
+    Named(String),
+}
+
+/// What a target-aware selection read asks for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SelectionQueryReply {
+    Targets,
+    Timestamp,
+    Target(String),
+}
+
+/// One validated wire value crossing the host-effect boundary.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SelectionDataReply {
+    Bytes(Vec<u8>),
+    Atom(String),
+    Atoms(Vec<String>),
+    Int16(i16),
+    UInt16(u16),
+    Int16List(Vec<i16>),
+    UInt16List(Vec<u16>),
+    Int32(i32),
+    UInt32(u32),
+    Int32List(Vec<i32>),
+    UInt32List(Vec<u32>),
+    Null,
+}
+
+/// One advertised target in an owned selection offer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SelectionOfferEntryReply {
+    pub advertised: String,
+    pub wire_type: Option<String>,
+    pub data: SelectionDataReply,
+}
+
+/// A complete validated target snapshot crossing the host-effect boundary.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SelectionOfferReply {
+    pub entries: Vec<SelectionOfferEntryReply>,
+    /// Decoded producer text for legacy text-typed adapters, when supplied.
+    pub decoded_text: Option<String>,
+}
+
+/// Reply payload for target-aware selection queries.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SelectionQueryHostReply {
+    Targets(Vec<String>),
+    Data(SelectionValueReply),
+    Absent,
 }
 
 /// The host's answer, converted back to Lisp by the caller.
@@ -204,6 +276,10 @@ pub enum SelectionHostReply {
     Primary(Option<SelectionValueReply>),
     /// `neomacs-primary-selection-owner`: one of four symbols.
     Owner(SelectionOwnerReply),
+    /// Target-aware selection read result.
+    Selection(SelectionQueryHostReply),
+    /// Target-aware selection existence result.
+    Exists(bool),
     /// The host refused; the caller signals `(error MESSAGE)` exactly as the
     /// direct body does.
     HostError(String),
@@ -214,6 +290,7 @@ pub enum SelectionHostReply {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ForeignSelectionEncodingReply {
     Utf8,
+    CompoundText,
     String,
 }
 
@@ -223,6 +300,11 @@ pub enum SelectionValueReply {
     Decoded(String),
     ForeignBytes {
         bytes: Vec<u8>,
+        encoding: ForeignSelectionEncodingReply,
+    },
+    LocalData(SelectionDataReply),
+    ForeignData {
+        data: SelectionDataReply,
         encoding: ForeignSelectionEncodingReply,
     },
 }
