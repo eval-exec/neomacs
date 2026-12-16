@@ -170,4 +170,5 @@ pub(crate) fn offer_to_protocol(
         ));
     }
     SelectionOfferData::new_with_decoded_text(entries, offer.decoded_text)
+        .map(|data| data.with_request_time(offer.request_time))
 }

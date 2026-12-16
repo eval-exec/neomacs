@@ -110,3 +110,49 @@ fn registry_handshake_honors_absolute_deadline_across_eintr() {
         "EINTR must neither abort early nor reset the per-poll deadline: elapsed={elapsed:?}"
     );
 }
+
+#[test]
+fn data_control_targets_hide_the_owner_marker_and_keep_order() {
+    let mimes = vec![
+        "text/plain".to_owned(),
+        "application/x-neomacs-selection-owner-abc-1".to_owned(),
+        "image/png".to_owned(),
+        "text/plain".to_owned(),
+    ];
+    assert_eq!(
+        offer_targets(&mimes).as_slice(),
+        &[
+            SelectionTarget::from_known(neomacs_display_protocol::KnownTarget::TextPlain),
+            SelectionTarget::new("image/png").unwrap(),
+        ]
+    );
+}
+
+#[test]
+fn data_control_mime_choice_is_target_aware() {
+    let mimes = vec!["text/plain".to_owned(), "image/png".to_owned()];
+    match choose_mime_for_request(&mimes, &SelectionTarget::new("image/png").unwrap()) {
+        DcMimeChoice::Transfer { mime, encoding } => {
+            assert_eq!(mime, "image/png");
+            assert_eq!(encoding, ForeignSelectionEncoding::String);
+        }
+        DcMimeChoice::Missing => panic!("image/png should match exactly"),
+    }
+    match choose_mime_for_request(
+        &mimes,
+        &SelectionTarget::from_known(neomacs_display_protocol::KnownTarget::Utf8String),
+    ) {
+        DcMimeChoice::Transfer { mime, encoding } => {
+            assert_eq!(mime, "text/plain");
+            assert_eq!(encoding, ForeignSelectionEncoding::String);
+        }
+        DcMimeChoice::Missing => panic!("text target should use text MIME policy"),
+    }
+    assert!(matches!(
+        choose_mime_for_request(
+            &mimes,
+            &SelectionTarget::new("application/x-custom").unwrap()
+        ),
+        DcMimeChoice::Missing
+    ));
+}

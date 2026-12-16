@@ -475,7 +475,7 @@ pub use stubs::FACE_ATTRIBUTES_VECTOR_LEN;
 #[cfg(all(test, not(feature = "test-support")))]
 pub(crate) use stubs::FACE_ATTRIBUTES_VECTOR_LEN;
 pub(crate) use stubs::{
-    swap_world_state as swap_selection_world_state,
+    selection_offer_from_lisp, swap_world_state as swap_selection_world_state,
     world_state_placeholder as selection_world_state_placeholder,
 };
 

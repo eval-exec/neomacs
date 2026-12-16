@@ -584,6 +584,42 @@ Applies GNU's string target-property substitution before extracting text."
         (when prop (setq input prop))))
     (neo--selection-text-payload input)))
 
+(defun neo--dynamic-selection-value-p (value)
+  "Return non-nil when VALUE's conversion must run at selection-request time.
+Fixed strings are converted once into the published offer; marker pairs,
+overlays, buffers, and vectors containing one stay live."
+  (cond
+   ((stringp value) nil)
+   ((vectorp value)
+    (let ((dynamic nil)
+          (i 0))
+      (while (and (< i (length value)) (not dynamic))
+        (when (neo--dynamic-selection-value-p (aref value i))
+          (setq dynamic t))
+        (setq i (1+ i)))
+      dynamic))
+   (t t)))
+
+(defun neo--selection-refresh-offer (selection)
+  "Reconvert SELECTION's local value now for an external selection request.
+Return nil when this process no longer owns SELECTION or conversion fails."
+  (let ((selection (or selection 'PRIMARY))
+        (entry (assq (or selection 'PRIMARY) neo--local-selection-alist)))
+    (when entry
+      (condition-case nil
+          (neo--selection-offer selection (nth 1 entry))
+        (error nil)))))
+
+(defun neo--handle-lost-selection (selection)
+  "Handle losing ownership of SELECTION from the native display backend.
+Clear the local selection cache before running `x-lost-selection-functions'
+with SELECTION, mirroring GNU's selection-clear path."
+  (let ((selection (or selection 'PRIMARY)))
+    (setq neo--local-selection-alist
+          (assq-delete-all selection neo--local-selection-alist))
+    (when (boundp 'x-lost-selection-functions)
+      (run-hook-with-args 'x-lost-selection-functions selection))))
+
 (defun neo--selection-offer (selection value)
   "Build the renderer target snapshot for SELECTION with VALUE.
 Targets come from GNU's `selection-converter-alist' availability rules and
@@ -644,7 +680,8 @@ SELECTION is a symbol like `CLIPBOARD', `PRIMARY', or a named selection."
             (when (fboundp 'neomacs-selection-set)
               (neomacs-selection-set
                selection
-               (neo--selection-offer selection value))))
+               (neo--selection-offer selection value)
+               (neo--dynamic-selection-value-p value))))
         (when (fboundp 'neomacs-selection-set)
           (neomacs-selection-set selection nil))))))
 

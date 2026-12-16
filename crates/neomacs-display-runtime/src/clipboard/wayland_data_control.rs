@@ -14,7 +14,11 @@
 //! read, takes the selection the compositor sends on creation, transfers it
 //! and destroys every object it was given.
 
-use super::text_policy::{TextMime, TextRead};
+use super::text_policy::TextMime;
+use neomacs_display_protocol::{
+    ForeignSelectionEncoding, SelectionAbsence, SelectionBytes, SelectionData, SelectionReply,
+    SelectionRequest, SelectionTarget, SelectionValue, TargetList,
+};
 
 use std::ffi::c_void;
 use std::io::{ErrorKind, Read};
@@ -176,6 +180,7 @@ struct DcRequest {
     /// Done callback of the sync queued after the device was created, so the
     /// selection event the compositor sends on creation is already delivered.
     _sync: WlCallback,
+    request: SelectionRequest,
     deadline: Instant,
     phase: DcPhase,
 }
@@ -183,22 +188,72 @@ struct DcRequest {
 enum DcPhase {
     AwaitingSelection,
     Transfer {
-        mime: TextMime,
+        encoding: ForeignSelectionEncoding,
         reader: std::io::PipeReader,
         bytes: Vec<u8>,
         last_progress: Instant,
     },
 }
 
+enum DcMimeChoice {
+    Transfer {
+        mime: String,
+        encoding: ForeignSelectionEncoding,
+    },
+    Missing,
+}
+
+fn is_text_fallback_target(target: &SelectionTarget) -> bool {
+    matches!(
+        target.known(),
+        Some(
+            neomacs_display_protocol::KnownTarget::String
+                | neomacs_display_protocol::KnownTarget::Utf8String
+                | neomacs_display_protocol::KnownTarget::Text
+                | neomacs_display_protocol::KnownTarget::TextPlain
+                | neomacs_display_protocol::KnownTarget::TextPlainUtf8
+        )
+    )
+}
+
+/// GNU-ordered, duplicate-free target list from an offer's MIME strings,
+/// hiding Winit's private ownership marker.
+fn offer_targets(mimes: &[String]) -> TargetList {
+    TargetList::new(
+        mimes
+            .iter()
+            .filter(|mime| !mime.starts_with("application/x-neomacs-selection-owner-"))
+            .filter_map(|mime| SelectionTarget::new(mime).ok()),
+    )
+}
+
+fn choose_mime_for_request(mimes: &[String], target: &SelectionTarget) -> DcMimeChoice {
+    if mimes.iter().any(|mime| mime == target.as_str()) {
+        return DcMimeChoice::Transfer {
+            mime: target.as_str().to_owned(),
+            encoding: ForeignSelectionEncoding::from_wire_type(target.as_str()),
+        };
+    }
+    if is_text_fallback_target(target) {
+        if let Some(mime) = TextMime::choose(mimes) {
+            return DcMimeChoice::Transfer {
+                mime: mime.as_str().to_owned(),
+                encoding: mime.encoding(),
+            };
+        }
+    }
+    DcMimeChoice::Missing
+}
+
 /// What one `advance` call produced.
 pub(super) enum DcProgress {
     Pending,
-    Finished(Result<TextRead, String>),
+    Finished(Result<SelectionReply, String>),
 }
 
 enum DcStep {
     Pending,
-    Finish(Result<TextRead, String>),
+    Finish(Result<SelectionReply, String>),
 }
 
 /// Outcome of the bounded registry handshake in [`DataControlReader::connect`].
@@ -346,7 +401,12 @@ impl DataControlReader {
     /// current selection when the device is created, before the sync's done.
     /// The request deadline honors the caller's `expires_at` capped by
     /// `TRANSFER_TIMEOUT` (R4-4).
-    pub(super) fn begin(&mut self, now: Instant, expires_at: Instant) -> Result<(), String> {
+    pub(super) fn begin(
+        &mut self,
+        now: Instant,
+        expires_at: Instant,
+        request: SelectionRequest,
+    ) -> Result<(), String> {
         if self.request.is_some() {
             return Err("data-control reader already has a request".to_owned());
         }
@@ -365,6 +425,7 @@ impl DataControlReader {
         self.request = Some(DcRequest {
             device,
             _sync: sync,
+            request,
             deadline: expires_at.min(now + TRANSFER_TIMEOUT),
             phase: DcPhase::AwaitingSelection,
         });
@@ -412,22 +473,36 @@ impl DataControlReader {
                                 .clone()
                         })
                         .unwrap_or_default();
-                    match TextMime::choose(&mimes) {
-                        None => DcStep::Finish(Ok(TextRead::TargetUnavailable)),
-                        Some(mime) => match self.start_transfer(&offer, mime, now) {
-                            Ok(phase) => {
-                                request.phase = phase;
-                                DcStep::Pending
+                    match &request.request {
+                        SelectionRequest::Targets => {
+                            DcStep::Finish(Ok(SelectionReply::Targets(offer_targets(&mimes))))
+                        }
+                        SelectionRequest::Timestamp => DcStep::Finish(Ok(SelectionReply::Absent(
+                            SelectionAbsence::TargetUnavailable,
+                        ))),
+                        SelectionRequest::Target(target) => {
+                            match choose_mime_for_request(&mimes, target) {
+                                DcMimeChoice::Missing => DcStep::Finish(Ok(
+                                    SelectionReply::Absent(SelectionAbsence::TargetUnavailable),
+                                )),
+                                DcMimeChoice::Transfer { mime, encoding } => {
+                                    match self.start_transfer(&offer, mime, encoding, now) {
+                                        Ok(phase) => {
+                                            request.phase = phase;
+                                            DcStep::Pending
+                                        }
+                                        Err(err) => DcStep::Finish(Err(err)),
+                                    }
+                                }
                             }
-                            Err(err) => DcStep::Finish(Err(err)),
-                        },
+                        }
                     }
                 } else {
-                    DcStep::Finish(Ok(TextRead::NoSelection))
+                    DcStep::Finish(Ok(SelectionReply::Absent(SelectionAbsence::NoSelection)))
                 }
             }
             DcPhase::Transfer {
-                mime,
+                encoding,
                 reader,
                 bytes,
                 last_progress,
@@ -439,8 +514,13 @@ impl DataControlReader {
                     }
                     match reader.read(&mut chunk) {
                         Ok(0) => {
-                            let value = mime.into_foreign_value(std::mem::take(bytes));
-                            break DcStep::Finish(Ok(TextRead::Text(value)));
+                            let value = SelectionValue::Foreign {
+                                data: SelectionData::Bytes(SelectionBytes::from_vec(
+                                    std::mem::take(bytes),
+                                )),
+                                encoding: *encoding,
+                            };
+                            break DcStep::Finish(Ok(SelectionReply::Data(value)));
                         }
                         Ok(n) => {
                             bytes.extend_from_slice(&chunk[..n]);
@@ -468,13 +548,14 @@ impl DataControlReader {
     fn start_transfer(
         &mut self,
         offer: &ext_data_control_offer_v1::ExtDataControlOfferV1,
-        mime: TextMime,
+        mime: String,
+        encoding: ForeignSelectionEncoding,
         now: Instant,
     ) -> Result<DcPhase, String> {
         let (reader, writer) =
             std::io::pipe().map_err(|err| format!("data-control pipe: {err}"))?;
         Self::set_non_blocking(reader.as_fd())?;
-        offer.receive(mime.as_str().to_owned(), writer.as_fd());
+        offer.receive(mime.clone(), writer.as_fd());
         // Only the selection owner may hold the write end, or EOF never comes.
         drop(writer);
         match self.connection.flush() {
@@ -483,7 +564,7 @@ impl DataControlReader {
             Err(err) => return Err(format!("data-control flush: {err}")),
         }
         Ok(DcPhase::Transfer {
-            mime,
+            encoding,
             reader,
             bytes: Vec::new(),
             last_progress: now,
@@ -496,7 +577,7 @@ impl DataControlReader {
             .map_err(|err| err.to_string())
     }
 
-    fn finish(&mut self, request: DcRequest, result: Result<TextRead, String>) -> DcProgress {
+    fn finish(&mut self, request: DcRequest, result: Result<SelectionReply, String>) -> DcProgress {
         for offer in self.state.offers.drain(..) {
             offer.destroy();
         }

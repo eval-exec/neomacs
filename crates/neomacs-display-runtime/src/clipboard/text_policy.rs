@@ -23,7 +23,7 @@
 //! * when the data-control fallback may answer for the native Wayland backend
 //!   (`text_or_fallback`, `wayland_read`).
 
-#[cfg(target_os = "linux")]
+#[cfg(all(test, target_os = "linux"))]
 use crate::thread_comm::ClipboardSelection;
 #[cfg(target_os = "linux")]
 use neomacs_display_protocol::ForeignSelectionEncoding;
@@ -51,6 +51,7 @@ impl From<TextAbsence> for TextRead {
 }
 
 /// What a best-available text read produced.
+#[cfg_attr(not(test), allow(dead_code))]
 #[derive(Debug, Eq, PartialEq)]
 pub(super) enum TextRead {
     /// An owner published selection data (possibly empty).
@@ -152,6 +153,7 @@ impl TextMime {
     /// Wrap raw bytes transferred from a foreign Wayland owner without
     /// rewriting line endings or decoding in Rust; Lisp decodes them using
     /// GNU's coding system and `decode_eol` rules (#951).
+    #[cfg(test)]
     pub(super) fn into_foreign_value(self, bytes: Vec<u8>) -> SelectionValue {
         SelectionValue::foreign_bytes(bytes, self.encoding())
     }
@@ -177,7 +179,7 @@ pub(super) fn classify_arboard(err: &arboard::Error) -> Option<TextAbsence> {
 /// A failed fallback is logged and the native absence is kept: absence stays
 /// absence, and the caller must not turn it into an error.  A real transport
 /// failure (`Err`) is returned without asking the fallback.
-#[cfg(target_os = "linux")]
+#[cfg(all(test, target_os = "linux"))]
 pub(super) fn text_or_fallback(
     result: Result<TextRead, String>,
     fallback: impl FnOnce() -> Result<Option<TextRead>, String>,
@@ -203,7 +205,7 @@ pub(super) fn text_or_fallback(
 /// The data-control reader speaks CLIPBOARD only, so a PRIMARY absence is
 /// final.  The native result is passed in rather than read here so the routing
 /// is testable without a live display.
-#[cfg(target_os = "linux")]
+#[cfg(all(test, target_os = "linux"))]
 pub(super) fn wayland_read(
     selection: ClipboardSelection,
     native: Result<TextRead, String>,

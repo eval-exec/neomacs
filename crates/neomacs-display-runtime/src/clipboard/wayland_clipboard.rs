@@ -8,7 +8,7 @@
 //! falls back to the data-control protocol, driven as one more pollable source
 //! with a deadline, so no request blocks this thread.
 
-use super::text_policy::{self, TextMime, TextRead};
+use super::text_policy::TextMime;
 use crate::thread_comm::ClipboardSelection;
 use crossbeam_channel::{Receiver, Sender, TryRecvError};
 use neomacs_display_protocol::{
@@ -94,9 +94,10 @@ enum PumpOutcome {
     Error(String),
 }
 
-/// A CLIPBOARD absence waiting for the data-control fallback.
+/// A CLIPBOARD request waiting for the data-control fallback.
 struct FallbackRequest {
-    absence: TextRead,
+    request: SelectionRequest,
+    absence: SelectionReply,
     expires_at: Instant,
     reply: Sender<Result<SelectionReply, SelectionError>>,
 }
@@ -243,10 +244,16 @@ impl ReaderState {
             return;
         }
         let offer_alive = offer.as_ref().filter(|offer| offer.is_alive());
-        match request {
+        match request.clone() {
             SelectionRequest::Targets => {
                 let Some(offer) = offer_alive else {
-                    let _ = reply.send(Ok(SelectionReply::Absent(SelectionAbsence::NotObservable)));
+                    self.queue_fallback(
+                        selection,
+                        request,
+                        SelectionReply::Absent(SelectionAbsence::NotObservable),
+                        expires_at,
+                        reply,
+                    );
                     return;
                 };
                 let targets = offer_target_list(offer.mime_types());
@@ -261,12 +268,13 @@ impl ReaderState {
             }
             SelectionRequest::Target(target) => {
                 let Some(offer) = offer_alive else {
-                    if is_text_mime_fallback_target(&target) {
-                        self.queue_fallback(selection, TextRead::NotObservable, expires_at, reply);
-                    } else {
-                        let _ =
-                            reply.send(Ok(SelectionReply::Absent(SelectionAbsence::NotObservable)));
-                    }
+                    self.queue_fallback(
+                        selection,
+                        request,
+                        SelectionReply::Absent(SelectionAbsence::NotObservable),
+                        expires_at,
+                        reply,
+                    );
                     return;
                 };
                 match choose_mime_for_target(offer.mime_types(), &target) {
@@ -275,24 +283,19 @@ impl ReaderState {
                         offer,
                         mime.as_str().to_owned(),
                         mime.encoding(),
-                        true,
+                        request,
                         expires_at,
                         reply,
                     ),
                     MimeChoice::TextMissing => self.queue_fallback(
                         selection,
-                        TextRead::TargetUnavailable,
+                        request,
+                        SelectionReply::Absent(SelectionAbsence::TargetUnavailable),
                         expires_at,
                         reply,
                     ),
                     MimeChoice::Exact { mime, encoding } => self.start_transfer(
-                        selection,
-                        offer,
-                        mime,
-                        encoding,
-                        is_text_mime_fallback_target(&target),
-                        expires_at,
-                        reply,
+                        selection, offer, mime, encoding, request, expires_at, reply,
                     ),
                     MimeChoice::Missing => {
                         let _ = reply.send(Ok(SelectionReply::Absent(
@@ -310,7 +313,7 @@ impl ReaderState {
         offer: &SelectionOffer,
         mime: String,
         encoding: ForeignSelectionEncoding,
-        text_request: bool,
+        request: SelectionRequest,
         expires_at: Instant,
         reply: Sender<Result<SelectionReply, SelectionError>>,
     ) {
@@ -343,11 +346,13 @@ impl ReaderState {
                 });
             }
             Err(SelectionReceiveError::Retired) => {
-                if text_request {
-                    self.queue_fallback(selection, TextRead::NotObservable, expires_at, reply);
-                } else {
-                    let _ = reply.send(Ok(SelectionReply::Absent(SelectionAbsence::NotObservable)));
-                }
+                self.queue_fallback(
+                    selection,
+                    request,
+                    SelectionReply::Absent(SelectionAbsence::NotObservable),
+                    expires_at,
+                    reply,
+                );
             }
             Err(err) => {
                 let _ = reply.send(Err(transport_wayland(
@@ -358,48 +363,36 @@ impl ReaderState {
         }
     }
 
-    /// Hand the absence to the data-control fallback, or answer it when the
-    /// fallback cannot help.
+    /// Hand the request to the data-control fallback, or answer it with the
+    /// native absence when the fallback cannot help.
     fn queue_fallback(
         &mut self,
         selection: ClipboardSelection,
-        absence: TextRead,
+        request: SelectionRequest,
+        absence: SelectionReply,
         expires_at: Instant,
         reply: Sender<Result<SelectionReply, SelectionError>>,
     ) {
         if !selection.is_clipboard() {
             // Data-control speaks CLIPBOARD only; PRIMARY, SECONDARY, and
             // custom selections must never alias clipboard contents.
-            self.reply_absence(selection, absence, reply, Ok(None));
+            let _ = reply.send(Ok(absence));
             return;
         }
         let request = FallbackRequest {
+            request,
             absence,
             expires_at,
             reply,
         };
         match &self.data_control {
-            DataControl::Unavailable => self.reply_absence(
-                selection,
-                request.absence,
-                request.reply,
-                Err(transport_wayland(
-                    SelectionOperation::Get,
-                    "data-control is unavailable",
-                )),
-            ),
+            DataControl::Unavailable => {
+                let _ = request.reply.send(Ok(request.absence));
+            }
             DataControl::RetryAfter { retry_at, backoff } => {
                 let now = Instant::now();
                 if now < *retry_at {
-                    self.reply_absence(
-                        selection,
-                        request.absence,
-                        request.reply,
-                        Err(transport_wayland(
-                            SelectionOperation::Get,
-                            "data-control connect is backing off after timeout",
-                        )),
-                    );
+                    let _ = request.reply.send(Ok(request.absence));
                 } else {
                     let backoff = *backoff;
                     let deadline = now + DATA_CONTROL_CONNECT_TIMEOUT;
@@ -479,31 +472,13 @@ impl ReaderState {
                 .send(Err(SelectionError::TimedOut { timeout_ms: 0 }));
             return;
         }
-        match reader.begin(now, request.expires_at) {
+        match reader.begin(now, request.expires_at, request.request.clone()) {
             Ok(()) => self.active_fallback = Some(request),
-            Err(err) => self.reply_absence(
-                ClipboardSelection::Clipboard,
-                request.absence,
-                request.reply,
-                Err(transport_wayland(SelectionOperation::Get, err)),
-            ),
+            Err(err) => {
+                tracing::warn!("data-control fallback failed to start: {err}");
+                let _ = request.reply.send(Ok(request.absence));
+            }
         }
-    }
-
-    fn reply_absence(
-        &self,
-        selection: ClipboardSelection,
-        absence: TextRead,
-        reply: Sender<Result<SelectionReply, SelectionError>>,
-        data_control: Result<Option<TextRead>, SelectionError>,
-    ) {
-        let data_control = data_control.map_err(|err| err.to_string());
-        let result = text_policy::wayland_read(selection, Ok(absence), || data_control);
-        let sent = match result {
-            Ok(read) => Ok(super::text_read_reply(read)),
-            Err(detail) => Err(transport_wayland(SelectionOperation::Get, detail)),
-        };
-        let _ = reply.send(sent);
     }
 
     fn reap_finished_connectors(&mut self) {
@@ -603,15 +578,7 @@ impl ReaderState {
             DataControl::Unavailable | DataControl::RetryAfter { .. }
         ) {
             while let Some(request) = self.deferred_fallbacks.pop_front() {
-                self.reply_absence(
-                    ClipboardSelection::Clipboard,
-                    request.absence,
-                    request.reply,
-                    Err(transport_wayland(
-                        SelectionOperation::Get,
-                        "data-control is unavailable",
-                    )),
-                );
+                let _ = request.reply.send(Ok(request.absence));
             }
         }
 
@@ -625,14 +592,15 @@ impl ReaderState {
         if let Some(result) = finished
             && let Some(request) = self.active_fallback.take()
         {
-            self.reply_absence(
-                ClipboardSelection::Clipboard,
-                request.absence,
-                request.reply,
-                result
-                    .map(Some)
-                    .map_err(|err| transport_wayland(SelectionOperation::Get, err)),
-            );
+            let sent = match result {
+                Ok(reply @ (SelectionReply::Data(_) | SelectionReply::Targets(_))) => Ok(reply),
+                Ok(SelectionReply::Absent(_)) => Ok(request.absence),
+                Err(err) => {
+                    tracing::warn!("clipboard data-control read failed: {err}");
+                    Ok(request.absence)
+                }
+            };
+            let _ = request.reply.send(sent);
         }
 
         if self.active_fallback.is_none()

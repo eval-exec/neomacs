@@ -498,6 +498,30 @@ impl<T: Copy + Eq> SelectionSlot<T> {
         )
     }
 
+    /// Take the local offer when the live compositor ownership proves another
+    /// client owns the selection (or our confirmed source vanished). A pending
+    /// store never reached the compositor, so `NotOwned` is its normal state;
+    /// a foreign owner still supersedes it.
+    fn take_lost_offer(&mut self, ownership: LiveOwnership<T>) -> Option<Arc<SelectionOfferData>> {
+        let lost = match ownership {
+            LiveOwnership::Foreign => match self {
+                Self::Pending { offer, .. }
+                | Self::Clean { offer, .. }
+                | Self::Dirty { offer, .. } => Some(Arc::clone(offer)),
+                Self::Unowned => None,
+            },
+            LiveOwnership::NotOwned => match self {
+                Self::Clean { offer, .. } | Self::Dirty { offer, .. } => Some(Arc::clone(offer)),
+                Self::Pending { .. } | Self::Unowned => None,
+            },
+            LiveOwnership::Owned(_) | LiveOwnership::Unobservable => None,
+        };
+        if lost.is_some() {
+            *self = Self::Unowned;
+        }
+        lost
+    }
+
     fn prepare_flush(&mut self, ownership: LiveOwnership<T>, now: Instant) -> FlushPlan {
         let Self::Dirty {
             token,
@@ -653,6 +677,16 @@ impl<T: Copy + Eq> WaylandSelectionState<T> {
         ownership: LiveOwnership<T>,
     ) -> Option<Arc<SelectionOfferData>> {
         self.slot_mut(selection).local_offer(ownership)
+    }
+
+    /// Return the offer that just lost compositor ownership, clearing the
+    /// slot so the loss is reported once.
+    pub(crate) fn take_lost_offer(
+        &mut self,
+        selection: WaylandSlot,
+        ownership: LiveOwnership<T>,
+    ) -> Option<Arc<SelectionOfferData>> {
+        self.slot_mut(selection).take_lost_offer(ownership)
     }
 
     pub(crate) fn next_flush_deadline(&self) -> Option<Instant> {
@@ -1353,6 +1387,63 @@ mod tests {
                 LiveOwnership::Unobservable
             ),
             None
+        );
+    }
+
+    #[test]
+    fn lost_offer_is_reported_once_on_foreign_takeover_or_vanished_source() {
+        let t0 = Instant::now();
+        let mut state = WaylandSelectionState::<u64>::default();
+        let payload = match state.prepare_store(
+            WaylandSlot::Clipboard,
+            offer("owned"),
+            LiveOwnership::NotOwned,
+            t0,
+        ) {
+            StorePlan::AnnounceNow { payload } => payload,
+            other => panic!("expected AnnounceNow, got {other:?}"),
+        };
+        state.commit_announced(WaylandSlot::Clipboard, 1, offer("owned"), payload, t0);
+        assert!(
+            state
+                .take_lost_offer(WaylandSlot::Clipboard, LiveOwnership::Unobservable)
+                .is_none(),
+            "unfocused ownership is unknown, not lost"
+        );
+        assert!(
+            state
+                .take_lost_offer(WaylandSlot::Clipboard, LiveOwnership::Foreign)
+                .is_some()
+        );
+        assert!(
+            state
+                .take_lost_offer(WaylandSlot::Clipboard, LiveOwnership::Foreign)
+                .is_none(),
+            "loss must be reported once"
+        );
+        assert!(state.has_local_offer(WaylandSlot::Clipboard) == false);
+
+        let pending_payload = match state.prepare_store(
+            WaylandSlot::Primary,
+            offer("pending"),
+            LiveOwnership::NotOwned,
+            t0,
+        ) {
+            StorePlan::AnnounceNow { payload } => payload,
+            other => panic!("expected AnnounceNow, got {other:?}"),
+        };
+        state.defer_unfocused(WaylandSlot::Primary, offer("pending"), pending_payload);
+        assert!(
+            state
+                .take_lost_offer(WaylandSlot::Primary, LiveOwnership::NotOwned)
+                .is_none(),
+            "an unannounced pending store does not lose compositor ownership"
+        );
+        assert!(
+            state
+                .take_lost_offer(WaylandSlot::Primary, LiveOwnership::Foreign)
+                .is_some(),
+            "a foreign owner supersedes a pending store"
         );
     }
 }

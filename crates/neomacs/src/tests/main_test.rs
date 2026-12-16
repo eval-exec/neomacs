@@ -7972,6 +7972,74 @@ fn neomacs_selection_primitives_round_trip_text_and_binary_targets() {
 }
 
 #[test]
+fn neo_selection_dynamic_values_refresh_and_lost_selection_runs_hook() {
+    let mut eval = create_bootstrap_evaluator_cached_with_features(&["neomacs"])
+        .expect("cached bootstrap evaluator");
+
+    let rendered = eval
+        .eval_str(
+            r#"
+        (progn
+          (require 'cl-lib)
+          (load "term/neo-win.el" nil t)
+          (let* ((window-system 'neo)
+                 (system-type 'gnu/linux)
+                 (selection-coding-system nil)
+                 (captured nil)
+                 (buffer (generate-new-buffer " *neo-dynamic-selection*")))
+            (unwind-protect
+                (cl-letf (((symbol-function 'neomacs-selection-set)
+                           (lambda (_selection offer &optional request-time)
+                             (setq captured (list offer request-time))
+                             nil))
+                          ((symbol-function 'neomacs-selection-get)
+                           (lambda (&rest _) nil))
+                          ((symbol-function 'neomacs-selection-owner)
+                           (lambda (&rest _) 'this-process)))
+                  (let ((markers (with-current-buffer buffer
+                                   (insert "before")
+                                   (cons (copy-marker (point-min))
+                                         (copy-marker (point-max) t)))))
+                    (gui-backend-set-selection 'CLIPBOARD markers)
+                    (let* ((offer (car captured))
+                           (dynamic (nth 1 captured))
+                           (initial (cdr (cdr (assq 'UTF8_STRING offer)))))
+                      (with-current-buffer buffer
+                        (goto-char (point-max))
+                        (insert " and after"))
+                      (let* ((refreshed (neo--selection-refresh-offer 'CLIPBOARD))
+                             (updated (cdr (cdr (assq 'UTF8_STRING refreshed)))))
+                        (gui-backend-set-selection 'CLIPBOARD "fixed")
+                        (let* ((fixed-offer (car captured))
+                               (fixed-dynamic (nth 1 captured))
+                               (fixed-text (cdr (cdr (assq 'UTF8_STRING
+                                                           fixed-offer))))
+                               (lost nil)
+                               (hook (lambda (selection)
+                                       (setq lost selection))))
+                          (add-hook 'x-lost-selection-functions hook)
+                          (unwind-protect
+                              (neo--handle-lost-selection 'CLIPBOARD)
+                            (remove-hook 'x-lost-selection-functions hook))
+                          (list
+                           (and dynamic t)
+                           (equal initial "before")
+                           (and refreshed
+                                (equal updated "before and after"))
+                           (not fixed-dynamic)
+                           (equal fixed-text "fixed")
+                           (null (assq 'CLIPBOARD neo--local-selection-alist))
+                           (and (eq lost 'CLIPBOARD) t)))))))
+              (kill-buffer buffer))))
+        "#,
+        )
+        .map(|value| print_value_with_eval(&eval, &value))
+        .unwrap_or_else(|err| format!("{err:?}"));
+
+    assert_eq!(rendered, "(t t t t t t t)");
+}
+
+#[test]
 fn configure_gnu_startup_state_clears_window_system_for_tty_boots() {
     let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
     let scratch = eval.buffer_manager_view_mut().create_buffer("*scratch*");

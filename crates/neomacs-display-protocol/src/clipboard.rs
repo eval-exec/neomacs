@@ -655,6 +655,10 @@ pub struct SelectionOfferData {
     /// Decoded plain text supplied by the producer when the selection has a
     /// text representation (independent of any wire charset encoding).
     decoded_text: Option<String>,
+    /// True when the stored Lisp value is dynamic (marker pair, overlay,
+    /// buffer, or a vector containing one). Serving an external request for
+    /// such a selection must ask the owner to convert again at request time.
+    request_time: bool,
 }
 
 impl SelectionOfferData {
@@ -689,7 +693,19 @@ impl SelectionOfferData {
         Ok(Self {
             entries,
             decoded_text,
+            request_time: false,
         })
+    }
+
+    /// Mark whether this offer's Lisp value must be converted again when an
+    /// external selection request is served.
+    pub fn with_request_time(mut self, request_time: bool) -> Self {
+        self.request_time = request_time;
+        self
+    }
+
+    pub const fn request_time(&self) -> bool {
+        self.request_time
     }
 
     pub fn decoded_text(&self) -> Option<&str> {
@@ -975,6 +991,15 @@ mod tests {
         )])
         .unwrap();
         assert_eq!(offer.text_payload().as_deref(), Some("c\u{e9}"));
+    }
+
+    #[test]
+    fn offer_request_time_is_opt_in_and_survives_validation() {
+        let offer = SelectionOfferData::text("snapshot").unwrap();
+        assert!(!offer.request_time());
+        let dynamic = offer.with_request_time(true);
+        assert!(dynamic.request_time());
+        assert_eq!(dynamic.entries().len(), 5);
     }
 
     #[test]

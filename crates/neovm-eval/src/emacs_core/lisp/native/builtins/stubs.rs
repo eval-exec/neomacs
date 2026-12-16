@@ -705,7 +705,7 @@ fn lisp_data_to_selection_data(
 
 const SELECTION_DECODED_TEXT_TARGET: &str = "_NEOMACS_DECODED_TEXT";
 
-fn selection_offer_from_lisp(
+pub(crate) fn selection_offer_from_lisp(
     ctx: &crate::emacs_core::eval::Context,
     value: &Value,
 ) -> Result<Option<std::sync::Arc<SelectionOfferData>>, Flow> {
@@ -820,6 +820,7 @@ fn selection_offer_to_reply(offer: &SelectionOfferData) -> SelectionOfferReply {
             })
             .collect(),
         decoded_text: offer.decoded_text().map(str::to_owned),
+        request_time: offer.request_time(),
     }
 }
 
@@ -836,13 +837,31 @@ pub(super) fn host_selection_get_request(
     })
 }
 
+fn selection_offer_request_time(args: &[Value]) -> bool {
+    args.get(2).is_some_and(|value| !value.is_nil())
+}
+
+fn selection_offer_with_request_time(
+    offer: Option<std::sync::Arc<SelectionOfferData>>,
+    request_time: bool,
+) -> Option<std::sync::Arc<SelectionOfferData>> {
+    offer.map(|offer| {
+        if offer.request_time() == request_time {
+            offer
+        } else {
+            std::sync::Arc::new(offer.as_ref().clone().with_request_time(request_time))
+        }
+    })
+}
+
 pub(super) fn host_selection_set_request(
     ctx: &crate::emacs_core::eval::Context,
     args: &[Value],
 ) -> Result<HostSelectionRequest, Flow> {
-    expect_args("neomacs-selection-set", args, 2)?;
+    expect_args_range("neomacs-selection-set", args, 2, 3)?;
     let selection = selection_name_from_lisp(ctx, &args[0])?;
     let offer = selection_offer_from_lisp(ctx, &args[1])?;
+    let offer = selection_offer_with_request_time(offer, selection_offer_request_time(args));
     Ok(HostSelectionRequest::SelectionSet {
         selection: selection_name_reply(selection),
         offer: offer.as_deref().map(selection_offer_to_reply),
@@ -1000,9 +1019,10 @@ fn direct_neomacs_selection_set(
     ctx: &mut crate::emacs_core::eval::Context,
     args: Vec<Value>,
 ) -> EvalResult {
-    expect_args("neomacs-selection-set", &args, 2)?;
+    expect_args_range("neomacs-selection-set", &args, 2, 3)?;
     let selection = selection_name_from_lisp(ctx, &args[0])?;
     let offer = selection_offer_from_lisp(ctx, &args[1])?;
+    let offer = selection_offer_with_request_time(offer, selection_offer_request_time(&args));
     if let Some(res) = ctx.with_reclaim_suspended_for_display_host("stubs::selection_set", |host| {
         host.selection_set(selection.clone(), offer.clone())
     }) {
