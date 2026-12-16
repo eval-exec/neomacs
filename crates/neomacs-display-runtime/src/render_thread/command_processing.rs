@@ -695,12 +695,12 @@ mod tests {
     use super::*;
     use crate::clipboard::wayland_selection::{LiveOwnership, WaylandSelectionState, WaylandSlot};
     use std::sync::Arc;
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     #[test]
     fn retained_offer_serves_previous_source_types_after_rejected_replacement() {
         let mut state = WaylandSelectionState::<u64>::default();
-        let t0 = Instant::now();
+        let t0 = neomacs_display_protocol::frame_time::observe_platform_now().into_instant();
         let text = Arc::new(neomacs_display_protocol::SelectionOfferData::text("old").unwrap());
         let p1 = match state.prepare_store(
             WaylandSlot::Clipboard,
