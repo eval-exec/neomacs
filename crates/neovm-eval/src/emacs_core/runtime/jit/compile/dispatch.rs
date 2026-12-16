@@ -4333,7 +4333,6 @@ pub(crate) unsafe extern "C" fn neovm_jit_match_handler(
                         let unwind = ctx.unbind_to_with_result(spec_depth, Ok(Value::NIL));
                         if let Err(next) = unwind {
                             restore_scratch_gc_roots(saved);
-                            popped += popped_this_pass;
                             flow = next;
                             continue 'resume;
                         }
@@ -4418,7 +4417,6 @@ pub(crate) unsafe extern "C" fn neovm_jit_match_handler(
                         let unwind = ctx.unbind_to_with_result(spec_depth, Ok(Value::NIL));
                         if let Err(next) = unwind {
                             restore_scratch_gc_roots(saved);
-                            popped += popped_this_pass;
                             flow = next;
                             continue 'resume;
                         }

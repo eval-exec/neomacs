@@ -5473,6 +5473,80 @@ fn cleanup_flow_does_not_pop_an_outer_callers_handler() {
 }
 
 #[test]
+fn cleanup_error_after_an_inner_leaf_pop_preserves_remaining_leaf_handlers() {
+    use crate::emacs_core::eval::{ConditionFrame, ResumeTarget, SpecBinding};
+
+    let mut ctx = crate::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+    let outer_tag = Value::symbol("jit-test-nested-outer-caller-tag");
+    let local_tag = Value::symbol("jit-test-nested-local-tag");
+    let inner_tag = Value::symbol("jit-test-nested-inner-tag");
+
+    ctx.push_condition_frame(ConditionFrame::Catch {
+        tag: outer_tag,
+        resume: ResumeTarget::InterpreterCatch,
+    });
+    // The leaf owns these two local catches. The local catch's cleanup is
+    // pushed before the inner catch, so its pdlcount is lower than the inner
+    // catch's pdlcount. During unwind the inner cleanup succeeds and pops the
+    // inner handler; the local cleanup then throws to the caller.
+    ctx.push_condition_frame(ConditionFrame::Catch {
+        tag: local_tag,
+        resume: ResumeTarget::VmCatch {
+            resume_id: 1,
+            target: 10,
+            stack_len: 0,
+            spec_depth: 0,
+            bind_stack_len: 0,
+        },
+    });
+    let quoted_outer = Value::list(vec![Value::symbol("quote"), outer_tag]);
+    let outer_cleanup = Value::list(vec![
+        Value::symbol("throw"),
+        quoted_outer,
+        Value::make_int(42),
+    ]);
+    ctx.specpdl.push(SpecBinding::UnwindProtect {
+        forms: Value::list(vec![outer_cleanup]),
+        lexenv: ctx.lexenv,
+        eval_depth: None,
+    });
+    ctx.push_condition_frame(ConditionFrame::Catch {
+        tag: inner_tag,
+        resume: ResumeTarget::VmCatch {
+            resume_id: 2,
+            target: 20,
+            stack_len: 0,
+            spec_depth: 1,
+            bind_stack_len: 0,
+        },
+    });
+    ctx.specpdl.push(SpecBinding::UnwindProtect {
+        forms: Value::NIL,
+        lexenv: ctx.lexenv,
+        eval_depth: None,
+    });
+
+    stash_pending_flow(Flow::throw(local_tag, Value::make_int(1)));
+    let mut out = 0i64;
+    let ctx_ptr = &mut ctx as *mut crate::emacs_core::eval::Context as *mut u8;
+    // SAFETY: the test frame supplies the live `ctx` and argument words; the shim contract holds.
+    assert_eq!(unsafe { neovm_jit_match_handler(ctx_ptr, 2, &mut out) }, -1);
+    assert_eq!(
+        ctx.condition_stack.len(),
+        1,
+        "only the caller handler remains after the leaf unwind"
+    );
+    assert_eq!(ctx.specpdl.len(), 0, "both cleanup extents fully unwound");
+    let flow = take_pending_flow().expect("cleanup throw propagated to caller");
+    let thrown = match flow.into_kind() {
+        FlowKind::Throw(thrown) => thrown,
+        flow => panic!("expected cleanup throw, got {flow:?}"),
+    };
+    assert_eq!(thrown.tag, outer_tag);
+    assert_eq!(thrown.value, Value::make_int(42));
+}
+
+#[test]
 fn guard_after_varbind_and_unbalanced_unbind_bail() {
     // Precise deopt: a guard after a binding compiles (a failing guard
     // transfers the bind to the resumed interpreter frame).
