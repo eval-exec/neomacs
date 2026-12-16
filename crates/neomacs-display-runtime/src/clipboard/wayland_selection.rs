@@ -1941,6 +1941,81 @@ mod tests {
     }
 
     #[test]
+    fn dirty_source_preserves_surviving_token_across_rejection() {
+        use neomacs_display_protocol::{
+            SelectionBytes, SelectionData, SelectionOfferEntry, SelectionTarget,
+        };
+        let t0 = Instant::now();
+        let mut state = WaylandSelectionState::<u64>::default();
+        let text = offer("old");
+        let payload = match state.prepare_store(
+            WaylandSlot::Clipboard,
+            text.clone(),
+            LiveOwnership::NotOwned,
+            t0,
+        ) {
+            StorePlan::AnnounceNow { payload } => payload,
+            other => panic!("expected AnnounceNow, got {other:?}"),
+        };
+        state.commit_announced(WaylandSlot::Clipboard, 1, text, payload, t0);
+        state.process_event(WaylandSlot::Clipboard, SlotEvent::Accepted(1));
+
+        let png_offer = |bytes: &[u8]| {
+            Arc::new(
+                SelectionOfferData::new(vec![SelectionOfferEntry::new(
+                    SelectionTarget::new("image/png").unwrap(),
+                    None,
+                    SelectionData::Bytes(SelectionBytes::new(bytes)),
+                )])
+                .unwrap(),
+            )
+        };
+        let first_png = png_offer(b"one");
+        let payload = match state.prepare_store(
+            WaylandSlot::Clipboard,
+            first_png.clone(),
+            LiveOwnership::Owned(1),
+            t0 + Duration::from_millis(1),
+        ) {
+            StorePlan::AnnounceNow { payload } => payload,
+            other => panic!("expected replacement AnnounceNow, got {other:?}"),
+        };
+        state.commit_announced(
+            WaylandSlot::Clipboard,
+            2,
+            first_png,
+            payload,
+            t0 + Duration::from_millis(1),
+        );
+
+        let second_png = png_offer(b"two");
+        assert!(matches!(
+            state.prepare_store(
+                WaylandSlot::Clipboard,
+                second_png.clone(),
+                LiveOwnership::Owned(2),
+                t0 + Duration::from_millis(2),
+            ),
+            StorePlan::CoalescedInPlace
+        ));
+        assert!(matches!(state.clipboard.source, SourceState::Dirty { .. }));
+        state.process_event(WaylandSlot::Clipboard, SlotEvent::Rejected(2));
+
+        state.process_event(WaylandSlot::Clipboard, SlotEvent::Lost(9));
+        assert!(
+            state
+                .take_lost_offer(WaylandSlot::Clipboard, LiveOwnership::Unobservable)
+                .is_none(),
+            "unrelated loss must not clear a Dirty->Rejected surviving token"
+        );
+        state.process_event(WaylandSlot::Clipboard, SlotEvent::Lost(1));
+        let lost = state
+            .take_lost_offer(WaylandSlot::Clipboard, LiveOwnership::Unobservable)
+            .expect("surviving token loss must report");
+        assert_eq!(lost.entries().to_vec(), second_png.entries().to_vec());
+    }
+
+    #[test]
     fn newer_store_survives_unreported_lost_event() {
         let t0 = Instant::now();
         let mut state = WaylandSelectionState::<u64>::default();
