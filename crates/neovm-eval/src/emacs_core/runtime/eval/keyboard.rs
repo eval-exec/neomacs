@@ -70,7 +70,7 @@ pub(crate) use crate::emacs_core::eval::data::command_loop::{
     KEY_TRANSLATION_MAP, KEYBOARD_TRANSLATE_TABLE, KeyEchoDecoration, KeyEchoState,
     KeyboardRuntime, LAST_INPUT_EVENT, LAST_KBD_MACRO, LAST_NONMENU_EVENT, LastMouseClick,
     MouseEventPayload, MousePressState, NonmacroInputEvent, PREFIX_HELP_COMMAND,
-    PresentedMouseObservation, ReadKeySequenceState, SPECIAL_EVENT_MAP,
+    PresentedMouseObservation, ReadKeySequenceState, SPECIAL_EVENT_MAP, SuspendedKeyReaderState,
     THIS_COMMAND_KEYS_SHIFT_TRANSLATED, TRANSLATE_UPPER_CASE_KEY_BINDINGS, UNDEFINED_SYMBOL,
     UNREAD_INPUT_METHOD_EVENTS, UNREAD_POST_INPUT_METHOD_EVENTS, help_event_echo_suffix,
     num_nonmacro_input_events_symbol,
@@ -5261,45 +5261,47 @@ impl crate::emacs_core::eval::Context {
         &mut self,
         options: ReadKeySequenceOptions,
     ) -> Result<CommandKeySequenceRead, neovm_value::error::Flow> {
-        if self.command_input_kbd_macro_iteration_is_exhausted() {
-            // GNU's `read_key_sequence` reaches its common `done` label and
-            // calls `echo_update` before returning zero.  Neomacs does not yet
-            // retain GNU's separate immediate-echo string, so the equivalent
-            // terminal-cell effect is to finish the transient echo-area
-            // message at this reader boundary.
-            self.begin_key_sequence_read(options.continue_echo);
-            self.command_loop
-                .set_command_key_sequences(Vec::new(), Vec::new());
-            self.clear_key_echo_message()?;
-            return Ok(CommandKeySequenceRead::End(
-                CommandKeySequenceEnd::KeyboardMacroIteration,
-            ));
-        }
+        self.with_key_reader_scope(|this| -> Result<CommandKeySequenceRead, _> {
+            if this.command_input_kbd_macro_iteration_is_exhausted() {
+                // GNU's `read_key_sequence` reaches its common `done` label and
+                // calls `echo_update` before returning zero.  Neomacs does not yet
+                // retain GNU's separate immediate-echo string, so the equivalent
+                // terminal-cell effect is to finish the transient echo-area
+                // message at this reader boundary.
+                this.begin_key_sequence_read(options.continue_echo);
+                this.command_loop
+                    .set_command_key_sequences(Vec::new(), Vec::new());
+                this.clear_key_echo_message()?;
+                return Ok(CommandKeySequenceRead::End(
+                    CommandKeySequenceEnd::KeyboardMacroIteration,
+                ));
+            }
 
-        // GNU command_loop_1 calls `read_key_sequence` directly, not
-        // `read_key_sequence_vs`, so a rejected menu is its typed -1 result
-        // rather than the quit the Lisp-facing reader converts it to.
-        let (keys, binding) = self.read_key_sequence_inner(options)?;
-        if self.command_loop.keyboard.kboard.last_read_menu_rejected {
-            return Ok(CommandKeySequenceRead::End(
-                CommandKeySequenceEnd::MenuRejected,
-            ));
-        }
-        if keys.is_empty() && binding.executed().is_nil() {
-            // The zero-length result is a macro-iteration boundary when the
-            // macro is (still) exhausted -- GNU's `at_end_of_macro_p` check
-            // ran mid-read -- and an ordinary EOF from command input
-            // otherwise.  Keeping the typed distinction lets `command_loop_1`
-            // end the iteration instead of dispatching an undefined sequence.
-            let end = if self.command_input_kbd_macro_iteration_is_exhausted() {
-                CommandKeySequenceEnd::KeyboardMacroIteration
+            // GNU command_loop_1 calls `read_key_sequence` directly, not
+            // `read_key_sequence_vs`, so a rejected menu is its typed -1 result
+            // rather than the quit the Lisp-facing reader converts it to.
+            let (keys, binding) = this.read_key_sequence_inner(options)?;
+            if this.command_loop.keyboard.kboard.last_read_menu_rejected {
+                return Ok(CommandKeySequenceRead::End(
+                    CommandKeySequenceEnd::MenuRejected,
+                ));
+            }
+            if keys.is_empty() && binding.executed().is_nil() {
+                // The zero-length result is a macro-iteration boundary when the
+                // macro is (still) exhausted -- GNU's `at_end_of_macro_p` check
+                // ran mid-read -- and an ordinary EOF from command input
+                // otherwise.  Keeping the typed distinction lets `command_loop_1`
+                // end the iteration instead of dispatching an undefined sequence.
+                let end = if this.command_input_kbd_macro_iteration_is_exhausted() {
+                    CommandKeySequenceEnd::KeyboardMacroIteration
+                } else {
+                    CommandKeySequenceEnd::Input
+                };
+                Ok(CommandKeySequenceRead::End(end))
             } else {
-                CommandKeySequenceEnd::Input
-            };
-            Ok(CommandKeySequenceRead::End(end))
-        } else {
-            Ok(CommandKeySequenceRead::Command { keys, binding })
-        }
+                Ok(CommandKeySequenceRead::Command { keys, binding })
+            }
+        })
     }
 
     #[doc(hidden)]
@@ -5365,6 +5367,25 @@ impl crate::emacs_core::eval::Context {
         self.assign_by_id(LAST_NONMENU_EVENT.id(), Value::NIL);
     }
 
+    /// Run `body` with a key-reader scope active.
+    ///
+    /// The outermost read commits its final state to `KBoard`; each nested
+    /// read suspends the enclosing reader state on entry and restores it on
+    /// exit, including error and quit unwinds. This isolates the in-progress
+    /// sequence accumulator and publication from nested reads performed by
+    /// timers, process filters, translation callbacks, menus, and input
+    /// methods. GNU solved the same recursion for `raw_keybuf` in bug#29349
+    /// by dynamically binding it around `read_char`; this generalizes the
+    /// scope to every reader entry point.
+    fn with_key_reader_scope<R>(&mut self, body: impl FnOnce(&mut Self) -> R) -> R {
+        self.key_reader_scopes
+            .enter(&mut self.command_loop.keyboard.kboard);
+        let result = body(self);
+        self.key_reader_scopes
+            .leave(&mut self.command_loop.keyboard.kboard);
+        result
+    }
+
     /// The Lisp-facing key-sequence read: GNU `read_key_sequence_vs`
     /// (keyboard.c:11903-11934) wrapped around the internal reader.  A read
     /// that ended with the user rejecting a mouse menu is GNU's -1 result,
@@ -5378,16 +5399,18 @@ impl crate::emacs_core::eval::Context {
         &mut self,
         options: ReadKeySequenceOptions,
     ) -> Result<(Vec<Value>, ReadCommandBinding), neovm_value::error::Flow> {
-        let read = self.read_key_sequence_inner(options)?;
-        if self.command_loop.keyboard.kboard.last_read_menu_rejected {
-            // Owner-scoped write: GNU `Vquit_flag = Qt` (`keyboard.c:11929-11933`)
-            // overwrites this owner's undrained `C-g` press (preventing a
-            // spurious TTY 2nd-C-g emergency escape under `inhibit-quit`) while
-            // never touching a `ParallelActive` peer's press (#18052 r5 Finding C).
-            self.overwrite_owned_quit_flag(Value::T);
-            self.maybe_quit()?;
-        }
-        Ok(read)
+        self.with_key_reader_scope(|this| -> Result<_, neovm_value::error::Flow> {
+            let read = this.read_key_sequence_inner(options)?;
+            if this.command_loop.keyboard.kboard.last_read_menu_rejected {
+                // Owner-scoped write: GNU `Vquit_flag = Qt` (`keyboard.c:11929-11933`)
+                // overwrites this owner's undrained `C-g` press (preventing a
+                // spurious TTY 2nd-C-g emergency escape under `inhibit-quit`) while
+                // never touching a `ParallelActive` peer's press (#18052 r5 Finding C).
+                this.overwrite_owned_quit_flag(Value::T);
+                this.maybe_quit()?;
+            }
+            Ok(read)
+        })
     }
 
     /// Returns the key events and the command pair GNU's `done` label
@@ -5950,13 +5973,6 @@ impl crate::emacs_core::eval::Context {
                 // command bound under the menu keymap.  Without it, the down
                 // event only selects the keymap and the following mouse-3
                 // release reads as an unbound key -- the M-CTXMENU report.
-                let sequence_snapshot = self
-                    .command_loop
-                    .keyboard
-                    .kboard
-                    .current_key_sequence
-                    .clone();
-                let command_keys_snapshot = self.command_loop.keyboard.kboard.command_keys.clone();
                 match self.read_char_x_menu_prompt(prefix_keymap)? {
                     // GNU: the user rejected the menu, so `read_char` returns
                     // Qt and `read_key_sequence` returns -1
@@ -5976,14 +5992,12 @@ impl crate::emacs_core::eval::Context {
                     // `read_key_sequence` it lands in `keybuf[t++] = key`
                     // (keyboard.c:11663) with the record_menu_key bookkeeping
                     // already done by the prompt (keyboard.c:3432-3446).  The
-                    // popup's own nested read resets the in-progress sequence
-                    // accumulator, so restore it and append the selection;
-                    // replaying the iteration runs the translation and lookup
+                    // popup's own nested read is scoped, so the outer in-progress
+                    // sequence is already restored; append the selection and
+                    // replay the iteration to run the translation and lookup
                     // passes over the completed sequence without reading
                     // another event.
                     Some(selection) => {
-                        self.command_loop.keyboard.kboard.current_key_sequence = sequence_snapshot;
-                        self.command_loop.keyboard.kboard.command_keys = command_keys_snapshot;
                         self.command_loop
                             .keyboard
                             .push_key_sequence_input_event(selection);
@@ -7954,44 +7968,48 @@ impl crate::emacs_core::eval::Context {
         timeout: Option<std::time::Duration>,
         tty_input_decoding: TtyInputDecoding,
     ) -> Result<Option<Value>, neovm_value::error::Flow> {
-        let Some(read_event) = self.read_char_event_with_timeout(timeout, tty_input_decoding)?
-        else {
-            return Ok(None);
-        };
-        if timeout.is_none() {
-            match read_event.command_key_recording {
-                CommandKeyRecording::Append => self
-                    .command_loop
-                    .keyboard
-                    .kboard
-                    .append_read_command_key(read_event.event),
-                CommandKeyRecording::AppendIfEmpty
-                    if self.command_loop.read_command_keys().is_empty() =>
-                {
-                    self.command_loop
-                        .set_read_command_keys(vec![read_event.event]);
+        self.with_key_reader_scope(|this| -> Result<_, neovm_value::error::Flow> {
+            let Some(read_event) =
+                this.read_char_event_with_timeout(timeout, tty_input_decoding)?
+            else {
+                return Ok(None);
+            };
+            if timeout.is_none() {
+                match read_event.command_key_recording {
+                    CommandKeyRecording::Append => this
+                        .command_loop
+                        .keyboard
+                        .kboard
+                        .append_read_command_key(read_event.event),
+                    CommandKeyRecording::AppendIfEmpty
+                        if this.command_loop.read_command_keys().is_empty() =>
+                    {
+                        this.command_loop
+                            .set_read_command_keys(vec![read_event.event]);
+                    }
+                    CommandKeyRecording::AppendIfEmpty => {}
                 }
-                CommandKeyRecording::AppendIfEmpty => {}
+                this.refresh_immediate_key_echo();
             }
-            self.refresh_immediate_key_echo();
-        }
-        // GNU `read_char` (src/keyboard.c:3385) updates `last_input_event` for
-        // every accepted event — including `executing_kbd_macro` (`from_macro:`),
-        // `unread_command_events`, and live input — regardless of whether a
-        // `SECONDS` timeout was supplied. Macro playback suppresses non-macro
-        // history recording inside `record_input_event`.
-        match read_event.input_history {
-            InputHistoryRecording::BeforeInputMethod | InputHistoryRecording::AfterInputMethod => {
-                self.record_input_event(read_event.event);
+            // GNU `read_char` (src/keyboard.c:3385) updates `last_input_event` for
+            // every accepted event — including `executing_kbd_macro` (`from_macro:`),
+            // `unread_command_events`, and live input — regardless of whether a
+            // `SECONDS` timeout was supplied. Macro playback suppresses non-macro
+            // history recording inside `record_input_event`.
+            match read_event.input_history {
+                InputHistoryRecording::BeforeInputMethod
+                | InputHistoryRecording::AfterInputMethod => {
+                    this.record_input_event(read_event.event);
+                }
+                InputHistoryRecording::AlreadyRecorded => {
+                    this.assign_by_id(LAST_INPUT_EVENT.id(), read_event.event);
+                }
             }
-            InputHistoryRecording::AlreadyRecorded => {
-                self.assign_by_id(LAST_INPUT_EVENT.id(), read_event.event);
+            if this.is_inhibit_quit_live() && this.event_is_quit_char(&read_event.event) {
+                this.clear_quit_flag_after_read_char_under_inhibit_quit();
             }
-        }
-        if self.is_inhibit_quit_live() && self.event_is_quit_char(&read_event.event) {
-            self.clear_quit_flag_after_read_char_under_inhibit_quit();
-        }
-        Ok(Some(read_event.event))
+            Ok(Some(read_event.event))
+        })
     }
 
     #[doc(hidden)]

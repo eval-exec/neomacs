@@ -736,3 +736,63 @@ fn oracle_prop_text_char_description_shapes_match_gnu() {
     let expect = expect_test::expect![[r#""OK ((94 92) nil (4194176) t)""#]];
     crate::common::assert_oracle_parity_expect(form, expect);
 }
+
+/// A timer that runs a nested `read-key-sequence' while the command loop is
+/// blocked in `read_char' must not leave its events in the outer reader.
+/// GNU `read_key_sequence' keeps `keybuf'/`t' on the C stack
+/// (`src/keyboard.c:10898-10970`, first-event `active_maps' rebuild at
+/// :11365-11380), so the next outer key starts a fresh sequence and resolves
+/// in the selected window's buffer.
+#[test]
+fn oracle_nested_key_read_in_timer_does_not_leak_into_outer_key_sequence() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+
+    let form = r#"(progn
+  (defvar oracle-nested-read-hit-count 0)
+  (defvar oracle-nested-read-hit-buffers nil)
+  (defvar oracle-nested-read-undefined-events nil)
+  (setq oracle-nested-read-hit-count 0
+        oracle-nested-read-hit-buffers nil
+        oracle-nested-read-undefined-events nil)
+
+  (let ((old-buf (get-buffer-create "*old-buf*"))
+        (new-buf (get-buffer-create "*new-agent-shell*"))
+        (new-map (make-sparse-keymap)))
+    (define-key new-map (kbd "M-2")
+      (lambda ()
+        (interactive)
+        (setq oracle-nested-read-hit-count
+              (1+ oracle-nested-read-hit-count))
+        (push (buffer-name (current-buffer))
+              oracle-nested-read-hit-buffers)))
+    (with-current-buffer new-buf
+      (use-local-map new-map))
+    (set-window-buffer (selected-window) old-buf)
+    (set-buffer old-buf)
+
+    (advice-add 'undefined :before
+                (lambda (&rest _)
+                  (push (list :keys (this-command-keys-vector)
+                              :desc (key-description
+                                     (this-single-command-keys)))
+                        oracle-nested-read-undefined-events)))
+
+    (run-at-time
+     0.02 nil
+     (lambda ()
+       (save-current-buffer
+         (setq unread-command-events
+               (list ?\r (aref (kbd "M-2") 0) (aref (kbd "M-2") 0)))
+         (read-key-sequence "Pick session: ")
+         (select-window
+          (display-buffer new-buf '(display-buffer-same-window))))
+       (run-at-time 0.05 nil #'exit-recursive-edit)))
+
+    (recursive-edit)
+    (list oracle-nested-read-hit-count
+          (nreverse oracle-nested-read-hit-buffers)
+          (nreverse oracle-nested-read-undefined-events))))"#;
+    let expect =
+        expect_test::expect![[r#""OK (2 (\"*new-agent-shell*\" \"*new-agent-shell*\") nil)""#]];
+    crate::common::assert_oracle_parity_expect(form, expect);
+}

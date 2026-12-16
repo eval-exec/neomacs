@@ -204,6 +204,9 @@ fn every_context_offset_is_mains() {
     // G6 appends `reclaim_participant: Box<ReclaimParticipant>` (+8 bytes) at
     // the tail of Context without shifting any pinned offset.
     const RECLAIM_PARTICIPANT_EXTRA: usize = 8;
+    // Per-owner nested key-reader scope stack appended after the pinned layout
+    // (`Vec<KeyReaderFrame>` = 24 bytes): only the Context total grows.
+    const KEY_READER_SCOPES_EXTRA: usize = 24;
     // Each of the 512 source-head slots shrinks from 64 bytes to 40.
     // VM profiling retains the native subroutine's symbol in its payload.
     const FORM_HEAD_CACHE_REDUCTION: usize = if cfg!(feature = "vm-profile") {
@@ -225,6 +228,7 @@ fn every_context_offset_is_mains() {
             + DISPLAY_VAR_MEMO_EXTRA
             + QUIT_SUSPENSIONS_EXTRA
             + RECLAIM_PARTICIPANT_EXTRA
+            + KEY_READER_SCOPES_EXTRA
             - FORM_HEAD_CACHE_REDUCTION,
         "Context size (debug with test instrumentation)"
     );
@@ -237,6 +241,7 @@ fn every_context_offset_is_mains() {
             + DISPLAY_VAR_MEMO_EXTRA
             + QUIT_SUSPENSIONS_EXTRA
             + RECLAIM_PARTICIPANT_EXTRA
+            + KEY_READER_SCOPES_EXTRA
             - FORM_HEAD_CACHE_REDUCTION,
         "Context size (release with test instrumentation)"
     );

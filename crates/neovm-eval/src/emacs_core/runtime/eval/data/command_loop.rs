@@ -260,6 +260,107 @@ impl neovm_value::gc_trace::GcTrace for KeyEchoState {
     }
 }
 
+/// Complete state of the active key reader suspended while a nested key read
+/// runs.
+///
+/// GNU `read_key_sequence` keeps its in-progress accumulator (`keybuf`, `t`)
+/// in C stack locals, so a timer, process filter, translation callback, menu
+/// popup, or input method that performs its own key read automatically gets an
+/// independent reader. Neomacs stores the active reader on `KBoard`; saving
+/// and restoring this bundle around a nested read gives the same isolation
+/// while keeping `command_keys`, `raw_command_keys`, and echo publication
+/// visible to Lisp during the wait.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct SuspendedKeyReaderState {
+    sequence: ReadKeySequenceState,
+    command_keys: Vec<Value>,
+    raw_command_keys: Vec<Value>,
+    echo: KeyEchoState,
+    last_read_menu_rejected: bool,
+}
+
+impl SuspendedKeyReaderState {
+    pub(crate) fn take(keyboard: &mut KBoard) -> Self {
+        Self {
+            sequence: std::mem::take(&mut keyboard.current_key_sequence),
+            command_keys: std::mem::take(&mut keyboard.command_keys),
+            raw_command_keys: std::mem::take(&mut keyboard.raw_command_keys),
+            echo: std::mem::take(&mut keyboard.key_echo_state),
+            last_read_menu_rejected: std::mem::take(&mut keyboard.last_read_menu_rejected),
+        }
+    }
+
+    pub(crate) fn restore(self, keyboard: &mut KBoard) {
+        keyboard.current_key_sequence = self.sequence;
+        keyboard.command_keys = self.command_keys;
+        keyboard.raw_command_keys = self.raw_command_keys;
+        keyboard.key_echo_state = self.echo;
+        keyboard.last_read_menu_rejected = self.last_read_menu_rejected;
+    }
+
+    pub(crate) fn trace_roots_with(&self, visit: &mut dyn FnMut(Value)) {
+        for event in self
+            .sequence
+            .raw_events()
+            .iter()
+            .chain(self.sequence.translated_events())
+            .chain(&self.command_keys)
+            .chain(&self.raw_command_keys)
+        {
+            visit(*event);
+        }
+        neovm_value::gc_trace::GcTrace::trace_roots_with(&self.echo, visit);
+    }
+}
+
+/// One active or suspended `read_key_sequence` invocation.
+#[derive(Debug)]
+enum KeyReaderFrame {
+    /// The outermost read owns `KBoard`'s reader state directly. Its final
+    /// state remains published when the read returns.
+    Outermost,
+    /// A nested read owns `KBoard` while its caller's state is suspended here.
+    Suspended(SuspendedKeyReaderState),
+}
+
+/// Stack of key-reader invocations, following GNU's per-invocation
+/// `read_key_sequence` stack state.
+///
+/// The outermost frame commits the result to `KBoard`; every nested frame
+/// takes the enclosing reader state out of `KBoard` on entry and restores it
+/// on exit, including error and quit unwinds.
+#[derive(Debug, Default)]
+pub(crate) struct KeyReaderScopeStack {
+    frames: Vec<KeyReaderFrame>,
+}
+
+impl KeyReaderScopeStack {
+    pub(crate) fn enter(&mut self, keyboard: &mut KBoard) {
+        let frame = if self.frames.is_empty() {
+            KeyReaderFrame::Outermost
+        } else {
+            KeyReaderFrame::Suspended(SuspendedKeyReaderState::take(keyboard))
+        };
+        self.frames.push(frame);
+    }
+
+    pub(crate) fn leave(&mut self, keyboard: &mut KBoard) {
+        match self.frames.pop() {
+            Some(KeyReaderFrame::Outermost) => {}
+            Some(KeyReaderFrame::Suspended(saved)) => saved.restore(keyboard),
+            None => debug_assert!(false, "key reader scope stack underflow"),
+        }
+    }
+
+    pub(crate) fn trace_roots_with(&self, visit: &mut dyn FnMut(Value)) {
+        for frame in &self.frames {
+            if let KeyReaderFrame::Suspended(saved) = frame {
+                saved.trace_roots_with(visit);
+            }
+        }
+    }
+}
+
 /// Semantic pieces of a keyboard-owned echo message.
 ///
 /// Keeping key names distinct from prose makes it impossible to change the
@@ -338,7 +439,9 @@ pub struct KBoard {
     pub last_help_echo_event: Option<Value>,
     /// Unread command events in the Lisp-visible Emacs event form.
     pub unread_events: VecDeque<Value>,
-    /// Current raw/translated key sequence being accumulated by `read_key_sequence`.
+    /// Current raw/translated key sequence being accumulated by the active
+    /// `read_key_sequence` invocation. Nested reads suspend this state through
+    /// `KeyReaderScopeStack` and restore it when they return.
     pub(crate) current_key_sequence: ReadKeySequenceState,
     /// Last translated key sequence read by the command loop or `read-key*`.
     pub command_keys: Vec<Value>,

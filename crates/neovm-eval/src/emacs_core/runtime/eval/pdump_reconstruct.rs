@@ -294,6 +294,7 @@ impl Context {
             display_var_fingerprint_memo_active: std::sync::atomic::AtomicBool::new(false),
             quit_suspensions: None,
             reclaim_participant: Some(Box::new(reclaim_participant)),
+            key_reader_scopes: Default::default(),
             redisplay_fn: None,
             mode_line_display_flow: None,
             redisplay_prepare_fn: None,
