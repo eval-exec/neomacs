@@ -624,6 +624,30 @@ impl SelectionOfferEntry {
     }
 }
 
+/// Decode a byte-valued offer entry using its effective wire type, matching
+/// GNU `xselect--encode-string` defaults: UTF-8 for UTF-8/plain text, Latin-1
+/// for `STRING`, and UTF-8 fallback for the polymorphic `TEXT` target when no
+/// concrete wire type override is present.
+fn decode_offer_text(entry: &SelectionOfferEntry) -> Option<String> {
+    let SelectionData::Bytes(bytes) = entry.data() else {
+        return None;
+    };
+    let wire = entry.effective_wire_type().ok()?;
+    match wire.as_str() {
+        "STRING" => Some(
+            bytes
+                .as_slice()
+                .iter()
+                .map(|&byte| char::from(byte))
+                .collect(),
+        ),
+        "UTF8_STRING" | "text/plain;charset=utf-8" | "text/plain" | "TEXT" => {
+            String::from_utf8(bytes.as_slice().to_vec()).ok()
+        }
+        _ => String::from_utf8(bytes.as_slice().to_vec()).ok(),
+    }
+}
+
 /// Immutable, validated multi-target snapshot of an owned selection.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SelectionOfferData {
@@ -682,8 +706,7 @@ impl SelectionOfferData {
         ] {
             for entry in &self.entries {
                 if entry.advertised().known() == Some(preferred)
-                    && let SelectionData::Bytes(bytes) = entry.data()
-                    && let Ok(text) = String::from_utf8(bytes.as_slice().to_vec())
+                    && let Some(text) = decode_offer_text(entry)
                 {
                     return Some(text);
                 }
@@ -899,6 +922,17 @@ mod tests {
         ])
         .unwrap();
         assert_eq!(offer.text_payload().as_deref(), Some("fallback"));
+    }
+
+    #[test]
+    fn text_payload_decodes_string_entries_as_latin1() {
+        let offer = SelectionOfferData::new(vec![SelectionOfferEntry::new(
+            SelectionTarget::from_known(KnownTarget::String),
+            None,
+            SelectionData::Bytes(SelectionBytes::from_vec(vec![b'c', 0xe9])),
+        )])
+        .unwrap();
+        assert_eq!(offer.text_payload().as_deref(), Some("c\u{e9}"));
     }
 
     #[test]

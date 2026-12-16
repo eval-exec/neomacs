@@ -326,7 +326,7 @@ impl ReaderState {
                     encoding,
                     bytes: Vec::new(),
                     idle_deadline: now + TRANSFER_IDLE_TIMEOUT,
-                    hard_deadline: now + MAX_TRANSFER_DURATION,
+                    hard_deadline: (now + MAX_TRANSFER_DURATION).min(expires_at),
                     reply: Some(reply),
                 });
             }
@@ -462,12 +462,9 @@ impl ReaderState {
         };
         let now = Instant::now();
         if now >= request.expires_at {
-            self.reply_absence(
-                ClipboardSelection::Clipboard,
-                request.absence,
-                request.reply,
-                Err(SelectionError::TimedOut { timeout_ms: 0 }),
-            );
+            let _ = request
+                .reply
+                .send(Err(SelectionError::TimedOut { timeout_ms: 0 }));
             return;
         }
         match reader.begin(now, request.expires_at) {
@@ -934,6 +931,10 @@ impl WinitWaylandClient {
         expires_at: Instant,
         reply: Sender<Result<SelectionReply, SelectionError>>,
     ) {
+        let operation = match &request {
+            SelectionRequest::Targets => SelectionOperation::Targets,
+            SelectionRequest::Timestamp | SelectionRequest::Target(_) => SelectionOperation::Get,
+        };
         match self.commands.send(ReadCommand::Read {
             selection,
             offer,
@@ -944,7 +945,7 @@ impl WinitWaylandClient {
             Ok(()) => self.wake(),
             Err(crossbeam_channel::SendError(ReadCommand::Read { reply, .. })) => {
                 let _ = reply.send(Err(transport_wayland(
-                    SelectionOperation::Get,
+                    operation,
                     "Wayland selection reader is unavailable",
                 )));
             }

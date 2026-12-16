@@ -7558,7 +7558,9 @@ fn neo_selection_backend_preserves_own_object_and_answers_local_targets() {
             (cl-letf (((symbol-function 'neomacs-selection-set)
                        (lambda (_selection _offer) nil))
                       ((symbol-function 'neomacs-selection-get)
-                       (lambda (&rest _) nil)))
+                       (lambda (&rest _) nil))
+                      ((symbol-function 'neomacs-selection-owner)
+                       (lambda (&rest _) 'this-process)))
               (gui-set-selection 'CLIPBOARD stored)
               (let ((own-utf8 (gui-get-selection 'CLIPBOARD 'UTF8_STRING))
                     (own-str (gui-get-selection 'CLIPBOARD 'STRING))
@@ -7633,6 +7635,36 @@ fn neo_selection_backend_reads_foreign_targets_and_binary_mime_data() {
         .unwrap_or_else(|err| format!("{err:?}"));
 
     assert_eq!(rendered, "(t t t t t t image/png)");
+}
+
+#[test]
+fn neo_selection_backend_decodes_exact_string_reply_by_wire_tag() {
+    let mut eval = create_bootstrap_evaluator_cached_with_features(&["neomacs"])
+        .expect("cached bootstrap evaluator");
+
+    let rendered = eval
+        .eval_str(
+            r#"
+        (progn
+          (require 'cl-lib)
+          (load "term/neo-win.el" nil t)
+          (let* ((window-system 'neo)
+                 (system-type 'gnu/linux)
+                 (selection-coding-system nil)
+                 (latin1 (propertize (unibyte-string 99 233)
+                                     'foreign-selection 'STRING)))
+            (cl-letf (((symbol-function 'neomacs-selection-owner)
+                       (lambda (&rest _) 'other-process))
+                      ((symbol-function 'neomacs-selection-get)
+                       (lambda (_selection target)
+                         (when (eq target 'STRING) latin1))))
+              (equal (gui-get-selection 'CLIPBOARD 'STRING) "c\u00e9"))))
+        "#,
+        )
+        .map(|value| print_value_with_eval(&eval, &value))
+        .unwrap_or_else(|err| format!("{err:?}"));
+
+    assert_eq!(rendered, "t");
 }
 
 #[test]
@@ -7766,13 +7798,21 @@ fn neo_selection_backend_reconciles_native_owner_and_local_conversion_edges() {
                            (equal unwrapped-image png)
                            (equal foreign-value "foreign")
                            (null (assq 'CLIPBOARD neo--local-selection-alist))
-                           (gui-backend-selection-exists-p 'PRIMARY)))))))))))
+                           (gui-backend-selection-exists-p 'PRIMARY)
+                           (progn
+                             (setq owner 'unknown)
+                             (gui-backend-set-selection 'CLIPBOARD "stale")
+                             (list
+                              (equal (gui-get-selection 'CLIPBOARD 'UTF8_STRING)
+                                     "foreign")
+                              (null (assq 'CLIPBOARD
+                                          neo--local-selection-alist))))))))))))))
         "#,
         )
         .map(|value| print_value_with_eval(&eval, &value))
         .unwrap_or_else(|err| format!("{err:?}"));
 
-    assert_eq!(rendered, "(t t t t nil)");
+    assert_eq!(rendered, "(t t t t nil (t t))");
 }
 
 #[test]

@@ -774,7 +774,7 @@ impl ClipboardBackend for ArboardClipboard {
         offer: &SelectionOfferData,
     ) -> Result<(), SelectionError> {
         #[cfg(not(target_os = "linux"))]
-        if matches!(selection, ClipboardSelection::Primary) {
+        if selection.is_primary() {
             self.primary.store(Some(Arc::new(offer.clone())));
             return Ok(());
         }
@@ -796,7 +796,7 @@ impl ClipboardBackend for ArboardClipboard {
         request: &SelectionRequest,
     ) -> Result<SelectionReply, SelectionError> {
         #[cfg(not(target_os = "linux"))]
-        if matches!(selection, ClipboardSelection::Primary) {
+        if selection.is_primary() {
             return Ok(self.primary.reply(request));
         }
         match request {
@@ -817,7 +817,7 @@ impl ClipboardBackend for ArboardClipboard {
         selection: &ClipboardSelection,
     ) -> Result<SelectionExistence, SelectionError> {
         #[cfg(not(target_os = "linux"))]
-        if matches!(selection, ClipboardSelection::Primary) {
+        if selection.is_primary() {
             return Ok(self.primary.existence());
         }
         let read = self.text(selection)?;

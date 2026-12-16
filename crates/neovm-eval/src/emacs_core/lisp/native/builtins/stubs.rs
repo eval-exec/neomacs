@@ -91,26 +91,30 @@ fn cached_selection_offer(selection: &SelectionName) -> Option<std::sync::Arc<Se
     })
 }
 
-fn set_cached_clipboard_text(text: Option<String>) {
-    let offer = text.and_then(|text| {
-        SelectionOfferData::text(&text)
-            .ok()
-            .map(std::sync::Arc::new)
-    });
+fn set_cached_clipboard_text(text: Option<String>) -> Result<(), Flow> {
+    let offer = match text {
+        Some(text) => Some(std::sync::Arc::new(
+            SelectionOfferData::text(&text).map_err(selection_lisp_error)?,
+        )),
+        None => None,
+    };
     set_cached_selection_offer(&SelectionName::Clipboard, offer);
+    Ok(())
 }
 
 fn cached_clipboard_text() -> Option<String> {
     cached_selection_offer(&SelectionName::Clipboard).and_then(|offer| offer.text_payload())
 }
 
-fn set_cached_primary_selection_text(text: Option<String>) {
-    let offer = text.and_then(|text| {
-        SelectionOfferData::text(&text)
-            .ok()
-            .map(std::sync::Arc::new)
-    });
+fn set_cached_primary_selection_text(text: Option<String>) -> Result<(), Flow> {
+    let offer = match text {
+        Some(text) => Some(std::sync::Arc::new(
+            SelectionOfferData::text(&text).map_err(selection_lisp_error)?,
+        )),
+        None => None,
+    };
     set_cached_selection_offer(&SelectionName::Primary, offer);
+    Ok(())
 }
 
 fn cached_primary_selection_text() -> Option<String> {
@@ -1063,7 +1067,7 @@ fn direct_neomacs_clipboard_set(
     {
         res.map_err(|err| signal("error", vec![Value::string(err)]))?;
     } else {
-        set_cached_clipboard_text(text);
+        set_cached_clipboard_text(text)?;
     }
     Ok(Value::NIL)
 }
@@ -1119,7 +1123,7 @@ fn direct_neomacs_primary_selection_set(
     {
         res.map_err(|err| signal("error", vec![Value::string(err)]))?;
     } else {
-        set_cached_primary_selection_text(text);
+        set_cached_primary_selection_text(text)?;
     }
     Ok(Value::NIL)
 }

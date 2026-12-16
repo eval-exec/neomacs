@@ -282,8 +282,10 @@ impl RenderApp {
             let Ok((kind, slot)) = wayland_selection(&selection) else {
                 continue;
             };
-            let FlushPlan::Announce { offer, payload } =
-                self.wayland_selections.prepare_pending_flush(slot)
+            let ownership = live_wayland_ownership(event_loop, kind);
+            let FlushPlan::Announce { offer, payload } = self
+                .wayland_selections
+                .prepare_pending_flush(slot, ownership)
             else {
                 continue;
             };
@@ -439,7 +441,7 @@ impl RenderApp {
         use neomacs_display_protocol::SelectionExistence;
         use winit::platform::wayland::{ActiveEventLoopExtWayland, SelectionOwnership};
 
-        let Ok((kind, _slot)) = wayland_selection(&selection) else {
+        let Ok((kind, slot)) = wayland_selection(&selection) else {
             return SelectionExistence::Absent;
         };
         if self.uses_private_primary(event_loop, &selection) {
@@ -450,12 +452,18 @@ impl RenderApp {
                 return SelectionExistence::Present;
             }
             SelectionOwnership::Unobservable => {
-                if event_loop.selection_offer(kind).is_some() {
+                if self.wayland_selections.has_local_offer(slot)
+                    || event_loop.selection_offer(kind).is_some()
+                {
                     return SelectionExistence::Present;
                 }
                 return SelectionExistence::Unknown;
             }
-            SelectionOwnership::None => {}
+            SelectionOwnership::None => {
+                if self.wayland_selections.has_pending(slot) {
+                    return SelectionExistence::Present;
+                }
+            }
         }
         if event_loop.selection_offer(kind).is_some() {
             SelectionExistence::Present
@@ -473,7 +481,7 @@ impl RenderApp {
         use neomacs_display_protocol::SelectionOwner;
         use winit::platform::wayland::{ActiveEventLoopExtWayland, SelectionOwnership};
 
-        let Ok((kind, _slot)) = wayland_selection(&selection) else {
+        let Ok((kind, slot)) = wayland_selection(&selection) else {
             return SelectionOwner::Unknown;
         };
         if self.uses_private_primary(event_loop, &selection) {
@@ -482,8 +490,20 @@ impl RenderApp {
         match event_loop.selection_ownership(kind) {
             SelectionOwnership::Owned(_) => SelectionOwner::ThisProcess,
             SelectionOwnership::Foreign => SelectionOwner::OtherProcess,
-            SelectionOwnership::None => SelectionOwner::None,
-            SelectionOwnership::Unobservable => SelectionOwner::Unknown,
+            SelectionOwnership::None => {
+                if self.wayland_selections.has_pending(slot) {
+                    SelectionOwner::ThisProcess
+                } else {
+                    SelectionOwner::None
+                }
+            }
+            SelectionOwnership::Unobservable => {
+                if self.wayland_selections.has_local_offer(slot) {
+                    SelectionOwner::ThisProcess
+                } else {
+                    SelectionOwner::Unknown
+                }
+            }
         }
     }
 
@@ -616,52 +636,183 @@ impl winit::data_transfer::TransferType for WaylandTransferType {
 }
 
 #[cfg(target_os = "linux")]
+#[derive(Debug)]
+struct WaylandSendData {
+    payload: crate::clipboard::wayland_selection::LiveSelectionPayload,
+    hints: Vec<WaylandTransferType>,
+    retained: Vec<std::sync::Arc<neomacs_display_protocol::SelectionOfferData>>,
+}
+
+#[cfg(target_os = "linux")]
+impl winit::data_transfer::DataTransfer for WaylandSendData {
+    fn for_each_available_type<'this>(
+        &'this self,
+        func: &'_ mut dyn FnMut(
+            &'this dyn winit::data_transfer::TransferType,
+        ) -> std::ops::ControlFlow<()>,
+    ) {
+        for hint in &self.hints {
+            if func(hint) == std::ops::ControlFlow::Break(()) {
+                break;
+            }
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl winit::data_transfer::DataTransferSend for WaylandSendData {
+    fn data_for_type(
+        &self,
+        requested: &dyn winit::data_transfer::TransferType,
+    ) -> Option<winit::data_transfer::SendData> {
+        let snapshot = self.payload.snapshot();
+        if let Some(bytes) = serve_offer_bytes(&snapshot, requested) {
+            return Some(winit::data_transfer::SendData::SharedBytes(bytes));
+        }
+        self.retained
+            .iter()
+            .rev()
+            .find_map(|offer| serve_offer_bytes(offer, requested))
+            .map(winit::data_transfer::SendData::SharedBytes)
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn serve_offer_bytes(
+    offer: &neomacs_display_protocol::SelectionOfferData,
+    requested: &dyn winit::data_transfer::TransferType,
+) -> Option<std::sync::Arc<[u8]>> {
+    use neomacs_display_protocol::{SelectionData, SelectionTarget};
+
+    if let Some(requested_name) = requested
+        .cast_ref::<winit::platform::wayland::MimeType>()
+        .map(|mime| mime.to_string())
+        && let Ok(target) = SelectionTarget::new(&requested_name)
+        && let Some(entry) = offer.entry_for(&target)
+        && let SelectionData::Bytes(bytes) = entry.data()
+    {
+        return Some(bytes.clone().into_arc());
+    }
+    let hint = requested.hint()?;
+    offer.entries().iter().find_map(|entry| {
+        if target_type_hint(entry.advertised().as_str()) != Some(hint) {
+            return None;
+        }
+        match entry.data() {
+            SelectionData::Bytes(bytes) => Some(bytes.clone().into_arc()),
+            _ => None,
+        }
+    })
+}
+
+#[cfg(target_os = "linux")]
 fn build_wayland_send_data(
     payload: crate::clipboard::wayland_selection::LiveSelectionPayload,
 ) -> Box<dyn winit::data_transfer::DataTransferSend> {
-    use crate::clipboard::wayland_selection::LiveSelectionPayload;
-    use neomacs_display_protocol::{SelectionData, SelectionTarget};
-    use winit::data_transfer::{DataTransferSendBuilder, SendData};
+    use neomacs_display_protocol::SelectionData;
 
     let snapshot = payload.snapshot();
+    let retained = payload.retained();
     let mut hints = Vec::new();
     for entry in snapshot.entries() {
+        if !matches!(entry.data(), SelectionData::Bytes(_)) {
+            continue;
+        }
         if let Some(hint) = target_type_hint(entry.advertised().as_str())
             && !hints.contains(&hint)
         {
             hints.push(hint);
         }
     }
-    let mut builder = DataTransferSendBuilder::new(payload);
-    for hint in hints {
-        builder.add_type(
-            WaylandTransferType(hint),
-            move |payload: &LiveSelectionPayload, requested| {
-                let snapshot = payload.snapshot();
-                let requested_name = requested
-                    .cast_ref::<winit::platform::wayland::MimeType>()
-                    .map(|mime| mime.to_string());
-                let entry = requested_name
-                    .as_deref()
-                    .and_then(|name| SelectionTarget::new(name).ok())
-                    .and_then(|target| snapshot.entry_for(&target).cloned())
-                    .or_else(|| {
-                        snapshot
-                            .entries()
-                            .iter()
-                            .find(|entry| {
-                                target_type_hint(entry.advertised().as_str()) == Some(hint)
-                            })
-                            .cloned()
-                    });
-                match entry?.data() {
-                    SelectionData::Bytes(bytes) => {
-                        Some(SendData::SharedBytes(bytes.clone().into_arc()))
-                    }
-                    _ => None,
-                }
-            },
+    Box::new(WaylandSendData {
+        payload,
+        hints: hints.into_iter().map(WaylandTransferType).collect(),
+        retained,
+    })
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+    use crate::clipboard::wayland_selection::{LiveOwnership, WaylandSelectionState, WaylandSlot};
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn retained_offer_serves_previous_source_types_after_rejected_replacement() {
+        let mut state = WaylandSelectionState::<u64>::default();
+        let t0 = Instant::now();
+        let text = Arc::new(neomacs_display_protocol::SelectionOfferData::text("old").unwrap());
+        let p1 = match state.prepare_store(
+            WaylandSlot::Clipboard,
+            text.clone(),
+            LiveOwnership::NotOwned,
+            t0,
+        ) {
+            crate::clipboard::wayland_selection::StorePlan::AnnounceNow { payload } => payload,
+            other => panic!("expected AnnounceNow, got {other:?}"),
+        };
+        state.commit_announced(WaylandSlot::Clipboard, 1, text, p1, t0);
+
+        let png = Arc::new(
+            neomacs_display_protocol::SelectionOfferData::new(vec![
+                neomacs_display_protocol::SelectionOfferEntry::new(
+                    neomacs_display_protocol::SelectionTarget::new("image/png").unwrap(),
+                    None,
+                    neomacs_display_protocol::SelectionData::Bytes(
+                        neomacs_display_protocol::SelectionBytes::new(&b"\x89PNG"[..]),
+                    ),
+                ),
+            ])
+            .unwrap(),
         );
+        let p2 = match state.prepare_store(
+            WaylandSlot::Clipboard,
+            png.clone(),
+            LiveOwnership::Owned(1),
+            t0 + Duration::from_millis(1),
+        ) {
+            crate::clipboard::wayland_selection::StorePlan::AnnounceNow { payload } => payload,
+            other => panic!("expected fresh source AnnounceNow, got {other:?}"),
+        };
+        let send = build_wayland_send_data(p2);
+        assert!(send.has_type(&winit::data_transfer::TypeHint::Image {
+            extension_hint: Some("png"),
+        }));
+        assert!(!send.has_type(&winit::data_transfer::TypeHint::Plaintext));
+
+        let Some(winit::data_transfer::SendData::SharedBytes(old)) =
+            send.data_for_type(&winit::data_transfer::TypeHint::Plaintext)
+        else {
+            panic!("retained text bytes must serve the old source");
+        };
+        assert_eq!(old.as_ref(), b"old");
+        let Some(winit::data_transfer::SendData::SharedBytes(new_png)) =
+            send.data_for_type(&winit::data_transfer::TypeHint::Image {
+                extension_hint: Some("png"),
+            })
+        else {
+            panic!("current png bytes must serve the new source");
+        };
+        assert_eq!(new_png.as_ref(), b"\x89PNG");
+
+        // Non-byte typed data stays available locally but is not advertised
+        // as a peer-servable MIME type.
+        let typed = neomacs_display_protocol::SelectionOfferData::new(vec![
+            neomacs_display_protocol::SelectionOfferEntry::new(
+                neomacs_display_protocol::SelectionTarget::new("image/png").unwrap(),
+                None,
+                neomacs_display_protocol::SelectionData::Int16(7),
+            ),
+        ])
+        .unwrap();
+        let typed_send = super::build_wayland_send_data(
+            crate::clipboard::wayland_selection::LiveSelectionPayload::new(Arc::new(typed)),
+        );
+        let png_hint = winit::data_transfer::TypeHint::Image {
+            extension_hint: Some("png"),
+        };
+        assert!(!typed_send.has_type(&png_hint));
+        assert!(typed_send.data_for_type(&png_hint).is_none());
     }
-    builder.build()
 }

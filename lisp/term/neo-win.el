@@ -546,11 +546,6 @@ Mirrors the symbolic-pair unwrap in `pgtk-get-selection-internal' before
                     data))))
   (neo--clean-local-selection-data value))
 
-(defun neo--native-selection-owner-lost-p (selection)
-  "Return non-nil when the native backend reports SELECTION is not ours."
-  (and (fboundp 'neomacs-selection-owner)
-       (memq (neomacs-selection-owner selection) '(other-process none))))
-
 (defun neo--selection-offer (selection value)
   "Build the renderer target snapshot for SELECTION with VALUE.
 Targets come from GNU's `selection-converter-alist' availability rules and
@@ -626,28 +621,45 @@ non-text MIME data raw)."
   (if (and (eq system-type 'windows-nt)
            (fboundp 'w32-get-clipboard-data))
       (w32--get-selection selection-symbol target-type)
-    (let ((selection (or selection-symbol 'PRIMARY))
-          (target (or target-type 'STRING)))
-      (when (and (assq selection neo--local-selection-alist)
-                 (neo--native-selection-owner-lost-p selection))
+    (let* ((selection (or selection-symbol 'PRIMARY))
+           (target (or target-type 'STRING))
+           (owner-available (fboundp 'neomacs-selection-owner))
+           (owner (and owner-available (neomacs-selection-owner selection)))
+           (entry (assq selection neo--local-selection-alist)))
+      (when (and entry (memq owner '(other-process none)))
         (setq neo--local-selection-alist
-              (assq-delete-all selection neo--local-selection-alist)))
-      (let ((local (neo--get-local-selection selection target t)))
+              (assq-delete-all selection neo--local-selection-alist))
+        (setq entry nil))
+      (let ((local (when (and entry
+                             (or (not owner-available)
+                                 (eq owner 'this-process)))
+                     (neo--get-local-selection selection target t))))
         (if local
             (neo--clean-local-selection-value local)
           (let ((raw (when (fboundp 'neomacs-selection-get)
                        (neomacs-selection-get selection target))))
             (cond
-             ((null raw) nil)
+             ((null raw)
+              (when (and entry owner-available
+                           (not (eq owner 'this-process))
+                           (not (memq target '(TARGETS TIMESTAMP))))
+                (setq neo--local-selection-alist
+                      (assq-delete-all selection neo--local-selection-alist)))
+              nil)
              ((vectorp raw) raw)
              ((and (stringp raw)
                    (get-text-property 0 'foreign-selection raw))
               (setq neo--local-selection-alist
                     (assq-delete-all selection neo--local-selection-alist))
               (if (memq target '(STRING TEXT))
-                  (let ((coding (or next-selection-coding-system
-                                    selection-coding-system
-                                    'utf-8)))
+                  (let* ((wire-tag (get-text-property 0 'foreign-selection raw))
+                         (coding (or next-selection-coding-system
+                                     selection-coding-system
+                                     (cond
+                                      ((eq wire-tag 'STRING) 'iso-8859-1)
+                                      ((eq wire-tag 'COMPOUND_TEXT)
+                                       'compound-text-with-extensions)
+                                      (t 'utf-8)))))
                     (prog1 (decode-coding-string raw coding)
                       (setq next-selection-coding-system nil)))
                 raw))
@@ -660,6 +672,11 @@ non-text MIME data raw)."
                          (not (get-text-property 0 'foreign-selection
                                                  (car entry))))
                     (car entry)
+                  (when (and (assq selection neo--local-selection-alist)
+                             owner-available
+                             (not (eq owner 'this-process)))
+                    (setq neo--local-selection-alist
+                          (assq-delete-all selection neo--local-selection-alist)))
                   raw))))))))))
 
 (cl-defmethod gui-backend-selection-exists-p (selection
@@ -668,12 +685,19 @@ non-text MIME data raw)."
   (if (and (eq system-type 'windows-nt)
            (fboundp 'w32-selection-exists-p))
       (w32-selection-exists-p selection)
-    (let ((selection (or selection 'PRIMARY))
-          (owner (and (fboundp 'neomacs-selection-owner)
-                      (neomacs-selection-owner selection))))
+    (let* ((selection (or selection 'PRIMARY))
+           (owner-available (fboundp 'neomacs-selection-owner))
+           (owner (and owner-available (neomacs-selection-owner selection))))
       (cond
+       ((not owner-available)
+        (or (and (assq selection neo--local-selection-alist) t)
+            (when (fboundp 'neomacs-selection-exists-p)
+              (and (neomacs-selection-exists-p selection) t))))
        ((memq owner '(this-process other-process)) t)
        ((eq owner 'none) nil)
+       ((eq owner 'unknown)
+        (when (fboundp 'neomacs-selection-exists-p)
+          (and (neomacs-selection-exists-p selection) t)))
        (t
         (or (and (assq selection neo--local-selection-alist) t)
             (when (fboundp 'neomacs-selection-exists-p)
