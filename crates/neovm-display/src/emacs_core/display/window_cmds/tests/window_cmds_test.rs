@@ -3346,6 +3346,70 @@ fn x_create_frame_with_parent_frame_inherits_parent_font_state() {
         Some(parent_font_name)
     );
     assert_eq!(child.parameter("font-parameter"), Some(parent_font_object));
+    assert_eq!(child.frame_font, Some(parent_font_object));
+}
+
+#[test]
+fn x_create_frame_with_parent_frame_inherits_opened_font_with_raw_request() {
+    crate::test_utils::init_test_tracing();
+    let mut ev = Context::new(crate::test_utils::unit_runtime());
+    let scratch = ev.edit.buffers.create_buffer("*scratch*");
+    let parent_id = ev
+        .frame_manager_mut()
+        .create_frame("parent", 960, 640, scratch);
+    let parent_font_name = Value::string("-*-Hack-regular-normal-*-*-102-*-*-*-m-0-iso10646-1");
+    let mut parent_font_face = crate::face::Face::new("default");
+    parent_font_face.family = Some(Value::string("Hack"));
+    parent_font_face.weight = Some(FontWeight::NORMAL);
+    parent_font_face.slant = Some(FontSlant::Normal);
+    parent_font_face.width = Some(FontWidth::Normal);
+    parent_font_face.height = Some(crate::face::FaceHeight::Absolute(102));
+    let opened_font = crate::emacs_core::font::build_font_object(&parent_font_face);
+    {
+        let parent = ev
+            .frame_manager_mut()
+            .get_mut(parent_id)
+            .expect("parent frame");
+        parent.set_window_system(Some(Value::symbol("neo")));
+        parent.set_known_parameter(FrameParam::Font, parent_font_name);
+        parent.set_parameter(Value::symbol("font-parameter"), Value::string("Hack-10"));
+        parent.frame_font = Some(opened_font);
+        parent.char_width = 7.2;
+        parent.char_height = 17.0;
+        parent.font_pixel_size = 13.0;
+    }
+    ev.frame_manager_mut().select_frame(parent_id);
+    ev.set_display_host(Box::new(RecordingDisplayHost::new()));
+
+    let params = Value::list(vec![
+        Value::cons(
+            Value::symbol("parent-frame"),
+            Value::make_frame(parent_id.0),
+        ),
+        Value::cons(Value::symbol("minibuffer"), Value::NIL),
+    ]);
+    let created = super::builtin_x_create_frame(&mut ev, vec![params]).expect("x-create-frame");
+    let child_id = crate::window::FrameId(
+        created
+            .as_frame_id()
+            .unwrap_or_else(|| panic!("expected frame object, got {:?}", created)),
+    );
+    let child = ev.frame_manager().get(child_id).expect("child frame");
+
+    assert_eq!(
+        child.frame_font,
+        Some(opened_font),
+        "a child frame inherits the parent's opened font object"
+    );
+    assert_eq!(
+        child.parameter("font-parameter"),
+        Some(Value::string("Hack-10")),
+        "the child keeps the parent's raw user font request"
+    );
+    assert_eq!(
+        child.known_parameter(FrameParam::Font),
+        Some(parent_font_name)
+    );
 }
 
 #[test]
