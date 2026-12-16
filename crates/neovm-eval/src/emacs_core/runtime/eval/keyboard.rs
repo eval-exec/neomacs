@@ -4051,9 +4051,7 @@ impl crate::emacs_core::eval::Context {
         let translated_event = Self::shift_translated_key_sequence_event(original_event)?;
         let mut rewritten = translated;
         rewritten[index] = translated_event;
-        self.command_loop
-            .keyboard
-            .rewrite_key_sequence_translation(rewritten);
+        self.rewrite_key_sequence_translation(rewritten);
         Some(KeySequenceShiftTranslation {
             index,
             original_event,
@@ -4088,9 +4086,7 @@ impl crate::emacs_core::eval::Context {
                     .translated_events()
                     .to_vec();
                 translated[shift_translation.index] = shift_translation.original_event;
-                self.command_loop
-                    .keyboard
-                    .rewrite_key_sequence_translation(translated);
+                self.rewrite_key_sequence_translation(translated);
             } else {
                 shift_translated = true;
             }
@@ -5354,10 +5350,84 @@ impl crate::emacs_core::eval::Context {
         if !continue_echo {
             self.clear_read_command_keys();
         }
+        // GNU `read_key_sequence_vs` resets `raw_keybuf_count` on every
+        // entry, independently of CONTINUE-ECHO retaining this_command_keys.
+        self.command_loop.clear_raw_command_keys();
+        self.key_reader_scopes
+            .begin_key_sequence_publication(&self.command_loop.keyboard.kboard.command_keys);
         // GNU reports a rejected menu purely as read_key_sequence's -1
         // return, so the state cannot outlive the read that produced it.
         self.command_loop.keyboard.kboard.last_read_menu_rejected = false;
         self.assign_by_id(LAST_NONMENU_EVENT.id(), Value::NIL);
+    }
+
+    /// Publish one fresh input event of the active key sequence.
+    ///
+    /// GNU `read_char`/`raw_keybuf` append to keyboard-wide publication while
+    /// the current invocation records its own published positions so a later
+    /// translation replay can restore the invoking consumption point without
+    /// touching plain publication.
+    fn push_key_sequence_input_event(&mut self, event: Value) {
+        self.command_loop
+            .keyboard
+            .push_key_sequence_input_event(event);
+        self.key_reader_scopes.record_published_command_key(event);
+    }
+
+    /// Rewrite the translated accumulator after a translation-map change.
+    ///
+    /// GNU's replay resets `this_command_key_count` to this invocation's
+    /// starting count and replays the translated `keybuf`. Publication
+    /// positions tracked by the scope frame preserve mouse-modifier-unstripped
+    /// prefixes while discarding nested-read publication only when a
+    /// translation actually rewrites the sequence.
+    fn rewrite_key_sequence_translation(&mut self, events: Vec<Value>) {
+        let old_translated = self
+            .command_loop
+            .keyboard
+            .kboard
+            .current_key_sequence
+            .translated_events()
+            .to_vec();
+        if events == old_translated {
+            return;
+        }
+        if let Some(published) = self
+            .key_reader_scopes
+            .rewrite_published_command_keys(&old_translated, &events)
+        {
+            self.command_loop.keyboard.kboard.command_keys = published;
+        } else {
+            let shared_prefix = old_translated
+                .iter()
+                .zip(events.iter())
+                .take_while(|(old, new)| old == new)
+                .count()
+                .min(self.command_loop.keyboard.kboard.command_keys.len());
+            self.command_loop
+                .keyboard
+                .kboard
+                .command_keys
+                .truncate(shared_prefix);
+            self.command_loop
+                .keyboard
+                .kboard
+                .command_keys
+                .extend_from_slice(&events[shared_prefix..]);
+        }
+        self.command_loop
+            .keyboard
+            .kboard
+            .current_key_sequence
+            .replace_translated_events(events);
+    }
+
+    /// Replace the keybuf after an undefined-mouse-event drop.
+    fn rewrite_key_sequence_events(&mut self, events: Vec<Value>) {
+        self.command_loop
+            .keyboard
+            .rewrite_key_sequence_events(events.clone());
+        self.key_reader_scopes.reset_published_command_keys(&events);
     }
 
     /// Run `body` with a key-reader scope active.
@@ -5596,9 +5666,7 @@ impl crate::emacs_core::eval::Context {
                 {
                     self.sync_current_buffer_to_selected_window();
                 }
-                self.command_loop
-                    .keyboard
-                    .push_key_sequence_input_event(emacs_event);
+                self.push_key_sequence_input_event(emacs_event);
 
                 // GNU `read_char` updates `last-input-event` for every accepted
                 // event before keymap lookup, including keyboard-macro events.
@@ -5638,9 +5706,7 @@ impl crate::emacs_core::eval::Context {
                 }
             };
             translated_events = input_decode_translation.translated_events;
-            self.command_loop
-                .keyboard
-                .rewrite_key_sequence_translation(translated_events.clone());
+            self.rewrite_key_sequence_translation(translated_events.clone());
 
             if self
                 .command_loop
@@ -5653,9 +5719,7 @@ impl crate::emacs_core::eval::Context {
                 && let Some(prefixed) =
                     Self::maybe_prefix_mouse_area(self, &translated_events, self.symbol_mode())
             {
-                self.command_loop
-                    .keyboard
-                    .rewrite_key_sequence_translation(prefixed.clone());
+                self.rewrite_key_sequence_translation(prefixed.clone());
                 translated_events = prefixed;
             }
 
@@ -5712,9 +5776,7 @@ impl crate::emacs_core::eval::Context {
                     function_key_translation.has_pending_translation_prefix;
                 command_binding_resolution
                     .invalidate_if_applied(function_key_translation.application);
-                self.command_loop
-                    .keyboard
-                    .rewrite_key_sequence_translation(translated_events.clone());
+                self.rewrite_key_sequence_translation(translated_events.clone());
             }
 
             let key_translation = match self.apply_translation_map_to_events(
@@ -5732,9 +5794,7 @@ impl crate::emacs_core::eval::Context {
             translated_events = key_translation.translated_events;
             has_pending_translation_prefix |= key_translation.has_pending_translation_prefix;
             command_binding_resolution.invalidate_if_applied(key_translation.application);
-            self.command_loop
-                .keyboard
-                .rewrite_key_sequence_translation(translated_events.clone());
+            self.rewrite_key_sequence_translation(translated_events.clone());
 
             // GNU `keyboard.c:11668-11673`: after keyremap / function-key-map
             // translation, `last_nonmenu_event = key` holds the TRANSLATED key
@@ -5873,9 +5933,7 @@ impl crate::emacs_core::eval::Context {
                                     .map(crate::emacs_core::print::print_value)
                                     .collect::<Vec<_>>()
                             );
-                            self.command_loop
-                                .keyboard
-                                .rewrite_key_sequence_events(retained_events);
+                            self.rewrite_key_sequence_events(retained_events);
                             shift_translation = None;
                             continue;
                         }
@@ -5974,6 +6032,10 @@ impl crate::emacs_core::eval::Context {
                 // command bound under the menu keymap.  Without it, the down
                 // event only selects the keymap and the following mouse-3
                 // release reads as an unbound key -- the M-CTXMENU report.
+                let menu_prompt_command_keys =
+                    self.command_loop.keyboard.kboard.command_keys.clone();
+                let menu_prompt_raw_command_keys =
+                    self.command_loop.keyboard.kboard.raw_command_keys.clone();
                 match self.read_char_x_menu_prompt(prefix_keymap)? {
                     // GNU: the user rejected the menu, so `read_char` returns
                     // Qt and `read_key_sequence` returns -1
@@ -5999,9 +6061,14 @@ impl crate::emacs_core::eval::Context {
                     // passes over the completed sequence without reading
                     // another event.
                     Some(selection) => {
-                        self.command_loop
-                            .keyboard
-                            .push_key_sequence_input_event(selection);
+                        // The popup's internal modal read publishes its
+                        // `menu-selection` input event. GNU returns the selected
+                        // key path instead, so restore the invoking publication
+                        // before publishing the selection event.
+                        self.command_loop.keyboard.kboard.command_keys = menu_prompt_command_keys;
+                        self.command_loop.keyboard.kboard.raw_command_keys =
+                            menu_prompt_raw_command_keys;
+                        self.push_key_sequence_input_event(selection);
                         self.record_input_event_history(selection);
                         self.assign_by_id(LAST_INPUT_EVENT.id(), selection);
                         menu_event_in_sequence = true;
@@ -10398,9 +10465,7 @@ mod key_reader_scope_tests {
 
         // The outer reader's next fresh event appends to the published keys
         // without overwriting them from its restored accumulator.
-        ctx.command_loop
-            .keyboard
-            .push_key_sequence_input_event(Value::fixnum(98));
+        ctx.push_key_sequence_input_event(Value::fixnum(98));
         assert_eq!(
             ctx.command_loop
                 .keyboard
@@ -10460,6 +10525,100 @@ mod key_reader_scope_tests {
         assert_eq!(
             ctx.command_loop.keyboard.kboard.key_echo_state,
             KeyEchoState::Inactive
+        );
+        assert!(ctx.key_reader_scopes.leave(outer_scope).is_none());
+    }
+
+    #[test]
+    fn translation_rewrite_restores_invocation_publication_after_nested_read() {
+        let mut ctx = crate::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+        let terminal_id = ctx.command_loop.keyboard.active_terminal_id();
+        let outer_scope = ctx
+            .key_reader_scopes
+            .enter(terminal_id, &mut ctx.command_loop.keyboard.kboard);
+        ctx.begin_key_sequence_read(false);
+        ctx.push_key_sequence_input_event(Value::fixnum(1));
+        ctx.push_key_sequence_input_event(Value::fixnum(2));
+        assert_eq!(
+            ctx.command_loop.keyboard.kboard.command_keys,
+            vec![Value::fixnum(1), Value::fixnum(2)]
+        );
+
+        // Translation callback's nested read clears and republishes the
+        // keyboard-wide keys, while the outer accumulator stays `[1, 2]`.
+        ctx.with_key_reader_scope(|inner| {
+            inner.begin_key_sequence_read(false);
+            inner.push_key_sequence_input_event(Value::fixnum(97));
+        });
+        assert_eq!(
+            ctx.command_loop.keyboard.kboard.command_keys,
+            vec![Value::fixnum(97)]
+        );
+        assert_eq!(
+            ctx.command_loop.keyboard.kboard.raw_command_keys,
+            vec![Value::fixnum(97)]
+        );
+
+        ctx.rewrite_key_sequence_translation(vec![Value::fixnum(1), Value::fixnum(99)]);
+        assert_eq!(
+            ctx.command_loop.keyboard.kboard.command_keys,
+            vec![Value::fixnum(1), Value::fixnum(99)]
+        );
+        // Translation replay does not rewrite GNU's raw_keybuf publication.
+        assert_eq!(
+            ctx.command_loop.keyboard.kboard.raw_command_keys,
+            vec![Value::fixnum(97)]
+        );
+        assert_eq!(
+            ctx.command_loop
+                .keyboard
+                .kboard
+                .current_key_sequence
+                .translated_events(),
+            &[Value::fixnum(1), Value::fixnum(99)]
+        );
+        assert!(ctx.key_reader_scopes.leave(outer_scope).is_none());
+    }
+
+    #[test]
+    fn translation_rewrite_preserves_unstripped_mouse_fallback_prefix() {
+        let mut ctx = crate::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+        let terminal_id = ctx.command_loop.keyboard.active_terminal_id();
+        let outer_scope = ctx
+            .key_reader_scopes
+            .enter(terminal_id, &mut ctx.command_loop.keyboard.kboard);
+        ctx.begin_key_sequence_read(false);
+        ctx.push_key_sequence_input_event(Value::fixnum(1));
+        ctx.push_key_sequence_input_event(Value::fixnum(5));
+        ctx.command_loop
+            .keyboard
+            .rewrite_key_sequence_mouse_fallback(vec![Value::fixnum(1), Value::fixnum(6)]);
+        ctx.rewrite_key_sequence_translation(vec![
+            Value::fixnum(1),
+            Value::fixnum(6),
+            Value::fixnum(7),
+        ]);
+        assert_eq!(
+            ctx.command_loop.keyboard.kboard.command_keys,
+            vec![Value::fixnum(1), Value::fixnum(5), Value::fixnum(7)]
+        );
+        assert!(ctx.key_reader_scopes.leave(outer_scope).is_none());
+    }
+
+    #[test]
+    fn translation_rewrite_keeps_continue_echo_baseline_prefix() {
+        let mut ctx = crate::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+        let terminal_id = ctx.command_loop.keyboard.active_terminal_id();
+        ctx.command_loop.keyboard.kboard.command_keys = vec![Value::fixnum(100)];
+        let outer_scope = ctx
+            .key_reader_scopes
+            .enter(terminal_id, &mut ctx.command_loop.keyboard.kboard);
+        ctx.begin_key_sequence_read(true);
+        ctx.push_key_sequence_input_event(Value::fixnum(1));
+        ctx.rewrite_key_sequence_translation(vec![Value::fixnum(2)]);
+        assert_eq!(
+            ctx.command_loop.keyboard.kboard.command_keys,
+            vec![Value::fixnum(100), Value::fixnum(2)]
         );
         assert!(ctx.key_reader_scopes.leave(outer_scope).is_none());
     }

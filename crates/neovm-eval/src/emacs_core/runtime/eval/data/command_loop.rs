@@ -332,10 +332,68 @@ enum KeyReaderFrameKind {
     Suspended(SuspendedKeyReader),
 }
 
+/// Publication positions owned by one `read_key_sequence` invocation.
+///
+/// Published command keys are keyboard-wide, but GNU's translation replay
+/// (`this_command_key_count = keys_start` followed by replaying `keybuf`)
+/// needs this invocation's own starting prefix and its published events
+/// separately from the mutable accumulator. Keeping this per frame lets a
+/// translation rewrite restore the invoking consumption point without
+/// rolling back the shared publication when no translation occurs.
+#[derive(Debug, Default)]
+struct KeySequencePublication {
+    /// Published command keys present when this invocation began reading.
+    baseline: Vec<Value>,
+    /// Command keys this invocation published for its accumulator positions,
+    /// retaining unstripped mouse fallback events where GNU keeps them.
+    published: Vec<Value>,
+}
+
+impl KeySequencePublication {
+    fn begin(&mut self, command_keys: &[Value]) {
+        self.baseline = command_keys.to_vec();
+        self.published.clear();
+    }
+
+    fn record(&mut self, event: Value) {
+        self.published.push(event);
+    }
+
+    fn rewrite_translation(&mut self, old_translated: &[Value], events: &[Value]) -> Vec<Value> {
+        // Preserve any prefix elements that diverged from `translated_events`
+        // only because of mouse modifier fallback (`double-down-mouse-1` ->
+        // `down-mouse-1`, GNU `src/keyboard.c:11546-11673`).
+        let shared_prefix = old_translated
+            .iter()
+            .zip(events.iter())
+            .take_while(|(old, new)| old == new)
+            .count()
+            .min(self.published.len());
+        self.published.truncate(shared_prefix);
+        self.published.extend_from_slice(&events[shared_prefix..]);
+        let mut published = Vec::with_capacity(self.baseline.len() + self.published.len());
+        published.extend_from_slice(&self.baseline);
+        published.extend_from_slice(&self.published);
+        published
+    }
+
+    fn reset(&mut self, events: &[Value]) {
+        self.baseline.clear();
+        self.published = events.to_vec();
+    }
+
+    fn trace_roots_with(&self, visit: &mut dyn FnMut(Value)) {
+        for event in self.baseline.iter().chain(&self.published) {
+            visit(*event);
+        }
+    }
+}
+
 #[derive(Debug)]
 struct KeyReaderFrame {
     token: KeyReaderScopeToken,
     kind: KeyReaderFrameKind,
+    publication: KeySequencePublication,
 }
 
 /// Stack of key-reader invocations, following GNU's per-invocation
@@ -362,8 +420,43 @@ impl KeyReaderScopeStack {
                 state: SuspendedKeyReaderState::take(keyboard),
             })
         };
-        self.frames.push(KeyReaderFrame { token, kind });
+        self.frames.push(KeyReaderFrame {
+            token,
+            kind,
+            publication: KeySequencePublication::default(),
+        });
         token
+    }
+
+    pub(crate) fn begin_key_sequence_publication(&mut self, command_keys: &[Value]) {
+        if let Some(frame) = self.frames.last_mut() {
+            frame.publication.begin(command_keys);
+        }
+    }
+
+    pub(crate) fn record_published_command_key(&mut self, event: Value) {
+        if let Some(frame) = self.frames.last_mut() {
+            frame.publication.record(event);
+        }
+    }
+
+    pub(crate) fn rewrite_published_command_keys(
+        &mut self,
+        old_translated: &[Value],
+        events: &[Value],
+    ) -> Option<Vec<Value>> {
+        let frame = self.frames.last_mut()?;
+        Some(
+            frame
+                .publication
+                .rewrite_translation(old_translated, events),
+        )
+    }
+
+    pub(crate) fn reset_published_command_keys(&mut self, events: &[Value]) {
+        if let Some(frame) = self.frames.last_mut() {
+            frame.publication.reset(events);
+        }
     }
 
     pub(crate) fn leave(&mut self, token: KeyReaderScopeToken) -> Option<SuspendedKeyReader> {
@@ -385,6 +478,7 @@ impl KeyReaderScopeStack {
 
     pub(crate) fn trace_roots_with(&self, visit: &mut dyn FnMut(Value)) {
         for frame in &self.frames {
+            frame.publication.trace_roots_with(visit);
             if let KeyReaderFrameKind::Suspended(suspended) = &frame.kind {
                 suspended.state.trace_roots_with(visit);
             }
@@ -819,6 +913,13 @@ impl KBoard {
 
     pub fn clear_read_command_keys(&mut self) {
         self.command_keys.clear();
+        self.raw_command_keys.clear();
+    }
+
+    /// Clear only GNU's `raw_keybuf` publication; `read_key_sequence_vs`
+    /// resets it at every reader entry even when CONTINUE-ECHO retains
+    /// `this_command_keys`.
+    pub fn clear_raw_command_keys(&mut self) {
         self.raw_command_keys.clear();
     }
 
@@ -1452,29 +1553,6 @@ impl KeyboardRuntime {
         self.kboard.raw_command_keys.push(event);
     }
 
-    pub(crate) fn rewrite_key_sequence_translation(&mut self, events: Vec<Value>) {
-        let old_translated = self.kboard.current_key_sequence.translated_events();
-        if events == old_translated {
-            return;
-        }
-        // Preserve any prefix elements that diverged from `translated_events`
-        // only because of mouse modifier fallback (`double-down-mouse-1` ->
-        // `down-mouse-1`, GNU `src/keyboard.c:11546-11673`).
-        let shared_prefix = old_translated
-            .iter()
-            .zip(events.iter())
-            .take_while(|(old, new)| old == new)
-            .count()
-            .min(self.kboard.command_keys.len());
-        self.kboard.command_keys.truncate(shared_prefix);
-        self.kboard
-            .command_keys
-            .extend_from_slice(&events[shared_prefix..]);
-        self.kboard
-            .current_key_sequence
-            .replace_translated_events(events);
-    }
-
     /// Replace only `keybuf` (`translated_events`) after mouse modifier
     /// reduction (`double`/`triple`/`drag` -> simpler click), keeping
     /// `command_keys` (`this-command-keys-vector` / `(interactive "e")`)
@@ -1512,6 +1590,10 @@ impl KeyboardRuntime {
     pub fn clear_read_command_keys(&mut self) {
         self.kboard.command_keys.clear();
         self.kboard.raw_command_keys.clear();
+    }
+
+    pub fn clear_raw_command_keys(&mut self) {
+        self.kboard.clear_raw_command_keys();
     }
 
     pub fn read_command_keys(&self) -> &[Value] {
@@ -1750,6 +1832,10 @@ impl CommandLoop {
 
     pub fn clear_read_command_keys(&mut self) {
         self.keyboard.clear_read_command_keys();
+    }
+
+    pub fn clear_raw_command_keys(&mut self) {
+        self.keyboard.clear_raw_command_keys();
     }
 
     pub fn read_command_keys(&self) -> &[Value] {
