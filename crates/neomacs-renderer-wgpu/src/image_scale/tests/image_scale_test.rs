@@ -451,6 +451,9 @@ fn the_weight_table_is_the_size_the_bound_promised() {
                 continue;
             }
             let bound = max_run(input, output);
+            if bound > MAX_TAPS {
+                continue;
+            }
             let axis = Axis::new(input, output).unwrap_or_else(|| {
                 panic!("{input} -> {output}: a table inside the limit ({bound})")
             });
@@ -492,11 +495,11 @@ fn a_reduction_too_deep_for_its_weight_table_is_declined() {
     let at = |width| {
         RasterTarget::new(
             ImageNativeExtent::new(width, 1),
-            ImageRasterExtent::new(4096, 1),
+            ImageRasterExtent::new(16_384, 1),
         )
     };
-    assert!(at(340_000).is_some(), "a table inside the limit is built");
-    assert!(at(360_000).is_none(), "a table past it is declined");
+    assert!(at(346_000).is_some(), "a table inside the limit is built");
+    assert!(at(350_000).is_none(), "a table past it is declined");
 }
 
 /// The rows a band hands over are the rows built since the caller's mark:
@@ -646,12 +649,12 @@ fn normalized_lanczos_runs_fit_the_i32_accumulator_bounds() {
             input.saturating_sub(2),
             input.saturating_sub(1),
         ] {
-            if output >= 1 && output <= input {
+            if output >= 1 && output <= input && max_run(input, output) <= MAX_TAPS {
                 pairs.push((input, output));
             }
         }
     }
-    pairs.extend([(10_000, 7), (10_000, 17), (4_096, 1_000), (5_000, 3)]);
+    pairs.extend([(10_000, 250), (4_096, 1_000), (5_000, 120), (1_000, 24)]);
     for (input, output) in pairs {
         let axis = Axis::new(input, output).expect("a supported axis");
         for o in 0..axis.output {
@@ -724,4 +727,14 @@ fn avx2_resample_and_accumulate_are_bit_identical_to_scalar() {
             row.len()
         );
     }
+}
+
+/// A run so deep that the 16-bit normalized weights can no longer carry the
+/// Lanczos shape is declined, rather than collapsing to a box average.
+#[test]
+fn a_reduction_too_deep_to_preserve_the_filter_weights_is_declined() {
+    assert!(
+        target((65_000, 1), (1, 1)).is_none(),
+        "a 65000:1 reduction would quantize every tap to the same weight"
+    );
 }

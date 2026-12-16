@@ -104,14 +104,19 @@ const MAX_AXIS: u32 = 1 << 31;
 
 /// Largest number of taps one output's filter may cover.
 ///
-/// A run is the kernel's window widened by the reduction and clamped to the
-/// source, so this is either a reduction deeper than about 11000:1 on one axis
-/// or a source wider than 65536 texels reduced to a single output. No picture
-/// is shown at either, and a source asking for one declines the target and
-/// takes the whole-image path — the same answer it got before banding existed.
-/// What the cap buys is a bound on the run a single row's arithmetic walks,
-/// which is the shape [`MAX_WEIGHT_SUM`] asserts something about.
-const MAX_TAPS: u64 = 1 << 16;
+/// Two bounds meet here. A run is the kernel's window widened by the reduction
+/// and clamped to the source, so a reduction deeper than about 42:1 exceeds it.
+/// The cap also keeps the normalized weights accurate: with at most `N` taps
+/// quantized to `WEIGHT_ONE`, each weight errs by at most half a unit and the
+/// run total is at least `WEIGHT_ONE - N / 2`, so the normalized weights move a
+/// weighted mean of samples in `[0, 255]` by at most
+/// `127.5 * N / (WEIGHT_ONE - N / 2)`. At `N = 256` that is under half a level
+/// per axis; past it, deep reductions round most taps to the same integer and
+/// the filter flattens toward a box average. A source asking for a deeper run
+/// declines the target and takes the whole-image path's float Lanczos3 resize.
+/// The cap also bounds the run a single row's arithmetic walks, which is the
+/// shape [`MAX_WEIGHT_SUM`] asserts something about.
+const MAX_TAPS: u64 = 256;
 
 /// Largest weight table one axis may hold, in entries.
 ///
@@ -178,6 +183,7 @@ const MAX_DIVIDEND: i64 = MAX_WEIGHTED_SUM + MAX_WEIGHT_SUM / 2;
 
 // The `i32` accumulators and the multiply-shift divisor both rely on these
 // bounds; keep them compile-time facts rather than comments.
+const _: () = assert!(511 * (MAX_TAPS as i64) < 2 * WEIGHT_ONE);
 const _: () = assert!(MAX_LINE_LEVEL >= 255);
 const _: () = assert!(MAX_WEIGHTED_SUM <= i32::MAX as i64);
 const _: () = assert!(MAX_DIVIDEND <= i32::MAX as i64);
@@ -631,9 +637,11 @@ impl RasterTarget {
     /// A target realizing `native` onto `raster`.
     ///
     /// `None` for an empty extent on either side, which is a source or a raster
-    /// with no pixels rather than a target that cannot be built, and for a
-    /// raster larger than the source on either axis — a target that would have
-    /// to invent pixels is not one this filter can be.
+    /// with no pixels rather than a target that cannot be built, for a raster
+    /// larger than the source on either axis — a target that would have to
+    /// invent pixels is not one this filter can be — and for a reduction whose
+    /// filter run [`Axis::new`] declines, where the caller keeps the float
+    /// Lanczos3 resize instead.
     pub(crate) fn new(native: ImageNativeExtent, raster: ImageRasterExtent) -> Option<Self> {
         let columns = Axis::new(native.width(), raster.width())?;
         let rows = Axis::new(native.height(), raster.height())?;

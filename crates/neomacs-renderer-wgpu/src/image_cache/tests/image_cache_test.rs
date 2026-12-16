@@ -3085,3 +3085,89 @@ fn emacs_mask_bytes_matches_gnu_cairo_a8_stride_policy() {
         84
     );
 }
+
+/// A reduction whose tap run is too long for the fixed-point weight table is
+/// realized by the float Lanczos3 path, so the filter's shape survives.
+#[test]
+fn a_whole_image_reduction_too_deep_for_fixed_point_weights_matches_float_lanczos() {
+    let (width, height) = (65_000_u32, 1_u32);
+    let mut rgba = vec![0_u8; width as usize * height as usize * 4];
+    for x in (width / 4)..(width * 3 / 4) {
+        let at = x as usize * 4;
+        rgba[at..at + 4].copy_from_slice(&[255, 0, 0, 255]);
+    }
+    let realized = NativePixels::raster(width, height, rgba.clone())
+        .realize_bitmap(
+            ImageSizeSpec::new(AxisSize::Exact(1), AxisSize::Exact(1)),
+            ImageRotation::None,
+            ImageRealization::default(),
+            ImageMaskPolicy::Preserve,
+        )
+        .expect("realized");
+    let source = image::RgbaImage::from_raw(width, height, rgba).expect("source");
+    let expected =
+        image::imageops::resize(&source, 1, 1, image::imageops::FilterType::Lanczos3).into_raw();
+    assert_eq!(
+        realized.rgba, expected,
+        "a deep reduction must use the float Lanczos3 resizer"
+    );
+    assert!(
+        realized.rgba[0] > 140,
+        "the red band's weight shape must survive: got {:?}",
+        realized.rgba
+    );
+}
+
+/// Within the tap cap, fixed-point reductions stay within one level of the
+/// float Lanczos3 resize they replaced, including high-contrast patterns.
+#[test]
+fn fixed_point_reductions_within_the_tap_cap_stay_within_one_level_of_float_lanczos() {
+    let cases = [
+        ((100_u32, 80_u32), (20_u32, 16_u32)),
+        ((500, 40), (12, 1)),
+        ((1_000, 2), (24, 1)),
+        ((255, 255), (6, 6)),
+    ];
+    for (native, raster) in cases {
+        let (width, height) = native;
+        let mut rgba = Vec::with_capacity(width as usize * height as usize * 4);
+        for y in 0..height {
+            for x in 0..width {
+                let pixel = match (x / 3 + y / 5) % 4 {
+                    0 => [0, 0, 0, 255],
+                    1 => [255, 255, 255, 255],
+                    2 => [255, 0, 0, 255],
+                    _ => [(x * 37 + y * 53) as u8, (x * 11 ^ y * 97) as u8, 128, 255],
+                };
+                rgba.extend_from_slice(&pixel);
+            }
+        }
+        let realized = NativePixels::raster(width, height, rgba.clone())
+            .realize_bitmap(
+                ImageSizeSpec::new(AxisSize::Exact(raster.0), AxisSize::Exact(raster.1)),
+                ImageRotation::None,
+                ImageRealization::default(),
+                ImageMaskPolicy::Preserve,
+            )
+            .expect("realized");
+        let source = image::RgbaImage::from_raw(width, height, rgba).expect("source");
+        let expected = image::imageops::resize(
+            &source,
+            raster.0,
+            raster.1,
+            image::imageops::FilterType::Lanczos3,
+        )
+        .into_raw();
+        let max_diff = realized
+            .rgba
+            .iter()
+            .zip(&expected)
+            .map(|(a, b)| a.abs_diff(*b))
+            .max()
+            .unwrap_or(0);
+        assert!(
+            max_diff <= 1,
+            "{native:?} -> {raster:?}: fixed point differs from float Lanczos3 by {max_diff}"
+        );
+    }
+}

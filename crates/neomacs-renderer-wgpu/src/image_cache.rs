@@ -411,8 +411,8 @@ impl NativePixels {
         let rgba = if geometry.raster() == ImageRasterExtent::new(native_width, native_height) {
             self.rgba
         } else if let Some(mut target) = RasterTarget::new(self.extent, geometry.raster()) {
-            // Every reduction — whole-image decodes as much as banded ones —
-            // goes through the same streaming fixed-point Lanczos3 target.
+            // Reductions whose filter runs the fixed-point target can hold go
+            // through the same streaming Lanczos3 target as banded decodes.
             // That removes the float intermediate and per-channel `roundf`
             // from the `image` crate path, and makes a banded preview and the
             // finished upload agree byte for byte instead of within a level.
@@ -422,9 +422,9 @@ impl NativePixels {
             }
             target.into_pixels()?
         } else {
-            // A raster larger than the source on either axis is magnification;
-            // the streaming target only reduces, so keep the interpolating
-            // whole-image path for that shape.
+            // Magnification, and reductions whose filter runs are too deep for
+            // the quantized weights to keep their shape (or too large for the
+            // weight table), keep the float Lanczos3 path.
             let source = image::RgbaImage::from_raw(native_width, native_height, self.rgba)?;
             image::imageops::resize(
                 &source,
