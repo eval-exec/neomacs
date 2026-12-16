@@ -434,6 +434,37 @@ owner take CLIPBOARD and read after focus returns."
             lines)))
   lines)
 
+(defun neomacs-clipboard-crlf-probe--custom-mime-available-p (_selection _type value)
+  "Availability predicate for the custom MIME target probe."
+  (equal value "neomacs-custom"))
+
+(defun neomacs-clipboard-crlf-probe--custom-mime-convert (_selection _type value)
+  "Convert VALUE to raw bytes for `application/x-neomacs-custom'."
+  (when (equal value "neomacs-custom")
+    (string-to-unibyte "custom-payload")))
+
+(defun neomacs-clipboard-crlf-probe--run-custom-mime-target (lines)
+  "Publish a custom MIME target and keep it available for an external reader."
+  (let ((ready (or (getenv "NEOMACS_CLIPBOARD_PUBLISH_READY")
+                   (error "NEOMACS_CLIPBOARD_PUBLISH_READY is unset")))
+        (go (or (getenv "NEOMACS_CLIPBOARD_PUBLISH_DONE")
+                (error "NEOMACS_CLIPBOARD_PUBLISH_DONE is unset"))))
+    (neomacs-clipboard-crlf-probe--wait-for-focus 15.0)
+    (let ((selection-converter-alist
+           (cons '(application/x-neomacs-custom
+                   neomacs-clipboard-crlf-probe--custom-mime-available-p
+                   . neomacs-clipboard-crlf-probe--custom-mime-convert)
+                 selection-converter-alist)))
+      (gui-set-selection 'CLIPBOARD "neomacs-custom")
+      (sit-for 0.5)
+      (let ((local (gui-get-selection 'CLIPBOARD
+                                      'application/x-neomacs-custom)))
+        (push (format "CLIPBOARD-951 CUSTOM-LOCAL %S" local) lines))
+      (with-temp-file ready
+        (insert "ready\n"))
+      (neomacs-clipboard-crlf-probe--wait-for-file go 25.0))
+    lines))
+
 (defun neomacs-clipboard-crlf-probe--run ()
   (let* ((out-file (or (getenv "NEOMACS_COMMIT_RESULT_FILE")
                        (error "NEOMACS_COMMIT_RESULT_FILE is unset")))
@@ -451,6 +482,8 @@ owner take CLIPBOARD and read after focus returns."
                  ((equal mode "review-primary-own-then-foreign")
                   (neomacs-clipboard-crlf-probe--run-own-then-foreign
                    lines 'PRIMARY "REVIEW-PRIMARY"))
+                 ((equal mode "custom-mime-target")
+                  (neomacs-clipboard-crlf-probe--run-custom-mime-target lines))
                  ((equal mode "review-rejected-then-foreign")
                   (neomacs-clipboard-crlf-probe--run-review-rejected-then-foreign lines))
                  ((equal mode "review-disown-unfocused")

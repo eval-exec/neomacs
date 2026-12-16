@@ -6709,8 +6709,10 @@ impl crate::emacs_core::eval::Context {
                         .builtin_var_value_by_name("ns-input-file")
                         .unwrap_or(Value::NIL);
                     let new_file = Value::cons(Value::string(path), Value::NIL);
-                    let files =
-                        crate::emacs_core::builtins::builtin_append_slice(self, &[pending, new_file])?;
+                    let files = crate::emacs_core::builtins::builtin_append_slice(
+                        self,
+                        &[pending, new_file],
+                    )?;
                     self.assign_by_id(intern("ns-input-file"), files);
                 }
                 let event = kind.to_emacs_event_value();

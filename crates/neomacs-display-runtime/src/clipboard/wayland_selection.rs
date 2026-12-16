@@ -58,36 +58,13 @@ impl WaylandSlot {
 #[derive(Clone, Debug)]
 pub(crate) struct LiveSelectionPayload {
     offer: Arc<RwLock<Arc<SelectionOfferData>>>,
-    /// Offers from replaced sources whose target sets differ from the live
-    /// one. The compositor may reject a same-serial replacement and keep the
-    /// previous source; its data requests still dispatch through this payload
-    /// and must find the entries that source advertised.
-    retained: Arc<RwLock<Vec<Arc<SelectionOfferData>>>>,
 }
 
 impl LiveSelectionPayload {
     pub(crate) fn new(offer: Arc<SelectionOfferData>) -> Self {
         Self {
             offer: Arc::new(RwLock::new(offer)),
-            retained: Arc::new(RwLock::new(Vec::new())),
         }
-    }
-
-    pub(crate) fn new_with_retained(
-        offer: Arc<SelectionOfferData>,
-        retained: Vec<Arc<SelectionOfferData>>,
-    ) -> Self {
-        Self {
-            offer: Arc::new(RwLock::new(offer)),
-            retained: Arc::new(RwLock::new(retained)),
-        }
-    }
-
-    pub(crate) fn retained(&self) -> Vec<Arc<SelectionOfferData>> {
-        self.retained
-            .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .clone()
     }
 
     /// Atomically replace the served offer for any subsequent external paste.
@@ -121,6 +98,18 @@ pub(crate) enum LiveOwnership<T> {
     Unobservable,
 }
 
+/// Settlement event for one outgoing source token.
+///
+/// This mirrors Winit's `SelectionEvent` without coupling the state machine
+/// to the Wayland backend type. Each token is settled once as `Accepted` or
+/// `Rejected`; a token accepted earlier can later be reported `Lost`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SlotEvent<T> {
+    Accepted(T),
+    Rejected(T),
+    Lost(T),
+}
+
 /// Action the caller must take on Winit's Wayland event loop for one store.
 #[derive(Debug)]
 pub(crate) enum StorePlan {
@@ -150,9 +139,9 @@ pub(crate) enum FlushPlan {
     },
 }
 
-#[derive(Debug, Default)]
-enum SelectionSlot<T> {
-    #[default]
+/// The compositor-visible source owned for one selection slot.
+#[derive(Debug)]
+enum SourceState<T> {
     Unowned,
     /// The user stored an offer while Wayland had no focused seat serial yet.
     /// No compositor source exists, but local reads serve the latest offer and
@@ -161,18 +150,51 @@ enum SelectionSlot<T> {
         offer: Arc<SelectionOfferData>,
         payload: LiveSelectionPayload,
     },
-    Clean {
+    Live {
         token: T,
         offer: Arc<SelectionOfferData>,
         payload: LiveSelectionPayload,
         last_announced_at: Instant,
     },
+    /// A first announcement has not received its settlement event yet.
+    Unconfirmed {
+        token: T,
+        offer: Arc<SelectionOfferData>,
+        payload: LiveSelectionPayload,
+        last_announced_at: Instant,
+    },
+    /// A replacement candidate was rejected while an earlier source may still
+    /// be live; the next store must announce a fresh source.
+    Rejected,
+    /// The compositor cancelled or removed this confirmed source.
+    Lost,
     Dirty {
         token: T,
         offer: Arc<SelectionOfferData>,
         payload: LiveSelectionPayload,
         flush_at: Instant,
     },
+}
+
+/// Local desired value plus the source state that currently serves it.
+///
+/// The local offer is GNU's `Vselection_alist` view: it remains the newest
+/// stored value even if the compositor rejected a replacement source. Source
+/// state tracks only the negotiated Wayland source and its token; settlement
+/// events from Winit reconcile the two without retaining old payloads.
+#[derive(Debug)]
+struct SelectionSlot<T> {
+    source: SourceState<T>,
+    local: Option<Arc<SelectionOfferData>>,
+}
+
+impl<T> Default for SelectionSlot<T> {
+    fn default() -> Self {
+        Self {
+            source: SourceState::Unowned,
+            local: None,
+        }
+    }
 }
 
 pub(crate) fn target_type_hint(target: &str) -> Option<winit::data_transfer::TypeHint> {
@@ -248,10 +270,26 @@ fn plaintext_utf8_servable(offer: &SelectionOfferData) -> bool {
     })
 }
 
-pub(crate) fn native_registration_hints(
+/// Exact target spellings registered for an outgoing Wayland source.
+///
+/// Every byte-bearing target is advertised under its own target spelling so
+/// custom MIME targets survive the transport unchanged. Text targets keep the
+/// canonical UTF-8 aliases Wayland peers expect whenever the offer can serve
+/// UTF-8 text; a non-UTF-8-only text offer advertises no text alias.
+pub(crate) fn native_registration_targets(
     offer: &SelectionOfferData,
-) -> Vec<winit::data_transfer::TypeHint> {
-    let mut hints = Vec::new();
+) -> Vec<neomacs_display_protocol::SelectionTarget> {
+    use neomacs_display_protocol::SelectionTarget;
+
+    let servable_text = plaintext_utf8_servable(offer);
+    let mut names: Vec<String> = Vec::new();
+    let mut push = |name: &str| {
+        if !names.iter().any(|existing| existing == name) {
+            names.push(name.to_owned());
+        }
+    };
+
+    let mut has_text_target = false;
     for entry in offer.entries() {
         if !matches!(
             entry.data(),
@@ -259,36 +297,42 @@ pub(crate) fn native_registration_hints(
         ) {
             continue;
         }
-        if let Some(hint) = target_type_hint(entry.advertised().as_str()) {
-            if hint == winit::data_transfer::TypeHint::Plaintext && !plaintext_utf8_servable(offer)
-            {
+        let target = entry.advertised().as_str();
+        if target_type_hint(target) == Some(winit::data_transfer::TypeHint::Plaintext) {
+            if !servable_text {
                 continue;
             }
-            if !hints.contains(&hint) {
-                hints.push(hint);
-            }
+            has_text_target = true;
         }
     }
-    hints
+    if has_text_target {
+        for alias in ["text/plain;charset=utf-8", "text/plain", "UTF8_STRING"] {
+            push(alias);
+        }
+    }
+    for entry in offer.entries() {
+        if !matches!(
+            entry.data(),
+            neomacs_display_protocol::SelectionData::Bytes(_)
+        ) {
+            continue;
+        }
+        let target = entry.advertised().as_str();
+        if target_type_hint(target) == Some(winit::data_transfer::TypeHint::Plaintext)
+            && !servable_text
+        {
+            continue;
+        }
+        push(target);
+    }
+    names
+        .into_iter()
+        .filter_map(|name| SelectionTarget::new(&name).ok())
+        .collect()
 }
 
 fn same_native_registration(left: &SelectionOfferData, right: &SelectionOfferData) -> bool {
-    let left = native_registration_hints(left);
-    let right = native_registration_hints(right);
-    left.len() == right.len() && left.iter().all(|hint| right.contains(hint))
-}
-
-fn replacement_payload(
-    offer: Arc<SelectionOfferData>,
-    previous_offer: &Arc<SelectionOfferData>,
-    previous_payload: &LiveSelectionPayload,
-) -> LiveSelectionPayload {
-    let mut retained = previous_payload.retained();
-    retained.retain(|entry| {
-        !same_native_registration(entry, previous_offer) && !same_native_registration(entry, &offer)
-    });
-    retained.push(Arc::clone(previous_offer));
-    LiveSelectionPayload::new_with_retained(offer, retained)
+    native_registration_targets(left) == native_registration_targets(right)
 }
 
 impl<T: Copy + Eq> SelectionSlot<T> {
@@ -298,15 +342,21 @@ impl<T: Copy + Eq> SelectionSlot<T> {
         ownership: LiveOwnership<T>,
         now: Instant,
     ) -> StorePlan {
+        self.local = Some(Arc::clone(&offer));
         let LiveOwnership::Owned(live_token) = ownership else {
-            // While unfocused/unobservable, a pending store cannot be
-            // announced yet; replace its offer so local reads and the retry
-            // when focus arrives serve the newest value.
-            if matches!(self, Self::Pending { .. }) {
-                let Self::Pending {
+            if matches!(self.source, SourceState::Pending { .. }) {
+                // A foreign owner supersedes the never-announced pending
+                // store; announce the new offer through a fresh payload.
+                if matches!(ownership, LiveOwnership::Foreign) {
+                    self.source = SourceState::Unowned;
+                    return StorePlan::AnnounceNow {
+                        payload: LiveSelectionPayload::new(offer),
+                    };
+                }
+                let SourceState::Pending {
                     offer: pending_offer,
                     payload,
-                } = self
+                } = &mut self.source
                 else {
                     unreachable!("checked Pending above");
                 };
@@ -317,8 +367,6 @@ impl<T: Copy + Eq> SelectionSlot<T> {
                 if matches!(ownership, LiveOwnership::Unobservable) {
                     return StorePlan::Deferred;
                 }
-                // A focused seat exists even though its ownership state is
-                // not our token yet; announce the latest pending snapshot now.
                 return StorePlan::AnnounceNow {
                     payload: payload.clone(),
                 };
@@ -327,15 +375,21 @@ impl<T: Copy + Eq> SelectionSlot<T> {
             // an in-place swap; try a fresh `set_selection` (which cleanly
             // yields `NoFocus` if unfocused).
             if matches!(ownership, LiveOwnership::NotOwned | LiveOwnership::Foreign) {
-                *self = Self::Unowned;
+                self.source = SourceState::Unowned;
             }
             return StorePlan::AnnounceNow {
                 payload: LiveSelectionPayload::new(offer),
             };
         };
 
-        match self {
-            Self::Clean {
+        match &mut self.source {
+            SourceState::Live {
+                token,
+                offer: current_offer,
+                payload,
+                last_announced_at,
+            }
+            | SourceState::Unconfirmed {
                 token,
                 offer: current_offer,
                 payload,
@@ -345,30 +399,19 @@ impl<T: Copy + Eq> SelectionSlot<T> {
                     return StorePlan::Unchanged;
                 }
                 if !same_native_registration(current_offer, &offer) {
-                    // A new high-level source is needed when the advertised
-                    // MIME/target set changes (the old wl_data_source keeps
-                    // its registered types). Retain previous entries for the
-                    // case the compositor rejects this replacement and keeps
-                    // serving the old source through the shared payload.
-                    return StorePlan::AnnounceNow {
-                        payload: replacement_payload(offer, current_offer, payload),
-                    };
-                }
-                if now.saturating_duration_since(*last_announced_at) >= REANNOUNCE_COALESCE_WINDOW {
-                    // Normal interactive copy outside a burst: announce
-                    // immediately so clipboard managers and XWayland see the
-                    // change with zero added latency.
                     return StorePlan::AnnounceNow {
                         payload: LiveSelectionPayload::new(offer),
                     };
                 }
-                // Burst update with the same target set: swap the live payload
-                // immediately and coalesce protocol re-announcement onto one
-                // trailing flush.
+                if now.saturating_duration_since(*last_announced_at) >= REANNOUNCE_COALESCE_WINDOW {
+                    return StorePlan::AnnounceNow {
+                        payload: LiveSelectionPayload::new(offer),
+                    };
+                }
                 payload.replace(Arc::clone(&offer));
                 let payload = payload.clone();
                 let token = *token;
-                *self = Self::Dirty {
+                self.source = SourceState::Dirty {
                     token,
                     offer,
                     payload,
@@ -376,7 +419,7 @@ impl<T: Copy + Eq> SelectionSlot<T> {
                 };
                 StorePlan::CoalescedInPlace
             }
-            Self::Dirty {
+            SourceState::Dirty {
                 token,
                 offer: current_offer,
                 payload,
@@ -385,7 +428,7 @@ impl<T: Copy + Eq> SelectionSlot<T> {
                 if *current_offer != offer {
                     if !same_native_registration(current_offer, &offer) {
                         return StorePlan::AnnounceNow {
-                            payload: replacement_payload(offer, current_offer, payload),
+                            payload: LiveSelectionPayload::new(offer),
                         };
                     }
                     payload.replace(Arc::clone(&offer));
@@ -410,122 +453,154 @@ impl<T: Copy + Eq> SelectionSlot<T> {
         payload: LiveSelectionPayload,
         now: Instant,
     ) {
-        *self = Self::Clean {
-            token,
-            offer,
-            payload,
-            last_announced_at: now,
+        let replaces_live_source = matches!(
+            self.source,
+            SourceState::Live { .. }
+                | SourceState::Unconfirmed { .. }
+                | SourceState::Dirty { .. }
+                | SourceState::Rejected
+        );
+        self.local = Some(Arc::clone(&offer));
+        self.source = if replaces_live_source {
+            SourceState::Live {
+                token,
+                offer,
+                payload,
+                last_announced_at: now,
+            }
+        } else {
+            SourceState::Unconfirmed {
+                token,
+                offer,
+                payload,
+                last_announced_at: now,
+            }
         };
     }
 
     fn defer_unfocused(&mut self, offer: Arc<SelectionOfferData>, payload: LiveSelectionPayload) {
-        *self = Self::Pending { offer, payload };
+        self.local = Some(Arc::clone(&offer));
+        self.source = SourceState::Pending { offer, payload };
     }
 
     fn clear(&mut self) {
-        *self = Self::Unowned;
+        self.source = SourceState::Unowned;
+        self.local = None;
     }
 
     fn local_offer(&mut self, ownership: LiveOwnership<T>) -> Option<Arc<SelectionOfferData>> {
-        if matches!(self, Self::Pending { .. }) {
-            return match ownership {
-                // Another client owns the selection now; the never-announced
-                // local offer must not shadow or later steal it.
-                LiveOwnership::Foreign => {
-                    *self = Self::Unowned;
-                    None
-                }
-                // With no observed foreign owner or without an observable
-                // seat, the pending local store remains the answer to local
-                // reads until its focused-seat announcement succeeds.
-                LiveOwnership::Owned(_) | LiveOwnership::NotOwned | LiveOwnership::Unobservable => {
-                    let Self::Pending { offer, .. } = self else {
-                        return None;
-                    };
-                    Some(Arc::clone(offer))
-                }
-            };
+        if matches!(ownership, LiveOwnership::Foreign) {
+            self.source = SourceState::Unowned;
+            self.local = None;
+            return None;
         }
-        match ownership {
-            LiveOwnership::Owned(_) => match self {
-                Self::Clean { offer, .. } | Self::Dirty { offer, .. } => Some(Arc::clone(offer)),
-                Self::Unowned | Self::Pending { .. } => None,
-            },
-            LiveOwnership::NotOwned | LiveOwnership::Foreign => {
-                *self = Self::Unowned;
-                None
-            }
-            LiveOwnership::Unobservable => match self {
-                Self::Clean { offer, .. } | Self::Dirty { offer, .. } => Some(Arc::clone(offer)),
-                Self::Unowned | Self::Pending { .. } => None,
-            },
+        if matches!(ownership, LiveOwnership::NotOwned)
+            && !matches!(self.source, SourceState::Pending { .. })
+        {
+            self.source = SourceState::Unowned;
+            self.local = None;
+            return None;
         }
+        self.local.clone()
     }
 
     fn flush_deadline(&self) -> Option<Instant> {
-        match self {
-            Self::Dirty { flush_at, .. } => Some(*flush_at),
-            Self::Unowned | Self::Pending { .. } | Self::Clean { .. } => None,
+        match &self.source {
+            SourceState::Dirty { flush_at, .. } => Some(*flush_at),
+            _ => None,
         }
     }
 
     fn prepare_pending_flush(&mut self, ownership: LiveOwnership<T>) -> FlushPlan {
-        match self {
-            Self::Pending { offer, payload } => match ownership {
-                LiveOwnership::Foreign => {
-                    *self = Self::Unowned;
-                    FlushPlan::None
+        let SourceState::Pending { offer, payload } = &self.source else {
+            return FlushPlan::None;
+        };
+        match ownership {
+            LiveOwnership::Foreign => {
+                self.source = SourceState::Unowned;
+                self.local = None;
+                FlushPlan::None
+            }
+            LiveOwnership::Owned(_) | LiveOwnership::NotOwned | LiveOwnership::Unobservable => {
+                FlushPlan::Announce {
+                    offer: Arc::clone(offer),
+                    payload: payload.clone(),
                 }
-                LiveOwnership::Owned(_) | LiveOwnership::NotOwned | LiveOwnership::Unobservable => {
-                    FlushPlan::Announce {
-                        offer: Arc::clone(offer),
-                        payload: payload.clone(),
-                    }
-                }
-            },
-            Self::Unowned | Self::Clean { .. } | Self::Dirty { .. } => FlushPlan::None,
+            }
         }
     }
 
     fn has_pending(&self) -> bool {
-        matches!(self, Self::Pending { .. })
+        matches!(self.source, SourceState::Pending { .. })
     }
 
     fn has_local_offer(&self) -> bool {
-        matches!(
-            self,
-            Self::Pending { .. } | Self::Clean { .. } | Self::Dirty { .. }
-        )
+        self.local.is_some()
+    }
+
+    /// Take the local offer when compositor ownership proves another client
+    /// owns the selection or our confirmed source vanished. A pending store
+    /// never reached the compositor, so `NotOwned` is its normal state; a
+    /// foreign owner still supersedes it.
+    fn take_lost_offer(&mut self, ownership: LiveOwnership<T>) -> Option<Arc<SelectionOfferData>> {
+        let lost = match ownership {
+            LiveOwnership::Foreign => match &self.source {
+                SourceState::Pending { .. }
+                | SourceState::Live { .. }
+                | SourceState::Unconfirmed { .. }
+                | SourceState::Dirty { .. }
+                | SourceState::Rejected
+                | SourceState::Lost => self.local.clone(),
+                SourceState::Unowned => None,
+            },
+            LiveOwnership::NotOwned => match &self.source {
+                SourceState::Live { .. }
+                | SourceState::Dirty { .. }
+                | SourceState::Rejected
+                | SourceState::Lost => self.local.clone(),
+                SourceState::Pending { .. }
+                | SourceState::Unconfirmed { .. }
+                | SourceState::Unowned => None,
+            },
+            LiveOwnership::Owned(_) | LiveOwnership::Unobservable => None,
+        };
+        if lost.is_some() {
+            self.source = SourceState::Unowned;
+            self.local = None;
+        }
+        lost
     }
 
     fn prepare_flush(&mut self, ownership: LiveOwnership<T>, now: Instant) -> FlushPlan {
-        let Self::Dirty {
+        let SourceState::Dirty {
             token,
             offer,
             payload,
             flush_at,
-        } = self
+        } = &self.source
         else {
             return FlushPlan::None;
         };
         if now < *flush_at {
             return FlushPlan::None;
         }
+        let token = *token;
+        let offer = Arc::clone(offer);
+        let payload = payload.clone();
         match ownership {
-            LiveOwnership::Owned(live_token) if live_token == *token => {
-                let offer = Arc::clone(offer);
-                let payload = LiveSelectionPayload::new(Arc::clone(&offer));
-                FlushPlan::Announce { offer, payload }
+            LiveOwnership::Owned(live_token) if live_token == token => {
+                let announce_payload = LiveSelectionPayload::new(Arc::clone(&offer));
+                FlushPlan::Announce {
+                    offer,
+                    payload: announce_payload,
+                }
             }
             LiveOwnership::Unobservable => {
                 // Focus left before the trailing flush fired. The live payload
                 // already serves the offer to pasting clients while unfocused;
-                // move to `Clean` so `about_to_wait` does not spin waiting for
+                // move to `Live` so `about_to_wait` does not spin waiting for
                 // focus to return.
-                let token = *token;
-                let offer = Arc::clone(offer);
-                let payload = payload.clone();
-                *self = Self::Clean {
+                self.source = SourceState::Live {
                     token,
                     offer,
                     payload,
@@ -536,29 +611,93 @@ impl<T: Copy + Eq> SelectionSlot<T> {
             LiveOwnership::Owned(_) | LiveOwnership::NotOwned | LiveOwnership::Foreign => {
                 // Ownership changed or a foreign client took over before the
                 // trailing flush fired; never steal the selection back.
-                *self = Self::Unowned;
+                self.source = SourceState::Unowned;
+                self.local = None;
                 FlushPlan::None
             }
         }
     }
 
     fn settle_unfocused_flush(&mut self, now: Instant) {
-        if let Self::Dirty {
+        let SourceState::Dirty {
             token,
             offer,
             payload,
             ..
-        } = self
-        {
-            let token = *token;
-            let offer = Arc::clone(offer);
-            let payload = payload.clone();
-            *self = Self::Clean {
-                token,
-                offer,
-                payload,
-                last_announced_at: now,
-            };
+        } = &self.source
+        else {
+            return;
+        };
+        let token = *token;
+        let offer = Arc::clone(offer);
+        let payload = payload.clone();
+        self.source = SourceState::Live {
+            token,
+            offer,
+            payload,
+            last_announced_at: now,
+        };
+    }
+
+    fn process_event(&mut self, event: SlotEvent<T>) {
+        match event {
+            SlotEvent::Accepted(token) => {
+                let matches_unconfirmed = matches!(
+                    &self.source,
+                    SourceState::Unconfirmed { token: current, .. } if *current == token
+                );
+                if matches_unconfirmed {
+                    let SourceState::Unconfirmed {
+                        token,
+                        offer,
+                        payload,
+                        last_announced_at,
+                    } = std::mem::replace(&mut self.source, SourceState::Unowned)
+                    else {
+                        unreachable!("checked Unconfirmed above");
+                    };
+                    self.source = SourceState::Live {
+                        token,
+                        offer,
+                        payload,
+                        last_announced_at,
+                    };
+                }
+            }
+            SlotEvent::Rejected(token) => {
+                let replaces_previous = matches!(
+                    &self.source,
+                    SourceState::Live { token: current, .. }
+                        | SourceState::Dirty { token: current, .. }
+                        if *current == token
+                );
+                let rejected_initial = matches!(
+                    &self.source,
+                    SourceState::Unconfirmed { token: current, .. } if *current == token
+                );
+                if replaces_previous {
+                    // The compositor kept an earlier source (or none). Keep
+                    // the local desired offer and detach source state so the
+                    // next store announces a fresh source.
+                    self.source = SourceState::Rejected;
+                } else if rejected_initial {
+                    self.source = SourceState::Unowned;
+                }
+            }
+            SlotEvent::Lost(token) => {
+                let matches_current = matches!(
+                    &self.source,
+                    SourceState::Live { token: current, .. }
+                        | SourceState::Unconfirmed { token: current, .. }
+                        | SourceState::Dirty { token: current, .. }
+                        if *current == token
+                );
+                if matches_current
+                    || matches!(self.source, SourceState::Rejected | SourceState::Lost)
+                {
+                    self.source = SourceState::Lost;
+                }
+            }
         }
     }
 }
@@ -574,8 +713,8 @@ pub(crate) struct WaylandSelectionState<T> {
 impl<T> Default for WaylandSelectionState<T> {
     fn default() -> Self {
         Self {
-            clipboard: SelectionSlot::Unowned,
-            primary: SelectionSlot::Unowned,
+            clipboard: SelectionSlot::default(),
+            primary: SelectionSlot::default(),
         }
     }
 }
@@ -653,6 +792,20 @@ impl<T: Copy + Eq> WaylandSelectionState<T> {
         ownership: LiveOwnership<T>,
     ) -> Option<Arc<SelectionOfferData>> {
         self.slot_mut(selection).local_offer(ownership)
+    }
+
+    pub(crate) fn process_event(&mut self, selection: WaylandSlot, event: SlotEvent<T>) {
+        self.slot_mut(selection).process_event(event);
+    }
+
+    /// Return the offer that just lost compositor ownership, clearing the
+    /// slot so the loss is reported once.
+    pub(crate) fn take_lost_offer(
+        &mut self,
+        selection: WaylandSlot,
+        ownership: LiveOwnership<T>,
+    ) -> Option<Arc<SelectionOfferData>> {
+        self.slot_mut(selection).take_lost_offer(ownership)
     }
 
     pub(crate) fn next_flush_deadline(&self) -> Option<Instant> {
@@ -1219,67 +1372,178 @@ mod tests {
     }
 
     #[test]
-    fn retained_offer_history_is_deduplicated_by_native_registration() {
+    fn native_registration_targets_keep_exact_custom_targets_and_text_aliases() {
         use neomacs_display_protocol::{
             SelectionBytes, SelectionData, SelectionOfferEntry, SelectionTarget,
         };
+
+        let text = SelectionOfferData::text("hello").expect("text offer");
+        let names: Vec<String> = native_registration_targets(&text)
+            .into_iter()
+            .map(|target| target.as_str().to_owned())
+            .collect();
+        assert_eq!(
+            names,
+            vec![
+                "text/plain;charset=utf-8",
+                "text/plain",
+                "UTF8_STRING",
+                "STRING",
+                "TEXT",
+            ]
+        );
+
+        let custom = SelectionOfferData::new(vec![SelectionOfferEntry::new(
+            SelectionTarget::new("application/x-neomacs-custom").unwrap(),
+            None,
+            SelectionData::Bytes(SelectionBytes::new(&b"custom"[..])),
+        )])
+        .unwrap();
+        let names: Vec<String> = native_registration_targets(&custom)
+            .into_iter()
+            .map(|target| target.as_str().to_owned())
+            .collect();
+        assert_eq!(names, vec!["application/x-neomacs-custom"]);
+
+        // Non-UTF-8 text without decoded producer text must not advertise a
+        // UTF-8-capable text family.
+        let latin1 = SelectionOfferData::new(vec![SelectionOfferEntry::new(
+            SelectionTarget::new("STRING").unwrap(),
+            None,
+            SelectionData::Bytes(SelectionBytes::new(&[0xe9][..])),
+        )])
+        .unwrap();
+        assert!(native_registration_targets(&latin1).is_empty());
+
+        // Decoded producer text makes the UTF-8 family servable, including
+        // the canonical aliases alongside the exact target spelling.
+        let decoded = SelectionOfferData::new_with_decoded_text(
+            vec![SelectionOfferEntry::new(
+                SelectionTarget::new("STRING").unwrap(),
+                None,
+                SelectionData::Bytes(SelectionBytes::new(&[0xe9][..])),
+            )],
+            Some("\u{e9}".to_owned()),
+        )
+        .unwrap();
+        let names: Vec<String> = native_registration_targets(&decoded)
+            .into_iter()
+            .map(|target| target.as_str().to_owned())
+            .collect();
+        assert!(names.starts_with(&[
+            "text/plain;charset=utf-8".to_owned(),
+            "text/plain".to_owned(),
+            "UTF8_STRING".to_owned(),
+        ]));
+        assert!(names.contains(&"STRING".to_owned()));
+    }
+
+    #[test]
+    fn rejected_replacement_detaches_source_and_keeps_local_offer() {
         let mut state = WaylandSelectionState::<u64>::default();
         let t0 = Instant::now();
-        let png = Arc::new(
-            SelectionOfferData::new(vec![SelectionOfferEntry::new(
-                SelectionTarget::new("image/png").unwrap(),
-                None,
-                SelectionData::Bytes(SelectionBytes::new(&b"png"[..])),
-            )])
-            .unwrap(),
-        );
-        let jpeg = Arc::new(
-            SelectionOfferData::new(vec![SelectionOfferEntry::new(
-                SelectionTarget::new("image/jpeg").unwrap(),
-                None,
-                SelectionData::Bytes(SelectionBytes::new(&b"jpg"[..])),
-            )])
-            .unwrap(),
-        );
-        let mut payload = match state.prepare_store(
+        let initial = offer("old");
+        let payload = match state.prepare_store(
             WaylandSlot::Clipboard,
-            png.clone(),
+            initial.clone(),
             LiveOwnership::NotOwned,
             t0,
         ) {
             StorePlan::AnnounceNow { payload } => payload,
             other => panic!("expected AnnounceNow, got {other:?}"),
         };
-        state.commit_announced(WaylandSlot::Clipboard, 1, png.clone(), payload, t0);
-        let mut token = 1;
-        for step in 1..=32u64 {
-            token += 1;
-            let next = if step % 2 == 0 {
-                png.clone()
-            } else {
-                jpeg.clone()
-            };
-            payload = match state.prepare_store(
+        state.commit_announced(WaylandSlot::Clipboard, 1, initial, payload, t0);
+
+        let png = Arc::new(
+            SelectionOfferData::new(vec![neomacs_display_protocol::SelectionOfferEntry::new(
+                neomacs_display_protocol::SelectionTarget::new("image/png").unwrap(),
+                None,
+                neomacs_display_protocol::SelectionData::Bytes(
+                    neomacs_display_protocol::SelectionBytes::new(&b"\x89PNG"[..]),
+                ),
+            )])
+            .unwrap(),
+        );
+        let payload = match state.prepare_store(
+            WaylandSlot::Clipboard,
+            png.clone(),
+            LiveOwnership::Owned(1),
+            t0 + Duration::from_millis(1),
+        ) {
+            StorePlan::AnnounceNow { payload } => payload,
+            other => panic!("expected AnnounceNow, got {other:?}"),
+        };
+        state.commit_announced(
+            WaylandSlot::Clipboard,
+            2,
+            png.clone(),
+            payload,
+            t0 + Duration::from_millis(1),
+        );
+        state.process_event(WaylandSlot::Clipboard, SlotEvent::Rejected(2));
+
+        // The compositor kept source 1; source state is detached while local
+        // reads keep the newest desired value.
+        assert_eq!(
+            state
+                .local_offer(WaylandSlot::Clipboard, LiveOwnership::Owned(1))
+                .map(|offer| offer.entries().to_vec()),
+            Some(png.entries().to_vec()),
+        );
+        assert!(matches!(
+            state.prepare_store(
                 WaylandSlot::Clipboard,
-                next.clone(),
-                LiveOwnership::Owned(token - 1),
-                t0 + Duration::from_millis(step),
-            ) {
-                StorePlan::AnnounceNow { payload } => payload,
-                other => panic!("target set change must announce, got {other:?}"),
-            };
-            assert!(
-                payload.retained().len() <= 1,
-                "retained history must deduplicate by registration"
-            );
-            state.commit_announced(
+                png.clone(),
+                LiveOwnership::Owned(1),
+                t0 + Duration::from_millis(2),
+            ),
+            StorePlan::AnnounceNow { .. }
+        ));
+    }
+
+    #[test]
+    fn settlement_events_are_scoped_to_matching_token_and_lost_foreign_clears_local() {
+        let mut state = WaylandSelectionState::<u64>::default();
+        let t0 = Instant::now();
+        let initial = offer("keep");
+        let payload = match state.prepare_store(
+            WaylandSlot::Clipboard,
+            initial.clone(),
+            LiveOwnership::NotOwned,
+            t0,
+        ) {
+            StorePlan::AnnounceNow { payload } => payload,
+            other => panic!("expected AnnounceNow, got {other:?}"),
+        };
+        state.commit_announced(WaylandSlot::Clipboard, 1, initial.clone(), payload, t0);
+
+        state.process_event(WaylandSlot::Clipboard, SlotEvent::Accepted(1));
+        state.process_event(WaylandSlot::Clipboard, SlotEvent::Rejected(9));
+        assert!(matches!(
+            state.prepare_store(
                 WaylandSlot::Clipboard,
-                token,
-                next,
-                payload.clone(),
-                t0 + Duration::from_millis(step),
-            );
-        }
+                initial.clone(),
+                LiveOwnership::Owned(1),
+                t0 + Duration::from_millis(1),
+            ),
+            StorePlan::Unchanged
+        ));
+
+        state.process_event(WaylandSlot::Clipboard, SlotEvent::Lost(1));
+        assert!(matches!(
+            state.prepare_store(
+                WaylandSlot::Clipboard,
+                initial,
+                LiveOwnership::Owned(1),
+                t0 + Duration::from_millis(2),
+            ),
+            StorePlan::AnnounceNow { .. }
+        ));
+        assert!(matches!(
+            state.local_offer(WaylandSlot::Clipboard, LiveOwnership::Foreign),
+            None
+        ));
+        assert!(!state.has_local_offer(WaylandSlot::Clipboard));
     }
 
     #[test]
@@ -1324,6 +1588,97 @@ mod tests {
             ),
             StorePlan::AnnounceNow { .. }
         ));
+    }
+
+    #[test]
+    fn lost_offer_is_reported_once_on_foreign_takeover_or_vanished_source() {
+        let t0 = Instant::now();
+        let mut state = WaylandSelectionState::<u64>::default();
+        let payload = match state.prepare_store(
+            WaylandSlot::Clipboard,
+            offer("owned"),
+            LiveOwnership::NotOwned,
+            t0,
+        ) {
+            StorePlan::AnnounceNow { payload } => payload,
+            other => panic!("expected AnnounceNow, got {other:?}"),
+        };
+        state.commit_announced(WaylandSlot::Clipboard, 1, offer("owned"), payload, t0);
+        assert!(
+            state
+                .take_lost_offer(WaylandSlot::Clipboard, LiveOwnership::Unobservable)
+                .is_none(),
+            "unfocused ownership is unknown, not lost"
+        );
+        assert!(
+            state
+                .take_lost_offer(WaylandSlot::Clipboard, LiveOwnership::Foreign)
+                .is_some()
+        );
+        assert!(
+            state
+                .take_lost_offer(WaylandSlot::Clipboard, LiveOwnership::Foreign)
+                .is_none(),
+            "loss must be reported once"
+        );
+        assert!(!state.has_local_offer(WaylandSlot::Clipboard));
+
+        let pending_payload = match state.prepare_store(
+            WaylandSlot::Primary,
+            offer("pending"),
+            LiveOwnership::NotOwned,
+            t0,
+        ) {
+            StorePlan::AnnounceNow { payload } => payload,
+            other => panic!("expected AnnounceNow, got {other:?}"),
+        };
+        state.defer_unfocused(WaylandSlot::Primary, offer("pending"), pending_payload);
+        assert!(
+            state
+                .take_lost_offer(WaylandSlot::Primary, LiveOwnership::NotOwned)
+                .is_none(),
+            "an unannounced pending store does not lose compositor ownership"
+        );
+        assert!(
+            state
+                .take_lost_offer(WaylandSlot::Primary, LiveOwnership::Foreign)
+                .is_some(),
+            "a foreign owner supersedes a pending store"
+        );
+    }
+
+    #[test]
+    fn pending_store_superseded_by_foreign_owner_announces_new_offer() {
+        let mut state = WaylandSelectionState::<u64>::default();
+        let t0 = Instant::now();
+        let old = offer("old");
+        let payload = match state.prepare_store(
+            WaylandSlot::Primary,
+            old.clone(),
+            LiveOwnership::Unobservable,
+            t0,
+        ) {
+            StorePlan::AnnounceNow { payload } => payload,
+            other => panic!("expected AnnounceNow, got {other:?}"),
+        };
+        state.defer_unfocused(WaylandSlot::Primary, old, payload);
+
+        let new = offer("new");
+        let payload = match state.prepare_store(
+            WaylandSlot::Primary,
+            new,
+            LiveOwnership::Foreign,
+            t0 + Duration::from_millis(1),
+        ) {
+            StorePlan::AnnounceNow { payload } => payload,
+            other => panic!("expected fresh AnnounceNow, got {other:?}"),
+        };
+        assert_eq!(payload.snapshot().text_payload().as_deref(), Some("new"));
+        assert!(matches!(
+            state.prepare_pending_flush(WaylandSlot::Primary, LiveOwnership::NotOwned),
+            FlushPlan::None
+        ));
+        assert!(!state.has_pending(WaylandSlot::Primary));
     }
 
     #[test]

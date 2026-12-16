@@ -569,13 +569,16 @@ strip = "none"
 # override-redirect windows placed by `WindowPositioner` in the workarea
 # under the anchor, with a pointer and keyboard grab while a menu is open.
 # A selection that latches a seat's echo behavior never drains the sibling
-# selection's undecided sources before their own echo is dispatched.
+# selection's undecided sources before their own echo is dispatched. Outgoing
+# sources keep per-source payloads, advertise exact MIME spellings through
+# `MimeType::new`, and report `Accepted`/`Rejected`/`Lost` settlement events via
+# `ActiveEventLoopExtWayland::take_selection_events`.
 # Windows retains opt-in precision touchpad panning and named Ctrl+Alt command
 # chords. Native input events keep their backend timestamps. AppKit wakes the
 # run loop after queuing a closure and queries borderless maximize state
 # without changing the style mask. Android preserves named keys, modifier
 # changes, and IME context transitions.
-winit = { git = "https://github.com/neomacs-deps/winit", rev = "7ae38aed2e0b21fe4d04f653dbf3fac0f519dae4" }
+winit = { git = "https://github.com/neomacs-deps/winit", rev = "7ba8dcf0473d07be39cec42690cbc86dd07be391" }
 # `neomacs` branch (based on the 0.12.0 release, 1bddc226).
 # hide() pins the decoration buffer scale to 1 before detaching, so Weston does
 # not reject the coalesced state with wl_surface invalid_size at scale 2 (decorated fullscreen).

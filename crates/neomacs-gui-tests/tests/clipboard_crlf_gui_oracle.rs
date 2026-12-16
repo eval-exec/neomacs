@@ -990,6 +990,14 @@ fn read_pipe_to_end(reader: &mut std::io::PipeReader, label: &str) -> Vec<u8> {
 }
 
 fn wayland_read_external_clipboard(socket: &Path, protocol: DataControlProtocol) -> Vec<u8> {
+    wayland_read_external_clipboard_mime(socket, protocol, None)
+}
+
+fn wayland_read_external_clipboard_mime(
+    socket: &Path,
+    protocol: DataControlProtocol,
+    required_mime: Option<&str>,
+) -> Vec<u8> {
     let conn = Connection::from_socket(UnixStream::connect(socket).unwrap()).unwrap();
     let (globals, mut queue): (_, EventQueue<WlExternalState>) =
         registry_queue_init(&conn).unwrap();
@@ -1024,10 +1032,19 @@ fn wayland_read_external_clipboard(socket: &Path, protocol: DataControlProtocol)
                 .data::<WlOfferMimes>()
                 .map(|m| m.0.lock().unwrap().clone())
                 .unwrap_or_default();
-            let chosen = ["text/plain;charset=utf-8", "UTF8_STRING", "text/plain"]
-                .into_iter()
-                .find(|m| mimes.iter().any(|offered| offered == m))
-                .unwrap_or_else(|| panic!("no text MIME in Neomacs Wayland offer: {mimes:?}"));
+            let chosen = match required_mime {
+                Some(required) => {
+                    assert!(
+                        mimes.iter().any(|offered| offered == required),
+                        "Neomacs Wayland offer does not advertise {required:?}: {mimes:?}"
+                    );
+                    required
+                }
+                None => ["text/plain;charset=utf-8", "UTF8_STRING", "text/plain"]
+                    .into_iter()
+                    .find(|m| mimes.iter().any(|offered| offered == m))
+                    .unwrap_or_else(|| panic!("no text MIME in Neomacs Wayland offer: {mimes:?}")),
+            };
             let (mut reader, writer) = std::io::pipe().unwrap();
             offer.receive(chosen.to_owned(), writer.as_fd());
             drop(writer);
@@ -1054,10 +1071,19 @@ fn wayland_read_external_clipboard(socket: &Path, protocol: DataControlProtocol)
                 .data::<WlOfferMimes>()
                 .map(|m| m.0.lock().unwrap().clone())
                 .unwrap_or_default();
-            let chosen = ["text/plain;charset=utf-8", "UTF8_STRING", "text/plain"]
-                .into_iter()
-                .find(|m| mimes.iter().any(|offered| offered == m))
-                .unwrap_or_else(|| panic!("no text MIME in Neomacs Wayland offer: {mimes:?}"));
+            let chosen = match required_mime {
+                Some(required) => {
+                    assert!(
+                        mimes.iter().any(|offered| offered == required),
+                        "Neomacs Wayland offer does not advertise {required:?}: {mimes:?}"
+                    );
+                    required
+                }
+                None => ["text/plain;charset=utf-8", "UTF8_STRING", "text/plain"]
+                    .into_iter()
+                    .find(|m| mimes.iter().any(|offered| offered == m))
+                    .unwrap_or_else(|| panic!("no text MIME in Neomacs Wayland offer: {mimes:?}")),
+            };
             let (mut reader, writer) = std::io::pipe().unwrap();
             offer.receive(chosen.to_owned(), writer.as_fd());
             drop(writer);
@@ -2014,6 +2040,62 @@ fn clipboard_weston_focused_offer_reads_external_selection_changes() {
         find_record(&records, "CLIPBOARD-951 WESTON-READ-2 "),
         want_2,
         "Neomacs must read the replaced external Weston selection via Winit's focused offer: {records:#?}"
+    );
+}
+
+/// Exact custom MIME targets are advertised under their own spelling and
+/// served verbatim over a live Wayland compositor.
+#[test]
+fn clipboard_sway_advertises_and_serves_exact_custom_mime_target() {
+    const CUSTOM_MIME: &str = "application/x-neomacs-custom";
+    const CUSTOM_PAYLOAD: &[u8] = b"custom-payload";
+
+    let root = neomacs_infra::workspace_root();
+    let artifacts = neomacs_test_env::TestScratchDir::bounded("gui-clip-custom-sway")
+        .expect("create owned short-path GUI scratch");
+    let (sway, socket, _keyboard) = start_own_takeover_sway(&artifacts);
+
+    let neo_scratch = neomacs_test_env::TestScratchDir::new("gui-clip-custom-sway-probe")
+        .expect("create owned GUI scratch");
+    fs::create_dir_all(&neo_scratch).unwrap();
+    let ready = neo_scratch.join("custom.ready");
+    let go = neo_scratch.join("custom.go");
+    let (ready_t, go_t, socket_t) = (ready.clone(), go.clone(), socket.clone());
+    let reader = thread::spawn(move || {
+        wait_for_file(&ready_t, "waiting for Neomacs custom MIME selection");
+        let bytes = wayland_read_external_clipboard_mime(
+            &socket_t,
+            DataControlProtocol::Auto,
+            Some(CUSTOM_MIME),
+        );
+        fs::write(&go_t, b"done\n").expect("signal custom MIME read done");
+        bytes
+    });
+
+    let records = run_probe(
+        &root,
+        &neo_scratch,
+        GuiBackend::LinuxWayland,
+        sway.env(),
+        neo_binary(&root),
+        &ProbeEnv {
+            mode: "custom-mime-target",
+            probe_file: None,
+            expect_external_read: false,
+            publish_ready: Some(&ready),
+            publish_done: Some(&go),
+        },
+    );
+    let bytes = reader.join().expect("custom MIME reader thread");
+
+    assert_eq!(
+        bytes, CUSTOM_PAYLOAD,
+        "external Wayland client must receive bytes from the exact custom MIME target"
+    );
+    assert_eq!(
+        find_record(&records, "CLIPBOARD-951 CUSTOM-LOCAL "),
+        "CLIPBOARD-951 CUSTOM-LOCAL \"custom-payload\"",
+        "local conversion for the custom MIME target must succeed: {records:#?}"
     );
 }
 
