@@ -1660,6 +1660,7 @@ mod tests {
 
         state.process_event(WaylandSlot::Clipboard, SlotEvent::Accepted(1));
         state.process_event(WaylandSlot::Clipboard, SlotEvent::Rejected(9));
+        state.process_event(WaylandSlot::Clipboard, SlotEvent::Lost(9));
         assert!(matches!(
             state.prepare_store(
                 WaylandSlot::Clipboard,
