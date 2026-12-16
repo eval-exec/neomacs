@@ -34,6 +34,10 @@ impl RenderApp {
         #[cfg(target_os = "linux")]
         if let Some((event_loop, _)) = event_loop_now {
             drain_wayland_selection_events(&mut self.wayland_selections, event_loop);
+            // Report confirmed drain losses before queued reads can clear
+            // the lost local offer; later lifecycle reports still catch a
+            // foreign owner that did not send a Lost event.
+            self.report_wayland_selection_loss(event_loop);
         }
         let mut should_exit = false;
 
@@ -944,13 +948,119 @@ mod tests {
             ClipboardSelection::Clipboard,
             Default::default(),
         );
+        let plain_mime = winit::platform::wayland::MimeType::new("text/plain").expect("valid MIME");
+        let charset_mime = winit::platform::wayland::MimeType::new("text/plain;charset=utf-8")
+            .expect("valid MIME");
         assert!(utf8_send.has_type(&plain));
+        assert!(utf8_send.has_type(&utf8_mime));
+        assert!(utf8_send.has_type(&charset_mime));
+        assert!(
+            !utf8_send.has_type(&plain_mime),
+            "non-ASCII decoded text cannot serve bare text/plain"
+        );
+        assert!(utf8_send.data_for_type(&plain_mime).is_none());
+        for requested in [&utf8_mime, &charset_mime] {
+            let Some(winit::data_transfer::SendData::SharedBytes(bytes)) =
+                utf8_send.data_for_type(requested)
+            else {
+                panic!("UTF-8 alias must be generated from decoded producer text");
+            };
+            assert_eq!(bytes.as_ref(), "\u{e9}".as_bytes());
+        }
+    }
+
+    #[test]
+    fn compatible_mime_aliases_serve_family_bytes_and_keep_exact_entries() {
+        let jpeg = Arc::new(
+            neomacs_display_protocol::SelectionOfferData::new(vec![
+                neomacs_display_protocol::SelectionOfferEntry::new(
+                    neomacs_display_protocol::SelectionTarget::new("image/pjpeg").unwrap(),
+                    None,
+                    neomacs_display_protocol::SelectionData::Bytes(
+                        neomacs_display_protocol::SelectionBytes::new(&b"jpg"[..]),
+                    ),
+                ),
+            ])
+            .unwrap(),
+        );
+        let jpeg_send = super::build_wayland_send_data(
+            crate::clipboard::wayland_selection::LiveSelectionPayload::new(jpeg),
+            ClipboardSelection::Clipboard,
+            Default::default(),
+        );
+        let alias_mime = winit::platform::wayland::MimeType::new("image/jpeg").expect("valid MIME");
+        assert!(jpeg_send.has_type(&alias_mime));
         let Some(winit::data_transfer::SendData::SharedBytes(bytes)) =
-            utf8_send.data_for_type(&plain)
+            jpeg_send.data_for_type(&alias_mime)
         else {
-            panic!("UTF-8 alias must be generated from decoded producer text");
+            panic!("image/jpeg alias must serve pjpeg bytes");
         };
-        assert_eq!(bytes.as_ref(), "\u{e9}".as_bytes());
+        assert_eq!(bytes.as_ref(), b"jpg");
+
+        let wav = Arc::new(
+            neomacs_display_protocol::SelectionOfferData::new(vec![
+                neomacs_display_protocol::SelectionOfferEntry::new(
+                    neomacs_display_protocol::SelectionTarget::new("audio/x-wav").unwrap(),
+                    None,
+                    neomacs_display_protocol::SelectionData::Bytes(
+                        neomacs_display_protocol::SelectionBytes::new(&b"wav"[..]),
+                    ),
+                ),
+            ])
+            .unwrap(),
+        );
+        let wav_send = super::build_wayland_send_data(
+            crate::clipboard::wayland_selection::LiveSelectionPayload::new(wav),
+            ClipboardSelection::Clipboard,
+            Default::default(),
+        );
+        let wav_alias = winit::platform::wayland::MimeType::new("audio/wav").expect("valid MIME");
+        assert!(wav_send.has_type(&wav_alias));
+        let Some(winit::data_transfer::SendData::SharedBytes(bytes)) =
+            wav_send.data_for_type(&wav_alias)
+        else {
+            panic!("audio/wav alias must serve x-wav bytes");
+        };
+        assert_eq!(bytes.as_ref(), b"wav");
+
+        let explicit = Arc::new(
+            neomacs_display_protocol::SelectionOfferData::new(vec![
+                neomacs_display_protocol::SelectionOfferEntry::new(
+                    neomacs_display_protocol::SelectionTarget::new("image/jpeg").unwrap(),
+                    None,
+                    neomacs_display_protocol::SelectionData::Bytes(
+                        neomacs_display_protocol::SelectionBytes::new(&b"jpeg"[..]),
+                    ),
+                ),
+                neomacs_display_protocol::SelectionOfferEntry::new(
+                    neomacs_display_protocol::SelectionTarget::new("image/pjpeg").unwrap(),
+                    None,
+                    neomacs_display_protocol::SelectionData::Bytes(
+                        neomacs_display_protocol::SelectionBytes::new(&b"pjpeg"[..]),
+                    ),
+                ),
+            ])
+            .unwrap(),
+        );
+        let explicit_send = super::build_wayland_send_data(
+            crate::clipboard::wayland_selection::LiveSelectionPayload::new(explicit),
+            ClipboardSelection::Clipboard,
+            Default::default(),
+        );
+        let a = winit::platform::wayland::MimeType::new("image/jpeg").expect("valid MIME");
+        let b = winit::platform::wayland::MimeType::new("image/pjpeg").expect("valid MIME");
+        let Some(winit::data_transfer::SendData::SharedBytes(a_bytes)) =
+            explicit_send.data_for_type(&a)
+        else {
+            panic!("exact image/jpeg must serve its own bytes");
+        };
+        let Some(winit::data_transfer::SendData::SharedBytes(b_bytes)) =
+            explicit_send.data_for_type(&b)
+        else {
+            panic!("exact image/pjpeg must serve its own bytes");
+        };
+        assert_eq!(a_bytes.as_ref(), b"jpeg");
+        assert_eq!(b_bytes.as_ref(), b"pjpeg");
     }
 
     #[test]

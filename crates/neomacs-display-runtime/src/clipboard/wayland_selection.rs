@@ -270,18 +270,40 @@ fn plaintext_utf8_servable(offer: &SelectionOfferData) -> bool {
     })
 }
 
+/// Sibling MIME spellings that Winit's former `TypeHint` expansion
+/// advertised for one known target family and whose bytes `serve_offer_bytes`
+/// can still serve through the hint fallback. Exact spellings are registered
+/// first; these aliases follow and never replace an explicit entry.
+fn compatible_target_aliases(target: &str) -> &'static [&'static str] {
+    match target {
+        "image/jpeg" | "image/pjpeg" => &["image/jpeg", "image/pjpeg"],
+        "audio/wav" | "audio/wave" | "audio/x-wav" | "audio/vnd.wav" | "audio/vnd.wave" => &[
+            "audio/wav",
+            "audio/wave",
+            "audio/x-wav",
+            "audio/vnd.wav",
+            "audio/vnd.wave",
+        ],
+        "text/html" | "text/html;charset=utf-8" => &["text/html", "text/html;charset=utf-8"],
+        _ => &[],
+    }
+}
+
 /// Exact target spellings registered for an outgoing Wayland source.
 ///
 /// Every byte-bearing target is advertised under its own target spelling so
-/// custom MIME targets survive the transport unchanged. Text targets keep the
-/// canonical UTF-8 aliases Wayland peers expect whenever the offer can serve
-/// UTF-8 text; a non-UTF-8-only text offer advertises no text alias.
+/// custom MIME targets survive the transport unchanged. Known target families
+/// keep the compatible aliases Winit's hint expansion used to advertise, but
+/// only when the send path can actually serve them: plain-text aliases follow
+/// the decoded-text encoding rules (`text/plain` requires ASCII), while
+/// non-text aliases are always served from the family's bytes.
 pub(crate) fn native_registration_targets(
     offer: &SelectionOfferData,
 ) -> Vec<neomacs_display_protocol::SelectionTarget> {
     use neomacs_display_protocol::SelectionTarget;
 
     let servable_text = plaintext_utf8_servable(offer);
+    let decoded_text = offer.decoded_text();
     let mut names: Vec<String> = Vec::new();
     let mut push = |name: &str| {
         if !names.iter().any(|existing| existing == name) {
@@ -290,8 +312,6 @@ pub(crate) fn native_registration_targets(
     };
 
     let mut has_text_target = false;
-    let mut has_html_utf8 = false;
-    let mut has_html = false;
     for entry in offer.entries() {
         if !matches!(
             entry.data(),
@@ -303,23 +323,21 @@ pub(crate) fn native_registration_targets(
         // Always register the exact byte-bearing target spelling, even when
         // it is legacy Latin-1 text; exact-name requests can serve it as-is.
         push(target);
+        for alias in compatible_target_aliases(target) {
+            push(alias);
+        }
         if target_type_hint(target) == Some(winit::data_transfer::TypeHint::Plaintext) {
             has_text_target = true;
         }
-        if target == "text/html;charset=utf-8" {
-            has_html_utf8 = true;
-        }
-        if target == "text/html" {
-            has_html = true;
-        }
     }
     if has_text_target && servable_text {
-        for alias in ["text/plain;charset=utf-8", "text/plain", "UTF8_STRING"] {
-            push(alias);
+        push("text/plain;charset=utf-8");
+        // Bare text/plain is served only for ASCII decoded producer text;
+        // an explicit text/plain entry was already registered exactly above.
+        if decoded_text.is_some_and(str::is_ascii) {
+            push("text/plain");
         }
-    }
-    if has_html_utf8 && !has_html {
-        push("text/html");
+        push("UTF8_STRING");
     }
     names
         .into_iter()
@@ -1445,6 +1463,26 @@ mod tests {
             .collect();
         assert_eq!(
             names,
+            vec!["STRING", "text/plain;charset=utf-8", "UTF8_STRING"],
+            "bare text/plain is not advertised for non-ASCII decoded text"
+        );
+
+        // ASCII decoded text can serve bare text/plain as well.
+        let ascii = SelectionOfferData::new_with_decoded_text(
+            vec![SelectionOfferEntry::new(
+                SelectionTarget::new("STRING").unwrap(),
+                None,
+                SelectionData::Bytes(SelectionBytes::new(&b"hi"[..])),
+            )],
+            Some("hi".to_owned()),
+        )
+        .unwrap();
+        let names: Vec<String> = native_registration_targets(&ascii)
+            .into_iter()
+            .map(|target| target.as_str().to_owned())
+            .collect();
+        assert_eq!(
+            names,
             vec![
                 "STRING",
                 "text/plain;charset=utf-8",
@@ -1452,6 +1490,56 @@ mod tests {
                 "UTF8_STRING",
             ]
         );
+
+        // Known image/audio families keep the sibling spellings Winit's hint
+        // expansion advertised, with exact spellings first.
+        let pjpeg = SelectionOfferData::new(vec![SelectionOfferEntry::new(
+            SelectionTarget::new("image/pjpeg").unwrap(),
+            None,
+            SelectionData::Bytes(SelectionBytes::new(&b"jpg"[..])),
+        )])
+        .unwrap();
+        let names: Vec<String> = native_registration_targets(&pjpeg)
+            .into_iter()
+            .map(|target| target.as_str().to_owned())
+            .collect();
+        assert_eq!(names, vec!["image/pjpeg", "image/jpeg"]);
+
+        let xwav = SelectionOfferData::new(vec![SelectionOfferEntry::new(
+            SelectionTarget::new("audio/x-wav").unwrap(),
+            None,
+            SelectionData::Bytes(SelectionBytes::new(&b"wav"[..])),
+        )])
+        .unwrap();
+        let names: Vec<String> = native_registration_targets(&xwav)
+            .into_iter()
+            .map(|target| target.as_str().to_owned())
+            .collect();
+        assert_eq!(names[0], "audio/x-wav");
+        for alias in ["audio/wav", "audio/wave", "audio/vnd.wav", "audio/vnd.wave"] {
+            assert!(names.iter().any(|name| name == alias), "missing {alias}");
+        }
+
+        // Explicit sibling entries stay distinct exact entries; aliases do
+        // not duplicate or replace them.
+        let explicit = SelectionOfferData::new(vec![
+            SelectionOfferEntry::new(
+                SelectionTarget::new("image/jpeg").unwrap(),
+                None,
+                SelectionData::Bytes(SelectionBytes::new(&b"jpeg"[..])),
+            ),
+            SelectionOfferEntry::new(
+                SelectionTarget::new("image/pjpeg").unwrap(),
+                None,
+                SelectionData::Bytes(SelectionBytes::new(&b"pjpeg"[..])),
+            ),
+        ])
+        .unwrap();
+        let names: Vec<String> = native_registration_targets(&explicit)
+            .into_iter()
+            .map(|target| target.as_str().to_owned())
+            .collect();
+        assert_eq!(names, vec!["image/jpeg", "image/pjpeg"]);
     }
 
     #[test]
