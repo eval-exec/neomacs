@@ -169,5 +169,5 @@ pub(crate) fn offer_to_protocol(
             data_reply_to_protocol(data)?,
         ));
     }
-    SelectionOfferData::new(entries)
+    SelectionOfferData::new_with_decoded_text(entries, offer.decoded_text)
 }

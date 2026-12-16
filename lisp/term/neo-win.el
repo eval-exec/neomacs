@@ -546,16 +546,33 @@ Mirrors the symbolic-pair unwrap in `pgtk-get-selection-internal' before
                     data))))
   (neo--clean-local-selection-data value))
 
+(defun neo--selection-text-payload (value)
+  "Return VALUE's plain text encoded as UTF-8 bytes, or nil.
+Mirrors the text extraction in GNU `xselect-convert-to-string' for strings,
+marker pairs, and overlays without applying a wire-target charset."
+  (let ((str (cond ((stringp value) value)
+                   ((setq value (xselect--selection-bounds value))
+                    (with-current-buffer (nth 2 value)
+                      (when (and (>= (nth 0 value) (point-min))
+                                 (<= (nth 1 value) (point-max)))
+                        (buffer-substring (nth 0 value) (nth 1 value))))))))
+    (when str
+      (encode-coding-string str 'utf-8))))
+
 (defun neo--selection-offer (selection value)
   "Build the renderer target snapshot for SELECTION with VALUE.
 Targets come from GNU's `selection-converter-alist' availability rules and
 each value is produced through the GNU converter, so encoding, coding
 systems and `(TYPE . DATA)' overrides stay in Lisp."
   (let ((targets (xselect-convert-to-targets selection 'TARGETS value))
+        (text-target nil)
         (i 0)
         entries)
     (while (< i (length targets))
       (let ((target (aref targets i)))
+        (when (memq target '(STRING UTF8_STRING TEXT COMPOUND_TEXT C_STRING
+                             text/plain text/plain\;charset=utf-8))
+          (setq text-target t))
         (unless (memq target '(TARGETS TIMESTAMP MULTIPLE SAVE_TARGETS
                               DELETE _EMACS_INTERNAL))
           (let ((converted (condition-case nil
@@ -564,7 +581,14 @@ systems and `(TYPE . DATA)' overrides stay in Lisp."
             (when converted
               (push (cons target converted) entries)))))
       (setq i (1+ i)))
-    (nreverse entries)))
+    (let ((entries (nreverse entries)))
+      (when text-target
+        (let ((text (condition-case nil
+                        (neo--selection-text-payload value)
+                      (error nil))))
+          (when text
+            (push (cons '_NEOMACS_DECODED_TEXT text) entries))))
+      entries)))
 
 (cl-defmethod gui-backend-set-selection (selection value
                                          &context (window-system neo))

@@ -3,9 +3,9 @@ use crate::thread_comm::{ClipboardCommand, ClipboardSelection};
 use arboard::Clipboard;
 use crossbeam_channel::{Receiver, Sender};
 use neomacs_display_protocol::{
-    KnownTarget, SelectionAbsence, SelectionData, SelectionError, SelectionExistence,
-    SelectionOfferData, SelectionOperation, SelectionOwner, SelectionReply, SelectionRequest,
-    SelectionTarget, SelectionValue, TargetList,
+    KnownTarget, SelectionAbsence, SelectionError, SelectionExistence, SelectionOfferData,
+    SelectionOperation, SelectionOwner, SelectionReply, SelectionRequest, SelectionTarget,
+    SelectionValue, TargetList,
 };
 use std::sync::Arc;
 use std::thread::JoinHandle;
@@ -122,16 +122,14 @@ fn text_read_existence(read: &text_policy::TextRead) -> SelectionExistence {
 
 pub(crate) fn local_value_from_entry(
     entry: &neomacs_display_protocol::SelectionOfferEntry,
+    decoded_text: Option<&str>,
 ) -> SelectionValue {
-    match entry.data() {
-        SelectionData::Bytes(bytes) if is_text_target(entry.advertised()) => {
-            match std::str::from_utf8(bytes.as_slice()) {
-                Ok(text) => SelectionValue::Decoded(text.to_owned()),
-                Err(_) => SelectionValue::Data(entry.data().clone()),
-            }
-        }
-        data => SelectionValue::Data(data.clone()),
+    if let Some(text) = decoded_text
+        && is_text_target(entry.advertised())
+    {
+        return SelectionValue::Decoded(text.to_owned());
     }
+    SelectionValue::Data(entry.data().clone())
 }
 
 enum ServiceCommand {
@@ -476,7 +474,9 @@ impl PrivateSelection {
                 SelectionReply::Absent(SelectionAbsence::TargetUnavailable)
             }
             SelectionRequest::Target(target) => match offer.entry_for(target) {
-                Some(entry) => SelectionReply::Data(local_value_from_entry(entry)),
+                Some(entry) => {
+                    SelectionReply::Data(local_value_from_entry(entry, offer.decoded_text()))
+                }
                 None => SelectionReply::Absent(SelectionAbsence::TargetUnavailable),
             },
         }

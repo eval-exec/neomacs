@@ -417,7 +417,7 @@ impl RenderApp {
                 SelectionRequest::Target(target) => {
                     if let Some(entry) = offer.entry_for(target) {
                         let _ = reply.send(Ok(SelectionReply::Data(
-                            crate::clipboard::local_value_from_entry(entry),
+                            crate::clipboard::local_value_from_entry(entry, offer.decoded_text()),
                         )));
                         return;
                     }
@@ -558,66 +558,6 @@ fn live_wayland_ownership(
     }
 }
 
-#[cfg(target_os = "linux")]
-fn target_type_hint(target: &str) -> Option<winit::data_transfer::TypeHint> {
-    use winit::data_transfer::TypeHint;
-
-    match target {
-        "STRING"
-        | "UTF8_STRING"
-        | "TEXT"
-        | "COMPOUND_TEXT"
-        | "C_STRING"
-        | "text/plain"
-        | "text/plain;charset=utf-8" => Some(TypeHint::Plaintext),
-        "text/html" | "text/html;charset=utf-8" => Some(TypeHint::Html),
-        "text/uri-list" => Some(TypeHint::UriList),
-        "application/rtf" => Some(TypeHint::Rtf),
-        "image/png" => Some(TypeHint::Image {
-            extension_hint: Some("png"),
-        }),
-        "image/jpeg" | "image/pjpeg" => Some(TypeHint::Image {
-            extension_hint: Some("jpg"),
-        }),
-        "image/gif" => Some(TypeHint::Image {
-            extension_hint: Some("gif"),
-        }),
-        "image/bmp" => Some(TypeHint::Image {
-            extension_hint: Some("bmp"),
-        }),
-        "image/webp" => Some(TypeHint::Image {
-            extension_hint: Some("webp"),
-        }),
-        "image/tiff" => Some(TypeHint::Image {
-            extension_hint: Some("tiff"),
-        }),
-        "image/svg+xml" => Some(TypeHint::Image {
-            extension_hint: Some("svg"),
-        }),
-        "image/x-icon" => Some(TypeHint::Image {
-            extension_hint: Some("ico"),
-        }),
-        "audio/wav" | "audio/wave" | "audio/x-wav" | "audio/vnd.wav" | "audio/vnd.wave" => {
-            Some(TypeHint::Audio {
-                extension_hint: Some("wav"),
-            })
-        }
-        "audio/mpeg" => Some(TypeHint::Audio {
-            extension_hint: Some("mp3"),
-        }),
-        "audio/ogg" => Some(TypeHint::Audio {
-            extension_hint: Some("ogg"),
-        }),
-        "audio/flac" => Some(TypeHint::Audio {
-            extension_hint: Some("flac"),
-        }),
-        "audio/aac" => Some(TypeHint::Audio {
-            extension_hint: Some("aac"),
-        }),
-        _ => None,
-    }
-}
-
 /// A winit transfer type carrying one advertised MIME hint. The payload
 /// callback resolves the exact requested `MimeType` back to the offer entry.
 #[cfg(target_os = "linux")]
@@ -682,6 +622,7 @@ fn serve_offer_bytes(
     offer: &neomacs_display_protocol::SelectionOfferData,
     requested: &dyn winit::data_transfer::TransferType,
 ) -> Option<std::sync::Arc<[u8]>> {
+    use crate::clipboard::wayland_selection::target_type_hint;
     use neomacs_display_protocol::{SelectionData, SelectionTarget};
 
     if let Some(requested_name) = requested
@@ -709,21 +650,9 @@ fn serve_offer_bytes(
 fn build_wayland_send_data(
     payload: crate::clipboard::wayland_selection::LiveSelectionPayload,
 ) -> Box<dyn winit::data_transfer::DataTransferSend> {
-    use neomacs_display_protocol::SelectionData;
-
     let snapshot = payload.snapshot();
     let retained = payload.retained();
-    let mut hints = Vec::new();
-    for entry in snapshot.entries() {
-        if !matches!(entry.data(), SelectionData::Bytes(_)) {
-            continue;
-        }
-        if let Some(hint) = target_type_hint(entry.advertised().as_str())
-            && !hints.contains(&hint)
-        {
-            hints.push(hint);
-        }
-    }
+    let hints = crate::clipboard::wayland_selection::native_registration_hints(&snapshot);
     Box::new(WaylandSendData {
         payload,
         hints: hints.into_iter().map(WaylandTransferType).collect(),

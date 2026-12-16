@@ -175,12 +175,90 @@ enum SelectionSlot<T> {
     },
 }
 
-fn same_advertised_target_set(left: &SelectionOfferData, right: &SelectionOfferData) -> bool {
-    left.entries().len() == right.entries().len()
-        && left
-            .entries()
-            .iter()
-            .all(|entry| right.entry_for(entry.advertised()).is_some())
+#[cfg(target_os = "linux")]
+pub(crate) fn target_type_hint(target: &str) -> Option<winit::data_transfer::TypeHint> {
+    use winit::data_transfer::TypeHint;
+
+    match target {
+        "STRING"
+        | "UTF8_STRING"
+        | "TEXT"
+        | "COMPOUND_TEXT"
+        | "C_STRING"
+        | "text/plain"
+        | "text/plain;charset=utf-8" => Some(TypeHint::Plaintext),
+        "text/html" | "text/html;charset=utf-8" => Some(TypeHint::Html),
+        "text/uri-list" => Some(TypeHint::UriList),
+        "application/rtf" => Some(TypeHint::Rtf),
+        "image/png" => Some(TypeHint::Image {
+            extension_hint: Some("png"),
+        }),
+        "image/jpeg" | "image/pjpeg" => Some(TypeHint::Image {
+            extension_hint: Some("jpg"),
+        }),
+        "image/gif" => Some(TypeHint::Image {
+            extension_hint: Some("gif"),
+        }),
+        "image/bmp" => Some(TypeHint::Image {
+            extension_hint: Some("bmp"),
+        }),
+        "image/webp" => Some(TypeHint::Image {
+            extension_hint: Some("webp"),
+        }),
+        "image/tiff" => Some(TypeHint::Image {
+            extension_hint: Some("tiff"),
+        }),
+        "image/svg+xml" => Some(TypeHint::Image {
+            extension_hint: Some("svg"),
+        }),
+        "image/x-icon" => Some(TypeHint::Image {
+            extension_hint: Some("ico"),
+        }),
+        "audio/wav" | "audio/wave" | "audio/x-wav" | "audio/vnd.wav" | "audio/vnd.wave" => {
+            Some(TypeHint::Audio {
+                extension_hint: Some("wav"),
+            })
+        }
+        "audio/mpeg" => Some(TypeHint::Audio {
+            extension_hint: Some("mp3"),
+        }),
+        "audio/ogg" => Some(TypeHint::Audio {
+            extension_hint: Some("ogg"),
+        }),
+        "audio/flac" => Some(TypeHint::Audio {
+            extension_hint: Some("flac"),
+        }),
+        "audio/aac" => Some(TypeHint::Audio {
+            extension_hint: Some("aac"),
+        }),
+        _ => None,
+    }
+}
+
+pub(crate) fn native_registration_hints(
+    offer: &SelectionOfferData,
+) -> Vec<winit::data_transfer::TypeHint> {
+    let mut hints = Vec::new();
+    for entry in offer.entries() {
+        if !matches!(
+            entry.data(),
+            neomacs_display_protocol::SelectionData::Bytes(_)
+        ) {
+            continue;
+        }
+        if let Some(hint) = target_type_hint(entry.advertised().as_str())
+            && !hints.contains(&hint)
+        {
+            hints.push(hint);
+        }
+    }
+    hints
+}
+
+fn same_native_registration(left: &SelectionOfferData, right: &SelectionOfferData) -> bool {
+    let left = native_registration_hints(left);
+    let right = native_registration_hints(right);
+    left.len() == right.len() && left.iter().all(|hint| right.contains(hint))
 }
 
 fn replacement_payload(
@@ -189,9 +267,10 @@ fn replacement_payload(
     previous_payload: &LiveSelectionPayload,
 ) -> LiveSelectionPayload {
     let mut retained = previous_payload.retained();
-    if !retained.iter().any(|entry| entry == previous_offer) {
-        retained.push(Arc::clone(previous_offer));
-    }
+    retained.retain(|entry| {
+        !same_native_registration(entry, previous_offer) && !same_native_registration(entry, &offer)
+    });
+    retained.push(Arc::clone(previous_offer));
     LiveSelectionPayload::new_with_retained(offer, retained)
 }
 
@@ -248,7 +327,7 @@ impl<T: Copy + Eq> SelectionSlot<T> {
                 if *current_offer == offer {
                     return StorePlan::Unchanged;
                 }
-                if !same_advertised_target_set(current_offer, &offer) {
+                if !same_native_registration(current_offer, &offer) {
                     // A new high-level source is needed when the advertised
                     // MIME/target set changes (the old wl_data_source keeps
                     // its registered types). Retain previous entries for the
@@ -287,7 +366,7 @@ impl<T: Copy + Eq> SelectionSlot<T> {
                 flush_at,
             } if *token == live_token => {
                 if *current_offer != offer {
-                    if !same_advertised_target_set(current_offer, &offer) {
+                    if !same_native_registration(current_offer, &offer) {
                         return StorePlan::AnnounceNow {
                             payload: replacement_payload(offer, current_offer, payload),
                         };
@@ -1120,6 +1199,70 @@ mod tests {
             FlushPlan::None
         ));
         assert!(!state.has_pending(WaylandSlot::Clipboard));
+    }
+
+    #[test]
+    fn retained_offer_history_is_deduplicated_by_native_registration() {
+        use neomacs_display_protocol::{
+            SelectionBytes, SelectionData, SelectionOfferEntry, SelectionTarget,
+        };
+        let mut state = WaylandSelectionState::<u64>::default();
+        let t0 = Instant::now();
+        let png = Arc::new(
+            SelectionOfferData::new(vec![SelectionOfferEntry::new(
+                SelectionTarget::new("image/png").unwrap(),
+                None,
+                SelectionData::Bytes(SelectionBytes::new(&b"png"[..])),
+            )])
+            .unwrap(),
+        );
+        let jpeg = Arc::new(
+            SelectionOfferData::new(vec![SelectionOfferEntry::new(
+                SelectionTarget::new("image/jpeg").unwrap(),
+                None,
+                SelectionData::Bytes(SelectionBytes::new(&b"jpg"[..])),
+            )])
+            .unwrap(),
+        );
+        let mut payload = match state.prepare_store(
+            WaylandSlot::Clipboard,
+            png.clone(),
+            LiveOwnership::NotOwned,
+            t0,
+        ) {
+            StorePlan::AnnounceNow { payload } => payload,
+            other => panic!("expected AnnounceNow, got {other:?}"),
+        };
+        state.commit_announced(WaylandSlot::Clipboard, 1, png.clone(), payload, t0);
+        let mut token = 1;
+        for step in 1..=32u64 {
+            token += 1;
+            let next = if step % 2 == 0 {
+                png.clone()
+            } else {
+                jpeg.clone()
+            };
+            payload = match state.prepare_store(
+                WaylandSlot::Clipboard,
+                next.clone(),
+                LiveOwnership::Owned(token - 1),
+                t0 + Duration::from_millis(step),
+            ) {
+                StorePlan::AnnounceNow { payload } => payload,
+                other => panic!("target set change must announce, got {other:?}"),
+            };
+            assert!(
+                payload.retained().len() <= 1,
+                "retained history must deduplicate by registration"
+            );
+            state.commit_announced(
+                WaylandSlot::Clipboard,
+                token,
+                next,
+                payload.clone(),
+                t0 + Duration::from_millis(step),
+            );
+        }
     }
 
     #[test]

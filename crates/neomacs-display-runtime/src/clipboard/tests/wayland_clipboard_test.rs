@@ -188,6 +188,7 @@ fn wake_pipe_drain_consumes_queued_bytes() {
 fn offered_mimes_become_an_ordered_symbol_target_vector() {
     let mimes = vec![
         "image/png".to_owned(),
+        "application/x-neomacs-selection-owner-0000000000000001-1".to_owned(),
         "text/html".to_owned(),
         "text/plain;charset=utf-8".to_owned(),
         "image/png".to_owned(),
@@ -197,6 +198,14 @@ fn offered_mimes_become_an_ordered_symbol_target_vector() {
     assert_eq!(
         names,
         vec!["image/png", "text/html", "text/plain;charset=utf-8"]
+    );
+    assert_eq!(
+        choose_mime_for_target(
+            &mimes,
+            &SelectionTarget::new("application/x-neomacs-selection-owner-0000000000000001-1")
+                .unwrap(),
+        ),
+        MimeChoice::Missing
     );
 }
 

@@ -253,6 +253,8 @@ pub struct SelectionOfferEntryReply {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SelectionOfferReply {
     pub entries: Vec<SelectionOfferEntryReply>,
+    /// Decoded producer text for legacy text-typed adapters, when supplied.
+    pub decoded_text: Option<String>,
 }
 
 /// Reply payload for target-aware selection queries.

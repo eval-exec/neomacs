@@ -652,10 +652,20 @@ fn decode_offer_text(entry: &SelectionOfferEntry) -> Option<String> {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SelectionOfferData {
     entries: Vec<SelectionOfferEntry>,
+    /// Decoded plain text supplied by the producer when the selection has a
+    /// text representation (independent of any wire charset encoding).
+    decoded_text: Option<String>,
 }
 
 impl SelectionOfferData {
     pub fn new(entries: Vec<SelectionOfferEntry>) -> Result<Self, SelectionError> {
+        Self::new_with_decoded_text(entries, None)
+    }
+
+    pub fn new_with_decoded_text(
+        entries: Vec<SelectionOfferEntry>,
+        decoded_text: Option<String>,
+    ) -> Result<Self, SelectionError> {
         let mut seen = Vec::with_capacity(entries.len());
         for entry in &entries {
             if seen.contains(entry.advertised()) {
@@ -668,7 +678,22 @@ impl SelectionOfferData {
                 });
             }
         }
-        Ok(Self { entries })
+        if decoded_text
+            .as_ref()
+            .is_some_and(|text| text.len() > MAX_SELECTION_BYTES)
+        {
+            return Err(SelectionError::TooLarge {
+                limit: MAX_SELECTION_BYTES,
+            });
+        }
+        Ok(Self {
+            entries,
+            decoded_text,
+        })
+    }
+
+    pub fn decoded_text(&self) -> Option<&str> {
+        self.decoded_text.as_deref()
     }
 
     /// Build the legacy single-string text offer with GNU's text MIME spellings.
@@ -688,7 +713,7 @@ impl SelectionOfferData {
                 bytes.clone(),
             ));
         }
-        Self::new(entries)
+        Self::new_with_decoded_text(entries, Some(text.to_owned()))
     }
 
     pub fn entries(&self) -> &[SelectionOfferEntry] {
@@ -697,6 +722,9 @@ impl SelectionOfferData {
 
     /// Best text payload for legacy text-typed host adapters, if this offer has one.
     pub fn text_payload(&self) -> Option<String> {
+        if let Some(text) = &self.decoded_text {
+            return Some(text.clone());
+        }
         for preferred in [
             KnownTarget::Utf8String,
             KnownTarget::TextPlainUtf8,
@@ -922,6 +950,20 @@ mod tests {
         ])
         .unwrap();
         assert_eq!(offer.text_payload().as_deref(), Some("fallback"));
+    }
+
+    #[test]
+    fn text_payload_prefers_explicit_producer_text() {
+        let offer = SelectionOfferData::new_with_decoded_text(
+            vec![SelectionOfferEntry::new(
+                SelectionTarget::from_known(KnownTarget::String),
+                None,
+                SelectionData::Bytes(SelectionBytes::from_vec(vec![0xa1])),
+            )],
+            Some("ą".to_owned()),
+        )
+        .unwrap();
+        assert_eq!(offer.text_payload().as_deref(), Some("ą"));
     }
 
     #[test]

@@ -164,12 +164,21 @@ fn is_text_mime_fallback_target(target: &SelectionTarget) -> bool {
     )
 }
 
+/// Winit prepends this internal marker to our outgoing sources to detect
+/// accepted stores; it is transport bookkeeping, never a public data format.
+const WINIT_SELECTION_MARKER_PREFIX: &str = "application/x-neomacs-selection-owner-";
+
+fn is_internal_wayland_marker(mime: &str) -> bool {
+    mime.starts_with(WINIT_SELECTION_MARKER_PREFIX)
+}
+
 /// Convert an offer's MIME list to GNU's ordered, duplicate-free TARGETS
 /// symbol vector. Names that are not valid atoms are skipped, never fatal.
 fn offer_target_list(mimes: &[String]) -> TargetList {
     TargetList::new(
         mimes
             .iter()
+            .filter(|mime| !is_internal_wayland_marker(mime))
             .filter_map(|mime| SelectionTarget::new(mime).ok()),
     )
 }
@@ -191,6 +200,9 @@ enum MimeChoice {
 }
 
 fn choose_mime_for_target(offered: &[String], target: &SelectionTarget) -> MimeChoice {
+    if is_internal_wayland_marker(target.as_str()) {
+        return MimeChoice::Missing;
+    }
     // GNU requests the literal target atom; if the offer advertises that
     // exact spelling, use its own payload rather than a preferred sibling.
     if offered.iter().any(|mime| mime == target.as_str()) {

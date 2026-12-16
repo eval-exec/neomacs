@@ -24,7 +24,9 @@ fn entry_reply(offer: &SelectionOfferData, request: &SelectionRequest) -> Select
         )),
         SelectionRequest::Timestamp => SelectionReply::Absent(SelectionAbsence::TargetUnavailable),
         SelectionRequest::Target(target) => match offer.entry_for(target) {
-            Some(entry) => SelectionReply::Data(local_value_from_entry(entry)),
+            Some(entry) => {
+                SelectionReply::Data(local_value_from_entry(entry, offer.decoded_text()))
+            }
             None => SelectionReply::Absent(SelectionAbsence::TargetUnavailable),
         },
     }

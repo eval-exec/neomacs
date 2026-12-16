@@ -7638,6 +7638,41 @@ fn neo_selection_backend_reads_foreign_targets_and_binary_mime_data() {
 }
 
 #[test]
+fn neo_selection_offer_carries_decoded_text_for_string_converter() {
+    let mut eval = create_bootstrap_evaluator_cached_with_features(&["neomacs"])
+        .expect("cached bootstrap evaluator");
+
+    let rendered = eval
+        .eval_str(
+            r#"
+        (progn
+          (require 'cl-lib)
+          (load "term/neo-win.el" nil t)
+          (let ((window-system 'neo)
+                (system-type 'gnu/linux)
+                (selection-coding-system nil)
+                captured)
+            (let ((selection-converter-alist
+                   (list (assq 'STRING selection-converter-alist))))
+              (cl-letf (((symbol-function 'neomacs-selection-set)
+                         (lambda (_selection offer)
+                           (setq captured offer))))
+                (gui-backend-set-selection 'CLIPBOARD "\u00e9")
+                (let ((sentinel (assq '_NEOMACS_DECODED_TEXT captured))
+                      (string-entry (assq 'STRING captured)))
+                  (list
+                   (equal (cdr sentinel)
+                          (encode-coding-string "\u00e9" 'utf-8))
+                   (equal (cdr (cdr string-entry)) (unibyte-string 233))))))))
+        "#,
+        )
+        .map(|value| print_value_with_eval(&eval, &value))
+        .unwrap_or_else(|err| format!("{err:?}"));
+
+    assert_eq!(rendered, "(t t)");
+}
+
+#[test]
 fn neo_selection_backend_decodes_exact_string_reply_by_wire_tag() {
     let mut eval = create_bootstrap_evaluator_cached_with_features(&["neomacs"])
         .expect("cached bootstrap evaluator");

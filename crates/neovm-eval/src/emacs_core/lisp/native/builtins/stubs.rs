@@ -450,29 +450,27 @@ pub(super) fn selection_data_to_lisp(
     }
 }
 
-fn local_selection_value_for_entry(entry: &SelectionOfferEntry) -> SelectionValue {
-    match entry.data() {
-        SelectionData::Bytes(bytes)
-            if matches!(
-                entry.advertised().known(),
-                Some(
-                    neomacs_display_protocol::KnownTarget::String
-                        | neomacs_display_protocol::KnownTarget::Utf8String
-                        | neomacs_display_protocol::KnownTarget::Text
-                        | neomacs_display_protocol::KnownTarget::CompoundText
-                        | neomacs_display_protocol::KnownTarget::TextPlain
-                        | neomacs_display_protocol::KnownTarget::TextPlainUtf8
-                        | neomacs_display_protocol::KnownTarget::CString
-                )
-            ) =>
-        {
-            match std::str::from_utf8(bytes.as_slice()) {
-                Ok(text) => SelectionValue::Decoded(text.to_owned()),
-                Err(_) => SelectionValue::Data(entry.data().clone()),
-            }
-        }
-        data => SelectionValue::Data(data.clone()),
+fn local_selection_value_for_entry(
+    entry: &SelectionOfferEntry,
+    decoded_text: Option<&str>,
+) -> SelectionValue {
+    if let Some(text) = decoded_text
+        && matches!(
+            entry.advertised().known(),
+            Some(
+                neomacs_display_protocol::KnownTarget::String
+                    | neomacs_display_protocol::KnownTarget::Utf8String
+                    | neomacs_display_protocol::KnownTarget::Text
+                    | neomacs_display_protocol::KnownTarget::CompoundText
+                    | neomacs_display_protocol::KnownTarget::TextPlain
+                    | neomacs_display_protocol::KnownTarget::TextPlainUtf8
+                    | neomacs_display_protocol::KnownTarget::CString
+            )
+        )
+    {
+        return SelectionValue::Decoded(text.to_owned());
     }
+    SelectionValue::Data(entry.data().clone())
 }
 
 pub(super) fn selection_value_to_lisp(value: SelectionValue) -> Value {
@@ -704,6 +702,8 @@ fn lisp_data_to_selection_data(
     Ok((wire_type, data))
 }
 
+const SELECTION_DECODED_TEXT_TARGET: &str = "_NEOMACS_DECODED_TEXT";
+
 fn selection_offer_from_lisp(
     ctx: &crate::emacs_core::eval::Context,
     value: &Value,
@@ -716,6 +716,7 @@ fn selection_offer_from_lisp(
     }
     let mut cursor = *value;
     let mut entries = Vec::new();
+    let mut decoded_text: Option<String> = None;
     while cursor.is_cons() {
         let entry = cursor.cons_car();
         if !entry.is_cons() {
@@ -727,6 +728,28 @@ fn selection_offer_from_lisp(
         let target_value = entry.cons_car();
         let data_value = entry.cons_cdr();
         let target_name = expect_symbol_name(ctx, &target_value, "neomacs-selection-set")?;
+        if target_name == SELECTION_DECODED_TEXT_TARGET {
+            if decoded_text.is_some() {
+                return Err(selection_lisp_error(
+                    neomacs_display_protocol::NameError::DuplicateTarget,
+                ));
+            }
+            let (wire_type, data) = lisp_data_to_selection_data(ctx, &data_value)?;
+            if wire_type.is_some() {
+                return Err(selection_lisp_error(
+                    "Decoded selection text must be a plain string",
+                ));
+            }
+            let SelectionData::Bytes(bytes) = data else {
+                return Err(selection_lisp_error(
+                    "Decoded selection text must be a string",
+                ));
+            };
+            decoded_text =
+                Some(String::from_utf8(bytes.as_slice().to_vec()).map_err(selection_lisp_error)?);
+            cursor = cursor.cons_cdr();
+            continue;
+        }
         let target = SelectionTarget::new(target_name).map_err(selection_lisp_error)?;
         let (wire_type, data) = lisp_data_to_selection_data(ctx, &data_value)?;
         entries.push(SelectionOfferEntry::new(target, wire_type, data));
@@ -738,7 +761,8 @@ fn selection_offer_from_lisp(
             vec![Value::symbol("listp"), *value],
         ));
     }
-    let offer = SelectionOfferData::new(entries).map_err(selection_lisp_error)?;
+    let offer = SelectionOfferData::new_with_decoded_text(entries, decoded_text)
+        .map_err(selection_lisp_error)?;
     Ok(Some(std::sync::Arc::new(offer)))
 }
 
@@ -794,6 +818,7 @@ fn selection_offer_to_reply(offer: &SelectionOfferData) -> SelectionOfferReply {
                 data: selection_data_to_reply(entry.data()),
             })
             .collect(),
+        decoded_text: offer.decoded_text().map(str::to_owned),
     }
 }
 
@@ -942,7 +967,10 @@ fn direct_neomacs_selection_get(
             }
             (Some(offer), ProtocolSelectionRequest::Target(target)) => {
                 match offer.entry_for(&target) {
-                    Some(entry) => SelectionReply::Data(local_selection_value_for_entry(entry)),
+                    Some(entry) => SelectionReply::Data(local_selection_value_for_entry(
+                        entry,
+                        offer.decoded_text(),
+                    )),
                     None => SelectionReply::Absent(
                         neomacs_display_protocol::SelectionAbsence::TargetUnavailable,
                     ),
