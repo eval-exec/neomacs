@@ -20,8 +20,9 @@ error[E0277]: the trait bound `i32: AsSource` is not satisfied
 note: required by a bound in `neovm_system::emacs_core::process::SystemProcessExt::register_readable_source`
  --> $WORKSPACE/crates/neovm-system/src/emacs_core/system/process/types.rs
   |
+  | pub trait SystemProcessExt {
+...
   |     unsafe fn register_readable_source(
-  |               ------------------------ required by a bound in this associated function
   |         poller: &polling::Poller,
   |         source: impl polling::AsSource,
   |                      ^^^^^^^^^^^^^^^^^ required by this bound in `SystemProcessExt::register_readable_source`
