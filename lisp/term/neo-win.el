@@ -474,9 +474,19 @@ Also suppresses the Emacs-side blink timer since the render thread handles it."
 (require 'select nil t)
 
 (defvar neo--local-selection-alist nil
-  "Alist of `(SELECTION VALUE TIMESTAMP FRAME)' for selections we own.
+  "Alist of `(SELECTION VALUE TIMESTAMP FRAME GENERATION)' for selections we own.
 `VALUE' is the Lisp object stored by `gui-backend-set-selection', preserved
-verbatim so own-selection reads keep `eq' identity and text properties.")
+verbatim so own-selection reads keep `eq' identity and text properties.
+GENERATION is the monotonic ownership id echoed back by native selection
+loss/refresh events so stale events cannot clear a newer value.")
+
+(defvar neo--selection-generation-counter 0
+  "Monotonic generation assigned to each locally stored selection value.")
+
+(defun neo--next-selection-generation ()
+  "Return a fresh monotonic selection ownership generation."
+  (setq neo--selection-generation-counter
+        (1+ neo--selection-generation-counter)))
 
 (declare-function w32--set-selection "w32-win.el" (type value))
 (declare-function w32--get-selection "w32-win.el" (&optional type data-type))
@@ -584,6 +594,124 @@ Applies GNU's string target-property substitution before extracting text."
         (when prop (setq input prop))))
     (neo--selection-text-payload input)))
 
+(defun neo--dynamic-selection-value-p (value &optional depth memo)
+  "Return non-nil when VALUE's conversion must run at selection-request time.
+Fixed strings are converted once into the published offer; marker pairs,
+overlays, buffers, and vectors containing one stay live.  A string with a
+target text property whose effective converter input is itself live also
+stays dynamic, matching `neo--get-local-selection' substitution, which
+applies one target-property substitution per conversion."
+  (let ((depth (or depth 0))
+        (memo (or memo (make-hash-table :test 'eq)))
+        (missing (make-symbol "missing")))
+    (cond
+     ((stringp value)
+      (let ((cached (gethash value memo missing)))
+        (if (not (eq cached missing))
+            cached
+          (let ((targets selection-converter-alist)
+                (dynamic nil))
+            (while (and targets (not dynamic))
+              (let* ((target (car (car targets)))
+                     (prop (get-text-property 0 target value)))
+                (when (and prop
+                           (not (eq prop value))
+                           ;; Conversion substitutes the target property
+                           ;; exactly once: a replacement string is encoded
+                           ;; as a fixed string, while any other live object
+                           ;; (marker pair, overlay, buffer, vector) needs
+                           ;; request-time conversion.
+                           (not (stringp prop)))
+                  (setq dynamic t)))
+              (setq targets (cdr targets)))
+            (puthash value dynamic memo)
+            dynamic))))
+     ((vectorp value)
+      (if (>= depth 16)
+          nil
+        (let* ((entries (gethash value memo))
+               (cached (and (listp entries) (assq depth entries))))
+          (if cached
+              (cdr cached)
+            (let ((dynamic nil)
+                  (i 0)
+                  (len (length value)))
+              (while (and (< i len) (not dynamic))
+                (when (neo--dynamic-selection-value-p
+                       (aref value i) (1+ depth) memo)
+                  (setq dynamic t))
+                (setq i (1+ i)))
+              (puthash value
+                       (cons (cons depth dynamic)
+                             (if (listp entries) entries nil))
+                       memo)
+              dynamic)))))
+     (t t))))
+
+(defun neo--selection-refresh-offer (selection &optional generation)
+  "Reconvert SELECTION's local value now for an external selection request.
+When GENERATION is non-nil, only answer when the local value still has that
+ownership generation.  Return nil when this process no longer owns SELECTION
+or conversion fails."
+  (let* ((selection (or selection 'PRIMARY))
+         (entry (assq selection neo--local-selection-alist))
+         (current-generation (and entry (nth 4 entry))))
+    (when (and entry
+               (or (null generation)
+                   (eql current-generation generation)))
+      (condition-case nil
+          (neo--selection-offer selection (nth 1 entry))
+        (error nil)))))
+
+(defun neo--selection-refresh-target (selection target &optional generation)
+  "Reconvert only TARGET for SELECTION's local value for an owned read.
+When GENERATION is non-nil, only answer when the local value still has that
+ownership generation.  Return a one-entry offer list on success, nil when
+TARGET is unavailable, or a sentinel symbol when the entry is absent, stale,
+or conversion failed.  Unlike `neo--selection-refresh-offer', this runs only
+TARGET's converter so an unrelated converter cannot block the read."
+  (let* ((selection (or selection 'PRIMARY))
+         (entry (assq selection neo--local-selection-alist))
+         (current-generation (and entry (nth 4 entry))))
+    (if (not (and entry
+                  (or (null generation)
+                      (eql current-generation generation))))
+        'neo--selection-no-entry
+      (condition-case nil
+          (let ((converted (neo--get-local-selection selection target nil)))
+            (if (not converted)
+                nil
+              (let* ((handler (cdr (assq target selection-converter-alist)))
+                     (handler-fn (if (consp handler) (cdr handler) handler))
+                     (entries (list (cons target converted))))
+                (when (and (memq target '(STRING UTF8_STRING TEXT COMPOUND_TEXT
+                                             C_STRING text/plain
+                                             text/plain\;charset=utf-8))
+                           (eq handler-fn 'xselect-convert-to-string))
+                  (let ((text (condition-case nil
+                                  (neo--selection-target-text (nth 1 entry) target)
+                                (error nil))))
+                    (when (and text (stringp text))
+                      (push (cons '_NEOMACS_DECODED_TEXT text) entries))))
+                entries)))
+        (error 'neo--selection-refresh-failed)))))
+
+(defun neo--handle-lost-selection (selection &optional generation)
+  "Handle losing ownership of SELECTION from the native display backend.
+Ignore a stale loss event whose GENERATION does not match the current local
+selection.  Otherwise clear the local selection cache before running
+`x-lost-selection-functions' with SELECTION, mirroring GNU's selection-clear
+path."
+  (let* ((selection (or selection 'PRIMARY))
+         (entry (assq selection neo--local-selection-alist)))
+    (when (or (null generation)
+              (null entry)
+              (eql (nth 4 entry) generation))
+      (setq neo--local-selection-alist
+            (assq-delete-all selection neo--local-selection-alist))
+      (when (boundp 'x-lost-selection-functions)
+        (run-hook-with-args 'x-lost-selection-functions selection)))))
+
 (defun neo--selection-offer (selection value)
   "Build the renderer target snapshot for SELECTION with VALUE.
 Targets come from GNU's `selection-converter-alist' availability rules and
@@ -633,18 +761,22 @@ SELECTION is a symbol like `CLIPBOARD', `PRIMARY', or a named selection."
   (if (and (eq system-type 'windows-nt)
            (fboundp 'w32-set-clipboard-data))
       (w32--set-selection selection value)
-    (let ((selection (or selection 'PRIMARY)))
+    (let* ((selection (or selection 'PRIMARY))
+           (generation (and value (neo--next-selection-generation))))
       (setq neo--local-selection-alist
             (assq-delete-all selection neo--local-selection-alist))
       (if value
           (progn
             (push (list selection value (time-convert nil 'integer)
-                        (ignore-errors (selected-frame)))
+                        (ignore-errors (selected-frame))
+                        generation)
                   neo--local-selection-alist)
             (when (fboundp 'neomacs-selection-set)
               (neomacs-selection-set
                selection
-               (neo--selection-offer selection value))))
+               (neo--selection-offer selection value)
+               (neo--dynamic-selection-value-p value)
+               generation)))
         (when (fboundp 'neomacs-selection-set)
           (neomacs-selection-set selection nil))))))
 

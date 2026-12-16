@@ -367,6 +367,8 @@ fn semantics(event: &InputEvent) -> FrontendEventSemantics {
         | InputEvent::SystemFontsChanged { .. }
         | InputEvent::SystemFontRenderingChanged { .. }
         | InputEvent::NativeMenuBarRefreshRequest { .. }
+        | InputEvent::SelectionLost { .. }
+        | InputEvent::SelectionRefreshRequest { .. }
         | InputEvent::NativeMenuBarItemsDiscarded { .. } => ServiceDuringWait,
         InputEvent::TtyHangup { .. } => {
             // A lost device is not command input. Wait servicing routes

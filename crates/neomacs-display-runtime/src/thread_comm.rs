@@ -329,6 +329,18 @@ pub enum InputEvent {
         pane_key: Option<String>,
         reply_tx: crossbeam_channel::Sender<neomacs_display_protocol::menu::NativeMenuBarSnapshot>,
     },
+    /// Another client or the compositor took SELECTION away from this process.
+    SelectionLost {
+        selection: neomacs_display_protocol::SelectionName,
+        generation: neomacs_display_protocol::SelectionGeneration,
+    },
+    /// The native selection owner needs the live Lisp value for SELECTION
+    /// converted now to answer an external request (marker/overlay values).
+    SelectionRefreshRequest {
+        selection: neomacs_display_protocol::SelectionName,
+        generation: neomacs_display_protocol::SelectionGeneration,
+        reply: crossbeam_channel::Sender<Option<Arc<neomacs_display_protocol::SelectionOfferData>>>,
+    },
     /// The render loop applied a plan that removed the items of `generation`
     /// from `[NSApp mainMenu]`: a recompute, or a cleared bar (GH #983 N2).
     NativeMenuBarItemsDiscarded {
@@ -1479,6 +1491,8 @@ impl RenderComms {
                 | InputEvent::MonitorsChanged { .. }
                 | InputEvent::NativeMenuBarSelection { .. }
                 | InputEvent::NativeMenuBarRefreshRequest { .. }
+                | InputEvent::SelectionLost { .. }
+                | InputEvent::SelectionRefreshRequest { .. }
                 | InputEvent::NativeMenuBarItemsDiscarded { .. }
                 | InputEvent::NativeToolBarSelection { .. }
                 | InputEvent::NativeToolBarToggle { .. }
@@ -1537,6 +1551,8 @@ impl RenderComms {
             InputEvent::MenuBarClick { .. } => "menubar-click",
             InputEvent::NativeMenuBarSelection { .. } => "native-menubar-selection",
             InputEvent::NativeMenuBarRefreshRequest { .. } => "native-menubar-refresh-request",
+            InputEvent::SelectionLost { .. } => "selection-lost",
+            InputEvent::SelectionRefreshRequest { .. } => "selection-refresh-request",
             InputEvent::NativeMenuBarItemsDiscarded { .. } => "native-menubar-items-discarded",
             InputEvent::NativeToolBarSelection { .. } => "native-toolbar-selection",
             InputEvent::NativeToolBarToggle { .. } => "native-toolbar-toggle",

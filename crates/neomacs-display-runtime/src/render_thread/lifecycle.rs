@@ -433,6 +433,9 @@ impl RenderApp {
                     if self.clipboard.is_err() {
                         self.clipboard = crate::clipboard::ClipboardService::for_display(
                             event_loop.owned_display_handle(),
+                            crate::clipboard::SelectionRefreshClient::new(
+                                self.comms.input_tx.clone(),
+                            ),
                         );
                         if let Err(err) = &self.clipboard {
                             tracing::error!("Failed to initialize clipboard service: {err}");
@@ -665,6 +668,8 @@ impl RenderApp {
         }
         #[cfg(target_os = "linux")]
         self.flush_pending_wayland_selections(event_loop, now.into_instant());
+        #[cfg(target_os = "linux")]
+        self.report_wayland_selection_loss(event_loop);
         #[cfg(target_os = "macos")]
         {
             self.macos_menu_bar.service_test_control();

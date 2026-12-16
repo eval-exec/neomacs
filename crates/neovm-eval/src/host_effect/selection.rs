@@ -19,9 +19,9 @@ pub use super::contracts::{
 };
 
 use neomacs_display_protocol::{
-    AtomName, ForeignSelectionEncoding, SelectionData, SelectionError, SelectionName,
-    SelectionOfferData, SelectionOfferEntry, SelectionRequest as ProtocolRequest, SelectionTarget,
-    SelectionValue,
+    AtomName, ForeignSelectionEncoding, SelectionData, SelectionError, SelectionGeneration,
+    SelectionName, SelectionOfferData, SelectionOfferEntry, SelectionRequest as ProtocolRequest,
+    SelectionTarget, SelectionValue,
 };
 
 pub(crate) fn selection_name_to_protocol(
@@ -169,5 +169,8 @@ pub(crate) fn offer_to_protocol(
             data_reply_to_protocol(data)?,
         ));
     }
-    SelectionOfferData::new_with_decoded_text(entries, offer.decoded_text)
+    SelectionOfferData::new_with_decoded_text(entries, offer.decoded_text).map(|data| {
+        data.with_request_time(offer.request_time)
+            .with_generation(SelectionGeneration::new(offer.generation))
+    })
 }
