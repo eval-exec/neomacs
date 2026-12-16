@@ -106,7 +106,7 @@ pub(crate) enum LiveOwnership<T> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SlotEvent<T> {
     Accepted(T),
-    Rejected(T),
+    Rejected { token: T, surviving: Option<T> },
     Lost(T),
 }
 
@@ -152,7 +152,6 @@ enum SourceState<T> {
     },
     Live {
         token: T,
-        previous_token: Option<T>,
         offer: Arc<SelectionOfferData>,
         payload: LiveSelectionPayload,
         last_announced_at: Instant,
@@ -160,7 +159,6 @@ enum SourceState<T> {
     /// A first announcement has not received its settlement event yet.
     Unconfirmed {
         token: T,
-        previous_token: Option<T>,
         offer: Arc<SelectionOfferData>,
         payload: LiveSelectionPayload,
         last_announced_at: Instant,
@@ -176,7 +174,6 @@ enum SourceState<T> {
     Lost,
     Dirty {
         token: T,
-        previous_token: Option<T>,
         offer: Arc<SelectionOfferData>,
         payload: LiveSelectionPayload,
         flush_at: Instant,
@@ -193,11 +190,6 @@ enum SourceState<T> {
 struct SelectionSlot<T> {
     source: SourceState<T>,
     local: Option<Arc<SelectionOfferData>>,
-    /// The confirmed source token Winit reported for the seat while preparing
-    /// the latest announcement. It is the survivor if that candidate is
-    /// rejected, so it takes precedence over the slot's previous source token
-    /// (which may belong to another seat or an undrained candidate).
-    pending_survivor: Option<T>,
 }
 
 impl<T> Default for SelectionSlot<T> {
@@ -205,7 +197,6 @@ impl<T> Default for SelectionSlot<T> {
         Self {
             source: SourceState::Unowned,
             local: None,
-            pending_survivor: None,
         }
     }
 }
@@ -325,6 +316,7 @@ pub(crate) fn native_registration_targets(
     };
 
     let mut has_text_target = false;
+    let mut exact_names: Vec<String> = Vec::new();
     for entry in offer.entries() {
         if !matches!(
             entry.data(),
@@ -333,14 +325,22 @@ pub(crate) fn native_registration_targets(
             continue;
         }
         let target = entry.advertised().as_str();
-        // Always register the exact byte-bearing target spelling, even when
-        // it is legacy Latin-1 text; exact-name requests can serve it as-is.
-        push(target);
-        for alias in compatible_target_aliases(target) {
-            push(alias);
+        if !exact_names.iter().any(|existing| existing == target) {
+            exact_names.push(target.to_owned());
         }
         if target_type_hint(target) == Some(winit::data_transfer::TypeHint::Plaintext) {
             has_text_target = true;
+        }
+    }
+    // Stable order for equivalent target sets, independent of offer entry
+    // order, so Winit's ordered MIME comparison can adopt same-set payloads.
+    exact_names.sort();
+    for name in &exact_names {
+        push(name);
+    }
+    for name in &exact_names {
+        for alias in compatible_target_aliases(name) {
+            push(alias);
         }
     }
     if has_text_target && servable_text {
@@ -365,20 +365,12 @@ fn same_native_registration(left: &SelectionOfferData, right: &SelectionOfferDat
 }
 
 impl<T: Copy + Eq> SelectionSlot<T> {
-    fn record_confirmed_survivor(&mut self, ownership: LiveOwnership<T>) {
-        self.pending_survivor = match ownership {
-            LiveOwnership::Owned(token) => Some(token),
-            LiveOwnership::NotOwned | LiveOwnership::Foreign | LiveOwnership::Unobservable => None,
-        };
-    }
-
     fn prepare_store(
         &mut self,
         offer: Arc<SelectionOfferData>,
         ownership: LiveOwnership<T>,
         now: Instant,
     ) -> StorePlan {
-        self.record_confirmed_survivor(ownership);
         let LiveOwnership::Owned(live_token) = ownership else {
             if matches!(self.source, SourceState::Pending { .. }) {
                 // A foreign owner supersedes the never-announced pending
@@ -427,14 +419,12 @@ impl<T: Copy + Eq> SelectionSlot<T> {
         match &mut self.source {
             SourceState::Live {
                 token,
-                previous_token,
                 offer: current_offer,
                 payload,
                 last_announced_at,
             }
             | SourceState::Unconfirmed {
                 token,
-                previous_token,
                 offer: current_offer,
                 payload,
                 last_announced_at,
@@ -455,11 +445,9 @@ impl<T: Copy + Eq> SelectionSlot<T> {
                 payload.replace(Arc::clone(&offer));
                 let payload = payload.clone();
                 let token = *token;
-                let previous_token = *previous_token;
                 self.local = Some(Arc::clone(&offer));
                 self.source = SourceState::Dirty {
                     token,
-                    previous_token,
                     offer,
                     payload,
                     flush_at: now + REANNOUNCE_COALESCE_WINDOW,
@@ -502,7 +490,6 @@ impl<T: Copy + Eq> SelectionSlot<T> {
         payload: LiveSelectionPayload,
         now: Instant,
     ) {
-        let previous_token = self.pending_survivor.take();
         let replaces_live_source = matches!(
             self.source,
             SourceState::Live { .. }
@@ -514,7 +501,6 @@ impl<T: Copy + Eq> SelectionSlot<T> {
         self.source = if replaces_live_source {
             SourceState::Live {
                 token,
-                previous_token,
                 offer,
                 payload,
                 last_announced_at: now,
@@ -522,7 +508,6 @@ impl<T: Copy + Eq> SelectionSlot<T> {
         } else {
             SourceState::Unconfirmed {
                 token,
-                previous_token: None,
                 offer,
                 payload,
                 last_announced_at: now,
@@ -531,13 +516,11 @@ impl<T: Copy + Eq> SelectionSlot<T> {
     }
 
     fn defer_unfocused(&mut self, offer: Arc<SelectionOfferData>, payload: LiveSelectionPayload) {
-        self.pending_survivor = None;
         self.local = Some(Arc::clone(&offer));
         self.source = SourceState::Pending { offer, payload };
     }
 
     fn clear(&mut self) {
-        self.pending_survivor = None;
         self.source = SourceState::Unowned;
         self.local = None;
     }
@@ -566,7 +549,6 @@ impl<T: Copy + Eq> SelectionSlot<T> {
     }
 
     fn prepare_pending_flush(&mut self, ownership: LiveOwnership<T>) -> FlushPlan {
-        self.record_confirmed_survivor(ownership);
         let SourceState::Pending { offer, payload } = &self.source else {
             return FlushPlan::None;
         };
@@ -633,10 +615,8 @@ impl<T: Copy + Eq> SelectionSlot<T> {
     }
 
     fn prepare_flush(&mut self, ownership: LiveOwnership<T>, now: Instant) -> FlushPlan {
-        self.record_confirmed_survivor(ownership);
         let SourceState::Dirty {
             token,
-            previous_token,
             offer,
             payload,
             flush_at,
@@ -648,7 +628,6 @@ impl<T: Copy + Eq> SelectionSlot<T> {
             return FlushPlan::None;
         }
         let token = *token;
-        let previous_token = *previous_token;
         let offer = Arc::clone(offer);
         let payload = payload.clone();
         match ownership {
@@ -666,7 +645,6 @@ impl<T: Copy + Eq> SelectionSlot<T> {
                 // focus to return.
                 self.source = SourceState::Live {
                     token,
-                    previous_token,
                     offer,
                     payload,
                     last_announced_at: now,
@@ -686,7 +664,6 @@ impl<T: Copy + Eq> SelectionSlot<T> {
     fn settle_unfocused_flush(&mut self, now: Instant) {
         let SourceState::Dirty {
             token,
-            previous_token,
             offer,
             payload,
             ..
@@ -695,12 +672,10 @@ impl<T: Copy + Eq> SelectionSlot<T> {
             return;
         };
         let token = *token;
-        let previous_token = *previous_token;
         let offer = Arc::clone(offer);
         let payload = payload.clone();
         self.source = SourceState::Live {
             token,
-            previous_token,
             offer,
             payload,
             last_announced_at: now,
@@ -717,7 +692,6 @@ impl<T: Copy + Eq> SelectionSlot<T> {
                 if matches_unconfirmed {
                     let SourceState::Unconfirmed {
                         token,
-                        previous_token,
                         offer,
                         payload,
                         last_announced_at,
@@ -727,37 +701,31 @@ impl<T: Copy + Eq> SelectionSlot<T> {
                     };
                     self.source = SourceState::Live {
                         token,
-                        previous_token,
                         offer,
                         payload,
                         last_announced_at,
                     };
                 }
             }
-            SlotEvent::Rejected(token) => {
-                let replaces_previous = matches!(
+            SlotEvent::Rejected { token, surviving } => {
+                let matches_current = matches!(
                     &self.source,
                     SourceState::Live { token: current, .. }
+                        | SourceState::Unconfirmed { token: current, .. }
                         | SourceState::Dirty { token: current, .. }
                         if *current == token
                 );
-                let rejected_initial = matches!(
-                    &self.source,
-                    SourceState::Unconfirmed { token: current, .. } if *current == token
-                );
-                if replaces_previous {
-                    // The compositor kept an earlier source (or none). Keep
-                    // the local desired offer required by GNU's local cache,
-                    // and remember the earlier source's token so only its loss
-                    // can clear this slot.
-                    let surviving = match &self.source {
-                        SourceState::Live { previous_token, .. }
-                        | SourceState::Dirty { previous_token, .. } => *previous_token,
-                        _ => None,
+                if matches_current {
+                    // Winit settles the candidate together with the confirmed
+                    // source token that survives on the rejecting seat. Keep
+                    // the local desired offer for GNU's local cache, and only
+                    // report loss when that surviving source is later lost.
+                    self.source = match surviving {
+                        Some(surviving) => SourceState::Rejected {
+                            surviving: Some(surviving),
+                        },
+                        None => SourceState::Unowned,
                     };
-                    self.source = SourceState::Rejected { surviving };
-                } else if rejected_initial {
-                    self.source = SourceState::Unowned;
                 }
             }
             SlotEvent::Lost(token) => {
@@ -1463,11 +1431,11 @@ mod tests {
         assert_eq!(
             names,
             vec![
-                "UTF8_STRING",
-                "text/plain;charset=utf-8",
-                "text/plain",
                 "STRING",
                 "TEXT",
+                "UTF8_STRING",
+                "text/plain",
+                "text/plain;charset=utf-8",
             ]
         );
 
@@ -1622,7 +1590,7 @@ mod tests {
             StorePlan::AnnounceNow { payload } => payload,
             other => panic!("expected AnnounceNow, got {other:?}"),
         };
-        state.commit_announced(WaylandSlot::Clipboard, 1, first, payload, t0);
+        state.commit_announced(WaylandSlot::Clipboard, 1, first.clone(), payload, t0);
         state.process_event(WaylandSlot::Clipboard, SlotEvent::Accepted(1));
 
         let reordered = Arc::new(
@@ -1632,15 +1600,60 @@ mod tests {
             ])
             .unwrap(),
         );
+        assert_eq!(
+            native_registration_targets(&first),
+            native_registration_targets(&reordered),
+            "equivalent target sets must register in a stable order"
+        );
         assert!(matches!(
             state.prepare_store(
                 WaylandSlot::Clipboard,
-                reordered,
+                reordered.clone(),
                 LiveOwnership::Owned(1),
                 t0 + Duration::from_millis(1),
             ),
             StorePlan::CoalescedInPlace
         ));
+        // Outside the coalescing window the same MIME vector is sent as a
+        // fresh candidate, which Winit can adopt by ordered MIME equality.
+        let mut fresh = WaylandSelectionState::<u64>::default();
+        let first_again = Arc::new(
+            SelectionOfferData::new(vec![
+                entry("image/png", b"one"),
+                entry("image/jpeg", b"two"),
+            ])
+            .unwrap(),
+        );
+        let payload = match fresh.prepare_store(
+            WaylandSlot::Clipboard,
+            first_again,
+            LiveOwnership::NotOwned,
+            t0,
+        ) {
+            StorePlan::AnnounceNow { payload } => payload,
+            other => panic!("expected AnnounceNow, got {other:?}"),
+        };
+        let first_again = Arc::new(
+            SelectionOfferData::new(vec![
+                entry("image/png", b"one"),
+                entry("image/jpeg", b"two"),
+            ])
+            .unwrap(),
+        );
+        fresh.commit_announced(WaylandSlot::Clipboard, 1, first_again, payload, t0);
+        let outside = match fresh.prepare_store(
+            WaylandSlot::Clipboard,
+            reordered,
+            LiveOwnership::Owned(1),
+            t0 + REANNOUNCE_COALESCE_WINDOW + Duration::from_millis(1),
+        ) {
+            StorePlan::AnnounceNow { payload } => payload,
+            other => panic!("expected outside-window AnnounceNow, got {other:?}"),
+        };
+        assert_eq!(
+            native_registration_targets(&outside.snapshot()),
+            native_registration_targets(&first)
+        );
     }
 
     #[test]
@@ -1685,7 +1698,13 @@ mod tests {
             payload,
             t0 + Duration::from_millis(1),
         );
-        state.process_event(WaylandSlot::Clipboard, SlotEvent::Rejected(2));
+        state.process_event(
+            WaylandSlot::Clipboard,
+            SlotEvent::Rejected {
+                token: 2,
+                surviving: Some(1),
+            },
+        );
 
         // The compositor kept source 1; source state is detached while local
         // reads keep the newest desired value.
@@ -1723,7 +1742,13 @@ mod tests {
         state.commit_announced(WaylandSlot::Clipboard, 1, initial.clone(), payload, t0);
 
         state.process_event(WaylandSlot::Clipboard, SlotEvent::Accepted(1));
-        state.process_event(WaylandSlot::Clipboard, SlotEvent::Rejected(9));
+        state.process_event(
+            WaylandSlot::Clipboard,
+            SlotEvent::Rejected {
+                token: 9,
+                surviving: None,
+            },
+        );
         state.process_event(WaylandSlot::Clipboard, SlotEvent::Lost(9));
         assert!(matches!(
             state.prepare_store(
@@ -1977,7 +2002,13 @@ mod tests {
             payload,
             t0 + Duration::from_millis(1),
         );
-        state.process_event(WaylandSlot::Clipboard, SlotEvent::Rejected(3));
+        state.process_event(
+            WaylandSlot::Clipboard,
+            SlotEvent::Rejected {
+                token: 3,
+                surviving: Some(2),
+            },
+        );
 
         // A loss from another seat's retained source must not clear seat B's
         // desired local offer.
@@ -2050,7 +2081,13 @@ mod tests {
             payload,
             t0 + Duration::from_millis(1),
         );
-        state.process_event(WaylandSlot::Clipboard, SlotEvent::Rejected(3));
+        state.process_event(
+            WaylandSlot::Clipboard,
+            SlotEvent::Rejected {
+                token: 3,
+                surviving: Some(2),
+            },
+        );
 
         state.process_event(WaylandSlot::Clipboard, SlotEvent::Lost(7));
         assert!(
@@ -2128,8 +2165,20 @@ mod tests {
             t0 + REANNOUNCE_COALESCE_WINDOW + Duration::from_millis(2),
         );
 
-        state.process_event(WaylandSlot::Clipboard, SlotEvent::Rejected(2));
-        state.process_event(WaylandSlot::Clipboard, SlotEvent::Rejected(3));
+        state.process_event(
+            WaylandSlot::Clipboard,
+            SlotEvent::Rejected {
+                token: 2,
+                surviving: Some(1),
+            },
+        );
+        state.process_event(
+            WaylandSlot::Clipboard,
+            SlotEvent::Rejected {
+                token: 3,
+                surviving: Some(1),
+            },
+        );
         state.process_event(WaylandSlot::Clipboard, SlotEvent::Lost(2));
         assert!(
             state
@@ -2203,7 +2252,13 @@ mod tests {
             StorePlan::CoalescedInPlace
         ));
         assert!(matches!(state.clipboard.source, SourceState::Dirty { .. }));
-        state.process_event(WaylandSlot::Clipboard, SlotEvent::Rejected(2));
+        state.process_event(
+            WaylandSlot::Clipboard,
+            SlotEvent::Rejected {
+                token: 2,
+                surviving: Some(1),
+            },
+        );
 
         state.process_event(WaylandSlot::Clipboard, SlotEvent::Lost(9));
         assert!(
@@ -2217,6 +2272,68 @@ mod tests {
             .take_lost_offer(WaylandSlot::Clipboard, LiveOwnership::Unobservable)
             .expect("surviving token loss must report");
         assert_eq!(lost.entries().to_vec(), second_png.entries().to_vec());
+    }
+
+    #[test]
+    fn rejected_deferred_store_reports_confirmed_survivor_loss() {
+        let t0 = Instant::now();
+        let mut state = WaylandSelectionState::<u64>::default();
+        let first = offer("first");
+        let payload = match state.prepare_store(
+            WaylandSlot::Clipboard,
+            first.clone(),
+            LiveOwnership::NotOwned,
+            t0,
+        ) {
+            StorePlan::AnnounceNow { payload } => payload,
+            other => panic!("expected AnnounceNow, got {other:?}"),
+        };
+        state.commit_announced(WaylandSlot::Clipboard, 1, first, payload, t0);
+        state.process_event(WaylandSlot::Clipboard, SlotEvent::Accepted(1));
+
+        let deferred = offer("deferred");
+        let payload = match state.prepare_store(
+            WaylandSlot::Clipboard,
+            deferred.clone(),
+            LiveOwnership::Unobservable,
+            t0 + Duration::from_millis(1),
+        ) {
+            StorePlan::AnnounceNow { payload } => payload,
+            other => panic!("expected AnnounceNow, got {other:?}"),
+        };
+        state.defer_unfocused(WaylandSlot::Clipboard, deferred, payload);
+        let payload =
+            match state.prepare_pending_flush(WaylandSlot::Clipboard, LiveOwnership::Owned(1)) {
+                FlushPlan::Announce { payload, .. } => payload,
+                other => panic!("expected pending Announce, got {other:?}"),
+            };
+        state.commit_announced(
+            WaylandSlot::Clipboard,
+            2,
+            offer("deferred"),
+            payload,
+            t0 + Duration::from_millis(2),
+        );
+        state.process_event(
+            WaylandSlot::Clipboard,
+            SlotEvent::Rejected {
+                token: 2,
+                surviving: Some(1),
+            },
+        );
+
+        state.process_event(WaylandSlot::Clipboard, SlotEvent::Lost(9));
+        assert!(
+            state
+                .take_lost_offer(WaylandSlot::Clipboard, LiveOwnership::Unobservable)
+                .is_none(),
+            "unrelated loss must not clear the deferred store"
+        );
+        state.process_event(WaylandSlot::Clipboard, SlotEvent::Lost(1));
+        let lost = state
+            .take_lost_offer(WaylandSlot::Clipboard, LiveOwnership::Unobservable)
+            .expect("the confirmed survivor loss must report the deferred offer");
+        assert_eq!(lost.text_payload().as_deref(), Some("deferred"));
     }
 
     #[test]
@@ -2336,7 +2453,7 @@ mod tests {
             .into_iter()
             .map(|target| target.as_str().to_owned())
             .collect();
-        assert_eq!(names, vec!["text/html;charset=utf-8", "text/html"]);
+        assert_eq!(names, vec!["text/html", "text/html;charset=utf-8"]);
     }
 
     #[test]

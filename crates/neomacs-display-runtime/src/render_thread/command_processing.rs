@@ -632,7 +632,7 @@ fn drain_wayland_selection_events(
         let token = event.token();
         let settlement = match event {
             SelectionEvent::Accepted { .. } => SlotEvent::Accepted(token),
-            SelectionEvent::Rejected { .. } => SlotEvent::Rejected(token),
+            SelectionEvent::Rejected { surviving, .. } => SlotEvent::Rejected { token, surviving },
             SelectionEvent::Lost { .. } => SlotEvent::Lost(token),
         };
         selections.process_event(slot, settlement);
