@@ -591,6 +591,9 @@ pub(crate) fn validate_editor_workload_result(
         | ScenarioId::OrgJournalTyping => {
             unreachable!("org-journal-open has a dedicated result validator")
         }
+        ScenarioId::ImagePreview => {
+            unreachable!("image-preview has a dedicated result validator")
+        }
         ScenarioId::SustainedNativeVideo => {
             unreachable!("native video has a dedicated result validator")
         }

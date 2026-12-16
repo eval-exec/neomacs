@@ -18,6 +18,7 @@ impl ScenarioResult {
             Self::ElispBenchmarks(result) => result.elapsed_us,
             Self::EditorWorkload(result) => result.elapsed_us,
             Self::OrgJournalOpen(result) => result.elapsed_us,
+            Self::ImagePreview(result) => result.elapsed_us,
             Self::SustainedNativeVideo(result) => result.elapsed_cpu_us,
         }
     }

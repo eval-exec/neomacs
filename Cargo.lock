@@ -4033,8 +4033,10 @@ version = "0.0.22"
 dependencies = [
  "fs4",
  "getrandom 0.4.3",
+ "jpeg-encoder",
  "neomacs-atomic-publish",
  "neomacs-test-env",
+ "png",
  "sha2",
  "tempfile",
  "thiserror 2.0.20",

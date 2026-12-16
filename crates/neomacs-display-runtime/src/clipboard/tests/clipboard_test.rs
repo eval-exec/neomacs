@@ -100,6 +100,51 @@ impl ClipboardBackend for MemoryClipboard {
     }
 }
 
+struct PollingClipboard {
+    polls: Sender<()>,
+}
+
+impl ClipboardBackend for PollingClipboard {
+    fn set(
+        &mut self,
+        _selection: &ClipboardSelection,
+        _offer: &SelectionOfferData,
+    ) -> Result<(), SelectionError> {
+        Ok(())
+    }
+
+    fn clear(&mut self, _selection: &ClipboardSelection) -> Result<(), SelectionError> {
+        Ok(())
+    }
+
+    fn get(
+        &mut self,
+        _selection: &ClipboardSelection,
+        _request: &SelectionRequest,
+    ) -> Result<SelectionReply, SelectionError> {
+        Ok(SelectionReply::Absent(SelectionAbsence::NoSelection))
+    }
+
+    fn existence(
+        &mut self,
+        _selection: &ClipboardSelection,
+    ) -> Result<SelectionExistence, SelectionError> {
+        Ok(SelectionExistence::Absent)
+    }
+
+    fn owner(&mut self, _selection: &ClipboardSelection) -> Result<SelectionOwner, SelectionError> {
+        Ok(SelectionOwner::None)
+    }
+
+    fn poll_interval(&self) -> Option<Duration> {
+        Some(Duration::from_millis(1))
+    }
+
+    fn poll(&mut self) {
+        let _ = self.polls.try_send(());
+    }
+}
+
 impl ClipboardBackend for BlockingClipboard {
     fn set(
         &mut self,
@@ -349,6 +394,17 @@ fn submitting_a_slow_native_read_never_blocks_the_caller() {
         result.recv().unwrap(),
         Ok(SelectionReply::Data(SelectionValue::decoded("released")))
     );
+}
+
+#[test]
+fn idle_worker_polls_backend_for_native_observation() {
+    let (polls, poll_events) = crossbeam_channel::bounded(4);
+    let service = ClipboardService::with_backend(PollingClipboard { polls });
+
+    poll_events
+        .recv_timeout(Duration::from_secs(2))
+        .expect("an idle worker must poll backends that request polling");
+    drop(service);
 }
 
 #[test]

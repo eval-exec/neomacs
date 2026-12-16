@@ -21,6 +21,8 @@ publish = false
 [dependencies]
 neomacs-atomic-publish.workspace = true
 neomacs-test-env.workspace = true
+jpeg-encoder.workspace = true
+png.workspace = true
 fs4.workspace = true
 tempfile.workspace = true
 getrandom.workspace = true

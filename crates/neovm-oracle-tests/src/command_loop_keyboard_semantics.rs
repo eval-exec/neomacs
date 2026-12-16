@@ -709,3 +709,30 @@ fn oracle_execute_kbd_macro_decodes_latin1_meta_and_preserves_raw_bytes() {
     ]];
     crate::common::assert_oracle_parity_expect(form, expect);
 }
+
+#[test]
+fn oracle_prop_key_description_multibyte_flag_matches_gnu() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+
+    let form = r#"(list
+  (mapcar (lambda (spec) (multibyte-string-p (key-description (kbd spec))))
+          (list "C-x C-f" "M-x" "C-M-a" "TAB" "<tab>" "RET" "C-c a b" "" "<f1>" "C-<left>"))
+  (mapcar (lambda (ev) (multibyte-string-p (single-key-description ev)))
+          (list ?a ?\t ?\r 'tab 'return 'f1)))"#;
+    let expect =
+        expect_test::expect![[r#""OK ((t t t t nil t t nil nil nil) (t t t nil nil nil))""#]];
+    crate::common::assert_oracle_parity_expect(form, expect);
+}
+
+#[test]
+fn oracle_prop_text_char_description_shapes_match_gnu() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+
+    let form = r#"(let ((c 28) (r 4194176))
+  (list (append (text-char-description c) nil)
+        (multibyte-string-p (text-char-description c))
+        (append (text-char-description r) nil)
+        (multibyte-string-p (text-char-description r))))"#;
+    let expect = expect_test::expect![[r#""OK ((94 92) nil (4194176) t)""#]];
+    crate::common::assert_oracle_parity_expect(form, expect);
+}

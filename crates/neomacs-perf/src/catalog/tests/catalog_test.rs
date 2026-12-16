@@ -779,3 +779,61 @@ fn scrolling_long_lines_pins_issue_702_band_and_stays_out_of_standard_mean() {
     );
     assert!(id.enforces_cohort_load_gate());
 }
+
+#[test]
+fn image_preview_is_an_opt_in_gui_workload_over_generated_images() {
+    let id = ScenarioId::ImagePreview;
+    assert_eq!(ScenarioId::from_str("image-preview"), Ok(id));
+    let spec = scenario(id);
+    assert_eq!(spec.id, id);
+    assert_eq!(
+        spec.default_frontend,
+        Frontend::Gui {
+            width: 1200,
+            height: 800,
+        }
+    );
+    assert_eq!(
+        spec.default_iterations,
+        NonZeroU32::new(6).expect("non-zero default")
+    );
+    assert_eq!(spec.primary_metric, MetricName::PerOperationWallTime);
+    assert!(spec.description.contains("8K"));
+    assert!(
+        !crate::suite::SuiteId::Standard
+            .scenarios()
+            .iter()
+            .any(|entry| entry.scenario == id),
+        "an unmeasured image-preview row must not enter the board's geometric mean"
+    );
+
+    let root = crate::workspace_root();
+    let fixture =
+        std::fs::read_to_string(root.join("crates/neomacs-perf/fixtures/image-preview.el"))
+            .expect("image-preview fixture");
+    assert!(fixture.contains("(scenario . \"image-preview\")"));
+    assert!(fixture.contains("(clear-image-cache t)"));
+    assert!(
+        fixture.contains("(setq max-image-size nil)"),
+        "the fixture must lift GNU's default 10x-frame image-size limit for generated 8K sources"
+    );
+    assert!(fixture.contains("(image-size image t)"));
+    assert!(fixture.contains("(image-cache-size)"));
+    assert!(fixture.contains(":max-width max-width"));
+    assert!(fixture.contains(":max-height max-height"));
+    assert!(
+        !root
+            .join("crates/neomacs-perf/fixtures")
+            .read_dir()
+            .expect("fixtures directory")
+            .filter_map(Result::ok)
+            .any(|entry| matches!(
+                entry
+                    .path()
+                    .extension()
+                    .and_then(|extension| extension.to_str()),
+                Some("png" | "jpg" | "jpeg")
+            )),
+        "binary image fixtures must not be tracked in the performance fixture directory"
+    );
+}

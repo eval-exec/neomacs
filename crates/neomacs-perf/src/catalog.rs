@@ -153,6 +153,20 @@ pub enum ScenarioId {
     /// diagnostic row for overlay/property-query typing latency, not part of
     /// the calibrated board.
     OrgJournalTyping,
+    /// GUI scaled-image preview over generated multi-megapixel PNG/JPEG files.
+    ///
+    /// Models `dired-preview-mode` / `image-mode`: each operation clears the
+    /// image cache, loads one image constrained by the selected window's
+    /// `:max-width`/`:max-height`, waits for the decoder to resolve the scaled
+    /// extent, and records wall and process CPU time (decoder and renderer
+    /// threads included). The 8K and 4K files take the streamed row-wise
+    /// decode and fixed-point `RasterTarget` scale; the 1080p files take the
+    /// whole-image resize path. Images are synthesized by `neomacs-infra`
+    /// during preparation — no binary image fixtures are checked into git.
+    ///
+    /// Deliberately absent from `STANDARD_SCENARIOS` until it has a measured
+    /// baseline; an unmeasured row would move the board's geometric mean.
+    ImagePreview,
     /// GNU ELPA's own Elisp benchmark suite, pinned.
     ///
     /// Every other fixture here was written in this repository, and auditing
@@ -299,6 +313,7 @@ pub(crate) enum ScenarioFamily {
     EditorWorkload,
     ElispBenchmarks,
     GreenPingPong,
+    ImagePreview,
     MxTab,
     OrgJournalOpen,
     RustLsp,
@@ -351,6 +366,7 @@ impl ScenarioId {
             | Self::RegexSearch
             | Self::CjkFontLockPulse => ScenarioFamily::EditorWorkload,
             Self::ElispBenchmarks => ScenarioFamily::ElispBenchmarks,
+            Self::ImagePreview => ScenarioFamily::ImagePreview,
             Self::GreenThreadYieldPingPong | Self::GreenThreadMutexHandoffPingPong => {
                 ScenarioFamily::GreenPingPong
             }
@@ -1025,6 +1041,17 @@ pub const fn scenario(id: ScenarioId) -> &'static ScenarioSpec {
                     GUI_DEFAULT,
                     100,
                     MetricName::P99InputToRedisplayLatency,
+                )
+            }
+        }
+        ScenarioId::ImagePreview => {
+            &const {
+                spec(
+                    ScenarioId::ImagePreview,
+                    "GUI cold preview of generated 8K, 4K and 1080p PNG/JPEG images scaled to fit the window, covering banded and whole-image scaling",
+                    GUI_DEFAULT,
+                    6,
+                    MetricName::PerOperationWallTime,
                 )
             }
         }

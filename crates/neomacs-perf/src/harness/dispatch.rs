@@ -76,6 +76,11 @@ pub(super) enum PreparedWorkload {
         external_journal: Option<ExternalJournalInput>,
         packages: Box<PreparedPackageSet>,
     },
+    ImagePreview {
+        image_directory: PathBuf,
+        manifest: PathBuf,
+        images: Vec<PathBuf>,
+    },
     NativeVideo {
         video_file: PathBuf,
         video_file_sha256: String,
@@ -150,6 +155,13 @@ impl PreparedScenario {
                 path: relative_artifact_path(&self.provenance),
             },
         ];
+        if let PreparedWorkload::ImagePreview { images, .. } = &self.workload {
+            artifacts.extend(images.iter().map(|path| ArtifactFile {
+                kind: ArtifactKind::GeneratedImage,
+                path: relative_artifact_path(path),
+            }));
+            return artifacts;
+        }
         if let PreparedWorkload::EditorWorkload {
             source, startup, ..
         } = &self.workload
@@ -300,6 +312,16 @@ impl PreparedScenario {
                 .env("NEOMACS_PERF_JOURNAL_DIR", journal_directory)
                 .env("NEOMACS_PERF_JOURNAL_DATE", journal_date);
         }
+        if let PreparedWorkload::ImagePreview {
+            image_directory,
+            manifest,
+            ..
+        } = &self.workload
+        {
+            command
+                .env("NEOMACS_PERF_IMAGE_DIR", image_directory)
+                .env("NEOMACS_PERF_IMAGE_MANIFEST", manifest);
+        }
         if let PreparedWorkload::NativeVideo {
             video_file,
             display_environment,
@@ -372,6 +394,9 @@ pub(super) fn prepare_scenario(
         ScenarioFamily::OrgJournalOpen => {
             scenarios::org_journal_open::prepare(workspace_root, request, run_directory)
         }
+        ScenarioFamily::ImagePreview => {
+            scenarios::image_preview::prepare(workspace_root, request, run_directory)
+        }
         ScenarioFamily::SustainedNativeVideo => {
             scenarios::sustained_native_video::prepare(workspace_root, request, run_directory)
         }
@@ -393,6 +418,7 @@ pub(super) enum ScenarioResult {
     ElispBenchmarks(scenarios::elisp_benchmarks::ElispBenchmarksResult),
     EditorWorkload(scenarios::editor_workload::EditorWorkloadResult),
     OrgJournalOpen(scenarios::org_journal_open::OrgJournalOpenResult),
+    ImagePreview(scenarios::image_preview::ImagePreviewResult),
     SustainedNativeVideo(scenarios::sustained_native_video::SustainedNativeVideoResult),
 }
 
@@ -443,6 +469,7 @@ pub(super) fn parse_scenario_result(
         ScenarioFamily::OrgJournalOpen => {
             serde_json::from_str(raw).map(ScenarioResult::OrgJournalOpen)
         }
+        ScenarioFamily::ImagePreview => serde_json::from_str(raw).map(ScenarioResult::ImagePreview),
         ScenarioFamily::SustainedNativeVideo => {
             serde_json::from_str(raw).map(ScenarioResult::SustainedNativeVideo)
         }
@@ -550,6 +577,9 @@ pub(super) fn result_verdict(
         ScenarioResult::OrgJournalOpen(result) => {
             scenarios::org_journal_open::validate_org_journal_open_result(request, result)
         }
+        ScenarioResult::ImagePreview(result) => {
+            scenarios::image_preview::validate_image_preview_result(request, result)
+        }
         ScenarioResult::SustainedNativeVideo(result) => {
             scenarios::sustained_native_video::validate_sustained_native_video_result(
                 request, result,
@@ -634,6 +664,9 @@ pub(super) fn valid_measurements(
                 result,
                 wall_elapsed_us,
             )
+        }
+        ScenarioResult::ImagePreview(result) => {
+            scenarios::image_preview::valid_image_preview_measurements(result, wall_elapsed_us)
         }
         ScenarioResult::SustainedNativeVideo(result) => {
             scenarios::sustained_native_video::valid_sustained_native_video_measurements(
