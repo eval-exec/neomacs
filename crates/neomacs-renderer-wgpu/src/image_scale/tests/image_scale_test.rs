@@ -563,3 +563,115 @@ fn a_partially_fed_target_is_not_a_finished_image() {
     }
     assert!(whole.into_pixels().is_some(), "a whole source is");
 }
+
+/// The multiply-shift divisor must be exact floor division across the whole
+/// weighted-sum range, both signs included, for every divisor an axis can
+/// produce.
+#[test]
+fn exact_divisor_matches_div_euclid_across_the_weighted_sum_range() {
+    let maximum = i32::try_from(MAX_DIVIDEND).expect("the dividend bound fits i32");
+    let span = u64::try_from(i64::from(maximum) * 2 + 1).expect("span is positive");
+    for divisor in [
+        1,
+        2,
+        3,
+        5,
+        7,
+        17,
+        255,
+        256,
+        257,
+        32768,
+        59060,
+        65535,
+        65536,
+        65537,
+        100_000,
+        MAX_WEIGHT_SUM as i32,
+    ] {
+        let exact = ExactDivisor::new(divisor);
+        let check = |numerator: i32| {
+            assert_eq!(
+                exact.divide_floor(numerator),
+                numerator.div_euclid(divisor),
+                "numerator {numerator} divisor {divisor}"
+            );
+        };
+        for numerator in [
+            0,
+            1,
+            -1,
+            divisor,
+            -divisor,
+            divisor - 1,
+            -(divisor - 1),
+            divisor + 1,
+            -(divisor + 1),
+            maximum,
+            -maximum,
+            maximum - 1,
+            -(maximum - 1),
+        ] {
+            check(numerator);
+        }
+        let mut state = 0x1234_5678_9abc_def0_u64;
+        for _ in 0..1_000 {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            let offset = ((state >> 16) % span) as i64 - i64::from(maximum);
+            check(i32::try_from(offset).expect("offset is inside i32"));
+        }
+    }
+}
+
+/// The accumulator's `i32` proof rests on two properties of every run the
+/// builder makes: total weight magnitude within `MAX_WEIGHT_SUM` and the run
+/// total no lower than `MIN_RUN_TOTAL`. Sweep representative ratios including
+/// near-identity reductions, where Lanczos3's negative lobes ring most.
+#[test]
+fn normalized_lanczos_runs_fit_the_i32_accumulator_bounds() {
+    let pairs = [
+        (2, 1),
+        (3, 2),
+        (5, 3),
+        (37, 23),
+        (64, 64),
+        (97, 13),
+        (251, 100),
+        (372, 366),
+        (498, 414),
+        (1000, 4096),
+        (4096, 1000),
+        (5000, 12001),
+    ];
+    for (input, output) in pairs {
+        if output > input {
+            continue;
+        }
+        let axis = Axis::new(input, output).expect("a supported axis");
+        for o in 0..axis.output {
+            let (run, weights) = axis.run(o);
+            let mut magnitudes = 0_i64;
+            let mut total = 0_i64;
+            for weight in weights {
+                let weight = i64::from(*weight);
+                magnitudes += weight.abs();
+                total += weight;
+            }
+            assert!(
+                magnitudes <= MAX_WEIGHT_SUM,
+                "{input} -> {output} output {o}: magnitude sum {magnitudes} exceeds {MAX_WEIGHT_SUM}"
+            );
+            assert!(
+                total >= MIN_RUN_TOTAL,
+                "{input} -> {output} output {o}: total {total} below {MIN_RUN_TOTAL}"
+            );
+            assert_eq!(
+                run.divisor.raw(),
+                i32::try_from(total).expect("total fits i32")
+            );
+            assert_eq!(weights.len(), run.len as usize);
+        }
+    }
+}

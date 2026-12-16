@@ -27,6 +27,8 @@
 //! shown larger than it is declines the target ([`RasterTarget::new`] returns
 //! `None`) and takes the whole-image path, which is where the interpolating
 //! filter lives and which is what such a source did before banding existed.
+//! Reductions on the whole-image path use this same target, so the banded and
+//! whole-image decodes agree pixel for pixel rather than only to a level.
 //! Every axis this type admits has at least as many inputs as outputs.
 //!
 //! **The weights are fixed point.** Every weight is an integer in units of
@@ -139,19 +141,47 @@ const MAX_WEIGHTS: u64 = 1 << 21;
 /// worth at most `255 / 2^17` of a level, and a run of them — their errors are
 /// not correlated, but even summed they would be — stays under a level, which
 /// is why the streaming result can be compared to the definition exactly. Big
-/// enough to be exact, small enough that `i32` holds a weight and `i64` holds
-/// what a whole row accumulates.
+/// enough to be exact, small enough that `i32` holds a weight and the `i32`
+/// sums below hold what a whole row accumulates.
 const WEIGHT_ONE: i64 = 1 << 16;
 
 /// A bound the sum of one run's weight magnitudes is asserted against.
 ///
 /// The magnitudes of a normalized run sum to the kernel's own `L1` norm, which
-/// for Lanczos3 is about `1.2` whatever the reduction — not to the tap count,
-/// because the weights of a deeper reduction are individually smaller. This
-/// bound is `16 * WEIGHT_ONE`, an order of magnitude above that, so it is a
-/// statement that a kernel whose lobes grew would fail loudly instead of
-/// wrapping rather than a budget in the way of a picture.
-const MAX_WEIGHT_SUM: i64 = 1 << 20;
+/// for sampled Lanczos3 stays around `1.4`–`1.6` whatever the reduction — not
+/// to the tap count, because the weights of a deeper reduction are individually
+/// smaller. `4 * WEIGHT_ONE` is a conservative ceiling above that, and it is
+/// also what makes the `i32` accumulators below provably safe: with at most
+/// `MAX_TAPS` taps the rounding error leaves a run total of at least
+/// `WEIGHT_ONE / 2`, which bounds an intermediate row level to `MAX_LINE_LEVEL`
+/// and every vertical weighting sum to `MAX_WEIGHTED_SUM < i32::MAX`. A kernel
+/// whose lobes grew fails loudly in `Axis::build` instead of wrapping.
+const MAX_WEIGHT_SUM: i64 = 4 * WEIGHT_ONE;
+
+/// Lower bound on a normalized run's total after rounding, from at most
+/// [`MAX_TAPS`] taps each contributing at most half a unit of quantization
+/// error.
+const MIN_RUN_TOTAL: i64 = WEIGHT_ONE - (MAX_TAPS as i64 / 2);
+
+/// Largest magnitude an intermediate row level can reach: a weighted mean of
+/// samples in `[0, 255]` by weights whose magnitudes sum to at most
+/// [`MAX_WEIGHT_SUM`], normalized by at least [`MIN_RUN_TOTAL`], plus one for
+/// rounding.
+const MAX_LINE_LEVEL: i64 = 255 * MAX_WEIGHT_SUM / MIN_RUN_TOTAL + 1;
+
+/// Largest magnitude a weighted sum (horizontal or vertical) can reach.
+const MAX_WEIGHTED_SUM: i64 = MAX_LINE_LEVEL * MAX_WEIGHT_SUM;
+
+/// Largest dividend passed to [`ExactDivisor::divide_floor`], including the
+/// `total / 2` rounding bias.
+const MAX_DIVIDEND: i64 = MAX_WEIGHTED_SUM + MAX_WEIGHT_SUM / 2;
+
+// The `i32` accumulators and the multiply-shift divisor both rely on these
+// bounds; keep them compile-time facts rather than comments.
+const _: () = assert!(MAX_LINE_LEVEL >= 255);
+const _: () = assert!(MAX_WEIGHTED_SUM <= i32::MAX as i64);
+const _: () = assert!(MAX_DIVIDEND <= i32::MAX as i64);
+const _: () = assert!(MAX_DIVIDEND + MAX_WEIGHT_SUM - 1 < (1_i64 << 30));
 
 /// `sin(pi * t) / (pi * t)`, with the removable singularity at zero taken.
 fn sinc(t: f64) -> f64 {
@@ -197,8 +227,79 @@ struct Run {
     len: u32,
     /// Where the run starts in [`Axis::weights`].
     at: u32,
-    /// The sum of the run's weights.
-    total: i64,
+    /// The exact floor division by the run's weight sum.
+    divisor: ExactDivisor,
+}
+
+/// Exact Euclidean division by one run's positive weight sum.
+///
+/// Every output used to pay a signed `i64` `idiv` per channel per source row
+/// (`sum + total / 2).div_euclid(total)`), which the profiler showed as a hot
+/// spot on the serial scan. The divisor is a property of the run, so it is
+/// computed once when the axis is built and applied with a multiply-shift.
+///
+/// For a positive divisor `d` and a nonnegative dividend `x`, `M = ceil(2^k / d)`
+/// makes `floor(x * M / 2^k) == floor(x / d)` whenever `x * d < 2^k`: the
+/// reciprocal's relative error is below `1 / 2^k` and the quantization error
+/// of the multiply is `< 1 / d`, so it cannot cross the next integer. Negative
+/// dividends use `floor(n / d) = -floor((-n + d - 1) / d)`. `k` is chosen from
+/// the divisor's bit length so the product stays well inside `u64` while the
+/// bound `MAX_DIVIDEND` below is exact; the construction is pinned against
+/// `i32::div_euclid` by the tests.
+#[derive(Clone, Copy, Debug)]
+struct ExactDivisor {
+    divisor: i32,
+    multiplier: u64,
+    shift: u32,
+}
+
+impl ExactDivisor {
+    fn new(divisor: i32) -> Self {
+        assert!(divisor > 0, "a run's weight sum is positive");
+        assert!(
+            i64::from(divisor) <= MAX_WEIGHT_SUM,
+            "a run's total stays inside the magnitude budget its sums rely on"
+        );
+        // `bits = floor(log2(d)) + 1`, so `2^bits > d`. `shift = 30 + bits`
+        // and the negative branch's adjusted numerator `< 2^30` (checked by the
+        // const assertions above) imply `adjusted * d < 2^shift`.
+        let bits = 32 - divisor.leading_zeros();
+        let shift = 30 + bits;
+        let scale = 1_u64 << shift;
+        let multiplier = (scale + u64::from(divisor as u32) - 1) / u64::from(divisor as u32);
+        debug_assert!(
+            multiplier < (1_u64 << 32),
+            "the reciprocal keeps the product inside u64"
+        );
+        Self {
+            divisor,
+            multiplier,
+            shift,
+        }
+    }
+
+    /// `floor(numerator / divisor)` for every numerator within
+    /// `±MAX_DIVIDEND`, matching `i32::div_euclid` for the positive divisor.
+    #[inline]
+    fn divide_floor(self, numerator: i32) -> i32 {
+        let magnitude = u64::from(numerator.unsigned_abs());
+        let (adjusted, negative) = if numerator < 0 {
+            (magnitude + u64::from(self.divisor as u32) - 1, true)
+        } else {
+            (magnitude, false)
+        };
+        debug_assert!(
+            adjusted < (1_u64 << 30),
+            "a weighted sum stays inside the bound the reciprocal proves"
+        );
+        let quotient = ((adjusted * self.multiplier) >> self.shift) as i32;
+        if negative { -quotient } else { quotient }
+    }
+
+    #[inline]
+    const fn raw(self) -> i32 {
+        self.divisor
+    }
 }
 
 /// One axis of a resample: `output` samples, each a weighted mean of `input`.
@@ -291,12 +392,18 @@ impl Axis {
                 magnitudes <= MAX_WEIGHT_SUM,
                 "a run's weights stay inside the budget the sums rely on"
             );
-            assert!(total != 0, "a run's weights cannot cancel to nothing");
+            // The kernel is positive at its centre and the quantization error
+            // per tap is at most half a unit; with at most `MAX_TAPS` taps the
+            // sum cannot fall to zero or below.
+            assert!(total > 0, "a run's weights sum to a positive total");
+            let divisor = ExactDivisor::new(
+                i32::try_from(total).expect("a run's total fits the weight budget"),
+            );
             runs.push(Run {
                 first,
                 len: last - first + 1,
                 at,
-                total,
+                divisor,
             });
         }
         assert!(
@@ -330,14 +437,14 @@ impl Axis {
     /// raster's height. A row whose outputs are all ahead of it or behind it
     /// yields nothing, which is how the last source row can still be the one
     /// that finishes the last output.
-    fn contributions(&self, input: u32) -> impl Iterator<Item = (u32, i64)> + '_ {
+    fn contributions(&self, input: u32) -> impl Iterator<Item = (u32, i32)> + '_ {
         let begun = self
             .runs
             .partition_point(|run| run.first + run.len <= input) as u32;
         let open = self.runs.partition_point(|run| run.first <= input) as u32;
         (begun..open).map(move |output| {
             let (run, weights) = self.run(output);
-            (output, i64::from(weights[(input - run.first) as usize]))
+            (output, weights[(input - run.first) as usize])
         })
     }
 
@@ -387,25 +494,27 @@ fn window(n: u32, m: u32, o: u32) -> (i64, i64) {
 
 /// One output row's running weighted total, in flight.
 ///
-/// The sums are `i64` and the weights are not: a run's weight magnitudes sum to
-/// at most [`MAX_WEIGHT_SUM`] and a sample is at most 255, so the largest
-/// magnitude an output's sum can hold is `255 * MAX_WEIGHT_SUM`, which is three
-/// orders of magnitude inside `i64` — and inside nothing smaller, since
-/// negative lobes make the partial sums sign-agnostic.
+/// The sums are `i32`. Negative lobes make partial sums sign-agnostic, so the
+/// bound is on the magnitude: each intermediate row level is at most
+/// [`MAX_LINE_LEVEL`], and a run's weight magnitudes sum to at most
+/// [`MAX_WEIGHT_SUM`], so every weighted sum and partial sum stays within
+/// [`MAX_WEIGHTED_SUM`] — inside `i32` with four times the headroom. Keeping
+/// the accumulators 32-bit halves the vertical pass's memory traffic and lets
+/// an `i32` SIMD multiply-accumulate stay exact.
 struct Accum {
     output: u32,
-    sums: Vec<i64>,
+    sums: Vec<i32>,
 }
 
 impl Accum {
-    fn new(output: u32, sums: Vec<i64>) -> Self {
+    fn new(output: u32, sums: Vec<i32>) -> Self {
         Self { output, sums }
     }
 
     /// Add one input row, `weight` times over.
-    fn add(&mut self, row: &[i32], weight: i64) {
+    fn add(&mut self, row: &[i32], weight: i32) {
         for (sum, sample) in self.sums.iter_mut().zip(row) {
-            *sum += weight * i64::from(*sample);
+            *sum += weight * *sample;
         }
     }
 }
@@ -438,7 +547,7 @@ pub(crate) struct RasterTarget {
     pending: VecDeque<Accum>,
     /// Accumulator buffers to reuse, so a long raster does not allocate one
     /// per output row.
-    spare: Vec<Vec<i64>>,
+    spare: Vec<Vec<i32>>,
     /// One source row, resampled to the raster's width — and *not* yet a row
     /// of 8-bit samples.
     ///
@@ -449,8 +558,8 @@ pub(crate) struct RasterTarget {
     /// The difference is real rather than theoretical — on a reduced text
     /// fixture the two agree on 99.2% of pixels and differ by up to 20 levels
     /// on the rest, all of them at the glyph edges the clamp cut into. The
-    /// bound on what this holds is `255 * MAX_WEIGHT_SUM`, three orders inside
-    /// `i32`, and [`mean`] asserts it rather than assuming it.
+    /// bound on what this holds is [`MAX_LINE_LEVEL`], inside `i32` by the
+    /// compile-time assertions next to [`MAX_WEIGHT_SUM`].
     line: Vec<i32>,
 }
 
@@ -560,8 +669,9 @@ impl RasterTarget {
             }
             let done = pending.pop_front().expect("the front was just checked");
             let at = done.output as usize * stride;
+            let divisor = rows.runs[done.output as usize].divisor;
             for (channel, sum) in pixels[at..at + stride].iter_mut().zip(&done.sums) {
-                *channel = scale_channel(*sum, rows.runs[done.output as usize].total);
+                *channel = scale_channel(*sum, divisor);
             }
             let mut sums = done.sums;
             sums.iter_mut().for_each(|sum| *sum = 0);
@@ -608,16 +718,16 @@ fn resample_row(axis: &Axis, source: &[u8], target: &mut [i32]) {
     for (output, texel) in target.chunks_exact_mut(4).enumerate() {
         let (run, weights) = axis.run(output as u32);
         let at = run.first as usize * 4;
-        let mut sums = [0_i64; 4];
-        for (tap, weight) in weights.iter().enumerate() {
-            let sample = &source[at + tap * 4..at + tap * 4 + 4];
-            let weight = i64::from(*weight);
-            for (sum, channel) in sums.iter_mut().zip(sample) {
-                *sum += weight * i64::from(*channel);
-            }
+        let row = &source[at..at + run.len as usize * 4];
+        let mut sums = [0_i32; 4];
+        for (sample, &weight) in row.chunks_exact(4).zip(weights) {
+            sums[0] += weight * i32::from(sample[0]);
+            sums[1] += weight * i32::from(sample[1]);
+            sums[2] += weight * i32::from(sample[2]);
+            sums[3] += weight * i32::from(sample[3]);
         }
         for (channel, sum) in texel.iter_mut().zip(sums) {
-            *channel = mean(sum, run.total);
+            *channel = mean(sum, run.divisor);
         }
     }
 }
@@ -630,14 +740,14 @@ fn resample_row(axis: &Axis, source: &[u8], target: &mut [i32]) {
 /// away from zero, because a negative sum is a real value here and one rounding
 /// rule for both signs is one rule to reason about.
 ///
-/// The mean is not clamped, and the assertion is what says the type is wide
-/// enough for the values the kernel can produce: a run's weight magnitudes sum
-/// to at most [`MAX_WEIGHT_SUM`] and a sample to at most 255, so the quotient
-/// is at most `255 * MAX_WEIGHT_SUM` — and it is a magnitude and not a range,
-/// since negative lobes put it on both sides of zero.
-fn mean(sum: i64, total: i64) -> i32 {
-    i32::try_from((sum + total / 2).div_euclid(total))
-        .expect("a mean inside the bound the weights put on it")
+/// The mean is not clamped: a run's weight magnitudes sum to at most
+/// [`MAX_WEIGHT_SUM`] and a sample to at most 255, so the magnitude of the
+/// weighted sum and the quotient is at most [`MAX_WEIGHTED_SUM`], inside
+/// `i32`, and once the rounding bias is added still within
+/// [`MAX_DIVIDEND`]. It is a magnitude and not a range, since negative lobes
+/// put sums on both sides of zero.
+fn mean(sum: i32, divisor: ExactDivisor) -> i32 {
+    divisor.divide_floor(sum + divisor.raw() / 2)
 }
 
 /// One 8-bit sample: the level a mean is, clamped to what a byte can hold.
@@ -651,8 +761,8 @@ fn scale_level(level: i32) -> u8 {
 }
 
 /// One weighted mean, rounded and clamped to the nearest 8-bit sample.
-fn scale_channel(sum: i64, total: i64) -> u8 {
-    scale_level(mean(sum, total))
+fn scale_channel(sum: i32, divisor: ExactDivisor) -> u8 {
+    scale_level(mean(sum, divisor))
 }
 
 #[cfg(test)]
