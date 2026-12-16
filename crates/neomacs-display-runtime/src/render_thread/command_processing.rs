@@ -532,7 +532,8 @@ fn live_wayland_ownership(
 
     match event_loop.selection_ownership(kind) {
         SelectionOwnership::Owned(token) => LiveOwnership::Owned(token),
-        SelectionOwnership::Foreign | SelectionOwnership::None => LiveOwnership::NotOwned,
+        SelectionOwnership::Foreign => LiveOwnership::Foreign,
+        SelectionOwnership::None => LiveOwnership::NotOwned,
         SelectionOwnership::Unobservable => LiveOwnership::Unobservable,
     }
 }

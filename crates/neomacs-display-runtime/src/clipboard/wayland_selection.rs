@@ -91,7 +91,10 @@ impl LiveSelectionPayload {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum LiveOwnership<T> {
     Owned(T),
+    /// No client owns the selection.
     NotOwned,
+    /// Another client owns the selection.
+    Foreign,
     Unobservable,
 }
 
@@ -168,21 +171,30 @@ impl<T: Copy + Eq> SelectionSlot<T> {
             // While unfocused/unobservable, a pending store cannot be
             // announced yet; replace its offer so local reads and the retry
             // when focus arrives serve the newest value.
-            if let Self::Pending {
-                offer: pending_offer,
-                payload,
-            } = self
-            {
-                if *pending_offer != offer {
-                    payload.replace(Arc::clone(&offer));
-                    *pending_offer = offer;
+            if matches!(self, Self::Pending { .. }) {
+                if matches!(ownership, LiveOwnership::Unobservable) {
+                    if let Self::Pending {
+                        offer: pending_offer,
+                        payload,
+                    } = self
+                    {
+                        if *pending_offer != offer {
+                            payload.replace(Arc::clone(&offer));
+                            *pending_offer = offer;
+                        }
+                    }
+                    return StorePlan::Deferred;
                 }
-                return StorePlan::Deferred;
+                // A focused seat exists even though its ownership state is
+                // not our token yet; a fresh store may be announced now.
+                return StorePlan::AnnounceNow {
+                    payload: LiveSelectionPayload::new(offer),
+                };
             }
             // Foreign client took over, no owner, or unfocused: cannot rely on
             // an in-place swap; try a fresh `set_selection` (which cleanly
             // yields `NoFocus` if unfocused).
-            if matches!(ownership, LiveOwnership::NotOwned) {
+            if matches!(ownership, LiveOwnership::NotOwned | LiveOwnership::Foreign) {
                 *self = Self::Unowned;
             }
             return StorePlan::AnnounceNow {
@@ -278,17 +290,31 @@ impl<T: Copy + Eq> SelectionSlot<T> {
     }
 
     fn local_offer(&mut self, ownership: LiveOwnership<T>) -> Option<Arc<SelectionOfferData>> {
-        if let Self::Pending { offer, .. } = self {
-            // The local store remains authoritative while its compositor
-            // announcement waits for a focused seat serial.
-            return Some(Arc::clone(offer));
+        if matches!(self, Self::Pending { .. }) {
+            return match ownership {
+                // Another client owns the selection now; the never-announced
+                // local offer must not shadow or later steal it.
+                LiveOwnership::Foreign => {
+                    *self = Self::Unowned;
+                    None
+                }
+                // With no observed foreign owner or without an observable
+                // seat, the pending local store remains the answer to local
+                // reads until its focused-seat announcement succeeds.
+                LiveOwnership::Owned(_) | LiveOwnership::NotOwned | LiveOwnership::Unobservable => {
+                    let Self::Pending { offer, .. } = self else {
+                        return None;
+                    };
+                    Some(Arc::clone(offer))
+                }
+            };
         }
         match ownership {
             LiveOwnership::Owned(_) => match self {
                 Self::Clean { offer, .. } | Self::Dirty { offer, .. } => Some(Arc::clone(offer)),
                 Self::Unowned | Self::Pending { .. } => None,
             },
-            LiveOwnership::NotOwned => {
+            LiveOwnership::NotOwned | LiveOwnership::Foreign => {
                 *self = Self::Unowned;
                 None
             }
@@ -348,7 +374,7 @@ impl<T: Copy + Eq> SelectionSlot<T> {
                 };
                 FlushPlan::None
             }
-            LiveOwnership::Owned(_) | LiveOwnership::NotOwned => {
+            LiveOwnership::Owned(_) | LiveOwnership::NotOwned | LiveOwnership::Foreign => {
                 // Ownership changed or a foreign client took over before the
                 // trailing flush fired; never steal the selection back.
                 *self = Self::Unowned;
@@ -942,6 +968,61 @@ mod tests {
             StorePlan::AnnounceNow { payload } => assert_eq!(payload.snapshot(), png),
             other => panic!("target-set change must announce a fresh source, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn pending_store_announces_when_an_observable_seat_is_available() {
+        let mut state = WaylandSelectionState::<u64>::default();
+        let t0 = Instant::now();
+        let first = offer("first");
+        let payload = match state.prepare_store(
+            WaylandSlot::Clipboard,
+            first.clone(),
+            LiveOwnership::Unobservable,
+            t0,
+        ) {
+            StorePlan::AnnounceNow { payload } => payload,
+            other => panic!("expected AnnounceNow, got {other:?}"),
+        };
+        state.defer_unfocused(WaylandSlot::Clipboard, first, payload);
+
+        let next = offer("next");
+        match state.prepare_store(
+            WaylandSlot::Clipboard,
+            next.clone(),
+            LiveOwnership::NotOwned,
+            t0 + Duration::from_millis(1),
+        ) {
+            StorePlan::AnnounceNow { payload } => {
+                assert_eq!(payload.snapshot(), next);
+            }
+            other => panic!("observable seat must attempt announcement, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn pending_offer_yields_to_observed_foreign_owner() {
+        let mut state = WaylandSelectionState::<u64>::default();
+        let t0 = Instant::now();
+        let pending = offer("pending");
+        let payload = match state.prepare_store(
+            WaylandSlot::Clipboard,
+            pending.clone(),
+            LiveOwnership::Unobservable,
+            t0,
+        ) {
+            StorePlan::AnnounceNow { payload } => payload,
+            other => panic!("expected AnnounceNow, got {other:?}"),
+        };
+        state.defer_unfocused(WaylandSlot::Clipboard, pending, payload);
+        assert!(matches!(
+            state.local_offer(WaylandSlot::Clipboard, LiveOwnership::Foreign),
+            None
+        ));
+        assert!(matches!(
+            state.prepare_pending_flush(WaylandSlot::Clipboard),
+            FlushPlan::None
+        ));
     }
 
     #[test]
