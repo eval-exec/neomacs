@@ -8077,6 +8077,35 @@ fn neo_selection_dynamic_target_property_and_owned_read_refresh_locally() {
 }
 
 #[test]
+fn neo_selection_nested_target_strings_are_static() {
+    let mut eval = create_bootstrap_evaluator_cached_with_features(&["neomacs"])
+        .expect("cached bootstrap evaluator");
+
+    let rendered = eval
+        .eval_str(
+            r#"
+        (progn
+          (require 'cl-lib)
+          (load "term/neo-win.el" nil t)
+          (let* ((window-system 'neo)
+                 (system-type 'gnu/linux)
+                 (markers (cons (copy-marker 1) (copy-marker 2)))
+                 (inner (propertize "inner" 'UTF8_STRING markers))
+                 (outer (propertize "outer" 'UTF8_STRING inner))
+                 (direct (propertize "direct" 'UTF8_STRING markers)))
+            (list
+             (and (neo--dynamic-selection-value-p inner) t)
+             (not (neo--dynamic-selection-value-p outer))
+             (and (neo--dynamic-selection-value-p direct) t))))
+        "#,
+        )
+        .map(|value| print_value_with_eval(&eval, &value))
+        .unwrap_or_else(|err| format!("{err:?}"));
+
+    assert_eq!(rendered, "(t t t)");
+}
+
+#[test]
 fn neo_selection_dynamic_values_refresh_and_lost_selection_runs_hook() {
     let mut eval = create_bootstrap_evaluator_cached_with_features(&["neomacs"])
         .expect("cached bootstrap evaluator");

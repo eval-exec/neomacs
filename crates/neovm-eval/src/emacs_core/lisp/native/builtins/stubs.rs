@@ -983,6 +983,79 @@ pub(crate) fn selection_protocol_reply_to_lisp(reply: SelectionReply) -> Value {
     }
 }
 
+/// Query the display host for SELECTION's ownership on the evaluator side.
+///
+/// Main holds the host locally; routed workers reach it through the host
+/// service hop. `None` means this session has no display host to ask.
+fn selection_owner_for_local_read(
+    ctx: &mut crate::emacs_core::eval::Context,
+    selection: &SelectionName,
+) -> Result<Option<crate::host_effect::contracts::SelectionOwnerReply>, Flow> {
+    use crate::host_effect::contracts::SelectionOwnerReply;
+    if ctx.local_display_host_ref().is_some() {
+        let owner = ctx
+            .with_reclaim_suspended_for_display_host("stubs::local_selection_owner", |host| {
+                host.selection_owner(selection.clone())
+            });
+        return Ok(owner.and_then(Result::ok).map(|owner| match owner {
+            SelectionOwner::ThisProcess => SelectionOwnerReply::ThisProcess,
+            SelectionOwner::OtherProcess => SelectionOwnerReply::OtherProcess,
+            SelectionOwner::None => SelectionOwnerReply::None,
+            SelectionOwner::Unknown => SelectionOwnerReply::Unknown,
+        }));
+    }
+    if ctx.host_route_tier().is_routed() {
+        let request = HostSelectionRequest::SelectionOwner {
+            selection: selection_name_reply(selection.clone()),
+        };
+        return match ctx.green_host_selection(request)? {
+            SelectionHostReply::Owner(owner) => Ok(Some(owner)),
+            _ => Ok(None),
+        };
+    }
+    Ok(None)
+}
+
+fn selection_request_is_text_target(request: &ProtocolSelectionRequest) -> bool {
+    use neomacs_display_protocol::KnownTarget;
+    let ProtocolSelectionRequest::Target(target) = request else {
+        return false;
+    };
+    matches!(
+        target.known(),
+        Some(
+            KnownTarget::String
+                | KnownTarget::Utf8String
+                | KnownTarget::Text
+                | KnownTarget::CompoundText
+                | KnownTarget::CString
+                | KnownTarget::TextPlainUtf8
+                | KnownTarget::TextPlain
+        )
+    )
+}
+
+/// Apply the same local-read ownership rule as `gui-backend-get-selection`:
+/// a local reply is authoritative when this process owns the selection, or
+/// when the owner is unobservable and the request is for metadata or a
+/// non-text target. Text reads with an unknown owner must reach the host so
+/// a foreign owner is not masked by a stale local cache.
+fn local_read_allowed_by_owner(
+    owner: Option<crate::host_effect::contracts::SelectionOwnerReply>,
+    request: &ProtocolSelectionRequest,
+) -> bool {
+    use crate::host_effect::contracts::SelectionOwnerReply;
+    match owner {
+        None => true,
+        Some(SelectionOwnerReply::ThisProcess) => true,
+        Some(SelectionOwnerReply::Unknown) => {
+            matches!(request, ProtocolSelectionRequest::Targets)
+                || !selection_request_is_text_target(request)
+        }
+        Some(SelectionOwnerReply::OtherProcess | SelectionOwnerReply::None) => false,
+    }
+}
+
 /// Resolve an owned selection read on the evaluator before routing to the
 /// display host: the native worker may need this same evaluator to service a
 /// request-time conversion, which would deadlock the synchronous host wait.
@@ -992,6 +1065,10 @@ pub(crate) fn local_selection_read_reply(
     request: &ProtocolSelectionRequest,
 ) -> Result<Option<SelectionReply>, Flow> {
     if matches!(request, ProtocolSelectionRequest::Timestamp) {
+        return Ok(None);
+    }
+    let owner = selection_owner_for_local_read(ctx, selection)?;
+    if !local_read_allowed_by_owner(owner, request) {
         return Ok(None);
     }
     let function = intern("neo--selection-refresh-offer");
@@ -2297,4 +2374,47 @@ pub(crate) fn swap_world_state(slot: &mut dyn std::any::Any) {
         .expect("carried World state");
     NEOMACS_SELECTION_OFFERS.with(|o| std::mem::swap(&mut *o.borrow_mut(), &mut slot.0));
     NEOMACS_MONITORS.with(|m| std::mem::swap(&mut *m.borrow_mut(), &mut slot.1));
+}
+
+#[cfg(test)]
+mod selection_local_read_tests {
+    use super::*;
+    use crate::host_effect::contracts::SelectionOwnerReply;
+
+    fn target(name: &str) -> ProtocolSelectionRequest {
+        ProtocolSelectionRequest::Target(SelectionTarget::new(name).expect("valid target"))
+    }
+
+    #[test]
+    fn unknown_owner_only_allows_metadata_or_non_text_local_reads() {
+        let owner = Some(SelectionOwnerReply::Unknown);
+        assert!(local_read_allowed_by_owner(
+            owner,
+            &ProtocolSelectionRequest::Targets
+        ));
+        assert!(!local_read_allowed_by_owner(owner, &target("UTF8_STRING")));
+        assert!(!local_read_allowed_by_owner(owner, &target("text/plain")));
+        assert!(!local_read_allowed_by_owner(owner, &target("STRING")));
+        assert!(local_read_allowed_by_owner(owner, &target("image/png")));
+        assert!(local_read_allowed_by_owner(owner, &target("text/uri-list")));
+    }
+
+    #[test]
+    fn known_owner_states_decide_local_reads() {
+        assert!(local_read_allowed_by_owner(
+            Some(SelectionOwnerReply::ThisProcess),
+            &target("UTF8_STRING")
+        ));
+        for owner in [SelectionOwnerReply::OtherProcess, SelectionOwnerReply::None] {
+            assert!(!local_read_allowed_by_owner(
+                Some(owner),
+                &ProtocolSelectionRequest::Targets
+            ));
+            assert!(!local_read_allowed_by_owner(
+                Some(owner),
+                &target("UTF8_STRING")
+            ));
+        }
+        assert!(local_read_allowed_by_owner(None, &target("UTF8_STRING")));
+    }
 }

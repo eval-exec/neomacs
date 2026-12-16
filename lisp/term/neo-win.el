@@ -594,37 +594,58 @@ Applies GNU's string target-property substitution before extracting text."
         (when prop (setq input prop))))
     (neo--selection-text-payload input)))
 
-(defun neo--dynamic-selection-value-p (value &optional depth)
+(defun neo--dynamic-selection-value-p (value &optional depth memo)
   "Return non-nil when VALUE's conversion must run at selection-request time.
 Fixed strings are converted once into the published offer; marker pairs,
 overlays, buffers, and vectors containing one stay live.  A string with a
 target text property whose effective converter input is itself live also
-stays dynamic, matching `neo--get-local-selection' substitution."
-  (let ((depth (or depth 0)))
+stays dynamic, matching `neo--get-local-selection' substitution, which
+applies one target-property substitution per conversion."
+  (let ((depth (or depth 0))
+        (memo (or memo (make-hash-table :test 'eq)))
+        (missing (make-symbol "missing")))
     (cond
      ((stringp value)
-      (and (< depth 16)
-           (let ((targets selection-converter-alist)
-                 (dynamic nil))
-             (while (and targets (not dynamic))
-               (let* ((target (car (car targets)))
-                      (prop (get-text-property 0 target value)))
-                 (when (and prop
-                            (not (eq prop value))
-                            (neo--dynamic-selection-value-p prop (1+ depth)))
-                   (setq dynamic t)))
-               (setq targets (cdr targets)))
-             dynamic)))
+      (let ((cached (gethash value memo missing)))
+        (if (not (eq cached missing))
+            cached
+          (let ((targets selection-converter-alist)
+                (dynamic nil))
+            (while (and targets (not dynamic))
+              (let* ((target (car (car targets)))
+                     (prop (get-text-property 0 target value)))
+                (when (and prop
+                           (not (eq prop value))
+                           ;; Conversion substitutes the target property
+                           ;; exactly once: a replacement string is encoded
+                           ;; as a fixed string, while any other live object
+                           ;; (marker pair, overlay, buffer, vector) needs
+                           ;; request-time conversion.
+                           (not (stringp prop)))
+                  (setq dynamic t)))
+              (setq targets (cdr targets)))
+            (puthash value dynamic memo)
+            dynamic))))
      ((vectorp value)
-      (and (< depth 16)
-           (let ((dynamic nil)
-                 (i 0)
-                 (len (length value)))
-             (while (and (< i len) (not dynamic))
-               (when (neo--dynamic-selection-value-p (aref value i) (1+ depth))
-                 (setq dynamic t))
-               (setq i (1+ i)))
-             dynamic)))
+      (if (>= depth 16)
+          nil
+        (let* ((entries (gethash value memo))
+               (cached (and (listp entries) (assq depth entries))))
+          (if cached
+              (cdr cached)
+            (let ((dynamic nil)
+                  (i 0)
+                  (len (length value)))
+              (while (and (< i len) (not dynamic))
+                (when (neo--dynamic-selection-value-p
+                       (aref value i) (1+ depth) memo)
+                  (setq dynamic t))
+                (setq i (1+ i)))
+              (puthash value
+                       (cons (cons depth dynamic)
+                             (if (listp entries) entries nil))
+                       memo)
+              dynamic)))))
      (t t))))
 
 (defun neo--selection-refresh-offer (selection &optional generation)
