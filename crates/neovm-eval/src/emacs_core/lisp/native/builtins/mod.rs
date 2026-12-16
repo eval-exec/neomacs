@@ -26,8 +26,8 @@ pub use neovm_value::emacs_char::upcase_char_code_emacs_compat;
 pub use neovm_value::error::{EvalResult, Flow, LispCondition, signal};
 pub(super) use neovm_value::intern::{SymId, intern, resolve_sym};
 pub(super) use neovm_value::keyboard_pure::{
-    KEY_CHAR_CODE_MASK, KEY_CHAR_META, convert_lucid_event_list, describe_single_key_value,
-    key_sequence_values,
+    KEY_CHAR_CODE_MASK, KEY_CHAR_META, KeyDescription, convert_lucid_event_list,
+    describe_single_key_text, describe_single_key_value, key_sequence_values,
 };
 pub use neovm_value::value::*;
 pub use neovm_value::value::{swap_world_state, world_state_placeholder};

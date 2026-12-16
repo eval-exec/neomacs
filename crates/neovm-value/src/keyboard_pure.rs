@@ -148,12 +148,34 @@ pub fn split_symbol_modifiers(mut name: &str) -> (String, &str) {
     (prefix, name)
 }
 
-fn describe_symbol_key(name: &str, no_angles: bool) -> Vec<u8> {
-    let (prefix, base) = split_symbol_modifiers(name);
+/// GNU `build_string` over a symbol name, brackets included: scan the
+/// modifier prefix exactly as `Fsingle_key_description` does (`keymap.c`:
+/// `"C-M-"`, ASCII only), insert `<`/`>`, and classify the resulting bytes
+/// with `make_string`'s unibyte/multibyte rule.
+fn describe_symbol_key_lisp_string(
+    name: &crate::heap_types::LispString,
+    no_angles: bool,
+) -> crate::heap_types::LispString {
     if no_angles {
-        return format!("{prefix}{base}").into_bytes();
+        // GNU returns `Fsymbol_name (key)` unchanged, preserving the symbol
+        // name's own multibyte flag.
+        return if name.is_multibyte() {
+            crate::heap_types::LispString::from_emacs_bytes(name.as_bytes().to_vec())
+        } else {
+            crate::heap_types::LispString::from_unibyte(name.as_bytes().to_vec())
+        };
     }
-    format!("{prefix}<{base}>").into_bytes()
+    let sym = name.as_bytes();
+    let mut i = 0;
+    while i + 3 < sym.len() && sym[i + 1] == b'-' && b"CMSsHA".contains(&sym[i]) {
+        i += 2;
+    }
+    let mut out = Vec::with_capacity(sym.len() + 2);
+    out.extend_from_slice(&sym[..i]);
+    out.push(b'<');
+    out.extend_from_slice(&sym[i..]);
+    out.push(b'>');
+    crate::heap_types::LispString::from_auto_emacs_bytes(out)
 }
 
 /// Append CODE to OUT in Emacs's internal multibyte encoding, GNU's
@@ -233,32 +255,105 @@ fn describe_int_key(code: i64) -> Result<Vec<u8>, Flow> {
     Ok(out)
 }
 
-/// A single key event's description, as Emacs-encoded BYTES.
+/// A single key event's description as Lisp text, mirroring GNU
+/// `Fsingle_key_description`'s two string shapes (`keymap.c:2333-2366`).
 ///
 /// Bytes rather than a `String` because a description can contain characters
 /// that are not Unicode scalar values -- an eight-bit raw byte is the whole
-/// point of ledger entry 56. Callers that need Lisp text build a multibyte
-/// string from these bytes, as GNU's `Fsingle_key_description` does with
-/// `make_specified_string (..., multibyte=1)`; callers that only want a Rust
-/// string for a message or a log convert lossily at their own call site, where
-/// the loss is visible.
+/// point of ledger entry 56. The enum makes GNU's representation choice
+/// explicit instead of carrying a boolean beside the bytes:
+///
+/// - [`Self::Multibyte`] is `make_specified_string (tem, -1, p - tem, 1)`:
+///   integer character events (and fixnum intervals built from them) are
+///   always multibyte, even when they contain only ASCII (`"a"`, `"TAB"`).
+/// - [`Self::Unibyte`] is the result of `build_string`, `Fsymbol_name`, or
+///   `Fcopy_sequence` whose contents/flag are unibyte (ASCII symbol events
+///   such as `<tab>`, and copied unibyte string events).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum KeyDescription {
+    Unibyte(Vec<u8>),
+    Multibyte(Vec<u8>),
+}
+
+impl KeyDescription {
+    fn from_lisp_string(string: &crate::heap_types::LispString) -> Self {
+        let bytes = string.as_bytes().to_vec();
+        if string.is_multibyte() {
+            Self::Multibyte(bytes)
+        } else {
+            Self::Unibyte(bytes)
+        }
+    }
+
+    /// Borrow the Emacs-encoded bytes, regardless of the multibyte flag.
+    pub fn bytes(&self) -> &[u8] {
+        match self {
+            Self::Unibyte(bytes) | Self::Multibyte(bytes) => bytes,
+        }
+    }
+
+    /// Consume the description and return its Emacs-encoded bytes.
+    pub fn into_bytes(self) -> Vec<u8> {
+        match self {
+            Self::Unibyte(bytes) | Self::Multibyte(bytes) => bytes,
+        }
+    }
+
+    /// Whether GNU's result is a multibyte Lisp string.
+    pub fn is_multibyte(&self) -> bool {
+        matches!(self, Self::Multibyte(_))
+    }
+
+    /// Rebuild the exact Lisp string GNU returns, preserving representation.
+    pub fn into_lisp_string(self) -> crate::heap_types::LispString {
+        match self {
+            Self::Unibyte(bytes) => crate::heap_types::LispString::from_unibyte(bytes),
+            Self::Multibyte(bytes) => crate::heap_types::LispString::from_emacs_bytes(bytes),
+        }
+    }
+}
+
+/// A single key event's description, as Emacs-encoded BYTES.
+///
+/// Callers that need Lisp text should use [`describe_single_key_text`] so the
+/// unibyte/multibyte flag is preserved; this byte-only entry point remains
+/// for Rust-side labels (messages, logs) that decode lossily.
 pub fn describe_single_key_value(
     value: &Value,
     no_angles: bool,
     mode: SymbolMode,
 ) -> Result<Vec<u8>, Flow> {
+    describe_single_key_text(value, no_angles, mode).map(KeyDescription::into_bytes)
+}
+
+/// Describe one key event, preserving GNU's unibyte/multibyte choice.
+pub fn describe_single_key_text(
+    value: &Value,
+    no_angles: bool,
+    mode: SymbolMode,
+) -> Result<KeyDescription, Flow> {
     let value = mode.unwrap(*value);
+    let describe_symbol = |name: &crate::heap_types::LispString| {
+        let desc = describe_symbol_key_lisp_string(name, no_angles);
+        KeyDescription::from_lisp_string(&desc)
+    };
     match value.kind() {
-        ValueKind::Fixnum(n) => describe_int_key(n),
-        ValueKind::Symbol(id) => Ok(describe_symbol_key(resolve_sym(id), no_angles)),
-        ValueKind::T => Ok(describe_symbol_key("t", no_angles)),
-        ValueKind::Nil => Ok(describe_symbol_key("nil", no_angles)),
-        // A string key description is already Emacs text: pass its bytes
-        // through rather than decoding, so a raw byte in it survives too.
-        ValueKind::String => Ok(value
-            .as_lisp_string()
-            .map(|ls| ls.as_bytes().to_vec())
-            .expect("ValueKind::String must carry LispString payload")),
+        // GNU `make_specified_string (tem, -1, ..., 1)`: always multibyte.
+        ValueKind::Fixnum(n) => describe_int_key(n).map(KeyDescription::Multibyte),
+        ValueKind::Symbol(id) => Ok(describe_symbol(crate::intern::resolve_sym_lisp_string(id))),
+        ValueKind::T => Ok(describe_symbol(crate::intern::resolve_sym_lisp_string(
+            crate::intern::T_SYM_ID,
+        ))),
+        ValueKind::Nil => Ok(describe_symbol(crate::intern::resolve_sym_lisp_string(
+            crate::intern::NIL_SYM_ID,
+        ))),
+        // GNU `Fcopy_sequence (key)`: preserve both the bytes and the input
+        // string's multibyte flag, rather than decoding.
+        ValueKind::String => Ok(KeyDescription::from_lisp_string(
+            value
+                .as_lisp_string()
+                .expect("ValueKind::String must carry LispString payload"),
+        )),
         ValueKind::Cons => {
             // A cons of two fixnums is AN INTERVAL FROM A MAP-CHAR-TABLE, and
             // GNU renders it FROM..TO (keymap.c:2322-2329). It has no
@@ -272,14 +367,14 @@ pub fn describe_single_key_value(
             // every row beneath it.
             if let (Some(_), Some(_)) = (value.cons_car().as_fixnum(), value.cons_cdr().as_fixnum())
             {
-                let mut out = describe_single_key_value(&value.cons_car(), no_angles, mode)?;
-                out.extend_from_slice(b"..");
-                out.extend_from_slice(&describe_single_key_value(
-                    &value.cons_cdr(),
-                    no_angles,
-                    mode,
-                )?);
-                return Ok(out);
+                // GNU `concat3` of two multibyte fixnum descriptions and the
+                // unibyte ".." separator: the result is multibyte.
+                let left = describe_single_key_text(&value.cons_car(), no_angles, mode)?;
+                let right = describe_single_key_text(&value.cons_cdr(), no_angles, mode)?;
+                let mut bytes = left.into_bytes();
+                bytes.extend_from_slice(b"..");
+                bytes.extend_from_slice(&right.into_bytes());
+                return Ok(KeyDescription::Multibyte(bytes));
             }
             if let Some(items) = list_to_vec(&value) {
                 // GNU lucid_event_type_list_p excludes position-bearing
@@ -294,7 +389,7 @@ pub fn describe_single_key_value(
                 if lucid {
                     let converted = convert_lucid_event_list(&items, mode)
                         .ok_or_else(invalid_single_key_error)?;
-                    return describe_single_key_value(&converted, no_angles, mode);
+                    return describe_single_key_text(&converted, no_angles, mode);
                 }
             }
             // GNU EVENT_HEAD strips exactly one event wrapper, ignoring its
@@ -303,7 +398,7 @@ pub fn describe_single_key_value(
             if head.is_cons() {
                 Err(invalid_single_key_error())
             } else {
-                describe_single_key_value(&head, no_angles, mode)
+                describe_single_key_text(&head, no_angles, mode)
             }
         }
         _ => Err(invalid_single_key_error()),
