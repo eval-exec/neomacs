@@ -1144,34 +1144,62 @@ impl RowFormat {
         if source.len() != target.len() / 4 * pixel_bytes {
             return None;
         }
-        // The one widening that is a copy rather than a widening, and the shape
-        // most sources arrive in.
-        if matches!((self.layout, self.sample), (Layout::Rgba, SampleWidth::One)) {
-            target.copy_from_slice(source);
-            return Some(());
-        }
-        // Otherwise one loop rather than one per colour type: the layout says
-        // which samples of a pixel land in which channels, and the sample width
-        // says only how wide each one is on the wire.
-        for (texel, pixel) in target
-            .chunks_exact_mut(4)
-            .zip(source.chunks_exact(pixel_bytes))
-        {
-            let sample = |channel: usize| self.sample.sample(pixel, channel);
-            match self.layout {
-                Layout::Rgba => {
-                    texel.copy_from_slice(&[sample(0), sample(1), sample(2), sample(3)])
+        // Hoist the layout dispatch out of the per-pixel loop: the common
+        // 8-bit shapes get direct byte moves with no per-pixel closure or
+        // match, while the 16-bit shapes still share one generic widening.
+        match (self.layout, self.sample) {
+            (Layout::Rgba, SampleWidth::One) => target.copy_from_slice(source),
+            (Layout::Rgb, SampleWidth::One) => {
+                for (texel, pixel) in target.chunks_exact_mut(4).zip(source.chunks_exact(3)) {
+                    texel[0] = pixel[0];
+                    texel[1] = pixel[1];
+                    texel[2] = pixel[2];
+                    texel[3] = 0xff;
                 }
-                Layout::Rgb => {
-                    texel.copy_from_slice(&[sample(0), sample(1), sample(2), 0xff]);
+            }
+            (Layout::Gray, SampleWidth::One) => {
+                for (texel, pixel) in target.chunks_exact_mut(4).zip(source.iter()) {
+                    let luma = *pixel;
+                    texel[0] = luma;
+                    texel[1] = luma;
+                    texel[2] = luma;
+                    texel[3] = 0xff;
                 }
-                Layout::GrayAlpha => {
-                    let luma = sample(0);
-                    texel.copy_from_slice(&[luma, luma, luma, sample(1)]);
+            }
+            (Layout::GrayAlpha, SampleWidth::One) => {
+                for (texel, pixel) in target.chunks_exact_mut(4).zip(source.chunks_exact(2)) {
+                    let luma = pixel[0];
+                    texel[0] = luma;
+                    texel[1] = luma;
+                    texel[2] = luma;
+                    texel[3] = pixel[1];
                 }
-                Layout::Gray => {
-                    let luma = sample(0);
-                    texel.copy_from_slice(&[luma, luma, luma, 0xff]);
+            }
+            _ => {
+                // The 16-bit shapes (and any future combination) share one
+                // generic widening: layout says which samples land in which
+                // channels, sample width says how wide each sample is.
+                for (texel, pixel) in target
+                    .chunks_exact_mut(4)
+                    .zip(source.chunks_exact(pixel_bytes))
+                {
+                    let sample = |channel: usize| self.sample.sample(pixel, channel);
+                    match self.layout {
+                        Layout::Rgba => {
+                            texel.copy_from_slice(&[sample(0), sample(1), sample(2), sample(3)])
+                        }
+                        Layout::Rgb => {
+                            texel.copy_from_slice(&[sample(0), sample(1), sample(2), 0xff]);
+                        }
+                        Layout::GrayAlpha => {
+                            let luma = sample(0);
+                            texel.copy_from_slice(&[luma, luma, luma, sample(1)]);
+                        }
+                        Layout::Gray => {
+                            let luma = sample(0);
+                            texel.copy_from_slice(&[luma, luma, luma, 0xff]);
+                        }
+                    }
                 }
             }
         }

@@ -627,28 +627,32 @@ fn exact_divisor_matches_div_euclid_across_the_weighted_sum_range() {
 
 /// The accumulator's `i32` proof rests on two properties of every run the
 /// builder makes: total weight magnitude within `MAX_WEIGHT_SUM` and the run
-/// total no lower than `MIN_RUN_TOTAL`. Sweep representative ratios including
-/// near-identity reductions, where Lanczos3's negative lobes ring most.
+/// total no lower than `MIN_RUN_TOTAL`. Sweep many ratios including
+/// near-identity reductions, where Lanczos3's negative lobes ring most, and
+/// very deep reductions with long tap runs.
 #[test]
 fn normalized_lanczos_runs_fit_the_i32_accumulator_bounds() {
-    let pairs = [
-        (2, 1),
-        (3, 2),
-        (5, 3),
-        (37, 23),
-        (64, 64),
-        (97, 13),
-        (251, 100),
-        (372, 366),
-        (498, 414),
-        (1000, 4096),
-        (4096, 1000),
-        (5000, 12001),
-    ];
-    for (input, output) in pairs {
-        if output > input {
-            continue;
+    let mut pairs = Vec::new();
+    for input in [
+        2_u32, 3, 5, 7, 13, 37, 64, 97, 128, 251, 372, 498, 1000, 4096,
+    ] {
+        for output in [
+            1,
+            2,
+            3,
+            input / 3,
+            input / 2,
+            input.saturating_sub(3),
+            input.saturating_sub(2),
+            input.saturating_sub(1),
+        ] {
+            if output >= 1 && output <= input {
+                pairs.push((input, output));
+            }
         }
+    }
+    pairs.extend([(10_000, 7), (10_000, 17), (4_096, 1_000), (5_000, 3)]);
+    for (input, output) in pairs {
         let axis = Axis::new(input, output).expect("a supported axis");
         for o in 0..axis.output {
             let (run, weights) = axis.run(o);
@@ -673,5 +677,51 @@ fn normalized_lanczos_runs_fit_the_i32_accumulator_bounds() {
             );
             assert_eq!(weights.len(), run.len as usize);
         }
+    }
+}
+
+/// The AVX2 kernels must produce exactly the scalar bytes, including odd tap
+/// counts (the vector loop consumes two taps per iteration) and line lengths
+/// that are not multiples of eight.
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn avx2_resample_and_accumulate_are_bit_identical_to_scalar() {
+    if !std::is_x86_feature_detected!("avx2") {
+        return;
+    }
+    for (input, output) in [
+        (2_u32, 1_u32),
+        (5, 3),
+        (37, 23),
+        (372, 366),
+        (1000, 100),
+        (4096, 1000),
+        (4097, 1001),
+    ] {
+        let axis = Axis::new(input, output).expect("a supported axis");
+        let pixels = source(input, 1);
+        let mut scalar = vec![0_i32; output as usize * 4];
+        let mut vector = scalar.clone();
+        resample_row_scalar(&axis, &pixels, &mut scalar);
+        // SAFETY: the test checked AVX2 is available above.
+        unsafe { resample_row_avx2(&axis, &pixels, &mut vector) };
+        assert_eq!(scalar, vector, "{input} -> {output}: AVX2 row differs");
+
+        let mut row: Vec<i32> = (0..output as usize * 4)
+            .map(|index| ((index as i32 * 37) % 2001) - 500)
+            .collect();
+        row.truncate((output as usize * 4).saturating_sub(3).max(1));
+        let mut sums_scalar: Vec<i32> = row.iter().map(|value| value * 3 - 11).collect();
+        let mut sums_vector = sums_scalar.clone();
+        let weight = -1234;
+        add_scalar(&mut sums_scalar, &row, weight);
+        // SAFETY: the test checked AVX2 is available above.
+        unsafe { add_avx2(&mut sums_vector, &row, weight) };
+        assert_eq!(
+            sums_scalar,
+            sums_vector,
+            "AVX2 accumulator differs at length {}",
+            row.len()
+        );
     }
 }

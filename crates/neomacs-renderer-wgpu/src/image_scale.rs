@@ -183,6 +183,29 @@ const _: () = assert!(MAX_WEIGHTED_SUM <= i32::MAX as i64);
 const _: () = assert!(MAX_DIVIDEND <= i32::MAX as i64);
 const _: () = assert!(MAX_DIVIDEND + MAX_WEIGHT_SUM - 1 < (1_i64 << 30));
 
+/// Which vector path this build's `RasterTarget` dispatches to.
+///
+/// AVX2 is detected once when a target is built; the feature is process-wide
+/// and cannot disappear while the target lives. The `i32` arithmetic is exact
+/// and associative within the proven bounds, so the vector kernel produces
+/// bit-identical rows to the scalar fallback — pinned by tests.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Simd {
+    Scalar,
+    #[cfg(target_arch = "x86_64")]
+    Avx2,
+}
+
+impl Simd {
+    fn detect() -> Self {
+        #[cfg(target_arch = "x86_64")]
+        if std::is_x86_feature_detected!("avx2") {
+            return Self::Avx2;
+        }
+        Self::Scalar
+    }
+}
+
 /// `sin(pi * t) / (pi * t)`, with the removable singularity at zero taken.
 fn sinc(t: f64) -> f64 {
     if t == 0.0 {
@@ -282,18 +305,18 @@ impl ExactDivisor {
     /// `±MAX_DIVIDEND`, matching `i32::div_euclid` for the positive divisor.
     #[inline]
     fn divide_floor(self, numerator: i32) -> i32 {
-        let magnitude = u64::from(numerator.unsigned_abs());
-        let (adjusted, negative) = if numerator < 0 {
-            (magnitude + u64::from(self.divisor as u32) - 1, true)
-        } else {
-            (magnitude, false)
-        };
+        // Branchless: one multiply-shift per channel with no mispredict at
+        // sign-changing edge pixels.
+        let sign = numerator >> 31;
+        let magnitude = u64::from((numerator ^ sign).wrapping_sub(sign) as u32);
+        let negative_extra = (u64::from(self.divisor as u32) - 1) & (sign as i64 as u64);
+        let adjusted = magnitude + negative_extra;
         debug_assert!(
             adjusted < (1_u64 << 30),
             "a weighted sum stays inside the bound the reciprocal proves"
         );
         let quotient = ((adjusted * self.multiplier) >> self.shift) as i32;
-        if negative { -quotient } else { quotient }
+        (quotient ^ sign).wrapping_sub(sign)
     }
 
     #[inline]
@@ -512,10 +535,49 @@ impl Accum {
     }
 
     /// Add one input row, `weight` times over.
-    fn add(&mut self, row: &[i32], weight: i32) {
-        for (sum, sample) in self.sums.iter_mut().zip(row) {
-            *sum += weight * *sample;
+    fn add(&mut self, row: &[i32], weight: i32, simd: Simd) {
+        match simd {
+            Simd::Scalar => add_scalar(&mut self.sums, row, weight),
+            #[cfg(target_arch = "x86_64")]
+            // SAFETY: `Simd::Avx2` is only constructed after
+            // `is_x86_feature_detected!("avx2")`, and the feature is
+            // process-wide.
+            Simd::Avx2 => unsafe { add_avx2(&mut self.sums, row, weight) },
         }
+    }
+}
+
+fn add_scalar(sums: &mut [i32], row: &[i32], weight: i32) {
+    for (sum, sample) in sums.iter_mut().zip(row) {
+        *sum += weight * *sample;
+    }
+}
+
+/// Add `weight` times `row` into `sums`, eight lanes at a time.
+///
+/// # Safety
+///
+/// The caller must have verified that AVX2 is available on the running CPU.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn add_avx2(sums: &mut [i32], row: &[i32], weight: i32) {
+    use std::arch::x86_64::*;
+    let len = sums.len().min(row.len());
+    let weight_vector = _mm256_set1_epi32(weight);
+    let mut index = 0usize;
+    while index + 8 <= len {
+        // SAFETY: the loop condition keeps eight i32 lanes in both slices.
+        let sums_vector = unsafe { _mm256_loadu_si256(sums.as_ptr().add(index).cast::<__m256i>()) };
+        let row_vector = unsafe { _mm256_loadu_si256(row.as_ptr().add(index).cast::<__m256i>()) };
+        let updated = _mm256_add_epi32(sums_vector, _mm256_mullo_epi32(weight_vector, row_vector));
+        // SAFETY: the same range is writable and eight lanes wide.
+        unsafe {
+            _mm256_storeu_si256(sums.as_mut_ptr().add(index).cast::<__m256i>(), updated);
+        }
+        index += 8;
+    }
+    for (sum, sample) in sums[index..].iter_mut().zip(&row[index..]) {
+        *sum += weight * *sample;
     }
 }
 
@@ -548,6 +610,8 @@ pub(crate) struct RasterTarget {
     /// Accumulator buffers to reuse, so a long raster does not allocate one
     /// per output row.
     spare: Vec<Vec<i32>>,
+    /// The vector path chosen once when this target was built.
+    simd: Simd,
     /// One source row, resampled to the raster's width — and *not* yet a row
     /// of 8-bit samples.
     ///
@@ -583,6 +647,7 @@ impl RasterTarget {
             built: 0,
             pending: VecDeque::new(),
             spare: Vec::new(),
+            simd: Simd::detect(),
             line: vec![0; raster.width() as usize * 4],
         })
     }
@@ -613,13 +678,14 @@ impl RasterTarget {
             self.fed < self.native.height(),
             "no more rows than the height"
         );
+        let simd = self.simd;
         match self.columns.is_identity() {
             true => self
                 .line
                 .iter_mut()
                 .zip(row)
                 .for_each(|(level, sample)| *level = i32::from(*sample)),
-            false => resample_row(&self.columns, row, &mut self.line),
+            false => resample_row(&self.columns, row, &mut self.line, simd),
         }
         let index = self.fed;
         self.fed += 1;
@@ -659,7 +725,7 @@ impl RasterTarget {
             // contribution that vanished silently would be a wrong picture
             // rather than a loud failure. A panic here is caught by the
             // decoder thread and turns into a failed decode.
-            pending[slot].add(line, weight);
+            pending[slot].add(line, weight, simd);
         }
         // An output row is complete once every input that contributes to it
         // has been pushed, which is a property of the axis, not of the band.
@@ -714,7 +780,17 @@ impl RasterTarget {
 /// hands what it computed to the next, and clamping it to `[0, 255]` here is
 /// what would make the two axes clamp twice where the finished image clamps
 /// once.
-fn resample_row(axis: &Axis, source: &[u8], target: &mut [i32]) {
+fn resample_row(axis: &Axis, source: &[u8], target: &mut [i32], simd: Simd) {
+    match simd {
+        Simd::Scalar => resample_row_scalar(axis, source, target),
+        #[cfg(target_arch = "x86_64")]
+        // SAFETY: `Simd::Avx2` is only constructed after
+        // `is_x86_feature_detected!("avx2")`, and the feature is process-wide.
+        Simd::Avx2 => unsafe { resample_row_avx2(axis, source, target) },
+    }
+}
+
+fn resample_row_scalar(axis: &Axis, source: &[u8], target: &mut [i32]) {
     for (output, texel) in target.chunks_exact_mut(4).enumerate() {
         let (run, weights) = axis.run(output as u32);
         let at = run.first as usize * 4;
@@ -729,6 +805,72 @@ fn resample_row(axis: &Axis, source: &[u8], target: &mut [i32]) {
         for (channel, sum) in texel.iter_mut().zip(sums) {
             *channel = mean(sum, run.divisor);
         }
+    }
+}
+
+/// Resample one row with AVX2, two RGBA taps per vector multiply-add.
+///
+/// Each tap is four channels held in four `i32` lanes; two consecutive taps
+/// are loaded as eight bytes, widened with `vpmovzxbd`, weighted with the two
+/// per-tap weights broadcast into the low and high 128-bit lanes, and added
+/// into one 256-bit accumulator. The products and partial sums stay within
+/// the proven `i32` bounds, so grouping two taps per vector is bit-identical
+/// to the scalar order.
+///
+/// # Safety
+///
+/// The caller must have verified that AVX2 is available on the running CPU.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn resample_row_avx2(axis: &Axis, source: &[u8], target: &mut [i32]) {
+    use std::arch::x86_64::*;
+    // Duplicate the two weight lanes in a 64-bit broadcast into the layout
+    // `[w0, w0, w0, w0, w1, w1, w1, w1]` with one register permute.
+    let pair_broadcast = _mm256_setr_epi32(0, 0, 0, 0, 1, 1, 1, 1);
+    for (output, texel) in target.chunks_exact_mut(4).enumerate() {
+        let (run, weights) = axis.run(output as u32);
+        let at = run.first as usize * 4;
+        let row = &source[at..at + run.len as usize * 4];
+        let mut accumulator = _mm256_setzero_si256();
+        let mut samples = row.as_ptr();
+        let mut taps = weights.as_ptr();
+        let mut remaining = weights.len();
+        while remaining >= 2 {
+            // SAFETY: each tap is four bytes and `remaining >= 2` guarantees
+            // two taps, and one weight pair, are in bounds.
+            let rgba = unsafe { std::ptr::read_unaligned(samples.cast::<u64>()) };
+            let pixels = _mm256_cvtepu8_epi32(_mm_cvtsi64_si128(rgba as i64));
+            let weight_pair = unsafe { std::ptr::read_unaligned(taps.cast::<i64>()) };
+            let duplicated = _mm256_set1_epi64x(weight_pair);
+            let weights = _mm256_permutevar8x32_epi32(duplicated, pair_broadcast);
+            accumulator = _mm256_add_epi32(accumulator, _mm256_mullo_epi32(pixels, weights));
+            // SAFETY: both pointers advance by exactly the two taps consumed.
+            unsafe {
+                samples = samples.add(8);
+                taps = taps.add(2);
+            }
+            remaining -= 2;
+        }
+        let mut sums = _mm_add_epi32(
+            _mm256_castsi256_si128(accumulator),
+            _mm256_extracti128_si256(accumulator, 1),
+        );
+        if remaining == 1 {
+            // SAFETY: the loop left one tap and one weight in bounds.
+            let rgba = unsafe { std::ptr::read_unaligned(samples.cast::<u32>()) };
+            let pixels = _mm_cvtepu8_epi32(_mm_cvtsi32_si128(rgba as i32));
+            let weight = _mm_set1_epi32(unsafe { std::ptr::read_unaligned(taps) });
+            sums = _mm_add_epi32(sums, _mm_mullo_epi32(pixels, weight));
+        }
+        let mut levels = [0_i32; 4];
+        // SAFETY: `levels` has exactly four i32 lanes for the 128-bit store.
+        unsafe {
+            _mm_storeu_si128(levels.as_mut_ptr().cast::<__m128i>(), sums);
+        }
+        texel[0] = mean(levels[0], run.divisor);
+        texel[1] = mean(levels[1], run.divisor);
+        texel[2] = mean(levels[2], run.divisor);
+        texel[3] = mean(levels[3], run.divisor);
     }
 }
 
