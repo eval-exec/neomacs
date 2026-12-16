@@ -158,6 +158,10 @@ pub enum InputEvent {
         /// Emacs frame associated with the native application-menu action.
         emacs_frame_id: u64,
     },
+    /// A local document URL opened by the operating system.
+    ApplicationOpenFile {
+        path: String,
+    },
     PositionedPointer(PositionedPointerInput),
     WindowResize {
         width: u32,
@@ -1454,6 +1458,7 @@ impl RenderComms {
             InputEvent::RawTtyBytes { .. } => "raw-tty-bytes",
             InputEvent::Key { .. } => "key",
             InputEvent::ApplicationQuit { .. } => "application-quit",
+            InputEvent::ApplicationOpenFile { .. } => "application-open-file",
             InputEvent::PositionedPointer(PositionedPointerInput { action, .. }) => match action {
                 PointerAction::Button { .. } => "positioned-pointer-button",
                 PointerAction::Move { .. } => "positioned-pointer-move",

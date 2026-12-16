@@ -1391,17 +1391,19 @@ impl TtyInputTarget {
 }
 
 /// Native non-key event identities supported by the frontend.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum NativeNonKeyKind {
     PowerOff,
     ToggleToolbar,
+    OpenFile(String),
 }
 
 impl NativeNonKeyKind {
-    pub(crate) fn to_emacs_event_value(self) -> Value {
+    pub(crate) fn to_emacs_event_value(&self) -> Value {
         match self {
             Self::PowerOff => Value::symbol(WellKnown::NsPowerOff.id()),
             Self::ToggleToolbar => Value::symbol("ns-toggle-toolbar"),
+            Self::OpenFile(_) => Value::symbol("ns-open-file"),
         }
     }
 }
@@ -6700,6 +6702,17 @@ impl crate::emacs_core::eval::Context {
                     return Ok(ReadCharInputOutcome::Consumed);
                 }
                 self.clear_current_message_for_keyboard_input()?;
+                if let NativeNonKeyKind::OpenFile(path) = &kind {
+                    // Expose the filename when its command event is read. As
+                    // in the NS backend, ns-find-file pops the oldest path.
+                    let pending = self
+                        .builtin_var_value_by_name("ns-input-file")
+                        .unwrap_or(Value::NIL);
+                    let new_file = Value::cons(Value::string(path), Value::NIL);
+                    let files =
+                        crate::emacs_core::builtins::builtin_append_slice(self, &[pending, new_file])?;
+                    self.assign_by_id(intern("ns-input-file"), files);
+                }
                 let event = kind.to_emacs_event_value();
                 self.command_loop.store_kbd_macro_event(event);
                 Ok(ReadCharInputOutcome::Event(event))

@@ -1555,6 +1555,39 @@ fn native_nonkey_read_event_returns_the_plain_symbol() {
 }
 
 #[test]
+fn application_open_file_read_event_queues_paths_in_lisp_order() {
+    let mut eval = crate::test_utils::runtime_startup_context();
+    eval.set_variable("ns-input-file", Value::NIL);
+    let tx = HostInputPublisher::install(&mut eval);
+    let paths = ["/tmp/first file.txt", "/tmp/文 #%.txt"];
+    for path in paths {
+        tx.send(InputEvent::NativeNonKey {
+            kind: NativeNonKeyKind::OpenFile(path.into()),
+            emacs_frame_id: 0,
+        })
+        .expect("queue document open event");
+    }
+    for _ in paths {
+        let event = eval
+            .eval_str("(read-event)")
+            .expect("read document open event");
+        assert_eq!(event.as_bare_symbol_name(), Some("ns-open-file"));
+    }
+    let pending = eval
+        .eval_symbol("ns-input-file")
+        .expect("pending document paths");
+    let pending = neovm_value::value::list_to_vec(&pending).expect("document path list");
+    let pending: Vec<_> = pending
+        .into_iter()
+        .map(|path| {
+            path.as_runtime_string_owned()
+                .expect("document path string")
+        })
+        .collect();
+    assert_eq!(pending, paths);
+}
+
+#[test]
 fn command_loop_enqueue_read() {
     crate::test_utils::init_test_tracing();
     let _ctx = crate::test_utils::new_context();

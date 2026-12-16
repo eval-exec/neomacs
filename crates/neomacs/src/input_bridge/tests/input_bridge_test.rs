@@ -468,6 +468,19 @@ fn application_quit_preserves_native_nonkey_provenance_and_source_frame() {
 }
 
 #[test]
+fn application_open_file_preserves_path_and_native_nonkey_provenance() {
+    let path = "/tmp/文 #%.txt".to_owned();
+    let event = convert_display_event(&DisplayEvent::ApplicationOpenFile { path: path.clone() });
+    assert!(matches!(
+        event,
+        Some(KbInputEvent::NativeNonKey {
+            kind: keyboard::NativeNonKeyKind::OpenFile(received),
+            emacs_frame_id: 0,
+        }) if received == path
+    ));
+}
+
+#[test]
 fn physical_super_q_remains_distinct_from_application_quit() {
     let event = convert_display_event(&DisplayEvent::Key {
         key: keyboard::FrontendKey::Character('q'),

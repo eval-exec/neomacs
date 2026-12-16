@@ -1,4 +1,4 @@
-//! GNU's two independent native quit paths (nsterm.m:6588-6641).
+//! AppKit document opens and GNU's two native quit paths (nsterm.m:6588-6641).
 //!
 //! App-menu Quit posts the non-key `ns-power-off` event. System termination
 //! asks `applicationShouldTerminate:`, whose optional native confirmation
@@ -10,7 +10,7 @@ use super::application_quit::{
     reply as termination_reply, route as menu_quit_route, select_keyboard_view,
 };
 use crate::thread_comm::InputEvent;
-use crossbeam_channel::Sender;
+use crossbeam_channel::{Sender, TrySendError};
 use objc2::rc::{Retained, Weak};
 use objc2::runtime::{AnyObject, Imp, ProtocolObject, Sel};
 use objc2::{DefinedClass, MainThreadOnly, define_class, msg_send, sel};
@@ -18,11 +18,12 @@ use objc2_app_kit::{
     NSAlert, NSAlertFirstButtonReturn, NSAlertStyle, NSApplication, NSApplicationDelegate,
     NSApplicationTerminateReply, NSEventModifierFlags, NSEventType, NSMenuItem, NSView,
 };
-use objc2_foundation::{NSObject, NSObjectProtocol, NSString};
+use objc2_foundation::{NSArray, NSObject, NSObjectProtocol, NSString, NSURL};
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use winit::event_loop::EventLoopProxy;
 
 // The pure policy's constants are also checked against the actual SDK ABI.
 const _: () = assert!(ALERT_FIRST_BUTTON_RETURN == NSAlertFirstButtonReturn);
@@ -31,6 +32,8 @@ const _: () = assert!(TERMINATE_NOW_RAW == NSApplicationTerminateReply::Terminat
 
 struct QuitRedirectIvars {
     input_tx: Sender<InputEvent>,
+    wake: EventLoopProxy,
+    pending_files: RefCell<VecDeque<InputEvent>>,
 }
 
 static PENDING_QUIT: PendingApplicationQuit = PendingApplicationQuit::new();
@@ -180,6 +183,18 @@ define_class!(
     // SAFETY: the optional selectors below have the NSApplicationDelegate
     // signatures, run on AppKit's main thread, and retain no borrowed values.
     unsafe impl NSApplicationDelegate for QuitRedirect {
+        #[unsafe(method(application:openURLs:))]
+        fn application_open_urls(&self, _app: &NSApplication, urls: &NSArray<NSURL>) {
+            let paths = file_url_paths(urls);
+            if !paths.is_empty() {
+                self.ivars()
+                    .pending_files
+                    .borrow_mut()
+                    .extend(paths.into_iter().map(|path| InputEvent::ApplicationOpenFile { path }));
+                self.ivars().wake.wake_up();
+            }
+        }
+
         #[unsafe(method(applicationSupportsSecureRestorableState:))]
         fn application_supports_secure_restorable_state(&self, _app: &NSApplication) -> bool {
             // GNU EmacsApp answers YES (nsterm.m:6583-6586).
@@ -254,8 +269,16 @@ define_class!(
 );
 
 impl QuitRedirect {
-    fn new(mtm: objc2::MainThreadMarker, input_tx: Sender<InputEvent>) -> Retained<Self> {
-        let this = Self::alloc(mtm).set_ivars(QuitRedirectIvars { input_tx });
+    fn new(
+        mtm: objc2::MainThreadMarker,
+        input_tx: Sender<InputEvent>,
+        wake: EventLoopProxy,
+    ) -> Retained<Self> {
+        let this = Self::alloc(mtm).set_ivars(QuitRedirectIvars {
+            input_tx,
+            wake,
+            pending_files: RefCell::default(),
+        });
         // SAFETY: NSObject's designated initializer after subclass ivars.
         unsafe { msg_send![super(this), init] }
     }
@@ -281,28 +304,115 @@ thread_local! {
     static INSTALLED: Cell<bool> = const { Cell::new(false) };
 }
 
-/// Install native termination policy even when the menu is not available yet.
-pub(super) fn install(input_tx: &Sender<InputEvent>) {
-    if INSTALLED.with(Cell::get) {
-        return;
-    }
+/// Launch Services can deliver document URLs before winit requests surfaces.
+pub(super) fn install_delegate(input_tx: &Sender<InputEvent>, wake: EventLoopProxy) {
     let Some(mtm) = objc2::MainThreadMarker::new() else {
-        tracing::warn!("application Quit setup skipped: not on the AppKit main thread");
+        tracing::warn!("application delegate setup skipped: not on the AppKit main thread");
         return;
     };
     let app = NSApplication::sharedApplication(mtm);
-    install_terminate_override(&app, input_tx);
-    let target = if let Some(target) = QUIT_REDIRECT.with(|slot| slot.borrow().target.clone()) {
-        target
-    } else {
-        // NSObject initialization must also run without a slot borrow.
-        let target = QuitRedirect::new(mtm, input_tx.clone());
-        QUIT_REDIRECT.with(|slot| slot.borrow_mut().target = Some(target.clone()));
-        target
-    };
-    // Winit explicitly guarantees that it does not install an app delegate
-    // (winit-appkit/src/lib.rs). The object is retained by QUIT_REDIRECT.
+    let target = QuitRedirect::new(mtm, input_tx.clone(), wake);
+    QUIT_REDIRECT.with(|slot| slot.borrow_mut().target = Some(target.clone()));
+    // Winit does not install an application delegate. AppKit holds this
+    // reference weakly, so the main-thread slot owns it for the event loop.
     app.setDelegate(Some(ProtocolObject::from_ref(&*target)));
+}
+
+fn file_url_paths(urls: &NSArray<NSURL>) -> Vec<String> {
+    urls.iter()
+        .filter(|url| url.isFileURL())
+        .filter_map(|url| url.filePathURL().and_then(|url| url.path()))
+        .map(|path| path.to_string())
+        .filter(|path| path.starts_with('/'))
+        .collect()
+}
+
+/// Called by the running render app, after the evaluator has loaded the GUI
+/// Lisp layer and the input bridge and initial window are available.
+/// Returns true if the bounded input channel needs a later retry.
+pub(super) fn deliver_pending_files() -> bool {
+    let Some(target) = QUIT_REDIRECT.with(|slot| slot.borrow().target.clone()) else {
+        return false;
+    };
+    let ivars = target.ivars();
+    flush_pending_files(&mut ivars.pending_files.borrow_mut(), &ivars.input_tx)
+}
+
+fn flush_pending_files(pending: &mut VecDeque<InputEvent>, input_tx: &Sender<InputEvent>) -> bool {
+    while let Some(event) = pending.pop_front() {
+        match input_tx.try_send(event) {
+            Ok(()) => {}
+            Err(TrySendError::Full(event)) => {
+                pending.push_front(event);
+                return true;
+            }
+            Err(TrySendError::Disconnected(_)) => {
+                pending.clear();
+                tracing::warn!("application file opens dropped: input queue is disconnected");
+                return false;
+            }
+        }
+    }
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn application_open_file_decodes_file_urls_in_order() {
+        let urls = NSArray::from_retained_slice(&[
+            NSURL::URLWithString(&NSString::from_str("file:///tmp/a%20b%23%25.txt")).unwrap(),
+            NSURL::URLWithString(&NSString::from_str("https://example.org/document.txt")).unwrap(),
+            NSURL::URLWithString(&NSString::from_str("file:///tmp/%E6%96%87.txt")).unwrap(),
+        ]);
+        assert_eq!(file_url_paths(&urls), ["/tmp/a b#%.txt", "/tmp/文.txt"]);
+    }
+
+    #[test]
+    fn application_open_file_retries_in_order_when_input_is_full() {
+        let (tx, rx) = crossbeam_channel::bounded(1);
+        let mut pending: VecDeque<_> = ["/tmp/cold one.txt", "/tmp/cold two.txt"]
+            .into_iter()
+            .map(|path| InputEvent::ApplicationOpenFile { path: path.into() })
+            .collect();
+        tx.try_send(InputEvent::ApplicationQuit { emacs_frame_id: 0 })
+            .unwrap();
+        assert!(flush_pending_files(&mut pending, &tx));
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(InputEvent::ApplicationQuit { .. })
+        ));
+
+        assert!(flush_pending_files(&mut pending, &tx));
+        pending.push_back(InputEvent::ApplicationOpenFile {
+            path: "/tmp/warm.txt".into(),
+        });
+        for (expected, more) in [
+            ("/tmp/cold one.txt", true),
+            ("/tmp/cold two.txt", false),
+            ("/tmp/warm.txt", false),
+        ] {
+            assert!(
+                matches!(rx.try_recv(), Ok(InputEvent::ApplicationOpenFile { path }) if path == expected)
+            );
+            assert_eq!(flush_pending_files(&mut pending, &tx), more);
+        }
+        assert!(rx.is_empty());
+    }
+}
+
+/// Install the existing Quit menu and termination routing when winit resumes.
+pub(super) fn install_quit_menu(input_tx: &Sender<InputEvent>) {
+    if INSTALLED.with(Cell::get) {
+        return;
+    }
+    let Some(target) = QUIT_REDIRECT.with(|slot| slot.borrow().target.clone()) else {
+        return;
+    };
+    let app = NSApplication::sharedApplication(target.mtm());
+    install_terminate_override(&app, input_tx);
 
     let Some(main_menu) = app.mainMenu() else {
         return;
