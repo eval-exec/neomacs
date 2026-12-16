@@ -277,3 +277,39 @@ fn positioned_keyboard_events_and_lucid_modifiers_follow_symbol_policy() {
         vec![Value::fixnum(1)]
     );
 }
+
+#[test]
+fn describe_single_key_text_preserves_gnu_multibyte_rules() {
+    crate::test_utils::init_test_tracing();
+    use crate::keyboard_pure::describe_single_key_text;
+    use crate::tagged::value::SymbolMode;
+
+    let fixnum =
+        describe_single_key_text(&Value::fixnum('a' as i64), false, SymbolMode::Bare).unwrap();
+    assert_eq!(fixnum.bytes(), b"a");
+    assert!(
+        fixnum.is_multibyte(),
+        "integer character events are always multibyte"
+    );
+
+    let symbol = describe_single_key_text(&Value::symbol("tab"), false, SymbolMode::Bare).unwrap();
+    assert_eq!(symbol.bytes(), b"<tab>");
+    assert!(!symbol.is_multibyte(), "ASCII symbol events are unibyte");
+
+    let plain = describe_single_key_text(&Value::symbol("tab"), true, SymbolMode::Bare).unwrap();
+    assert_eq!(plain.bytes(), b"tab");
+
+    let unibyte = Value::heap_string(crate::heap_types::LispString::from_unibyte(vec![65, 200]));
+    let desc = describe_single_key_text(&unibyte, false, SymbolMode::Bare).unwrap();
+    assert_eq!(desc.bytes(), &[65, 200]);
+    assert!(
+        !desc.is_multibyte(),
+        "string events copy the input multibyte flag"
+    );
+
+    let multibyte = Value::heap_string(crate::heap_types::LispString::from_emacs_bytes(vec![
+        0x41, 0xE2, 0x80, 0x99,
+    ]));
+    let desc = describe_single_key_text(&multibyte, false, SymbolMode::Bare).unwrap();
+    assert!(desc.is_multibyte());
+}

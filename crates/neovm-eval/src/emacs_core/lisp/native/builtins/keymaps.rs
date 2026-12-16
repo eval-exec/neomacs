@@ -1179,16 +1179,10 @@ pub fn builtin_text_char_description(args: Vec<Value>) -> EvalResult {
     Ok(Value::string(rendered))
 }
 
-/// A key description as Lisp text.
-///
-/// GNU builds every key description with
-/// `make_specified_string (tem, -1, p - tem, 1)` (keymap.c:2339), so the result
-/// is MULTIBYTE whatever it contains -- `(multibyte-string-p (key-description
-/// [?a]))` is `t` on GNU 31.0.90. That matters beyond the flag: only a
-/// multibyte string can carry the eight-bit raw-byte character
-/// `push_key_description` emits for a raw byte.
-fn key_description_string(bytes: Vec<u8>) -> Value {
-    Value::heap_string(neovm_value::heap_types::LispString::from_emacs_bytes(bytes))
+/// A key description as Lisp text, preserving the unibyte/multibyte shape
+/// GNU's per-event rules choose (keymap.c:2333-2366).
+fn key_description_value(description: KeyDescription) -> Value {
+    Value::heap_string(description.into_lisp_string())
 }
 
 /// `(single-key-description KEY &optional NO-ANGLES)` -> string
@@ -1196,7 +1190,7 @@ fn key_description_string(bytes: Vec<u8>) -> Value {
 pub fn builtin_single_key_description(args: Vec<Value>, symbol_mode: SymbolMode) -> EvalResult {
     expect_args_range("single-key-description", &args, 1, 2)?;
     let no_angles = args.get(1).is_some_and(|v| v.is_truthy());
-    Ok(key_description_string(describe_single_key_value(
+    Ok(key_description_value(describe_single_key_text(
         &args[0],
         no_angles,
         symbol_mode,
@@ -1219,7 +1213,7 @@ pub fn builtin_key_description(args: Vec<Value>, symbol_mode: SymbolMode) -> Eva
     // following event cannot absorb the meta bit (a non-fixnum, another ESC, or
     // an already-meta key), the ESC is rendered literally instead.
     const META_PREFIX_CHAR: i64 = 27;
-    let mut rendered: Vec<Vec<u8>> = Vec::with_capacity(events.len());
+    let mut rendered: Vec<KeyDescription> = Vec::with_capacity(events.len());
     let mut add_meta = false;
     for event in &events {
         let event_fixnum = event.as_fixnum();
@@ -1230,7 +1224,7 @@ pub fn builtin_key_description(args: Vec<Value>, symbol_mode: SymbolMode) -> Eva
             };
             match absorbs_meta {
                 Some(code) => {
-                    rendered.push(describe_single_key_value(
+                    rendered.push(describe_single_key_text(
                         &Value::fixnum(code | KEY_CHAR_META),
                         false,
                         symbol_mode,
@@ -1239,7 +1233,7 @@ pub fn builtin_key_description(args: Vec<Value>, symbol_mode: SymbolMode) -> Eva
                     continue;
                 }
                 None => {
-                    rendered.push(describe_single_key_value(
+                    rendered.push(describe_single_key_text(
                         &Value::fixnum(META_PREFIX_CHAR),
                         false,
                         symbol_mode,
@@ -1255,16 +1249,30 @@ pub fn builtin_key_description(args: Vec<Value>, symbol_mode: SymbolMode) -> Eva
             add_meta = true;
             continue;
         }
-        rendered.push(describe_single_key_value(event, false, symbol_mode)?);
+        rendered.push(describe_single_key_text(event, false, symbol_mode)?);
     }
     if add_meta {
-        rendered.push(describe_single_key_value(
+        rendered.push(describe_single_key_text(
             &Value::fixnum(META_PREFIX_CHAR),
             false,
             symbol_mode,
         )?);
     }
-    Ok(key_description_string(rendered.join(&b' ')))
+    // GNU `Fkey_description` joins with unibyte " " via Fconcat: an empty
+    // sequence returns `empty_unibyte_string`, and the result promotes to
+    // multibyte only when at least one component is multibyte.
+    if rendered.is_empty() {
+        return Ok(Value::heap_string(
+            neovm_value::heap_types::LispString::from_unibyte(Vec::new()),
+        ));
+    }
+    let mut iter = rendered.into_iter();
+    let mut result = iter.next().expect("non-empty rendered").into_lisp_string();
+    let sep = neovm_value::heap_types::LispString::from_unibyte(b" ".to_vec());
+    for description in iter {
+        result = result.concat(&sep).concat(&description.into_lisp_string());
+    }
+    Ok(Value::heap_string(result))
 }
 
 /// `(recent-keys &optional INCLUDE-CMDS)` -> vector of recent input events.
