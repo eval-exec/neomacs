@@ -166,6 +166,85 @@ fn command_loop_uses_selected_buffers_map_after_async_switch() {
     );
 }
 
+/// A nested key read started by a timer while the command loop is waiting in
+/// `read_char` must not leak its events into the outer key-sequence reader.
+#[test]
+fn command_loop_first_key_after_nested_timer_key_sequence_starts_fresh() {
+    crate::test_utils::init_test_tracing();
+    let mut ev = runtime_startup_context();
+    let old = ev.edit.buffers.create_buffer("*nested-read-old*");
+    ev.edit.buffers.set_current(old);
+    let frame = ev.frame_manager_mut().create_frame("F1", 80, 24, old);
+    assert!(ev.frame_manager_mut().select_frame(frame));
+    let _input_owner = InputGateOwner::install(&mut ev);
+    fn stop(ctx: &mut Context, _args: Vec<Value>) -> EvalResult {
+        ctx.command_loop_mut().running = false;
+        Ok(Value::NIL)
+    }
+    ev.register_subr(SubrSpec::new(
+        "neo-stop-nested-read-test",
+        NativeFn::ContextVec(stop),
+        SubrArity::new(0, Some(0)),
+    ));
+    if let Err(err) = ev.eval_str(
+        r#"(progn
+             (setq timer-list nil timer-idle-list nil
+                   neo-nested-read-hits 0
+                   neo-nested-read-buffers nil)
+             (switch-to-buffer "*nested-read-old*")
+             (use-local-map (make-sparse-keymap))
+             (with-current-buffer (get-buffer-create "*nested-read-new*")
+               (let ((map (make-sparse-keymap)))
+                 (define-key map (kbd "M-2")
+                   (lambda ()
+                     (interactive)
+                     (setq neo-nested-read-hits (1+ neo-nested-read-hits))
+                     (push (buffer-name (current-buffer))
+                           neo-nested-read-buffers)))
+                 (define-key map "s"
+                   (lambda ()
+                     (interactive)
+                     (neo-stop-nested-read-test)))
+                 (use-local-map map)))
+             (run-at-time
+              0.02 nil
+              (lambda ()
+                (save-current-buffer
+                  (setq unread-command-events
+                        (list ?\r
+                              (aref (kbd "M-2") 0)
+                              (aref (kbd "M-2") 0)
+                              ?s))
+                  (read-key-sequence "nested: ")
+                  (select-window
+                   (display-buffer "*nested-read-new*"
+                                   '(display-buffer-same-window)))))))"#,
+    ) {
+        let message = match &err {
+            neovm_value::error::EvalError::Signal { data, .. } => data
+                .iter()
+                .map(|value| crate::emacs_core::print::print_value(value))
+                .collect::<Vec<_>>()
+                .join(" "),
+            other => format!("{other:?}"),
+        };
+        panic!("setup eval failed: {message}");
+    }
+    ev.command_loop_mut().running = true;
+    ev.recursive_edit_inner().unwrap();
+    assert_eq!(
+        ev.eval_symbol("neo-nested-read-hits").unwrap(),
+        Value::fixnum(2)
+    );
+    assert_eq!(
+        ev.eval_str("(nreverse neo-nested-read-buffers)").unwrap(),
+        Value::list(vec![
+            Value::string("*nested-read-new*"),
+            Value::string("*nested-read-new*"),
+        ])
+    );
+}
+
 /// E7-P.2 end-to-end interactive `command_loop_1` integration test:
 /// verifies `run_exit_wrapped_command_loop` establishes the D1
 /// `CommandLoopBaseline` witness, defers `PendingUpgrade` inside nested

@@ -4396,6 +4396,12 @@ pub struct Context {
     ///   the tail so every pinned offset in `context_layout_test` stays
     ///   unchanged).
     pub(crate) reclaim_participant: Option<Box<neovm_value::tagged::gc::ReclaimParticipant>>,
+    /// Per-owner stack of active key-reader invocations. Appended after the
+    /// pinned layout so every earlier `Context` offset stays put; only the
+    /// total size grows. Nested reads from timers, filters, menus, or input
+    /// methods suspend and restore the enclosing reader state here instead of
+    /// sharing `KBoard::current_key_sequence`.
+    pub(crate) key_reader_scopes: crate::emacs_core::eval::data::command_loop::KeyReaderScopeStack,
 }
 
 /// Token identifying one active suspension entry in [`QuitSuspensionStack`].
