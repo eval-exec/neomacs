@@ -244,6 +244,11 @@ impl RunRequest {
         {
             return Err("org-journal-typing requires the GUI frontend (--frontend gui)".to_owned());
         }
+        if self.scenario == ScenarioId::ImagePreview
+            && !matches!(self.frontend(), Frontend::Gui { .. })
+        {
+            return Err("image-preview requires the GUI frontend (--frontend gui)".to_owned());
+        }
         match (self.scenario, self.video_file.as_ref()) {
             (ScenarioId::SustainedNativeVideo, None) => Err(
                 "sustained-native-video requires --video-file pointing to a readable video"

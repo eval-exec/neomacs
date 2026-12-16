@@ -38,6 +38,10 @@ allow = [
 # allowance local to that tool instead of accepting CDDL for every dependency.
 exceptions = [
     { allow = ["CDDL-1.0"], crate = "inferno" },
+    # jpeg-encoder carries the Independent JPEG Group license alongside
+    # MIT/Apache-2.0. It is used only to synthesize JPEG test and perf
+    # fixtures; the runtime JPEG decoder remains zune-jpeg.
+    { allow = ["IJG"], crate = "jpeg-encoder" },
 ]
 
 [bans]
