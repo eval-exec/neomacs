@@ -796,3 +796,70 @@ fn oracle_nested_key_read_in_timer_does_not_leak_into_outer_key_sequence() {
         expect_test::expect![[r#""OK (2 (\"*new-agent-shell*\" \"*new-agent-shell*\") nil)""#]];
     crate::common::assert_oracle_parity_expect(form, expect);
 }
+
+/// Command-key publication belongs to GNU's keyboard, not to one
+/// `read_key_sequence` invocation. A nested `read-key-sequence' started from
+/// a timer clears and republishes `this-command-keys`/`raw_keybuf`
+/// (`src/keyboard.c:11382-11386`, `:11919-11923`, `:12249-12331`), and those
+/// published keys remain visible after the nested reader returns.
+#[test]
+fn oracle_nested_key_read_preserves_gnu_command_key_publication() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+
+    let form = r#"(progn
+  (setq unread-command-events nil)
+  (let (inner inner-keys inner-raw inner-single)
+    (run-at-time
+     0.02 nil
+     (lambda ()
+       (setq unread-command-events (list ?a))
+       (setq inner (read-key-sequence "inner: ")
+             inner-keys (this-command-keys-vector)
+             inner-raw (this-single-command-raw-keys)
+             inner-single (this-single-command-keys))
+       (run-at-time 0.02 nil #'exit-recursive-edit)))
+    (recursive-edit)
+    (list (append inner nil)
+          (append inner-keys nil)
+          (append inner-raw nil)
+          (append inner-single nil)
+          (append (this-command-keys-vector) nil)
+          (append (this-single-command-raw-keys) nil)
+          (append (this-single-command-keys) nil))))"#;
+    let expect = expect_test::expect![[r#""OK ((97) (97) (97) (97) (97) (97) (97))""#]];
+    crate::common::assert_oracle_parity_expect(form, expect);
+}
+
+/// A nested reader resets and republishes the keyboard-wide command keys; the
+/// outer reader's next fresh event appends to that publication in GNU
+/// (`read_char`'s `add_command_key` and `raw_keybuf` append), even though its
+/// own `keybuf` accumulator was suspended and restored independently.
+#[test]
+fn oracle_nested_key_read_then_outer_command_publishes_gnu_keys() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+
+    let form = r#"(progn
+  (setq unread-command-events nil)
+  (let (after-inner outer-keys outer-raw
+        (map (make-sparse-keymap)))
+    (define-key map "b"
+      (lambda ()
+        (interactive)
+        (setq outer-keys (append (this-command-keys-vector) nil)
+              outer-raw (append (this-single-command-raw-keys) nil))
+        (run-at-time 0.01 nil #'exit-recursive-edit)))
+    (use-local-map map)
+    (run-at-time
+     0.02 nil
+     (lambda ()
+       (setq unread-command-events (list ?a))
+       (read-key-sequence "inner: ")
+       (setq after-inner
+             (list :keys (append (this-command-keys-vector) nil)
+                   :raw (append (this-single-command-raw-keys) nil)))
+       (setq unread-command-events (list ?b))))
+    (recursive-edit)
+    (list after-inner outer-keys outer-raw)))"#;
+    let expect = expect_test::expect![[r#""OK ((:keys (97) :raw (97)) (97 98) (97 98))""#]];
+    crate::common::assert_oracle_parity_expect(form, expect);
+}
