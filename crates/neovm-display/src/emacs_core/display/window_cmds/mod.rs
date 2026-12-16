@@ -9081,7 +9081,8 @@ pub fn builtin_x_create_frame(
             && eval.frame_manager().get(frame_id).is_some_and(|frame| {
                 frame.parent_frame.is_nil()
                     && frame
-                        .parameter("font-parameter")
+                        .frame_font
+                        .or_else(|| frame.parameter("font-parameter"))
                         .is_some_and(|font| super::font::is_font_object(&font))
             })
         {

@@ -3415,6 +3415,85 @@ fn x_create_frame_with_explicit_font_resolves_internal_font_parameter() {
     assert_eq!(child.font_pixel_size, 13.0);
 }
 
+#[test]
+fn x_create_frame_opening_explicit_font_seeds_default_face_from_frame_font() {
+    crate::test_utils::init_test_tracing();
+    let mut ev = Context::new(crate::test_utils::unit_runtime());
+    let scratch = ev.edit.buffers.create_buffer("*scratch*");
+    let terminal_id = ev
+        .frame_manager_mut()
+        .create_frame("bootstrap", 960, 640, scratch);
+    {
+        let frame = ev
+            .frame_manager_mut()
+            .get_mut(terminal_id)
+            .expect("bootstrap frame");
+        frame.install_backend_less_gui_kind(WindowSystemKind::X);
+        if let Some(mini_leaf) = frame.minibuffer_leaf.as_mut() {
+            mini_leaf.set_bounds(crate::window::Rect::new(0.0, 608.0, 960.0, 32.0));
+        }
+    }
+    ev.set_variable("terminal-frame", Value::make_frame(terminal_id.0));
+    ev.set_display_host(Box::new(RecordingDisplayHost::with_resolved_frame_font(
+        resolved_frame_font(
+            "JetBrains Mono",
+            "JetBrainsMono-Regular",
+            90,
+            FontPxProbeResult {
+                pixel_size: 13,
+                height: 17,
+                ascent: 13,
+                descent: 4,
+                max_width: 7,
+                space_width: 7,
+                average_width: 7,
+            },
+        ),
+    )));
+
+    let params = Value::list(vec![
+        Value::cons(Value::symbol("font"), Value::string("JetBrains Mono-9")),
+        Value::cons(Value::symbol("width"), Value::fixnum(40)),
+        Value::cons(Value::symbol("height"), Value::fixnum(10)),
+    ]);
+    let created = super::builtin_x_create_frame(&mut ev, vec![params]).expect("x-create-frame");
+    let frame_id = crate::window::FrameId(
+        created
+            .as_frame_id()
+            .unwrap_or_else(|| panic!("expected frame object, got {:?}", created)),
+    );
+    let frame = ev
+        .frame_manager()
+        .get(frame_id)
+        .expect("created opening frame");
+    assert_eq!(
+        frame.parameter("font-parameter"),
+        Some(Value::string("JetBrains Mono-9")),
+        "an explicit user font parameter is stored verbatim"
+    );
+    assert!(
+        frame.frame_font.is_some_and(|value| value.is_font_object()),
+        "the opening frame holds the opened font object"
+    );
+    assert!(
+        frame.default_face_done,
+        "opening-frame creation seeds and realizes the default face from frame_font"
+    );
+    let default_face =
+        crate::emacs_core::xfaces::runtime_face_table_from_frame_lisp_faces(&ev, frame_id, false)
+            .merge_faces(&["default"]);
+    assert_eq!(
+        default_face.family,
+        Some(Value::string("JetBrains Mono")),
+        "the default face follows the opened frame font"
+    );
+    assert_eq!(
+        default_face.height,
+        Some(crate::face::FaceHeight::Absolute(90)),
+        "the default face carries the opened font's height"
+    );
+}
+
 fn opened_noto_host() -> RecordingDisplayHost {
     RecordingDisplayHost::with_resolved_frame_font(resolved_frame_font(
         "Noto Sans Mono",
