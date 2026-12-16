@@ -594,21 +594,38 @@ Applies GNU's string target-property substitution before extracting text."
         (when prop (setq input prop))))
     (neo--selection-text-payload input)))
 
-(defun neo--dynamic-selection-value-p (value)
+(defun neo--dynamic-selection-value-p (value &optional depth)
   "Return non-nil when VALUE's conversion must run at selection-request time.
 Fixed strings are converted once into the published offer; marker pairs,
-overlays, buffers, and vectors containing one stay live."
-  (cond
-   ((stringp value) nil)
-   ((vectorp value)
-    (let ((dynamic nil)
-          (i 0))
-      (while (and (< i (length value)) (not dynamic))
-        (when (neo--dynamic-selection-value-p (aref value i))
-          (setq dynamic t))
-        (setq i (1+ i)))
-      dynamic))
-   (t t)))
+overlays, buffers, and vectors containing one stay live.  A string with a
+target text property whose effective converter input is itself live also
+stays dynamic, matching `neo--get-local-selection' substitution."
+  (let ((depth (or depth 0)))
+    (cond
+     ((stringp value)
+      (and (< depth 16)
+           (let ((targets selection-converter-alist)
+                 (dynamic nil))
+             (while (and targets (not dynamic))
+               (let* ((target (car (car targets)))
+                      (prop (get-text-property 0 target value)))
+                 (when (and prop
+                            (not (eq prop value))
+                            (neo--dynamic-selection-value-p prop (1+ depth)))
+                   (setq dynamic t)))
+               (setq targets (cdr targets)))
+             dynamic)))
+     ((vectorp value)
+      (and (< depth 16)
+           (let ((dynamic nil)
+                 (i 0)
+                 (len (length value)))
+             (while (and (< i len) (not dynamic))
+               (when (neo--dynamic-selection-value-p (aref value i) (1+ depth))
+                 (setq dynamic t))
+               (setq i (1+ i)))
+             dynamic)))
+     (t t))))
 
 (defun neo--selection-refresh-offer (selection &optional generation)
   "Reconvert SELECTION's local value now for an external selection request.
@@ -622,11 +639,7 @@ or conversion fails."
                (or (null generation)
                    (eql current-generation generation)))
       (condition-case nil
-          (let ((offer (neo--selection-offer selection (nth 1 entry))))
-            (if current-generation
-                (cons (cons '_NEOMACS_OWNERSHIP_GENERATION current-generation)
-                      offer)
-              offer))
+          (neo--selection-offer selection (nth 1 entry))
         (error nil)))))
 
 (defun neo--handle-lost-selection (selection &optional generation)
@@ -707,9 +720,9 @@ SELECTION is a symbol like `CLIPBOARD', `PRIMARY', or a named selection."
             (when (fboundp 'neomacs-selection-set)
               (neomacs-selection-set
                selection
-               (cons (cons '_NEOMACS_OWNERSHIP_GENERATION generation)
-                     (neo--selection-offer selection value))
-               (neo--dynamic-selection-value-p value))))
+               (neo--selection-offer selection value)
+               (neo--dynamic-selection-value-p value)
+               generation)))
         (when (fboundp 'neomacs-selection-set)
           (neomacs-selection-set selection nil))))))
 

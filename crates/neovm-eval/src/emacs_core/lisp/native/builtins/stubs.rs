@@ -704,7 +704,6 @@ fn lisp_data_to_selection_data(
 }
 
 const SELECTION_DECODED_TEXT_TARGET: &str = "_NEOMACS_DECODED_TEXT";
-const SELECTION_GENERATION_TARGET: &str = "_NEOMACS_OWNERSHIP_GENERATION";
 
 pub(crate) fn selection_offer_from_lisp(
     ctx: &crate::emacs_core::eval::Context,
@@ -719,7 +718,6 @@ pub(crate) fn selection_offer_from_lisp(
     let mut cursor = *value;
     let mut entries = Vec::new();
     let mut decoded_text: Option<String> = None;
-    let mut generation: Option<neomacs_display_protocol::SelectionGeneration> = None;
     while cursor.is_cons() {
         let entry = cursor.cons_car();
         if !entry.is_cons() {
@@ -731,26 +729,6 @@ pub(crate) fn selection_offer_from_lisp(
         let target_value = entry.cons_car();
         let data_value = entry.cons_cdr();
         let target_name = expect_symbol_name(ctx, &target_value, "neomacs-selection-set")?;
-        if target_name == SELECTION_GENERATION_TARGET {
-            if generation.is_some() {
-                return Err(selection_lisp_error(
-                    neomacs_display_protocol::NameError::DuplicateTarget,
-                ));
-            }
-            let Some(raw) = data_value.as_fixnum() else {
-                return Err(selection_lisp_error(
-                    "Selection ownership generation must be a non-negative integer",
-                ));
-            };
-            let Ok(raw) = u64::try_from(raw) else {
-                return Err(selection_lisp_error(
-                    "Selection ownership generation must be a non-negative integer",
-                ));
-            };
-            generation = Some(neomacs_display_protocol::SelectionGeneration::new(raw));
-            cursor = cursor.cons_cdr();
-            continue;
-        }
         if target_name == SELECTION_DECODED_TEXT_TARGET {
             if decoded_text.is_some() {
                 return Err(selection_lisp_error(
@@ -785,10 +763,7 @@ pub(crate) fn selection_offer_from_lisp(
         ));
     }
     let offer = SelectionOfferData::new_with_decoded_text(entries, decoded_text)
-        .map_err(selection_lisp_error)?
-        .with_generation(
-            generation.unwrap_or(neomacs_display_protocol::SelectionGeneration::UNSPECIFIED),
-        );
+        .map_err(selection_lisp_error)?;
     Ok(Some(std::sync::Arc::new(offer)))
 }
 
@@ -833,7 +808,10 @@ fn selection_data_to_reply(data: &SelectionData) -> SelectionDataReply {
     }
 }
 
-fn selection_offer_to_reply(offer: &SelectionOfferData) -> SelectionOfferReply {
+fn selection_offer_to_reply(
+    offer: &SelectionOfferData,
+    generation: neomacs_display_protocol::SelectionGeneration,
+) -> SelectionOfferReply {
     SelectionOfferReply {
         entries: offer
             .entries()
@@ -846,7 +824,7 @@ fn selection_offer_to_reply(offer: &SelectionOfferData) -> SelectionOfferReply {
             .collect(),
         decoded_text: offer.decoded_text().map(str::to_owned),
         request_time: offer.request_time(),
-        generation: offer.generation().value(),
+        generation: generation.value(),
     }
 }
 
@@ -867,15 +845,42 @@ fn selection_offer_request_time(args: &[Value]) -> bool {
     args.get(2).is_some_and(|value| !value.is_nil())
 }
 
+fn selection_offer_generation(
+    args: &[Value],
+) -> Result<neomacs_display_protocol::SelectionGeneration, Flow> {
+    let Some(value) = args.get(3) else {
+        return Ok(neomacs_display_protocol::SelectionGeneration::UNSPECIFIED);
+    };
+    if value.is_nil() {
+        return Ok(neomacs_display_protocol::SelectionGeneration::UNSPECIFIED);
+    }
+    let Some(raw) = value
+        .as_fixnum()
+        .and_then(|value| u64::try_from(value).ok())
+    else {
+        return Err(selection_lisp_error(
+            "Selection ownership generation must be a non-negative integer",
+        ));
+    };
+    Ok(neomacs_display_protocol::SelectionGeneration::new(raw))
+}
+
 fn selection_offer_with_request_time(
     offer: Option<std::sync::Arc<SelectionOfferData>>,
     request_time: bool,
+    generation: neomacs_display_protocol::SelectionGeneration,
 ) -> Option<std::sync::Arc<SelectionOfferData>> {
     offer.map(|offer| {
-        if offer.request_time() == request_time {
+        if offer.request_time() == request_time && offer.generation() == generation {
             offer
         } else {
-            std::sync::Arc::new(offer.as_ref().clone().with_request_time(request_time))
+            std::sync::Arc::new(
+                offer
+                    .as_ref()
+                    .clone()
+                    .with_request_time(request_time)
+                    .with_generation(generation),
+            )
         }
     })
 }
@@ -884,13 +889,17 @@ pub(super) fn host_selection_set_request(
     ctx: &crate::emacs_core::eval::Context,
     args: &[Value],
 ) -> Result<HostSelectionRequest, Flow> {
-    expect_args_range("neomacs-selection-set", args, 2, 3)?;
+    expect_args_range("neomacs-selection-set", args, 2, 4)?;
     let selection = selection_name_from_lisp(ctx, &args[0])?;
     let offer = selection_offer_from_lisp(ctx, &args[1])?;
-    let offer = selection_offer_with_request_time(offer, selection_offer_request_time(args));
+    let generation = selection_offer_generation(args)?;
+    let offer =
+        selection_offer_with_request_time(offer, selection_offer_request_time(args), generation);
     Ok(HostSelectionRequest::SelectionSet {
         selection: selection_name_reply(selection),
-        offer: offer.as_deref().map(selection_offer_to_reply),
+        offer: offer
+            .as_deref()
+            .map(|offer| selection_offer_to_reply(offer, generation)),
     })
 }
 
@@ -960,7 +969,7 @@ pub(super) fn host_selection_reply_to_lisp(reply: &SelectionHostReply) -> Result
     }
 }
 
-fn selection_reply_to_lisp(reply: SelectionReply) -> Value {
+pub(crate) fn selection_protocol_reply_to_lisp(reply: SelectionReply) -> Value {
     match reply {
         SelectionReply::Targets(targets) => Value::vector(
             targets
@@ -972,6 +981,48 @@ fn selection_reply_to_lisp(reply: SelectionReply) -> Value {
         SelectionReply::Data(value) => selection_value_to_lisp(value),
         SelectionReply::Absent(_) => Value::NIL,
     }
+}
+
+/// Resolve an owned selection read on the evaluator before routing to the
+/// display host: the native worker may need this same evaluator to service a
+/// request-time conversion, which would deadlock the synchronous host wait.
+pub(crate) fn local_selection_read_reply(
+    ctx: &mut crate::emacs_core::eval::Context,
+    selection: &SelectionName,
+    request: &ProtocolSelectionRequest,
+) -> Result<Option<SelectionReply>, Flow> {
+    if matches!(request, ProtocolSelectionRequest::Timestamp) {
+        return Ok(None);
+    }
+    let function = intern("neo--selection-refresh-offer");
+    if !ctx.obarray.fboundp_id(function) {
+        return Ok(None);
+    }
+    let value = ctx.funcall_general(
+        Value::from_sym_id(function),
+        vec![Value::from_sym_id(intern(selection.symbol_name()))],
+    )?;
+    let Some(offer) = selection_offer_from_lisp(ctx, &value)? else {
+        return Ok(None);
+    };
+    let reply = match request {
+        ProtocolSelectionRequest::Targets => SelectionReply::Targets(TargetList::new(
+            offer
+                .entries()
+                .iter()
+                .map(|entry| entry.advertised().clone()),
+        )),
+        ProtocolSelectionRequest::Target(target) => match offer.entry_for(target) {
+            Some(entry) => {
+                SelectionReply::Data(local_selection_value_for_entry(entry, offer.decoded_text()))
+            }
+            None => SelectionReply::Absent(
+                neomacs_display_protocol::SelectionAbsence::TargetUnavailable,
+            ),
+        },
+        ProtocolSelectionRequest::Timestamp => return Ok(None),
+    };
+    Ok(Some(reply))
 }
 
 #[doc(hidden)]
@@ -995,6 +1046,9 @@ fn direct_neomacs_selection_get(
         .map_err(selection_lisp_error)?;
     let query = crate::host_effect::selection::selection_query_to_protocol(query)
         .map_err(selection_lisp_error)?;
+    if let Some(reply) = local_selection_read_reply(ctx, &selection, &query)? {
+        return Ok(selection_protocol_reply_to_lisp(reply));
+    }
     let reply = if let Some(res) = ctx
         .with_reclaim_suspended_for_display_host("stubs::selection_get", |host| {
             host.selection_get(selection.clone(), query.clone())
@@ -1030,7 +1084,7 @@ fn direct_neomacs_selection_get(
             }
         }
     };
-    Ok(selection_reply_to_lisp(reply))
+    Ok(selection_protocol_reply_to_lisp(reply))
 }
 
 #[doc(hidden)]
@@ -1045,10 +1099,12 @@ fn direct_neomacs_selection_set(
     ctx: &mut crate::emacs_core::eval::Context,
     args: Vec<Value>,
 ) -> EvalResult {
-    expect_args_range("neomacs-selection-set", &args, 2, 3)?;
+    expect_args_range("neomacs-selection-set", &args, 2, 4)?;
     let selection = selection_name_from_lisp(ctx, &args[0])?;
     let offer = selection_offer_from_lisp(ctx, &args[1])?;
-    let offer = selection_offer_with_request_time(offer, selection_offer_request_time(&args));
+    let generation = selection_offer_generation(&args)?;
+    let offer =
+        selection_offer_with_request_time(offer, selection_offer_request_time(&args), generation);
     if let Some(res) = ctx.with_reclaim_suspended_for_display_host("stubs::selection_set", |host| {
         host.selection_set(selection.clone(), offer.clone())
     }) {

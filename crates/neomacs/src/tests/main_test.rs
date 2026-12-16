@@ -7499,7 +7499,7 @@ fn neo_window_system_initialization_preserves_gnu_clipboard_policy_and_user_cust
                        (select-enable-primary t)
                        calls)
                    (cl-letf (((symbol-function 'neomacs-selection-set)
-                              (lambda (selection offer)
+                              (lambda (selection offer &optional _request-time _generation)
                                 (push (list selection (and offer t)) calls))))
                      (gui-select-text "copied")
                      (equal (nreverse calls)
@@ -7527,7 +7527,7 @@ fn neo_selection_backend_forwards_nil_to_disown_clipboard_and_primary() {
                 (system-type 'gnu/linux)
                 (calls nil))
             (cl-letf (((symbol-function 'neomacs-selection-set)
-                       (lambda (selection value)
+                       (lambda (selection value &optional _request-time _generation)
                          (push (list selection value) calls))))
               (gui-backend-set-selection 'CLIPBOARD nil)
               (gui-backend-set-selection 'PRIMARY nil))
@@ -7556,7 +7556,7 @@ fn neo_selection_backend_preserves_own_object_and_answers_local_targets() {
                  (selection-coding-system nil)
                  (stored (propertize "a\r\nb\r\n" 'yank-handler '(my-handler))))
             (cl-letf (((symbol-function 'neomacs-selection-set)
-                       (lambda (_selection _offer) nil))
+                       (lambda (_selection _offer &optional _request-time _generation) nil))
                       ((symbol-function 'neomacs-selection-get)
                        (lambda (&rest _) nil))
                       ((symbol-function 'neomacs-selection-owner)
@@ -7603,7 +7603,7 @@ fn neo_selection_backend_reads_foreign_targets_and_binary_mime_data() {
                                (encode-coding-string "h\u00e9llo\r\nworld\r\n" 'utf-8-unix)
                                'foreign-selection 'UTF8_STRING)))
             (cl-letf (((symbol-function 'neomacs-selection-set)
-                       (lambda (_selection _offer) nil))
+                       (lambda (_selection _offer &optional _request-time _generation) nil))
                       ((symbol-function 'neomacs-selection-get)
                        (lambda (_selection target)
                          (cond
@@ -7655,7 +7655,7 @@ fn neo_selection_offer_carries_decoded_text_for_string_converter() {
             (let ((selection-converter-alist
                    (list (assq 'STRING selection-converter-alist))))
               (cl-letf (((symbol-function 'neomacs-selection-set)
-                         (lambda (_selection offer)
+                         (lambda (_selection offer &optional _request-time _generation)
                            (setq captured offer))))
                 (gui-backend-set-selection 'CLIPBOARD "\u00e9")
                 (let ((sentinel (assq '_NEOMACS_DECODED_TEXT captured))
@@ -7689,7 +7689,7 @@ fn neo_selection_offer_metadata_handles_raw_bytes_and_target_overrides() {
             (let ((raw-ok
                    (let (raw-captured)
                      (cl-letf (((symbol-function 'neomacs-selection-set)
-                                (lambda (_selection offer)
+                                (lambda (_selection offer &optional _request-time _generation)
                                   (setq raw-captured offer))))
                        (gui-backend-set-selection 'CLIPBOARD
                                                   (unibyte-string 233))
@@ -7989,8 +7989,8 @@ fn neo_selection_generation_rejects_stale_loss_and_refresh() {
                  (lost nil)
                  (hook (lambda (selection) (push selection lost))))
             (cl-letf (((symbol-function 'neomacs-selection-set)
-                       (lambda (_selection offer &optional _request-time)
-                         (setq captured offer)
+                       (lambda (_selection offer &optional _request-time generation)
+                         (setq captured (list offer generation))
                          nil)))
               (let ((neo--selection-generation-counter 0)
                     (neo--local-selection-alist nil))
@@ -8008,8 +8008,8 @@ fn neo_selection_generation_rejects_stale_loss_and_refresh() {
                                (neo--selection-refresh-offer 'CLIPBOARD stale-generation))
                               (good-refresh
                                (neo--selection-refresh-offer 'CLIPBOARD generation))
-                              (captured-generation
-                               (cdr (assq '_NEOMACS_OWNERSHIP_GENERATION captured))))
+                              (captured-generation (nth 1 captured))
+                              (captured-offer (car captured)))
                           (neo--handle-lost-selection 'CLIPBOARD generation)
                           (list
                            (and (integerp generation) (> generation 0))
@@ -8017,6 +8017,7 @@ fn neo_selection_generation_rejects_stale_loss_and_refresh() {
                            (null bad-refresh)
                            (and good-refresh (assq 'UTF8_STRING good-refresh) t)
                            (eql captured-generation generation)
+                           (null (assq '_NEOMACS_OWNERSHIP_GENERATION captured-offer))
                            (null (assq 'CLIPBOARD neo--local-selection-alist))
                            (equal (nreverse lost) '(CLIPBOARD))))))
                   (remove-hook 'x-lost-selection-functions hook))))))
@@ -8025,7 +8026,54 @@ fn neo_selection_generation_rejects_stale_loss_and_refresh() {
         .map(|value| print_value_with_eval(&eval, &value))
         .unwrap_or_else(|err| format!("{err:?}"));
 
-    assert_eq!(rendered, "(t t t t t t t)");
+    assert_eq!(rendered, "(t t t t t t t t)");
+}
+
+#[test]
+fn neo_selection_dynamic_target_property_and_owned_read_refresh_locally() {
+    let mut eval = create_bootstrap_evaluator_cached_with_features(&["neomacs"])
+        .expect("cached bootstrap evaluator");
+
+    let rendered = eval
+        .eval_str(
+            r#"
+        (progn
+          (require 'cl-lib)
+          (load "term/neo-win.el" nil t)
+          (let* ((window-system 'neo)
+                 (system-type 'gnu/linux)
+                 (selection-coding-system nil)
+                 (captured nil)
+                 (buffer (generate-new-buffer " *neo-dynamic-target*")))
+            (unwind-protect
+                (cl-letf (((symbol-function 'neomacs-selection-set)
+                           (lambda (_selection offer &optional request-time _generation)
+                             (setq captured (list offer request-time))
+                             nil)))
+                  (let ((markers (with-current-buffer buffer
+                                   (insert "before")
+                                   (cons (copy-marker (point-min))
+                                         (copy-marker (point-max) t))))
+                        (stored (propertize "static" 'UTF8_STRING nil)))
+                    (setq stored (with-current-buffer buffer
+                                   (propertize "static" 'UTF8_STRING markers)))
+                    (gui-backend-set-selection 'CLIPBOARD stored)
+                    (let ((property-dynamic (nth 1 captured)))
+                      (gui-backend-set-selection 'PRIMARY markers)
+                      (with-current-buffer buffer
+                        (goto-char (point-max))
+                        (insert " and after"))
+                      (let ((read (neomacs-selection-get 'PRIMARY 'UTF8_STRING)))
+                        (list
+                         (and property-dynamic t)
+                         (equal read "before and after"))))))
+              (kill-buffer buffer))))
+        "#,
+        )
+        .map(|value| print_value_with_eval(&eval, &value))
+        .unwrap_or_else(|err| format!("{err:?}"));
+
+    assert_eq!(rendered, "(t t)");
 }
 
 #[test]
@@ -8046,7 +8094,7 @@ fn neo_selection_dynamic_values_refresh_and_lost_selection_runs_hook() {
                  (buffer (generate-new-buffer " *neo-dynamic-selection*")))
             (unwind-protect
                 (cl-letf (((symbol-function 'neomacs-selection-set)
-                           (lambda (_selection offer &optional request-time)
+                           (lambda (_selection offer &optional request-time _generation)
                              (setq captured (list offer request-time))
                              nil))
                           ((symbol-function 'neomacs-selection-get)

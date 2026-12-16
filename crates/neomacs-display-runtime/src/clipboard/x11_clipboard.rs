@@ -52,10 +52,16 @@ fn timed_out() -> SelectionError {
     }
 }
 
+/// Wrap-aware X11 timestamp ordering: `later` is after `earlier` when the
+/// modular distance is in the first half of the 32-bit timestamp space.
+fn time_after(later: u32, earlier: u32) -> bool {
+    (later.wrapping_sub(earlier) as i32) > 0
+}
+
 /// A SelectionClear with an older last-change time belongs to a superseded
 /// claim (GNU xselect.c:1340-1344 ignores it).
 fn selection_clear_is_stale(owned_timestamp: u32, event_time: u32) -> bool {
-    event_time != 0 && owned_timestamp > event_time
+    event_time != 0 && time_after(owned_timestamp, event_time)
 }
 
 struct CoreAtoms {
@@ -191,6 +197,7 @@ struct X11Clipboard {
     outgoing_transfers: Vec<PendingIncrSend>,
     max_request_bytes: usize,
     time_probe_value: u32,
+    incoming_requestor: Option<(Window, Atom)>,
 }
 
 impl X11Clipboard {
@@ -235,6 +242,7 @@ impl X11Clipboard {
             outgoing_transfers: Vec::new(),
             max_request_bytes: max_request_bytes.max(4096),
             time_probe_value: 0,
+            incoming_requestor: None,
         })
     }
 
@@ -284,10 +292,12 @@ impl X11Clipboard {
                 self.pending_notifies.push_back(event);
             }
             Event::PropertyNotify(event) => {
-                self.property_events
-                    .push_back((event.window, event.atom, event.state));
                 if event.state == Property::DELETE {
                     self.advance_outgoing_transfer(event.window, event.atom);
+                }
+                if self.incoming_requestor == Some((event.window, event.atom)) {
+                    self.property_events
+                        .push_back((event.window, event.atom, event.state));
                 }
             }
             Event::Error(error) => {
@@ -393,7 +403,7 @@ impl X11Clipboard {
         offer: Arc<SelectionOfferData>,
     ) -> Result<(), SelectionError> {
         self.poll_events();
-        let selection_atom = self.atom_for_selection(selection)?;
+        let selection_atom = self.intern(selection.symbol_name())?;
         let timestamp = self.server_time(SelectionOperation::Set)?;
         self.conn
             .set_selection_owner(self.window, selection_atom, timestamp)
@@ -404,6 +414,23 @@ impl X11Clipboard {
         self.conn
             .sync()
             .map_err(|err| transport(SelectionOperation::Set, err))?;
+        let owner = self
+            .conn
+            .get_selection_owner(selection_atom)
+            .map_err(|err| transport(SelectionOperation::Set, err))?
+            .reply()
+            .map_err(|err| transport(SelectionOperation::Set, err))?
+            .owner;
+        if owner != self.window {
+            return Err(transport(
+                SelectionOperation::Set,
+                "X11 selection ownership was not acquired",
+            ));
+        }
+        // A SelectionClear dispatched during the probe may have removed the
+        // old mapping; restore it only after the new claim is verified.
+        self.selection_atoms
+            .insert(selection_atom, selection.clone());
         self.owned
             .insert(selection.clone(), OwnedSelection { offer, timestamp });
         Ok(())
@@ -532,10 +559,11 @@ impl X11Clipboard {
             SelectionRequest::Target(target) => (self.intern(target.as_str())?, false),
         };
         let requestor = self.create_requestor_window(SelectionOperation::Get)?;
+        let property = self.atoms.core.property;
+        self.incoming_requestor = Some((requestor, property));
         let result = self.get_foreign(requestor, selection_atom, target_atom, request, is_targets);
-        let _ = self
-            .conn
-            .delete_property(requestor, self.atoms.core.property);
+        self.incoming_requestor = None;
+        let _ = self.conn.delete_property(requestor, property);
         let _ = self.conn.destroy_window(requestor);
         let _ = self.conn.flush();
         self.pending_notifies
@@ -862,7 +890,7 @@ impl X11Clipboard {
             self.decline_selection_request(&event);
             return;
         };
-        if event.time != 0 && owned.timestamp > event.time {
+        if event.time != 0 && time_after(owned.timestamp, event.time) {
             self.decline_selection_request(&event);
             return;
         }
@@ -1949,6 +1977,8 @@ mod tests {
         assert!(!selection_clear_is_stale(20, 20));
         assert!(!selection_clear_is_stale(20, 21));
         assert!(!selection_clear_is_stale(20, 0));
+        assert!(!selection_clear_is_stale(0xffff_fffe, 1));
+        assert!(selection_clear_is_stale(1, 0xffff_fffe));
     }
 
     #[test]

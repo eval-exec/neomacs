@@ -56,18 +56,21 @@ impl SelectionRefreshClient {
         generation: neomacs_display_protocol::SelectionGeneration,
     ) -> Option<Arc<SelectionOfferData>> {
         let input = self.input.as_ref()?;
+        let deadline = std::time::Instant::now() + SELECTION_REFRESH_TIMEOUT;
         let (reply, reply_rx) = crossbeam_channel::bounded(1);
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
         input
-            .send(crate::thread_comm::InputEvent::SelectionRefreshRequest {
-                selection: selection.clone(),
-                generation,
-                reply,
-            })
+            .send_timeout(
+                crate::thread_comm::InputEvent::SelectionRefreshRequest {
+                    selection: selection.clone(),
+                    generation,
+                    reply,
+                },
+                remaining,
+            )
             .ok()?;
-        reply_rx
-            .recv_timeout(SELECTION_REFRESH_TIMEOUT)
-            .ok()
-            .flatten()
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        reply_rx.recv_timeout(remaining).ok().flatten()
     }
 
     pub(crate) fn notify_lost(

@@ -24,7 +24,8 @@ use super::{
     direct_neomacs_primary_selection_set, direct_neomacs_selection_exists_p,
     direct_neomacs_selection_get, direct_neomacs_selection_owner, direct_neomacs_selection_set,
     host_selection_exists_request, host_selection_get_request, host_selection_owner_request,
-    host_selection_reply_to_lisp, host_selection_set_request, selection_value_to_lisp,
+    host_selection_reply_to_lisp, host_selection_set_request, local_selection_read_reply,
+    selection_protocol_reply_to_lisp, selection_value_to_lisp,
 };
 
 #[path = "selection_installer.rs"]
@@ -199,6 +200,16 @@ fn routed_selection_get(
     args: Vec<Value>,
 ) -> EvalResult {
     let request = host_selection_get_request(ctx, &args)?;
+    if let SelectionRequest::SelectionGet { selection, query } = &request {
+        let selection =
+            crate::host_effect::selection::selection_name_to_protocol(selection.clone())
+                .map_err(|err| host_error(err.to_string()))?;
+        let query = crate::host_effect::selection::selection_query_to_protocol(query.clone())
+            .map_err(|err| host_error(err.to_string()))?;
+        if let Some(reply) = local_selection_read_reply(ctx, &selection, &query)? {
+            return Ok(selection_protocol_reply_to_lisp(reply));
+        }
+    }
     match ctx.green_host_selection(request) {
         Ok(reply @ SelectionReply::Selection(_)) => host_selection_reply_to_lisp(&reply),
         Ok(SelectionReply::HostError(message)) => Err(host_error(message)),

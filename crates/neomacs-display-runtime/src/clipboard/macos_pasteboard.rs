@@ -124,9 +124,14 @@ fn provide_pasteboard_data(
     let _ = pasteboard.setData_forType(Some(&data), &uti);
 }
 
+struct WrittenClipboardClaim {
+    change_count: isize,
+    generation: neomacs_display_protocol::SelectionGeneration,
+}
+
 pub(crate) struct MacosPasteboardClipboard {
     refresh: SelectionRefreshClient,
-    written: HashMap<SelectionName, isize>,
+    written: HashMap<SelectionName, WrittenClipboardClaim>,
     owners: HashMap<SelectionName, Retained<PasteboardOwner>>,
 }
 
@@ -179,7 +184,24 @@ impl MacosPasteboardClipboard {
     fn is_own_pasteboard(&self, selection: &SelectionName, pasteboard: &NSPasteboard) -> bool {
         self.written
             .get(selection)
-            .is_some_and(|count| *count == pasteboard.changeCount())
+            .is_some_and(|claim| claim.change_count == pasteboard.changeCount())
+    }
+
+    /// Detect a foreign copy on a later query and report the exact claim that
+    /// was displaced with its ownership generation.
+    fn report_foreign_change_if_needed(
+        &mut self,
+        selection: &SelectionName,
+        pasteboard: &NSPasteboard,
+    ) {
+        let displaced = self
+            .written
+            .get(selection)
+            .is_some_and(|claim| claim.change_count != pasteboard.changeCount());
+        if displaced && let Some(claim) = self.written.remove(selection) {
+            self.owners.remove(selection);
+            self.refresh.notify_lost(selection, claim.generation);
+        }
     }
 
     fn find_available_type(available: &[String], target: &str) -> Option<String> {
@@ -257,7 +279,13 @@ impl MacosPasteboardClipboard {
             let declared_count =
                 unsafe { pasteboard.declareTypes_owner(&type_array, Some(owner_object)) };
             self.owners.insert(selection.clone(), owner);
-            self.written.insert(selection.clone(), declared_count);
+            self.written.insert(
+                selection.clone(),
+                WrittenClipboardClaim {
+                    change_count: declared_count,
+                    generation: offer.generation(),
+                },
+            );
             return Ok(());
         }
 
@@ -285,7 +313,13 @@ impl MacosPasteboardClipboard {
             }
         }
         self.owners.remove(selection);
-        self.written.insert(selection.clone(), declared_count);
+        self.written.insert(
+            selection.clone(),
+            WrittenClipboardClaim {
+                change_count: declared_count,
+                generation: offer.generation(),
+            },
+        );
         Ok(())
     }
 }
@@ -304,8 +338,7 @@ fn is_text_target(target: &str) -> bool {
 }
 
 fn offer_text_payload(offer: &SelectionOfferData) -> Option<String> {
-    let text = offer.text_payload()?;
-    if offer.entries().iter().any(|entry| {
+    let has_utf8_text_target = offer.entries().iter().any(|entry| {
         matches!(
             entry.advertised().known(),
             Some(
@@ -316,11 +349,20 @@ fn offer_text_payload(offer: &SelectionOfferData) -> Option<String> {
                     | KnownTarget::TextPlainUtf8
             )
         )
-    }) {
-        Some(text)
-    } else {
-        None
+    });
+    let has_c_string_target = offer
+        .entries()
+        .iter()
+        .any(|entry| matches!(entry.advertised().known(), Some(KnownTarget::CString)));
+    if has_utf8_text_target {
+        return offer.text_payload();
     }
+    // C_STRING wire bytes are not UTF-8; accept only producer-supplied
+    // decoded text rather than interpreting the raw bytes.
+    if has_c_string_target {
+        return offer.decoded_text().map(str::to_owned);
+    }
+    None
 }
 
 fn candidate_types(target: &str) -> Vec<String> {
@@ -403,9 +445,10 @@ impl super::ClipboardBackend for MacosPasteboardClipboard {
 
     fn clear(&mut self, selection: &ClipboardSelection) -> Result<(), SelectionError> {
         let pasteboard = Self::pasteboard_for(selection, SelectionOperation::Clear)?;
-        if self.is_own_pasteboard(selection, &pasteboard) {
-            pasteboard.clearContents();
-        }
+        self.report_foreign_change_if_needed(selection, &pasteboard);
+        // AppKit has no compare-and-clear primitive; relinquishing our local
+        // claim without calling clearContents avoids erasing a peer copy that
+        // raced the ownership check.
         self.written.remove(selection);
         self.owners.remove(selection);
         Ok(())
@@ -417,6 +460,7 @@ impl super::ClipboardBackend for MacosPasteboardClipboard {
         request: &SelectionRequest,
     ) -> Result<SelectionReply, SelectionError> {
         let pasteboard = Self::pasteboard_for(selection, SelectionOperation::Get)?;
+        self.report_foreign_change_if_needed(selection, &pasteboard);
         let available = Self::available_types(&pasteboard);
         match request {
             SelectionRequest::Timestamp => {
@@ -475,6 +519,7 @@ impl super::ClipboardBackend for MacosPasteboardClipboard {
         selection: &ClipboardSelection,
     ) -> Result<SelectionExistence, SelectionError> {
         let pasteboard = Self::pasteboard_for(selection, SelectionOperation::Exists)?;
+        self.report_foreign_change_if_needed(selection, &pasteboard);
         Ok(if Self::available_types(&pasteboard).is_empty() {
             SelectionExistence::Absent
         } else {
@@ -484,6 +529,7 @@ impl super::ClipboardBackend for MacosPasteboardClipboard {
 
     fn owner(&mut self, selection: &ClipboardSelection) -> Result<SelectionOwner, SelectionError> {
         let pasteboard = Self::pasteboard_for(selection, SelectionOperation::Owner)?;
+        self.report_foreign_change_if_needed(selection, &pasteboard);
         if self.is_own_pasteboard(selection, &pasteboard) {
             Ok(SelectionOwner::ThisProcess)
         } else if Self::available_types(&pasteboard).is_empty() {

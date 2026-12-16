@@ -4930,7 +4930,8 @@ impl crate::emacs_core::eval::Context {
                     selection,
                     generation,
                 } => {
-                    outcome = outcome.merge(SpecialInputServiceOutcome::any_activity());
+                    outcome =
+                        outcome.merge(SpecialInputServiceOutcome::any_activity().after_callback());
                     self.service_selection_lost(selection, generation)?;
                 }
                 InputEvent::SelectionRefreshRequest {
@@ -4939,6 +4940,7 @@ impl crate::emacs_core::eval::Context {
                     reply,
                 } => {
                     self.service_selection_refresh_request(selection, generation, reply)?;
+                    outcome = outcome.merge(SpecialInputServiceOutcome::default().after_callback());
                 }
                 InputEvent::MouseMove {
                     x,
