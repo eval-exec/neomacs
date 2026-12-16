@@ -14,7 +14,12 @@
 //! read, takes the selection the compositor sends on creation, transfers it
 //! and destroys every object it was given.
 
-use super::text_policy::{TextMime, TextRead};
+use super::text_policy::TextMime;
+use neomacs_display_protocol::{
+    ForeignSelectionEncoding, MAX_SELECTION_BYTES, SelectionAbsence, SelectionBytes, SelectionData,
+    SelectionError, SelectionOperation, SelectionReply, SelectionRequest, SelectionTarget,
+    SelectionValue, TargetList,
+};
 
 use std::ffi::c_void;
 use std::io::{ErrorKind, Read};
@@ -176,6 +181,7 @@ struct DcRequest {
     /// Done callback of the sync queued after the device was created, so the
     /// selection event the compositor sends on creation is already delivered.
     _sync: WlCallback,
+    request: SelectionRequest,
     deadline: Instant,
     phase: DcPhase,
 }
@@ -183,22 +189,117 @@ struct DcRequest {
 enum DcPhase {
     AwaitingSelection,
     Transfer {
-        mime: TextMime,
+        encoding: ForeignSelectionEncoding,
         reader: std::io::PipeReader,
         bytes: Vec<u8>,
         last_progress: Instant,
     },
 }
 
+enum DcMimeChoice {
+    Transfer {
+        mime: String,
+        encoding: ForeignSelectionEncoding,
+    },
+    Missing,
+}
+
+fn is_text_fallback_target(target: &SelectionTarget) -> bool {
+    matches!(
+        target.known(),
+        Some(
+            neomacs_display_protocol::KnownTarget::String
+                | neomacs_display_protocol::KnownTarget::Utf8String
+                | neomacs_display_protocol::KnownTarget::Text
+                | neomacs_display_protocol::KnownTarget::TextPlain
+                | neomacs_display_protocol::KnownTarget::TextPlainUtf8
+        )
+    )
+}
+
+/// GNU-ordered, duplicate-free target list from an offer's MIME strings,
+/// hiding Winit's private ownership marker.
+fn offer_targets(mimes: &[String]) -> TargetList {
+    TargetList::new(
+        mimes
+            .iter()
+            .filter(|mime| !mime.starts_with("application/x-neomacs-selection-owner-"))
+            .filter_map(|mime| SelectionTarget::new(mime).ok()),
+    )
+}
+
+fn choose_mime_for_request(mimes: &[String], target: &SelectionTarget) -> DcMimeChoice {
+    if mimes.iter().any(|mime| mime == target.as_str()) {
+        return DcMimeChoice::Transfer {
+            mime: target.as_str().to_owned(),
+            encoding: ForeignSelectionEncoding::from_wire_type(target.as_str()),
+        };
+    }
+    if is_text_fallback_target(target) {
+        if let Some(mime) = TextMime::choose(mimes) {
+            return DcMimeChoice::Transfer {
+                mime: mime.as_str().to_owned(),
+                encoding: mime.encoding(),
+            };
+        }
+    }
+    DcMimeChoice::Missing
+}
+
+/// Maximum bytes drained from one transfer pipe before returning control to
+/// the event loop so deadlines and other requests cannot be starved.
+const TRANSFER_READ_BUDGET_BYTES: usize = 256 * 1024;
+
+/// Drain at most `budget` bytes from a non-blocking transfer pipe into
+/// `bytes`. Returns the completed bytes on EOF, `None` when the budget or
+/// `WouldBlock` stopped this turn, or a typed error on overflow/read failure.
+fn drain_transfer_available(
+    reader: &mut std::io::PipeReader,
+    bytes: &mut Vec<u8>,
+    last_progress: &mut Instant,
+    now: Instant,
+    limit: usize,
+    mut budget: usize,
+) -> Result<Option<Vec<u8>>, SelectionError> {
+    let mut chunk = [0_u8; 8192];
+    loop {
+        if budget == 0 {
+            return Ok(None);
+        }
+        let want = budget.min(chunk.len());
+        match reader.read(&mut chunk[..want]) {
+            Ok(0) => return Ok(Some(std::mem::take(bytes))),
+            Ok(n) => {
+                if bytes.len().saturating_add(n) > limit {
+                    return Err(SelectionError::TooLarge { limit });
+                }
+                bytes.extend_from_slice(&chunk[..n]);
+                budget = budget.saturating_sub(n);
+                *last_progress = now;
+            }
+            Err(err) if err.kind() == ErrorKind::WouldBlock => return Ok(None),
+            Err(err) if err.kind() == ErrorKind::Interrupted => continue,
+            Err(err) => return Err(data_control_error(format!("data-control read: {err}"))),
+        }
+    }
+}
+
+fn data_control_error(detail: impl std::fmt::Display) -> SelectionError {
+    SelectionError::Transport {
+        operation: SelectionOperation::Get,
+        detail: detail.to_string(),
+    }
+}
+
 /// What one `advance` call produced.
 pub(super) enum DcProgress {
     Pending,
-    Finished(Result<TextRead, String>),
+    Finished(Result<SelectionReply, SelectionError>),
 }
 
 enum DcStep {
     Pending,
-    Finish(Result<TextRead, String>),
+    Finish(Result<SelectionReply, SelectionError>),
 }
 
 /// Outcome of the bounded registry handshake in [`DataControlReader::connect`].
@@ -346,7 +447,12 @@ impl DataControlReader {
     /// current selection when the device is created, before the sync's done.
     /// The request deadline honors the caller's `expires_at` capped by
     /// `TRANSFER_TIMEOUT` (R4-4).
-    pub(super) fn begin(&mut self, now: Instant, expires_at: Instant) -> Result<(), String> {
+    pub(super) fn begin(
+        &mut self,
+        now: Instant,
+        expires_at: Instant,
+        request: SelectionRequest,
+    ) -> Result<(), String> {
         if self.request.is_some() {
             return Err("data-control reader already has a request".to_owned());
         }
@@ -365,6 +471,7 @@ impl DataControlReader {
         self.request = Some(DcRequest {
             device,
             _sync: sync,
+            request,
             deadline: expires_at.min(now + TRANSFER_TIMEOUT),
             phase: DcPhase::AwaitingSelection,
         });
@@ -374,13 +481,21 @@ impl DataControlReader {
     /// Dispatch what already arrived and advance the request.
     pub(super) fn advance(&mut self, now: Instant) -> DcProgress {
         let Some(mut request) = self.request.take() else {
-            return DcProgress::Finished(Err("data-control reader is idle".to_owned()));
+            return DcProgress::Finished(Err(data_control_error("data-control reader is idle")));
         };
         if now >= request.deadline {
-            return self.finish(request, Err("data-control transfer timed out".to_owned()));
+            return self.finish(
+                request,
+                Err(SelectionError::TimedOut {
+                    timeout_ms: TRANSFER_TIMEOUT.as_millis() as u64,
+                }),
+            );
         }
         if let Err(err) = self.queue.dispatch_pending(&mut self.state) {
-            return self.finish(request, Err(format!("data-control dispatch: {err}")));
+            return self.finish(
+                request,
+                Err(data_control_error(format!("data-control dispatch: {err}"))),
+            );
         }
         if let Some(guard) = self.queue.prepare_read() {
             let fd = guard.connection_fd();
@@ -392,7 +507,10 @@ impl DataControlReader {
             if poll(&mut fds, Some(&timeout)).is_ok_and(|ready| ready > 0) {
                 let _ = guard.read();
                 if let Err(err) = self.queue.dispatch_pending(&mut self.state) {
-                    return self.finish(request, Err(format!("data-control dispatch: {err}")));
+                    return self.finish(
+                        request,
+                        Err(data_control_error(format!("data-control dispatch: {err}"))),
+                    );
                 }
             }
         }
@@ -412,45 +530,62 @@ impl DataControlReader {
                                 .clone()
                         })
                         .unwrap_or_default();
-                    match TextMime::choose(&mimes) {
-                        None => DcStep::Finish(Ok(TextRead::TargetUnavailable)),
-                        Some(mime) => match self.start_transfer(&offer, mime, now) {
-                            Ok(phase) => {
-                                request.phase = phase;
-                                DcStep::Pending
+                    match &request.request {
+                        SelectionRequest::Targets => {
+                            DcStep::Finish(Ok(SelectionReply::Targets(offer_targets(&mimes))))
+                        }
+                        SelectionRequest::Timestamp => DcStep::Finish(Ok(SelectionReply::Absent(
+                            SelectionAbsence::TargetUnavailable,
+                        ))),
+                        SelectionRequest::Target(target) => {
+                            match choose_mime_for_request(&mimes, target) {
+                                DcMimeChoice::Missing => DcStep::Finish(Ok(
+                                    SelectionReply::Absent(SelectionAbsence::TargetUnavailable),
+                                )),
+                                DcMimeChoice::Transfer { mime, encoding } => {
+                                    match self.start_transfer(&offer, mime, encoding, now) {
+                                        Ok(phase) => {
+                                            request.phase = phase;
+                                            DcStep::Pending
+                                        }
+                                        Err(err) => DcStep::Finish(Err(data_control_error(err))),
+                                    }
+                                }
                             }
-                            Err(err) => DcStep::Finish(Err(err)),
-                        },
+                        }
                     }
                 } else {
-                    DcStep::Finish(Ok(TextRead::NoSelection))
+                    DcStep::Finish(Ok(SelectionReply::Absent(SelectionAbsence::NoSelection)))
                 }
             }
             DcPhase::Transfer {
-                mime,
+                encoding,
                 reader,
                 bytes,
                 last_progress,
             } => {
-                let mut chunk = [0_u8; 8192];
-                loop {
-                    if now.saturating_duration_since(*last_progress) >= TRANSFER_TIMEOUT {
-                        break DcStep::Finish(Err("data-control transfer timed out".to_owned()));
-                    }
-                    match reader.read(&mut chunk) {
-                        Ok(0) => {
-                            let value = mime.into_foreign_value(std::mem::take(bytes));
-                            break DcStep::Finish(Ok(TextRead::Text(value)));
+                if now.saturating_duration_since(*last_progress) >= TRANSFER_TIMEOUT {
+                    DcStep::Finish(Err(SelectionError::TimedOut {
+                        timeout_ms: TRANSFER_TIMEOUT.as_millis() as u64,
+                    }))
+                } else {
+                    match drain_transfer_available(
+                        reader,
+                        bytes,
+                        last_progress,
+                        now,
+                        MAX_SELECTION_BYTES,
+                        TRANSFER_READ_BUDGET_BYTES,
+                    ) {
+                        Ok(Some(bytes)) => {
+                            let value = SelectionValue::Foreign {
+                                data: SelectionData::Bytes(SelectionBytes::from_vec(bytes)),
+                                encoding: *encoding,
+                            };
+                            DcStep::Finish(Ok(SelectionReply::Data(value)))
                         }
-                        Ok(n) => {
-                            bytes.extend_from_slice(&chunk[..n]);
-                            *last_progress = now;
-                        }
-                        Err(err) if err.kind() == ErrorKind::WouldBlock => break DcStep::Pending,
-                        Err(err) if err.kind() == ErrorKind::Interrupted => {}
-                        Err(err) => {
-                            break DcStep::Finish(Err(format!("data-control read: {err}")));
-                        }
+                        Ok(None) => DcStep::Pending,
+                        Err(err) => DcStep::Finish(Err(err)),
                     }
                 }
             }
@@ -468,13 +603,14 @@ impl DataControlReader {
     fn start_transfer(
         &mut self,
         offer: &ext_data_control_offer_v1::ExtDataControlOfferV1,
-        mime: TextMime,
+        mime: String,
+        encoding: ForeignSelectionEncoding,
         now: Instant,
     ) -> Result<DcPhase, String> {
         let (reader, writer) =
             std::io::pipe().map_err(|err| format!("data-control pipe: {err}"))?;
         Self::set_non_blocking(reader.as_fd())?;
-        offer.receive(mime.as_str().to_owned(), writer.as_fd());
+        offer.receive(mime.clone(), writer.as_fd());
         // Only the selection owner may hold the write end, or EOF never comes.
         drop(writer);
         match self.connection.flush() {
@@ -483,7 +619,7 @@ impl DataControlReader {
             Err(err) => return Err(format!("data-control flush: {err}")),
         }
         Ok(DcPhase::Transfer {
-            mime,
+            encoding,
             reader,
             bytes: Vec::new(),
             last_progress: now,
@@ -496,7 +632,11 @@ impl DataControlReader {
             .map_err(|err| err.to_string())
     }
 
-    fn finish(&mut self, request: DcRequest, result: Result<TextRead, String>) -> DcProgress {
+    fn finish(
+        &mut self,
+        request: DcRequest,
+        result: Result<SelectionReply, SelectionError>,
+    ) -> DcProgress {
         for offer in self.state.offers.drain(..) {
             offer.destroy();
         }

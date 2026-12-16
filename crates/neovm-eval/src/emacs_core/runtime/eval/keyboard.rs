@@ -1593,6 +1593,20 @@ pub enum InputEvent {
         pane_key: Option<String>,
         reply_tx: crossbeam_channel::Sender<neomacs_display_protocol::menu::NativeMenuBarSnapshot>,
     },
+    /// Another client or the compositor took SELECTION away from this process.
+    SelectionLost {
+        selection: neomacs_display_protocol::SelectionName,
+        generation: neomacs_display_protocol::SelectionGeneration,
+    },
+    /// The native selection owner needs the live Lisp value for SELECTION
+    /// converted now to answer an external request (marker/overlay values).
+    SelectionRefreshRequest {
+        selection: neomacs_display_protocol::SelectionName,
+        generation: neomacs_display_protocol::SelectionGeneration,
+        reply: crossbeam_channel::Sender<
+            Option<std::sync::Arc<neomacs_display_protocol::SelectionOfferData>>,
+        >,
+    },
     /// The AppKit side applied a plan that removed the items of `generation`
     /// from `[NSApp mainMenu]` (a recompute, or a cleared bar). The evaluator
     /// may then forget the table those items were built from (GH #983 N2).
@@ -2284,6 +2298,8 @@ impl InputEvent {
             | Self::PresentationRetired { .. }
             | Self::MenuBarClick { .. }
             | Self::NativeMenuBarRefreshRequest { .. }
+            | Self::SelectionLost { .. }
+            | Self::SelectionRefreshRequest { .. }
             | Self::NativeMenuBarItemsDiscarded { .. }
             | Self::Resize { .. }
             | Self::ResizeRequestCompleted { .. }
@@ -2406,6 +2422,8 @@ impl InputEvent {
             | Self::MenuSelection { .. }
             | Self::NativeMenuBarSelection { .. }
             | Self::NativeMenuBarRefreshRequest { .. }
+            | Self::SelectionLost { .. }
+            | Self::SelectionRefreshRequest { .. }
             | Self::NativeMenuBarItemsDiscarded { .. }
             | Self::NativeToolBarSelection { .. }
             | Self::PresentationRetired { .. }
@@ -2527,6 +2545,8 @@ impl InputEvent {
             | Self::NativeMenuBarSelection { .. }
             | Self::NativeMenuBarEvent { .. }
             | Self::NativeMenuBarRefreshRequest { .. }
+            | Self::SelectionLost { .. }
+            | Self::SelectionRefreshRequest { .. }
             | Self::NativeMenuBarItemsDiscarded { .. }
             | Self::NativeToolBarSelection { .. }
             | Self::Resize { .. }
@@ -4463,6 +4483,63 @@ impl crate::emacs_core::eval::Context {
         Ok(())
     }
 
+    /// Run Lisp's selection-loss path after the native display reports that
+    /// another client took SELECTION away from this process.
+    pub fn service_selection_lost(
+        &mut self,
+        selection: neomacs_display_protocol::SelectionName,
+        generation: neomacs_display_protocol::SelectionGeneration,
+    ) -> Result<(), neovm_value::error::Flow> {
+        let function = intern("neo--handle-lost-selection");
+        let selection_symbol = Value::from_sym_id(intern(selection.symbol_name()));
+        let generation_value = Value::fixnum(generation.value() as i64);
+        if self.obarray.fboundp_id(function) {
+            self.funcall_general(
+                Value::from_sym_id(function),
+                vec![selection_symbol, generation_value],
+            )?;
+        } else {
+            let hook_sym = crate::emacs_core::hook_runtime::hook_symbol_by_name(
+                self,
+                "x-lost-selection-functions",
+            );
+            crate::emacs_core::hook_runtime::run_named_hook(self, hook_sym, &[selection_symbol])?;
+        }
+        Ok(())
+    }
+
+    /// Reconvert SELECTION's dynamic Lisp value for the native selection owner.
+    ///
+    /// The reply is `None` when no local value exists or conversion fails;
+    /// the caller then declines the external request rather than serving a
+    /// stale snapshot from before the buffer changed.
+    pub fn service_selection_refresh_request(
+        &mut self,
+        selection: neomacs_display_protocol::SelectionName,
+        generation: neomacs_display_protocol::SelectionGeneration,
+        reply_tx: crossbeam_channel::Sender<
+            Option<std::sync::Arc<neomacs_display_protocol::SelectionOfferData>>,
+        >,
+    ) -> Result<(), neovm_value::error::Flow> {
+        let function = intern("neo--selection-refresh-offer");
+        if !self.obarray.fboundp_id(function) {
+            let _ = reply_tx.send(None);
+            return Ok(());
+        }
+        let value = self.funcall_general(
+            Value::from_sym_id(function),
+            vec![
+                Value::from_sym_id(intern(selection.symbol_name())),
+                Value::fixnum(generation.value() as i64),
+            ],
+        )?;
+        let offer = crate::emacs_core::builtins::selection_offer_from_lisp(self, &value)?;
+        let offer = offer
+            .map(|offer| std::sync::Arc::new(offer.as_ref().clone().with_generation(generation)));
+        let _ = reply_tx.send(offer);
+        Ok(())
+    }
+
     pub fn publish_native_tool_bar_if_changed(
         &mut self,
         frame_id: u64,
@@ -4848,6 +4925,22 @@ impl crate::emacs_core::eval::Context {
                     ..
                 } => {
                     self.service_native_menu_bar_refresh_request(frame_id, pane_key, reply_tx)?;
+                }
+                InputEvent::SelectionLost {
+                    selection,
+                    generation,
+                } => {
+                    outcome =
+                        outcome.merge(SpecialInputServiceOutcome::any_activity().after_callback());
+                    self.service_selection_lost(selection, generation)?;
+                }
+                InputEvent::SelectionRefreshRequest {
+                    selection,
+                    generation,
+                    reply,
+                } => {
+                    self.service_selection_refresh_request(selection, generation, reply)?;
+                    outcome = outcome.merge(SpecialInputServiceOutcome::default().after_callback());
                 }
                 InputEvent::MouseMove {
                     x,
@@ -6551,6 +6644,21 @@ impl crate::emacs_core::eval::Context {
                 ..
             } => {
                 self.service_native_menu_bar_refresh_request(frame_id, pane_key, reply_tx)?;
+                Ok(ReadCharInputOutcome::Consumed)
+            }
+            InputEvent::SelectionLost {
+                selection,
+                generation,
+            } => {
+                self.service_selection_lost(selection, generation)?;
+                Ok(ReadCharInputOutcome::Consumed)
+            }
+            InputEvent::SelectionRefreshRequest {
+                selection,
+                generation,
+                reply,
+            } => {
+                self.service_selection_refresh_request(selection, generation, reply)?;
                 Ok(ReadCharInputOutcome::Consumed)
             }
             InputEvent::NativeMenuBarSelection {

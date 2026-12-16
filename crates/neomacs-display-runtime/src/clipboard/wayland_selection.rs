@@ -542,27 +542,33 @@ impl<T: Copy + Eq> SelectionSlot<T> {
     }
 
     /// Take the local offer when compositor ownership proves another client
-    /// owns the selection or our confirmed source vanished. A pending store
-    /// never reached the compositor, so `NotOwned` is its normal state; a
-    /// foreign owner still supersedes it.
+    /// owns the selection, our confirmed source vanished, or Winit already
+    /// settled the current source as lost. A confirmed `Lost` event is
+    /// authoritative even when the seat is unfocused (`Unobservable`); a
+    /// pending store never reached the compositor, so `NotOwned` is its
+    /// normal state and a foreign owner still supersedes it.
     fn take_lost_offer(&mut self, ownership: LiveOwnership<T>) -> Option<Arc<SelectionOfferData>> {
+        if matches!(self.source, SourceState::Lost) {
+            let lost = self.local.take();
+            self.source = SourceState::Unowned;
+            return lost;
+        }
         let lost = match ownership {
             LiveOwnership::Foreign => match &self.source {
                 SourceState::Pending { .. }
                 | SourceState::Live { .. }
                 | SourceState::Unconfirmed { .. }
                 | SourceState::Dirty { .. }
-                | SourceState::Rejected
-                | SourceState::Lost => self.local.clone(),
-                SourceState::Unowned => None,
+                | SourceState::Rejected => self.local.clone(),
+                SourceState::Lost | SourceState::Unowned => None,
             },
             LiveOwnership::NotOwned => match &self.source {
-                SourceState::Live { .. }
-                | SourceState::Dirty { .. }
-                | SourceState::Rejected
-                | SourceState::Lost => self.local.clone(),
+                SourceState::Live { .. } | SourceState::Dirty { .. } | SourceState::Rejected => {
+                    self.local.clone()
+                }
                 SourceState::Pending { .. }
                 | SourceState::Unconfirmed { .. }
+                | SourceState::Lost
                 | SourceState::Unowned => None,
             },
             LiveOwnership::Owned(_) | LiveOwnership::Unobservable => None,
@@ -1654,6 +1660,87 @@ mod tests {
                 .take_lost_offer(WaylandSlot::Primary, LiveOwnership::Foreign)
                 .is_some(),
             "a foreign owner supersedes a pending store"
+        );
+    }
+
+    #[test]
+    fn confirmed_lost_event_reports_once_even_while_unfocused() {
+        let t0 = Instant::now();
+        let mut state = WaylandSelectionState::<u64>::default();
+        let payload = match state.prepare_store(
+            WaylandSlot::Clipboard,
+            offer("owned"),
+            LiveOwnership::NotOwned,
+            t0,
+        ) {
+            StorePlan::AnnounceNow { payload } => payload,
+            other => panic!("expected AnnounceNow, got {other:?}"),
+        };
+        state.commit_announced(WaylandSlot::Clipboard, 1, offer("owned"), payload, t0);
+        state.process_event(WaylandSlot::Clipboard, SlotEvent::Lost(1));
+
+        let lost = state
+            .take_lost_offer(WaylandSlot::Clipboard, LiveOwnership::Unobservable)
+            .expect("a confirmed Lost event is authoritative without focus");
+        assert_eq!(lost.text_payload().as_deref(), Some("owned"));
+        assert!(
+            state
+                .take_lost_offer(WaylandSlot::Clipboard, LiveOwnership::Unobservable)
+                .is_none(),
+            "loss is reported once"
+        );
+        assert!(!state.has_local_offer(WaylandSlot::Clipboard));
+    }
+
+    #[test]
+    fn lost_old_token_does_not_clear_same_mime_replacement() {
+        let t0 = Instant::now();
+        let mut state = WaylandSelectionState::<u64>::default();
+        let first = offer("old");
+        let payload = match state.prepare_store(
+            WaylandSlot::Clipboard,
+            first.clone(),
+            LiveOwnership::NotOwned,
+            t0,
+        ) {
+            StorePlan::AnnounceNow { payload } => payload,
+            other => panic!("expected AnnounceNow, got {other:?}"),
+        };
+        state.commit_announced(WaylandSlot::Clipboard, 1, first.clone(), payload, t0);
+
+        let replacement = offer("new");
+        let payload = match state.prepare_store(
+            WaylandSlot::Clipboard,
+            replacement.clone(),
+            LiveOwnership::Owned(1),
+            t0 + REANNOUNCE_COALESCE_WINDOW + Duration::from_millis(1),
+        ) {
+            StorePlan::AnnounceNow { payload } => payload,
+            other => panic!("expected replacement AnnounceNow, got {other:?}"),
+        };
+        state.commit_announced(
+            WaylandSlot::Clipboard,
+            2,
+            replacement.clone(),
+            payload,
+            t0 + REANNOUNCE_COALESCE_WINDOW + Duration::from_millis(1),
+        );
+
+        // Winit reports a same-MIME replacement as Lost(old) then Accepted(new).
+        state.process_event(WaylandSlot::Clipboard, SlotEvent::Lost(1));
+        state.process_event(WaylandSlot::Clipboard, SlotEvent::Accepted(2));
+
+        assert!(
+            state
+                .take_lost_offer(WaylandSlot::Clipboard, LiveOwnership::Owned(2))
+                .is_none(),
+            "the replaced old token being lost is not a loss of the new source"
+        );
+        assert_eq!(
+            state
+                .local_offer(WaylandSlot::Clipboard, LiveOwnership::Owned(2))
+                .and_then(|offer| offer.text_payload()),
+            Some("new".to_owned())
         );
     }
 

@@ -255,6 +255,11 @@ pub struct SelectionOfferReply {
     pub entries: Vec<SelectionOfferEntryReply>,
     /// Decoded producer text for legacy text-typed adapters, when supplied.
     pub decoded_text: Option<String>,
+    /// The stored Lisp value is dynamic and must be reconverted when an
+    /// external request is served.
+    pub request_time: bool,
+    /// Monotonic Lisp ownership generation; zero when unspecified.
+    pub generation: u64,
 }
 
 /// Reply payload for target-aware selection queries.

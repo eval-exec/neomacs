@@ -1,7 +1,7 @@
 use super::RenderApp;
-use crate::thread_comm::{
-    ClipboardCommand, ClipboardSelection, LifecycleCommand, RenderCommand, WindowCommand,
-};
+#[cfg(target_os = "linux")]
+use crate::thread_comm::ClipboardSelection;
+use crate::thread_comm::{ClipboardCommand, LifecycleCommand, RenderCommand, WindowCommand};
 use neomacs_display_protocol::frame_time::EventTime;
 use winit::event_loop::ActiveEventLoop;
 
@@ -112,6 +112,14 @@ impl RenderApp {
         }
     }
 
+    #[cfg(target_os = "linux")]
+    fn selection_refresh_client(&self) -> crate::clipboard::SelectionRefreshClient {
+        match &self.clipboard {
+            Ok(service) => service.selection_refresh(),
+            Err(_) => crate::clipboard::SelectionRefreshClient::default(),
+        }
+    }
+
     /// Serve one selection command on Winit's single per-seat device.
     ///
     /// Winit owns `wl_data_device` and `zwp_primary_selection_device_v1` for
@@ -210,6 +218,7 @@ impl RenderApp {
             self.wayland_private_primary.store(offer);
             return Ok(());
         }
+        let refresh = self.selection_refresh_client();
         match offer {
             Some(offer) => {
                 let ownership = live_wayland_ownership(event_loop, kind);
@@ -221,7 +230,8 @@ impl RenderApp {
                         Ok(())
                     }
                     StorePlan::AnnounceNow { payload } => {
-                        let send_data = build_wayland_send_data(payload.clone());
+                        let send_data =
+                            build_wayland_send_data(payload.clone(), selection.clone(), refresh);
                         match event_loop.set_selection(kind, send_data) {
                             Ok(token) => {
                                 self.wayland_selections
@@ -279,6 +289,7 @@ impl RenderApp {
         use crate::clipboard::wayland_selection::FlushPlan;
         use winit::platform::wayland::{ActiveEventLoopExtWayland, SelectionError};
 
+        let refresh = self.selection_refresh_client();
         for selection in [ClipboardSelection::Clipboard, ClipboardSelection::Primary] {
             if self.uses_private_primary(event_loop, &selection) {
                 continue;
@@ -293,7 +304,8 @@ impl RenderApp {
             else {
                 continue;
             };
-            let send_data = build_wayland_send_data(payload.clone());
+            let send_data =
+                build_wayland_send_data(payload.clone(), selection.clone(), refresh.clone());
             match event_loop.set_selection(kind, send_data) {
                 Ok(token) => {
                     self.wayland_selections
@@ -311,6 +323,38 @@ impl RenderApp {
                         "Wayland pending selection announce skipped: {err}"
                     );
                 }
+            }
+        }
+    }
+
+    /// Report a selection whose compositor ownership was taken by another
+    /// client or lost because our confirmed source vanished. Runs on the
+    /// event-loop thread where Winit's selection state can be observed.
+    #[cfg(target_os = "linux")]
+    pub(super) fn report_wayland_selection_loss(&mut self, event_loop: &dyn ActiveEventLoop) {
+        let wayland = self
+            .clipboard
+            .as_ref()
+            .ok()
+            .and_then(|clipboard| clipboard.wayland_reader())
+            .is_some();
+        if !wayland {
+            return;
+        }
+        for selection in [ClipboardSelection::Clipboard, ClipboardSelection::Primary] {
+            if self.uses_private_primary(event_loop, &selection) {
+                continue;
+            }
+            let Ok((kind, slot)) = wayland_selection(&selection) else {
+                continue;
+            };
+            let ownership = live_wayland_ownership(event_loop, kind);
+            if let Some(offer) = self.wayland_selections.take_lost_offer(slot, ownership) {
+                self.comms
+                    .send_input(crate::thread_comm::InputEvent::SelectionLost {
+                        selection: selection.clone(),
+                        generation: offer.generation(),
+                    });
             }
         }
     }
@@ -333,6 +377,7 @@ impl RenderApp {
         {
             return;
         }
+        let refresh = self.selection_refresh_client();
         for selection in [ClipboardSelection::Clipboard, ClipboardSelection::Primary] {
             if self.uses_private_primary(event_loop, &selection) {
                 continue;
@@ -346,7 +391,8 @@ impl RenderApp {
             else {
                 continue;
             };
-            let send_data = build_wayland_send_data(payload.clone());
+            let send_data =
+                build_wayland_send_data(payload.clone(), selection.clone(), refresh.clone());
             match event_loop.set_selection(kind, send_data) {
                 Ok(token) => {
                     self.wayland_selections
@@ -594,6 +640,8 @@ fn drain_wayland_selection_events(
 struct WaylandSendData {
     payload: crate::clipboard::wayland_selection::LiveSelectionPayload,
     mimes: Vec<winit::platform::wayland::MimeType>,
+    selection: ClipboardSelection,
+    refresh: crate::clipboard::SelectionRefreshClient,
 }
 
 #[cfg(target_os = "linux")]
@@ -613,13 +661,45 @@ impl winit::data_transfer::DataTransfer for WaylandSendData {
 }
 
 #[cfg(target_os = "linux")]
+enum OfferServeResult {
+    Data(std::sync::Arc<[u8]>),
+    TargetUnavailable,
+    RefreshFailed,
+}
+
+#[cfg(target_os = "linux")]
 impl winit::data_transfer::DataTransferSend for WaylandSendData {
     fn data_for_type(
         &self,
         requested: &dyn winit::data_transfer::TransferType,
     ) -> Option<winit::data_transfer::SendData> {
         let snapshot = self.payload.snapshot();
-        serve_offer_bytes(&snapshot, requested).map(winit::data_transfer::SendData::SharedBytes)
+        match self.serve_offer(&snapshot, requested) {
+            OfferServeResult::Data(bytes) => {
+                Some(winit::data_transfer::SendData::SharedBytes(bytes))
+            }
+            OfferServeResult::TargetUnavailable | OfferServeResult::RefreshFailed => None,
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl WaylandSendData {
+    fn serve_offer(
+        &self,
+        offer: &std::sync::Arc<neomacs_display_protocol::SelectionOfferData>,
+        requested: &dyn winit::data_transfer::TransferType,
+    ) -> OfferServeResult {
+        if offer.request_time() {
+            let Some(refreshed) = self.refresh.refresh(&self.selection, offer.generation()) else {
+                return OfferServeResult::RefreshFailed;
+            };
+            serve_offer_bytes(&refreshed, requested)
+                .map_or(OfferServeResult::TargetUnavailable, OfferServeResult::Data)
+        } else {
+            serve_offer_bytes(offer, requested)
+                .map_or(OfferServeResult::TargetUnavailable, OfferServeResult::Data)
+        }
     }
 }
 
@@ -685,13 +765,20 @@ fn serve_offer_bytes(
 #[cfg(target_os = "linux")]
 fn build_wayland_send_data(
     payload: crate::clipboard::wayland_selection::LiveSelectionPayload,
+    selection: ClipboardSelection,
+    refresh: crate::clipboard::SelectionRefreshClient,
 ) -> Box<dyn winit::data_transfer::DataTransferSend> {
     let snapshot = payload.snapshot();
     let mimes = crate::clipboard::wayland_selection::native_registration_targets(&snapshot)
         .into_iter()
         .filter_map(|target| winit::platform::wayland::MimeType::new(target.as_str()).ok())
         .collect();
-    Box::new(WaylandSendData { payload, mimes })
+    Box::new(WaylandSendData {
+        payload,
+        mimes,
+        selection,
+        refresh,
+    })
 }
 
 #[cfg(all(test, target_os = "linux"))]
@@ -741,7 +828,8 @@ mod tests {
 
         // The old source's payload still serves the old value; the new source
         // serves only its exact target and does not inherit old text targets.
-        let old_send = build_wayland_send_data(p1);
+        let old_send =
+            build_wayland_send_data(p1, ClipboardSelection::Clipboard, Default::default());
         let utf8_mime = winit::platform::wayland::MimeType::new("UTF8_STRING").expect("valid MIME");
         let Some(winit::data_transfer::SendData::SharedBytes(old)) =
             old_send.data_for_type(&utf8_mime)
@@ -750,7 +838,8 @@ mod tests {
         };
         assert_eq!(old.as_ref(), b"old");
 
-        let new_send = build_wayland_send_data(p2);
+        let new_send =
+            build_wayland_send_data(p2, ClipboardSelection::Clipboard, Default::default());
         assert!(new_send.has_type(&winit::data_transfer::TypeHint::Image {
             extension_hint: Some("png"),
         }));
@@ -777,6 +866,8 @@ mod tests {
         .unwrap();
         let custom_send = super::build_wayland_send_data(
             crate::clipboard::wayland_selection::LiveSelectionPayload::new(Arc::new(custom_offer)),
+            ClipboardSelection::Clipboard,
+            Default::default(),
         );
         let advertised: Vec<String> = custom_send
             .available_types()
@@ -809,6 +900,8 @@ mod tests {
         .unwrap();
         let typed_send = super::build_wayland_send_data(
             crate::clipboard::wayland_selection::LiveSelectionPayload::new(Arc::new(typed)),
+            ClipboardSelection::Clipboard,
+            Default::default(),
         );
         let png_hint = winit::data_transfer::TypeHint::Image {
             extension_hint: Some("png"),
@@ -828,6 +921,8 @@ mod tests {
         .unwrap();
         let latin1_send = super::build_wayland_send_data(
             crate::clipboard::wayland_selection::LiveSelectionPayload::new(Arc::new(latin1)),
+            ClipboardSelection::Clipboard,
+            Default::default(),
         );
         let plain = winit::data_transfer::TypeHint::Plaintext;
         assert!(!latin1_send.has_type(&plain));
@@ -846,6 +941,8 @@ mod tests {
         .unwrap();
         let utf8_send = super::build_wayland_send_data(
             crate::clipboard::wayland_selection::LiveSelectionPayload::new(Arc::new(utf8)),
+            ClipboardSelection::Clipboard,
+            Default::default(),
         );
         assert!(utf8_send.has_type(&plain));
         let Some(winit::data_transfer::SendData::SharedBytes(bytes)) =
@@ -854,5 +951,25 @@ mod tests {
             panic!("UTF-8 alias must be generated from decoded producer text");
         };
         assert_eq!(bytes.as_ref(), "\u{e9}".as_bytes());
+    }
+
+    #[test]
+    fn failed_dynamic_refresh_declines_without_retained_fallback() {
+        use crate::clipboard::wayland_selection::LiveSelectionPayload;
+        let stale = Arc::new(
+            neomacs_display_protocol::SelectionOfferData::text("stale")
+                .unwrap()
+                .with_request_time(true),
+        );
+        let send = build_wayland_send_data(
+            LiveSelectionPayload::new(stale),
+            ClipboardSelection::Clipboard,
+            crate::clipboard::SelectionRefreshClient::default(),
+        );
+        let utf8_mime = winit::platform::wayland::MimeType::new("UTF8_STRING").expect("valid MIME");
+        assert!(
+            send.data_for_type(&utf8_mime).is_none(),
+            "a failed refresh must decline instead of serving a stale snapshot"
+        );
     }
 }

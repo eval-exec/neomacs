@@ -705,7 +705,7 @@ fn lisp_data_to_selection_data(
 
 const SELECTION_DECODED_TEXT_TARGET: &str = "_NEOMACS_DECODED_TEXT";
 
-fn selection_offer_from_lisp(
+pub(crate) fn selection_offer_from_lisp(
     ctx: &crate::emacs_core::eval::Context,
     value: &Value,
 ) -> Result<Option<std::sync::Arc<SelectionOfferData>>, Flow> {
@@ -808,7 +808,10 @@ fn selection_data_to_reply(data: &SelectionData) -> SelectionDataReply {
     }
 }
 
-fn selection_offer_to_reply(offer: &SelectionOfferData) -> SelectionOfferReply {
+fn selection_offer_to_reply(
+    offer: &SelectionOfferData,
+    generation: neomacs_display_protocol::SelectionGeneration,
+) -> SelectionOfferReply {
     SelectionOfferReply {
         entries: offer
             .entries()
@@ -820,6 +823,8 @@ fn selection_offer_to_reply(offer: &SelectionOfferData) -> SelectionOfferReply {
             })
             .collect(),
         decoded_text: offer.decoded_text().map(str::to_owned),
+        request_time: offer.request_time(),
+        generation: generation.value(),
     }
 }
 
@@ -836,16 +841,65 @@ pub(super) fn host_selection_get_request(
     })
 }
 
+fn selection_offer_request_time(args: &[Value]) -> bool {
+    args.get(2).is_some_and(|value| !value.is_nil())
+}
+
+fn selection_offer_generation(
+    args: &[Value],
+) -> Result<neomacs_display_protocol::SelectionGeneration, Flow> {
+    let Some(value) = args.get(3) else {
+        return Ok(neomacs_display_protocol::SelectionGeneration::UNSPECIFIED);
+    };
+    if value.is_nil() {
+        return Ok(neomacs_display_protocol::SelectionGeneration::UNSPECIFIED);
+    }
+    let Some(raw) = value
+        .as_fixnum()
+        .and_then(|value| u64::try_from(value).ok())
+    else {
+        return Err(selection_lisp_error(
+            "Selection ownership generation must be a non-negative integer",
+        ));
+    };
+    Ok(neomacs_display_protocol::SelectionGeneration::new(raw))
+}
+
+fn selection_offer_with_request_time(
+    offer: Option<std::sync::Arc<SelectionOfferData>>,
+    request_time: bool,
+    generation: neomacs_display_protocol::SelectionGeneration,
+) -> Option<std::sync::Arc<SelectionOfferData>> {
+    offer.map(|offer| {
+        if offer.request_time() == request_time && offer.generation() == generation {
+            offer
+        } else {
+            std::sync::Arc::new(
+                offer
+                    .as_ref()
+                    .clone()
+                    .with_request_time(request_time)
+                    .with_generation(generation),
+            )
+        }
+    })
+}
+
 pub(super) fn host_selection_set_request(
     ctx: &crate::emacs_core::eval::Context,
     args: &[Value],
 ) -> Result<HostSelectionRequest, Flow> {
-    expect_args("neomacs-selection-set", args, 2)?;
+    expect_args_range("neomacs-selection-set", args, 2, 4)?;
     let selection = selection_name_from_lisp(ctx, &args[0])?;
     let offer = selection_offer_from_lisp(ctx, &args[1])?;
+    let generation = selection_offer_generation(args)?;
+    let offer =
+        selection_offer_with_request_time(offer, selection_offer_request_time(args), generation);
     Ok(HostSelectionRequest::SelectionSet {
         selection: selection_name_reply(selection),
-        offer: offer.as_deref().map(selection_offer_to_reply),
+        offer: offer
+            .as_deref()
+            .map(|offer| selection_offer_to_reply(offer, generation)),
     })
 }
 
@@ -915,7 +969,7 @@ pub(super) fn host_selection_reply_to_lisp(reply: &SelectionHostReply) -> Result
     }
 }
 
-fn selection_reply_to_lisp(reply: SelectionReply) -> Value {
+pub(crate) fn selection_protocol_reply_to_lisp(reply: SelectionReply) -> Value {
     match reply {
         SelectionReply::Targets(targets) => Value::vector(
             targets
@@ -927,6 +981,125 @@ fn selection_reply_to_lisp(reply: SelectionReply) -> Value {
         SelectionReply::Data(value) => selection_value_to_lisp(value),
         SelectionReply::Absent(_) => Value::NIL,
     }
+}
+
+/// Query the display host for SELECTION's ownership on the evaluator side.
+///
+/// Main holds the host locally; routed workers reach it through the host
+/// service hop. `None` means this session has no display host to ask.
+fn selection_owner_for_local_read(
+    ctx: &mut crate::emacs_core::eval::Context,
+    selection: &SelectionName,
+) -> Result<Option<crate::host_effect::contracts::SelectionOwnerReply>, Flow> {
+    use crate::host_effect::contracts::SelectionOwnerReply;
+    if ctx.local_display_host_ref().is_some() {
+        let owner = ctx
+            .with_reclaim_suspended_for_display_host("stubs::local_selection_owner", |host| {
+                host.selection_owner(selection.clone())
+            });
+        return Ok(owner.and_then(Result::ok).map(|owner| match owner {
+            SelectionOwner::ThisProcess => SelectionOwnerReply::ThisProcess,
+            SelectionOwner::OtherProcess => SelectionOwnerReply::OtherProcess,
+            SelectionOwner::None => SelectionOwnerReply::None,
+            SelectionOwner::Unknown => SelectionOwnerReply::Unknown,
+        }));
+    }
+    if ctx.host_route_tier().is_routed() {
+        let request = HostSelectionRequest::SelectionOwner {
+            selection: selection_name_reply(selection.clone()),
+        };
+        return match ctx.green_host_selection(request)? {
+            SelectionHostReply::Owner(owner) => Ok(Some(owner)),
+            _ => Ok(None),
+        };
+    }
+    Ok(None)
+}
+
+fn selection_request_is_text_target(request: &ProtocolSelectionRequest) -> bool {
+    use neomacs_display_protocol::KnownTarget;
+    let ProtocolSelectionRequest::Target(target) = request else {
+        return false;
+    };
+    matches!(
+        target.known(),
+        Some(
+            KnownTarget::String
+                | KnownTarget::Utf8String
+                | KnownTarget::Text
+                | KnownTarget::CompoundText
+                | KnownTarget::CString
+                | KnownTarget::TextPlainUtf8
+                | KnownTarget::TextPlain
+        )
+    )
+}
+
+/// Apply the same local-read ownership rule as `gui-backend-get-selection`:
+/// a local reply is authoritative when this process owns the selection, or
+/// when the owner is unobservable and the request is for metadata or a
+/// non-text target. Text reads with an unknown owner must reach the host so
+/// a foreign owner is not masked by a stale local cache.
+fn local_read_allowed_by_owner(
+    owner: Option<crate::host_effect::contracts::SelectionOwnerReply>,
+    request: &ProtocolSelectionRequest,
+) -> bool {
+    use crate::host_effect::contracts::SelectionOwnerReply;
+    match owner {
+        None => true,
+        Some(SelectionOwnerReply::ThisProcess) => true,
+        Some(SelectionOwnerReply::Unknown) => {
+            matches!(request, ProtocolSelectionRequest::Targets)
+                || !selection_request_is_text_target(request)
+        }
+        Some(SelectionOwnerReply::OtherProcess | SelectionOwnerReply::None) => false,
+    }
+}
+
+/// Resolve an owned selection read on the evaluator before routing to the
+/// display host: the native worker may need this same evaluator to service a
+/// request-time conversion, which would deadlock the synchronous host wait.
+pub(crate) fn local_selection_read_reply(
+    ctx: &mut crate::emacs_core::eval::Context,
+    selection: &SelectionName,
+    request: &ProtocolSelectionRequest,
+) -> Result<Option<SelectionReply>, Flow> {
+    if matches!(request, ProtocolSelectionRequest::Timestamp) {
+        return Ok(None);
+    }
+    let owner = selection_owner_for_local_read(ctx, selection)?;
+    if !local_read_allowed_by_owner(owner, request) {
+        return Ok(None);
+    }
+    let function = intern("neo--selection-refresh-offer");
+    if !ctx.obarray.fboundp_id(function) {
+        return Ok(None);
+    }
+    let value = ctx.funcall_general(
+        Value::from_sym_id(function),
+        vec![Value::from_sym_id(intern(selection.symbol_name()))],
+    )?;
+    let Some(offer) = selection_offer_from_lisp(ctx, &value)? else {
+        return Ok(None);
+    };
+    let reply = match request {
+        ProtocolSelectionRequest::Targets => SelectionReply::Targets(TargetList::new(
+            offer
+                .entries()
+                .iter()
+                .map(|entry| entry.advertised().clone()),
+        )),
+        ProtocolSelectionRequest::Target(target) => match offer.entry_for(target) {
+            Some(entry) => {
+                SelectionReply::Data(local_selection_value_for_entry(entry, offer.decoded_text()))
+            }
+            None => SelectionReply::Absent(
+                neomacs_display_protocol::SelectionAbsence::TargetUnavailable,
+            ),
+        },
+        ProtocolSelectionRequest::Timestamp => return Ok(None),
+    };
+    Ok(Some(reply))
 }
 
 #[doc(hidden)]
@@ -950,6 +1123,9 @@ fn direct_neomacs_selection_get(
         .map_err(selection_lisp_error)?;
     let query = crate::host_effect::selection::selection_query_to_protocol(query)
         .map_err(selection_lisp_error)?;
+    if let Some(reply) = local_selection_read_reply(ctx, &selection, &query)? {
+        return Ok(selection_protocol_reply_to_lisp(reply));
+    }
     let reply = if let Some(res) = ctx
         .with_reclaim_suspended_for_display_host("stubs::selection_get", |host| {
             host.selection_get(selection.clone(), query.clone())
@@ -985,7 +1161,7 @@ fn direct_neomacs_selection_get(
             }
         }
     };
-    Ok(selection_reply_to_lisp(reply))
+    Ok(selection_protocol_reply_to_lisp(reply))
 }
 
 #[doc(hidden)]
@@ -1000,9 +1176,12 @@ fn direct_neomacs_selection_set(
     ctx: &mut crate::emacs_core::eval::Context,
     args: Vec<Value>,
 ) -> EvalResult {
-    expect_args("neomacs-selection-set", &args, 2)?;
+    expect_args_range("neomacs-selection-set", &args, 2, 4)?;
     let selection = selection_name_from_lisp(ctx, &args[0])?;
     let offer = selection_offer_from_lisp(ctx, &args[1])?;
+    let generation = selection_offer_generation(&args)?;
+    let offer =
+        selection_offer_with_request_time(offer, selection_offer_request_time(&args), generation);
     if let Some(res) = ctx.with_reclaim_suspended_for_display_host("stubs::selection_set", |host| {
         host.selection_set(selection.clone(), offer.clone())
     }) {
@@ -2195,4 +2374,47 @@ pub(crate) fn swap_world_state(slot: &mut dyn std::any::Any) {
         .expect("carried World state");
     NEOMACS_SELECTION_OFFERS.with(|o| std::mem::swap(&mut *o.borrow_mut(), &mut slot.0));
     NEOMACS_MONITORS.with(|m| std::mem::swap(&mut *m.borrow_mut(), &mut slot.1));
+}
+
+#[cfg(test)]
+mod selection_local_read_tests {
+    use super::*;
+    use crate::host_effect::contracts::SelectionOwnerReply;
+
+    fn target(name: &str) -> ProtocolSelectionRequest {
+        ProtocolSelectionRequest::Target(SelectionTarget::new(name).expect("valid target"))
+    }
+
+    #[test]
+    fn unknown_owner_only_allows_metadata_or_non_text_local_reads() {
+        let owner = Some(SelectionOwnerReply::Unknown);
+        assert!(local_read_allowed_by_owner(
+            owner,
+            &ProtocolSelectionRequest::Targets
+        ));
+        assert!(!local_read_allowed_by_owner(owner, &target("UTF8_STRING")));
+        assert!(!local_read_allowed_by_owner(owner, &target("text/plain")));
+        assert!(!local_read_allowed_by_owner(owner, &target("STRING")));
+        assert!(local_read_allowed_by_owner(owner, &target("image/png")));
+        assert!(local_read_allowed_by_owner(owner, &target("text/uri-list")));
+    }
+
+    #[test]
+    fn known_owner_states_decide_local_reads() {
+        assert!(local_read_allowed_by_owner(
+            Some(SelectionOwnerReply::ThisProcess),
+            &target("UTF8_STRING")
+        ));
+        for owner in [SelectionOwnerReply::OtherProcess, SelectionOwnerReply::None] {
+            assert!(!local_read_allowed_by_owner(
+                Some(owner),
+                &ProtocolSelectionRequest::Targets
+            ));
+            assert!(!local_read_allowed_by_owner(
+                Some(owner),
+                &target("UTF8_STRING")
+            ));
+        }
+        assert!(local_read_allowed_by_owner(None, &target("UTF8_STRING")));
+    }
 }

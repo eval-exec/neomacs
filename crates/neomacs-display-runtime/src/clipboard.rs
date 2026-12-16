@@ -23,13 +23,69 @@ mod text_policy;
 mod wayland_clipboard;
 #[cfg(target_os = "linux")]
 pub(crate) use wayland_clipboard::WinitWaylandClient;
+#[cfg(target_os = "macos")]
+mod macos_pasteboard;
 #[cfg(target_os = "linux")]
 mod wayland_data_control;
 #[cfg(any(target_os = "linux", test))]
 pub(crate) mod wayland_selection;
+#[cfg(target_os = "linux")]
+mod x11_clipboard;
 
 const WORKER_SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(250);
 const REQUEST_QUEUE_CAPACITY: usize = 32;
+/// How long an external selection request waits for the Lisp owner to
+/// reconvert a dynamic marker/overlay value.
+const SELECTION_REFRESH_TIMEOUT: Duration = Duration::from_millis(750);
+
+/// Request the evaluator-side Lisp owner to reconvert a dynamic selection
+/// offer, and report ownership loss events to the evaluator.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct SelectionRefreshClient {
+    input: Option<Sender<crate::thread_comm::InputEvent>>,
+}
+
+impl SelectionRefreshClient {
+    pub(crate) fn new(input: Sender<crate::thread_comm::InputEvent>) -> Self {
+        Self { input: Some(input) }
+    }
+
+    pub(crate) fn refresh(
+        &self,
+        selection: &ClipboardSelection,
+        generation: neomacs_display_protocol::SelectionGeneration,
+    ) -> Option<Arc<SelectionOfferData>> {
+        let input = self.input.as_ref()?;
+        let deadline = std::time::Instant::now() + SELECTION_REFRESH_TIMEOUT;
+        let (reply, reply_rx) = crossbeam_channel::bounded(1);
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        input
+            .send_timeout(
+                crate::thread_comm::InputEvent::SelectionRefreshRequest {
+                    selection: selection.clone(),
+                    generation,
+                    reply,
+                },
+                remaining,
+            )
+            .ok()?;
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        reply_rx.recv_timeout(remaining).ok().flatten()
+    }
+
+    pub(crate) fn notify_lost(
+        &self,
+        selection: &ClipboardSelection,
+        generation: neomacs_display_protocol::SelectionGeneration,
+    ) {
+        if let Some(input) = &self.input {
+            let _ = input.send(crate::thread_comm::InputEvent::SelectionLost {
+                selection: selection.clone(),
+                generation,
+            });
+        }
+    }
+}
 
 trait ClipboardBackend: Send {
     fn set(
@@ -187,6 +243,8 @@ fn submit_to_sender(commands: &Sender<ServiceCommand>, command: ClipboardCommand
 enum ClipboardRoute {
     #[cfg(target_os = "linux")]
     WinitWayland(std::sync::Arc<wayland_clipboard::WinitWaylandClient>),
+    #[cfg(target_os = "linux")]
+    X11(x11_clipboard::X11ClipboardWorker),
     Backend(BackendWorker),
 }
 
@@ -258,35 +316,71 @@ impl Drop for BackendWorker {
 /// The display's clipboard service.
 pub(crate) struct ClipboardService {
     route: ClipboardRoute,
+    refresh: SelectionRefreshClient,
 }
 
 impl ClipboardService {
-    pub(crate) fn for_display(display: OwnedDisplayHandle) -> Result<Self, String> {
-        std::cfg_select! {
-            target_os = "linux" => {
-                let raw_display = display
-                    .display_handle()
-                    .map_err(|err| format!("failed to access the native display: {err}"))?
-                    .as_raw();
-                if matches!(raw_display, RawDisplayHandle::Wayland(_)) {
-                    tracing::info!(
-                        "Clipboard service delegating Wayland selections to Winit"
-                    );
-                    let reader = wayland_clipboard::WinitWaylandClient::new(display)?;
-                    return Ok(Self {
-                        route: ClipboardRoute::WinitWayland(std::sync::Arc::new(reader)),
-                    });
+    pub(crate) fn for_display(
+        display: OwnedDisplayHandle,
+        refresh: SelectionRefreshClient,
+    ) -> Result<Self, String> {
+        #[cfg(target_os = "macos")]
+        {
+            let _ = display;
+            tracing::info!("Clipboard service using the native NSPasteboard backend");
+            return Ok(Self {
+                route: ClipboardRoute::Backend(BackendWorker::start(
+                    macos_pasteboard::MacosPasteboardClipboard::new(refresh.clone())?,
+                )?),
+                refresh,
+            });
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            std::cfg_select! {
+                target_os = "linux" => {
+                    let raw_display = display
+                        .display_handle()
+                        .map_err(|err| format!("failed to access the native display: {err}"))?
+                        .as_raw();
+                    if matches!(raw_display, RawDisplayHandle::Wayland(_)) {
+                        tracing::info!(
+                            "Clipboard service delegating Wayland selections to Winit"
+                        );
+                        let reader = wayland_clipboard::WinitWaylandClient::new(display)?;
+                        return Ok(Self {
+                            route: ClipboardRoute::WinitWayland(std::sync::Arc::new(reader)),
+                            refresh,
+                        });
+                    }
+                    if matches!(
+                        raw_display,
+                        RawDisplayHandle::Xlib(_) | RawDisplayHandle::Xcb(_)
+                    ) {
+                        tracing::info!("Clipboard service using the native X11 backend");
+                        return Ok(Self {
+                            route: ClipboardRoute::X11(
+                                x11_clipboard::X11ClipboardWorker::start(None, refresh.clone())?,
+                            ),
+                            refresh,
+                        });
+                    }
+                }
+                _ => {
+                    let _ = display;
                 }
             }
-            _ => {
-                let _ = display;
-            }
-        }
 
-        tracing::info!("Clipboard service using the arboard platform backend");
-        Ok(Self {
-            route: ClipboardRoute::Backend(BackendWorker::start(ArboardClipboard::new()?)?),
-        })
+            tracing::info!("Clipboard service using the arboard platform backend");
+            Ok(Self {
+                route: ClipboardRoute::Backend(BackendWorker::start(ArboardClipboard::new()?)?),
+                refresh,
+            })
+        }
+    }
+
+    pub(crate) fn selection_refresh(&self) -> SelectionRefreshClient {
+        self.refresh.clone()
     }
 
     /// A handle the AppKit menu-bar delegate keeps so `menuNeedsUpdate:` can
@@ -306,7 +400,7 @@ impl ClipboardService {
     ) -> Option<std::sync::Arc<wayland_clipboard::WinitWaylandClient>> {
         match &self.route {
             ClipboardRoute::WinitWayland(reader) => Some(std::sync::Arc::clone(reader)),
-            ClipboardRoute::Backend(_) => None,
+            ClipboardRoute::X11(_) | ClipboardRoute::Backend(_) => None,
         }
     }
 
@@ -314,6 +408,8 @@ impl ClipboardService {
     pub(crate) fn submit(&self, command: ClipboardCommand) {
         match &self.route {
             ClipboardRoute::Backend(worker) => worker.submit(command),
+            #[cfg(target_os = "linux")]
+            ClipboardRoute::X11(worker) => worker.submit(command),
             #[cfg(target_os = "linux")]
             ClipboardRoute::WinitWayland(_) => {
                 let operation = command.operation();
@@ -334,7 +430,22 @@ impl ClipboardService {
             route: ClipboardRoute::Backend(
                 BackendWorker::start(backend).expect("clipboard worker should start"),
             ),
+            refresh: SelectionRefreshClient::default(),
         }
+    }
+
+    #[cfg(all(test, target_os = "linux"))]
+    pub(crate) fn for_x11_display(
+        display_name: Option<&str>,
+        refresh: SelectionRefreshClient,
+    ) -> Result<Self, String> {
+        Ok(Self {
+            route: ClipboardRoute::X11(x11_clipboard::X11ClipboardWorker::start(
+                display_name,
+                refresh.clone(),
+            )?),
+            refresh,
+        })
     }
 }
 
