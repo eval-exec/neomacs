@@ -227,13 +227,43 @@ fi
 
 # Hosted Ubuntu images carry a packages.microsoft.com source that can return
 # 403 Forbidden and abort apt-get update. This repository installs no
-# Microsoft packages, so remove that source before refreshing indexes.
-sudo sed -i '/packages\.microsoft\.com/d' /etc/apt/sources.list 2>/dev/null || true
-if [ -d /etc/apt/sources.list.d ]; then
-    while IFS= read -r file; do
-        [ -n "$file" ] && sudo rm -f "$file"
-    done < <(grep -rl 'packages\.microsoft\.com' /etc/apt/sources.list.d 2>/dev/null || true)
-fi
+# Microsoft packages, so remove only the Microsoft entries/stanzas, preserving
+# other repositories that share the file, before refreshing indexes.
+drop_microsoft_source() {
+    local file=$1
+    case $file in
+        *.sources)
+            local tmp
+            tmp=$(mktemp)
+            awk '
+              BEGIN { stanza = ""; drop = 0 }
+              {
+                stanza = stanza $0 "\n"
+                if (index($0, "packages.microsoft.com") > 0) drop = 1
+                if ($0 ~ /^[[:space:]]*$/) {
+                  if (!drop) printf "%s", stanza
+                  stanza = ""
+                  drop = 0
+                }
+              }
+              END {
+                if (stanza != "" && !drop) printf "%s", stanza
+              }
+            ' "$file" > "$tmp"
+            sudo tee "$file" >/dev/null < "$tmp"
+            rm -f "$tmp"
+            ;;
+        *)
+            sudo sed -i '/packages\.microsoft\.com/d' "$file"
+            ;;
+    esac
+}
+for file in /etc/apt/sources.list /etc/apt/sources.list.d/*; do
+    [ -f "$file" ] || continue
+    if grep -q 'packages\.microsoft\.com' "$file"; then
+        drop_microsoft_source "$file"
+    fi
+done
 
 sudo apt-get update
 sudo apt-get install -y --no-install-recommends "${packages[@]}"
