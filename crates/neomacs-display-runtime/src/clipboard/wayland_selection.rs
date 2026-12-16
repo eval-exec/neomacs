@@ -166,8 +166,9 @@ enum SourceState<T> {
         last_announced_at: Instant,
     },
     /// A replacement candidate was rejected while an earlier source may still
-    /// be live; `surviving` identifies that source so unrelated losses are
-    /// ignored and its own loss still clears the slot.
+    /// be live; `surviving` carries the earlier source token (from the
+    /// replaced `Live`/`Unconfirmed`/`Dirty` state) so unrelated losses from
+    /// another seat are ignored and its own loss still clears the slot.
     Rejected {
         surviving: Option<T>,
     },
