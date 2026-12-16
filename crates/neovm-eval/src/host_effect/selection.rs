@@ -28,12 +28,12 @@ pub(crate) fn selection_name_to_protocol(
     name: SelectionNameReply,
 ) -> Result<SelectionName, SelectionError> {
     match name {
-        SelectionNameReply::Primary => Ok(SelectionName::Primary),
-        SelectionNameReply::Clipboard => Ok(SelectionName::Clipboard),
-        SelectionNameReply::Secondary => Ok(SelectionName::Secondary),
-        SelectionNameReply::Named(name) => AtomName::new(name)
-            .map(SelectionName::Named)
-            .map_err(SelectionError::InvalidName),
+        SelectionNameReply::Primary => Ok(SelectionName::primary()),
+        SelectionNameReply::Clipboard => Ok(SelectionName::clipboard()),
+        SelectionNameReply::Secondary => Ok(SelectionName::secondary()),
+        SelectionNameReply::Named(name) => {
+            SelectionName::from_symbol_name(&name).map_err(SelectionError::InvalidName)
+        }
     }
 }
 

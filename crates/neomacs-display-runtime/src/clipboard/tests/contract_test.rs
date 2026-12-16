@@ -16,7 +16,7 @@ fn text_offer(text: &str) -> std::sync::Arc<SelectionOfferData> {
 }
 
 fn get_text() -> SelectionRequest {
-    SelectionRequest::Target(SelectionTarget::Known(KnownTarget::Utf8String))
+    SelectionRequest::Target(SelectionTarget::from_known(KnownTarget::Utf8String))
 }
 
 fn entry_reply(offer: &SelectionOfferData, request: &SelectionRequest) -> SelectionReply {

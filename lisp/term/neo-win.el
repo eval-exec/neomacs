@@ -525,9 +525,31 @@ serves TARGET-TYPE."
             (let ((prop (get-text-property 0 target-type input)))
               (when prop (setq input prop))))
           (when handler-fn
+            ;; Non-local conversion may encode in place (for example
+            ;; xselect--encode-string removes `composition' from its input);
+            ;; convert a copy so the stored local object stays intact.
+            (unless local-request
+              (when (stringp input)
+                (setq input (substring input 0))))
             (funcall handler-fn selection-symbol
                      (if local-request nil target-type)
                      input)))))))
+
+(defun neo--clean-local-selection-value (value)
+  "Unwrap GNU `(TYPE . DATA)' and clean VALUE for a local selection read.
+Mirrors the symbolic-pair unwrap in `pgtk-get-selection-internal' before
+`clean_local_selection_data'."
+  (when (and (consp value) (symbolp (car value)))
+    (let ((data (cdr value)))
+      (setq value (if (and (consp data) (null (cdr data)))
+                      (car data)
+                    data))))
+  (neo--clean-local-selection-data value))
+
+(defun neo--native-selection-owner-lost-p (selection)
+  "Return non-nil when the native backend reports SELECTION is not ours."
+  (and (fboundp 'neomacs-selection-owner)
+       (memq (neomacs-selection-owner selection) '(other-process none))))
 
 (defun neo--selection-offer (selection value)
   "Build the renderer target snapshot for SELECTION with VALUE.
@@ -606,16 +628,17 @@ non-text MIME data raw)."
       (w32--get-selection selection-symbol target-type)
     (let ((selection (or selection-symbol 'PRIMARY))
           (target (or target-type 'STRING)))
+      (when (and (assq selection neo--local-selection-alist)
+                 (neo--native-selection-owner-lost-p selection))
+        (setq neo--local-selection-alist
+              (assq-delete-all selection neo--local-selection-alist)))
       (let ((local (neo--get-local-selection selection target t)))
         (if local
-            (neo--clean-local-selection-data local)
+            (neo--clean-local-selection-value local)
           (let ((raw (when (fboundp 'neomacs-selection-get)
                        (neomacs-selection-get selection target))))
             (cond
-             ((null raw)
-              (setq neo--local-selection-alist
-                    (assq-delete-all selection neo--local-selection-alist))
-              nil)
+             ((null raw) nil)
              ((vectorp raw) raw)
              ((and (stringp raw)
                    (get-text-property 0 'foreign-selection raw))
@@ -645,10 +668,16 @@ non-text MIME data raw)."
   (if (and (eq system-type 'windows-nt)
            (fboundp 'w32-selection-exists-p))
       (w32-selection-exists-p selection)
-    (let ((selection (or selection 'PRIMARY)))
-      (or (and (assq selection neo--local-selection-alist) t)
-          (when (fboundp 'neomacs-selection-exists-p)
-            (and (neomacs-selection-exists-p selection) t))))))
+    (let ((selection (or selection 'PRIMARY))
+          (owner (and (fboundp 'neomacs-selection-owner)
+                      (neomacs-selection-owner selection))))
+      (cond
+       ((memq owner '(this-process other-process)) t)
+       ((eq owner 'none) nil)
+       (t
+        (or (and (assq selection neo--local-selection-alist) t)
+            (when (fboundp 'neomacs-selection-exists-p)
+              (and (neomacs-selection-exists-p selection) t))))))))
 
 (defcustom x-display-cursor-at-start-of-preedit-string nil
   "If non-nil, display the cursor at the start of any pre-edit text."

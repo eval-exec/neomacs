@@ -5315,7 +5315,7 @@ fn primary_window_display_host_round_trips_clipboard_requests_through_renderer()
         assert_eq!(
             request,
             neomacs_display_protocol::SelectionRequest::Target(
-                neomacs_display_protocol::SelectionTarget::Known(
+                neomacs_display_protocol::SelectionTarget::from_known(
                     neomacs_display_protocol::KnownTarget::Utf8String
                 )
             )
@@ -7684,20 +7684,95 @@ fn neo_selection_backend_treats_an_owned_empty_primary_as_existing() {
         (progn
           (require 'cl-lib)
           (load "term/neo-win.el" nil t)
-          (let ((window-system 'neo)
-                (system-type 'gnu/linux))
-            (cl-letf (((symbol-function 'neomacs-selection-set)
-                       (lambda (&rest _) nil))
-                      ((symbol-function 'neomacs-selection-exists-p)
-                       (lambda (&rest _) nil)))
-              (gui-backend-set-selection 'PRIMARY "")
-              (and (gui-backend-selection-exists-p 'PRIMARY) t))))
+          (condition-case err
+              (let ((window-system 'neo)
+                    (system-type 'gnu/linux)
+                    (native-owner 'this-process))
+                (cl-letf (((symbol-function 'neomacs-selection-set)
+                           (lambda (&rest _) nil))
+                          ((symbol-function 'neomacs-selection-exists-p)
+                           (lambda (&rest _) nil))
+                          ((symbol-function 'neomacs-selection-owner)
+                           (lambda (&rest _) native-owner)))
+                  (gui-backend-set-selection 'PRIMARY "")
+                  (list
+                   (and (gui-backend-selection-exists-p 'PRIMARY) t)
+                   (progn
+                     (setq native-owner 'none)
+                     (and (gui-backend-selection-exists-p 'PRIMARY) t)))))
+            (error (list 'caught err))))
         "#,
         )
         .map(|value| print_value_with_eval(&eval, &value))
         .unwrap_or_else(|err| format!("{err:?}"));
 
-    assert_eq!(rendered, "t");
+    assert_eq!(rendered, "(t nil)");
+}
+
+#[test]
+fn neo_selection_backend_reconciles_native_owner_and_local_conversion_edges() {
+    let mut eval = create_bootstrap_evaluator_cached_with_features(&["neomacs"])
+        .expect("cached bootstrap evaluator");
+
+    let rendered = eval
+        .eval_str(
+            r#"
+        (progn
+          (require 'cl-lib)
+          (load "term/neo-win.el" nil t)
+          (let* ((window-system 'neo)
+                 (system-type 'gnu/linux)
+                 (selection-coding-system nil)
+                 (owner 'this-process)
+                 (png (unibyte-string 137 80 78 71))
+                 (foreign (propertize "foreign" 'foreign-selection 'UTF8_STRING)))
+            (cl-letf (((symbol-function 'neomacs-selection-set)
+                       (lambda (&rest _) nil))
+                      ((symbol-function 'neomacs-selection-get)
+                       (lambda (_selection target)
+                         (cond ((eq target 'UTF8_STRING) foreign)
+                               ((eq target 'image/png) (cons 'image/png png))
+                               (t nil))))
+                      ((symbol-function 'neomacs-selection-owner)
+                       (lambda (&rest _) owner))
+                      ((symbol-function 'neomacs-selection-exists-p)
+                       (lambda (&rest _) nil)))
+              (let* ((stored (copy-sequence "keep"))
+                     (mutation-converter
+                      (lambda (_selection _type input)
+                        (when (stringp input)
+                          (remove-text-properties 0 (length input)
+                                                  '(composition nil) input))
+                        (cons 'STRING input))))
+                (put-text-property 0 4 'composition 'marker stored)
+                (let ((selection-converter-alist
+                       (cons (cons 'STRING mutation-converter)
+                             selection-converter-alist)))
+                  (gui-backend-set-selection 'CLIPBOARD stored)
+                  (let ((preserved (not (null (get-text-property
+                                               0 'composition stored)))))
+                    (let ((selection-converter-alist
+                           (cons (cons 'image/png
+                                       (lambda (_selection _type _input)
+                                         (cons 'image/png png)))
+                                 selection-converter-alist)))
+                      (let ((unwrapped-image (gui-get-selection 'CLIPBOARD 'image/png)))
+                        (setq owner 'other-process)
+                        (let ((foreign-value (gui-get-selection 'CLIPBOARD 'UTF8_STRING)))
+                          (gui-backend-set-selection 'PRIMARY "p")
+                          (setq owner 'none)
+                          (list
+                           preserved
+                           (equal unwrapped-image png)
+                           (equal foreign-value "foreign")
+                           (null (assq 'CLIPBOARD neo--local-selection-alist))
+                           (gui-backend-selection-exists-p 'PRIMARY)))))))))))
+        "#,
+        )
+        .map(|value| print_value_with_eval(&eval, &value))
+        .unwrap_or_else(|err| format!("{err:?}"));
+
+    assert_eq!(rendered, "(t t t t nil)");
 }
 
 #[test]
@@ -7715,8 +7790,20 @@ fn neomacs_selection_primitives_round_trip_text_and_binary_targets() {
             (list (cons 'UTF8_STRING "hello")
                   (cons 'image/png png)))
            (neomacs-selection-get 'CLIPBOARD 'UTF8_STRING)
+           (equal (neomacs-selection-get 'CLIPBOARD 'image/png) png)
+           (equal (neomacs-selection-get 'CLIPBOARD 'TARGETS)
+                  '[UTF8_STRING image/png])
            (and (neomacs-selection-exists-p 'CLIPBOARD) t)
+           (neomacs-selection-owner 'CLIPBOARD)
            (neomacs-selection-owner 'PRIMARY)
+           (progn
+             (neomacs-selection-set 'SECONDARY
+                                    (list (cons 'image/png png)))
+             (list (equal (neomacs-selection-get 'SECONDARY 'image/png) png)
+                   (equal (neomacs-selection-get 'SECONDARY 'TARGETS)
+                          '[image/png])
+                   (and (neomacs-selection-exists-p 'SECONDARY) t)
+                   (neomacs-selection-owner 'SECONDARY)))
            (progn
              (neomacs-selection-set 'CLIPBOARD nil)
              (list (neomacs-selection-get 'CLIPBOARD 'UTF8_STRING)
@@ -7731,7 +7818,10 @@ fn neomacs_selection_primitives_round_trip_text_and_binary_targets() {
         .map(|value| print_value_with_eval(&eval, &value))
         .unwrap_or_else(|err| format!("{err:?}"));
 
-    assert_eq!(rendered, "(nil \"hello\" t none (nil nil) error)");
+    assert_eq!(
+        rendered,
+        "(nil \"hello\" t t t this-process none (t t t this-process) (nil nil) error)"
+    );
 }
 
 #[test]

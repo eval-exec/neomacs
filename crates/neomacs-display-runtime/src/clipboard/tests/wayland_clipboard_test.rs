@@ -230,7 +230,7 @@ fn arbitrary_mime_targets_require_the_exact_offered_spelling() {
 }
 
 #[test]
-fn text_targets_keep_the_existing_text_mime_preference_order() {
+fn exact_advertised_mime_wins_over_text_preference_and_unmatched_targets_fall_back() {
     let offered = vec![
         "image/png".to_owned(),
         "STRING".to_owned(),
@@ -239,16 +239,62 @@ fn text_targets_keep_the_existing_text_mime_preference_order() {
     ];
     assert_eq!(
         choose_mime_for_target(&offered, &SelectionTarget::new("UTF8_STRING").unwrap()),
-        MimeChoice::Text(TextMime::Utf8String)
+        MimeChoice::Exact {
+            mime: "UTF8_STRING".to_owned(),
+            encoding: ForeignSelectionEncoding::Utf8,
+        }
     );
     assert_eq!(
         choose_mime_for_target(&offered, &SelectionTarget::new("STRING").unwrap()),
+        MimeChoice::Exact {
+            mime: "STRING".to_owned(),
+            encoding: ForeignSelectionEncoding::String,
+        }
+    );
+    // TEXT is not advertised verbatim, so the text-MIME preference applies.
+    assert_eq!(
+        choose_mime_for_target(&offered, &SelectionTarget::new("TEXT").unwrap()),
         MimeChoice::Text(TextMime::Utf8String)
+    );
+
+    let split_text = vec![
+        "text/plain;charset=utf-8".to_owned(),
+        "text/plain".to_owned(),
+    ];
+    assert_eq!(
+        choose_mime_for_target(&split_text, &SelectionTarget::new("text/plain").unwrap()),
+        MimeChoice::Exact {
+            mime: "text/plain".to_owned(),
+            encoding: ForeignSelectionEncoding::String,
+        }
     );
 
     let image_only = vec!["image/png".to_owned()];
     assert_eq!(
         choose_mime_for_target(&image_only, &SelectionTarget::new("STRING").unwrap()),
         MimeChoice::TextMissing
+    );
+
+    // COMPOUND_TEXT and C_STRING need their exact offered spelling; a UTF-8
+    // offer must not be decoded with their decoders.
+    let utf8_only = vec!["text/plain;charset=utf-8".to_owned()];
+    assert_eq!(
+        choose_mime_for_target(&utf8_only, &SelectionTarget::new("COMPOUND_TEXT").unwrap()),
+        MimeChoice::Missing
+    );
+    assert_eq!(
+        choose_mime_for_target(&utf8_only, &SelectionTarget::new("C_STRING").unwrap()),
+        MimeChoice::Missing
+    );
+    let compound = vec![
+        "text/plain;charset=utf-8".to_owned(),
+        "COMPOUND_TEXT".to_owned(),
+    ];
+    assert_eq!(
+        choose_mime_for_target(&compound, &SelectionTarget::new("COMPOUND_TEXT").unwrap()),
+        MimeChoice::Exact {
+            mime: "COMPOUND_TEXT".to_owned(),
+            encoding: ForeignSelectionEncoding::CompoundText,
+        }
     );
 }

@@ -1677,6 +1677,48 @@ mod cut4b {
     }
 
     #[test]
+    fn selection_set_request_encodes_default_numeric_cons_vectors() {
+        let ctx = Context::new(crate::test_utils::unit_runtime());
+        let span = Value::cons(
+            Value::symbol("SPAN"),
+            Value::vector(vec![
+                Value::cons(Value::fixnum(0), Value::fixnum(0)),
+                Value::cons(Value::fixnum(0), Value::fixnum(2)),
+            ]),
+        );
+        let offer = Value::list(vec![Value::cons(Value::symbol("CHARACTER_POSITION"), span)]);
+        let request =
+            super::super::host_selection_set_request(&ctx, &[Value::symbol("CLIPBOARD"), offer])
+                .expect("numeric cons vector converts");
+        let crate::host_effect::contracts::SelectionRequest::SelectionSet {
+            offer: Some(offer),
+            ..
+        } = request
+        else {
+            panic!("expected SelectionSet request");
+        };
+        assert_eq!(offer.entries[0].advertised, "CHARACTER_POSITION");
+        assert_eq!(offer.entries[0].wire_type.as_deref(), Some("SPAN"));
+        assert_eq!(
+            offer.entries[0].data,
+            crate::host_effect::contracts::SelectionDataReply::Int32List(vec![0, 2])
+        );
+    }
+
+    #[test]
+    fn selection_set_request_rejects_circular_offer_lists() {
+        let ctx = Context::new(crate::test_utils::unit_runtime());
+        let entry = Value::cons(Value::symbol("UTF8_STRING"), Value::string("a"));
+        let offer = Value::cons(entry, Value::NIL);
+        offer.set_cdr(offer);
+        let err =
+            super::super::host_selection_set_request(&ctx, &[Value::symbol("CLIPBOARD"), offer])
+                .expect_err("circular offer must be rejected");
+        let err = err.as_signal().expect("signal");
+        assert_eq!(err.symbol, neovm_value::intern::intern("circular-list"));
+    }
+
+    #[test]
     fn host_selection_targets_reply_is_always_a_vector() {
         let _ctx = Context::new(crate::test_utils::unit_runtime());
         let empty = crate::host_effect::selection::SelectionHostReply::Selection(

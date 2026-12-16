@@ -151,17 +151,15 @@ struct ReaderState {
     display: Arc<OwnedDisplayHandle>,
 }
 
-fn is_text_target(target: &SelectionTarget) -> bool {
+fn is_text_mime_fallback_target(target: &SelectionTarget) -> bool {
     matches!(
         target.known(),
         Some(
             KnownTarget::String
                 | KnownTarget::Utf8String
                 | KnownTarget::Text
-                | KnownTarget::CompoundText
                 | KnownTarget::TextPlain
                 | KnownTarget::TextPlainUtf8
-                | KnownTarget::CString
         )
     )
 }
@@ -193,19 +191,20 @@ enum MimeChoice {
 }
 
 fn choose_mime_for_target(offered: &[String], target: &SelectionTarget) -> MimeChoice {
-    if is_text_target(target) {
+    // GNU requests the literal target atom; if the offer advertises that
+    // exact spelling, use its own payload rather than a preferred sibling.
+    if offered.iter().any(|mime| mime == target.as_str()) {
+        let mime = target.as_str().to_owned();
+        let encoding = ForeignSelectionEncoding::from_wire_type(&mime);
+        return MimeChoice::Exact { mime, encoding };
+    }
+    if is_text_mime_fallback_target(target) {
         return match TextMime::choose(offered) {
             Some(mime) => MimeChoice::Text(mime),
             None => MimeChoice::TextMissing,
         };
     }
-    if offered.iter().any(|mime| mime == target.as_str()) {
-        let mime = target.as_str().to_owned();
-        let encoding = ForeignSelectionEncoding::from_wire_type(&mime);
-        MimeChoice::Exact { mime, encoding }
-    } else {
-        MimeChoice::Missing
-    }
+    MimeChoice::Missing
 }
 
 fn transport_wayland(
@@ -250,7 +249,7 @@ impl ReaderState {
             }
             SelectionRequest::Target(target) => {
                 let Some(offer) = offer_alive else {
-                    if is_text_target(&target) {
+                    if is_text_mime_fallback_target(&target) {
                         self.queue_fallback(selection, TextRead::NotObservable, expires_at, reply);
                     } else {
                         let _ =
@@ -274,8 +273,15 @@ impl ReaderState {
                         expires_at,
                         reply,
                     ),
-                    MimeChoice::Exact { mime, encoding } => self
-                        .start_transfer(selection, offer, mime, encoding, false, expires_at, reply),
+                    MimeChoice::Exact { mime, encoding } => self.start_transfer(
+                        selection,
+                        offer,
+                        mime,
+                        encoding,
+                        is_text_mime_fallback_target(&target),
+                        expires_at,
+                        reply,
+                    ),
                     MimeChoice::Missing => {
                         let _ = reply.send(Ok(SelectionReply::Absent(
                             SelectionAbsence::TargetUnavailable,
@@ -349,8 +355,9 @@ impl ReaderState {
         expires_at: Instant,
         reply: Sender<Result<SelectionReply, SelectionError>>,
     ) {
-        if selection == ClipboardSelection::Primary {
-            // Data-control speaks CLIPBOARD only.
+        if !selection.is_clipboard() {
+            // Data-control speaks CLIPBOARD only; PRIMARY, SECONDARY, and
+            // custom selections must never alias clipboard contents.
             self.reply_absence(selection, absence, reply, Ok(None));
             return;
         }

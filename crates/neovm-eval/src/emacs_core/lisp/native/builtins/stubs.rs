@@ -7,7 +7,7 @@ use crate::host_effect::contracts::{
 use neomacs_display_protocol::{
     AtomName, ForeignSelectionEncoding, SelectionData, SelectionExistence, SelectionName,
     SelectionOfferData, SelectionOfferEntry, SelectionOwner, SelectionReply,
-    SelectionRequest as ProtocolSelectionRequest, SelectionTarget, SelectionValue,
+    SelectionRequest as ProtocolSelectionRequest, SelectionTarget, SelectionValue, TargetList,
 };
 use neovm_edit::buffer::{
     BufferManager, CharPos0, CharRange, LispCharPos1, text_props::TextPropertyTable,
@@ -67,20 +67,54 @@ pub fn neomacs_monitor_info_snapshot() -> Vec<NeomacsMonitorInfo> {
     NEOMACS_MONITORS.with(|slot| slot.borrow().clone())
 }
 
+fn set_cached_selection_offer(
+    selection: &SelectionName,
+    offer: Option<std::sync::Arc<SelectionOfferData>>,
+) {
+    let name = selection.symbol_name().to_owned();
+    NEOMACS_SELECTION_OFFERS.with(|slot| {
+        let mut offers = slot.borrow_mut();
+        offers.retain(|(cached_name, _)| *cached_name != name);
+        if let Some(offer) = offer {
+            offers.push((name, offer));
+        }
+    });
+}
+
+fn cached_selection_offer(selection: &SelectionName) -> Option<std::sync::Arc<SelectionOfferData>> {
+    let name = selection.symbol_name();
+    NEOMACS_SELECTION_OFFERS.with(|slot| {
+        slot.borrow()
+            .iter()
+            .find(|(cached_name, _)| cached_name == name)
+            .map(|(_, offer)| std::sync::Arc::clone(offer))
+    })
+}
+
 fn set_cached_clipboard_text(text: Option<String>) {
-    NEOMACS_CLIPBOARD_TEXT.with(|slot| *slot.borrow_mut() = text);
+    let offer = text.and_then(|text| {
+        SelectionOfferData::text(&text)
+            .ok()
+            .map(std::sync::Arc::new)
+    });
+    set_cached_selection_offer(&SelectionName::Clipboard, offer);
 }
 
 fn cached_clipboard_text() -> Option<String> {
-    NEOMACS_CLIPBOARD_TEXT.with(|slot| slot.borrow().clone())
+    cached_selection_offer(&SelectionName::Clipboard).and_then(|offer| offer.text_payload())
 }
 
 fn set_cached_primary_selection_text(text: Option<String>) {
-    NEOMACS_PRIMARY_SELECTION_TEXT.with(|slot| *slot.borrow_mut() = text);
+    let offer = text.and_then(|text| {
+        SelectionOfferData::text(&text)
+            .ok()
+            .map(std::sync::Arc::new)
+    });
+    set_cached_selection_offer(&SelectionName::Primary, offer);
 }
 
 fn cached_primary_selection_text() -> Option<String> {
-    NEOMACS_PRIMARY_SELECTION_TEXT.with(|slot| slot.borrow().clone())
+    cached_selection_offer(&SelectionName::Primary).and_then(|offer| offer.text_payload())
 }
 
 /// GNU NS reports monitor geometry in points, the unit frame sizes use;
@@ -412,6 +446,31 @@ pub(super) fn selection_data_to_lisp(
     }
 }
 
+fn local_selection_value_for_entry(entry: &SelectionOfferEntry) -> SelectionValue {
+    match entry.data() {
+        SelectionData::Bytes(bytes)
+            if matches!(
+                entry.advertised().known(),
+                Some(
+                    neomacs_display_protocol::KnownTarget::String
+                        | neomacs_display_protocol::KnownTarget::Utf8String
+                        | neomacs_display_protocol::KnownTarget::Text
+                        | neomacs_display_protocol::KnownTarget::CompoundText
+                        | neomacs_display_protocol::KnownTarget::TextPlain
+                        | neomacs_display_protocol::KnownTarget::TextPlainUtf8
+                        | neomacs_display_protocol::KnownTarget::CString
+                )
+            ) =>
+        {
+            match std::str::from_utf8(bytes.as_slice()) {
+                Ok(text) => SelectionValue::Decoded(text.to_owned()),
+                Err(_) => SelectionValue::Data(entry.data().clone()),
+            }
+        }
+        data => SelectionValue::Data(data.clone()),
+    }
+}
+
 pub(super) fn selection_value_to_lisp(value: SelectionValue) -> Value {
     match value {
         SelectionValue::Decoded(text) => Value::string(text),
@@ -473,6 +532,52 @@ fn selection_query_from_lisp(
     }
 }
 
+/// GNU `cons_to_signed`/`cons_to_unsigned`: a fixnum or a 16-bit
+/// high/low cons pair `(ash n -16) . (logand n 65535)`.
+fn selection_integer_from_lisp(value: &Value) -> Option<i64> {
+    if let Some(number) = value.as_fixnum() {
+        return Some(number);
+    }
+    if value.is_cons() {
+        let high = value.cons_car().as_fixnum()?;
+        let low = value.cons_cdr().as_fixnum()?;
+        if !(0..=0xffff).contains(&low) {
+            return None;
+        }
+        let combined = (high << 16) | low;
+        if (-32768..=65535).contains(&high) {
+            return Some(combined);
+        }
+    }
+    None
+}
+
+fn selection_offer_is_proper_list(value: Value) -> bool {
+    let mut slow = value;
+    let mut fast = value;
+    loop {
+        if fast.is_nil() {
+            return true;
+        }
+        if !fast.is_cons() {
+            return true;
+        }
+        let first_step = fast.cons_cdr();
+        if first_step.is_nil() {
+            return true;
+        }
+        if !first_step.is_cons() {
+            return true;
+        }
+        let second_step = first_step.cons_cdr();
+        slow = slow.cons_cdr();
+        if slow.bits() == second_step.bits() {
+            return false;
+        }
+        fast = second_step;
+    }
+}
+
 fn lisp_data_to_selection_data(
     ctx: &crate::emacs_core::eval::Context,
     value: &Value,
@@ -526,12 +631,9 @@ fn lisp_data_to_selection_data(
             },
         },
         ValueKind::Cons => {
-            let high = obj.cons_car().as_fixnum();
-            let low = obj.cons_cdr().as_fixnum();
-            let (Some(high), Some(low)) = (high, low) else {
+            let Some(combined) = selection_integer_from_lisp(&obj) else {
                 return Err(selection_lisp_error("Unrecognized selection data"));
             };
-            let combined = (high << 16) | (low & 0xffff);
             if let Ok(value) = i32::try_from(combined) {
                 SelectionData::Int32(value)
             } else if let Ok(value) = u32::try_from(combined) {
@@ -552,32 +654,45 @@ fn lisp_data_to_selection_data(
                     atoms.push(AtomName::new(name.to_owned()).map_err(selection_lisp_error)?);
                 }
                 SelectionData::Atoms(atoms)
-            } else if items.iter().all(|item| item.is_fixnum()) {
-                let numbers: Vec<i64> = items
+            } else if items.iter().all(|item| {
+                item.as_fixnum()
+                    .is_some_and(|number| i16::try_from(number).is_ok())
+            }) {
+                SelectionData::Int16List(
+                    items
+                        .iter()
+                        .map(|item| {
+                            i16::try_from(item.as_fixnum().expect("fixnum")).expect("checked")
+                        })
+                        .collect(),
+                )
+            } else {
+                let Some(numbers) = items
                     .iter()
-                    .map(|item| item.as_fixnum().expect("fixnum"))
-                    .collect();
-                if numbers.iter().all(|n| i16::try_from(*n).is_ok()) {
-                    SelectionData::Int16List(
-                        numbers
-                            .iter()
-                            .map(|n| i16::try_from(*n).expect("checked"))
-                            .collect(),
-                    )
-                } else if numbers.iter().all(|n| i32::try_from(*n).is_ok()) {
+                    .map(selection_integer_from_lisp)
+                    .collect::<Option<Vec<i64>>>()
+                else {
+                    return Err(selection_lisp_error(
+                        "All elements of selection vector must have same type",
+                    ));
+                };
+                if numbers.iter().all(|n| i32::try_from(*n).is_ok()) {
                     SelectionData::Int32List(
                         numbers
                             .iter()
                             .map(|n| i32::try_from(*n).expect("checked"))
                             .collect(),
                     )
+                } else if numbers.iter().all(|n| u32::try_from(*n).is_ok()) {
+                    SelectionData::UInt32List(
+                        numbers
+                            .iter()
+                            .map(|n| u32::try_from(*n).expect("checked"))
+                            .collect(),
+                    )
                 } else {
                     return Err(selection_lisp_error("Unrecognized selection data"));
                 }
-            } else {
-                return Err(selection_lisp_error(
-                    "All elements of selection vector must have same type",
-                ));
             }
         }
         _ => return Err(selection_lisp_error("Unrecognized selection data")),
@@ -591,6 +706,9 @@ fn selection_offer_from_lisp(
 ) -> Result<Option<std::sync::Arc<SelectionOfferData>>, Flow> {
     if value.is_nil() {
         return Ok(None);
+    }
+    if !selection_offer_is_proper_list(*value) {
+        return Err(signal("circular-list", vec![*value]));
     }
     let mut cursor = *value;
     let mut entries = Vec::new();
@@ -621,11 +739,14 @@ fn selection_offer_from_lisp(
 }
 
 fn selection_name_reply(name: SelectionName) -> SelectionNameReply {
-    match name {
-        SelectionName::Primary => SelectionNameReply::Primary,
-        SelectionName::Clipboard => SelectionNameReply::Clipboard,
-        SelectionName::Secondary => SelectionNameReply::Secondary,
-        SelectionName::Named(atom) => SelectionNameReply::Named(atom.into_arc().to_string()),
+    if name.is_primary() {
+        SelectionNameReply::Primary
+    } else if name.is_clipboard() {
+        SelectionNameReply::Clipboard
+    } else if name.is_secondary() {
+        SelectionNameReply::Secondary
+    } else {
+        SelectionNameReply::Named(name.symbol_name().to_owned())
     }
 }
 
@@ -805,29 +926,30 @@ fn direct_neomacs_selection_get(
         }) {
         res.map_err(selection_lisp_error)?
     } else {
-        let cached = match selection {
-            SelectionName::Clipboard => cached_clipboard_text(),
-            SelectionName::Primary => cached_primary_selection_text(),
-            _ => None,
-        };
+        let cached = cached_selection_offer(&selection);
         match (cached, query) {
-            (Some(text), ProtocolSelectionRequest::Target(target))
-                if matches!(
-                    target.known(),
-                    Some(
-                        neomacs_display_protocol::KnownTarget::String
-                            | neomacs_display_protocol::KnownTarget::Utf8String
-                            | neomacs_display_protocol::KnownTarget::Text
-                            | neomacs_display_protocol::KnownTarget::CompoundText
-                            | neomacs_display_protocol::KnownTarget::TextPlain
-                            | neomacs_display_protocol::KnownTarget::TextPlainUtf8
-                            | neomacs_display_protocol::KnownTarget::CString
-                    )
-                ) =>
-            {
-                SelectionReply::Data(SelectionValue::Decoded(text))
+            (Some(offer), ProtocolSelectionRequest::Targets) => {
+                SelectionReply::Targets(TargetList::new(
+                    offer
+                        .entries()
+                        .iter()
+                        .map(|entry| entry.advertised().clone()),
+                ))
             }
-            _ => SelectionReply::Absent(neomacs_display_protocol::SelectionAbsence::NoSelection),
+            (Some(offer), ProtocolSelectionRequest::Target(target)) => {
+                match offer.entry_for(&target) {
+                    Some(entry) => SelectionReply::Data(local_selection_value_for_entry(entry)),
+                    None => SelectionReply::Absent(
+                        neomacs_display_protocol::SelectionAbsence::TargetUnavailable,
+                    ),
+                }
+            }
+            (Some(_), ProtocolSelectionRequest::Timestamp) => SelectionReply::Absent(
+                neomacs_display_protocol::SelectionAbsence::TargetUnavailable,
+            ),
+            (None, _) => {
+                SelectionReply::Absent(neomacs_display_protocol::SelectionAbsence::NoSelection)
+            }
         }
     };
     Ok(selection_reply_to_lisp(reply))
@@ -853,12 +975,7 @@ fn direct_neomacs_selection_set(
     }) {
         res.map_err(selection_lisp_error)?;
     } else {
-        let text = offer.as_deref().and_then(SelectionOfferData::text_payload);
-        match selection {
-            SelectionName::Clipboard => set_cached_clipboard_text(text),
-            SelectionName::Primary => set_cached_primary_selection_text(text),
-            _ => {}
-        }
+        set_cached_selection_offer(&selection, offer);
     }
     Ok(Value::NIL)
 }
@@ -883,11 +1000,7 @@ fn direct_neomacs_selection_exists_p(
         }) {
         res.map_err(selection_lisp_error)? == SelectionExistence::Present
     } else {
-        match selection {
-            SelectionName::Clipboard => cached_clipboard_text().is_some(),
-            SelectionName::Primary => cached_primary_selection_text().is_some(),
-            _ => false,
-        }
+        cached_selection_offer(&selection).is_some()
     };
     Ok(Value::bool_val(exists))
 }
@@ -912,12 +1025,12 @@ fn direct_neomacs_selection_owner(
         }) {
         res.map_err(selection_lisp_error)?
     } else {
-        match selection {
-            SelectionName::Primary if cached_primary_selection_text().is_some() => {
-                SelectionOwner::ThisProcess
-            }
-            SelectionName::Primary => SelectionOwner::None,
-            _ => SelectionOwner::Unknown,
+        if cached_selection_offer(&selection).is_some() {
+            SelectionOwner::ThisProcess
+        } else if selection.is_primary() {
+            SelectionOwner::None
+        } else {
+            SelectionOwner::Unknown
         }
     };
     Ok(owner_symbol(owner))
@@ -1075,16 +1188,15 @@ pub fn builtin_neomacs_core_backend(args: Vec<Value>) -> EvalResult {
 
 pub(super) fn reset_stubs_thread_locals() {
     crate::emacs_core::eval::lifecycle::reset_sqlite_thread_locals();
-    NEOMACS_CLIPBOARD_TEXT.with(|slot| *slot.borrow_mut() = None);
-    NEOMACS_PRIMARY_SELECTION_TEXT.with(|slot| *slot.borrow_mut() = None);
+    NEOMACS_SELECTION_OFFERS.with(|slot| slot.borrow_mut().clear());
     NEOMACS_MONITORS.with(|slot| slot.borrow_mut().clear());
     super::file_notify::reset_file_notify_thread_locals();
     crate::emacs_core::eval::lifecycle::reset_dbusbind_thread_locals();
 }
 
 thread_local! {
-    static NEOMACS_CLIPBOARD_TEXT: RefCell<Option<String>> = const { RefCell::new(None) };
-    static NEOMACS_PRIMARY_SELECTION_TEXT: RefCell<Option<String>> = const { RefCell::new(None) };
+    static NEOMACS_SELECTION_OFFERS: RefCell<Vec<(String, std::sync::Arc<SelectionOfferData>)>> =
+        const { RefCell::new(Vec::new()) };
     static NEOMACS_MONITORS: RefCell<Vec<NeomacsMonitorInfo>> = const { RefCell::new(Vec::new()) };
 }
 
@@ -2035,8 +2147,7 @@ pub fn builtin_frame_windows_min_size(args: Vec<Value>) -> EvalResult {
 #[cold]
 pub(crate) fn world_state_placeholder() -> Box<dyn std::any::Any> {
     Box::new((
-        None::<String>,
-        None::<String>,
+        Vec::<(String, std::sync::Arc<SelectionOfferData>)>::new(),
         Vec::<NeomacsMonitorInfo>::new(),
     ))
 }
@@ -2044,9 +2155,11 @@ pub(crate) fn world_state_placeholder() -> Box<dyn std::any::Any> {
 #[cold]
 pub(crate) fn swap_world_state(slot: &mut dyn std::any::Any) {
     let slot = slot
-        .downcast_mut::<(Option<String>, Option<String>, Vec<NeomacsMonitorInfo>)>()
+        .downcast_mut::<(
+            Vec<(String, std::sync::Arc<SelectionOfferData>)>,
+            Vec<NeomacsMonitorInfo>,
+        )>()
         .expect("carried World state");
-    NEOMACS_CLIPBOARD_TEXT.with(|t| std::mem::swap(&mut *t.borrow_mut(), &mut slot.0));
-    NEOMACS_PRIMARY_SELECTION_TEXT.with(|t| std::mem::swap(&mut *t.borrow_mut(), &mut slot.1));
-    NEOMACS_MONITORS.with(|m| std::mem::swap(&mut *m.borrow_mut(), &mut slot.2));
+    NEOMACS_SELECTION_OFFERS.with(|o| std::mem::swap(&mut *o.borrow_mut(), &mut slot.0));
+    NEOMACS_MONITORS.with(|m| std::mem::swap(&mut *m.borrow_mut(), &mut slot.1));
 }

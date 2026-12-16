@@ -146,9 +146,9 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use neomacs_display_protocol::{
-    SelectionError, SelectionExistence, SelectionName, SelectionOfferData, SelectionOperation,
-    SelectionOwner, SelectionReply, SelectionRequest, SelectionTarget, SelectionValue, VideoId,
-    VisualConfig, WebViewId,
+    SelectionError, SelectionExistence, SelectionName, SelectionOfferData, SelectionOwner,
+    SelectionReply, SelectionRequest, SelectionTarget, SelectionValue, VideoId, VisualConfig,
+    WebViewId,
 };
 
 fn selection_reply_value(reply: SelectionReply) -> Option<SelectionValue> {
@@ -1904,18 +1904,16 @@ impl PrimaryWindowDisplayHost {
         &self,
         command: ClipboardCommand,
         reply: crossbeam_channel::Receiver<Result<T, SelectionError>>,
-        operation: &str,
+        context: &str,
     ) -> Result<T, SelectionError> {
-        self.send_render_command(RenderCommand::Clipboard(command), operation)
-            .map_err(|detail| SelectionError::Transport {
-                operation: SelectionOperation::Get,
-                detail,
-            })?;
+        let operation = command.operation();
+        self.send_render_command(RenderCommand::Clipboard(command), context)
+            .map_err(|detail| SelectionError::Transport { operation, detail })?;
         reply
             .recv_timeout(CLIPBOARD_REPLY_TIMEOUT)
             .map_err(|err| SelectionError::Transport {
-                operation: SelectionOperation::Get,
-                detail: format!("{operation}: {err}"),
+                operation,
+                detail: format!("{context}: {err}"),
             })?
     }
 
@@ -2377,7 +2375,7 @@ impl DisplayHost for PrimaryWindowDisplayHost {
 
     fn set_clipboard_text(&mut self, text: Option<&str>) -> Result<(), String> {
         self.selection_set(
-            SelectionName::Clipboard,
+            SelectionName::clipboard(),
             text.map(|text| SelectionOfferData::text(text).map(std::sync::Arc::new))
                 .transpose()
                 .map_err(|err| err.to_string())?,
@@ -2388,8 +2386,8 @@ impl DisplayHost for PrimaryWindowDisplayHost {
     fn clipboard_text(&mut self) -> Result<Option<SelectionValue>, String> {
         let reply = self
             .selection_get(
-                SelectionName::Clipboard,
-                SelectionRequest::Target(SelectionTarget::Known(
+                SelectionName::clipboard(),
+                SelectionRequest::Target(SelectionTarget::from_known(
                     neomacs_display_protocol::KnownTarget::Utf8String,
                 )),
             )
@@ -2399,7 +2397,7 @@ impl DisplayHost for PrimaryWindowDisplayHost {
 
     fn set_primary_selection_text(&mut self, text: Option<&str>) -> Result<(), String> {
         self.selection_set(
-            SelectionName::Primary,
+            SelectionName::primary(),
             text.map(|text| SelectionOfferData::text(text).map(std::sync::Arc::new))
                 .transpose()
                 .map_err(|err| err.to_string())?,
@@ -2410,8 +2408,8 @@ impl DisplayHost for PrimaryWindowDisplayHost {
     fn primary_selection_text(&mut self) -> Result<Option<SelectionValue>, String> {
         let reply = self
             .selection_get(
-                SelectionName::Primary,
-                SelectionRequest::Target(SelectionTarget::Known(
+                SelectionName::primary(),
+                SelectionRequest::Target(SelectionTarget::from_known(
                     neomacs_display_protocol::KnownTarget::Utf8String,
                 )),
             )
@@ -2420,7 +2418,7 @@ impl DisplayHost for PrimaryWindowDisplayHost {
     }
 
     fn primary_selection_owner(&mut self) -> Result<SelectionOwner, String> {
-        self.selection_owner(SelectionName::Primary)
+        self.selection_owner(SelectionName::primary())
             .map_err(|err| err.to_string())
     }
 

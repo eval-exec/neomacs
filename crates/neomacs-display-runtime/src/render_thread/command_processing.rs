@@ -95,13 +95,16 @@ impl RenderApp {
         }
         match &self.clipboard {
             Ok(clipboard) => clipboard.submit(command),
-            Err(err) => crate::clipboard::reject_command(
-                command,
-                &neomacs_display_protocol::SelectionError::Transport {
-                    operation: neomacs_display_protocol::SelectionOperation::Set,
-                    detail: err.clone(),
-                },
-            ),
+            Err(err) => {
+                let operation = command.operation();
+                crate::clipboard::reject_command(
+                    command,
+                    &neomacs_display_protocol::SelectionError::Transport {
+                        operation,
+                        detail: err.clone(),
+                    },
+                )
+            }
         }
     }
 
@@ -118,8 +121,6 @@ impl RenderApp {
         event_loop_now: Option<(&dyn ActiveEventLoop, EventTime)>,
         reader: &crate::clipboard::WinitWaylandClient,
     ) {
-        use neomacs_display_protocol::SelectionOperation;
-
         if command.is_expired() {
             crate::clipboard::reject_command(
                 command,
@@ -128,8 +129,9 @@ impl RenderApp {
             return;
         }
         let Some((event_loop, now)) = event_loop_now else {
+            let operation = command.operation();
             let error = neomacs_display_protocol::SelectionError::Transport {
-                operation: SelectionOperation::Set,
+                operation,
                 detail: "Wayland selection command requires the event loop".to_owned(),
             };
             crate::clipboard::reject_command(command, &error);
@@ -211,7 +213,9 @@ impl RenderApp {
                     .wayland_selections
                     .prepare_store(slot, offer.clone(), ownership, now)
                 {
-                    StorePlan::Unchanged | StorePlan::CoalescedInPlace => Ok(()),
+                    StorePlan::Unchanged | StorePlan::CoalescedInPlace | StorePlan::Deferred => {
+                        Ok(())
+                    }
                     StorePlan::AnnounceNow { payload } => {
                         let send_data = build_wayland_send_data(payload.clone());
                         match event_loop.set_selection(kind, send_data) {
@@ -221,10 +225,14 @@ impl RenderApp {
                                 Ok(())
                             }
                             Err(WinitSelectionError::NoFocus) => {
-                                // Wayland forbids owning a selection without seat
-                                // input; background Lisp kills must not signal.
+                                // Wayland forbids owning a selection without a
+                                // focused seat serial; background Lisp kills must
+                                // not signal. Keep the offer locally and announce
+                                // it on the next focused-seat retry.
+                                self.wayland_selections
+                                    .defer_unfocused(slot, offer, payload);
                                 tracing::debug!(
-                                    "Wayland selection store skipped: no focused seat input serial yet"
+                                    "Wayland selection store deferred: no focused seat input serial yet"
                                 );
                                 Ok(())
                             }
@@ -249,6 +257,55 @@ impl RenderApp {
                     detail: format!("Wayland selection disown: {err}"),
                 }),
             },
+        }
+    }
+
+    /// Announce any offer stored while Wayland had no focused seat serial.
+    ///
+    /// Called when a window gains focus; a successful store replaces the
+    /// pending local snapshot with the committed token-backed slot. If the
+    /// compositor still has no seat serial the offer stays pending and local
+    /// reads keep serving it.
+    #[cfg(target_os = "linux")]
+    pub(super) fn retry_pending_wayland_selections(
+        &mut self,
+        event_loop: &dyn ActiveEventLoop,
+        now: std::time::Instant,
+    ) {
+        use crate::clipboard::wayland_selection::FlushPlan;
+        use winit::platform::wayland::{ActiveEventLoopExtWayland, SelectionError};
+
+        for selection in [ClipboardSelection::Clipboard, ClipboardSelection::Primary] {
+            if self.uses_private_primary(event_loop, &selection) {
+                continue;
+            }
+            let Ok((kind, slot)) = wayland_selection(&selection) else {
+                continue;
+            };
+            let FlushPlan::Announce { offer, payload } =
+                self.wayland_selections.prepare_pending_flush(slot)
+            else {
+                continue;
+            };
+            let send_data = build_wayland_send_data(payload.clone());
+            match event_loop.set_selection(kind, send_data) {
+                Ok(token) => {
+                    self.wayland_selections
+                        .commit_announced(slot, token, offer, payload, now);
+                }
+                Err(SelectionError::NoFocus) => {
+                    tracing::debug!(
+                        ?selection,
+                        "Wayland pending selection announce still has no focused seat serial"
+                    );
+                }
+                Err(err) => {
+                    tracing::debug!(
+                        ?selection,
+                        "Wayland pending selection announce skipped: {err}"
+                    );
+                }
+            }
         }
     }
 
@@ -440,8 +497,7 @@ impl RenderApp {
     ) -> bool {
         use winit::platform::wayland::{ActiveEventLoopExtWayland, Selection};
 
-        matches!(selection, ClipboardSelection::Primary)
-            && !event_loop.selection_supported(Selection::Primary)
+        selection.is_primary() && !event_loop.selection_supported(Selection::Primary)
     }
 }
 

@@ -87,8 +87,8 @@ impl fmt::Display for AtomName {
 
 /// Closed GNU selection-target vocabulary with protocol meaning.
 ///
-/// Unknown targets are represented by `SelectionTarget::Other`; this enum is
-/// only for names where Neomacs branches on the target itself.
+/// Unknown targets are represented by an opaque `SelectionTarget`; this enum
+/// is only for names where Neomacs branches on the target itself.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Ord, PartialOrd, EnumString, IntoStaticStr)]
 pub enum KnownTarget {
     #[strum(serialize = "TARGETS")]
@@ -176,8 +176,15 @@ impl KnownTarget {
 }
 
 /// One selection target: a canonicalized known protocol target or arbitrary atom.
+///
+/// The representation is private: every value is produced by [`Self::new`],
+/// [`Self::parse`], or [`Self::from_known`], so a known spelling can never be
+/// stored as an unclassified atom that compares unequal to its known variant.
 #[derive(Clone, Debug, Eq, Hash, PartialEq, Ord, PartialOrd)]
-pub enum SelectionTarget {
+pub struct SelectionTarget(TargetRepr);
+
+#[derive(Clone, Debug, Eq, Hash, PartialEq, Ord, PartialOrd)]
+enum TargetRepr {
     Known(KnownTarget),
     Other(AtomName),
 }
@@ -186,9 +193,14 @@ impl SelectionTarget {
     /// Canonicalizing constructor: `Other("TARGETS")` is unrepresentable.
     pub fn parse(atom: AtomName) -> Self {
         match atom.as_str().parse::<KnownTarget>() {
-            Ok(known) => Self::Known(known),
-            Err(_) => Self::Other(atom),
+            Ok(known) => Self::from_known(known),
+            Err(_) => Self(TargetRepr::Other(atom)),
         }
+    }
+
+    /// Build a target directly from a closed-vocabulary known target.
+    pub const fn from_known(known: KnownTarget) -> Self {
+        Self(TargetRepr::Known(known))
     }
 
     pub fn new(name: &str) -> Result<Self, NameError> {
@@ -196,16 +208,16 @@ impl SelectionTarget {
     }
 
     pub fn as_str(&self) -> &str {
-        match self {
-            Self::Known(known) => known.as_str(),
-            Self::Other(atom) => atom.as_str(),
+        match &self.0 {
+            TargetRepr::Known(known) => known.as_str(),
+            TargetRepr::Other(atom) => atom.as_str(),
         }
     }
 
     pub const fn known(&self) -> Option<KnownTarget> {
-        match self {
-            Self::Known(known) => Some(*known),
-            Self::Other(_) => None,
+        match &self.0 {
+            TargetRepr::Known(known) => Some(*known),
+            TargetRepr::Other(_) => None,
         }
     }
 }
@@ -223,9 +235,16 @@ impl fmt::Display for SelectionTarget {
 }
 
 /// Selection name. GNU accepts arbitrary selection symbols; the three ICCCM
-/// names are typed variants and everything else is `Named`.
+/// names are canonicalized and everything else is a validated custom atom.
+///
+/// The representation is private so `PRIMARY`, `CLIPBOARD`, and `SECONDARY`
+/// can never be stored as a custom name that compares unequal to the known
+/// choice despite having the same symbol spelling.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
-pub enum SelectionName {
+pub struct SelectionName(SelectionNameRepr);
+
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+enum SelectionNameRepr {
     Primary,
     Clipboard,
     Secondary,
@@ -233,21 +252,62 @@ pub enum SelectionName {
 }
 
 impl SelectionName {
+    /// Canonical ICCCM selection constants for expression and pattern use.
+    #[allow(non_upper_case_globals)]
+    pub const Primary: Self = Self(SelectionNameRepr::Primary);
+    #[allow(non_upper_case_globals)]
+    pub const Clipboard: Self = Self(SelectionNameRepr::Clipboard);
+    #[allow(non_upper_case_globals)]
+    pub const Secondary: Self = Self(SelectionNameRepr::Secondary);
+
+    pub const fn primary() -> Self {
+        Self::Primary
+    }
+
+    pub const fn clipboard() -> Self {
+        Self::Clipboard
+    }
+
+    pub const fn secondary() -> Self {
+        Self::Secondary
+    }
+
     pub fn from_symbol_name(name: &str) -> Result<Self, NameError> {
         Ok(match name {
-            "PRIMARY" => Self::Primary,
-            "CLIPBOARD" => Self::Clipboard,
-            "SECONDARY" => Self::Secondary,
-            _ => Self::Named(AtomName::new(name.to_owned())?),
+            "PRIMARY" => Self::primary(),
+            "CLIPBOARD" => Self::clipboard(),
+            "SECONDARY" => Self::secondary(),
+            _ => Self(SelectionNameRepr::Named(AtomName::new(name.to_owned())?)),
         })
     }
 
     pub fn symbol_name(&self) -> &str {
-        match self {
-            Self::Primary => "PRIMARY",
-            Self::Clipboard => "CLIPBOARD",
-            Self::Secondary => "SECONDARY",
-            Self::Named(atom) => atom.as_str(),
+        match &self.0 {
+            SelectionNameRepr::Primary => "PRIMARY",
+            SelectionNameRepr::Clipboard => "CLIPBOARD",
+            SelectionNameRepr::Secondary => "SECONDARY",
+            SelectionNameRepr::Named(atom) => atom.as_str(),
+        }
+    }
+
+    pub const fn is_primary(&self) -> bool {
+        matches!(self.0, SelectionNameRepr::Primary)
+    }
+
+    pub const fn is_clipboard(&self) -> bool {
+        matches!(self.0, SelectionNameRepr::Clipboard)
+    }
+
+    pub const fn is_secondary(&self) -> bool {
+        matches!(self.0, SelectionNameRepr::Secondary)
+    }
+
+    pub fn named_atom(&self) -> Option<&AtomName> {
+        match &self.0 {
+            SelectionNameRepr::Named(atom) => Some(atom),
+            SelectionNameRepr::Primary
+            | SelectionNameRepr::Clipboard
+            | SelectionNameRepr::Secondary => None,
         }
     }
 }
@@ -446,6 +506,7 @@ pub enum SelectionRequest {
 impl SelectionRequest {
     pub fn from_target(target: SelectionTarget) -> Self {
         match target.known() {
+            Some(KnownTarget::Targets) => Self::Targets,
             Some(KnownTarget::Timestamp) => Self::Timestamp,
             _ => Self::Target(target),
         }
@@ -598,7 +659,7 @@ impl SelectionOfferData {
             KnownTarget::Text,
         ] {
             entries.push(SelectionOfferEntry::new(
-                SelectionTarget::Known(target),
+                SelectionTarget::from_known(target),
                 None,
                 bytes.clone(),
             ));
@@ -622,8 +683,9 @@ impl SelectionOfferData {
             for entry in &self.entries {
                 if entry.advertised().known() == Some(preferred)
                     && let SelectionData::Bytes(bytes) = entry.data()
+                    && let Ok(text) = String::from_utf8(bytes.as_slice().to_vec())
                 {
-                    return String::from_utf8(bytes.as_slice().to_vec()).ok();
+                    return Some(text);
                 }
             }
         }
@@ -677,7 +739,7 @@ mod tests {
             assert_eq!(text.parse::<KnownTarget>(), Ok(target));
             assert_eq!(
                 SelectionTarget::parse(AtomName::new(text).unwrap()),
-                SelectionTarget::Known(target)
+                SelectionTarget::from_known(target)
             );
         }
     }
@@ -685,7 +747,7 @@ mod tests {
     #[test]
     fn selection_target_canonicalizes_known_names_and_preserves_arbitrary_mimes() {
         let targets = SelectionTarget::parse(AtomName::new("TARGETS").unwrap());
-        assert_eq!(targets, SelectionTarget::Known(KnownTarget::Targets));
+        assert_eq!(targets, SelectionTarget::from_known(KnownTarget::Targets));
         assert_eq!(targets.as_str(), "TARGETS");
 
         let png = SelectionTarget::parse(AtomName::new("image/png").unwrap());
@@ -694,11 +756,11 @@ mod tests {
         // Case and exact MIME spelling survive losslessly.
         assert_eq!(png.as_str(), "image/png");
         let utf8 = SelectionTarget::parse(AtomName::new("UTF8_STRING").unwrap());
-        assert_eq!(utf8, SelectionTarget::Known(KnownTarget::Utf8String));
+        assert_eq!(utf8, SelectionTarget::from_known(KnownTarget::Utf8String));
         assert_eq!(utf8.as_str(), "UTF8_STRING");
         assert_eq!(
             SelectionTarget::parse(AtomName::new("text/plain;charset=utf-8").unwrap()),
-            SelectionTarget::Known(KnownTarget::TextPlainUtf8)
+            SelectionTarget::from_known(KnownTarget::TextPlainUtf8)
         );
     }
 
@@ -721,8 +783,8 @@ mod tests {
             list.as_slice(),
             &[
                 SelectionTarget::new("image/png").unwrap(),
-                SelectionTarget::Known(KnownTarget::Utf8String),
-                SelectionTarget::Known(KnownTarget::Targets),
+                SelectionTarget::from_known(KnownTarget::Utf8String),
+                SelectionTarget::from_known(KnownTarget::Targets),
             ]
         );
     }
@@ -731,12 +793,12 @@ mod tests {
     fn offer_data_rejects_duplicates_and_oversized_payloads() {
         let duplicate = SelectionOfferData::new(vec![
             SelectionOfferEntry::new(
-                SelectionTarget::Known(KnownTarget::Utf8String),
+                SelectionTarget::from_known(KnownTarget::Utf8String),
                 None,
                 SelectionData::Bytes(SelectionBytes::new(&b"a"[..])),
             ),
             SelectionOfferEntry::new(
-                SelectionTarget::Known(KnownTarget::Utf8String),
+                SelectionTarget::from_known(KnownTarget::Utf8String),
                 None,
                 SelectionData::Bytes(SelectionBytes::new(&b"b"[..])),
             ),
@@ -808,29 +870,50 @@ mod tests {
     #[test]
     fn selection_request_classifies_timestamp_and_targets() {
         assert_eq!(
-            SelectionRequest::from_target(SelectionTarget::Known(KnownTarget::Timestamp)),
+            SelectionRequest::from_target(SelectionTarget::from_known(KnownTarget::Timestamp)),
             SelectionRequest::Timestamp
         );
         assert_eq!(
-            SelectionRequest::from_target(SelectionTarget::Known(KnownTarget::Utf8String)),
-            SelectionRequest::Target(SelectionTarget::Known(KnownTarget::Utf8String))
+            SelectionRequest::from_target(SelectionTarget::from_known(KnownTarget::Targets)),
+            SelectionRequest::Targets
         );
-        assert_eq!(SelectionRequest::Targets, SelectionRequest::Targets);
+        assert_eq!(
+            SelectionRequest::from_target(SelectionTarget::from_known(KnownTarget::Utf8String)),
+            SelectionRequest::Target(SelectionTarget::from_known(KnownTarget::Utf8String))
+        );
+    }
+
+    #[test]
+    fn text_payload_skips_decoding_failures_for_lower_preference_targets() {
+        let offer = SelectionOfferData::new(vec![
+            SelectionOfferEntry::new(
+                SelectionTarget::from_known(KnownTarget::Utf8String),
+                None,
+                SelectionData::Bytes(SelectionBytes::from_vec(vec![0xff, 0xfe])),
+            ),
+            SelectionOfferEntry::new(
+                SelectionTarget::from_known(KnownTarget::String),
+                None,
+                SelectionData::Bytes(SelectionBytes::from_vec(b"fallback".to_vec())),
+            ),
+        ])
+        .unwrap();
+        assert_eq!(offer.text_payload().as_deref(), Some("fallback"));
     }
 
     #[test]
     fn selection_names_round_trip_core_names_and_named_atoms() {
         assert_eq!(
             SelectionName::from_symbol_name("CLIPBOARD"),
-            Ok(SelectionName::Clipboard)
+            Ok(SelectionName::clipboard())
         );
         assert_eq!(
             SelectionName::from_symbol_name("PRIMARY"),
-            Ok(SelectionName::Primary)
+            Ok(SelectionName::primary())
         );
         assert_eq!(
             SelectionName::from_symbol_name("SECONDARY"),
-            Ok(SelectionName::Secondary)
+            Ok(SelectionName::secondary())
         );
         assert_eq!(
             SelectionName::from_symbol_name("X-CUSTOM")

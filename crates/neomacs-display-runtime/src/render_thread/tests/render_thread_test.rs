@@ -780,7 +780,7 @@ fn clipboard_command_before_display_initialization_returns_an_explicit_error() {
     assert_eq!(
         reply_rx.recv().unwrap(),
         Err(neomacs_display_protocol::SelectionError::Transport {
-            operation: neomacs_display_protocol::SelectionOperation::Set,
+            operation: neomacs_display_protocol::SelectionOperation::Targets,
             detail: "clipboard is unavailable before display initialization".to_owned(),
         })
     );
@@ -799,7 +799,7 @@ fn clipboard_command_before_display_initialization_returns_an_explicit_error() {
     assert_eq!(
         owner_reply_rx.recv().unwrap(),
         Err(neomacs_display_protocol::SelectionError::Transport {
-            operation: neomacs_display_protocol::SelectionOperation::Set,
+            operation: neomacs_display_protocol::SelectionOperation::Owner,
             detail: "clipboard is unavailable before display initialization".to_owned(),
         })
     );

@@ -948,6 +948,23 @@ pub enum ClipboardCommand {
 }
 
 impl ClipboardCommand {
+    /// The selection operation reported by transport errors for this command.
+    pub fn operation(&self) -> neomacs_display_protocol::SelectionOperation {
+        use neomacs_display_protocol::{SelectionOperation, SelectionRequest};
+        match self {
+            Self::SetSelection { .. } => SelectionOperation::Set,
+            Self::ClearSelection { .. } => SelectionOperation::Clear,
+            Self::GetSelection { request, .. } => match request {
+                SelectionRequest::Targets => SelectionOperation::Targets,
+                SelectionRequest::Timestamp | SelectionRequest::Target(_) => {
+                    SelectionOperation::Get
+                }
+            },
+            Self::GetExistence { .. } => SelectionOperation::Exists,
+            Self::GetOwnership { .. } => SelectionOperation::Owner,
+        }
+    }
+
     pub(crate) fn is_expired(&self) -> bool {
         let expires_at = match self {
             Self::SetSelection { expires_at, .. }

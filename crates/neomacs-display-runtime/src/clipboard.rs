@@ -94,6 +94,7 @@ fn text_read_reply(read: text_policy::TextRead) -> SelectionReply {
     match read {
         text_policy::TextRead::Text(value) => SelectionReply::Data(value),
         text_policy::TextRead::NoSelection => SelectionReply::Absent(SelectionAbsence::NoSelection),
+        #[cfg(target_os = "linux")]
         text_policy::TextRead::TargetUnavailable => {
             SelectionReply::Absent(SelectionAbsence::TargetUnavailable)
         }
@@ -111,9 +112,9 @@ fn text_read_existence(read: &text_policy::TextRead) -> SelectionExistence {
     match read {
         text_policy::TextRead::Text(_) => SelectionExistence::Present,
         text_policy::TextRead::NoSelection => SelectionExistence::Absent,
-        text_policy::TextRead::TargetUnavailable | text_policy::TextRead::Indeterminate => {
-            SelectionExistence::Unknown
-        }
+        #[cfg(target_os = "linux")]
+        text_policy::TextRead::TargetUnavailable => SelectionExistence::Unknown,
+        text_policy::TextRead::Indeterminate => SelectionExistence::Unknown,
         #[cfg(target_os = "linux")]
         text_policy::TextRead::NotObservable => SelectionExistence::Unknown,
     }
@@ -156,18 +157,19 @@ impl ClipboardSender {
 }
 
 fn submit_to_sender(commands: &Sender<ServiceCommand>, command: ClipboardCommand) {
+    let operation = command.operation();
     match commands.try_send(ServiceCommand::Request(command)) {
         Ok(()) => {}
         Err(crossbeam_channel::TrySendError::Full(ServiceCommand::Request(command))) => {
             reject_command(
                 command,
-                &transport_error(SelectionOperation::Set, "clipboard worker queue is full"),
+                &transport_error(operation, "clipboard worker queue is full"),
             );
         }
         Err(crossbeam_channel::TrySendError::Disconnected(ServiceCommand::Request(command))) => {
             reject_command(
                 command,
-                &transport_error(SelectionOperation::Set, "clipboard worker is unavailable"),
+                &transport_error(operation, "clipboard worker is unavailable"),
             );
         }
         Err(_) => unreachable!("submit only sends clipboard requests"),
@@ -314,13 +316,16 @@ impl ClipboardService {
         match &self.route {
             ClipboardRoute::Backend(worker) => worker.submit(command),
             #[cfg(target_os = "linux")]
-            ClipboardRoute::WinitWayland(_) => reject_command(
-                command,
-                &transport_error(
-                    SelectionOperation::Set,
-                    "Wayland selection commands belong to the event loop",
-                ),
-            ),
+            ClipboardRoute::WinitWayland(_) => {
+                let operation = command.operation();
+                reject_command(
+                    command,
+                    &transport_error(
+                        operation,
+                        "Wayland selection commands belong to the event loop",
+                    ),
+                );
+            }
         }
     }
 
@@ -467,15 +472,12 @@ impl PrivateSelection {
                     .iter()
                     .map(|entry| entry.advertised().clone()),
             )),
-            SelectionRequest::Timestamp | SelectionRequest::Target(_) => match request {
-                SelectionRequest::Target(target) => match offer.entry_for(target) {
-                    Some(entry) => SelectionReply::Data(local_value_from_entry(entry)),
-                    None => SelectionReply::Absent(SelectionAbsence::TargetUnavailable),
-                },
-                SelectionRequest::Timestamp => {
-                    SelectionReply::Absent(SelectionAbsence::TargetUnavailable)
-                }
-                SelectionRequest::Targets => unreachable!(),
+            SelectionRequest::Timestamp => {
+                SelectionReply::Absent(SelectionAbsence::TargetUnavailable)
+            }
+            SelectionRequest::Target(target) => match offer.entry_for(target) {
+                Some(entry) => SelectionReply::Data(local_value_from_entry(entry)),
+                None => SelectionReply::Absent(SelectionAbsence::TargetUnavailable),
             },
         }
     }
@@ -547,11 +549,8 @@ struct ArboardClipboard {
 }
 
 #[cfg(target_os = "windows")]
-fn windows_clipboard_owned_by_w32select() -> SelectionError {
-    transport_error(
-        SelectionOperation::Set,
-        "Windows clipboard is owned by w32select",
-    )
+fn windows_clipboard_owned_by_w32select(operation: SelectionOperation) -> SelectionError {
+    transport_error(operation, "Windows clipboard is owned by w32select")
 }
 
 impl ArboardClipboard {
@@ -594,12 +593,13 @@ impl ArboardClipboard {
         &mut self,
         selection: &ClipboardSelection,
         text: Option<&str>,
+        operation: SelectionOperation,
     ) -> Result<(), SelectionError> {
         std::cfg_select! {
             target_os = "linux" => {
                 let kind = match selection {
-                    ClipboardSelection::Clipboard => LinuxClipboardKind::Clipboard,
-                    ClipboardSelection::Primary => LinuxClipboardKind::Primary,
+                    s if s.is_clipboard() => LinuxClipboardKind::Clipboard,
+                    s if s.is_primary() => LinuxClipboardKind::Primary,
                     _ => return Err(selection_unsupported()),
                 };
                 match text {
@@ -610,14 +610,14 @@ impl ArboardClipboard {
                         .text(text.to_owned()),
                     None => self.clipboard.clear_with().clipboard(kind),
                 }
-                .map_err(|err| transport_error(SelectionOperation::Set, err))
+                .map_err(|err| transport_error(operation, err))
             }
             target_os = "windows" => {
                 match selection {
-                    ClipboardSelection::Clipboard => {
-                        Err(windows_clipboard_owned_by_w32select())
+                    s if s.is_clipboard() => {
+                        Err(windows_clipboard_owned_by_w32select(operation))
                     }
-                    ClipboardSelection::Primary => {
+                    s if s.is_primary() => {
                         self.primary.store(text_offer(text)?);
                         Ok(())
                     }
@@ -626,7 +626,7 @@ impl ArboardClipboard {
             }
             target_os = "macos" => {
                 match selection {
-                    ClipboardSelection::Clipboard => match text {
+                    s if s.is_clipboard() => match text {
                         Some(text) => {
                             if self
                                 .macos_write_cache
@@ -644,7 +644,7 @@ impl ArboardClipboard {
                                 }
                                 Err(err) => {
                                     self.macos_write_cache.clear();
-                                    Err(transport_error(SelectionOperation::Set, err))
+                                    Err(transport_error(operation, err))
                                 }
                             }
                         }
@@ -652,10 +652,10 @@ impl ArboardClipboard {
                             self.macos_write_cache.clear();
                             self.clipboard
                                 .clear()
-                                .map_err(|err| transport_error(SelectionOperation::Set, err))
+                                .map_err(|err| transport_error(operation, err))
                         }
                     },
-                    ClipboardSelection::Primary => {
+                    s if s.is_primary() => {
                         self.primary.store(text_offer(text)?);
                         Ok(())
                     }
@@ -664,12 +664,12 @@ impl ArboardClipboard {
             }
             _ => {
                 match selection {
-                    ClipboardSelection::Clipboard => match text {
+                    s if s.is_clipboard() => match text {
                         Some(text) => self.clipboard.set_text(text.to_owned()),
                         None => self.clipboard.clear(),
                     }
-                    .map_err(|err| transport_error(SelectionOperation::Set, err)),
-                    ClipboardSelection::Primary => {
+                    .map_err(|err| transport_error(operation, err)),
+                    s if s.is_primary() => {
                         self.primary.store(text_offer(text)?);
                         Ok(())
                     }
@@ -686,8 +686,8 @@ impl ArboardClipboard {
         std::cfg_select! {
             target_os = "linux" => {
                 let kind = match selection {
-                    ClipboardSelection::Clipboard => LinuxClipboardKind::Clipboard,
-                    ClipboardSelection::Primary => LinuxClipboardKind::Primary,
+                    s if s.is_clipboard() => LinuxClipboardKind::Clipboard,
+                    s if s.is_primary() => LinuxClipboardKind::Primary,
                     _ => return Err(selection_unsupported()),
                 };
                 Self::text_result(
@@ -704,10 +704,10 @@ impl ArboardClipboard {
             }
             target_os = "windows" => {
                 match selection {
-                    ClipboardSelection::Clipboard => Err(windows_clipboard_owned_by_w32select()),
-                    ClipboardSelection::Primary => Ok(self
+                    s if s.is_clipboard() => Err(windows_clipboard_owned_by_w32select(SelectionOperation::Get)),
+                    s if s.is_primary() => Ok(self
                         .primary
-                        .reply(&SelectionRequest::Target(SelectionTarget::Known(
+                        .reply(&SelectionRequest::Target(SelectionTarget::from_known(
                             KnownTarget::Utf8String,
                         )))
                         .into_text_read(selection.clone())),
@@ -716,14 +716,14 @@ impl ArboardClipboard {
             }
             _ => {
                 match selection {
-                    ClipboardSelection::Clipboard => Self::text_result(
+                    s if s.is_clipboard() => Self::text_result(
                         self.clipboard.get_text(),
                         SelectionValue::Decoded,
                     )
                     .map_err(|err| transport_error(SelectionOperation::Get, err)),
-                    ClipboardSelection::Primary => Ok(self
+                    s if s.is_primary() => Ok(self
                         .primary
-                        .reply(&SelectionRequest::Target(SelectionTarget::Known(
+                        .reply(&SelectionRequest::Target(SelectionTarget::from_known(
                             KnownTarget::Utf8String,
                         )))
                         .into_text_read(selection.clone())),
@@ -757,13 +757,9 @@ impl ReplyIntoTextRead for SelectionReply {
             SelectionReply::Absent(SelectionAbsence::NoSelection) => {
                 text_policy::TextRead::NoSelection
             }
-            SelectionReply::Absent(SelectionAbsence::TargetUnavailable) => {
-                text_policy::TextRead::TargetUnavailable
-            }
-            SelectionReply::Absent(SelectionAbsence::Indeterminate) => {
-                text_policy::TextRead::Indeterminate
-            }
-            SelectionReply::Targets(_) => text_policy::TextRead::TargetUnavailable,
+            SelectionReply::Absent(SelectionAbsence::TargetUnavailable)
+            | SelectionReply::Absent(SelectionAbsence::Indeterminate)
+            | SelectionReply::Targets(_) => text_policy::TextRead::Indeterminate,
             SelectionReply::Absent(SelectionAbsence::NotObservable) => {
                 text_policy::TextRead::Indeterminate
             }
@@ -787,11 +783,11 @@ impl ClipboardBackend for ArboardClipboard {
                 neomacs_display_protocol::SelectionCapability::BinaryTargets,
             ));
         };
-        self.set_text(selection, Some(&text))
+        self.set_text(selection, Some(&text), SelectionOperation::Set)
     }
 
     fn clear(&mut self, selection: &ClipboardSelection) -> Result<(), SelectionError> {
-        self.set_text(selection, None)
+        self.set_text(selection, None, SelectionOperation::Clear)
     }
 
     fn get(
@@ -836,8 +832,8 @@ impl ClipboardBackend for ArboardClipboard {
             }
             _ => {
                 Ok(match selection {
-                    ClipboardSelection::Clipboard => SelectionOwner::Unknown,
-                    ClipboardSelection::Primary => self.primary.owner(),
+                    s if s.is_clipboard() => SelectionOwner::Unknown,
+                    s if s.is_primary() => self.primary.owner(),
                     _ => SelectionOwner::Unknown,
                 })
             }

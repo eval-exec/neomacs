@@ -209,11 +209,10 @@ pub(super) fn wayland_read(
     native: Result<TextRead, String>,
     data_control: impl FnOnce() -> Result<Option<TextRead>, String>,
 ) -> Result<TextRead, String> {
-    match selection {
-        ClipboardSelection::Clipboard => text_or_fallback(native, data_control),
-        ClipboardSelection::Primary
-        | ClipboardSelection::Secondary
-        | ClipboardSelection::Named(_) => text_or_fallback(native, || Ok(None)),
+    if selection.is_clipboard() {
+        text_or_fallback(native, data_control)
+    } else {
+        text_or_fallback(native, || Ok(None))
     }
 }
 
