@@ -2428,3 +2428,35 @@ fn big5_family_preserves_raw_bytes_and_uses_charset_maps_like_gnu() {
         r#"OK (((65 4194176 4194177 4194302 4194303 66) (ascii eight-bit eight-bit eight-bit eight-bit ascii) "418081feff42") ((4194209 127) (eight-bit ascii) "a17f") ((2605655) (big5-hkscs) "a17f") ((4194183 64) (eight-bit ascii) "8740") ((2623419) (big5-hkscs) "fe80"))"#
     );
 }
+
+/// Issue #1011 file-level roundtrip: reading and writing a file with
+/// `big5-unix` must preserve invalid Big5 bytes losslessly.
+#[test]
+fn big5_file_roundtrip_preserves_invalid_bytes() {
+    crate::test_utils::init_test_tracing();
+    let got = crate::test_utils::runtime_startup_eval_one(
+        r#"(let ((f1 (make-temp-file "neovm-big5-in-"))
+                 (f2 (make-temp-file "neovm-big5-out-"))
+                 (bad (unibyte-string #x41 #x80 #x81 #xFE #xFF #x42)))
+              (unwind-protect
+                  (progn
+                    (let ((coding-system-for-write 'no-conversion))
+                      (with-temp-buffer
+                        (set-buffer-multibyte nil)
+                        (insert bad)
+                        (write-region (point-min) (point-max) f1 nil 'silent)))
+                    (with-temp-buffer
+                      (let ((coding-system-for-read 'big5-unix))
+                        (insert-file-contents f1))
+                      (let ((coding-system-for-write 'big5-unix))
+                        (write-region (point-min) (point-max) f2 nil 'silent)))
+                    (with-temp-buffer
+                      (set-buffer-multibyte nil)
+                      (let ((coding-system-for-read 'no-conversion))
+                        (insert-file-contents f2))
+                      (equal (buffer-string) bad)))
+                (ignore-errors (delete-file f1))
+                (ignore-errors (delete-file f2))))"#,
+    );
+    assert_eq!(got, "OK t");
+}
