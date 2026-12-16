@@ -624,17 +624,47 @@ fn serve_offer_bytes(
 ) -> Option<std::sync::Arc<[u8]>> {
     use crate::clipboard::wayland_selection::target_type_hint;
     use neomacs_display_protocol::{SelectionData, SelectionTarget};
+    use winit::data_transfer::TypeHint;
 
-    if let Some(requested_name) = requested
+    let requested_name = requested
         .cast_ref::<winit::platform::wayland::MimeType>()
-        .map(|mime| mime.to_string())
-        && let Ok(target) = SelectionTarget::new(&requested_name)
+        .map(|mime| mime.to_string());
+    if let Some(requested_name) = requested_name.as_deref()
+        && let Ok(target) = SelectionTarget::new(requested_name)
         && let Some(entry) = offer.entry_for(&target)
         && let SelectionData::Bytes(bytes) = entry.data()
     {
         return Some(bytes.clone().into_arc());
     }
     let hint = requested.hint()?;
+    if hint == TypeHint::Plaintext {
+        let wants_utf8 = matches!(
+            requested_name.as_deref(),
+            None | Some("UTF8_STRING" | "text/plain;charset=utf-8")
+        );
+        let wants_plain = requested_name.as_deref() == Some("text/plain");
+        if !wants_utf8 && !wants_plain {
+            return None;
+        }
+        if let Some(text) = offer.decoded_text() {
+            if wants_plain && !text.is_ascii() {
+                return None;
+            }
+            return Some(std::sync::Arc::from(text.as_bytes()));
+        }
+        if wants_utf8 {
+            return offer.entries().iter().find_map(|entry| {
+                let utf8_wire = entry.effective_wire_type().is_ok_and(|wire| {
+                    matches!(wire.as_str(), "UTF8_STRING" | "text/plain;charset=utf-8")
+                });
+                match entry.data() {
+                    SelectionData::Bytes(bytes) if utf8_wire => Some(bytes.clone().into_arc()),
+                    _ => None,
+                }
+            });
+        }
+        return None;
+    }
     offer.entries().iter().find_map(|entry| {
         if target_type_hint(entry.advertised().as_str()) != Some(hint) {
             return None;
@@ -743,5 +773,44 @@ mod tests {
         };
         assert!(!typed_send.has_type(&png_hint));
         assert!(typed_send.data_for_type(&png_hint).is_none());
+
+        let latin1 = neomacs_display_protocol::SelectionOfferData::new(vec![
+            neomacs_display_protocol::SelectionOfferEntry::new(
+                neomacs_display_protocol::SelectionTarget::new("STRING").unwrap(),
+                None,
+                neomacs_display_protocol::SelectionData::Bytes(
+                    neomacs_display_protocol::SelectionBytes::new(&[0xe9][..]),
+                ),
+            ),
+        ])
+        .unwrap();
+        let latin1_send = super::build_wayland_send_data(
+            crate::clipboard::wayland_selection::LiveSelectionPayload::new(Arc::new(latin1)),
+        );
+        let plain = winit::data_transfer::TypeHint::Plaintext;
+        assert!(!latin1_send.has_type(&plain));
+        assert!(latin1_send.data_for_type(&plain).is_none());
+
+        let utf8 = neomacs_display_protocol::SelectionOfferData::new_with_decoded_text(
+            vec![neomacs_display_protocol::SelectionOfferEntry::new(
+                neomacs_display_protocol::SelectionTarget::new("STRING").unwrap(),
+                None,
+                neomacs_display_protocol::SelectionData::Bytes(
+                    neomacs_display_protocol::SelectionBytes::new(&[0xe9][..]),
+                ),
+            )],
+            Some("\u{e9}".to_owned()),
+        )
+        .unwrap();
+        let utf8_send = super::build_wayland_send_data(
+            crate::clipboard::wayland_selection::LiveSelectionPayload::new(Arc::new(utf8)),
+        );
+        assert!(utf8_send.has_type(&plain));
+        let Some(winit::data_transfer::SendData::SharedBytes(bytes)) =
+            utf8_send.data_for_type(&plain)
+        else {
+            panic!("UTF-8 alias must be generated from decoded producer text");
+        };
+        assert_eq!(bytes.as_ref(), "\u{e9}".as_bytes());
     }
 }

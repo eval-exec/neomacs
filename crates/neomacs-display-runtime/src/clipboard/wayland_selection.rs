@@ -234,6 +234,20 @@ pub(crate) fn target_type_hint(target: &str) -> Option<winit::data_transfer::Typ
     }
 }
 
+fn plaintext_utf8_servable(offer: &SelectionOfferData) -> bool {
+    if offer.decoded_text().is_some() {
+        return true;
+    }
+    offer.entries().iter().any(|entry| {
+        matches!(
+            entry.data(),
+            neomacs_display_protocol::SelectionData::Bytes(_)
+        ) && entry
+            .effective_wire_type()
+            .is_ok_and(|wire| matches!(wire.as_str(), "UTF8_STRING" | "text/plain;charset=utf-8"))
+    })
+}
+
 pub(crate) fn native_registration_hints(
     offer: &SelectionOfferData,
 ) -> Vec<winit::data_transfer::TypeHint> {
@@ -245,10 +259,14 @@ pub(crate) fn native_registration_hints(
         ) {
             continue;
         }
-        if let Some(hint) = target_type_hint(entry.advertised().as_str())
-            && !hints.contains(&hint)
-        {
-            hints.push(hint);
+        if let Some(hint) = target_type_hint(entry.advertised().as_str()) {
+            if hint == winit::data_transfer::TypeHint::Plaintext && !plaintext_utf8_servable(offer)
+            {
+                continue;
+            }
+            if !hints.contains(&hint) {
+                hints.push(hint);
+            }
         }
     }
     hints

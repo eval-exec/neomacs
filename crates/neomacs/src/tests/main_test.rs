@@ -7710,6 +7710,41 @@ fn neo_selection_offer_metadata_handles_raw_bytes_and_target_overrides() {
 }
 
 #[test]
+fn neo_selection_backend_keeps_local_meta_targets_when_owner_unknown() {
+    let mut eval = create_bootstrap_evaluator_cached_with_features(&["neomacs"])
+        .expect("cached bootstrap evaluator");
+
+    let rendered = eval
+        .eval_str(
+            r#"
+        (progn
+          (require 'cl-lib)
+          (load "term/neo-win.el" nil t)
+          (let ((window-system 'neo)
+                (system-type 'gnu/linux)
+                (selection-coding-system nil))
+            (cl-letf (((symbol-function 'neomacs-selection-owner)
+                       (lambda (&rest _) 'unknown)))
+              (gui-backend-set-selection 'CLIPBOARD "own")
+              (let* ((before (gui-get-selection 'CLIPBOARD 'TARGETS))
+                     (stamp (gui-get-selection 'CLIPBOARD 'TIMESTAMP))
+                     (missing (gui-get-selection 'CLIPBOARD 'image/png))
+                     (after (gui-get-selection 'CLIPBOARD 'TARGETS)))
+                (list
+                 (vectorp before)
+                 (and (cl-find 'UTF8_STRING before) t)
+                 (integerp stamp)
+                 (null missing)
+                 (equal before after))))))
+        "#,
+        )
+        .map(|value| print_value_with_eval(&eval, &value))
+        .unwrap_or_else(|err| format!("{err:?}"));
+
+    assert_eq!(rendered, "(t t t t t)");
+}
+
+#[test]
 fn neo_selection_backend_decodes_exact_string_reply_by_wire_tag() {
     let mut eval = create_bootstrap_evaluator_cached_with_features(&["neomacs"])
         .expect("cached bootstrap evaluator");

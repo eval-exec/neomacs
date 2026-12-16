@@ -569,6 +569,12 @@ marker pairs, and overlays without applying a wire-target charset."
         (when (neo--utf8-bytes-valid-p encoded)
           encoded)))))
 
+(defun neo--text-selection-target-p (target)
+  "Return non-nil when TARGET is a text target."
+  (and (memq target '(STRING UTF8_STRING TEXT COMPOUND_TEXT C_STRING
+                      text/plain text/plain\;charset=utf-8))
+       t))
+
 (defun neo--selection-target-text (value target-type)
   "Return VALUE's text for TARGET-TYPE as valid UTF-8 bytes, or nil.
 Applies GNU's string target-property substitution before extracting text."
@@ -679,14 +685,18 @@ non-text MIME data raw)."
            (target (or target-type 'STRING))
            (owner-available (fboundp 'neomacs-selection-owner))
            (owner (and owner-available (neomacs-selection-owner selection)))
-           (entry (assq selection neo--local-selection-alist)))
+           (entry (assq selection neo--local-selection-alist))
+           (text-target (neo--text-selection-target-p target))
+           (meta-target (memq target '(TARGETS TIMESTAMP))))
       (when (and entry (memq owner '(other-process none)))
         (setq neo--local-selection-alist
               (assq-delete-all selection neo--local-selection-alist))
         (setq entry nil))
       (let ((local (when (and entry
                              (or (not owner-available)
-                                 (eq owner 'this-process)))
+                                 (eq owner 'this-process)
+                                 (and (eq owner 'unknown)
+                                      (or meta-target (not text-target)))))
                      (neo--get-local-selection selection target t))))
         (if local
             (neo--clean-local-selection-value local)
@@ -696,7 +706,8 @@ non-text MIME data raw)."
              ((null raw)
               (when (and entry owner-available
                            (not (eq owner 'this-process))
-                           (not (memq target '(TARGETS TIMESTAMP))))
+                           (not meta-target)
+                           (not (and (eq owner 'unknown) (not text-target))))
                 (setq neo--local-selection-alist
                       (assq-delete-all selection neo--local-selection-alist)))
               nil)
@@ -728,7 +739,8 @@ non-text MIME data raw)."
                     (car entry)
                   (when (and (assq selection neo--local-selection-alist)
                              owner-available
-                             (not (eq owner 'this-process)))
+                             (not (eq owner 'this-process))
+                             (not (and (eq owner 'unknown) (not text-target))))
                     (setq neo--local-selection-alist
                           (assq-delete-all selection neo--local-selection-alist)))
                   raw))))))))))
