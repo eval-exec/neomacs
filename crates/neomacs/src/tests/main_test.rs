@@ -8106,6 +8106,70 @@ fn neo_selection_nested_target_strings_are_static() {
 }
 
 #[test]
+fn neo_selection_owned_target_read_ignores_unrelated_converter() {
+    let mut eval = create_bootstrap_evaluator_cached_with_features(&["neomacs"])
+        .expect("cached bootstrap evaluator");
+
+    let rendered = eval
+        .eval_str(
+            r#"
+        (progn
+          (require 'cl-lib)
+          (load "term/neo-win.el" nil t)
+          (let* ((window-system 'neo)
+                 (system-type 'gnu/linux)
+                 (selection-coding-system nil)
+                 (selection-converter-alist
+                  (cons (cons 'image/png
+                              (cons (lambda (&rest _) t)
+                                    (lambda (_selection _type _value)
+                                      (current-buffer))))
+                        selection-converter-alist)))
+            (cl-letf (((symbol-function 'neomacs-selection-set)
+                       (lambda (&rest _) nil)))
+              (gui-backend-set-selection 'CLIPBOARD "ok")
+              (neomacs-selection-get 'CLIPBOARD 'UTF8_STRING))))
+        "#,
+        )
+        .map(|value| print_value_with_eval(&eval, &value))
+        .unwrap_or_else(|err| format!("{err:?}"));
+
+    assert_eq!(rendered, "\"ok\"");
+}
+
+#[test]
+fn neo_selection_direct_set_and_clear_override_older_lisp_entry() {
+    let mut eval = create_bootstrap_evaluator_cached_with_features(&["neomacs"])
+        .expect("cached bootstrap evaluator");
+
+    let rendered = eval
+        .eval_str(
+            r#"
+        (progn
+          (require 'cl-lib)
+          (load "term/neo-win.el" nil t)
+          (let ((window-system 'neo)
+                (system-type 'gnu/linux)
+                (selection-coding-system nil))
+            (gui-backend-set-selection 'CLIPBOARD "A")
+            (neomacs-selection-set
+             'CLIPBOARD
+             (list (cons 'UTF8_STRING "B")))
+            (let ((after-set (neomacs-selection-get 'CLIPBOARD 'UTF8_STRING)))
+              (neomacs-selection-set 'CLIPBOARD nil)
+              (list
+               (equal after-set "B")
+               (null (neomacs-selection-get 'CLIPBOARD 'UTF8_STRING))
+               (null (neomacs-selection-get 'CLIPBOARD 'TARGETS))))))
+        "#,
+        )
+        .map(|value| print_value_with_eval(&eval, &value))
+        .unwrap_or_else(|err| format!("{err:?}"));
+
+    assert_eq!(rendered, "(t t t)");
+}
+
+#[test]
 fn neo_selection_dynamic_values_refresh_and_lost_selection_runs_hook() {
     let mut eval = create_bootstrap_evaluator_cached_with_features(&["neomacs"])
         .expect("cached bootstrap evaluator");

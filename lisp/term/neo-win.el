@@ -663,6 +663,39 @@ or conversion fails."
           (neo--selection-offer selection (nth 1 entry))
         (error nil)))))
 
+(defun neo--selection-refresh-target (selection target &optional generation)
+  "Reconvert only TARGET for SELECTION's local value for an owned read.
+When GENERATION is non-nil, only answer when the local value still has that
+ownership generation.  Return a one-entry offer list on success, nil when
+TARGET is unavailable, or a sentinel symbol when the entry is absent, stale,
+or conversion failed.  Unlike `neo--selection-refresh-offer', this runs only
+TARGET's converter so an unrelated converter cannot block the read."
+  (let* ((selection (or selection 'PRIMARY))
+         (entry (assq selection neo--local-selection-alist))
+         (current-generation (and entry (nth 4 entry))))
+    (if (not (and entry
+                  (or (null generation)
+                      (eql current-generation generation))))
+        'neo--selection-no-entry
+      (condition-case nil
+          (let ((converted (neo--get-local-selection selection target nil)))
+            (if (not converted)
+                nil
+              (let* ((handler (cdr (assq target selection-converter-alist)))
+                     (handler-fn (if (consp handler) (cdr handler) handler))
+                     (entries (list (cons target converted))))
+                (when (and (memq target '(STRING UTF8_STRING TEXT COMPOUND_TEXT
+                                             C_STRING text/plain
+                                             text/plain\;charset=utf-8))
+                           (eq handler-fn 'xselect-convert-to-string))
+                  (let ((text (condition-case nil
+                                  (neo--selection-target-text (nth 1 entry) target)
+                                (error nil))))
+                    (when (and text (stringp text))
+                      (push (cons '_NEOMACS_DECODED_TEXT text) entries))))
+                entries)))
+        (error 'neo--selection-refresh-failed)))))
+
 (defun neo--handle-lost-selection (selection &optional generation)
   "Handle losing ownership of SELECTION from the native display backend.
 Ignore a stale loss event whose GENERATION does not match the current local
