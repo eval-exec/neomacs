@@ -74,21 +74,36 @@ fn set_cached_selection_offer(
     let name = selection.symbol_name().to_owned();
     NEOMACS_SELECTION_OFFERS.with(|slot| {
         let mut offers = slot.borrow_mut();
-        offers.retain(|(cached_name, _)| *cached_name != name);
-        if let Some(offer) = offer {
+        if let Some(entry) = offers
+            .iter_mut()
+            .find(|(cached_name, _)| *cached_name == name)
+        {
+            entry.1 = offer;
+        } else {
+            // Keep an explicit cleared tombstone so a later owned read does
+            // not resurrect an older Lisp selection entry.
             offers.push((name, offer));
         }
     });
 }
 
-fn cached_selection_offer(selection: &SelectionName) -> Option<std::sync::Arc<SelectionOfferData>> {
+/// `None` when this selection has never been stored in the evaluator cache,
+/// `Some(None)` after an explicit clear, `Some(Some(offer))` for a live
+/// cached offer.
+fn cached_selection_offer_state(
+    selection: &SelectionName,
+) -> Option<Option<std::sync::Arc<SelectionOfferData>>> {
     let name = selection.symbol_name();
     NEOMACS_SELECTION_OFFERS.with(|slot| {
         slot.borrow()
             .iter()
             .find(|(cached_name, _)| cached_name == name)
-            .map(|(_, offer)| std::sync::Arc::clone(offer))
+            .map(|(_, offer)| offer.as_ref().map(std::sync::Arc::clone))
     })
+}
+
+fn cached_selection_offer(selection: &SelectionName) -> Option<std::sync::Arc<SelectionOfferData>> {
+    cached_selection_offer_state(selection).flatten()
 }
 
 fn set_cached_clipboard_text(text: Option<String>) -> Result<(), Flow> {
@@ -996,8 +1011,10 @@ fn selection_owner_for_local_read(
         let owner = ctx
             .with_reclaim_suspended_for_display_host("stubs::local_selection_owner", |host| {
                 host.selection_owner(selection.clone())
-            });
-        return Ok(owner.and_then(Result::ok).map(|owner| match owner {
+            })
+            .and_then(Result::ok)
+            .unwrap_or(SelectionOwner::Unknown);
+        return Ok(Some(match owner {
             SelectionOwner::ThisProcess => SelectionOwnerReply::ThisProcess,
             SelectionOwner::OtherProcess => SelectionOwnerReply::OtherProcess,
             SelectionOwner::None => SelectionOwnerReply::None,
@@ -1071,35 +1088,89 @@ pub(crate) fn local_selection_read_reply(
     if !local_read_allowed_by_owner(owner, request) {
         return Ok(None);
     }
-    let function = intern("neo--selection-refresh-offer");
-    if !ctx.obarray.fboundp_id(function) {
-        return Ok(None);
-    }
-    let value = ctx.funcall_general(
-        Value::from_sym_id(function),
-        vec![Value::from_sym_id(intern(selection.symbol_name()))],
-    )?;
-    let Some(offer) = selection_offer_from_lisp(ctx, &value)? else {
-        return Ok(None);
-    };
-    let reply = match request {
-        ProtocolSelectionRequest::Targets => SelectionReply::Targets(TargetList::new(
-            offer
-                .entries()
-                .iter()
-                .map(|entry| entry.advertised().clone()),
-        )),
-        ProtocolSelectionRequest::Target(target) => match offer.entry_for(target) {
-            Some(entry) => {
-                SelectionReply::Data(local_selection_value_for_entry(entry, offer.decoded_text()))
-            }
-            None => SelectionReply::Absent(
-                neomacs_display_protocol::SelectionAbsence::TargetUnavailable,
-            ),
+    // The cache is authoritative once it has been touched: an explicit clear
+    // returns no local reply, and a cached offer pins the only Lisp entry
+    // generation allowed to answer. An untouched cache (hosted renders or
+    // tests that bypass the Rust setter) lets the current Lisp entry answer.
+    let generation = match cached_selection_offer_state(selection) {
+        Some(None) => return Ok(None),
+        Some(Some(offer)) => match i64::try_from(offer.generation().value()) {
+            Ok(raw) => Value::fixnum(raw),
+            Err(_) => return Ok(None),
         },
-        ProtocolSelectionRequest::Timestamp => return Ok(None),
+        None => Value::NIL,
     };
-    Ok(Some(reply))
+    let selection_symbol = Value::from_sym_id(intern(selection.symbol_name()));
+    match request {
+        ProtocolSelectionRequest::Targets => {
+            let function = intern("neo--selection-refresh-offer");
+            if !ctx.obarray.fboundp_id(function) {
+                return Ok(None);
+            }
+            let value = ctx.funcall_general(
+                Value::from_sym_id(function),
+                vec![selection_symbol, generation],
+            )?;
+            let Some(offer) = selection_offer_from_lisp(ctx, &value)? else {
+                return Ok(None);
+            };
+            Ok(Some(SelectionReply::Targets(TargetList::new(
+                offer
+                    .entries()
+                    .iter()
+                    .map(|entry| entry.advertised().clone())
+                    .collect::<Vec<_>>(),
+            ))))
+        }
+        ProtocolSelectionRequest::Target(target) => {
+            let function = intern("neo--selection-refresh-target");
+            if !ctx.obarray.fboundp_id(function) {
+                return Ok(None);
+            }
+            let value = ctx.funcall_general(
+                Value::from_sym_id(function),
+                vec![
+                    selection_symbol,
+                    Value::from_sym_id(intern(target.as_str())),
+                    generation,
+                ],
+            )?;
+            if value.is_nil() {
+                return Ok(Some(SelectionReply::Absent(
+                    neomacs_display_protocol::SelectionAbsence::TargetUnavailable,
+                )));
+            }
+            if let Some(name) = lisp_symbol_name(ctx, &value) {
+                match name {
+                    "neo--selection-no-entry" | "neo--selection-refresh-failed" => {
+                        return Ok(None);
+                    }
+                    _ => {
+                        return Err(signal(
+                            "error",
+                            vec![Value::string(
+                                "neovm internal error: selection target refresh",
+                            )],
+                        ));
+                    }
+                }
+            }
+            let Some(offer) = selection_offer_from_lisp(ctx, &value)? else {
+                return Ok(None);
+            };
+            let reply = match offer.entry_for(target) {
+                Some(entry) => SelectionReply::Data(local_selection_value_for_entry(
+                    entry,
+                    offer.decoded_text(),
+                )),
+                None => SelectionReply::Absent(
+                    neomacs_display_protocol::SelectionAbsence::TargetUnavailable,
+                ),
+            };
+            Ok(Some(reply))
+        }
+        ProtocolSelectionRequest::Timestamp => Ok(None),
+    }
 }
 
 #[doc(hidden)]
@@ -1186,9 +1257,8 @@ fn direct_neomacs_selection_set(
         host.selection_set(selection.clone(), offer.clone())
     }) {
         res.map_err(selection_lisp_error)?;
-    } else {
-        set_cached_selection_offer(&selection, offer);
     }
+    set_cached_selection_offer(&selection, offer);
     Ok(Value::NIL)
 }
 
@@ -1407,7 +1477,7 @@ pub(super) fn reset_stubs_thread_locals() {
 }
 
 thread_local! {
-    static NEOMACS_SELECTION_OFFERS: RefCell<Vec<(String, std::sync::Arc<SelectionOfferData>)>> =
+    static NEOMACS_SELECTION_OFFERS: RefCell<Vec<(String, Option<std::sync::Arc<SelectionOfferData>>)>> =
         const { RefCell::new(Vec::new()) };
     static NEOMACS_MONITORS: RefCell<Vec<NeomacsMonitorInfo>> = const { RefCell::new(Vec::new()) };
 }
@@ -2359,7 +2429,7 @@ pub fn builtin_frame_windows_min_size(args: Vec<Value>) -> EvalResult {
 #[cold]
 pub(crate) fn world_state_placeholder() -> Box<dyn std::any::Any> {
     Box::new((
-        Vec::<(String, std::sync::Arc<SelectionOfferData>)>::new(),
+        Vec::<(String, Option<std::sync::Arc<SelectionOfferData>>)>::new(),
         Vec::<NeomacsMonitorInfo>::new(),
     ))
 }
@@ -2368,7 +2438,7 @@ pub(crate) fn world_state_placeholder() -> Box<dyn std::any::Any> {
 pub(crate) fn swap_world_state(slot: &mut dyn std::any::Any) {
     let slot = slot
         .downcast_mut::<(
-            Vec<(String, std::sync::Arc<SelectionOfferData>)>,
+            Vec<(String, Option<std::sync::Arc<SelectionOfferData>>)>,
             Vec<NeomacsMonitorInfo>,
         )>()
         .expect("carried World state");

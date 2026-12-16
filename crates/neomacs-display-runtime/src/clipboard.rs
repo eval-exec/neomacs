@@ -108,6 +108,16 @@ trait ClipboardBackend: Send {
     ) -> Result<SelectionExistence, SelectionError>;
 
     fn owner(&mut self, selection: &ClipboardSelection) -> Result<SelectionOwner, SelectionError>;
+
+    /// How often the worker should call [`poll`](Self::poll) while idle, or
+    /// `None` to block on the next command. Backends use this for native
+    /// ownership-loss observation that must not wait for a selection query.
+    fn poll_interval(&self) -> Option<Duration> {
+        None
+    }
+
+    /// Service periodic backend observation. Runs on the clipboard worker.
+    fn poll(&mut self) {}
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -450,7 +460,21 @@ impl ClipboardService {
 }
 
 fn run_worker(mut backend: Box<dyn ClipboardBackend>, commands: Receiver<ServiceCommand>) {
-    while let Ok(command) = commands.recv() {
+    loop {
+        let command = match backend.poll_interval() {
+            Some(interval) => match commands.recv_timeout(interval) {
+                Ok(command) => Some(command),
+                Err(crossbeam_channel::RecvTimeoutError::Timeout) => {
+                    backend.poll();
+                    continue;
+                }
+                Err(crossbeam_channel::RecvTimeoutError::Disconnected) => None,
+            },
+            None => commands.recv().ok(),
+        };
+        let Some(command) = command else {
+            return;
+        };
         match command {
             ServiceCommand::Request(command) if command.is_expired() => {
                 reject_command(command, &SelectionError::TimedOut { timeout_ms: 0 });

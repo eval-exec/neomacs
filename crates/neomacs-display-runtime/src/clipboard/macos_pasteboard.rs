@@ -6,9 +6,11 @@
 //! map onto modern pasteboard UTIs (`public.png`, `public.rtf`, ...); unknown
 //! MIME targets use their own spelling, which AppKit accepts as a pasteboard
 //! type. Text is written as `public.utf8-plain-text` from the producer's
-//! decoded text. Static offers write their snapshot immediately; offers flagged
-//! for request-time conversion declare an `NSPasteboardTypeOwner` that asks
-//! Lisp for the current value when AppKit requests the data.
+//! decoded text. Offers write their snapshot immediately: AppKit caches
+//! promised pasteboard data once per type, and re-promising it requires a
+//! destructive `declareTypes:owner:` that can overwrite a newer peer copy.
+//! Claim displacement is observed by the clipboard worker polling changeCount,
+//! independent of selection queries.
 
 use super::{SelectionRefreshClient, transport_error};
 use crate::thread_comm::ClipboardSelection;
@@ -18,12 +20,11 @@ use neomacs_display_protocol::{
     SelectionOwner, SelectionReply, SelectionRequest, SelectionTarget, SelectionValue, TargetList,
 };
 use objc2::rc::Retained;
-use objc2::runtime::AnyObject;
-use objc2::{AnyThread, ClassType, DefinedClass, define_class, msg_send, sel};
-use objc2_app_kit::{NSPasteboard, NSPasteboardTypeOwner};
-use objc2_foundation::{NSArray, NSData, NSObject, NSObjectProtocol, NSString, NSTimer};
+use objc2::{ClassType, msg_send};
+use objc2_app_kit::NSPasteboard;
+use objc2_foundation::{NSArray, NSData, NSString};
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
 
 const PUBLIC_UTF8_TEXT: &str = "public.utf8-plain-text";
 const PUBLIC_UTF16_TEXT: &str = "public.utf16-plain-text";
@@ -38,229 +39,16 @@ const PUBLIC_RTFD: &str = "com.apple.flat-rtfd";
 const PUBLIC_PDF: &str = "com.adobe.pdf";
 const MULTIPLE_TEXT: &str = "public.multiple-text-selection";
 
-struct PasteboardOwnerRuntime {
-    live: bool,
-    change_count: isize,
-    redeclare_scheduled: bool,
-}
-
-fn lock_runtime(
-    runtime: &Arc<Mutex<PasteboardOwnerRuntime>>,
-) -> MutexGuard<'_, PasteboardOwnerRuntime> {
-    match runtime.lock() {
-        Ok(guard) => guard,
-        Err(poisoned) => poisoned.into_inner(),
-    }
-}
-
-struct PasteboardOwnerIvars {
-    selection: SelectionName,
-    refresh: SelectionRefreshClient,
-    offer: Arc<SelectionOfferData>,
-    types: Vec<String>,
-    runtime: Arc<Mutex<PasteboardOwnerRuntime>>,
-}
-
-define_class!(
-    // SAFETY: NSObject is the required superclass for an NSPasteboardTypeOwner;
-    // ivars hold only Send + Sync Rust state and no Lisp values.
-    #[unsafe(super(NSObject))]
-    #[ivars = PasteboardOwnerIvars]
-    #[name = "NeomacsPasteboardOwner"]
-    struct PasteboardOwner;
-
-    // SAFETY: NSObject implements NSObjectProtocol.
-    unsafe impl NSObjectProtocol for PasteboardOwner {}
-
-    // SAFETY: pasteboard:provideDataForType: matches AppKit's
-    // NSPasteboardTypeOwner protocol; the callback reconverts the owned offer
-    // and writes the requested pasteboard type.
-    unsafe impl NSPasteboardTypeOwner for PasteboardOwner {
-        #[unsafe(method(pasteboard:provideDataForType:))]
-        fn provide_data_for_type(&self, pasteboard: &NSPasteboard, kind: &NSString) {
-            provide_pasteboard_data(self, pasteboard, kind);
-        }
-
-        /// Re-promise the declared types with the same owner after supplying
-        /// data, so the next paste asks the owner again instead of reading the
-        /// pasteboard server's cached bytes.
-        #[unsafe(method(redeclarePromises:))]
-        fn redeclare_promises(&self, _timer: &NSTimer) {
-            redeclare_pasteboard_promises(self);
-        }
-    }
-);
-
-impl PasteboardOwner {
-    fn new(
-        selection: SelectionName,
-        refresh: SelectionRefreshClient,
-        offer: Arc<SelectionOfferData>,
-        types: Vec<String>,
-        runtime: Arc<Mutex<PasteboardOwnerRuntime>>,
-    ) -> Retained<Self> {
-        let this = Self::alloc().set_ivars(PasteboardOwnerIvars {
-            selection,
-            refresh,
-            offer,
-            types,
-            runtime,
-        });
-        // SAFETY: NSObject's designated initializer after ivars are installed.
-        unsafe { msg_send![super(this), init] }
-    }
-}
-
-fn schedule_redeclare(owner: &PasteboardOwner) {
-    // SAFETY: `owner` is a live NSObject target on the AppKit main thread;
-    // the current run loop retains this one-shot timer until it fires.
-    unsafe {
-        let _timer = NSTimer::scheduledTimerWithTimeInterval_target_selector_userInfo_repeats(
-            0.0,
-            owner,
-            sel!(redeclarePromises:),
-            None,
-            false,
-        );
-    }
-}
-
-fn redeclare_pasteboard_promises(owner: &PasteboardOwner) {
-    let state = owner.ivars();
-    let mut runtime = lock_runtime(&state.runtime);
-    runtime.redeclare_scheduled = false;
-    if !runtime.live {
-        return;
-    }
-    let Ok(pasteboard) =
-        MacosPasteboardClipboard::pasteboard_for(&state.selection, SelectionOperation::Set)
-    else {
-        return;
-    };
-    if pasteboard.changeCount() != runtime.change_count {
-        runtime.live = false;
-        return;
-    }
-    let owned_types: Vec<Retained<NSString>> = state
-        .types
-        .iter()
-        .map(|name| NSString::from_str(name))
-        .collect();
-    let type_refs: Vec<&NSString> = owned_types.iter().map(|name| name.as_ref()).collect();
-    let type_array = NSArray::from_slice(&type_refs);
-    let owner_object: &AnyObject = owner;
-    // SAFETY: `type_array` contains NSString types and the owner stays
-    // retained while these promises live; same contract as `write`.
-    let _ = unsafe { pasteboard.declareTypes_owner(&type_array, Some(owner_object)) };
-    runtime.change_count = pasteboard.changeCount();
-}
-
-fn provide_pasteboard_data(owner: &PasteboardOwner, pasteboard: &NSPasteboard, kind: &NSString) {
-    let state = owner.ivars();
-    let offer = if state.offer.request_time() {
-        match state
-            .refresh
-            .refresh(&state.selection, state.offer.generation())
-        {
-            Some(refreshed) => refreshed,
-            None => return,
-        }
-    } else {
-        Arc::clone(&state.offer)
-    };
-    {
-        let runtime = lock_runtime(&state.runtime);
-        if !runtime.live || runtime.change_count != pasteboard.changeCount() {
-            return;
-        }
-    }
-    let type_name = kind.to_string();
-    let wrote = if type_name == PUBLIC_UTF8_TEXT {
-        match offer_text_payload(&offer) {
-            Some(text) => {
-                let value = NSString::from_str(&text);
-                let uti = NSString::from_str(PUBLIC_UTF8_TEXT);
-                pasteboard.setString_forType(&value, &uti)
-            }
-            None => false,
-        }
-    } else {
-        offer
-            .entries()
-            .iter()
-            .find_map(|entry| {
-                if write_type_for_target(entry.advertised().as_str()).as_deref()
-                    != Some(type_name.as_str())
-                {
-                    return None;
-                }
-                let SelectionData::Bytes(bytes) = entry.data() else {
-                    return None;
-                };
-                Some(bytes.as_slice().to_vec())
-            })
-            .is_some_and(|bytes| {
-                let uti = NSString::from_str(&type_name);
-                let data = NSData::with_bytes(&bytes);
-                pasteboard.setData_forType(Some(&data), &uti)
-            })
-    };
-    if !wrote {
-        return;
-    }
-    let should_redeclare = {
-        let mut runtime = lock_runtime(&state.runtime);
-        if !runtime.live {
-            return;
-        }
-        runtime.change_count = pasteboard.changeCount();
-        if runtime.redeclare_scheduled {
-            false
-        } else {
-            runtime.redeclare_scheduled = true;
-            true
-        }
-    };
-    if should_redeclare {
-        schedule_redeclare(owner);
-    }
-}
-
-struct PromisedOwner {
-    owner: Retained<PasteboardOwner>,
-    runtime: Arc<Mutex<PasteboardOwnerRuntime>>,
-}
-
-enum WrittenClaimSource {
-    Static {
-        change_count: isize,
-    },
-    Owner {
-        runtime: Arc<Mutex<PasteboardOwnerRuntime>>,
-    },
-}
+const CLAIM_POLL_INTERVAL: Duration = Duration::from_millis(200);
 
 struct WrittenClipboardClaim {
-    source: WrittenClaimSource,
+    change_count: isize,
     generation: neomacs_display_protocol::SelectionGeneration,
-}
-
-impl WrittenClipboardClaim {
-    fn is_current(&self, pasteboard_change_count: isize) -> bool {
-        match &self.source {
-            WrittenClaimSource::Static { change_count } => *change_count == pasteboard_change_count,
-            WrittenClaimSource::Owner { runtime } => {
-                let runtime = lock_runtime(runtime);
-                runtime.live && runtime.change_count == pasteboard_change_count
-            }
-        }
-    }
 }
 
 pub(crate) struct MacosPasteboardClipboard {
     refresh: SelectionRefreshClient,
     written: HashMap<SelectionName, WrittenClipboardClaim>,
-    owners: HashMap<SelectionName, PromisedOwner>,
 }
 
 impl MacosPasteboardClipboard {
@@ -268,10 +56,8 @@ impl MacosPasteboardClipboard {
         Ok(Self {
             refresh,
             written: HashMap::new(),
-            owners: HashMap::new(),
         })
     }
-
     fn pasteboard_for(
         selection: &SelectionName,
         operation: SelectionOperation,
@@ -312,39 +98,36 @@ impl MacosPasteboardClipboard {
     fn is_own_pasteboard(&self, selection: &SelectionName, pasteboard: &NSPasteboard) -> bool {
         self.written
             .get(selection)
-            .is_some_and(|claim| claim.is_current(pasteboard.changeCount()))
+            .is_some_and(|claim| claim.change_count == pasteboard.changeCount())
     }
 
-    /// Detect a foreign copy on a later query and report the exact claim that
-    /// was displaced with its ownership generation.
+    /// Detect a foreign copy and report the exact claim that was displaced
+    /// with its ownership generation.
     fn report_foreign_change_if_needed(
         &mut self,
         selection: &SelectionName,
         pasteboard: &NSPasteboard,
     ) {
-        let current = pasteboard.changeCount();
-        let claim_displaced = self
+        if self
             .written
             .get(selection)
-            .is_some_and(|claim| !claim.is_current(current));
-        if claim_displaced {
-            let Some(claim) = self.written.remove(selection) else {
-                return;
-            };
-            if let Some(promised) = self.owners.remove(selection) {
-                lock_runtime(&promised.runtime).live = false;
-            }
+            .is_some_and(|claim| claim.change_count != pasteboard.changeCount())
+            && let Some(claim) = self.written.remove(selection)
+        {
             self.refresh.notify_lost(selection, claim.generation);
-            return;
         }
-        if let Some(promised) = self.owners.get(selection) {
-            let stale = {
-                let runtime = lock_runtime(&promised.runtime);
-                !runtime.live || runtime.change_count != current
+    }
+
+    /// Poll every live local claim for native displacement without waiting for
+    /// a Lisp selection query.
+    fn poll_claims(&mut self) {
+        let selections: Vec<SelectionName> = self.written.keys().cloned().collect();
+        for selection in selections {
+            let Ok(pasteboard) = Self::pasteboard_for(&selection, SelectionOperation::Exists)
+            else {
+                continue;
             };
-            if stale && let Some(promised) = self.owners.remove(selection) {
-                lock_runtime(&promised.runtime).live = false;
-            }
+            self.report_foreign_change_if_needed(&selection, &pasteboard);
         }
     }
 
@@ -410,52 +193,17 @@ impl MacosPasteboardClipboard {
         let type_refs: Vec<&NSString> = owned_types.iter().map(|name| name.as_ref()).collect();
         let type_array = NSArray::from_slice(&type_refs);
 
-        let previous_owner = self.owners.remove(selection);
-        if offer.request_time() {
-            let runtime = Arc::new(Mutex::new(PasteboardOwnerRuntime {
-                live: true,
-                change_count: 0,
-                redeclare_scheduled: false,
-            }));
-            let owner = PasteboardOwner::new(
-                selection.clone(),
-                self.refresh.clone(),
-                Arc::new(offer.clone()),
-                type_names.clone(),
-                Arc::clone(&runtime),
-            );
-            let owner_object: &AnyObject = &owner;
-            // SAFETY: `type_array` contains NSString types and `owner` is
-            // retained in `self.owners` for as long as this pasteboard owner
-            // may be asked to provide data.
-            let _ = unsafe { pasteboard.declareTypes_owner(&type_array, Some(owner_object)) };
-            if let Some(previous) = previous_owner {
-                lock_runtime(&previous.runtime).live = false;
-            }
-            lock_runtime(&runtime).change_count = pasteboard.changeCount();
-            self.owners.insert(
-                selection.clone(),
-                PromisedOwner {
-                    owner,
-                    runtime: Arc::clone(&runtime),
-                },
-            );
-            self.written.insert(
-                selection.clone(),
-                WrittenClipboardClaim {
-                    source: WrittenClaimSource::Owner { runtime },
-                    generation: offer.generation(),
-                },
-            );
-            return Ok(());
-        }
-
+        self.written.remove(selection);
+        // AppKit caches promised pasteboard data per type and offers no
+        // ownership-scoped way to invalidate it; re-declaring from a timer
+        // could overwrite a newer peer copy. Request-time offers therefore
+        // publish their set-time snapshot here (like GNU nsselect's eager
+        // macOS text writes).
         // SAFETY: `type_array` contains NSString types; nil owner means the
-        // data is supplied immediately by the setters below.
-        let _ = unsafe { pasteboard.declareTypes_owner(&type_array, None) };
-        if let Some(previous) = previous_owner {
-            lock_runtime(&previous.runtime).live = false;
-        }
+        // data is supplied immediately by the setters below. The returned
+        // change count identifies this declaration and must not be re-read
+        // later, when a racing peer copy could have advanced it.
+        let declared_count = unsafe { pasteboard.declareTypes_owner(&type_array, None) };
         if let Some(text) = text {
             let value = NSString::from_str(&text);
             let uti = NSString::from_str(PUBLIC_UTF8_TEXT);
@@ -476,11 +224,10 @@ impl MacosPasteboardClipboard {
                 ));
             }
         }
-        let change_count = pasteboard.changeCount();
         self.written.insert(
             selection.clone(),
             WrittenClipboardClaim {
-                source: WrittenClaimSource::Static { change_count },
+                change_count: declared_count,
                 generation: offer.generation(),
             },
         );
@@ -612,9 +359,7 @@ impl super::ClipboardBackend for MacosPasteboardClipboard {
         self.report_foreign_change_if_needed(selection, &pasteboard);
         // AppKit has no compare-and-clear primitive; relinquishing our local
         // claim without calling clearContents avoids erasing a peer copy that
-        // raced the ownership check. Keep any promised owner alive because
-        // its types may still be promised on the pasteboard; it is released
-        // once a later displacement or replacement proves the promises gone.
+        // raced the ownership check.
         self.written.remove(selection);
         Ok(())
     }
@@ -702,5 +447,17 @@ impl super::ClipboardBackend for MacosPasteboardClipboard {
         } else {
             Ok(SelectionOwner::OtherProcess)
         }
+    }
+
+    fn poll_interval(&self) -> Option<Duration> {
+        if self.written.is_empty() {
+            None
+        } else {
+            Some(CLAIM_POLL_INTERVAL)
+        }
+    }
+
+    fn poll(&mut self) {
+        self.poll_claims();
     }
 }
