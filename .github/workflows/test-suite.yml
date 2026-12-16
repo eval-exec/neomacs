@@ -1320,11 +1320,12 @@ jobs:
       # xauth but not x11-utils, so the row died spawning xdpyinfo with
       # ENOENT. All three are named so the job does not depend on what the
       # image preinstalls; xauth is only a Recommends of xvfb.
-      - name: Install the private X server for the monitor geometry test
+      # The Wayland monitor tracker test also owns a private headless Weston.
+      - name: Install private display servers for the monitor tests
         run: |
           set -euo pipefail
-          sudo apt-get install -y --no-install-recommends xvfb xauth x11-utils
-          for program in Xvfb xauth xdpyinfo; do
+          sudo apt-get install -y --no-install-recommends xvfb xauth x11-utils weston
+          for program in Xvfb xauth xdpyinfo weston; do
             command -v "$program"
           done
       - name: Set up Rust tooling
@@ -1339,6 +1340,11 @@ jobs:
           cache: "false"
           cache-save-if: ${{ github.ref == 'refs/heads/main' }}
           install-nextest: true
+      # cursor_seam_compile_contracts drives trybuild, which resolves this
+      # workspace's locked git forks from an offline scratch project. Fetch
+      # them into CARGO_HOME before the shard starts, as the core shards do.
+      - name: Fetch locked crates for trybuild's offline builds
+        run: cargo fetch --locked
       - *download_test_runtime
       - *unpack_test_runtime
       - *download_workspace_test_archive
