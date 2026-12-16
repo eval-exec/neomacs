@@ -553,15 +553,22 @@ fn convert_single_display_event(event: &DisplayEvent) -> Option<KbInputEvent> {
             pane_key: pane_key.clone(),
             reply_tx: reply_tx.clone(),
         }),
-        DisplayEvent::SelectionLost { selection } => Some(KbInputEvent::SelectionLost {
+        DisplayEvent::SelectionLost {
+            selection,
+            generation,
+        } => Some(KbInputEvent::SelectionLost {
             selection: selection.clone(),
+            generation: *generation,
         }),
-        DisplayEvent::SelectionRefreshRequest { selection, reply } => {
-            Some(KbInputEvent::SelectionRefreshRequest {
-                selection: selection.clone(),
-                reply: reply.clone(),
-            })
-        }
+        DisplayEvent::SelectionRefreshRequest {
+            selection,
+            generation,
+            reply,
+        } => Some(KbInputEvent::SelectionRefreshRequest {
+            selection: selection.clone(),
+            generation: *generation,
+            reply: reply.clone(),
+        }),
         DisplayEvent::NativeMenuBarItemsDiscarded { generation } => {
             Some(KbInputEvent::NativeMenuBarItemsDiscarded {
                 generation: *generation,

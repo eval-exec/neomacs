@@ -345,14 +345,11 @@ impl RenderApp {
                 continue;
             };
             let ownership = live_wayland_ownership(event_loop, kind);
-            if self
-                .wayland_selections
-                .take_lost_offer(slot, ownership)
-                .is_some()
-            {
+            if let Some(offer) = self.wayland_selections.take_lost_offer(slot, ownership) {
                 self.comms
                     .send_input(crate::thread_comm::InputEvent::SelectionLost {
                         selection: selection.clone(),
+                        generation: offer.generation(),
                     });
             }
         }
@@ -651,19 +648,33 @@ impl winit::data_transfer::DataTransfer for WaylandSendData {
 }
 
 #[cfg(target_os = "linux")]
+enum OfferServeResult {
+    Data(std::sync::Arc<[u8]>),
+    TargetUnavailable,
+    RefreshFailed,
+}
+
+#[cfg(target_os = "linux")]
 impl winit::data_transfer::DataTransferSend for WaylandSendData {
     fn data_for_type(
         &self,
         requested: &dyn winit::data_transfer::TransferType,
     ) -> Option<winit::data_transfer::SendData> {
         let snapshot = self.payload.snapshot();
-        if let Some(bytes) = self.serve_offer(&snapshot, requested) {
-            return Some(winit::data_transfer::SendData::SharedBytes(bytes));
+        match self.serve_offer(&snapshot, requested) {
+            OfferServeResult::Data(bytes) => {
+                return Some(winit::data_transfer::SendData::SharedBytes(bytes));
+            }
+            OfferServeResult::RefreshFailed => return None,
+            OfferServeResult::TargetUnavailable => {}
         }
         self.retained
             .iter()
             .rev()
-            .find_map(|offer| self.serve_offer(offer, requested))
+            .find_map(|offer| match serve_offer_bytes(offer, requested) {
+                Some(bytes) if !offer.request_time() => Some(bytes),
+                _ => None,
+            })
             .map(winit::data_transfer::SendData::SharedBytes)
     }
 }
@@ -674,12 +685,16 @@ impl WaylandSendData {
         &self,
         offer: &std::sync::Arc<neomacs_display_protocol::SelectionOfferData>,
         requested: &dyn winit::data_transfer::TransferType,
-    ) -> Option<std::sync::Arc<[u8]>> {
+    ) -> OfferServeResult {
         if offer.request_time() {
-            let refreshed = self.refresh.refresh(&self.selection)?;
+            let Some(refreshed) = self.refresh.refresh(&self.selection, offer.generation()) else {
+                return OfferServeResult::RefreshFailed;
+            };
             serve_offer_bytes(&refreshed, requested)
+                .map_or(OfferServeResult::TargetUnavailable, OfferServeResult::Data)
         } else {
             serve_offer_bytes(offer, requested)
+                .map_or(OfferServeResult::TargetUnavailable, OfferServeResult::Data)
         }
     }
 }
@@ -767,6 +782,28 @@ mod tests {
     use crate::clipboard::wayland_selection::{LiveOwnership, WaylandSelectionState, WaylandSlot};
     use std::sync::Arc;
     use std::time::Duration;
+
+    #[test]
+    fn failed_dynamic_refresh_does_not_fall_back_to_retained_offer() {
+        use crate::clipboard::wayland_selection::LiveSelectionPayload;
+        let stale = Arc::new(
+            neomacs_display_protocol::SelectionOfferData::text("stale")
+                .unwrap()
+                .with_request_time(true),
+        );
+        let old = Arc::new(neomacs_display_protocol::SelectionOfferData::text("old").unwrap());
+        let payload = LiveSelectionPayload::new_with_retained(stale, vec![old]);
+        let send = build_wayland_send_data(
+            payload,
+            ClipboardSelection::Clipboard,
+            crate::clipboard::SelectionRefreshClient::default(),
+        );
+        assert!(
+            send.data_for_type(&winit::data_transfer::TypeHint::Plaintext)
+                .is_none(),
+            "a failed refresh must decline instead of serving a retained snapshot"
+        );
+    }
 
     #[test]
     fn retained_offer_serves_previous_source_types_after_rejected_replacement() {

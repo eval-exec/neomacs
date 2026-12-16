@@ -52,6 +52,12 @@ fn timed_out() -> SelectionError {
     }
 }
 
+/// A SelectionClear with an older last-change time belongs to a superseded
+/// claim (GNU xselect.c:1340-1344 ignores it).
+fn selection_clear_is_stale(owned_timestamp: u32, event_time: u32) -> bool {
+    event_time != 0 && owned_timestamp > event_time
+}
+
 struct CoreAtoms {
     targets: Atom,
     timestamp: Atom,
@@ -61,6 +67,7 @@ struct CoreAtoms {
     integer: Atom,
     null: Atom,
     property: Atom,
+    time_probe: Atom,
 }
 
 struct AtomTable {
@@ -83,6 +90,7 @@ impl AtomTable {
                 integer: 0,
                 null: 0,
                 property: 0,
+                time_probe: 0,
             },
         };
         let targets = table.intern(conn, "TARGETS")?;
@@ -93,6 +101,7 @@ impl AtomTable {
         let integer = table.intern(conn, "INTEGER")?;
         let null = table.intern(conn, "NULL")?;
         let property = table.intern(conn, SELECTION_DATA_PROPERTY)?;
+        let time_probe = table.intern(conn, "_NEOMACS_SERVER_TIME")?;
         table.core = CoreAtoms {
             targets,
             timestamp,
@@ -102,6 +111,7 @@ impl AtomTable {
             integer,
             null,
             property,
+            time_probe,
         };
         Ok(table)
     }
@@ -170,6 +180,7 @@ struct PendingIncrSend {
 
 struct X11Clipboard {
     conn: RustConnection,
+    root: Window,
     window: Window,
     atoms: AtomTable,
     owned: HashMap<SelectionName, OwnedSelection>,
@@ -179,6 +190,7 @@ struct X11Clipboard {
     property_events: VecDeque<(Window, Atom, Property)>,
     outgoing_transfers: Vec<PendingIncrSend>,
     max_request_bytes: usize,
+    time_probe_value: u32,
 }
 
 impl X11Clipboard {
@@ -212,6 +224,7 @@ impl X11Clipboard {
         let max_request_bytes = usize::from(conn.setup().maximum_request_length).saturating_mul(4);
         Ok(Self {
             conn,
+            root,
             window,
             atoms,
             owned: HashMap::new(),
@@ -221,6 +234,7 @@ impl X11Clipboard {
             property_events: VecDeque::new(),
             outgoing_transfers: Vec::new(),
             max_request_bytes: max_request_bytes.max(4096),
+            time_probe_value: 0,
         })
     }
 
@@ -265,9 +279,9 @@ impl X11Clipboard {
             Event::SelectionClear(event) => self.handle_selection_clear(event),
             Event::SelectionRequest(event) => self.handle_selection_request(event),
             Event::SelectionNotify(event) => {
-                if event.requestor == self.window {
-                    self.pending_notifies.push_back(event);
-                }
+                // Each foreign read uses a unique requestor window, so a late
+                // reply for a timed-out read cannot match a later retry.
+                self.pending_notifies.push_back(event);
             }
             Event::PropertyNotify(event) => {
                 self.property_events
@@ -287,11 +301,90 @@ impl X11Clipboard {
         let Some(selection) = self.selection_atoms.get(&event.selection).cloned() else {
             return;
         };
-        let owned = self.owned.remove(&selection);
-        if owned.is_some() {
-            self.selection_atoms.remove(&event.selection);
-            self.refresh.notify_lost(&selection);
+        let Some(owned) = self.owned.get(&selection) else {
+            return;
+        };
+        // A clear generated before we reasserted ownership carries an older
+        // last-change time; GNU xselect.c:1340-1344 ignores it the same way.
+        if selection_clear_is_stale(owned.timestamp, event.time) {
+            return;
         }
+        let Some(owned) = self.owned.remove(&selection) else {
+            return;
+        };
+        self.selection_atoms.remove(&event.selection);
+        self.refresh
+            .notify_lost(&selection, owned.offer.generation());
+    }
+
+    /// Ask the X server for a current timestamp by observing the time of a
+    /// PropertyNotify caused by a harmless property write on our own window.
+    fn server_time(&mut self, operation: SelectionOperation) -> Result<u32, SelectionError> {
+        self.time_probe_value = self.time_probe_value.wrapping_add(1);
+        let value = self.time_probe_value.to_ne_bytes();
+        self.conn
+            .change_property(
+                PropMode::REPLACE,
+                self.window,
+                self.atoms.core.time_probe,
+                AtomEnum::INTEGER,
+                32,
+                1,
+                &value,
+            )
+            .map_err(|err| transport(operation, err))?;
+        self.conn.flush().map_err(|err| transport(operation, err))?;
+        let deadline = Instant::now() + Duration::from_secs(1);
+        loop {
+            while let Some(event) = self
+                .conn
+                .poll_for_event()
+                .map_err(|err| transport(operation, err))?
+            {
+                if let Event::PropertyNotify(property) = &event
+                    && property.window == self.window
+                    && property.atom == self.atoms.core.time_probe
+                    && property.state == Property::NEW_VALUE
+                {
+                    return Ok(property.time);
+                }
+                self.dispatch_event(event);
+            }
+            if Instant::now() >= deadline {
+                return Err(transport(
+                    operation,
+                    "timed out waiting for the X11 server timestamp",
+                ));
+            }
+            self.poll_x11_until(deadline, "waiting for the X11 server timestamp")
+                .map_err(|err| transport(operation, err))?;
+        }
+    }
+
+    fn create_requestor_window(
+        &self,
+        operation: SelectionOperation,
+    ) -> Result<Window, SelectionError> {
+        let window = self
+            .conn
+            .generate_id()
+            .map_err(|err| transport(operation, err))?;
+        self.conn
+            .create_window(
+                0,
+                window,
+                self.root,
+                0,
+                0,
+                1,
+                1,
+                0,
+                WindowClass::INPUT_ONLY,
+                0,
+                &CreateWindowAux::new().event_mask(EventMask::PROPERTY_CHANGE),
+            )
+            .map_err(|err| transport(operation, err))?;
+        Ok(window)
     }
 
     fn set(
@@ -301,8 +394,9 @@ impl X11Clipboard {
     ) -> Result<(), SelectionError> {
         self.poll_events();
         let selection_atom = self.atom_for_selection(selection)?;
+        let timestamp = self.server_time(SelectionOperation::Set)?;
         self.conn
-            .set_selection_owner(self.window, selection_atom, x11rb::CURRENT_TIME)
+            .set_selection_owner(self.window, selection_atom, timestamp)
             .map_err(|err| transport(SelectionOperation::Set, err))?;
         self.conn
             .flush()
@@ -310,24 +404,22 @@ impl X11Clipboard {
         self.conn
             .sync()
             .map_err(|err| transport(SelectionOperation::Set, err))?;
-        self.owned.insert(
-            selection.clone(),
-            OwnedSelection {
-                offer,
-                timestamp: 0,
-            },
-        );
+        self.owned
+            .insert(selection.clone(), OwnedSelection { offer, timestamp });
         Ok(())
     }
 
     fn clear(&mut self, selection: &SelectionName) -> Result<(), SelectionError> {
         self.poll_events();
-        if self.owned.remove(selection).is_none() {
+        let Some(owned) = self.owned.get(selection).cloned() else {
             return Ok(());
-        }
+        };
         let selection_atom = self.atom_for_selection(selection)?;
+        // XSetSelectionOwner ignores a time older than the current
+        // last-change time, so a peer claim that raced this release is not
+        // cleared (ICCCM timestamp release).
         self.conn
-            .set_selection_owner(x11rb::NONE, selection_atom, x11rb::CURRENT_TIME)
+            .set_selection_owner(x11rb::NONE, selection_atom, owned.timestamp)
             .map_err(|err| transport(SelectionOperation::Clear, err))?;
         self.conn
             .flush()
@@ -335,6 +427,20 @@ impl X11Clipboard {
         self.conn
             .sync()
             .map_err(|err| transport(SelectionOperation::Clear, err))?;
+        let owner = self
+            .conn
+            .get_selection_owner(selection_atom)
+            .map_err(|err| transport(SelectionOperation::Clear, err))?
+            .reply()
+            .map_err(|err| transport(SelectionOperation::Clear, err))?
+            .owner;
+        if owner == self.window {
+            return Err(transport(
+                SelectionOperation::Clear,
+                "X11 selection release was ignored by the server",
+            ));
+        }
+        self.owned.remove(selection);
         self.selection_atoms.remove(&selection_atom);
         Ok(())
     }
@@ -394,7 +500,7 @@ impl X11Clipboard {
         if let Some(owned) = self.owned.get(selection).cloned() {
             let offer =
                 if owned.offer.request_time() && !matches!(request, SelectionRequest::Timestamp) {
-                    match self.refresh.refresh(selection) {
+                    match self.refresh.refresh(selection, owned.offer.generation()) {
                         Some(refreshed) => refreshed,
                         None => {
                             return Ok(SelectionReply::Absent(SelectionAbsence::NoSelection));
@@ -425,12 +531,33 @@ impl X11Clipboard {
             SelectionRequest::Timestamp => (self.atoms.core.timestamp, false),
             SelectionRequest::Target(target) => (self.intern(target.as_str())?, false),
         };
+        let requestor = self.create_requestor_window(SelectionOperation::Get)?;
+        let result = self.get_foreign(requestor, selection_atom, target_atom, request, is_targets);
+        let _ = self
+            .conn
+            .delete_property(requestor, self.atoms.core.property);
+        let _ = self.conn.destroy_window(requestor);
+        let _ = self.conn.flush();
+        self.pending_notifies
+            .retain(|notify| notify.requestor != requestor);
+        self.property_events
+            .retain(|(window, _, _)| *window != requestor);
+        result
+    }
+
+    fn get_foreign(
+        &mut self,
+        requestor: Window,
+        selection_atom: Atom,
+        target_atom: Atom,
+        request: &SelectionRequest,
+        is_targets: bool,
+    ) -> Result<SelectionReply, SelectionError> {
         let property = self.atoms.core.property;
-        let _ = self.conn.delete_property(self.window, property);
-        self.pending_notifies.clear();
+        let _ = self.conn.delete_property(requestor, property);
         self.conn
             .convert_selection(
-                self.window,
+                requestor,
                 selection_atom,
                 target_atom,
                 property,
@@ -441,7 +568,8 @@ impl X11Clipboard {
             .flush()
             .map_err(|err| transport(SelectionOperation::Get, err))?;
         let deadline = Instant::now() + X11_SELECTION_TIMEOUT;
-        let notify = self.wait_for_selection_notify(selection_atom, target_atom, deadline)?;
+        let notify =
+            self.wait_for_selection_notify(requestor, selection_atom, target_atom, deadline)?;
         let Some(notify) = notify else {
             return Err(timed_out());
         };
@@ -460,7 +588,7 @@ impl X11Clipboard {
             }));
         }
 
-        let fetched = self.receive_property(notify.property, deadline)?;
+        let fetched = self.receive_property(requestor, notify.property, deadline)?;
         let Some(fetched) = fetched else {
             return Ok(SelectionReply::Absent(SelectionAbsence::TargetUnavailable));
         };
@@ -469,6 +597,7 @@ impl X11Clipboard {
 
     fn wait_for_selection_notify(
         &mut self,
+        requestor: Window,
         selection: Atom,
         target: Atom,
         deadline: Instant,
@@ -476,7 +605,7 @@ impl X11Clipboard {
         loop {
             self.poll_events();
             while let Some(notify) = self.pending_notifies.pop_front() {
-                if notify.requestor == self.window
+                if notify.requestor == requestor
                     && notify.selection == selection
                     && notify.target == target
                 {
@@ -511,25 +640,26 @@ impl X11Clipboard {
 
     fn receive_property(
         &mut self,
+        window: Window,
         property: Atom,
         deadline: Instant,
     ) -> Result<Option<FetchedProperty>, SelectionError> {
-        let Some(first) = self.read_property_once(property)? else {
+        let Some(first) = self.read_property_once(window, property)? else {
             return Ok(None);
         };
         if first.type_atom != self.atoms.core.incr {
-            let _ = self.conn.delete_property(self.window, property);
+            let _ = self.conn.delete_property(window, property);
             let _ = self.conn.flush();
             return Ok(Some(first));
         }
         // Acknowledge the INCR sentinel; the owner now writes the first chunk.
         self.conn
-            .delete_property(self.window, property)
+            .delete_property(window, property)
             .map_err(|err| transport(SelectionOperation::Get, err))?;
         self.conn
             .flush()
             .map_err(|err| transport(SelectionOperation::Get, err))?;
-        self.remove_property_events(self.window, property);
+        self.remove_property_events(window, property);
         let mut bytes = Vec::new();
         let mut type_atom = None;
         let mut format = None;
@@ -537,16 +667,16 @@ impl X11Clipboard {
             if Instant::now() >= deadline {
                 return Err(timed_out());
             }
-            self.wait_for_property_new_value(property, deadline)?;
-            let Some(chunk) = self.read_property_once(property)? else {
+            self.wait_for_property_new_value(window, property, deadline)?;
+            let Some(chunk) = self.read_property_once(window, property)? else {
                 return Err(transport(
                     SelectionOperation::Get,
                     "X11 INCR chunk property disappeared",
                 ));
             };
-            let _ = self.conn.delete_property(self.window, property);
+            let _ = self.conn.delete_property(window, property);
             let _ = self.conn.flush();
-            self.remove_property_events(self.window, property);
+            self.remove_property_events(window, property);
             type_atom.get_or_insert(chunk.type_atom);
             format.get_or_insert(chunk.format);
             if chunk.bytes.is_empty() {
@@ -573,17 +703,20 @@ impl X11Clipboard {
 
     fn wait_for_property_new_value(
         &mut self,
+        window: Window,
         property: Atom,
         deadline: Instant,
     ) -> Result<(), SelectionError> {
         loop {
             self.poll_events();
-            if let Some(index) = self
-                .property_events
-                .iter()
-                .position(|(window, atom, state)| {
-                    *window == self.window && *atom == property && *state == Property::NEW_VALUE
-                })
+            if let Some(index) =
+                self.property_events
+                    .iter()
+                    .position(|(event_window, atom, state)| {
+                        *event_window == window
+                            && *atom == property
+                            && *state == Property::NEW_VALUE
+                    })
             {
                 self.property_events.remove(index);
                 return Ok(());
@@ -597,6 +730,7 @@ impl X11Clipboard {
 
     fn read_property_once(
         &mut self,
+        window: Window,
         property: Atom,
     ) -> Result<Option<FetchedProperty>, SelectionError> {
         let mut offset_units: u32 = 0;
@@ -608,7 +742,7 @@ impl X11Clipboard {
                 .conn
                 .get_property(
                     false,
-                    self.window,
+                    window,
                     property,
                     AtomEnum::ANY,
                     offset_units,
@@ -759,7 +893,7 @@ impl X11Clipboard {
         };
         let offer = if owned.offer.request_time() && !matches!(request, SelectionRequest::Timestamp)
         {
-            match self.refresh.refresh(&selection) {
+            match self.refresh.refresh(&selection, owned.offer.generation()) {
                 Some(refreshed) => refreshed,
                 None => {
                     self.decline_selection_request(&event);
@@ -1708,6 +1842,16 @@ mod tests {
         assert!(targets.contains(&"UTF8_STRING".to_owned()), "{targets:?}");
         assert!(targets.contains(&"image/png".to_owned()), "{targets:?}");
 
+        let (type_name, format, timestamp_bytes) =
+            peer.fetch("CLIPBOARD", "TIMESTAMP").unwrap().unwrap();
+        assert_eq!((type_name.as_str(), format), ("INTEGER", 32));
+        let timestamp = u32::from_ne_bytes(
+            timestamp_bytes
+                .try_into()
+                .expect("TIMESTAMP property is one 32-bit value"),
+        );
+        assert_ne!(timestamp, 0, "TIMESTAMP must carry the server claim time");
+
         let (type_name, format, bytes) = peer.fetch("CLIPBOARD", "UTF8_STRING").unwrap().unwrap();
         assert_eq!((type_name.as_str(), format), ("UTF8_STRING", 8));
         assert_eq!(bytes, "héllo".as_bytes());
@@ -1721,7 +1865,7 @@ mod tests {
             .recv_timeout(Duration::from_secs(3))
             .expect("selection lost event");
         match lost {
-            DisplayInputEvent::SelectionLost { selection } => {
+            DisplayInputEvent::SelectionLost { selection, .. } => {
                 assert!(selection.is_clipboard());
             }
             other => panic!("expected SelectionLost, got {other:?}"),
@@ -1778,7 +1922,9 @@ mod tests {
                 let remaining = deadline.saturating_duration_since(Instant::now());
                 assert!(!remaining.is_zero(), "no refresh request arrived");
                 match input_rx.recv_timeout(remaining) {
-                    Ok(DisplayInputEvent::SelectionRefreshRequest { selection, reply }) => {
+                    Ok(DisplayInputEvent::SelectionRefreshRequest {
+                        selection, reply, ..
+                    }) => {
                         assert!(selection.is_clipboard());
                         let refreshed = SelectionOfferData::new(vec![text_entry("after")])
                             .unwrap()
@@ -1795,6 +1941,14 @@ mod tests {
         assert_eq!((type_name.as_str(), format), ("UTF8_STRING", 8));
         assert_eq!(bytes, b"after");
         responder.join().unwrap();
+    }
+
+    #[test]
+    fn stale_selection_clear_times_are_ignored() {
+        assert!(selection_clear_is_stale(20, 19));
+        assert!(!selection_clear_is_stale(20, 20));
+        assert!(!selection_clear_is_stale(20, 21));
+        assert!(!selection_clear_is_stale(20, 0));
     }
 
     #[test]

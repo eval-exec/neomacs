@@ -7972,6 +7972,63 @@ fn neomacs_selection_primitives_round_trip_text_and_binary_targets() {
 }
 
 #[test]
+fn neo_selection_generation_rejects_stale_loss_and_refresh() {
+    let mut eval = create_bootstrap_evaluator_cached_with_features(&["neomacs"])
+        .expect("cached bootstrap evaluator");
+
+    let rendered = eval
+        .eval_str(
+            r#"
+        (progn
+          (require 'cl-lib)
+          (load "term/neo-win.el" nil t)
+          (let* ((window-system 'neo)
+                 (system-type 'gnu/linux)
+                 (selection-coding-system nil)
+                 (captured nil)
+                 (lost nil)
+                 (hook (lambda (selection) (push selection lost))))
+            (cl-letf (((symbol-function 'neomacs-selection-set)
+                       (lambda (_selection offer &optional _request-time)
+                         (setq captured offer)
+                         nil)))
+              (let ((neo--selection-generation-counter 0)
+                    (neo--local-selection-alist nil))
+                (add-hook 'x-lost-selection-functions hook)
+                (unwind-protect
+                    (progn
+                      (gui-backend-set-selection 'CLIPBOARD "one")
+                      (let* ((entry (assq 'CLIPBOARD neo--local-selection-alist))
+                             (generation (nth 4 entry))
+                             (stale-generation (1+ generation)))
+                        (neo--handle-lost-selection 'CLIPBOARD stale-generation)
+                        (let ((after-stale
+                               (and (assq 'CLIPBOARD neo--local-selection-alist) t))
+                              (bad-refresh
+                               (neo--selection-refresh-offer 'CLIPBOARD stale-generation))
+                              (good-refresh
+                               (neo--selection-refresh-offer 'CLIPBOARD generation))
+                              (captured-generation
+                               (cdr (assq '_NEOMACS_OWNERSHIP_GENERATION captured))))
+                          (neo--handle-lost-selection 'CLIPBOARD generation)
+                          (list
+                           (and (integerp generation) (> generation 0))
+                           after-stale
+                           (null bad-refresh)
+                           (and good-refresh (assq 'UTF8_STRING good-refresh) t)
+                           (eql captured-generation generation)
+                           (null (assq 'CLIPBOARD neo--local-selection-alist))
+                           (equal (nreverse lost) '(CLIPBOARD))))))
+                  (remove-hook 'x-lost-selection-functions hook))))))
+        "#,
+        )
+        .map(|value| print_value_with_eval(&eval, &value))
+        .unwrap_or_else(|err| format!("{err:?}"));
+
+    assert_eq!(rendered, "(t t t t t t t)");
+}
+
+#[test]
 fn neo_selection_dynamic_values_refresh_and_lost_selection_runs_hook() {
     let mut eval = create_bootstrap_evaluator_cached_with_features(&["neomacs"])
         .expect("cached bootstrap evaluator");

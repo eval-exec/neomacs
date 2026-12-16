@@ -474,9 +474,19 @@ Also suppresses the Emacs-side blink timer since the render thread handles it."
 (require 'select nil t)
 
 (defvar neo--local-selection-alist nil
-  "Alist of `(SELECTION VALUE TIMESTAMP FRAME)' for selections we own.
+  "Alist of `(SELECTION VALUE TIMESTAMP FRAME GENERATION)' for selections we own.
 `VALUE' is the Lisp object stored by `gui-backend-set-selection', preserved
-verbatim so own-selection reads keep `eq' identity and text properties.")
+verbatim so own-selection reads keep `eq' identity and text properties.
+GENERATION is the monotonic ownership id echoed back by native selection
+loss/refresh events so stale events cannot clear a newer value.")
+
+(defvar neo--selection-generation-counter 0
+  "Monotonic generation assigned to each locally stored selection value.")
+
+(defun neo--next-selection-generation ()
+  "Return a fresh monotonic selection ownership generation."
+  (setq neo--selection-generation-counter
+        (1+ neo--selection-generation-counter)))
 
 (declare-function w32--set-selection "w32-win.el" (type value))
 (declare-function w32--get-selection "w32-win.el" (&optional type data-type))
@@ -600,25 +610,40 @@ overlays, buffers, and vectors containing one stay live."
       dynamic))
    (t t)))
 
-(defun neo--selection-refresh-offer (selection)
+(defun neo--selection-refresh-offer (selection &optional generation)
   "Reconvert SELECTION's local value now for an external selection request.
-Return nil when this process no longer owns SELECTION or conversion fails."
-  (let ((selection (or selection 'PRIMARY))
-        (entry (assq (or selection 'PRIMARY) neo--local-selection-alist)))
-    (when entry
+When GENERATION is non-nil, only answer when the local value still has that
+ownership generation.  Return nil when this process no longer owns SELECTION
+or conversion fails."
+  (let* ((selection (or selection 'PRIMARY))
+         (entry (assq selection neo--local-selection-alist))
+         (current-generation (and entry (nth 4 entry))))
+    (when (and entry
+               (or (null generation)
+                   (eql current-generation generation)))
       (condition-case nil
-          (neo--selection-offer selection (nth 1 entry))
+          (let ((offer (neo--selection-offer selection (nth 1 entry))))
+            (if current-generation
+                (cons (cons '_NEOMACS_OWNERSHIP_GENERATION current-generation)
+                      offer)
+              offer))
         (error nil)))))
 
-(defun neo--handle-lost-selection (selection)
+(defun neo--handle-lost-selection (selection &optional generation)
   "Handle losing ownership of SELECTION from the native display backend.
-Clear the local selection cache before running `x-lost-selection-functions'
-with SELECTION, mirroring GNU's selection-clear path."
-  (let ((selection (or selection 'PRIMARY)))
-    (setq neo--local-selection-alist
-          (assq-delete-all selection neo--local-selection-alist))
-    (when (boundp 'x-lost-selection-functions)
-      (run-hook-with-args 'x-lost-selection-functions selection))))
+Ignore a stale loss event whose GENERATION does not match the current local
+selection.  Otherwise clear the local selection cache before running
+`x-lost-selection-functions' with SELECTION, mirroring GNU's selection-clear
+path."
+  (let* ((selection (or selection 'PRIMARY))
+         (entry (assq selection neo--local-selection-alist)))
+    (when (or (null generation)
+              (null entry)
+              (eql (nth 4 entry) generation))
+      (setq neo--local-selection-alist
+            (assq-delete-all selection neo--local-selection-alist))
+      (when (boundp 'x-lost-selection-functions)
+        (run-hook-with-args 'x-lost-selection-functions selection)))))
 
 (defun neo--selection-offer (selection value)
   "Build the renderer target snapshot for SELECTION with VALUE.
@@ -669,18 +694,21 @@ SELECTION is a symbol like `CLIPBOARD', `PRIMARY', or a named selection."
   (if (and (eq system-type 'windows-nt)
            (fboundp 'w32-set-clipboard-data))
       (w32--set-selection selection value)
-    (let ((selection (or selection 'PRIMARY)))
+    (let* ((selection (or selection 'PRIMARY))
+           (generation (and value (neo--next-selection-generation))))
       (setq neo--local-selection-alist
             (assq-delete-all selection neo--local-selection-alist))
       (if value
           (progn
             (push (list selection value (time-convert nil 'integer)
-                        (ignore-errors (selected-frame)))
+                        (ignore-errors (selected-frame))
+                        generation)
                   neo--local-selection-alist)
             (when (fboundp 'neomacs-selection-set)
               (neomacs-selection-set
                selection
-               (neo--selection-offer selection value)
+               (cons (cons '_NEOMACS_OWNERSHIP_GENERATION generation)
+                     (neo--selection-offer selection value))
                (neo--dynamic-selection-value-p value))))
         (when (fboundp 'neomacs-selection-set)
           (neomacs-selection-set selection nil))))))

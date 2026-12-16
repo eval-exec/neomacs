@@ -6,9 +6,11 @@
 //! map onto modern pasteboard UTIs (`public.png`, `public.rtf`, ...); unknown
 //! MIME targets use their own spelling, which AppKit accepts as a pasteboard
 //! type. Text is written as `public.utf8-plain-text` from the producer's
-//! decoded text.
+//! decoded text. Static offers write their snapshot immediately; offers flagged
+//! for request-time conversion declare an `NSPasteboardTypeOwner` that asks
+//! Lisp for the current value when AppKit requests the data.
 
-use super::transport_error;
+use super::{SelectionRefreshClient, transport_error};
 use crate::thread_comm::ClipboardSelection;
 use neomacs_display_protocol::{
     KnownTarget, SelectionAbsence, SelectionBytes, SelectionCapability, SelectionData,
@@ -16,9 +18,12 @@ use neomacs_display_protocol::{
     SelectionOwner, SelectionReply, SelectionRequest, SelectionTarget, SelectionValue, TargetList,
 };
 use objc2::rc::Retained;
-use objc2_app_kit::NSPasteboard;
-use objc2_foundation::{NSArray, NSData, NSString};
+use objc2::runtime::AnyObject;
+use objc2::{AnyThread, ClassType, DefinedClass, define_class, msg_send};
+use objc2_app_kit::{NSPasteboard, NSPasteboardTypeOwner};
+use objc2_foundation::{NSArray, NSData, NSObject, NSObjectProtocol, NSString};
 use std::collections::HashMap;
+use std::sync::Arc;
 
 const PUBLIC_UTF8_TEXT: &str = "public.utf8-plain-text";
 const PUBLIC_UTF16_TEXT: &str = "public.utf16-plain-text";
@@ -33,20 +38,119 @@ const PUBLIC_RTFD: &str = "com.apple.flat-rtfd";
 const PUBLIC_PDF: &str = "com.adobe.pdf";
 const MULTIPLE_TEXT: &str = "public.multiple-text-selection";
 
+struct PasteboardOwnerIvars {
+    selection: SelectionName,
+    refresh: SelectionRefreshClient,
+    offer: Arc<SelectionOfferData>,
+}
+
+define_class!(
+    // SAFETY: NSObject is the required superclass for an NSPasteboardTypeOwner;
+    // ivars hold only Send + Sync Rust state and no Lisp values.
+    #[unsafe(super(NSObject))]
+    #[ivars = PasteboardOwnerIvars]
+    #[name = "NeomacsPasteboardOwner"]
+    struct PasteboardOwner;
+
+    // SAFETY: NSObject implements NSObjectProtocol.
+    unsafe impl NSObjectProtocol for PasteboardOwner {}
+
+    // SAFETY: pasteboard:provideDataForType: matches AppKit's
+    // NSPasteboardTypeOwner protocol; the callback reconverts the owned offer
+    // and writes the requested pasteboard type.
+    unsafe impl NSPasteboardTypeOwner for PasteboardOwner {
+        #[unsafe(method(pasteboard:provideDataForType:))]
+        fn provide_data_for_type(&self, pasteboard: &NSPasteboard, kind: &NSString) {
+            provide_pasteboard_data(self.ivars(), pasteboard, kind);
+        }
+    }
+);
+
+impl PasteboardOwner {
+    fn new(
+        selection: SelectionName,
+        refresh: SelectionRefreshClient,
+        offer: Arc<SelectionOfferData>,
+    ) -> Retained<Self> {
+        let this = Self::alloc().set_ivars(PasteboardOwnerIvars {
+            selection,
+            refresh,
+            offer,
+        });
+        // SAFETY: NSObject's designated initializer after ivars are installed.
+        unsafe { msg_send![super(this), init] }
+    }
+}
+
+fn provide_pasteboard_data(
+    state: &PasteboardOwnerIvars,
+    pasteboard: &NSPasteboard,
+    kind: &NSString,
+) {
+    let offer = if state.offer.request_time() {
+        match state
+            .refresh
+            .refresh(&state.selection, state.offer.generation())
+        {
+            Some(refreshed) => refreshed,
+            None => return,
+        }
+    } else {
+        Arc::clone(&state.offer)
+    };
+    let type_name = kind.to_string();
+    if type_name == PUBLIC_UTF8_TEXT {
+        if let Some(text) = offer_text_payload(&offer) {
+            let value = NSString::from_str(&text);
+            let uti = NSString::from_str(PUBLIC_UTF8_TEXT);
+            let _ = pasteboard.setString_forType(&value, &uti);
+        }
+        return;
+    }
+    let Some(bytes) = offer.entries().iter().find_map(|entry| {
+        if write_type_for_target(entry.advertised().as_str()).as_deref() != Some(type_name.as_str())
+        {
+            return None;
+        }
+        let SelectionData::Bytes(bytes) = entry.data() else {
+            return None;
+        };
+        Some(bytes.as_slice().to_vec())
+    }) else {
+        return;
+    };
+    let uti = NSString::from_str(&type_name);
+    let data = NSData::with_bytes(&bytes);
+    let _ = pasteboard.setData_forType(Some(&data), &uti);
+}
+
 pub(crate) struct MacosPasteboardClipboard {
+    refresh: SelectionRefreshClient,
     written: HashMap<SelectionName, isize>,
+    owners: HashMap<SelectionName, Retained<PasteboardOwner>>,
 }
 
 impl MacosPasteboardClipboard {
-    pub(crate) fn new() -> Result<Self, String> {
+    pub(crate) fn new(refresh: SelectionRefreshClient) -> Result<Self, String> {
         Ok(Self {
+            refresh,
             written: HashMap::new(),
+            owners: HashMap::new(),
         })
     }
 
-    fn pasteboard_for(selection: &SelectionName) -> Retained<NSPasteboard> {
+    fn pasteboard_for(
+        selection: &SelectionName,
+        operation: SelectionOperation,
+    ) -> Result<Retained<NSPasteboard>, SelectionError> {
         if selection.is_clipboard() {
-            return NSPasteboard::generalPasteboard();
+            // SAFETY: generalPasteboard may return NULL under launchd/daemon
+            // sessions; decoding it as Option avoids objc2's non-null panic.
+            let pasteboard: Option<Retained<NSPasteboard>> =
+                unsafe { msg_send![NSPasteboard::class(), generalPasteboard] };
+            return pasteboard.ok_or_else(|| {
+                transport_error(operation, "NSPasteboard general pasteboard is unavailable")
+            });
         }
         let name = if selection.is_primary() {
             "Selection"
@@ -55,7 +159,14 @@ impl MacosPasteboardClipboard {
         } else {
             selection.symbol_name()
         };
-        NSPasteboard::pasteboardWithName(&NSString::from_str(name))
+        let name = NSString::from_str(name);
+        // SAFETY: pasteboardWithName: returns a named pasteboard or nil when
+        // AppKit rejects the name; decode nil as an error instead of panicking.
+        let pasteboard: Option<Retained<NSPasteboard>> =
+            unsafe { msg_send![NSPasteboard::class(), pasteboardWithName: &*name] };
+        pasteboard.ok_or_else(|| {
+            transport_error(operation, "NSPasteboard named pasteboard is unavailable")
+        })
     }
 
     fn available_types(pasteboard: &NSPasteboard) -> Vec<String> {
@@ -88,8 +199,8 @@ impl MacosPasteboardClipboard {
         selection: &SelectionName,
         offer: &SelectionOfferData,
     ) -> Result<(), SelectionError> {
-        let pasteboard = Self::pasteboard_for(selection);
-        let mut text = offer.text_payload();
+        let pasteboard = Self::pasteboard_for(selection, SelectionOperation::Set)?;
+        let text = offer_text_payload(offer);
         let mut binary: Vec<(String, Vec<u8>)> = Vec::new();
         for entry in offer.entries() {
             let target = entry.advertised().as_str();
@@ -110,24 +221,6 @@ impl MacosPasteboardClipboard {
             return Err(SelectionError::Unsupported(
                 SelectionCapability::BinaryTargets,
             ));
-        }
-        if text.is_some()
-            && !offer.entries().iter().any(|entry| {
-                matches!(
-                    entry.advertised().known(),
-                    Some(
-                        KnownTarget::String
-                            | KnownTarget::Utf8String
-                            | KnownTarget::Text
-                            | KnownTarget::TextPlain
-                            | KnownTarget::TextPlainUtf8
-                    )
-                )
-            })
-        {
-            // Keep producer text only when the offer actually advertises a
-            // text target; a binary-only offer must not silently become text.
-            text = None;
         }
 
         let mut type_names = Vec::new();
@@ -150,13 +243,27 @@ impl MacosPasteboardClipboard {
             .collect();
         let type_refs: Vec<&NSString> = owned_types.iter().map(|name| name.as_ref()).collect();
         let type_array = NSArray::from_slice(&type_refs);
-        // SAFETY: `NSPasteboard` accepts a nil owner for data-provided types;
-        // every type in `type_array` is an NSString and every value is stored
-        // immediately below before the object is returned.
-        unsafe {
-            pasteboard.declareTypes_owner(&type_array, None);
+
+        if offer.request_time() {
+            let owner = PasteboardOwner::new(
+                selection.clone(),
+                self.refresh.clone(),
+                Arc::new(offer.clone()),
+            );
+            let owner_object: &AnyObject = &owner;
+            // SAFETY: `type_array` contains NSString types and `owner` is
+            // retained in `self.owners` for as long as this pasteboard owner
+            // may be asked to provide data.
+            let declared_count =
+                unsafe { pasteboard.declareTypes_owner(&type_array, Some(owner_object)) };
+            self.owners.insert(selection.clone(), owner);
+            self.written.insert(selection.clone(), declared_count);
+            return Ok(());
         }
 
+        // SAFETY: `type_array` contains NSString types; nil owner means the
+        // data is supplied immediately by the setters below.
+        let declared_count = unsafe { pasteboard.declareTypes_owner(&type_array, None) };
         if let Some(text) = text {
             let value = NSString::from_str(&text);
             let uti = NSString::from_str(PUBLIC_UTF8_TEXT);
@@ -177,8 +284,8 @@ impl MacosPasteboardClipboard {
                 ));
             }
         }
-        self.written
-            .insert(selection.clone(), pasteboard.changeCount());
+        self.owners.remove(selection);
+        self.written.insert(selection.clone(), declared_count);
         Ok(())
     }
 }
@@ -194,6 +301,26 @@ fn is_text_target(target: &str) -> bool {
             | "text/plain"
             | "text/plain;charset=utf-8"
     )
+}
+
+fn offer_text_payload(offer: &SelectionOfferData) -> Option<String> {
+    let text = offer.text_payload()?;
+    if offer.entries().iter().any(|entry| {
+        matches!(
+            entry.advertised().known(),
+            Some(
+                KnownTarget::String
+                    | KnownTarget::Utf8String
+                    | KnownTarget::Text
+                    | KnownTarget::TextPlain
+                    | KnownTarget::TextPlainUtf8
+            )
+        )
+    }) {
+        Some(text)
+    } else {
+        None
+    }
 }
 
 fn candidate_types(target: &str) -> Vec<String> {
@@ -275,11 +402,12 @@ impl super::ClipboardBackend for MacosPasteboardClipboard {
     }
 
     fn clear(&mut self, selection: &ClipboardSelection) -> Result<(), SelectionError> {
-        let pasteboard = Self::pasteboard_for(selection);
+        let pasteboard = Self::pasteboard_for(selection, SelectionOperation::Clear)?;
         if self.is_own_pasteboard(selection, &pasteboard) {
             pasteboard.clearContents();
         }
         self.written.remove(selection);
+        self.owners.remove(selection);
         Ok(())
     }
 
@@ -288,7 +416,7 @@ impl super::ClipboardBackend for MacosPasteboardClipboard {
         selection: &ClipboardSelection,
         request: &SelectionRequest,
     ) -> Result<SelectionReply, SelectionError> {
-        let pasteboard = Self::pasteboard_for(selection);
+        let pasteboard = Self::pasteboard_for(selection, SelectionOperation::Get)?;
         let available = Self::available_types(&pasteboard);
         match request {
             SelectionRequest::Timestamp => {
@@ -346,7 +474,7 @@ impl super::ClipboardBackend for MacosPasteboardClipboard {
         &mut self,
         selection: &ClipboardSelection,
     ) -> Result<SelectionExistence, SelectionError> {
-        let pasteboard = Self::pasteboard_for(selection);
+        let pasteboard = Self::pasteboard_for(selection, SelectionOperation::Exists)?;
         Ok(if Self::available_types(&pasteboard).is_empty() {
             SelectionExistence::Absent
         } else {
@@ -355,7 +483,7 @@ impl super::ClipboardBackend for MacosPasteboardClipboard {
     }
 
     fn owner(&mut self, selection: &ClipboardSelection) -> Result<SelectionOwner, SelectionError> {
-        let pasteboard = Self::pasteboard_for(selection);
+        let pasteboard = Self::pasteboard_for(selection, SelectionOperation::Owner)?;
         if self.is_own_pasteboard(selection, &pasteboard) {
             Ok(SelectionOwner::ThisProcess)
         } else if Self::available_types(&pasteboard).is_empty() {

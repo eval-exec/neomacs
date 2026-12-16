@@ -332,11 +332,13 @@ pub enum InputEvent {
     /// Another client or the compositor took SELECTION away from this process.
     SelectionLost {
         selection: neomacs_display_protocol::SelectionName,
+        generation: neomacs_display_protocol::SelectionGeneration,
     },
     /// The native selection owner needs the live Lisp value for SELECTION
     /// converted now to answer an external request (marker/overlay values).
     SelectionRefreshRequest {
         selection: neomacs_display_protocol::SelectionName,
+        generation: neomacs_display_protocol::SelectionGeneration,
         reply: crossbeam_channel::Sender<Option<Arc<neomacs_display_protocol::SelectionOfferData>>>,
     },
     /// The render loop applied a plan that removed the items of `generation`

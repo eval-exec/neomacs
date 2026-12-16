@@ -258,6 +258,8 @@ pub struct SelectionOfferReply {
     /// The stored Lisp value is dynamic and must be reconverted when an
     /// external request is served.
     pub request_time: bool,
+    /// Monotonic Lisp ownership generation; zero when unspecified.
+    pub generation: u64,
 }
 
 /// Reply payload for target-aware selection queries.

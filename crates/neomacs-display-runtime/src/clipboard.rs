@@ -53,12 +53,14 @@ impl SelectionRefreshClient {
     pub(crate) fn refresh(
         &self,
         selection: &ClipboardSelection,
+        generation: neomacs_display_protocol::SelectionGeneration,
     ) -> Option<Arc<SelectionOfferData>> {
         let input = self.input.as_ref()?;
         let (reply, reply_rx) = crossbeam_channel::bounded(1);
         input
             .send(crate::thread_comm::InputEvent::SelectionRefreshRequest {
                 selection: selection.clone(),
+                generation,
                 reply,
             })
             .ok()?;
@@ -68,10 +70,15 @@ impl SelectionRefreshClient {
             .flatten()
     }
 
-    pub(crate) fn notify_lost(&self, selection: &ClipboardSelection) {
+    pub(crate) fn notify_lost(
+        &self,
+        selection: &ClipboardSelection,
+        generation: neomacs_display_protocol::SelectionGeneration,
+    ) {
         if let Some(input) = &self.input {
             let _ = input.send(crate::thread_comm::InputEvent::SelectionLost {
                 selection: selection.clone(),
+                generation,
             });
         }
     }
@@ -320,7 +327,7 @@ impl ClipboardService {
             tracing::info!("Clipboard service using the native NSPasteboard backend");
             return Ok(Self {
                 route: ClipboardRoute::Backend(BackendWorker::start(
-                    macos_pasteboard::MacosPasteboardClipboard::new()?,
+                    macos_pasteboard::MacosPasteboardClipboard::new(refresh.clone())?,
                 )?),
                 refresh,
             });

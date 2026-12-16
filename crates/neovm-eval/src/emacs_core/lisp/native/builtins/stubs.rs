@@ -704,6 +704,7 @@ fn lisp_data_to_selection_data(
 }
 
 const SELECTION_DECODED_TEXT_TARGET: &str = "_NEOMACS_DECODED_TEXT";
+const SELECTION_GENERATION_TARGET: &str = "_NEOMACS_OWNERSHIP_GENERATION";
 
 pub(crate) fn selection_offer_from_lisp(
     ctx: &crate::emacs_core::eval::Context,
@@ -718,6 +719,7 @@ pub(crate) fn selection_offer_from_lisp(
     let mut cursor = *value;
     let mut entries = Vec::new();
     let mut decoded_text: Option<String> = None;
+    let mut generation: Option<neomacs_display_protocol::SelectionGeneration> = None;
     while cursor.is_cons() {
         let entry = cursor.cons_car();
         if !entry.is_cons() {
@@ -729,6 +731,26 @@ pub(crate) fn selection_offer_from_lisp(
         let target_value = entry.cons_car();
         let data_value = entry.cons_cdr();
         let target_name = expect_symbol_name(ctx, &target_value, "neomacs-selection-set")?;
+        if target_name == SELECTION_GENERATION_TARGET {
+            if generation.is_some() {
+                return Err(selection_lisp_error(
+                    neomacs_display_protocol::NameError::DuplicateTarget,
+                ));
+            }
+            let Some(raw) = data_value.as_fixnum() else {
+                return Err(selection_lisp_error(
+                    "Selection ownership generation must be a non-negative integer",
+                ));
+            };
+            let Ok(raw) = u64::try_from(raw) else {
+                return Err(selection_lisp_error(
+                    "Selection ownership generation must be a non-negative integer",
+                ));
+            };
+            generation = Some(neomacs_display_protocol::SelectionGeneration::new(raw));
+            cursor = cursor.cons_cdr();
+            continue;
+        }
         if target_name == SELECTION_DECODED_TEXT_TARGET {
             if decoded_text.is_some() {
                 return Err(selection_lisp_error(
@@ -763,7 +785,10 @@ pub(crate) fn selection_offer_from_lisp(
         ));
     }
     let offer = SelectionOfferData::new_with_decoded_text(entries, decoded_text)
-        .map_err(selection_lisp_error)?;
+        .map_err(selection_lisp_error)?
+        .with_generation(
+            generation.unwrap_or(neomacs_display_protocol::SelectionGeneration::UNSPECIFIED),
+        );
     Ok(Some(std::sync::Arc::new(offer)))
 }
 
@@ -821,6 +846,7 @@ fn selection_offer_to_reply(offer: &SelectionOfferData) -> SelectionOfferReply {
             .collect(),
         decoded_text: offer.decoded_text().map(str::to_owned),
         request_time: offer.request_time(),
+        generation: offer.generation().value(),
     }
 }
 

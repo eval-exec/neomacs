@@ -597,7 +597,7 @@ impl ReaderState {
                 Ok(SelectionReply::Absent(_)) => Ok(request.absence),
                 Err(err) => {
                     tracing::warn!("clipboard data-control read failed: {err}");
-                    Ok(request.absence)
+                    Err(err)
                 }
             };
             let _ = request.reply.send(sent);

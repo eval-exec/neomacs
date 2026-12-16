@@ -648,8 +648,32 @@ fn decode_offer_text(entry: &SelectionOfferEntry) -> Option<String> {
     }
 }
 
+/// Monotonic ownership generation for a stored selection value.
+///
+/// Zero means the producer did not supply a generation (direct host callers
+/// and tests). A stale selection-loss or refresh event carrying an older
+/// generation must not clear a newer local selection.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub struct SelectionGeneration(u64);
+
+impl SelectionGeneration {
+    pub const UNSPECIFIED: Self = Self(0);
+
+    pub const fn new(value: u64) -> Self {
+        Self(value)
+    }
+
+    pub const fn value(self) -> u64 {
+        self.0
+    }
+
+    pub const fn is_unspecified(self) -> bool {
+        self.0 == 0
+    }
+}
+
 /// Immutable, validated multi-target snapshot of an owned selection.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct SelectionOfferData {
     entries: Vec<SelectionOfferEntry>,
     /// Decoded plain text supplied by the producer when the selection has a
@@ -659,7 +683,19 @@ pub struct SelectionOfferData {
     /// buffer, or a vector containing one). Serving an external request for
     /// such a selection must ask the owner to convert again at request time.
     request_time: bool,
+    /// Lifecycle identity of this stored selection value, not offer content.
+    generation: SelectionGeneration,
 }
+
+impl PartialEq for SelectionOfferData {
+    fn eq(&self, other: &Self) -> bool {
+        self.entries == other.entries
+            && self.decoded_text == other.decoded_text
+            && self.request_time == other.request_time
+    }
+}
+
+impl Eq for SelectionOfferData {}
 
 impl SelectionOfferData {
     pub fn new(entries: Vec<SelectionOfferEntry>) -> Result<Self, SelectionError> {
@@ -694,6 +730,7 @@ impl SelectionOfferData {
             entries,
             decoded_text,
             request_time: false,
+            generation: SelectionGeneration::UNSPECIFIED,
         })
     }
 
@@ -706,6 +743,16 @@ impl SelectionOfferData {
 
     pub const fn request_time(&self) -> bool {
         self.request_time
+    }
+
+    /// Tag this offer with its Lisp ownership generation.
+    pub fn with_generation(mut self, generation: SelectionGeneration) -> Self {
+        self.generation = generation;
+        self
+    }
+
+    pub const fn generation(&self) -> SelectionGeneration {
+        self.generation
     }
 
     pub fn decoded_text(&self) -> Option<&str> {
@@ -997,9 +1044,13 @@ mod tests {
     fn offer_request_time_is_opt_in_and_survives_validation() {
         let offer = SelectionOfferData::text("snapshot").unwrap();
         assert!(!offer.request_time());
-        let dynamic = offer.with_request_time(true);
+        let dynamic = offer.clone().with_request_time(true);
         assert!(dynamic.request_time());
         assert_eq!(dynamic.entries().len(), 5);
+        assert_eq!(dynamic.generation(), SelectionGeneration::UNSPECIFIED);
+        let tagged = dynamic.with_generation(SelectionGeneration::new(42));
+        assert_eq!(tagged.generation(), SelectionGeneration::new(42));
+        assert_eq!(tagged, offer.with_request_time(true));
     }
 
     #[test]
