@@ -250,7 +250,7 @@ drop_microsoft_source() {
                 if (stanza != "" && !drop) printf "%s", stanza
               }
             ' "$file" > "$tmp"
-            sudo tee "$file" >/dev/null < "$tmp"
+            sudo cp "$tmp" "$file"
             rm -f "$tmp"
             ;;
         *)
