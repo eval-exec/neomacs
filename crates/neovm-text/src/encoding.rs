@@ -1420,13 +1420,19 @@ fn encode_lisp_string_eol_spent(
         return lisp_string_coding_source_bytes(s).into_owned();
     }
 
+    if matches!(family, "chinese-big5" | "chinese-big5-hkscs")
+        && let Some(codec) = legacy_charset_codec(coding_system)
+    {
+        return codec.encode(s, default_char, true);
+    }
+
     if matches!(
         family,
         "chinese-iso-8bit" | "chinese-big5" | "chinese-big5-hkscs"
     ) {
-        // The Big5/GBK encoders operate on real Unicode text; chinese text is
-        // all real scalar values, so decode the LispString's Emacs bytes to a
-        // display string rather than the legacy in-Unicode storage form.
+        // The GBK encoder (and the pre-bootstrap Big5 test shape where the
+        // charset registry has no Big5 definition yet) operates on Unicode
+        // text; decode the LispString's Emacs bytes to a display string.
         let text = neovm_value::emacs_char::to_utf8_lossy(s.as_bytes());
         return encode_string(&text, coding_system, eol_conversion);
     }
@@ -1487,6 +1493,57 @@ fn encode_lisp_string_eol_spent(
     out
 }
 
+/// Resolve a Big5-family coding-system NAME to the same typed codec the
+/// context-driven path uses. Legacy byte/string helpers only have a name; the
+/// charset maps themselves still come from the charset registry.
+fn legacy_charset_codec(coding_system: &str) -> Option<CharsetCodec> {
+    match coding_system_family(coding_system) {
+        "chinese-big5" => {
+            Big5CharsetList::new(&[intern("ascii"), intern("big5")]).map(CharsetCodec::Big5)
+        }
+        "chinese-big5-hkscs" => {
+            let charsets = vec![intern("ascii"), intern("big5-hkscs")];
+            if charsets
+                .iter()
+                .all(|&charset| crate::emacs_core::charset::charset_decoder(charset).is_some())
+            {
+                OrderedCharsetList::new(charsets).map(CharsetCodec::Ordered)
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+/// Decode through a Big5-family [`CharsetCodec`] for the legacy entry points
+/// that carry a coding-system name instead of a `ResolvedCodecs`.
+fn decode_legacy_charset_source(
+    bytes: &[u8],
+    coding_system: &str,
+    eol_conversion: crate::emacs_core::coding::EolConversion,
+) -> Option<DecodedSource> {
+    let codec = legacy_charset_codec(coding_system)?;
+    // These helpers spend the EOL leg on the raw source before the codec, as
+    // GNU `decode_eol` runs after decoding but only ASCII CR/LF bytes are
+    // affected; pass NotRequired so the codec does not look ahead twice.
+    let bytes = decode_eol_text(bytes, coding_system, eol_conversion);
+    let mut decoded = codec.decode(&bytes, DosEolLookahead::NotRequired);
+    flush_last_block_into(&mut decoded.bytes, &bytes[decoded.consumed.bytes()..]);
+    Some(decoded)
+}
+
+/// [`decode_legacy_charset_source`] for callers that already spent the EOL leg.
+fn decode_legacy_charset_source_eol_spent(
+    bytes: &[u8],
+    coding_system: &str,
+) -> Option<DecodedSource> {
+    let codec = legacy_charset_codec(coding_system)?;
+    let mut decoded = codec.decode(bytes, DosEolLookahead::NotRequired);
+    flush_last_block_into(&mut decoded.bytes, &bytes[decoded.consumed.bytes()..]);
+    Some(decoded)
+}
+
 // ---------------------------------------------------------------------------
 // Encoding conversion
 // ---------------------------------------------------------------------------
@@ -1513,6 +1570,11 @@ pub(crate) fn encode_string(
                 charset.encode_char(ch as u32).unwrap_or(b' ')
             })
             .collect();
+    }
+
+    if let Some(codec) = legacy_charset_codec(coding_system) {
+        let source = neovm_value::heap_types::LispString::from_emacs_bytes(eol_text.into_bytes());
+        return codec.encode(&source, None, true);
     }
 
     match coding_system_family(coding_system) {
@@ -1558,6 +1620,10 @@ pub fn decode_bytes(
             .iter()
             .map(|&byte| charset.decode_byte(byte))
             .collect();
+    }
+
+    if let Some(decoded) = decode_legacy_charset_source_eol_spent(&bytes, coding_system) {
+        return neovm_value::emacs_char::to_utf8_lossy(&decoded.bytes);
     }
 
     match coding_system_family(coding_system) {
@@ -1615,6 +1681,9 @@ pub(crate) fn decode_bytes_emacs(
             coding_system,
             eol_conversion,
         ));
+    }
+    if let Some(decoded) = decode_legacy_charset_source(&bytes, coding_system, eol_conversion) {
+        return decoded.bytes;
     }
     decode_bytes(bytes, coding_system, eol_conversion).into_bytes()
 }
@@ -2226,61 +2295,186 @@ fn coding_string_destination(
     })
 }
 
-/// If `coding` is a plain charset-type coding system that the family branches
-/// of `encode_lisp_string` / `decode_bytes` do not already handle, return its
-/// ordered `:charset-list` so the caller can encode/decode each character
-/// through the charset registry. Returns `None` for utf-8, the single-byte /
-/// Big5 / GBK families handled elsewhere, and for non-charset coding types
-/// (iso-2022/ccl/shift-jis) that need a state machine rather than a flat
-/// charset lookup.
-fn general_charset_coding_list<H: TextHost>(
-    ctx: &H,
-    coding: RuntimeCodingSystem,
-    for_encode: bool,
-) -> Option<Vec<SymId>> {
-    let view = ctx.coding_systems().registered_coding(coding)?;
-    let info = view.attrs();
-    if !matches!(resolve_sym(info.coding_type), "charset" | "big5") || info.charset_list.is_empty()
-    {
-        return None;
+/// One `:coding-type charset` coding system's ordered `:charset-list`.
+///
+/// GNU rejects an empty list at `define-coding-system` time
+/// (`src/coding.c:11122-11165`), so the wrapper carries that invariant and
+/// callers do not have to re-check emptiness.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct OrderedCharsetList(Vec<SymId>);
+
+impl OrderedCharsetList {
+    fn new(charsets: Vec<SymId>) -> Option<Self> {
+        (!charsets.is_empty()).then_some(Self(charsets))
     }
-    if !for_encode
-        && (info.coding_type == intern("big5") || is_big5_charset_list(&info.charset_list))
-    {
-        return None;
+
+    fn as_slice(&self) -> &[SymId] {
+        &self.0
     }
-    if for_encode && info.charset_list.as_slice() == [intern("ascii")] {
-        return None;
-    }
-    if for_encode
-        && (info.coding_type == intern("big5") || is_big5_charset_list(&info.charset_list))
-    {
-        return Some(vec![intern("ascii"), intern("big5")]);
-    }
-    if matches!(native_fallback(view), NativeFallback::SingleByte(_)) {
-        return None;
-    }
-    Some(info.charset_list.clone())
 }
 
-/// Encode `s` through an explicit ordered charset list (a charset-type or
-/// big5-type coding system): each character is emitted as the bytes of the
-/// first charset that can represent it, and unencodable characters use
-/// `coding->default_char` (re-encoded through `charset_list` for `big5`,
-/// `src/coding.c:5039-5054`, or emitted as `EMIT_ONE_BYTE(default_char)` for
-/// `charset`, `src/coding.c:5648-5649`).
+/// The two charsets of a `:coding-type big5` coding system, in GNU order:
+/// a dimension-1 roman charset and the dimension-2 Big5 charset.
+///
+/// GNU `define-coding-system` validates exactly these dimensions
+/// (`src/coding.c:11376-11395`); keeping the roles in distinct fields means
+/// the decoder and encoder cannot accidentally swap them or fall back to a
+/// single flat charset list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Big5CharsetList {
+    charsets: [SymId; 2],
+}
+
+impl Big5CharsetList {
+    fn new(charsets: &[SymId]) -> Option<Self> {
+        let [roman, big5] = charsets else {
+            return None;
+        };
+        if crate::emacs_core::charset::charset_dimension_by_sym(*roman)? != 1
+            || crate::emacs_core::charset::charset_dimension_by_sym(*big5)? != 2
+        {
+            return None;
+        }
+        Some(Self {
+            charsets: [*roman, *big5],
+        })
+    }
+
+    fn roman(self) -> SymId {
+        self.charsets[0]
+    }
+
+    fn big5(self) -> SymId {
+        self.charsets[1]
+    }
+
+    fn as_slice(&self) -> &[SymId] {
+        &self.charsets
+    }
+}
+
+/// A validated Big5 leading byte, GNU `decode_coding_big5`'s
+/// `0xA1 <= c <= 0xFE` (`src/coding.c:4833-4836`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Big5Lead(u8);
+
+impl Big5Lead {
+    fn parse(byte: u8) -> Option<Self> {
+        (0xA1..=0xFE).contains(&byte).then_some(Self(byte))
+    }
+
+    fn byte(self) -> u8 {
+        self.0
+    }
+}
+
+/// A valid two-byte Big5 code: a [`Big5Lead`] followed by a trailing byte in
+/// `0x40..=0x7E` or `0xA1..=0xFE` (`src/coding.c:4837-4839`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Big5Code(u16);
+
+impl Big5Code {
+    fn parse(lead: Big5Lead, trail: u8) -> Option<Self> {
+        let valid_trail = (0x40..=0x7E).contains(&trail) || (0xA1..=0xFE).contains(&trail);
+        valid_trail.then(|| Self((u16::from(lead.byte()) << 8) | u16::from(trail)))
+    }
+
+    fn bytes(self) -> [u8; 2] {
+        self.0.to_be_bytes()
+    }
+}
+
+/// Which charset of a `big5` coding system encoded a character
+/// (`encode_coding_big5`, `src/coding.c:5039-5054`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Big5CharsetRole {
+    Roman,
+    Big5,
+}
+
+/// The byte-oriented codecs for `:coding-type charset` and `:coding-type big5`
+/// (`setup_coding_system`, `src/coding.c:5765-5855`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum CharsetCodec {
+    /// `decode_coding_charset` / `encode_coding_charset` over an ordered list.
+    Ordered(OrderedCharsetList),
+    /// `decode_coding_big5` / `encode_coding_big5` with a fixed byte grammar.
+    Big5(Big5CharsetList),
+}
+
+impl CharsetCodec {
+    fn resolve<H: TextHost>(
+        ctx: &H,
+        coding: RuntimeCodingSystem,
+        for_encode: bool,
+    ) -> Option<Self> {
+        let view = ctx.coding_systems().registered_coding(coding)?;
+        let info = view.attrs();
+        match resolve_sym(info.coding_type) {
+            "charset" => {
+                if info.charset_list.is_empty() {
+                    return None;
+                }
+                // GNU's single-byte charset systems have their own fallback.
+                if matches!(native_fallback(view), NativeFallback::SingleByte(_)) {
+                    return None;
+                }
+                if for_encode && info.charset_list.as_slice() == [intern("ascii")] {
+                    return None;
+                }
+                OrderedCharsetList::new(info.charset_list.clone()).map(Self::Ordered)
+            }
+            "big5" => Big5CharsetList::new(&info.charset_list).map(Self::Big5),
+            _ => None,
+        }
+    }
+
+    fn charsets(&self) -> &[SymId] {
+        match self {
+            Self::Ordered(list) => list.as_slice(),
+            Self::Big5(big5) => big5.as_slice(),
+        }
+    }
+
+    fn decode(&self, bytes: &[u8], eol: DosEolLookahead) -> DecodedSource {
+        match self {
+            Self::Ordered(list) => decode_via_charset_list(bytes, list.as_slice(), eol),
+            Self::Big5(big5) => decode_via_big5(bytes, *big5, eol),
+        }
+    }
+
+    fn encode(
+        &self,
+        s: &neovm_value::heap_types::LispString,
+        default_char: Option<u32>,
+        ascii_compatible: bool,
+    ) -> Vec<u8> {
+        match self {
+            Self::Ordered(list) => {
+                encode_via_charset_list(s, list.as_slice(), default_char, ascii_compatible)
+            }
+            Self::Big5(big5) => encode_via_big5(s, *big5, default_char, ascii_compatible),
+        }
+    }
+}
+
+/// Encode `s` through GNU `encode_coding_charset` (src/coding.c:5594-5657):
+/// ASCII is emitted directly when the coding system is ASCII-compatible, raw
+/// eight-bit bytes go out as themselves, and every other character is emitted
+/// as the big-endian bytes of the first charset in the list that encodes it.
+/// Unencodable characters emit the low byte of `coding->default_char`.
 fn encode_via_charset_list(
     s: &neovm_value::heap_types::LispString,
     charset_list: &[SymId],
     default_char: Option<u32>,
-    reencode_default_char: bool,
+    ascii_compatible: bool,
 ) -> Vec<u8> {
     let dc = default_char.unwrap_or(0x20);
     let mut out = Vec::with_capacity(s.sbytes());
-    let emit_from_charsets = |code: u32, out: &mut Vec<u8>| -> bool {
+    let emit_from_charsets = |code: i64, out: &mut Vec<u8>| -> bool {
         for &charset in charset_list {
             if let Some(bytes) =
-                crate::emacs_core::charset::charset_encode_char_bytes(charset, i64::from(code))
+                crate::emacs_core::charset::charset_encode_char_bytes(charset, code)
             {
                 out.extend(bytes);
                 return true;
@@ -2288,28 +2482,68 @@ fn encode_via_charset_list(
         }
         false
     };
-    let emit = |code: u32, out: &mut Vec<u8>| {
+    for code in coding_source_codepoints(s) {
+        if ascii_compatible && code < 0x80 {
+            out.push(code as u8);
+            continue;
+        }
         // GNU `encode_coding_charset': a raw 8-bit byte goes out as itself.
         if neovm_value::emacs_char::char_byte8_p(code) {
             out.push(neovm_value::emacs_char::char_to_byte8(code));
-            return;
+            continue;
         }
-        if emit_from_charsets(code, out) {
-            return;
+        if !emit_from_charsets(i64::from(code), &mut out) {
+            out.push((dc & 0xFF) as u8);
         }
-        if reencode_default_char && emit_from_charsets(dc, out) {
-            return;
+    }
+    out
+}
+
+/// Encode `s` through GNU `encode_coding_big5` (src/coding.c:4992-5059).
+///
+/// Unlike the generic charset encoder, the coding type fixes the two charset
+/// roles: the dimension-1 roman charset emits `(code & 0x7F)` as one byte, the
+/// dimension-2 Big5 charset emits `(code >> 8, code & 0xFF)`, and an
+/// unencodable character first re-encodes `coding->default_char` through the
+/// same two charsets.
+fn encode_via_big5(
+    s: &neovm_value::heap_types::LispString,
+    charsets: Big5CharsetList,
+    default_char: Option<u32>,
+    ascii_compatible: bool,
+) -> Vec<u8> {
+    let dc = default_char.unwrap_or(0x20);
+    let mut out = Vec::with_capacity(s.sbytes());
+    let select_charset = |code: i64| -> Option<(Big5CharsetRole, i64)> {
+        if let Some(encoded) =
+            crate::emacs_core::charset::charset_encode_char(charsets.roman(), code)
+        {
+            return Some((Big5CharsetRole::Roman, encoded));
         }
-        // For `charset`-type codings (`reencode_default_char == false`), GNU
-        // emits `(dc & 0xFF)` (`src/coding.c:5648-5649`). For `big5`-type
-        // codings (`reencode_default_char == true`), if a non-ASCII
-        // `default_char` itself fails re-encoding, GNU dereferences a NULL
-        // charset pointer (`src/coding.c:5039-5054`); falling back to
-        // `(dc & 0xFF)` here is a deliberate safety divergence from GNU's crash.
-        out.push((dc & 0xFF) as u8);
+        crate::emacs_core::charset::charset_encode_char(charsets.big5(), code)
+            .map(|encoded| (Big5CharsetRole::Big5, encoded))
     };
     for code in coding_source_codepoints(s) {
-        emit(code, &mut out);
+        if ascii_compatible && code < 0x80 {
+            out.push(code as u8);
+            continue;
+        }
+        if neovm_value::emacs_char::char_byte8_p(code) {
+            out.push(neovm_value::emacs_char::char_to_byte8(code));
+            continue;
+        }
+        let selected = select_charset(i64::from(code)).or_else(|| select_charset(i64::from(dc)));
+        match selected {
+            Some((Big5CharsetRole::Big5, encoded)) => {
+                out.push((encoded >> 8) as u8);
+                out.push((encoded & 0xFF) as u8);
+            }
+            Some((Big5CharsetRole::Roman, encoded)) => out.push((encoded & 0x7F) as u8),
+            // GNU dereferences a null charset when a non-ASCII default_char
+            // cannot be re-encoded either; emitting its low byte is this
+            // port's deliberate safety divergence.
+            None => out.push((dc & 0xFF) as u8),
+        }
     }
     out
 }
@@ -2754,6 +2988,10 @@ struct UnitReader<'a> {
     start: usize,
     /// GNU `src - coding->source`.
     pos: usize,
+    /// Decoder-specific override for the driver's `eol_dos` lookahead trigger.
+    /// `None` keeps the default "produced a CR character" rule; decoders whose
+    /// GNU loop tests the SOURCE byte before decoding set `Some(...)`.
+    dos_lookahead: Option<bool>,
 }
 
 impl<'a> UnitReader<'a> {
@@ -2779,6 +3017,12 @@ impl<'a> UnitReader<'a> {
     /// (:1256-1272), and every `invalid_code:` label (:1334-1335).
     fn rewind(&mut self) {
         self.pos = self.start;
+    }
+
+    /// Make the driver attempt `eol_dos` lookahead after this unit only when
+    /// `needed` is true, instead of inspecting the emitted character.
+    fn override_dos_lookahead(&mut self, needed: bool) {
+        self.dos_lookahead = Some(needed);
     }
 }
 
@@ -2997,6 +3241,7 @@ where
             bytes,
             start: consumed,
             pos: consumed,
+            dos_lookahead: None,
         };
         if body(&mut unit, &mut sink).is_err() {
             sink.rollback(mark);
@@ -3021,9 +3266,12 @@ where
         // exhausted source unwinds the CR into carryover, otherwise the next
         // byte is buffered and the following iteration consumes it without
         // triggering another lookahead.
+        let lookahead_after_cr = unit
+            .dos_lookahead
+            .unwrap_or_else(|| sink.last_char == Some(u32::from(b'\r')));
         if buffered_after_cr {
             buffered_after_cr = false;
-        } else if eol == DosEolLookahead::Required && sink.last_char == Some(u32::from(b'\r')) {
+        } else if eol == DosEolLookahead::Required && lookahead_after_cr {
             if unit.pos == bytes.len() {
                 sink.rollback(mark);
                 break;
@@ -3155,39 +3403,6 @@ fn decode_via_utf16(
     decoded
 }
 
-/// GNU `decode_coding_big5` (src/coding.c:4700-4790).
-///
-/// The characters come from `encoding_rs`, which is what every other door in
-/// this port has always used for Big5; the read boundary comes from GNU's own
-/// loop, which is one `ONE_MORE_BYTE` for the leading byte and a second one
-/// for the trailing byte of anything at or above 0x80 (:4762-4766).  They are
-/// the same rule, and keeping them in one function is what stops them from
-/// drifting apart.
-fn decode_via_big5(bytes: &[u8], eol: DosEolLookahead) -> DecodedSource {
-    // The boundary first: `decode_units` is only being asked where the last
-    // complete character ends, so its sink is discarded and the text is
-    // decoded from the prefix.
-    let measured = decode_units(bytes, eol, |unit, sink| {
-        let b = unit.byte()?;
-        if b >= 0x80 {
-            unit.byte()?;
-        }
-        sink.push(u32::from(b), None);
-        Ok(())
-    });
-    let consumed = measured.consumed;
-    // `chinese-big5-hkscs` shares the table here, as it always has at this
-    // port's other doors: `encoding_rs` has no separate HKSCS decoder.
-    let (decoded, _, _) = BIG5.decode(&bytes[..consumed.bytes()]);
-    let text = decoded.into_owned();
-    let runs = charset_property_runs(&text, "big5", false);
-    DecodedSource {
-        bytes: text.into_bytes(),
-        runs,
-        consumed,
-    }
-}
-
 /// The two multi-byte decoders that this port reaches through
 /// [`decode_bytes`] rather than through a `decode_via_*` arm of its own, given
 /// a `coding->consumed` of their own.
@@ -3277,6 +3492,7 @@ fn decode_via_charset_list(
         let Some(&leading) = rest.first() else {
             return Err(NoMoreSource);
         };
+        unit.override_dos_lookahead(leading == b'\r');
         let mut short = false;
         let decoded = leads
             .iter()
@@ -3322,6 +3538,59 @@ fn decode_via_charset_list(
                 sink.push_raw(byte);
                 Ok(())
             }
+        }
+    })
+}
+
+/// Decode `bytes` through GNU `decode_coding_big5` (src/coding.c:4796-4886).
+///
+/// The coding type, not the charset map, owns the byte grammar: a leading
+/// byte below `0x80` is decoded through the roman charset, a leading byte in
+/// `0xA1..=0xFE` followed by a trailing byte in `0x40..=0x7E` or
+/// `0xA1..=0xFE` is decoded through the Big5 charset, and every other byte or
+/// pair falls through `invalid_code:`, which rewinds and emits ONE eight-bit
+/// raw character. In particular `0xA1 0x7F`, `0xA1 0x80` and `0xFE 0x80` are
+/// invalid Big5 pairs even though their codes lie inside the Big5 charset's
+/// raw code-space; the Unix charset model would map them through the offset
+/// fallback instead.
+fn decode_via_big5(bytes: &[u8], charsets: Big5CharsetList, eol: DosEolLookahead) -> DecodedSource {
+    let roman_decoder = crate::emacs_core::charset::charset_decoder(charsets.roman());
+    let big5_decoder = crate::emacs_core::charset::charset_decoder(charsets.big5());
+    decode_units(bytes, eol, |unit, sink| {
+        let lead = unit.byte()?;
+        // GNU checks `eol_dos && c == '\r'` on the SOURCE byte before the
+        // charset lookup (`src/coding.c:4844-4869`), so a mapped character
+        // cannot turn a non-CR source byte into a lookahead trigger or hide a
+        // source CR.
+        unit.override_dos_lookahead(lead == b'\r');
+        if lead < 0x80 {
+            // GNU decodes ASCII through `charset_roman` and annotates it with
+            // that charset; the run builder suppresses `charset_ascii` runs.
+            let ch = roman_decoder
+                .as_ref()
+                .and_then(|decoder| decoder.decode_from_bytes(&[lead]))
+                .map(|(ch, _)| ch)
+                .unwrap_or_else(|| i64::from(lead));
+            sink.push(ch as u32, Some(charsets.roman()));
+            return Ok(());
+        }
+        let Some(lead) = Big5Lead::parse(lead) else {
+            return invalid_code(unit, sink);
+        };
+        let trail = unit.byte()?;
+        let Some(code) = Big5Code::parse(lead, trail) else {
+            return invalid_code(unit, sink);
+        };
+        let decoded = big5_decoder
+            .as_ref()
+            .and_then(|decoder| decoder.decode_from_bytes(&code.bytes()))
+            .map(|(ch, _)| ch);
+        match decoded {
+            Some(ch) => {
+                sink.push(ch as u32, Some(charsets.big5()));
+                Ok(())
+            }
+            None => invalid_code(unit, sink),
         }
     })
 }
@@ -5480,7 +5749,8 @@ fn fallback_charset_property_runs(decoded: &str, coding: &str) -> Vec<StringText
         Some(single_byte) => Some((single_byte.source_charset_name(), true)),
         None => match coding_system_family(coding) {
             "chinese-iso-8bit" => Some(("chinese-gb2312", false)),
-            "chinese-big5" | "chinese-big5-hkscs" => Some(("big5", false)),
+            "chinese-big5" => Some(("big5", false)),
+            "chinese-big5-hkscs" => Some(("big5-hkscs", false)),
             _ => None,
         },
     };
@@ -5548,12 +5818,6 @@ enum NativeFallback {
     EncodingRs(&'static encoding_rs::Encoding, Option<SymId>),
 }
 
-fn is_big5_charset_list(charsets: &[SymId]) -> bool {
-    charsets.len() == 2
-        && charsets[0] == intern("ascii")
-        && matches!(resolve_sym(charsets[1]), "big5" | "big5-hkscs")
-}
-
 fn native_fallback(view: RegisteredCodingView<'_>) -> NativeFallback {
     let attrs = view.attrs();
     match view.bootstrap_recipe() {
@@ -5573,9 +5837,6 @@ fn native_fallback(view: RegisteredCodingView<'_>) -> NativeFallback {
     }
     if matches!(resolve_sym(attrs.coding_type), "raw-text" | "undecided") {
         return NativeFallback::RawText;
-    }
-    if attrs.coding_type == intern("big5") || is_big5_charset_list(&attrs.charset_list) {
-        return NativeFallback::EncodingRs(BIG5, Some(intern("big5")));
     }
     if attrs.coding_type == intern("charset") && attrs.charset_list.len() == 1 {
         return match resolve_sym(attrs.charset_list[0]) {
@@ -5671,8 +5932,7 @@ struct ResolvedCodecs {
     ccl: Option<crate::emacs_core::coding::CclCodingSpec>,
     euc: Option<(crate::emacs_core::coding::Iso2022Spec, Vec<SymId>)>,
     sjis: Option<Vec<SymId>>,
-    charset: Option<Vec<SymId>>,
-    is_big5: bool,
+    charset: Option<CharsetCodec>,
     fallback: NativeFallback,
     ascii_compatible: bool,
     for_unibyte: bool,
@@ -5757,9 +6017,7 @@ impl ResolvedCodecs {
                 .flatten(),
             euc: euc_iso2022_spec(ctx, coding),
             sjis: sjis_charsets(ctx, coding),
-            charset: general_charset_coding_list(ctx, coding, encode),
-            is_big5: attrs.coding_type == intern("big5")
-                || is_big5_charset_list(&attrs.charset_list),
+            charset: CharsetCodec::resolve(ctx, coding, encode),
             fallback: native_fallback(view),
             ascii_compatible: view.ascii_compatible_p(),
             for_unibyte: view.for_unibyte(),
@@ -5782,13 +6040,13 @@ impl ResolvedCodecs {
                 ctx.push_specpdl_root(value);
             }
         }
-        for charset in self
-            .hz
-            .iter()
-            .chain(self.sjis.iter().flatten())
-            .chain(self.charset.iter().flatten())
-        {
+        for charset in self.hz.iter().chain(self.sjis.iter().flatten()) {
             ctx.push_specpdl_root(Value::from_sym_id(*charset));
+        }
+        if let Some(codec) = &self.charset {
+            for &charset in codec.charsets() {
+                ctx.push_specpdl_root(Value::from_sym_id(charset));
+            }
         }
         for (spec, charsets) in self.full_iso.iter().chain(self.euc.iter()) {
             for &charset in charsets {
@@ -6022,9 +6280,6 @@ fn decode_registered_fallthrough_source(
     match codecs.fallback {
         NativeFallback::RawText => Some(decode_raw_text_source(bytes, eol)),
         NativeFallback::Utf8 => Some(decode_via_utf8(bytes, eol)),
-        NativeFallback::EncodingRs(encoding, _) if std::ptr::eq(encoding, BIG5) => {
-            Some(decode_via_big5(bytes, eol))
-        }
         _ => None,
     }
 }
@@ -6082,8 +6337,8 @@ fn decode_raw_bytes_segment<H: TextHost>(
         Some(decode_via_euc(bytes, spec, dos_eol))
     } else if let Some(charsets) = &codecs.sjis {
         Some(decode_via_sjis(bytes, charsets, dos_eol))
-    } else if let Some(charset_list) = &codecs.charset {
-        Some(decode_via_charset_list(bytes, charset_list, dos_eol))
+    } else if let Some(codec) = &codecs.charset {
+        Some(codec.decode(bytes, dos_eol))
     } else {
         decode_registered_fallthrough_source(bytes, codecs, dos_eol)
     };
@@ -6923,8 +7178,8 @@ fn decode_non_hook_bytes_core<H: TextHost>(
         Some(decode_via_euc(bytes, spec, dos_eol))
     } else if let Some(charsets) = &codecs.sjis {
         Some(decode_via_sjis(bytes, charsets, dos_eol))
-    } else if let Some(charset_list) = &codecs.charset {
-        Some(decode_via_charset_list(bytes, charset_list, dos_eol))
+    } else if let Some(codec) = &codecs.charset {
+        Some(codec.decode(bytes, dos_eol))
     } else {
         decode_registered_fallthrough_source(bytes, codecs, dos_eol)
     };
@@ -7507,13 +7762,8 @@ fn builtin_coding_string_in_context_body<H: TextHost>(
                 Ok(Value::heap_string(
                     neovm_value::heap_types::LispString::from_unibyte(bytes),
                 ))
-            } else if let Some(charset_list) = &codecs.charset {
-                let bytes = encode_via_charset_list(
-                    source_string(),
-                    charset_list,
-                    default_char,
-                    codecs.is_big5,
-                );
+            } else if let Some(codec) = &codecs.charset {
+                let bytes = codec.encode(source_string(), default_char, codecs.ascii_compatible);
                 Ok(Value::heap_string(
                     neovm_value::heap_types::LispString::from_unibyte(bytes),
                 ))
@@ -9128,6 +9378,15 @@ pub(crate) fn builtin_decode_coding_string_with_known(
                 decode_utf8_coding_to_emacs_bytes(&bytes, &coding, eol_conversion),
             ),
         ));
+    }
+    if let Some(decoded) = decode_legacy_charset_source(&bytes, &coding, eol_conversion) {
+        let value = Value::heap_string(neovm_value::heap_types::LispString::from_emacs_bytes(
+            decoded.bytes,
+        ));
+        if !decoded.runs.is_empty() {
+            neovm_value::value::set_string_text_properties_for_value(value, decoded.runs);
+        }
+        return Ok(value);
     }
     let decoded = decode_bytes(&bytes, &coding, eol_conversion);
     let runs = fallback_charset_property_runs(&decoded, &coding);
