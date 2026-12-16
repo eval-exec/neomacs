@@ -1745,6 +1745,55 @@ mod tests {
     }
 
     #[test]
+    fn newer_store_survives_unreported_lost_event() {
+        let t0 = Instant::now();
+        let mut state = WaylandSelectionState::<u64>::default();
+        let first = offer("old");
+        let payload = match state.prepare_store(
+            WaylandSlot::Clipboard,
+            first.clone(),
+            LiveOwnership::NotOwned,
+            t0,
+        ) {
+            StorePlan::AnnounceNow { payload } => payload,
+            other => panic!("expected AnnounceNow, got {other:?}"),
+        };
+        state.commit_announced(WaylandSlot::Clipboard, 1, first, payload, t0);
+        state.process_event(WaylandSlot::Clipboard, SlotEvent::Lost(1));
+
+        let newer = offer("newer");
+        let payload = match state.prepare_store(
+            WaylandSlot::Clipboard,
+            newer.clone(),
+            LiveOwnership::Unobservable,
+            t0 + Duration::from_millis(1),
+        ) {
+            StorePlan::AnnounceNow { payload } => payload,
+            other => panic!("expected newer AnnounceNow, got {other:?}"),
+        };
+        state.commit_announced(
+            WaylandSlot::Clipboard,
+            2,
+            newer,
+            payload,
+            t0 + Duration::from_millis(1),
+        );
+
+        assert!(
+            state
+                .take_lost_offer(WaylandSlot::Clipboard, LiveOwnership::Unobservable)
+                .is_none(),
+            "an older token's loss must not clear a newer store"
+        );
+        assert_eq!(
+            state
+                .local_offer(WaylandSlot::Clipboard, LiveOwnership::Unobservable)
+                .and_then(|offer| offer.text_payload()),
+            Some("newer".to_owned())
+        );
+    }
+
+    #[test]
     fn pending_store_superseded_by_foreign_owner_announces_new_offer() {
         let mut state = WaylandSelectionState::<u64>::default();
         let t0 = Instant::now();
