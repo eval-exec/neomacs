@@ -11,7 +11,11 @@
 use super::text_policy::{self, TextMime, TextRead};
 use crate::thread_comm::ClipboardSelection;
 use crossbeam_channel::{Receiver, Sender, TryRecvError};
-use neomacs_display_protocol::SelectionValue;
+use neomacs_display_protocol::{
+    ForeignSelectionEncoding, KnownTarget, SelectionAbsence, SelectionBytes, SelectionData,
+    SelectionError, SelectionOperation, SelectionReply, SelectionRequest, SelectionTarget,
+    SelectionValue, TargetList,
+};
 use raw_window_handle::{HasDisplayHandle, RawDisplayHandle};
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
@@ -53,19 +57,25 @@ pub(super) enum ReadCommand {
     Read {
         selection: ClipboardSelection,
         offer: Option<SelectionOffer>,
+        request: SelectionRequest,
         expires_at: Instant,
-        reply: Sender<Result<Option<SelectionValue>, String>>,
+        reply: Sender<Result<SelectionReply, SelectionError>>,
     },
     Exit,
 }
 
 struct ReadTransfer {
     reader: PipeReader,
-    mime: TextMime,
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "retained for transfer diagnostics")
+    )]
+    mime: String,
+    encoding: ForeignSelectionEncoding,
     bytes: Vec<u8>,
     idle_deadline: Instant,
     hard_deadline: Instant,
-    reply: Option<Sender<Result<Option<SelectionValue>, String>>>,
+    reply: Option<Sender<Result<SelectionReply, SelectionError>>>,
 }
 
 impl ReadTransfer {
@@ -88,7 +98,7 @@ enum PumpOutcome {
 struct FallbackRequest {
     absence: TextRead,
     expires_at: Instant,
-    reply: Sender<Result<Option<SelectionValue>, String>>,
+    reply: Sender<Result<SelectionReply, SelectionError>>,
 }
 
 enum DataControl {
@@ -141,50 +151,173 @@ struct ReaderState {
     display: Arc<OwnedDisplayHandle>,
 }
 
+fn is_text_target(target: &SelectionTarget) -> bool {
+    matches!(
+        target.known(),
+        Some(
+            KnownTarget::String
+                | KnownTarget::Utf8String
+                | KnownTarget::Text
+                | KnownTarget::CompoundText
+                | KnownTarget::TextPlain
+                | KnownTarget::TextPlainUtf8
+                | KnownTarget::CString
+        )
+    )
+}
+
+/// Convert an offer's MIME list to GNU's ordered, duplicate-free TARGETS
+/// symbol vector. Names that are not valid atoms are skipped, never fatal.
+fn offer_target_list(mimes: &[String]) -> TargetList {
+    TargetList::new(
+        mimes
+            .iter()
+            .filter_map(|mime| SelectionTarget::new(mime).ok()),
+    )
+}
+
+/// Which MIME string to ask for a given target on an offer with `offered`.
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum MimeChoice {
+    /// Text target resolved through the existing text-MIME preference policy.
+    Text(TextMime),
+    /// Text target with no text MIME offered (data-control may still help).
+    TextMissing,
+    /// Arbitrary target whose exact advertised MIME is requested.
+    Exact {
+        mime: String,
+        encoding: ForeignSelectionEncoding,
+    },
+    /// Non-text target not advertised by this offer.
+    Missing,
+}
+
+fn choose_mime_for_target(offered: &[String], target: &SelectionTarget) -> MimeChoice {
+    if is_text_target(target) {
+        return match TextMime::choose(offered) {
+            Some(mime) => MimeChoice::Text(mime),
+            None => MimeChoice::TextMissing,
+        };
+    }
+    if offered.iter().any(|mime| mime == target.as_str()) {
+        let mime = target.as_str().to_owned();
+        let encoding = ForeignSelectionEncoding::from_wire_type(&mime);
+        MimeChoice::Exact { mime, encoding }
+    } else {
+        MimeChoice::Missing
+    }
+}
+
+fn transport_wayland(
+    operation: SelectionOperation,
+    detail: impl std::fmt::Display,
+) -> SelectionError {
+    SelectionError::Transport {
+        operation,
+        detail: detail.to_string(),
+    }
+}
+
 impl ReaderState {
     fn handle_read(
         &mut self,
         selection: ClipboardSelection,
         offer: Option<SelectionOffer>,
+        request: SelectionRequest,
         expires_at: Instant,
-        reply: Sender<Result<Option<SelectionValue>, String>>,
+        reply: Sender<Result<SelectionReply, SelectionError>>,
     ) {
         if Instant::now() >= expires_at {
-            let _ = reply.send(Err("clipboard request expired before execution".to_owned()));
+            let _ = reply.send(Err(SelectionError::TimedOut { timeout_ms: 0 }));
             return;
         }
-        let absence = match &offer {
-            None => Some(TextRead::NotObservable),
-            Some(offer) if !offer.is_alive() => Some(TextRead::NotObservable),
-            Some(_) => None,
-        };
-        if let Some(absence) = absence {
-            self.queue_fallback(selection, absence, expires_at, reply);
-            return;
+        let offer_alive = offer.as_ref().filter(|offer| offer.is_alive());
+        match request {
+            SelectionRequest::Targets => {
+                let Some(offer) = offer_alive else {
+                    let _ = reply.send(Ok(SelectionReply::Absent(SelectionAbsence::NotObservable)));
+                    return;
+                };
+                let targets = offer_target_list(offer.mime_types());
+                let _ = reply.send(Ok(SelectionReply::Targets(targets)));
+                return;
+            }
+            SelectionRequest::Timestamp => {
+                let _ = reply.send(Ok(SelectionReply::Absent(
+                    SelectionAbsence::TargetUnavailable,
+                )));
+                return;
+            }
+            SelectionRequest::Target(target) => {
+                let Some(offer) = offer_alive else {
+                    if is_text_target(&target) {
+                        self.queue_fallback(selection, TextRead::NotObservable, expires_at, reply);
+                    } else {
+                        let _ =
+                            reply.send(Ok(SelectionReply::Absent(SelectionAbsence::NotObservable)));
+                    }
+                    return;
+                };
+                match choose_mime_for_target(offer.mime_types(), &target) {
+                    MimeChoice::Text(mime) => self.start_transfer(
+                        selection,
+                        offer,
+                        mime.as_str().to_owned(),
+                        mime.encoding(),
+                        true,
+                        expires_at,
+                        reply,
+                    ),
+                    MimeChoice::TextMissing => self.queue_fallback(
+                        selection,
+                        TextRead::TargetUnavailable,
+                        expires_at,
+                        reply,
+                    ),
+                    MimeChoice::Exact { mime, encoding } => self
+                        .start_transfer(selection, offer, mime, encoding, false, expires_at, reply),
+                    MimeChoice::Missing => {
+                        let _ = reply.send(Ok(SelectionReply::Absent(
+                            SelectionAbsence::TargetUnavailable,
+                        )));
+                    }
+                }
+            }
         }
-        let offer = offer.expect("offer checked above");
-        let Some(mime) = TextMime::choose(offer.mime_types()) else {
-            self.queue_fallback(selection, TextRead::TargetUnavailable, expires_at, reply);
-            return;
-        };
+    }
+
+    fn start_transfer(
+        &mut self,
+        selection: ClipboardSelection,
+        offer: &SelectionOffer,
+        mime: String,
+        encoding: ForeignSelectionEncoding,
+        text_request: bool,
+        expires_at: Instant,
+        reply: Sender<Result<SelectionReply, SelectionError>>,
+    ) {
         let (reader, writer) = match std::io::pipe() {
             Ok(pair) => pair,
             Err(err) => {
-                let _ = reply.send(Err(format!("Wayland selection pipe: {err}")));
+                let _ = reply.send(Err(transport_wayland(
+                    SelectionOperation::Get,
+                    format!("Wayland selection pipe: {err}"),
+                )));
                 return;
             }
         };
         if let Err(err) = set_non_blocking(reader.as_fd()) {
-            let _ = reply.send(Err(format!("Wayland selection reader: {err}")));
+            let _ = reply.send(Err(transport_wayland(SelectionOperation::Get, err)));
             return;
         }
         let writer: std::os::fd::OwnedFd = writer.into();
-        match offer.start_receive(mime.as_str(), writer) {
+        match offer.start_receive(&mime, writer) {
             Ok(()) => {
                 let now = Instant::now();
                 self.active_reads.push(ReadTransfer {
                     reader,
                     mime,
+                    encoding,
                     bytes: Vec::new(),
                     idle_deadline: now + TRANSFER_IDLE_TIMEOUT,
                     hard_deadline: now + MAX_TRANSFER_DURATION,
@@ -192,10 +325,17 @@ impl ReaderState {
                 });
             }
             Err(SelectionReceiveError::Retired) => {
-                self.queue_fallback(selection, TextRead::NotObservable, expires_at, reply);
+                if text_request {
+                    self.queue_fallback(selection, TextRead::NotObservable, expires_at, reply);
+                } else {
+                    let _ = reply.send(Ok(SelectionReply::Absent(SelectionAbsence::NotObservable)));
+                }
             }
             Err(err) => {
-                let _ = reply.send(Err(format!("Wayland selection receive: {err}")));
+                let _ = reply.send(Err(transport_wayland(
+                    SelectionOperation::Get,
+                    format!("Wayland selection receive: {err}"),
+                )));
             }
         }
     }
@@ -207,7 +347,7 @@ impl ReaderState {
         selection: ClipboardSelection,
         absence: TextRead,
         expires_at: Instant,
-        reply: Sender<Result<Option<SelectionValue>, String>>,
+        reply: Sender<Result<SelectionReply, SelectionError>>,
     ) {
         if selection == ClipboardSelection::Primary {
             // Data-control speaks CLIPBOARD only.
@@ -224,7 +364,10 @@ impl ReaderState {
                 selection,
                 request.absence,
                 request.reply,
-                Err("data-control is unavailable".to_owned()),
+                Err(transport_wayland(
+                    SelectionOperation::Get,
+                    "data-control is unavailable",
+                )),
             ),
             DataControl::RetryAfter { retry_at, backoff } => {
                 let now = Instant::now();
@@ -233,7 +376,10 @@ impl ReaderState {
                         selection,
                         request.absence,
                         request.reply,
-                        Err("data-control connect is backing off after timeout".to_owned()),
+                        Err(transport_wayland(
+                            SelectionOperation::Get,
+                            "data-control connect is backing off after timeout",
+                        )),
                     );
                 } else {
                     let backoff = *backoff;
@@ -295,7 +441,7 @@ impl ReaderState {
                     .expect("index is in bounds");
                 let _ = request
                     .reply
-                    .send(Err("clipboard request expired before execution".to_owned()));
+                    .send(Err(SelectionError::TimedOut { timeout_ms: 0 }));
             } else {
                 index += 1;
             }
@@ -313,7 +459,7 @@ impl ReaderState {
                 ClipboardSelection::Clipboard,
                 request.absence,
                 request.reply,
-                Err("clipboard request expired before execution".to_owned()),
+                Err(SelectionError::TimedOut { timeout_ms: 0 }),
             );
             return;
         }
@@ -323,7 +469,7 @@ impl ReaderState {
                 ClipboardSelection::Clipboard,
                 request.absence,
                 request.reply,
-                Err(err),
+                Err(transport_wayland(SelectionOperation::Get, err)),
             ),
         }
     }
@@ -332,11 +478,16 @@ impl ReaderState {
         &self,
         selection: ClipboardSelection,
         absence: TextRead,
-        reply: Sender<Result<Option<SelectionValue>, String>>,
-        data_control: Result<Option<TextRead>, String>,
+        reply: Sender<Result<SelectionReply, SelectionError>>,
+        data_control: Result<Option<TextRead>, SelectionError>,
     ) {
+        let data_control = data_control.map_err(|err| err.to_string());
         let result = text_policy::wayland_read(selection, Ok(absence), || data_control);
-        let _ = reply.send(result.map(TextRead::into_option));
+        let sent = match result {
+            Ok(read) => Ok(super::text_read_reply(read)),
+            Err(detail) => Err(transport_wayland(SelectionOperation::Get, detail)),
+        };
+        let _ = reply.send(sent);
     }
 
     fn reap_finished_connectors(&mut self) {
@@ -440,7 +591,10 @@ impl ReaderState {
                     ClipboardSelection::Clipboard,
                     request.absence,
                     request.reply,
-                    Err("data-control is unavailable".to_owned()),
+                    Err(transport_wayland(
+                        SelectionOperation::Get,
+                        "data-control is unavailable",
+                    )),
                 );
             }
         }
@@ -459,7 +613,9 @@ impl ReaderState {
                 ClipboardSelection::Clipboard,
                 request.absence,
                 request.reply,
-                result.map(Some),
+                result
+                    .map(Some)
+                    .map_err(|err| transport_wayland(SelectionOperation::Get, err)),
             );
         }
 
@@ -487,11 +643,14 @@ impl ReaderState {
             };
             match outcome {
                 PumpOutcome::Complete(bytes) => {
-                    let value = transfer.mime.into_foreign_value(bytes);
-                    let _ = reply.send(Ok(Some(value)));
+                    let value = SelectionValue::Foreign {
+                        data: SelectionData::Bytes(SelectionBytes::from_vec(bytes)),
+                        encoding: transfer.encoding,
+                    };
+                    let _ = reply.send(Ok(SelectionReply::Data(value)));
                 }
                 PumpOutcome::Error(err) => {
-                    let _ = reply.send(Err(err));
+                    let _ = reply.send(Err(transport_wayland(SelectionOperation::Get, err)));
                 }
             }
         }
@@ -507,14 +666,18 @@ impl ReaderState {
     fn shutdown(&mut self, reason: &str) {
         for mut read in self.active_reads.drain(..) {
             if let Some(reply) = read.reply.take() {
-                let _ = reply.send(Err(reason.to_owned()));
+                let _ = reply.send(Err(transport_wayland(SelectionOperation::Get, reason)));
             }
         }
         if let Some(request) = self.active_fallback.take() {
-            let _ = request.reply.send(Err(reason.to_owned()));
+            let _ = request
+                .reply
+                .send(Err(transport_wayland(SelectionOperation::Get, reason)));
         }
         for request in self.deferred_fallbacks.drain(..) {
-            let _ = request.reply.send(Err(reason.to_owned()));
+            let _ = request
+                .reply
+                .send(Err(transport_wayland(SelectionOperation::Get, reason)));
         }
         if let DataControl::Connecting { handle, .. } =
             std::mem::replace(&mut self.data_control, DataControl::Unavailable)
@@ -647,9 +810,10 @@ fn run_worker(
                 Ok(ReadCommand::Read {
                     selection,
                     offer,
+                    request,
                     expires_at,
                     reply,
-                }) => state.handle_read(selection, offer, expires_at, reply),
+                }) => state.handle_read(selection, offer, request, expires_at, reply),
                 Ok(ReadCommand::Exit) => {
                     state.shutdown("Wayland selection reader stopped");
                     let _ = done.send(());
@@ -759,18 +923,23 @@ impl WinitWaylandClient {
         &self,
         selection: ClipboardSelection,
         offer: Option<SelectionOffer>,
+        request: SelectionRequest,
         expires_at: Instant,
-        reply: Sender<Result<Option<SelectionValue>, String>>,
+        reply: Sender<Result<SelectionReply, SelectionError>>,
     ) {
         match self.commands.send(ReadCommand::Read {
             selection,
             offer,
+            request,
             expires_at,
             reply,
         }) {
             Ok(()) => self.wake(),
             Err(crossbeam_channel::SendError(ReadCommand::Read { reply, .. })) => {
-                let _ = reply.send(Err("Wayland selection reader is unavailable".to_owned()));
+                let _ = reply.send(Err(transport_wayland(
+                    SelectionOperation::Get,
+                    "Wayland selection reader is unavailable",
+                )));
             }
             Err(_) => unreachable!("start_read only sends read commands"),
         }

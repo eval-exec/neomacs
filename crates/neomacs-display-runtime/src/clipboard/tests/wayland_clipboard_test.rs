@@ -8,18 +8,27 @@ use std::io::{ErrorKind, Read, Write};
 use std::os::fd::{AsFd, AsRawFd};
 use std::time::Instant;
 
-use neomacs_display_protocol::{ForeignSelectionEncoding, SelectionValue};
+use neomacs_display_protocol::{
+    ForeignSelectionEncoding, SelectionBytes, SelectionData, SelectionTarget, SelectionValue,
+};
 
 use super::{
-    MAX_SELECTION_BYTES, TRANSFER_IDLE_TIMEOUT, drain_wake_pipe, pump_read, set_non_blocking,
+    MAX_SELECTION_BYTES, TRANSFER_IDLE_TIMEOUT, choose_mime_for_target, drain_wake_pipe,
+    offer_target_list, pump_read, set_non_blocking,
 };
-use super::{PumpOutcome, PumpStep, ReadTransfer};
+use super::{MimeChoice, PumpOutcome, PumpStep, ReadTransfer};
 use crate::clipboard::text_policy::TextMime;
 
-fn read_transfer(reader: std::io::PipeReader, mime: TextMime, now: Instant) -> ReadTransfer {
+fn read_transfer(
+    reader: std::io::PipeReader,
+    mime: String,
+    encoding: ForeignSelectionEncoding,
+    now: Instant,
+) -> ReadTransfer {
     ReadTransfer {
         reader,
         mime,
+        encoding,
         bytes: Vec::new(),
         idle_deadline: now + TRANSFER_IDLE_TIMEOUT,
         hard_deadline: now + super::MAX_TRANSFER_DURATION,
@@ -55,10 +64,10 @@ fn pipe_transfer_preserves_raw_bytes_across_all_text_mimes() {
         drop(writer);
 
         let now = Instant::now();
-        let mut transfer = read_transfer(reader, mime, now);
+        let mut transfer = read_transfer(reader, mime.as_str().to_owned(), mime.encoding(), now);
         let bytes = complete(pump_read(&mut transfer, now));
         assert_eq!(bytes, b"one\r\ntwo\r\n");
-        assert_eq!(transfer.mime, mime);
+        assert_eq!(transfer.mime, mime.as_str());
     }
 }
 
@@ -69,13 +78,21 @@ fn empty_transfer_completes_as_empty_foreign_value() {
     drop(writer);
 
     let now = Instant::now();
-    let mut transfer = read_transfer(reader, TextMime::Utf8String, now);
+    let mut transfer = read_transfer(
+        reader,
+        TextMime::Utf8String.as_str().to_owned(),
+        ForeignSelectionEncoding::Utf8,
+        now,
+    );
     let bytes = complete(pump_read(&mut transfer, now));
     assert!(bytes.is_empty());
     assert_eq!(
-        transfer.mime.into_foreign_value(bytes),
-        SelectionValue::ForeignBytes {
-            bytes: Vec::new(),
+        SelectionValue::Foreign {
+            data: SelectionData::Bytes(SelectionBytes::from_vec(bytes)),
+            encoding: transfer.encoding,
+        },
+        SelectionValue::Foreign {
+            data: SelectionData::Bytes(SelectionBytes::from_vec(Vec::new())),
             encoding: ForeignSelectionEncoding::Utf8,
         }
     );
@@ -87,7 +104,12 @@ fn stalled_read_transfer_times_out_at_idle_deadline() {
     set_non_blocking(reader.as_fd()).expect("non-blocking reader");
 
     let now = Instant::now();
-    let mut transfer = read_transfer(reader, TextMime::TextPlainUtf8, now);
+    let mut transfer = read_transfer(
+        reader,
+        "text/plain;charset=utf-8".to_owned(),
+        ForeignSelectionEncoding::String,
+        now,
+    );
     assert!(matches!(pump_read(&mut transfer, now), PumpStep::Pending));
 
     let late = now + TRANSFER_IDLE_TIMEOUT + std::time::Duration::from_millis(1);
@@ -100,7 +122,12 @@ fn progressing_read_resets_idle_deadline_until_hard_deadline() {
     set_non_blocking(reader.as_fd()).expect("non-blocking reader");
 
     let now = Instant::now();
-    let mut transfer = read_transfer(reader, TextMime::TextPlainUtf8, now);
+    let mut transfer = read_transfer(
+        reader,
+        "text/plain;charset=utf-8".to_owned(),
+        ForeignSelectionEncoding::String,
+        now,
+    );
 
     writer.write_all(b"a").expect("write");
     assert!(matches!(pump_read(&mut transfer, now), PumpStep::Pending));
@@ -127,7 +154,12 @@ fn oversized_read_transfer_fails_cleanly_at_size_limit() {
     writer.write_all(b"ab").expect("write");
 
     let now = Instant::now();
-    let mut transfer = read_transfer(reader, TextMime::TextPlainUtf8, now);
+    let mut transfer = read_transfer(
+        reader,
+        "text/plain;charset=utf-8".to_owned(),
+        ForeignSelectionEncoding::String,
+        now,
+    );
     transfer.bytes = vec![0; MAX_SELECTION_BYTES - 1];
     match pump_read(&mut transfer, now) {
         PumpStep::Done(PumpOutcome::Error(err)) => {
@@ -150,4 +182,73 @@ fn wake_pipe_drain_consumes_queued_bytes() {
         other => panic!("wake pipe should be drained, got {other:?}"),
     }
     assert_ne!(reader.as_raw_fd(), -1);
+}
+
+#[test]
+fn offered_mimes_become_an_ordered_symbol_target_vector() {
+    let mimes = vec![
+        "image/png".to_owned(),
+        "text/html".to_owned(),
+        "text/plain;charset=utf-8".to_owned(),
+        "image/png".to_owned(),
+    ];
+    let targets = offer_target_list(&mimes);
+    let names: Vec<&str> = targets.as_slice().iter().map(|t| t.as_str()).collect();
+    assert_eq!(
+        names,
+        vec!["image/png", "text/html", "text/plain;charset=utf-8"]
+    );
+}
+
+#[test]
+fn arbitrary_mime_targets_require_the_exact_offered_spelling() {
+    let offered = vec!["image/png".to_owned(), "text/html;charset=utf-8".to_owned()];
+
+    let png = SelectionTarget::new("image/png").unwrap();
+    assert_eq!(
+        choose_mime_for_target(&offered, &png),
+        MimeChoice::Exact {
+            mime: "image/png".to_owned(),
+            encoding: ForeignSelectionEncoding::String,
+        }
+    );
+
+    // Case and parameters are exact; image/PNG or text/html are not the offer.
+    let upper = SelectionTarget::new("image/PNG").unwrap();
+    assert_eq!(
+        choose_mime_for_target(&offered, &upper),
+        MimeChoice::Missing
+    );
+    let html = SelectionTarget::new("text/html").unwrap();
+    assert_eq!(choose_mime_for_target(&offered, &html), MimeChoice::Missing);
+
+    // Arbitrary MIME data is tagged STRING (not text) like GNU's format-8 path.
+    assert_eq!(
+        ForeignSelectionEncoding::from_wire_type("image/png"),
+        ForeignSelectionEncoding::String
+    );
+}
+
+#[test]
+fn text_targets_keep_the_existing_text_mime_preference_order() {
+    let offered = vec![
+        "image/png".to_owned(),
+        "STRING".to_owned(),
+        "text/plain".to_owned(),
+        "UTF8_STRING".to_owned(),
+    ];
+    assert_eq!(
+        choose_mime_for_target(&offered, &SelectionTarget::new("UTF8_STRING").unwrap()),
+        MimeChoice::Text(TextMime::Utf8String)
+    );
+    assert_eq!(
+        choose_mime_for_target(&offered, &SelectionTarget::new("STRING").unwrap()),
+        MimeChoice::Text(TextMime::Utf8String)
+    );
+
+    let image_only = vec!["image/png".to_owned()];
+    assert_eq!(
+        choose_mime_for_target(&image_only, &SelectionTarget::new("STRING").unwrap()),
+        MimeChoice::TextMissing
+    );
 }

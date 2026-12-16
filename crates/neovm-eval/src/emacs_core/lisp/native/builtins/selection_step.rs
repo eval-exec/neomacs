@@ -13,15 +13,18 @@ use neovm_value::error::{EvalResult, Flow, expect_args, signal};
 use neovm_value::value::{Value, ValueKind};
 
 use crate::host_effect::selection::{
-    ForeignSelectionEncodingReply, SelectionOwnerReply, SelectionReply, SelectionRequest,
-    SelectionValueReply,
+    ForeignSelectionEncodingReply, SelectionHostReply, SelectionOwnerReply,
+    SelectionQueryHostReply, SelectionReply, SelectionRequest, SelectionValueReply,
 };
 use neomacs_display_protocol::{ForeignSelectionEncoding, SelectionValue};
 
 use super::{
     direct_neomacs_clipboard_get, direct_neomacs_clipboard_set,
     direct_neomacs_primary_selection_get, direct_neomacs_primary_selection_owner,
-    direct_neomacs_primary_selection_set, selection_value_to_lisp,
+    direct_neomacs_primary_selection_set, direct_neomacs_selection_exists_p,
+    direct_neomacs_selection_get, direct_neomacs_selection_owner, direct_neomacs_selection_set,
+    host_selection_exists_request, host_selection_get_request, host_selection_owner_request,
+    host_selection_reply_to_lisp, host_selection_set_request, selection_value_to_lisp,
 };
 
 #[path = "selection_installer.rs"]
@@ -119,18 +122,35 @@ fn routed_set(
     }
 }
 
-fn selection_reply_to_lisp(value: SelectionValueReply) -> Value {
+fn selection_reply_to_lisp(value: SelectionValueReply) -> EvalResult {
     let value = match value {
         SelectionValueReply::Decoded(text) => SelectionValue::Decoded(text),
-        SelectionValueReply::ForeignBytes { bytes, encoding } => SelectionValue::ForeignBytes {
-            bytes,
+        SelectionValueReply::ForeignBytes { bytes, encoding } => SelectionValue::Foreign {
+            data: neomacs_display_protocol::SelectionData::Bytes(
+                neomacs_display_protocol::SelectionBytes::from_vec(bytes),
+            ),
             encoding: match encoding {
                 ForeignSelectionEncodingReply::Utf8 => ForeignSelectionEncoding::Utf8,
+                ForeignSelectionEncodingReply::CompoundText => {
+                    ForeignSelectionEncoding::CompoundText
+                }
                 ForeignSelectionEncodingReply::String => ForeignSelectionEncoding::String,
             },
         },
+        SelectionValueReply::LocalData(data) => {
+            let reply = SelectionHostReply::Selection(SelectionQueryHostReply::Data(
+                SelectionValueReply::LocalData(data),
+            ));
+            return host_selection_reply_to_lisp(&reply);
+        }
+        SelectionValueReply::ForeignData { data, encoding } => {
+            let reply = SelectionHostReply::Selection(SelectionQueryHostReply::Data(
+                SelectionValueReply::ForeignData { data, encoding },
+            ));
+            return host_selection_reply_to_lisp(&reply);
+        }
     };
-    selection_value_to_lisp(value)
+    Ok(selection_value_to_lisp(value))
 }
 
 #[cold]
@@ -143,12 +163,14 @@ fn routed_text(
 ) -> EvalResult {
     expect_args(name, &args, 0)?;
     match ctx.green_host_selection(request) {
-        Ok(SelectionReply::Clipboard(value)) if clipboard => {
-            Ok(value.map(selection_reply_to_lisp).unwrap_or(Value::NIL))
-        }
-        Ok(SelectionReply::Primary(value)) if !clipboard => {
-            Ok(value.map(selection_reply_to_lisp).unwrap_or(Value::NIL))
-        }
+        Ok(SelectionReply::Clipboard(value)) if clipboard => value
+            .map(selection_reply_to_lisp)
+            .transpose()
+            .map(|value| value.unwrap_or(Value::NIL)),
+        Ok(SelectionReply::Primary(value)) if !clipboard => value
+            .map(selection_reply_to_lisp)
+            .transpose()
+            .map(|value| value.unwrap_or(Value::NIL)),
         Ok(SelectionReply::HostError(message)) => Err(host_error(message)),
         Ok(other) => Err(reply_mismatch(&other)),
         Err(flow) => Err(flow),
@@ -165,6 +187,62 @@ fn routed_owner(ctx: &mut crate::emacs_core::eval::Context, args: Vec<Value>) ->
             SelectionOwnerReply::None => "none",
             SelectionOwnerReply::Unknown => "unknown",
         })),
+        Ok(SelectionReply::HostError(message)) => Err(host_error(message)),
+        Ok(other) => Err(reply_mismatch(&other)),
+        Err(flow) => Err(flow),
+    }
+}
+
+#[cold]
+fn routed_selection_get(
+    ctx: &mut crate::emacs_core::eval::Context,
+    args: Vec<Value>,
+) -> EvalResult {
+    let request = host_selection_get_request(ctx, &args)?;
+    match ctx.green_host_selection(request) {
+        Ok(reply @ SelectionReply::Selection(_)) => host_selection_reply_to_lisp(&reply),
+        Ok(SelectionReply::HostError(message)) => Err(host_error(message)),
+        Ok(other) => Err(reply_mismatch(&other)),
+        Err(flow) => Err(flow),
+    }
+}
+
+#[cold]
+fn routed_selection_set(
+    ctx: &mut crate::emacs_core::eval::Context,
+    args: Vec<Value>,
+) -> EvalResult {
+    let request = host_selection_set_request(ctx, &args)?;
+    match ctx.green_host_selection(request) {
+        Ok(SelectionReply::Set) => Ok(Value::NIL),
+        Ok(SelectionReply::HostError(message)) => Err(host_error(message)),
+        Ok(other) => Err(reply_mismatch(&other)),
+        Err(flow) => Err(flow),
+    }
+}
+
+#[cold]
+fn routed_selection_exists(
+    ctx: &mut crate::emacs_core::eval::Context,
+    args: Vec<Value>,
+) -> EvalResult {
+    let request = host_selection_exists_request(ctx, &args)?;
+    match ctx.green_host_selection(request) {
+        Ok(reply @ SelectionReply::Exists(_)) => host_selection_reply_to_lisp(&reply),
+        Ok(SelectionReply::HostError(message)) => Err(host_error(message)),
+        Ok(other) => Err(reply_mismatch(&other)),
+        Err(flow) => Err(flow),
+    }
+}
+
+#[cold]
+fn routed_selection_owner(
+    ctx: &mut crate::emacs_core::eval::Context,
+    args: Vec<Value>,
+) -> EvalResult {
+    let request = host_selection_owner_request(ctx, &args)?;
+    match ctx.green_host_selection(request) {
+        Ok(reply @ SelectionReply::Owner(_)) => host_selection_reply_to_lisp(&reply),
         Ok(SelectionReply::HostError(message)) => Err(host_error(message)),
         Ok(other) => Err(reply_mismatch(&other)),
         Err(flow) => Err(flow),
@@ -273,6 +351,70 @@ pub(super) fn primary_selection_owner(
     }
 }
 
+#[inline(always)]
+pub(super) fn selection_get(
+    installer: SelectionInstaller,
+    ctx: &mut crate::emacs_core::eval::Context,
+    args: Vec<Value>,
+) -> SelectionStep<EvalResult> {
+    match installer {
+        SelectionInstaller::InlineSerialMain | SelectionInstaller::OwnedLocalMain => {
+            SelectionStep::Done(direct_neomacs_selection_get(ctx, args))
+        }
+        SelectionInstaller::OwnedRoutedWorker => {
+            SelectionStep::Done(routed_selection_get(ctx, args))
+        }
+    }
+}
+
+#[inline(always)]
+pub(super) fn selection_set(
+    installer: SelectionInstaller,
+    ctx: &mut crate::emacs_core::eval::Context,
+    args: Vec<Value>,
+) -> SelectionStep<EvalResult> {
+    match installer {
+        SelectionInstaller::InlineSerialMain | SelectionInstaller::OwnedLocalMain => {
+            SelectionStep::Done(direct_neomacs_selection_set(ctx, args))
+        }
+        SelectionInstaller::OwnedRoutedWorker => {
+            SelectionStep::Done(routed_selection_set(ctx, args))
+        }
+    }
+}
+
+#[inline(always)]
+pub(super) fn selection_exists(
+    installer: SelectionInstaller,
+    ctx: &mut crate::emacs_core::eval::Context,
+    args: Vec<Value>,
+) -> SelectionStep<EvalResult> {
+    match installer {
+        SelectionInstaller::InlineSerialMain | SelectionInstaller::OwnedLocalMain => {
+            SelectionStep::Done(direct_neomacs_selection_exists_p(ctx, args))
+        }
+        SelectionInstaller::OwnedRoutedWorker => {
+            SelectionStep::Done(routed_selection_exists(ctx, args))
+        }
+    }
+}
+
+#[inline(always)]
+pub(super) fn selection_owner(
+    installer: SelectionInstaller,
+    ctx: &mut crate::emacs_core::eval::Context,
+    args: Vec<Value>,
+) -> SelectionStep<EvalResult> {
+    match installer {
+        SelectionInstaller::InlineSerialMain | SelectionInstaller::OwnedLocalMain => {
+            SelectionStep::Done(direct_neomacs_selection_owner(ctx, args))
+        }
+        SelectionInstaller::OwnedRoutedWorker => {
+            SelectionStep::Done(routed_selection_owner(ctx, args))
+        }
+    }
+}
+
 /// Clipboard entries whose serial path is this one installer.
 #[cfg_attr(
     not(test),
@@ -284,6 +426,10 @@ pub(super) const SERIAL_CLIPBOARD_ENTRIES: &[&str] = &[
     "builtin_neomacs_primary_selection_set",
     "builtin_neomacs_primary_selection_get",
     "builtin_neomacs_primary_selection_owner",
+    "builtin_neomacs_selection_get",
+    "builtin_neomacs_selection_set",
+    "builtin_neomacs_selection_exists_p",
+    "builtin_neomacs_selection_owner",
 ];
 
 #[cfg(test)]
@@ -472,6 +618,26 @@ mod tests {
                 "fn primary_selection_owner(",
                 "SelectionStep::Done(direct_neomacs_primary_selection_owner(ctx, args))",
                 "SelectionStep::Done(routed_owner(",
+            ),
+            (
+                "fn selection_get(",
+                "SelectionStep::Done(direct_neomacs_selection_get(ctx, args))",
+                "SelectionStep::Done(routed_selection_get(",
+            ),
+            (
+                "fn selection_set(",
+                "SelectionStep::Done(direct_neomacs_selection_set(ctx, args))",
+                "SelectionStep::Done(routed_selection_set(",
+            ),
+            (
+                "fn selection_exists(",
+                "SelectionStep::Done(direct_neomacs_selection_exists_p(ctx, args))",
+                "SelectionStep::Done(routed_selection_exists(",
+            ),
+            (
+                "fn selection_owner(",
+                "SelectionStep::Done(direct_neomacs_selection_owner(ctx, args))",
+                "SelectionStep::Done(routed_selection_owner(",
             ),
         ];
         assert_eq!(driver.matches("match installer").count(), arms.len());
@@ -1285,6 +1451,10 @@ mod cut4b {
                 SelectionRequest::PrimarySet(_) => "primary-set",
                 SelectionRequest::PrimaryGet => "primary-get",
                 SelectionRequest::PrimaryOwner => "primary-owner",
+                SelectionRequest::SelectionGet { .. } => "selection-get",
+                SelectionRequest::SelectionSet { .. } => "selection-set",
+                SelectionRequest::SelectionExists { .. } => "selection-exists",
+                SelectionRequest::SelectionOwner { .. } => "selection-owner",
             }
         }
         let all = [
@@ -1293,6 +1463,20 @@ mod cut4b {
             SelectionRequest::PrimarySet(None),
             SelectionRequest::PrimaryGet,
             SelectionRequest::PrimaryOwner,
+            SelectionRequest::SelectionGet {
+                selection: crate::host_effect::contracts::SelectionNameReply::Clipboard,
+                query: crate::host_effect::contracts::SelectionQueryReply::Targets,
+            },
+            SelectionRequest::SelectionSet {
+                selection: crate::host_effect::contracts::SelectionNameReply::Clipboard,
+                offer: None,
+            },
+            SelectionRequest::SelectionExists {
+                selection: crate::host_effect::contracts::SelectionNameReply::Clipboard,
+            },
+            SelectionRequest::SelectionOwner {
+                selection: crate::host_effect::contracts::SelectionNameReply::Clipboard,
+            },
         ];
         let described: Vec<_> = all.into_iter().map(describe).collect();
         assert_eq!(
@@ -1302,7 +1486,11 @@ mod cut4b {
                 "clipboard-get",
                 "primary-set",
                 "primary-get",
-                "primary-owner"
+                "primary-owner",
+                "selection-get",
+                "selection-set",
+                "selection-exists",
+                "selection-owner",
             ]
         );
         assert_eq!(super::SERIAL_CLIPBOARD_ENTRIES.len(), described.len());
@@ -1336,10 +1524,9 @@ mod cut4b {
             "own non-ASCII selections must not carry foreign-selection"
         );
 
-        let foreign_utf8 = super::super::selection_value_to_lisp(SelectionValue::ForeignBytes {
-            bytes: "h\u{00e9}llo\r\n".as_bytes().to_vec(),
-            encoding: ForeignSelectionEncoding::Utf8,
-        });
+        let foreign_utf8 = super::super::selection_value_to_lisp(SelectionValue::foreign_utf8(
+            "h\u{00e9}llo\r\n".as_bytes().to_vec(),
+        ));
         let utf8_str = foreign_utf8.as_lisp_string().expect("foreign utf8 string");
         assert!(
             !utf8_str.is_multibyte(),
@@ -1357,10 +1544,10 @@ mod cut4b {
             Some(Value::symbol("UTF8_STRING"))
         );
 
-        let foreign_string = super::super::selection_value_to_lisp(SelectionValue::ForeignBytes {
-            bytes: vec![b'a', b'\r', 0xe9],
-            encoding: ForeignSelectionEncoding::String,
-        });
+        let foreign_string =
+            super::super::selection_value_to_lisp(SelectionValue::foreign_string(vec![
+                b'a', b'\r', 0xe9,
+            ]));
         let string_str = foreign_string
             .as_lisp_string()
             .expect("foreign string value");
@@ -1377,14 +1564,139 @@ mod cut4b {
             Some(Value::symbol("STRING"))
         );
 
-        let foreign_empty = super::super::selection_value_to_lisp(SelectionValue::ForeignBytes {
-            bytes: Vec::new(),
-            encoding: ForeignSelectionEncoding::Utf8,
-        });
+        let foreign_empty =
+            super::super::selection_value_to_lisp(SelectionValue::foreign_utf8(Vec::new()));
         let empty_str = foreign_empty
             .as_lisp_string()
             .expect("empty foreign string");
         assert!(!empty_str.is_multibyte());
         assert!(empty_str.as_bytes().is_empty());
+    }
+
+    #[test]
+    fn selection_value_to_lisp_handles_typed_wire_variants() {
+        let _ctx = Context::new(crate::test_utils::unit_runtime());
+        use neomacs_display_protocol::{AtomName, SelectionBytes, SelectionData, SelectionValue};
+
+        let atoms = super::super::selection_value_to_lisp(SelectionValue::Data(
+            SelectionData::Atoms(vec![
+                AtomName::new("image/png").unwrap(),
+                AtomName::new("text/html").unwrap(),
+            ]),
+        ));
+        let atoms_slice = atoms.as_vector_data().expect("atom vector");
+        assert_eq!(atoms_slice.len(), 2);
+        let atoms_vec = atoms_slice.to_vec();
+        assert_eq!(
+            atoms_vec[0],
+            Value::from_sym_id(neovm_value::intern::intern("image/png"))
+        );
+        assert_eq!(
+            atoms_vec[1],
+            Value::from_sym_id(neovm_value::intern::intern("text/html"))
+        );
+
+        let compound = super::super::selection_value_to_lisp(SelectionValue::Foreign {
+            data: SelectionData::Bytes(SelectionBytes::new(&b"x"[..])),
+            encoding: ForeignSelectionEncoding::CompoundText,
+        });
+        let props = neovm_value::value::get_string_text_properties_table_for_value(compound)
+            .expect("foreign compound text properties");
+        assert_eq!(
+            props.get_property_at_char_pos(
+                neovm_edit::buffer::CharPos0::new(0),
+                Value::symbol("foreign-selection"),
+            ),
+            Some(Value::symbol("COMPOUND_TEXT")),
+        );
+
+        let int_value =
+            super::super::selection_value_to_lisp(SelectionValue::Data(SelectionData::Int32(-7)));
+        assert_eq!(int_value, Value::fixnum(-7));
+        let null = super::super::selection_value_to_lisp(SelectionValue::Data(SelectionData::Null));
+        assert_eq!(null, Value::symbol("NULL"));
+    }
+
+    #[test]
+    fn selection_set_request_encodes_binary_targets_and_type_overrides() {
+        let ctx = Context::new(crate::test_utils::unit_runtime());
+        let png = Value::heap_string(neovm_value::heap_types::LispString::from_unibyte(vec![
+            0, 137, 80, 78, 71,
+        ]));
+        let offer = Value::list(vec![
+            Value::cons(Value::symbol("image/png"), png),
+            Value::cons(
+                Value::symbol("LENGTH"),
+                Value::cons(Value::symbol("INTEGER"), Value::fixnum(0x1_0000)),
+            ),
+        ]);
+        let request =
+            super::super::host_selection_set_request(&ctx, &[Value::symbol("CLIPBOARD"), offer])
+                .expect("binary selection offer converts");
+        let crate::host_effect::contracts::SelectionRequest::SelectionSet {
+            selection,
+            offer: Some(offer),
+        } = request
+        else {
+            panic!("expected SelectionSet request");
+        };
+        assert_eq!(
+            selection,
+            crate::host_effect::contracts::SelectionNameReply::Clipboard
+        );
+        assert_eq!(offer.entries.len(), 2);
+        assert_eq!(offer.entries[0].advertised, "image/png");
+        assert_eq!(offer.entries[0].wire_type, None);
+        assert_eq!(
+            offer.entries[0].data,
+            crate::host_effect::contracts::SelectionDataReply::Bytes(vec![0, 137, 80, 78, 71])
+        );
+        assert_eq!(offer.entries[1].advertised, "LENGTH");
+        assert_eq!(offer.entries[1].wire_type.as_deref(), Some("INTEGER"));
+        assert_eq!(
+            offer.entries[1].data,
+            crate::host_effect::contracts::SelectionDataReply::Int32(65536)
+        );
+
+        let multibyte = Value::string("h\u{00e9}llo");
+        let err = super::super::host_selection_set_request(
+            &ctx,
+            &[
+                Value::symbol("CLIPBOARD"),
+                Value::list(vec![Value::cons(Value::symbol("UTF8_STRING"), multibyte)]),
+            ],
+        )
+        .expect_err("multibyte string without pre-encoding is rejected like GNU");
+        let err = err.as_signal().expect("signal");
+        assert!(err.data.iter().any(|value| {
+            value
+                .as_lisp_string()
+                .and_then(|s| s.as_utf8_str())
+                .is_some_and(|text| text.contains("Non-ASCII string"))
+        }));
+    }
+
+    #[test]
+    fn host_selection_targets_reply_is_always_a_vector() {
+        let _ctx = Context::new(crate::test_utils::unit_runtime());
+        let empty = crate::host_effect::selection::SelectionHostReply::Selection(
+            crate::host_effect::selection::SelectionQueryHostReply::Targets(Vec::new()),
+        );
+        let value =
+            super::super::host_selection_reply_to_lisp(&empty).expect("empty targets converts");
+        assert!(value.is_vector());
+        assert_eq!(value.as_vector_data().expect("vector").len(), 0);
+
+        let one = crate::host_effect::selection::SelectionHostReply::Selection(
+            crate::host_effect::selection::SelectionQueryHostReply::Targets(vec![
+                "image/png".to_owned(),
+            ]),
+        );
+        let value = super::super::host_selection_reply_to_lisp(&one).expect("one target converts");
+        assert!(value.is_vector());
+        assert_eq!(
+            value.as_vector_data().expect("vector").to_vec()[0],
+            Value::from_sym_id(neovm_value::intern::intern("image/png"))
+        );
     }
 }

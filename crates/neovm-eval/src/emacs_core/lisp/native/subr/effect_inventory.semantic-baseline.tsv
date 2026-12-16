@@ -967,6 +967,10 @@ Primitive	neomacs-parallel-stats	World	World	None	None
 Primitive	neomacs-primary-selection-get	World	World	None	None
 Primitive	neomacs-primary-selection-owner	World	World	None	None
 Primitive	neomacs-primary-selection-set	World	World	None	None
+Primitive	neomacs-selection-exists-p	World	World	None	None
+Primitive	neomacs-selection-get	World	World	None	None
+Primitive	neomacs-selection-owner	World	World	None	None
+Primitive	neomacs-selection-set	World	World	None	None
 Primitive	neomacs-set-buffer-text-backend	World	World	None	None
 Primitive	neomacs-set-default-buffer-text-backend	World	World	None	None
 Primitive	neomacs-set-extra-spacing	World	World	None	None

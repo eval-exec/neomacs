@@ -2233,6 +2233,26 @@ crate::emacs_core::subr::define_subrs! {
         builtin_neomacs_primary_selection_owner(ctx, ::std::vec![])
     })),
     crate::emacs_core::subr::world_subr!(SubrSpec::new(
+        "neomacs-selection-get",
+        NativeFn::ContextVec(builtin_neomacs_selection_get),
+        SubrArity::new(0, None),
+    )),
+    crate::emacs_core::subr::world_subr!(SubrSpec::new(
+        "neomacs-selection-set",
+        NativeFn::ContextVec(builtin_neomacs_selection_set),
+        SubrArity::new(0, None),
+    )),
+    crate::emacs_core::subr::world_subr!(SubrSpec::new(
+        "neomacs-selection-exists-p",
+        NativeFn::ContextVec(builtin_neomacs_selection_exists_p),
+        SubrArity::new(0, None),
+    )),
+    crate::emacs_core::subr::world_subr!(SubrSpec::new(
+        "neomacs-selection-owner",
+        NativeFn::ContextVec(builtin_neomacs_selection_owner),
+        SubrArity::new(0, None),
+    )),
+    crate::emacs_core::subr::world_subr!(SubrSpec::new(
         "neomacs-buffer-text-backend",
         NativeFn::ContextVec(builtin_neomacs_buffer_text_backend),
         SubrArity::new(0, None),

@@ -71,10 +71,7 @@ fn text_mimes_preserve_raw_foreign_bytes_for_lisp_decoding() {
             };
             assert_eq!(
                 mime.into_foreign_value(bytes.to_vec()),
-                SelectionValue::ForeignBytes {
-                    bytes: bytes.to_vec(),
-                    encoding: expected_encoding,
-                }
+                SelectionValue::foreign_bytes(bytes.to_vec(), expected_encoding)
             );
         }
     }

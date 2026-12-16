@@ -9417,7 +9417,7 @@ fn load_file_honors_file_local_lexical_binding_cookie_shapes() {
         ),
     ];
     for (name, header, lexical) in cases {
-        let file = dir.join(format!("{name}.el"));
+        let file = dir.join("cookie.el");
         fs::write(
             &file,
             format!(
@@ -9448,7 +9448,6 @@ fn load_file_honors_file_local_lexical_binding_cookie_shapes() {
             );
         }
     }
-    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]

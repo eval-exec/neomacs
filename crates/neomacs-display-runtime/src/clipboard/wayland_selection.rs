@@ -22,7 +22,7 @@
 //!    protocol traffic) and arm one trailing-edge re-announcement once the
 //!    burst settles so clipboard managers and XWayland receive the final value.
 
-use crate::thread_comm::ClipboardSelection;
+use neomacs_display_protocol::{SelectionError, SelectionOfferData};
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
@@ -30,34 +30,57 @@ use std::time::{Duration, Instant};
 /// announcements when this process already owns the same selection token.
 pub(crate) const REANNOUNCE_COALESCE_WINDOW: Duration = Duration::from_millis(50);
 
-/// Shared live UTF-8 payload read by an active Wayland `DataTransferSend`
-/// callback.
+/// The two selection slots Wayland implements natively.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum WaylandSlot {
+    Clipboard,
+    Primary,
+}
+
+impl WaylandSlot {
+    pub(crate) fn from_selection(
+        selection: &neomacs_display_protocol::SelectionName,
+    ) -> Result<Self, SelectionError> {
+        match selection {
+            neomacs_display_protocol::SelectionName::Clipboard => Ok(Self::Clipboard),
+            neomacs_display_protocol::SelectionName::Primary => Ok(Self::Primary),
+            neomacs_display_protocol::SelectionName::Secondary
+            | neomacs_display_protocol::SelectionName::Named(_) => {
+                Err(SelectionError::Unsupported(
+                    neomacs_display_protocol::SelectionCapability::NamedSelections,
+                ))
+            }
+        }
+    }
+}
+
+/// Shared live multi-target offer read by an active Wayland
+/// `DataTransferSend` callback.
 #[derive(Clone, Debug)]
 pub(crate) struct LiveSelectionPayload {
-    bytes: Arc<RwLock<Arc<[u8]>>>,
+    offer: Arc<RwLock<Arc<SelectionOfferData>>>,
 }
 
 impl LiveSelectionPayload {
-    pub(crate) fn new(text: &str) -> Self {
+    pub(crate) fn new(offer: Arc<SelectionOfferData>) -> Self {
         Self {
-            bytes: Arc::new(RwLock::new(Arc::from(text.as_bytes()))),
+            offer: Arc::new(RwLock::new(offer)),
         }
     }
 
-    /// Atomically replace the served bytes for any subsequent external paste.
-    pub(crate) fn replace(&self, text: &str) {
-        let next: Arc<[u8]> = Arc::from(text.as_bytes());
+    /// Atomically replace the served offer for any subsequent external paste.
+    pub(crate) fn replace(&self, offer: Arc<SelectionOfferData>) {
         let mut guard = self
-            .bytes
+            .offer
             .write()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        *guard = next;
+        *guard = offer;
     }
 
-    /// O(1) snapshot of the currently served UTF-8 bytes.
-    pub(crate) fn snapshot(&self) -> Arc<[u8]> {
+    /// O(1) snapshot of the currently served offer.
+    pub(crate) fn snapshot(&self) -> Arc<SelectionOfferData> {
         let guard = self
-            .bytes
+            .offer
             .read()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         Arc::clone(&guard)
@@ -94,7 +117,7 @@ pub(crate) enum FlushPlan {
     /// then call [`WaylandSelectionState::commit_announced`] on `Ok(token)` or
     /// [`WaylandSelectionState::settle_unfocused_flush`] on `Err(NoFocus)`.
     Announce {
-        text: String,
+        offer: Arc<SelectionOfferData>,
         payload: LiveSelectionPayload,
     },
 }
@@ -105,13 +128,13 @@ enum SelectionSlot<T> {
     Unowned,
     Clean {
         token: T,
-        text: String,
+        offer: Arc<SelectionOfferData>,
         payload: LiveSelectionPayload,
         last_announced_at: Instant,
     },
     Dirty {
         token: T,
-        text: String,
+        offer: Arc<SelectionOfferData>,
         payload: LiveSelectionPayload,
         flush_at: Instant,
     },
@@ -120,7 +143,7 @@ enum SelectionSlot<T> {
 impl<T: Copy + Eq> SelectionSlot<T> {
     fn prepare_store(
         &mut self,
-        text: &str,
+        offer: Arc<SelectionOfferData>,
         ownership: LiveOwnership<T>,
         now: Instant,
     ) -> StorePlan {
@@ -132,18 +155,18 @@ impl<T: Copy + Eq> SelectionSlot<T> {
                 *self = Self::Unowned;
             }
             return StorePlan::AnnounceNow {
-                payload: LiveSelectionPayload::new(text),
+                payload: LiveSelectionPayload::new(offer),
             };
         };
 
         match self {
             Self::Clean {
                 token,
-                text: current_text,
+                offer: current_offer,
                 payload,
                 last_announced_at,
             } if *token == live_token => {
-                if current_text == text {
+                if *current_offer == offer {
                     return StorePlan::Unchanged;
                 }
                 if now.saturating_duration_since(*last_announced_at) >= REANNOUNCE_COALESCE_WINDOW {
@@ -151,17 +174,17 @@ impl<T: Copy + Eq> SelectionSlot<T> {
                     // immediately so clipboard managers and XWayland see the
                     // change with zero added latency.
                     return StorePlan::AnnounceNow {
-                        payload: LiveSelectionPayload::new(text),
+                        payload: LiveSelectionPayload::new(offer),
                     };
                 }
                 // Burst update: swap the live payload immediately and coalesce
                 // protocol re-announcement onto one trailing flush.
-                payload.replace(text);
+                payload.replace(Arc::clone(&offer));
                 let payload = payload.clone();
                 let token = *token;
                 *self = Self::Dirty {
                     token,
-                    text: text.to_owned(),
+                    offer,
                     payload,
                     flush_at: now + REANNOUNCE_COALESCE_WINDOW,
                 };
@@ -169,14 +192,13 @@ impl<T: Copy + Eq> SelectionSlot<T> {
             }
             Self::Dirty {
                 token,
-                text: current_text,
+                offer: current_offer,
                 payload,
                 flush_at,
             } if *token == live_token => {
-                if current_text != text {
-                    payload.replace(text);
-                    current_text.clear();
-                    current_text.push_str(text);
+                if *current_offer != offer {
+                    payload.replace(Arc::clone(&offer));
+                    *current_offer = offer;
                 }
                 *flush_at = now + REANNOUNCE_COALESCE_WINDOW;
                 StorePlan::CoalescedInPlace
@@ -185,7 +207,7 @@ impl<T: Copy + Eq> SelectionSlot<T> {
             // adopted an earlier source or switched seat): announce a fresh
             // source so our token and payload stay synchronized.
             _ => StorePlan::AnnounceNow {
-                payload: LiveSelectionPayload::new(text),
+                payload: LiveSelectionPayload::new(offer),
             },
         }
     }
@@ -193,13 +215,13 @@ impl<T: Copy + Eq> SelectionSlot<T> {
     fn commit_announced(
         &mut self,
         token: T,
-        text: String,
+        offer: Arc<SelectionOfferData>,
         payload: LiveSelectionPayload,
         now: Instant,
     ) {
         *self = Self::Clean {
             token,
-            text,
+            offer,
             payload,
             last_announced_at: now,
         };
@@ -209,10 +231,10 @@ impl<T: Copy + Eq> SelectionSlot<T> {
         *self = Self::Unowned;
     }
 
-    fn local_text(&mut self, ownership: LiveOwnership<T>) -> Option<&str> {
+    fn local_offer(&mut self, ownership: LiveOwnership<T>) -> Option<Arc<SelectionOfferData>> {
         match ownership {
             LiveOwnership::Owned(_) => match self {
-                Self::Clean { text, .. } | Self::Dirty { text, .. } => Some(text.as_str()),
+                Self::Clean { offer, .. } | Self::Dirty { offer, .. } => Some(Arc::clone(offer)),
                 Self::Unowned => None,
             },
             LiveOwnership::NotOwned => {
@@ -233,7 +255,7 @@ impl<T: Copy + Eq> SelectionSlot<T> {
     fn prepare_flush(&mut self, ownership: LiveOwnership<T>, now: Instant) -> FlushPlan {
         let Self::Dirty {
             token,
-            text,
+            offer,
             payload,
             flush_at,
         } = self
@@ -245,21 +267,21 @@ impl<T: Copy + Eq> SelectionSlot<T> {
         }
         match ownership {
             LiveOwnership::Owned(live_token) if live_token == *token => {
-                let text = text.clone();
-                let payload = LiveSelectionPayload::new(&text);
-                FlushPlan::Announce { text, payload }
+                let offer = Arc::clone(offer);
+                let payload = LiveSelectionPayload::new(Arc::clone(&offer));
+                FlushPlan::Announce { offer, payload }
             }
             LiveOwnership::Unobservable => {
                 // Focus left before the trailing flush fired. The live payload
-                // already serves `text` to pasting clients while unfocused;
+                // already serves the offer to pasting clients while unfocused;
                 // move to `Clean` so `about_to_wait` does not spin waiting for
                 // focus to return.
                 let token = *token;
-                let text = std::mem::take(text);
+                let offer = Arc::clone(offer);
                 let payload = payload.clone();
                 *self = Self::Clean {
                     token,
-                    text,
+                    offer,
                     payload,
                     last_announced_at: now,
                 };
@@ -277,17 +299,17 @@ impl<T: Copy + Eq> SelectionSlot<T> {
     fn settle_unfocused_flush(&mut self, now: Instant) {
         if let Self::Dirty {
             token,
-            text,
+            offer,
             payload,
             ..
         } = self
         {
             let token = *token;
-            let text = std::mem::take(text);
+            let offer = Arc::clone(offer);
             let payload = payload.clone();
             *self = Self::Clean {
                 token,
-                text,
+                offer,
                 payload,
                 last_announced_at: now,
             };
@@ -313,58 +335,59 @@ impl<T> Default for WaylandSelectionState<T> {
 }
 
 impl<T: Copy + Eq> WaylandSelectionState<T> {
-    fn slot(&self, selection: ClipboardSelection) -> &SelectionSlot<T> {
+    fn slot(&self, selection: WaylandSlot) -> &SelectionSlot<T> {
         match selection {
-            ClipboardSelection::Clipboard => &self.clipboard,
-            ClipboardSelection::Primary => &self.primary,
+            WaylandSlot::Clipboard => &self.clipboard,
+            WaylandSlot::Primary => &self.primary,
         }
     }
 
-    fn slot_mut(&mut self, selection: ClipboardSelection) -> &mut SelectionSlot<T> {
+    fn slot_mut(&mut self, selection: WaylandSlot) -> &mut SelectionSlot<T> {
         match selection {
-            ClipboardSelection::Clipboard => &mut self.clipboard,
-            ClipboardSelection::Primary => &mut self.primary,
+            WaylandSlot::Clipboard => &mut self.clipboard,
+            WaylandSlot::Primary => &mut self.primary,
         }
     }
 
     pub(crate) fn prepare_store(
         &mut self,
-        selection: ClipboardSelection,
-        text: &str,
+        selection: WaylandSlot,
+        offer: Arc<SelectionOfferData>,
         ownership: LiveOwnership<T>,
         now: Instant,
     ) -> StorePlan {
-        self.slot_mut(selection).prepare_store(text, ownership, now)
+        self.slot_mut(selection)
+            .prepare_store(offer, ownership, now)
     }
 
     pub(crate) fn commit_announced(
         &mut self,
-        selection: ClipboardSelection,
+        selection: WaylandSlot,
         token: T,
-        text: String,
+        offer: Arc<SelectionOfferData>,
         payload: LiveSelectionPayload,
         now: Instant,
     ) {
         self.slot_mut(selection)
-            .commit_announced(token, text, payload, now);
+            .commit_announced(token, offer, payload, now);
     }
 
-    pub(crate) fn clear(&mut self, selection: ClipboardSelection) {
+    pub(crate) fn clear(&mut self, selection: WaylandSlot) {
         self.slot_mut(selection).clear();
     }
 
-    pub(crate) fn local_text(
+    pub(crate) fn local_offer(
         &mut self,
-        selection: ClipboardSelection,
+        selection: WaylandSlot,
         ownership: LiveOwnership<T>,
-    ) -> Option<&str> {
-        self.slot_mut(selection).local_text(ownership)
+    ) -> Option<Arc<SelectionOfferData>> {
+        self.slot_mut(selection).local_offer(ownership)
     }
 
     pub(crate) fn next_flush_deadline(&self) -> Option<Instant> {
         match (
-            self.slot(ClipboardSelection::Clipboard).flush_deadline(),
-            self.slot(ClipboardSelection::Primary).flush_deadline(),
+            self.slot(WaylandSlot::Clipboard).flush_deadline(),
+            self.slot(WaylandSlot::Primary).flush_deadline(),
         ) {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),
@@ -373,14 +396,14 @@ impl<T: Copy + Eq> WaylandSelectionState<T> {
 
     pub(crate) fn prepare_flush(
         &mut self,
-        selection: ClipboardSelection,
+        selection: WaylandSlot,
         ownership: LiveOwnership<T>,
         now: Instant,
     ) -> FlushPlan {
         self.slot_mut(selection).prepare_flush(ownership, now)
     }
 
-    pub(crate) fn settle_unfocused_flush(&mut self, selection: ClipboardSelection, now: Instant) {
+    pub(crate) fn settle_unfocused_flush(&mut self, selection: WaylandSlot, now: Instant) {
         self.slot_mut(selection).settle_unfocused_flush(now);
     }
 }
@@ -389,34 +412,42 @@ impl<T: Copy + Eq> WaylandSelectionState<T> {
 mod tests {
     use super::*;
 
+    fn offer(text: &str) -> Arc<SelectionOfferData> {
+        Arc::new(SelectionOfferData::text(text).expect("text offer"))
+    }
+
+    fn local_text(
+        state: &mut WaylandSelectionState<u64>,
+        selection: WaylandSlot,
+        ownership: LiveOwnership<u64>,
+    ) -> Option<String> {
+        state
+            .local_offer(selection, ownership)
+            .and_then(|offer| offer.text_payload())
+    }
+
     #[test]
     fn identical_repeat_while_owned_is_zero_traffic_noop() {
         let mut state = WaylandSelectionState::<u64>::default();
         let t0 = Instant::now();
 
         let payload = match state.prepare_store(
-            ClipboardSelection::Clipboard,
-            "same line",
+            WaylandSlot::Clipboard,
+            offer("same line"),
             LiveOwnership::NotOwned,
             t0,
         ) {
             StorePlan::AnnounceNow { payload } => payload,
             other => panic!("expected initial AnnounceNow, got {other:?}"),
         };
-        state.commit_announced(
-            ClipboardSelection::Clipboard,
-            1,
-            "same line".to_owned(),
-            payload,
-            t0,
-        );
+        state.commit_announced(WaylandSlot::Clipboard, 1, offer("same line"), payload, t0);
 
         for i in 1..=1_500 {
             let now = t0 + Duration::from_millis(i);
             assert!(matches!(
                 state.prepare_store(
-                    ClipboardSelection::Clipboard,
-                    "same line",
+                    WaylandSlot::Clipboard,
+                    offer("same line"),
                     LiveOwnership::Owned(1),
                     now,
                 ),
@@ -425,8 +456,8 @@ mod tests {
         }
         assert_eq!(state.next_flush_deadline(), None);
         assert_eq!(
-            state.local_text(ClipboardSelection::Clipboard, LiveOwnership::Owned(1)),
-            Some("same line")
+            local_text(&mut state, WaylandSlot::Clipboard, LiveOwnership::Owned(1)),
+            Some("same line".to_owned())
         );
     }
 
@@ -436,8 +467,8 @@ mod tests {
         let t0 = Instant::now();
 
         let live_payload = match state.prepare_store(
-            ClipboardSelection::Clipboard,
-            "line 0",
+            WaylandSlot::Clipboard,
+            offer("line 0"),
             LiveOwnership::NotOwned,
             t0,
         ) {
@@ -445,9 +476,9 @@ mod tests {
             other => panic!("expected initial AnnounceNow, got {other:?}"),
         };
         state.commit_announced(
-            ClipboardSelection::Clipboard,
+            WaylandSlot::Clipboard,
             10,
-            "line 0".to_owned(),
+            offer("line 0"),
             live_payload.clone(),
             t0,
         );
@@ -457,22 +488,24 @@ mod tests {
             let now = t0 + Duration::from_millis(i * 2);
             let text = format!("line {i}");
             match state.prepare_store(
-                ClipboardSelection::Clipboard,
-                &text,
+                WaylandSlot::Clipboard,
+                offer(&text),
                 LiveOwnership::Owned(10),
                 now,
             ) {
                 StorePlan::CoalescedInPlace => {}
                 StorePlan::AnnounceNow { .. } => announces += 1,
-                StorePlan::Unchanged => panic!("distinct text must not be Unchanged"),
+                StorePlan::Unchanged => panic!("distinct offer must not be Unchanged"),
             }
-            // Pull-based Wayland paste sees the latest text immediately.
-            assert_eq!(live_payload.snapshot().as_ref(), text.as_bytes());
+            assert_eq!(
+                live_payload.snapshot().text_payload().as_deref(),
+                Some(text.as_str())
+            );
         }
         assert_eq!(announces, 1, "entire burst must produce 0 extra announces");
         assert_eq!(
-            state.local_text(ClipboardSelection::Clipboard, LiveOwnership::Owned(10)),
-            Some("line 1499")
+            local_text(&mut state, WaylandSlot::Clipboard, LiveOwnership::Owned(10)),
+            Some("line 1499".to_owned())
         );
 
         let deadline = state
@@ -480,28 +513,28 @@ mod tests {
             .expect("dirty burst must arm trailing flush");
         assert!(matches!(
             state.prepare_flush(
-                ClipboardSelection::Clipboard,
+                WaylandSlot::Clipboard,
                 LiveOwnership::Owned(10),
                 deadline - Duration::from_millis(1),
             ),
             FlushPlan::None
         ));
 
-        let (flushed_text, flushed_payload) = match state.prepare_flush(
-            ClipboardSelection::Clipboard,
-            LiveOwnership::Owned(10),
-            deadline,
-        ) {
-            FlushPlan::Announce { text, payload } => (text, payload),
-            other => panic!("expected trailing FlushPlan::Announce, got {other:?}"),
-        };
-        assert_eq!(flushed_text, "line 1499");
-        assert_eq!(flushed_payload.snapshot().as_ref(), b"line 1499");
+        let (flushed_offer, flushed_payload) =
+            match state.prepare_flush(WaylandSlot::Clipboard, LiveOwnership::Owned(10), deadline) {
+                FlushPlan::Announce { offer, payload } => (offer, payload),
+                other => panic!("expected trailing FlushPlan::Announce, got {other:?}"),
+            };
+        assert_eq!(flushed_offer.text_payload().as_deref(), Some("line 1499"));
+        assert_eq!(
+            flushed_payload.snapshot().text_payload().as_deref(),
+            Some("line 1499")
+        );
 
         state.commit_announced(
-            ClipboardSelection::Clipboard,
+            WaylandSlot::Clipboard,
             11,
-            flushed_text,
+            flushed_offer,
             flushed_payload,
             deadline,
         );
@@ -514,34 +547,28 @@ mod tests {
         let t0 = Instant::now();
 
         let p1 = match state.prepare_store(
-            ClipboardSelection::Clipboard,
-            "first",
+            WaylandSlot::Clipboard,
+            offer("first"),
             LiveOwnership::NotOwned,
             t0,
         ) {
             StorePlan::AnnounceNow { payload } => payload,
             other => panic!("expected AnnounceNow, got {other:?}"),
         };
-        state.commit_announced(ClipboardSelection::Clipboard, 1, "first".to_owned(), p1, t0);
+        state.commit_announced(WaylandSlot::Clipboard, 1, offer("first"), p1, t0);
 
         let t1 = t0 + REANNOUNCE_COALESCE_WINDOW;
         let p2 = match state.prepare_store(
-            ClipboardSelection::Clipboard,
-            "second",
+            WaylandSlot::Clipboard,
+            offer("second"),
             LiveOwnership::Owned(1),
             t1,
         ) {
             StorePlan::AnnounceNow { payload } => payload,
             other => panic!("expected immediate AnnounceNow after window, got {other:?}"),
         };
-        assert_eq!(p2.snapshot().as_ref(), b"second");
-        state.commit_announced(
-            ClipboardSelection::Clipboard,
-            2,
-            "second".to_owned(),
-            p2,
-            t1,
-        );
+        assert_eq!(p2.snapshot().text_payload().as_deref(), Some("second"));
+        state.commit_announced(WaylandSlot::Clipboard, 2, offer("second"), p2, t1);
         assert_eq!(state.next_flush_deadline(), None);
     }
 
@@ -551,20 +578,20 @@ mod tests {
         let t0 = Instant::now();
 
         let p1 = match state.prepare_store(
-            ClipboardSelection::Clipboard,
-            "a",
+            WaylandSlot::Clipboard,
+            offer("a"),
             LiveOwnership::NotOwned,
             t0,
         ) {
             StorePlan::AnnounceNow { payload } => payload,
             _ => unreachable!(),
         };
-        state.commit_announced(ClipboardSelection::Clipboard, 1, "a".to_owned(), p1, t0);
+        state.commit_announced(WaylandSlot::Clipboard, 1, offer("a"), p1, t0);
 
         assert!(matches!(
             state.prepare_store(
-                ClipboardSelection::Clipboard,
-                "b",
+                WaylandSlot::Clipboard,
+                offer("b"),
                 LiveOwnership::Owned(1),
                 t0 + Duration::from_millis(5),
             ),
@@ -572,18 +599,13 @@ mod tests {
         ));
         let deadline = state.next_flush_deadline().expect("dirty deadline");
 
-        // Another client took CLIPBOARD before the trailing flush fired.
         assert!(matches!(
-            state.prepare_flush(
-                ClipboardSelection::Clipboard,
-                LiveOwnership::NotOwned,
-                deadline,
-            ),
+            state.prepare_flush(WaylandSlot::Clipboard, LiveOwnership::NotOwned, deadline,),
             FlushPlan::None
         ));
         assert_eq!(state.next_flush_deadline(), None);
         assert_eq!(
-            state.local_text(ClipboardSelection::Clipboard, LiveOwnership::NotOwned),
+            local_text(&mut state, WaylandSlot::Clipboard, LiveOwnership::NotOwned),
             None
         );
     }
@@ -594,26 +616,20 @@ mod tests {
         let t0 = Instant::now();
 
         let p1 = match state.prepare_store(
-            ClipboardSelection::Primary,
-            "sel1",
+            WaylandSlot::Primary,
+            offer("sel1"),
             LiveOwnership::NotOwned,
             t0,
         ) {
             StorePlan::AnnounceNow { payload } => payload,
             _ => unreachable!(),
         };
-        state.commit_announced(
-            ClipboardSelection::Primary,
-            7,
-            "sel1".to_owned(),
-            p1.clone(),
-            t0,
-        );
+        state.commit_announced(WaylandSlot::Primary, 7, offer("sel1"), p1.clone(), t0);
 
         assert!(matches!(
             state.prepare_store(
-                ClipboardSelection::Primary,
-                "sel2",
+                WaylandSlot::Primary,
+                offer("sel2"),
                 LiveOwnership::Owned(7),
                 t0 + Duration::from_millis(2),
             ),
@@ -621,22 +637,15 @@ mod tests {
         ));
         let deadline = state.next_flush_deadline().expect("dirty deadline");
 
-        // User Alt-Tabbed away before trailing flush: payload already serves
-        // "sel2", and deadline clears so the event loop stays idle.
         assert!(matches!(
-            state.prepare_flush(
-                ClipboardSelection::Primary,
-                LiveOwnership::Unobservable,
-                deadline,
-            ),
+            state.prepare_flush(WaylandSlot::Primary, LiveOwnership::Unobservable, deadline,),
             FlushPlan::None
         ));
         assert_eq!(state.next_flush_deadline(), None);
-        assert_eq!(p1.snapshot().as_ref(), b"sel2");
-        // When focus returns and Winit still reports Owned(7), local text is intact.
+        assert_eq!(p1.snapshot().text_payload().as_deref(), Some("sel2"));
         assert_eq!(
-            state.local_text(ClipboardSelection::Primary, LiveOwnership::Owned(7)),
-            Some("sel2")
+            local_text(&mut state, WaylandSlot::Primary, LiveOwnership::Owned(7)),
+            Some("sel2".to_owned())
         );
     }
 
@@ -646,27 +655,27 @@ mod tests {
         let t0 = Instant::now();
 
         let p1 = match state.prepare_store(
-            ClipboardSelection::Clipboard,
-            "a",
+            WaylandSlot::Clipboard,
+            offer("a"),
             LiveOwnership::NotOwned,
             t0,
         ) {
             StorePlan::AnnounceNow { payload } => payload,
             _ => unreachable!(),
         };
-        state.commit_announced(ClipboardSelection::Clipboard, 1, "a".to_owned(), p1, t0);
+        state.commit_announced(WaylandSlot::Clipboard, 1, offer("a"), p1, t0);
         let _ = state.prepare_store(
-            ClipboardSelection::Clipboard,
-            "b",
+            WaylandSlot::Clipboard,
+            offer("b"),
             LiveOwnership::Owned(1),
             t0 + Duration::from_millis(2),
         );
         assert!(state.next_flush_deadline().is_some());
 
-        state.clear(ClipboardSelection::Clipboard);
+        state.clear(WaylandSlot::Clipboard);
         assert_eq!(state.next_flush_deadline(), None);
         assert_eq!(
-            state.local_text(ClipboardSelection::Clipboard, LiveOwnership::Owned(1)),
+            local_text(&mut state, WaylandSlot::Clipboard, LiveOwnership::Owned(1)),
             None
         );
     }
@@ -676,26 +685,23 @@ mod tests {
         let mut state = WaylandSelectionState::<u64>::default();
         let t0 = Instant::now();
 
-        for (sel, tok) in [
-            (ClipboardSelection::Clipboard, 1u64),
-            (ClipboardSelection::Primary, 2u64),
-        ] {
-            let p = match state.prepare_store(sel, "init", LiveOwnership::NotOwned, t0) {
+        for (sel, tok) in [(WaylandSlot::Clipboard, 1u64), (WaylandSlot::Primary, 2u64)] {
+            let p = match state.prepare_store(sel, offer("init"), LiveOwnership::NotOwned, t0) {
                 StorePlan::AnnounceNow { payload } => payload,
                 _ => unreachable!(),
             };
-            state.commit_announced(sel, tok, "init".to_owned(), p, t0);
+            state.commit_announced(sel, tok, offer("init"), p, t0);
         }
 
         let _ = state.prepare_store(
-            ClipboardSelection::Primary,
-            "p-burst",
+            WaylandSlot::Primary,
+            offer("p-burst"),
             LiveOwnership::Owned(2),
             t0 + Duration::from_millis(10),
         );
         let _ = state.prepare_store(
-            ClipboardSelection::Clipboard,
-            "c-burst",
+            WaylandSlot::Clipboard,
+            offer("c-burst"),
             LiveOwnership::Owned(1),
             t0 + Duration::from_millis(25),
         );
@@ -704,5 +710,43 @@ mod tests {
             state.next_flush_deadline(),
             Some(t0 + Duration::from_millis(10) + REANNOUNCE_COALESCE_WINDOW)
         );
+    }
+
+    #[test]
+    fn multi_target_offer_identity_preserves_distinct_binary_payloads() {
+        use neomacs_display_protocol::{
+            SelectionBytes, SelectionData, SelectionOfferEntry, SelectionTarget,
+        };
+        let mut state = WaylandSelectionState::<u64>::default();
+        let t0 = Instant::now();
+        let png = Arc::new(
+            SelectionOfferData::new(vec![SelectionOfferEntry::new(
+                SelectionTarget::new("image/png").unwrap(),
+                None,
+                SelectionData::Bytes(SelectionBytes::new(&b"\x89PNG\r\n"[..])),
+            )])
+            .unwrap(),
+        );
+        let text = Arc::new(SelectionOfferData::text("hello").unwrap());
+        let payload = match state.prepare_store(
+            WaylandSlot::Clipboard,
+            text.clone(),
+            LiveOwnership::NotOwned,
+            t0,
+        ) {
+            StorePlan::AnnounceNow { payload } => payload,
+            other => panic!("expected AnnounceNow, got {other:?}"),
+        };
+        state.commit_announced(WaylandSlot::Clipboard, 1, text, payload.clone(), t0);
+        assert!(matches!(
+            state.prepare_store(
+                WaylandSlot::Clipboard,
+                png.clone(),
+                LiveOwnership::Owned(1),
+                t0 + Duration::from_millis(1),
+            ),
+            StorePlan::CoalescedInPlace
+        ));
+        assert_eq!(payload.snapshot(), png);
     }
 }

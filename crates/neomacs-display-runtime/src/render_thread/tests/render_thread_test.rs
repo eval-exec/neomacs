@@ -768,8 +768,9 @@ fn clipboard_command_before_display_initialization_returns_an_explicit_error() {
     let (reply_tx, reply_rx) = crossbeam_channel::bounded(1);
     emacs
         .cmd_tx
-        .send(RenderCommand::Clipboard(ClipboardCommand::GetText {
+        .send(RenderCommand::Clipboard(ClipboardCommand::GetSelection {
             selection: ClipboardSelection::Clipboard,
+            request: neomacs_display_protocol::SelectionRequest::Targets,
             expires_at: std::time::Instant::now() + std::time::Duration::from_secs(5),
             reply: reply_tx,
         }))
@@ -778,7 +779,10 @@ fn clipboard_command_before_display_initialization_returns_an_explicit_error() {
     assert!(!app.process_commands_for_test());
     assert_eq!(
         reply_rx.recv().unwrap(),
-        Err("clipboard is unavailable before display initialization".to_owned())
+        Err(neomacs_display_protocol::SelectionError::Transport {
+            operation: neomacs_display_protocol::SelectionOperation::Set,
+            detail: "clipboard is unavailable before display initialization".to_owned(),
+        })
     );
 
     let (owner_reply_tx, owner_reply_rx) = crossbeam_channel::bounded(1);
@@ -794,7 +798,10 @@ fn clipboard_command_before_display_initialization_returns_an_explicit_error() {
     assert!(!app.process_commands_for_test());
     assert_eq!(
         owner_reply_rx.recv().unwrap(),
-        Err("clipboard is unavailable before display initialization".to_owned())
+        Err(neomacs_display_protocol::SelectionError::Transport {
+            operation: neomacs_display_protocol::SelectionOperation::Set,
+            detail: "clipboard is unavailable before display initialization".to_owned(),
+        })
     );
 }
 

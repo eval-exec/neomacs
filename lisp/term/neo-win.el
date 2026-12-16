@@ -343,14 +343,20 @@ DISPLAY is the name of the display Emacs should connect to."
 (declare-function neomacs--effects-apply "neomacsterm.c" (profile))
 (declare-function neomacs-effect-names "neomacsterm.c" (&optional scope))
 
-;; Clipboard integration
+;; Clipboard integration (legacy text primitives retained for callers)
 (declare-function neomacs-clipboard-set "neomacsfns.c" (text))
 (declare-function neomacs-clipboard-get "neomacsfns.c" ())
 
-;; Primary selection integration
+;; Primary selection integration (legacy text primitives retained)
 (declare-function neomacs-primary-selection-set "neomacsfns.c" (text))
 (declare-function neomacs-primary-selection-get "neomacsfns.c" ())
 (declare-function neomacs-primary-selection-owner "neomacsfns.c" ())
+
+;; Target-aware selection primitives.
+(declare-function neomacs-selection-get "neomacsfns.c" (selection target))
+(declare-function neomacs-selection-set "neomacsfns.c" (selection offer))
+(declare-function neomacs-selection-exists-p "neomacsfns.c" (selection))
+(declare-function neomacs-selection-owner "neomacsfns.c" (selection))
 
 (defvar neomacs--last-cursor-blink-sync nil
   "Last `(ENABLED . INTERVAL)' state mirrored by `neomacs--sync-cursor-blink'.")
@@ -458,20 +464,19 @@ Also suppresses the Emacs-side blink timer since the render thread handles it."
         (kill-new clipboard-text)))
     (yank)))
 
-;; Selection protocol (CLIPBOARD + PRIMARY)
+;; Selection protocol (CLIPBOARD + PRIMARY + arbitrary named selections)
+;;
+;; Mirrors GNU pgtk's selection model: the Lisp layer owns the local
+;; selection value and runs `selection-converter-alist' for target
+;; conversion, while the Rust display runtime transports typed
+;; target/MIME values and handles native ownership.
+
+(require 'select nil t)
+
 (defvar neo--local-selection-alist nil
-  "Alist mapping selection symbols (`CLIPBOARD', `PRIMARY') to `(PLAIN . VALUE)'.
-Retains the Lisp string stored by `gui-backend-set-selection' so own-selection
-reads return the stored object verbatim with text properties and `eq' identity
-preserved when the host confirms it still serves our selection.
-
-Limitation on macOS/Windows: `CLIPBOARD' foreign reads also arrive as untagged
-decoded text, so a foreign copy whose text is `string=' to our last kill returns
-the stored object with its properties (the text content is identical; GNU NS
-gates this on `changeCount' instead).")
-
-(defconst neo--text-selection-targets '(STRING UTF8_STRING TEXT text/plain\;charset=utf-8)
-  "Selection target types served by the Neomacs text selection host.")
+  "Alist of `(SELECTION VALUE TIMESTAMP FRAME)' for selections we own.
+`VALUE' is the Lisp object stored by `gui-backend-set-selection', preserved
+verbatim so own-selection reads keep `eq' identity and text properties.")
 
 (declare-function w32--set-selection "w32-win.el" (type value))
 (declare-function w32--get-selection "w32-win.el" (&optional type data-type))
@@ -479,126 +484,171 @@ gates this on `changeCount' instead).")
 (declare-function w32-selection-exists-p "w32select.c"
                   (&optional selection terminal))
 
+(defun neo--clean-local-selection-data (obj)
+  "Normalize converted local selection data like GNU `clean_local_selection_data'."
+  (cond
+   ((and (consp obj)
+         (integerp (car obj))
+         (consp (cdr obj))
+         (fixnump (cadr obj))
+         (null (cddr obj)))
+    (neo--clean-local-selection-data (cons (car obj) (cadr obj))))
+   ((and (consp obj) (integerp (car obj)) (fixnump (cdr obj)))
+    (let ((car (car obj)))
+      (cond
+       ((= car 0) (cdr obj))
+       ((= car -1) (- (cdr obj)))
+       (t obj))))
+   ((vectorp obj)
+    (let ((n (length obj)))
+      (if (= n 1)
+          (neo--clean-local-selection-data (aref obj 0))
+        (let ((copy (make-vector n nil)))
+          (dotimes (i n copy)
+            (aset copy i (neo--clean-local-selection-data (aref obj i))))))))
+   (t obj)))
+
+(defun neo--get-local-selection (selection-symbol target-type local-request)
+  "Resolve TARGET-TYPE against our local SELECTION-SYMBOL value.
+LOCAL-REQUEST mirrors GNU `pgtk_get_local_selection': converters receive nil
+for the type when the request is local.  Returns nil when no converter
+serves TARGET-TYPE."
+  (let ((entry (assq selection-symbol neo--local-selection-alist)))
+    (when entry
+      (if (eq target-type 'TIMESTAMP)
+          (nth 2 entry)
+        (let* ((value (nth 1 entry))
+               (handler (cdr (assq target-type selection-converter-alist)))
+               (handler-fn (if (consp handler) (cdr handler) handler))
+               (input value))
+          (when (stringp input)
+            (let ((prop (get-text-property 0 target-type input)))
+              (when prop (setq input prop))))
+          (when handler-fn
+            (funcall handler-fn selection-symbol
+                     (if local-request nil target-type)
+                     input)))))))
+
+(defun neo--selection-offer (selection value)
+  "Build the renderer target snapshot for SELECTION with VALUE.
+Targets come from GNU's `selection-converter-alist' availability rules and
+each value is produced through the GNU converter, so encoding, coding
+systems and `(TYPE . DATA)' overrides stay in Lisp."
+  (let ((targets (xselect-convert-to-targets selection 'TARGETS value))
+        (i 0)
+        entries)
+    (while (< i (length targets))
+      (let ((target (aref targets i)))
+        (unless (memq target '(TARGETS TIMESTAMP MULTIPLE SAVE_TARGETS
+                              DELETE _EMACS_INTERNAL))
+          (let ((converted (condition-case nil
+                               (neo--get-local-selection selection target nil)
+                             (error nil))))
+            (when converted
+              (push (cons target converted) entries)))))
+      (setq i (1+ i)))
+    (nreverse entries)))
+
 (cl-defmethod gui-backend-set-selection (selection value
                                          &context (window-system neo))
   "Set SELECTION to VALUE on the Neomacs display.
-SELECTION is a symbol like `CLIPBOARD' or `PRIMARY'."
+SELECTION is a symbol like `CLIPBOARD', `PRIMARY', or a named selection."
   (if (and (eq system-type 'windows-nt)
            (fboundp 'w32-set-clipboard-data))
       (w32--set-selection selection value)
-    (let ((text (and value
-                     (if (stringp value) value
-                       (substring-no-properties (symbol-name value))))))
-      (when (memq selection '(CLIPBOARD PRIMARY))
-        (setq neo--local-selection-alist
-              (assq-delete-all selection neo--local-selection-alist))
-        (when (stringp value)
-          (push (cons selection
-                      (cons (substring-no-properties text) value))
-                neo--local-selection-alist)))
-      (cond
-       ((eq selection 'CLIPBOARD)
-        (when (fboundp 'neomacs-clipboard-set)
-          (neomacs-clipboard-set text)))
-       ((eq selection 'PRIMARY)
-        (when (fboundp 'neomacs-primary-selection-set)
-          (neomacs-primary-selection-set text)))))))
+    (let ((selection (or selection 'PRIMARY)))
+      (setq neo--local-selection-alist
+            (assq-delete-all selection neo--local-selection-alist))
+      (if value
+          (progn
+            (push (list selection value (time-convert nil 'integer)
+                        (ignore-errors (selected-frame)))
+                  neo--local-selection-alist)
+            (when (fboundp 'neomacs-selection-set)
+              (neomacs-selection-set
+               selection
+               (neo--selection-offer selection value))))
+        (when (fboundp 'neomacs-selection-set)
+          (neomacs-selection-set selection nil))))))
 
 (cl-defmethod gui-backend-selection-owner-p (selection
                                              &context (window-system neo))
   "Return non-nil if this Emacs owns SELECTION on the Neomacs display.
-nil means PRIMARY, as in GNU (nsselect.m:506, w32-win.el:450).  Ownership of
-PRIMARY comes from the native backend that owns its state.  The
-system CLIPBOARD changes hands without notice, so this reports nil for it,
-and `gui--selection-value-internal' only trusts this predicate for CLIPBOARD
-on x and haiku anyway (lisp/select.el:230-236).
-
-`deactivate-mark' (lisp/simple.el:7056-7066) republishes the region to
-PRIMARY only when this predicate holds or nobody owns PRIMARY; without it
-an earlier PRIMARY value stayed stale on displays whose PRIMARY is
-process-local.  On Linux, an ownership result of `unknown' is conservative:
-it must not be treated as ours and bypass GNU's Bug#11772 foreign-owner
-guard."
+nil means PRIMARY, as in GNU.  Local ownership follows GNU pgtk's local
+selection alist; the native backend supplies the authoritative answer when
+it can observe owners (Wayland PRIMARY, foreign takeovers)."
   (if (and (eq system-type 'windows-nt)
            (fboundp 'w32-get-clipboard-data))
       (w32--selection-owner-p selection)
-    (and (memq selection '(nil PRIMARY))
-         (fboundp 'neomacs-primary-selection-owner)
-         (eq (neomacs-primary-selection-owner) 'this-process))))
+    (let ((selection (or selection 'PRIMARY)))
+      (if (fboundp 'neomacs-selection-owner)
+          (eq (neomacs-selection-owner selection) 'this-process)
+        (and (assq selection neo--local-selection-alist) t)))))
 
 (cl-defmethod gui-backend-get-selection (selection-symbol target-type
                                           &context (window-system neo)
                                           &optional _time-stamp _terminal)
-  "Get the value of SELECTION-SYMBOL from the Neomacs display.
-Return nil for TARGET-TYPE values this host cannot serve (such as
-`TARGETS', `TIMESTAMP', `COMPOUND_TEXT', or image MIME types).
+  "Get the value of SELECTION-SYMBOL for TARGET-TYPE from the Neomacs display.
+TARGET-TYPE is any symbol target (including `TARGETS', `TIMESTAMP', and
+arbitrary MIME targets); the local selection is converted first with GNU
+`selection-converter-alist', then the foreign owner is queried.
 
 On Windows (`windows-nt'), delegate directly to GNU's `w32--get-selection'
 so GUI, TTY, and batch frames share the exact `w32select.c' protocol.
 
-Own selections return the stored Lisp string verbatim (with text
-properties and `eq' identity preserved) when the host confirms it still
-serves our selection.  Foreign selections on Linux arrive as raw unibyte
-bytes tagged with `foreign-selection':
-- For `UTF8_STRING' and `text/plain;charset=utf-8', return the raw
-  tagged bytes so unmodified `gui-get-selection' (`lisp/select.el')
-  decodes them with GNU's coding/EOL rules.
-- For `STRING' (used by `gui--selection-value-internal' for window
-  systems outside `(x pgtk haiku)') and `TEXT', decode here with
-  `(or next-selection-coding-system selection-coding-system \\='utf-8)'
-  and return the untagged string — matching the untagged-return contract
-  of GNU's `ns'/`w32' backends while applying GNU `x'/`pgtk''s `utf-8'
-  undecided-EOL detection."
+Foreign format-8 data arrives as a unibyte string tagged with
+`foreign-selection'.  For `STRING' and `TEXT' on non-X backends decode here
+with GNU's undecided-EOL coding rules; other targets keep the tag so
+unmodified `lisp/select.el' applies GNU decoding/retagging (and leaves
+non-text MIME data raw)."
   (if (and (eq system-type 'windows-nt)
            (fboundp 'w32-get-clipboard-data))
       (w32--get-selection selection-symbol target-type)
-    (when (memq target-type neo--text-selection-targets)
-      (let ((raw (cond
-                  ((eq selection-symbol 'CLIPBOARD)
-                   (when (fboundp 'neomacs-clipboard-get)
-                     (neomacs-clipboard-get)))
-                  ((eq selection-symbol 'PRIMARY)
-                   (when (fboundp 'neomacs-primary-selection-get)
-                     (neomacs-primary-selection-get))))))
-        (cond
-         ((null raw)
-          (setq neo--local-selection-alist
-                (assq-delete-all selection-symbol neo--local-selection-alist))
-          nil)
-         ((and (stringp raw)
-               (get-text-property 0 'foreign-selection raw))
-          (setq neo--local-selection-alist
-                (assq-delete-all selection-symbol neo--local-selection-alist))
-          (if (memq target-type '(STRING TEXT))
-              (let ((coding (or next-selection-coding-system
-                                selection-coding-system
-                                'utf-8)))
-                (prog1 (decode-coding-string raw coding)
-                  (setq next-selection-coding-system nil)))
-            raw))
-         (t
-          (let ((entry (cdr (assq selection-symbol neo--local-selection-alist))))
-            (if (and entry
-                     (stringp raw)
-                     (string= (car entry) raw)
-                     (not (get-text-property 0 'foreign-selection (cdr entry))))
-                (cdr entry)
-              raw))))))))
+    (let ((selection (or selection-symbol 'PRIMARY))
+          (target (or target-type 'STRING)))
+      (let ((local (neo--get-local-selection selection target t)))
+        (if local
+            (neo--clean-local-selection-data local)
+          (let ((raw (when (fboundp 'neomacs-selection-get)
+                       (neomacs-selection-get selection target))))
+            (cond
+             ((null raw)
+              (setq neo--local-selection-alist
+                    (assq-delete-all selection neo--local-selection-alist))
+              nil)
+             ((vectorp raw) raw)
+             ((and (stringp raw)
+                   (get-text-property 0 'foreign-selection raw))
+              (setq neo--local-selection-alist
+                    (assq-delete-all selection neo--local-selection-alist))
+              (if (memq target '(STRING TEXT))
+                  (let ((coding (or next-selection-coding-system
+                                    selection-coding-system
+                                    'utf-8)))
+                    (prog1 (decode-coding-string raw coding)
+                      (setq next-selection-coding-system nil)))
+                raw))
+             (t
+              (let ((entry (cdr (assq selection neo--local-selection-alist))))
+                (if (and entry
+                         (stringp raw)
+                         (stringp (car entry))
+                         (string= (car entry) raw)
+                         (not (get-text-property 0 'foreign-selection
+                                                 (car entry))))
+                    (car entry)
+                  raw))))))))))
 
 (cl-defmethod gui-backend-selection-exists-p (selection
                                               &context (window-system neo))
-  "Return non-nil if SELECTION exists on the Neomacs display."
+  "Return non-nil if SELECTION has an owner or offer on the Neomacs display."
   (if (and (eq system-type 'windows-nt)
            (fboundp 'w32-selection-exists-p))
       (w32-selection-exists-p selection)
-    (cond
-     ((eq selection 'CLIPBOARD)
-      (when (fboundp 'neomacs-clipboard-get)
-        (let ((text (neomacs-clipboard-get)))
-          (and text (not (string-empty-p text))))))
-     ((eq selection 'PRIMARY)
-      (when (fboundp 'neomacs-primary-selection-get)
-        (not (null (neomacs-primary-selection-get))))))))
+    (let ((selection (or selection 'PRIMARY)))
+      (or (and (assq selection neo--local-selection-alist) t)
+          (when (fboundp 'neomacs-selection-exists-p)
+            (and (neomacs-selection-exists-p selection) t))))))
 
 (defcustom x-display-cursor-at-start-of-preedit-string nil
   "If non-nil, display the cursor at the start of any pre-edit text."

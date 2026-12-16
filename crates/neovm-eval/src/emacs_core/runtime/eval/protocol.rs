@@ -25,7 +25,8 @@ use super::{
 use neomacs_display_protocol::font::ResolvedFontIdentity;
 use neomacs_display_protocol::{
     GraphicalDisplayIdentity, GraphicalFaceAttribute, ImageSizeLimit, ImageStateEvent,
-    SelectionOwner, SelectionValue,
+    SelectionError, SelectionExistence, SelectionName, SelectionOfferData, SelectionOwner,
+    SelectionReply, SelectionRequest, SelectionValue,
 };
 use neomacs_display_protocol::{VideoId, WebViewId};
 use neomacs_video_model::{PlaybackAction, VideoDiagnostics, VideoOpenRequest};
@@ -585,6 +586,49 @@ pub trait DisplayHost {
     }
     fn primary_selection_owner(&mut self) -> Result<SelectionOwner, String> {
         Err("PRIMARY selection ownership is unsupported by this display host".to_owned())
+    }
+
+    /// Target-aware selection read. `SelectionRequest::Targets` returns a
+    /// target list; other requests return typed wire data or a typed absence.
+    fn selection_get(
+        &mut self,
+        _selection: SelectionName,
+        _request: SelectionRequest,
+    ) -> Result<SelectionReply, SelectionError> {
+        Err(SelectionError::Unsupported(
+            neomacs_display_protocol::SelectionCapability::NamedSelections,
+        ))
+    }
+
+    /// Store or disown a selection from a validated multi-target offer.
+    fn selection_set(
+        &mut self,
+        _selection: SelectionName,
+        _offer: Option<std::sync::Arc<SelectionOfferData>>,
+    ) -> Result<(), SelectionError> {
+        Err(SelectionError::Unsupported(
+            neomacs_display_protocol::SelectionCapability::NamedSelections,
+        ))
+    }
+
+    /// Whether SELECTION currently has an owner/offer.
+    fn selection_exists(
+        &mut self,
+        _selection: SelectionName,
+    ) -> Result<SelectionExistence, SelectionError> {
+        Err(SelectionError::Unsupported(
+            neomacs_display_protocol::SelectionCapability::NamedSelections,
+        ))
+    }
+
+    /// Ownership query for any selection name.
+    fn selection_owner(
+        &mut self,
+        _selection: SelectionName,
+    ) -> Result<SelectionOwner, SelectionError> {
+        Err(SelectionError::Unsupported(
+            neomacs_display_protocol::SelectionCapability::NamedSelections,
+        ))
     }
     fn set_gui_frame_geometry_hints(
         &mut self,

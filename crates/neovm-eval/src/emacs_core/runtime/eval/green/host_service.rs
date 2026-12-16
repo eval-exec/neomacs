@@ -32,7 +32,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 mod owner_steps;
 mod pending;
 mod registered_payload;
-mod selection;
+pub(crate) mod selection;
 pub(super) use owner_steps::StepKey;
 pub(super) use registered_payload::RegisteredPayload;
 mod pump;

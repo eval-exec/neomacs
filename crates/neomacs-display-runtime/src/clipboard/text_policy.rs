@@ -82,6 +82,13 @@ impl TextRead {
     /// runtime so callers can tell "nothing is selected" from "something is
     /// selected that we cannot read", and can see when the backend does not
     /// know which.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "shared vocabulary for tests and boundary adapters"
+        )
+    )]
     pub(super) fn into_option(self) -> Option<SelectionValue> {
         match self {
             Self::Text(value) => Some(value),
@@ -146,10 +153,7 @@ impl TextMime {
     /// rewriting line endings or decoding in Rust; Lisp decodes them using
     /// GNU's coding system and `decode_eol` rules (#951).
     pub(super) fn into_foreign_value(self, bytes: Vec<u8>) -> SelectionValue {
-        SelectionValue::ForeignBytes {
-            bytes,
-            encoding: self.encoding(),
-        }
+        SelectionValue::foreign_bytes(bytes, self.encoding())
     }
 }
 
@@ -207,7 +211,9 @@ pub(super) fn wayland_read(
 ) -> Result<TextRead, String> {
     match selection {
         ClipboardSelection::Clipboard => text_or_fallback(native, data_control),
-        ClipboardSelection::Primary => text_or_fallback(native, || Ok(None)),
+        ClipboardSelection::Primary
+        | ClipboardSelection::Secondary
+        | ClipboardSelection::Named(_) => text_or_fallback(native, || Ok(None)),
     }
 }
 
