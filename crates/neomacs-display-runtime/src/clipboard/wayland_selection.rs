@@ -290,6 +290,8 @@ pub(crate) fn native_registration_targets(
     };
 
     let mut has_text_target = false;
+    let mut has_html_utf8 = false;
+    let mut has_html = false;
     for entry in offer.entries() {
         if !matches!(
             entry.data(),
@@ -298,32 +300,26 @@ pub(crate) fn native_registration_targets(
             continue;
         }
         let target = entry.advertised().as_str();
+        // Always register the exact byte-bearing target spelling, even when
+        // it is legacy Latin-1 text; exact-name requests can serve it as-is.
+        push(target);
         if target_type_hint(target) == Some(winit::data_transfer::TypeHint::Plaintext) {
-            if !servable_text {
-                continue;
-            }
             has_text_target = true;
         }
+        if target == "text/html;charset=utf-8" {
+            has_html_utf8 = true;
+        }
+        if target == "text/html" {
+            has_html = true;
+        }
     }
-    if has_text_target {
+    if has_text_target && servable_text {
         for alias in ["text/plain;charset=utf-8", "text/plain", "UTF8_STRING"] {
             push(alias);
         }
     }
-    for entry in offer.entries() {
-        if !matches!(
-            entry.data(),
-            neomacs_display_protocol::SelectionData::Bytes(_)
-        ) {
-            continue;
-        }
-        let target = entry.advertised().as_str();
-        if target_type_hint(target) == Some(winit::data_transfer::TypeHint::Plaintext)
-            && !servable_text
-        {
-            continue;
-        }
-        push(target);
+    if has_html_utf8 && !has_html {
+        push("text/html");
     }
     names
         .into_iter()
@@ -342,7 +338,6 @@ impl<T: Copy + Eq> SelectionSlot<T> {
         ownership: LiveOwnership<T>,
         now: Instant,
     ) -> StorePlan {
-        self.local = Some(Arc::clone(&offer));
         let LiveOwnership::Owned(live_token) = ownership else {
             if matches!(self.source, SourceState::Pending { .. }) {
                 // A foreign owner supersedes the never-announced pending
@@ -353,22 +348,28 @@ impl<T: Copy + Eq> SelectionSlot<T> {
                         payload: LiveSelectionPayload::new(offer),
                     };
                 }
-                let SourceState::Pending {
-                    offer: pending_offer,
-                    payload,
-                } = &mut self.source
-                else {
-                    unreachable!("checked Pending above");
+                let deferred_local =
+                    matches!(ownership, LiveOwnership::Unobservable).then(|| Arc::clone(&offer));
+                let announcement = {
+                    let SourceState::Pending {
+                        offer: pending_offer,
+                        payload,
+                    } = &mut self.source
+                    else {
+                        unreachable!("checked Pending above");
+                    };
+                    if *pending_offer != offer {
+                        payload.replace(Arc::clone(&offer));
+                        *pending_offer = offer;
+                    }
+                    payload.clone()
                 };
-                if *pending_offer != offer {
-                    payload.replace(Arc::clone(&offer));
-                    *pending_offer = offer;
-                }
-                if matches!(ownership, LiveOwnership::Unobservable) {
+                if let Some(local) = deferred_local {
+                    self.local = Some(local);
                     return StorePlan::Deferred;
                 }
                 return StorePlan::AnnounceNow {
-                    payload: payload.clone(),
+                    payload: announcement,
                 };
             }
             // Foreign client took over, no owner, or unfocused: cannot rely on
@@ -411,6 +412,7 @@ impl<T: Copy + Eq> SelectionSlot<T> {
                 payload.replace(Arc::clone(&offer));
                 let payload = payload.clone();
                 let token = *token;
+                self.local = Some(Arc::clone(&offer));
                 self.source = SourceState::Dirty {
                     token,
                     offer,
@@ -432,7 +434,8 @@ impl<T: Copy + Eq> SelectionSlot<T> {
                         };
                     }
                     payload.replace(Arc::clone(&offer));
-                    *current_offer = offer;
+                    *current_offer = Arc::clone(&offer);
+                    self.local = Some(Arc::clone(&offer));
                 }
                 *flush_at = now + REANNOUNCE_COALESCE_WINDOW;
                 StorePlan::CoalescedInPlace
@@ -1385,9 +1388,9 @@ mod tests {
         assert_eq!(
             names,
             vec![
+                "UTF8_STRING",
                 "text/plain;charset=utf-8",
                 "text/plain",
-                "UTF8_STRING",
                 "STRING",
                 "TEXT",
             ]
@@ -1405,18 +1408,22 @@ mod tests {
             .collect();
         assert_eq!(names, vec!["application/x-neomacs-custom"]);
 
-        // Non-UTF-8 text without decoded producer text must not advertise a
-        // UTF-8-capable text family.
+        // Non-UTF-8 text keeps its exact legacy target (served verbatim) but
+        // must not advertise synthesized UTF-8 aliases.
         let latin1 = SelectionOfferData::new(vec![SelectionOfferEntry::new(
             SelectionTarget::new("STRING").unwrap(),
             None,
             SelectionData::Bytes(SelectionBytes::new(&[0xe9][..])),
         )])
         .unwrap();
-        assert!(native_registration_targets(&latin1).is_empty());
+        let names: Vec<String> = native_registration_targets(&latin1)
+            .into_iter()
+            .map(|target| target.as_str().to_owned())
+            .collect();
+        assert_eq!(names, vec!["STRING"]);
 
         // Decoded producer text makes the UTF-8 family servable, including
-        // the canonical aliases alongside the exact target spelling.
+        // the canonical aliases after the exact target spelling.
         let decoded = SelectionOfferData::new_with_decoded_text(
             vec![SelectionOfferEntry::new(
                 SelectionTarget::new("STRING").unwrap(),
@@ -1430,12 +1437,15 @@ mod tests {
             .into_iter()
             .map(|target| target.as_str().to_owned())
             .collect();
-        assert!(names.starts_with(&[
-            "text/plain;charset=utf-8".to_owned(),
-            "text/plain".to_owned(),
-            "UTF8_STRING".to_owned(),
-        ]));
-        assert!(names.contains(&"STRING".to_owned()));
+        assert_eq!(
+            names,
+            vec![
+                "STRING",
+                "text/plain;charset=utf-8",
+                "text/plain",
+                "UTF8_STRING",
+            ]
+        );
     }
 
     #[test]
@@ -1679,6 +1689,91 @@ mod tests {
             FlushPlan::None
         ));
         assert!(!state.has_pending(WaylandSlot::Primary));
+    }
+
+    #[test]
+    fn html_charset_offer_also_advertises_plain_html_target() {
+        use neomacs_display_protocol::{
+            SelectionBytes, SelectionData, SelectionOfferEntry, SelectionTarget,
+        };
+        let html = SelectionOfferData::new(vec![SelectionOfferEntry::new(
+            SelectionTarget::new("text/html;charset=utf-8").unwrap(),
+            None,
+            SelectionData::Bytes(SelectionBytes::new(&b"<p>x</p>"[..])),
+        )])
+        .unwrap();
+        let names: Vec<String> = native_registration_targets(&html)
+            .into_iter()
+            .map(|target| target.as_str().to_owned())
+            .collect();
+        assert_eq!(names, vec!["text/html;charset=utf-8", "text/html"]);
+
+        let both = SelectionOfferData::new(vec![
+            SelectionOfferEntry::new(
+                SelectionTarget::new("text/html;charset=utf-8").unwrap(),
+                None,
+                SelectionData::Bytes(SelectionBytes::new(&b"<p>utf8</p>"[..])),
+            ),
+            SelectionOfferEntry::new(
+                SelectionTarget::new("text/html").unwrap(),
+                None,
+                SelectionData::Bytes(SelectionBytes::new(&b"<p>plain</p>"[..])),
+            ),
+        ])
+        .unwrap();
+        let names: Vec<String> = native_registration_targets(&both)
+            .into_iter()
+            .map(|target| target.as_str().to_owned())
+            .collect();
+        assert_eq!(names, vec!["text/html;charset=utf-8", "text/html"]);
+    }
+
+    #[test]
+    fn failed_announcement_keeps_previous_local_offer() {
+        let mut state = WaylandSelectionState::<u64>::default();
+        let t0 = Instant::now();
+        assert!(matches!(
+            state.prepare_store(
+                WaylandSlot::Clipboard,
+                offer("unannounced"),
+                LiveOwnership::NotOwned,
+                t0,
+            ),
+            StorePlan::AnnounceNow { .. }
+        ));
+        assert_eq!(
+            state.local_offer(WaylandSlot::Clipboard, LiveOwnership::Owned(1)),
+            None,
+            "a failed set_selection must not leave the new offer locally owned"
+        );
+
+        let initial = offer("old");
+        let payload = match state.prepare_store(
+            WaylandSlot::Clipboard,
+            initial.clone(),
+            LiveOwnership::NotOwned,
+            t0,
+        ) {
+            StorePlan::AnnounceNow { payload } => payload,
+            other => panic!("expected AnnounceNow, got {other:?}"),
+        };
+        state.commit_announced(WaylandSlot::Clipboard, 1, initial, payload, t0);
+        let next = offer("new");
+        assert!(matches!(
+            state.prepare_store(
+                WaylandSlot::Clipboard,
+                next,
+                LiveOwnership::Owned(1),
+                t0 + Duration::from_millis(200),
+            ),
+            StorePlan::AnnounceNow { .. }
+        ));
+        assert_eq!(
+            state
+                .local_offer(WaylandSlot::Clipboard, LiveOwnership::Owned(1))
+                .and_then(|offer| offer.text_payload()),
+            Some("old".to_owned())
+        );
     }
 
     #[test]
