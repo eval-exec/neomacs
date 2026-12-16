@@ -32,8 +32,9 @@ use crate::harness::{
 ///
 /// Three size classes cross the renderer's banding threshold: 8K and 4K files
 /// take the streamed row-wise decode + fixed-point `RasterTarget` scale, while
-/// 1080p files take the whole-image `image::imageops::resize` path.  Both PNG
-/// and baseline JPEG are represented in each class.
+/// 1080p files take the whole-image decode path (which now resamples through
+/// the same fixed-point target).  Both PNG and baseline JPEG are represented in
+/// each class.
 pub(crate) const PREVIEW_IMAGES: &[PreviewImageSpec] = &[
     PreviewImageSpec {
         name: "photo-8k.png",
