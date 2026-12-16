@@ -3,9 +3,9 @@ use crate::thread_comm::{ClipboardCommand, ClipboardSelection};
 use arboard::Clipboard;
 use crossbeam_channel::{Receiver, Sender};
 use neomacs_display_protocol::{
-    KnownTarget, SelectionAbsence, SelectionError, SelectionExistence, SelectionOfferData,
-    SelectionOperation, SelectionOwner, SelectionReply, SelectionRequest, SelectionTarget,
-    SelectionValue, TargetList,
+    KnownTarget, SelectionAbsence, SelectionData, SelectionError, SelectionExistence,
+    SelectionOfferData, SelectionOperation, SelectionOwner, SelectionReply, SelectionRequest,
+    SelectionTarget, SelectionValue, TargetList,
 };
 use std::sync::Arc;
 use std::thread::JoinHandle;
@@ -125,6 +125,7 @@ pub(crate) fn local_value_from_entry(
     decoded_text: Option<&str>,
 ) -> SelectionValue {
     if let Some(text) = decoded_text
+        && matches!(entry.data(), SelectionData::Bytes(_))
         && is_text_target(entry.advertised())
     {
         return SelectionValue::Decoded(text.to_owned());

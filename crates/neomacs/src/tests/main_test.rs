@@ -7673,6 +7673,43 @@ fn neo_selection_offer_carries_decoded_text_for_string_converter() {
 }
 
 #[test]
+fn neo_selection_offer_metadata_handles_raw_bytes_and_target_overrides() {
+    let mut eval = create_bootstrap_evaluator_cached_with_features(&["neomacs"])
+        .expect("cached bootstrap evaluator");
+
+    let rendered = eval
+        .eval_str(
+            r#"
+        (progn
+          (require 'cl-lib)
+          (load "term/neo-win.el" nil t)
+          (let ((window-system 'neo)
+                (system-type 'gnu/linux)
+                (selection-coding-system nil))
+            (let ((raw-ok
+                   (let (raw-captured)
+                     (cl-letf (((symbol-function 'neomacs-selection-set)
+                                (lambda (_selection offer)
+                                  (setq raw-captured offer))))
+                       (gui-backend-set-selection 'CLIPBOARD
+                                                  (unibyte-string 233))
+                       (null (assq '_NEOMACS_DECODED_TEXT raw-captured))))))
+              (gui-backend-set-selection
+               'CLIPBOARD
+               (propertize "A" 'STRING "B" 'UTF8_STRING "A"))
+              (list
+               raw-ok
+               (equal (neomacs-selection-get 'CLIPBOARD 'STRING) "B")
+               (equal (neomacs-selection-get 'CLIPBOARD 'UTF8_STRING) "A")))))
+        "#,
+        )
+        .map(|value| print_value_with_eval(&eval, &value))
+        .unwrap_or_else(|err| format!("{err:?}"));
+
+    assert_eq!(rendered, "(t t t)");
+}
+
+#[test]
 fn neo_selection_backend_decodes_exact_string_reply_by_wire_tag() {
     let mut eval = create_bootstrap_evaluator_cached_with_features(&["neomacs"])
         .expect("cached bootstrap evaluator");

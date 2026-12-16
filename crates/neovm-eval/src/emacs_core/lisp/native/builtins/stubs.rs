@@ -455,6 +455,7 @@ fn local_selection_value_for_entry(
     decoded_text: Option<&str>,
 ) -> SelectionValue {
     if let Some(text) = decoded_text
+        && matches!(entry.data(), SelectionData::Bytes(_))
         && matches!(
             entry.advertised().known(),
             Some(

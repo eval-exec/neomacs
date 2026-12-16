@@ -175,7 +175,6 @@ enum SelectionSlot<T> {
     },
 }
 
-#[cfg(target_os = "linux")]
 pub(crate) fn target_type_hint(target: &str) -> Option<winit::data_transfer::TypeHint> {
     use winit::data_transfer::TypeHint;
 

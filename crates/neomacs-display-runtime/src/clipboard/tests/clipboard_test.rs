@@ -568,3 +568,25 @@ fn sequence_write_cache_skips_only_identical_unmodified_writes() {
     cache.clear();
     assert!(!cache.is_unchanged(Some(12), "hello"));
 }
+
+#[test]
+fn local_value_from_entry_keeps_non_byte_values_when_decoded_text_is_present() {
+    let entry = neomacs_display_protocol::SelectionOfferEntry::new(
+        SelectionTarget::from_known(KnownTarget::Utf8String),
+        None,
+        SelectionData::Int16(42),
+    );
+    assert_eq!(
+        local_value_from_entry(&entry, Some("producer text")),
+        SelectionValue::Data(SelectionData::Int16(42))
+    );
+    let bytes = neomacs_display_protocol::SelectionOfferEntry::new(
+        SelectionTarget::from_known(KnownTarget::Utf8String),
+        None,
+        SelectionData::Bytes(neomacs_display_protocol::SelectionBytes::new(&b"wire"[..])),
+    );
+    assert_eq!(
+        local_value_from_entry(&bytes, Some("producer text")),
+        SelectionValue::Decoded("producer text".to_owned())
+    );
+}
