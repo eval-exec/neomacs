@@ -10,6 +10,51 @@ description: >-
 runs:
   using: 'composite'
   steps:
+    - name: Disable unreachable Microsoft APT source
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        # Hosted Ubuntu runner images ship a packages.microsoft.com source.
+        # It can answer 403 Forbidden, which makes apt-get update abort before
+        # any install. No job here installs Microsoft packages, so drop only
+        # the Microsoft entries/stanzas, preserving other repositories that
+        # share the file.
+        set -euo pipefail
+        drop_microsoft_source() {
+          local file=$1
+          case $file in
+            *.sources)
+              local tmp
+              tmp=$(mktemp)
+              awk '
+                BEGIN { stanza = ""; drop = 0 }
+                {
+                  stanza = stanza $0 "\n"
+                  if (index($0, "packages.microsoft.com") > 0) drop = 1
+                  if ($0 ~ /^[[:space:]]*$/) {
+                    if (!drop) printf "%s", stanza
+                    stanza = ""
+                    drop = 0
+                  }
+                }
+                END {
+                  if (stanza != "" && !drop) printf "%s", stanza
+                }
+              ' "$file" > "$tmp"
+              sudo cp "$tmp" "$file"
+              rm -f "$tmp"
+              ;;
+            *)
+              sudo sed -i '/packages\.microsoft\.com/d' "$file"
+              ;;
+          esac
+        }
+        for file in /etc/apt/sources.list /etc/apt/sources.list.d/*; do
+          [ -f "$file" ] || continue
+          if grep -q 'packages\.microsoft\.com' "$file"; then
+            drop_microsoft_source "$file"
+          fi
+        done
     - name: Configure fast APT mirror
       if: runner.os == 'Linux'
       uses: vegardit/fast-apt-mirror.sh@806c59276adfff2df420124ad5e4587f018c358a # 1.4.5

@@ -21,8 +21,9 @@ help: the trait `neovm_eval::owner_escape_contract::EscapeRoots` is not implemen
 note: required by a bound in `neovm_eval::emacs_core::eval::frame_host::<impl neovm_eval::emacs_core::Context>::routed_host_hop`
  --> $WORKSPACE/crates/neovm-eval/src/emacs_core/runtime/eval/frame_host.rs
   |
+  | impl Context {
+...
   |     pub fn routed_host_hop<H, T>(
-  |            --------------- required by a bound in this associated function
 ...
   |         H: super::parallel_entry::owner_local::EscapeRoots + ?Sized,
   |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `neovm_eval::emacs_core::eval::frame_host::<impl Context>::routed_host_hop`

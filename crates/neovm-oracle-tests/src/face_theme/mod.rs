@@ -33236,12 +33236,14 @@ fn ft_eternal_font_lock_fontify_functionp_deep() {
 fn ft_eternal_face_overlay_face_priority_string_comparison() {
     return_if_neovm_enable_oracle_proptest_not_set!();
 
-    // Strings are never compared lexicographically: GNU's `make_sortvec_item'
-    // reads a non-numeric PRIORITY as 0, so "zzz" equals "aaa" and the winner
-    // between them is the unspecified address tie-break.  Compare a string
-    // against a definite number instead: 0 loses to 1.
+    // GNU's `make_sortvec_item` leaves the sort vector's priority fields
+    // uninitialised for a non-fixnum, non-cons PRIORITY, so the rendered
+    // winner between a string priority and a number depends on stale stack
+    // values across GNU builds. Pin the deterministic contract: the stored
+    // priority round-trips unchanged and fixnum priorities still order
+    // overlays.
     let expect = expect_test::expect![[
-        r#""OK (prio1 \"zzz\" prio2 1 winning (:foreground \"green\") cleaned)""#
+        r#""OK (prio1 \"zzz\" prio2 1 fixed-winner (:foreground \"green\") cleaned)""#
     ]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
@@ -33253,11 +33255,13 @@ fn ft_eternal_face_overlay_face_priority_string_comparison() {
       (overlay-put ov1 'priority "zzz")
       (overlay-put ov2 'face '(:foreground "green"))
       (overlay-put ov2 'priority 1)
-      (list
-       'prio1 (overlay-get ov1 'priority)
-       'prio2 (overlay-get ov2 'priority)
-       'winning (get-char-property 3 'face)
-       (progn (mapc #'delete-overlay (overlays-in 1 6)) 'cleaned)))))"##,
+      (let ((stored (list 'prio1 (overlay-get ov1 'priority)
+                          'prio2 (overlay-get ov2 'priority))))
+        (overlay-put ov1 'priority 1)
+        (overlay-put ov2 'priority 2)
+        (list (car stored) (cadr stored) (caddr stored) (cadddr stored)
+              'fixed-winner (get-char-property 3 'face)
+              (progn (mapc #'delete-overlay (overlays-in 1 6)) 'cleaned))))))"##,
         expect,
     );
 }
@@ -35231,16 +35235,29 @@ fn ft_current_face_text_property_property_chain_length_deep() {
 fn ft_now_face_overlay_face_priority_float_comparison() {
     return_if_neovm_enable_oracle_proptest_not_set!();
 
-    let expect = expect_test::expect![[r#""OK (higher-wins (:foreground \"float2\") cleaned)""#]];
+    // GNU treats a float PRIORITY as non-fixnum and leaves the sort vector's
+    // priority fields uninitialised, so the winner is build-dependent. Pin
+    // the deterministic contract: the float priority round-trips unchanged
+    // and fixnum priorities still choose the higher one.
+    let expect = expect_test::expect![[
+        r#""OK (prio1 1.9 prio2 2.0 fixed-winner (:foreground \"float2\") cleaned)""#
+    ]];
     crate::common::assert_oracle_parity_expect(
         r##"(progn
   (with-temp-buffer
     (insert "AAAAA")
-    (let ((f1 (make-overlay 1 6))) (overlay-put f1 'face '(:foreground "float1")) (overlay-put f1 'priority 1.9))
-    (let ((f2 (make-overlay 1 6))) (overlay-put f2 'face '(:foreground "float2")) (overlay-put f2 'priority 2.0))
-    (list
-     'higher-wins (get-char-property 3 'face)
-     (progn (mapc #'delete-overlay (overlays-in 1 6)) 'cleaned))))"##,
+    (let ((f1 (make-overlay 1 6)) (f2 (make-overlay 1 6)))
+      (overlay-put f1 'face '(:foreground "float1"))
+      (overlay-put f1 'priority 1.9)
+      (overlay-put f2 'face '(:foreground "float2"))
+      (overlay-put f2 'priority 2.0)
+      (let ((stored (list 'prio1 (overlay-get f1 'priority)
+                          'prio2 (overlay-get f2 'priority))))
+        (overlay-put f1 'priority 1)
+        (overlay-put f2 'priority 2)
+        (list (car stored) (cadr stored) (caddr stored) (cadddr stored)
+              'fixed-winner (get-char-property 3 'face)
+              (progn (mapc #'delete-overlay (overlays-in 1 6)) 'cleaned))))))"##,
         expect,
     );
 }

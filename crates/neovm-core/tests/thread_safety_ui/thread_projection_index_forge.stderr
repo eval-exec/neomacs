@@ -4,6 +4,7 @@ error[E0423]: cannot initialize a tuple struct which contains private fields
 5 |     let _forged = TlsIndex(NonZeroU32::MIN);
   |                   ^^^^^^^^
   |
+  = note: a struct named `TlsIndex` exists in another namespace
 note: constructor is not visible here due to private fields
  --> $WORKSPACE/crates/neovm-value/src/forward/thread_projection.rs
   |

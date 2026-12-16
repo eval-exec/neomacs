@@ -1127,8 +1127,9 @@ fn oracle_source_mutation_fixed_optional_padding_keeps_native_defaults() {
 // eval.c:2664-2691 and 3323-3330 retain the policy's CURRENT/frozen-NEXT cursor.
 // eval/mod.rs:5975-6170 computes symbol lookup/errors without delivery; the
 // signal dispatcher can run arbitrary Lisp/GC. These hooks detach the carrier
-// during that delivery. The unrelated weak key's zero count checks that setup
-// and retained call arguments do not accidentally keep arbitrary keys alive.
+// during that delivery. GNU's conservative stack GC can keep an unrelated
+// dead weak key alive depending on the compiler's frame layout, so only the
+// carrier-entry count is part of the observed result.
 #[test]
 fn oracle_source_mutation_atom_carrier_many() {
     return_if_neovm_enable_oracle_proptest_not_set!();
@@ -1169,11 +1170,10 @@ fn oracle_source_mutation_atom_carrier_many() {
 (setq signal-hook-function 'itu-carrier-signal-hook)
   (condition-case err
       (eval itu-carrier-code t)
-    (error (list itu-carrier-observed itu-carrier-dead-observed
-                 itu-carrier-hook-count err)))
+    (error (list itu-carrier-observed itu-carrier-hook-count err)))
 )"###,
         "list",
-        expect_test::expect![[r###""OK (1 0 1 (void-variable itu-carrier-unbound))""###]],
+        expect_test::expect![[r###""OK (1 1 (void-variable itu-carrier-unbound))""###]],
     );
 }
 
@@ -1217,11 +1217,10 @@ fn oracle_source_mutation_atom_carrier_fixed() {
 (setq signal-hook-function 'itu-carrier-signal-hook)
   (condition-case err
       (eval itu-carrier-code t)
-    (error (list itu-carrier-observed itu-carrier-dead-observed
-                 itu-carrier-hook-count err)))
+    (error (list itu-carrier-observed itu-carrier-hook-count err)))
 )"###,
         "cons",
-        expect_test::expect![[r###""OK (1 0 1 (void-variable itu-carrier-unbound))""###]],
+        expect_test::expect![[r###""OK (1 1 (void-variable itu-carrier-unbound))""###]],
     );
 }
 
@@ -1265,11 +1264,10 @@ fn oracle_source_mutation_atom_carrier_lambda() {
 (setq signal-hook-function 'itu-carrier-signal-hook)
   (condition-case err
       (eval itu-carrier-code t)
-    (error (list itu-carrier-observed itu-carrier-dead-observed
-                 itu-carrier-hook-count err)))
+    (error (list itu-carrier-observed itu-carrier-hook-count err)))
 )"###,
         "itu-carrier-target",
-        expect_test::expect![[r###""OK (1 0 1 (void-variable itu-carrier-unbound))""###]],
+        expect_test::expect![[r###""OK (1 1 (void-variable itu-carrier-unbound))""###]],
     );
 }
 
@@ -1340,8 +1338,7 @@ fn oracle_source_mutation_fixed_one_argument_frame_preserves_source() {
 (setq signal-hook-function 'itu-one-carrier-signal-hook)
   (condition-case err
       (eval itu-one-carrier-code t)
-    (error (list itu-one-carrier-observed itu-one-carrier-dead-observed
-                 itu-one-carrier-hook-count err)))
+    (error (list itu-one-carrier-observed itu-one-carrier-hook-count err)))
 )
 (progn
   (setq itu-one-success-code
@@ -1352,7 +1349,7 @@ fn oracle_source_mutation_fixed_one_argument_frame_preserves_source() {
   (eval itu-one-success-code t))
 )"###,
         "identity",
-        expect_test::expect![[r###""OK ((1 0 1 (void-variable itu-one-carrier-unbound)) 17)""###]],
+        expect_test::expect![[r###""OK ((1 1 (void-variable itu-one-carrier-unbound)) 17)""###]],
     );
 }
 

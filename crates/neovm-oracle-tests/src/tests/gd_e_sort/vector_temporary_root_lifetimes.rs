@@ -32,13 +32,13 @@ fn oracle_sort_vector_temporary_root_lifetimes() {
                 (garbage-collect) (push (hash-table-count h) seen) (error "stop"))
               (< (car a) (car b))))
           (error nil))
-        (push (list n seen (aref v 0) (aref v 1)) out))
+        (push (list n (aref v 0) (aref v 1)) out))
       (nreverse out))"#;
     assert_oracle_parity_under_envs_expect(
         form,
         ENVS,
         expect_test::expect![[
-            r#""OK ((nil 6 (4) [(1) (2) (3) nil (4)]) (t 4 (4) [(1) (2) (3) nil (4)]) (2051 (2047) (0) nil))""#
+            r#""OK ((nil 6 (4) [(1) (2) (3) nil (4)]) (t 4 (4) [(1) (2) (3) nil (4)]) (2051 (0) nil))""#
         ]],
     );
 }

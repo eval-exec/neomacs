@@ -1338,6 +1338,29 @@ pub(crate) fn matching_entries_for_fontset(name: &str, ch: char) -> Vec<FontSpec
         .unwrap_or_default()
 }
 
+/// Declared entries for `ch` in definition order, without rendering's
+/// charset-priority or repertory-first reordering and without pattern-query
+/// encoding filtering. Returns the original entries with their definition and
+/// `ascii_match` metadata intact. Used to inspect the full declared fontset
+/// contents.
+#[cfg(feature = "test-support")]
+#[cfg_attr(feature = "test-support", visibility::make(pub))]
+pub(crate) fn declared_entries_for_fontset(name: &str, ch: char) -> Vec<FontSpecEntry> {
+    let name = fontset_name_spelling(name);
+    registry()
+        .read()
+        .map(|slot| {
+            let code = ch as u32;
+            let Some(data) = slot.fontsets.get(&name) else {
+                return Vec::new();
+            };
+            let mut entries = data.raw_specific_entries(code).to_original_entries();
+            entries.extend(data.raw_fallback_entries().to_original_entries());
+            entries
+        })
+        .unwrap_or_default()
+}
+
 #[doc(hidden)]
 pub fn fontset_font(
     name: &Value,

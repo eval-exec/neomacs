@@ -28,6 +28,7 @@ error[E0423]: cannot initialize a tuple struct which contains private fields
   |     let _ = MasterPtyRegistrationToken(Some(9_999_999));
   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
   |
+  = note: a struct named `MasterPtyRegistrationToken` exists in another namespace
 note: constructor is not visible here due to private fields
  --> $WORKSPACE/crates/neovm-eval/src/emacs_core/runtime/eval/data/process_state.rs
   |
@@ -48,8 +49,8 @@ error[E0308]: mismatched types
   |             |
   |             arguments to this function are incorrect
   |
-  = note: expected struct `PollRegistration<std::fs::File>`
-             found struct `std::fs::File`
+  = note: expected struct `PollRegistration<File>`
+             found struct `File`
 help: the return type of this call is `std::fs::File` due to the type of the argument passed
  --> $WORKSPACE/crates/neovm-system/tests/poller_registration_ui/poll_registration_forbids_deref_mut.rs
   |

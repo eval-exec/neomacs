@@ -57,13 +57,9 @@ fn internal_set_lisp_face_attribute_eval_realizes_string_font_requests_for_live_
         .get(frame_id)
         .expect("selected frame after font change");
     let public_font_name = frame.parameter("font").expect("public frame font name");
-    let font_parameter = frame
-        .parameter("font-parameter")
-        .expect("font-parameter should be set");
     assert!(
-        fontp(vec![font_parameter, Value::symbol("font-object")])
-            .expect("font-object check")
-            .is_truthy()
+        frame.parameter("font-parameter").is_none(),
+        "a face-provided default font clears the user font-parameter request"
     );
     assert_eq!(frame.char_width, 13.0);
     assert_eq!(frame.char_height, 31.0);
@@ -89,20 +85,21 @@ fn internal_set_lisp_face_attribute_eval_realizes_string_font_requests_for_live_
         ],
     )
     .expect("default face font");
-    let opened_font = eval
-        .frame_manager()
-        .get(frame_id)
-        .and_then(|frame| frame.parameter("font-parameter"))
-        .expect("font-parameter should retain the realized font object");
     assert!(
         fontp(vec![default_font, Value::symbol("font-object")])
             .expect("live default face :font type check")
             .is_truthy(),
         "GNU exposes a realized font object from a live graphical face"
     );
-    assert_eq!(default_font, opened_font);
     assert_eq!(
-        font_get(vec![opened_font, Value::keyword(":family")])
+        eval.frame_manager()
+            .get(frame_id)
+            .and_then(|frame| frame.frame_font),
+        Some(default_font),
+        "the default face owns the realized font object"
+    );
+    assert_eq!(
+        font_get(vec![default_font, Value::keyword(":family")])
             .expect("default font family")
             .as_bare_symbol_name(),
         Some("Noto Sans Mono")
@@ -174,14 +171,15 @@ fn internal_set_lisp_face_attribute_eval_uses_resolved_point_height_when_font_re
         ],
     )
     .expect("default face font");
-    let opened_font = eval
-        .frame_manager()
-        .get(frame_id)
-        .and_then(|frame| frame.parameter("font-parameter"))
-        .expect("font-parameter should retain the realized font object");
-    assert_eq!(default_font, opened_font);
     assert_eq!(
-        font_get(vec![opened_font, Value::keyword(":size")])
+        eval.frame_manager()
+            .get(frame_id)
+            .and_then(|frame| frame.frame_font),
+        Some(default_font),
+        "the default face owns the realized font object"
+    );
+    assert_eq!(
+        font_get(vec![default_font, Value::keyword(":size")])
             .expect("default font size")
             .as_int(),
         Some(22)
@@ -287,10 +285,13 @@ fn default_face_font_attr_update_refreshes_live_frame_font_state() {
 
     let frame = eval.frame_manager().get(frame_id).expect("selected frame");
     assert!(
-        frame
-            .parameter("font-parameter")
-            .is_some_and(|value| value.is_font_object()),
-        "default face font attr changes should refresh internal font-parameter"
+        frame.frame_font.is_some_and(|value| value.is_font_object()),
+        "default face font attr changes should refresh the live frame font"
+    );
+    assert_eq!(
+        frame.parameter("font-parameter"),
+        None,
+        "no user font-parameter request exists for a face-defined font"
     );
     assert_eq!(frame.char_width, 7.0);
     assert_eq!(frame.char_height, 17.0);

@@ -273,6 +273,15 @@ fn native_path(words: &[String]) -> Option<NativeOwner> {
     {
         return Some(NativeOwner::Platform);
     }
+    // AppKit owns windows and application services, but NSPasteboard is the
+    // selection device and belongs to the declared Selection seam.
+    if words.iter().any(|word| word.starts_with("NSPasteboard"))
+        && words
+            .first()
+            .is_some_and(|word| matches!(word.as_str(), "objc2_app_kit" | "app_kit" | "cocoa"))
+    {
+        return Some(NativeOwner::Selection);
+    }
     if words.first().is_some_and(|word| {
         matches!(
             word.as_str(),

@@ -40,4 +40,10 @@ help: consider reusing a named lifetime parameter
  7 +     run: ParallelExecution<'heap, 'heap, 'owner, 'after>,
    |
 
-help: `'before` and `'after` must be the same: replace one with the other
+error: one or more lifetime errors were found in this item
+ --> tests/pentry_ui/stale_shape.rs:6:4
+  |
+6 | fn wrong<'heap, 'owner, 'before, 'after>(
+  |    ^^^^^
+  |
+  = help: `'before` and `'after` must be the same: replace one with the other

@@ -9081,7 +9081,8 @@ pub fn builtin_x_create_frame(
             && eval.frame_manager().get(frame_id).is_some_and(|frame| {
                 frame.parent_frame.is_nil()
                     && frame
-                        .parameter("font-parameter")
+                        .frame_font
+                        .or_else(|| frame.parameter("font-parameter"))
                         .is_some_and(|font| super::font::is_font_object(&font))
             })
         {
@@ -9457,6 +9458,12 @@ impl CreationHost<'_> {
                 }
             }
         }
+        // GNU `gui_set_frame_parameters_1` saves an explicit user `font`
+        // parameter verbatim on `font-parameter` (`src/frame.c:5241-5245`);
+        // the opened object lives on the frame, not in this request slot.
+        if let Some(frame) = frames.get_mut(fid) {
+            frame.set_parameter(Value::symbol("font-parameter"), font_value);
+        }
     }
 
     fn resize_host(&mut self) -> FrameResizeHost<'_> {
@@ -9553,18 +9560,27 @@ fn x_create_frame_impl_prepared(
     let parent_frame_value = parent_id
         .map(|parent_id| Value::make_frame(parent_id.0))
         .unwrap_or(Value::NIL);
-    let inherited_font_state = if explicit_font {
-        None
-    } else {
-        parent_id
-            .and_then(|parent_id| frames.get(parent_id))
-            .and_then(|parent| {
-                let public_font = parent.known_parameter(FrameParam::Font)?;
-                let font_parameter =
-                    parent.fixed_parameter(crate::window::FrameQueryParam::FontParameter)?;
-                Some((public_font, font_parameter))
-            })
-    };
+    let inherited_font_state =
+        if explicit_font {
+            None
+        } else {
+            parent_id
+                .and_then(|parent_id| frames.get(parent_id))
+                .and_then(|parent| {
+                    let public_font = parent.known_parameter(FrameParam::Font);
+                    let font_parameter =
+                        parent.fixed_parameter(crate::window::FrameQueryParam::FontParameter);
+                    // `font-parameter` holds a user's raw font request when one
+                    // exists; the opened font object lives on `frame_font`. Keep
+                    // legacy frames that stored the object in `font-parameter`
+                    // working while inheriting the opened object for faces.
+                    let opened = parent
+                        .frame_font
+                        .or_else(|| font_parameter.filter(super::font::is_font_object));
+                    (public_font.is_some() || font_parameter.is_some() || opened.is_some())
+                        .then_some((public_font, font_parameter, opened))
+                })
+        };
     let inherited_display_identity = initial_defaults
         .as_ref()
         .map(|defaults| crate::window::FrameDisplayIdentity::Graphical(defaults.display.clone()))
@@ -9728,9 +9744,16 @@ fn x_create_frame_impl_prepared(
             );
             frame.set_parameter(Value::symbol("font-parameter"), opened);
         }
-        if let Some((public_font, font_parameter)) = inherited_font_state {
-            frame.set_known_parameter(FrameParam::Font, public_font);
-            frame.set_parameter(Value::symbol("font-parameter"), font_parameter);
+        if let Some((public_font, font_parameter, opened_font)) = inherited_font_state {
+            if let Some(public_font) = public_font {
+                frame.set_known_parameter(FrameParam::Font, public_font);
+            }
+            if let Some(font_parameter) = font_parameter {
+                frame.set_parameter(Value::symbol("font-parameter"), font_parameter);
+            }
+            if let Some(opened_font) = opened_font.filter(super::font::is_font_object) {
+                frame.frame_font = Some(opened_font);
+            }
         }
         for (key, value) in parsed.all {
             frame.set_parameter_key(FrameParamKey::from_symbol_id(key), value);

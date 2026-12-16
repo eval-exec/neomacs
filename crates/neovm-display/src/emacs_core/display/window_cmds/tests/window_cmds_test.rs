@@ -3346,6 +3346,70 @@ fn x_create_frame_with_parent_frame_inherits_parent_font_state() {
         Some(parent_font_name)
     );
     assert_eq!(child.parameter("font-parameter"), Some(parent_font_object));
+    assert_eq!(child.frame_font, Some(parent_font_object));
+}
+
+#[test]
+fn x_create_frame_with_parent_frame_inherits_opened_font_with_raw_request() {
+    crate::test_utils::init_test_tracing();
+    let mut ev = Context::new(crate::test_utils::unit_runtime());
+    let scratch = ev.edit.buffers.create_buffer("*scratch*");
+    let parent_id = ev
+        .frame_manager_mut()
+        .create_frame("parent", 960, 640, scratch);
+    let parent_font_name = Value::string("-*-Hack-regular-normal-*-*-102-*-*-*-m-0-iso10646-1");
+    let mut parent_font_face = crate::face::Face::new("default");
+    parent_font_face.family = Some(Value::string("Hack"));
+    parent_font_face.weight = Some(FontWeight::NORMAL);
+    parent_font_face.slant = Some(FontSlant::Normal);
+    parent_font_face.width = Some(FontWidth::Normal);
+    parent_font_face.height = Some(crate::face::FaceHeight::Absolute(102));
+    let opened_font = crate::emacs_core::font::build_font_object(&parent_font_face);
+    {
+        let parent = ev
+            .frame_manager_mut()
+            .get_mut(parent_id)
+            .expect("parent frame");
+        parent.set_window_system(Some(Value::symbol("neo")));
+        parent.set_known_parameter(FrameParam::Font, parent_font_name);
+        parent.set_parameter(Value::symbol("font-parameter"), Value::string("Hack-10"));
+        parent.frame_font = Some(opened_font);
+        parent.char_width = 7.2;
+        parent.char_height = 17.0;
+        parent.font_pixel_size = 13.0;
+    }
+    ev.frame_manager_mut().select_frame(parent_id);
+    ev.set_display_host(Box::new(RecordingDisplayHost::new()));
+
+    let params = Value::list(vec![
+        Value::cons(
+            Value::symbol("parent-frame"),
+            Value::make_frame(parent_id.0),
+        ),
+        Value::cons(Value::symbol("minibuffer"), Value::NIL),
+    ]);
+    let created = super::builtin_x_create_frame(&mut ev, vec![params]).expect("x-create-frame");
+    let child_id = crate::window::FrameId(
+        created
+            .as_frame_id()
+            .unwrap_or_else(|| panic!("expected frame object, got {:?}", created)),
+    );
+    let child = ev.frame_manager().get(child_id).expect("child frame");
+
+    assert_eq!(
+        child.frame_font,
+        Some(opened_font),
+        "a child frame inherits the parent's opened font object"
+    );
+    assert_eq!(
+        child.parameter("font-parameter"),
+        Some(Value::string("Hack-10")),
+        "the child keeps the parent's raw user font request"
+    );
+    assert_eq!(
+        child.known_parameter(FrameParam::Font),
+        Some(parent_font_name)
+    );
 }
 
 #[test]
@@ -3402,14 +3466,96 @@ fn x_create_frame_with_explicit_font_resolves_internal_font_parameter() {
     let child = ev.frame_manager().get(child_id).expect("child frame");
 
     assert!(
-        child
-            .parameter("font-parameter")
-            .is_some_and(|value| value.is_font_object()),
-        "explicit x-create-frame font must be resolved into internal font-parameter"
+        child.frame_font.is_some_and(|value| value.is_font_object()),
+        "explicit x-create-frame font must be resolved into the frame font"
+    );
+    assert_eq!(
+        child.parameter("font-parameter"),
+        Some(Value::string("JetBrains Mono-9")),
+        "an explicit user font parameter is stored verbatim"
     );
     assert_eq!(child.char_width, 7.0);
     assert_eq!(child.char_height, 17.0);
     assert_eq!(child.font_pixel_size, 13.0);
+}
+
+#[test]
+fn x_create_frame_opening_explicit_font_seeds_default_face_from_frame_font() {
+    crate::test_utils::init_test_tracing();
+    let mut ev = Context::new(crate::test_utils::unit_runtime());
+    let scratch = ev.edit.buffers.create_buffer("*scratch*");
+    let terminal_id = ev
+        .frame_manager_mut()
+        .create_frame("bootstrap", 960, 640, scratch);
+    {
+        let frame = ev
+            .frame_manager_mut()
+            .get_mut(terminal_id)
+            .expect("bootstrap frame");
+        frame.install_backend_less_gui_kind(WindowSystemKind::X);
+        if let Some(mini_leaf) = frame.minibuffer_leaf.as_mut() {
+            mini_leaf.set_bounds(crate::window::Rect::new(0.0, 608.0, 960.0, 32.0));
+        }
+    }
+    ev.set_variable("terminal-frame", Value::make_frame(terminal_id.0));
+    ev.set_display_host(Box::new(RecordingDisplayHost::with_resolved_frame_font(
+        resolved_frame_font(
+            "JetBrains Mono",
+            "JetBrainsMono-Regular",
+            90,
+            FontPxProbeResult {
+                pixel_size: 13,
+                height: 17,
+                ascent: 13,
+                descent: 4,
+                max_width: 7,
+                space_width: 7,
+                average_width: 7,
+            },
+        ),
+    )));
+
+    let params = Value::list(vec![
+        Value::cons(Value::symbol("font"), Value::string("JetBrains Mono-9")),
+        Value::cons(Value::symbol("width"), Value::fixnum(40)),
+        Value::cons(Value::symbol("height"), Value::fixnum(10)),
+    ]);
+    let created = super::builtin_x_create_frame(&mut ev, vec![params]).expect("x-create-frame");
+    let frame_id = crate::window::FrameId(
+        created
+            .as_frame_id()
+            .unwrap_or_else(|| panic!("expected frame object, got {:?}", created)),
+    );
+    let frame = ev
+        .frame_manager()
+        .get(frame_id)
+        .expect("created opening frame");
+    assert_eq!(
+        frame.parameter("font-parameter"),
+        Some(Value::string("JetBrains Mono-9")),
+        "an explicit user font parameter is stored verbatim"
+    );
+    assert!(
+        frame.frame_font.is_some_and(|value| value.is_font_object()),
+        "the opening frame holds the opened font object"
+    );
+    assert!(
+        frame.default_face_done,
+        "opening-frame creation seeds and realizes the default face from frame_font"
+    );
+    let default_face =
+        crate::emacs_core::xfaces::runtime_face_table_from_frame_lisp_faces(&ev, frame_id, false)
+            .merge_faces(&["default"]);
+    assert_eq!(
+        default_face.family,
+        Some(Value::string("JetBrains Mono")),
+        "the default face follows the opened frame font"
+    );
+    assert_eq!(
+        default_face.height,
+        Some(crate::face::FaceHeight::Absolute(90)),
+        "the default face carries the opened font's height"
+    );
 }
 
 fn opened_noto_host() -> RecordingDisplayHost {
@@ -3472,12 +3618,17 @@ fn modify_frame_parameters_font_reopens_the_initial_frame_font() {
     assert_eq!(frame.char_width, 13.0);
     assert_eq!(frame.char_height, 31.0);
     assert_eq!(frame.font_pixel_size, 22.0);
+    assert_eq!(
+        frame.parameter("font-parameter"),
+        Some(Value::string("Noto Sans Mono-16")),
+        "a user font parameter is stored verbatim for dynamic-setting"
+    );
     let opened = frame
-        .parameter("font-parameter")
-        .expect("the opened font object is stored on the frame");
+        .frame_font
+        .expect("the opened font object is on the frame");
     assert!(
         crate::emacs_core::font::is_font_object(&opened),
-        "font-parameter must hold the opened font object, got {opened:?}"
+        "the frame must hold the opened font object, got {opened:?}"
     );
     assert_eq!(
         frame.known_parameter(FrameParam::Font),
@@ -3576,8 +3727,16 @@ fn font_change_realizes_the_opened_font_over_explicit_default_face_attributes() 
         .frame_manager()
         .get(fid)
         .expect("frame")
-        .parameter("font-parameter")
+        .frame_font
         .expect("opened font object");
+    assert_eq!(
+        ev.frame_manager()
+            .get(fid)
+            .expect("frame")
+            .parameter("font-parameter"),
+        Some(Value::string("Noto Sans Mono-16")),
+        "the user font request stays verbatim on font-parameter"
+    );
     let font_attr = crate::emacs_core::xfaces::builtin_internal_get_lisp_face_attribute(
         &mut ev,
         vec![

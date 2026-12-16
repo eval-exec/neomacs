@@ -9,7 +9,11 @@ error[E0382]: use of moved value: `claim`
 11 |     let _ = claim.complete(second);
    |             ^^^^^ value used here after move
    |
-note: `ClaimedOwnerStep::<'s, O>::complete` takes ownership of the receiver `self`, which moves `claim`
+  ::: tests/host_effect_ui/support/../../../../neovm-eval/src/host_effect/owner_step.rs
+   |
+   | macro_rules! step_families {
+   |
+note: `owner::owner_step::ClaimedOwnerStep::<'s, O>::complete` takes ownership of the receiver `self`, which moves `claim`
   --> tests/host_effect_ui/support/../../../../neovm-eval/src/host_effect/owner_step.rs
    |
    |               pub fn complete(self, result: OwnerStepResult<'s>) -> Result<OwnerStepCompletion<'s, O>, RejectedOwnerStep<(Self, Own...
@@ -23,4 +27,3 @@ note: `ClaimedOwnerStep::<'s, O>::complete` takes ownership of the receiver `sel
    | |     ),
    | | );
    | |_- in this macro invocation
-   = note: this error originates in the macro `step_families` (in Nightly builds, run with -Z macro-backtrace for more info)

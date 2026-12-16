@@ -60,6 +60,10 @@
 (condition-case err
     (progn
       (set-face-attribute 'default nil :family "DejaVu Sans Mono" :height 100)
+      ;; Pin the CJK fallback face to an installed Noto family so GNU and
+      ;; Neomacs measure the same font metrics regardless of each host's
+      ;; default Han fallback ordering.
+      (set-fontset-font t ?中 "Noto Sans CJK JP")
       (set-frame-size (selected-frame) 80 30)
       (redisplay t)
 

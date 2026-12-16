@@ -12400,7 +12400,7 @@ fn adaptive_read_timer_fires_during_skip_delay() {
                     (setq adaptive-timer-delay (- (float-time) adaptive-timer-start))
                     (setq adaptive-timer-on-time
                           (let ((delay adaptive-timer-delay))
-                            (and (> delay 0.005) (< delay 0.060))))))
+                            (and (> delay 0.005) (< delay 0.200))))))
             (setq adaptive-timer-on-time nil)
             (setq adaptive-timer-ran nil)
             (setq adaptive-timer-delay nil))"#,

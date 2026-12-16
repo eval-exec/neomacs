@@ -13566,7 +13566,7 @@ fn dispatch_builtin_pure_handles_fontset_placeholders() {
     let fontset = crate::emacs_core::builtins::dispatch_pure_builtin_for_test(
         &mut ctx,
         "fontset-font",
-        vec![Value::symbol("fontset-default"), Value::fixnum('a' as i64)],
+        vec![Value::string("fontset-default"), Value::fixnum('a' as i64)],
     )
     .expect("fontset-font should resolve")
     .expect("fontset-font should evaluate");

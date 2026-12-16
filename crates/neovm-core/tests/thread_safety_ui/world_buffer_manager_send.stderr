@@ -21,13 +21,13 @@ error[E0599]: the associated function or constant `transfer` exists for struct `
    |
    | / pub struct Rc<
    | |     T: ?Sized,
-   | |     #[unstable(feature = "allocator_api", issue = "32838")] A: Allocator = Global,
+   | |     #[unstable(feature = "allocator_ext", issue = "163177", implied_by = "allocator_api")] A: Allocator = Global,
    | | > {
    | |_- doesn't satisfy 7 bounds
 ...
    | / pub struct Weak<
    | |     T: ?Sized,
-   | |     #[unstable(feature = "allocator_api", issue = "32838")] A: Allocator = Global,
+   | |     #[unstable(feature = "allocator_ext", issue = "163177", implied_by = "allocator_api")] A: Allocator = Global,
    | | > {
    | |_- doesn't satisfy `_: Send`
    |
@@ -62,6 +62,8 @@ error[E0599]: the associated function or constant `transfer` exists for struct `
            `Rc<CachedWordWrapPolicy>: Send`
            which is required by `BufferManager: Send`
            `Rc<Vec<AutomaticCompositionSpan>>: Send`
+           which is required by `BufferManager: Send`
+           `Rc<neovm_core::buffer::buffer::LabeledRestrictionMarkers>: Send`
            which is required by `BufferManager: Send`
            `Rc<OverlayList>: Send`
            which is required by `BufferManager: Send`

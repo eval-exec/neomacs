@@ -4372,11 +4372,9 @@ fn builtin_file_system_info_handles_raw_unibyte_paths() {
         return;
     };
 
-    let value = builtin_file_system_info(
-        &mut crate::emacs_core::eval_hook_installers::new_context(),
-        vec![raw_path_value(&dir)],
-    )
-    .expect("file-system-info should accept raw-byte paths");
+    let mut eval = crate::emacs_core::eval_hook_installers::new_context();
+    let value = builtin_file_system_info(&mut eval, vec![raw_path_value(&dir)])
+        .expect("file-system-info should accept raw-byte paths");
     let parts = list_to_vec(&value).expect("file-system-info should return list");
     assert_eq!(parts.len(), 3);
     assert!(parts.iter().all(|value| value.is_fixnum()));

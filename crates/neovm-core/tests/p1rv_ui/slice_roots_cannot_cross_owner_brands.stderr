@@ -4,7 +4,7 @@ error[E0521]: borrowed data escapes outside of closure
 10 |         let foreign = left.bind(first_home).unwrap();
    |             ------- `foreign` declared here, outside of the closure body
 11 |         let _ = second.with_slice(|right| {
-   |                                    ----- `right` is a reference that is only valid in the closure body
+   |                                    ----- `right` is only valid in the closure body
 ...
 14 |             let _ = right.cons_into(&foreign, &local, &mut result);
    |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `right` escapes the closure body here
@@ -19,7 +19,7 @@ error[E0521]: borrowed data escapes outside of closure
  9 |     let _ = first.with_slice(|left| {
    |                               ----
    |                               |
-   |                               `left` is a reference that is only valid in the closure body
+   |                               `left` is only valid in the closure body
    |                               has type `&mut RunSlice<'1, '_>`
 ...
 14 |             let _ = right.cons_into(&foreign, &local, &mut result);
@@ -34,7 +34,7 @@ error[E0521]: borrowed data escapes outside of closure
 26 |         let foreign = left.bind(first_home).unwrap();
    |             ------- `foreign` declared here, outside of the closure body
 27 |         let _ = second.with_slice(|right| {
-   |                                    ----- `right` is a reference that is only valid in the closure body
+   |                                    ----- `right` is only valid in the closure body
 ...
 30 |             let _ = right.cons_into(&local, &foreign, &mut result);
    |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `right` escapes the closure body here
@@ -49,7 +49,7 @@ error[E0521]: borrowed data escapes outside of closure
 25 |     let _ = first.with_slice(|left| {
    |                               ----
    |                               |
-   |                               `left` is a reference that is only valid in the closure body
+   |                               `left` is only valid in the closure body
    |                               has type `&mut RunSlice<'1, '_>`
 ...
 30 |             let _ = right.cons_into(&local, &foreign, &mut result);
@@ -64,7 +64,7 @@ error[E0521]: borrowed data escapes outside of closure
 42 |         let mut foreign = left.bind(first_home).unwrap();
    |             ----------- `foreign` declared here, outside of the closure body
 43 |         let _ = second.with_slice(|right| {
-   |                                    ----- `right` is a reference that is only valid in the closure body
+   |                                    ----- `right` is only valid in the closure body
 44 |             let local = right.bind(second_home).unwrap();
 45 |             let _ = right.cons_into(&local, &local, &mut foreign);
    |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `right` escapes the closure body here
@@ -79,7 +79,7 @@ error[E0521]: borrowed data escapes outside of closure
 41 |     let _ = first.with_slice(|left| {
    |                               ----
    |                               |
-   |                               `left` is a reference that is only valid in the closure body
+   |                               `left` is only valid in the closure body
    |                               has type `&mut RunSlice<'1, '_>`
 ...
 45 |             let _ = right.cons_into(&local, &local, &mut foreign);

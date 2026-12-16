@@ -40,4 +40,10 @@ help: consider reusing a named lifetime parameter
  7 +     run: ParallelExecution<'a, 'a, 'owner, 'shape>,
    |
 
-help: `'a` and `'b` must be the same: replace one with the other
+error: one or more lifetime errors were found in this item
+ --> tests/pentry_ui/wrong_heap.rs:6:4
+  |
+6 | fn wrong<'a, 'b, 'owner, 'shape>(
+  |    ^^^^^
+  |
+  = help: `'a` and `'b` must be the same: replace one with the other
