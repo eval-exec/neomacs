@@ -827,6 +827,8 @@ fn run_render_loop_with_startup(
         image_metadata: Arc::clone(&image_metadata),
         commands: command_rx.clone(),
     };
+    #[cfg(target_os = "macos")]
+    super::macos_quit_redirect::install_delegate(&comms.input_tx, event_loop.create_proxy());
     let result = startup::run(
         event_loop,
         initial,

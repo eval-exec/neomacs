@@ -344,7 +344,7 @@ impl RenderApp {
         // surfaces are requested; route its Quit command through Emacs.
         #[cfg(target_os = "macos")]
         {
-            super::macos_quit_redirect::install(&self.comms.input_tx);
+            super::macos_quit_redirect::install_quit_menu(&self.comms.input_tx);
             self.macos_menu_bar.install(
                 &self.comms.input_tx,
                 &self.comms.cmd_rx,
@@ -886,13 +886,16 @@ impl RenderApp {
         if let Some(selection_flush) = self.wayland_selections.next_flush_deadline() {
             deadline = Some(deadline.map_or(selection_flush, |d| d.min(selection_flush)));
         }
-        // A deferred application Quit must not wait for an unrelated event:
-        // keep a bounded retry deadline until the queue has room.
+        // Retry native application requests even when no new event arrives.
         #[cfg(target_os = "macos")]
-        if super::macos_quit_redirect::quit_is_pending() {
-            const QUIT_RETRY_INTERVAL: std::time::Duration = std::time::Duration::from_millis(50);
-            let quit_retry = now.plus(QUIT_RETRY_INTERVAL).into_instant();
-            deadline = Some(deadline.map_or(quit_retry, |d| d.min(quit_retry)));
+        {
+            let files_pending = super::macos_quit_redirect::deliver_pending_files();
+            if files_pending || super::macos_quit_redirect::quit_is_pending() {
+                const INPUT_RETRY_INTERVAL: std::time::Duration =
+                    std::time::Duration::from_millis(50);
+                let retry = now.plus(INPUT_RETRY_INTERVAL).into_instant();
+                deadline = Some(deadline.map_or(retry, |d| d.min(retry)));
+            }
         }
         match deadline {
             Some(deadline) => event_loop.set_control_flow(ControlFlow::WaitUntil(deadline)),

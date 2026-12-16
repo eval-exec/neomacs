@@ -243,6 +243,8 @@ NS-only commands from GNU `ns-win.el' are all ported on `darwin':
 (when (eq system-type 'darwin)
   (make-non-key-event 'ns-power-off)
   (global-set-key [ns-power-off] #'save-buffers-kill-emacs)
+  (make-non-key-event 'ns-open-file)
+  (global-set-key [ns-open-file] #'ns-find-file)
   (make-non-key-event 'ns-toggle-toolbar)
   (defun ns-toggle-toolbar (&optional frame)
     "Switch the tool bar on and off in frame FRAME.
