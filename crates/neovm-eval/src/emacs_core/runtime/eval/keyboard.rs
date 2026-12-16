@@ -4051,7 +4051,10 @@ impl crate::emacs_core::eval::Context {
         let translated_event = Self::shift_translated_key_sequence_event(original_event)?;
         let mut rewritten = translated;
         rewritten[index] = translated_event;
-        self.rewrite_key_sequence_translation(rewritten);
+        self.rewrite_key_sequence_translation(
+            rewritten,
+            KeySequenceTranslationApplication::Applied,
+        );
         Some(KeySequenceShiftTranslation {
             index,
             original_event,
@@ -4086,7 +4089,10 @@ impl crate::emacs_core::eval::Context {
                     .translated_events()
                     .to_vec();
                 translated[shift_translation.index] = shift_translation.original_event;
-                self.rewrite_key_sequence_translation(translated);
+                self.rewrite_key_sequence_translation(
+                    translated,
+                    KeySequenceTranslationApplication::Applied,
+                );
             } else {
                 shift_translated = true;
             }
@@ -5381,7 +5387,11 @@ impl crate::emacs_core::eval::Context {
     /// positions tracked by the scope frame preserve mouse-modifier-unstripped
     /// prefixes while discarding nested-read publication only when a
     /// translation actually rewrites the sequence.
-    fn rewrite_key_sequence_translation(&mut self, events: Vec<Value>) {
+    fn rewrite_key_sequence_translation(
+        &mut self,
+        events: Vec<Value>,
+        application: KeySequenceTranslationApplication,
+    ) {
         let old_translated = self
             .command_loop
             .keyboard
@@ -5389,7 +5399,8 @@ impl crate::emacs_core::eval::Context {
             .current_key_sequence
             .translated_events()
             .to_vec();
-        if events == old_translated {
+        if events == old_translated && application == KeySequenceTranslationApplication::NotApplied
+        {
             return;
         }
         if let Some(published) = self
@@ -5706,7 +5717,10 @@ impl crate::emacs_core::eval::Context {
                 }
             };
             translated_events = input_decode_translation.translated_events;
-            self.rewrite_key_sequence_translation(translated_events.clone());
+            self.rewrite_key_sequence_translation(
+                translated_events.clone(),
+                input_decode_translation.application,
+            );
 
             if self
                 .command_loop
@@ -5719,7 +5733,10 @@ impl crate::emacs_core::eval::Context {
                 && let Some(prefixed) =
                     Self::maybe_prefix_mouse_area(self, &translated_events, self.symbol_mode())
             {
-                self.rewrite_key_sequence_translation(prefixed.clone());
+                self.rewrite_key_sequence_translation(
+                    prefixed.clone(),
+                    KeySequenceTranslationApplication::Applied,
+                );
                 translated_events = prefixed;
             }
 
@@ -5776,7 +5793,10 @@ impl crate::emacs_core::eval::Context {
                     function_key_translation.has_pending_translation_prefix;
                 command_binding_resolution
                     .invalidate_if_applied(function_key_translation.application);
-                self.rewrite_key_sequence_translation(translated_events.clone());
+                self.rewrite_key_sequence_translation(
+                    translated_events.clone(),
+                    function_key_translation.application,
+                );
             }
 
             let key_translation = match self.apply_translation_map_to_events(
@@ -5794,7 +5814,10 @@ impl crate::emacs_core::eval::Context {
             translated_events = key_translation.translated_events;
             has_pending_translation_prefix |= key_translation.has_pending_translation_prefix;
             command_binding_resolution.invalidate_if_applied(key_translation.application);
-            self.rewrite_key_sequence_translation(translated_events.clone());
+            self.rewrite_key_sequence_translation(
+                translated_events.clone(),
+                key_translation.application,
+            );
 
             // GNU `keyboard.c:11668-11673`: after keyremap / function-key-map
             // translation, `last_nonmenu_event = key` holds the TRANSLATED key
@@ -10559,7 +10582,10 @@ mod key_reader_scope_tests {
             vec![Value::fixnum(97)]
         );
 
-        ctx.rewrite_key_sequence_translation(vec![Value::fixnum(1), Value::fixnum(99)]);
+        ctx.rewrite_key_sequence_translation(
+            vec![Value::fixnum(1), Value::fixnum(99)],
+            KeySequenceTranslationApplication::Applied,
+        );
         assert_eq!(
             ctx.command_loop.keyboard.kboard.command_keys,
             vec![Value::fixnum(1), Value::fixnum(99)]
@@ -10593,11 +10619,10 @@ mod key_reader_scope_tests {
         ctx.command_loop
             .keyboard
             .rewrite_key_sequence_mouse_fallback(vec![Value::fixnum(1), Value::fixnum(6)]);
-        ctx.rewrite_key_sequence_translation(vec![
-            Value::fixnum(1),
-            Value::fixnum(6),
-            Value::fixnum(7),
-        ]);
+        ctx.rewrite_key_sequence_translation(
+            vec![Value::fixnum(1), Value::fixnum(6), Value::fixnum(7)],
+            KeySequenceTranslationApplication::Applied,
+        );
         assert_eq!(
             ctx.command_loop.keyboard.kboard.command_keys,
             vec![Value::fixnum(1), Value::fixnum(5), Value::fixnum(7)]
@@ -10615,10 +10640,59 @@ mod key_reader_scope_tests {
             .enter(terminal_id, &mut ctx.command_loop.keyboard.kboard);
         ctx.begin_key_sequence_read(true);
         ctx.push_key_sequence_input_event(Value::fixnum(1));
-        ctx.rewrite_key_sequence_translation(vec![Value::fixnum(2)]);
+        ctx.rewrite_key_sequence_translation(
+            vec![Value::fixnum(2)],
+            KeySequenceTranslationApplication::Applied,
+        );
         assert_eq!(
             ctx.command_loop.keyboard.kboard.command_keys,
             vec![Value::fixnum(100), Value::fixnum(2)]
+        );
+        assert!(ctx.key_reader_scopes.leave(outer_scope).is_none());
+    }
+
+    #[test]
+    fn translation_rewrite_replays_applied_unchanged_events() {
+        let mut ctx = crate::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+        let terminal_id = ctx.command_loop.keyboard.active_terminal_id();
+        let outer_scope = ctx
+            .key_reader_scopes
+            .enter(terminal_id, &mut ctx.command_loop.keyboard.kboard);
+        ctx.begin_key_sequence_read(false);
+        ctx.push_key_sequence_input_event(Value::fixnum(98));
+
+        ctx.with_key_reader_scope(|inner| {
+            inner.begin_key_sequence_read(false);
+            inner.push_key_sequence_input_event(Value::fixnum(97));
+        });
+        assert_eq!(
+            ctx.command_loop.keyboard.kboard.command_keys,
+            vec![Value::fixnum(97)]
+        );
+
+        // A not-applied map leaves the ordinary nested publication visible.
+        ctx.rewrite_key_sequence_translation(
+            vec![Value::fixnum(98)],
+            KeySequenceTranslationApplication::NotApplied,
+        );
+        assert_eq!(
+            ctx.command_loop.keyboard.kboard.command_keys,
+            vec![Value::fixnum(97)]
+        );
+
+        // An applied translation replays its publication even when the
+        // translated event list compares equal to the accumulator.
+        ctx.rewrite_key_sequence_translation(
+            vec![Value::fixnum(98)],
+            KeySequenceTranslationApplication::Applied,
+        );
+        assert_eq!(
+            ctx.command_loop.keyboard.kboard.command_keys,
+            vec![Value::fixnum(98)]
+        );
+        assert_eq!(
+            ctx.command_loop.keyboard.kboard.raw_command_keys,
+            vec![Value::fixnum(97)]
         );
         assert!(ctx.key_reader_scopes.leave(outer_scope).is_none());
     }

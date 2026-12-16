@@ -901,3 +901,32 @@ fn oracle_translation_callback_nested_read_replays_command_keys_like_gnu() {
     ]];
     crate::common::assert_oracle_parity_expect(form, expect);
 }
+
+/// An applied key-translation-map entry replays published command keys even
+/// when its replacement equals the un-translated event. GNU resets
+/// `this_command_key_count` to the invocation start on replay, so a nested
+/// read's key does not remain published.
+#[test]
+fn oracle_applied_unchanged_translation_replays_publication() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+
+    let form = r#"(let ((key-translation-map (make-sparse-keymap))
+        (map (make-sparse-keymap)))
+  (define-key map "b" #'ignore)
+  (use-local-map map)
+  (let (nested-raw)
+    (define-key key-translation-map "b"
+      (lambda (_prompt)
+        (setq unread-command-events (list ?a))
+        (read-key-sequence nil)
+        (setq nested-raw (this-single-command-raw-keys))
+        [?b]))
+    (setq unread-command-events (list ?b))
+    (let ((r (read-key-sequence nil)))
+      (list (append r nil)
+            (append (this-command-keys-vector) nil)
+            (append (this-single-command-raw-keys) nil)
+            (append nested-raw nil)))))"#;
+    let expect = expect_test::expect![[r#""OK ((98) (98) (97) (97))""#]];
+    crate::common::assert_oracle_parity_expect(form, expect);
+}
