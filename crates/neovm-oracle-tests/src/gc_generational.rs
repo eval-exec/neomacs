@@ -339,3 +339,75 @@ fn gc_generational_contract_and_old_lifecycle_match_gnu() {
         expect_test::expect![[r#""OK (thrown (first) (second first))""#]],
     );
 }
+
+/// Issue #1014: weak hash tables are ephemerons, not GC roots. After a weak
+/// table becomes unreachable, no entry in it may mark its live-keyed value or
+/// resurrect the table through a value back-pointer. This exercises tables
+/// created before a collection, then observed through weak-key count tables
+/// across two collections after their strong references are dropped.
+#[test]
+fn oracle_unreachable_weak_table_does_not_retain_values_or_resurrect() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+
+    check_case(
+        "unreachable_weak_table_ephemeron_semantics",
+        r#"
+(let ((gc-cons-threshold most-positive-fixnum)
+      (gc-cons-percentage 1000)
+      (post-gc-hook nil))
+  (defun u1014--prepare ()
+    (setq u1014-live-key (cons 'live-key nil)
+          u1014-nested-key (cons 'nested-key nil)
+          u1014-outer (make-hash-table :test 'eq :weakness 'key)
+          u1014-obs-t1 (make-hash-table :test 'eq :weakness 'key)
+          u1014-obs-v1 (make-hash-table :test 'eq :weakness 'key)
+          u1014-obs-t2 (make-hash-table :test 'eq :weakness 'key)
+          u1014-obs-v2 (make-hash-table :test 'eq :weakness 'key)
+          u1014-obs-t3 (make-hash-table :test 'eq :weakness 'key)
+          u1014-obs-v3 (make-hash-table :test 'eq :weakness 'key)
+          u1014-obs-nv (make-hash-table :test 'eq :weakness 'key)
+          u1014-hold-t1 nil u1014-hold-t2 nil u1014-hold-t3 nil)
+    (let ((t1 (make-hash-table :test 'eq :weakness 'key))
+          (v1 (cons 'only-v1 nil))
+          (t2 (make-hash-table :test 'eq :weakness 'key))
+          (v2 (cons 'only-v2 nil))
+          (t3 (make-hash-table :test 'eq :weakness 'key))
+          (inner (make-hash-table :test 'eq :weakness 'key))
+          (nv (cons 'nested-val nil)))
+      (puthash u1014-live-key v1 t1)
+      (puthash u1014-live-key (cons t2 v2) t2)
+      (puthash u1014-nested-key nv inner)
+      (puthash u1014-live-key inner u1014-outer)
+      (puthash t1 't u1014-obs-t1)
+      (puthash v1 't u1014-obs-v1)
+      (puthash t2 't u1014-obs-t2)
+      (puthash v2 't u1014-obs-v2)
+      (puthash t3 't u1014-obs-t3)
+      (puthash nv 't u1014-obs-nv)
+      (setq u1014-hold-t1 t1 u1014-hold-t2 t2 u1014-hold-t3 t3))
+    nil)
+  (defun u1014--dirty-and-drop ()
+    (let ((v3 (cons 'dirty-v3 nil)))
+      (puthash u1014-live-key v3 u1014-hold-t3)
+      (puthash v3 't u1014-obs-v3))
+    (setq u1014-hold-t1 nil u1014-hold-t2 nil u1014-hold-t3 nil)
+    nil)
+  (defun u1014--snapshot ()
+    (list (hash-table-count u1014-obs-t1)
+          (hash-table-count u1014-obs-v1)
+          (hash-table-count u1014-obs-t2)
+          (hash-table-count u1014-obs-v2)
+          (hash-table-count u1014-obs-t3)
+          (hash-table-count u1014-obs-v3)
+          (hash-table-count u1014-obs-nv)))
+  (u1014--prepare)
+  (garbage-collect)
+  (u1014--dirty-and-drop)
+  (garbage-collect)
+  (let ((first (u1014--snapshot)))
+    (garbage-collect)
+    (list first (u1014--snapshot))))
+"#,
+        expect_test::expect![[r#""OK ((0 0 0 0 0 0 1) (0 0 0 0 0 0 1))""#]],
+    );
+}
