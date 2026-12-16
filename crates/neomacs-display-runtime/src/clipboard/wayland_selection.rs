@@ -1266,6 +1266,50 @@ mod tests {
     }
 
     #[test]
+    fn changing_bytes_to_typed_entry_reannounces_same_target_name() {
+        use neomacs_display_protocol::{
+            SelectionBytes, SelectionData, SelectionOfferEntry, SelectionTarget,
+        };
+        let mut state = WaylandSelectionState::<u64>::default();
+        let t0 = Instant::now();
+        let bytes_offer = Arc::new(
+            SelectionOfferData::new(vec![SelectionOfferEntry::new(
+                SelectionTarget::new("image/png").unwrap(),
+                None,
+                SelectionData::Bytes(SelectionBytes::new(&b"png"[..])),
+            )])
+            .unwrap(),
+        );
+        let typed_offer = Arc::new(
+            SelectionOfferData::new(vec![SelectionOfferEntry::new(
+                SelectionTarget::new("image/png").unwrap(),
+                None,
+                SelectionData::Int16(7),
+            )])
+            .unwrap(),
+        );
+        let payload = match state.prepare_store(
+            WaylandSlot::Clipboard,
+            bytes_offer.clone(),
+            LiveOwnership::NotOwned,
+            t0,
+        ) {
+            StorePlan::AnnounceNow { payload } => payload,
+            other => panic!("expected AnnounceNow, got {other:?}"),
+        };
+        state.commit_announced(WaylandSlot::Clipboard, 1, bytes_offer, payload, t0);
+        assert!(matches!(
+            state.prepare_store(
+                WaylandSlot::Clipboard,
+                typed_offer.clone(),
+                LiveOwnership::Owned(1),
+                t0 + Duration::from_millis(1),
+            ),
+            StorePlan::AnnounceNow { .. }
+        ));
+    }
+
+    #[test]
     fn disown_clears_a_pending_unfocused_offer() {
         let mut state = WaylandSelectionState::<u64>::default();
         let t0 = Instant::now();
