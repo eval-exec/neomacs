@@ -76,31 +76,41 @@ impl KeyboardInputDecoder {
 }
 
 fn decoder_for(coding_system: &str) -> DecoderKind {
-    let family = neovm_text::encoding::coding_system_family(coding_system);
-    match family {
-        "utf-8" => DecoderKind::Utf8 {
+    use neovm_text::encoding::CodingFamily;
+    match neovm_text::encoding::coding_system_family(coding_system) {
+        CodingFamily::Utf8 => DecoderKind::Utf8 {
             pending: Vec::new(),
         },
-        "utf-8-emacs" => DecoderKind::EmacsInternal {
+        CodingFamily::Utf8Emacs => DecoderKind::EmacsInternal {
             pending: Vec::new(),
         },
-        "latin-1" | "iso-8859-1" | "iso-latin-1" | "iso-latin-5" | "iso-latin-9" | "ascii"
-        | "us-ascii" => DecoderKind::SingleByte,
-        "chinese-big5" | "chinese-big5-hkscs" => {
+        CodingFamily::IsoLatin1
+        | CodingFamily::IsoLatin5
+        | CodingFamily::IsoLatin9
+        | CodingFamily::Ascii => DecoderKind::SingleByte,
+        CodingFamily::ChineseBig5 | CodingFamily::ChineseBig5Hkscs => {
             DecoderKind::EncodingRs(BIG5.new_decoder_without_bom_handling())
         }
-        "chinese-iso-8bit" => DecoderKind::EncodingRs(GBK.new_decoder_without_bom_handling()),
-        _ if family == "utf-16" || family.starts_with("utf-16be") => {
+        CodingFamily::ChineseIso8bit => {
+            DecoderKind::EncodingRs(GBK.new_decoder_without_bom_handling())
+        }
+        CodingFamily::Utf16 | CodingFamily::Utf16Be => {
             DecoderKind::EncodingRs(UTF_16BE.new_decoder_with_bom_removal())
         }
-        _ if family.starts_with("utf-16") => {
-            DecoderKind::EncodingRs(UTF_16LE.new_decoder_with_bom_removal())
-        }
-        "binary" | "no-conversion" | "raw-text" | "undecided" => DecoderKind::BytePreserving,
+        CodingFamily::Utf16Le => DecoderKind::EncodingRs(UTF_16LE.new_decoder_with_bom_removal()),
+        CodingFamily::Binary
+        | CodingFamily::NoConversion
+        | CodingFamily::RawText
+        | CodingFamily::Undecided => DecoderKind::BytePreserving,
         // The general coding engine currently treats unknown runtime families
         // as UTF-8.  Keep keyboard input aligned with that behavior while the
         // stateful decoder remains behind this one replaceable boundary.
-        _ => DecoderKind::Utf8 {
+        CodingFamily::Other
+        | CodingFamily::PreferUtf8
+        | CodingFamily::EmacsMule
+        | CodingFamily::Iso2022
+        | CodingFamily::ShiftJis
+        | CodingFamily::Ccl => DecoderKind::Utf8 {
             pending: Vec::new(),
         },
     }

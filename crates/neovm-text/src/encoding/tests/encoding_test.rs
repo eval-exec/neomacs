@@ -3096,3 +3096,35 @@ fn iso2022_preserves_ctext_extended_segments_as_raw_bytes() {
 #[cfg(test)]
 #[path = "gdh_utf8_unibyte.rs"]
 mod gdh_utf8_unibyte;
+
+#[test]
+fn coding_system_family_maps_aliases_to_typed_families() {
+    crate::test_utils::init_test_tracing();
+    use crate::encoding::CodingFamily;
+
+    assert_eq!(coding_system_family("big5"), CodingFamily::ChineseBig5);
+    assert_eq!(coding_system_family("cp950-dos"), CodingFamily::ChineseBig5);
+    assert_eq!(
+        coding_system_family("big5-hkscs-mac"),
+        CodingFamily::ChineseBig5Hkscs
+    );
+    assert_eq!(coding_system_family("gb2312"), CodingFamily::ChineseIso8bit);
+    assert_eq!(coding_system_family("us-ascii"), CodingFamily::Ascii);
+    assert_eq!(coding_system_family("iso-8859-1"), CodingFamily::IsoLatin1);
+    assert_eq!(
+        coding_system_family("latin-9-unix"),
+        CodingFamily::IsoLatin9
+    );
+    assert_eq!(
+        coding_system_family("emacs-internal"),
+        CodingFamily::Utf8Emacs
+    );
+    assert_eq!(
+        coding_system_family("utf-16be-with-signature"),
+        CodingFamily::Utf16Be
+    );
+    assert_eq!(coding_system_family("utf-16le-unix"), CodingFamily::Utf16Le);
+    assert_eq!(coding_system_family("utf-16"), CodingFamily::Utf16);
+    assert_eq!(coding_system_family("unix"), CodingFamily::Undecided);
+    assert_eq!(coding_system_family("user-defined"), CodingFamily::Other);
+}
