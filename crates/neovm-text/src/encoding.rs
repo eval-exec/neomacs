@@ -875,9 +875,64 @@ fn decode_eol_bytes(bytes: &[u8], eol: crate::emacs_core::coding::ResolvedEol) -
     }
 }
 
+/// Canonical coding-system family used by the name-driven codecs.
+///
+/// Aliases and EOL suffixes collapse here once, so dispatch code matches a
+/// closed enum instead of repeating string comparisons. `Other` keeps unknown
+/// user-defined families on the legacy UTF-8/raw fallback path.
 #[doc(hidden)]
-pub fn coding_system_family(coding_system: &str) -> &str {
-    match coding_system_base(coding_system) {
+#[derive(Clone, Copy, Debug, Eq, PartialEq, strum::EnumString, strum::IntoStaticStr)]
+pub enum CodingFamily {
+    #[strum(serialize = "utf-8")]
+    Utf8,
+    #[strum(serialize = "utf-8-emacs")]
+    Utf8Emacs,
+    #[strum(serialize = "utf-16")]
+    Utf16,
+    #[strum(serialize = "utf-16be")]
+    Utf16Be,
+    #[strum(serialize = "utf-16le")]
+    Utf16Le,
+    #[strum(serialize = "iso-latin-1")]
+    IsoLatin1,
+    #[strum(serialize = "iso-latin-5")]
+    IsoLatin5,
+    #[strum(serialize = "iso-latin-9")]
+    IsoLatin9,
+    #[strum(serialize = "chinese-iso-8bit")]
+    ChineseIso8bit,
+    #[strum(serialize = "chinese-big5")]
+    ChineseBig5,
+    #[strum(serialize = "chinese-big5-hkscs")]
+    ChineseBig5Hkscs,
+    #[strum(serialize = "ascii")]
+    Ascii,
+    #[strum(serialize = "undecided")]
+    Undecided,
+    #[strum(serialize = "prefer-utf-8")]
+    PreferUtf8,
+    #[strum(serialize = "raw-text")]
+    RawText,
+    #[strum(serialize = "binary")]
+    Binary,
+    #[strum(serialize = "no-conversion")]
+    NoConversion,
+    #[strum(serialize = "emacs-mule")]
+    EmacsMule,
+    #[strum(serialize = "iso-2022")]
+    Iso2022,
+    #[strum(serialize = "shift-jis")]
+    ShiftJis,
+    #[strum(serialize = "ccl")]
+    Ccl,
+    /// Any other/unknown family keeps the legacy default behavior.
+    Other,
+}
+
+#[doc(hidden)]
+pub fn coding_system_family(coding_system: &str) -> CodingFamily {
+    let base = coding_system_base(coding_system);
+    let canonical = match base {
         "utf-8-with-signature" => "utf-8",
         "latin-1" | "iso-8859-1" | "iso-latin-1" => "iso-latin-1",
         "latin-5" | "iso-8859-9" | "iso-latin-5" => "iso-latin-5",
@@ -888,8 +943,18 @@ pub fn coding_system_family(coding_system: &str) -> &str {
         "big5" | "cn-big5" | "cp950" | "chinese-big5" => "chinese-big5",
         "big5-hkscs" | "cn-big5-hkscs" | "chinese-big5-hkscs" => "chinese-big5-hkscs",
         "emacs-internal" => "utf-8-emacs",
-        family => family,
+        "us-ascii" => "ascii",
+        other => other,
+    };
+    if canonical.starts_with("utf-16be") {
+        return CodingFamily::Utf16Be;
     }
+    if canonical.starts_with("utf-16") && canonical != "utf-16" {
+        return CodingFamily::Utf16Le;
+    }
+    canonical
+        .parse::<CodingFamily>()
+        .unwrap_or(CodingFamily::Other)
 }
 
 fn coding_system_base(coding_system: &str) -> &str {
@@ -1115,9 +1180,9 @@ impl SingleByteCharset {
     #[cfg_attr(feature = "test-support", visibility::make(pub))]
     fn for_coding_system(coding_system: &str) -> Option<Self> {
         match coding_system_family(coding_system) {
-            "latin-1" | "iso-8859-1" | "iso-latin-1" => Some(Self::Iso8859_1),
-            "iso-latin-5" => Some(Self::Iso8859_9),
-            "iso-latin-9" => Some(Self::Iso8859_15),
+            CodingFamily::IsoLatin1 => Some(Self::Iso8859_1),
+            CodingFamily::IsoLatin5 => Some(Self::Iso8859_9),
+            CodingFamily::IsoLatin9 => Some(Self::Iso8859_15),
             _ => None,
         }
     }
@@ -1401,7 +1466,7 @@ fn encode_lisp_string_eol_spent(
     // a `C0 80` pair as the two octets 192 128; GNU emits the single byte 128.
     // `encode_utf8_plain` is that consume-and-write.  A signature system still
     // prepends one BOM afterwards (`encode_coding_utf_8` at src/coding.c:1439).
-    if matches!(family, "utf-8" | "utf-8-emacs") {
+    if matches!(family, CodingFamily::Utf8 | CodingFamily::Utf8Emacs) {
         let mut out = encode_utf8_plain(s);
         if coding_system_prepends_utf8_signature(coding_system)
             && !out.starts_with(&[0xEF, 0xBB, 0xBF])
@@ -1414,21 +1479,23 @@ fn encode_lisp_string_eol_spent(
     }
     // `prefer-utf-8` and `undecided` select `encode_coding_raw_text`
     // (src/coding.c:5708-5712), which copies each unibyte octet unchanged.
-    if matches!(family, "undecided" | "prefer-utf-8")
+    if matches!(family, CodingFamily::Undecided | CodingFamily::PreferUtf8)
         || is_byte_preserving_coding_system(coding_system)
     {
         return lisp_string_coding_source_bytes(s).into_owned();
     }
 
-    if matches!(family, "chinese-big5" | "chinese-big5-hkscs")
-        && let Some(codec) = legacy_charset_codec(coding_system)
+    if matches!(
+        family,
+        CodingFamily::ChineseBig5 | CodingFamily::ChineseBig5Hkscs
+    ) && let Some(codec) = legacy_charset_codec(coding_system)
     {
         return codec.encode(s, default_char, true);
     }
 
     if matches!(
         family,
-        "chinese-iso-8bit" | "chinese-big5" | "chinese-big5-hkscs"
+        CodingFamily::ChineseIso8bit | CodingFamily::ChineseBig5 | CodingFamily::ChineseBig5Hkscs
     ) {
         // The GBK encoder (and the pre-bootstrap Big5 test shape where the
         // charset registry has no Big5 definition yet) operates on Unicode
@@ -1455,7 +1522,7 @@ fn encode_lisp_string_eol_spent(
             return;
         }
         match family {
-            "ascii" | "us-ascii" => {
+            CodingFamily::Ascii => {
                 if code <= 0x7F {
                     out.push(code as u8);
                 } else if neovm_value::emacs_char::char_byte8_p(code) {
@@ -1498,10 +1565,10 @@ fn encode_lisp_string_eol_spent(
 /// charset maps themselves still come from the charset registry.
 fn legacy_charset_codec(coding_system: &str) -> Option<CharsetCodec> {
     match coding_system_family(coding_system) {
-        "chinese-big5" => {
+        CodingFamily::ChineseBig5 => {
             Big5CharsetList::new(&[intern("ascii"), intern("big5")]).map(CharsetCodec::Big5)
         }
-        "chinese-big5-hkscs" => {
+        CodingFamily::ChineseBig5Hkscs => {
             let charsets = vec![intern("ascii"), intern("big5-hkscs")];
             if charsets
                 .iter()
@@ -1578,18 +1645,16 @@ pub(crate) fn encode_string(
     }
 
     match coding_system_family(coding_system) {
-        "utf-8" | "utf-8-unix" | "utf-8-dos" | "utf-8-mac" | "utf-8-emacs" => {
-            encode_utf8_emacs_text(&eol_text)
-        }
-        "chinese-big5" | "chinese-big5-hkscs" => {
+        CodingFamily::Utf8 | CodingFamily::Utf8Emacs => encode_utf8_emacs_text(&eol_text),
+        CodingFamily::ChineseBig5 | CodingFamily::ChineseBig5Hkscs => {
             let (encoded, _, _) = BIG5.encode(&eol_text);
             encoded.into_owned()
         }
-        "chinese-iso-8bit" => {
+        CodingFamily::ChineseIso8bit => {
             let (encoded, _, _) = GBK.encode(&eol_text);
             encoded.into_owned()
         }
-        "ascii" | "us-ascii" => eol_text
+        CodingFamily::Ascii => eol_text
             .chars()
             .map(|c| if c.is_ascii() { c as u8 } else { b'?' })
             .collect(),
@@ -1627,7 +1692,7 @@ pub fn decode_bytes(
     }
 
     match coding_system_family(coding_system) {
-        "utf-8" | "utf-8-emacs" => {
+        CodingFamily::Utf8 | CodingFamily::Utf8Emacs => {
             // `decode_bytes` is the lossy `String` boundary; the faithful,
             // byte-exact path is `decode_bytes_to_lisp_string` /
             // `decode_bytes_emacs`, which never touch this arm (issue #131).
@@ -1636,15 +1701,15 @@ pub fn decode_bytes(
             // reader instead.
             neovm_value::emacs_char::to_utf8_lossy(&decode_utf8_to_emacs_bytes(&bytes))
         }
-        "chinese-big5" | "chinese-big5-hkscs" => {
+        CodingFamily::ChineseBig5 | CodingFamily::ChineseBig5Hkscs => {
             let (decoded, _, _) = BIG5.decode(&bytes);
             decoded.into_owned()
         }
-        "chinese-iso-8bit" => {
+        CodingFamily::ChineseIso8bit => {
             let (decoded, _, _) = GBK.decode(&bytes);
             decoded.into_owned()
         }
-        "ascii" | "us-ascii" => bytes
+        CodingFamily::Ascii => bytes
             .iter()
             .map(|&b| if b < 128 { b as char } else { '?' })
             .collect(),
@@ -1662,7 +1727,10 @@ pub(crate) fn decode_bytes_emacs(
     coding_system: &str,
     eol_conversion: crate::emacs_core::coding::EolConversion,
 ) -> Vec<u8> {
-    if matches!(coding_system_family(coding_system), "utf-8" | "utf-8-emacs") {
+    if matches!(
+        coding_system_family(coding_system),
+        CodingFamily::Utf8 | CodingFamily::Utf8Emacs
+    ) {
         return decode_utf8_coding_to_emacs_bytes(bytes, coding_system, eol_conversion);
     }
     if is_byte_preserving_coding_system(coding_system) {
@@ -1889,15 +1957,14 @@ fn coding_string_trivial_ascii_nocopy(bytes: &[u8], coding: &str, encode: bool) 
     is_byte_preserving_coding_system(coding)
         || matches!(
             coding_system_family(coding),
-            "utf-8"
-                | "utf-8-emacs"
-                | "iso-latin-1"
-                | "iso-latin-5"
-                | "iso-latin-9"
-                | "ascii"
-                | "us-ascii"
-                | "undecided"
-                | "prefer-utf-8"
+            CodingFamily::Utf8
+                | CodingFamily::Utf8Emacs
+                | CodingFamily::IsoLatin1
+                | CodingFamily::IsoLatin5
+                | CodingFamily::IsoLatin9
+                | CodingFamily::Ascii
+                | CodingFamily::Undecided
+                | CodingFamily::PreferUtf8
         )
 }
 
@@ -5748,9 +5815,9 @@ fn fallback_charset_property_runs(decoded: &str, coding: &str) -> Vec<StringText
     let charset = match SingleByteCharset::for_coding_system(coding) {
         Some(single_byte) => Some((single_byte.source_charset_name(), true)),
         None => match coding_system_family(coding) {
-            "chinese-iso-8bit" => Some(("chinese-gb2312", false)),
-            "chinese-big5" => Some(("big5", false)),
-            "chinese-big5-hkscs" => Some(("big5-hkscs", false)),
+            CodingFamily::ChineseIso8bit => Some(("chinese-gb2312", false)),
+            CodingFamily::ChineseBig5 => Some(("big5", false)),
+            CodingFamily::ChineseBig5Hkscs => Some(("big5-hkscs", false)),
             _ => None,
         },
     };
@@ -9369,7 +9436,10 @@ pub(crate) fn builtin_decode_coding_string_with_known(
             neovm_value::heap_types::LispString::from_unibyte(bytes),
         ));
     }
-    if matches!(coding_system_family(&coding), "utf-8" | "utf-8-emacs") {
+    if matches!(
+        coding_system_family(&coding),
+        CodingFamily::Utf8 | CodingFamily::Utf8Emacs
+    ) {
         // Decode straight to Emacs storage bytes so eight-bit raw bytes use the
         // 0x3FFF00+ extended form and real Private-Use-Area glyphs keep their
         // code points — never the colliding in-Unicode sentinels (issue #131).
