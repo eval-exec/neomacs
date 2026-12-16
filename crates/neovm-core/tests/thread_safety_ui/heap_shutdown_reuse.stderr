@@ -8,7 +8,7 @@ error[E0382]: borrow of moved value: `heap`
 6 |     heap.finish_concurrent_mark().unwrap();
   |     ^^^^ value borrowed here after move
   |
-note: `gc::concurrent::<impl TaggedHeap>::shutdown` takes ownership of the receiver `self`, which moves `heap`
+note: `neovm_core::tagged::gc::concurrent::<impl neovm_core::tagged::gc::TaggedHeap>::shutdown` takes ownership of the receiver `self`, which moves `heap`
  --> $WORKSPACE/crates/neovm-value/src/tagged/gc/concurrent.rs
   |
   |     pub fn shutdown(mut self) -> Result<(), MarkFinishError> {

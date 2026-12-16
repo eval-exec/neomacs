@@ -26,7 +26,7 @@ error[E0599]: the associated function or constant `transfer` exists for struct `
   |
   | / pub struct Rc<
   | |     T: ?Sized,
-  | |     #[unstable(feature = "allocator_api", issue = "32838")] A: Allocator = Global,
+  | |     #[unstable(feature = "allocator_ext", issue = "163177", implied_by = "allocator_api")] A: Allocator = Global,
   | | > {
   | |_- doesn't satisfy `Rc<()>: Send`, `Rc<()>: std::marker::Sync`, `Rc<Cell<*const ()>>: std::marker::Sync` or `Rc<Cell<Vec<TaggedValue>>>: std::marker::Sync`
   |
@@ -66,6 +66,8 @@ error[E0599]: the associated function or constant `transfer` exists for struct `
           which is required by `RootBatchReader<'static>: Send`
           `Cell<()>: std::marker::Sync`
           which is required by `RootBatchReader<'static>: Send`
+          `Cell<*mut TaggedHeap>: std::marker::Sync`
+          which is required by `RootBatchReader<'static>: Send`
           `*const (): std::marker::Sync`
           which is required by `RootBatchReader<'static>: Send`
           `*mut u8: std::marker::Sync`
@@ -80,12 +82,6 @@ error[E0599]: the associated function or constant `transfer` exists for struct `
           which is required by `RootBatchReader<'static>: Send`
           `OnceCell<collection_reads::store_state::ObservationWorld>: std::marker::Sync`
           which is required by `RootBatchReader<'static>: Send`
-          `Cell<*mut TaggedHeap>: std::marker::Sync`
-          which is required by `RootBatchReader<'static>: Send`
-          `Rc<Cell<Vec<TaggedValue>>>: std::marker::Sync`
-          which is required by `RootBatchReader<'static>: Send`
-          `Rc<Cell<*const ()>>: std::marker::Sync`
-          which is required by `RootBatchReader<'static>: Send`
           `Cell<u64>: std::marker::Sync`
           which is required by `RootBatchReader<'static>: Send`
           `Cell<NonNull<[Cell<usize>; 8192]>>: std::marker::Sync`
@@ -94,7 +90,11 @@ error[E0599]: the associated function or constant `transfer` exists for struct `
           which is required by `RootBatchReader<'static>: Send`
           `Cell<bool>: std::marker::Sync`
           which is required by `RootBatchReader<'static>: Send`
-          `Cell<neovm_core::tagged::gc::BarrierWindow>: std::marker::Sync`
+          `Cell<neovm_core::tagged::gc::barrier_window::BarrierWindow>: std::marker::Sync`
+          which is required by `RootBatchReader<'static>: Send`
+          `Rc<Cell<Vec<TaggedValue>>>: std::marker::Sync`
+          which is required by `RootBatchReader<'static>: Send`
+          `Rc<Cell<*const ()>>: std::marker::Sync`
           which is required by `RootBatchReader<'static>: Send`
           `*mut VectorObj: std::marker::Sync`
           which is required by `RootBatchReader<'static>: Send`

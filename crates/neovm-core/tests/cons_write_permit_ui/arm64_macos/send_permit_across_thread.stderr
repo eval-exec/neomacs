@@ -36,7 +36,7 @@ error[E0599]: the associated function or constant `transfer` exists for struct `
           which is required by `neovm_core::tagged::mutate::ConsWritePermit<'static>: Send`
           `Cell<bool>: std::marker::Sync`
           which is required by `neovm_core::tagged::mutate::ConsWritePermit<'static>: Send`
-          `Cell<neovm_core::tagged::gc::BarrierWindow>: std::marker::Sync`
+          `Cell<neovm_core::tagged::gc::barrier_window::BarrierWindow>: std::marker::Sync`
           which is required by `neovm_core::tagged::mutate::ConsWritePermit<'static>: Send`
           `Cell<u8>: std::marker::Sync`
           which is required by `neovm_core::tagged::mutate::ConsWritePermit<'static>: Send`

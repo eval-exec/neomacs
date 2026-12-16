@@ -6,6 +6,10 @@ error[E0308]: mismatched types
   |             |
   |             arguments to this enum variant are incorrect
   |
+ ::: tests/host_effect_ui/support/../../../../neovm-eval/src/host_effect/owner_step.rs
+  |
+  | macro_rules! step_families {
+  |
 note: tuple variant defined here
  --> tests/host_effect_ui/support/../../../../neovm-eval/src/host_effect/owner_step.rs
   |
@@ -20,4 +24,3 @@ note: tuple variant defined here
   | |     ),
   | | );
   | |_- in this macro invocation
-  = note: this error originates in the macro `step_families` (in Nightly builds, run with -Z macro-backtrace for more info)

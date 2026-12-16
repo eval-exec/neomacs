@@ -29,6 +29,6 @@ error[E0521]: borrowed data escapes outside of closure
    |         ----------- `escaped` declared here, outside of the closure body
 26 |     unsafe {
 27 |         let _ = view.with_buffer_mut_no_swap(id, |buf| {
-   |                                                   --- `buf` is a reference that is only valid in the closure body
+   |                                                   --- `buf` is only valid in the closure body
 28 |             escaped = Some(buf);
    |             ^^^^^^^^^^^^^^^^^^^ `buf` escapes the closure body here

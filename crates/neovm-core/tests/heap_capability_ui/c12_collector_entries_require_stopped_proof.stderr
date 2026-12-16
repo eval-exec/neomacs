@@ -11,8 +11,8 @@ note: method defined here
   |                   ^^^^^^^
 help: provide the argument
   |
-9 |         heap.collect(/* &neovm_value::tagged::gc::StoppedWorldProof<'_> */, std::iter::empty());
-  |                      ++++++++++++++++++++++++++++++++++++++++++++++++++++++
+9 |         heap.collect(/* &StoppedWorldProof<'_> */, std::iter::empty());
+  |                      +++++++++++++++++++++++++++++
 
 error[E0061]: this method takes 2 arguments but 1 argument was supplied
   --> tests/heap_capability_ui/c12_collector_entries_require_stopped_proof.rs:10:14
@@ -27,8 +27,8 @@ note: method defined here
    |                   ^^^^^^^^^^^^^
 help: provide the argument
    |
-10 |         heap.collect_exact(/* &neovm_value::tagged::gc::StoppedWorldProof<'_> */, std::iter::empty());
-   |                            ++++++++++++++++++++++++++++++++++++++++++++++++++++++
+10 |         heap.collect_exact(/* &StoppedWorldProof<'_> */, std::iter::empty());
+   |                            +++++++++++++++++++++++++++++
 
 error[E0061]: this method takes 1 argument but 0 arguments were supplied
   --> tests/heap_capability_ui/c12_collector_entries_require_stopped_proof.rs:11:14
@@ -43,8 +43,8 @@ note: method defined here
    |                   ^^^^^^^^^^^^^^^^^^^^
 help: provide the argument
    |
-11 |         heap.begin_stw_collection(/* &neovm_value::tagged::gc::StoppedWorldProof<'_> */);
-   |                                   +++++++++++++++++++++++++++++++++++++++++++++++++++++
+11 |         heap.begin_stw_collection(/* &StoppedWorldProof<'_> */);
+   |                                   ++++++++++++++++++++++++++++
 
 error[E0061]: this method takes 1 argument but 0 arguments were supplied
   --> tests/heap_capability_ui/c12_collector_entries_require_stopped_proof.rs:12:14
@@ -59,8 +59,8 @@ note: method defined here
    |                   ^^^^^^^^^^^^^^^^^^^
 help: provide the argument
    |
-12 |         heap.complete_collection(/* &neovm_value::tagged::gc::StoppedWorldProof<'_> */);
-   |                                  +++++++++++++++++++++++++++++++++++++++++++++++++++++
+12 |         heap.complete_collection(/* &StoppedWorldProof<'_> */);
+   |                                  ++++++++++++++++++++++++++++
 
 error[E0061]: this method takes 1 argument but 0 arguments were supplied
   --> tests/heap_capability_ui/c12_collector_entries_require_stopped_proof.rs:13:22
@@ -75,8 +75,8 @@ note: method defined here
    |                   ^^^^^^^^^^^^^^^^^^^^^^
 help: provide the argument
    |
-13 |         let _ = heap.begin_minor_collection(/* &neovm_value::tagged::gc::StoppedWorldProof<'_> */);
-   |                                             +++++++++++++++++++++++++++++++++++++++++++++++++++++
+13 |         let _ = heap.begin_minor_collection(/* &StoppedWorldProof<'_> */);
+   |                                             ++++++++++++++++++++++++++++
 
 error[E0061]: this method takes 1 argument but 0 arguments were supplied
   --> tests/heap_capability_ui/c12_collector_entries_require_stopped_proof.rs:14:14
@@ -91,8 +91,8 @@ note: method defined here
    |                   ^^^^^^^^^^^^^^^^^^^^^^^^^
 help: provide the argument
    |
-14 |         heap.complete_minor_collection(/* &neovm_value::tagged::gc::StoppedWorldProof<'_> */);
-   |                                        +++++++++++++++++++++++++++++++++++++++++++++++++++++
+14 |         heap.complete_minor_collection(/* &StoppedWorldProof<'_> */);
+   |                                        ++++++++++++++++++++++++++++
 
 error[E0061]: this method takes 3 arguments but 2 arguments were supplied
   --> tests/heap_capability_ui/c12_collector_entries_require_stopped_proof.rs:15:14
@@ -107,8 +107,8 @@ note: method defined here
    |                   ^^^^^^^^^^^^^^^^^^
 help: provide the argument
    |
-15 |         heap.incremental_finish(/* &neovm_value::tagged::gc::StoppedWorldProof<'_> */, 0, std::time::Instant::now());
-   |                                 ++++++++++++++++++++++++++++++++++++++++++++++++++++++
+15 |         heap.incremental_finish(/* &StoppedWorldProof<'_> */, 0, std::time::Instant::now());
+   |                                 +++++++++++++++++++++++++++++
 
 error[E0061]: this method takes 2 arguments but 1 argument was supplied
   --> tests/heap_capability_ui/c12_collector_entries_require_stopped_proof.rs:16:22
@@ -123,8 +123,8 @@ note: method defined here
    |                   ^^^^^^^^^^^^^^^^^^^^^^^
 help: provide the argument
    |
-16 |         let _ = heap.incremental_sweep_slice(/* &neovm_value::tagged::gc::StoppedWorldProof<'_> */, 1);
-   |                                              ++++++++++++++++++++++++++++++++++++++++++++++++++++++
+16 |         let _ = heap.incremental_sweep_slice(/* &StoppedWorldProof<'_> */, 1);
+   |                                              +++++++++++++++++++++++++++++
 
 error[E0061]: this method takes 1 argument but 0 arguments were supplied
   --> tests/heap_capability_ui/c12_collector_entries_require_stopped_proof.rs:17:14
@@ -139,8 +139,8 @@ note: method defined here
    |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 help: provide the argument
    |
-17 |         heap.finish_incremental_sweep_now(/* &neovm_value::tagged::gc::StoppedWorldProof<'_> */);
-   |                                           +++++++++++++++++++++++++++++++++++++++++++++++++++++
+17 |         heap.finish_incremental_sweep_now(/* &StoppedWorldProof<'_> */);
+   |                                           ++++++++++++++++++++++++++++
 
 error[E0061]: this method takes 1 argument but 0 arguments were supplied
   --> tests/heap_capability_ui/c12_collector_entries_require_stopped_proof.rs:18:14
@@ -155,5 +155,5 @@ note: method defined here
    |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 help: provide the argument
    |
-18 |         heap.finish_first_partition_cycle(/* &neovm_value::tagged::gc::StoppedWorldProof<'_> */);
-   |                                           +++++++++++++++++++++++++++++++++++++++++++++++++++++
+18 |         heap.finish_first_partition_cycle(/* &StoppedWorldProof<'_> */);
+   |                                           ++++++++++++++++++++++++++++

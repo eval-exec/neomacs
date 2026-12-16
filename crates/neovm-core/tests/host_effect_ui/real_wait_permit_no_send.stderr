@@ -14,7 +14,8 @@ note: required because it appears within the type `RealWaitPermit`
  --> tests/host_effect_ui/support/../../../../neovm-eval/src/host_effect/wake/native_wait.rs
   |
   | pub struct RealWaitPermit {
-  |            ^^^^^^^^^^^^^^
+  |     _confined: PhantomData<Rc<()>>,
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this field
 note: required by a bound in `requires_send`
  --> tests/host_effect_ui/real_wait_permit_no_send.rs:4:21
   |

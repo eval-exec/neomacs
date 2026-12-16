@@ -4,6 +4,10 @@ error[E0004]: non-exhaustive patterns: `OwnerFrameSchema::ContractInjected` not 
  8 |     match schema {
    |           ^^^^^^ pattern `OwnerFrameSchema::ContractInjected` not covered
    |
+  ::: tests/host_effect_ui/support/../../../../neovm-eval/src/host_effect/owner_step.rs
+   |
+   | macro_rules! step_families {
+   |
 note: `OwnerFrameSchema` defined here
   --> tests/host_effect_ui/support/../../../../neovm-eval/src/host_effect/owner_step.rs
    |
@@ -22,7 +26,6 @@ note: `OwnerFrameSchema` defined here
    | | );
    | |_- in this macro invocation
    = note: the matched value is of type `OwnerFrameSchema`
-   = note: this error originates in the macro `step_families` (in Nightly builds, run with -Z macro-backtrace for more info)
 help: ensure that all possible cases are being handled by adding a match arm with a wildcard pattern or an explicit pattern as shown
    |
 38 ~         } => {},

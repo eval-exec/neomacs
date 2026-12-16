@@ -1,10 +1,11 @@
 error[E0425]: cannot find function `finish_cons_store_in_store` in module `neovm_core::tagged::mutate`
  --> tests/cons_write_permit_ui/call_removed_finish_cons_store.rs:7:41
   |
-7 |               neovm_core::tagged::mutate::finish_cons_store_in_store(store, cell, val, false)
-  |                                           ^^^^^^^^^^^^^^^^^^^^^^^^^^
+7 |             neovm_core::tagged::mutate::finish_cons_store_in_store(store, cell, val, false)
+  |                                         ^^^^^^^^^^^^^^^^^^^^^^^^^^ not found in `neovm_core::tagged::mutate`
   |
- ::: $WORKSPACE/crates/neovm-value/src/tagged/mutate.rs
+note: similarly named function `finish_slot_store_in_store` defined here
+ --> $WORKSPACE/crates/neovm-value/src/tagged/mutate.rs
   |
   | / pub unsafe fn finish_slot_store_in_store(
   | |     store: &StoreState,
@@ -13,8 +14,7 @@ error[E0425]: cannot find function `finish_cons_store_in_store` in module `neovm
 ... |
   | |     data: *mut super::header::LispValueVec,
   | | ) -> bool {
-  | |_________- similarly named function `finish_slot_store_in_store` defined here
-  |
+  | |_________^
 help: a function with a similar name exists
   |
 7 -             neovm_core::tagged::mutate::finish_cons_store_in_store(store, cell, val, false)

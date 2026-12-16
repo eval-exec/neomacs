@@ -4,6 +4,7 @@ error[E0423]: cannot initialize a tuple struct which contains private fields
 6 |     let forged = MenuBarGeneration(5);
   |                  ^^^^^^^^^^^^^^^^^
   |
+  = note: a struct named `MenuBarGeneration` exists in another namespace
 note: constructor is not visible here due to private fields
  --> $WORKSPACE/crates/neomacs-display-protocol/src/menu.rs
   |
