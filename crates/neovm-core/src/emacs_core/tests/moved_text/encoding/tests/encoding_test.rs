@@ -2390,3 +2390,41 @@ mod postread_panic_cleanup;
 
 #[path = "file_gap_ascii_one_pass.rs"]
 mod file_gap_ascii_one_pass;
+
+/// Issue #1011: invalid Big5 bytes must round-trip losslessly as eight-bit
+/// raw characters, plain `big5` and `big5-hkscs` must use their own charset
+/// maps, and the `big5` coding type's byte grammar rejects trailing bytes in
+/// `0x7F..=0xA0` just as GNU `decode_coding_big5` does.
+#[test]
+fn big5_family_preserves_raw_bytes_and_uses_charset_maps_like_gnu() {
+    crate::test_utils::init_test_tracing();
+    let got = crate::test_utils::runtime_startup_eval_one(
+        r#"(let ((hex (lambda (s) (mapconcat (lambda (b) (format "%02x" b)) s ""))))
+              (list
+               (let* ((bad (unibyte-string #x41 #x80 #x81 #xFE #xFF #x42))
+                      (d (decode-coding-string bad 'big5-unix)))
+                 (list (append d nil)
+                       (mapcar #'char-charset (append d nil))
+                       (funcall hex (encode-coding-string d 'big5-unix))))
+               (let* ((d (decode-coding-string (unibyte-string #xA1 #x7F) 'big5-unix)))
+                 (list (append d nil)
+                       (mapcar #'char-charset (append d nil))
+                       (funcall hex (encode-coding-string d 'big5-unix))))
+               (let* ((d (decode-coding-string (unibyte-string #xA1 #x7F) 'big5-hkscs-unix)))
+                 (list (append d nil)
+                       (mapcar #'char-charset (append d nil))
+                       (funcall hex (encode-coding-string d 'big5-hkscs-unix))))
+               (let* ((d (decode-coding-string (unibyte-string #x87 #x40) 'big5-unix)))
+                 (list (append d nil)
+                       (mapcar #'char-charset (append d nil))
+                       (funcall hex (encode-coding-string d 'big5-unix))))
+               (let* ((d (decode-coding-string (unibyte-string #xFE #x80) 'big5-hkscs-unix)))
+                 (list (append d nil)
+                       (mapcar #'char-charset (append d nil))
+                       (funcall hex (encode-coding-string d 'big5-hkscs-unix))))))"#,
+    );
+    assert_eq!(
+        got,
+        r#"OK (((65 4194176 4194177 4194302 4194303 66) (ascii eight-bit eight-bit eight-bit eight-bit ascii) "418081feff42") ((4194209 127) (eight-bit ascii) "a17f") ((2605655) (big5-hkscs) "a17f") ((4194183 64) (eight-bit ascii) "8740") ((2623419) (big5-hkscs) "fe80"))"#
+    );
+}

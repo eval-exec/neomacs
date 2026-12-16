@@ -438,14 +438,6 @@ pub(super) fn recipe(name: &str) -> Option<BootstrapCodecRecipe> {
             encoding: encoding_rs::GBK,
             source_charset: Some(intern("chinese-gb2312")),
         },
-        "chinese-big5" => R::EncodingRs {
-            encoding: encoding_rs::BIG5,
-            source_charset: Some(intern("big5")),
-        },
-        "chinese-big5-hkscs" => R::EncodingRs {
-            encoding: encoding_rs::BIG5,
-            source_charset: Some(intern("big5-hkscs")),
-        },
         "chinese-gbk" => R::EncodingRs {
             encoding: encoding_rs::GBK,
             source_charset: Some(intern("chinese-gbk")),
