@@ -2450,57 +2450,85 @@ fn clipboard_sway_stalled_external_reader_does_not_block_display() {
     let go = neo_scratch.join("stall.go");
     let dropped = PathBuf::from(format!("{}.dropped", go.display()));
     let (ready_t, go_t, dropped_t, socket_t) = (ready.clone(), go.clone(), dropped, socket.clone());
-    let stall_thread = thread::spawn(move || {
-        wait_for_file(&ready_t, "waiting for Neomacs 2 MiB store");
-        let conn = Connection::from_socket(UnixStream::connect(&socket_t).unwrap()).unwrap();
-        let (globals, mut queue): (_, wayland_client::EventQueue<WlExternalState>) =
-            wayland_client::globals::registry_queue_init(&conn).unwrap();
-        let qh = queue.handle();
-        let seat: wayland_client::protocol::wl_seat::WlSeat =
-            globals.bind(&qh, 1..=5, ()).expect("bind wl_seat");
-        let mut state = WlExternalState {
-            payload: b"",
-            ext_offers: Vec::new(),
-            ext_selection: None,
-            ext_primary: None,
-            wlr_offers: Vec::new(),
-            wlr_selection: None,
-            wlr_primary: None,
-            cancelled: false,
-        };
-        let manager = globals
-            .bind::<ext_data_control_manager_v1::ExtDataControlManagerV1, _, _>(&qh, 1..=1, ())
-            .expect("ext-data-control");
-        let device = manager.get_data_device(&seat, &qh, ());
-        queue.roundtrip(&mut state).unwrap();
-        let offer = state
-            .ext_selection
-            .clone()
-            .expect("Neomacs selection offer");
-        let (reader, writer) = std::io::pipe().unwrap();
-        offer.receive("text/plain;charset=utf-8".to_owned(), writer.as_fd());
-        drop(writer);
-        conn.flush().unwrap();
-        // The pipe becoming readable is the receipt that Neomacs received the
-        // send request and filled the buffer, so the reader is stalled.
-        wait_for_pipe_readable(
-            reader.as_fd(),
-            &HangCap::from_secs(20),
-            "Neomacs never started the stalled transfer",
-        );
-        fs::write(&go_t, b"go\n").expect("signal stall");
-        // Keep the read end open until Neomacs's writer idle deadline drops
-        // the writer; the pipe then reports HUP. The probe holds its process
-        // alive until this receipt, so HUP cannot come from process exit.
-        wait_for_pipe_writer_closed(
-            reader.as_fd(),
-            &HangCap::from_secs(30),
-            "Neomacs never dropped the idle stalled-transfer writer",
-        );
-        fs::write(&dropped_t, b"dropped\n").expect("signal writer drop");
-        drop(reader);
-        (device, manager, conn)
-    });
+    let stall_thread =
+        thread::spawn(move || {
+            wait_for_file(&ready_t, "waiting for Neomacs 2 MiB store");
+            let conn = Connection::from_socket(UnixStream::connect(&socket_t).unwrap()).unwrap();
+            let (globals, mut queue): (_, wayland_client::EventQueue<WlExternalState>) =
+                wayland_client::globals::registry_queue_init(&conn).unwrap();
+            let qh = queue.handle();
+            let seat: wayland_client::protocol::wl_seat::WlSeat =
+                globals.bind(&qh, 1..=5, ()).expect("bind wl_seat");
+            let mut state = WlExternalState {
+                payload: b"",
+                ext_offers: Vec::new(),
+                ext_selection: None,
+                ext_primary: None,
+                wlr_offers: Vec::new(),
+                wlr_selection: None,
+                wlr_primary: None,
+                cancelled: false,
+            };
+            let finish_stalled_reader = |reader: std::io::PipeReader| {
+                // The pipe becoming readable is the receipt that Neomacs received
+                // the send request and filled the buffer, so the reader is stalled.
+                wait_for_pipe_readable(
+                    reader.as_fd(),
+                    &HangCap::from_secs(20),
+                    "Neomacs never started the stalled transfer",
+                );
+                fs::write(&go_t, b"go\n").expect("signal stall");
+                // Keep the read end open until Neomacs's writer idle deadline drops
+                // the writer; the pipe then reports HUP. The probe holds its process
+                // alive until this receipt, so HUP cannot come from process exit.
+                wait_for_pipe_writer_closed(
+                    reader.as_fd(),
+                    &HangCap::from_secs(30),
+                    "Neomacs never dropped the idle stalled-transfer writer",
+                );
+                fs::write(&dropped_t, b"dropped\n").expect("signal writer drop");
+                drop(reader);
+            };
+            // Ubuntu 24.04 CI ships Sway 1.9 (wlr-data-control only); newer Sway
+            // advertises ext-data-control. Bind whichever protocol the compositor
+            // actually offers, like the owner helper above.
+            let ext_try = globals
+                .bind::<ext_data_control_manager_v1::ExtDataControlManagerV1, _, _>(&qh, 1..=1, ());
+            match ext_try {
+                Ok(manager) => {
+                    let _device = manager.get_data_device(&seat, &qh, ());
+                    queue.roundtrip(&mut state).unwrap();
+                    let offer = state
+                        .ext_selection
+                        .clone()
+                        .expect("Neomacs selection offer");
+                    let (reader, writer) = std::io::pipe().unwrap();
+                    offer.receive("text/plain;charset=utf-8".to_owned(), writer.as_fd());
+                    drop(writer);
+                    conn.flush().unwrap();
+                    finish_stalled_reader(reader);
+                    conn
+                }
+                Err(_) => {
+                    let manager: zwlr_data_control_manager_v1::ZwlrDataControlManagerV1 =
+                        globals.bind(&qh, 1..=2, ()).expect(
+                            "compositor must advertise ext-data-control-v1 or zwlr-data-control-v1",
+                        );
+                    let _device = manager.get_data_device(&seat, &qh, ());
+                    queue.roundtrip(&mut state).unwrap();
+                    let offer = state
+                        .wlr_selection
+                        .clone()
+                        .expect("Neomacs selection offer");
+                    let (reader, writer) = std::io::pipe().unwrap();
+                    offer.receive("text/plain;charset=utf-8".to_owned(), writer.as_fd());
+                    drop(writer);
+                    conn.flush().unwrap();
+                    finish_stalled_reader(reader);
+                    conn
+                }
+            }
+        });
     let records = run_probe(
         &root,
         &neo_scratch,
