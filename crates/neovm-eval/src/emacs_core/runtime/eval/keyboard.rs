@@ -5371,19 +5371,30 @@ impl crate::emacs_core::eval::Context {
     ///
     /// The outermost read commits its final state to `KBoard`; each nested
     /// read suspends the enclosing reader state on entry and restores it on
-    /// exit, including error and quit unwinds. This isolates the in-progress
-    /// sequence accumulator and publication from nested reads performed by
-    /// timers, process filters, translation callbacks, menus, and input
-    /// methods. GNU solved the same recursion for `raw_keybuf` in bug#29349
-    /// by dynamically binding it around `read_char`; this generalizes the
-    /// scope to every reader entry point.
+    /// exit, including error, quit, and panic unwinds. This isolates the
+    /// in-progress sequence accumulator and publication from nested reads
+    /// performed by timers, process filters, translation callbacks, menus, and
+    /// input methods. GNU solved the same recursion for `raw_keybuf` in
+    /// bug#29349 by dynamically binding it around `read_char`; this
+    /// generalizes the scope to every reader entry point.
     fn with_key_reader_scope<R>(&mut self, body: impl FnOnce(&mut Self) -> R) -> R {
-        self.key_reader_scopes
-            .enter(&mut self.command_loop.keyboard.kboard);
-        let result = body(self);
-        self.key_reader_scopes
-            .leave(&mut self.command_loop.keyboard.kboard);
-        result
+        let terminal_id = self.command_loop.keyboard.active_terminal_id();
+        let scope = self
+            .key_reader_scopes
+            .enter(terminal_id, &mut self.command_loop.keyboard.kboard);
+        // Catch Rust panics and re-raise them so the scope leaves exactly once
+        // even when a redisplay or frontend callback panics; nested scopes
+        // restore their own frames before this outer frame is popped.
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| body(self)));
+        if let Some(suspended) = self.key_reader_scopes.leave(scope) {
+            self.command_loop
+                .keyboard
+                .restore_suspended_key_reader(suspended);
+        }
+        match result {
+            Ok(value) => value,
+            Err(payload) => std::panic::resume_unwind(payload),
+        }
     }
 
     /// The Lisp-facing key-sequence read: GNU `read_key_sequence_vs`
@@ -10263,3 +10274,73 @@ fn has_uri_scheme(s: &str) -> bool {
 
 // keyboard_test.rs and its gnu-oracle/extended-keysyms/frame-focus subfiles
 // moved to core moved_eval (option-A re-home); eval keeps no test module here.
+
+#[cfg(test)]
+mod key_reader_scope_tests {
+    use super::*;
+    use std::panic::AssertUnwindSafe;
+
+    #[test]
+    fn key_reader_scope_restores_enclosing_reader_on_panic() {
+        let mut ctx = crate::emacs_core::eval::Context::new(crate::test_utils::unit_runtime());
+        let terminal_id = ctx.command_loop.keyboard.active_terminal_id();
+        ctx.command_loop
+            .keyboard
+            .kboard
+            .current_key_sequence
+            .push_input_event(Value::fixnum(1));
+        ctx.command_loop
+            .keyboard
+            .kboard
+            .command_keys
+            .push(Value::fixnum(1));
+        ctx.command_loop
+            .keyboard
+            .kboard
+            .raw_command_keys
+            .push(Value::fixnum(1));
+
+        let outer_scope = ctx
+            .key_reader_scopes
+            .enter(terminal_id, &mut ctx.command_loop.keyboard.kboard);
+        let caught = std::panic::catch_unwind(AssertUnwindSafe(|| {
+            ctx.with_key_reader_scope(|inner| {
+                inner
+                    .command_loop
+                    .keyboard
+                    .kboard
+                    .current_key_sequence
+                    .push_input_event(Value::fixnum(2));
+                inner
+                    .command_loop
+                    .keyboard
+                    .kboard
+                    .command_keys
+                    .push(Value::fixnum(2));
+                panic!("injected panic inside key reader scope");
+            })
+        }));
+        assert!(caught.is_err());
+        assert_eq!(
+            ctx.command_loop
+                .keyboard
+                .kboard
+                .current_key_sequence
+                .raw_events(),
+            &[Value::fixnum(1)]
+        );
+        assert_eq!(
+            ctx.command_loop.keyboard.kboard.command_keys,
+            vec![Value::fixnum(1)]
+        );
+        assert_eq!(
+            ctx.command_loop.keyboard.kboard.raw_command_keys,
+            vec![Value::fixnum(1)]
+        );
+        assert!(ctx.key_reader_scopes.leave(outer_scope).is_none());
+        let fresh_scope = ctx
+            .key_reader_scopes
+            .enter(terminal_id, &mut ctx.command_loop.keyboard.kboard);
+        assert!(ctx.key_reader_scopes.leave(fresh_scope).is_none());
+    }
+}

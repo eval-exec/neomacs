@@ -313,14 +313,34 @@ impl SuspendedKeyReaderState {
     }
 }
 
-/// One active or suspended `read_key_sequence` invocation.
+/// Identity of one entered key-reader scope, used to remove only that scope.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct KeyReaderScopeToken(u64);
+
+/// A suspended reader together with the terminal whose board owns it.
+///
+/// Nested reads can switch the selected terminal. Restoring must target the
+/// originating terminal's board without selecting it or touching the board of
+/// the terminal that happened to be selected when the nested read returned.
 #[derive(Debug)]
-enum KeyReaderFrame {
+pub(crate) struct SuspendedKeyReader {
+    terminal_id: u64,
+    state: SuspendedKeyReaderState,
+}
+
+#[derive(Debug)]
+enum KeyReaderFrameKind {
     /// The outermost read owns `KBoard`'s reader state directly. Its final
     /// state remains published when the read returns.
     Outermost,
     /// A nested read owns `KBoard` while its caller's state is suspended here.
-    Suspended(SuspendedKeyReaderState),
+    Suspended(SuspendedKeyReader),
+}
+
+#[derive(Debug)]
+struct KeyReaderFrame {
+    token: KeyReaderScopeToken,
+    kind: KeyReaderFrameKind,
 }
 
 /// Stack of key-reader invocations, following GNU's per-invocation
@@ -332,30 +352,46 @@ enum KeyReaderFrame {
 #[derive(Debug, Default)]
 pub(crate) struct KeyReaderScopeStack {
     frames: Vec<KeyReaderFrame>,
+    next_token: u64,
 }
 
 impl KeyReaderScopeStack {
-    pub(crate) fn enter(&mut self, keyboard: &mut KBoard) {
-        let frame = if self.frames.is_empty() {
-            KeyReaderFrame::Outermost
+    pub(crate) fn enter(&mut self, terminal_id: u64, keyboard: &mut KBoard) -> KeyReaderScopeToken {
+        let token = KeyReaderScopeToken(self.next_token);
+        self.next_token = self.next_token.wrapping_add(1);
+        let kind = if self.frames.is_empty() {
+            KeyReaderFrameKind::Outermost
         } else {
-            KeyReaderFrame::Suspended(SuspendedKeyReaderState::take(keyboard))
+            KeyReaderFrameKind::Suspended(SuspendedKeyReader {
+                terminal_id,
+                state: SuspendedKeyReaderState::take(keyboard),
+            })
         };
-        self.frames.push(frame);
+        self.frames.push(KeyReaderFrame { token, kind });
+        token
     }
 
-    pub(crate) fn leave(&mut self, keyboard: &mut KBoard) {
+    pub(crate) fn leave(&mut self, token: KeyReaderScopeToken) -> Option<SuspendedKeyReader> {
+        if !self.frames.last().is_some_and(|frame| frame.token == token) {
+            debug_assert!(
+                false,
+                "key reader scope token does not match the active scope"
+            );
+            return None;
+        }
         match self.frames.pop() {
-            Some(KeyReaderFrame::Outermost) => {}
-            Some(KeyReaderFrame::Suspended(saved)) => saved.restore(keyboard),
-            None => debug_assert!(false, "key reader scope stack underflow"),
+            Some(KeyReaderFrame {
+                kind: KeyReaderFrameKind::Suspended(suspended),
+                ..
+            }) => Some(suspended),
+            _ => None,
         }
     }
 
     pub(crate) fn trace_roots_with(&self, visit: &mut dyn FnMut(Value)) {
         for frame in &self.frames {
-            if let KeyReaderFrame::Suspended(saved) = frame {
-                saved.trace_roots_with(visit);
+            if let KeyReaderFrameKind::Suspended(suspended) = &frame.kind {
+                suspended.state.trace_roots_with(visit);
             }
         }
     }
@@ -1120,6 +1156,21 @@ impl KeyboardRuntime {
         self.active_terminal_id
     }
 
+    /// Restore a suspended reader to the terminal board that owned it.
+    ///
+    /// The selected terminal is intentionally left unchanged: a nested read
+    /// may have selected another terminal, whose board must remain untouched.
+    /// If the originating terminal was deleted while the nested read ran,
+    /// there is no board left to restore and the saved state is dropped.
+    pub(crate) fn restore_suspended_key_reader(&mut self, suspended: SuspendedKeyReader) {
+        let SuspendedKeyReader { terminal_id, state } = suspended;
+        if self.active_terminal_id == terminal_id {
+            state.restore(&mut self.kboard);
+        } else if let Some(keyboard) = self.parked_kboards.get_mut(&terminal_id) {
+            state.restore(keyboard);
+        }
+    }
+
     pub fn mouse_pixel_position(&self) -> Option<MousePixelPositionState> {
         self.kboard.mouse_pixel_position()
     }
@@ -1835,5 +1886,93 @@ impl neovm_value::gc_trace::GcTrace for CommandLoop {
     fn trace_roots(&self, roots: &mut Vec<Value>) {
         self.keyboard.trace_roots(roots);
         self.presented_interactions.trace_roots(roots);
+    }
+}
+
+#[cfg(test)]
+mod key_reader_scope_tests {
+    use super::*;
+
+    #[test]
+    fn nested_scope_restores_outer_reader_and_tokens_are_balanced() {
+        let mut keyboard = KBoard::new();
+        keyboard
+            .current_key_sequence
+            .push_input_event(Value::fixnum(1));
+        keyboard.command_keys.push(Value::fixnum(1));
+        keyboard.raw_command_keys.push(Value::fixnum(1));
+
+        let mut scopes = KeyReaderScopeStack::default();
+        let outer = scopes.enter(7, &mut keyboard);
+        let nested = scopes.enter(7, &mut keyboard);
+        assert!(keyboard.current_key_sequence.raw_events().is_empty());
+        assert!(keyboard.command_keys.is_empty());
+        keyboard
+            .current_key_sequence
+            .push_input_event(Value::fixnum(2));
+        keyboard.command_keys.push(Value::fixnum(2));
+
+        let suspended = scopes
+            .leave(nested)
+            .expect("nested scope should return its suspended reader");
+        suspended.state.restore(&mut keyboard);
+        assert_eq!(
+            keyboard.current_key_sequence.raw_events(),
+            &[Value::fixnum(1)]
+        );
+        assert_eq!(keyboard.command_keys, vec![Value::fixnum(1)]);
+        assert!(scopes.leave(outer).is_none());
+    }
+
+    #[test]
+    fn suspended_reader_restores_to_originating_terminal_without_switching() {
+        let mut runtime = KeyboardRuntime::new();
+        runtime.active_terminal_id = 1;
+        runtime
+            .kboard
+            .current_key_sequence
+            .push_input_event(Value::fixnum(1));
+        runtime.kboard.command_keys.push(Value::fixnum(1));
+        runtime.kboard.raw_command_keys.push(Value::fixnum(1));
+
+        let mut scopes = KeyReaderScopeStack::default();
+        let outer = scopes.enter(runtime.active_terminal_id(), &mut runtime.kboard);
+        let nested = scopes.enter(runtime.active_terminal_id(), &mut runtime.kboard);
+        assert!(runtime.kboard.current_key_sequence.raw_events().is_empty());
+
+        // A nested read switches to terminal B and records B's own sequence.
+        runtime.select_terminal(2);
+        runtime
+            .kboard
+            .current_key_sequence
+            .push_input_event(Value::fixnum(2));
+        runtime.kboard.command_keys.push(Value::fixnum(2));
+        runtime.kboard.raw_command_keys.push(Value::fixnum(2));
+
+        let suspended = scopes
+            .leave(nested)
+            .expect("nested scope should return its suspended reader");
+        runtime.restore_suspended_key_reader(suspended);
+
+        // Selected terminal stays B and B's board is untouched.
+        assert_eq!(runtime.active_terminal_id(), 2);
+        assert_eq!(
+            runtime.kboard.current_key_sequence.raw_events(),
+            &[Value::fixnum(2)]
+        );
+        assert_eq!(runtime.kboard.command_keys, vec![Value::fixnum(2)]);
+
+        // Terminal A's parked board receives A's suspended reader state.
+        let a_board = runtime
+            .parked_kboards
+            .get(&1)
+            .expect("terminal A board should remain parked");
+        assert_eq!(
+            a_board.current_key_sequence.raw_events(),
+            &[Value::fixnum(1)]
+        );
+        assert_eq!(a_board.command_keys, vec![Value::fixnum(1)]);
+        assert_eq!(a_board.raw_command_keys, vec![Value::fixnum(1)]);
+        assert!(scopes.leave(outer).is_none());
     }
 }
