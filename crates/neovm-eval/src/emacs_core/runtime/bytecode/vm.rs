@@ -12946,7 +12946,7 @@ impl<'a> Vm<'a> {
     #[doc(hidden)]
     fn resume_nonlocal(
         &mut self,
-        _func: &ByteCodeFunction,
+        func: &ByteCodeFunction,
         pc: &mut usize,
         handlers: &mut HandlerStack,
         bind_stack: &mut BindStack,
@@ -12962,46 +12962,23 @@ impl<'a> Vm<'a> {
                 let selected_resume = self
                     .ctx
                     .matching_catch_resume_with_symbols(&tag, thrown.symbol_mode());
-                if let Some(ResumeTarget::VmCatch {
-                    target,
-                    stack_len,
-                    spec_depth,
-                    bind_stack_len,
-                    ..
-                }) = unwind_handlers_to_selected_resume(
+                let Some(selected_resume) = selected_resume else {
+                    // GNU `Fthrow` signals `no-catch` at the throw site when no
+                    // matching catch exists anywhere (`eval.c:1472-1480`): no
+                    // handler is popped first, so an enclosing same-frame
+                    // `condition-case` can handle it and `unwind-protect`
+                    // cleanups still see the live handler stack.
+                    let no_catch = signal(LispCondition::NoCatch, vec![tag, value]);
+                    return self.resume_nonlocal(func, pc, handlers, bind_stack, no_catch);
+                };
+                self.unwind_current_frame_to_resume(
+                    func,
+                    pc,
                     handlers,
-                    &mut self.ctx.condition_stack,
-                    selected_resume.as_ref(),
-                ) {
-                    let root_scope = self.ctx.save_vm_roots();
-                    self.ctx.push_vm_frame_root(tag);
-                    self.ctx.push_vm_frame_root(value);
-                    let unwind = self.ctx.unbind_to_with_result(spec_depth, Ok(Value::NIL));
-                    bind_stack.truncate(bind_stack_len);
-                    if let Err(flow) = unwind {
-                        self.ctx.restore_vm_roots(root_scope);
-                        return self.resume_nonlocal(_func, pc, handlers, bind_stack, flow);
-                    }
-                    self.ctx.bc_buf.truncate(stack_len);
-                    self.ctx.bc_buf.push(value);
-                    self.ctx.restore_vm_roots(root_scope);
-                    *pc = target as usize;
-                    return Ok(());
-                }
-
-                if selected_resume.is_some() {
-                    // Preserve the already selected equality policy and its owned roots.
-                    return Err(Flow::from_kind(FlowKind::Throw(thrown)));
-                }
-                tracing::debug!(
-                    target: "neomacs::throw_on_input",
-                    ?tag,
-                    ?value,
-                    condition_stack_len = self.ctx.condition_stack.len(),
-                    handler_stack_len = handlers.len(),
-                    "vm resume_nonlocal: no matching catch for throw"
-                );
-                Err(signal(LispCondition::NoCatch, vec![tag, value]))
+                    bind_stack,
+                    Some(selected_resume),
+                    FlowKind::Throw(thrown),
+                )
             }
             FlowKind::Signal(sig) => {
                 // dispatch_signal_if_needed may call signal hooks and
@@ -13010,48 +12987,145 @@ impl<'a> Vm<'a> {
                 // collection.
                 let mut sig_extra = Vec::new();
                 Self::collect_signal_roots(&sig, &mut sig_extra);
-                let sig = match self.with_frame_roots(_func, &sig_extra, |vm| {
-                    vm.ctx.dispatch_signal_if_needed(sig)
-                }) {
+                let sig = match self
+                    .with_frame_roots(func, &sig_extra, |vm| vm.ctx.dispatch_signal_if_needed(sig))
+                {
                     Ok(sig) => sig,
                     Err(flow) => {
-                        return self.resume_nonlocal(_func, pc, handlers, bind_stack, flow);
+                        return self.resume_nonlocal(func, pc, handlers, bind_stack, flow);
                     }
                 };
-                if let Some(ResumeTarget::VmConditionCase {
-                    target,
-                    stack_len,
-                    spec_depth,
-                    bind_stack_len,
-                    ..
-                }) = unwind_handlers_to_selected_resume(
+                let selected_resume = sig.selected_resume().clone();
+                self.unwind_current_frame_to_resume(
+                    func,
+                    pc,
                     handlers,
-                    &mut self.ctx.condition_stack,
-                    sig.selected_resume().as_ref(),
-                ) {
-                    let root_scope = self.ctx.save_vm_roots();
+                    bind_stack,
+                    selected_resume,
+                    FlowKind::Signal(sig),
+                )
+            }
+        }
+    }
+
+    /// Unwind this bytecode frame's handlers in GNU `unwind_to_catch` order
+    /// (`eval.c:1423-1462`): for each handler from innermost outward, run
+    /// `unbind_to (handler.pdlcount, Qnil)` while that handler and every
+    /// enclosing handler are still active, and only then pop it. A cleanup
+    /// that exits nonlocally supersedes `flow` and re-enters
+    /// [`Self::resume_nonlocal`] with the handler stack intact at that point.
+    ///
+    /// Returns `Ok(())` after resuming `selected_resume` inside this frame;
+    /// otherwise carries `flow` out to the caller frame.
+    fn unwind_current_frame_to_resume(
+        &mut self,
+        func: &ByteCodeFunction,
+        pc: &mut usize,
+        handlers: &mut HandlerStack,
+        bind_stack: &mut BindStack,
+        selected_resume: Option<ResumeTarget>,
+        flow: FlowKind,
+    ) -> Result<(), Flow> {
+        while matches!(handlers.last(), Some(Handler::Condition)) {
+            let (resume, spec_depth, bind_stack_len) = {
+                let top = self
+                    .ctx
+                    .condition_stack
+                    .last()
+                    .expect("handler stack and condition stack diverged");
+                match top {
+                    ConditionFrame::Catch { resume, .. }
+                    | ConditionFrame::ConditionCase { resume, .. } => match resume {
+                        ResumeTarget::VmCatch {
+                            spec_depth,
+                            bind_stack_len,
+                            ..
+                        }
+                        | ResumeTarget::VmConditionCase {
+                            spec_depth,
+                            bind_stack_len,
+                            ..
+                        } => (resume.clone(), *spec_depth, *bind_stack_len),
+                        _ => unreachable!("VM handler frame must carry a VM resume target"),
+                    },
+                    _ => unreachable!("VM handler must correspond to a catch/condition-case frame"),
+                }
+            };
+            let is_target = selected_resume
+                .as_ref()
+                .is_some_and(|selected| selected == &resume);
+
+            let root_scope = self.ctx.save_vm_roots();
+            match &flow {
+                FlowKind::Throw(thrown) => {
+                    self.ctx.push_vm_frame_root(thrown.tag);
+                    self.ctx.push_vm_frame_root(thrown.value);
+                }
+                FlowKind::Signal(sig) => {
                     self.ctx.push_vm_frame_root(Value::from_sym_id(sig.symbol));
                     for value in sig.data.iter().copied() {
                         self.ctx.push_vm_frame_root(value);
                     }
-                    if let Some(raw_data) = sig.raw_data {
-                        self.ctx.push_vm_frame_root(raw_data);
+                    if let Some(raw) = sig.raw_data {
+                        self.ctx.push_vm_frame_root(raw);
                     }
-                    let unwind = self.ctx.unbind_to_with_result(spec_depth, Ok(Value::NIL));
-                    bind_stack.truncate(bind_stack_len);
-                    if let Err(flow) = unwind {
-                        self.ctx.restore_vm_roots(root_scope);
-                        return self.resume_nonlocal(_func, pc, handlers, bind_stack, flow);
-                    }
-                    self.ctx.bc_buf.truncate(stack_len);
-                    self.ctx.bc_buf.push(make_signal_binding_value(&sig));
-                    self.ctx.restore_vm_roots(root_scope);
-                    *pc = target as usize;
-                    return Ok(());
                 }
-                Err(Flow::signal_boxed(sig))
+                _ => {}
+            }
+            let unwind = self.ctx.unbind_to_with_result(spec_depth, Ok(Value::NIL));
+            self.ctx.restore_vm_roots(root_scope);
+            if let Err(next_flow) = unwind {
+                // The handler stayed on both stacks, so the cleanup's throw or
+                // signal may select it (or an enclosing handler) again.
+                return self.resume_nonlocal(func, pc, handlers, bind_stack, next_flow);
+            }
+
+            handlers.pop();
+            let frame = self.ctx.pop_condition_frame();
+            debug_assert!(matches!(
+                frame,
+                Some(ConditionFrame::Catch { .. } | ConditionFrame::ConditionCase { .. })
+            ));
+            bind_stack.truncate(bind_stack_len);
+
+            if is_target {
+                match (resume, &flow) {
+                    (
+                        ResumeTarget::VmCatch {
+                            target, stack_len, ..
+                        },
+                        FlowKind::Throw(thrown),
+                    ) => {
+                        self.ctx.bc_buf.truncate(stack_len);
+                        self.ctx.bc_buf.push(thrown.value);
+                        *pc = target as usize;
+                        return Ok(());
+                    }
+                    (
+                        ResumeTarget::VmConditionCase {
+                            target, stack_len, ..
+                        },
+                        FlowKind::Signal(sig),
+                    ) => {
+                        let root_scope = self.ctx.save_vm_roots();
+                        self.ctx.push_vm_frame_root(Value::from_sym_id(sig.symbol));
+                        for value in sig.data.iter().copied() {
+                            self.ctx.push_vm_frame_root(value);
+                        }
+                        if let Some(raw) = sig.raw_data {
+                            self.ctx.push_vm_frame_root(raw);
+                        }
+                        self.ctx.bc_buf.truncate(stack_len);
+                        self.ctx.bc_buf.push(make_signal_binding_value(&sig));
+                        self.ctx.restore_vm_roots(root_scope);
+                        *pc = target as usize;
+                        return Ok(());
+                    }
+                    _ => unreachable!("flow kind must match selected resume target"),
+                }
             }
         }
+        Err(Flow::from_kind(flow))
     }
 
     /// `dispatch_vm_builtin` keyed by SYMBOL ID.
@@ -13560,28 +13634,6 @@ pub(crate) fn condition_frame_resume(frame: ConditionFrame) -> ResumeTarget {
             unreachable!("VM handler stack only mirrors catch/condition-case frames")
         }
     }
-}
-
-fn unwind_handlers_to_selected_resume(
-    handlers: &mut HandlerStack,
-    condition_stack: &mut Vec<ConditionFrame>,
-    selected_resume: Option<&ResumeTarget>,
-) -> Option<ResumeTarget> {
-    while let Some(handler) = handlers.pop() {
-        match handler {
-            Handler::Condition => {
-                let resume = condition_frame_resume(
-                    condition_stack
-                        .pop()
-                        .expect("handler stack and condition stack diverged"),
-                );
-                if selected_resume.is_some_and(|selected| &resume == selected) {
-                    return Some(resume);
-                }
-            }
-        }
-    }
-    None
 }
 
 /// `Op::Switch`'s lookup: the jump table answers through its switch plan
