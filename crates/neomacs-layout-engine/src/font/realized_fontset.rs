@@ -20,7 +20,8 @@
 //! this exact 4-stage walk and realized-fontset state machine.
 
 use super::fallback_order::{
-    FaceFontsetId, FallbackAnswerStamp, FallbackOrderKey, order_fallback_group, promote_fallback,
+    FaceFontsetId, FallbackAnswerStamp, FallbackOrderKey, order_fallback_group,
+    promote_fallback_with_font,
 };
 use super::policy::{CapturedFontFamilyPolicy, FontPolicySpec, GnuFontPolicy};
 use super::resolver::{
@@ -537,12 +538,18 @@ impl FontResolver {
                             &spec,
                             true,
                         ) {
-                            let generation = promote_fallback(base_order_key, &promotion_entry);
+                            let generation = promote_fallback_with_font(
+                                base_order_key,
+                                &promotion_entry,
+                                Some(&font.identity),
+                            );
+                            let winner_font = Some(font.identity.clone());
                             return CharacterResolution {
                                 font: Some(font),
                                 fallback: Some(FallbackAnswerStamp {
                                     order_key: base_order_key.clone(),
                                     winner: promotion_entry,
+                                    winner_font,
                                     generation,
                                 }),
                                 open_layout_px,
@@ -583,12 +590,18 @@ impl FontResolver {
                             &spec,
                             true,
                         ) {
-                            let generation = promote_fallback(&default_order_key, &promotion_entry);
+                            let generation = promote_fallback_with_font(
+                                &default_order_key,
+                                &promotion_entry,
+                                Some(&font.identity),
+                            );
+                            let winner_font = Some(font.identity.clone());
                             return CharacterResolution {
                                 font: Some(font),
                                 fallback: Some(FallbackAnswerStamp {
                                     order_key: default_order_key,
                                     winner: promotion_entry,
+                                    winner_font,
                                     generation,
                                 }),
                                 open_layout_px,
@@ -693,7 +706,6 @@ impl FontResolver {
         };
 
         let mut built_policy: Option<CapturedCharacterPolicy> = None;
-        let mut phase1_already_opened = false;
 
         match state {
             RealizedFontDefState::Unavailable => return None,
@@ -715,7 +727,6 @@ impl FontResolver {
                         RequiredFontCoverage::Any,
                     ) {
                         if let Some(opened) = self.finalize_and_enrich(candidate) {
-                            phase1_already_opened = true;
                             self.realized_fontsets.record_opened(
                                 realized_key,
                                 def_key.clone(),
@@ -727,6 +738,13 @@ impl FontResolver {
                             if self.opened_font_covers(&opened, ch) {
                                 return Some((opened, spec_open_layout_px));
                             }
+                        } else {
+                            // GNU `fontset_find_font` (`src/fontset.c:671-680`):
+                            // a failed Phase 1 open marks the `RFONT-DEF`
+                            // unavailable (`RFONT_DEF_FACE = -1`).
+                            self.realized_fontsets
+                                .record_unavailable(realized_key, def_key);
+                            return None;
                         }
                     } else if matches!(policy.families, CapturedFontFamilyPolicy::Explicit(_)) {
                         // GNU `fontset_find_font` (`src/fontset.c:662-666`): an
@@ -745,7 +763,6 @@ impl FontResolver {
                             RequiredFontCoverage::Any,
                         ) {
                             if let Some(opened) = self.finalize_and_enrich(candidate) {
-                                phase1_already_opened = true;
                                 self.realized_fontsets.record_opened(
                                     realized_key,
                                     def_key.clone(),
@@ -757,6 +774,10 @@ impl FontResolver {
                                 if self.opened_font_covers(&opened, ch) {
                                     return Some((opened, spec_open_layout_px));
                                 }
+                            } else {
+                                self.realized_fontsets
+                                    .record_unavailable(realized_key, def_key);
+                                return None;
                             }
                         } else {
                             self.realized_fontsets
@@ -772,7 +793,6 @@ impl FontResolver {
                 }
             },
             RealizedFontDefState::Opened(opened_fonts) => {
-                phase1_already_opened = !opened_fonts.is_empty();
                 // GNU `fontset.c:684-703`: check already-opened fonts in order.
                 if let Some(reused) = opened_fonts
                     .into_iter()
@@ -792,14 +812,9 @@ impl FontResolver {
 
         // Phase 2 (`c = Some(ch)`, GNU `src/fontset.c:706-731`): none of the
         // already-opened fonts for this `FONT-DEF` covered `ch`.
-        // GNU `fontset.c:714-715` calls `font_open_for_lface(..., Qnil)` here,
-        // so a scalable Phase 2 winner uses the face size (`None`) rather than
-        // the fontset spec's `:size` override whenever Phase 1 already ran.
-        let phase2_open_layout_px = if phase1_already_opened {
-            None
-        } else {
-            spec_open_layout_px
-        };
+        // GNU `src/fontset.c:714-715` always calls `font_open_for_lface(..., Qnil)`
+        // in Phase 2, so every scalable Phase 2 open uses the face size (`None`).
+        let phase2_open_layout_px = None;
         let policy = built_policy.get_or_insert_with(build_policy);
         let candidate = self
             .resolve_from_policy_with_coverage(

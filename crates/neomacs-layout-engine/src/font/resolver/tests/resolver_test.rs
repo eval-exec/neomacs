@@ -4041,9 +4041,12 @@ fn realized_fontset_phase2_uses_face_size_and_fallback_promotes_winning_font() {
         }
     }
 
-    // Fallback group with :size 20: Phase 1 opens A1 (20px), misses 'Ж',
-    // Phase 2 opens A2 at face size (open_layout_px == None) and promotes A2
-    // ahead of A1 so subsequent 'Я' (covered by both) reuses A2 with None.
+    // Fallback group with :size 20:
+    // 1. Resolve 'Я' first: Phase 1 opens A1 at 20px (cached in char_cache).
+    // 2. Resolve 'Ж': A1 misses 'Ж', Phase 2 opens A2 at face size (None) and
+    //    promotes A2 ahead of A1 (bumping fallback generation).
+    // 3. Resolve 'Я' again: cached answer for 'Я' must invalidate and follow
+    //    the promoted winner A2 with its face-size opening (None).
     let _eval = hold_fontset(r#"(set-fontset-font t nil (font-spec :family "SibFam" :size 20))"#);
     let resolver = FontResolver::new(Box::new(SiblingPromotionBackend));
     let face_id = crate::font::fallback_order::FaceFontsetId {
@@ -4051,6 +4054,27 @@ fn realized_fontset_phase2_uses_face_size_and_fallback_promotes_winning_font() {
         face: 1,
         face_epoch: 1,
     };
+
+    let res_y_initial = resolver.resolve_character(
+        "OtherFace",
+        None,
+        None,
+        'Я',
+        400,
+        FontSlant::Normal,
+        FontWidth::Normal,
+        selection_size(),
+        face_id,
+    );
+    assert_eq!(
+        res_y_initial.font.as_ref().and_then(|f| f.file_path()),
+        Some("/fonts/SibA1.ttf")
+    );
+    assert_eq!(
+        res_y_initial.open_layout_px,
+        Some(20.0),
+        "GNU src/fontset.c:668-669 opens Phase 1 font with spec :size"
+    );
 
     let res_x = resolver.resolve_character(
         "OtherFace",
@@ -4072,7 +4096,7 @@ fn realized_fontset_phase2_uses_face_size_and_fallback_promotes_winning_font() {
         "GNU src/fontset.c:714-715 opens Phase 2 scalable font with Qnil (face size)"
     );
 
-    let res_y = resolver.resolve_character(
+    let res_y_after = resolver.resolve_character(
         "OtherFace",
         None,
         None,
@@ -4084,13 +4108,110 @@ fn realized_fontset_phase2_uses_face_size_and_fallback_promotes_winning_font() {
         face_id,
     );
     assert_eq!(
-        res_y.font.as_ref().and_then(|f| f.file_path()),
+        res_y_after.font.as_ref().and_then(|f| f.file_path()),
         Some("/fonts/SibA2.ttf"),
-        "fallback promotion moves winning Phase 2 font A2 ahead of A1 (GNU src/fontset.c:741-750)"
+        "cached fallback answer for Я must invalidate and follow promoted font A2 (GNU src/fontset.c:741-750)"
     );
     assert_eq!(
-        res_y.open_layout_px, None,
+        res_y_after.open_layout_px, None,
         "reused Phase 2 font retains its face-size opening (None)"
+    );
+}
+
+#[test]
+fn realized_fontset_failed_phase1_finalize_marks_unavailable() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    struct FailPhase1Backend {
+        listings: Arc<AtomicUsize>,
+    }
+
+    impl FontBackend for FailPhase1Backend {
+        fn kind(&self) -> FontBackendKind {
+            FontBackendKind::Fontconfig
+        }
+        fn charless_discovery(&self) -> crate::font_backend::CharlessDiscovery {
+            crate::font_backend::CharlessDiscovery::NamedFamilies
+        }
+        fn list_families(&self) -> Vec<FontFamilyName> {
+            vec![
+                FontFamilyName::new("BrokenFam").expect("family"),
+                FontFamilyName::new("GoodFam").expect("family"),
+            ]
+        }
+        fn resolve_family(&self, family: &str) -> String {
+            family.to_owned()
+        }
+        fn family_prefers_monospace(&self, _family: &str) -> bool {
+            false
+        }
+        fn list_candidates(&self, query: &FontCandidateQuery) -> Vec<FontCandidate> {
+            let Some(family) = query.scope.queried_family() else {
+                return Vec::new();
+            };
+            if family == "BrokenFam" {
+                self.listings.fetch_add(1, Ordering::Relaxed);
+                return vec![candidate("BrokenFam", 400, FontSlant::Normal, 0)];
+            }
+            if family == "GoodFam" {
+                return vec![candidate("GoodFam", 400, FontSlant::Normal, 0)];
+            }
+            Vec::new()
+        }
+        fn finalize_match(&self, matched: PlatformFontCandidate) -> Option<PlatformFontMatch> {
+            if matched.metadata.family == "BrokenFam" {
+                return None;
+            }
+            matched.into_file_match()
+        }
+        fn opened_font_has_char(&self, _matched: &PlatformFontMatch, ch: char) -> bool {
+            matches!(ch, 'Д' | 'Ж')
+        }
+        fn advance_catalog_generation(&mut self) {}
+        fn poll_catalog_change(&mut self) -> crate::font::catalog::FontCatalogChange {
+            crate::font::catalog::FontCatalogChange::Unchanged
+        }
+    }
+
+    let _eval = hold_fontset(
+        r#"(progn
+             (set-fontset-font t '(#x400 . #x4FF) (font-spec :family "BrokenFam"))
+             (set-fontset-font t '(#x400 . #x4FF) (font-spec :family "GoodFam") nil 'append))"#,
+    );
+    let listings = Arc::new(AtomicUsize::new(0));
+    let resolver = FontResolver::new(Box::new(FailPhase1Backend {
+        listings: Arc::clone(&listings),
+    }));
+    let face_id = crate::font::fallback_order::FaceFontsetId {
+        frame: 87,
+        face: 1,
+        face_epoch: 1,
+    };
+
+    for ch in ['Д', 'Ж'] {
+        let matched = resolver
+            .resolve_character(
+                "OtherFace",
+                None,
+                None,
+                ch,
+                400,
+                FontSlant::Normal,
+                FontWidth::Normal,
+                selection_size(),
+                face_id,
+            )
+            .font
+            .expect("GoodFam fallback");
+        assert_eq!(matched.family(), "GoodFam");
+    }
+    assert_eq!(
+        listings.load(Ordering::Relaxed),
+        1,
+        "failed Phase 1 finalize must mark BrokenFam unavailable and skip Phase 2 + retries"
     );
 }
 

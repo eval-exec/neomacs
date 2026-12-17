@@ -13,6 +13,7 @@
 //! matches takes no lock. One face's move does not invalidate another.
 
 use crate::font_backend::FontSelectionSize;
+use neomacs_display_protocol::font::ResolvedFontIdentity;
 use neovm_core::emacs_core::fontset::FontSpecEntry;
 use rustc_hash::FxHashMap as HashMap;
 use rustc_hash::FxHashSet as HashSet;
@@ -76,12 +77,17 @@ impl OrderGeneration {
 pub(crate) struct FallbackAnswerStamp {
     pub(crate) order_key: FallbackOrderKey,
     pub(crate) winner: FontSpecEntry,
-    /// Observed under the order lock while `winner` was the front.
+    /// Identity of the winning opened font inside `winner`, so promoting a
+    /// sibling font within the same fallback spec invalidates stale caches
+    /// (GNU `src/fontset.c:741-750`).
+    pub(crate) winner_font: Option<ResolvedFontIdentity>,
+    /// Observed under the order lock while `(winner, winner_font)` was the front.
     pub(crate) generation: OrderGeneration,
 }
 
 struct FallbackGroup {
     entries: Vec<FontSpecEntry>,
+    front_font: Option<ResolvedFontIdentity>,
     generation: Arc<AtomicU64>,
 }
 
@@ -89,6 +95,7 @@ impl Default for FallbackGroup {
     fn default() -> Self {
         Self {
             entries: Vec::new(),
+            front_font: None,
             generation: Arc::new(AtomicU64::new(1)),
         }
     }
@@ -257,7 +264,7 @@ pub(crate) fn stamp_still_front(stamp: &mut FallbackAnswerStamp) -> bool {
     let Some(group) = orders.get(&stamp.order_key) else {
         return false;
     };
-    if group.entries.first() != Some(&stamp.winner) {
+    if group.entries.first() != Some(&stamp.winner) || group.front_font != stamp.winner_font {
         return false;
     }
     // The winner is the front of the group that exists now. A clear bumps
@@ -300,11 +307,24 @@ pub(crate) fn order_fallback_group(
 /// Move `found` to index 0. Already-front is a no-op, matching GNU's
 /// `found_index > 0` guard. The returned generation was loaded under the
 /// same lock, after the move.
+#[cfg(test)]
 pub(crate) fn promote_fallback(key: &FallbackOrderKey, found: &FontSpecEntry) -> OrderGeneration {
+    promote_fallback_with_font(key, found, None)
+}
+
+/// Move `found` to index 0 and record `winner_font` as the group's front
+/// opened font. Already-front with the same opened font is a no-op, matching
+/// GNU's `found_index > 0` guard (`src/fontset.c:741-750`). The returned
+/// generation was loaded under the same lock, after the move.
+pub(crate) fn promote_fallback_with_font(
+    key: &FallbackOrderKey,
+    found: &FontSpecEntry,
+    winner_font: Option<&ResolvedFontIdentity>,
+) -> OrderGeneration {
     let mut orders = lock();
     let group = orders.entry(key.clone()).or_default();
     remember_order_frame(key.fontset.frame);
-    let changed = match group.entries.iter().position(|entry| entry == found) {
+    let spec_changed = match group.entries.iter().position(|entry| entry == found) {
         Some(0) => false,
         Some(index) => {
             let entry = group.entries.remove(index);
@@ -316,7 +336,11 @@ pub(crate) fn promote_fallback(key: &FallbackOrderKey, found: &FontSpecEntry) ->
             true
         }
     };
-    if changed {
+    let font_changed = group.front_font.as_ref() != winner_font;
+    if font_changed {
+        group.front_font = winner_font.cloned();
+    }
+    if spec_changed || font_changed {
         bump(group);
     }
     OrderGeneration::observe(&group.generation)
