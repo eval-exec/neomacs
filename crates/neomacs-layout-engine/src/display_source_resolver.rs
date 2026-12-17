@@ -91,7 +91,7 @@ impl CategorySymbolPropertyLookup for RefCellCategoryLookup<'_> {
 /// Collect alias property names for `property` from `char-property-alias-alist`,
 /// guarding both the outer alist and the inner alias list against circular cons
 /// chains via Floyd's tortoise-and-hare algorithm.
-fn char_property_aliases_for(alist: Option<Value>, property: Value) -> Vec<Value> {
+pub(crate) fn char_property_aliases_for(alist: Option<Value>, property: Value) -> Vec<Value> {
     let mut aliases = Vec::new();
     let Some(mut cursor) = alist else {
         return aliases;

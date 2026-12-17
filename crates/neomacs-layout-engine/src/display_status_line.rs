@@ -1698,6 +1698,16 @@ impl<'state, 'services, 'face> WindowChromeRowsRenderState<'state, 'services, 'f
         for span in request.formatted.source_spans() {
             neovm_core::emacs_core::eval::push_scratch_gc_root(span.source());
         }
+        for value in [
+            request.face_scope.char_property_alias_alist(),
+            request.face_scope.default_text_properties(),
+            request.face_scope.font_encoding_charset_alist(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            neovm_core::emacs_core::eval::push_scratch_gc_root(value);
+        }
         let mut realized_base = request.base_face.clone();
         self.render_services
             .face_resolver
@@ -1949,12 +1959,61 @@ impl<'state, 'services, 'face> WindowChromeRowsRenderState<'state, 'services, 'f
                     .unwrap_or(Value::NIL),
             ),
         ];
+        // When the formatted chrome string carries `category` properties,
+        // encode each referenced category symbol's live plist contents so even
+        // in-place cons mutations (e.g. `(setcar (cdr (get 'cat 'face)) ...)`)
+        // invalidate the chrome memo. O(1) skipped when `category` is absent.
+        let mut category_plists: Vec<(String, Value)> = Vec::new();
+        let formatted_val = request.formatted.value();
+        if let Some(table) =
+            neovm_core::emacs_core::value::borrow_string_text_properties_table_for_value(
+                formatted_val,
+            )
+            && let Some(char_len) = formatted_val.as_lisp_string().map(|s| s.schars())
+        {
+            let category_property = Value::symbol(&crate::fixed_symbols::CATEGORY);
+            if table.property_name_presence(category_property)
+                != neovm_core::buffer::text_props::PropertyNamePresence::DefinitelyAbsent
+            {
+                let end = neovm_core::buffer::CharPos0::new(char_len);
+                let mut seen = rustc_hash::FxHashSet::default();
+                let mut pos = neovm_core::buffer::CharPos0::ZERO;
+                let obarray = self.evaluator.obarray();
+                while pos < end {
+                    if let Some(cat_id) = table
+                        .get_property_at_char_pos(pos, category_property)
+                        .and_then(|value| value.as_bare_symbol_id())
+                        && seen.insert(cat_id)
+                    {
+                        neovm_core::emacs_core::symbol::SymbolPropertyRevision::observe(cat_id);
+                        category_plists.push((
+                            format!("category-plist:{cat_id:?}"),
+                            obarray.symbol_plist_id(cat_id),
+                        ));
+                    }
+                    let Some(next) =
+                        table.next_single_property_change_after_char_pos(pos, category_property)
+                    else {
+                        break;
+                    };
+                    if next <= pos {
+                        break;
+                    }
+                    pos = next.min(end);
+                }
+            }
+        }
         let symbol_values = encode_symbol_values(
             request
                 .symbol_values
                 .iter()
                 .map(|(name, value)| (name.as_str(), *value))
-                .chain(extra_scope_vars),
+                .chain(extra_scope_vars)
+                .chain(
+                    category_plists
+                        .iter()
+                        .map(|(name, value)| (name.as_str(), *value)),
+                ),
         )?;
         ChromeRowFingerprint::capture_with_sources(
             ChromeRowInputs {

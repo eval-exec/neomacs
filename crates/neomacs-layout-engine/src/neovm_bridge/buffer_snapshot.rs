@@ -366,6 +366,8 @@ impl LayoutBufferSnapshot {
         snapshot.display_target = target;
         match capture_mode {
             SnapshotCaptureMode::Full => {
+                let char_property_alias_alist =
+                    snapshot.layout_buffer_local_value(LayoutVar::CharPropertyAliasAlist);
                 let default_text_properties =
                     snapshot.layout_buffer_local_value(LayoutVar::DefaultTextProperties);
                 snapshot.category_symbol_plists = match &snapshot.overlays {
@@ -375,6 +377,7 @@ impl LayoutBufferSnapshot {
                             &**overlays,
                             obarray,
                             snapshot.overlay_view_span,
+                            char_property_alias_alist,
                             default_text_properties,
                         )
                     }
@@ -384,6 +387,7 @@ impl LayoutBufferSnapshot {
                             live,
                             obarray,
                             snapshot.overlay_view_span,
+                            char_property_alias_alist,
                             default_text_properties,
                         )
                     }
@@ -581,6 +585,7 @@ fn capture_layout_category_symbol_plists(
         obarray,
         None,
         None,
+        None,
     )
 }
 
@@ -590,129 +595,211 @@ pub(crate) static CATEGORY_PLIST_SCANS: std::sync::atomic::AtomicUsize =
 
 const MAX_STRING_CATEGORY_CAPTURE_DEPTH: usize = 8;
 const MAX_STRING_CATEGORY_CONTAINER_ITEMS: usize = 64;
+const MAX_STRING_CATEGORY_CAPTURE_NODES: usize = 2048;
 
-fn remember_category_symbol(
-    category: Value,
-    obarray: &Obarray,
-    plists: &mut FxHashMap<SymId, Value>,
-    depth: usize,
-) {
-    let Some(category_id) = category.as_bare_symbol_id() else {
-        return;
-    };
-    neovm_core::emacs_core::symbol::SymbolPropertyRevision::observe(category_id);
-    if plists.contains_key(&category_id) {
-        return;
+struct CategoryCaptureWalkState<'a> {
+    obarray: &'a Obarray,
+    plists: FxHashMap<SymId, Value>,
+    display_props: Vec<Value>,
+    budget: usize,
+    /// Maps each visited cons/vector `Value::bits()` to the shallowest `depth`
+    /// at which it was already expanded, preventing exponential DAG blowups
+    /// while still allowing a shallower path to explore deeper children.
+    visited_containers: FxHashMap<usize, usize>,
+}
+
+impl<'a> CategoryCaptureWalkState<'a> {
+    fn new(obarray: &'a Obarray, display_props: Vec<Value>) -> Self {
+        Self {
+            obarray,
+            plists: FxHashMap::default(),
+            display_props,
+            budget: MAX_STRING_CATEGORY_CAPTURE_NODES,
+            visited_containers: FxHashMap::default(),
+        }
     }
-    let plist = obarray.symbol_plist_id(category_id);
-    plists.insert(category_id, plist);
-    if depth >= MAX_STRING_CATEGORY_CAPTURE_DEPTH || !plist.is_cons() {
-        return;
+
+    fn reset_value_walk(&mut self) {
+        self.budget = MAX_STRING_CATEGORY_CAPTURE_NODES;
+        self.visited_containers.clear();
     }
-    for prop in [
-        Value::symbol(&crate::fixed_symbols::BEFORE_STRING),
-        Value::symbol(&crate::fixed_symbols::AFTER_STRING),
-        Value::symbol(&crate::fixed_symbols::DISPLAY),
-        Value::symbol(&crate::fixed_symbols::LINE_PREFIX),
-        Value::symbol(&crate::fixed_symbols::WRAP_PREFIX),
-    ] {
-        if let Some(value) = plist_get(plist, &prop) {
-            remember_categories_in_value(value, obarray, plists, depth + 1);
+
+    fn remember_category_symbol(&mut self, category: Value, depth: usize) {
+        let Some(category_id) = category.as_bare_symbol_id() else {
+            return;
+        };
+        neovm_core::emacs_core::symbol::SymbolPropertyRevision::observe(category_id);
+        if self.plists.contains_key(&category_id) {
+            return;
+        }
+        let plist = self.obarray.symbol_plist_id(category_id);
+        self.plists.insert(category_id, plist);
+        if depth >= MAX_STRING_CATEGORY_CAPTURE_DEPTH || !plist.is_cons() {
+            return;
+        }
+        for prop in [
+            Value::symbol(&crate::fixed_symbols::BEFORE_STRING),
+            Value::symbol(&crate::fixed_symbols::AFTER_STRING),
+            Value::symbol(&crate::fixed_symbols::DISPLAY),
+            Value::symbol(&crate::fixed_symbols::LINE_PREFIX),
+            Value::symbol(&crate::fixed_symbols::WRAP_PREFIX),
+        ] {
+            if let Some(value) = plist_get(plist, &prop) {
+                self.remember_categories_in_value(value, depth + 1);
+            }
+        }
+    }
+
+    fn remember_categories_in_root_value(&mut self, value: Value) {
+        self.reset_value_walk();
+        self.remember_categories_in_value(value, 0);
+    }
+
+    fn remember_categories_in_value(&mut self, value: Value, depth: usize) {
+        if self.budget == 0 || depth >= MAX_STRING_CATEGORY_CAPTURE_DEPTH || value.is_nil() {
+            return;
+        }
+        self.budget -= 1;
+        if value.is_string() {
+            let Some(table) =
+                neovm_core::emacs_core::value::borrow_string_text_properties_table_for_value(value)
+            else {
+                return;
+            };
+            let Some(char_len) = value.as_lisp_string().map(|s| s.schars()) else {
+                return;
+            };
+            let end = CharPos0::new(char_len);
+            let category_property = Value::symbol(&crate::fixed_symbols::CATEGORY);
+            if table.property_name_presence(category_property)
+                != PropertyNamePresence::DefinitelyAbsent
+            {
+                let mut pos = CharPos0::ZERO;
+                while pos < end && self.budget > 0 {
+                    if let Some(category) = table.get_property_at_char_pos(pos, category_property) {
+                        self.remember_category_symbol(category, depth + 1);
+                    }
+                    let Some(next) =
+                        table.next_single_property_change_after_char_pos(pos, category_property)
+                    else {
+                        break;
+                    };
+                    if next <= pos {
+                        break;
+                    }
+                    pos = next.min(end);
+                }
+            }
+            for idx in 0..self.display_props.len() {
+                if self.budget == 0 {
+                    break;
+                }
+                let display_property = self.display_props[idx];
+                if table.property_name_presence(display_property)
+                    == PropertyNamePresence::DefinitelyAbsent
+                {
+                    continue;
+                }
+                let mut pos = CharPos0::ZERO;
+                while pos < end && self.budget > 0 {
+                    if let Some(display) = table.get_property_at_char_pos(pos, display_property) {
+                        self.remember_categories_in_value(display, depth + 1);
+                    }
+                    let Some(next) =
+                        table.next_single_property_change_after_char_pos(pos, display_property)
+                    else {
+                        break;
+                    };
+                    if next <= pos {
+                        break;
+                    }
+                    pos = next.min(end);
+                }
+            }
+            return;
+        }
+        if value.is_cons() {
+            let bits = value.bits();
+            if self
+                .visited_containers
+                .get(&bits)
+                .is_some_and(|&prev_depth| prev_depth <= depth)
+            {
+                return;
+            }
+            self.visited_containers.insert(bits, depth);
+            let mut cursor = value;
+            let mut slow = value;
+            let mut advance_slow = false;
+            let mut seen = 0usize;
+            while cursor.is_cons() && seen < MAX_STRING_CATEGORY_CONTAINER_ITEMS && self.budget > 0
+            {
+                self.remember_categories_in_value(cursor.cons_car(), depth + 1);
+                cursor = cursor.cons_cdr();
+                seen += 1;
+                if advance_slow {
+                    slow = slow.cons_cdr();
+                    if cursor.bits() == slow.bits() {
+                        return;
+                    }
+                }
+                advance_slow = !advance_slow;
+            }
+            if !cursor.is_nil() && !cursor.is_cons() && self.budget > 0 {
+                self.remember_categories_in_value(cursor, depth + 1);
+            }
+            return;
+        }
+        if value.is_vector() {
+            let bits = value.bits();
+            if self
+                .visited_containers
+                .get(&bits)
+                .is_some_and(|&prev_depth| prev_depth <= depth)
+            {
+                return;
+            }
+            self.visited_containers.insert(bits, depth);
+            for elem in value
+                .as_vector_data()
+                .into_iter()
+                .flatten()
+                .take(MAX_STRING_CATEGORY_CONTAINER_ITEMS)
+            {
+                if self.budget == 0 {
+                    break;
+                }
+                self.remember_categories_in_value(elem, depth + 1);
+            }
         }
     }
 }
 
-fn remember_categories_in_value(
-    value: Value,
-    obarray: &Obarray,
-    plists: &mut FxHashMap<SymId, Value>,
-    depth: usize,
-) {
-    if depth >= MAX_STRING_CATEGORY_CAPTURE_DEPTH || value.is_nil() {
-        return;
-    }
-    if value.is_string() {
-        let Some(table) =
-            neovm_core::emacs_core::value::borrow_string_text_properties_table_for_value(value)
-        else {
-            return;
-        };
-        let Some(char_len) = value.as_lisp_string().map(|s| s.schars()) else {
-            return;
-        };
-        let end = CharPos0::new(char_len);
-        let category_property = Value::symbol(&crate::fixed_symbols::CATEGORY);
-        if table.property_name_presence(category_property) != PropertyNamePresence::DefinitelyAbsent
+fn expand_with_property_aliases(
+    base_props: &[Value],
+    char_property_alias_alist: Option<Value>,
+) -> Vec<Value> {
+    let mut props = Vec::with_capacity(base_props.len());
+    for &prop in base_props {
+        if !props
+            .iter()
+            .any(|existing: &Value| existing.bits() == prop.bits())
         {
-            let mut pos = CharPos0::ZERO;
-            while pos < end {
-                if let Some(category) = table.get_property_at_char_pos(pos, category_property) {
-                    remember_category_symbol(category, obarray, plists, depth + 1);
-                }
-                let Some(next) =
-                    table.next_single_property_change_after_char_pos(pos, category_property)
-                else {
-                    break;
-                };
-                if next <= pos {
-                    break;
-                }
-                pos = next.min(end);
+            props.push(prop);
+        }
+        for alias in crate::display_source_resolver::char_property_aliases_for(
+            char_property_alias_alist,
+            prop,
+        ) {
+            if !props
+                .iter()
+                .any(|existing: &Value| existing.bits() == alias.bits())
+            {
+                props.push(alias);
             }
         }
-        let display_property = Value::symbol(&crate::fixed_symbols::DISPLAY);
-        if table.property_name_presence(display_property) != PropertyNamePresence::DefinitelyAbsent
-        {
-            let mut pos = CharPos0::ZERO;
-            while pos < end {
-                if let Some(display) = table.get_property_at_char_pos(pos, display_property) {
-                    remember_categories_in_value(display, obarray, plists, depth + 1);
-                }
-                let Some(next) =
-                    table.next_single_property_change_after_char_pos(pos, display_property)
-                else {
-                    break;
-                };
-                if next <= pos {
-                    break;
-                }
-                pos = next.min(end);
-            }
-        }
-        return;
     }
-    if value.is_cons() {
-        let mut cursor = value;
-        let mut slow = value;
-        let mut advance_slow = false;
-        let mut seen = 0usize;
-        while cursor.is_cons() && seen < MAX_STRING_CATEGORY_CONTAINER_ITEMS {
-            remember_categories_in_value(cursor.cons_car(), obarray, plists, depth + 1);
-            cursor = cursor.cons_cdr();
-            seen += 1;
-            if advance_slow {
-                slow = slow.cons_cdr();
-                if cursor.bits() == slow.bits() {
-                    return;
-                }
-            }
-            advance_slow = !advance_slow;
-        }
-        if !cursor.is_nil() && !cursor.is_cons() {
-            remember_categories_in_value(cursor, obarray, plists, depth + 1);
-        }
-        return;
-    }
-    if value.is_vector() {
-        for elem in value
-            .as_vector_data()
-            .into_iter()
-            .flatten()
-            .take(MAX_STRING_CATEGORY_CONTAINER_ITEMS)
-        {
-            remember_categories_in_value(elem, obarray, plists, depth + 1);
-        }
-    }
+    props
 }
 
 /// Capture the category plists a layout walk can read. `overlays` is the
@@ -723,13 +810,18 @@ fn capture_layout_category_symbol_plists_from_overlays<O: OverlayRead + ?Sized>(
     overlays: &O,
     obarray: &Obarray,
     span: Option<(CharPos0, CharPos0)>,
+    char_property_alias_alist: Option<Value>,
     default_text_properties: Option<Value>,
 ) -> FxHashMap<SymId, Value> {
     #[cfg(test)]
     CATEGORY_PLIST_SCANS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 
     let category_property = Value::symbol(&crate::fixed_symbols::CATEGORY);
-    let mut plists = FxHashMap::default();
+    let display_props = expand_with_property_aliases(
+        &[Value::symbol(&crate::fixed_symbols::DISPLAY)],
+        char_property_alias_alist,
+    );
+    let mut walk = CategoryCaptureWalkState::new(obarray, display_props);
     let end_char = span
         .map(|(_, end)| end.min(buffer.total_char_end_pos()))
         .unwrap_or_else(|| buffer.total_char_end_pos());
@@ -749,7 +841,8 @@ fn capture_layout_category_symbol_plists_from_overlays<O: OverlayRead + ?Sized>(
             if let Some(category) =
                 buffer.text_props_get_property_at_char_pos(pos, category_property)
             {
-                remember_category_symbol(category, obarray, &mut plists, 0);
+                walk.reset_value_walk();
+                walk.remember_category_symbol(category, 0);
             }
             // This indexed run guarantees constant syntax-table AND category
             // values. A generic single-property walk also reads every unrelated
@@ -764,15 +857,20 @@ fn capture_layout_category_symbol_plists_from_overlays<O: OverlayRead + ?Sized>(
     }
 
     // Also capture `category` symbols referenced inside strings attached to
-    // visible buffer text (`display`, `line-prefix`, `wrap-prefix`). Each check
-    // is O(1) when the property is absent from the buffer.
+    // visible buffer text (`display`, `line-prefix`, `wrap-prefix`, plus any
+    // configured `char-property-alias-alist` aliases). Each check is O(1) when
+    // the property is absent from the buffer.
+    let buffer_string_props = expand_with_property_aliases(
+        &[
+            Value::symbol(&crate::fixed_symbols::DISPLAY),
+            Value::symbol(&crate::fixed_symbols::LINE_PREFIX),
+            Value::symbol(&crate::fixed_symbols::WRAP_PREFIX),
+        ],
+        char_property_alias_alist,
+    );
     let start_byte = buffer.layout_char_pos_to_emacs_byte_pos(start_char);
     let end_byte = buffer.layout_char_pos_to_emacs_byte_pos(end_char);
-    for prop in [
-        Value::symbol(&crate::fixed_symbols::DISPLAY),
-        Value::symbol(&crate::fixed_symbols::LINE_PREFIX),
-        Value::symbol(&crate::fixed_symbols::WRAP_PREFIX),
-    ] {
+    for &prop in &buffer_string_props {
         if buffer.text_props_property_name_presence(prop) == PropertyNamePresence::DefinitelyAbsent
         {
             continue;
@@ -780,7 +878,7 @@ fn capture_layout_category_symbol_plists_from_overlays<O: OverlayRead + ?Sized>(
         let mut byte_pos = start_byte;
         while byte_pos < end_byte {
             if let Some(value) = buffer.text_props_get_property_at_emacs_byte_pos(byte_pos, prop) {
-                remember_categories_in_value(value, obarray, &mut plists, 0);
+                walk.remember_categories_in_root_value(value);
             }
             let Some(next) = buffer.text_props_next_single_change_after_emacs_byte_pos_bounded(
                 byte_pos, prop, end_byte,
@@ -801,41 +899,45 @@ fn capture_layout_category_symbol_plists_from_overlays<O: OverlayRead + ?Sized>(
             Value::symbol(&crate::fixed_symbols::WRAP_PREFIX),
         ] {
             if let Some(value) = plist_get(defaults, &prop) {
-                remember_categories_in_value(value, obarray, &mut plists, 0);
+                walk.remember_categories_in_root_value(value);
             }
         }
     }
 
-    let overlay_string_props = [
-        Value::symbol(&crate::fixed_symbols::BEFORE_STRING),
-        Value::symbol(&crate::fixed_symbols::AFTER_STRING),
-        Value::symbol(&crate::fixed_symbols::DISPLAY),
-        Value::symbol(&crate::fixed_symbols::LINE_PREFIX),
-        Value::symbol(&crate::fixed_symbols::WRAP_PREFIX),
-    ];
+    let overlay_string_props = expand_with_property_aliases(
+        &[
+            Value::symbol(&crate::fixed_symbols::BEFORE_STRING),
+            Value::symbol(&crate::fixed_symbols::AFTER_STRING),
+            Value::symbol(&crate::fixed_symbols::DISPLAY),
+            Value::symbol(&crate::fixed_symbols::LINE_PREFIX),
+            Value::symbol(&crate::fixed_symbols::WRAP_PREFIX),
+        ],
+        char_property_alias_alist,
+    );
     let overlays_have_category = overlays.may_contain_property(category_property);
     let overlays_have_strings = overlay_string_props
         .iter()
         .any(|&prop| overlays.may_contain_property(prop));
     if !overlays_have_category && !overlays_have_strings {
-        return plists;
+        return walk.plists;
     }
     for overlay in overlays.overlays_in_gnu_lists_order() {
         if overlays_have_category
             && let Some(category) = overlays.overlay_get_named(overlay, category_property)
         {
-            remember_category_symbol(category, obarray, &mut plists, 0);
+            walk.reset_value_walk();
+            walk.remember_category_symbol(category, 0);
         }
         if overlays_have_strings {
             for &prop in &overlay_string_props {
                 if let Some(value) = overlays.overlay_get_named(overlay, prop) {
-                    remember_categories_in_value(value, obarray, &mut plists, 0);
+                    walk.remember_categories_in_root_value(value);
                 }
             }
         }
     }
 
-    plists
+    walk.plists
 }
 
 /// O(1) category-plist capture at a single buffer position (`window_start`),
@@ -1302,9 +1404,65 @@ mod category_capture_tests {
             eval.obarray(),
             Some((CharPos0::ZERO, CharPos0::new(100))),
             None,
+            None,
         );
         assert_eq!(bounded.len(), 1, "only the in-span category is captured");
         assert!(bounded.contains_key(&Value::symbol("near-category").as_bare_symbol_id().unwrap()));
+    }
+
+    #[test]
+    fn category_capture_bounds_shared_nested_vector_dag() {
+        let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+        eval.eval_str(
+            r#"(progn
+              (put 'dag-leaf-cat 'face 'bold)
+              (let ((inner (propertize "X" 'category 'dag-leaf-cat))
+                    (depth 0))
+                (while (< depth 6)
+                  (let ((outer (make-vector 64 0))
+                        (i 0))
+                    (while (< i 64)
+                      (aset outer i inner)
+                      (setq i (1+ i)))
+                    (setq inner outer)
+                    (setq depth (1+ depth))))
+                (insert "ab")
+                (put-text-property 1 2 'display inner)))"#,
+        )
+        .unwrap();
+        let id = eval.buffer_manager().current_buffer().unwrap().id();
+        let buffer = eval.buffer_manager().get(id).unwrap();
+        let captured = capture_layout_category_symbol_plists(buffer, eval.obarray());
+        assert!(
+            captured.contains_key(&Value::symbol("dag-leaf-cat").as_bare_symbol_id().unwrap()),
+            "shared nested DAG must terminate immediately and still capture the reachable leaf category"
+        );
+    }
+
+    #[test]
+    fn category_capture_follows_aliased_display_property_strings() {
+        let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+        eval.eval_str(
+            r#"(progn
+              (put 'aliased-disp-cat 'face 'bold)
+              (setq char-property-alias-alist '((display my-display)))
+              (insert "ab")
+              (put-text-property 1 2 'my-display
+                                 (propertize "A" 'category 'aliased-disp-cat)))"#,
+        )
+        .unwrap();
+        let id = eval.buffer_manager().current_buffer().unwrap().id();
+        let buffer = eval.buffer_manager().get(id).unwrap();
+        let snapshot = LayoutBufferSnapshot::from_buffer_with_obarray(buffer, eval.variables());
+        let prop = snapshot.layout_category_symbol_property(
+            Value::symbol("aliased-disp-cat"),
+            Value::symbol("face"),
+        );
+        assert_eq!(
+            prop.and_then(|v| v.as_bare_symbol_name()),
+            Some("bold"),
+            "category plist inside an aliased display string must be captured by LayoutBufferSnapshot"
+        );
     }
 }
 

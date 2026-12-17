@@ -325,7 +325,7 @@ fn lisp_string_indirect_properties_work_in_overlay_display_and_mode_line() {
     realize_test_gui_frame(&mut eval, frame_id);
     bind_minibuffer_buffer(&mut eval, frame_id);
     eval.eval_str(
-        r#"(progn
+        r##"(progn
           (internal-set-lisp-face-attribute 'default :family
                                             "DejaVu Sans Mono" (selected-frame))
           (setq use-default-font-for-symbols nil)
@@ -335,9 +335,11 @@ fn lisp_string_indirect_properties_work_in_overlay_display_and_mode_line() {
           (set-fontset-font t ?Д '("DejaVu Sans Mono" . "iso10646-1"))
           (set-fontset-font t ?Д '("DejaVu Sans" . "iso8859-5") nil 'append)
           (put 'str-iso5-cat 'charset 'iso-8859-5)
+          (put 'aliased-disp-cat 'charset 'iso-8859-5)
           (put 'ml-iso5-cat 'charset 'iso-8859-5)
+          (put 'ml-face-cat 'face (list :foreground "#ff0000" :inverse-video nil))
           (make-local-variable 'char-property-alias-alist)
-          (setq char-property-alias-alist '((charset my-str-cs)))
+          (setq char-property-alias-alist '((charset my-str-cs) (display my-display)))
           ;; 0: plain buffer 'Д'
           ;; 1: overlay before-string with 'category -> 'str-iso5-cat (promoted)
           ;; 2: plain buffer 'Д' after before-string
@@ -353,8 +355,13 @@ fn lisp_string_indirect_properties_work_in_overlay_display_and_mode_line() {
           ;; 5: display replacement string with explicit (charset nil) shadowing category (unpromoted)
           (insert (propertize "c" 'display
                               (propertize "Д" 'charset nil 'category 'str-iso5-cat)))
+          ;; 6: aliased display property carrying a category-annotated replacement string (promoted)
+          (insert (propertize "d" 'my-display (propertize "Д" 'category 'aliased-disp-cat)))
           (insert "\n")
-          (setq mode-line-format (list "Д" (propertize "Д" 'category 'ml-iso5-cat))))"#,
+          (setq mode-line-format
+                (list "Д"
+                      (propertize "Д" 'category 'ml-iso5-cat)
+                      (propertize "M" 'category 'ml-face-cat))))"##,
     )
     .expect("setup indirect string property buffer");
 
@@ -375,6 +382,19 @@ fn lisp_string_indirect_properties_work_in_overlay_display_and_mode_line() {
                 })
                 .collect::<Vec<_>>()
         };
+    let mode_line_char_fg = |state: &neomacs_display_protocol::glyph_matrix::FrameDisplayState,
+                             target: char| {
+        state
+            .window_matrices
+            .iter()
+            .flat_map(|window| &window.matrix.rows)
+            .filter(|row| {
+                row.role == neomacs_display_protocol::frame_glyphs::GlyphRowRole::ModeLine
+            })
+            .flat_map(|row| &row.glyphs[GlyphArea::Text.index()])
+            .find(|glyph| matches!(glyph.glyph_type, GlyphType::Char { ch } if ch == target))
+            .map(|glyph| state.faces[&glyph.face_id].foreground)
+    };
 
     engine.layout_frame_rust(&mut eval, frame_id);
     let state = engine.last_frame_display_state.as_ref().unwrap();
@@ -390,6 +410,7 @@ fn lisp_string_indirect_properties_work_in_overlay_display_and_mode_line() {
             "DejaVu Sans",      // 3: display string via category
             "DejaVu Sans",      // 4: display string via char-property-alias-alist
             "DejaVu Sans Mono", // 5: display string explicit nil shadowing category
+            "DejaVu Sans",      // 6: aliased display string via category
         ],
         "overlay before-string and display replacement strings must honor category, aliases, and explicit nil"
     );
@@ -401,11 +422,22 @@ fn lisp_string_indirect_properties_work_in_overlay_display_and_mode_line() {
         vec!["DejaVu Sans Mono", "DejaVu Sans"],
         "mode-line string must honor category symbol plist"
     );
+    assert_eq!(
+        mode_line_char_fg(state, 'M'),
+        Some(neomacs_display_protocol::Color::from_pixel(0x00ff_0000)),
+        "mode-line category face plist must apply initial foreground"
+    );
 
-    // Mutating the mode-line category symbol plist followed by a mode-line
-    // update must miss chrome memo via `symbol_property_revision`.
-    eval.eval_str("(progn (put 'ml-iso5-cat 'charset nil) (force-mode-line-update t))")
-        .unwrap();
+    // Mutating the mode-line category symbol plist AND editing a category face
+    // plist cons cell in place (`setcar`) followed by a mode-line update must
+    // miss chrome memo.
+    eval.eval_str(
+        r##"(progn
+          (put 'ml-iso5-cat 'charset nil)
+          (setcar (cdr (get 'ml-face-cat 'face)) "#0000ff")
+          (force-mode-line-update t))"##,
+    )
+    .unwrap();
     engine.layout_frame_rust(&mut eval, frame_id);
     let state = engine.last_frame_display_state.as_ref().unwrap();
     assert_eq!(
@@ -415,5 +447,10 @@ fn lisp_string_indirect_properties_work_in_overlay_display_and_mode_line() {
         ),
         vec!["DejaVu Sans Mono", "DejaVu Sans Mono"],
         "clearing category symbol plist must invalidate mode-line chrome memo"
+    );
+    assert_eq!(
+        mode_line_char_fg(state, 'M'),
+        Some(neomacs_display_protocol::Color::from_pixel(0x0000_00ff)),
+        "in-place setcar mutation inside a mode-line category plist must invalidate chrome memo"
     );
 }
