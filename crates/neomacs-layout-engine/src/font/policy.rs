@@ -7,8 +7,8 @@
 use crate::font::probe::{OtfCapability, OtfScript};
 use neovm_core::emacs_core::font::FrozenFontFamilies;
 use neovm_core::emacs_core::fontset::{
-    FontsetRenderingSpec, StoredFontSpec, StoredOtfFeatures, StoredOtfLangsys, StoredOtfSpec,
-    native_font_name,
+    FontsetRenderingSpec, ScriptRepresentativeChars, StoredFontScript, StoredFontSpec,
+    StoredOtfFeatures, StoredOtfLangsys, StoredOtfSpec, native_font_name,
 };
 use std::borrow::Cow;
 
@@ -17,11 +17,13 @@ use std::borrow::Cow;
 /// back outside it. Keeping these cases distinct prevents a frame-default
 /// family from masquerading as a fontset rule.
 pub(super) enum FontFamilySource<'a> {
+    #[cfg(test)]
     Fontset(Cow<'a, str>),
     Face(&'a str),
 }
 
 impl<'a> FontFamilySource<'a> {
+    #[cfg(test)]
     pub(super) fn for_spec(face_family: &'a str, spec: &StoredFontSpec) -> Self {
         match spec.family {
             Some(family) => Self::Fontset(native_font_name(family)),
@@ -32,6 +34,7 @@ impl<'a> FontFamilySource<'a> {
     /// Read evaluator policy before handing native font work to another thread.
     pub(super) fn capture(self) -> CapturedFontFamilyPolicy {
         match self {
+            #[cfg(test)]
             Self::Fontset(family) => CapturedFontFamilyPolicy::Explicit(family.into_owned()),
             Self::Face("") => CapturedFontFamilyPolicy::Inherited(std::iter::empty().collect()),
             Self::Face(family) => CapturedFontFamilyPolicy::Inherited(
@@ -186,6 +189,7 @@ impl CoverageRequirement {
 pub struct NativeQueryConstraints {
     representative_char: char,
     coverage: CoverageRequirement,
+    any_of_chars: Option<Vec<u32>>,
     languages: Vec<LanguageTag>,
 }
 
@@ -198,6 +202,13 @@ impl NativeQueryConstraints {
         &self.coverage
     }
 
+    /// Vector `script-representative-chars` constraint (`src/ftfont.c:889-899`,
+    /// `:1043-1056`): `None` means unconstrained, `Some(chars)` requires a
+    /// candidate to cover at least one codepoint in `chars`.
+    pub fn any_of_chars(&self) -> Option<&[u32]> {
+        self.any_of_chars.as_deref()
+    }
+
     pub fn languages(&self) -> &[LanguageTag] {
         &self.languages
     }
@@ -207,21 +218,31 @@ impl NativeQueryConstraints {
 pub(super) struct FontPolicySpec<'a> {
     pub(super) registry: Option<Cow<'a, str>>,
     language: Option<Cow<'a, str>>,
+    #[cfg(test)]
     pub(super) weight: Option<neovm_core::face::FontWeight>,
+    #[cfg(test)]
     pub(super) slant: Option<neovm_core::face::FontSlant>,
+    #[cfg(test)]
     pub(super) width: Option<neovm_core::face::FontWidth>,
     /// GNU `:otf`: a candidate must advertise these OpenType features.
     pub(super) otf: Option<&'a StoredOtfSpec>,
+    /// GNU `:script`: representative-char coverage requirement when no legacy
+    /// registry charset already constrains discovery (`src/ftfont.c:785-799`).
+    pub(super) script: Option<&'a StoredFontScript>,
 }
 impl<'a> From<&'a StoredFontSpec> for FontPolicySpec<'a> {
     fn from(spec: &'a StoredFontSpec) -> Self {
         Self {
             registry: spec.registry.map(native_font_name),
             language: spec.lang.map(native_font_name),
+            #[cfg(test)]
             weight: spec.weight,
+            #[cfg(test)]
             slant: spec.slant,
+            #[cfg(test)]
             width: spec.width,
             otf: spec.otf.as_ref(),
+            script: spec.ascii_match.script.as_ref(),
         }
     }
 }
@@ -230,10 +251,14 @@ impl<'a> From<&'a FontsetRenderingSpec> for FontPolicySpec<'a> {
         Self {
             registry: spec.registry.as_deref().map(Cow::Borrowed),
             language: spec.lang.as_deref().map(Cow::Borrowed),
+            #[cfg(test)]
             weight: spec.weight,
+            #[cfg(test)]
             slant: spec.slant,
+            #[cfg(test)]
             width: spec.width,
             otf: spec.otf.as_ref(),
+            script: spec.script.as_ref(),
         }
     }
 }
@@ -612,13 +637,32 @@ impl GnuFontPolicy {
         Self::constraints_for_names(&FontPolicySpec::from(spec), required_char)
     }
 
-    pub(super) fn constraints_for_names(
+    /// Character-independent spec constraints matching GNU `ftfont_spec_pattern`
+    /// (`src/ftfont.c:713-799`, `:889-899`): legacy registry uniquifiers, or
+    /// when no legacy registry charset applies, `:script` / `:otf`
+    /// representative characters (`All` → `coverage`, `Any` → `any_of_chars`).
+    pub(super) fn constraints_for_fontset_spec(
         names: &FontPolicySpec<'_>,
-        required_char: char,
     ) -> NativeQueryConstraints {
         let representative_char = representative_char_for_registry(names.registry.as_deref());
-        let coverage_ranges =
-            query_charset_ranges_for_registry(names.registry.as_deref(), required_char);
+        let mut coverage_ranges = registry_uniquifier_ranges(names.registry.as_deref());
+        let mut any_of_chars = None;
+        if coverage_ranges.is_empty() {
+            match names.script.map(|script| &script.representative) {
+                Some(ScriptRepresentativeChars::All(chars)) if !chars.is_empty() => {
+                    coverage_ranges =
+                        coalesce_ranges(chars.iter().copied().map(|cp| (cp, cp)).collect());
+                }
+                Some(ScriptRepresentativeChars::Any(chars)) => {
+                    any_of_chars = Some(chars.clone());
+                }
+                _ => {
+                    if let Some(otf) = names.otf {
+                        coverage_ranges = otf_representative_ranges(otf, names.registry.as_deref());
+                    }
+                }
+            }
+        }
         let registry_language = names.registry.as_deref().and_then(registry_language);
         let languages = combined_query_langs(registry_language, names.language.as_deref())
             .into_iter()
@@ -631,6 +675,44 @@ impl GnuFontPolicy {
             } else {
                 CoverageRequirement::Ranges(coverage_ranges)
             },
+            any_of_chars,
+            languages,
+        }
+    }
+
+    pub(super) fn constraints_for_names(
+        names: &FontPolicySpec<'_>,
+        required_char: char,
+    ) -> NativeQueryConstraints {
+        let representative_char = representative_char_for_registry(names.registry.as_deref());
+        let mut coverage_ranges =
+            query_charset_ranges_for_registry(names.registry.as_deref(), required_char);
+        let mut any_of_chars = None;
+        if coverage_ranges.is_empty() {
+            match names.script.map(|script| &script.representative) {
+                Some(ScriptRepresentativeChars::All(chars)) if !chars.is_empty() => {
+                    coverage_ranges =
+                        coalesce_ranges(chars.iter().copied().map(|cp| (cp, cp)).collect());
+                }
+                Some(ScriptRepresentativeChars::Any(chars)) => {
+                    any_of_chars = Some(chars.clone());
+                }
+                _ => {}
+            }
+        }
+        let registry_language = names.registry.as_deref().and_then(registry_language);
+        let languages = combined_query_langs(registry_language, names.language.as_deref())
+            .into_iter()
+            .filter_map(LanguageTag::new)
+            .collect();
+        NativeQueryConstraints {
+            representative_char,
+            coverage: if coverage_ranges.is_empty() {
+                CoverageRequirement::Any
+            } else {
+                CoverageRequirement::Ranges(coverage_ranges)
+            },
+            any_of_chars,
             languages,
         }
     }
@@ -847,6 +929,25 @@ fn representative_char_for_registry(registry: Option<&str>) -> char {
 
 pub(crate) fn query_charset_ranges(spec: &StoredFontSpec, ch: char) -> Vec<(u32, u32)> {
     query_charset_ranges_for_registry(spec.registry.map(native_font_name).as_deref(), ch)
+}
+
+fn registry_uniquifier_ranges(registry: Option<&str>) -> Vec<(u32, u32)> {
+    let Some(registry) = registry else {
+        return Vec::new();
+    };
+    if ftfont_registry_uses_unconstrained_charset(registry) {
+        return Vec::new();
+    }
+    let Some(hint) = registry_hint(registry) else {
+        return Vec::new();
+    };
+    coalesce_ranges(
+        hint.uniquifiers
+            .iter()
+            .copied()
+            .map(|cp| (cp, cp))
+            .collect(),
+    )
 }
 
 fn query_charset_ranges_for_registry(registry: Option<&str>, ch: char) -> Vec<(u32, u32)> {

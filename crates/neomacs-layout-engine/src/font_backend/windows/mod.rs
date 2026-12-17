@@ -85,6 +85,10 @@ impl FontBackend for DirectWriteBackend {
             .unwrap_or_default()
     }
 
+    fn charless_discovery(&self) -> super::CharlessDiscovery {
+        super::CharlessDiscovery::NamedFamilies
+    }
+
     fn list_candidates(&self, query: &FontCandidateQuery) -> Vec<FontCandidate> {
         match &query.scope {
             FontCandidateScope::Family(family) => {
@@ -102,7 +106,7 @@ impl FontBackend for DirectWriteBackend {
                 // LOGFONT name is the requested family.
                 (0..dw_family.get_font_count())
                     .filter_map(|index| dw_family.font(index).ok())
-                    .filter(|font| font_supports_required(font, &query.required))
+                    .filter(|font| font_supports_query(font, query))
                     .filter(|font| gdi_face_name_is(font, family.as_str()))
                     .filter_map(font_candidate_from_font)
                     .collect()
@@ -112,7 +116,7 @@ impl FontBackend for DirectWriteBackend {
                 .flat_map(|family| {
                     (0..family.get_font_count()).filter_map(move |index| family.font(index).ok())
                 })
-                .filter(|font| font_supports_required(font, &query.required))
+                .filter(|font| font_supports_query(font, query))
                 .filter_map(font_candidate_from_font)
                 .collect(),
             FontCandidateScope::NativeFallback { .. } => {
@@ -293,14 +297,37 @@ fn face_supports_char(face: &FontFace, ch: char) -> bool {
         .is_ok_and(|glyphs| glyphs.first().copied().unwrap_or(0) != 0)
 }
 
-fn font_supports_required(font: &Font, required: &RequiredFontCoverage) -> bool {
-    let codepoints: Vec<u32> = required.chars().map(u32::from).collect();
-    if codepoints.is_empty() {
+fn font_supports_query(font: &Font, query: &FontCandidateQuery) -> bool {
+    let mut required_codepoints: Vec<u32> = query.required.chars().map(u32::from).collect();
+    for &(first, second) in &query.charset_ranges {
+        let from = first.min(second);
+        let to = first.max(second);
+        required_codepoints.extend(from..=to);
+    }
+    let needs_any = query.any_of_chars.as_deref();
+    if required_codepoints.is_empty() && needs_any.is_none() {
         return true;
     }
-    font.create_font_face()
-        .glyph_indices(&codepoints)
-        .is_ok_and(|glyphs| glyphs.iter().all(|glyph| *glyph != 0))
+    let face = font.create_font_face();
+    if !required_codepoints.is_empty()
+        && !face
+            .glyph_indices(&required_codepoints)
+            .is_ok_and(|glyphs| glyphs.iter().all(|glyph| *glyph != 0))
+    {
+        return false;
+    }
+    if let Some(any_of) = needs_any {
+        if any_of.is_empty() {
+            return false;
+        }
+        if !face
+            .glyph_indices(any_of)
+            .is_ok_and(|glyphs| glyphs.iter().any(|glyph| *glyph != 0))
+        {
+            return false;
+        }
+    }
+    true
 }
 
 fn rebind_file_candidate_to_gdi_face(

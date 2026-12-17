@@ -328,12 +328,17 @@ impl FontsetRegistry {
         {
             let (base_specific, base_fallback) =
                 base_data.rendering_groups_for_char_matching(code, matches);
+            let base_specific_range = base_data.specific_range_bounds(code);
             let (default_specific, default_fallback) = default_data
                 .map(|data| data.rendering_groups_for_char_matching(code, matches))
                 .unwrap_or_default();
+            let default_specific_range =
+                default_data.and_then(|data| data.specific_range_bounds(code));
             return FontsetRenderingGroups {
                 base_specific,
+                base_specific_range,
                 default_specific,
+                default_specific_range,
                 base_fallback,
                 default_fallback,
                 has_separate_default: true,
@@ -342,9 +347,12 @@ impl FontsetRegistry {
         let (base_specific, base_fallback) = default_data
             .map(|data| data.rendering_groups_for_char_matching(code, matches))
             .unwrap_or_default();
+        let base_specific_range = default_data.and_then(|data| data.specific_range_bounds(code));
         FontsetRenderingGroups {
             base_specific,
+            base_specific_range,
             default_specific: Vec::new(),
+            default_specific_range: None,
             base_fallback,
             default_fallback: Vec::new(),
             has_separate_default: false,
@@ -423,6 +431,11 @@ impl FontsetData {
             .unwrap_or_default()
     }
 
+    /// Inclusive `(from, to)` bounds of the character-specific font group covering `code`.
+    fn specific_range_bounds(&self, code: u32) -> Option<(u32, u32)> {
+        self.find_range(code).map(|range| (range.from, range.to))
+    }
+
     /// Raw (definition-order) fallback entries.
     fn raw_fallback_entries(&self) -> SharedFontsetEntries {
         self.fallback.clone().unwrap_or_default()
@@ -438,10 +451,12 @@ impl FontsetData {
     }
 
     /// The entries rendering tries for `code`, in GNU's charset-priority order
-    /// plus `fontset_find_font`'s repertory-first step.
+    /// (with optional `charset` text-property repertory preference when
+    /// `preferred_charset` is `Some`, matching GNU `fontset_find_font`
+    /// `src/fontset.c:573-592`, `:984-1003`).
     fn specific_in_charset_order(&self, code: u32) -> SharedFontsetEntries {
         self.find_range(code)
-            .map(|range| range.entries.in_charset_order().with_repertory_first(code))
+            .map(|range| range.entries.in_charset_order())
             .unwrap_or_default()
     }
 
@@ -458,13 +473,22 @@ impl FontsetData {
         code: u32,
         matches: &dyn Fn(&StoredFontSpec) -> bool,
     ) -> (Vec<FontSpecEntry>, Vec<FontSpecEntry>) {
+        self.rendering_groups_for_char_matching_charset(code, None, matches)
+    }
+
+    fn rendering_groups_for_char_matching_charset(
+        &self,
+        code: u32,
+        preferred_charset: Option<SymId>,
+        matches: &dyn Fn(&StoredFontSpec) -> bool,
+    ) -> (Vec<FontSpecEntry>, Vec<FontSpecEntry>) {
         let specific = self
             .find_range(code)
             .map(|range| {
                 range
                     .entries
                     .in_charset_order_matching(matches)
-                    .with_repertory_first(code)
+                    .with_preferred_charset(preferred_charset)
             })
             .unwrap_or_default();
         let fallback = self
@@ -473,7 +497,7 @@ impl FontsetData {
             .map(|entries| {
                 entries
                     .in_charset_order_matching(matches)
-                    .with_repertory_first(code)
+                    .with_preferred_charset(preferred_charset)
             })
             .unwrap_or_default();
         (
@@ -817,7 +841,13 @@ impl StoredFontSpecExt for StoredFontSpec {
             otf: self.otf.clone(),
             size: self.size,
             definition: None,
-            ascii_match: Default::default(),
+            // Preserve `:script` representative-char constraints for native
+            // candidate discovery (GNU `ftfont_spec_pattern` `src/ftfont.c:785-799`).
+            ascii_match: StoredFontMatchProps {
+                foundry: None,
+                adstyle: None,
+                script: self.ascii_match.script.clone(),
+            },
         }
     }
 
@@ -1246,7 +1276,9 @@ pub fn matching_entries_for_char(ch: char) -> Vec<FontSpecEntry> {
 #[derive(Clone, Debug)]
 pub struct FontsetRenderingGroups<T = FontSpecEntry> {
     pub base_specific: Vec<T>,
+    pub base_specific_range: Option<(u32, u32)>,
     pub default_specific: Vec<T>,
+    pub default_specific_range: Option<(u32, u32)>,
     pub base_fallback: Vec<T>,
     pub default_fallback: Vec<T>,
     pub has_separate_default: bool,
@@ -1256,7 +1288,9 @@ impl<T> Default for FontsetRenderingGroups<T> {
     fn default() -> Self {
         Self {
             base_specific: Vec::new(),
+            base_specific_range: None,
             default_specific: Vec::new(),
+            default_specific_range: None,
             base_fallback: Vec::new(),
             default_fallback: Vec::new(),
             has_separate_default: false,

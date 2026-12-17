@@ -87,6 +87,7 @@ fn registered_coretext_thin_fixture_enumerates_and_opens_with_normal_preference(
         ),
         required: RequiredFontCoverage::Any,
         charset_ranges: Vec::new(),
+        any_of_chars: None,
         languages: Vec::new(),
         requested_weight: 400,
         requested_slant: FontSlant::Normal,
@@ -125,6 +126,7 @@ fn exact_identity_miss_does_not_read_unrelated_font_files() {
         ),
         required: RequiredFontCoverage::Any,
         charset_ranges: Vec::new(),
+        any_of_chars: None,
         languages: Vec::new(),
         requested_weight: 400,
         requested_slant: FontSlant::Normal,
@@ -297,6 +299,7 @@ fn repeated_monospace_and_candidate_queries_enumerate_once_per_generation() {
         scope: FontCandidateScope::Family(family),
         required: RequiredFontCoverage::Any,
         charset_ranges: Vec::new(),
+        any_of_chars: None,
         languages: Vec::new(),
         requested_weight: 400,
         requested_slant: FontSlant::Normal,
@@ -384,6 +387,7 @@ fn catalog_generation_advance_invalidates_monospace_and_candidate_caches() {
         scope: FontCandidateScope::Family(family),
         required: RequiredFontCoverage::Any,
         charset_ranges: Vec::new(),
+        any_of_chars: None,
         languages: Vec::new(),
         requested_weight: 400,
         requested_slant: FontSlant::Normal,
@@ -426,12 +430,14 @@ fn candidate_cache_evicts_lru_characters_while_retaining_any_entries() {
         scope: super::CandidateScopeKey::All,
         required: super::CandidateRequiredKey::Any,
         charset_ranges: Vec::new(),
+        any_of_chars: None,
         languages: Vec::new(),
     };
     let char_key = |ch: char| super::CandidateQueryKey {
         scope: super::CandidateScopeKey::All,
         required: super::CandidateRequiredKey::Character(ch),
         charset_ranges: Vec::new(),
+        any_of_chars: None,
         languages: Vec::new(),
     };
 
@@ -457,6 +463,7 @@ fn candidate_cache_evicts_lru_characters_while_retaining_any_entries() {
         scope: super::CandidateScopeKey::All,
         required: super::CandidateRequiredKey::Any,
         charset_ranges: Vec::new(),
+        any_of_chars: None,
         languages: vec![format!("en-x-{idx}")],
     };
     for idx in 0..super::MAX_ANY_CANDIDATE_CACHE_ENTRIES {
@@ -492,6 +499,7 @@ fn candidates_for_query_uncached_bypasses_candidate_cache() {
         scope: FontCandidateScope::Family(family),
         required: RequiredFontCoverage::Any,
         charset_ranges: Vec::new(),
+        any_of_chars: None,
         languages: Vec::new(),
         requested_weight: 400,
         requested_slant: FontSlant::Normal,

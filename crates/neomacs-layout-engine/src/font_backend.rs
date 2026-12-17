@@ -749,6 +749,10 @@ pub struct FontCandidateQuery {
     pub scope: FontCandidateScope,
     pub required: RequiredFontCoverage,
     pub charset_ranges: Vec<(u32, u32)>,
+    /// GNU vector `script-representative-chars` constraint (`src/ftfont.c:889-899`,
+    /// `:1043-1056`): `None` is unconstrained; `Some(chars)` requires a candidate
+    /// to cover at least one codepoint in `chars` (an empty vec matches nothing).
+    pub any_of_chars: Option<Vec<u32>>,
     pub languages: Vec<String>,
     pub requested_weight: u16,
     pub requested_slant: FontSlant,
@@ -767,11 +771,21 @@ impl FontCandidateQuery {
         if !self.required.chars().all(|ch| supports(u32::from(ch))) {
             return false;
         }
-        self.charset_ranges.iter().all(|&(first, second)| {
+        if !self.charset_ranges.iter().all(|&(first, second)| {
             let from = first.min(second);
             let to = first.max(second);
             (from..=to).all(|codepoint| char::from_u32(codepoint).is_some() && supports(codepoint))
-        })
+        }) {
+            return false;
+        }
+        if let Some(any_of) = self.any_of_chars.as_deref()
+            && !any_of
+                .iter()
+                .any(|&codepoint| char::from_u32(codepoint).is_some() && supports(codepoint))
+        {
+            return false;
+        }
+        true
     }
 
     /// Whether a catalog's supported-language list satisfies this query.
@@ -880,6 +894,22 @@ impl FontCandidateScope {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FontCandidate {
     pub matched: PlatformFontCandidate,
+}
+
+/// How far a [`FontBackend`] supports GNU `fontset_find_font`'s Phase 1
+/// charless (`RequiredFontCoverage::Any`) discovery (`src/fontset.c:660`).
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum CharlessDiscovery {
+    /// Backend `list_candidates` requires a concrete target character (used by
+    /// synthetic test mocks that match only `RequiredFontCoverage::Character`).
+    #[default]
+    CharacterRequired,
+    /// Named-family discovery works charlessly, while `NativeFallback` requires
+    /// a target character (macOS CoreText, Windows DirectWrite).
+    NamedFamilies,
+    /// Both named-family and unconstrained (`NativeFallback`) discovery work
+    /// charlessly (Linux Fontconfig, matching GNU `ftfont.c`).
+    Full,
 }
 
 /// A driver-selected entity must not pass through the list operation's
@@ -1006,6 +1036,12 @@ pub trait FontBackend: Send {
             .collect()
     }
 
+    /// How far this backend supports GNU `fontset_find_font`'s Phase 1 charless
+    /// (`RequiredFontCoverage::Any`) lookup (`src/fontset.c:660`).
+    fn charless_discovery(&self) -> CharlessDiscovery {
+        CharlessDiscovery::CharacterRequired
+    }
+
     /// Check whether an already-opened font covers `ch`, matching GNU
     /// `font_has_char` (`src/font.c:3043-3072`, `src/ftfont.c:1555-1582`,
     /// `src/macfont.m:2849-2875`).
@@ -1014,16 +1050,28 @@ pub trait FontBackend: Send {
     /// (cached per backend instance and cleared on catalog generation bumps) so
     /// unseen characters never re-enumerate the entire system font catalog.
     fn opened_font_has_char(&self, matched: &PlatformFontMatch, ch: char) -> bool {
-        let query = FontCandidateQuery {
+        let mut query = FontCandidateQuery {
             scope: FontCandidateScope::All,
             required: RequiredFontCoverage::Character(ch),
             charset_ranges: Vec::new(),
+            any_of_chars: None,
             languages: Vec::new(),
             requested_weight: matched.weight().unwrap_or(400),
             requested_slant: matched.slant(),
             requested_width: FontWidth::Normal,
             direction: TextDirection::for_char(ch),
         };
+        if let Some(family) = FontFamilyName::new(matched.family()) {
+            query.scope = FontCandidateScope::Family(family);
+            if self
+                .list_candidates_for_identity(&query, &matched.identity)
+                .iter()
+                .any(|candidate| candidate.matched.identity == matched.identity)
+            {
+                return true;
+            }
+            query.scope = FontCandidateScope::All;
+        }
         self.list_candidates_for_identity(&query, &matched.identity)
             .iter()
             .any(|candidate| candidate.matched.identity == matched.identity)

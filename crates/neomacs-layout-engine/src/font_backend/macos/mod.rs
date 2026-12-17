@@ -87,6 +87,7 @@ pub(super) struct CandidateQueryKey {
     pub(super) scope: CandidateScopeKey,
     pub(super) required: CandidateRequiredKey,
     pub(super) charset_ranges: Vec<(u32, u32)>,
+    pub(super) any_of_chars: Option<Vec<u32>>,
     pub(super) languages: Vec<String>,
 }
 
@@ -98,6 +99,7 @@ impl CandidateQueryKey {
             scope,
             required,
             charset_ranges,
+            any_of_chars,
             languages,
             requested_weight: _,
             requested_slant: _,
@@ -125,6 +127,7 @@ impl CandidateQueryKey {
                 }
             },
             charset_ranges: charset_ranges.clone(),
+            any_of_chars: any_of_chars.clone(),
             languages: languages.clone(),
         }
     }
@@ -262,9 +265,14 @@ impl FontBackend for CoreTextBackend {
         value
     }
 
+    fn charless_discovery(&self) -> super::CharlessDiscovery {
+        super::CharlessDiscovery::NamedFamilies
+    }
+
     fn list_candidates(&self, query: &FontCandidateQuery) -> Vec<FontCandidate> {
         if let FontCandidateScope::Family(family) = &query.scope
             && query.charset_ranges.is_empty()
+            && query.any_of_chars.is_none()
             && let Some(ch) = query.required.single_char()
         {
             return self
@@ -296,6 +304,7 @@ impl FontBackend for CoreTextBackend {
                 scope: FontCandidateScope::All,
                 required: super::RequiredFontCoverage::Character(ch),
                 charset_ranges: Vec::new(),
+                any_of_chars: None,
                 languages: Vec::new(),
                 requested_weight: matched.weight().unwrap_or(400),
                 requested_slant: matched.slant(),
@@ -418,6 +427,7 @@ impl CoreTextBackend {
             scope: CandidateScopeKey::Family(family.as_str().to_owned()),
             required: CandidateRequiredKey::Any,
             charset_ranges: Vec::new(),
+            any_of_chars: None,
             languages: languages.to_vec(),
         };
         let mut candidates = Vec::new();
