@@ -3136,6 +3136,7 @@ impl DisplayHost for PrimaryWindowDisplayHost {
                     )
                     .with_foundry(requested_foundry)
                     .with_fontset_name(query.fontset.as_deref())
+                    .with_preferred_charset(query.preferred_charset)
                     .with_slant(requested_slant)
                     .with_width(requested_width),
                 )

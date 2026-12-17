@@ -320,17 +320,33 @@ impl FontsetRegistry {
         ch: char,
         matches: &dyn Fn(&StoredFontSpec) -> bool,
     ) -> FontsetRenderingGroups {
+        self.rendering_groups_for_fontset_char_matching_charset(fontset, ch, None, matches)
+    }
+
+    fn rendering_groups_for_fontset_char_matching_charset(
+        &self,
+        fontset: Option<&str>,
+        ch: char,
+        preferred_charset: Option<SymId>,
+        matches: &dyn Fn(&StoredFontSpec) -> bool,
+    ) -> FontsetRenderingGroups {
         let code = ch as u32;
         let default_name = fontset_name_spelling(DEFAULT_FONTSET_NAME);
         let default_data = self.fontsets.get(&default_name);
         if let Some(base_name) = self.resolve_rendering_base(fontset)
             && let Some(base_data) = self.fontsets.get(&base_name)
         {
-            let (base_specific, base_fallback) =
-                base_data.rendering_groups_for_char_matching(code, matches);
+            let (base_specific, base_fallback) = base_data
+                .rendering_groups_for_char_matching_charset(code, preferred_charset, matches);
             let base_specific_range = base_data.specific_range_bounds(code);
             let (default_specific, default_fallback) = default_data
-                .map(|data| data.rendering_groups_for_char_matching(code, matches))
+                .map(|data| {
+                    data.rendering_groups_for_char_matching_charset(
+                        code,
+                        preferred_charset,
+                        matches,
+                    )
+                })
                 .unwrap_or_default();
             let default_specific_range =
                 default_data.and_then(|data| data.specific_range_bounds(code));
@@ -345,7 +361,9 @@ impl FontsetRegistry {
             };
         }
         let (base_specific, base_fallback) = default_data
-            .map(|data| data.rendering_groups_for_char_matching(code, matches))
+            .map(|data| {
+                data.rendering_groups_for_char_matching_charset(code, preferred_charset, matches)
+            })
             .unwrap_or_default();
         let base_specific_range = default_data.and_then(|data| data.specific_range_bounds(code));
         FontsetRenderingGroups {
@@ -468,6 +486,7 @@ impl FontsetData {
             .unwrap_or_default()
     }
 
+    #[cfg(test)]
     fn rendering_groups_for_char_matching(
         &self,
         code: u32,
@@ -1318,10 +1337,58 @@ pub fn rendering_groups_for_fontset_char_matching(
     ch: char,
     matches: &dyn Fn(&StoredFontSpec) -> bool,
 ) -> FontsetRenderingGroups {
+    rendering_groups_for_fontset_char_matching_charset(fontset, ch, None, matches)
+}
+
+/// Same four-stage groups as [`rendering_groups_for_fontset_char_matching`],
+/// plus GNU `fontset_find_font`'s optional `charset` text-property repertory
+/// promotion (`src/fontset.c:573-592`, `:984-1003`, `:1050-1065`).
+pub fn rendering_groups_for_fontset_char_matching_charset(
+    fontset: Option<&str>,
+    ch: char,
+    preferred_charset: Option<SymId>,
+    matches: &dyn Fn(&StoredFontSpec) -> bool,
+) -> FontsetRenderingGroups {
     registry()
         .read()
-        .map(|slot| slot.rendering_groups_for_fontset_char_matching(fontset, ch, matches))
+        .map(|slot| {
+            slot.rendering_groups_for_fontset_char_matching_charset(
+                fontset,
+                ch,
+                preferred_charset,
+                matches,
+            )
+        })
         .unwrap_or_default()
+}
+
+/// Resolve an explicit `charset` text/overlay property value to a preferred
+/// fontset repertory charset, remapping through `font-encoding-charset-alist`
+/// exactly like GNU `face_for_char` / `font_for_char`
+/// (`src/fontset.c:991-1003`, `:1058-1070`).
+pub fn preferred_charset_from_property(
+    eval: &neovm_eval::emacs_core::eval::Context,
+    prop: Value,
+) -> Option<SymId> {
+    let mut charset = prop.as_bare_symbol_id()?;
+    if !charset_exists(resolve_sym(charset)) {
+        return None;
+    }
+    let alist = eval.visible_variable_value_or_nil("font-encoding-charset-alist");
+    let mut cursor = alist;
+    while cursor.is_cons() {
+        let entry = cursor.cons_car();
+        if entry.is_cons()
+            && entry.cons_car().as_bare_symbol_id() == Some(charset)
+            && let Some(mapped) = entry.cons_cdr().as_bare_symbol_id()
+            && charset_exists(resolve_sym(mapped))
+        {
+            charset = mapped;
+            break;
+        }
+        cursor = cursor.cons_cdr();
+    }
+    Some(charset)
 }
 
 /// Whether `fontset`'s chains for `ch` contain a penalized entry whose order

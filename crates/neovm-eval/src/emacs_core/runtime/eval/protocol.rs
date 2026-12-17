@@ -309,6 +309,9 @@ pub struct CharFontQuery {
     pub realized_face_epoch: Option<u64>,
     /// The sealed face uses FRAME_FONT (`realize_default_face`).
     pub frame_font: bool,
+    /// Optional explicit `charset` text/overlay property remapped via
+    /// `font-encoding-charset-alist` (GNU `src/fontset.c:984-1003, 1050-1065`).
+    pub preferred_charset: Option<neovm_value::intern::SymId>,
 }
 
 impl CharFontQuery {
@@ -329,6 +332,7 @@ impl CharFontQuery {
             realized_face_id: request.realized_face_id,
             realized_face_epoch: request.realized_face_epoch,
             frame_font: request.frame_font,
+            preferred_charset: request.preferred_charset,
         }
     }
 }
@@ -468,6 +472,9 @@ pub struct FontResolveRequest {
     /// The sealed face's font is FRAME_FONT (`realize_default_face`), so its
     /// opened size is final.
     pub frame_font: bool,
+    /// Optional explicit `charset` text/overlay property remapped via
+    /// `font-encoding-charset-alist` (GNU `src/fontset.c:984-1003, 1050-1065`).
+    pub preferred_charset: Option<neovm_value::intern::SymId>,
 }
 
 pub trait DisplayHost {

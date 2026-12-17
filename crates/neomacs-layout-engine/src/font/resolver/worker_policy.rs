@@ -254,6 +254,7 @@ impl FrozenCharacterPolicies {
             let key = CharCacheKey {
                 fontset,
                 fontset_name: fontset_name.map(str::to_owned),
+                preferred_charset: None,
                 family: family.to_owned(),
                 foundry: foundry.map(str::to_owned),
                 ch,

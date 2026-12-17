@@ -297,8 +297,11 @@ fn face_supports_char(face: &FontFace, ch: char) -> bool {
         .is_ok_and(|glyphs| glyphs.first().copied().unwrap_or(0) != 0)
 }
 
-fn font_supports_query(font: &Font, query: &FontCandidateQuery) -> bool {
-    let mut required_codepoints: Vec<u32> = query.required.chars().map(u32::from).collect();
+/// Enforce spec-level `charset_ranges` and `any_of_chars` constraints without
+/// re-checking `query.required` (used by `NativeFallback`, where DirectWrite
+/// `MapCharacters` may map only a prefix of `query.required`).
+fn font_supports_spec_constraints(font: &Font, query: &FontCandidateQuery) -> bool {
+    let mut required_codepoints: Vec<u32> = Vec::new();
     for &(first, second) in &query.charset_ranges {
         let from = first.min(second);
         let to = first.max(second);
@@ -328,6 +331,20 @@ fn font_supports_query(font: &Font, query: &FontCandidateQuery) -> bool {
         }
     }
     true
+}
+
+fn font_supports_query(font: &Font, query: &FontCandidateQuery) -> bool {
+    let required_chars: Vec<u32> = query.required.chars().map(u32::from).collect();
+    if !required_chars.is_empty() {
+        let face = font.create_font_face();
+        if !face
+            .glyph_indices(&required_chars)
+            .is_ok_and(|glyphs| glyphs.iter().all(|glyph| *glyph != 0))
+        {
+            return false;
+        }
+    }
+    font_supports_spec_constraints(font, query)
 }
 
 fn rebind_file_candidate_to_gdi_face(
@@ -451,6 +468,7 @@ fn native_fallback_candidate(query: &FontCandidateQuery) -> Option<FontCandidate
             to_directwrite_stretch(query.requested_width),
         )
         .mapped_font
+        .filter(|font| font_supports_spec_constraints(font, query))
         .and_then(font_candidate_from_font)
 }
 

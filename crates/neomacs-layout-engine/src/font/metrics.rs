@@ -676,6 +676,7 @@ fn normalize_shaped_advances(
 struct MetricsCacheKey {
     fontset: crate::font::fallback_order::FaceFontsetId,
     fontset_name: Option<String>,
+    preferred_charset: Option<neovm_core::emacs_core::intern::SymId>,
     family: String,
     foundry: Option<String>,
     weight: u16,
@@ -939,6 +940,7 @@ impl MetricsCacheKey {
         Self {
             fontset: crate::font::fallback_order::FaceFontsetId::default(),
             fontset_name: None,
+            preferred_charset: None,
             family: family.to_string(),
             foundry: None,
             weight,
@@ -983,6 +985,7 @@ impl MetricsCacheKey {
             && self.fontset_generation == fontset_generation
             && self.fontset == crate::font::fallback_order::FaceFontsetId::default()
             && self.fontset_name.is_none()
+            && self.preferred_charset.is_none()
             && self.foundry.as_deref() == foundry
             && self.family == selection.family
     }
@@ -1152,6 +1155,9 @@ pub struct RealizedFaceFontSelection<'a> {
     /// Realized fontset. `new` uses the implicit face so callers that are
     /// not measuring a frame face keep one shared order.
     fontset: crate::font::fallback_order::FaceFontsetId,
+    /// Optional explicit `charset` text/overlay property remapped through
+    /// `font-encoding-charset-alist` (GNU `src/fontset.c:984-1003, 1050-1065`).
+    preferred_charset: Option<neovm_core::emacs_core::intern::SymId>,
 }
 
 impl<'a> RealizedFaceFontSelection<'a> {
@@ -1170,6 +1176,7 @@ impl<'a> RealizedFaceFontSelection<'a> {
             width: FontWidth::Normal,
             size: FacePx::Requested(RequestedPx::new(font_size)),
             fontset: crate::font::fallback_order::FaceFontsetId::default(),
+            preferred_charset: None,
         }
     }
 
@@ -1244,6 +1251,16 @@ impl<'a> RealizedFaceFontSelection<'a> {
             face,
             face_epoch,
         };
+        self
+    }
+
+    /// Optional explicit `charset` text/overlay property (already remapped via
+    /// `font-encoding-charset-alist`) matching GNU `src/fontset.c:984-1003`.
+    pub fn with_preferred_charset(
+        mut self,
+        preferred_charset: Option<neovm_core::emacs_core::intern::SymId>,
+    ) -> Self {
+        self.preferred_charset = preferred_charset;
         self
     }
 
@@ -2865,6 +2882,7 @@ impl FontMetricsService {
             .with_face_style(selection.foundry, selection.slant, selection.width);
         key.fontset = selection.fontset;
         key.fontset_name = selection.fontset_name.map(str::to_owned);
+        key.preferred_charset = selection.preferred_charset;
         key
     }
 
@@ -4238,6 +4256,7 @@ impl FontMetricsService {
             width,
             size: FacePx::OpenedFrameFont(open_px),
             fontset: crate::font::fallback_order::FaceFontsetId::default(),
+            preferred_charset: None,
         };
         if let Some(idx) = self.face_metrics_mru.iter().position(|slot| {
             slot.key
@@ -5714,7 +5733,7 @@ impl FontMetricsService {
             };
         }
 
-        let resolution = self.font_resolver.resolve_character(
+        let resolution = self.font_resolver.resolve_character_with_charset(
             selection.family,
             selection.foundry,
             selection.fontset_name,
@@ -5724,6 +5743,7 @@ impl FontMetricsService {
             selection.width,
             self.selection_size(selection.font_size()),
             selection.fontset,
+            selection.preferred_charset,
         );
         if let Some(matched) = resolution.font {
             let resolved_family = self.resolve_family(matched.family(), matched.file_path());
@@ -6580,6 +6600,7 @@ impl FontMetricsService {
             width,
             size: FacePx::Requested(RequestedPx::new(font_size)),
             fontset: crate::font::fallback_order::FaceFontsetId::default(),
+            preferred_charset: None,
         };
         if let Some(idx) = self.face_metrics_mru.iter().position(|slot| {
             slot.key
@@ -6664,6 +6685,7 @@ impl FontMetricsService {
             width: selection.width,
             size: selection.face_px(),
             fontset: crate::font::fallback_order::FaceFontsetId::default(),
+            preferred_charset: None,
         };
         // Fast path: check `face_metrics_mru` first to avoid allocating a
         // `MetricsCacheKey` String on steady-state frames.

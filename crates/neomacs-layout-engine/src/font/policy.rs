@@ -230,6 +230,23 @@ pub(super) struct FontPolicySpec<'a> {
     /// registry charset already constrains discovery (`src/ftfont.c:785-799`).
     pub(super) script: Option<&'a StoredFontScript>,
 }
+impl<'a> FontPolicySpec<'a> {
+    pub(super) fn from_registry(registry: &'a str) -> Self {
+        Self {
+            registry: Some(Cow::Borrowed(registry)),
+            language: None,
+            #[cfg(test)]
+            weight: None,
+            #[cfg(test)]
+            slant: None,
+            #[cfg(test)]
+            width: None,
+            otf: None,
+            script: None,
+        }
+    }
+}
+
 impl<'a> From<&'a StoredFontSpec> for FontPolicySpec<'a> {
     fn from(spec: &'a StoredFontSpec) -> Self {
         Self {

@@ -809,6 +809,7 @@ pub struct CharFontRequestWire {
     realized_face_id: Option<u32>,
     realized_face_epoch: Option<u64>,
     frame_font: bool,
+    preferred_charset: Option<String>,
     rescale_rules: super::data::font_rescale::FontRescaleRules,
 }
 
@@ -841,6 +842,9 @@ impl CharFontRequestWire {
             realized_face_id: query.realized_face_id,
             realized_face_epoch: query.realized_face_epoch,
             frame_font: query.frame_font,
+            preferred_charset: query
+                .preferred_charset
+                .map(|sym| neovm_value::intern::resolve_sym(sym).to_owned()),
             rescale_rules: (*query.rescale_rules).clone(),
         }
     }
@@ -886,6 +890,10 @@ impl CharFontRequestWire {
                 realized_face_id: self.realized_face_id,
                 realized_face_epoch: self.realized_face_epoch,
                 frame_font: self.frame_font,
+                preferred_charset: self
+                    .preferred_charset
+                    .as_deref()
+                    .map(neovm_value::intern::intern),
                 rescale_rules: std::sync::Arc::new(self.rescale_rules),
             },
         ))

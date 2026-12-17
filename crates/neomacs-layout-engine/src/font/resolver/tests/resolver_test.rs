@@ -4216,6 +4216,101 @@ fn realized_fontset_failed_phase1_finalize_marks_unavailable() {
 }
 
 #[test]
+fn resolve_face_policy_prefers_iso8859_1_over_icon_font_when_family_missing() {
+    struct IconAndTextBackend;
+
+    impl FontBackend for IconAndTextBackend {
+        fn kind(&self) -> FontBackendKind {
+            FontBackendKind::Fontconfig
+        }
+        fn list_families(&self) -> Vec<FontFamilyName> {
+            vec![
+                FontFamilyName::new("FileIcons").expect("family"),
+                FontFamilyName::new("LatinText").expect("family"),
+                FontFamilyName::new("AsciiOnly").expect("family"),
+            ]
+        }
+        fn resolve_family(&self, family: &str) -> String {
+            family.to_owned()
+        }
+        fn family_prefers_monospace(&self, _family: &str) -> bool {
+            false
+        }
+        fn list_candidates(&self, query: &FontCandidateQuery) -> Vec<FontCandidate> {
+            let mut icon = candidate("FileIcons", 400, FontSlant::Normal, 0);
+            icon.matched.metadata.foundry = Some("PfEd".into());
+            let mut latin = candidate("LatinText", 400, FontSlant::Normal, 0);
+            latin.matched.metadata.foundry = Some("PfEd".into());
+            let mut ascii_only = candidate("AsciiOnly", 400, FontSlant::Normal, 0);
+            ascii_only.matched.metadata.foundry = Some("PfEd".into());
+
+            let requires_latin1 = [0x00A0, 0x00A1, 0x00B4, 0x00BC, 0x00D0]
+                .into_iter()
+                .all(|cp| {
+                    query
+                        .charset_ranges
+                        .iter()
+                        .any(|&(from, to)| from <= cp && cp <= to)
+                });
+            match &query.scope {
+                FontCandidateScope::All => {
+                    if requires_latin1 {
+                        vec![latin]
+                    } else {
+                        vec![icon, latin, ascii_only]
+                    }
+                }
+                FontCandidateScope::Family(f) if f.as_str() == "AsciiOnly" => {
+                    if requires_latin1 {
+                        Vec::new()
+                    } else {
+                        vec![ascii_only]
+                    }
+                }
+                _ => Vec::new(),
+            }
+        }
+        fn advance_catalog_generation(&mut self) {}
+        fn poll_catalog_change(&mut self) -> crate::font::catalog::FontCatalogChange {
+            crate::font::catalog::FontCatalogChange::Unchanged
+        }
+    }
+
+    let resolver = FontResolver::new(Box::new(IconAndTextBackend));
+    // Unavailable family with foundry PfEd must try iso8859-1 first (GNU
+    // src/font.c:3230-3236), skipping FileIcons and picking LatinText.
+    let selected = resolver
+        .resolve_face_font(
+            "UnavailableFamily",
+            Some("PfEd"),
+            400,
+            FontSlant::Normal,
+            FontWidth::Normal,
+            selection_size(),
+        )
+        .expect("LatinText fallback");
+    assert_eq!(
+        selected.family(),
+        "LatinText",
+        "ASCII face fallback must try DEFAULT_ENCODING (iso8859-1) before unconstrained listing"
+    );
+
+    // Explicitly requested ASCII-only family still wins via the ascii-0 pass
+    // before relaxing the family to nil.
+    let explicit_ascii = resolver
+        .resolve_face_font(
+            "AsciiOnly",
+            Some("PfEd"),
+            400,
+            FontSlant::Normal,
+            FontWidth::Normal,
+            selection_size(),
+        )
+        .expect("AsciiOnly explicit family");
+    assert_eq!(explicit_ascii.family(), "AsciiOnly");
+}
+
+#[test]
 fn realized_fontset_disjoint_ranges_keep_independent_opened_fonts() {
     struct DisjointRangeBackend;
 
@@ -4322,4 +4417,133 @@ fn realized_fontset_disjoint_ranges_keep_independent_opened_fonts() {
         Some("/fonts/BetterForCyr.ttf"),
         "disjoint fontset ranges must not share realized opened-font state"
     );
+}
+
+#[test]
+fn resolve_character_with_preferred_charset_promotes_matching_repertory_and_caches_separately() {
+    struct CharsetPropBackend;
+
+    impl FontBackend for CharsetPropBackend {
+        fn kind(&self) -> FontBackendKind {
+            FontBackendKind::Fontconfig
+        }
+        fn charless_discovery(&self) -> crate::font_backend::CharlessDiscovery {
+            crate::font_backend::CharlessDiscovery::NamedFamilies
+        }
+        fn list_families(&self) -> Vec<FontFamilyName> {
+            vec![
+                FontFamilyName::new("FaceMono").expect("family"),
+                FontFamilyName::new("IsoSans").expect("family"),
+            ]
+        }
+        fn resolve_family(&self, family: &str) -> String {
+            family.to_owned()
+        }
+        fn family_prefers_monospace(&self, family: &str) -> bool {
+            family == "FaceMono"
+        }
+        fn list_candidates(&self, query: &FontCandidateQuery) -> Vec<FontCandidate> {
+            let make = |family: &str, path: &str| {
+                let mut c = candidate(family, 400, FontSlant::Normal, 0);
+                c.matched.identity = ResolvedFontIdentity::from_file(path, 0, None);
+                c.matched.locator =
+                    PlatformFontCandidateLocator::File(FontFileAsset::new(path, 0).expect("path"));
+                c
+            };
+            match &query.scope {
+                FontCandidateScope::Family(f) if f.as_str() == "FaceMono" => {
+                    vec![make("FaceMono", "/fonts/FaceMono.ttf")]
+                }
+                FontCandidateScope::Family(f) if f.as_str() == "IsoSans" => {
+                    vec![make("IsoSans", "/fonts/IsoSans.ttf")]
+                }
+                _ => Vec::new(),
+            }
+        }
+        fn opened_font_has_char(&self, matched: &PlatformFontMatch, ch: char) -> bool {
+            matches!(
+                (matched.file_path(), ch),
+                (Some("/fonts/FaceMono.ttf"), 'é' | 'a') | (Some("/fonts/IsoSans.ttf"), 'é' | 'a')
+            )
+        }
+        fn advance_catalog_generation(&mut self) {}
+        fn poll_catalog_change(&mut self) -> crate::font::catalog::FontCatalogChange {
+            crate::font::catalog::FontCatalogChange::Unchanged
+        }
+    }
+
+    // Bind `font-encoding-alist` so `iso8859-1` receives repertory `iso-8859-1`,
+    // matching GNU's `fontset.el` setup.
+    let _eval = hold_fontset(
+        r#"(let ((font-encoding-alist
+                  '(("iso8859-1" . iso-8859-1)
+                    ("iso10646-1" . unicode-bmp))))
+             (set-fontset-font t ?é (font-spec :registry "iso10646-1"))
+             (set-fontset-font t ?é
+                               (font-spec :family "IsoSans" :registry "iso8859-1")
+                               nil 'append))"#,
+    );
+    let resolver = FontResolver::new(Box::new(CharsetPropBackend));
+    let face_id = crate::font::fallback_order::FaceFontsetId {
+        frame: 87,
+        face: 1,
+        face_epoch: 1,
+    };
+
+    // Without an explicit `charset` property, the ASCII face family (`FaceMono`)
+    // wins via the first `(iso10646-1)` entry.
+    let plain = resolver
+        .resolve_character_with_charset(
+            "FaceMono",
+            None,
+            None,
+            'é',
+            400,
+            FontSlant::Normal,
+            FontWidth::Normal,
+            selection_size(),
+            face_id,
+            None,
+        )
+        .font
+        .expect("plain font");
+    assert_eq!(plain.family(), "FaceMono");
+
+    // With explicit `charset` property `iso-8859-1`, the second entry
+    // `("IsoSans" . "iso8859-1")` must be promoted and cached independently
+    // from the plain `None` answer.
+    let promoted = resolver
+        .resolve_character_with_charset(
+            "FaceMono",
+            None,
+            None,
+            'é',
+            400,
+            FontSlant::Normal,
+            FontWidth::Normal,
+            selection_size(),
+            face_id,
+            Some(intern("iso-8859-1")),
+        )
+        .font
+        .expect("promoted font");
+    assert_eq!(promoted.family(), "IsoSans");
+
+    // Re-querying plain `None` must still return `FaceMono` (no cache poisoning).
+    let plain_again = resolver
+        .resolve_character_with_charset(
+            "FaceMono",
+            None,
+            None,
+            'é',
+            400,
+            FontSlant::Normal,
+            FontWidth::Normal,
+            selection_size(),
+            face_id,
+            None,
+        )
+        .font
+        .expect("plain font again");
+    assert_eq!(plain_again.family(), "FaceMono");
 }
