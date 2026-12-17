@@ -20,7 +20,7 @@
 //! this exact 4-stage walk and realized-fontset state machine.
 
 use super::fallback_order::{
-    FaceFontsetId, FallbackAnswerStamp, FallbackOrderKey, order_fallback_group,
+    FaceFontsetId, FallbackAnswerStamp, FallbackEntryKey, FallbackOrderKey, order_fallback_group,
     promote_fallback_with_font,
 };
 use super::policy::{CapturedFontFamilyPolicy, FontPolicySpec, GnuFontPolicy};
@@ -304,10 +304,12 @@ impl FontsetStageEntry {
         }
     }
 
-    fn as_promotion_entry(&self) -> FontSpecEntry {
+    fn as_fallback_entry_key(&self) -> FallbackEntryKey {
         match self {
-            Self::ExplicitNone => FontSpecEntry::ExplicitNone,
-            Self::Font(font) => font.promotion_entry.clone(),
+            Self::ExplicitNone => FallbackEntryKey::new(FontSpecEntry::ExplicitNone, None),
+            Self::Font(font) => {
+                FallbackEntryKey::new(font.promotion_entry.clone(), font.repertory_charset)
+            }
         }
     }
 }
@@ -429,10 +431,8 @@ fn rendering_spec_from_stored(spec: &StoredFontSpec) -> FontsetRenderingSpec {
     }
 }
 
-/// Apply `order_fallback_group` while keeping each stage entry's pre-resolved
-/// [`FontsetRenderingSpec`] paired with its [`FontSpecEntry`] promotion key
-/// (retaining repertory-distinct entries on the same side of any `ExplicitNone`
-/// sentinel so deduplicating stripped keys never drops a matching repertory),
+/// Apply `order_fallback_group` using `(FontSpecEntry, repertory_charset)`
+/// keys so repertory-distinct entries preserve their exact stored positions,
 /// then apply explicit `preferred_charset` repertory promotion AFTER restoring
 /// stored fallback order (matching GNU `src/fontset.c:573-616` without mutating
 /// stored fallback promotion state).
@@ -441,61 +441,22 @@ fn order_stage_fallback_entries(
     entries: Vec<FontsetStageEntry>,
     preferred_charset: Option<SymId>,
 ) -> Vec<FontsetStageEntry> {
-    let base: Vec<FontSpecEntry> = entries
+    let base: Vec<FallbackEntryKey> = entries
         .iter()
-        .map(FontsetStageEntry::as_promotion_entry)
+        .map(FontsetStageEntry::as_fallback_entry_key)
         .collect();
     let ordered_keys = order_fallback_group(order_key, base);
-    let first_explicit_none = entries
-        .iter()
-        .position(|entry| matches!(entry, FontsetStageEntry::ExplicitNone))
-        .unwrap_or(entries.len());
     let mut pool: Vec<Option<FontsetStageEntry>> = entries.into_iter().map(Some).collect();
-    let mut ordered = Vec::with_capacity(pool.len());
-    for wanted in ordered_keys {
-        let Some(first_idx) = pool.iter().position(|slot| {
-            slot.as_ref()
-                .is_some_and(|candidate| candidate.as_promotion_entry() == wanted)
-        }) else {
-            continue;
-        };
-        let first_before_none = first_idx < first_explicit_none;
-        let Some(first_entry) = pool[first_idx].take() else {
-            continue;
-        };
-        let mut seen_repertories: Vec<Option<SymId>> = match &first_entry {
-            FontsetStageEntry::Font(font) => vec![font.repertory_charset],
-            FontsetStageEntry::ExplicitNone => Vec::new(),
-        };
-        ordered.push(first_entry);
-        if matches!(wanted, FontSpecEntry::ExplicitNone) {
-            continue;
-        }
-        // Retain additional entries with the same stripped rendering key on the
-        // same side of `ExplicitNone` whenever they carry a distinct repertory
-        // charset so `preferred_charset` matching below still sees them.
-        for (idx, slot) in pool.iter_mut().enumerate().skip(first_idx + 1) {
-            if (idx < first_explicit_none) != first_before_none {
-                continue;
-            }
-            let distinct_repertory = match slot.as_ref() {
-                Some(FontsetStageEntry::Font(font))
-                    if font.promotion_entry == wanted
-                        && font.repertory_charset.is_some()
-                        && !seen_repertories.contains(&font.repertory_charset) =>
-                {
-                    Some(font.repertory_charset)
-                }
-                _ => None,
-            };
-            if let Some(rep) = distinct_repertory {
-                seen_repertories.push(rep);
-                if let Some(entry) = slot.take() {
-                    ordered.push(entry);
-                }
-            }
-        }
-    }
+    let mut ordered: Vec<FontsetStageEntry> = ordered_keys
+        .into_iter()
+        .filter_map(|wanted| {
+            let index = pool.iter().position(|slot| {
+                slot.as_ref()
+                    .is_some_and(|candidate| candidate.as_fallback_entry_key() == wanted)
+            })?;
+            pool[index].take()
+        })
+        .collect();
     if let Some(target) = preferred_charset
         && let Some(index) = ordered
             .iter()
@@ -627,8 +588,9 @@ impl FontResolver {
                         let FontsetStageFont {
                             promotion_entry,
                             spec,
-                            ..
+                            repertory_charset,
                         } = *stage_font;
+                        let winner_key = FallbackEntryKey::new(promotion_entry, repertory_charset);
                         if let Some((font, open_layout_px)) = self.resolve_realized_font_def(
                             realized_key,
                             RealizedFontGroupScope::BaseFallback,
@@ -642,7 +604,7 @@ impl FontResolver {
                         ) {
                             let generation = promote_fallback_with_font(
                                 base_order_key,
-                                &promotion_entry,
+                                &winner_key,
                                 Some(&font.identity),
                             );
                             let winner_font = Some(font.identity.clone());
@@ -650,7 +612,7 @@ impl FontResolver {
                                 font: Some(font),
                                 fallback: Some(FallbackAnswerStamp {
                                     order_key: base_order_key.clone(),
-                                    winner: promotion_entry,
+                                    winner: winner_key,
                                     winner_font,
                                     generation,
                                 }),
@@ -684,8 +646,9 @@ impl FontResolver {
                         let FontsetStageFont {
                             promotion_entry,
                             spec,
-                            ..
+                            repertory_charset,
                         } = *stage_font;
+                        let winner_key = FallbackEntryKey::new(promotion_entry, repertory_charset);
                         if let Some((font, open_layout_px)) = self.resolve_realized_font_def(
                             realized_key,
                             RealizedFontGroupScope::DefaultFallback,
@@ -699,7 +662,7 @@ impl FontResolver {
                         ) {
                             let generation = promote_fallback_with_font(
                                 &default_order_key,
-                                &promotion_entry,
+                                &winner_key,
                                 Some(&font.identity),
                             );
                             let winner_font = Some(font.identity.clone());
@@ -707,7 +670,7 @@ impl FontResolver {
                                 font: Some(font),
                                 fallback: Some(FallbackAnswerStamp {
                                     order_key: default_order_key,
-                                    winner: promotion_entry,
+                                    winner: winner_key,
                                     winner_font,
                                     generation,
                                 }),

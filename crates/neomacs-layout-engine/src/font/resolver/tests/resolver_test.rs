@@ -4780,4 +4780,63 @@ fn resolve_character_with_preferred_charset_preserves_distinct_repertory_on_dupl
         "FallbackA",
         "repertory-distinct duplicate fallback spec must remain visible for preferred_charset"
     );
+
+    // Ordering case: [FallbackA/no-repertory, FallbackB/iso-8859-1, FallbackA/iso-8859-1].
+    // Retaining the duplicate FallbackA/iso-8859-1 must NOT pull it ahead of
+    // FallbackB/iso-8859-1; stored order must keep FallbackB ahead of the second
+    // FallbackA so an `iso-8859-1` lookup selects FallbackB.
+    drop(_eval);
+    let _eval = hold_fontset(
+        r#"(progn
+             (let ((font-encoding-alist '(("iso10646-1" unicode))))
+               (set-fontset-font t nil (font-spec :family "FallbackA" :registry "iso10646-1")))
+             (let ((font-encoding-alist '(("iso10646-1" unicode . iso-8859-1))))
+               (set-fontset-font t nil (font-spec :family "FallbackB" :registry "iso10646-1")
+                                 nil 'append)
+               (set-fontset-font t nil (font-spec :family "FallbackA" :registry "iso10646-1")
+                                 nil 'append)))"#,
+    );
+    let resolver2 = FontResolver::new(Box::new(DuplicateFallbackBackend));
+    let face_id2 = crate::font::fallback_order::FaceFontsetId {
+        frame: 90,
+        face: 1,
+        face_epoch: 1,
+    };
+    let plain2 = resolver2
+        .resolve_character_with_charset(
+            "OtherFace",
+            None,
+            None,
+            'é',
+            400,
+            FontSlant::Normal,
+            FontWidth::Normal,
+            selection_size(),
+            face_id2,
+            None,
+        )
+        .font
+        .expect("plain fallback 2");
+    assert_eq!(plain2.family(), "FallbackA");
+
+    let annotated2 = resolver2
+        .resolve_character_with_charset(
+            "OtherFace",
+            None,
+            None,
+            'é',
+            400,
+            FontSlant::Normal,
+            FontWidth::Normal,
+            selection_size(),
+            face_id2,
+            Some(intern("iso-8859-1")),
+        )
+        .font
+        .expect("annotated fallback 2");
+    assert_eq!(
+        annotated2.family(),
+        "FallbackB",
+        "later duplicate FallbackA/iso-8859-1 must not leapfrog earlier FallbackB/iso-8859-1"
+    );
 }
