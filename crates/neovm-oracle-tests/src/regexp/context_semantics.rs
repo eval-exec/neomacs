@@ -158,3 +158,46 @@ fn oracle_prop_regex_flat_ascii_syntax_and_word_boundary_parity() {
     ]];
     crate::common::assert_oracle_parity_expect(form, expect);
 }
+
+#[test]
+fn oracle_prop_regex_sees_in_place_syntax_entry_setcar() {
+    return_if_neovm_enable_oracle_proptest_not_set!();
+
+    // Mutating a syntax entry cons cell in place via `setcar` without touching
+    // the char-table slots must be immediately visible to plain/propertized
+    // `string-match`, `re-search-forward`, and `looking-at` under both Bare
+    // and Positioned symbol modes and both `parse-sexp-lookup-properties` values.
+    let form = r#"
+(let ((out nil))
+  (dolist (swp '(nil t))
+    (dolist (pslp '(nil t))
+      (let ((symbols-with-pos-enabled swp)
+            (tbl (copy-syntax-table (standard-syntax-table)))
+            (prop-s (propertize "a" 'face 'bold)))
+        (aset tbl ?a (cons 2 nil))
+        (with-temp-buffer
+          (insert "a")
+          (let ((parse-sexp-lookup-properties pslp))
+            (with-syntax-table tbl
+              (let ((before
+                     (list
+                      (string-match "\\w" "a")
+                      (string-match "\\w" prop-s)
+                      (progn (goto-char 1) (re-search-forward "\\w" nil t))
+                      (progn (goto-char 1) (looking-at "\\w")))))
+                (setcar (aref (syntax-table) ?a) 1)
+                (let ((after
+                       (list
+                        (string-match "\\w" "a")
+                        (string-match "\\w" prop-s)
+                        (progn (goto-char 1) (re-search-forward "\\w" nil t))
+                        (progn (goto-char 1) (looking-at "\\w")))))
+                  (push (list swp pslp before after) out)))))))))
+  (nreverse out))
+"#;
+
+    let expect = expect_test::expect![[
+        r#""OK ((nil nil (0 0 2 t) (nil nil nil nil)) (nil t (0 0 2 t) (nil nil nil nil)) (t nil (0 0 2 t) (nil nil nil nil)) (t t (0 0 2 t) (nil nil nil nil)))""#
+    ]];
+    crate::common::assert_oracle_parity_expect(form, expect);
+}

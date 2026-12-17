@@ -3174,8 +3174,16 @@ const SYNTAX_FLAT_ASCII_SLOTS: usize = 4;
 /// was reused can never be served from a stale slot. `order` lists the occupied
 /// slots most-recently-used first; hits and inserts only move those indices, so
 /// an eviction never copies a decoded array.
+#[inline]
+fn syntax_table_content_tick() -> (u64, u64) {
+    (
+        crate::emacs_core::chartable::char_table_write_tick(),
+        crate::emacs_core::chartable::syntax_cons_write_tick(),
+    )
+}
+
 struct FlatAsciiCache<E: Copy> {
-    tick: u64,
+    tick: (u64, u64),
     len: usize,
     order: [usize; SYNTAX_FLAT_ASCII_SLOTS],
     bits: [usize; SYNTAX_FLAT_ASCII_SLOTS],
@@ -3185,7 +3193,7 @@ struct FlatAsciiCache<E: Copy> {
 impl<E: Copy> FlatAsciiCache<E> {
     const fn new(empty: E) -> Self {
         Self {
-            tick: 0,
+            tick: (0, 0),
             len: 0,
             order: [0; SYNTAX_FLAT_ASCII_SLOTS],
             bits: [0; SYNTAX_FLAT_ASCII_SLOTS],
@@ -3196,7 +3204,7 @@ impl<E: Copy> FlatAsciiCache<E> {
     /// Drop every entry when the global write tick moved: the tick is part of
     /// the key, so entries minted under an older tick can never be valid again.
     #[inline]
-    fn invalidate_stale(&mut self, tick: u64) {
+    fn invalidate_stale(&mut self, tick: (u64, u64)) {
         if self.len != 0 && self.tick != tick {
             self.len = 0;
         }
@@ -3216,7 +3224,7 @@ impl<E: Copy> FlatAsciiCache<E> {
 
     /// Return the slot holding `bits` for `tick`, promoting it to the front.
     #[inline]
-    fn lookup(&mut self, bits: usize, tick: u64) -> Option<usize> {
+    fn lookup(&mut self, bits: usize, tick: (u64, u64)) -> Option<usize> {
         self.invalidate_stale(tick);
         for pos in 0..self.len {
             if self.bits[self.order[pos]] == bits {
@@ -3230,7 +3238,7 @@ impl<E: Copy> FlatAsciiCache<E> {
     /// Store `entries` for `bits` at `tick`, evicting the least recently used
     /// slot when full, and return the slot.
     #[inline]
-    fn insert(&mut self, bits: usize, tick: u64, entries: [E; 128]) -> usize {
+    fn insert(&mut self, bits: usize, tick: (u64, u64), entries: [E; 128]) -> usize {
         self.invalidate_stale(tick);
         let (slot, pos) = if self.len < SYNTAX_FLAT_ASCII_SLOTS {
             let slot = self.len;
@@ -3328,7 +3336,7 @@ fn flat_ascii_syntax_entries(table: &SyntaxTable) -> [SyntaxEntry; 128] {
 #[cfg_attr(feature = "test-support", visibility::make(pub))]
 fn flat_ascii_entries_for_table(table: &SyntaxTable) -> [ParseSyntaxEntry; 128] {
     let bits = table.chartable.bits();
-    let tick = crate::emacs_core::chartable::char_table_write_tick();
+    let tick = syntax_table_content_tick();
     let cached = SYNTAX_FLAT_ASCII_CACHE.with(|slot| {
         let mut slot = slot.borrow_mut();
         let cache =
@@ -3346,7 +3354,7 @@ fn flat_ascii_entries_for_table(table: &SyntaxTable) -> [ParseSyntaxEntry; 128] 
     });
     // The fill may have materialized the standard table (a char-table
     // allocation, hence a tick bump); key the entry on the tick it is valid at.
-    let tick = crate::emacs_core::chartable::char_table_write_tick();
+    let tick = syntax_table_content_tick();
     SYNTAX_FLAT_ASCII_CACHE.with(|slot| {
         let mut slot = slot.borrow_mut();
         let cache =
@@ -3377,7 +3385,7 @@ impl FlatAsciiSyntaxTable {
 }
 
 struct FlatAsciiRcCache {
-    tick: u64,
+    tick: (u64, u64),
     len: usize,
     order: [usize; SYNTAX_FLAT_ASCII_SLOTS],
     bits: [usize; SYNTAX_FLAT_ASCII_SLOTS],
@@ -3387,7 +3395,7 @@ struct FlatAsciiRcCache {
 impl FlatAsciiRcCache {
     const fn new() -> Self {
         Self {
-            tick: 0,
+            tick: (0, 0),
             len: 0,
             order: [0; SYNTAX_FLAT_ASCII_SLOTS],
             bits: [0; SYNTAX_FLAT_ASCII_SLOTS],
@@ -3396,7 +3404,7 @@ impl FlatAsciiRcCache {
     }
 
     #[inline]
-    fn invalidate_stale(&mut self, tick: u64) {
+    fn invalidate_stale(&mut self, tick: (u64, u64)) {
         if self.len != 0 && self.tick != tick {
             for slot in &mut self.entries[..self.len] {
                 *slot = None;
@@ -3417,7 +3425,11 @@ impl FlatAsciiRcCache {
     }
 
     #[inline]
-    fn lookup(&mut self, bits: usize, tick: u64) -> Option<&std::rc::Rc<FlatAsciiSyntaxTable>> {
+    fn lookup(
+        &mut self,
+        bits: usize,
+        tick: (u64, u64),
+    ) -> Option<&std::rc::Rc<FlatAsciiSyntaxTable>> {
         self.invalidate_stale(tick);
         for pos in 0..self.len {
             if self.bits[self.order[pos]] == bits {
@@ -3432,7 +3444,7 @@ impl FlatAsciiRcCache {
     fn insert(
         &mut self,
         bits: usize,
-        tick: u64,
+        tick: (u64, u64),
         table: std::rc::Rc<FlatAsciiSyntaxTable>,
     ) -> std::rc::Rc<FlatAsciiSyntaxTable> {
         self.invalidate_stale(tick);
@@ -3473,7 +3485,7 @@ thread_local! {
 #[inline]
 pub(crate) fn flat_ascii_syntax_table(table: &SyntaxTable) -> std::rc::Rc<FlatAsciiSyntaxTable> {
     let bits = table.chartable.bits();
-    let tick = crate::emacs_core::chartable::char_table_write_tick();
+    let tick = syntax_table_content_tick();
     let cached = SYNTAX_FLAT_ASCII_ENTRY_CACHE.with(|slot| {
         let mut slot = slot.borrow_mut();
         let cache = slot.get_or_insert_with(|| Box::new(FlatAsciiRcCache::new()));
@@ -3497,7 +3509,7 @@ pub(crate) fn with_flat_ascii_syntax_table<R>(
     f: impl FnOnce(&FlatAsciiSyntaxTable) -> R,
 ) -> R {
     let bits = table.chartable.bits();
-    let tick = crate::emacs_core::chartable::char_table_write_tick();
+    let tick = syntax_table_content_tick();
     let mut f = Some(f);
     let fast = SYNTAX_FLAT_ASCII_ENTRY_CACHE.with(|slot| {
         let guard = slot.borrow();
@@ -3526,7 +3538,7 @@ pub(crate) fn with_flat_ascii_syntax_table<R>(
 fn flat_ascii_syntax_entry(table: &SyntaxTable, cp: u8) -> SyntaxEntry {
     debug_assert!(cp < 128);
     let bits = table.chartable.bits();
-    let tick = crate::emacs_core::chartable::char_table_write_tick();
+    let tick = syntax_table_content_tick();
     let cached = SYNTAX_FLAT_ASCII_ENTRY_CACHE.with(|slot| {
         let mut slot = slot.borrow_mut();
         let cache = slot.get_or_insert_with(|| Box::new(FlatAsciiRcCache::new()));
@@ -3549,7 +3561,7 @@ fn refill_flat_ascii_syntax_table_cache(
     let built = std::rc::Rc::new(FlatAsciiSyntaxTable::from_entries(entries));
     // The fill may have materialized the standard table (a char-table
     // allocation, hence a tick bump); key the entry on the tick it is valid at.
-    let tick = crate::emacs_core::chartable::char_table_write_tick();
+    let tick = syntax_table_content_tick();
     SYNTAX_FLAT_ASCII_ENTRY_CACHE.with(|slot| {
         let mut slot = slot.borrow_mut();
         let cache = slot.get_or_insert_with(|| Box::new(FlatAsciiRcCache::new()));
