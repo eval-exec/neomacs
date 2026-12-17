@@ -2931,6 +2931,9 @@ impl BufferText {
         range: CharRange,
         plist: Vec<(Value, Value)>,
     ) {
+        if plist.is_empty() && self.text_props_is_empty() {
+            return;
+        }
         let object_len = self.storage.borrow().metrics.char_len();
         self.mutate_text_props(range.start(), |props| {
             props.set_properties_for_object_char_len(range, object_len, plist)
@@ -3204,6 +3207,9 @@ impl BufferText {
         &self,
         byte_range: EmacsByteRange,
     ) {
+        if self.text_props_is_empty() {
+            return;
+        }
         let range = self.byte_range_to_char_range(byte_range);
         // Merging `eq`-equal neighbours changes no value; were it ever to move
         // the syntax tick, "around" can reach before the range.

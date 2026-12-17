@@ -5179,6 +5179,39 @@ fn self_insert_command_non_character_second_arg_beeps() {
 }
 
 #[test]
+fn self_insert_command_zero_gc_allocations_and_large_repeat_change_hooks() {
+    crate::test_utils::init_test_tracing();
+    let mut ev = crate::test_utils::runtime_startup_context();
+    let results = eval_all_with(
+        &mut ev,
+        r#"(progn
+             (garbage-collect)
+             (let ((gc0 gcs-done)
+                   (hook-calls 0)
+                   (bc 0)
+                   (ac 0))
+               (list
+                (with-temp-buffer
+                  (setq buffer-undo-list t)
+                  (let ((last-command-event ?a)
+                        (post-self-insert-hook nil)
+                        (i 0))
+                    (while (< i 50000)
+                      (self-insert-command 1)
+                      (setq i (1+ i))))
+                  (list (buffer-size) (- gcs-done gc0)))
+                (with-temp-buffer
+                  (let ((last-command-event ?z)
+                        (post-self-insert-hook (list (lambda () (setq hook-calls (1+ hook-calls)))))
+                        (before-change-functions (list (lambda (_a _b) (setq bc (1+ bc)))))
+                        (after-change-functions (list (lambda (_a _b _l) (setq ac (1+ ac))))))
+                    (self-insert-command 5000)
+                    (list (buffer-size) hook-calls bc ac))))))"#,
+    );
+    assert_eq!(results[0], "OK ((50000 0) (5000 1 1 1))");
+}
+
+#[test]
 fn command_execute_self_insert_uses_last_command_event_when_available() {
     crate::test_utils::init_test_tracing();
     let mut ev = gnu_simple_command_execute_eval();

@@ -252,13 +252,15 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
     );
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
         "insert",
-        NativeFn::ContextVec(|ctx, args| builtin_insert(ctx, args)),
+        NativeFn::ContextSlice(|ctx, args| builtin_insert_slice(ctx, args)),
         SubrArity::new(0, None),
     )));
-    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
+    ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::fixed3(
         "insert-byte",
-        NativeFn::ContextVec(|ctx, args| builtin_insert_byte(ctx, args)),
-        SubrArity::new(2, Some(3)),
+        |ctx, byte_arg, count_arg, inherit_arg| {
+            builtin_insert_byte_3(ctx, byte_arg, count_arg, inherit_arg)
+        },
+        FixedMin3::Two,
     )));
     ctx.register_subr(crate::emacs_core::subr::world_subr!(SubrSpec::new(
         "replace-region-contents",
@@ -539,10 +541,10 @@ pub fn register_subrs(ctx: &mut crate::emacs_core::eval::Context) {
         SubrArity::new(1, Some(3)),
     )));
     ctx.register_subr(
-        crate::emacs_core::subr::world_subr!(SubrSpec::new(
+        crate::emacs_core::subr::world_subr!(SubrSpec::fixed2(
             "self-insert-command",
-            NativeFn::ContextVec(crate::emacs_core::interactive::builtin_self_insert_command),
-            SubrArity::new(1, Some(2)),
+            crate::emacs_core::interactive::builtin_self_insert_command_2,
+            FixedMin2::One,
         ))
         .interactive(
             crate::emacs_core::interactive::BuiltinInteractiveSpec::Form(

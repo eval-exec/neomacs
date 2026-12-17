@@ -4535,6 +4535,9 @@ pub(crate) fn inherited_text_properties_for_inserted_range_in_state<
     insert_len: usize,
     mode: SymbolMode,
 ) -> Vec<(Value, Value)> {
+    if buf.text_props_is_empty() {
+        return Vec::new();
+    }
     let obarray = vars.obarray();
     let insert_start_char = buf.emacs_byte_pos_to_char_pos_clamped(EmacsBytePos::new(insert_start));
     let left_props = if insert_start_char > buf.point_min_char_pos() {
@@ -4559,6 +4562,9 @@ pub(crate) fn inherited_text_properties_for_inserted_range_in_state<
     } else {
         Vec::new()
     };
+    if left_props.is_empty() && right_props.is_empty() {
+        return Vec::new();
+    }
 
     let key_identity = |key: Value| {
         key.as_symbol_id(mode)

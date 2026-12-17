@@ -15,7 +15,7 @@ use crate::buffer::edit_transaction::{
 #[cfg(any(test, feature = "test-support"))]
 use crate::buffer::position::EmacsByteLen;
 use crate::buffer::{
-    CharRange, EmacsBytePos, EmacsByteRange, TextEditRange, TextExtent, TextInsertion,
+    CharLen, CharRange, EmacsBytePos, EmacsByteRange, TextEditRange, TextExtent, TextInsertion,
     TextReplacement, TextTransposition,
 };
 use neovm_value::heap_types::LispString;
@@ -144,6 +144,31 @@ impl Buffer {
             InsertMarkerPlacement::AfterMarkers,
             InsertMarkerAdjustment::StrictAfter,
         )
+    }
+
+    /// Insert pre-measured Emacs bytes (already in this buffer's multibyte
+    /// encoding) at point without allocating a temporary `LispString` or
+    /// rescanning character boundaries.
+    pub(in crate::buffer) fn insert_measured_emacs_bytes_full(
+        &mut self,
+        bytes: &[u8],
+        char_len: CharLen,
+        marker_placement: InsertMarkerPlacement,
+        marker_adjustment: InsertMarkerAdjustment,
+    ) -> TextInsertion {
+        if bytes.is_empty() {
+            return TextInsertion::at_anchor(self.point_anchor(), TextExtent::ZERO);
+        }
+        let multibyte = self.get_multibyte();
+        let plan = InsertTextPlan::for_measured_bytes(
+            bytes,
+            char_len,
+            multibyte,
+            self.point_anchor(),
+            marker_placement,
+            marker_adjustment,
+        );
+        self.execute_insert_text_plan(bytes, plan)
     }
 
     fn insert_lisp_string_full(
@@ -537,6 +562,66 @@ impl BufferManager {
                 insertion,
                 InsertMarkerPlacement::BeforeMarkers,
             );
+            Some(SharedTextEditOutcome::edited(
+                (),
+                SharedTextEditMetadata::Insert(edit),
+            ))
+        })
+    }
+
+    /// Storage insert of pre-measured Emacs bytes (already in the permit
+    /// buffer's multibyte encoding) for `permit.buffer_id()`.
+    ///
+    /// Mirrors GNU `insert` taking raw `(const char *, ptrdiff_t)` bytes
+    /// directly without cloning into a temporary `LispString`.
+    pub(crate) fn insert_measured_emacs_bytes_into_buffer(
+        &mut self,
+        permit: &crate::buffer::ModificationPermit,
+        bytes: &[u8],
+        char_len: CharLen,
+    ) -> Option<()> {
+        self.insert_measured_emacs_bytes_into_buffer_with_placement(
+            permit,
+            bytes,
+            char_len,
+            InsertMarkerPlacement::AfterMarkers,
+        )
+    }
+
+    /// Storage insert of pre-measured Emacs bytes before markers at point for
+    /// `permit.buffer_id()`, mirroring GNU `insert_before_markers`.
+    pub(crate) fn insert_measured_emacs_bytes_into_buffer_before_markers(
+        &mut self,
+        permit: &crate::buffer::ModificationPermit,
+        bytes: &[u8],
+        char_len: CharLen,
+    ) -> Option<()> {
+        self.insert_measured_emacs_bytes_into_buffer_with_placement(
+            permit,
+            bytes,
+            char_len,
+            InsertMarkerPlacement::BeforeMarkers,
+        )
+    }
+
+    fn insert_measured_emacs_bytes_into_buffer_with_placement(
+        &mut self,
+        permit: &crate::buffer::ModificationPermit,
+        bytes: &[u8],
+        char_len: CharLen,
+        marker_placement: InsertMarkerPlacement,
+    ) -> Option<()> {
+        if bytes.is_empty() {
+            return Some(());
+        }
+        self.execute_shared_text_edit(permit.buffer_id(), |buffer| {
+            let insertion = buffer.insert_measured_emacs_bytes_full(
+                bytes,
+                char_len,
+                marker_placement,
+                InsertMarkerAdjustment::ByInsertionType,
+            );
+            let edit = MeasuredInsertEdit::by_insertion_type(insertion, marker_placement);
             Some(SharedTextEditOutcome::edited(
                 (),
                 SharedTextEditMetadata::Insert(edit),
