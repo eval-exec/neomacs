@@ -1021,6 +1021,9 @@ fn slot(stdio: ChildStdio, child_reads: bool) -> io::Result<Slot> {
     })
 }
 
+#[cfg(all(unix, not(any(target_os = "linux", target_os = "android"))))]
+static CLOEXEC_PIPE_LOCK: std::sync::RwLock<()> = std::sync::RwLock::new(());
+
 #[cfg(unix)]
 fn cloexec_pipe_above_stdio() -> io::Result<(std::os::fd::OwnedFd, std::os::fd::OwnedFd)> {
     use std::os::fd::{FromRawFd, OwnedFd};
@@ -1035,10 +1038,15 @@ fn cloexec_pipe_above_stdio() -> io::Result<(std::os::fd::OwnedFd, std::os::fd::
     }
     #[cfg(not(any(target_os = "linux", target_os = "android")))]
     {
-        // Darwin has no `pipe2`; create the pair and mark both ends
-        // close-on-exec. On macOS the `posix_spawn` driver additionally sets
-        // `POSIX_SPAWN_CLOEXEC_DEFAULT` so concurrent spawns cannot inherit
-        // these descriptors even in the narrow window before `F_SETFD`.
+        // Darwin has no `pipe2`; hold `CLOEXEC_PIPE_LOCK` exclusively across
+        // `pipe()` + `fcntl(F_SETFD, FD_CLOEXEC)` while spawners hold the read
+        // lock around `posix_spawn`/`fork`. That prevents internal launch pipes
+        // from leaking into concurrent children without setting
+        // `POSIX_SPAWN_CLOEXEC_DEFAULT` (which would close launcher-provided
+        // inheritable descriptors that GNU Emacs preserves).
+        let _pipe_guard = CLOEXEC_PIPE_LOCK
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         // SAFETY: `fds` is a valid two-element out array.
         if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 {
             return Err(io::Error::last_os_error());
@@ -2070,17 +2078,23 @@ mod fork {
     pub(super) fn spawn(launch: UnixLaunch) -> Result<SpawnedChild, SpawnError> {
         let (read_fd, write_fd) = cloexec_pipe_above_stdio()?;
         let setup = RawChildSetup::new(&launch, write_fd.as_raw_fd());
+        #[cfg(not(any(target_os = "linux", target_os = "android")))]
+        let spawn_guard = CLOEXEC_PIPE_LOCK
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         // SAFETY: plain fork; no allocator or lock is used in the child before
         // exec/_exit.
         let pid = unsafe { libc::fork() };
-        if pid < 0 {
-            return Err(io::Error::last_os_error().into());
-        }
         if pid == 0 {
             // SAFETY: in the child; `child_entry` never returns.  Do not drop
             // any parent-owned values here (the child exits through execve or
             // `_exit`, so no Rust destructors run).
             unsafe { child_entry(&setup as *const RawChildSetup as *mut RawChildSetup) }
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "android")))]
+        drop(spawn_guard);
+        if pid < 0 {
+            return Err(io::Error::last_os_error().into());
         }
         drop(write_fd);
         match read_exec_error(read_fd) {
@@ -2106,18 +2120,11 @@ mod posix {
 
     #[cfg(target_os = "macos")]
     mod darwin_ffi {
-        // From macOS SDK `<sys/spawn.h>` (available since macOS 10.15 for
-        // `POSIX_SPAWN_SETSID` and macOS 10.7 for `POSIX_SPAWN_CLOEXEC_DEFAULT`);
-        // not yet exposed by Rust's `libc` crate on Apple targets.
+        // From macOS SDK `<sys/spawn.h>` (available since macOS 10.15); not
+        // yet exposed by Rust's `libc` crate on Apple targets.
         pub(super) const POSIX_SPAWN_SETSID: libc::c_int = 0x0400;
-        pub(super) const POSIX_SPAWN_CLOEXEC_DEFAULT: libc::c_int = 0x4000;
 
         unsafe extern "C" {
-            // `<spawn.h>` (macOS 10.7+)
-            pub(super) fn posix_spawn_file_actions_addinherit_np(
-                file_actions: *mut libc::posix_spawn_file_actions_t,
-                filedes: libc::c_int,
-            ) -> libc::c_int;
             // `<spawn.h>` (macOS 10.15+)
             pub(super) fn posix_spawn_file_actions_addchdir_np(
                 file_actions: *mut libc::posix_spawn_file_actions_t,
@@ -2144,28 +2151,7 @@ mod posix {
 
         fn apply(&mut self, target: RawFd, action: SlotAction) -> io::Result<()> {
             match action {
-                SlotAction::Inherit => {
-                    #[cfg(target_os = "macos")]
-                    {
-                        // With `POSIX_SPAWN_CLOEXEC_DEFAULT`, inherited stdio
-                        // descriptors must be explicitly opted in. Skip closed
-                        // or close-on-exec fds to match standard Unix inherit
-                        // semantics and avoid `EBADF` when stdio is closed.
-                        // SAFETY: `F_GETFD` is a read-only descriptor query.
-                        let flags = unsafe { libc::fcntl(target, libc::F_GETFD) };
-                        if flags != -1 && (flags & libc::FD_CLOEXEC) == 0 {
-                            // SAFETY: `self.0` is an initialized actions object
-                            // and `target` is an open inheritable descriptor.
-                            check(unsafe {
-                                darwin_ffi::posix_spawn_file_actions_addinherit_np(
-                                    &mut self.0,
-                                    target,
-                                )
-                            })?;
-                        }
-                    }
-                    Ok(())
-                }
+                SlotAction::Inherit => Ok(()),
                 SlotAction::Null => {
                     let flags = if target == libc::STDIN_FILENO {
                         libc::O_RDONLY
@@ -2232,13 +2218,6 @@ mod posix {
             let mut flags: libc::c_int = 0;
             let SessionPolicy::NewSession = policy.session;
             flags |= POSIX_SPAWN_SETSID_FLAG;
-            #[cfg(target_os = "macos")]
-            {
-                // Atomically close every descriptor not explicitly kept by
-                // `FileActions`, eliminating multithreaded `pipe()` + `F_SETFD`
-                // fd-leak races on Darwin.
-                flags |= darwin_ffi::POSIX_SPAWN_CLOEXEC_DEFAULT;
-            }
             let signals = policy.signals;
             if !signals.reset_to_default.is_empty() {
                 flags |= libc::POSIX_SPAWN_SETSIGDEF;
@@ -2313,6 +2292,10 @@ mod posix {
         let attributes = Attributes::from_policy(&policy).map_err(SpawnError::from)?;
 
         let mut pid: libc::pid_t = 0;
+        #[cfg(not(any(target_os = "linux", target_os = "android")))]
+        let spawn_guard = CLOEXEC_PIPE_LOCK
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         // SAFETY: every pointer refers to NUL-terminated strings or
         // NULL-terminated arrays that outlive the call; actions and attributes
         // are initialized; `exec.program` is an absolute resolved path.
@@ -2326,6 +2309,8 @@ mod posix {
                 exec.envp.as_ptr(),
             )
         };
+        #[cfg(not(any(target_os = "linux", target_os = "android")))]
+        drop(spawn_guard);
         check(code).map_err(SpawnError::from)?;
         drop(attributes);
         drop(actions);

@@ -728,13 +728,25 @@ fn default_pipe_driver_spawns_with_fragmented_vm_mappings() {
         // SAFETY: `ptr` has at least `page * 3` writable bytes; touch the
         // first two pages and guard the third so the kernel keeps distinct VM
         // entries.
-        unsafe {
+        let protected = unsafe {
             *(ptr as *mut u8) = 1;
             *((ptr as *mut u8).add(page)) = 2;
-            libc::mprotect((ptr as *mut u8).add(page * 2).cast(), page, libc::PROT_NONE);
+            libc::mprotect((ptr as *mut u8).add(page * 2).cast(), page, libc::PROT_NONE)
+        };
+        if protected != 0 {
+            // SAFETY: `ptr` came from `mmap` with `region_size`.
+            unsafe {
+                libc::munmap(ptr, region_size);
+            }
+            break;
         }
         mappings.push(ptr);
     }
+    assert!(
+        mappings.len() >= 1024,
+        "expected at least 1024 guarded VM mappings, created {}",
+        mappings.len()
+    );
 
     let started = std::time::Instant::now();
     for _ in 0..16 {
@@ -762,28 +774,55 @@ fn default_pipe_driver_spawns_with_fragmented_vm_mappings() {
 }
 
 #[test]
-#[cfg(target_os = "macos")]
-fn macos_posix_spawn_closes_extra_non_cloexec_fds() {
+fn child_preserves_inheritable_fds_and_closes_cloexec_fds() {
     use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 
-    // Open a pipe *without* FD_CLOEXEC and verify `POSIX_SPAWN_CLOEXEC_DEFAULT`
-    // prevents the child from inheriting it.
-    let mut fds = [-1 as libc::c_int; 2];
-    assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
-    // SAFETY: pipe succeeded, both descriptors are owned here.
-    let (read_fd, write_fd) =
-        unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) };
-    let leaked_fd = write_fd.as_raw_fd();
+    let make_pipe = |cloexec: bool| -> (OwnedFd, OwnedFd) {
+        let mut fds = [-1 as libc::c_int; 2];
+        // SAFETY: `fds` is a valid two-element out array.
+        assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+        // SAFETY: pipe succeeded, both descriptors are owned here.
+        let (read_fd, write_fd) =
+            unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) };
+        let flag = if cloexec { libc::FD_CLOEXEC } else { 0 };
+        // SAFETY: plain fcntl on freshly opened descriptors.
+        assert_eq!(
+            unsafe { libc::fcntl(read_fd.as_raw_fd(), libc::F_SETFD, flag) },
+            0
+        );
+        assert_eq!(
+            unsafe { libc::fcntl(write_fd.as_raw_fd(), libc::F_SETFD, flag) },
+            0
+        );
+        (read_fd, write_fd)
+    };
 
-    let script = format!("exec 2>/dev/null; printf x >&{leaked_fd} && echo LEAKED || echo CLOSED");
-    let output = sh(&script).output().expect("run fd leak probe");
-    assert!(output.status.success());
-    assert_eq!(
-        String::from_utf8_lossy(&output.stdout).trim(),
-        "CLOSED",
-        "POSIX_SPAWN_CLOEXEC_DEFAULT must close non-stdio descriptors in macOS children"
-    );
-    drop((read_fd, write_fd));
+    let (inh_read, inh_write) = make_pipe(false);
+    let (clo_read, clo_write) = make_pipe(true);
+    let inh_fd = inh_write.as_raw_fd();
+    let clo_fd = clo_write.as_raw_fd();
+
+    for driver in test_drivers() {
+        let script = format!(
+            "exec 2>/dev/null; \
+             (printf x >/dev/fd/{inh_fd}) && inh=OPEN || inh=CLOSED; \
+             (printf x >/dev/fd/{clo_fd}) && clo=OPEN || clo=CLOSED; \
+             printf '%s|%s' \"$inh\" \"$clo\""
+        );
+        let mut command = sh(&script);
+        if let Some(driver) = driver {
+            command.force_driver(driver);
+        }
+        let output = command.output().expect("run fd inheritance probe");
+        assert!(output.status.success(), "driver {driver:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            "OPEN|CLOSED",
+            "driver {driver:?} must preserve inheritable fds and close FD_CLOEXEC fds like GNU Emacs"
+        );
+    }
+
+    drop((inh_read, inh_write, clo_read, clo_write));
 }
 
 struct SigActionGuard {
