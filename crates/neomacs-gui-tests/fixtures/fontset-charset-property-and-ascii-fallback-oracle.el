@@ -169,6 +169,64 @@
                  (sz (window-text-pixel-size nil beg end)))
             (push (format "REDISPLAY-CHARSET %s size=%S" label sz) lines)))))
 
+    ;; Part 4: Indirect text properties on Lisp strings (`category`,
+    ;; `char-property-alias-alist`, `default-text-properties`, and explicit
+    ;; direct `nil` shadowing) in overlay before-string and `display` strings.
+    (put 'followups-str-face-cat 'face '(:height 240))
+    (let ((buf (get-buffer-create "*followups-str-indirect*")))
+      (set-window-buffer (selected-window) buf)
+      (with-current-buffer buf
+        (let ((probe-case
+               (lambda (label setup-fn)
+                 (remove-overlays)
+                 (erase-buffer)
+                 (setq-local char-property-alias-alist nil)
+                 (setq-local default-text-properties nil)
+                 (funcall setup-fn)
+                 (goto-char (point-min))
+                 (redisplay t)
+                 (push (format "REDISPLAY-STR-INDIRECT %s size=%S"
+                               label
+                               (window-text-pixel-size nil 1 2))
+                       lines))))
+          (funcall probe-case "BEFORE-STR-CAT-CHARSET"
+                   (lambda ()
+                     (insert "Д\n")
+                     (overlay-put (make-overlay 1 2) 'before-string
+                                  (propertize "Д" 'category 'followups-iso5-cat))))
+          (funcall probe-case "DISPLAY-STR-CAT-CHARSET"
+                   (lambda ()
+                     (insert "Д\n")
+                     (put-text-property 1 2 'display
+                                        (propertize "Д" 'category 'followups-iso5-cat))))
+          (funcall probe-case "DISPLAY-STR-ALIAS-CHARSET"
+                   (lambda ()
+                     (insert "Д\n")
+                     (setq-local char-property-alias-alist '((charset my-str-cs)))
+                     (put-text-property 1 2 'display
+                                        (propertize "Д" 'my-str-cs 'iso-8859-5))))
+          (funcall probe-case "DISPLAY-STR-DEFAULT-ON-PLAIN"
+                   (lambda ()
+                     (insert "Д\n")
+                     (setq-local default-text-properties '(charset iso-8859-5))
+                     (put-text-property 1 2 'display "Д")))
+          (funcall probe-case "DISPLAY-STR-NIL-OVERRIDES-DEFAULT"
+                   (lambda ()
+                     (insert "Д\n")
+                     (setq-local default-text-properties '(charset iso-8859-5))
+                     (put-text-property 1 2 'display (propertize "Д" 'charset nil))))
+          (funcall probe-case "DISPLAY-STR-CAT-FACE"
+                   (lambda ()
+                     (insert "A\n")
+                     (put-text-property 1 2 'display
+                                        (propertize "A" 'category 'followups-str-face-cat))))
+          (funcall probe-case "DISPLAY-STR-ALIAS-FACE"
+                   (lambda ()
+                     (insert "A\n")
+                     (setq-local char-property-alias-alist '((face my-str-face)))
+                     (put-text-property 1 2 'display
+                                        (propertize "A" 'my-str-face '(:height 240))))))))
+
     (when (and out (not (string-empty-p out)))
       (with-temp-file out
         (dolist (line (nreverse lines))

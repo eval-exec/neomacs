@@ -368,6 +368,7 @@ fn frame_tab_bar_gui_uses_font_backed_glyph_advances() {
         metrics: DisplayRowFallbackMetrics::from_default_face_extents(7.2, 17.0, 10.0),
         base_face: &base_face,
         text: Value::string(".agent-sh"),
+        face_scope: DisplaySourceFaceScope::FrameLocal,
         image_scale_environment:
             neovm_core::emacs_core::image_catalog::ImageScaleEnvironment::default(),
     }
@@ -404,6 +405,7 @@ fn frame_tab_bar_fills_the_complete_frame_width_with_its_base_face() {
         metrics: DisplayRowFallbackMetrics::from_default_face_extents(8.0, 16.0, 12.0),
         base_face: &base_face,
         text: Value::string("tab"),
+        face_scope: DisplaySourceFaceScope::FrameLocal,
         image_scale_environment:
             neovm_core::emacs_core::image_catalog::ImageScaleEnvironment::default(),
     }
@@ -774,6 +776,7 @@ fn tab_bar_pointer_counts_compositions_as_one_primitive_not_one_per_source_chara
             metrics: DisplayRowFallbackMetrics::from_default_face_extents(8.0, 18.0, 14.0),
             base_face: &base_face,
             text: caption,
+            face_scope: DisplaySourceFaceScope::FrameLocal,
             image_scale_environment: Default::default(),
         }
         .into_chrome_render_request(services.face_ids())
@@ -1520,6 +1523,7 @@ fn tab_bar_row_height_includes_positive_box_line_width_of_inner_tab_span() {
             metrics: base_metrics,
             base_face: &base_face,
             text,
+            face_scope: DisplaySourceFaceScope::FrameLocal,
             image_scale_environment: Default::default(),
         }
         .into_chrome_render_request(services.face_ids())

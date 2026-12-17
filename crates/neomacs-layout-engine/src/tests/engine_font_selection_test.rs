@@ -312,3 +312,145 @@ fn routed_row_and_live_font_encoding_charset_alist_mutation_split_charset_fonts(
         "clearing font-encoding-charset-alist must update mode-line charset promotion"
     );
 }
+
+#[test]
+fn lisp_string_indirect_properties_work_in_overlay_display_and_mode_line() {
+    let mut eval = neovm_core::emacs_core::eval_hook_installers::new_context();
+    install_loadup_unicode_bmp();
+    install_test_charset("iso-8859-5");
+    let buffer_id = eval.buffer_manager().current_buffer().unwrap().id();
+    let frame_id =
+        eval.frame_manager_mut()
+            .create_frame("lisp-string-indirect-props", 640, 240, buffer_id);
+    realize_test_gui_frame(&mut eval, frame_id);
+    bind_minibuffer_buffer(&mut eval, frame_id);
+    eval.eval_str(
+        r##"(progn
+          (internal-set-lisp-face-attribute 'default :family
+                                            "DejaVu Sans Mono" (selected-frame))
+          (setq use-default-font-for-symbols nil)
+          (setq font-encoding-alist
+                '(("iso10646-1$" . unicode-bmp)
+                  ("iso8859-5$" . iso-8859-5)))
+          (set-fontset-font t ?Д '("DejaVu Sans Mono" . "iso10646-1"))
+          (set-fontset-font t ?Д '("DejaVu Sans" . "iso8859-5") nil 'append)
+          (put 'str-iso5-cat 'charset 'iso-8859-5)
+          (put 'aliased-disp-cat 'charset 'iso-8859-5)
+          (put 'ml-iso5-cat 'charset 'iso-8859-5)
+          (put 'ml-face-cat 'face (list :foreground "#ff0000" :inverse-video nil))
+          (make-local-variable 'char-property-alias-alist)
+          (setq char-property-alias-alist '((charset my-str-cs) (display my-display)))
+          ;; 0: plain buffer 'Д'
+          ;; 1: overlay before-string with 'category -> 'str-iso5-cat (promoted)
+          ;; 2: plain buffer 'Д' after before-string
+          (insert "Д")
+          (let ((p (point)))
+            (insert "Д")
+            (overlay-put (make-overlay p (point)) 'before-string
+                         (propertize "Д" 'category 'str-iso5-cat)))
+          ;; 3: display replacement string with 'category -> 'str-iso5-cat (promoted)
+          (insert (propertize "a" 'display (propertize "Д" 'category 'str-iso5-cat)))
+          ;; 4: display replacement string with aliased 'my-str-cs (promoted)
+          (insert (propertize "b" 'display (propertize "Д" 'my-str-cs 'iso-8859-5)))
+          ;; 5: display replacement string with explicit (charset nil) shadowing category (unpromoted)
+          (insert (propertize "c" 'display
+                              (propertize "Д" 'charset nil 'category 'str-iso5-cat)))
+          ;; 6: aliased display property carrying a category-annotated replacement string (promoted)
+          (insert (propertize "d" 'my-display (propertize "Д" 'category 'aliased-disp-cat)))
+          (insert "\n")
+          (setq mode-line-format
+                (list "Д"
+                      (propertize "Д" 'category 'ml-iso5-cat)
+                      (propertize "M" 'category 'ml-face-cat))))"##,
+    )
+    .expect("setup indirect string property buffer");
+
+    let mut engine = crate::font::metrics::test_catalog::layout_engine();
+    let collect_row_families =
+        |state: &neomacs_display_protocol::glyph_matrix::FrameDisplayState,
+         role: neomacs_display_protocol::frame_glyphs::GlyphRowRole| {
+            state
+                .window_matrices
+                .iter()
+                .flat_map(|window| &window.matrix.rows)
+                .filter(|row| row.role == role)
+                .flat_map(|row| &row.glyphs[GlyphArea::Text.index()])
+                .filter(|glyph| matches!(glyph.glyph_type, GlyphType::Char { ch: 'Д' }))
+                .map(|glyph| {
+                    let binding = &state.char_fonts[&glyph.face_id][&'Д'];
+                    state.fonts[&binding.resolved_font_id].family.clone()
+                })
+                .collect::<Vec<_>>()
+        };
+    let mode_line_char_fg = |state: &neomacs_display_protocol::glyph_matrix::FrameDisplayState,
+                             target: char| {
+        state
+            .window_matrices
+            .iter()
+            .flat_map(|window| &window.matrix.rows)
+            .filter(|row| {
+                row.role == neomacs_display_protocol::frame_glyphs::GlyphRowRole::ModeLine
+            })
+            .flat_map(|row| &row.glyphs[GlyphArea::Text.index()])
+            .find(|glyph| matches!(glyph.glyph_type, GlyphType::Char { ch } if ch == target))
+            .map(|glyph| state.faces[&glyph.face_id].foreground)
+    };
+
+    engine.layout_frame_rust(&mut eval, frame_id);
+    let state = engine.last_frame_display_state.as_ref().unwrap();
+    assert_eq!(
+        collect_row_families(
+            state,
+            neomacs_display_protocol::frame_glyphs::GlyphRowRole::Text
+        ),
+        vec![
+            "DejaVu Sans Mono", // 0: plain
+            "DejaVu Sans",      // 1: before-string via category
+            "DejaVu Sans Mono", // 2: plain anchor after before-string
+            "DejaVu Sans",      // 3: display string via category
+            "DejaVu Sans",      // 4: display string via char-property-alias-alist
+            "DejaVu Sans Mono", // 5: display string explicit nil shadowing category
+            "DejaVu Sans",      // 6: aliased display string via category
+        ],
+        "overlay before-string and display replacement strings must honor category, aliases, and explicit nil"
+    );
+    assert_eq!(
+        collect_row_families(
+            state,
+            neomacs_display_protocol::frame_glyphs::GlyphRowRole::ModeLine
+        ),
+        vec!["DejaVu Sans Mono", "DejaVu Sans"],
+        "mode-line string must honor category symbol plist"
+    );
+    assert_eq!(
+        mode_line_char_fg(state, 'M'),
+        Some(neomacs_display_protocol::Color::from_pixel(0x00ff_0000)),
+        "mode-line category face plist must apply initial foreground"
+    );
+
+    // Mutating the mode-line category symbol plist AND editing a category face
+    // plist cons cell in place (`setcar`) followed by a mode-line update must
+    // miss chrome memo.
+    eval.eval_str(
+        r##"(progn
+          (put 'ml-iso5-cat 'charset nil)
+          (setcar (cdr (get 'ml-face-cat 'face)) "#0000ff")
+          (force-mode-line-update t))"##,
+    )
+    .unwrap();
+    engine.layout_frame_rust(&mut eval, frame_id);
+    let state = engine.last_frame_display_state.as_ref().unwrap();
+    assert_eq!(
+        collect_row_families(
+            state,
+            neomacs_display_protocol::frame_glyphs::GlyphRowRole::ModeLine
+        ),
+        vec!["DejaVu Sans Mono", "DejaVu Sans Mono"],
+        "clearing category symbol plist must invalidate mode-line chrome memo"
+    );
+    assert_eq!(
+        mode_line_char_fg(state, 'M'),
+        Some(neomacs_display_protocol::Color::from_pixel(0x0000_00ff)),
+        "in-place setcar mutation inside a mode-line category plist must invalidate chrome memo"
+    );
+}

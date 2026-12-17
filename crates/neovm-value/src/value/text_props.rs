@@ -4296,6 +4296,25 @@ impl TextPropertyReadView {
         (!plists_equal_eq(&current, &[])).then_some(end)
     }
 
+    /// Previous raw interval boundary strictly before `pos` (or `CharPos0::ZERO`
+    /// when `pos > 0` lies in the first interval or before any interval).
+    pub fn previous_property_boundary_before_char_pos(&self, pos: CharPos0) -> Option<CharPos0> {
+        if pos == CharPos0::ZERO {
+            return None;
+        }
+        let prev = CharPos0::new(pos.get() - 1);
+        match self.rank_at(prev) {
+            Some(rank) => Some(self.runs[rank].start()),
+            None => Some(
+                self.runs
+                    .last()
+                    .map(ObjectIntervalPlistRun::end)
+                    .filter(|&end| end < pos)
+                    .unwrap_or(CharPos0::ZERO),
+            ),
+        }
+    }
+
     pub fn next_single_property_change_after_char_pos(
         &self,
         pos: CharPos0,

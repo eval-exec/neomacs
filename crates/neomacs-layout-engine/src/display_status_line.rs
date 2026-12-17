@@ -36,7 +36,9 @@ use crate::display_row::{
     DisplayRowRenderExecutor, DisplayRowSourceRenderRequest,
 };
 use crate::display_source::DisplayItemSource;
-use crate::display_source_resolver::DisplaySourceFaceScope;
+use crate::display_source_resolver::{
+    CategorySymbolPropertyLookup, DisplaySourceFaceScope, RefCellCategoryLookup,
+};
 use crate::font::metrics::FontMetricsService;
 use crate::frame_face_arena::FrameFaceAttempt;
 use crate::incremental_layout::chrome_memo::{
@@ -191,6 +193,7 @@ pub(crate) struct ChromeRowRenderServices<'emit, 'face> {
     face_resolver: &'face FaceResolver,
     face_ids: &'emit mut FrameFaceAttempt,
     face_realizer: Option<&'emit dyn Fn(&mut ResolvedFace)>,
+    category_lookup: Option<&'emit dyn CategorySymbolPropertyLookup>,
     root_scope: StringSourceRootScope,
     /// Cold header/mode-line images recorded for a post-walk size retry.
     pending_sync_images: Option<crate::types::PendingSyncImageQueue>,
@@ -202,6 +205,14 @@ impl<'emit, 'face> ChromeRowRenderServices<'emit, 'face> {
         rules: Option<neovm_core::emacs_core::composite::AutomaticCompositionRules>,
     ) -> Self {
         self.automatic_composition = rules;
+        self
+    }
+
+    pub(crate) fn with_category_lookup(
+        mut self,
+        lookup: Option<&'emit dyn CategorySymbolPropertyLookup>,
+    ) -> Self {
+        self.category_lookup = lookup;
         self
     }
 
@@ -222,6 +233,7 @@ impl<'emit, 'face> ChromeRowRenderServices<'emit, 'face> {
             face_resolver,
             face_ids,
             face_realizer: None,
+            category_lookup: None,
             root_scope,
             pending_sync_images: None,
         }
@@ -252,6 +264,7 @@ impl<'emit, 'face> ChromeRowRenderServices<'emit, 'face> {
             face_resolver: self.face_resolver,
             face_ids: self.face_ids,
             face_realizer: self.face_realizer,
+            category_lookup: self.category_lookup,
             root_scope: self.root_scope.clone(),
             pending_sync_images: self.pending_sync_images.clone(),
         }
@@ -295,6 +308,7 @@ impl<'emit, 'face> ChromeRowRenderServices<'emit, 'face> {
             self.root_scope.clone(),
         )
         .with_face_realizer(self.face_realizer)
+        .with_category_lookup(self.category_lookup)
         .with_automatic_composition(self.automatic_composition)
         .with_pending_sync_images(self.pending_sync_images.as_ref());
         render_executor.render_lisp_string_source_request(request)
@@ -360,6 +374,7 @@ pub(crate) struct FrameTabBarDisplayRowRequest<'face> {
     pub(crate) metrics: DisplayRowFallbackMetrics,
     pub(crate) base_face: &'face ResolvedFace,
     pub(crate) text: Value,
+    pub(crate) face_scope: DisplaySourceFaceScope,
     pub(crate) image_scale_environment: ImageScaleEnvironment,
 }
 
@@ -377,7 +392,7 @@ impl<'face> FrameTabBarDisplayRowRequest<'face> {
             DisplayOrigin::TabBar,
             self.base_face,
             self.text,
-            DisplaySourceFaceScope::FrameLocal,
+            self.face_scope,
         )
         .with_image_scale_environment(self.image_scale_environment)
     }
@@ -1215,12 +1230,21 @@ impl<'face> WindowChromeDisplayRowRenderRequest<'face> {
         let chrome_strings = self.chrome_strings;
         let mut rendered = {
             let resolver = state.render_services.face_resolver;
-            let (display_host, evaluator) = if resolver.has_tty_realization() {
-                (None, Some(&mut *state.evaluator))
+            let (display_host, obarray, evaluator) = if resolver.has_tty_realization() {
+                (None, None, Some(&mut *state.evaluator))
             } else {
-                (state.evaluator.local_display_host_ref(), None)
+                (
+                    state.evaluator.local_display_host_ref(),
+                    Some(state.evaluator.obarray()),
+                    None,
+                )
             };
             let evaluator = std::cell::RefCell::new(evaluator);
+            let tty_category_lookup = RefCellCategoryLookup(&evaluator);
+            let category_lookup: &dyn CategorySymbolPropertyLookup = match obarray {
+                Some(obarray) => obarray,
+                None => &tty_category_lookup,
+            };
             let realize = |face: &mut ResolvedFace| {
                 if let Some(evaluator) = evaluator.borrow_mut().as_deref_mut() {
                     resolver.realize_for_display(face, evaluator);
@@ -1233,6 +1257,7 @@ impl<'face> WindowChromeDisplayRowRenderRequest<'face> {
                 .render_services
                 .reborrow()
                 .with_face_realizer(realizer)
+                .with_category_lookup(Some(category_lookup))
                 .with_automatic_composition(automatic_composition);
             self.row.render_row(&mut render_services, display_host)
         }?;
@@ -1653,10 +1678,11 @@ impl<'state, 'services, 'face> WindowChromeRowsRenderState<'state, 'services, 'f
         if live_buffer_id != source.buffer_id {
             return None;
         }
+        let vars = self.evaluator.variables();
         self.evaluator
             .buffer_manager()
             .get(source.buffer_id)
-            .map(DisplaySourceFaceScope::for_buffer)
+            .map(|buffer| DisplaySourceFaceScope::for_buffer_with_vars(buffer, vars))
     }
 
     fn render_display_row(
@@ -1671,6 +1697,16 @@ impl<'state, 'services, 'face> WindowChromeRowsRenderState<'state, 'services, 'f
         neovm_core::emacs_core::eval::push_scratch_gc_root(request.formatted.value());
         for span in request.formatted.source_spans() {
             neovm_core::emacs_core::eval::push_scratch_gc_root(span.source());
+        }
+        for value in [
+            request.face_scope.char_property_alias_alist(),
+            request.face_scope.default_text_properties(),
+            request.face_scope.font_encoding_charset_alist(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            neovm_core::emacs_core::eval::push_scratch_gc_root(value);
         }
         let mut realized_base = request.base_face.clone();
         self.render_services
@@ -1900,11 +1936,84 @@ impl<'state, 'services, 'face> WindowChromeRowsRenderState<'state, 'services, 'f
         request: &WindowChromeDisplayRowRequest<'_>,
         automatic_composition: crate::incremental_layout::chrome_memo::ChromeCompositionRules,
     ) -> Option<(ChromeRowFingerprint, Option<ChromeSourceBindings>)> {
+        let extra_scope_vars = [
+            (
+                "char-property-alias-alist",
+                request
+                    .face_scope
+                    .char_property_alias_alist()
+                    .unwrap_or(Value::NIL),
+            ),
+            (
+                "default-text-properties",
+                request
+                    .face_scope
+                    .default_text_properties()
+                    .unwrap_or(Value::NIL),
+            ),
+            (
+                "font-encoding-charset-alist",
+                request
+                    .face_scope
+                    .font_encoding_charset_alist()
+                    .unwrap_or(Value::NIL),
+            ),
+        ];
+        // When the formatted chrome string carries `category` properties,
+        // encode each referenced category symbol's live plist contents so even
+        // in-place cons mutations (e.g. `(setcar (cdr (get 'cat 'face)) ...)`)
+        // invalidate the chrome memo. O(1) skipped when `category` is absent.
+        let mut category_plists: Vec<(String, Value)> = Vec::new();
+        let formatted_val = request.formatted.value();
+        if let Some(table) =
+            neovm_core::emacs_core::value::borrow_string_text_properties_table_for_value(
+                formatted_val,
+            )
+            && let Some(char_len) = formatted_val.as_lisp_string().map(|s| s.schars())
+        {
+            let category_property = Value::symbol(&crate::fixed_symbols::CATEGORY);
+            if table.property_name_presence(category_property)
+                != neovm_core::buffer::text_props::PropertyNamePresence::DefinitelyAbsent
+            {
+                let end = neovm_core::buffer::CharPos0::new(char_len);
+                let mut seen = rustc_hash::FxHashSet::default();
+                let mut pos = neovm_core::buffer::CharPos0::ZERO;
+                let obarray = self.evaluator.obarray();
+                while pos < end {
+                    if let Some(cat_id) = table
+                        .get_property_at_char_pos(pos, category_property)
+                        .and_then(|value| value.as_bare_symbol_id())
+                        && seen.insert(cat_id)
+                    {
+                        neovm_core::emacs_core::symbol::SymbolPropertyRevision::observe(cat_id);
+                        category_plists.push((
+                            format!("category-plist:{cat_id:?}"),
+                            obarray.symbol_plist_id(cat_id),
+                        ));
+                    }
+                    let Some(next) =
+                        table.next_single_property_change_after_char_pos(pos, category_property)
+                    else {
+                        break;
+                    };
+                    if next <= pos {
+                        break;
+                    }
+                    pos = next.min(end);
+                }
+            }
+        }
         let symbol_values = encode_symbol_values(
             request
                 .symbol_values
                 .iter()
-                .map(|(name, value)| (name.as_str(), *value)),
+                .map(|(name, value)| (name.as_str(), *value))
+                .chain(extra_scope_vars)
+                .chain(
+                    category_plists
+                        .iter()
+                        .map(|(name, value)| (name.as_str(), *value)),
+                ),
         )?;
         ChromeRowFingerprint::capture_with_sources(
             ChromeRowInputs {
@@ -1921,6 +2030,8 @@ impl<'state, 'services, 'face> WindowChromeRowsRenderState<'state, 'services, 'f
                 automatic_composition,
                 face_change_count: self.evaluator.face_change_count(),
                 char_table_revision: neovm_core::window::current_char_table_layout_revision(),
+                symbol_property_revision:
+                    neovm_core::emacs_core::symbol::SymbolPropertyRevision::current(),
                 media_generation: self.evaluator.media_generation(),
                 symbol_values,
             },
