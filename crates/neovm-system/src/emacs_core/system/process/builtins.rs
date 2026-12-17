@@ -3328,12 +3328,13 @@ pub(crate) fn builtin_make_pipe_process_impl(
     );
     validate_resolved_process_coding_systems(coding_systems, resolved_coding, mode)?;
     let plist = copy_process_plist(plist)?;
-    let (pipe_reader, pipe_writer) = os_pipe::pipe().map_err(|error| {
-        signal(
-            LispCondition::FileError,
-            vec![Value::string(format!("Creating pipe: {error}"))],
-        )
-    })?;
+    let (pipe_reader, pipe_writer) =
+        crate::emacs_core::cloexec_pipe::os_pipe().map_err(|error| {
+            signal(
+                LispCondition::FileError,
+                vec![Value::string(format!("Creating pipe: {error}"))],
+            )
+        })?;
     let pipe_reader = ChildOutputReader::Shared(pipe_reader);
 
     let id = processes.create_process_with_kind_lisp(

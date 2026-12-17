@@ -5270,7 +5270,7 @@ impl SystemProcessExt for ProcessManager {
             cmd.stderr(child_writer);
             None
         } else {
-            let (reader, writer) = os_pipe::pipe()
+            let (reader, writer) = crate::emacs_core::cloexec_pipe::os_pipe()
                 .map_err(|error| format!("Failed to create child output pipe: {error}"))?;
             // GNU enlarges the child's stdout pipe before forking it.
             enlarge_child_output_pipe(&reader, readmax);
