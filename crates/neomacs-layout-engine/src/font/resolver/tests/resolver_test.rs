@@ -4840,3 +4840,134 @@ fn resolve_character_with_preferred_charset_preserves_distinct_repertory_on_dupl
         "later duplicate FallbackA/iso-8859-1 must not leapfrog earlier FallbackB/iso-8859-1"
     );
 }
+
+#[test]
+fn realized_fontset_keeps_opened_font_history_separate_for_repertory_distinct_fallbacks() {
+    struct SharedSpecFallbackBackend;
+
+    impl FontBackend for SharedSpecFallbackBackend {
+        fn kind(&self) -> FontBackendKind {
+            FontBackendKind::Fontconfig
+        }
+        fn charless_discovery(&self) -> crate::font_backend::CharlessDiscovery {
+            crate::font_backend::CharlessDiscovery::NamedFamilies
+        }
+        fn list_families(&self) -> Vec<FontFamilyName> {
+            vec![FontFamilyName::new("SharedFam").expect("family")]
+        }
+        fn resolve_family(&self, family: &str) -> String {
+            family.to_owned()
+        }
+        fn family_prefers_monospace(&self, _family: &str) -> bool {
+            false
+        }
+        fn list_candidates(&self, query: &FontCandidateQuery) -> Vec<FontCandidate> {
+            if !matches!(&query.scope, FontCandidateScope::Family(f) if f.as_str() == "SharedFam") {
+                return Vec::new();
+            }
+            let make = |path: &str, weight: u16| {
+                let mut c = candidate("SharedFam", weight, FontSlant::Normal, 0);
+                c.matched.identity = ResolvedFontIdentity::from_file(path, 0, None);
+                c.matched.locator =
+                    PlatformFontCandidateLocator::File(FontFileAsset::new(path, 0).expect("path"));
+                c
+            };
+            match query.required.single_char() {
+                // Phase 1 opens F1 (covers 'é', not 'β').
+                None => vec![make("/fonts/SharedF1.ttf", 400)],
+                // Phase 2 for 'β' opens F2 (covers both 'é' and 'β').
+                Some('β') => vec![make("/fonts/SharedF2.ttf", 700)],
+                _ => vec![make("/fonts/SharedF1.ttf", 400)],
+            }
+        }
+        fn opened_font_has_char(&self, matched: &PlatformFontMatch, ch: char) -> bool {
+            match matched.file_path() {
+                Some("/fonts/SharedF1.ttf") => ch == 'é',
+                Some("/fonts/SharedF2.ttf") => matches!(ch, 'é' | 'β'),
+                _ => false,
+            }
+        }
+        fn advance_catalog_generation(&mut self) {}
+        fn poll_catalog_change(&mut self) -> crate::font::catalog::FontCatalogChange {
+            crate::font::catalog::FontCatalogChange::Unchanged
+        }
+    }
+
+    // Two fallback definitions with identical rendering spec (`SharedFam`,
+    // `iso10646-1`) and distinct built-in repertories (`iso-8859-1` vs `ascii`).
+    let _eval = hold_fontset(
+        r#"(progn
+             (let ((font-encoding-alist '(("iso10646-1" unicode . iso-8859-1))))
+               (set-fontset-font t nil (font-spec :family "SharedFam" :registry "iso10646-1")))
+             (let ((font-encoding-alist '(("iso10646-1" unicode . ascii))))
+               (set-fontset-font t nil (font-spec :family "SharedFam" :registry "iso10646-1")
+                                 nil 'append)))"#,
+    );
+    let resolver = FontResolver::new(Box::new(SharedSpecFallbackBackend));
+    let face_id = crate::font::fallback_order::FaceFontsetId {
+        frame: 91,
+        face: 1,
+        face_epoch: 1,
+    };
+
+    // 1. Resolve 'é' with iso-8859-1 -> opens SharedF1 under iso-8859-1's def.
+    let first_l = resolver
+        .resolve_character_with_charset(
+            "OtherFace",
+            None,
+            None,
+            'é',
+            400,
+            FontSlant::Normal,
+            FontWidth::Normal,
+            selection_size(),
+            face_id,
+            Some(intern("iso-8859-1")),
+        )
+        .font
+        .expect("iso-8859-1 first");
+    assert_eq!(first_l.file_path(), Some("/fonts/SharedF1.ttf"));
+
+    // 2. Resolve 'β' with ascii -> opens SharedF2 and promotes it under
+    // ascii's own def (must not mutate iso-8859-1's opened-font vector).
+    let g_res = resolver
+        .resolve_character_with_charset(
+            "OtherFace",
+            None,
+            None,
+            'β',
+            400,
+            FontSlant::Normal,
+            FontWidth::Normal,
+            selection_size(),
+            face_id,
+            Some(intern("ascii")),
+        )
+        .font
+        .expect("ascii beta");
+    assert_eq!(g_res.file_path(), Some("/fonts/SharedF2.ttf"));
+
+    // 3. Re-resolving 'é' with iso-8859-1 (even after iso-8859-2 invalidated
+    // the fallback order stamp) must still return SharedF1 from iso-8859-1's
+    // independent opened-font history.
+    let second_l = resolver
+        .resolve_character_with_charset(
+            "OtherFace",
+            None,
+            None,
+            'é',
+            400,
+            FontSlant::Normal,
+            FontWidth::Normal,
+            selection_size(),
+            face_id,
+            Some(intern("iso-8859-1")),
+        )
+        .font
+        .expect("iso-8859-1 second");
+    assert_eq!(
+        second_l.file_path(),
+        Some("/fonts/SharedF1.ttf"),
+        "repertory-distinct fallback defs must not share opened-font history"
+    );
+}

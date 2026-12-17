@@ -81,6 +81,7 @@ pub(crate) enum RealizedFontGroupScope {
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub(crate) struct RealizedFontDefKey {
     group: RealizedFontGroupScope,
+    repertory_charset: Option<SymId>,
     family: Option<String>,
     registry: Option<String>,
     lang: Option<String>,
@@ -96,9 +97,11 @@ impl RealizedFontDefKey {
     pub(crate) fn from_rendering_spec(
         group: RealizedFontGroupScope,
         spec: &FontsetRenderingSpec,
+        repertory_charset: Option<SymId>,
     ) -> Self {
         Self {
             group,
+            repertory_charset,
             family: spec.family.as_deref().map(str::to_owned),
             registry: spec.registry.as_deref().map(str::to_owned),
             lang: spec.lang.as_deref().map(str::to_owned),
@@ -526,6 +529,7 @@ impl FontResolver {
                         requested_width,
                         prefer_monospace,
                         &font.spec,
+                        font.repertory_charset,
                         false,
                     ) {
                         return CharacterResolution {
@@ -558,6 +562,7 @@ impl FontResolver {
                             requested_width,
                             prefer_monospace,
                             &font.spec,
+                            font.repertory_charset,
                             false,
                         ) {
                             return CharacterResolution {
@@ -600,6 +605,7 @@ impl FontResolver {
                             requested_width,
                             prefer_monospace,
                             &spec,
+                            repertory_charset,
                             true,
                         ) {
                             let generation = promote_fallback_with_font(
@@ -658,6 +664,7 @@ impl FontResolver {
                             requested_width,
                             prefer_monospace,
                             &spec,
+                            repertory_charset,
                             true,
                         ) {
                             let generation = promote_fallback_with_font(
@@ -701,6 +708,7 @@ impl FontResolver {
             requested_width,
             prefer_monospace,
             &generic_spec,
+            None,
             false,
         ) {
             Some((font, open_layout_px)) => CharacterResolution {
@@ -738,9 +746,10 @@ impl FontResolver {
         requested_width: FontWidth,
         prefer_monospace: bool,
         spec: &FontsetRenderingSpec,
+        repertory_charset: Option<SymId>,
         promote_winner: bool,
     ) -> Option<(PlatformFontMatch, Option<f32>)> {
-        let def_key = RealizedFontDefKey::from_rendering_spec(group, spec);
+        let def_key = RealizedFontDefKey::from_rendering_spec(group, spec, repertory_charset);
         let open_size = fontset_entry_open_size(realized_key.size, spec.size, self.point_dpi());
         let spec_open_layout_px = (open_size != realized_key.size).then_some(open_size.layout_px());
 
