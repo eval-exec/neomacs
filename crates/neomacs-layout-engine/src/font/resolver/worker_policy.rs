@@ -26,6 +26,10 @@ pub(crate) struct FrozenCharacterPolicies {
 struct FrozenCharacterQuery {
     chain: CapturedFontsetChain,
     inherited: FrozenFontFamilies,
+    /// `preferred_charset` canonicalized on the evaluator thread at capture
+    /// time so detached workers never consult their thread-local
+    /// `CHARSET_REGISTRY` for owner-defined charset aliases.
+    canonical_preferred_charset: Option<neovm_core::emacs_core::SymId>,
 }
 
 pub(super) struct WorkerPolicy {
@@ -289,10 +293,17 @@ impl FrozenCharacterPolicies {
                 capture_alternative_font_families(family).map_err(|error| match error {
                     FontFamilyCaptureError::Unavailable => FontPolicyCaptureError::Unsupported,
                 })?;
+            let canonical_preferred_charset =
+                preferred_charset.map(neovm_core::emacs_core::charset::charset_canonical_name);
             snapshot.bytes = bytes;
-            snapshot
-                .queries
-                .insert(key, FrozenCharacterQuery { chain, inherited });
+            snapshot.queries.insert(
+                key,
+                FrozenCharacterQuery {
+                    chain,
+                    inherited,
+                    canonical_preferred_charset,
+                },
+            );
         }
         if fontset_generation() != generation.get() {
             return Err(FontPolicyCaptureError::Changed);
@@ -468,18 +479,19 @@ impl FontResolver {
             if let Some(ascii) = ascii_font.as_ref() {
                 query
                     .chain
-                    .rendering_stage_groups_matching_for_charset(key.preferred_charset, &|spec| {
-                        self.ascii_font_matches_stored_spec(ascii, key.size, spec)
-                    })
+                    .rendering_stage_groups_matching_for_canonical_charset(
+                        query.canonical_preferred_charset,
+                        &|spec| self.ascii_font_matches_stored_spec(ascii, key.size, spec),
+                    )
             } else {
                 query
                     .chain
-                    .rendering_stage_groups_for_charset(key.preferred_charset)
+                    .rendering_stage_groups_for_canonical_charset(query.canonical_preferred_charset)
             }
         } else {
             query
                 .chain
-                .rendering_stage_groups_for_charset(key.preferred_charset)
+                .rendering_stage_groups_for_canonical_charset(query.canonical_preferred_charset)
         };
         let realized_key = crate::font::realized_fontset::RealizedFontsetKey {
             fontset: key.fontset,
@@ -494,7 +506,7 @@ impl FontResolver {
         };
         let stages = crate::font::realized_fontset::FontsetStagePlan::from_captured_groups(
             groups,
-            key.preferred_charset,
+            query.canonical_preferred_charset,
         );
         self.resolve_realized_fontset_stages(
             &realized_key,

@@ -1382,18 +1382,24 @@ pub fn rendering_groups_for_fontset_char_matching_charset(
         .unwrap_or_default()
 }
 
-/// Resolve an explicit `charset` text/overlay property value to a preferred
-/// fontset repertory charset, remapping through the provided
+/// Resolve an explicit `charset` text/overlay property value to a canonical
+/// preferred fontset repertory charset, remapping through the provided
 /// `font-encoding-charset-alist` Lisp value exactly like GNU
 /// `face_for_char` / `font_for_char` (`src/fontset.c:991-1003`, `:1058-1070`).
+///
+/// Uses Floyd's tortoise-and-hare cycle detection so a circular outer alist
+/// terminates in finite time while preserving exact `assq_no_quit`
+/// first-entry-wins semantics for finite lists.
 pub fn preferred_charset_from_property_with_alist(prop: Value, alist: Value) -> Option<SymId> {
     let mut charset = prop.as_bare_symbol_id()?;
     if !charset_exists(resolve_sym(charset)) {
         return None;
     }
-    let mut cursor = alist;
-    while cursor.is_cons() {
-        let entry = cursor.cons_car();
+    let mut slow = alist;
+    let mut fast = alist;
+    let mut advance_slow = false;
+    while fast.is_cons() {
+        let entry = fast.cons_car();
         // Match GNU `assq_no_quit (charset, Vfont_encoding_charset_alist)`:
         // stop at the first entry whose key matches and validate only its cdr.
         if entry.is_cons() && entry.cons_car().as_bare_symbol_id() == Some(charset) {
@@ -1404,20 +1410,35 @@ pub fn preferred_charset_from_property_with_alist(prop: Value, alist: Value) -> 
             }
             break;
         }
-        cursor = cursor.cons_cdr();
+        fast = fast.cons_cdr();
+        if advance_slow {
+            slow = slow.cons_cdr();
+        }
+        advance_slow = !advance_slow;
+        if fast.is_cons() && fast.bits() == slow.bits() {
+            break;
+        }
     }
-    Some(charset)
+    // Match GNU `CHARSET_SYMBOL_ID (charset)` (`src/fontset.c:999`): resolve
+    // any charset alias to its canonical charset symbol on the evaluator thread.
+    Some(charset_canonical_name(charset))
 }
 
 /// Snapshot `font-encoding-charset-alist` into GC-free `(source, mapped)` pairs
 /// preserving GNU `assq_no_quit` first-entry-wins semantics (including entries
 /// whose cdr is not a valid charset, stored as `(source, None)` so later
 /// entries for the same key cannot shadow them).
+///
+/// Uses Floyd's tortoise-and-hare cycle detection on outer cons cells so a
+/// circular `font-encoding-charset-alist` terminates immediately rather than
+/// freezing redisplay.
 pub fn parse_font_encoding_charset_alist(alist: Value) -> Vec<(SymId, Option<SymId>)> {
     let mut pairs: Vec<(SymId, Option<SymId>)> = Vec::new();
-    let mut cursor = alist;
-    while cursor.is_cons() {
-        let entry = cursor.cons_car();
+    let mut slow = alist;
+    let mut fast = alist;
+    let mut advance_slow = false;
+    while fast.is_cons() {
+        let entry = fast.cons_car();
         if entry.is_cons()
             && let Some(key) = entry.cons_car().as_bare_symbol_id()
             && !pairs.iter().any(|(existing, _)| *existing == key)
@@ -1428,7 +1449,14 @@ pub fn parse_font_encoding_charset_alist(alist: Value) -> Vec<(SymId, Option<Sym
                 .filter(|mapped| charset_exists(resolve_sym(*mapped)));
             pairs.push((key, target));
         }
-        cursor = cursor.cons_cdr();
+        fast = fast.cons_cdr();
+        if advance_slow {
+            slow = slow.cons_cdr();
+        }
+        advance_slow = !advance_slow;
+        if fast.is_cons() && fast.bits() == slow.bits() {
+            break;
+        }
     }
     pairs
 }
@@ -1446,7 +1474,7 @@ pub fn preferred_charset_from_property_with_pairs(
     if let Some((_, Some(mapped))) = pairs.iter().find(|(key, _)| *key == charset) {
         charset = *mapped;
     }
-    Some(charset)
+    Some(charset_canonical_name(charset))
 }
 
 /// Resolve an explicit `charset` text/overlay property value to a preferred

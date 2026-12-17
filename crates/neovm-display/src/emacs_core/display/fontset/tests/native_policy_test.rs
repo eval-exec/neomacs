@@ -1131,6 +1131,31 @@ fn preferred_charset_from_property_validates_charset_and_remaps_via_alist() {
         Some(intern("ascii")),
         "pre-parsed pairs must stop at the first matching key even when its cdr is invalid"
     );
+
+    // Circular outer `font-encoding-charset-alist` must terminate cleanly
+    // without freezing redisplay while still resolving entries before the cycle.
+    let cycle_head = Value::cons(
+        Value::cons(Value::symbol("ascii"), Value::symbol("iso-8859-1")),
+        Value::NIL,
+    );
+    cycle_head.set_cdr(cycle_head);
+    let parsed_cycle = super::super::parse_font_encoding_charset_alist(cycle_head);
+    assert_eq!(
+        super::super::preferred_charset_from_property_with_pairs(
+            Value::symbol("ascii"),
+            &parsed_cycle,
+        ),
+        Some(intern("iso-8859-1")),
+        "cyclic alist must terminate and preserve entries reachable before the cycle"
+    );
+    assert_eq!(
+        super::super::preferred_charset_from_property_with_alist(
+            Value::symbol("iso-8859-1"),
+            cycle_head,
+        ),
+        Some(intern("iso-8859-1")),
+        "cyclic alist miss must terminate and keep the original charset"
+    );
 }
 
 #[test]
