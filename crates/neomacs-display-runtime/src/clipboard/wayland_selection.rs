@@ -163,12 +163,13 @@ enum SourceState<T> {
         payload: LiveSelectionPayload,
         last_announced_at: Instant,
     },
-    /// A replacement candidate was rejected while an earlier source may still
-    /// be live; `surviving` carries the earlier source token (from the
-    /// replaced `Live`/`Unconfirmed`/`Dirty` state) so unrelated losses from
-    /// another seat are ignored and its own loss still clears the slot.
+    /// A replacement candidate was rejected while an earlier confirmed source
+    /// remains live on the rejecting seat; `surviving` carries the surviving
+    /// token from Winit's `SelectionEvent::Rejected` settlement so unrelated
+    /// losses from another seat are ignored and its own loss still clears the
+    /// slot.
     Rejected {
-        surviving: Option<T>,
+        surviving: T,
     },
     /// The compositor cancelled or removed this confirmed source.
     Lost,
@@ -293,6 +294,27 @@ fn compatible_target_aliases(target: &str) -> &'static [&'static str] {
     }
 }
 
+/// Priority rank for advertising outgoing Wayland MIME targets.
+///
+/// Wayland compositors and clipboard managers (such as Weston's built-in
+/// `libweston/clipboard.c`, which caches only a source's first offered MIME)
+/// inspect offered MIME types in preference order. Canonical Wayland UTF-8
+/// text MIMEs must therefore precede legacy X11 text atoms (`COMPOUND_TEXT`,
+/// `STRING`, `TEXT`, `C_STRING`), and UTF-8-parameterized MIME spellings
+/// (`text/html;charset=utf-8`) precede bare siblings (`text/html`). Sorting
+/// exact targets by `(registration_priority, name)` also keeps wire order
+/// deterministic across equivalent reordered target sets.
+fn registration_priority(target: &str) -> u8 {
+    match target {
+        "text/plain;charset=utf-8" => 0,
+        "UTF8_STRING" => 1,
+        "text/plain" => 2,
+        "STRING" | "TEXT" | "COMPOUND_TEXT" | "C_STRING" => 5,
+        _ if target.contains(";charset=utf-8") => 3,
+        _ => 4,
+    }
+}
+
 /// Exact target spellings registered for an outgoing Wayland source.
 ///
 /// Every byte-bearing target is advertised under its own target spelling so
@@ -332,25 +354,39 @@ pub(crate) fn native_registration_targets(
             has_text_target = true;
         }
     }
-    // Stable order for equivalent target sets, independent of offer entry
-    // order, so Winit's ordered MIME comparison can adopt same-set payloads.
-    exact_names.sort();
+    // Deterministic Wayland preference order for equivalent target sets:
+    // canonical Wayland UTF-8 text MIMEs first, then non-legacy exact targets
+    // and their compatible aliases, then legacy X11 text atoms last.
+    exact_names.sort_by(|left, right| {
+        registration_priority(left)
+            .cmp(&registration_priority(right))
+            .then_with(|| left.cmp(right))
+    });
+    if has_text_target && servable_text {
+        push("text/plain;charset=utf-8");
+        push("UTF8_STRING");
+        // Bare text/plain is served only for ASCII decoded producer text or
+        // when the offer explicitly includes a byte-bearing text/plain entry.
+        if decoded_text.is_some_and(str::is_ascii)
+            || exact_names.iter().any(|name| name == "text/plain")
+        {
+            push("text/plain");
+        }
+    }
     for name in &exact_names {
-        push(name);
+        if registration_priority(name) < 5 {
+            push(name);
+        }
     }
     for name in &exact_names {
         for alias in compatible_target_aliases(name) {
             push(alias);
         }
     }
-    if has_text_target && servable_text {
-        push("text/plain;charset=utf-8");
-        // Bare text/plain is served only for ASCII decoded producer text;
-        // an explicit text/plain entry was already registered exactly above.
-        if decoded_text.is_some_and(str::is_ascii) {
-            push("text/plain");
+    for name in &exact_names {
+        if registration_priority(name) >= 5 {
+            push(name);
         }
-        push("UTF8_STRING");
     }
     names
         .into_iter()
@@ -721,9 +757,7 @@ impl<T: Copy + Eq> SelectionSlot<T> {
                     // the local desired offer for GNU's local cache, and only
                     // report loss when that surviving source is later lost.
                     self.source = match surviving {
-                        Some(surviving) => SourceState::Rejected {
-                            surviving: Some(surviving),
-                        },
+                        Some(surviving) => SourceState::Rejected { surviving },
                         None => SourceState::Unowned,
                     };
                 }
@@ -738,7 +772,7 @@ impl<T: Copy + Eq> SelectionSlot<T> {
                 );
                 let matches_surviving = matches!(
                     &self.source,
-                    SourceState::Rejected { surviving: Some(current) } if *current == token
+                    SourceState::Rejected { surviving: current } if *current == token
                 );
                 if matches_current || matches_surviving {
                     self.source = SourceState::Lost;
@@ -1431,11 +1465,52 @@ mod tests {
         assert_eq!(
             names,
             vec![
+                "text/plain;charset=utf-8",
+                "UTF8_STRING",
+                "text/plain",
                 "STRING",
                 "TEXT",
+            ],
+            "Wayland UTF-8 text MIMEs must precede legacy X11 atoms so compositors/clipboard managers (e.g. Weston libweston/clipboard.c) cache UTF-8"
+        );
+
+        // Emacs's default `selection-converter-alist` lists legacy X11 atoms
+        // (TEXT, COMPOUND_TEXT, STRING) before UTF8_STRING and text/plain;charset=utf-8.
+        // Wayland registration must still advertise text/plain;charset=utf-8 first.
+        let emacs_order = SelectionOfferData::new_with_decoded_text(
+            [
+                "TEXT",
+                "COMPOUND_TEXT",
+                "STRING",
                 "UTF8_STRING",
                 "text/plain",
                 "text/plain;charset=utf-8",
+            ]
+            .into_iter()
+            .map(|target| {
+                SelectionOfferEntry::new(
+                    SelectionTarget::new(target).unwrap(),
+                    None,
+                    SelectionData::Bytes(SelectionBytes::new(&b"neomacs-own-kill"[..])),
+                )
+            })
+            .collect(),
+            Some("neomacs-own-kill".to_owned()),
+        )
+        .unwrap();
+        let names: Vec<String> = native_registration_targets(&emacs_order)
+            .into_iter()
+            .map(|target| target.as_str().to_owned())
+            .collect();
+        assert_eq!(
+            names,
+            vec![
+                "text/plain;charset=utf-8",
+                "UTF8_STRING",
+                "text/plain",
+                "COMPOUND_TEXT",
+                "STRING",
+                "TEXT",
             ]
         );
 
@@ -1465,8 +1540,8 @@ mod tests {
             .collect();
         assert_eq!(names, vec!["STRING"]);
 
-        // Decoded producer text makes the UTF-8 family servable, including
-        // the canonical aliases after the exact target spelling.
+        // Decoded producer text makes the UTF-8 family servable, prioritized
+        // ahead of the legacy X11 STRING atom on Wayland.
         let decoded = SelectionOfferData::new_with_decoded_text(
             vec![SelectionOfferEntry::new(
                 SelectionTarget::new("STRING").unwrap(),
@@ -1482,7 +1557,7 @@ mod tests {
             .collect();
         assert_eq!(
             names,
-            vec!["STRING", "text/plain;charset=utf-8", "UTF8_STRING"],
+            vec!["text/plain;charset=utf-8", "UTF8_STRING", "STRING"],
             "bare text/plain is not advertised for non-ASCII decoded text"
         );
 
@@ -1503,10 +1578,10 @@ mod tests {
         assert_eq!(
             names,
             vec![
-                "STRING",
                 "text/plain;charset=utf-8",
-                "text/plain",
                 "UTF8_STRING",
+                "text/plain",
+                "STRING",
             ]
         );
 
@@ -2453,7 +2528,7 @@ mod tests {
             .into_iter()
             .map(|target| target.as_str().to_owned())
             .collect();
-        assert_eq!(names, vec!["text/html", "text/html;charset=utf-8"]);
+        assert_eq!(names, vec!["text/html;charset=utf-8", "text/html"]);
     }
 
     #[test]
