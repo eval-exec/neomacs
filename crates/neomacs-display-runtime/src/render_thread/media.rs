@@ -1142,6 +1142,7 @@ fn terminal_cell_face(
         font_fontset: None,
         font_slant: None,
         font_width: None,
+        preferred_charset: None,
     }
 }
 

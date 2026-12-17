@@ -1221,3 +1221,32 @@ fn faces_differing_only_in_fontset_get_distinct_realization_identities() {
         "faces differing only in :fontset must not collapse onto the same FaceId"
     );
 }
+
+#[test]
+fn faces_differing_only_in_preferred_charset_get_distinct_realization_identities() {
+    let mut attempt = FrameFaceArena::default().begin_attempt();
+    let base = crate::neovm_bridge::ResolvedFace::default();
+    let mut with_iso5 = base.clone();
+    with_iso5.preferred_charset = Some(neovm_core::emacs_core::intern::intern("iso-8859-5"));
+    let mut with_koi8 = base.clone();
+    with_koi8.preferred_charset = Some(neovm_core::emacs_core::intern::intern("koi8-r"));
+    let id_base = crate::display_row::face_state::stable_face_id_for_resolved(&mut attempt, &base);
+    let id_iso5 =
+        crate::display_row::face_state::stable_face_id_for_resolved(&mut attempt, &with_iso5);
+    let id_koi8 =
+        crate::display_row::face_state::stable_face_id_for_resolved(&mut attempt, &with_koi8);
+    let id_iso5_again =
+        crate::display_row::face_state::stable_face_id_for_resolved(&mut attempt, &with_iso5);
+    assert_ne!(
+        id_base, id_iso5,
+        "faces differing only in preferred_charset must not collapse onto the same FaceId"
+    );
+    assert_ne!(
+        id_iso5, id_koi8,
+        "distinct preferred_charset values must receive distinct FaceIds"
+    );
+    assert_eq!(
+        id_iso5, id_iso5_again,
+        "repeated resolution of the same preferred_charset must reuse its stable FaceId"
+    );
+}

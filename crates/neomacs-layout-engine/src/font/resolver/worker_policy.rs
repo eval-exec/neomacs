@@ -58,6 +58,7 @@ pub(crate) struct WorkerFontsetPolicyRequest<'a> {
     pub(crate) family: &'a str,
     pub(crate) foundry: Option<&'a str>,
     pub(crate) fontset_name: Option<&'a str>,
+    pub(crate) preferred_charset: Option<neovm_core::emacs_core::SymId>,
     pub(crate) ch: char,
     pub(crate) weight: u16,
     pub(crate) slant: FontSlant,
@@ -178,6 +179,7 @@ impl FrozenCharacterPolicies {
                     family,
                     foundry: None,
                     fontset_name: None,
+                    preferred_charset: None,
                     ch,
                     weight,
                     slant,
@@ -229,6 +231,7 @@ impl FrozenCharacterPolicies {
             family,
             foundry,
             fontset_name,
+            preferred_charset,
             ch,
             weight,
             slant,
@@ -254,7 +257,7 @@ impl FrozenCharacterPolicies {
             let key = CharCacheKey {
                 fontset,
                 fontset_name: fontset_name.map(str::to_owned),
-                preferred_charset: None,
+                preferred_charset,
                 family: family.to_owned(),
                 foundry: foundry.map(str::to_owned),
                 ch,
@@ -463,14 +466,20 @@ impl FontResolver {
                 key.size,
             );
             if let Some(ascii) = ascii_font.as_ref() {
-                query.chain.rendering_stage_groups_matching(&|spec| {
-                    self.ascii_font_matches_stored_spec(ascii, key.size, spec)
-                })
+                query
+                    .chain
+                    .rendering_stage_groups_matching_for_charset(key.preferred_charset, &|spec| {
+                        self.ascii_font_matches_stored_spec(ascii, key.size, spec)
+                    })
             } else {
-                query.chain.rendering_stage_groups()
+                query
+                    .chain
+                    .rendering_stage_groups_for_charset(key.preferred_charset)
             }
         } else {
-            query.chain.rendering_stage_groups()
+            query
+                .chain
+                .rendering_stage_groups_for_charset(key.preferred_charset)
         };
         let realized_key = crate::font::realized_fontset::RealizedFontsetKey {
             fontset: key.fontset,

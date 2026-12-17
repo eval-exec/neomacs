@@ -3199,6 +3199,7 @@ fn per_face_fontset_follows_gnu_four_stage_priority_and_isolates_cache() {
         family: "Primary",
         foundry: None,
         fontset_name,
+        preferred_charset: None,
         ch,
         weight: 400,
         slant: FontSlant::Normal,
@@ -3446,6 +3447,7 @@ fn realized_fontset_phase1_charless_lookup_keeps_ascii_and_non_ascii_on_same_fon
         family: "JetBrains Mono",
         foundry: None,
         fontset_name: None,
+        preferred_charset: None,
         ch: 'Д',
         weight: 400,
         slant: FontSlant::Normal,
@@ -3635,6 +3637,7 @@ fn realized_fontset_script_representative_chars_filter_candidates_in_live_and_wo
         family: "CyrFace",
         foundry: None,
         fontset_name: None,
+        preferred_charset: None,
         ch: 'Д',
         weight: 400,
         slant: FontSlant::Normal,
@@ -3833,6 +3836,7 @@ fn realized_fontset_separates_distinct_registries_and_forwards_vector_script_any
         family: "RegFace",
         foundry: None,
         fontset_name: None,
+        preferred_charset: None,
         ch: '∀',
         weight: 400,
         slant: FontSlant::Normal,
@@ -4546,6 +4550,61 @@ fn resolve_character_with_preferred_charset_promotes_matching_repertory_and_cach
         .font
         .expect("plain font again");
     assert_eq!(plain_again.family(), "FaceMono");
+
+    // Detached worker policy (`FrozenCharacterPolicies`) must preserve the exact
+    // same `preferred_charset` separation without touching Lisp.
+    let make_req = |preferred_charset| WorkerFontsetPolicyRequest {
+        family: "FaceMono",
+        foundry: None,
+        fontset_name: None,
+        preferred_charset,
+        ch: 'é',
+        weight: 400,
+        slant: FontSlant::Normal,
+        width: FontWidth::Normal,
+        size: selection_size(),
+        fontset: face_id,
+    };
+    let policy = FrozenCharacterPolicies::capture_for_fontsets_and_primary_families(
+        &["FaceMono"],
+        &[make_req(None), make_req(Some(intern("iso-8859-1")))],
+        1024 * 1024,
+    )
+    .expect("capture worker policy with distinct preferred_charset queries");
+    let mut worker = FontResolver::new(Box::new(CharsetPropBackend));
+    worker.install_worker_policy(std::sync::Arc::new(policy));
+    let worker_plain = worker
+        .resolve_character_with_charset(
+            "FaceMono",
+            None,
+            None,
+            'é',
+            400,
+            FontSlant::Normal,
+            FontWidth::Normal,
+            selection_size(),
+            face_id,
+            None,
+        )
+        .font
+        .expect("worker plain font");
+    let worker_promoted = worker
+        .resolve_character_with_charset(
+            "FaceMono",
+            None,
+            None,
+            'é',
+            400,
+            FontSlant::Normal,
+            FontWidth::Normal,
+            selection_size(),
+            face_id,
+            Some(intern("iso-8859-1")),
+        )
+        .font
+        .expect("worker promoted font");
+    assert_eq!(worker_plain.family(), "FaceMono");
+    assert_eq!(worker_promoted.family(), "IsoSans");
 }
 
 #[test]

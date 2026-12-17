@@ -2120,6 +2120,7 @@ impl FontMetricsService {
                     family,
                     None,
                     None,
+                    None,
                     ch,
                     weight,
                     slant,
@@ -2139,6 +2140,7 @@ impl FontMetricsService {
             &str,
             Option<&str>,
             Option<&str>,
+            Option<neovm_core::emacs_core::SymId>,
             char,
             u16,
             FontSlant,
@@ -2167,11 +2169,23 @@ impl FontMetricsService {
         let requests: Vec<_> = requests
             .iter()
             .map(
-                |&(family, foundry, fontset_name, ch, weight, slant, width, size, face)| {
+                |&(
+                    family,
+                    foundry,
+                    fontset_name,
+                    preferred_charset,
+                    ch,
+                    weight,
+                    slant,
+                    width,
+                    size,
+                    face,
+                )| {
                     crate::font::resolver::WorkerFontsetPolicyRequest {
                         family,
                         foundry,
                         fontset_name,
+                        preferred_charset,
                         ch,
                         weight,
                         slant,
@@ -7271,6 +7285,11 @@ fn protocol_face_font_selection<'a>(
     )
     .with_foundry(face.font_foundry.as_deref())
     .with_fontset_name(face.font_fontset.as_deref())
+    .with_preferred_charset(
+        face.preferred_charset
+            .as_deref()
+            .map(neovm_core::emacs_core::intern::intern),
+    )
     .with_slant(slant)
     .with_width(width)
     .with_fontset(frame, face_id.get(), face_epoch)

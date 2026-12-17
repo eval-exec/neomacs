@@ -1383,18 +1383,14 @@ pub fn rendering_groups_for_fontset_char_matching_charset(
 }
 
 /// Resolve an explicit `charset` text/overlay property value to a preferred
-/// fontset repertory charset, remapping through `font-encoding-charset-alist`
-/// exactly like GNU `face_for_char` / `font_for_char`
-/// (`src/fontset.c:991-1003`, `:1058-1070`).
-pub fn preferred_charset_from_property(
-    eval: &neovm_eval::emacs_core::eval::Context,
-    prop: Value,
-) -> Option<SymId> {
+/// fontset repertory charset, remapping through the provided
+/// `font-encoding-charset-alist` Lisp value exactly like GNU
+/// `face_for_char` / `font_for_char` (`src/fontset.c:991-1003`, `:1058-1070`).
+pub fn preferred_charset_from_property_with_alist(prop: Value, alist: Value) -> Option<SymId> {
     let mut charset = prop.as_bare_symbol_id()?;
     if !charset_exists(resolve_sym(charset)) {
         return None;
     }
-    let alist = eval.visible_variable_value_or_nil("font-encoding-charset-alist");
     let mut cursor = alist;
     while cursor.is_cons() {
         let entry = cursor.cons_car();
@@ -1411,6 +1407,58 @@ pub fn preferred_charset_from_property(
         cursor = cursor.cons_cdr();
     }
     Some(charset)
+}
+
+/// Snapshot `font-encoding-charset-alist` into GC-free `(source, mapped)` pairs
+/// preserving GNU `assq_no_quit` first-entry-wins semantics (including entries
+/// whose cdr is not a valid charset, stored as `(source, None)` so later
+/// entries for the same key cannot shadow them).
+pub fn parse_font_encoding_charset_alist(alist: Value) -> Vec<(SymId, Option<SymId>)> {
+    let mut pairs: Vec<(SymId, Option<SymId>)> = Vec::new();
+    let mut cursor = alist;
+    while cursor.is_cons() {
+        let entry = cursor.cons_car();
+        if entry.is_cons()
+            && let Some(key) = entry.cons_car().as_bare_symbol_id()
+            && !pairs.iter().any(|(existing, _)| *existing == key)
+        {
+            let target = entry
+                .cons_cdr()
+                .as_bare_symbol_id()
+                .filter(|mapped| charset_exists(resolve_sym(*mapped)));
+            pairs.push((key, target));
+        }
+        cursor = cursor.cons_cdr();
+    }
+    pairs
+}
+
+/// Resolve an explicit `charset` text/overlay property value using a
+/// pre-parsed [`parse_font_encoding_charset_alist`] snapshot.
+pub fn preferred_charset_from_property_with_pairs(
+    prop: Value,
+    pairs: &[(SymId, Option<SymId>)],
+) -> Option<SymId> {
+    let mut charset = prop.as_bare_symbol_id()?;
+    if !charset_exists(resolve_sym(charset)) {
+        return None;
+    }
+    if let Some((_, Some(mapped))) = pairs.iter().find(|(key, _)| *key == charset) {
+        charset = *mapped;
+    }
+    Some(charset)
+}
+
+/// Resolve an explicit `charset` text/overlay property value to a preferred
+/// fontset repertory charset, remapping through `font-encoding-charset-alist`
+/// exactly like GNU `face_for_char` / `font_for_char`
+/// (`src/fontset.c:991-1003`, `:1058-1070`).
+pub fn preferred_charset_from_property(
+    eval: &neovm_eval::emacs_core::eval::Context,
+    prop: Value,
+) -> Option<SymId> {
+    let alist = eval.visible_variable_value_or_nil("font-encoding-charset-alist");
+    preferred_charset_from_property_with_alist(prop, alist)
 }
 
 /// Whether `fontset`'s chains for `ch` contain a penalized entry whose order

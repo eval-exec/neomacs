@@ -577,10 +577,26 @@ impl CapturedFontsetChain {
     /// Four-stage rendering groups matching GNU `fontset_font`
     /// (`src/fontset.c:759-815`) for worker-thread character resolution.
     pub fn rendering_stage_groups(&self) -> CapturedFontsetStageGroups {
+        self.rendering_stage_groups_for_charset(None)
+    }
+
+    /// Four-stage rendering groups with optional GNU `charset` text-property
+    /// repertory promotion (`src/fontset.c:573-615`, `:984-1003`) applied to
+    /// the character-specific stages (while fallback stages preserve their
+    /// repertory symbols so `RealizedFontset` promotes `preferred_charset`
+    /// after `order_fallback_group`, matching canonical resolution).
+    pub fn rendering_stage_groups_for_charset(
+        &self,
+        preferred_charset: Option<SymId>,
+    ) -> CapturedFontsetStageGroups {
         super::FontsetRenderingGroups {
-            base_specific: rendering_view(&self.specific),
+            base_specific: rendering_view(&self.specific.with_preferred_charset(preferred_charset)),
             base_specific_range: self.base_specific_range,
-            default_specific: rendering_view(&self.default_specific),
+            default_specific: rendering_view(
+                &self
+                    .default_specific
+                    .with_preferred_charset(preferred_charset),
+            ),
             default_specific_range: self.default_specific_range,
             base_fallback: rendering_view(&self.fallback),
             base_fallback_repertories: repertory_charsets_view(&self.fallback),
@@ -597,6 +613,17 @@ impl CapturedFontsetChain {
         &self,
         matches: &dyn Fn(&StoredFontSpec) -> bool,
     ) -> CapturedFontsetStageGroups {
+        self.rendering_stage_groups_matching_for_charset(None, matches)
+    }
+
+    /// Same four-stage groups as [`Self::rendering_stage_groups_matching`],
+    /// with GNU `charset` text-property repertory promotion applied identically
+    /// to canonical `rendering_groups_for_fontset_char_matching_with_charset`.
+    pub fn rendering_stage_groups_matching_for_charset(
+        &self,
+        preferred_charset: Option<SymId>,
+        matches: &dyn Fn(&StoredFontSpec) -> bool,
+    ) -> CapturedFontsetStageGroups {
         let reorder = |entries: &SharedFontsetEntries| entries.in_charset_order_matching(matches);
         let base_fallback = reorder(self.raw_fallback());
         let default_fallback = if self.has_separate_default {
@@ -605,10 +632,14 @@ impl CapturedFontsetChain {
             None
         };
         super::FontsetRenderingGroups {
-            base_specific: rendering_view(&reorder(self.raw_specific())),
+            base_specific: rendering_view(
+                &reorder(self.raw_specific()).with_preferred_charset(preferred_charset),
+            ),
             base_specific_range: self.base_specific_range,
             default_specific: if self.has_separate_default {
-                rendering_view(&reorder(self.raw_default_specific()))
+                rendering_view(
+                    &reorder(self.raw_default_specific()).with_preferred_charset(preferred_charset),
+                )
             } else {
                 Vec::new()
             },

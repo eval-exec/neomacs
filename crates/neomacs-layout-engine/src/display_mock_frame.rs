@@ -54,6 +54,10 @@ pub(crate) fn resolved_mock_face(
         resolved.font_family = face.font_family.clone();
         resolved.font_foundry = face.font_foundry.clone();
         resolved.font_fontset = face.font_fontset.clone();
+        resolved.preferred_charset = face
+            .preferred_charset
+            .as_deref()
+            .map(neovm_core::emacs_core::intern::intern);
         resolved.font_weight = face.font_weight;
         let slant = face
             .font_slant

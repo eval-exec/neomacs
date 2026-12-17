@@ -21,6 +21,7 @@ pub(crate) static LINE_HEIGHT: WellKnown = WellKnown::LineHeight;
 pub(crate) static LINE_SPACING: WellKnown = WellKnown::LineSpacing;
 pub(crate) static PRIORITY: WellKnown = WellKnown::Priority;
 pub(crate) static CATEGORY: WellKnown = WellKnown::Category;
+pub(crate) static CHARSET: WellKnown = WellKnown::Charset;
 pub(crate) static INVISIBLE: WellKnown = WellKnown::Invisible;
 pub(crate) static LINE_PREFIX: WellKnown = WellKnown::LinePrefix;
 pub(crate) static WRAP_PREFIX: WellKnown = WellKnown::WrapPrefix;

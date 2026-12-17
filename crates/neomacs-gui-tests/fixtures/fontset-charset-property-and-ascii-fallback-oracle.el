@@ -113,7 +113,61 @@
                       (face-font 'followups-goog-fallback)
                       (followups--font-desc (font-at 1))
                       (followups--font-desc (font-at 3)))
-              lines)))
+              lines))
+
+      ;; Part 3: Live redisplay `charset` property splitting on the same logical
+      ;; face (`default`), verified via live glyph-matrix geometry
+      ;; (`window-text-pixel-size` / `line-pixel-height`) with a distinct-size
+      ;; `iso8859-5` fontset entry (GNU src/xdisp.c:8714-8733, src/fontset.c:984-1030).
+      (set-language-environment "UTF-8")
+      (set-face-attribute 'default nil :family "DejaVu Sans Mono" :weight 'regular :height 120)
+      (set-fontset-font t ?Д (font-spec :registry "iso10646-1"))
+      (set-fontset-font t ?Д
+                        (font-spec :family "DejaVu Sans" :registry "iso8859-5" :size 28)
+                        nil 'append)
+      (put 'followups-iso5-cat 'charset 'iso-8859-5)
+      (erase-buffer)
+      (let* ((spans nil)
+             (add-line
+             (lambda (label builder)
+               (let ((beg (point)))
+                 (funcall builder)
+                 (let ((end (point)))
+                   (insert "\n")
+                   (push (list label beg end) spans))))))
+        (funcall add-line "PLAIN" (lambda () (insert "Д")))
+        (funcall add-line "MIXED-TEXTPROP"
+                 (lambda () (insert "Д" (propertize "Д" 'charset 'iso-8859-5))))
+        (funcall add-line "MIXED-ALIST"
+                 (lambda () (insert "Д" (propertize "Д" 'charset 'cyrillic-iso8859-5))))
+        (funcall add-line "MIXED-OVERLAY"
+                 (lambda ()
+                   (insert "Д")
+                   (let ((p (point)))
+                     (insert "Д")
+                     (overlay-put (make-overlay p (point)) 'charset 'iso-8859-5))))
+        (funcall add-line "MIXED-CATEGORY"
+                 (lambda () (insert "Д" (propertize "Д" 'category 'followups-iso5-cat))))
+        (funcall add-line "BEFORE-STRING-CHARSET"
+                 (lambda ()
+                   (let ((p (point)))
+                     (insert "Д")
+                     (overlay-put (make-overlay p (point)) 'before-string
+                                  (propertize "Д" 'charset 'iso-8859-5)))))
+        (funcall add-line "PLAIN-DISPLAY-ON-CHARSET-ANCHOR"
+                 (lambda ()
+                   (insert (propertize "x" 'charset 'iso-8859-5 'display "Д"))))
+        (funcall add-line "CHARSET-DISPLAY-ON-PLAIN-ANCHOR"
+                 (lambda ()
+                   (insert (propertize "y" 'display (propertize "Д" 'charset 'iso-8859-5)))))
+        (goto-char (point-min))
+        (redisplay t)
+        (dolist (spec (nreverse spans))
+          (let* ((label (nth 0 spec))
+                 (beg (nth 1 spec))
+                 (end (nth 2 spec))
+                 (sz (window-text-pixel-size nil beg end)))
+            (push (format "REDISPLAY-CHARSET %s size=%S" label sz) lines)))))
 
     (when (and out (not (string-empty-p out)))
       (with-temp-file out

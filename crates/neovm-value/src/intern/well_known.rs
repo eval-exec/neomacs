@@ -299,6 +299,7 @@ well_known_table! {
     BufferPosition = "buffer-position",
     Category = "category",
     CharScriptTable = "char-script-table",
+    Charset = "charset",
     ChildFrameBorder = "child-frame-border",
     ChildFrameBorderWidth = "child-frame-border-width",
     ClearMessageFunction = "clear-message-function",

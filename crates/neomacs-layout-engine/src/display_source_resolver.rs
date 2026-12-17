@@ -182,6 +182,7 @@ const MAX_OBSERVED_FACE_LOOKUPS: usize = 256;
 #[derive(Default)]
 pub(crate) struct DisplaySourceResolveState {
     face_cache: HashMap<DisplayFaceCacheKey, FaceId>,
+    charset_face_cache: HashMap<(FaceId, Option<neovm_core::emacs_core::SymId>), FaceId>,
     observed_face_lookups: HashMap<(FaceId, usize), ObservedFaceLookup>,
     #[cfg(test)]
     structural_face_lookups: usize,
@@ -781,12 +782,30 @@ impl<'a, 'source> DisplayPropertyReplacementSourceResolveRequest<'a, 'source> {
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum DisplaySourceFaceScope {
     FrameLocal,
-    BufferLocal(BufferFaceRemapping),
+    BufferLocal {
+        remapping: BufferFaceRemapping,
+        font_encoding_charset_alist: Option<Value>,
+    },
 }
 
 impl DisplaySourceFaceScope {
     pub(crate) fn for_buffer(buffer: &impl LayoutBufferView) -> Self {
-        Self::BufferLocal(BufferFaceRemapping::capture(buffer))
+        Self::BufferLocal {
+            remapping: BufferFaceRemapping::capture(buffer),
+            font_encoding_charset_alist: buffer.layout_buffer_local_value(
+                crate::neovm_bridge::LayoutVar::FontEncodingCharsetAlist,
+            ),
+        }
+    }
+
+    fn font_encoding_charset_alist(self) -> Option<Value> {
+        match self {
+            Self::FrameLocal => None,
+            Self::BufferLocal {
+                font_encoding_charset_alist,
+                ..
+            } => font_encoding_charset_alist,
+        }
     }
 
     fn resolve_face_value_over(
@@ -797,7 +816,7 @@ impl DisplaySourceFaceScope {
     ) -> Option<ResolvedFace> {
         match self {
             Self::FrameLocal => resolver.resolve_face_value_over(base, face_value),
-            Self::BufferLocal(remapping) => {
+            Self::BufferLocal { remapping, .. } => {
                 resolver.resolve_remapped_face_value_over(remapping, base, face_value)
             }
         }
@@ -810,7 +829,7 @@ impl DisplaySourceFaceScope {
     ) -> Option<ResolvedFace> {
         match self {
             Self::FrameLocal => resolver.resolve_named_face_producer(value),
-            Self::BufferLocal(remapping) => {
+            Self::BufferLocal { remapping, .. } => {
                 resolver.resolve_remapped_named_face_producer(remapping, value)
             }
         }
@@ -825,7 +844,7 @@ impl DisplaySourceFaceScope {
     ) -> Option<ResolvedFace> {
         match self {
             Self::FrameLocal => resolver.resolve_lisp_face_over(base, lisp_face_id),
-            Self::BufferLocal(remapping) => {
+            Self::BufferLocal { remapping, .. } => {
                 resolver.resolve_remapped_face_value_over(remapping, base, face_ref)
             }
         }
@@ -839,7 +858,7 @@ impl DisplaySourceFaceScope {
     ) -> Option<ResolvedFace> {
         match self {
             Self::FrameLocal => resolver.resolve_face_sources_over(base, sources),
-            Self::BufferLocal(remapping) => {
+            Self::BufferLocal { remapping, .. } => {
                 resolver.resolve_remapped_face_sources_over(remapping, base, sources)
             }
         }
@@ -1188,6 +1207,49 @@ impl DisplayItemFaceResolver for DisplaySourcePropertyResolver<'_> {
                 )
             },
         )
+    }
+
+    fn resolve_preferred_charset_ref(
+        &mut self,
+        base: RenderFaceRef,
+        preferred_charset: Option<neovm_core::emacs_core::SymId>,
+    ) -> RenderFaceRef {
+        let face_basis = self.params.face_basis();
+        let base_face_id = render_face_ref_id(base, face_basis.base_face_id());
+        let base_resolved = self.state.resolved_face_for(base, face_basis.base_face());
+        if base_resolved.preferred_charset == preferred_charset {
+            return base;
+        }
+        let cache_key = (base_face_id, preferred_charset);
+        if let Some(&face_id) = self.state.charset_face_cache.get(&cache_key) {
+            return RenderFaceRef::FaceId(face_id);
+        }
+        let mut resolved = base_resolved.clone();
+        resolved.preferred_charset = preferred_charset;
+        let face_id = if same_resolved_face(&resolved, face_basis.base_face()) {
+            face_basis.base_face_id()
+        } else {
+            crate::display_row::face_state::stable_face_id_for_resolved(self.face_ids, &resolved)
+        };
+        self.state.charset_face_cache.insert(cache_key, face_id);
+        self.state.remember_face(face_id, &resolved);
+        self.pending_faces
+            .push(PendingDisplaySourceFace::new(face_id, resolved));
+        RenderFaceRef::FaceId(face_id)
+    }
+
+    fn resolve_charset_property_ref(
+        &mut self,
+        base: RenderFaceRef,
+        charset_prop: Option<Value>,
+    ) -> RenderFaceRef {
+        let preferred_charset = charset_prop.and_then(|prop| {
+            self.params
+                .face_basis()
+                .face_resolver()
+                .resolve_preferred_charset_prop(self.face_scope.font_encoding_charset_alist(), prop)
+        });
+        self.resolve_preferred_charset_ref(base, preferred_charset)
     }
 
     fn resolve_display_media_replacement(
@@ -1684,6 +1746,7 @@ pub(crate) fn same_resolved_face(lhs: &ResolvedFace, rhs: &ResolvedFace) -> bool
         && lhs.font_family == rhs.font_family
         && lhs.font_foundry == rhs.font_foundry
         && lhs.font_fontset == rhs.font_fontset
+        && lhs.preferred_charset == rhs.preferred_charset
         && lhs.font_weight == rhs.font_weight
         && lhs.font_slant == rhs.font_slant
         && lhs.font_width == rhs.font_width

@@ -236,6 +236,7 @@ pub(crate) struct BufferTextSourceCursor<'a, B: LayoutBufferView + ?Sized> {
     #[cfg(test)]
     byte_position_queries: Cell<usize>,
     face_property: LayoutCharPropertyLookup,
+    charset_property: LayoutCharPropertyLookup,
     display_property: LayoutCharPropertyLookup,
     /// The walk's evaluated `(when FORM . SPEC)` results (from the view).
     display_when: crate::display_when::DisplayWhenConditions,
@@ -326,6 +327,10 @@ impl<'a, B: LayoutBufferView + ?Sized> BufferTextSourceCursor<'a, B> {
             face_property: LayoutCharPropertyLookup::new(
                 buffer,
                 Value::symbol(&crate::fixed_symbols::FACE),
+            ),
+            charset_property: LayoutCharPropertyLookup::new(
+                buffer,
+                Value::symbol(crate::fixed_symbols::CHARSET),
             ),
             display_property: LayoutCharPropertyLookup::new(
                 buffer,
@@ -753,7 +758,11 @@ impl<'a, B: LayoutBufferView + ?Sized> BufferTextSourceCursor<'a, B> {
             .face_property
             .overlay_faces_at(self.buffer, bytepos, self.window_id)
             .into_sources(text_face);
-        context.resolve_face_sources(self.base_face, &sources)
+        let face = context.resolve_face_sources(self.base_face, &sources);
+        let charset_prop =
+            self.charset_property
+                .overlay_or_text_value_at(self.buffer, bytepos, None);
+        context.resolve_charset_property_ref(face, charset_prop)
     }
 
     /// GNU box-run terminals are properties of adjacent source faces, not of
@@ -967,6 +976,10 @@ impl<'a, B: LayoutBufferView + ?Sized> BufferTextSourceCursor<'a, B> {
         context: &mut DisplaySourceContext<'_>,
     ) {
         let box_boundaries = self.source_box_boundaries(start, end, context);
+        // GNU `xdisp.c:8714-8733` + `fontset.c:991`: a display replacement
+        // string resolves `charset` from the string itself, never from the
+        // covered buffer anchor's `charset` property.
+        let base_face = context.resolve_preferred_charset_ref(base_face, None);
         self.replacement_strings.push_with_replacement_source(
             value,
             base_face,
