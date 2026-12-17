@@ -4,7 +4,7 @@
 //! wiring, environment and working-directory semantics, output draining,
 //! and the `posix_spawn` engine selection.
 
-use super::{ChildCommand, ChildStdio, SpawnedChildIo};
+use super::{ChildCommand, ChildStdio, LaunchDriver, SessionPolicy, SpawnedChildIo};
 use std::io::{Read, Write};
 
 fn sh(script: &str) -> ChildCommand {
@@ -46,30 +46,42 @@ fn child_runs_in_its_own_session() {
         "isolated child should lead its own process group"
     );
     assert!(child_sid > 0, "getsid failed for live child");
-    assert_eq!(
-        child_sid, pid,
-        "isolated child should lead its own session (setsid)"
-    );
-    assert_ne!(
-        child_sid, parent_sid,
-        "child shares the editor's session/controlling terminal (#132 hang)"
-    );
+    #[cfg(target_os = "macos")]
+    {
+        // GNU's Darwin non-PTY vfork path cannot call setsid; it detaches the
+        // controlling tty and leads a new process group in the parent's
+        // session (`src/callproc.c:1527-1571`, `src/process.c:2121-2138`).
+        assert_eq!(
+            child_sid, parent_sid,
+            "Darwin vfork child keeps the editor's session but must not share its group"
+        );
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        assert_eq!(
+            child_sid, pid,
+            "isolated child should lead its own session (setsid)"
+        );
+        assert_ne!(
+            child_sid, parent_sid,
+            "child shares the editor's session/controlling terminal (#132 hang)"
+        );
+    }
 }
 
-/// The `fork` fallback used for pty children carries the same isolation.
+/// The explicit fork driver (used for PTY children and fallback) carries
+/// the same session isolation.
 #[test]
-fn forking_command_keeps_the_session_isolation() {
+fn fork_exec_driver_keeps_the_session_isolation() {
     let parent_sid = unsafe { libc::getsid(0) };
     let mut command = sh("sleep 1");
     command
         .stdin(ChildStdio::Null)
         .stdout(ChildStdio::Null)
-        .stderr(ChildStdio::Null);
-    let mut child = command
-        .into_forking_command()
-        .expect("retain child exit status")
-        .spawn()
-        .expect("spawn forked child");
+        .stderr(ChildStdio::Null)
+        .force_session_policy(SessionPolicy::NewSession)
+        .force_driver(LaunchDriver::ForkExec);
+    let mut child = command.spawn().expect("spawn forked child");
     let pid = child.id() as libc::pid_t;
     let child_sid = unsafe { libc::getsid(pid) };
     let _ = child.kill();
@@ -79,12 +91,26 @@ fn forking_command_keeps_the_session_isolation() {
 }
 
 #[test]
-fn glibc_linux_spawns_without_forking() {
+fn default_pipe_driver_avoids_fork_page_copy_where_supported() {
+    let expected = if cfg!(all(target_os = "linux", target_env = "gnu")) {
+        LaunchDriver::PosixSpawn
+    } else if cfg!(any(target_arch = "x86_64", target_arch = "aarch64")) {
+        LaunchDriver::Vfork
+    } else {
+        LaunchDriver::ForkExec
+    };
     assert_eq!(
-        ChildCommand::uses_posix_spawn(),
-        cfg!(all(target_os = "linux", target_env = "gnu")),
-        "posix_spawn engine selection must follow the platform gate"
+        ChildCommand::default_pipe_driver_for_test(),
+        expected,
+        "pipe children must use posix_spawn or vfork, never classic fork, where supported (issue #1030)"
     );
+}
+
+fn test_drivers() -> Vec<Option<LaunchDriver>> {
+    let mut drivers = vec![None, Some(LaunchDriver::ForkExec)];
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+    drivers.push(Some(LaunchDriver::Vfork));
+    drivers
 }
 
 #[test]
@@ -102,15 +128,12 @@ fn output_captures_both_streams_and_the_exit_status() {
 fn externally_reaped_child_permanently_revokes_signal_authority() {
     // A competing exact-PID reaper violates the owner contract. Subsequent
     // waits must not revive a handle whose loss has already been observed.
-    for fork in [false, true] {
+    for driver in test_drivers() {
         let mut command = sh("exit 0");
-        let mut child = if fork {
-            super::super::SpawnedChild::from_std(
-                command.into_forking_command().unwrap().spawn().unwrap(),
-            )
-        } else {
-            command.spawn().unwrap()
-        };
+        if let Some(driver) = driver {
+            command.force_driver(driver);
+        }
+        let mut child = command.spawn().unwrap();
         let mut status = 0;
         assert_eq!(
             unsafe { libc::waitpid(child.id() as i32, &mut status, 0) },
@@ -458,6 +481,218 @@ fn signals_the_editor_ignores_are_default_in_the_child() {
     assert!(output.status.success());
 }
 
+#[test]
+fn all_pipe_drivers_capture_output_environment_and_cwd() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let canonical = dir.path().canonicalize().expect("canonical tempdir");
+    for driver in test_drivers() {
+        let mut command = sh("printf '%s|%s' \"$NEOMACS_DRIVER_PROBE\" \"$(pwd)\"");
+        command
+            .env("NEOMACS_DRIVER_PROBE", "ok")
+            .current_dir(&canonical)
+            .stdin(ChildStdio::Null)
+            .stdout(ChildStdio::Piped)
+            .stderr(ChildStdio::Piped);
+        if let Some(driver) = driver {
+            command.force_driver(driver);
+        }
+        let output = command
+            .output()
+            .unwrap_or_else(|error| panic!("driver {driver:?} failed to capture output: {error}"));
+        assert!(output.status.success(), "driver {driver:?}");
+        assert_eq!(
+            output.stdout,
+            format!("ok|{}", canonical.to_string_lossy()).as_bytes(),
+            "driver {driver:?}"
+        );
+        assert!(output.stderr.is_empty(), "driver {driver:?}");
+    }
+}
+
+#[test]
+fn all_pipe_drivers_wire_piped_stdin_and_stdout() {
+    for driver in test_drivers() {
+        let mut command = ChildCommand::new("cat");
+        command
+            .stdin(ChildStdio::Piped)
+            .stdout(ChildStdio::Piped)
+            .stderr(ChildStdio::Null);
+        if let Some(driver) = driver {
+            command.force_driver(driver);
+        }
+        let mut child = command
+            .spawn()
+            .unwrap_or_else(|error| panic!("driver {driver:?} failed to spawn cat: {error}"));
+        let mut stdin = child.stdin.take().expect("piped stdin");
+        stdin
+            .write_all(b"hello through the typed driver")
+            .expect("write stdin");
+        drop(stdin);
+        let output = child.wait_with_output().expect("collect output");
+        assert!(output.status.success(), "driver {driver:?}");
+        assert_eq!(
+            output.stdout, b"hello through the typed driver",
+            "driver {driver:?}"
+        );
+    }
+}
+
+#[test]
+fn all_pipe_drivers_report_spawn_errors_with_typed_kinds_and_errno() {
+    for driver in test_drivers() {
+        let mut missing = ChildCommand::new("/nonexistent/neomacs-spawn-missing");
+        missing.stdout(ChildStdio::Null).stderr(ChildStdio::Null);
+        if let Some(driver) = driver {
+            missing.force_driver(driver);
+        }
+        let error = missing
+            .spawn()
+            .err()
+            .expect("missing absolute program must fail");
+        assert_eq!(
+            error.kind(),
+            std::io::ErrorKind::NotFound,
+            "driver {driver:?}"
+        );
+        assert_eq!(
+            error.raw_os_error(),
+            Some(libc::ENOENT),
+            "driver {driver:?}"
+        );
+
+        let mut bare_missing = ChildCommand::new("neomacs-spawn-missing-bare-program");
+        bare_missing
+            .stdout(ChildStdio::Null)
+            .stderr(ChildStdio::Null);
+        if let Some(driver) = driver {
+            bare_missing.force_driver(driver);
+        }
+        let error = bare_missing
+            .spawn()
+            .err()
+            .expect("missing bare program must fail");
+        assert_eq!(
+            error.kind(),
+            std::io::ErrorKind::NotFound,
+            "driver {driver:?}"
+        );
+
+        let mut nul = sh("true");
+        nul.arg("bad\0argument");
+        if let Some(driver) = driver {
+            nul.force_driver(driver);
+        }
+        let error = nul.spawn().err().expect("NUL argument must fail");
+        assert_eq!(
+            error.kind(),
+            std::io::ErrorKind::InvalidInput,
+            "driver {driver:?}"
+        );
+
+        let mut missing_cwd = sh("true");
+        missing_cwd
+            .current_dir("/nonexistent/neomacs-spawn-test")
+            .stdin(ChildStdio::Null)
+            .stdout(ChildStdio::Null)
+            .stderr(ChildStdio::Null);
+        if let Some(driver) = driver {
+            missing_cwd.force_driver(driver);
+        }
+        let error = missing_cwd
+            .spawn()
+            .err()
+            .expect("missing working directory must fail");
+        assert_eq!(
+            error.kind(),
+            std::io::ErrorKind::NotFound,
+            "driver {driver:?}"
+        );
+    }
+}
+
+#[test]
+fn child_path_relative_entries_resolve_against_the_child_cwd() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let bin = dir.path().join("bin");
+    std::fs::create_dir(&bin).expect("create bin");
+    let script = bin.join("neomacs-spawn-relative-probe");
+    std::fs::write(&script, "#!/bin/sh\nprintf relative-cwd-path\n").expect("write script");
+    let mut permissions = std::fs::metadata(&script).expect("metadata").permissions();
+    std::os::unix::fs::PermissionsExt::set_mode(&mut permissions, 0o755);
+    std::fs::set_permissions(&script, permissions).expect("chmod");
+    for driver in test_drivers() {
+        let mut command = ChildCommand::new("neomacs-spawn-relative-probe");
+        command
+            .env("PATH", "bin")
+            .current_dir(dir.path())
+            .stdin(ChildStdio::Null)
+            .stdout(ChildStdio::Piped)
+            .stderr(ChildStdio::Piped);
+        if let Some(driver) = driver {
+            command.force_driver(driver);
+        }
+        let output = command.output().expect("run probe via relative child PATH");
+        assert!(output.status.success(), "driver {driver:?}");
+        assert_eq!(output.stdout, b"relative-cwd-path", "driver {driver:?}");
+    }
+}
+
+#[test]
+fn detached_process_group_policy_isolates_without_a_new_session() {
+    let parent_sid = unsafe { libc::getsid(0) };
+    let mut drivers = vec![LaunchDriver::ForkExec];
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+    drivers.push(LaunchDriver::Vfork);
+    for driver in drivers {
+        let mut command = sh("sleep 1");
+        command
+            .stdin(ChildStdio::Null)
+            .stdout(ChildStdio::Null)
+            .stderr(ChildStdio::Null)
+            .force_driver(driver)
+            .force_session_policy(SessionPolicy::DetachedProcessGroup);
+        let mut child = command.spawn().expect("spawn detached-group child");
+        let pid = child.id() as libc::pid_t;
+        let child_pgid = unsafe { libc::getpgid(pid) };
+        let child_sid = unsafe { libc::getsid(pid) };
+        let _ = child.kill();
+        let _ = child.wait();
+        assert_eq!(
+            child_pgid, pid,
+            "driver {driver:?} should lead its own group"
+        );
+        assert_eq!(
+            child_sid, parent_sid,
+            "driver {driver:?} should match GNU's Darwin vfork fallback (detached tty, inherited session)"
+        );
+    }
+}
+
+#[test]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+fn vfork_driver_spawns_after_retaining_a_large_touched_heap() {
+    let mut heap = vec![0u8; 64 * 1024 * 1024];
+    for page in heap.chunks_mut(4096) {
+        page[0] = 1;
+    }
+    let started = std::time::Instant::now();
+    for _ in 0..8 {
+        let mut command = ChildCommand::new("true");
+        command
+            .stdin(ChildStdio::Null)
+            .stdout(ChildStdio::Null)
+            .stderr(ChildStdio::Null)
+            .force_driver(LaunchDriver::Vfork);
+        let mut child = command.spawn().expect("vfork child");
+        assert!(child.wait().expect("wait").success());
+    }
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(10),
+        "vfork launches after retaining a touched heap must not copy page tables"
+    );
+    std::hint::black_box(heap[0]);
+}
+
 struct SigActionGuard {
     saved: Vec<(libc::c_int, libc::sigaction)>,
 }
@@ -527,7 +762,7 @@ impl Drop for SigMaskGuard {
     }
 }
 
-fn assert_child_dies_from_signal(use_fork: bool, sig: libc::c_int) {
+fn assert_child_dies_from_signal(driver: Option<LaunchDriver>, sig: libc::c_int) {
     use std::os::unix::process::ExitStatusExt;
 
     let mut command = ChildCommand::new("sleep");
@@ -536,17 +771,10 @@ fn assert_child_dies_from_signal(use_fork: bool, sig: libc::c_int) {
         .stdin(ChildStdio::Null)
         .stdout(ChildStdio::Null)
         .stderr(ChildStdio::Null);
-    let mut child = if use_fork {
-        super::super::SpawnedChild::from_std(
-            command
-                .into_forking_command()
-                .expect("retain child exit status")
-                .spawn()
-                .expect("spawn forked sleep"),
-        )
-    } else {
-        command.spawn().expect("spawn sleep")
-    };
+    if let Some(driver) = driver {
+        command.force_driver(driver);
+    }
+    let mut child = command.spawn().expect("spawn sleep");
     let pid = child.id() as libc::pid_t;
     // SAFETY: `pid` is our newly spawned child process.
     assert_eq!(unsafe { libc::kill(pid, sig) }, 0, "kill({pid}, {sig})");
@@ -562,13 +790,8 @@ fn assert_child_dies_from_signal(use_fork: bool, sig: libc::c_int) {
     let Some(status) = exited else {
         let _ = child.kill();
         let _ = child.wait();
-        let mode = if use_fork {
-            "into_forking_command"
-        } else {
-            "ChildCommand::spawn"
-        };
         panic!(
-            "child ({mode}) did not terminate on signal {sig}; likely inherited SIG_IGN or blocked mask"
+            "child ({driver:?}) did not terminate on signal {sig}; likely inherited SIG_IGN or blocked mask"
         );
     };
     assert_eq!(
@@ -582,9 +805,9 @@ fn assert_child_dies_from_signal(use_fork: bool, sig: libc::c_int) {
 fn child_resets_ignored_signals_to_default() {
     let signals = [libc::SIGINT, libc::SIGQUIT, libc::SIGPROF];
     let _guard = SigActionGuard::ignore(&signals);
-    for use_fork in [false, true] {
+    for driver in test_drivers() {
         for sig in signals {
-            assert_child_dies_from_signal(use_fork, sig);
+            assert_child_dies_from_signal(driver, sig);
         }
     }
     for sig in signals {
@@ -606,9 +829,9 @@ fn child_resets_ignored_signals_to_default() {
 fn child_unblocks_blocked_signals() {
     let signals = [libc::SIGINT, libc::SIGQUIT];
     let _guard = SigMaskGuard::block(&signals);
-    for use_fork in [false, true] {
+    for driver in test_drivers() {
         for sig in signals {
-            assert_child_dies_from_signal(use_fork, sig);
+            assert_child_dies_from_signal(driver, sig);
         }
     }
     let mut cur = std::mem::MaybeUninit::<libc::sigset_t>::uninit();
